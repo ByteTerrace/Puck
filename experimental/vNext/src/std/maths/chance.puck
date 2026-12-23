@@ -4,6 +4,7 @@
 /// Each draw is a uniform `u32` from a random source (`spec/lang.md`, "Random draws"). Take one with `next_random` or
 /// `random_at` in `begin`, `tick` or a script:
 ///
+///     import Chance
 ///     random luck
 ///     state { die: u32 = 1 }
 ///     tick { die = Chance.below(draw = next_random(luck), n = 6) + 1 }

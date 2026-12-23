@@ -1,0 +1,5 @@
+module Desk
+// says R015 placeholder
+state { floor: u32 in 0..=9 = 12 }
+// says R015 placeholder
+fn go(own: &State, to: u32) { own.floor = to }

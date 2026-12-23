@@ -1,0 +1,8 @@
+// edits mend it
+module Main
+fn put(to: u32, by: bool) { }
+fn move_to(to: u32, from: u32) -> u32 { return to }
+// says T033 fix
+fn a() { put(1, true) }
+// says T033 suggestion "Check that each value goes where it is meant"
+fn b(from: u32, to: u32) -> u32 { return move_to(from, to) }

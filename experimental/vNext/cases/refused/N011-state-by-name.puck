@@ -1,0 +1,6 @@
+module Desk
+state { asked: u32 = 0 }
+// says N011 placeholder
+fn ask() { asked = 1 }
+// says N001 placeholder
+fn read() -> u32 { return state.asked }

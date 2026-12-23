@@ -251,7 +251,7 @@ static partial class Planting {
         var before = GC.GetTotalMemory(true);
         var first = new Session { Kept = 1 };
         var start = first.Check(needed);
-        if (start.All.Count > 0 || new Trials().Try(start) is { Count: > 0 }) throw new IOException($"{at.Path} does not pass `puckc check`, so no mistake can be told from those it has");
+        if (start.All.Count > 0 || new Trials().Try(start) is { Count: > 0 }) throw new IOException($"{at.Shown} does not pass `puckc check`, so no mistake can be told from those it has");
         if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Examples: not null } product) return null;
         var home = new Made(start, product.Name);
         // Only shaders call the overload of a function that takes float32.
@@ -281,7 +281,7 @@ static partial class Planting {
             foreach (var c in all ? function : function.Take(Told)) {
                 var text = new System.Text.StringBuilder();
                 var (line, column) = at.Position(c.Mistake.At.Start);
-                text.Append(CultureInfo.InvariantCulture, $"{at.Path}:{line}:{column}: nobody notices {c.Mistake.Said} in `{c.Name}`");
+                text.Append(CultureInfo.InvariantCulture, $"{at.Shown}:{line}:{column}: nobody notices {c.Mistake.Said} in `{c.Name}`");
                 Excerpt.Show(text, at, c.Mistake.At);
                 text.Append("\n  shown by: ").Append(c.Shown);
                 log(text.ToString());
@@ -290,7 +290,7 @@ static partial class Planting {
         }
         foreach (var c in all ? cases.Where(c => c.How is End.Undecided or End.Passed) : []) {
             var (line, column) = at.Position(c.Mistake.At.Start);
-            log($"{at.Path}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.How == End.Passed ? $"shows only for inputs that each `property` passes over, such as {c.Shown}" : c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
+            log($"{at.Shown}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.How == End.Passed ? $"shows only for inputs that each `property` passes over, such as {c.Shown}" : c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
         }
         // What a constant asks is reached with it, even if no mistake there changes the constant.
         var named = new HashSet<string>(StringComparer.Ordinal);

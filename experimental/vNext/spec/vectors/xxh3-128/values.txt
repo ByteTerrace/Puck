@@ -1,7 +1,7 @@
 # XXH3's 128-bit values that xxHash publishes for its own tests, for seed 0 and the default secret, at the lengths where the function changes and around them.
 # One line for each: the input's length in bytes, then the 16 bytes in canonical order, as xxh128sum prints them. The input is the first
 # bytes of one sequence: byte i is the top byte of g(i), where g(0) = 2654435761 and g(i + 1) = g(i) * 11400714785074694797 mod 2^64.
-# From provenance.txt's source, unchanged but for the order of the two halves. `src/std/hashing/xxh3.puck` holds to them all.
+# From provenance.txt's source, unchanged but for the order of the two halves. `src/std/hashing/xxh128.puck` holds to them all.
 0 99aa06d3014798d86001c324468d497f
 1 a6cd5e9392000f6ac44bdff4074eecdb
 2 76750c3c7bf956687a9978044cb8a8bb

@@ -8,9 +8,9 @@ namespace Puck.Pir;
 /// </summary>
 public static class Hashing {
     /// <summary>The module of std that mixes the words, and its two functions: what a hash begins from, by the seed, and the hash with one more word in it, by the hash, the word and the seed.</summary>
-    public const string In = "Hashes", Begin = "begin", Mix = "mix";
+    public const string In = "Hashes", Start = "start", Fold = "fold_word";
     /// <summary>The names of the two in every module but <see cref="In"/> itself, also where modules are linked.</summary>
-    public const string BeginOutside = $"{In}.{Begin}", MixOutside = $"{In}.{Mix}";
+    public const string StartOutside = $"{In}.{Start}", FoldOutside = $"{In}.{Fold}";
 
     static readonly PType Word = PType.Of(Kind.U64), Product = PType.Of(Kind.U128);
 
@@ -22,7 +22,7 @@ public static class Hashing {
         Value As(ConvertOp op, Value a, PType to) => emit(v => new Conversion(v, op, a), "h", to);
         Value Ask(string function, params Value[] args) => emit(v => new Call(new[] { v }, function, args), "h", Word);
         seed ??= constant(Word, 0);
-        var h = Ask(own ? Begin : BeginOutside, seed);
+        var h = Ask(own ? Start : StartOutside, seed);
         Value? word = null;
         var filled = 0;
         foreach (var (bits, bytes) in of.SelectMany(Pieces)) {
@@ -37,7 +37,7 @@ public static class Hashing {
         Next(word ?? constant(Word, 0));
         return h;
 
-        void Next(Value w) => h = Ask(own ? Mix : MixOutside, h, w, seed);
+        void Next(Value w) => h = Ask(own ? Fold : FoldOutside, h, w, seed);
 
         // A value as numbers of 64 bits, each with how many bytes of it are its own.
         IEnumerable<(Value Bits, int Bytes)> Pieces(Value v) {

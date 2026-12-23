@@ -1,0 +1,236 @@
+/// The SHA-256 digest of bytes, to name content that someone could try to forge, and never for passwords.
+///
+/// It is that of FIPS 180-4. Use [hash] for one view, or [update] and [finish] for chunks. To look something up, take
+/// [Hashes], and to tell apart data that nobody would forge, [Xxh128]: both are far faster.
+module Sha256
+import Cpu
+import Primes
+import Views
+
+/// Bytes of a digest.
+export const digest_bytes: u64 = 256 / bits(u8)
+
+// The sizes of FIPS 180-4, 1 and 6.2: a block of 16 words is worked on in 64 rounds, one constant and one word of the
+// schedule each, and changes a state of 8 words. The length of the message in bits ends the last block.
+const state_words = 8
+const block_words = 16
+const rounds = 64
+const word_bytes = size(u32)
+const block_bytes = block_words * word_bytes
+const length_bytes = size(u64)
+// Where the length stands in its block.
+const length_at = block_bytes - length_bytes
+const four_words = size(u32x4)
+// The bit 1 that follows the message (5.1.1), and the zeros that fill its byte.
+const end_mark: u8 = 0x80
+
+/// Incremental SHA-256 state. A new one is ready for [update].
+export struct Hasher {
+  state: [u32; state_words] = initial
+  total_bytes: u64          /// total input bytes
+  buffered: u32            /// buffered bytes, less than a block
+  buffer: [u8; block_bytes]
+}
+
+// The first 32 bits after the point of the cube roots of the first 64 primes, and of the square roots of the first 8
+// (FIPS 180-4, 4.2.2 and 5.3.3).
+const k: [u32; rounds] = [for i in 0..rounds { Primes.root_fraction(rank = i, cube = true) >> bits(u32) }]
+const initial: [u32; state_words] = [
+  for i in 0..state_words { Primes.root_fraction(rank = i, cube = false) >> bits(u32) }
+]
+
+// Compresses the complete blocks of [data] into [words] and returns the tail. Uses SHA extensions if present.
+fn compress(words: &[u32; state_words], data: [u8]) -> [u8] {
+  if Cpu.features() & .sha != .none { return compress_sha_ni(words = words, data = data) }
+  return compress_software(words = words, data = data)
+}
+
+// Does the same in software.
+fn compress_software(words: &[u32; state_words], data: [u8]) -> [u8] {
+  let w = stack([u32; rounds])
+  var rest = data
+  while length(rest) >= block_bytes bound Views.most {
+    let block = rest[0..block_bytes]
+    for i in 0..block_words { w[i] = bswap(load(u32, block[i * word_bytes..])) }
+    var s = Working(
+      a = words[0],
+      b = words[1],
+      c = words[2],
+      d = words[3],
+      e = words[4],
+      f = words[5],
+      g = words[6],
+      h = words[7],
+    )
+    // The word of the schedule a block ahead (6.2.2, step 1) is made in each round, so that the schedule overlaps the
+    // chain of the rounds. The last block of rounds finds its words made.
+    for i in 0..rounds - block_words {
+      let t = i + block_words
+      w[t] = wrap(w[t - 16] + stretched_early(w[t - 15]) + w[t - 7] + stretched_late(w[t - 2]))
+      s = s.round(root = k[i], word = w[i])
+    }
+    for i in rounds - block_words..rounds { s = s.round(root = k[i], word = w[i]) }
+    wrap(words[0] += s.a)
+    wrap(words[1] += s.b)
+    wrap(words[2] += s.c)
+    wrap(words[3] += s.d)
+    wrap(words[4] += s.e)
+    wrap(words[5] += s.f)
+    wrap(words[6] += s.g)
+    wrap(words[7] += s.h)
+    rest = rest[block_bytes..]
+  }
+  return rest
+}
+
+// The four functions of FIPS 180-4, 4.1.2, that mix the bits of a word, which it writes as Σ0, Σ1, σ0 and σ1. The
+// distances are the standard's choice and follow from nothing.
+positional fn mixed_a(x: u32) -> u32 { return rotr(x, 2) ^ rotr(x, 13) ^ rotr(x, 22) }
+positional fn mixed_e(x: u32) -> u32 { return rotr(x, 6) ^ rotr(x, 11) ^ rotr(x, 25) }
+positional fn stretched_early(x: u32) -> u32 { return rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3) }
+positional fn stretched_late(x: u32) -> u32 { return rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10) }
+
+// The eight working words of a block (FIPS 180-4, 6.2.2).
+struct Working { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
+
+// One round under constant [root] and schedule word [word] (FIPS 180-4, 6.2.2, step 3). Maj takes four operations as
+// ((a ^ b) & c) ^ (a & b).
+fn round(s: Working, root: u32, word: u32) -> Working {
+  let t1 = wrap(s.h + mixed_e(s.e) + ((s.e & s.f) ^ (~s.e & s.g)) + root + word)
+  let t2 = wrap(mixed_a(s.a) + (((s.a ^ s.b) & s.c) ^ (s.a & s.b)))
+  return Working(a = wrap(t1 + t2), b = s.a, c = s.b, d = s.c, e = wrap(s.d + t1), f = s.e, g = s.f, h = s.g)
+}
+
+// Does the same with the SHA instructions of x86. Check [Cpu.Features.sha] first: a processor without them faults.
+fn compress_sha_ni(words: &[u32; state_words], data: [u8]) -> [u8] {
+  // State (f, e, b, a) and (h, g, d, c). Two rounds per rnds2, four per iteration with four schedule words
+  // (Gulley et al., Intel SHA Extensions, 2013).
+  var feba: u32x4 = (words[5], words[4], words[1], words[0])
+  var hgdc: u32x4 = (words[7], words[6], words[3], words[2])
+  var rest = data
+  while length(rest) >= block_bytes bound Views.most {
+    var w0 = bswap(load(u32x4, rest))
+    var w1 = bswap(load(u32x4, rest[four_words..]))
+    var w2 = bswap(load(u32x4, rest[2 * four_words..]))
+    var w3 = bswap(load(u32x4, rest[3 * four_words..]))
+    let first = feba
+    let second = hgdc
+    for i in 0..rounds / 4 {
+      let part = wrap(w0 + load(u32x4, k[i * 4..]))
+      let middle = sha256_rnds2(hgdc = hgdc, feba = feba, words = part)
+      feba = sha256_rnds2(hgdc = feba, feba = middle, words = (part.z, part.w, part.z, part.w))
+      hgdc = middle
+      let next = sha256_msg2(words = wrap(sha256_msg1(words = w0, next = w1) + (w2.y, w2.z, w2.w, w3.x)), last = w3)
+      w0 = w1
+      w1 = w2
+      w2 = w3
+      w3 = next
+    }
+    wrap(feba += first)
+    wrap(hgdc += second)
+    rest = rest[block_bytes..]
+  }
+  words[0] = feba.w
+  words[1] = feba.z
+  words[2] = hgdc.w
+  words[3] = hgdc.z
+  words[4] = feba.y
+  words[5] = feba.x
+  words[6] = hgdc.y
+  words[7] = hgdc.x
+  return rest
+}
+
+/// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
+export fn begin(h: &Hasher) {
+  h.state = initial
+  h.total_bytes = 0
+  h.buffered = 0
+}
+
+example {
+  let new = stack(Hasher)
+  let begun = stack(Hasher)
+  begun.begin()
+  new.state == begun.state
+}
+
+/// Feeds [data] into [h]. Keep the total below 2^61 bytes, so that the number of its bits fits in `u64`.
+export fn update(h: &Hasher, data: [u8]) {
+  wrap(h.total_bytes += length(data))
+  var rest = data
+  let used = h.buffered % block_bytes
+  if used > 0 {
+    let room = h.buffer[used..]
+    Views.copy(to = room, from = rest)
+    if length(rest) < length(room) {
+      h.buffered = used + length(rest)
+      return
+    }
+    let _ = compress(words = h.state, data = h.buffer)
+    rest = rest[length(room)..]
+  }
+  let over = compress(words = h.state, data = rest)
+  Views.copy(to = h.buffer, from = over)
+  h.buffered = length(over)
+}
+
+/// Writes the digest of what [h] was given to [out], and makes [h] ready for a new one.
+export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
+  let message_bits = wrap(h.total_bytes * bits(u8))
+  let used = h.buffered % block_bytes
+  // The end mark and zeros, up to the place of the length in this block or in the next, and the length.
+  let pad = stack([u8; block_bytes + length_bytes])
+  pad[0] = end_mark
+  let filled = if used < length_at then length_at - used else block_bytes + length_at - used
+  store(u64, pad[filled..], bswap(message_bits))
+  h.update(pad[0..filled + length_bytes])
+  for i in 0..state_words { store(u32, out[i * word_bytes..], bswap(h.state[i])) }
+  h.begin()
+}
+
+/// Computes the SHA-256 digest of [data] into [out].
+export fn hash(data: [u8], out: &[u8; digest_bytes]) {
+  let h = stack(Hasher)
+  h.update(data)
+  h.finish(out)
+}
+
+/// Does what [hash] does, and does not ask the processor whether it has SHA instructions: for code that has no place to
+/// keep the answer.
+export fn hash_software(data: [u8], out: &[u8; digest_bytes]) {
+  let words = stack([u32; state_words])
+  words = initial
+  let rest = compress_software(words = words, data = data)
+  // What is left, a byte that ends it, and the number of bits at the end of a block.
+  let last = stack([u8; 2 * block_bytes])
+  Views.copy(to = last, from = rest)
+  let used = length(rest) % block_bytes
+  last[used] = end_mark
+  let end: u64 = if used < length_at then block_bytes else 2 * block_bytes
+  store(u64, last[end - length_bytes..], bswap(wrap(length(data) * bits(u8))))
+  let _ = compress_software(words = words, data = last[0..end])
+  for i in 0..state_words { store(u32, out[i * word_bytes..], bswap(words[i])) }
+}
+
+// The messages of NIST's examples for SHA-256, one of a block and one of two, and what it gives for them.
+const two_blocks = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+const of_abc: [u32; state_words] = [
+  0xba7816bf, 0x8f01cfea, 0x414140de, 0x5dae2223, 0xb00361a3, 0x96177a9c, 0xb410ff61, 0xf20015ad
+]
+const of_two_blocks: [u32; state_words] = [
+  0x248d6a61, 0xd20638b8, 0xe5c02693, 0x0c3e6039, 0xa33ce459, 0x64ff2167, 0xf6ecedd4, 0x19db06c1
+]
+
+// Whether [digest] is what [words] say, the first byte the highest of the first word, as FIPS 180-4 writes a digest.
+fn is(digest: [u8; digest_bytes], words: [u32; state_words]) -> bool {
+  return all(for i in 0..state_words { bswap(load(u32, digest[i * word_bytes..])) == words[i] })
+}
+
+example {
+  let out = stack([u8; digest_bytes])
+  hash_software(data = "abc", out = out)
+  is(digest = out, words = of_abc)
+  hash_software(data = two_blocks, out = out)
+  is(digest = out, words = of_two_blocks)
+}

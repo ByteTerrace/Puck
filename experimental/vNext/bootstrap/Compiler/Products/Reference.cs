@@ -90,7 +90,7 @@ public sealed partial class ReferencePages {
 
     static string Section(Page p, IEnumerable<Entry> entries) {
         if (!p.Syntax.Tree.Source.Standard) return p.Folder.StartsWith("worlds/", StringComparison.Ordinal) ? "Worlds" : "Engine";
-        if (p.Name is "P384" or "Sha256" or "Sha384") return "Cryptography";
+        if (p.Folder.EndsWith("std/crypto", StringComparison.Ordinal)) return "Cryptography";
         if (p.Face?.Raw == true) return "Raw modules";
         var runs = entries.SelectMany(e => e.Forms).SelectMany(Runs).ToHashSet();
         return runs.Count == 0 || runs.Contains("ticks") || runs.Contains("shaders") ? "For worlds" : "Outside ticks";
@@ -189,7 +189,8 @@ public sealed partial class ReferencePages {
         var start = item.Span.Start;
         if (item.Exported) start = item.Tree.TokenAt(item.First + 1).Start;
         var head = source.Slice(new Span(start, end)).TrimEnd();
-        if (item.Kind == SyntaxKind.Constant && page.Face?.Constant(NameOf(item)) is { Values.Count: > 16 }) head = head.Split('=')[0].TrimEnd();
+        // Without a check nobody knows how many values a formula gives. It is short, or cut for its lines.
+        if (item.Kind == SyntaxKind.Constant && (page.Face is { } face ? face.Constant(NameOf(item)) is { Values.Count: > 16 } : item.Nodes is [.., { Kind: SyntaxKind.List, Nodes.Count: > 16 }] || head.Count(c => c == '\n') > 16)) head = head.Split('=')[0].TrimEnd();
         return head;
     }
 

@@ -1,0 +1,5 @@
+module Desk
+state { names: [u8; 4] }
+fn clear(names: &[u8]) { names[0] = 0 else { return } }
+// says N011 placeholder
+tick { let all = names[..] clear(names = &all) }

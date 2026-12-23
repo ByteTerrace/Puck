@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -61,6 +62,22 @@ public static class Files {
         return found;
     }
 
+    /// <summary>Returns those of <paramref name="sources"/> that <paramref name="module"/> needs with its own: what declares a module that they name in their code, and what implements it.</summary>
+    internal static List<Source> Needed(List<Source> sources, string module) {
+        var implements = sources.ToDictionary(s => s, s => Regex.Matches(s.Text, @"(?m)^(?:raw )?module \w+ implements (\w+)").Select(m => m.Groups[1].Value).ToList());
+        var declaring = sources.SelectMany(s => Named.GetValue(s, Names).Where(n => !n.Import).Select(n => n.Name).Concat(implements[s]).Select(n => (Name: n, s))).ToLookup(n => n.Name, n => n.s, StringComparer.Ordinal);
+        var (found, wanted) = (new HashSet<Source>(), new Queue<string>([module]));
+        while (wanted.TryDequeue(out var name)) {
+            foreach (var s in declaring[name].Where(found.Add)) {
+                // An input can name a module without an import, and some are needed without a name in the text.
+                using var scanned = Front.Scan(s, new Diagnostics());
+                foreach (var t in scanned.Tokens) if (t.Kind == TokenKind.Name && s.Slice(t.Span) is var word && declaring.Contains(word)) wanted.Enqueue(word);
+                foreach (var next in Named.GetValue(s, Names).Where(n => n.Import)) wanted.Enqueue(next.Name);
+            }
+        }
+        return [.. sources.Where(found.Contains)];
+    }
+
     /// <summary>Returns a source with the standard modules that it needs.</summary>
     internal static List<Source> Complete(Source source) {
         Source Standard(string file) => Read(Programs.Standard!, file);
@@ -97,16 +114,17 @@ public static class Files {
 
     internal static Source Decoded(string root, string file, byte[] bytes) {
         var path = Path.GetRelativePath(root, file).Replace('\\', '/');
+        var shown = Source.ToOpen(file);
         var units = new char[bytes.Length];
         var status = System.Text.Unicode.Utf8.ToUtf16(bytes, units, out var used, out var count, replaceInvalidSequences: false, isFinalBlock: true);
         var start = count > 0 && units[0] == '\uFEFF' ? 1 : 0;
-        Source.CheckLength(path, count - start);
+        Source.CheckLength(shown, count - start);
         var text = new string(units, start, count - start);
         if (status != System.Buffers.OperationStatus.Done) {
             var (line, column) = new Source(path, text).Position(text.Length);
-            throw new Refusal("L007", $"{path}:{line}:{column}: invalid UTF-8 at byte {used + 1}");
+            throw new Refusal("L007", $"{shown}:{line}:{column}: invalid UTF-8 at byte {used + 1}");
         }
-        return new Source(path, text) { Standard = Programs.IsStandard(file) };
+        return new Source(path, text) { Standard = Programs.IsStandard(file), File = file };
     }
 
     /// <summary>Writes missing objects by digest (default <c>o/</c>, <c>spec/channel.md §4</c>), then optionally publishes plan hashes under <c>w/</c>. Each rename is atomic separately.</summary>

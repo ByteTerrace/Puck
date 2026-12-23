@@ -938,17 +938,14 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
 /// §2, §3).
 export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
   let h = stack(Sha256.Hasher)
-  h.begin()
   h.update("puck.simplan.v1\0")
   let kind = p.bytes[8..16] else { return }
   h.update(kind)
   h.update(p.simulation)
   h.finish(simulated)
-  h.begin()
   h.update("puck.present.v1\0")
   h.update(p.presentation)
   h.finish(present)
-  h.begin()
   h.update("puck.arena.v1\0")
   let blocks = p.blocks
   let words = stack([u8; 8])

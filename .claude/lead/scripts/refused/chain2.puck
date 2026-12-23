@@ -15,8 +15,6 @@ fn a4(n: u32) -> u32 { let x: u32 = mu(n) else mu(n) else { return 3 } return x 
 
 fn a5(n: u32) -> S { let x = ms(n) else ms(n) else { return S(a = 1, b = 2) } return x }
 
-fn a6(n: u32) -> u32 { if let x = mu(n) else mu(n) { return x } return 4 }
-
 fn a7(n: u32) -> u32 { let x = mu(n) else mu(n) return x }
 
 fn a8(n: u32) -> u32 { let x = mu(n) else 3 else { return 3 } return x }

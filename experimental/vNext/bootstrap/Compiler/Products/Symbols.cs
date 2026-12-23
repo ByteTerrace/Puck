@@ -16,8 +16,8 @@ public sealed partial class ReferencePages {
         public ModuleProduct? Product { get; set; }
         public ModuleSymbol? Symbol => Product?.Symbol;
         public X64.MachineCode? Machine { get; set; }
-        /// <summary>What is decided about the long loops of the module's tick, worked out when it is asked for.</summary>
-        public Lazy<IReadOnlyList<Splitting.Decision>>? Loops { get; set; }
+        /// <summary><see cref="Product"/> with the places in its code as its source stands. In the build cache they can be those before an edit of a comment.</summary>
+        public ModuleProduct? Placed => field ??= Product is { } p ? p with { Pir = Lowering.Lower(p.Symbol!) } : null;
         /// <summary>All resolved references in this module, including locals.</summary>
         public HashSet<Reference> Notes { get; } = [];
         /// <summary>Outgoing and incoming cross-item references across loaded programs.</summary>
@@ -35,7 +35,11 @@ public sealed partial class ReferencePages {
     readonly List<Compiled> compiled = [];
     readonly List<Syntax> tops = [];
 
-    /// <summary>Leaves out the machine code and the way to the long loops, which hold all products of each program.</summary>
+    /// <summary>The syntax of each file that <see cref="Open"/> read, in the order in which a check reads them.</summary>
+    Dictionary<string, Tree> Trees => field ??= loaded.SelectMany(l => l.OrderBy(s => !s.Standard).ThenBy(s => s.Path, StringComparer.Ordinal)).DistinctBy(s => s.Path)
+        .AsParallel().AsOrdered().Select(s => (s.Path, Tree: Front.Parse(s, new Diagnostics()))).ToDictionary(t => t.Path, t => t.Tree, StringComparer.Ordinal);
+
+    /// <summary>Leaves out the machine code, which holds all products of each program.</summary>
     bool NamesOnly { get; init; }
 
     /// <summary>Checks without making machine code, which the pages then lack, for an edit that asks only what names mean.</summary>
@@ -60,7 +64,7 @@ public sealed partial class ReferencePages {
         var all = programs.Select(paths => Files.Find(paths, ReadOnce)).ToList();
         var root = Files.Root([.. files.Keys]);
         foreach (var (path, source) in files) {
-            files[path] = new Source(Relative(root, path), source.Text) { Standard = source.Standard };
+            files[path] = new Source(Relative(root, path), source.Text) { Standard = source.Standard, File = path };
         }
         loaded = [.. all.Select(program => program.Select(f => files[f]).ToList())];
         return root;
@@ -72,13 +76,17 @@ public sealed partial class ReferencePages {
         return Load();
     }
 
-    /// <summary>Checks the programs that <see cref="Open"/> read.</summary>
-    IReadOnlyList<Diagnostic> Load() {
+    /// <summary>Checks the programs that <see cref="Open"/> read, or only <paramref name="parts"/> of them.</summary>
+    /// <param name="users">The files whose references are wanted, or null for all.</param>
+    IReadOnlyList<Diagnostic> Load(IReadOnlyList<List<Source>>? parts = null, HashSet<string>? users = null) {
         var trees = new List<Tree>();
         var links = new List<(Syntax Top, Reference Name)>();
         IReadOnlyDictionary<string, ModuleInterface?> faces = new Dictionary<string, ModuleInterface?>();
+        var beyond = session.Beyond;
         session = new Session(Shelf, Pieces) {
             Uncoded = Uncoded,
+            // A link can lead out of the part of a program that is checked.
+            Beyond = name => pages.Values.FirstOrDefault(p => p.Name == name)?.Syntax.Tree.Source ?? beyond(name),
             CheckedTree = (tree, known) => {
                 trees.Add(tree);
                 faces = known;
@@ -89,7 +97,7 @@ public sealed partial class ReferencePages {
         var later = new HashSet<(Page Page, Reference Name)>();
         // Worlds and nodes have no page, but their comments link too.
         var worlds = new Dictionary<(string File, string Name), Page>();
-        foreach (var sources in loaded) {
+        foreach (var sources in parts ?? loaded) {
             trees.Clear();
             links.Clear();
             var c = session.Check(sources);
@@ -97,7 +105,8 @@ public sealed partial class ReferencePages {
             if (Uncoded) compiled.Add(c);
             var names = new Dictionary<string, List<Page>>(StringComparer.Ordinal);
             var told = new List<(Page Page, Reference Name)>();
-            Read(trees, c, faces, names, told);
+            Read(trees, c, faces, names, told, users);
+            foreach (var page in names.Values.SelectMany(p => p)) page.Imports.UnionWith((page.Product?.Imports ?? []).SelectMany(i => names.GetValueOrDefault(i) ?? []));
             foreach (var (top, name) in links) {
                 var key = (top.Tree.Source.Path, Checker.NameOf(top, 1)!);
                 var page = pages.GetValueOrDefault(key) ?? (worlds.TryGetValue(key, out var world) ? world : worlds[key] = new Page(key.Path, top));
@@ -114,7 +123,7 @@ public sealed partial class ReferencePages {
     }
 
     void Read(List<Tree> trees, Compiled c, IReadOnlyDictionary<string, ModuleInterface?> faces, Dictionary<string, List<Page>> names,
-        List<(Page, Reference)> told) {
+        List<(Page, Reference)> told, HashSet<string>? users) {
         foreach (var top in trees.SelectMany(t => t.Root.Nodes)) {
             tops.Add(top);
             if (top.Kind is SyntaxKind.Module or SyntaxKind.Interface) {
@@ -129,9 +138,8 @@ public sealed partial class ReferencePages {
                     var known = page.Product is { } first && first.BuildKey == product.BuildKey && first.ExamplesAsked.SequenceEqual(product.ExamplesAsked) && page.Notes.Count > 0;
                     page.Product ??= product;
                     if (!NamesOnly && !Uncoded) page.Machine ??= c.Modules[page.Name].Machine;
-                    if (!NamesOnly && !Uncoded) page.Loops ??= new(() => Builder.Loops(c.Modules[page.Name], c.Modules));
                     // A module of the library is in many programs and has the same references in each.
-                    if (!known) {
+                    if (!known && users?.Contains(page.File) != false) {
                         page.Notes.UnionWith(session.NamesOf(product).Select(r => r.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal) ? r with { Name = r.Name[..^FunctionSymbol.Float.Length] } : r).ToHashSet());
                     }
                     told.AddRange(page.Notes.Where(r => r.Module != "local").Select(r => (page, r)));

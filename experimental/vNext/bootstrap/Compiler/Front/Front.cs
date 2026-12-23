@@ -421,7 +421,7 @@ public static unsafe partial class Front {
         }
     }
 
-    /// <summary>The fingerprint of <paramref name="arena"/>, by <c>src/std/hashing/fingerprints.puck</c>.</summary>
+    /// <summary>The fingerprint of <paramref name="arena"/>, by <c>src/std/fingerprints.puck</c>.</summary>
     static Fingerprint Fingerprinted(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena) {
         if (Entered("fingerprint") == 0) throw Older("front.puck");
         Span<byte> to = stackalloc byte[Fingerprint.Size];

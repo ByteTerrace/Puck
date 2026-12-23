@@ -145,11 +145,11 @@ Cylinders.shortest_exit                            44.5                152.5
 Cylinders.shortest_exit usual                      13.3                148.9  jumps 0.79 0.21 0.50 0.14 0.86 0.00 1.00, none 0.79
 Fingerprints.begin                                 141.3 + 21.9 each   141.3 + 21.9 each
 Fingerprints.begin by the worlds                   24.0                141.3 + 21.9 each  1.00 a tick
+Fingerprints.of_state                              86518.8 at 100 each  86518.8 at 100 each
+Fingerprints.page_count                            0.6                 0.6
+Fingerprints.page_count by the worlds              0.6                 0.6  2.01 a tick
 Fingerprints.page_of                               1.2                 1.2
 Fingerprints.page_of by the worlds                 1.2                 1.2  1.78 a tick
-Fingerprints.pages                                 0.6                 0.6
-Fingerprints.pages by the worlds                   0.6                 0.6  2.01 a tick
-Fingerprints.state                                 86518.8 at 100 each  86518.8 at 100 each
 Flocks.add usual                                   2.9                 2.9
 Flocks.agent usual                                 1298.3              no limit known  jumps 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.01 0.00 1.00 0.51 0.19 0.81 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.35 0.65 0.83 0.96 0.00 0.14 0.86 0.86 1.00 1.00 0.16 0.84 1.00 0.00 0.51 0.49 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.20 0.00 0.80 0.00 0.67 0.00 1.00 0.70 0.11, none 0.00, turns 16.0 16.0 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.2
 Flocks.blend                                       385.7               931.1
@@ -326,8 +326,8 @@ Noise.value for fixed64                            20.9                20.9
 Noise.value3 for fixed64                           52.3                52.3
 Noise.value_and_gradient for fixed64               22.1                22.1
 Noise.value_and_gradient3 for fixed64              53.3                53.3
-P384.check_signature                               18.0                18.0
 P384.on_curve                                      302.2               302.2
+P384.signature_form                                18.0                18.0
 P384.verify                                        661626.0 + 588.4 each  661626.0 + 588.4 each
 Pages.commit                                       2.4                 2.4
 Pages.decommit                                     3.5                 3.5
@@ -451,15 +451,10 @@ Segments.shortest_exit_from_box                    103.3               318.2
 Segments.shortest_exit_from_box usual              19.5                318.9  jumps 0.78 0.22 0.02 0.98 1.00 1.00 0.06 0.94 0.83 0.17 0.63 0.37 0.71 0.29 0.58 0.42 0.74 0.26 0.62 0.38 0.70 0.30, none 0.79, turns 2.9
 Sha256.begin                                       2.1                 2.1
 Sha256.begin by the worlds                         2.1                 2.1  1.01 a tick
-Sha256.compress                                    62.9 + 194.3 each   62.9 + 194.3 each
-Sha256.compress by the worlds                      36.8                62.9 + 194.3 each  7.05 a tick
-Sha256.compress_sha_ni                             4.4 + 36.9 each     4.4 + 36.9 each
-Sha256.compress_sha_ni by the worlds               36.4                4.4 + 36.9 each  7.05 a tick
-Sha256.compress_software                           2.5 + 194.2 each    2.5 + 194.2 each
 Sha256.finish                                      344.9 + 194.4 each  344.9 + 194.4 each
 Sha256.finish by the worlds                        48.3                344.9 + 194.4 each  1.01 a tick
 Sha256.hash                                        730.2 + 387.7 each  730.2 + 387.7 each
-Sha256.hash_in_software                            83.7 + 386.8 each   83.7 + 386.8 each
+Sha256.hash_software                               83.7 + 386.8 each   83.7 + 386.8 each
 Sha256.update                                      332.0 + 194.4 each  332.0 + 194.4 each
 Sha256.update by the worlds                        45.0                332.0 + 194.4 each  8.07 a tick
 Sha384.begin                                       2.4                 2.4
@@ -521,7 +516,7 @@ Transforms.point_to_local usual pointing           24.1                25.3  jum
 Transforms.point_to_parent                         23.5                24.7
 Transforms.point_to_parent by the worlds           23.5                24.7  1.95 a tick
 Transforms.point_to_parent usual attached          23.5                24.7  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00
-Trials.fnv                                         1.1                 1.1
+Trials.fnv_word                                    1.1                 1.1
 Trials.splitmix64                                  4.9                 4.9
 Utf16.from_utf8                                    3.1 + 11.7 each     3.1 + 11.7 each
 Utf16.to_utf8                                      2.8 + 14.6 each     2.8 + 14.6 each
@@ -590,14 +585,14 @@ Wholes.power_of_two                                5.7 + 0.6 each      5.7 + 0.6
 Wholes.smaller                                     10.7 + 2.0 each     10.7 + 2.0 each
 Wholes.subtract                                    32.1 + 7.4 each     32.1 + 7.4 each
 Wholes.value                                       4.4                 4.4
-Xxh3.begin                                         2.1                 2.1
-Xxh3.begin by the worlds                           2.1                 2.1  1.00 a tick
-Xxh3.finish                                        24.9 + 3.5 each     24.9 + 3.5 each
-Xxh3.finish by the worlds                          17.7                24.9 + 3.5 each  1.00 a tick
-Xxh3.hash                                          27.3 + 3.5 each     27.3 + 3.5 each
-Xxh3.hash by the worlds                            81.0                27.3 + 3.5 each  1.83 a tick
-Xxh3.update                                        23.9 + 4.7 each     23.9 + 4.7 each
-Xxh3.update by the worlds                          4.9                 23.9 + 4.7 each  6.79 a tick
+Xxh128.begin                                       2.1                 2.1
+Xxh128.begin by the worlds                         2.1                 2.1  1.00 a tick
+Xxh128.finish                                      24.9 + 3.5 each     24.9 + 3.5 each
+Xxh128.finish by the worlds                        17.7                24.9 + 3.5 each  1.00 a tick
+Xxh128.hash                                        27.3 + 3.5 each     27.3 + 3.5 each
+Xxh128.hash by the worlds                          81.0                27.3 + 3.5 each  1.83 a tick
+Xxh128.update                                      23.9 + 4.7 each     23.9 + 4.7 each
+Xxh128.update by the worlds                        4.9                 23.9 + 4.7 each  6.79 a tick
 world boats                                        28.7                182.4
 world cells                                        1923.8              10176.9
 world court                                        63.9                287.4

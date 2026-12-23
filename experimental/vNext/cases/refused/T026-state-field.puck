@@ -1,0 +1,6 @@
+module Desk
+struct Visit { at: u32 = 0 }
+state { last: Visit }
+fn mark(visit: &Visit) { visit.at = 1 }
+// says T026 placeholder
+tick { mark(visit = &last) }
