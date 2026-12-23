@@ -75,6 +75,7 @@ import Pages
 import Opens
 import Passes
 import Shading
+import Snapshots
 import Pir
 import Places
 import Reasons
@@ -233,6 +234,16 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     let done = c.functions.get(k) else { break }
     for called in c.calls_of(done.calls) {
       if called < functions and (c.functions.get(called) else done).several != nowhere { is_asked(&c, called) }
+    }
+  }
+  if Snapshots.repack(&c) {
+    for k in 0..functions {
+      let one = c.functions.get(k) else { break }
+      let drawing = c.graphics.get(one.of_pass) else { continue }
+      let row = &c.module.functions.items[k] else { break }
+      if not drawing.repacked or row.regions.count == 0 { continue }
+      row = Pir.Function(name = row.name)
+      body(&c, k, &to)
     }
   }
   others(&c, functions, &to)
@@ -731,11 +742,8 @@ positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
 positional fn play(c: &Checking.Checking, node: u32) {
   let what = c.meaning(c.name("State"))
   if what.means == .later { c.stop(what.why, node) }
-  if c.kind(node) == .Tick {
-    // Scripts go on in it, and it hands over what the passes show.
-    if c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
-    if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.snapshot_layout, node) }
-  }
+  // Scripts run in the tick. The frame program copies the fields for the passes separately.
+  if c.kind(node) == .Tick and c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
   let bare = Records.said(&c, c.plain(.ptr))
   let lent = Types.Type(form = .reference, of = c.state)
   let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
@@ -785,6 +793,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   Rounds.begin(&c)
   if own.stage != .none {
+    Snapshots.prepare(&c, own.of_pass)
     let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
     if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
   }

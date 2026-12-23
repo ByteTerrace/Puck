@@ -1,0 +1,215 @@
+/// PIR for a leaf of a snapshot. Word addresses in the frame, byte distances in the state.
+/// Keep the arithmetic in the order of Lowering.ShownAs (spec/frame.md §3 and spec/arithmetic.md).
+module Sampling
+import Bounds
+import Checking
+import Kinds
+import Pir
+import Shading
+
+const nowhere: u32 = Pir.nowhere
+
+positional fn scalar(c: &Checking.Checking, op: Pir.Op, a: u32, kind: Kinds.Kind, label: [u8]) -> u32 {
+  return c.draft.put(Pir.Step(op = op), [a], Pir.single(kind = kind), Bounds.full(kind), c.name(label))
+}
+
+positional fn two(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32, kind: Kinds.Kind) -> u32 {
+  let cut = not kind.is_float() and (op == .add or op == .multiply or op == .shift_left)
+  let row = Pir.Step(op = op, mode = if cut then .wrap else .proved)
+  return c.draft.put(row, [a, b], Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+}
+
+positional fn word(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  if b == 0 and op != .bits_and { return a }
+  return two(&c, op, a, c.draft.constant(.u32, b, c.labels.c), .u32)
+}
+
+/// Evaluate the index at the binding but form the byte address where each member is read (Lowering.Placed).
+export positional fn placed(c: &Checking.Checking, base: Checking.Sample) -> Checking.Sample {
+  if base.stride == 0 { return base }
+  var one = base
+  let at = one.index
+  let nth = if c.draft.code.type(at).kind == .u32 then at else scalar(&c, .wrap, at, .u32, "i")
+  let bytes = word(&c, .multiply, nth, one.stride)
+  one.past = if one.past == nowhere then bytes else two(&c, .add, one.past, bytes, .u32)
+  one.stride = 0
+  return one
+}
+
+positional fn pushed(c: &Checking.Checking, name: [u8], kind: Kinds.Kind) -> u32 {
+  let label = c.name(name)
+  let step = Pir.Step(op = .push, symbol = c.symbol(c.name("frame")), member = c.symbol(label))
+  return c.draft.put(step, [], Pir.single(kind = kind), Bounds.full(kind), label)
+}
+
+positional fn address(c: &Checking.Checking, name: [u8], at: u32, past: u32) -> u32 {
+  let start = pushed(&c, name, .u32)
+  if past == nowhere { return word(&c, .add, start, at / 4) }
+  let bytes = word(&c, .add, past, at)
+  return two(&c, .add, start, word(&c, .shift_right, bytes, 2), .u32)
+}
+
+positional fn load_word(c: &Checking.Checking, at: u32) -> u32 {
+  return c.draft.put(Pir.Step(op = .shown), [at], Pir.single(kind = .u32), Bounds.full(.u32), c.name("word"))
+}
+
+positional fn signed(c: &Checking.Checking, low: u32) -> u32 { return scalar(&c, .wrap, low, .i32, "t") }
+positional fn real(c: &Checking.Checking, n: u32) -> u32 { return scalar(&c, .convert, n, .float32, "t") }
+
+// The exponent of a normal power of two in binary32 is biased by 127.
+positional fn scale(c: &Checking.Checking, a: u32, exponent: i32 in -62..=16) -> u32 {
+  let by = c.draft.constant(.float32, u32(exponent + 127) << 23, c.labels.c)
+  return two(&c, .multiply, a, by, .float32)
+}
+
+// Add the two pieces of the whole part before adding the fraction. Otherwise a small negative loses its low bits.
+positional fn metres(c: &Checking.Checking, low: u32, high: u32) -> u32 {
+  let upper = scale(&c, real(&c, signed(&c, high)), 16)
+  let lower = real(&c, word(&c, .shift_right, low, 16))
+  let whole = two(&c, .add, upper, lower, .float32)
+  let fraction = scale(&c, real(&c, word(&c, .bits_and, low, 65535)), -16)
+  return two(&c, .add, whole, fraction, .float32)
+}
+
+// `latest` keeps all 64 bits, including the low bits of a coordinate.
+positional fn exact(c: &Checking.Checking, kind: Kinds.Kind, low: u32, high: u32) -> u32 {
+  let lo = scalar(&c, .convert, low, .u64, "convert")
+  let hi = scalar(&c, .convert, high, .u64, "convert")
+  let top = two(&c, .shift_left, hi, c.draft.constant(.u64, 32, c.labels.c), .u64)
+  let bits = two(&c, .bits_or, lo, top, .u64)
+  if kind == .u64 { return bits }
+  let n = scalar(&c, .wrap, bits, .i64, "convert")
+  return if kind == .i64 then n else scalar(&c, .raw, n, kind, "convert")
+}
+
+positional fn narrow(c: &Checking.Checking, kind: Kinds.Kind, at: u32, past: u32, low: u32) -> u32 {
+  var bits = low
+  if past == nowhere {
+    bits = word(&c, .shift_right, low, at % 4 * 8)
+  } else {
+    let place = word(&c, .add, past, at)
+    let shift = word(&c, .bits_and, word(&c, .shift_left, place, 3), 31)
+    let by = c.draft.prove(shift, Bounds.between(0, 31), true, nowhere)
+    bits = two(&c, .shift_right, low, by, .u32)
+  }
+  if kind == .bool {
+    let byte = word(&c, .bits_and, bits, 255)
+    return two(&c, .unequal, byte, c.draft.constant(.u32, 0, c.labels.c), .bool)
+  }
+  let left: u32 = if kind.bytes() == 1 then 24 else 16
+  if not kind.is_signed() { return word(&c, .bits_and, bits, greatest(u32) >> left) }
+  let up = signed(&c, word(&c, .shift_left, bits, left))
+  return two(&c, .shift_right, up, c.draft.constant(.i32, left, c.labels.c), .i32)
+}
+
+// Subtract words with a borrow. For coordinates only, clamp the high word on signed overflow (ShownAs.Apart).
+struct Pair { low: u32 high: u32 }
+
+positional fn words(c: &Checking.Checking, name: [u8], at: u32, past: u32) -> Pair {
+  let start = address(&c, name, at, past)
+  let low = load_word(&c, start)
+  return Pair(low = low, high = load_word(&c, word(&c, .add, start, 1)))
+}
+
+positional fn minus(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  let op = Pir.Step(op = .subtract, mode = .wrap)
+  return c.draft.put(op, [a, b], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t)
+}
+
+positional fn choose(c: &Checking.Checking, test: u32, yes: u32, no: u32, kind: Kinds.Kind) -> u32 {
+  return c.draft.put(Pir.Step(op = .select), [test, yes, no], Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+}
+
+positional fn less(c: &Checking.Checking, a: Pair, b: Pair) -> Pair {
+  let borrow = c.draft.put(Pir.Step(op = .less), [a.low, b.low], Pir.single(kind = .bool), Bounds.full(.bool), c.name("borrow"))
+  let rest = minus(&c, a.high, b.high)
+  let one = c.draft.constant(.u32, 1, c.labels.c)
+  let zero = c.draft.constant(.u32, 0, c.labels.c)
+  let take = choose(&c, borrow, one, zero, .u32)
+  let low = minus(&c, a.low, b.low)
+  return Pair(low = low, high = minus(&c, rest, take))
+}
+
+positional fn apart(c: &Checking.Checking, a: Pair, b: Pair) -> u32 {
+  let diff = less(&c, a, b)
+  let opposite = two(&c, .bits_xor, a.high, b.high, .u32)
+  let changed = two(&c, .bits_xor, a.high, diff.high, .u32)
+  let sign = signed(&c, two(&c, .bits_and, opposite, changed, .u32))
+  let zero = c.draft.constant(.i32, 0, c.labels.c)
+  let overflow = c.draft.put(Pir.Step(op = .less), [sign, zero], Pir.single(kind = .bool), Bounds.full(.bool), c.name("past"))
+  let top = signed(&c, a.high)
+  let negative = two(&c, .shift_right, top, c.draft.constant(.i32, 31, c.labels.c), .i32)
+  let end = word(&c, .bits_xor, scalar(&c, .wrap, negative, .u32, "t"), greatest(i32))
+  return metres(&c, diff.low, choose(&c, overflow, end, diff.high, .u32))
+}
+
+// A unit64 is in turns with 62 places. Centering the low word about zero keeps small negative directions.
+positional fn turns(c: &Checking.Checking, a: Pair) -> u32 {
+  let high = real(&c, signed(&c, a.high))
+  let carry = real(&c, word(&c, .shift_right, a.low, 31))
+  let first = scale(&c, two(&c, .add, high, carry, .float32), -30)
+  let rest = scale(&c, real(&c, signed(&c, a.low)), -62)
+  return two(&c, .add, first, rest, .float32)
+}
+
+// Wrap to the shorter arc. At the tie, go up from a negative start.
+positional fn way(c: &Checking.Checking, one: Checking.Sample, at: u32, before: u32) -> u32 {
+  let a = words(&c, "now", at, one.past)
+  let b = words(&c, "before", at, one.past)
+  let delta = turns(&c, less(&c, a, b))
+  let negative = two(&c, .less, before, c.draft.constant(.float32, 0, c.labels.c), .bool)
+  let tie = two(&c, .at_most, delta, c.draft.constant(.float32, 0xC0000000, c.labels.c), .bool)
+  let up = two(&c, .bits_and, negative, tie, .bool)
+  let two_turns = c.draft.constant(.float32, 0x40000000, c.labels.c)
+  return c.draft.put(Pir.Step(op = .select), [up, two_turns, delta], Pir.single(kind = .float32), Bounds.any, c.name("way"))
+}
+
+positional fn from(c: &Checking.Checking, one: Checking.Sample, name: [u8], at: u32, kind: Kinds.Kind) -> u32 {
+  let start = address(&c, name, at, one.past)
+  let low = load_word(&c, start)
+  if kind.bytes() < 4 { return narrow(&c, kind, at, one.past, low) }
+  if kind.bytes() == 8 {
+    let high = load_word(&c, word(&c, .add, start, 1))
+    if one.when == .latest { return exact(&c, kind, low, high) }
+    let both = Pair(low = low, high = high)
+    if kind == .unit64 { return turns(&c, both) }
+    if one.less == nowhere { return metres(&c, low, high) }
+    let other = c.samples.get(one.less) else { c.no_room() return nowhere }
+    return apart(&c, both, words(&c, name, sat(other.offset + sat(at - one.offset)), other.past))
+  }
+  if kind == .fixed32 { return scale(&c, real(&c, signed(&c, low)), -16) }
+  return if kind == .i32 then signed(&c, low) else low
+}
+
+positional fn lane(c: &Checking.Checking, one: Checking.Sample, at: u32, kind: Kinds.Kind) -> u32 {
+  if one.when != .between or not kind.is_fixed() {
+    return from(&c, one, if one.when == .before then "before" else "now", at, kind)
+  }
+  let now = if kind == .unit64 then nowhere else from(&c, one, "now", at, kind)
+  let before = from(&c, one, "before", at, kind)
+  let delta = if now == nowhere then way(&c, one, at, before) else two(&c, .subtract, now, before, .float32)
+  let way = two(&c, .multiply, delta, pushed(&c, "between", .float32), .float32)
+  return two(&c, .add, before, way, .float32)
+}
+
+/// Convert each lane independently. Integer reads keep the declared bounds of the field.
+export positional fn read(c: &Checking.Checking, one: Checking.Sample, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  let stored = c.row(one.type).is
+  if stored.kind == .float32 {
+    c.stop(.snapshot_type, node)
+    return Checking.Found()
+  }
+  let _ = Shading.require_frame(&c, node)
+  let count = clamp(stored.lanes, 1, 4)
+  let values = stack([u32; 4])
+  for k in 0..count {
+    let at = sat(one.offset + k * stored.kind.bytes())
+    values[k] = lane(&c, one, at, stored.kind)
+  }
+  let type = Pir.vector(kind = kind, lanes = u8(count))
+  let range = if kind == .float32 then Bounds.any else c.limits(one.type)
+  let made = if count == 1 then values[0]
+      else c.draft.put(Pir.Step(op = .vector), values[0..count], type, range, c.name("shown"))
+  if let known = &c.draft.about.items[made] { known.range = range }
+  return Shading.read(&c, made)
+}
