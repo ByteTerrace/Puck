@@ -34,20 +34,12 @@ positional fn is_it(c: &Checking.Checking, type: u32, name: u32) -> bool {
   return is.form == .record and c.text(is.name) == c.names.text(name) and c.text(is.home) == ""
 }
 
-// Whether [type] is what the state, or a struct, has for a script, also for that of another module.
-positional fn is_script(c: &Checking.Checking, type: u32) -> bool {
-  let is = c.row(type).is
-  let name = c.text(is.name)
-  let from = sat(length(name) - length(Scripts.suffix))
-  return is.form == .record and name[from..] == Scripts.suffix
-}
-
 positional fn waits(c: &Checking.Checking, type: u32) -> bool { return nested_waits(&c, type) else true }
 
 positional fn nested_waits(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
   let is_row = is.form == .array or is.form == .population
-  return is_script(&c, type)
+  return Scripts.is_any(&c, type)
       or (is_row and waits(&c, is.of))
       or any(for part in c.members(type) { waits(&c, part.type) })
       or any(for part in c.variants(type) where part.type != 0 { waits(&c, part.type) })
@@ -65,8 +57,8 @@ positional fn nested_members(c: &Checking.Checking, type: u32) -> bool depth Che
       or any(for part in c.members(type) { has_waiting_members(&c, part.type) })
 }
 
-/// Refuses the field [node] of the state if its [type] holds a struct with scripts of another module, whose code goes on
-/// in the state of that module alone.
+/// Refuses the field [node] of the state if its [type] holds a struct with scripts of another module, whose code goes
+/// on in the state of that module alone.
 export positional fn refuse_foreign(c: &Checking.Checking, type: u32, node: u32) {
   let one = foreign_in(&c, type)
   if one != 0 { TellScripts.foreign(&c, one, node) }
@@ -79,7 +71,7 @@ positional fn nested_foreign(c: &Checking.Checking, type: u32) -> u32 depth Chec
   let is = c.row(type).is
   if is.form == .array or is.form == .population { return foreign_in(&c, is.of) }
   if is.form == .record and c.text(is.home) != "" {
-    if any(for part in c.members(type) { is_script(&c, part.type) }) { return type }
+    if any(for part in c.members(type) { Scripts.is_any(&c, part.type) }) { return type }
   }
   for part in c.members(type) {
     let one = foreign_in(&c, part.type)

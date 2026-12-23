@@ -2040,15 +2040,22 @@ export positional fn script(c: &Checking.Checking, node: u32) {
     if nth == Scripts.begins {
       take_over(&c, own, g.held)
       mark(&c)
-      block(&c, block)
+      // Its start proved what the `where` says. Only code that was changed since can say something else, and then the
+      // script does not begin.
+      let is_so = Claims.asked(&c, own.claims, own.takes, node)
+      if is_so == nowhere {
+        begun(&c, own, block)
+      } else {
+        let right = begin(&c)
+        begun(&c, own, block)
+        let yes = finish(&c, right, nothing)
+        let wrong = begin(&c)
+        rest(&c)
+        meet(&c, is_so, nothing, yes, finish(&c, wrong, nothing), .learnt)
+      }
     } else {
       goes_on(&c, block, g) else { c.stop(.deep_statements, node) }
-    }
-    if c.goes_on() and not c.dead {
-      if own.gives.type != 0 { TellResults.result(&c, node) }
-      let guard = enter(&c, nothing)
-      stand(&c, c.number(.u64, 0, c.draft.here()), Scripts.idle, Checking.Found(), Checking.Found())
-      leave_it(&c, guard)
+      over(&c, own)
     }
     c.forget(meanings)
     if not c.goes_on() { return }
@@ -2057,6 +2064,27 @@ export positional fn script(c: &Checking.Checking, node: u32) {
     meet(&c, is_here, nothing, yes, finish(&c, other, nothing), .learnt)
   }
   for at in block..max(block, c.tree.node(block).next) { if c.kind(at) == .Block { is_reached(&c, at) } }
+}
+
+// Runs the script [own] from the start of its [block] on.
+positional fn begun(c: &Checking.Checking, own: Checking.Script, block: u32) {
+  Claims.take(&c, own.claims, own.takes, own.node)
+  block(&c, block)
+  over(&c, own)
+}
+
+// Has the script [own] end where something gets to the end of its block.
+positional fn over(c: &Checking.Checking, own: Checking.Script) {
+  if not c.goes_on() or c.dead { return }
+  if own.gives.type != 0 { TellResults.result(&c, own.node) }
+  let guard = enter(&c, Pir.Span(at = c.merged.count))
+  rest(&c)
+  leave_it(&c, guard)
+}
+
+// Has the script that is checked run no more.
+positional fn rest(c: &Checking.Checking) {
+  stand(&c, c.number(.u64, 0, c.draft.here()), Scripts.idle, Checking.Found(), Checking.Found())
 }
 
 // Stops the checker if something gets to a statement of the block [node] and nothing to the one behind it.

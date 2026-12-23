@@ -14,6 +14,7 @@ module Stands
 import Asks
 import Bounds
 import Checking
+import Clauses
 import Expressions
 import Handed
 import Kinds
@@ -332,9 +333,7 @@ export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
     let at = wrap(own.scope.at + k)
     let one = c.scopes.get(at) else Checking.Scoped()
     // A variable of a struct that nobody keeps says nothing here, and may be of the one that this is a member of.
-    let is_idle = one.sort == .variable
-        and c.kind(c.part(one.node, 0)) == .NamedType
-        and not is_held(&c, own, at)
+    let is_idle = one.sort == .variable and c.kind(c.part(one.node, 0)) == .NamedType and not is_held(&c, own, at)
     let type = if is_idle then 0 else type_of(&c, own, one)
     if let row = &c.scopes.items[at] { row.type = type }
   }
@@ -407,7 +406,12 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
         one = c.after(part, one)
       }
     } else if c.kind(part) == .Fact {
-      c.stop(if own.is_exported then .function_that_another_world_can_ask_for else .what_scripts_go_on_in, part)
+      if own.is_exported { c.stop(.function_that_another_world_can_ask_for, part) }
+      own.takes.count = sat(c.params.count - own.takes.at)
+      let asks = stack(Checking.Function)
+      asks = Checking.Function(name = own.name, node = own.node, params = own.takes, outside = "", claims = own.claims)
+      Clauses.read(&c, &asks, part)
+      own.claims = asks.claims
     } else if c.kind(part) != .Block {
       own.gives = Expressions.said(&c, part)
     }

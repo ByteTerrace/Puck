@@ -250,6 +250,17 @@ export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
   return type != 0 and any(for one in c.scripts.used() { one.type == type })
 }
 
+/// Whether [type] is what a state or a struct has for a script, also that of another module.
+export positional fn is_any(c: &Checking.Checking, type: u32) -> bool { return called_by(&c, type) != "" }
+
+// The name of the script for which a state or a struct has [type], or nothing.
+positional fn called_by(c: &Checking.Checking, type: u32) -> [u8] {
+  let is = c.row(type).is
+  let name = c.text(is.name)
+  let end = sat(length(name) - length(suffix))
+  return if is.form == .record and name[end..] == suffix then name[0..end] else ""
+}
+
 /// The number of the script [name] of the module, or [Pir.nowhere].
 export positional fn numbered(c: &Checking.Checking, name: [u8]) -> u32 {
   if name == "" { return nowhere }
@@ -290,11 +301,17 @@ export positional fn is_named(c: &Checking.Checking, node: u32) -> bool {
   return c.state != 0 and Leads.led(&c, Leads.before(&c, base)) == c.state
 }
 
+/// The same in a pass, where `ride` of a struct goes by its name alone.
+export positional fn is_shown(c: &Checking.Checking, node: u32) -> bool {
+  let own = if c.kind(node) == .Select then numbered(&c, Records.selected(&c, node)) else nowhere
+  return (c.scripts.get(own) else Checking.Script()).of != 0 or is_named(&c, node)
+}
+
 /// The script that a call starts or stops. In an example either is a statement, with no condition to check.
 export positional fn called(c: &Checking.Checking, node: u32) -> u32 {
   let callee = c.first(node)
   let stops = c.kind(callee) == .Select and Records.selected(&c, callee) == "stop"
-  if stops and is_named(&c, c.first(callee)) { return c.first(callee) }
+  if stops { return if is_named(&c, c.first(callee)) then c.first(callee) else nowhere }
   return if is_named(&c, callee) then callee else nowhere
 }
 
@@ -308,8 +325,25 @@ positional fn within(there: Checking.Found, bytes: u32, type: u32) -> Checking.F
   return own
 }
 
-/// The number of the place at which the script of the field [there] stands.
+// The member [name] of the script [there] in a struct that is no place but a copy.
+positional fn copied(c: &Checking.Checking, there: Checking.Found, name: [u8]) -> Checking.Found {
+  let own = Records.member(&c, there.type, name) else { return Checking.Found() }
+  return Records.part(&c, there, own)
+}
+
+// The tick at which the script [there] goes on, of a field or of a copy.
+positional fn next(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
+  if there.gives == .parts { return copied(&c, there, "due") }
+  return Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
+}
+
+/// The number of the place at which the script [there] stands, of a field or of a copy.
 export positional fn stands(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
+  if there.gives == .parts {
+    let own = copied(&c, there, "at")
+    if Payloads.is_one(&c, own.type) { return Payloads.tag(&c, own) }
+    return c.value(Operators.held(&c, Records.leaf(&c, own, 0)).value, c.plain(.u8), c.draft.here())
+  }
   return Places.read(&c, within(there, at, c.plain(.u8)), c.draft.here())
 }
 
@@ -401,23 +435,26 @@ export positional fn clock(c: &Checking.Checking) -> Checking.Found {
   return c.value(value, c.plain(.u64), c.draft.here())
 }
 
-/// What the member [name] of the script of the field [there] gives, which [node] asks.
+/// What the member [name] of the script [there] gives, of a field or of a copy, which [node] asks.
 export positional fn asked(c: &Checking.Checking, there: Checking.Found, name: [u8], node: u32) -> Checking.Found {
   if name == "running" { return is_running(&c, there) }
   if name == answer {
-    var last = Places.member(&c, there, answer)
+    if there.gives == .parts and Records.member(&c, there.type, answer) != none { return copied(&c, there, answer) }
+    var last = if there.gives == .place then Places.member(&c, there, answer) else Checking.Found()
     // Only what the script returns is written there.
     last.writes = false
     if last.gives == .place { return last }
   }
   if name != "ticks_left" { TellNames.missing_script_member(&c, node, name) }
-  if not c.plays and not c.is_test_run() {
+  if c.goes_on() and numbered(&c, called_by(&c, there.type)) == nowhere {
+    TellNames.ticks_left_in_function(&c, node)
+  } else if not c.plays and not c.is_test_run() {
     let own = c.functions.get(c.function) else Checking.Function(outside = "")
     if own.stage != .none { let _ = TellEffects.field(&c, node) } else { TellNames.ticks_left_in_function(&c, node) }
   }
   if not c.goes_on() { return Checking.Found() }
   let now = clock(&c)
-  let when = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
+  let when = next(&c, there)
   // One that is due already waits no longer.
   let last = Operators.work(&c, Operators.Made(op = .greatest, range = Bounds.full(.u64)), when, now)
   let less = Operators.Made(op = .subtract, mode = .wrap, range = Bounds.full(.u64))

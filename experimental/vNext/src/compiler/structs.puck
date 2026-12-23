@@ -126,7 +126,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   let others = wrap(wrap(opens.count + says) + wrap(gone + (if own.lanes == 0 then 0 else 1)))
   let said = if is_bare then 0 else sat(c.count(own.node) - others)
-  let parts: &[Types.Part] = c.kept.zeros(u64(said) + (if is_state then Scripts.members(&c) else Scripts.count_of(&c, own.name)))
+  let parts: &[Types.Part] = c.kept.zeros(u64(said)
+      + (if is_state then Scripts.members(&c) else Scripts.count_of(&c, own.name)))
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if k >= said {

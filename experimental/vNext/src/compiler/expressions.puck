@@ -309,6 +309,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   }
   if what.means == .input and c.plays { return port(&c, what.at) }
   if what.means == .computed { return TellEffects.stage(&c, node) }
+  if what.means == .later and what.hides == .field { return TellScripts.no_value(&c, node) }
   if what.means == .later { return never(&c, what.why, node) }
   if what.means == .field or what.means == .input {
     return if Shading.stage(&c) != .none then TellEffects.field(&c, node) else TellNames.field_or_input(&c, node, what)
@@ -2240,12 +2241,24 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   if not starts and c.count(c.part(node, 1)) != 0 { return never(&c, .as_many_values_as_it_takes, node) }
   if not c.goes_on() { return held }
   let there = located_for(&c, script, Checking.Want(is_base = true))
-  // In a copy of a struct.
-  if there.gives != .place { c.stop(.what_scripts_go_on_in, node) }
+  if there.gives != .place { in_copy(&c, script, own, starts, node) }
   if not c.goes_on() { return Checking.Found() }
   Scripts.set(&c, there, starts, held)
   c.kept.push(&c.sets, Checking.Set(by = c.function, script = Scripts.numbered(&c, name), node = node))
   return Checking.Found()
+}
+
+// Refuses the call [node], which starts or stops the script [own] of a struct that [script] names and that lies nowhere.
+positional fn in_copy(c: &Checking.Checking, script: u32, own: Checking.Script, starts: bool, node: u32) {
+  var at = script
+  while c.kind(at) == .Select or c.kind(at) == .Element bound nowhere { at = c.part(at, 0) }
+  let what = if c.kind(at) == .Name then c.meant(at) else Checking.Meaning()
+  let local = c.locals.get(what.at) else Checking.Local()
+  if what.means != .local or not local.changes {
+    TellScripts.copied(&c, own, at, starts, node)
+  } else {
+    c.stop(.what_scripts_go_on_in, node)
+  }
 }
 
 // What a start keeps of [all], the values that it gives the script [own], each with its name.
@@ -2267,6 +2280,14 @@ positional fn given_to(c: &Checking.Checking, own: Checking.Script, all: u32, no
   }
   c.cuts = outer
   if own.takes.count == 0 { return Checking.Found() }
+  if own.claims.count > 0 {
+    let values = c.args.count
+    for k in first..max(first, c.given.count) {
+      let _ = Records.values(&c, c.given.get(k) else Checking.Found(), false)
+    }
+    Claims.ask(&c, Claims.Of(claims = own.claims, params = own.takes, from = values, end = c.args.count), node)
+    c.args.count = min(c.args.count, values)
+  }
   let from = c.parts.count
   for k in first..max(first, c.given.count) { Records.add(&c, c.given.get(k) else Checking.Found()) }
   c.given.count = min(c.given.count, first)
@@ -3508,7 +3529,8 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   let name = Records.selected(&c, callee)
   let what = Leads.of(&c, type, name)
   if what.means == .later {
-    return if what.why == .test_that_calls_it then TellNames.not_value_function(&c, node, callee, own, type)
+    return if what.why == .test_that_calls_it or what.hides == .field
+        then TellNames.not_value_function(&c, node, callee, own, type)
         else never(&c, what.why, node)
   }
   var at = what.at
@@ -4319,8 +4341,8 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if found.gives == .place and Peopled.is_one(&c, found.type) {
     return if name == "count" then Peopled.count(&c, found, node) else never(&c, .function_that_a_population_has, node)
   }
-  if Scripts.is_one(&c, found.type) {
-    if found.gives == .place { return Scripts.asked(&c, found, name, node) }
+  if Scripts.is_any(&c, found.type) {
+    if found.gives == .place or found.gives == .parts { return Scripts.asked(&c, found, name, node) }
     return never(&c, .what_scripts_go_on_in, node)
   }
   if found.gives == .place {
@@ -4337,7 +4359,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     return TellNames.missing_member(&c, found.type, name, node)
   }
   if Tied.names(&c, found.type, name) { Tied.tell(&c, found) }
-  return Records.part(&c, found, own)
+  return unscripted(&c, Records.part(&c, found, own), want, node)
 }
 
 // The place [found], which [node] names. Of a script nothing but a member of it, or a call, can be asked by now.
@@ -4347,7 +4369,7 @@ positional fn unscripted(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  if want.is_base or not Scripts.is_one(&c, found.type) { return found }
+  if want.is_base or not Scripts.is_any(&c, found.type) { return found }
   return TellTypes.script_value(&c, node)
 }
 

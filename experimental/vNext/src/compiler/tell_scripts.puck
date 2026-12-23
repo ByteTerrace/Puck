@@ -32,7 +32,8 @@ export positional fn not_in_array(c: &Checking.Checking, own: Checking.Script, f
     .T026,
     at.start,
     at.end,
-    if is_place then "`{a}` has script `{b}` and must lie in an array\nnote: In an enum or an optional value it could go while its script runs.\nhelp: Hold the structs themselves, and say in a member which of them are there."
+    if is_place
+        then "`{a}` has script `{b}` and must lie in an array\nnote: In an enum or an optional value it could go while its script runs.\nhelp: Hold the structs themselves, and say in a member which of them are there."
         else "`{a}` has script `{b}` and must lie in an array\nnote: A script goes on in the place where its struct lies.\nhelp: Declare an array of one.",
     c.names.text(own.of),
     c.names.text(own.name),
@@ -120,6 +121,43 @@ export positional fn without_struct(
   return Checking.Found()
 }
 
+/// Tells `N011` if the call [node] starts or stops the script [own] of [whose], which is a copy of a struct.
+export positional fn copied(c: &Checking.Checking, own: Checking.Script, whose: u32, starts: bool, node: u32) {
+  if not c.fault(node) { return }
+  let callee = c.first(node)
+  let at = Telling.span(&c.tree, if starts then callee else c.first(callee))
+  let whole = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let copy = Telling.span(&c.tree, whose)
+  b.c = c.names.text(own.of)
+  b.tell(
+    .N011,
+    at.start,
+    at.end,
+    if starts
+        then "Cannot start `{a}` of `{b}`, which is a copy\nnote: A script goes on where its `{c}` lies in the state.\nhelp: Take a reference with `&`, or name the place itself, as in `cars[i].{a}(...)`."
+        else "Cannot stop `{a}` of `{b}`, which is a copy\nnote: A script goes on where its `{c}` lies in the state.\nhelp: Take a reference with `&`, or name the place itself, as in `cars[i].{a}.stop()`.",
+    c.names.text(own.name),
+    c.tree.tokens.source[copy.start..max(copy.start, copy.end)] else "",
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}
+
+/// Tells `N008` if the name [node] of a script of a struct stands where a value is asked.
+export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .N008,
+    at.start,
+    at.end,
+    "Expected a value, but `{a}` is a script\nhelp: Name the struct whose script is meant, as in `cars[i].{a}.running`.\nplaceholder: 0",
+    c.word(node, 0),
+    "",
+  )
+  return Checking.Found()
+}
+
 /// Tells `E005` if the draw [node] in the script [own] of a struct could give two structs the same word: it says its
 /// index itself, or there are too many of the structs.
 export positional fn draw(c: &Checking.Checking, own: Checking.Script, says_index: bool, node: u32) -> Checking.Found {
@@ -131,7 +169,8 @@ export positional fn draw(c: &Checking.Checking, own: Checking.Script, says_inde
     .E005,
     at.start,
     at.end,
-    if says_index then "A script of `{a}` draws with `random_at`\nnote: The scripts of two `{a}` would take the same word at the same index.\nhelp: Write `next_random`, which gives each its own words."
+    if says_index
+        then "A script of `{a}` draws with `random_at`\nnote: The scripts of two `{a}` would take the same word at the same index.\nhelp: Write `next_random`, which gives each its own words."
         else "Script `{b}` runs for {number} structs, too many for `next_random`\nnote: Each of them has 65536 draws of its own in a tick, and a source has 2^32.\nhelp: Draw in `tick`, and pass the word to the script.",
     c.names.text(own.of),
     c.names.text(own.name),

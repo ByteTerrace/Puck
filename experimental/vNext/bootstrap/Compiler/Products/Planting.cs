@@ -456,8 +456,8 @@ static partial class Planting {
 
         static bool Writes(Ty t) => t is Ty.Ref or Ty.View { Writes: true };
 
-        /// <summary>Whether inputs for a function can be drawn and its answers compared.</summary>
-        public static bool Runs(FunctionSymbol f) => f.Parameters.Count > 0 && f.Parameters.All(p => Edges.Draws(p.Type))
+        /// <summary>Whether inputs for a function can be drawn and its answers compared. The code of a script also takes the state and the tick, which no parameter says.</summary>
+        public static bool Runs(FunctionSymbol f) => !f.Steps && f.Parameters.Count > 0 && f.Parameters.All(p => Edges.Draws(p.Type))
             && (f.Result == Ty.None ? f.Parameters.Any(p => Writes(p.Type)) : f.Result is not Ty.Ref && Edges.Draws(Held(f.Result)));
 
         /// <summary>The view that an optional one holds, whose registers say by the length that it is not there; else the type itself.</summary>
