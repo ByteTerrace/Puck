@@ -171,9 +171,9 @@ redeclaration of a port.
 4. At its next instant the asker accepts a matching decision (`decided == asked`)
    with a result if required. Copy the number to `answered` and clear `waits`.
 
-[Keep a row](../src/node/scheduler.puck) until delivery and while its seat
-holds a player. If that place asks again while the player remains, detach
-the first row and assign another. Prefer a free row, then a departed
+[Keep a row](../src/node/scheduler.puck) until delivery and while a player
+occupies that row's seat place. If the same port place asks again while
+the player remains, detach the row and assign another. Prefer a free row, then a departed
 world's row, then any releasable row. Clear its contents on reassignment.
 Record the choice in the input.
 
@@ -223,10 +223,11 @@ SHA-256(tag("puck.keyed.v1") ‖ key)
 The first question starts the world. Later questions with the same key
 reach it even after it answers. The asker keeps no route.
 
-The [scheduler](../src/node/scheduler.puck) counts quiet ticks since the
-last question or player activity. Once the [delay](lang.md#ports) expires,
-the world stops ticking unless it awaits an answer. Sleeping too soon could
-lose its row and repeat the question. A save can mark it asleep only once
+The [scheduler](../src/node/scheduler.puck) resets the quiet count on each
+incoming question and every tick with a seated player. After the
+[delay](lang.md#ports) the world stops ticking unless it awaits an answer.
+Sleeping too soon could lose its row and repeat the question.
+A save can mark it asleep only once
 it has no children or recording buffer. After saving, the
 node can release its memory and table entry. Launch skips sleeping worlds.
 
@@ -337,15 +338,17 @@ mark = 256 × moves + 1 + slot, or zero for a place without a player
 
 Increment `moves` on assignment. After transfer or rollback, two worlds
 can claim one player. The larger mark wins. Clear the other in its next
-input. If neither claims the player, repeat initial assignment using the
-last known move count.
+input. If no world claims the player, repeat initial assignment with
+`moves` one above the last known count.
 
 ### Players who go over
 
 `seat pads from enter` reserves one destination place `pads[who]` per asker.
 
-1. A question at port place `i` carries the player at the matching seat
-   place, if any. The seat must have the same record type and place count.
+1. An asking world without a seat of the destination record type brings
+   nobody. Otherwise at least one such seat must match the port's place
+   count. A question at place `i` carries the player, if any, at place `i`
+   of the first matching seat.
    The earliest open question at that place takes precedence.
 2. From the next tick until delivery, the asking world sees the device
    at rest. A connected device supplies zeros. An absent device gives `none`.

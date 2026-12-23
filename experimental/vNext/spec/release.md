@@ -229,9 +229,10 @@ across worlds. The first tick to modify an uncopied page must copy it first.
 5. Reclaim eligible saves as described below.
 
 Before reading the index at launch and after the final save, finish
-`round` under `lock`. Replay entries unless the index has a higher number,
-sync and remove `round`. This recovers interrupted saves. If `round` itself
-is damaged, log `REL17`, discard it and use the surviving index entries.
+`round` under `lock`. Before replay, sync `round` and its rename.
+Replay each entry unless the index has a higher number. Sync the index,
+then remove `round`. If `round` itself is damaged, log `REL17`, discard
+it and use the surviving index entries.
 They may describe different instants.
 
 A failed save leaves play running. Warn once until success. The save
