@@ -73,10 +73,10 @@ export enum Reason: u16 {
   division_that_fits = 42
   divisor_other_than_zero = 43
   draw_count = 362
-  draw_from_the_source = 402
-  draw_in_a_block = 408
-  draw_of_a_tick = 403
-  draw_that_may_not_run = 409
+  draw_from_the_source = 410
+  draw_in_a_block = 416
+  draw_of_a_tick = 411
+  draw_that_may_not_run = 417
   elements_of_other_values = 44
   elements_that_a_constant_can_hold = 45
   elements_that_a_view_can_have = 46
@@ -126,8 +126,8 @@ export enum Reason: u16 {
   in_a_stage = 366
   in_other_places = 72
   index_of_0_or_more = 73
-  index_of_a_timeless_draw = 405
-  index_of_its_own = 407
+  index_of_a_timeless_draw = 413
+  index_of_its_own = 415
   index_within_its_view = 74
   input_that_a_test_gives = 401
   isqrt_of_other_values = 75
@@ -208,7 +208,7 @@ export enum Reason: u16 {
   one_thing_to_make_room_for = 126
   one_value_without_a_name = 127
   one_variant_that_holds_a_value = 128
-  one_way_to_draw = 406
+  one_way_to_draw = 414
   open_type_that_stays = 306
   operand_without_a_value = 129
   operands_of_one_type = 130
@@ -250,7 +250,7 @@ export enum Reason: u16 {
   snapshot_type = 369
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
-  source_of_the_module = 404
+  source_of_the_module = 412
   stack_of_begun_values = 156
   stack_of_other_values = 157
   stage_binding = 363
