@@ -11,7 +11,7 @@ Fixups hold a signed 32-bit distance from the end of the instruction to code,
 constants, data or an import slot. The image must stay below `2^31 − 1 − 4096` bytes.
 
 Bind one 8-byte slot per distinct import before entry. Library, symbol and
-version use printable ASCII without spaces. PE ignores library name case
+optional version use printable ASCII without spaces. PE ignores library name case
 and versions. ELF requires one library and version per symbol.
 
 List functions in code order with offsets, sizes, names, Windows unwind data

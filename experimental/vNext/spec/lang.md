@@ -413,7 +413,7 @@ result range. Prove its required facts (`T046`).
 Blocks can run repeatedly or never, in any order. Check limits inside.
 If a block writes a captured variable, the call must stand alone (`T036`).
 Afterwards the checker uses the variable's declared range.
-In a tick, the C# checker also reports
+In `begin`, `tick` or a `script`, the C# checker also reports
 `T036` for a call that passes both `&state` and a block,
 [even if the block never uses state](../cases/missing/state-and-block.puck).
 Read structs with arrays in place and pass indices for views.

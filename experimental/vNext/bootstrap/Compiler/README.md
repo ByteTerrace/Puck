@@ -40,8 +40,8 @@ An instruction annotation matches a value among constants the function or
 its callees read. It cannot establish which constant supplied the bits.
 
 `puckc find` matches the left side of a [rule](../../src/compiler/rules.puck)
-before inlining. It allows commutation and equal constants (`a`–`k`).
-It does no algebraic simplification.
+before inlining. Repeated letters match equal values. `a`–`k` match only
+constants. It allows commutation but does no algebraic simplification.
 
 ## What a function is like
 
