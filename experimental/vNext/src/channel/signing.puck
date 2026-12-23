@@ -1,0 +1,268 @@
+/// Has Microsoft's SignTool sign programs for Windows, and asks Windows whether it trusts one (`spec/release.md` §5).
+/// The module is raw because Windows takes addresses.
+raw module Signing
+import Lists
+import Os
+import Papers
+import Pe
+import Shell
+import Texts
+import Utf16
+import Views
+
+/// What the settings file says. An empty text is a setting that is not there.
+export struct Settings {
+  tool: [u8] = ""
+  library: [u8] = ""
+  metadata: [u8] = ""
+  thumbprint: [u8] = ""
+  certificate: [u8] = ""
+  timestamp: [u8] = ""
+}
+
+positional fn bad(path: [u8], why: [u8], what: [u8]) -> bool {
+  Shell.warn("puck-channel: REL29 signing settings `")
+  Shell.warn(path)
+  Shell.warn("`: ")
+  Shell.warn(why)
+  Shell.warn(what)
+  Shell.warn("\n")
+  return false
+}
+
+// The settings that are paths, from the folder of the settings file on.
+const files: [[u8]] = ["tool", "library", "metadata", "certificate"]
+
+/// Reads the settings in the file at [path] to [to]. Returns `false` once it said what is wrong with them.
+export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
+  let text = m.read(path) else { return bad(path, "the file cannot be read", "") }
+  let r = stack(Texts.Cursor)
+  r.rest = text
+  var has_title = false
+  while length(r.rest) > 0 bound 65536 {
+    var line = r.rest
+    let end = Views.find_index(items = line, predicate = (c) { c == '\n' }) else wrap(u32(length(line)))
+    line = line[0..end] else ""
+    let _ = r.read_bytes(min(length(r.rest), u64(end) + 1))
+    if (line[sat(length(line) - 1)] else 0) == '\r' { line = line[0..sat(length(line) - 1)] }
+    if line == "" or (line[0] else 0) == '#' { continue }
+    if not has_title {
+      if line != "puck-signing 1" { return bad(path, "the first line has to be `puck-signing 1`", "") }
+      has_title = true
+      continue
+    }
+    let words = stack(Texts.Cursor)
+    words.rest = line
+    let key = words.read_until(' ') else { return bad(path, "a line without a value: ", line) }
+    let value = expanded(&m, words.rest)
+    if any(for c in value { c == '%' }) { return bad(path, "an unknown variable: ", line) }
+    let is_known = key == "tool"
+        or key == "library"
+        or key == "metadata"
+        or key == "thumbprint"
+        or key == "certificate"
+        or key == "timestamp"
+    if not is_known { return bad(path, "an unknown setting: ", line) }
+    if to.of(key) != "" { return bad(path, "a setting is there twice: ", line) }
+    to.set(key, value)
+  }
+  if to.tool == "" { return bad(path, "`tool`, the path of `signtool.exe`, is missing", "") }
+  if (to.library == "") != (to.metadata == "") { return bad(path, "`library` and `metadata` belong together", "") }
+  let signers = (if to.library != "" then 1 else 0)
+      + (if to.thumbprint != "" then 1 else 0)
+      + (if to.certificate != "" then 1 else 0)
+  if signers != 1 { return bad(path, "one of `library`, `thumbprint` and `certificate` has to say who signs", "") }
+  let is_print = length(to.thumbprint) == 40
+      and Texts.parse_hexadecimal(text = to.thumbprint[0..20] else "") != none
+      and Texts.parse_hexadecimal(text = to.thumbprint[20..40] else "") != none
+  if to.thumbprint != "" and not is_print { return bad(path, "`thumbprint` has to have 40 hex digits", "") }
+  // The certificates of Artifact Signing last three days, and only a time stamp makes a signature last longer.
+  if to.timestamp == "" and to.certificate == "" { return bad(path, "`timestamp` is missing", "") }
+  for key in files {
+    let named = to.of(key)
+    if named == "" { continue }
+    let folder = Shell.folder_of(m.whole(path))
+    let full = m.whole(if Shell.is_whole(named) then named else m.joined(m.joined(folder, "/"), named))
+    if not Shell.is_file(full) { return bad(path, "there is no file ", full) }
+    to.set(key, full)
+  }
+  return true
+}
+
+positional fn of(s: &Settings, key: [u8]) -> [u8] {
+  return if key == "tool" then s.tool
+      else if key == "library" then s.library
+      else if key == "metadata" then s.metadata
+      else if key == "thumbprint" then s.thumbprint
+      else if key == "certificate" then s.certificate
+      else s.timestamp
+}
+
+positional fn set(s: &Settings, key: [u8], value: [u8]) {
+  if key == "tool" { s.tool = value }
+  if key == "library" { s.library = value }
+  if key == "metadata" { s.metadata = value }
+  if key == "thumbprint" { s.thumbprint = value }
+  if key == "certificate" { s.certificate = value }
+  if key == "timestamp" { s.timestamp = value }
+}
+
+// [text] with the values of the variables that it names as `%NAME%`. An unknown one stays as it is.
+positional fn expanded(m: &Shell.Shell, text: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor)
+  r.rest = text
+  while true bound 1024 {
+    let before = r.read_until('%') else { break }
+    m.room.push_all(&to, before)
+    let rest = r.rest
+    let name = r.read_until('%') else {
+      m.room.push_all(&to, "%")
+      r.rest = rest
+      break
+    }
+    let value = m.variable(name)
+    if value == "" {
+      m.room.push_all(&to, "%")
+      m.room.push_all(&to, name)
+      m.room.push_all(&to, "%")
+    } else {
+      m.room.push_all(&to, value)
+    }
+  }
+  m.room.push_all(&to, r.rest)
+  return to.used()
+}
+
+// A path for a file with [end] that nobody else has.
+positional fn draft(m: &Shell.Shell, end: [u8]) -> [u8] {
+  let own = m.variable("TEMP")
+  let folder = if own != "" then own else "/tmp"
+  let name = stack([u8; 16])
+  let _ = Os.random(to = name)
+  return m.whole(m.joined(m.joined(folder, "/puck-sign-"), m.joined(Papers.hex(&m, name), end)))
+}
+
+// The path with the NUL that the system wants.
+positional fn ended(m: &Shell.Shell, path: [u8]) -> ptr { return address(m.joined(path, "\0")) }
+
+/// Signs [program], which is called [name] in messages. Returns `none` once it said why it cannot.
+export positional fn sign(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings) -> [u8]? {
+  let path = draft(&m, ".exe")
+  let said = draft(&m, ".log")
+  let made = signed(&m, name, program, &by, path, said) else ""
+  Shell.remove(path)
+  Shell.remove(said)
+  if made == "" { return none }
+  return made
+}
+
+positional fn signed(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings, path: [u8], said: [u8]) -> [u8]? {
+  if not m.write(path, program, true) { return failed(name, "cannot write the program to sign", "") }
+  let words = stack(Lists.List(u8))
+  put_word(&m, &words, "sign")
+  put_word(&m, &words, "/v")
+  put_word(&m, &words, "/fd")
+  put_word(&m, &words, "SHA256")
+  if by.timestamp != "" {
+    put_word(&m, &words, "/tr")
+    put_word(&m, &words, by.timestamp)
+    put_word(&m, &words, "/td")
+    put_word(&m, &words, "SHA256")
+  }
+  if by.library != "" {
+    put_word(&m, &words, "/dlib")
+    put_word(&m, &words, by.library)
+    put_word(&m, &words, "/dmdf")
+    put_word(&m, &words, by.metadata)
+  } else {
+    put_word(&m, &words, if by.thumbprint != "" then "/sha1" else "/f")
+    put_word(&m, &words, if by.thumbprint != "" then by.thumbprint else by.certificate)
+  }
+  put_word(&m, &words, path)
+  let log = Os.open_new(path = ended(&m, said))
+  if log == 0 { return failed(name, "cannot write what SignTool says", "") }
+  let code = Os.run_program_into(path = ended(&m, by.tool), arguments = words.used(), to = log) else greatest(u32)
+  Os.close(file = log)
+  // Also 2 is a failure: SignTool warns with it that there is no time stamp.
+  if code != 0 { return failed(name, "REL28 SignTool failed and said:\n", m.read(said) else "") }
+  let now = m.read(path) else { return failed(name, "the signed program is gone", "") }
+  let told = stack(Texts.Writer)
+  let bare = Pe.stamp(file = now, version = "", text = "", from = &m.room.arena.source, told = &told) else {
+    return failed(name, "REL28 SignTool made another program", "")
+  }
+  if not Pe.is_signed(file = now) or bare != program { return failed(name, "REL28 SignTool made another program", "") }
+  let status = trust(&m, path)
+  if status != 0 {
+    let code_bytes = stack([u8; 4])
+    store(u32, code_bytes, bswap(status))
+    return failed(name, "REL27 Windows does not trust the signature: 0x", Papers.hex(&m, code_bytes))
+  }
+  return now
+}
+
+positional fn put_word(m: &Shell.Shell, to: &Lists.List(u8), word: [u8]) {
+  m.room.push_all(&to, word)
+  m.room.push(&to, 0)
+}
+
+positional fn failed(name: [u8], why: [u8], more: [u8]) -> [u8]? {
+  Shell.warn("puck-channel: ")
+  Shell.warn(name)
+  Shell.warn(": ")
+  Shell.warn(why)
+  Shell.warn(more)
+  Shell.warn("\n")
+  return none
+}
+
+/// Whether Windows trusts [program].
+export positional fn is_trusted(m: &Shell.Shell, program: [u8]) -> bool {
+  let path = draft(&m, ".exe")
+  let is_good = m.write(path, program, true) and trust(&m, path) == 0
+  Shell.remove(path)
+  return is_good
+}
+
+foreign c { fn verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
+
+// WINTRUST_ACTION_GENERIC_VERIFY_V2, 00AAC56B-CD44-11d0-8CC2-00C04FC295EE.
+const generic: [u8; 16] = [0x6B, 0xC5, 0xAA, 0, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0, 0xC0, 0x4F, 0xC2, 0x95, 0xEE]
+
+struct TrustFile { bytes: u64 path: ptr more: [u64; 2] }
+struct TrustData {
+  bytes: u64
+  callbacks: [u64; 2]
+  ui: u32
+  revocation: u32
+  choice: u32
+  file: ptr
+  action: u32
+  more: [u64; 4]
+}
+
+// What Windows says of the program at [path], and 0 if it trusts it: it asks no person and checks the revocation of the
+// whole chain.
+positional fn trust(m: &Shell.Shell, path: [u8]) -> u32 {
+  let nothing: u32 = 0x800B0001      // TRUST_E_PROVIDER_UNKNOWN
+  if Os.system != "win" { return nothing }
+  let verify = Os.symbol(library = "wintrust.dll", name = "WinVerifyTrust")
+  if verify == null { return nothing }
+  let units: &[u16] = m.room.zeros(length(path) + 1)
+  let _ = Utf16.from_utf8(text = path, to = &units) else { return nothing }
+  let file = stack(TrustFile)
+  file.bytes = 32
+  file.path = address(units)
+  let data = stack(TrustData)
+  data.bytes = size(TrustData)
+  data.ui = 2                        // WTD_UI_NONE
+  data.revocation = 1                // WTD_REVOKE_WHOLECHAIN
+  data.choice = 1                    // WTD_CHOICE_FILE
+  data.file = address(file)
+  data.action = 1                    // WTD_STATEACTION_VERIFY
+  let nobody = null - 1
+  let status = verify_trust(at = verify, window = nobody, action = address(generic), data = address(data))
+  data.action = 2                    // WTD_STATEACTION_CLOSE
+  let _ = verify_trust(at = verify, window = nobody, action = address(generic), data = address(data))
+  return status
+}

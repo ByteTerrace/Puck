@@ -1,0 +1,260 @@
+/// Asks clang what C headers say. Each name that is wanted becomes a constant of a C++ source, and clang's LLVM IR says
+/// what it is worth. Nothing that clang makes is run, so the headers may be those of another system. The module is raw
+/// because [Os] is.
+raw module Headers
+import Lists
+import Models
+import Os
+import Phrases
+import Shell
+import Texts
+import Views
+
+// A type is one number: its shape, its bytes and its sign. A function is 1 if it takes more than it names, its result
+// and its parameters.
+const asks: [[u8]] = [
+  "namespace puck {",
+  "template<class T> constexpr long long code() {",
+  "if constexpr (__is_void(T)) return 0;",
+  "else if constexpr (__is_enum(T)) return code<__underlying_type(T)>();",
+  "else if constexpr (__is_pointer(T)) return 3080;",
+  "else if constexpr (__is_integral(T)) return 1000 + (long long)sizeof(T) * 10 + (T(-1) < T(0));",
+  "else if constexpr (__is_floating_point(T)) return 2001 + (long long)sizeof(T) * 10;",
+  "else return 4000 + (long long)sizeof(T) * 10;",
+  "}",
+  "template<int N> struct Row { long long all[N]; };",
+  "template<class F> struct Said;",
+  "template<class R, class... A, bool N> struct Said<R (*)(A...) noexcept(N)> { static constexpr Row<sizeof...(A) + 2> row = {{0, code<R>(), code<A>()...}}; };",
+  "template<class R, class... A, bool N> struct Said<R (__attribute__((noreturn)) *)(A...) noexcept(N)> : Said<R (*)(A...)> {};",
+  "template<class R, class... A, bool N> struct Said<R (*)(A..., ...) noexcept(N)> { static constexpr Row<sizeof...(A) + 2> row = {{1, code<R>(), code<A>()...}}; };",
+  "}",
+]
+
+const always: [[u8]] = [
+  "-x",
+  "c++",
+  "-std=c++17",
+  "-w",
+  "-ferror-limit=0",
+  "-fno-caret-diagnostics",
+  "-S",
+  "-emit-llvm",
+]
+
+enum Asked { function constant size place offset }
+
+struct Question { asked: Asked = .function code: [u8] = "" of: [u8] = "" path: [u8] = "" is_out: bool = false }
+
+/// The program clang and what it is called with.
+export struct Clang {
+  path: [u8]
+  options: Lists.List(Shell.Path)     /// The target and the folders of the headers.
+  folder: [u8]                        /// Where its files go.
+}
+
+positional fn ask(m: &Shell.Shell, all: &Lists.List(Question), asked: Asked, of: [u8], path: [u8], code: [[u8]]) {
+  m.room.push(&all, Question(asked = asked, of = of, path = path, code = Phrases.joined(&m, code)))
+}
+
+/// Fills [s] with what is [wanted]. The text [before] holds the `#include` lines. Returns `false` once it said what is
+/// wrong.
+export positional fn read(
+  m: &Shell.Shell,
+  clang: &Clang,
+  before: [u8],
+  wanted: &Models.Wanted,
+  s: &Models.Model,
+) -> bool {
+  let all = stack(Lists.List(Question))
+  for one in wanted.functions.used() {
+    // One of the two is refused: a name is that of a function or that of a type.
+    ask(&m, &all, .function, one.text, "", ["constexpr auto puck_@ = puck::Said<__typeof__(&", one.text, ")>::row;"])
+    ask(&m, &all, .function, one.text, "", ["constexpr auto puck_@ = puck::Said<", one.text, ">::row;"])
+  }
+  for one in wanted.constants.used() {
+    ask(&m, &all, .constant, one.text, "", ["constexpr puck::Row<1> puck_@ = {{(long long)(", one.text, ")}};"])
+  }
+  for one in wanted.records.used() {
+    ask(&m, &all, .size, one.text, "", ["constexpr puck::Row<1> puck_@ = {{(long long)sizeof(", one.text, ")}};"])
+  }
+  for one in wanted.members.used() {
+    let place = Phrases.joined(&m, ["(long long)__builtin_offsetof(", one.of, ", ", one.path, ")"])
+    ask(
+      &m,
+      &all,
+      .place,
+      one.of,
+      one.path,
+      ["constexpr puck::Row<2> puck_@ = {{", place, ", (long long)sizeof(((", one.of, "*)0)->", one.path, ")}};"],
+    )
+    // An array at the end that says no length has a place and no size.
+    ask(&m, &all, .offset, one.of, one.path, ["constexpr puck::Row<1> puck_@ = {{", place, "}};"])
+  }
+  // The first run finds what the headers do not have, and the second one leaves it out.
+  for _ in 0..2 {
+    let said = run(&m, &clang, before, all.used()) else { return false }
+    if said != "" {
+      answer(&m, &all, said, &s)
+      return true
+    }
+    if not refuse(&m, &clang, &all, before) { return false }
+  }
+  Models.told(&m, ["clang still refuses a question after those that it had refused were left out"])
+  return false
+}
+
+positional fn file(m: &Shell.Shell, clang: &Clang, name: [u8]) -> [u8] {
+  return Phrases.joined(&m, [clang.folder, "/", name])
+}
+
+// What clang makes of the questions, an empty text if it refuses them, or `none` once it is said that it does not run.
+positional fn run(m: &Shell.Shell, clang: &Clang, before: [u8], all: [Question]) -> [u8]? {
+  let code = stack(Lists.List(u8))
+  Phrases.add(&m, &code, ["#line 1 \"ask.cpp\"\n", before])
+  for line in asks { Phrases.add(&m, &code, [line, "\n"]) }
+  for i in 0..length(all) {
+    let one = all[i]
+    if not one.is_out {
+      // `extern` with a value draws a warning, which is off, and gives the constant a name that the IR keeps.
+      let at = Phrases.find(one.code, "@", 0) else 0
+      let head = one.code[0..at] else ""
+      let tail = one.code[at + 1..] else ""
+      Phrases.add(&m, &code, ["extern \"C\" { extern ", head, Phrases.decimal(&m, i), tail, " }"])
+    }
+    m.room.push(&code, '\n')
+  }
+  let source = file(&m, &clang, "ask.cpp")
+  let made = file(&m, &clang, "ask.ll")
+  let errors = file(&m, &clang, "ask.txt")
+  Shell.make_folders(source)
+  if not m.write(source, code.used(), false) {
+    Models.told(&m, ["cannot write `", source, "`"])
+    return none
+  }
+  Shell.remove(made)
+  Shell.remove(errors)
+  let words = stack(Lists.List(u8))
+  for one in always {
+    Phrases.add(&m, &words, [one, "\0"])
+  }
+  for one in clang.options.used() { Phrases.add(&m, &words, [one.text, "\0"]) }
+  Phrases.add(&m, &words, ["-o\0", made, "\0", source, "\0"])
+  let log = Os.open_new(path = address(m.joined(errors, "\0")))
+  if log == 0 {
+    Models.told(&m, ["cannot write `", errors, "`"])
+    return none
+  }
+  let end = Os.run_program_into(path = address(m.joined(clang.path, "\0")), arguments = words.used(), to = log) else {
+    Os.close(file = log)
+    Models.told(&m, ["`", clang.path, "` does not start"])
+    return none
+  }
+  Os.close(file = log)
+  return if end == 0 then (m.read(made) else "") else ""
+}
+
+// Leaves out the questions that clang has refused.
+positional fn refuse(m: &Shell.Shell, clang: &Clang, all: &Lists.List(Question), before: [u8]) -> bool {
+  let first: u64 = u64(count(for c in before where c == '\n')) + length(asks) + 1
+  let lines = stack([[u8]; 1])
+  lines[0] = m.read(file(&m, &clang, "ask.txt")) else ""
+  let errors = lines[0]
+  var refused: u32 = 0
+  while lines[0] != "" bound greatest(u32) {
+    let line = Phrases.line(lines[0], lines)
+    let r = stack(Texts.Cursor)
+    r.rest = line
+    if not r.consume_prefix("ask.cpp:") { continue }
+    let number = Phrases.next_number(&r) else { continue }
+    if not r.consume_prefix(":") or Phrases.next_number(&r) == none or not r.consume_prefix(": error: ") { continue }
+    let question = &all.items[sat(u64(number) - first)] else { continue }
+    if number < first or sat(u64(number) - first) >= all.count { continue }
+    question.is_out = true
+    sat(refused += 1)
+  }
+  if refused == 0 { Models.told(&m, ["clang refuses the headers themselves:\n", (errors[0..2000] else errors)]) }
+  return refused != 0
+}
+
+const front: [u8] = "@puck_"
+
+positional fn answer(m: &Shell.Shell, all: &Lists.List(Question), said: [u8], s: &Models.Model) {
+  let lines = stack([[u8]; 1])
+  lines[0] = said
+  while lines[0] != "" bound greatest(u32) {
+    let line = Phrases.line(lines[0], lines)
+    let r = stack(Texts.Cursor)
+    r.rest = line
+    if not r.consume_prefix(front) { continue }
+    let question = all.get(Phrases.next_number(&r) else greatest(u32)) else { continue }
+    let sign = " constant "
+    let at = Phrases.find(line, sign, 0) else { continue }
+    let row = stack(Lists.List(i128))
+    numbers(&m, line[at + length(sign)..] else "", &row)
+    take(&m, question, row.used(), &s)
+  }
+}
+
+// The numbers in `{ [2 x i64] [i64 5, i64 1080] }`. Nothing but zeros is `[2 x i64] zeroinitializer`, or without a
+// length `zeroinitializer`.
+positional fn numbers(m: &Shell.Shell, text: [u8], to: &Lists.List(i128)) {
+  let sign = "i64 "
+  var at: u64 = 0
+  while true bound greatest(u32) {
+    at = Phrases.find(text, sign, at) else { break }
+    at = sat(at + length(sign))
+    let rest = text[at..] else ""
+    let end = Views.find_index(items = rest, predicate = (c) { c != '-' and not Texts.is_digit(c = c) }) else 0
+    let number = Models.number(rest[0..end] else "") else { continue }
+    m.room.push(&to, number)
+  }
+  if to.count != 0 { return }
+  var many: u64 = 2
+  let middle = " x i64] zeroinitializer"
+  if let end = Phrases.find(text, middle, 0) {
+    let open = Views.find_index(items = text, predicate = (c) { c == '[' }) else 0
+    many = Texts.parse_u64(text = text[open + 1..end] else "") else 2
+  }
+  for _ in 0..min(many, 64) { m.room.push(&to, 0) }
+}
+
+positional fn decoded(code: i128) -> Models.Kind {
+  let whole = u32(max(min(code, 1000000000), 0))
+  let bytes = whole % 1000 / 10
+  let kind = whole / 1000
+  if kind == 0 { return Models.Kind() }
+  if kind == 1 { return Models.Kind(shape = .integer, bytes = bytes, signed = whole % 10 == 1) }
+  if kind == 2 { return Models.Kind(shape = .real, bytes = bytes, signed = true) }
+  if kind == 3 { return Models.Kind(shape = .pointer, bytes = 8) }
+  // A record can have so many bytes that they reach into the thousands.
+  return Models.Kind(shape = .record, bytes = (whole - 4000) / 10)
+}
+
+positional fn take(m: &Shell.Shell, one: Question, row: [i128], s: &Models.Model) {
+  let first = row[0] else 0
+  let offset = u32(max(min(first, greatest(i32)), 0))
+  match one.asked {
+    function {
+      let all = stack(Lists.List(Models.Parameter))
+      for i in 2..max(length(row), 2) {
+        m.room.push(&all, Models.Parameter(name = Phrases.decimal(&m, i - 2), type = decoded(row[i] else 0)))
+      }
+      m.room.push(
+        &s.functions,
+        Models.Function(name = one.of, parameters = all.used(), result = decoded(row[1] else 0), variadic = first == 1),
+      )
+    }
+    constant { m.room.push(&s.constants, Models.Constant(name = one.of, number = first)) }
+    size { m.room.push(&s.records, Models.Record(name = one.of, bytes = offset)) }
+    place {
+      let bytes = u32(max(min(row[1] else 0, greatest(i32)), 0))
+      m.room.push(&s.members, Models.Member(of = one.of, path = one.path, offset = offset, bytes = bytes))
+    }
+    offset {
+      let known = stack(Models.Member)
+      if not Models.member(&s, one.of, one.path, &known) {
+        m.room.push(&s.members, Models.Member(of = one.of, path = one.path, offset = offset))
+      }
+    }
+  }
+}

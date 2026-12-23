@@ -1,0 +1,8 @@
+puck-signing 1
+# Azure Artifact Signing (spec/release.md §5). Not in use: no account exists yet. Copy this file and metadata.json out of the
+# repository, and write the library's path here and the account, profile and region's endpoint in metadata.json.
+# Paths are from this file's directory, and %NAME% is an environment variable.
+tool %ProgramFiles(x86)%\Windows Kits\10\bin\10.0.28000.0\x64\signtool.exe
+library Azure.CodeSigning.Dlib.dll
+metadata metadata.json
+timestamp http://timestamp.acs.microsoft.com

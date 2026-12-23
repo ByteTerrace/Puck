@@ -1,0 +1,725 @@
+/// The server of a channel (`spec/channel.md`): it keeps objects, heads, builds and reports in a store on this machine
+/// and gives them over HTTP/1.1. It checks a new head as a node does, though a node checks again. Each connection has a
+/// thread, and one lock orders what changes records. The module is raw because the store and the threads are.
+raw module Serving
+import Arenas
+import Bytes
+import Cas
+import Connections
+import Http
+import Lists
+import Os
+import P384
+import Papers
+import Release
+import Sha256
+import Shell
+import Texts
+
+/// The most bytes of a manifest, an association or a report.
+export const most_text: u64 = 1 << 20
+/// The most seconds that a request can wait for news.
+export const most_wait: u64 = 25
+
+const most_object: u64 = 0xFFFFFFFF
+
+struct Server {
+  held: u32            // The lock of the records.
+  news: u32            // Counts the heads and reports that came.
+  start: ptr
+  root: [u8; P384.key_bytes]
+}
+cell server
+
+/// Serves the store, which is entered already, at [ipv4] and [port] with [root], and does not return unless it cannot.
+/// Once it listens it tells [told] the port that it got.
+export fn serve(
+  start: ptr,
+  root: [u8; P384.key_bytes],
+  ipv4: u32,
+  port: u32 in 0..=65535,
+  told: fn(port: u32),
+) -> bool {
+  let own = &Server(address(server))
+  own.start = start
+  own.root = root
+  let at = stack(16)
+  Connections.write_place(at, ipv4, port)
+  let socket = Os.listen(at = at)
+  if socket == 0 { return false }
+  told(port = bswap(load(u16, at + 2)))
+  while true unbounded {
+    let _ = Os.poll(s = socket, sends = false, milliseconds = 1000)
+    while true unbounded {
+      let one = Os.accept(s = socket)
+      if one == 0 { break }
+      if not Os.thread(start = address(converse), given = ptr(one), stack = 1 << 21) { Os.close_socket(s = one) }
+    }
+  }
+  return true
+}
+
+fn lock() {
+  let at = address(server)
+  while atomic_exchange(u32, at, 1) != 0 unbounded {
+    let _ = Os.wait_u32(at = at, expected = 1, timeout = 10000000)
+  }
+}
+
+fn unlock() {
+  atomic_exchange(u32, address(server), 0)
+  Os.wake(at = address(server), count = 1)
+}
+
+fn news() -> ptr { return address(server) + 4 }
+
+fn tell_news() {
+  atomic_add(u32, news(), 1)
+  Os.wake(at = news(), count = 0)
+}
+
+// Answers what comes over the socket [given] until the other end or this one is done.
+fn converse(given: ptr) -> u32 {
+  let c = stack(Connections.Connection)
+  c.take(u64(given))
+  var stays = true
+  while stays unbounded {
+    let m = stack(Shell.Shell)
+    if not m.open(start = Server(address(server)).start) { break }
+    stays = answer(&c, &m)
+    m.room.arena.close()
+  }
+  if c.socket != 0 { c.finish() }
+  return 0
+}
+
+// ---- Answers
+
+const plain: [u8] = "Content-Type: text/plain; charset=us-ascii\r\n"
+const octets: [u8] = "Content-Type: application/octet-stream\r\n"
+const lasting: [u8] = "Cache-Control: public, max-age=31536000, immutable\r\n"
+const closing: [u8] = "Connection: close\r\n"
+
+positional fn reason(status: u32) -> [u8] {
+  return if status == 200 then "OK"
+      else if status == 201 then "Created"
+      else if status == 204 then "No Content"
+      else if status == 206 then "Partial Content"
+      else if status == 304 then "Not Modified"
+      else if status == 400 then "Bad Request"
+      else if status == 404 then "Not Found"
+      else if status == 405 then "Method Not Allowed"
+      else if status == 409 then "Conflict"
+      else if status == 411 then "Length Required"
+      else if status == 412 then "Precondition Failed"
+      else if status == 413 then "Content Too Large"
+      else if status == 416 then "Range Not Satisfiable"
+      else if status == 422 then "Unprocessable Content"
+      else if status == 428 then "Precondition Required"
+      else if status == 431 then "Request Header Fields Too Large"
+      else if status == 501 then "Not Implemented"
+      else "Internal Server Error"
+}
+
+// What answers one request: its connection and the memory for it. The lines of the headers wait in headers.
+struct Work { c: ptr m: ptr headers: Lists.List(u8) }
+
+positional fn put(w: &Work, text: [u8]) {
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  m.room.push_all(&w.headers, text)
+}
+
+positional fn put_number(w: &Work, number: u64) {
+  Papers.put_number(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], &w.headers, number)
+}
+
+positional fn put_tag(w: &Work, name: [u8; 32]) {
+  w.put("ETag: ")
+  w.put(quoted(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], name))
+  w.put("\r\n")
+}
+
+positional fn quoted(m: &Shell.Shell, name: [u8; 32]) -> [u8] {
+  return m.joined(m.joined("\"", Papers.hex(&m, name)), "\"")
+}
+
+// Sends the first line, the headers that wait, and the length of the body unless that is none.
+positional fn send_head(w: &Work, status: u32, bytes: u64?) -> bool {
+  let to = stack(Lists.List(u8))
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  m.room.push_all(&to, "HTTP/1.1 ")
+  Papers.put_number(&m, &to, status)
+  m.room.push_all(&to, " ")
+  m.room.push_all(&to, reason(status))
+  m.room.push_all(&to, "\r\n")
+  m.room.push_all(&to, w.headers.used())
+  if let n = bytes {
+    m.room.push_all(&to, "Content-Length: ")
+    Papers.put_number(&m, &to, n)
+    m.room.push_all(&to, "\r\n")
+  }
+  m.room.push_all(&to, "\r\n")
+  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  return c.send(to.used())
+}
+
+positional fn reply(w: &Work, status: u32, body: [u8]) -> bool {
+  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  return w.send_head(status, length(body)) and c.send(body)
+}
+
+// Answers with what [first], [second] and [third] say, in one line.
+positional fn say(w: &Work, status: u32, first: [u8], second: [u8], third: [u8]) -> bool {
+  w.put(plain)
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  return w.reply(status, m.joined(m.joined(first, second), m.joined(third, "\n")))
+}
+
+// ---- Requests
+
+enum Route { nothing head object build reports one }
+
+struct Asked { route: Route key: [u8] name: [u8; 32] after: u64 number: [u8] }
+
+positional fn is_name(digits: [u8], to: &[u8; 32]) -> bool {
+  return length(digits) == 64 and Bytes.decode_hex(to = address(to), from = address(digits), count = 32)
+}
+
+positional fn route(target: [u8], to: &Asked) -> Route {
+  let r = stack(Texts.Cursor)
+  r.rest = target
+  if r.consume_prefix("/c/") {
+    to.key = r.read_until('/') else { return .nothing }
+    return if Http.is_channel(text = to.key) and r.rest == "head" then .head else .nothing
+  }
+  if r.consume_prefix("/o/") { return if is_name(r.rest, to.name) then .object else .nothing }
+  if r.consume_prefix("/d/") { return if is_name(r.rest, to.name) then .build else .nothing }
+  if not r.consume_prefix("/r/") { return .nothing }
+  to.key = r.rest
+  if let channel = r.read_until('?') {
+    to.key = channel
+    to.number = "after"
+    if not r.consume_prefix("after=") { return .nothing }
+    to.after = Texts.parse_u64(text = r.rest) else { return .nothing }
+  } else if let channel = r.read_until('/') {
+    to.key = channel
+    to.number = r.rest
+    let number = Texts.parse_u64(text = r.rest) else 0
+    return if Http.is_channel(text = channel) and number > 0 then .one else .nothing
+  }
+  return if Http.is_channel(text = to.key) then .reports else .nothing
+}
+
+// Which methods a path takes.
+positional fn methods(to: &Asked) -> [u8] {
+  return match to.route {
+    nothing, one { "GET" }
+    head, build { "GET, PUT" }
+    object { "GET, HEAD, PUT" }
+    reports { if to.number == "" then "GET, POST" else "GET" }
+  }
+}
+
+positional fn is_among(words: [u8], word: [u8]) -> bool {
+  let r = stack(Texts.Cursor)
+  r.rest = words
+  for _ in 0..8 {
+    let one = r.read_until(',') else { break }
+    if one == word { return true }
+    let _ = r.read_bytes(1)
+  }
+  return r.rest == word
+}
+
+// Reads a request and answers it. Returns whether the connection stays open.
+positional fn answer(c: &Connections.Connection, m: &Shell.Shell) -> bool {
+  let w = stack(Work)
+  w.c = address(c)
+  w.m = address(m)
+  let h = stack(Connections.Head)
+  let fault = c.read_head(&m, &h)
+  if fault == .closed or fault == .cut {
+    c.close()
+    return false
+  }
+  if fault != .none {
+    // Where this message ends is unknown, so nothing after it can be read.
+    w.put(closing)
+    let _ = match fault {
+      long { w.say(431, "CHN07 the head has more than 8192 bytes", "", "") }
+      length {
+        let status: u32 = if h.header("Transfer-Encoding") != none then 501 else 411
+        w.say(status, "CHN04 a body needs a decimal `Content-Length` and no `Transfer-Encoding`", "", "")
+      }
+      line { w.say(400, "CHN03 a header line is malformed", "", "") }
+      none, closed, cut, start { w.say(400, "CHN02 the first line is malformed", "", "") }
+    }
+    return false
+  }
+  if not h.is_request {
+    w.put(closing)
+    let _ = w.say(400, "expected a request", "", "")
+    return false
+  }
+  let stays = not h.says("Connection", "close")
+  let a = stack(Asked)
+  a.route = route(h.second, &a)
+  let count = h.length else 0
+  if a.route == .nothing or not is_among(methods(&a), h.first) {
+    if not c.pass(count) { return false }
+    if a.route == .nothing { return w.say(404, "CHN05 unknown path `", h.second, "`") and stays }
+    w.put("Allow: ")
+    w.put(methods(&a))
+    w.put("\r\n")
+    return w.say(405, "CHN06 the method `", h.first, "` is not for this path") and stays
+  }
+  let goes_on = if h.first == "GET" or h.first == "HEAD" then c.pass(count) and w.give(&a, &h)
+      else if a.route == .object then w.take_object(a.name, count)
+      else w.take_text(&a, &h, count)
+  return goes_on and stays
+}
+
+positional fn give(w: &Work, a: &Asked, h: &Connections.Head) -> bool {
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  return match a.route {
+    nothing { false }
+    head { w.give_head(a.key, &h) }
+    object { w.give_object(a.name, &h) }
+    build { w.give_record("/builds/", Papers.hex(&m, a.name), "no build has the key `") }
+    one { w.give_record(m.joined(m.joined("/reports/", a.key), "/"), a.number, "there is no report `") }
+    reports { w.give_reports(&a, &h) }
+  }
+}
+
+// ---- Papers
+
+// Reads the record at [path] in the store.
+positional fn record(m: &Shell.Shell, path: [u8]) -> [u8]? { return m.read(m.joined(Cas.root(), path)) }
+
+positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bool {
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let text = record(&m, m.joined(folder, name)) else { return w.say(404, lacks, name, "`") }
+  w.put(plain)
+  return w.reply(200, text)
+}
+
+positional fn write_record(m: &Shell.Shell, folder: [u8], name: [u8], bytes: [u8]) -> bool {
+  let path = Cas.path_of(after = m.joined(m.joined(folder, "/"), name), name = "", out = stack([u8; 1024]))
+  return Cas.make_folder(folder, "") and Cas.write_file(path = path, bytes = bytes, runs = false)
+}
+
+// A head that the store has.
+struct Kept { name: [u8; 32] text: [u8] manifest: Release.Manifest }
+
+// Reads the head of [channel], or returns false if it has none.
+positional fn head_of(m: &Shell.Shell, channel: [u8], to: &Kept) -> bool {
+  let line = record(&m, m.joined("/heads/", channel)) else { return false }
+  let digits = line[0..64] else { return false }
+  if not is_name(digits, to.name) { return false }
+  to.text = record(&m, m.joined("/objects/", digits)) else { return false }
+  return Release.manifest(text = to.text, m = &to.manifest) == .none
+}
+
+// The seconds of `Prefer: wait=N`, at most [most_wait].
+positional fn wait_of(h: &Connections.Head) -> u64 in 0..=most_wait {
+  let r = stack(Texts.Cursor)
+  r.rest = h.header("Prefer") else ""
+  while length(r.rest) > 0 bound 8192 {
+    if r.consume_prefix("wait=") {
+      var n: u64 in 0..=most_wait = 0
+      for c in r.rest {
+        if not Texts.is_digit(c = c) { break }
+        n = min(sat(sat(n * 10) + sat(c - '0')), most_wait)
+      }
+      return n
+    }
+    let _ = r.read_bytes(1)
+  }
+  return 0
+}
+
+// Waits for news after [seen] until [until]. Returns false if it is that late already.
+positional fn wait_news(seen: u32, until: u64) -> bool {
+  let now = Os.now_ns()
+  if now >= until { return false }
+  let _ = Os.wait_u32(at = news(), expected = seen, timeout = until - now)
+  return true
+}
+
+positional fn put_waited(w: &Work, seconds: u64) {
+  if seconds == 0 { return }
+  w.put("Preference-Applied: wait=")
+  w.put_number(seconds)
+  w.put("\r\n")
+}
+
+positional fn give_head(w: &Work, channel: [u8], h: &Connections.Head) -> bool {
+  let seconds = wait_of(&h)
+  let until = sat(Os.now_ns() + seconds * 1000000000)
+  let known = h.header("If-None-Match") else ""
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  while true unbounded {
+    let seen = atomic_add(u32, news(), 0)
+    let k = stack(Kept)
+    if not head_of(&m, channel, &k) { return w.say(404, "no head for the channel `", channel, "`") }
+    if known != quoted(&m, k.name) {
+      w.put_tag(k.name)
+      w.put(plain)
+      return w.reply(200, k.text)
+    }
+    if not wait_news(seen, until) {
+      w.put_tag(k.name)
+      w.put_waited(seconds)
+      return w.send_head(304, none)
+    }
+  }
+  return false
+}
+
+// ---- Objects
+
+// The bytes that the object [name] has in the store, or none if it is not there.
+positional fn size_of(name: [u8; 32]) -> u64? {
+  let file = Os.open_read(path = Cas.path_of(after = "/objects/", name = name, out = stack([u8; 1024])))
+  if file == 0 { return none }
+  let bytes = Os.file_size(file = file) else {
+    Os.close(file = file)
+    return none
+  }
+  Os.close(file = file)
+  return bytes
+}
+
+struct Range { first: u64 last: u64 }
+
+// The range of `bytes=first-last`, or none for any other: the whole is given then (RFC 9110 §14.2).
+positional fn range_of(text: [u8]) -> Range? {
+  let r = stack(Texts.Cursor)
+  r.rest = text
+  if not r.consume_prefix("bytes=") { return none }
+  let first = r.read_until('-') else { return none }
+  if length(first) == 0 or length(first) > 18 or length(r.rest) > 18 { return none }
+  if any(for c in first { not Texts.is_digit(c = c) }) or any(for c in r.rest { not Texts.is_digit(c = c) }) {
+    return none
+  }
+  let from = number_of(first)
+  let to = if length(r.rest) == 0 then greatest(u64) else number_of(r.rest)
+  if to < from { return none }
+  return Range(first = from, last = to)
+}
+
+// A number of digits that can begin with zeros.
+positional fn number_of(digits: [u8]) -> u64 {
+  var n: u64 = 0
+  for c in digits { n = sat(sat(n * 10) + sat(c - '0')) }
+  return n
+}
+
+positional fn give_object(w: &Work, name: [u8; 32], h: &Connections.Head) -> bool {
+  let file = Os.open_read(path = Cas.path_of(after = "/objects/", name = name, out = stack([u8; 1024])))
+  if file == 0 {
+    if h.first == "HEAD" { return w.reply(404, "") }
+    return w.say(404, "the store has no object `", Papers.hex(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], name), "`")
+  }
+  let is_sent = w.send_file(name, file, &h)
+  Os.close(file = file)
+  return is_sent
+}
+
+positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &Connections.Head) -> bool {
+  let bytes = Os.file_size(file = file) else { return false }
+  if h.first == "HEAD" {
+    w.put(octets)
+    return w.send_head(200, bytes)
+  }
+  var status: u32 = 200
+  var left = bytes
+  if let range = range_of(h.header("Range") else "") {
+    w.put("Content-Range: bytes ")
+    if range.first >= bytes {
+      w.put("*/")
+      w.put_number(bytes)
+      w.put("\r\n")
+      return w.reply(416, "")
+    }
+    let last = min(range.last, bytes - 1)
+    w.put_number(range.first)
+    w.put("-")
+    w.put_number(last)
+    w.put("/")
+    w.put_number(bytes)
+    w.put("\r\n")
+    if not Os.seek(file = file, at = min(range.first, 0x7FFFFFFFFFFFFFFF)) { return false }
+    status = 206
+    left = sat(sat(last - range.first) + 1)
+  }
+  w.put(octets)
+  w.put_tag(name)
+  w.put(lasting)
+  if not w.send_head(status, left) { return false }
+  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  let buffer = stack([u8; 65536])
+  while left > 0 unbounded {
+    let to = &buffer[0..min(left, length(buffer))]
+    let got = Os.read(file = file, to = &to) else { return false }
+    if got == 0 or not c.send(buffer[0..min(got, length(buffer))]) { return false }
+    sat(left -= got)
+  }
+  return true
+}
+
+positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
+  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  if count > most_object {
+    w.put(closing)
+    let _ = w.say(413, "the object has more than 4294967295 bytes", "", "")
+    return false
+  }
+  let was_there = size_of(name) != none
+  let to = stack(Cas.Writer)
+  if not to.begin() { return w.fail() }
+  var left = count
+  while left > 0 unbounded {
+    let part = c.next(left) else {
+      to.abandon()
+      c.close()
+      return false
+    }
+    if not to.part(part) {
+      to.abandon()
+      return w.fail()
+    }
+    sat(left -= length(part))
+  }
+  return match to.finish(name) {
+    good { w.reply(if was_there then 200 else 201, "") }
+    wrong { w.say(422, "the object has another hash than its path", "", "") }
+    absent, refused, cut { w.fail() }
+  }
+}
+
+// Says that the store does not work, and ends the connection.
+positional fn fail(w: &Work) -> bool {
+  Shell.warn("puck-channel: ")
+  Shell.warn(Bytes.borrow_c_string(p = Cas.failure()))
+  Shell.warn("\n")
+  w.put(closing)
+  let _ = w.say(500, "the store failed", "", "")
+  return false
+}
+
+// ---- What changes records
+
+positional fn take_text(w: &Work, a: &Asked, h: &Connections.Head, count: u64) -> bool {
+  if count > most_text {
+    w.put(closing)
+    let _ = w.say(413, "the text has more than 1048576 bytes", "", "")
+    return false
+  }
+  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  let body = c.read_body(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], count) else { return false }
+  lock()
+  let goes_on = match a.route {
+    head { w.take_head(a.key, &h, body) }
+    build { w.take_build(a.name, &h, body) }
+    nothing, object, reports, one { w.take_report(a.key, body) }
+  }
+  unlock()
+  return goes_on
+}
+
+// The hashes among those of [listed] and [signer] that the store has not, sorted and each on a line.
+positional fn missing(m: &Shell.Shell, listed: [u8], signer: [u8; 32]) -> [u8] {
+  let names = stack(Lists.List(Shell.Path))
+  if size_of(signer) == none { m.room.push(&names, Shell.Path(text = Papers.hex(&m, signer))) }
+  let r = stack(Texts.Cursor)
+  r.rest = listed
+  let line = stack(Release.Listed)
+  let name = stack([u8; 32])
+  while Release.next_listed(r = &r, to = &line) bound 1048576 {
+    if is_name(line.digits, name) and size_of(name) == none { m.room.push(&names, Shell.Path(text = line.digits)) }
+  }
+  let sorted = &names.used()
+  m.sort_paths(&sorted)
+  let to = stack(Lists.List(u8))
+  var last: [u8] = ""
+  for one in sorted {
+    if one.text == last { continue }
+    last = one.text
+    m.room.push_all(&to, one.text)
+    m.room.push_all(&to, "\n")
+  }
+  return to.used()
+}
+
+// The first hash of [listed] whose object has another size than its line says, or an empty text.
+positional fn wrong_size(listed: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor)
+  r.rest = listed
+  let line = stack(Release.Listed)
+  let name = stack([u8; 32])
+  while Release.next_listed(r = &r, to = &line) bound 1048576 {
+    if not is_name(line.digits, name) { return line.digits }
+    let bytes = size_of(name) else { return line.digits }
+    let said = Texts.parse_u64(text = line.size) else { return line.digits }
+    if bytes != said { return line.digits }
+  }
+  return ""
+}
+
+// The text of the certificate of [signer].
+positional fn certificate_of(m: &Shell.Shell, signer: [u8; 32]) -> [u8] {
+  return record(&m, m.joined("/objects/", Papers.hex(&m, signer))) else ""
+}
+
+// Checks what the key of [certificate] signed for [channel].
+fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.signature_bytes]) -> Release.Refusal {
+  let c = stack(Release.Certificate)
+  let parsed = Release.certificate(text = certificate, c = &c)
+  if parsed != .none { return parsed }
+  return Papers.check(
+    c = &c,
+    root = Server(address(server)).root,
+    channel = channel,
+    now = Os.unix_seconds(),
+    signed = signed,
+    signature = signature,
+  )
+}
+
+positional fn take_head(w: &Work, channel: [u8], h: &Connections.Head, body: [u8]) -> bool {
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let next = stack(Release.Manifest)
+  let parsed = Release.manifest(text = body, m = &next)
+  if parsed != .none { return w.say(422, Papers.told(parsed), "", "") }
+  if next.channel != channel { return w.say(422, "the manifest is for the channel `", next.channel, "`") }
+  let last = stack(Kept)
+  let has_last = head_of(&m, channel, &last)
+  let is_first = (h.header("If-None-Match") else "") == "*"
+  if not is_first and h.header("If-Match") == none {
+    return w.say(428, "use `If-None-Match: *` for the first manifest and `If-Match: \"<parent>\"` for others", "", "")
+  }
+  let holds = if is_first then not has_last else has_last and (h.header("If-Match") else "") == quoted(&m, last.name)
+  if not holds {
+    if has_last { w.put_tag(last.name) }
+    return w.reply(412, "")
+  }
+  if not has_last and next.sequence != 1 { return w.say(422, "the first manifest has to have the sequence 1", "", "") }
+  if has_last and next.sequence <= last.manifest.sequence { return w.say(422, Papers.told(.older), "", "") }
+  if has_last and (next.sequence != sat(last.manifest.sequence + 1) or next.parent != last.name) {
+    return w.say(422, Papers.told(.unfollowed), "", "")
+  }
+  let lacks = missing(&m, next.listed, next.signer)
+  if lacks != "" {
+    w.put(plain)
+    return w.reply(409, lacks)
+  }
+  let wrong = wrong_size(next.listed)
+  if wrong != "" { return w.say(422, "the manifest has another size for the object `", wrong, "`") }
+  let refused = check(
+    certificate = certificate_of(&m, next.signer),
+    channel = channel,
+    signed = next.signed,
+    signature = next.signature,
+  )
+  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
+  let name = stack([u8; 32])
+  Sha256.hash(data = body, out = name)
+  if Cas.put(name = name, bytes = body) != .good { return w.fail() }
+  if not write_record(&m, "/heads", channel, m.joined(Papers.hex(&m, name), "\n")) { return w.fail() }
+  tell_news()
+  w.put_tag(name)
+  return w.reply(if has_last then 200 else 201, "")
+}
+
+positional fn take_build(w: &Work, key: [u8; 32], h: &Connections.Head, body: [u8]) -> bool {
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  if (h.header("If-None-Match") else "") != "*" { return w.say(428, "a build needs `If-None-Match: *`", "", "") }
+  let b = stack(Release.Association)
+  let parsed = Release.association(text = body, is_body = false, b = &b)
+  if parsed != .none { return w.say(422, Papers.told(parsed), "", "") }
+  if b.key != key { return w.say(422, "the build has the key `", Papers.hex(&m, b.key), "`") }
+  let name = Papers.hex(&m, key)
+  if record(&m, m.joined("/builds/", name)) != none { return w.reply(412, "") }
+  let lacks = missing(&m, b.listed, b.signer)
+  if lacks != "" {
+    w.put(plain)
+    return w.reply(409, lacks)
+  }
+  let refused = check(
+    certificate = certificate_of(&m, b.signer),
+    channel = b.channel,
+    signed = b.signed,
+    signature = b.signature,
+  )
+  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
+  if not write_record(&m, "/builds", name, body) { return w.fail() }
+  return w.reply(201, "")
+}
+
+// ---- Reports
+
+fn see_number(given: ptr, name: ptr) {
+  let number = Texts.parse_u64(text = Bytes.borrow_c_string(p = name)) else 0
+  store(u64, given, max(load(u64, given), number))
+}
+
+// The number of the last report of [channel].
+positional fn last_report(m: &Shell.Shell, channel: [u8]) -> u64 {
+  let last = stack(8)
+  let path = Cas.path_of(after = m.joined("/reports/", channel), name = "", out = stack([u8; 1024]))
+  let _ = Os.each_file(path = path, given = last, visit = address(see_number))
+  return load(u64, last)
+}
+
+positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
+  let read = stack(Papers.Report)
+  let wrong = Papers.report(body, false, &read)
+  if wrong != "" { return w.say(422, wrong, "", "") }
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let number = stack(Lists.List(u8))
+  Papers.put_number(&m, &number, sat(last_report(&m, channel) + 1))
+  let folder = m.joined("/reports/", channel)
+  if not Cas.make_folder("/reports", "") or not write_record(&m, folder, number.used(), body) { return w.fail() }
+  tell_news()
+  w.put("Location: /r/")
+  w.put(channel)
+  w.put("/")
+  w.put(number.used())
+  w.put("\r\n")
+  return w.reply(201, "")
+}
+
+positional fn give_reports(w: &Work, a: &Asked, h: &Connections.Head) -> bool {
+  let seconds = wait_of(&h)
+  let until = sat(Os.now_ns() + seconds * 1000000000)
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  while true unbounded {
+    let seen = atomic_add(u32, news(), 0)
+    let last = last_report(&m, a.key)
+    if last > a.after {
+      let to = stack(Lists.List(u8))
+      let folder = m.joined(m.joined("/reports/", a.key), "/")
+      var n = a.after
+      while n < last unbounded {
+        n += 1
+        let number = stack(Lists.List(u8))
+        Papers.put_number(&m, &number, n)
+        let one = record(&m, m.joined(folder, number.used())) else { continue }
+        m.room.push_all(&to, "report ")
+        m.room.push_all(&to, number.used())
+        m.room.push_all(&to, " ")
+        Papers.put_number(&m, &to, length(one))
+        m.room.push_all(&to, "\n")
+        m.room.push_all(&to, one)
+      }
+      w.put(plain)
+      return w.reply(200, to.used())
+    }
+    if not wait_news(seen, until) {
+      w.put_waited(seconds)
+      return w.send_head(204, none)
+    }
+  }
+  return false
+}

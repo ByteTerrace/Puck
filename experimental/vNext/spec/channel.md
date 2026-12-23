@@ -1,6 +1,6 @@
 # Channel
 
-The [server](../bootstrap/Channel/ChannelServer.cs) uses plain HTTP/1.1.
+The [server](../src/channel/serving.puck) uses plain HTTP/1.1.
 Keep it on a trusted LAN. Clients verify object names and [signatures](release.md#0-signatures-and-names).
 
 ## 1. Messages
@@ -63,8 +63,7 @@ one byte below the server's default upload limit.
   rename over a missing or corrupt one. A failed flush after rename fails the write even if the new
   bytes are readable. Set execute permission before publishing Linux programs
   and again on launching a stored stub, since copying can lose the mode.
-- On Linux the stub syncs `tmp` then the destination directory up through the store root. The bootstrap store
-  syncs each newly created directory's parent and, after a move, the destination directory then `tmp`.
+- On Linux the stub and the server sync `tmp` then the destination directory up through the store root.
   Sync even on a verified duplicate. Another writer may have died immediately after rename.
 
 ## 5. Build associations: `/d/<build_key>`

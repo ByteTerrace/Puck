@@ -1,0 +1,239 @@
+/// Makes ECDSA signatures on the curve P-384 with SHA-384. The cryptography of the system does what takes a private
+/// key, in a time that does not depend on that key: Windows has CNG, and Linux libcrypto. [P384] only checks. The
+/// module is raw because these libraries take and give addresses.
+raw module Keys
+import Bytes
+import Os
+import P384
+import Sha256
+import Sha384
+import Views
+
+/// Bytes of a private key: one number, its most significant byte first.
+export const secret_bytes: u64 = 48
+
+// ---- Windows
+
+foreign c {
+  fn open_provider(to: ptr, name: ptr, maker: ptr, flags: u32) -> i32
+  fn close_provider(provider: ptr, flags: u32) -> i32
+  fn import_key(provider: ptr, wrapping: ptr, form: ptr, to: ptr, bytes: ptr, count: u32, flags: u32) -> i32
+  fn export_key(key: ptr, wrapping: ptr, form: ptr, to: ptr, room: u32, count: ptr, flags: u32) -> i32
+  fn sign_hash(key: ptr, padding: ptr, hash: ptr, hash_count: u32, to: ptr, room: u32, count: ptr, flags: u32) -> i32
+  fn destroy_key(key: ptr) -> i32
+}
+
+// BCRYPT_ECCKEY_BLOB with what follows it: the point, and for a private key the number. Without a point, CNG works it out.
+struct Blob { magic: u32 each: u32 point: [u8; 96] secret: [u8; 48] }
+const magic_private: u32 = 0x34534345
+const magic_public: u32 = 0x33534345
+
+fn cng(name: ptr) -> ptr { return Os.symbol(library = "bcrypt.dll", name = name) }
+
+// Writes the ASCII [text] to [to] in UTF-16 with a NUL behind it.
+positional fn wide(text: [u8], to: &[u16; 32]) -> ptr {
+  for i in 0..31 { to[i] = text[i] else 0 }
+  to[31] = 0
+  return address(to)
+}
+
+// Has CNG hold the private key at [secret] while [does] works with it.
+fn with_cng(secret: [u8; secret_bytes], does: fn(key: ptr) -> bool) -> bool {
+  let provider = stack(8)
+  let opens = cng(name = "BCryptOpenAlgorithmProvider")
+  let closes = cng(name = "BCryptCloseAlgorithmProvider")
+  let imports = cng(name = "BCryptImportKeyPair")
+  let destroys = cng(name = "BCryptDestroyKey")
+  if opens == null or closes == null or imports == null or destroys == null { return false }
+  let algorithm = wide("ECDSA_P384", stack([u16; 32]))
+  if open_provider(at = opens, to = provider, name = algorithm, maker = null, flags = 0) != 0 { return false }
+  let blob = stack(Blob)
+  blob.magic = magic_private
+  blob.each = 48
+  blob.secret = secret
+  let key = stack(8)
+  var is_done = false
+  if import_key(
+    at = imports,
+    provider = load(ptr, provider),
+    wrapping = null,
+    form = wide("ECCPRIVATEBLOB", stack([u16; 32])),
+    to = key,
+    bytes = address(blob),
+    count = size(Blob),
+    flags = 0,
+  ) == 0 {
+    is_done = does(key = load(ptr, key))
+    let _ = destroy_key(at = destroys, key = load(ptr, key))
+  }
+  Bytes.fill(to = address(blob), value = 0, count = size(Blob))
+  let _ = close_provider(at = closes, provider = load(ptr, provider), flags = 0)
+  return is_done
+}
+
+// ---- Linux
+
+foreign c {
+  fn take_nothing() -> ptr
+  fn take_number(n: i32) -> ptr
+  fn take_one(a: ptr) -> ptr
+  fn read_number(bytes: ptr, count: i32, to: ptr) -> ptr
+  fn write_number(n: ptr, to: ptr, count: i32) -> i32
+  fn set_part(key: ptr, part: ptr) -> i32
+  fn multiply(group: ptr, to: ptr, n: ptr, point: ptr, m: ptr, room: ptr) -> i32
+  fn write_point(group: ptr, point: ptr, form: i32, to: ptr, count: u64, room: ptr) -> u64
+  fn sign_digest(digest: ptr, count: i32, key: ptr) -> ptr
+  fn split(signature: ptr, r: ptr, s: ptr)
+  fn free(a: ptr)
+}
+
+fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
+
+// Has libcrypto hold the private key [secret] as an EC_KEY with its point while [does] works with it.
+fn with_crypto(secret: [u8; secret_bytes], does: fn(key: ptr, group: ptr, point: ptr) -> bool) -> bool {
+  let makes = crypto(name = "EC_KEY_new_by_curve_name")
+  let frees = crypto(name = "EC_KEY_free")
+  let groups = crypto(name = "EC_KEY_get0_group")
+  let reads = crypto(name = "BN_bin2bn")
+  let clears = crypto(name = "BN_clear_free")
+  let sets_secret = crypto(name = "EC_KEY_set_private_key")
+  let sets_point = crypto(name = "EC_KEY_set_public_key")
+  let points = crypto(name = "EC_POINT_new")
+  let frees_point = crypto(name = "EC_POINT_free")
+  let multiplies = crypto(name = "EC_POINT_mul")
+  if makes == null
+      or frees == null
+      or groups == null
+      or reads == null
+      or clears == null
+      or sets_secret == null
+      or sets_point == null
+      or points == null
+      or frees_point == null
+      or multiplies == null {
+    return false
+  }
+  let key = take_number(at = makes, n = 715)      // NID_secp384r1
+  if key == null { return false }
+  let group = take_one(at = groups, a = key)
+  let number = read_number(at = reads, bytes = address(secret), count = 48, to = null)
+  let point = take_one(at = points, a = group)
+  // libcrypto refuses a private key that is not below the order of the curve.
+  let is_done = number != null
+      and point != null
+      and set_part(at = sets_secret, key = key, part = number) == 1
+      and multiply(at = multiplies, group = group, to = point, n = number, point = null, m = null, room = null) == 1
+      and set_part(at = sets_point, key = key, part = point) == 1
+      and does(key = key, group = group, point = point)
+  if point != null { free(at = frees_point, a = point) }
+  if number != null { free(at = clears, a = number) }
+  free(at = frees, a = key)
+  return is_done
+}
+
+// ---- Both
+
+/// Writes the public key of [secret] to [to]. Returns `false` if [secret] is no private key, or if the system has not
+/// the library for it.
+export positional fn public_key(secret: [u8; secret_bytes], to: &[u8; P384.key_bytes]) -> bool {
+  // CNG takes a number past the order of the curve, and libcrypto one that is zero.
+  if Views.is_zero(of = secret) { return false }
+  if Os.system == "win" {
+    let exports = cng(name = "BCryptExportKey")
+    if exports == null { return false }
+    let blob = stack(Blob)
+    let count = stack(8)
+    let is_done = with_cng(secret = secret, does = (key) {
+      export_key(
+        at = exports,
+        key = key,
+        wrapping = null,
+        form = wide("ECCPUBLICBLOB", stack([u16; 32])),
+        to = address(blob),
+        room = size(Blob),
+        count = count,
+        flags = 0,
+      ) == 0
+    })
+    if not is_done or blob.magic != magic_public or blob.each != 48 { return false }
+    to[0] = 4
+    for i in 0..96 { to[i + 1] = blob.point[i] }
+  } else {
+    let writes = crypto(name = "EC_POINT_point2oct")
+    if writes == null { return false }
+    let is_done = with_crypto(secret = secret, does = (_, group, point) {
+      write_point(at = writes, group = group, point = point, form = 4, to = address(to), count = 97, room = null) == 97
+    })
+    if not is_done { return false }
+  }
+  return P384.on_curve(key = to)
+}
+
+/// Writes the signature of [message] under [secret], with a low second number, to [to]. Returns `false` if the system
+/// does not make one.
+export positional fn sign(secret: [u8; secret_bytes], message: [u8], to: &[u8; P384.signature_bytes]) -> bool {
+  let digest = stack([u8; Sha384.digest_bytes])
+  Sha384.hash(data = message, out = digest)
+  var is_done = false
+  if Os.system == "win" {
+    let signs = cng(name = "BCryptSignHash")
+    if signs == null { return false }
+    let count = stack(8)
+    is_done = with_cng(secret = secret, does = (key) {
+      sign_hash(
+        at = signs,
+        key = key,
+        padding = null,
+        hash = address(digest),
+        hash_count = 48,
+        to = address(to),
+        room = 96,
+        count = count,
+        flags = 0,
+      ) == 0
+    }) and load(u32, count) == 96
+  } else {
+    let signs = crypto(name = "ECDSA_do_sign")
+    let splits = crypto(name = "ECDSA_SIG_get0")
+    let frees = crypto(name = "ECDSA_SIG_free")
+    let writes = crypto(name = "BN_bn2binpad")
+    if signs == null or splits == null or frees == null or writes == null { return false }
+    is_done = with_crypto(secret = secret, does = (key, _, _) {
+      let made = sign_digest(at = signs, digest = address(digest), count = 48, key = key)
+      let r = stack(8)
+      let s = stack(8)
+      if made != null { split(at = splits, signature = made, r = r, s = s) }
+      let is_written = made != null
+          and write_number(at = writes, n = load(ptr, r), to = address(to), count = 48) == 48
+          and write_number(at = writes, n = load(ptr, s), to = address(to) + 48, count = 48) == 48
+      if made != null { free(at = frees, a = made) }
+      is_written
+    })
+  }
+  if not is_done { return false }
+  P384.lower(signature = to)
+  return P384.signature_form(signature = to) == .valid
+}
+
+/// Writes a new private key to [to]. Returns `false` if the system gives no random bytes or knows no such key.
+export positional fn new_secret(to: &[u8; secret_bytes]) -> bool {
+  // One in 2^194 numbers of 384 bits is not below the order of the curve, and then the system refuses it.
+  return Os.random(to = to) and public_key(to, stack([u8; P384.key_bytes]))
+}
+
+/// Whether [bytes] hold the test root anywhere, whose private key everybody has (`spec/release.md` §5). Says yes too if
+/// that key cannot be made, since then nobody knows.
+export positional fn has_test_root(bytes: [u8]) -> bool {
+  let secret = stack([u8; Sha384.digest_bytes])
+  Sha384.hash(data = "puck.test.root.ecdsa\0", out = secret)
+  let root = stack([u8; P384.key_bytes])
+  if not public_key(secret, root) { return true }
+  for at in 0..length(bytes) {
+    if bytes[at] != 4 { continue }
+    if (bytes[at..at + P384.key_bytes] else "") == root[..] { return true }
+  }
+  return false
+}
+
+/// The name of a key or of any other bytes: their SHA-256.
+export positional fn name_of(bytes: [u8], to: &[u8; 32]) { Sha256.hash(data = bytes, out = to) }

@@ -331,9 +331,11 @@ export fn is_channel(text: [u8]) -> bool {
       and all(for c in text { (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' })
 }
 
-struct Endpoint { ipv4: u32 port: u32 in 1..=65535 }
+/// Where a server is, both numbers as the processor has them.
+export struct Endpoint { ipv4: u32 port: u32 in 1..=65535 }
 
-fn endpoint(server: [u8]) -> Endpoint? {
+/// Reads [server], `a.b.c.d:port`, or returns `none` if it is anything else.
+export fn endpoint(server: [u8]) -> Endpoint? {
   if length(server) > 21 { return none }
   let r = stack(Texts.Cursor)
   r.rest = server
