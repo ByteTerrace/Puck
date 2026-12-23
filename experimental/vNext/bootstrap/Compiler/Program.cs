@@ -5,13 +5,15 @@ namespace Puck.Compiler;
 
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
+    /// <summary>What an author of modules and worlds uses.</summary>
     const string Usage = """
         puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]
                                                   [--end low]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
                                                   world by n more ticks as fast as they compute, without a window or
-                                                  edits (n > 0). Both save and print the state at the end.
+                                                  edits (n > 0). Both save and print the state at the end:
+                                                  16 lines of each array, and all of it in state.txt beside the save.
                                                   --cores k lets a tick use at most k cores (1 to 64). They change its
                                                   time and never its result.
                                                   Resume from <dir>/run/<world>[+<world>...].
@@ -54,22 +56,6 @@ public static class Program {
                                                   that a number in it is, and recorded world call rates. Without a path the function is
                                                   one of the standard library. --upper compiles for the upper target (Zen 4) and
                                                   estimates timing on Zen 4.
-        puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions
-                                                  and world ticks, and compare with spec/prices.txt. --keep updates spec/prices.txt.
-        puckc prices --weave [--upper] [<Module>...]
-                                                  Estimate each `workload` block with inlining and with every call kept separate,
-                                                  for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
-                                                  and print the difference.
-        puckc both [--upper] [<Module>|"<reason>"|other|kept|same|<path>]...
-                                                  Run the checker written in Puck beside the one in C# over the compiler's source, or over the
-                                                  modules under the paths (worlds, src/node). `other` lists the functions with other code but
-                                                  those that spec/kept.txt names, and `kept` lists these. --upper runs
-                                                  its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
-        puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
-                                                  and name those that end in another state than spec/states.txt says. --keep writes it.
-        puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
-                                                  as the minimum of n builds (default 7), and flag any stage slower than
-                                                  spec/times.txt beyond noise. --keep updates spec/times.txt.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
                                                   (File.puck:12:7) in code and in the links of comments. A module
@@ -95,6 +81,32 @@ public static class Program {
                                                   Link one entry module and its imports. Output defaults to the module
                                                   name (.exe on Windows). Only Windows accepts --subsystem (default
                                                   console) and the optional product identity flags.
+        A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
+        For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
+        the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
+        A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes
+        without a command. Set PUCK_ALONE=1 to do without it.
+        `puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code.
+        """;
+
+    /// <summary>What the work on the compiler, on std and on the speed of their code uses.</summary>
+    const string UsageOfWork = """
+        puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions
+                                                  and world ticks, and compare with spec/prices.txt. --keep updates spec/prices.txt.
+        puckc prices --weave [--upper] [<Module>...]
+                                                  Estimate each `workload` block with inlining and with every call kept separate,
+                                                  for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
+                                                  and print the difference.
+        puckc both [--upper] [<Module>|"<reason>"|other|kept|same|<path>]...
+                                                  Run the checker written in Puck beside the one in C# over the compiler's source, or over the
+                                                  modules under the paths (worlds, src/node). `other` lists the functions with other code but
+                                                  those that spec/kept.txt names, and `kept` lists these. --upper runs
+                                                  its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
+        puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
+                                                  and name those that end in another state than spec/states.txt says. --keep writes it.
+        puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
+                                                  as the minimum of n builds (default 7), and flag any stage slower than
+                                                  spec/times.txt beyond noise. --keep updates spec/times.txt.
         puckc uses [functions|constants|tables] [<path>...] [--most n]
                                                   Rank what the code names by how often all uses of one thing run in a tick, with the places
                                                   that use it. Each world plays 120 ticks for it. A second list ranks them by one job of the
@@ -125,12 +137,22 @@ public static class Program {
         puckc ahead                               Compile what every first run needs before its world: the launcher, and the
                                                   node with and without a window. Keep it beside puckc, where each command finds it.
                                                   `dotnet build vNext.slnx` runs this.
-        A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
-        For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
-        the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
-        A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes
-        without a command. Set PUCK_ALONE=1 to do without it.
         """;
+
+    /// <summary>The lines of the usage that tell of one command, or of all for an author after a word on a command that is none.</summary>
+    static string UsageOf(string command) {
+        var lines = $"{Usage}\n{UsageOfWork}".ReplaceLineEndings("\n").Split('\n');
+        var told = new List<string>();
+        var its = false;
+        foreach (var line in lines) {
+            if (line.StartsWith("puckc ", StringComparison.Ordinal)) its = line.Split(' ')[1] == command;
+            else if (!line.StartsWith(' ')) its = false;
+            if (its) told.Add(line);
+        }
+        if (told.Count > 0) return string.Join(Environment.NewLine, told);
+        var near = Nearest.To(command, lines.Where(l => l.StartsWith("puckc ", StringComparison.Ordinal)).Select(l => l.Split(' ')[1]));
+        return $"puckc: there is no command `{command}`{(near is null ? "" : $"; did you mean `{near}`?")}\n{Usage}";
+    }
 
     public static int Main(string[] args) {
         if (args is [MachineTrials.Verb]) {
@@ -176,6 +198,14 @@ public static class Program {
     internal static int Run(string[] args, Pieces? pieces = null) {
         if (args is ["--help" or "-h" or "help"]) {
             Console.WriteLine(Usage);
+            return 0;
+        }
+        if (args is ["help", "compiler"]) {
+            Console.WriteLine(UsageOfWork);
+            return 0;
+        }
+        if (args is ["help", var command]) {
+            Console.WriteLine(UsageOf(command));
             return 0;
         }
         if (args is ["explain", .. var code] && code.Length <= 1) {
@@ -267,7 +297,7 @@ public static class Program {
                 case "--only" when args[0] == "plant" && i + 1 < args.Length: only = args[++i]; break;
                 case "--all" when args[0] == "plant": weave = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
-                    Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{Usage}");
+                    Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{UsageOf(args[0])}");
                     return 2;
                 default: paths.Add(args[i]); break;
             }
@@ -421,7 +451,7 @@ public static class Program {
             return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("prices must be run inside a Puck vNext checkout");
         }
         if (args.Length == 0 || args[0] is not ("run" or "plant" or "ask" or "rename" or "change" or "move" or "check" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
-            Console.Error.WriteLine(Usage);
+            Console.Error.WriteLine(args.Length == 0 ? Usage : UsageOf(args[0]));
             return 2;
         }
         if (subsystem != "" && (platform != "windows" || subsystem is not ("gui" or "console"))) {
@@ -546,7 +576,7 @@ public static class Program {
                 wrong.AddRange(d.All);
                 if (now is not null && now != s.Text) {
                     other = true;
-                    Console.WriteLine($"{(fix ? "formatting" : "needs formatting:")} {Path.Combine(root, s.Path)}");
+                    Console.WriteLine($"{(fix ? "formatting" : "needs formatting:")} {s.Shown}");
                     if (fix) {
                         File.WriteAllText(Path.Combine(root, s.Path), now, new UTF8Encoding(false));
                     }
@@ -641,7 +671,7 @@ public static class Program {
         var (asked, found, silent) = (sources.Where((_, i) => given.Contains(Path.GetFullPath(files[i]))).ToList(), 0, new List<string>());
         foreach (var s in asked) {
             if (Planting.Say(sources, s, only, all, Console.WriteLine) is { } places) found += places;
-            else silent.Add(s.Path);
+            else silent.Add(s.Shown);
         }
         if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `property` and no `example`" : "none of these has a `property` or an `example`");
         if (silent.Count > 0) Console.WriteLine($"{silent.Count} {(silent.Count == 1 ? "file has" : "files have")} no `property` and no `example`: {string.Join(", ", silent)}");
@@ -700,7 +730,7 @@ public static class Program {
             foreach (var (now, _) in next.Zip(sources).Where(p => p.First.Text != p.Second.Text)) {
                 File.WriteAllText(Path.Combine(root, now.Path), now.Text, new UTF8Encoding(false));
                 if (!json) {
-                    Console.WriteLine($"applied fixes to {Path.Combine(root, now.Path)}");
+                    Console.WriteLine($"applied fixes to {now.Shown}");
                 }
             }
             sources = next;
@@ -716,7 +746,7 @@ public static class Program {
     /// nothing of what they do.</summary>
     static string Untested(List<Source> sources, string root) {
         var bare = sources.Where(s => !Standard(s, root)
-            && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Path.Replace('\\', '/')}`").ToList();
+            && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Shown}`").ToList();
         return bare.Count == 0 ? "" : $" {string.Join(", ", bare)} {(bare.Count == 1 ? "has" : "have")} no `property` and no `example`.";
     }
 
@@ -731,7 +761,7 @@ public static class Program {
             using (var w = new Utf8JsonWriter(stream)) {
                 w.WriteStartObject();
                 w.WriteString("code", d.Code);
-                w.WriteString("path", d.Source.Path);
+                w.WriteString("path", d.Source.Shown);
                 Where(w, d.Source, d.Span);
                 w.WriteString("problem", d.Problem);
                 if (d.Message.For is { } of) {
@@ -762,7 +792,7 @@ public static class Program {
                     w.WriteStartArray("also");
                     foreach (var a in d.Also) {
                         w.WriteStartObject();
-                        w.WriteString("path", a.Source.Path);
+                        w.WriteString("path", a.Source.Shown);
                         Where(w, a.Source, a.Span);
                         w.WriteEndObject();
                     }

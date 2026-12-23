@@ -1,0 +1,14 @@
+// edits mend it
+module Main
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; 2] who: Unit? = Unit() main: Unit = Unit() }
+tick {
+  let first = units[0]
+  // says N011 suggestion "copy of `units[0]`" "Write `let first = &units[0]`"
+  first.hp = 1
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.units[0].hp == 1
+}

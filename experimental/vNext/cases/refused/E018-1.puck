@@ -1,0 +1,14 @@
+module Main
+struct Car { floor: u32 = 0 }
+state { cars: [Car; 2] n: u32 = 0 }
+// says E018 "Nothing starts script `ride`" "as in `cars[i].ride(...)`"
+script ride(car: &Car) {
+  car.floor = 1
+  wait 2
+  // A script that only starts itself never begins.
+  car.floor = 2
+}
+script walk() { n = 1 wait 5 n = 2 }
+// says E018 "`tick` with `if not rest.running { rest() }`"
+script rest() { wait 5 }
+begin { walk() }

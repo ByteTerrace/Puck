@@ -97,16 +97,17 @@ public static class Files {
 
     internal static Source Decoded(string root, string file, byte[] bytes) {
         var path = Path.GetRelativePath(root, file).Replace('\\', '/');
+        var shown = Source.ToOpen(file);
         var units = new char[bytes.Length];
         var status = System.Text.Unicode.Utf8.ToUtf16(bytes, units, out var used, out var count, replaceInvalidSequences: false, isFinalBlock: true);
         var start = count > 0 && units[0] == '\uFEFF' ? 1 : 0;
-        Source.CheckLength(path, count - start);
+        Source.CheckLength(shown, count - start);
         var text = new string(units, start, count - start);
         if (status != System.Buffers.OperationStatus.Done) {
             var (line, column) = new Source(path, text).Position(text.Length);
-            throw new Refusal("L007", $"{path}:{line}:{column}: invalid UTF-8 at byte {used + 1}");
+            throw new Refusal("L007", $"{shown}:{line}:{column}: invalid UTF-8 at byte {used + 1}");
         }
-        return new Source(path, text) { Standard = Programs.IsStandard(file) };
+        return new Source(path, text) { Standard = Programs.IsStandard(file), File = file };
     }
 
     /// <summary>Writes missing objects by digest (default <c>o/</c>, <c>spec/channel.md §4</c>), then optionally publishes plan hashes under <c>w/</c>. Each rename is atomic separately.</summary>

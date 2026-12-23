@@ -1,0 +1,8 @@
+module Door
+state { open: bool = false }
+script knock() {
+  open = true
+  wait 2 seconds
+  open = false
+}
+tick { if not open and not knock.running { knock() } }
