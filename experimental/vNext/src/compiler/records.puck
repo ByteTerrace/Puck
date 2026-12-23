@@ -59,7 +59,7 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
     } else {
       c.kept.push(&c.numbers, Checking.Said(type = c.plain(.bool), kind = .bool, limits = Bounds.full(.bool)))
     }
-  } else if is.form == .view or is.form == .reference {
+  } else if is.form == .view or is.form == .reference or is.form == .owner {
     c.kept.push(&c.numbers, Checking.Said(type = c.plain(.ptr), kind = .ptr))
     if is.form == .view and is.marks & .sized == .none {
       let limits = Bounds.between(0, most_elements(&c, is.of))
@@ -582,6 +582,12 @@ positional fn is_bare(c: &Checking.Checking, type: u32) -> bool {
   if may_change(&c, type) or row.is.form == .owner { return c.is_raw }
   if row.is.form != .record or row.traits & .holds_view == .none { return row.traits & .holds_address != .none }
   return any(for one in c.members(type) where c.row(one.type).traits & (.holds_view | .holds_address) == .holds_address)
+}
+
+/// Whether [type] is `&State` in a module that others see as the owner of its state. A raw one shows an address.
+export positional fn is_owned(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .reference and is.of == c.state and c.state != 0 and not c.is_raw
 }
 
 /// Notes for the function [at] if no shader has some number of [type], of which it has some.

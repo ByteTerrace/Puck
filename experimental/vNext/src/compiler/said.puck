@@ -112,7 +112,7 @@ export positional fn add(to: &Lists.List(T), item: T, b: &Book) where T in zeroe
 
 /// Puts [text] at the end of the words of [b].
 export positional fn put(b: &Book, text: [u8]) {
-  if not Growable.push_bytes(to = &b.words, bytes = text, from = &b.from) { b.full = true }
+  if not Growable.push_all(to = &b.words, items = text, from = &b.from) { b.full = true }
 }
 
 const digits = "0123456789ABCDEF"

@@ -43,6 +43,7 @@ export enum Means: u8 {
   cell = 11      /// [Pir.Module.cells].
   state = 12     /// The type of the module's own state, in [Checking.structs]. It names what lies there, and no value.
   field = 13     /// A field of that state: the member with this number.
+  input = 14     /// [Checking.inputs]. Only `tick` and `begin` name one.
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -191,7 +192,10 @@ export struct Struct {
   is_begun: bool = false  /// Whether somebody works [type] out.
 }
 
-/// The numbers that a value of [type] is, in [Checking.numbers].
+/// The numbers that a value of [type] is, in [Checking.numbers]. What an instance is given by the world: here the state
+/// of the module [type] leads to, from the item [node].
+export struct Input { name: u32 = 0 node: u32 = nowhere type: u32 = 0 }
+
 export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
 
 /// A constant of the module, or one that another module shows, which has no node.
@@ -475,12 +479,14 @@ export struct Checking {
   reaches_os: bool
   /// The names of the other modules whose functions and types have names here, those that it imports first.
   modules: Lists.List(u32)
+  owners: Lists.List(u32)        /// The names of those whose state can be an input.
   meanings: Lists.List(Meaning)
   now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
   structs: Lists.List(Struct)
   state: u32                     /// The type of the module's own state, or 0.
   /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
   played: u32
+  inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
@@ -826,7 +832,7 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   let is_called = means == .function or means == .several or means == .foreign
   // Only `tick` and `begin` read a field of the state by its name.
   return is_called
-      or (means == .field and c.played == nowhere)
+      or ((means == .field or means == .input) and c.played == nowhere)
       or means == .nothing
       or means == .built_in
       or means == .kind
@@ -835,7 +841,7 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
 /// What [name] stands for before a `(`, where no variable, constant or field can stand.
 export positional fn called(c: &Checking, name: u32) -> Meaning {
   var what = c.meaning(name)
-  while what.means == .local or what.means == .constant or what.means == .field bound nowhere {
+  while what.means == .local or what.means == .constant or what.means == .field or what.means == .input bound nowhere {
     what = c.meanings.get(what.was) else Meaning()
   }
   return what

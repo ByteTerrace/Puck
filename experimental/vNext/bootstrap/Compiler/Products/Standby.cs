@@ -61,12 +61,16 @@ static class Standby {
             to.Write(args.Length);
             foreach (var a in args) to.Write(a);
             to.Flush();
-            // Nothing is said before all is there, so that a command whose answer breaks off can begin again. What `ask` says is of use line by line, and may then be said twice.
+            // Nothing is said before all is there, so that a command whose answer breaks off can begin again. What `ask` says is of use line by line, and `Say` leaves out what was said.
             var said = new List<(TextWriter To, string Text)>();
             while (from.ReadByte() is not 0 and var stream) {
                 var (writer, text) = (stream == 1 ? output : error, from.ReadString());
-                if (args[0] == "ask") writer.Write(text);
-                else said.Add((writer, text));
+                if (args[0] != "ask") {
+                    said.Add((writer, text));
+                    continue;
+                }
+                writer.Write(text);
+                if (stream == 1) begun++;
             }
             var exit = from.ReadInt32();
             foreach (var (writer, text) in said) writer.Write(text);
@@ -74,6 +78,15 @@ static class Standby {
         } catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException) {
             return null;
         }
+    }
+
+    /// <summary>The texts that <see cref="Answer"/> wrote of an answer that broke off.</summary>
+    static int begun;
+
+    /// <summary>Writes a line of a command that began again, unless the process that stays said it before it broke off.</summary>
+    internal static void Say(string line) {
+        if (begun > 0) begun--;
+        else Console.WriteLine(line);
     }
 
     /// <summary>Starts the process that stays, unless there is one or the command is none for it. What keeps it from starting is no fault of the command.</summary>

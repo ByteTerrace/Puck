@@ -1,0 +1,42 @@
+// A function that takes a state is called behind an input that is this state, and any other is not.
+module Keys
+export state { n: u32 in 0..=9 = 0 v: [u8; 4] at: Spot }
+export struct Spot { x: fixed64 = 0 y: fixed64 = 0 }
+export fn next(own: &State) -> u32 { return own.n }
+export fn add(own: &State, more: u32 in 0..=9) { own.n = min(own.n + more, 9) }
+export fn plain(more: u32) -> u32 { return more }
+
+module Hidden
+state { n: u32 = 0 }
+export fn next(own: &State) -> u32 { return own.n }
+
+module Empty
+export fn two() -> u32 { return 2 }
+
+module Asks
+// says T036 placeholder
+input none_there: Empty
+tick { }
+
+module Named
+input keys: Keys
+state { n: u32 = 0 v: [u8; 4] }
+// says T036 placeholder
+tick { n = Keys.next(own = keys) }
+
+module Plain
+input keys: Keys
+state { n: u32 = 0 v: [u8; 4] }
+// says T036 suggestion
+tick { n = keys.plain(more = 3) }
+
+module Given
+import Keys
+// says T036 placeholder
+fn next(keys: &Keys.State) -> u32 { return Keys.next(own = &keys) }
+
+module Other
+import Hidden
+state { n: u32 = 0 }
+// says T036 placeholder
+fn next(own: &State) -> u32 { return Hidden.next(own = &own) }
