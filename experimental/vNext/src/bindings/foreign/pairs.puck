@@ -5,7 +5,7 @@ import Lists
 import Models
 import Phrases
 import Shell
-import Views
+import Texts
 
 /// What C headers are read for a system.
 export struct Headers { system: [u8] = "" words: [u8] = "" }
@@ -40,8 +40,8 @@ export positional fn cut(text: [u8], at: u8, rest: &[[u8]; 1]) -> [u8] {
     rest[0] = ""
     return text
   }
-  rest[0] = Phrases.trimmed(text[end + 1..])
-  return Phrases.trimmed(text[0..end])
+  rest[0] = Texts.trimmed(text[end + 1..])
+  return Texts.trimmed(text[0..end])
 }
 
 /// Reads [text] to [p]. Returns `false` once it said which line is wrong.
@@ -51,11 +51,11 @@ export positional fn read(m: &Shell.Shell, text: [u8], p: &Pairs) -> bool {
   lines[0] = text
   var number: u32 = 0
   while lines[0] != "" bound greatest(u32) {
-    let line = Phrases.trimmed(Phrases.line(lines[0], lines))
+    let line = Texts.trimmed(Phrases.line(lines[0], lines))
     sat(number += 1)
     if line == "" or (line[0] else '#') == '#' { continue }
     if not read_line(&m, &p, line, rest) {
-      Models.told(&m, ["pairs.txt:", Phrases.decimal(&m, number), ": unknown line: `", line, "`"])
+      Models.told(&m, ["pairs.txt:", m.room.decimal(number), ": unknown line: `", line, "`"])
       return false
     }
   }
@@ -80,7 +80,7 @@ positional fn read_line(m: &Shell.Shell, p: &Pairs, line: [u8], rest: &[[u8]; 1]
   if word == "function" {
     let ours = cut(all, '=', rest)
     let sign = "none, "
-    let is_left = Phrases.begins(rest[0], sign)
+    let is_left = Texts.starts_with(text = rest[0], front = sign)
     m.room.push(
       &p.functions,
       Named(

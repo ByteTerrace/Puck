@@ -12,6 +12,7 @@ import Pir
 import Sessions
 import Shell
 import Symbols
+import Texts
 import Tried
 import Views
 import Workspace
@@ -107,7 +108,7 @@ export positional fn text_of(w: &Work, n: &Symbols.Name) -> [u8] {
 }
 
 positional fn ends(text: [u8], asked: [u8]) -> bool {
-  if length(asked) > length(text) or not Shell.ends_with(text, asked) { return false }
+  if length(asked) > length(text) or not Texts.ends_with(text = text, end = asked) { return false }
   let before = length(text) - length(asked)
   return before == 0 or text[before - 1] == '.'
 }

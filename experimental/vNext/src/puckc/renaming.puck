@@ -160,7 +160,7 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
     second = k
   }
   let file = asked[0..first]
-  if first >= second or not Shell.ends_with(file, ".puck") { return Spot() }
+  if first >= second or not Texts.ends_with(text = file, end = ".puck") { return Spot() }
   let line = Texts.parse_u64(text = asked[first + 1..second]) else 0
   let column = Texts.parse_u64(text = asked[second + 1..] else "") else 0
   let path: &[u8] = w.table.room.zeros(length(file))
@@ -170,7 +170,7 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
   }
   for k in 0..w.table.pages.count {
     let source = w.table.sources.get(page(&w, k).source) else { continue }
-    if not Shell.ends_with(source.path, path) { continue }
+    if not Texts.ends_with(text = source.path, end = path) { continue }
     let tree = &w.tree(k)[0].tree
     let node = tree.node(page(&w, k).node)
     for i in node.first..max(node.first, node.end) {
@@ -648,7 +648,7 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   if home == "" { return }
   let pages = stack(Lists.List(Shell.Path))
   for folder in stack(["/spec", "/design", "/src", "/worlds"]) {
-    let path = m.joined(home, folder)
+    let path = m.room.joined([home, folder])
     if Shell.is_folder(path) { m.list_all(path, ".md", &pages) }
   }
   for page in pages.used() {

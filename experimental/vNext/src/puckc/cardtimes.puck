@@ -48,7 +48,7 @@ export positional fn know(m: &Shell.Shell, s: &Sessions.Session, at: u32, bytes:
       let line = stack(Texts.Cursor)
       line.rest = rest.read_until('\n') else { break }
       let name = line.read_until('\t') else { break }
-      m.room.push(&names, Shell.Path(text = m.joined(m.joined(key, "."), name)))
+      m.room.push(&names, Shell.Path(text = m.room.joined([key, ".", name])))
     }
   }
   let budget = stack(Lists.List(u8))
@@ -61,7 +61,7 @@ export positional fn know(m: &Shell.Shell, s: &Sessions.Session, at: u32, bytes:
     m.room.push_all(&budget, " @ ")
     m.room.push_all(&budget, one.profile)
   }
-  let text = Builds.hex(&m.room, digest)
+  let text = m.room.hex(digest)
   m.room.push(&to, Known(schema = text[0..8] else "", names = names.used(), budget = budget.used()))
 }
 

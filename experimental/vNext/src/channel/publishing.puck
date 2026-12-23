@@ -13,7 +13,6 @@ import Sha256
 import Shell
 import Signing
 import Texts
-import Views
 
 /// A file of a release: the [kind] `stub`, `node`, `world` or `object`, with a [name] unless it is an `object`.
 /// [publish] works out the [digits] of its hash.
@@ -46,7 +45,7 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
   m.room.push_all(&text, headers)
   if method == "PUT" {
     m.room.push_all(&text, "Content-Length: ")
-    Papers.put_number(&m, &text, length(body))
+    m.room.push_number(&text, length(body))
     m.room.push_all(&text, "\r\n")
   }
   m.room.push_all(&text, "\r\n")
@@ -84,7 +83,7 @@ positional fn failed(m: &Shell.Shell, method: [u8], target: [u8], a: &Answer) ->
   m.room.push_all(&to, " ")
   m.room.push_all(&to, target)
   m.room.push_all(&to, "` failed with ")
-  Papers.put_number(&m, &to, a.status)
+  m.room.push_number(&to, a.status)
   m.room.push_all(&to, "\n")
   m.room.push_all(&to, a.body)
   Shell.warn(to.used())
@@ -105,7 +104,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
   if parsed != .none { return refused(Papers.told(parsed)) }
   let key = stack([u8; P384.key_bytes])
   if not Keys.public_key(p.secret, key) or key != signer.key { return refused("the certificate is for another key") }
-  let head_path = m.joined(m.joined("/c/", p.channel), "/head")
+  let head_path = m.room.joined(["/c/", p.channel, "/head"])
   // The stubs as they were given: the version of each try goes into them anew.
   let given: &[Product] = m.room.zeros(length(products))
   for i in 0..length(products) { given[i] = products[i] else { break } }
@@ -129,33 +128,33 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
       }
       let hash = stack([u8; 32])
       Sha256.hash(data = one.bytes, out = hash)
-      one.digits = Papers.hex(&m, hash)
+      one.digits = m.room.hex(hash)
     }
     let text = p.manifest(&m, &parent, parent_name, products) else { return refused("the system makes no signature") }
     let own = stack(Release.Manifest)
     let wrong = Release.manifest(text = text, m = &own)
     if wrong != .none { return refused(Papers.told(wrong)) }
     for i in 0..length(products) { if not p.upload(&m, products[i].digits, products[i].bytes) { return false } }
-    if not p.upload(&m, Papers.hex(&m, own.signer), p.certificate) { return false }
+    if not p.upload(&m, m.room.hex(own.signer), p.certificate) { return false }
 
     let condition = if head.status == 404 then "If-None-Match: *\r\n"
-        else m.joined("If-Match: \"", m.joined(Papers.hex(&m, parent_name), "\"\r\n"))
-    let headers = m.joined("Content-Type: text/plain; charset=us-ascii\r\n", condition)
+        else m.room.joined(["If-Match: \"", m.room.hex(parent_name), "\"\r\n"])
+    let headers = m.room.joined(["Content-Type: text/plain; charset=us-ascii\r\n", condition])
     let swap = stack(Answer)
     if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
       return false
     }
     let name = stack([u8; 32])
     Sha256.hash(data = text, out = name)
-    let digits = Papers.hex(&m, name)
+    let digits = m.room.hex(name)
     // It can be there although an earlier answer got lost.
-    let is_there = swap.status == 412 and swap.tag == m.joined(m.joined("\"", digits), "\"")
+    let is_there = swap.status == 412 and swap.tag == m.room.joined(["\"", digits, "\""])
     if swap.status == 200 or swap.status == 201 or is_there {
       let to = stack(Lists.List(u8))
       m.room.push_all(&to, "channel ")
       m.room.push_all(&to, p.channel)
       m.room.push_all(&to, " head ")
-      Papers.put_number(&m, &to, own.sequence)
+      m.room.push_number(&to, own.sequence)
       m.room.push_all(&to, " ")
       m.room.push_all(&to, digits)
       m.room.push_all(&to, "\n")
@@ -169,7 +168,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
 
 // Gives the server an object unless it has it.
 positional fn upload(p: &Publisher, m: &Shell.Shell, digits: [u8], bytes: [u8]) -> bool {
-  let path = m.joined("/o/", digits)
+  let path = m.room.joined(["/o/", digits])
   let there = stack(Answer)
   if not p.ask(m = &m, method = "HEAD", target = path, headers = "", body = "", to = &there) { return false }
   if there.status != 404 { return true }
@@ -193,9 +192,9 @@ positional fn manifest(
   m.room.push_all(&to, "puck-release 1\nchannel ")
   m.room.push_all(&to, p.channel)
   m.room.push_all(&to, "\nsequence ")
-  Papers.put_number(&m, &to, sat(parent.sequence + 1))
+  m.room.push_number(&to, sat(parent.sequence + 1))
   m.room.push_all(&to, "\nparent ")
-  m.room.push_all(&to, Papers.hex(&m, parent_name))
+  m.room.push_all(&to, m.room.hex(parent_name))
   m.room.push_all(&to, "\n")
   for kind in kinds {
     // A line sorts as its name does, since a space sorts before all that a name can have.
@@ -239,7 +238,7 @@ positional fn manifest(
   let signer = stack([u8; 32])
   Sha256.hash(data = p.certificate, out = signer)
   m.room.push_all(&to, "signer ")
-  m.room.push_all(&to, Papers.hex(&m, signer))
+  m.room.push_all(&to, m.room.hex(signer))
   m.room.push_all(&to, "\n")
   return Papers.signed_text(&m, to.used(), p.secret)
 }
@@ -248,7 +247,7 @@ positional fn put_product(m: &Shell.Shell, to: &Lists.List(u8), one: &Product) {
   m.room.push_all(&to, " ")
   m.room.push_all(&to, one.digits)
   m.room.push_all(&to, " ")
-  Papers.put_number(&m, &to, length(one.bytes))
+  m.room.push_number(&to, length(one.bytes))
   m.room.push_all(&to, "\n")
 }
 
@@ -287,7 +286,7 @@ positional fn stub(
 ) -> [u8]? {
   let last = stack([u8; 32])
   if Release.plan_of(text = parent.listed, kind = "stub", name = "win", plan = last) {
-    let path = m.joined("/o/", Papers.hex(&m, last))
+    let path = m.room.joined(["/o/", m.room.hex(last)])
     let held = stack(Answer)
     if not p.ask(m = &m, method = "GET", target = path, headers = "", body = "", to = &held) { return none }
     let name = stack([u8; 32])
@@ -313,14 +312,14 @@ positional fn stub(
   }
   let version = stack(Lists.List(u8))
   m.room.push_all(&version, "0.0.")
-  Papers.put_number(&m, &version, sequence >> 16)
+  m.room.push_number(&version, sequence >> 16)
   m.room.push_all(&version, ".")
-  Papers.put_number(&m, &version, sequence & 0xFFFF)
+  m.room.push_number(&version, sequence & 0xFFFF)
   let text = stack(Lists.List(u8))
   m.room.push_all(&text, "sequence ")
-  Papers.put_number(&m, &text, sequence)
+  m.room.push_number(&text, sequence)
   m.room.push_all(&text, ", parent ")
-  m.room.push_all(&text, Papers.hex(&m, parent_name[0..8]))
+  m.room.push_all(&text, m.room.hex(parent_name[0..8]))
   let made = stamped(&m, given, version.used(), text.used()) else {
     let _ = refused("REL24 the Windows stub takes no version")
     return none

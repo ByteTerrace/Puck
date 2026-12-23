@@ -1,6 +1,5 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
 raw module Channel takes Arenas, Boots, Bytes, Cas, Connections, Cpu, Faults, Gates, Http, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing
-import Bytes
 import Cas
 import Http
 import Keys
@@ -18,7 +17,6 @@ import Sha256
 import Shell
 import Signing
 import Texts
-import Views
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
@@ -110,8 +108,8 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   }
   let to = Http.endpoint(server = server) else { return refuse("`", server, "` is no address such as 127.0.0.1:7311") }
   let path = m.whole(folder)
-  Shell.make_folders(m.joined(path, "/"))
-  Cas.set_root(at = address(m.joined(path, "\0")))
+  Shell.make_folders(m.room.joined([path, "/"]))
+  Cas.set_root(at = address(m.room.joined([path, "\0"])))
   if Cas.enter(create = true) != .good or not Cas.make_folder("/objects", "") {
     return refuse("cannot use the store `", path, "`")
   }
@@ -154,7 +152,7 @@ positional fn key(m: &Shell.Shell, path: [u8]) -> u32 {
   }
   let public = stack([u8; P384.key_bytes])
   if not Keys.public_key(secret, public) { return refuse("`", path, "` is no private key of P-384") }
-  Shell.say(Papers.hex(&m, public))
+  Shell.say(m.room.hex(public))
   Shell.say("\n")
   return 0
 }
@@ -175,7 +173,7 @@ positional fn certify(m: &Shell.Shell, secret_path: [u8], key_path: [u8], channe
   m.room.push_all(&to, "\nnot-after ")
   m.room.push_all(&to, expiry)
   m.room.push_all(&to, "\nroot ecdsa-p384-sha384 ")
-  m.room.push_all(&to, Papers.hex(&m, root))
+  m.room.push_all(&to, m.room.hex(root))
   m.room.push_all(&to, "\n")
   let text = Papers.signed_text(&m, to.used(), secret) else { return refuse("the system makes no signature", "", "") }
   let wrong = Release.certificate(text = text, c = &stack(Release.Certificate))
@@ -251,7 +249,7 @@ positional fn sign_programs(m: &Shell.Shell, settings_path: [u8], programs: [She
     Shell.say("signed ")
     Shell.say(one.text)
     Shell.say(" ")
-    Shell.say(Papers.hex(&m, name))
+    Shell.say(m.room.hex(name))
     Shell.say("\n")
   }
   return 0
@@ -321,14 +319,14 @@ positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 // Reads the product [name] from [folder].
 positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
-  let path = m.joined(m.joined(folder, "/o/"), name)
+  let path = m.room.joined([folder, "/o/", name])
   let bytes = m.read(path) else {
     let _ = unreadable(path)
     return none
   }
   let hash = stack([u8; 32])
   Sha256.hash(data = bytes, out = hash)
-  if Papers.hex(&m, hash) != name {
+  if m.room.hex(hash) != name {
     let _ = refuse("`", path, "` is damaged")
     return none
   }
@@ -338,7 +336,7 @@ positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
 // Puts the digest [name] behind [to] unless it is empty or zero.
 positional fn need(m: &Shell.Shell, to: &Lists.List(Shell.Path), name: [u8]) {
   if length(name) != 32 or all(for b in name { b == 0 }) { return }
-  m.room.push(&to, Shell.Path(text = Papers.hex(&m, name)))
+  m.room.push(&to, Shell.Path(text = m.room.hex(name)))
 }
 
 const frame_head: u64 = 32
@@ -381,7 +379,7 @@ positional fn collect(m: &Shell.Shell, folder: [u8], bytes: [u8], to: &Lists.Lis
   }
   if length(p.frame) != 32 { return true }
   need(&m, &to, p.frame)
-  let frame = product(&m, folder, Papers.hex(&m, p.frame)) else { return false }
+  let frame = product(&m, folder, m.room.hex(p.frame)) else { return false }
   if (frame[0..8] else "") != "PUCKFRM\u{4}" {
     let _ = refuse("FRM05 the plan of `", p.family, "` has a frame program of another version")
     return false

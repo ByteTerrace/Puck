@@ -2,7 +2,6 @@
 /// (`spec/release.md`, `spec/channel.md` §5), reports, leases and prepares (`spec/input.md`). [Release] reads the first
 /// three. The module is raw because [Keys] and [Release] are.
 raw module Papers
-import Bytes
 import Keys
 import Lists
 import P384
@@ -41,16 +40,6 @@ export positional fn told(why: Release.Refusal) -> [u8] {
   }
 }
 
-/// Puts [number] in decimal behind [to].
-export positional fn put_number(m: &Shell.Shell, to: &Lists.List(u8), number: u64) {
-  m.room.push_number(&to, number)
-}
-
-/// The lowercase hex digits of [bytes].
-export positional fn hex(m: &Shell.Shell, bytes: [u8]) -> [u8] {
-  return m.room.hex(bytes)
-}
-
 /// [text], which ends the part that is signed, with the line of its signature under [secret]. Returns `none` if the
 /// system makes no signature.
 export positional fn signed_text(m: &Shell.Shell, text: [u8], secret: [u8; Keys.secret_bytes]) -> [u8]? {
@@ -61,7 +50,7 @@ export positional fn signed_text(m: &Shell.Shell, text: [u8], secret: [u8; Keys.
   m.room.push_all(&to, "signature ")
   m.room.push_all(&to, scheme)
   m.room.push_all(&to, " ")
-  m.room.push_all(&to, hex(&m, signature))
+  m.room.push_all(&to, m.room.hex(signature))
   m.room.push_all(&to, "\n")
   return to.used()
 }

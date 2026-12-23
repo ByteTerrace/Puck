@@ -5,7 +5,7 @@ raw module Markup
 import Phrases
 import Lists
 import Shell
-import Views
+import Texts
 
 /// An element, or a text if it has no [name]. What lies in it is behind it, up to [end].
 export struct Node { name: [u8] = "" text: [u8] = "" end: u32 = 0 }
@@ -28,7 +28,9 @@ export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
     at = sat(at + to)
     let tag = text[at..] else { break }
     if tag == "" { break }
-    let end = if Phrases.begins(tag, "<!--") then "-->" else if Phrases.begins(tag, "<?") then "?>" else ">"
+    let end = if Texts.starts_with(text = tag, front = "<!--") then "-->"
+        else if Texts.starts_with(text = tag, front = "<?") then "?>"
+        else ">"
     let past = Phrases.find(tag, end, 1) else { return false }
     let inner = tag[1..past] else { return false }
     at = sat(at + past + length(end))
@@ -39,7 +41,7 @@ export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
       depth = sat(depth - 1)
       let own = open[depth] else { return false }
       let node = &t.nodes.used()[own] else { return false }
-      if node.name != Phrases.trimmed(inner[1..]) { return false }
+      if node.name != Texts.trimmed(inner[1..]) { return false }
       node.end = t.nodes.count
       continue
     }
@@ -81,10 +83,10 @@ positional fn find(t: &Tree, node: u32, key: [u8]) -> [u8]? {
   if one.name == "" { return none }
   var rest = one.text
   while true bound 256 {
-    rest = Phrases.trimmed(rest)
+    rest = Texts.trimmed(rest)
     let sign = first_position(for c in rest where c == '=') else { return none }
-    let own = Phrases.trimmed(rest[0..sign])
-    rest = Phrases.trimmed(rest[sign + 1..])
+    let own = Texts.trimmed(rest[0..sign])
+    rest = Texts.trimmed(rest[sign + 1..])
     let quote = rest[0] else { return none }
     let inner = rest[1..]
     let to = first_position(for c in inner where c == quote) else { return none }

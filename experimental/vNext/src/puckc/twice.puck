@@ -39,21 +39,21 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let was = m.system.secret
   let folders = stack([Shell.Path; 2])
   for k in 0..2 {
-    let folder = m.joined(home, if k == 0 then "/out/hashes/0" else "/out/hashes/1")
+    let folder = m.room.joined([home, if k == 0 then "/out/hashes/0" else "/out/hashes/1"])
     folders[k] = Shell.Path(text = folder)
     clear(&m, folder)
     m.system.secret = seeds[k]
     let link = stack(Lists.List(Shell.Path))
     for part in parts {
-      let path = m.joined(home, part)
-      m.room.push(&link, Shell.Path(text = if part == "/src/stub/" then m.joined(path, Shell.system) else path))
+      let path = m.room.joined([home, part])
+      m.room.push(&link, Shell.Path(text = if part == "/src/stub/" then m.room.joined([path, Shell.system]) else path))
     }
     m.room.push(&link, Shell.Path(text = "--platform"))
     m.room.push(&link, Shell.Path(text = if Shell.system == "win" then "windows" else "linux"))
     m.room.push(&link, Shell.Path(text = "--out"))
-    m.room.push(&link, Shell.Path(text = m.joined(folder, "/puckc")))
+    m.room.push(&link, Shell.Path(text = m.room.joined([folder, "/puckc"])))
     let compose = stack([Shell.Path; 3])
-    compose[0] = Shell.Path(text = m.joined(home, "/worlds"))
+    compose[0] = Shell.Path(text = m.room.joined([home, "/worlds"]))
     compose[1] = Shell.Path(text = "--out")
     compose[2] = Shell.Path(text = folder)
     let is_made = Linking.link(&m, link.used()) == 0 and Building.compose(&m, compose) == 0
@@ -65,8 +65,8 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       return 1
     }
   }
-  let first = m.read(m.joined(folders[0].text, "/puckc")) else ""
-  let second = m.read(m.joined(folders[1].text, "/puckc")) else ""
+  let first = m.read(m.room.joined([folders[0].text, "/puckc"])) else ""
+  let second = m.read(m.room.joined([folders[1].text, "/puckc"])) else ""
   let is_same = first == second and first != ""
   if is_same {
     Shell.say("both compilers are the same ")
@@ -79,7 +79,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let two = plans_of(&m, folders[1].text)
   var differ: u32 = 0
   for plan in one {
-    let path = m.joined(m.joined(folders[1].text, "/w/"), Shell.name_of(plan.text))
+    let path = m.room.joined([folders[1].text, "/w/", Shell.name_of(plan.text)])
     if (m.read(plan.text) else "") == (m.read(path) else "") { continue }
     wrap(differ += 1)
     Shell.say("the plan of `")
@@ -95,7 +95,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 positional fn plans_of(m: &Shell.Shell, folder: [u8]) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
-  m.list(m.joined(folder, "/w"), false, &all)
+  m.list(m.room.joined([folder, "/w"]), false, &all)
   m.sort_paths(&all.used())
   return all.used()
 }

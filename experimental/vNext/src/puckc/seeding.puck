@@ -36,10 +36,10 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return make(&m, home, (words[1]).text)
   }
   if length(words) > 0 { return Workspace.refuse(first = "seed takes no arguments", second = "", third = "") }
-  let out = m.joined(home, "/out/seed")
-  let first = m.joined(out, "/1")
-  let second = m.joined(out, "/2")
-  let third = m.joined(out, "/3")
+  let out = m.room.joined([home, "/out/seed"])
+  let first = m.room.joined([out, "/1"])
+  let second = m.room.joined([out, "/2"])
+  let third = m.room.joined([out, "/3"])
   let made = make(&m, home, first)
   if made != 0 { return made }
   let again = make_with(&m, first, second)
@@ -60,8 +60,8 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   var is_new = false
   for name in names {
-    let to = m.joined(m.joined(home, "/bootstrap/seed"), name)
-    let bytes = m.read(m.joined(last, name)) else { return 1 }
+    let to = m.room.joined([home, "/bootstrap/seed", name])
+    let bytes = m.read(m.room.joined([last, name])) else { return 1 }
     if (m.read(to) else "") == bytes { continue }
     is_new = true
     if not m.write(to, bytes, true) { return Workspace.refuse(first = "cannot write `", second = to, third = "`") }
@@ -74,8 +74,8 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
   for name in names {
     let mark = m.room.arena.mark()
-    let a = m.read(m.joined(one, name)) else ""
-    let b = m.read(m.joined(other, name)) else ""
+    let a = m.read(m.room.joined([one, name])) else ""
+    let b = m.read(m.room.joined([other, name])) else ""
     let is_equal = a != "" and a == b
     m.room.arena.reset(mark)
     if not is_equal { return false }
@@ -85,8 +85,8 @@ positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
 
 // Has the compiler in the folder [by] write its programs to [to].
 positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
-  let program = m.joined(by, if Shell.system == "win" then "/puckc.exe\0" else "/puckc\0")
-  let arguments = m.joined(m.joined("seed\0--make\0", to), "\0")
+  let program = m.room.joined([by, if Shell.system == "win" then "/puckc.exe\0" else "/puckc\0"])
+  let arguments = m.room.joined(["seed\0--make\0", to, "\0"])
   let code = Os.run_program(path = address(program), arguments = arguments) else {
     return Workspace.refuse(first = "cannot start the compiler in `", second = by, third = "`")
   }
@@ -98,8 +98,11 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   for name in names {
     let is_windows = name == "/puckc.exe"
     let paths = stack(Lists.List(Shell.Path))
-    for part in parts { m.room.push(&paths, Shell.Path(text = m.joined(home, part))) }
-    m.room.push(&paths, Shell.Path(text = m.joined(home, if is_windows then "/src/stub/win" else "/src/stub/linux")))
+    for part in parts { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
+    m.room.push(
+      &paths,
+      Shell.Path(text = m.room.joined([home, if is_windows then "/src/stub/win" else "/src/stub/linux"])),
+    )
     let l = stack(Workspace.Library)
     Workspace.open_library(&m, &l)
     let s = stack(Sessions.Session)
@@ -115,7 +118,7 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     let file = Linking.program(&m, &s, Linking.entry_of(&s), is_windows, false, &who)
     s.close()
     if file == "" { return 1 }
-    let path = m.joined(to, name)
+    let path = m.room.joined([to, name])
     if not m.write(path, file, true) { return Workspace.refuse(first = "cannot write `", second = path, third = "`") }
   }
   return 0

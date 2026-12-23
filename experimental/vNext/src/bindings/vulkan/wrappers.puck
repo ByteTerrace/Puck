@@ -89,7 +89,7 @@ const reserved: [[u8]] = [
 ]
 
 positional fn word(m: &Shell.Shell, name: [u8]) -> [u8] {
-  return if any(for one in reserved { one == name }) then m.joined(name, "_") else name
+  return if any(for one in reserved { one == name }) then m.room.joined([name, "_"]) else name
 }
 
 positional fn own(type: [u8]) -> [u8] { return type[2..] else "" }
@@ -98,7 +98,9 @@ positional fn own(type: [u8]) -> [u8] { return type[2..] else "" }
 positional fn bare(name: [u8]) -> [u8] { return name[3..] else "" }
 
 positional fn vendor(name: [u8]) -> [u8] {
-  return if Shell.ends_with(name, "KHR") then "KHR" else if Shell.ends_with(name, "EXT") then "EXT" else ""
+  return if Texts.ends_with(text = name, end = "KHR") then "KHR"
+      else if Texts.ends_with(text = name, end = "EXT") then "EXT"
+      else ""
 }
 
 // `VK_PIPELINE_STAGE_2` for `VkPipelineStageFlagBits2`: how the names of the values of a type begin.
@@ -130,15 +132,17 @@ positional fn prefix(m: &Shell.Shell, type: [u8]) -> [u8] {
 positional fn value_name(m: &Shell.Shell, group: [u8], value: [u8]) -> [u8] {
   let front = prefix(&m, group)
   var name = value
-  if let at = Phrases.find(name, "_BIT_", 0) {
-    name = m.joined(name[0..at] else "", name[at + length("_BIT")..] else "")
+  if let at = Texts.find(text = name, part = "_BIT_") {
+    name = m.room.joined([name[0..at], name[at + length("_BIT")..]])
   }
-  if Shell.ends_with(name, "_BIT") { name = name[0..sat(length(name) - 4)] }
+  if Texts.ends_with(text = name, end = "_BIT") { name = name[0..sat(length(name) - 4)] }
   let maker = vendor(group)
-  if maker != "" and Shell.ends_with(name, m.joined("_", maker)) { name = name[0..sat(length(name) - 4)] }
-  let long = m.joined(front, "_")
-  var rest = name[if Phrases.begins(name, long) then length(long) else 3..] else ""
-  if Texts.is_digit(c = rest[0] else 'x') { rest = Phrases.joined(&m, [Shell.name_of(slashed(&m, front)), "_", rest]) }
+  if maker != "" and Texts.ends_with(text = name, end = m.room.joined(["_", maker])) {
+    name = name[0..sat(length(name) - 4)]
+  }
+  let long = m.room.joined([front, "_"])
+  var rest = name[if Texts.starts_with(text = name, front = long) then length(long) else 3..] else ""
+  if Texts.is_digit(c = rest[0] else 'x') { rest = m.room.joined([Shell.name_of(slashed(&m, front)), "_", rest]) }
   let small: &[u8] = m.room.zeros(length(rest))
   for i in 0..length(small) {
     let c = rest[i] else 0
@@ -167,7 +171,7 @@ positional fn is_listed(b: &Bindings, kind: [u8], name: [u8]) -> bool {
 positional fn chosen(b: &Bindings, name: [u8]) -> [u8] {
   for one in b.items {
     if one.kind != "unions" { continue }
-    if Phrases.begins(one.name, name) and (one.name[length(name)] else 0) == '.' {
+    if Texts.starts_with(text = one.name, front = name) and (one.name[length(name)] else 0) == '.' {
       return one.name[length(name) + 1..] else ""
     }
   }
@@ -206,7 +210,11 @@ positional fn scalar(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, type:
 }
 
 positional fn is_scalar(r: &Registry.Registry, type: [u8]) -> bool {
-  if type == "char" or type == "float" or type == "double" or type == "int" or Shell.ends_with(type, "_t") {
+  if type == "char"
+      or type == "float"
+      or type == "double"
+      or type == "int"
+      or Texts.ends_with(text = type, end = "_t") {
     return true
   }
   let kind = r.category(type)
@@ -224,12 +232,12 @@ positional fn member_type(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, 
   if is_words(&b, &r, one) {
     let size = Registry.layout(&m, &r, one.type)
     let words: u32 = sat(size.bytes / max(size.align, 1) * max(one.count, 1))
-    return Phrases.joined(&m, ["[u", Phrases.decimal(&m, u64(size.align) * 8), "; ", Phrases.decimal(&m, words), "]"])
+    return m.room.joined(["[u", m.room.decimal(u64(size.align) * 8), "; ", m.room.decimal(words), "]"])
   }
   let part = if one.pointers > 0 then "ptr"
       else if is_scalar(&r, one.type) then scalar(&m, &b, &r, one.type)
       else own(r.settled(one.type))
-  return if one.count == 0 then part else Phrases.joined(&m, ["[", part, "; ", Phrases.decimal(&m, one.count), "]"])
+  return if one.count == 0 then part else m.room.joined(["[", part, "; ", m.room.decimal(one.count), "]"])
 }
 
 // A parameter that points to one structure of the list is a reference, and any other is an address.
@@ -243,7 +251,7 @@ positional fn is_reference(b: &Bindings, r: &Registry.Registry, one: Registry.De
 
 positional fn parameter_type(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, one: Registry.Declared) -> [u8] {
   if one.pointers == 0 { return scalar(&m, &b, &r, one.type) }
-  return if is_reference(&b, &r, one) then m.joined("&", own(r.settled(one.type))) else "ptr"
+  return if is_reference(&b, &r, one) then m.room.joined(["&", own(r.settled(one.type))]) else "ptr"
 }
 
 // ---- The file
@@ -337,8 +345,8 @@ positional fn constants(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s:
   for one in sorted {
     let number = Registry.constant(&m, &r, one.text)
     let text = if number.number > 0xFFFFFF then Phrases.hexadecimal(&m, u128(number.number))
-        else Phrases.decimal(&m, number.number)
-    Phrases.add(&m, &s, ["export const ", bare(one.text), ": u", Phrases.decimal(&m, number.bits), " = ", text, "\n"])
+        else m.room.decimal(number.number)
+    Phrases.add(&m, &s, ["export const ", bare(one.text), ": u", m.room.decimal(number.bits), " = ", text, "\n"])
   }
 }
 
@@ -367,7 +375,7 @@ positional fn enums(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Li
       if is_set and one.number != 0 { Phrases.add(&m, &s, [" none = 0"]) }
     }
     let number = if one.number > 9 and r.is_bits(group) then Phrases.hexadecimal(&m, u128(one.number))
-        else Phrases.decimal(&m, one.number)
+        else m.room.decimal(one.number)
     Phrases.add(&m, &s, [" ", value_name(&m, group, one.name), " = ", number])
   }
 }
@@ -381,7 +389,9 @@ positional fn zero(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, one: Re
     if own(if r.is_bits(it.group) then r.flags(it.group) else it.group) != type { continue }
     // The choices are sorted, so this is the first of its group, whose zero comes before all but what is negative.
     for other in b.choices.used() {
-      if other.group == it.group and other.number == 0 { return m.joined(" = .", value_name(&m, it.group, other.name)) }
+      if other.group == it.group and other.number == 0 {
+        return m.room.joined([" = .", value_name(&m, it.group, other.name)])
+      }
     }
     return " = .none"
   }
@@ -442,7 +452,7 @@ positional fn structure(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s:
         and r.category(one.type) == "enum"
         and not r.is_bits(one.type)
     let type = if is_open then "i32" else member_type(&m, &b, &r, one)
-    let first = if one.name == "sType" then m.joined(" = .", value_name(&m, "VkStructureType", value))
+    let first = if one.name == "sType" then m.room.joined([" = .", value_name(&m, "VkStructureType", value)])
         else zero(&m, &b, &r, one, type)
     Phrases.add(&m, &s, [" ", word(&m, one.name), ": ", type, first])
   }
@@ -463,7 +473,7 @@ positional fn extensions(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s
 const outcome: [u8] = "VkResult"
 
 positional fn gives(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, result: [u8]) -> [u8] {
-  return if result == "void" then "" else m.joined(" -> ", scalar(&m, &b, &r, result))
+  return if result == "void" then "" else m.room.joined([" -> ", scalar(&m, &b, &r, result)])
 }
 
 const finding: [[u8]] = [
@@ -500,7 +510,7 @@ positional fn commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: 
   for line in finding { Phrases.add(&m, &s, [line, "\n"]) }
   for one in b.items {
     if one.kind != "instance" { continue }
-    wrapper(&m, &b, &r, &s, one.name, true, Phrases.joined(&m, ["i.find(\"", one.name, "\")"]))
+    wrapper(&m, &b, &r, &s, one.name, true, m.room.joined(["i.find(\"", one.name, "\")"]))
   }
   Phrases.add(
     &m,
@@ -519,7 +529,7 @@ positional fn commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: 
     [
       "]\n\n/// A device and the addresses of its commands, which loadDevice looks up once.\n",
       "export struct Device { handle: ptr at: [ptr; ",
-      Phrases.decimal(&m, number),
+      m.room.decimal(number),
       "] }\n\n"
     ],
   )
@@ -527,7 +537,7 @@ positional fn commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: 
   number = 0
   for one in b.items {
     if one.kind != "device" { continue }
-    wrapper(&m, &b, &r, &s, one.name, false, Phrases.joined(&m, ["d.at[", Phrases.decimal(&m, number), "]"]))
+    wrapper(&m, &b, &r, &s, one.name, false, m.room.joined(["d.at[", m.room.decimal(number), "]"]))
     sat(number += 1)
   }
 }
@@ -586,7 +596,7 @@ positional fn wrapper(
             else if is_owner then (if is_instance then "i.handle" else "d.handle")
             else if is_count then "1"
             else if is_read then "&own"
-            else if (type[0] else 0) == '&' then m.joined("&", word(&m, p.name))
+            else if (type[0] else 0) == '&' then m.room.joined(["&", word(&m, p.name)])
             else word(&m, p.name)
       ],
     )

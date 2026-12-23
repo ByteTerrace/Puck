@@ -119,23 +119,6 @@ fn more(c: &Connection) -> bool {
   return true
 }
 
-// Case-insensitive ASCII comparison for HTTP header names; name must be lowercase ASCII.
-fn named(text: [u8], name: [u8]) -> bool {
-  if length(text) != length(name) { return false }
-  for i in 0..length(text) {
-    let c = text[i]
-    if (if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c) != name[i] { return false }
-  }
-  return true
-}
-
-fn trimmed(text: [u8]) -> [u8] {
-  var rest = text
-  while length(rest) > 0 and rest[0] == ' ' bound 16384 { rest = rest[1..] }
-  while length(rest) > 0 and rest[length(rest) - 1] == ' ' bound 16384 { rest = rest[0..length(rest) - 1] }
-  return rest
-}
-
 // Reads the head of an answer. Returns Code.got for HTTP 200 and sets the length of the body, or the status/error code.
 fn parse(head: [u8], body: &[u64; 1]) -> Code {
   let r = stack(Texts.Cursor(rest = head))
@@ -153,11 +136,11 @@ fn parse(head: [u8], body: &[u64; 1]) -> Code {
     field.rest = r.read_until('\r') else { return .no_header }
     let name = field.read_until(':') else { return .no_header }
     if length(name) == 0 { return .no_header }
-    if named(text = name, name = "content-length") {
-      body[0] = Texts.parse_u64(text = trimmed(text = field.rest)) else { return .no_length }
+    if Texts.is_same_word(a = name, b = "content-length") {
+      body[0] = Texts.parse_u64(text = Texts.trimmed(field.rest)) else { return .no_length }
       sized = true
     }
-    if named(text = name, name = "transfer-encoding") { coded = true }
+    if Texts.is_same_word(a = name, b = "transfer-encoding") { coded = true }
     let _ = r.read_bytes(1) else { return .no_header }
   }
   let bodiless = status == 204 or status == 304 or status < 200

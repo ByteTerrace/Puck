@@ -1,7 +1,6 @@
 /// Parses canonical release manifests and signer certificates (`spec/release.md` §1 and §2). Validates formatting,
 /// ordering, and key/signature encodings; signature verification belongs to Heads.
 raw module Release
-import Bytes
 import Http
 import Os
 import P384
@@ -232,7 +231,7 @@ export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   var previous: [u8] = ""
   let r = stack(Texts.Cursor(rest = c.channels))
   while length(r.rest) > 0 bound 4294967295 {
-    let channel = next_channel(&r)
+    let channel = r.read_part(',')
     if not Http.is_channel(text = channel) { l.refuse(.channel) }
     if not Views.is_less(a = previous, b = channel) { l.refuse(.unsorted) }
     previous = channel
@@ -283,20 +282,11 @@ positional fn product(l: &Lines, key: [u8]) -> [u8] {
   return digits
 }
 
-positional fn next_channel(r: &Texts.Cursor) -> [u8] {
-  let names = r.rest
-  let name = r.read_until(',') else {
-    r.rest = ""
-    return names
-  }
-  return name
-}
-
 /// Returns `true` if [c] authorizes signing for [channel].
 export fn may_sign(c: &Certificate, channel: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = c.channels))
   while length(r.rest) > 0 bound 4294967295 {
-    if next_channel(&r) == channel { return true }
+    if r.read_part(',') == channel { return true }
   }
   return false
 }

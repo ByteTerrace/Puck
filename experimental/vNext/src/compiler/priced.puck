@@ -332,12 +332,6 @@ export positional fn put_with(r: &Edited.Room, m: &Pir.Module, symbol: u32, writ
   return own.name
 }
 
-positional fn joined(r: &Edited.Room, parts: [[u8]]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for one in parts { r.push_all(&all, one) }
-  return all.used()
-}
-
 const gpu: u32 = 8
 
 positional fn is_priced(face: &Interfaces.Interface, f: Interfaces.Function) -> bool {
@@ -380,9 +374,9 @@ positional fn put_versions(
     r.push_number(&number, v.lanes)
     let lanes: [u8] = number.used()
     let kind: [u8] = if g.type != "" then Kinds.name(of = Kinds.Kind(v.kind) else .none) else ""
-    let line = if g.type == "" then joined(&r, [module, ".", g.name, " for ", lanes, " lanes"])
-        else if g.lanes == "" then joined(&r, [module, ".", g.name, " for ", kind])
-        else joined(&r, [module, ".", g.name, " for ", kind, "x", lanes])
+    let line = if g.type == "" then r.joined([module, ".", g.name, " for ", lanes, " lanes"])
+        else if g.lanes == "" then r.joined([module, ".", g.name, " for ", kind])
+        else r.joined([module, ".", g.name, " for ", kind, "x", lanes])
     r.push(&to, Row(line = line, name = v.as.name, is_widest = v.kind == best))
   }
 }

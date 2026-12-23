@@ -261,7 +261,7 @@ export positional fn resolve(map: &Map, of: &Location, memory: [u8], made: &Loca
 export struct Found { place: Location wrong: [u8] }
 
 positional fn refuse(r: &Edited.Room, to: &Found, parts: [[u8]]) -> bool {
-  to.wrong = Lines.joined(&r, parts)
+  to.wrong = r.joined(parts)
   return false
 }
 
@@ -333,12 +333,8 @@ export positional fn find(r: &Edited.Room, map: &Map, name: [u8], to: &Found) ->
         return refuse(&r, &to, ["Give an integer index after `", prefix, "`, for example `", prefix, "[0]`."])
       }
       if index >= of.count {
-        let said = Lines.number(&r, index)
-        return refuse(
-          &r,
-          &to,
-          ["Index `", said, "` is outside `", prefix, "`. Use `0..", Lines.number(&r, of.count), "`."],
-        )
+        let said = r.decimal(index)
+        return refuse(&r, &to, ["Index `", said, "` is outside `", prefix, "`. Use `0..", r.decimal(of.count), "`."])
       }
       l.at = wrap(l.at + index * type_at(&a, of.of).stride())
       l.type = of.of
@@ -407,7 +403,7 @@ positional fn find_member(r: &Edited.Room, a: &Area, prefix: [u8], index: [u8], 
     return refuse(
       &r,
       &to,
-      ["Use a place in `0..", Lines.number(&r, most), "` or a saved `", prefix, ".Id` inside the brackets."],
+      ["Use a place in `0..", r.decimal(most), "` or a saved `", prefix, ".Id` inside the brackets."],
     )
   }
   m.place = place
@@ -482,7 +478,7 @@ positional fn read_by(r: &Edited.Room, a: &Area, text: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   let fields = stack(Texts.Cursor(rest = text))
   while length(fields.rest) > 0 bound nowhere {
-    let one = stack(Texts.Cursor(rest = up_to_comma(&fields)))
+    let one = stack(Texts.Cursor(rest = fields.read_part(',')))
     if (one.read_until(':') else "") != "-1" { continue }
     let nth = number(one.read_until(':') else "") else { continue }
     if all.count > 0 { r.push_all(&all, ", ") }
@@ -523,7 +519,7 @@ export positional fn written(map: &Map, l: &Location, memory: [u8], times: [u64]
 /// What [l] holds, as an author would write it.
 export positional fn value(r: &Edited.Room, map: &Map, l: &Location, memory: [u8]) -> [u8] {
   let a = &map.areas.used()[l.area] else { return "" }
-  if l.member.is_there and l.member.place == counted { return Lines.number(&r, members(&a, &l.member, memory)) }
+  if l.member.is_there and l.member.place == counted { return r.decimal(members(&a, &l.member, memory)) }
   if absent(&map, &l, memory) != nowhere { return "none" }
   return value_of(&r, &a, l.type, l.at, memory)
 }
@@ -532,10 +528,7 @@ positional fn value_of(r: &Edited.Room, a: &Area, type: u32, at: u32, memory: [u
   let of = type_at(&a, type)
   let kind = kind_of(of.kind)
   if of.kind == .handle {
-    return Lines.joined(
-      &r,
-      [Lines.number(&r, word_at(memory, at)), ":", Lines.number(&r, word_at(memory, wrap(at + 4)))],
-    )
+    return r.joined([r.decimal(word_at(memory, at)), ":", r.decimal(word_at(memory, wrap(at + 4)))])
   }
   if of.kind == .record or of.kind == .array or of.kind == .vector {
     let all = stack(Lists.List(u8))
@@ -568,7 +561,7 @@ positional fn value_of(r: &Edited.Room, a: &Area, type: u32, at: u32, memory: [u
       if one.number << (64 - 8 * clamp(whole.bytes, 1, 7)) != tag << (64 - 8 * clamp(whole.bytes, 1, 7)) { continue }
       if one.type == nowhere { return one.name }
       let inside = value_of(&r, &a, one.type, wrap(at + of.room), memory)
-      return if is_optional(&a, type) then inside else Lines.joined(&r, [one.name, "(", inside, ")"])
+      return if is_optional(&a, type) then inside else r.joined([one.name, "(", inside, ")"])
     }
     return Lines.value(&r, kind_of(whole.kind), tag)
   }
@@ -640,7 +633,7 @@ export positional fn due(l: &Location, memory: [u8]) -> u64 { return long_at(mem
 export positional fn script_value(r: &Edited.Room, l: &Location, memory: [u8], tick: u64) -> [u8] {
   let tag = memory[wrap(l.at + l.place_at)] else 0
   if l.asked == ".running" { return if tag == 0 then "false" else "true" }
-  if l.asked == ".ticks_left" { return Lines.number(&r, min(sat(due(&l, memory) - tick), greatest(u32))) }
+  if l.asked == ".ticks_left" { return r.decimal(min(sat(due(&l, memory) - tick), greatest(u32))) }
   return if tag == 0 then "idle" else if tag == 1 then "started" else "waiting"
 }
 
@@ -650,14 +643,6 @@ export positional fn wait_of(script: &Script, place_at: u32, at: u32, memory: [u
   if tag < first_wait { return none }
   let wait = script.waits[tag - first_wait] else { return none }
   return wait
-}
-
-// The next of several things with a comma between them.
-positional fn up_to_comma(r: &Texts.Cursor) -> [u8] {
-  let last = r.rest
-  if let one = r.read_until(',') { return one }
-  r.rest = ""
-  return last
 }
 
 /// Reads what the checker says of the scripts of a module ([Checker.Checked.waits]). [tree] is that of its source.
@@ -671,7 +656,7 @@ export positional fn scripts(r: &Edited.Room, waits: [u8], tree: &Grammar.Tree) 
     one.node = number(line.read_until('\t') else "") else 0
     let places = stack(Lists.List(u32))
     while length(line.rest) > 0 bound nowhere {
-      r.push(&places, number(up_to_comma(&line)) else 0)
+      r.push(&places, number(line.read_part(',')) else 0)
     }
     one.waits = places.used()
     one.counters = counters(&r, &tree, one.node)
@@ -744,21 +729,21 @@ positional fn name_in(r: &Edited.Room, a: &Area, offset: u32, scalar: bool) -> N
       let most = min(of.count, Measures.most_slots)
       let ages = Measures.ages(slots = most)
       if at < ages {
-        return Named(text = Lines.joined(&r, [name.used(), " (occupancy word ", Lines.number(&r, at / 8), ")"]))
+        return Named(text = r.joined([name.used(), " (occupancy word ", r.decimal(at / 8), ")"]))
       }
       if at < Measures.numbered(slots = most) {
         put_index(&r, &name, (at - ages) / 4)
         r.push_all(&name, " (generation)")
         return Named(text = name.used())
       }
-      if at < of.room { return Named(text = Lines.joined(&r, [name.used(), " (its number)"])) }
+      if at < of.room { return Named(text = r.joined([name.used(), " (its number)"])) }
       at = at - of.room
       let step = max(type_at(&a, of.of).stride(), 1)
       put_index(&r, &name, at / step)
       at = at % step
       type = of.of
     } else if is_optional(&a, type) {
-      if at < of.room { return Named(text = Lines.joined(&r, [name.used(), " (tag)"])) }
+      if at < of.room { return Named(text = r.joined([name.used(), " (tag)"])) }
       at = at - of.room
       type = held(&a, type)
     } else {
@@ -783,6 +768,6 @@ positional fn name_in(r: &Edited.Room, a: &Area, offset: u32, scalar: bool) -> N
 
 positional fn put_index(r: &Edited.Room, to: &Lists.List(u8), index: u32) {
   r.push(&to, '[')
-  r.push_all(&to, Lines.number(&r, index))
+  r.push_all(&to, r.decimal(index))
   r.push(&to, ']')
 }

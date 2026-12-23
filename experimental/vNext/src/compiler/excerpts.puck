@@ -5,6 +5,7 @@ import Edited
 import Lists
 import Said
 import Sorts
+import Texts
 import Views
 
 const most_lines: u64 = 6
@@ -164,22 +165,6 @@ positional fn text_of(words: [u8], run: Said.Run) -> [u8] {
   return from[0..run.length] else from
 }
 
-positional fn trimmed(text: [u8]) -> [u8] {
-  var first: u64 = 0
-  var end = length(text)
-  while first < end bound greatest(u32) {
-    let c = text[first] else { break }
-    if c != ' ' and c != '\n' and c != '\r' and c != '\t' { break }
-    first += 1
-  }
-  while end > first bound greatest(u32) {
-    let c = text[end - 1] else { break }
-    if c != ' ' and c != '\n' and c != '\r' and c != '\t' { break }
-    end -= 1
-  }
-  return text[first..end]
-}
-
 /// The edits of [said] in [edits], without the words on other places.
 export positional fn mends(room: &Edited.Room, said: Said.Mistake, edits: [Said.Edit]) -> [Said.Edit] {
   let all = stack(Lists.List(Said.Edit))
@@ -227,12 +212,12 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
   let last = position(source, end)
   let above = line_of(source, start)
   let below = line_of(source, end)
-  let first_line = trimmed(source[above.start..above.end] else "")
+  let first_line = Texts.trimmed(source[above.start..above.end] else "")
   var is_removed = false
   if let one = mends[0] {
     is_removed = length(mends) == 1
         and one.text.length == 0
-        and trimmed(source[one.start..one.end] else "") == first_line
+        and Texts.trimmed(source[one.start..one.end] else "") == first_line
   }
   if u64(sat(last.line - first.line)) >= most_lines or is_removed {
     for one in mends {
@@ -244,7 +229,7 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
         p.write(gone[0..n] else gone)
       } else {
         p.write("\n    write `")
-        p.write(trimmed(text_of(words, one.text)))
+        p.write(Texts.trimmed(text_of(words, one.text)))
       }
       p.write("` at ")
       p.write_number(at.line)
@@ -264,7 +249,7 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
   while shown < most_lines bound 4096 {
     let n = u64(first_position(for c in rest where c == '\n') else wrap(u32(length(rest))))
     let text = rest[0..n] else rest
-    if trimmed(text) != "" {
+    if Texts.trimmed(text) != "" {
       p.write_line_number(line)
       let count = units(text)
       cut(&p, text, if is_first then begin_of(count, min(changed, count), 1) else 0)

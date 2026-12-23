@@ -349,8 +349,6 @@ positional fn earlier(of: [Part], now: Part) -> u32? where result < length(of) {
   return first_position(for it in of where now.knows(it.key) and now.key != rows)
 }
 
-positional fn starts(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
-
 // ---- Places
 
 positional fn inside(of: Value, type: u32, at: u64) -> Value {
@@ -631,7 +629,9 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
       let say = "Removed field key `@` is unaccounted for. Keep the field or mark `$` as retired."
       return w.refuse(7, key, key, say, [key])
     }
-    let what = if starts(key, "answer_") then "export" else if starts(key, "seat_") then "seat" else "port"
+    let what = if Texts.starts_with(text = key, front = "answer_") then "export"
+        else if Texts.starts_with(text = key, front = "seat_") then "seat"
+        else "port"
     w.note(&w.to.dropped, if outer then w.said("$ `$`", [what, had.name]) else w.whole(had.key))
   }
   return true
@@ -665,21 +665,21 @@ positional fn begins_well(w: &Work, new: Part, to: Value) -> bool {
 // none: seats and ports are filled by the next input, a seat keeps who has a place that is still there, a question keeps its world and is forgotten only if its type
 // changed, and the rows of an answer keep who asked and what was decided last.
 positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
-  if starts(new.key, "port_") { return true }
-  if starts(new.key, "seat_") {
+  if Texts.starts_with(text = new.key, front = "port_") { return true }
+  if Texts.starts_with(text = new.key, front = "seat_") {
     let had = named(w.type(o.of).parts, "players") else { return true }
     let has = named(w.type(n.of).parts, "players") else { return true }
     w.copy(o, had.at, n, has.at, min(w.type(had.of).bytes, w.type(has.of).bytes))
     return true
   }
-  if starts(new.key, "ask_") {
+  if Texts.starts_with(text = new.key, front = "ask_") {
     w.copy(o, 0, n, 0, record_at)
     let records = w.type(o.of).parts[1] else { return true }
     let records_now = w.type(n.of).parts[1] else { return true }
     w.rows_over(o.inside(records.of, record_at), n.inside(records_now.of, record_at), true)
     return true
   }
-  if not starts(new.key, "answer_") { return false }
+  if not Texts.starts_with(text = new.key, front = "answer_") { return false }
   w.rows_over(o, n, false)
   let had = w.type(o.of)
   let has = w.type(n.of)
@@ -1078,7 +1078,7 @@ positional fn is_wait(key: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = key))
   let first = r.read_until('_') else ""
   return (first == "until" or first == "seconds" or first == "ticks")
-      and any(for i in 0..length(key) { starts(key[i..], "_of_") })
+      and any(for i in 0..length(key) { Texts.starts_with(text = key[i..], front = "_of_") })
 }
 
 // The place [v] of a script among [places], if it is still there and keeps no more than before, so that no local begins
