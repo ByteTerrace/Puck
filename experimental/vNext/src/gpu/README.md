@@ -1,8 +1,8 @@
 # Vulkan executor
 
-[Vulkan bindings](vulkan.puck) come from [engine.txt](../../bootstrap/Vulkan/engine.txt)
+[Vulkan bindings](vulkan.puck) come from [engine.txt](../bindings/vulkan/engine.txt)
 and the matching SDK registry. Change the list and run
-`dotnet run --project bootstrap/Vulkan -c Release` from `experimental/vNext`.
+[puck-vulkan](../bindings/vulkan/vulkan.puck) in the checkout.
 Each structure sets its own type, and every member that a call does not name is zero.
 
 ## Swapchain handoff
