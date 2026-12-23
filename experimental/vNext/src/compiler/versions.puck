@@ -411,6 +411,15 @@ export positional fn divide(c: &Checking.Checking, by: &Choice, nth: u32) {
   if by.left & fit != 0 { by.left = by.left & fit }
 }
 
+/// The parameters of the first valid version of [of].
+export positional fn params(c: &Checking.Checking, of: u32) -> Pir.Span {
+  for k in 0..count(&c, of) {
+    let it = at(&c, of, k)
+    if it.why == .none { return (c.functions.get(it.function) else Checking.Function(outside = "")).params }
+  }
+  return Pir.Span()
+}
+
 // Whether no `float32` can occur here: in what a world runs, in a test and in a constant.
 positional fn is_exact(c: &Checking.Checking) -> bool {
   let own = c.functions.get(c.function) else { return true }

@@ -64,26 +64,26 @@ export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part
   return asks.claims
 }
 
-/// Whether the type [node] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or `u64
-/// in 0..=length(items)?`. If so, the function promises that, and [Checking.Function.gives] is set.
-export positional fn ended(c: &Checking.Checking, own: &Checking.Function, node: u32) -> bool {
-  let is_optional = c.kind(node) == .MaybeType
-  let ranged = if is_optional then c.part(node, 0) else node
-  if c.kind(ranged) != .RangedType or c.count(ranged) != 3 { return false }
-  let last = c.part(ranged, 2)
+/// Whether the type [written] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or
+/// `u64 in 0..length(items)`. If so, the function promises that, and [Checking.Function.gives] is set.
+export positional fn ended(c: &Checking.Checking, own: &Checking.Function, written: u32) -> bool {
+  let optional = c.kind(written) == .MaybeType
+  let node = if optional then c.first(written) else written
+  if c.kind(node) != .RangedType or c.count(node) != 3 { return false }
+  let last = c.part(node, 2)
   let is_length = c.kind(last) == .Invoke and c.word(last, 0) == "length" and c.count(c.part(last, 1)) == 1
   let named = if is_length then c.part(c.part(c.part(last, 1), 0), 0) else last
   if c.kind(named) != .Name or c.meaning(c.name(c.word(named, 0))).means == .constant { return false }
   let name = c.name(c.word(named, 0))
   if not any(for param in c.params_of(own.params) { param.name == name }) { return false }
-  own.gives = Expressions.begins_at(&c, ranged)
+  own.gives = Expressions.begins_at(&c, node)
   let high = atom(&c, &own, last)
   let param = c.params.get(wrap(own.params.at + high.of.of)) else Checking.Param()
   if (is_length and own.gives.kind != .u64) or (not is_length and param.type.kind != own.gives.kind) {
     c.stop(.where_of_other_sums, node)
   }
-  if is_optional { own.gives = Checking.Said(type = Optionals.type_of(&c, own.gives.type)) }
-  let is_in = c.has(ranged, "..=")
+  let is_in = c.has(node, "..=")
+  if optional { own.gives = Checking.Said(type = Optionals.type_of(&c, own.gives.type)) }
   let text = stack(Texts.Writer)
   let tokens = &c.tree.tokens
   let said = tokens.source[tokens.token(c.tree.node(last).first).start..tokens.token(sat(c.tree.node(last).end

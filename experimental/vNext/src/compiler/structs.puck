@@ -15,6 +15,7 @@ import Opens
 import Pir
 import Records
 import Scripts
+import Stands
 import Tied
 import Types
 import Variants
@@ -71,6 +72,17 @@ positional fn known(c: &Checking.Checking, at: u32) {
   c.span = outer
 }
 
+// Has the types be known that [node] names.
+positional fn known_in(c: &Checking.Checking, node: u32) {
+  for at in node..max(node, c.tree.node(node).next) {
+    // Those that are given to another stand there as names.
+    let kind = c.kind(at)
+    if kind != .NamedType and kind != .Name { continue }
+    let what = Families.meant(&c, at)
+    if what.means == .type { known(&c, what.at) }
+  }
+}
+
 positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested bound Views.most {
   let own = c.structs.get(at) else { return }
   if own.type != 0 or not c.goes_on() { return }
@@ -80,24 +92,20 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   if let row = &c.structs.items[at] { row.is_begun = true }
   // Those that are named in it come first.
-  for node in own.node..max(own.node, c.tree.node(own.node).next) {
-    // Those that are given to another stand there as names.
-    let kind = c.kind(node)
-    if kind != .NamedType and kind != .Name { continue }
-    let what = Families.meant(&c, node)
-    if what.means == .type { known(&c, what.at) }
-  }
+  known_in(&c, own.node)
   if c.kind(own.node) == .Enum {
     let type = Variants.declared(&c, own)
     if let row = &c.structs.items[at] { row.type = type }
     return
   }
-  let is_state = c.kind(own.node) == .State
+  // Scripts without a `state` stand for one that declares nothing.
+  let is_bare = c.kind(own.node) == .Script
+  let is_state = is_bare or c.kind(own.node) == .State
   if is_state { c.starts.clear() }
   // Scripts keep where they are in members of their own, which no source writes.
   let has_others = if is_state then c.scripts_stopped else has_scripts(&c, own)
   if has_others { c.stop(.what_scripts_go_on_in, own.node) }
-  if is_state and c.child(own.node, .Fact) != nowhere { c.stop(.where_clauses, own.node) }
+  if is_state and not is_bare and c.child(own.node, .Fact) != nowhere { c.stop(.where_clauses, own.node) }
   if not c.goes_on() { return }
   let meanings = c.meanings.count
   let from = c.opens.count
@@ -107,16 +115,16 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   var says: u32 = 0
   var gone: u32 = 0
   for node in own.node..max(own.node, c.tree.node(own.node).next) {
-    if c.kind(node) == .Fact { wrap(says += 1) }
+    if c.kind(node) == .Fact and not is_bare { wrap(says += 1) }
     if c.kind(node) == .Retired { wrap(gone += 1) }
   }
   let others = wrap(wrap(opens.count + says) + wrap(gone + (if own.lanes == 0 then 0 else 1)))
-  let said = sat(c.count(own.node) - others)
+  let said = if is_bare then 0 else sat(c.count(own.node) - others)
   let parts: &[Types.Part] = c.kept.zeros(u64(said) + (if is_state then Scripts.members(&c) else 0))
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if k >= said {
-      parts[k] = Scripts.member(&c, sat(u32(k - said)))
+      parts[k] = script(&c, sat(u32(k - said)))
       c.kept.push(&c.starts, 0)
       continue
     }
@@ -163,6 +171,15 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if let row = &c.structs.items[at] { row.type = type }
 }
 
+// The member of the state that the script [nth] is, or behind all of them the clock.
+positional fn script(c: &Checking.Checking, nth: u32) -> Types.Part {
+  if nth == c.scripts.count { return Scripts.clock_field(&c) }
+  let node = (c.scripts.get(nth) else Checking.Script()).node
+  known_in(&c, node)
+  Stands.find(&c, nth)
+  return if c.goes_on() then Stands.field(&c, nth) else Types.Part()
+}
+
 positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let type = Expressions.said(&c, c.part(node, 0))
   let name = c.run(c.word(node, 0))
@@ -174,6 +191,14 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
     return own
   }
   let found = Expressions.fitted(&c, value, type)
+  // An invalid initial value does not hide the field's type from the functions that write it.
+  if c.why == .fault {
+    let first = c.retell()
+    let _ = Expressions.fitted(&c, value, type)
+    c.told_at(first)
+    let _ = c.is_done(0, false)
+    return own
+  }
   // An interface has no place for the bytes of a text here.
   if any(for nth in 0..Records.count(found) { Records.leaf(&c, found, nth).digits != 0 }) {
     c.stop(.members_that_begin_with_a_text, node)

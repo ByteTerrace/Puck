@@ -6,13 +6,17 @@
 ///
 /// [Clauses] reads them, and [Faces] and [Imports] take them from module to module.
 module Claims
+import Bounds
 import Checking
 import Elses
+import Kinds
 import Numbers
+import Operators
 import Optionals
 import Pir
 import Places
 import Records
+import TellRanges
 
 const nowhere: u32 = Pir.nowhere
 /// In place of the number of a parameter: the result.
@@ -175,13 +179,56 @@ export positional fn known(c: &Checking.Checking, args: Of, found: Checking.Foun
 }
 
 /// Proves that [found], which the function gives, is as it promises.
-export positional fn keep(c: &Checking.Checking, found: Checking.Found, node: u32) {
-  let own = c.functions.get(c.function) else { return }
-  if own.claims.count == 0 or c.inside != 0 or not c.goes_on() { return }
+export positional fn keep(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  let own = c.functions.get(c.function) else { return found }
+  if own.claims.count == 0 or c.inside != 0 or not c.goes_on() { return found }
+  let answer = stack(Checking.Found)
+  answer = found
   for one in of(&c, own.claims) {
-    if not promises(one) or holds(&c, Of(claims = own.claims, params = own.params), one, found) { continue }
-    c.stop(.what_a_function_promises_of_its_result, node)
+    if not promises(one) or holds(&c, Of(claims = own.claims, params = own.params), one, answer) { continue }
+    if not bound_of(&c, own, one, &answer, node) { c.stop(.what_a_function_promises_of_its_result, node) }
   }
+  return answer
+}
+
+// Only a scalar parameter of the same kind, or a length, can be the upper end of a range.
+positional fn bound_of(
+  c: &Checking.Checking,
+  own: Checking.Function,
+  one: Checking.Claim,
+  found: &Checking.Found,
+  node: u32,
+) -> bool {
+  if one.low.of != result or one.low.leaf != 0 or (one.gap != 0 and one.gap != 1) { return false }
+  let optional = Optionals.is_one(&c, own.gives.type)
+  let of = if optional then Optionals.inner(&c, own.gives.type) else own.gives
+  let param = c.params_of(own.params)[one.high.of] else { return false }
+  let view = Records.is_view(&c, param.type.type)
+  if not of.kind.is_integer() or (if view then of.kind != .u64 else of.kind != param.type.kind) { return false }
+  if optional and found.type == own.gives.type {
+    TellRanges.callee(&c, node, own.name)
+    return true
+  }
+  let high = number(&c, Of(claims = own.claims, params = own.params), one.high, found)
+  let low = of.limits.low
+  let room = Places.is_inside(&c, c.number(of.kind, low, nowhere), one.gap, high)
+  // The place took care of the lower end. Only here do we know its other end and that the two are in order.
+  var at = node
+  while c.kind(at) == .Group and c.count(at) == 1 bound nowhere { at = c.first(at) }
+  if room and c.kind(at) == .Invoke and c.built_in(at).does == .clamp and c.count(c.part(at, 1)) == 1 {
+    var end = high
+    if one.gap == 1 {
+      let range = Bounds.between(low, sat(c.range(high).high - 1))
+      let less = Operators.Made(op = .subtract, range = range)
+      end = Operators.work(&c, less, high, c.number(of.kind, 1, c.draft.here()))
+    }
+    found = Numbers.extreme(&c, .least, found, end, node)
+    return true
+  }
+  let ranged = c.child(own.node, .RangedType)
+  let typed = if ranged != nowhere then ranged else c.child(own.node, .NamedType)
+  TellRanges.result_range(&c, node, of.kind, c.range(found), low, param.name, view, one.gap == 1, room, optional, typed)
+  return true
 }
 
 /// The same for [found], what the call [node] gives, which may be none as what the function gives: of that nothing is
@@ -191,6 +238,6 @@ export positional fn passes(c: &Checking.Checking, found: Checking.Found, node: 
   if not c.goes_on() { return }
   let mark = c.learned.mark()
   if there.gives == .value { c.learned.narrow(&c.draft, there.value, true) }
-  keep(&c, found, node)
+  let _ = keep(&c, found, node)
   let _ = c.learned.leave(&c.draft, mark)
 }

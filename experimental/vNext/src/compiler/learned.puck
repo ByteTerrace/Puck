@@ -301,10 +301,47 @@ export positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above
   }
   if above and op == .remainder and nth == 1 and a.low > 0 { return Term(own, 1) }
   if not above or a.low < 0 or b.low < 0 { return none }
+  if op == .multiply and is_exact {
+    if let q = quotient(&d, own) { if b.high <= q.plus { return Term(q.of, 0) } }
+  }
   if op == .bits_and or (nth == 0 and op == .remainder) { return Term(own, 0) }
   // A part of 1 or more is less than the whole.
   if nth == 0 and op == .divide { return Term(own, if a.low > 0 and b.low > 1 then 1 else 0) }
   return if nth == 0 and op == .shift_right then Term(own, if a.low > 0 and b.low > 0 then 1 else 0) else none
+}
+
+// A nonnegative whole number divided by a positive constant, with `/` or `>>`.
+positional fn quotient(d: &Draft.Draft, value: u32) -> Term? {
+  let at = plain(&d, value)
+  let maker = d.code.maker(at)
+  if maker == nowhere or not is_whole(&d, at) { return none }
+  let step = d.code.step(maker)
+  if step.operands.count != 2 { return none }
+  let first = d.code.read_at(maker, 0)
+  let a = Draft.known(&d, first).range
+  let b = Draft.known(&d, d.code.read_at(maker, 1)).range
+  if a.is_empty() or a.low < 0 or not b.is_one() { return none }
+  if step.op == .divide and b.low > 0 { return Term(first, b.low) }
+  if step.op == .shift_right and b.low >= 0 and b.low <= 62 {
+    return Term(first, 1i256 << clamp(b.low, 0, 62))
+  }
+  return none
+}
+
+// A nonnegative whole number multiplied by a nonnegative constant.
+positional fn factor(d: &Draft.Draft, value: u32) -> Term? {
+  let at = plain(&d, value)
+  let maker = d.code.maker(at)
+  if maker == nowhere or not is_whole(&d, at) { return none }
+  let step = d.code.step(maker)
+  if step.op != .multiply or not Draft.is_exact(step) or step.operands.count != 2 { return none }
+  let first = d.code.read_at(maker, 0)
+  let second = d.code.read_at(maker, 1)
+  let a = Draft.known(&d, first).range
+  let b = Draft.known(&d, second).range
+  if a.is_empty() or b.is_empty() or a.low < 0 or b.low < 0 { return none }
+  if b.is_one() { return Term(plain(&d, first), b.low) }
+  return if a.is_one() then Term(plain(&d, second), a.low) else none
 }
 
 // The operand [nth] of the product in [value], if that is `(x * y) >> n` and the other one is less than `2^n`: the whole
@@ -367,8 +404,14 @@ export positional fn above(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256
   let x = term(&d, a)
   let y = term(&d, b)
   if l.proved(&d, a).is_empty() or l.proved(&d, b).is_empty() { return greatest(i256) }
-  let far = l.beyond(&d, a, b)
+  var far = l.beyond(&d, a, b)
   if x.of == nowhere or y.of == nowhere { return far }
+  let fx = factor(&d, x.of) else Term(plain(&d, x.of), 1)
+  let fy = factor(&d, y.of) else Term(plain(&d, y.of), 1)
+  if fx.of == fy.of and fx.plus >= 0 and fy.plus >= fx.plus {
+    let ulow = l.proved(&d, fx.of).low
+    if ulow >= 0 { far = max(far, sat(sat(sat(sat(fy.plus - fx.plus) * ulow) + y.plus) - x.plus)) }
+  }
   let found = l.between(&d, x.of, y.of)
   return if found == least(i256) then far else max(far, sat(sat(found + y.plus) - x.plus))
 }
@@ -461,6 +504,42 @@ positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
   for nth in 0..2 {
     l.climb_to(&d, known.way, beside(&d, at, nth, true) else Term(nowhere, 0))
     l.climb_to(&d, known.way, scaled(&d, at, nth) else Term(nowhere, 0))
+  }
+  if let f = factor(&d, at) {
+    if f.plus > 0 {
+      var frow = Draft.known(&d, f.of).up
+      while frow != 0 bound nowhere {
+        let fact = l.facts.get(wrap(frow - 1)) else { break }
+        if fact.gap >= 0 {
+          if let q = quotient(&d, fact.high) {
+            if f.plus <= q.plus { l.climb_to(&d, known.way, Term(q.of, sat(fact.gap * f.plus))) }
+          }
+        }
+        frow = fact.up
+      }
+    }
+  }
+  let maker = d.code.maker(at)
+  let step = d.code.step(maker)
+  if maker != nowhere and step.op == .add and Draft.is_exact(step) and is_whole(&d, at) {
+    let first = d.code.read_at(maker, 0)
+    let second = d.code.read_at(maker, 1)
+    for turn in 0..2 {
+      let left = if turn == 0 then first else second
+      let right = if turn == 0 then second else first
+      let f = factor(&d, left) else Term(plain(&d, left), 1)
+      if f.plus < 1 { continue }
+      let q = quotient(&d, f.of) else { continue }
+      if f.plus >= q.plus { continue }
+      var arow = Draft.known(&d, plain(&d, right)).up
+      while arow != 0 bound nowhere {
+        let fact = l.facts.get(wrap(arow - 1)) else { break }
+        if fact.gap >= 0 and plain(&d, fact.high) == plain(&d, f.of) {
+          l.climb_to(&d, known.way, Term(q.of, fact.gap))
+        }
+        arow = fact.up
+      }
+    }
   }
 }
 

@@ -14,6 +14,15 @@ Add new front-end exports to the seed before [C#](Front/Front.cs) calls them.
 functions where the Puck checker supplies no compatible replacement. A
 passing run alone cannot establish which checker supplied a function.
 
+On refused programs, [`puckc both cases/refused says`](Products/Refusals.cs)
+compares the messages and edits from Puck with the cases. The scanner,
+parser, world declarations and checker use [Said.Book](../../src/compiler/said.puck).
+An ordinary check stops at the first fault of an item. Only a failed item
+is checked again to write messages while its names and proofs are available.
+A trial that is abandoned withdraws its messages too. Keep the words and
+edits together by subject, as in [TellRanges](../../src/compiler/tell_ranges.puck).
+Leave gaps in the checker in [Reasons](../../src/compiler/reasons.puck).
+
 [Files](../../src/compiler/files.puck) owns one arena per source. A second
 arena holds scratch data only until the call returns. Preorder makes each subtree a
 contiguous interval. Index side tables by the same node numbers.

@@ -1,0 +1,8 @@
+module Outside
+pass values: compute(4) {
+  kernel(i: element_index) -> float32 {
+    let way: float32x3 = (1, 2, 3)
+    // says R005 placeholder
+    return way[i]
+  }
+}

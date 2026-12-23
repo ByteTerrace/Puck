@@ -173,8 +173,13 @@ static partial class Both {
     /// <summary>What running a function both ways shows.</summary>
     static (Judged, string) Judge(Planting.Made one, Planting.Made two, string f, FunctionSymbol? symbol, ICollection<string> called) {
         var isOpen = one.Pir.Functions.Any(g => Whole(g.Name) == f && g.IsOpen);
-        // No processor runs a shader.
-        if (one.Pir.Functions.Any(g => Whole(g.Name) == f && (g.Stage != Stage.None || g.Effect == Effect.Gpu))) return (Judged.Unreached, "a shader");
+        // No processor runs a shader, but what the graphics card gets of both can be compared. What only shaders call is in the code of these.
+        if (one.Pir.Functions.Where(g => Whole(g.Name) == f && g.Stage != Stage.None).Select(g => g.Name).ToArray() is { Length: > 0 } stages) {
+            byte[][] Shaders(Planting.Made made) => [.. stages.Select(s => Front.Shader(Bodies.Linked(made.Pir, [s], name => made.All.Modules.GetValueOrDefault(name)?.Pir, true), s))];
+            var (his, own) = (Shaders(one), Shaders(two));
+            return his.Zip(own).All(x => x.First.AsSpan().SequenceEqual(x.Second)) ? (Judged.Code, "a shader") : (Judged.Unreached, $"a shader of {own.Sum(b => b.Length)} bytes, and in C# of {his.Sum(b => b.Length)}");
+        }
+        if (one.Pir.Functions.Any(g => Whole(g.Name) == f && g.Effect == Effect.Gpu)) return (Judged.Unreached, "of shaders");
         if (Code(one, f) is var (code, versions) && Code(two, f)?.Code == code) return (Judged.Code, isOpen ? $"{versions} versions" : "");
         if (symbol?.Test is not null) return Alike(one, two, symbol);
         if (symbol is not null && Planting.Pair.Runs(symbol)) {

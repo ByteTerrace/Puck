@@ -20,6 +20,7 @@ import Sampling
 import Scripts
 import Shading
 import Tables
+import Views
 
 /// The four ways of reading a place. Constants do not change between ticks.
 export positional fn moment(name: [u8]) -> Checking.Moment {
@@ -55,16 +56,29 @@ positional fn real(kind: Kinds.Kind, bits: u128) -> u128 {
   return made
 }
 
-// A plain read must already have a shader type. Only latest keeps a 64-bit number without conversion.
+// Fits in Checker.Expressions.cs checks the whole row against PType.OnGpu. ShownAt in Checker.Calls.cs
+// converts only the selected leaf, even for a table written without `shown`.
+positional fn fits(leaf: Checking.Said) -> bool {
+  let kind = leaf.kind
+  return kind == .bool
+      or kind == .float32
+      or kind == .i32
+      or kind == .u32
+      or kind == .i64
+      or kind == .u64
+      or kind == .fixed64
+      or kind == .unit64
+      or (kind.is_integer() and kind.bytes() == 16 and leaf.lanes <= 1)
+}
+
+// Only latest keeps a 64-bit number without conversion.
 positional fn kind_of(c: &Checking.Checking, stored: Kinds.Kind, when: Checking.Moment, node: u32) -> Kinds.Kind {
   let ordinary = stored == .float32 or stored == .i32 or stored == .u32 or stored == .bool
   if ordinary { return stored }
   if when == .latest and stored.bytes() == 8 and (stored.is_integer() or stored.is_fixed()) { return stored }
-  if when != .direct {
-    if stored.is_fixed() { return .float32 }
-    if stored.is_integer() and stored.bytes() < 4 { return if stored.is_signed() then .i32 else .u32 }
-  }
-  c.stop(.snapshot_type, node)
+  if stored.is_fixed() { return .float32 }
+  if stored.is_integer() and stored.bytes() < 4 { return if stored.is_signed() then .i32 else .u32 }
+  c.stop(if stored.is_integer() and stored.bytes() > 4 then .snapshot_width else .snapshot_type, node)
   return .none
 }
 
@@ -140,6 +154,50 @@ export positional fn record(c: &Checking.Checking, own: Checking.Sample) -> Chec
   return named(&c, c.kept.put(&c.samples, own))
 }
 
+/// A choice, comparison or argument needs all the members. The index already belongs to the binding. Keep the struct
+/// type only if each leaf keeps its stored type (Checker.Expressions.cs, Whole).
+export positional fn whole(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
+  let one = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
+  if c.row(one.type).is.form != .record { c.stop(.snapshot_type, node) return Checking.Found() }
+  let first = c.parts.count
+  gather(&c, one, node) else { c.stop(.deep_types, node) }
+  return Records.made(&c, one.type, first)
+}
+
+positional fn gather(
+  c: &Checking.Checking,
+  base: Checking.Sample,
+  node: u32,
+) depth Checking.most_nested bound Views.most {
+  var next = base.offset
+  for part in c.members(base.type) {
+    var one = base
+    one.type = part.type
+    if one.state {
+      let at = Places.member(&c, Checking.Found(type = base.type), c.text(part.name))
+      if at.gives != .place { c.stop(.snapshot_layout, node) return }
+      sat(one.offset += at.offset)
+    } else {
+      one.offset = next
+      sat(next += Records.widths(&c, Records.leaves(&c, part.type)))
+    }
+    let stored = c.row(part.type).is
+    if stored.form == .record {
+      gather(&c, one, node) else { c.stop(.deep_types, node) return }
+    } else {
+      if stored.form != .plain { c.stop(.snapshot_type, node) return }
+      let first = c.parts.count
+      let found = if one.state then taken(&c, record(&c, one), node) else read(&c, one, node)
+      if not c.goes_on() { return }
+      let value = Lanes.opened(&c, found)
+      if value.kind != stored.kind { c.stop(.snapshot_keeps_type, node) return }
+      c.parts.count = min(first, c.parts.count)
+      c.kept.push(&c.parts, value)
+    }
+    if not c.goes_on() { return }
+  }
+}
+
 /// The offset here counts lanes, as in an interface constant. Only the member that somebody reads is converted.
 export positional fn member(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
   var sample = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
@@ -159,7 +217,7 @@ positional fn read(c: &Checking.Checking, sample: Checking.Sample, node: u32) ->
     c.stop(.snapshot_type, node)
     return Checking.Found()
   }
-  let kind = kind_of(&c, stored.kind, if sample.when == .latest then .latest else .now, node)
+  let kind = kind_of(&c, stored.kind, sample.when, node)
   if not c.goes_on() { return Checking.Found() }
   let type = Pir.vector(kind = kind, lanes = u8(stored.lanes))
   if sample.table == 0 {
@@ -208,7 +266,7 @@ export positional fn element(
     let leaves = Records.leaves(&c, own.of)
     for k in 0..leaves.count {
       let leaf = c.numbers.get(wrap(leaves.at + k)) else { c.no_room() return Checking.Found() }
-      let _ = kind_of(&c, leaf.kind, .direct, node)
+      if not fits(leaf) { c.stop(.snapshot_type, node) return Checking.Found() }
     }
     if not c.goes_on() { return Checking.Found() }
   }
@@ -219,7 +277,7 @@ export positional fn element(
 
 /// Only a difference of two matching fixed64 fields may be taken before conversion.
 export positional fn apart(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
-  if a.gives != .sampled or b.gives != .sampled { c.stop(.snapshot_type, node) return Checking.Found() }
+  if a.gives != .sampled or b.gives != .sampled { c.stop(.snapshot_difference, node) return Checking.Found() }
   var one = c.samples.get(a.value) else { c.no_room() return Checking.Found() }
   var other = c.samples.get(b.value) else { c.no_room() return Checking.Found() }
   let left = c.row(one.type).is
@@ -231,7 +289,7 @@ export positional fn apart(c: &Checking.Checking, a: Checking.Found, b: Checking
       or left.lanes != right.lanes
       or one.less != Pir.nowhere
       or other.less != Pir.nowhere {
-    c.stop(.snapshot_type, node)
+    c.stop(.snapshot_difference, node)
     return Checking.Found()
   }
   one = Sampling.placed(&c, one)
@@ -350,7 +408,9 @@ export positional fn repack(c: &Checking.Checking) -> bool {
 
 /// The top field of a state read. Use the same member lookup as a tick.
 export positional fn root(c: &Checking.Checking, node: u32, when: Checking.Moment) -> Checking.Found {
-  return packed(&c, field(&c, node), node, when)
+  let own = field(&c, node)
+  if own.owner != 0 and own.type == 0 { c.stop(.snapshot_owner, node) return Checking.Found() }
+  return packed(&c, own, node, when)
 }
 
 positional fn packed(c: &Checking.Checking, one: Checking.Field, node: u32, when: Checking.Moment) -> Checking.Found {
