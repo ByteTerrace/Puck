@@ -49,6 +49,7 @@ export enum Means: u8 {
   family = 15    /// Structs with a number of lanes ([Families]).
   sampled = 16   /// A record in a shader. Its members are read where they are used.
   computed = 17  /// A compute pass in [Checking.graphics].
+  script = 18    /// A script of another module, in [Checking.functions]. Only an input that asks for it names it.
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -292,6 +293,8 @@ export struct Script {
   type: u32 = 0            /// What the field is, once the state is known.
   takes: Pir.Span = Pir.Span()  /// What a start gives it, in [Checking.params],
   gives: Said = Said()          /// and what it returns.
+  is_exported: bool = false     /// Whether other worlds ask for it, and nobody else starts it.
+  asker: u32 = 0                /// 1 more than the one of [takes] that says who asks, or 0 if none does.
   scope: Pir.Span = Pir.Span()  /// The names that it declares, in [Checking.scopes].
   waits: Pir.Span = Pir.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
 }
@@ -362,6 +365,10 @@ export positional fn reach(of: Pace, by: Bounds.Range) -> Bounds.Range {
 
 /// That the assignment that is checked adds what lies in [by] to the field [spot].
 export struct Step { spot: Learned.Spot = Learned.Spot() by: Bounds.Range = Bounds.Range() }
+
+/// The place [there] that a step such as `x += 1` writes, of which the value of the step is worked out: it reads the
+/// same at [node].
+export struct Stepped { node: u32 = 0 there: Found = Found() }
 
 /// A parameter of a function.
 export struct Param {
@@ -504,6 +511,7 @@ export struct Function {
   is_unwritten: bool = false    /// Whether no source writes it, but [Asks]:
   asks: u32 = 0                 /// the function by which an input with this record asks,
   answers: u32 = nowhere        /// or the one that worlds reach for this function.
+  waits: bool = false           /// Whether it stands for a script, which takes no state before all else.
   is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
   makes: Makes = .nothing
 }
@@ -800,6 +808,7 @@ export struct Checking {
   turn: Turn
   paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
   step: Step
+  stepped: Stepped
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
   waiting: u32

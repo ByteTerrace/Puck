@@ -959,6 +959,7 @@ positional fn measured(c: &Checking.Checking, node: u32) {
 /// Has the function that is checked be the copy of the call that a `workload` measures.
 export positional fn copied(c: &Checking.Checking) {
   let found = Expressions.call_measured(&c)
+  hand_over(&c)
   if c.goes_on() and found.gives != .nothing { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
 
@@ -1154,6 +1155,12 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
+// Whether the assignment [node] is a step, such as `x += 1`, of a place in which something is called.
+positional fn steps_a_call(c: &Checking.Checking, node: u32) -> bool {
+  let to = c.target(node)
+  return to != c.part(node, 0) and any(for at in to..max(to, c.tree.node(to).next) { c.kind(at) == .Invoke })
+}
+
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
   if Afresh.is_one(&c, node) {
@@ -1203,7 +1210,11 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       return
     }
     let step = Paces.step(&c, node)
+    let stepped = c.stepped
+    // The value reads the same place, and what is called in it runs once.
+    if steps_a_call(&c, node) { c.stepped = Checking.Stepped(node = c.target(node), there = there) }
     let found = fitted(&c, last, Records.said(&c, there.type))
+    c.stepped = stepped
     c.step = step
     // What is written may have removed members.
     if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
@@ -3153,6 +3164,7 @@ positional fn left_behind(c: &Checking.Checking, l: &Turns.Loop) {
   let gives_it = any(for k in 0..l.merged.count {
     is_result(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere)
   })
+  // A script that waits leaves without one.
   if not may_return(&c, l.body) or (has_result and not gives_it and not waits(&c, l.node)) {
     set(&c, c.left, zero)
     return

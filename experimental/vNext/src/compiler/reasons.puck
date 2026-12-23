@@ -213,6 +213,7 @@ export enum Reason: u16 {
   script_around_this_wait = 377
   script_that_is_started_or_stopped = 378
   script_that_leaves_itself_alone = 433
+  script_that_other_worlds_ask_for = 436
   set_of_flags = 151
   shader_table = 370
   shaders = 152
@@ -542,6 +543,7 @@ const rows: [Row] = [
     true
   ),
   (.script_that_leaves_itself_alone, "not proved: a script that does not start or stop itself", true),
+  (.script_that_other_worlds_ask_for, "not proved: a script that its own module starts or stops", true),
   (.set_of_flags, "not proved: a set of flags", true),
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
   (.shaders, "shaders", false),

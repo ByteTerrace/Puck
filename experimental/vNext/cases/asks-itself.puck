@@ -1,0 +1,34 @@
+/// Doors whose world can ask another one of the same module for its script, once from an input and once from each place
+/// of one.
+module Doors
+state { heard: u32 = 0 }
+
+/// Knocks [times] times, a tick after another, and returns how often.
+export script knock(who: asker in 0..4, times: u32 in 0..=5) -> u32 {
+  var count: u32 = 0
+  for i: u32 in 0..times {
+    wait 1 tick
+    count = sat(count + 1)
+  }
+  return sat(count + who)
+}
+
+input next: knock
+input others: [knock; 2]
+
+tick {
+  if let count = next.answer { heard = sat(heard + count) }
+  for i in 0..2 { if let count = others[i].answer { heard = sat(heard + count) } }
+  if heard < 100 { let _ = next.ask(times = 2) }
+  if heard < 50 { let _ = others[1].ask(times = 5) }
+}
+
+example {
+  let own = stack(State)
+  let next = stack(knock)
+  let others = stack([knock; 2])
+  own.knock(who = 3, times = 2)
+  for i in 0..3 { tick(own = &own, next = &next, others = &others) }
+  own.knock.answer == 5
+  next.waits and others[1].waits and not others[0].waits
+}
