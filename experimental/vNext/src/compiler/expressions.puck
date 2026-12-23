@@ -990,6 +990,11 @@ positional fn text_of(c: &Checking.Checking, node: u32) -> u32 {
   return if Records.is_view(&c, found.type) and found.gives == .parts then Records.leaf(&c, found, 0).digits else 0
 }
 
+// Whether [at] is where a table begins.
+positional fn is_start(c: &Checking.Checking, at: Checking.Found) -> bool {
+  return at.gives == .value and c.goes_on() and c.draft.code.step(c.draft.code.maker(at.value)).op == .address
+}
+
 // The view [found] that [node] gives, whose code stands behind [from], as one of two that are compared. Of text that
 // goes, since only a call needs the address.
 positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, from: u32) -> Alike.Side {
@@ -1009,9 +1014,19 @@ positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, 
     c.draft.cut(from)
     own.seen.length = c.number(.u64, length(own.text), c.draft.here())
   }
-  let table = if c.kind(inner) == .Name then table(&c, inner) else 0
-  if table != 0 and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
-    own.text = Tables.bytes(&c, table)
+  let is_name = c.kind(inner) == .Name
+  let base = if c.kind(inner) == .Part then ungrouped(&c, c.part(inner, 0)) else inner
+  let table = if c.kind(base) == .Name then table(&c, base) else 0
+  let is_told = is_name or (own.seen.length.gives == .number and is_start(&c, own.seen.at))
+  if table != 0 and is_told and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
+    let bytes = Tables.bytes(&c, table)
+    if is_name {
+      own.text = bytes
+    } else {
+      let count = clamp(own.seen.length.range.low, 0, length(bytes))
+      own.text = bytes[0..count]
+      own.seen.length = c.number(.u64, count, 0)
+    }
     own.symbol = c.draft.code.step(c.draft.code.maker(own.seen.at.value)).symbol
     c.draft.cut(from)
     own.seen.length.after = c.draft.here()

@@ -154,7 +154,7 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
   for at in first..max(first, end) {
     if at >= hole and at < after { continue }
     let kind = c.kind(at)
-    if kind == .Assign and Records.lies_with(&c, c.target(at), local) { return true }
+    if kind == .Assign and Records.lies_with(&c, c.target(at), local) and not is_filled(&c, c.target(at)) { return true }
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
     let ends = (kind == .Value or kind == .Call) and Handed.is_end(&c, at)
@@ -170,6 +170,14 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
     }
   }
   return false
+}
+
+// Whether an assignment to [node] writes to what the view of that name shows, so that the name stays what it is.
+positional fn is_filled(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Name { return false }
+  let own = c.locals.get(c.meaning(c.name(c.word(node, 0))).at) else { return false }
+  let is = c.row(own.type).is
+  return not own.changes and is.form == .view and is.marks & (.sized | .writes) == (.sized | .writes)
 }
 
 positional fn is_result(c: &Checking.Checking, local: u32) -> bool { return is_in(&c, c.result, local) }
