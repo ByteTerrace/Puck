@@ -68,6 +68,22 @@ const lines: [Line] = [
     "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
   ),
   ("link", false, "                                          console) and the optional product identity flags."),
+  ("plant", false, "puckc plant <path>... [--only <function>] [--all]"),
+  (
+    "plant",
+    false,
+    "                                          Plant simple mistakes in the functions that `property` and `example` reach, one at a time,"
+  ),
+  (
+    "plant",
+    false,
+    "                                          and tell which ones no block notices, each with an input that shows it. Exits with 1 if there"
+  ),
+  (
+    "plant",
+    false,
+    "                                          are any. --all adds those for which no input that shows a difference was found."
+  ),
   (
     "",
     false,

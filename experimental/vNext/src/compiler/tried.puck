@@ -16,7 +16,8 @@ import Pir
 import Texts
 
 const nowhere: u32 = Pir.nowhere
-const base: u64 = 4096
+/// The address of the frame that a function gets its arguments in.
+export const base: u64 = 4096
 // The steps that one call may take, all calls for a block, and those that make an input smaller.
 const most_steps: u64 = 10000000
 const most_of_block: u64 = 1 << 25
@@ -46,7 +47,8 @@ export struct Failure {
   note: [u8] = ""
 }
 
-struct Trial {
+/// A run that calls one function after another, what these calls spent, and why the last one ended.
+export struct Trial {
   run: Interpreter.Run
   spent: u64
   tired: bool
@@ -83,8 +85,8 @@ export positional fn run(
   }
 }
 
-// The whole numbers in the code of the function [first] and of all that it calls.
-positional fn numbers(m: &Pir.Module, room: &Edited.Room, rows: &[u32], first: u32) -> [u256] {
+/// The whole numbers in the code of the function [first] and of all that it calls.
+export positional fn numbers(m: &Pir.Module, room: &Edited.Room, rows: &[u32], first: u32) -> [u256] {
   let met: &[bool] = room.zeros(m.functions.count)
   let open = stack(Lists.List(u32))
   let made = stack(Lists.List(u256))
@@ -122,15 +124,18 @@ positional fn numbers(m: &Pir.Module, room: &Edited.Room, rows: &[u32], first: u
   return made.used()
 }
 
-// Calls the function [f] with what the frame of [t] holds, and says whether it fails.
-positional fn fails(room: &Edited.Room, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
+/// Begins a call of the function [f] with what the frame of [t] holds.
+export positional fn set_out(
+  room: &Edited.Room,
+  i: &Drawn.Inputs,
+  t: &Trial,
+  f: u32,
+  takes_report: bool,
+) -> Interpreter.Stop {
   let r = &t.run
   var lanes: u32 = if takes_report then 1 else 0
   for leaf in i.leaves.used() { lanes = sat(lanes + u32(leaf.type.lanes)) }
-  let to = r.arguments(lanes, &room.arena.source) else {
-    t.stop = .full
-    return true
-  }
+  let to = r.arguments(lanes, &room.arena.source) else { return .full }
   var at: u32 = 0
   for leaf in i.leaves.used() {
     if leaf.points {
@@ -144,14 +149,19 @@ positional fn fails(room: &Edited.Room, i: &Drawn.Inputs, t: &Trial, f: u32, tak
       wrap(at += 1)
     }
   }
-  if takes_report {
-    to[at] = base else {
-      t.stop = .full
-      return true
-    }
-  }
+  if takes_report { to[at] = base else { return .full } }
   r.left = most_steps
-  var stop = r.enter(f, &room.arena.source)
+  return r.enter(f, &room.arena.source)
+}
+
+/// Calls the function [f] with what the frame of [t] holds, and says whether it fails.
+export positional fn fails(room: &Edited.Room, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
+  var stop = set_out(&room, &i, &t, f, takes_report)
+  if stop == .full {
+    t.stop = .full
+    return true
+  }
+  let r = &t.run
   if stop == .none { stop = r.go(&room.arena.source) }
   t.spent = sat(t.spent + sat(most_steps - r.left))
   t.stop = stop
@@ -242,7 +252,8 @@ positional fn try_block(
   if t.fails_with(&room, &i, &now, f) { tell(&c, &m, &room, &t, &i, &now, test, f, &failures) }
 }
 
-positional fn fails_with(t: &Trial, room: &Edited.Room, i: &Drawn.Inputs, now: &Drawn.Input, f: u32) -> bool {
+/// The same for the input [now], which it writes into that frame.
+export positional fn fails_with(t: &Trial, room: &Edited.Room, i: &Drawn.Inputs, now: &Drawn.Input, f: u32) -> bool {
   let frame = &t.run.memory
   Drawn.write(&i, &now, &frame)
   return fails(&room, &i, &t, f, true)

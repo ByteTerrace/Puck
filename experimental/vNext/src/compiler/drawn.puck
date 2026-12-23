@@ -803,3 +803,75 @@ export positional fn write_input(c: &Checking.Checking, w: &Texts.Writer, from: 
     write_value(&c, &w, &from, &at, param.type.type, true)
   }
 }
+
+// ---- What comes back
+
+/// Lists what a value of [type] is, as [list] does for all that a function takes.
+export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Edited.Room, type: u32) {
+  i.bytes = rounded(report_bytes)
+  take(&c, &i, &r, type, nowhere)
+}
+
+positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
+  let bytes = kind.bytes()
+  var made: u256 = 0
+  for k in 0..min(bytes, 32) { made = made | (u256(frame[sat(at + k)] else 0) << (8 * k)) }
+  // The sign goes on in the higher bits.
+  let has_sign = kind.is_signed() or kind == .fixed64 or kind == .fixed32 or kind == .snorm16
+  let top = min(8 * bytes, 255)
+  if has_sign and top > 0 and (made >> (top - 1)) & 1 != 0 { return made | (~0u256 << top) }
+  return made
+}
+
+/// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
+export positional fn read_back(i: &Inputs, r: &Edited.Room, frame: [u8], to: &Input) {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  // Whether something is there can hang on a number behind it, so all are read before.
+  for one in i.items.used() {
+    let at = to.numbers.count
+    if one.many {
+      let length = min(read_number(frame, one.length_at, .u64), longest)
+      for n in 0..wrap(u32(length)) {
+        let from = to.numbers.count
+        for k in 0..one.element.count {
+          let part = i.inner.get(wrap(one.element.at + k)) else { break }
+          r.push(&to.numbers, read_number(frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind))
+        }
+        for k in 0..one.element.count {
+          let part = i.inner.get(wrap(one.element.at + k)) else { break }
+          if part.tag == nowhere { continue }
+          let tag = to.numbers.get(wrap(from + sat(part.tag - one.element.at))) else 0
+          if tag != part.named { let _ = to.numbers.set(index = wrap(from + k), item = 0) }
+        }
+      }
+    } else {
+      r.push(&to.numbers, read_number(frame, one.at, one.kind))
+    }
+    r.push(&to.runs, Pir.Span(at = at, count = wrap(to.numbers.count - at)))
+  }
+  for k in 0..i.items.count {
+    if is_there(&i, &to, k) { continue }
+    let run = to.runs.get(k) else { break }
+    for n in 0..run.count { let _ = to.numbers.set(index = wrap(run.at + n), item = 0) }
+  }
+}
+
+/// Writes the value of [type] that [from] is, such as `[1, 2]`.
+export positional fn write_whole(c: &Checking.Checking, w: &Texts.Writer, from: &Input, type: u32) {
+  let at = stack(Reading)
+  write_value(&c, &w, &from, &at, type, true)
+}
+
+/// Writes what the input [from] of the function [f] has for its parameter [nth].
+export positional fn write_part(c: &Checking.Checking, w: &Texts.Writer, from: &Input, f: u32, nth: u32) {
+  let own = c.functions.get(f) else { return }
+  let at = stack(Reading)
+  let quiet = stack(Texts.Writer)
+  let params = c.params_of(own.params)
+  for k in 0..length(params) {
+    if k == nth { write_value(&c, &w, &from, &at, params[k].type.type, true) }
+    if k >= nth { break }
+    write_value(&c, &quiet, &from, &at, params[k].type.type, false)
+  }
+}

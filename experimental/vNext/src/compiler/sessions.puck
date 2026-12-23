@@ -62,7 +62,8 @@ export struct Part {
   state: State = .waiting
   is_raw: bool = false
   has_entry: bool = false
-  is_broken: bool = false  /// Whether its file cannot be read as it stands. It is checked for other mistakes, and none use it.
+  /// Whether its file cannot be read as it stands. It is checked for other mistakes, and none use it.
+  is_broken: bool = false
   source: u32 = 0  /// In [Session.sources].
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
@@ -729,8 +730,8 @@ export fn check(s: &Session) -> bool {
 const most_tried: u32 = 16
 
 /// Drops the remarks that wait until nothing is wrong, and tries the edits that claim to mend something: one whose text
-/// cannot be read stays a placeholder, and one that brings another mistake a suggestion. Only for sources that were asked
-/// for. It checks the program again for each, so it has [most_tried] tries.
+/// cannot be read stays a placeholder, and one that brings another mistake a suggestion. Only for sources that were
+/// asked for. It checks the program again for each, so it has [most_tried] tries.
 export fn settle(s: &Session) {
   if not any(for one in s.messages.used() { not one.remark }) { return }
   let kept = stack(Lists.List(Message))
@@ -940,9 +941,61 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
   return not s.trial.full
 }
 
-// Puts [own], the code of the module at [at], and that of all that it calls into [Session.merge], and closes what they
-// leave open. All blocks of tests stay. Returns how many functions there are.
-positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool) -> u32 {
+/// A module that was checked with another text, by [checked_as]. [made] is the address of its [Checker.Checked].
+export struct Again { made: u64 = 0 file: u64 = 0 own: u64 = 0 }
+
+/// Checks the module at [at] of [Session.parts] as it is with [text] in the place of its source, with its blocks of
+/// tests. What it imports is checked, and nothing of [s] changes. Returns `none` where something is wrong with it, and
+/// else what the caller gives to [let_go].
+export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
+  let was = s.parts.get(at) else { return none }
+  let from = s.sources.get(was.source) else { return none }
+  let file = u64(Files.read(source = text, asked = .tree, by = &s.by))
+  if file == 0 { return none }
+  let again = stack(Again)
+  again.file = file
+  if length(file_at(file)[0].mistakes) == 0 {
+    let mark = s.room.arena.mark()
+    if let one = &s.sources.items[was.source] {
+      one.text = text
+      one.file = file
+    }
+    var node = was.node
+    let tree = &file_at(file)[0].tree
+    for k in 1..tree.node(0).next { if sort_of(&tree, k) != none and named(&tree, k, 1) == was.name { node = k } }
+    let own = s.only(was.source, node)
+    if own != file { again.own = own }
+    if let one = &s.parts.items[at] {
+      one.file = own
+      one.node = node
+    }
+    again.made = s.ask(at, .tests)
+    let _ = s.parts.set(index = at, item = was)
+    let _ = s.sources.set(index = was.source, item = from)
+    s.room.arena.reset(mark)
+  }
+  if again.made != 0 {
+    let made = &checked_at(again.made)[0]
+    let is_wrong = any(for x in made.checking.told.book.mistakes.used() {
+      x.code != .E018 and x.code != .T043 and x.code != .X005
+    })
+    if not is_wrong and made.why == "" and made.checking.stops.count == 0 { return again }
+  }
+  let_go(again)
+  return none
+}
+
+/// Gives back the memory of [again].
+export positional fn let_go(again: Again) {
+  close_at(again.made)
+  close_at(again.own)
+  close_at(again.file)
+}
+
+/// Puts [own], the code of the module at [at], and that of all that it calls into [Session.merge], and closes what they
+/// leave open. Of a module with [tests] only these stay with what they reach, and else all of its functions. Returns
+/// how many functions there are.
+export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool) -> u32 {
   let g = &s.merge
   Merged.clear(&g)
   let c = &s.code

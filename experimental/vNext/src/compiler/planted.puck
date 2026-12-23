@@ -1,0 +1,891 @@
+/// Plants the mistakes of [Mistakes] in a module, one after the other, and finds out which of them no `property` and no
+/// `example` notices. The checker refuses many, since ranges stop fitting. The interpreter tries the blocks on the
+/// rest. One that nobody notices counts only with an input for which the function answers otherwise than without it: a
+/// mistake that changes no answer is none.
+///
+/// The module is raw since it reaches what the checker made of a module by its address.
+raw module Planted
+import Arenas
+import Checking
+import Drawn
+import Edited
+import Examples
+import Grammar
+import Interpreter
+import Lists
+import Meanings
+import Merged
+import Mistakes
+import Pages
+import Pir
+import Records
+import Rooms
+import Sessions
+import Texts
+import Tried
+import Views
+
+const nowhere: u32 = Pir.nowhere
+// Draws on which a mistake is tried before all others, and on which a function is held against the one with it.
+const first_draws: u32 = 12
+const compared: u64 = 4000
+// The steps that all calls for one question may take.
+const most_steps: u64 = 1 << 25
+const most_whole: u64 = 1 << 20
+// Inputs that show a mistake and that the sentences pass over, before all are taken to be such.
+const passed_over: u32 = 40
+const most_asked: u32 = 2000
+const most_bytes: u64 = 16384
+const long: u64 = 200
+
+/// Where a mistake ended.
+export enum End: u8 {
+  refused = 0      /// The checker refuses it.
+  same = 1         /// The code is as it was.
+  unreached = 2    /// No block reaches it.
+  noticed = 3
+  unnoticed = 4    /// [Case.shown] says what shows it.
+  passed = 5       /// It shows only for inputs that each `property` passes over, such as [Case.shown].
+  undecided = 6    /// It shows no difference on any input tried.
+}
+
+/// A mistake and what became of it.
+export struct Case {
+  mistake: Mistakes.Mistake = Mistakes.Mistake()
+  how: End = .refused
+  hidden: bool = false  /// Whether no input can be drawn for the functions that would show it.
+  shown: [u8] = ""
+}
+
+/// What came of all.
+export struct Told {
+  cases: Lists.List(Case)
+  functions: u32
+  constants: u32
+}
+
+struct Answer { stops: bool is_none: bool gives: Drawn.Input left: Drawn.Input }
+
+// A module that runs: where its functions stand by their names, what each is, and the run. The one with a mistake has
+// the last answers of both.
+struct Side { rows: &[u32] known: Meanings.Known trial: Tried.Trial one: Answer two: Answer }
+
+struct Bench {
+  room: Edited.Room      // for what stays for all mistakes
+  work: Edited.Room      // for one of them
+  home: Side
+  asks: Tried.Trial      // a run that stops where a function is called
+  sentence: Tried.Trial  // and one more
+  helpers: &[bool]       // by row, the functions that are there for the blocks alone
+  watched: &[bool]
+}
+
+// A function whose answers are compared: what it takes and what it gives.
+struct Question {
+  f: u32
+  row: u32
+  other: u32
+  takes: Drawn.Inputs
+  gives: Drawn.Inputs
+  type: u32            // what it gives, or 0
+  out: &[u8]
+  calls: u32
+}
+
+/// The name that a function was written with, without what the compiler added for a version.
+export positional fn written(name: [u8]) -> [u8] {
+  let end: u32 = Views.find_index(items = name, predicate = (c) { c == '\'' }) else { return name }
+  return name[0..end]
+}
+
+positional fn open_trial(t: &Tried.Trial, room: &Edited.Room, m: &Pir.Module) -> bool {
+  t.run.module = m
+  t.run.base = Tried.base
+  t.run.weight = 1
+  return t.run.open(from = &room.arena.source)
+}
+
+positional fn open_side(side: &Side, room: &Edited.Room, m: &Pir.Module) -> bool {
+  side.rows = Merged.by_symbol(&room, &m)
+  Meanings.read(&m, &room, &side.known)
+  return open_trial(&side.trial, &room, &m)
+}
+
+// The row of the function [name] in [m], or [nowhere].
+positional fn row_of(m: &Pir.Module, rows: [u32], name: [u8]) -> u32 {
+  let symbol = Pir.find(of = &m, name = name) else { return nowhere }
+  let row = rows[symbol] else 0
+  return if row == 0 then nowhere else row - 1
+}
+
+positional fn name_of(c: &Checking.Checking, f: u32) -> [u8] {
+  let one = c.functions.get(f) else { return "" }
+  return c.names.text(one.name)
+}
+
+positional fn is_block(sort: Checking.Sort) -> bool { return sort == .example or sort == .property }
+
+// Whether the function with the name [name] has a block of its own.
+positional fn has_block(c: &Checking.Checking, name: [u8]) -> bool {
+  let own = written(name)
+  return any(for one in c.tests.used() { is_block(one.sort) and written(c.names.text(one.of)) == own })
+}
+
+// By row, whether a function is a block or what a block has the compiler make.
+positional fn marks_of(c: &Checking.Checking, m: &Pir.Module, rows: [u32], room: &Edited.Room) -> &[bool] {
+  let marks: &[bool] = room.zeros(m.functions.count)
+  for one in c.tests.used() {
+    let row = row_of(&m, rows, name_of(&c, one.function))
+    if row < m.functions.count { marks[row] = true else { break } }
+  }
+  return marks
+}
+
+/// Plants every mistake in the module at [at] of the parts of [s] and puts what became of it into [to], whose memory is
+/// from [s]. Both sessions hold the same program, whose blocks hold: [s] keeps the module as it is, and [t] gets it
+/// with each mistake. With [only] it is about the functions of that name alone. Returns `false` if the system gives no
+/// memory.
+export positional fn run(
+  s: &Sessions.Session,
+  t: &Sessions.Session,
+  at: u32,
+  only: [u8],
+  by: &Pages.System,
+  to: &Told,
+) -> bool {
+  let part = s.parts.get(at) else { return true }
+  if part.tested == 0 { return true }
+  let source = (s.sources.get(part.source) else Sessions.Source()).text
+  let c = &Sessions.checked_at(part.tested)[0].checking
+  let _ = s.linked(at, &c.module, false)
+  let m = &s.merge.to
+  let b = stack(Bench)
+  if not Rooms.open(room = &b.room, by = &by, most = 1 << 36)
+      or not Rooms.open(room = &b.work, by = &by, most = 1 << 36) {
+    return false
+  }
+  if not open_side(&b.home, &b.room, &m)
+      or not open_trial(&b.asks, &b.room, &m)
+      or not open_trial(&b.sentence, &b.room, &m) {
+    return false
+  }
+  b.watched = b.room.zeros(m.functions.count)
+  help(&b, &c, &m)
+  let tree = &c.tree
+  let list = stack(Lists.List(Mistakes.Mistake))
+  var item = wrap(own_module(&c) + 1)
+  while item < tree.node(own_module(&c)).next bound nowhere {
+    let node = item
+    item = tree.node(item).next
+    let kind = tree.kind(node)
+    if kind != .Function and kind != .Constant { continue }
+    let name = Mistakes.name_of(&tree, node)
+    if name == "" or (only != "" and only != name) or Mistakes.shades(&tree, node) { continue }
+    if kind == .Function and is_helper(&b, &c, &m, name) { continue }
+    if kind == .Function { sat(to.functions += 1) } else { sat(to.constants += 1) }
+    Mistakes.list(&s.room, &tree, node, &list)
+  }
+  for mistake in list.used() {
+    let one = stack(Case)
+    one.mistake = mistake
+    let mark = t.room.arena.mark()
+    try_one(&s, &t, &b, &c, at, source, &one)
+    t.room.arena.reset(mark)
+    b.work.arena.reset(0)
+    b.work.full = false
+    let shown: &[u8] = s.room.zeros(length(one.shown))
+    Views.copy(to = &shown, from = one.shown)
+    one.shown = shown
+    s.room.push(&to.cases, one)
+  }
+  b.work.arena.close()
+  b.room.arena.close()
+  return not s.room.full
+}
+
+positional fn own_module(c: &Checking.Checking) -> u32 {
+  let end = c.tree.node(0).next
+  var at: u32 = 1
+  while at < end bound nowhere {
+    if c.tree.kind(at) == .Module { return at }
+    at = c.tree.node(at).next
+  }
+  return 0
+}
+
+// Finds the functions that only blocks reach: private ones without a block of their own.
+positional fn help(b: &Bench, c: &Checking.Checking, m: &Pir.Module) {
+  let blocks = marks_of(&c, &m, b.home.rows, &b.room)
+  let asked: &[bool] = b.room.zeros(m.functions.count)
+  for one in c.functions.used() {
+    let name = c.names.text(one.name)
+    let row = row_of(&m, b.home.rows, name)
+    if row >= m.functions.count or (blocks[row] else false) { continue }
+    if one.is_exported or has_block(&c, name) { asked[row] = true else { break } }
+  }
+  let by_blocks = Meanings.reached(&m, &b.room, &b.home.known, blocks)
+  let by_others = Meanings.reached(&m, &b.room, &b.home.known, asked)
+  b.helpers = b.room.zeros(m.functions.count)
+  for k in 0..length(b.helpers) {
+    let is_one = (by_blocks[k] else false) and not (by_others[k] else false) and not (blocks[k] else false)
+    b.helpers[k] = is_one else { break }
+  }
+}
+
+positional fn is_helper(b: &Bench, c: &Checking.Checking, m: &Pir.Module, name: [u8]) -> bool {
+  for one in c.functions.used() {
+    let own = c.names.text(one.name)
+    if one.is_test or written(own) != name { continue }
+    let row = row_of(&m, b.home.rows, own)
+    let is_one = b.helpers[row] else false
+    if is_one { return true }
+  }
+  return false
+}
+
+// The hash of what the function in [row] of [m] is by itself: its code with the names that it calls.
+positional fn named_hash(m: &Pir.Module, known: &Meanings.Known, rows: [u32], row: u32) -> u64 {
+  var so = known.own[row] else 0
+  for symbol in Pir.each(known.met.items, known.spans[row] else Pir.Span()) {
+    let is_function = (rows[symbol] else 0) != 0
+    let thing: u64? = if is_function then none else Meanings.of_thing(&m, symbol)
+    so = Meanings.with(so, thing else Meanings.of_text(Pir.text(of = &m, symbol = symbol)))
+  }
+  return so
+}
+
+positional fn try_one(
+  s: &Sessions.Session,
+  t: &Sessions.Session,
+  b: &Bench,
+  c: &Checking.Checking,
+  at: u32,
+  source: [u8],
+  one: &Case,
+) {
+  let mistake = one.mistake
+  let w = stack(Texts.Writer)
+  w.to = b.work.zeros(sat(length(source) + length(mistake.now)))
+  w.write(source[0..mistake.start] else "")
+  w.write(mistake.now)
+  w.write(source[mistake.end..] else "")
+  let again = t.checked_as(at, w.written() else "") else {
+    one.how = .refused
+    return
+  }
+  let d = &Sessions.checked_at(again.made)[0].checking
+  let _ = t.linked(at, &d.module, false)
+  try_code(&s, &t, &b, &c, &d, &one)
+  Sessions.let_go(again)
+}
+
+positional fn try_code(
+  s: &Sessions.Session,
+  t: &Sessions.Session,
+  b: &Bench,
+  c: &Checking.Checking,
+  d: &Checking.Checking,
+  one: &Case,
+) {
+  let m = &s.merge.to
+  let n = &t.merge.to
+  let now = stack(Side)
+  if not open_side(&now, &b.work, &n) {
+    one.how = .undecided
+    return
+  }
+  let name = Mistakes.name_of(&c.tree, one.mistake.item)
+  let blocks = marks_of(&d, &n, now.rows, &b.work)
+  let changed: &[bool] = b.work.zeros(n.functions.count)
+  for k in 0..length(changed) {
+    let own = Pir.text(of = &n, symbol = (n.functions.get(wrap(u32(k))) else Pir.Function()).name)
+    let was = row_of(&m, b.home.rows, own)
+    let before = if was < m.functions.count then named_hash(&m, &b.home.known, b.home.rows, was) else 0
+    changed[k] = before != named_hash(&n, &now.known, now.rows, wrap(u32(k)))
+  }
+  let leads = Meanings.reaching(&n, &b.work, &now.known, changed)
+  var differs = false
+  for k in 0..length(leads) {
+    let own = Pir.text(of = &n, symbol = (n.functions.get(wrap(u32(k))) else Pir.Function()).name)
+    let is_helper = b.helpers[row_of(&m, b.home.rows, own)] else false
+    if leads[k] and not (blocks[k] else false) and not is_helper { differs = true }
+  }
+  if not differs {
+    one.how = .same
+    return
+  }
+  if not any(for k in 0..length(leads) { leads[k] and (blocks[k] else false) }) {
+    one.how = .unreached
+    return
+  }
+  // The blocks of the function itself come first, and the sentences before the examples: on a few draws, and then on
+  // all that the check would try.
+  for turn: u32 in 0..8 {
+    let is_own = turn & 2 == 0
+    let sort: Checking.Sort = if turn & 1 == 0 then .property else .example
+    for test in d.tests.used() {
+      let own = written(d.names.text(test.of)) == name
+      if test.sort != sort or own != is_own { continue }
+      let row = row_of(&n, now.rows, name_of(&d, test.function))
+      if not (leads[row] else false) { continue }
+      if notices(&b.work, &d, &n, &now, test, row, turn < 4) {
+        one.how = .noticed
+        return
+      }
+    }
+  }
+  one.how = .undecided
+  show(&b, &c, &m, &n, &now, leads, name, &one)
+}
+
+// Tries the block [test], the function in [row]. Returns whether it fails.
+positional fn notices(
+  room: &Edited.Room,
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  side: &Side,
+  test: Checking.Test,
+  row: u32,
+  few: bool,
+) -> bool {
+  let i = stack(Drawn.Inputs)
+  Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, side.rows, row))
+  let frame: &[u8] = room.zeros(i.bytes)
+  let t = &side.trial
+  t.run.memory = &frame
+  t.spent = 0
+  let now = stack(Drawn.Input)
+  if i.items.count == 0 {
+    if t.fails_with(&room, &i, &now, row) { return true }
+    return t.tired and not few
+  }
+  let all = Drawn.whole(&i, most_whole)
+  var is_whole = all != 0 and all <= Drawn.cases
+  var count: u64 = if is_whole then all else Drawn.cases
+  if few { count = min(count, first_draws) }
+  var place: u64 = 0
+  while place < count bound greatest(u32) {
+    if is_whole { Drawn.nth(&i, &room, place, &now) } else { Drawn.input(&i, &room, place, &now) }
+    if t.fails_with(&room, &i, &now, row) { return true }
+    // One that does not end notices it too.
+    if t.tired { return not few }
+    if t.spent > most_steps { return false }
+    sat(place += 1)
+    if not few and not is_whole and place == 4 and all != 0 and sat(all * (t.spent / 4)) <= most_steps / 4 {
+      is_whole = true
+      count = all
+      place = 0
+    }
+  }
+  return false
+}
+
+// ---- An input that shows the difference
+
+// Whether an argument of [type] can be drawn, also one that the function writes.
+positional fn is_drawn(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  if is.form == .reference {
+    return c.row(is.of).bytes <= most_bytes and Examples.is_drawn(&c, is.of, true)
+  }
+  if is.form == .view {
+    let many = if is.marks & .sized != .none then is.count else 40
+    return u64(many) * Records.stride(&c, is.of) <= most_bytes and Examples.is_drawn(&c, is.of, true)
+  }
+  return Examples.is_drawn(&c, type, false)
+}
+
+positional fn is_written(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .reference or (is.form == .view and is.marks & .writes != .none)
+}
+
+// The view that an optional one holds, whose length says that it is not there, or [type] itself.
+positional fn held(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  return if is.form == .maybe and Records.is_view(&c, is.of) then is.of else type
+}
+
+// Whether inputs of the function [f] can be drawn and its answers compared.
+positional fn can_ask(c: &Checking.Checking, m: &Pir.Module, f: u32, row: u32) -> bool {
+  let own = c.functions.get(f) else { return false }
+  let code = m.functions.get(row) else { return false }
+  let params = c.params_of(own.params)
+  if length(params) == 0 or code.takes.count > 0 { return false }
+  if not all(for one in params { is_drawn(&c, one.type.type) }) { return false }
+  if code.gives.count == 0 { return any(for one in params { is_written(&c, one.type.type) }) }
+  let gives = held(&c, own.gives.type)
+  let is = c.row(gives).is
+  if is.form == .reference { return false }
+  return if is.form == .maybe then is_drawn(&c, is.of) else is_drawn(&c, gives)
+}
+
+positional fn show(
+  b: &Bench,
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  n: &Pir.Module,
+  now: &Side,
+  leads: [bool],
+  name: [u8],
+  one: &Case,
+) {
+  var is_hidden = false
+  var is_compared = false
+  // A private function without a block is asked through those that call it, since nobody else can.
+  var has_own = false
+  for pass: u32 in 0..2 {
+    for f in 0..c.functions.count {
+      let own = c.functions.get(f) else { break }
+      let full = c.names.text(own.name)
+      if own.is_test or own.is_value or (written(full) == name) != (pass == 0) { continue }
+      if not own.is_exported and not has_block(&c, full) { continue }
+      let row = row_of(&m, b.home.rows, full)
+      let other = row_of(&n, now.rows, full)
+      if row >= m.functions.count or not (leads[other] else false) { continue }
+      has_own = true
+      if not can_ask(&c, &m, f, row) {
+        is_hidden = true
+        continue
+      }
+      is_compared = true
+      if ask(&b, &c, &m, &now, f, row, other, &one) { return }
+    }
+    if has_own and is_compared { break }
+  }
+  one.hidden = is_hidden and not is_compared
+}
+
+// Holds the function [f] against the one with the mistake. Returns whether that decides what the mistake is.
+positional fn ask(
+  b: &Bench,
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  now: &Side,
+  f: u32,
+  row: u32,
+  other: u32,
+  one: &Case,
+) -> bool {
+  let own = c.functions.get(f) else { return false }
+  let q = stack(Question)
+  q.f = f
+  q.row = row
+  q.other = other
+  let named = Tried.numbers(&m, &b.work, b.home.rows, row)
+  Drawn.list(&c, &q.takes, &b.work, f, named)
+  if (m.functions.get(row) else Pir.Function()).gives.count > 0 {
+    q.type = held(&c, own.gives.type)
+    Drawn.list_value(&c, &q.gives, &b.work, q.type)
+    q.out = b.work.zeros(q.gives.bytes)
+  }
+  let frame: &[u8] = b.work.zeros(q.takes.bytes)
+  let beside: &[u8] = b.work.zeros(q.takes.bytes)
+  b.home.trial.run.memory = &frame
+  now.trial.run.memory = &beside
+  b.home.trial.spent = 0
+  now.trial.spent = 0
+  let found = stack(Drawn.Input)
+  // What the blocks ask comes first: an input that they ask and whose other answer they do not notice says the most.
+  var is_found = asked(&b, &c, &m, &now, &q, &found)
+  let all = Drawn.whole(&q.takes, most_whole)
+  let is_whole = all != 0
+  let count = if is_whole then all else compared
+  var place: u64 = 0
+  var passed: u32 = 0
+  while not is_found and place < count and passed < passed_over bound greatest(u32) {
+    if sat(b.home.trial.spent + now.trial.spent) > most_steps { break }
+    if is_whole { Drawn.nth(&q.takes, &b.work, place, &found) } else { Drawn.input(&q.takes, &b.work, place, &found) }
+    sat(place += 1)
+    if not differs(&b, &now, &q, &found) { continue }
+    if passes_over(&b, &c, &m, &q, &found) {
+      if passed == 0 { one.shown = call_text(&b.room, &c, &q, &found) }
+      sat(passed += 1)
+      continue
+    }
+    is_found = true
+  }
+  if not is_found {
+    if passed == 0 { return false }
+    one.how = .passed
+    return true
+  }
+  make_smaller(&b, &c, &m, &now, &q, &found)
+  one.shown = say(&b, &c, &now, &q, &found)
+  one.how = .unnoticed
+  return true
+}
+
+// Puts what the call that [r] hands over the values of has into [frame], as [i] lists it. Returns `false` where there is
+// nothing to read.
+positional fn gather(r: &Interpreter.Run, i: &Drawn.Inputs, frame: &[u8]) -> bool {
+  for k in 0..length(frame) { frame[k] = 0 }
+  let lanes = stack([u128; 1024])
+  let handed = r.handed()
+  for k in 0..min(length(handed), 1024) { lanes[k] = handed[k] else { break } }
+  let leaves = i.leaves.used()
+  var at: u32 = 0
+  for k in 0..length(leaves) {
+    let leaf = leaves[k]
+    if not leaf.points {
+      let bytes = leaf.type.kind.bytes()
+      for lane in 0..u32(leaf.type.lanes) {
+        put(&frame, sat(leaf.at + lane * bytes), bytes, lanes[at] else 0)
+        wrap(at += 1)
+      }
+      continue
+    }
+    let from: u64 = wrap(u64(lanes[at] else 0))
+    wrap(at += 1)
+    let end = (leaves[k + 1] else Drawn.Leaf(at = i.bytes)).at
+    var bytes: u64 = 0
+    for one in i.items.used() {
+      if one.at < leaf.at or one.at >= end { continue }
+      if one.many {
+        let count = lanes[at] else 0
+        if count >= greatest(u64) { return false }
+        bytes = min(u64(end - leaf.at), min(wrap(u64(count)), 40) * one.stride)
+      } else {
+        bytes = max(bytes, sat(one.at - leaf.at) + one.kind.bytes())
+      }
+    }
+    if bytes == 0 { continue }
+    let there = r.bytes(from, bytes) else { return false }
+    let to = &frame[leaf.at..] else { return false }
+    Views.copy(to = &to, from = there)
+  }
+  return true
+}
+
+positional fn put(frame: &[u8], at: u32, bytes: u32, number: u128) {
+  for k in 0..min(bytes, 16) { frame[sat(at + k)] = wrap(u8(number >> (8 * k))) else { return } }
+}
+
+positional fn answer(room: &Edited.Room, t: &Tried.Trial, q: &Question, row: u32, given: &Drawn.Input, to: &Answer) {
+  let frame = &t.run.memory
+  Drawn.write(&q.takes, &given, &frame)
+  let _ = Tried.fails(&room, &q.takes, &t, row, false)
+  to.stops = t.stop != .done
+  to.is_none = false
+  if to.stops { return }
+  if q.type != 0 {
+    let out = &q.out
+    to.is_none = not gather(&t.run, &q.gives, &out)
+    Drawn.read_back(&q.gives, &room, q.out, &to.gives)
+  }
+  Drawn.read_back(&q.takes, &room, t.run.memory, &to.left)
+}
+
+positional fn is_same(a: &Drawn.Input, b: &Drawn.Input) -> bool {
+  if a.numbers.count != b.numbers.count or a.runs.count != b.runs.count { return false }
+  for k in 0..a.numbers.count { if (a.numbers.get(k) else 0) != (b.numbers.get(k) else 0) { return false } }
+  for k in 0..a.runs.count {
+    if (a.runs.get(k) else Pir.Span()).count != (b.runs.get(k) else Pir.Span()).count { return false }
+  }
+  return true
+}
+
+positional fn is_same_value(a: &Answer, b: &Answer) -> bool {
+  return a.is_none == b.is_none and (a.is_none or is_same(&a.gives, &b.gives))
+}
+
+positional fn differs(b: &Bench, now: &Side, q: &Question, given: &Drawn.Input) -> bool {
+  let one = &now.one
+  let two = &now.two
+  answer(&b.work, &b.home.trial, &q, q.row, &given, &one)
+  answer(&b.work, &now.trial, &q, q.other, &given, &two)
+  // One that only takes longer than the others did not answer yet.
+  if b.home.trial.tired { return false }
+  if one.stops != two.stops { return true }
+  if one.stops { return false }
+  if not is_same_value(&one, &two) { return true }
+  return not is_same(&one.left, &two.left)
+}
+
+// Runs the blocks that reach the function of [q], and holds the two against each other for what they call it with. Puts
+// the first input that shows the mistake into [to].
+positional fn asked(
+  b: &Bench,
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  now: &Side,
+  q: &Question,
+  to: &Drawn.Input,
+) -> bool {
+  let source = &b.work.arena.source
+  let one = stack(Drawn.Input)
+  let frame: &[u8] = b.work.zeros(q.takes.bytes)
+  var spent: u64 = 0
+  let own: &[bool] = b.work.zeros(m.functions.count)
+  own[q.row] = true else { return false }
+  let leads = Meanings.reaching(&m, &b.work, &b.home.known, own)
+  b.watched[q.row] = true else { return false }
+  b.asks.run.watched = b.watched
+  var is_found = false
+  for test in c.tests.used() {
+    if not is_block(test.sort) or is_found { continue }
+    let row = row_of(&m, b.home.rows, name_of(&c, test.function))
+    if not (leads[row] else false) { continue }
+    let i = stack(Drawn.Inputs)
+    Drawn.list(&c, &i, &b.work, test.function, Tried.numbers(&m, &b.work, b.home.rows, row))
+    let own_frame: &[u8] = b.work.zeros(i.bytes)
+    b.asks.run.memory = &own_frame
+    let draws: u32 = if i.items.count == 0 then 1 else Drawn.cases
+    for k in 0..draws {
+      if is_found or spent > most_steps or q.calls > most_asked { break }
+      Drawn.input(&i, &b.work, k, &one)
+      let there = &b.asks.run.memory
+      Drawn.write(&i, &one, &there)
+      var stop = Tried.set_out(&b.work, &i, &b.asks, row, true)
+      while not is_found bound nowhere {
+        if stop == .none { stop = b.asks.run.go(&source) }
+        if stop != .asks_call { break }
+        sat(q.calls += 1)
+        if q.calls > most_asked { break }
+        if gather(&b.asks.run, &q.takes, &frame) {
+          Drawn.read_back(&q.takes, &b.work, frame, &to)
+          is_found = differs(&b, &now, &q, &to) and not passes_over(&b, &c, &m, &q, &to)
+        }
+        stop = b.asks.run.answer(.asks_call, &source)
+      }
+      spent = sat(spent + sat(10000000 - b.asks.run.left))
+      b.asks.run.unwind(0)
+    }
+  }
+  b.watched[q.row] = false else { return false }
+  return is_found
+}
+
+// ---- What the author has said of an input
+
+// Whether [test] is a sentence about the function called [name], and not about another version of it.
+positional fn is_about(c: &Checking.Checking, test: Checking.Test, name: [u8]) -> bool {
+  if test.sort != .property { return false }
+  let own = name_of(&c, test.function)
+  if (own[0..length(name)] else "") != name { return false }
+  let rest = own[length(name)..] else ""
+  let digits = rest[1..] else ""
+  let end: u32 = Views.find_index(items = digits, predicate = (d) { not Texts.is_digit(c = d) }) else 0
+  let word = digits[end..] else ""
+  return (rest[0] else ' ') == '\'' and (word == "property" or word == "'property")
+}
+
+positional fn is_alike(c: &Checking.Checking, a: u32, b: u32) -> bool {
+  if a == b { return true }
+  let x = c.row(a).is
+  let y = c.row(b).is
+  return x.form == .plain and y.form == .plain and x.kind == y.kind and x.lanes == y.lanes
+}
+
+// The parameter of the function [f] that [name] names, or [nowhere].
+positional fn param_of(c: &Checking.Checking, f: u32, name: u32) -> u32 {
+  let params = c.params_of((c.functions.get(f) else Checking.Function(outside = "")).params)
+  for k in 0..length(params) { if params[k].name == name { return wrap(u32(k)) } }
+  return nowhere
+}
+
+// Which of the items of an input of the function [f] are of its parameter [nth].
+positional fn items_of(b: &Bench, c: &Checking.Checking, f: u32, nth: u32) -> Pir.Span {
+  let params = c.params_of((c.functions.get(f) else Checking.Function(outside = "")).params)
+  var at: u32 = 0
+  for k in 0..length(params) {
+    let i = stack(Drawn.Inputs)
+    Drawn.list_value(&c, &i, &b.work, params[k].type.type)
+    if k == nth { return Pir.Span(at = at, count = i.items.count) }
+    at = sat(at + i.items.count)
+  }
+  return Pir.Span()
+}
+
+// Whether an author has said of the input [given] that nothing is promised for it: every sentence takes what the
+// function takes, and for these it ends without calling it, as `n % 2 == 0 or wrap(n * inverse(n = n)) == 1` does for
+// even numbers. One whose range leaves the input out has not said so.
+positional fn passes_over(b: &Bench, c: &Checking.Checking, m: &Pir.Module, q: &Question, given: &Drawn.Input) -> bool {
+  let name = name_of(&c, q.f)
+  let params = c.params_of((c.functions.get(q.f) else Checking.Function(outside = "")).params)
+  var is_any = false
+  let was = b.watched[q.row] else false
+  b.watched[q.row] = true else { return false }
+  b.sentence.run.watched = b.watched
+  var is_passed = true
+  for test in c.tests.used() {
+    if not is_passed or not is_about(&c, test, name) { continue }
+    let own = c.params_of((c.functions.get(test.function) else Checking.Function(outside = "")).params)
+    let takes_all = all(for p in params {
+      any(for o in own { o.name == p.name and is_alike(&c, o.type.type, p.type.type) })
+    })
+    if not takes_all { continue }
+    is_any = true
+    is_passed = ends_without(&b, &c, &m, &q, &given, test)
+  }
+  b.watched[q.row] = was else { return false }
+  return is_any and is_passed
+}
+
+positional fn ends_without(
+  b: &Bench,
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  q: &Question,
+  given: &Drawn.Input,
+  test: Checking.Test,
+) -> bool {
+  let row = row_of(&m, b.home.rows, name_of(&c, test.function))
+  if row >= m.functions.count { return false }
+  let i = stack(Drawn.Inputs)
+  Drawn.list(&c, &i, &b.work, test.function, [])
+  let frame: &[u8] = b.work.zeros(i.bytes)
+  b.sentence.run.memory = &frame
+  let own = c.params_of((c.functions.get(test.function) else Checking.Function(outside = "")).params)
+  let drawn = stack(Drawn.Input)
+  let put_in = stack(Drawn.Input)
+  // Draws of what the sentence takes besides.
+  for n in 0..8 {
+    Drawn.input(&i, &b.work, n, &drawn)
+    Edited.empty(&put_in.numbers, true)
+    Edited.empty(&put_in.runs, true)
+    for k in 0..length(own) {
+      let there = param_of(&c, q.f, own[k].name)
+      let mine = items_of(&b, &c, test.function, wrap(u32(k)))
+      let theirs = if there == nowhere then mine else items_of(&b, &c, q.f, there)
+      for x in 0..min(mine.count, theirs.count) {
+        let item = i.items.get(wrap(mine.at + x)) else { break }
+        let from = if there == nowhere then &drawn else &given
+        let run = from.runs.get(wrap(theirs.at + x)) else { break }
+        let at = put_in.numbers.count
+        for z in 0..run.count {
+          let number = from.numbers.get(wrap(run.at + z)) else { break }
+          var limits = item
+          if item.many { limits = i.inner.get(wrap(item.element.at + z % max(item.element.count, 1))) else item }
+          if there != nowhere and not limits.closed and wrap(number - limits.low) > limits.span { return false }
+          b.work.push(&put_in.numbers, number)
+        }
+        b.work.push(&put_in.runs, Pir.Span(at = at, count = wrap(put_in.numbers.count - at)))
+      }
+    }
+    let to = &b.sentence.run.memory
+    Drawn.write(&i, &put_in, &to)
+    if Tried.fails(&b.work, &i, &b.sentence, row, true) or b.sentence.tired { return false }
+  }
+  return true
+}
+
+// Makes [found] simpler for as long as it shows the mistake.
+positional fn make_smaller(
+  b: &Bench,
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  now: &Side,
+  q: &Question,
+  found: &Drawn.Input,
+) {
+  let next = stack(Drawn.Input)
+  let steps = stack(Drawn.Steps)
+  b.home.trial.spent = 0
+  while b.home.trial.spent < most_steps bound 20000 {
+    if not Drawn.smaller(&q.takes, &b.work, &found, &steps, &next) { break }
+    if not differs(&b, &now, &q, &next) or passes_over(&b, &c, &m, &q, &next) { continue }
+    Edited.empty(&found.numbers, true)
+    Edited.empty(&found.runs, true)
+    b.work.push_all(&found.numbers, next.numbers.used())
+    b.work.push_all(&found.runs, next.runs.used())
+    let again = stack(Drawn.Steps)
+    again.item = steps.item
+    if not steps.cuts_done and steps.size != 0 {
+      again.size = steps.size
+    } else {
+      again.cuts_done = true
+      again.number = steps.number
+    }
+    steps = again
+  }
+}
+
+// ---- As the author reads it
+
+// The call of the function of [q] with [given], as the language writes it.
+positional fn call_text(room: &Edited.Room, c: &Checking.Checking, q: &Question, given: &Drawn.Input) -> [u8] {
+  let w = stack(Texts.Writer)
+  w.to = room.zeros(65536)
+  let name = name_of(&c, q.f)
+  let own = written(name)
+  w.write("`")
+  w.write(own)
+  w.write("(")
+  Drawn.write_input(&c, &w, &given, q.f)
+  w.write(")`")
+  if length(own) < length(name) {
+    w.write(" as `")
+    w.write(name[length(own) + 1..])
+    w.write("`")
+  }
+  return w.written() else ""
+}
+
+positional fn value_text(room: &Edited.Room, c: &Checking.Checking, q: &Question, of: &Answer) -> [u8] {
+  if of.stops { return "nothing: it stops" }
+  if q.type == 0 { return "done" }
+  if of.is_none { return "none" }
+  let w = stack(Texts.Writer)
+  w.to = room.zeros(65536)
+  Drawn.write_whole(&c, &w, &of.gives, q.type)
+  return w.written() else ""
+}
+
+// Writes what the two texts are, or of long ones what is around the first byte that differs.
+positional fn write_both(w: &Texts.Writer, first: [u8], second: [u8]) {
+  var from: u64 = 0
+  if max(length(first), length(second)) > long {
+    let least = min(length(first), length(second))
+    var at: u64 = 0
+    while at < least bound greatest(u32) {
+      if first[at] != second[at] { break }
+      sat(at += 1)
+    }
+    from = sat(at - 40)
+  }
+  w.write("`")
+  write_cut(&w, first, from)
+  w.write("`, and with the mistake `")
+  write_cut(&w, second, from)
+  w.write("`")
+}
+
+positional fn write_cut(w: &Texts.Writer, text: [u8], from: u64) {
+  if from > 0 { w.write("...") }
+  let rest = text[from..] else ""
+  w.write(rest[0..long] else rest)
+  if length(rest) > long { w.write("...") }
+}
+
+positional fn say(b: &Bench, c: &Checking.Checking, now: &Side, q: &Question, given: &Drawn.Input) -> [u8] {
+  let one = &now.one
+  let two = &now.two
+  answer(&b.work, &b.home.trial, &q, q.row, &given, &one)
+  answer(&b.work, &now.trial, &q, q.other, &given, &two)
+  let w = stack(Texts.Writer)
+  w.to = b.room.zeros(65536 + 1024)
+  w.write(call_text(&b.work, &c, &q, &given))
+  if one.stops != two.stops or not is_same_value(&one, &two) {
+    w.write(" is ")
+    write_both(&w, value_text(&b.work, &c, &q, &one), value_text(&b.work, &c, &q, &two))
+    return w.written() else ""
+  }
+  let params = c.params_of((c.functions.get(q.f) else Checking.Function(outside = "")).params)
+  for k in 0..length(params) {
+    if not is_written(&c, params[k].type.type) { continue }
+    let first = stack(Texts.Writer)
+    let second = stack(Texts.Writer)
+    first.to = b.work.zeros(65536)
+    second.to = b.work.zeros(65536)
+    Drawn.write_part(&c, &first, &one.left, q.f, wrap(u32(k)))
+    Drawn.write_part(&c, &second, &two.left, q.f, wrap(u32(k)))
+    if (first.written() else "") == (second.written() else "") { continue }
+    w.write(" leaves `")
+    w.write(c.names.text(params[k].name))
+    w.write("` as ")
+    write_both(&w, first.written() else "", second.written() else "")
+    break
+  }
+  return w.written() else ""
+}
