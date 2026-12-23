@@ -1255,6 +1255,10 @@ export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Ki
   return Checking.Found()
 }
 
+export positional fn untyped_decimal(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T039, "This decimal needs a type\nhelp: Give the argument a type.\nplaceholder: fixed64({})")
+}
+
 export positional fn fractional_argument(c: &Checking.Checking, node: u32, integer: bool) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, c.first(c.first(c.part(node, 1))))

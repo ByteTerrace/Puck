@@ -1450,7 +1450,12 @@ positional fn beside_it(
   if one.gives == .whole and two.gives == .whole {
     return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
   }
-  if Numbers.is_bare(one) and Numbers.is_bare(two) { return TellTypes.literal_pair(&c, node) }
+  // A choice between bare numbers gets a working type for its two paths. It cannot supply
+  // the missing type of a decimal in a comparison of two untyped expressions.
+  if (Numbers.is_bare(one) and Numbers.is_bare(two)) or ((one.kind.is_fixed() or two.kind.is_fixed())
+      and is_untyped(&c, c.first(node)) and is_untyped(&c, right)) {
+    return TellTypes.literal_pair(&c, node)
+  }
   let paired = Natives.pair(
     &c,
     Natives.fractional(&c, one, two, .none, node),
@@ -2862,6 +2867,9 @@ positional fn native(
 positional fn rounding_argument(c: &Checking.Checking, node: u32) -> Checking.Found {
   let a = laned(&c, node, Checking.Want())
   if a.gives == .fraction and Shading.stage(&c) != .none { return Numbers.settled(&c, a, .float32, node) }
+  if a.kind.is_fixed() and is_untyped(&c, node) and Shading.stage(&c) == .none {
+    TellTypes.untyped_decimal(&c, node)
+  }
   return a
 }
 

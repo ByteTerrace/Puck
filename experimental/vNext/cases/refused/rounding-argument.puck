@@ -5,3 +5,9 @@ fn f() -> i8 { return sat(floor(abs(-2))) }
 module DecimalArgument
 // says T039
 fn f() -> i64 { return round(3.25) }
+module DecimalChoice
+// says T039
+fn f(b: bool) -> i64 { return sat(round(if b then 0.5 / 3.25 else 0.5)) }
+module DecimalComparison
+// says T039
+fn f(b: bool) -> bool { return (if b then -2 else -2) == (if b then 0 else 0.5) }
