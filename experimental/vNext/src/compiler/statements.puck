@@ -882,6 +882,11 @@ positional fn claim(c: &Checking.Checking, node: u32) {
 
 // The condition [node] of a line. `property(...)` holds for these values if it gives 0.
 positional fn asked_line(c: &Checking.Checking, node: u32) -> Checking.Found {
+  // In a test a line that adds a member asserts that the allocation succeeded (Checker.Statements.cs, Tested).
+  if Peopled.change(&c, node) == .add {
+    let made = Expressions.changed(&c, node, true)
+    return if c.goes_on() then Optionals.opened(&c, made).there else Checking.Found()
+  }
   if not Reports.is_property(&c, node) { return Operators.held(&c, Expressions.condition(&c, node)) }
   if c.test.asks.means == .nothing { c.stop(.property_before_the_example_that_asks_it, node) }
   let gives = Expressions.expression(&c, node, Checking.Want())

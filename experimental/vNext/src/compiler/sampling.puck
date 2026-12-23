@@ -131,6 +131,22 @@ positional fn narrow(c: &Checking.Checking, kind: Kinds.Kind, at: u32, past: u32
   return two(&c, .shift_right, up, c.draft.constant(.i32, left, c.labels.c), .i32)
 }
 
+/// A wait lasts less than half the period of a 32-bit clock. The signed difference of the low words works even
+/// across the wrap to zero (Checker.Scripts.cs, ScriptShown).
+export positional fn ahead(c: &Checking.Checking, due: Checking.Sample, now: Checking.Sample, node: u32) -> u32 {
+  let a = read(&c, due, .u32, node)
+  let b = read(&c, now, .u32, node)
+  return signed(&c, minus(&c, a.value, b.value))
+}
+
+/// Only a running script with a deadline in the future has ticks left.
+export positional fn left(c: &Checking.Checking, runs: u32, ahead: u32) -> Checking.Found {
+  let waiting = two(&c, .greater, ahead, c.draft.constant(.i32, 0, c.labels.c), .bool)
+  let both = two(&c, .bits_and, runs, waiting, .bool)
+  let count = scalar(&c, .wrap, ahead, .u32, "t")
+  return Shading.read(&c, choose(&c, both, count, c.draft.constant(.u32, 0, c.labels.c), .u32))
+}
+
 // Subtract words with a borrow. For coordinates only, clamp the high word on signed overflow (ShownAs.Apart).
 struct Pair { low: u32 high: u32 }
 

@@ -277,6 +277,7 @@ export struct Table {
   name: u32 = 0
   of: u32 = 0              /// The type of an element.
   count: u32 = 0           /// How many there are.
+  across: u32 = 0          /// Bytes in a fixed-length row of text, or zero for a single index.
   /// The bits of each number of the first element, then those of the second one and so on. The address of a text is
   /// where it begins in [pool].
   values: [u128] = []

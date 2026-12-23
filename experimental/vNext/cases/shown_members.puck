@@ -6,6 +6,16 @@ state {
   balls: [Ball; ..=3]
 }
 script flash() { wait 2 }
+example {
+  let own = stack(State)
+  own.flash()
+  own.balls.add(Ball(x = 1))
+  own.balls.clear()
+  own.flash.running and own.balls.count == 0
+}
+pass time: compute(3) {
+  kernel(i: element_index) -> u32 { shown(flash.ticks_left) }
+}
 pass lamps: compute(3) {
   kernel(i: element_index) -> u32 {
     if shown(flash.running) { return 2 }

@@ -194,6 +194,16 @@ positional fn read(c: &Checking.Checking, sample: Checking.Sample, node: u32) ->
   return Lanes.closed(&c, c.value(made, c.plain_of(type), c.draft.code.maker(made)))
 }
 
+/// A flattened table cannot exceed [Tables.most]. Both indices have been checked against their own dimension.
+export positional fn cell(c: &Checking.Checking, row: Checking.Found, col: Checking.Found, width: u32) -> Checking.Found {
+  let a = Operators.turn(&c, row, .u32)
+  let b = Operators.turn(&c, col, .u32)
+  let base = Operators.Made(op = .multiply, range = Bounds.result(.multiply, c.range(a), Bounds.exactly(width)))
+  let start = Operators.work(&c, base, a, c.number(.u32, width, c.draft.here()))
+  let sum = Operators.Made(op = .add, range = Bounds.result(.add, base.range, c.range(b)))
+  return Operators.work(&c, sum, start, b)
+}
+
 /// Uses the index once. Its bounds have already been checked against the number of rows.
 export positional fn element(
   c: &Checking.Checking,
@@ -272,8 +282,7 @@ positional fn earlier(a: Checking.Field, b: Checking.Field) -> bool {
   return a.owner < b.owner or (a.owner == b.owner and a.at < b.at)
 }
 
-positional fn include(c: &Checking.Checking, all: &Lists.List(Checking.Field), node: u32) {
-  let one = field(&c, node)
+positional fn include(c: &Checking.Checking, all: &Lists.List(Checking.Field), one: Checking.Field) {
   if one.type == 0 { return }
   for other in all.used() {
     if other.owner == one.owner and other.at == one.at { return }
@@ -289,19 +298,10 @@ positional fn include(c: &Checking.Checking, all: &Lists.List(Checking.Field), n
   let _ = all.set(index = at, item = one)
 }
 
-/// Showing `ticks_left` adds a clock word to the state and a store to the tick (Checker.Scripts.cs, ShowsLeft).
-/// Neither the tick nor the state descriptor is complete until Scripts supplies that field.
-export positional fn needs_clock(c: &Checking.Checking) -> bool {
-  for pass in c.graphics.used() {
-    let end = c.tree.node(pass.node).next
-    for node in pass.node..max(pass.node, end) {
-      if c.kind(node) != .Select or Records.selected(&c, node) != "ticks_left" { continue }
-      let script = c.first(node)
-      if Scripts.is_named(&c, script) { return true }
-      if c.kind(script) == .Select and c.meant(c.first(script)).means == .input { return true }
-    }
-  }
-  return false
+// The tick stores this word once, even when several passes ask how long a script waits.
+positional fn clock(c: &Checking.Checking) -> Checking.Field {
+  let part = Places.member(&c, Checking.Found(type = c.state), Scripts.clock_name)
+  return Checking.Field(at = part.offset, type = part.type)
 }
 
 /// Look at both stages before emitting a read. A field used only in the fragment may precede a vertex field.
@@ -317,10 +317,13 @@ export positional fn prepare(c: &Checking.Checking, pass: u32) {
     if args == Pir.nowhere or c.count(args) != 1 { continue }
     let place = c.first(c.first(args))
     if c.kind(place) == .Binary {
-      include(&c, &all, c.first(place))
-      include(&c, &all, c.part(place, 1))
+      include(&c, &all, field(&c, c.first(place)))
+      include(&c, &all, field(&c, c.part(place, 1)))
     } else {
-      include(&c, &all, place)
+      include(&c, &all, field(&c, place))
+      if c.kind(place) == .Select and Records.selected(&c, place) == "ticks_left" and Scripts.is_named(&c, c.first(place)) {
+        include(&c, &all, clock(&c))
+      }
     }
   }
   drawing.fields = all.used()
@@ -355,7 +358,10 @@ export positional fn repack(c: &Checking.Checking) -> bool {
 
 /// The top field of a state read. Use the same member lookup as a tick.
 export positional fn root(c: &Checking.Checking, node: u32, when: Checking.Moment) -> Checking.Found {
-  let one = field(&c, node)
+  return packed(&c, field(&c, node), node, when)
+}
+
+positional fn packed(c: &Checking.Checking, one: Checking.Field, node: u32, when: Checking.Moment) -> Checking.Found {
   let own = c.functions.get(c.function) else { c.stop(.in_a_stage, node) return Checking.Found() }
   let drawing = c.graphics.get(own.of_pass) else { c.no_room() return Checking.Found() }
   for k in 0..length(drawing.fields) {
@@ -377,12 +383,23 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
   let name = Records.selected(&c, node)
   let place = Checking.Found(type = own.type)
   if Scripts.is_one(&c, own.type) {
-    if name == "ticks_left" { c.stop(.snapshot_layout, node) return Checking.Found() }
-    if name != "running" or not Scripts.is_named(&c, c.first(node)) {
+    if (name != "running" and name != "ticks_left") or not Scripts.is_named(&c, c.first(node)) {
       c.stop(.member_that_there_is, node)
       return Checking.Found()
     }
-    // A stopped script has tag zero. Only the tick can load the clock from its environment.
+    var ahead = Pir.nowhere
+    if name == "ticks_left" {
+      let due = Places.member(&c, place, "due")
+      let time = packed(&c, clock(&c), node, own.when)
+      if due.gives != .place or time.gives != .sampled { c.stop(.snapshot_layout, node) return Checking.Found() }
+      let now = c.samples.get(time.value) else { c.no_room() return Checking.Found() }
+      used(&c, now, node)
+      var low = own
+      low.type = c.plain(.u32)
+      sat(low.offset += due.offset)
+      ahead = Sampling.ahead(&c, low, now, node)
+    }
+    // A stopped script has tag zero.
     let tag = Places.member(&c, place, "at")
     if tag.gives != .place { c.stop(.snapshot_layout, node) return Checking.Found() }
     sat(own.offset += tag.offset)
@@ -390,7 +407,8 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
     used(&c, own, node)
     let value = Sampling.read(&c, own, .u32, node)
     let test = Operators.Made(op = .unequal, range = Bounds.full(.bool))
-    return Operators.work(&c, test, value, c.number(.u32, Scripts.idle, c.draft.here()))
+    let runs = Operators.work(&c, test, value, c.number(.u32, Scripts.idle, c.draft.here()))
+    return if ahead == Pir.nowhere then runs else Sampling.left(&c, runs.value, ahead)
   }
   var part = Checking.Found()
   if Lanes.count(&c, own.type) > 1 {

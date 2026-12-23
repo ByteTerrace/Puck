@@ -1,0 +1,5 @@
+module Board
+const names: [[u8; 3]] = ["CAT", "DOG"]
+pass ink: compute(6) {
+  kernel(i: element_index) -> u32 { shown(names[i / 3][i % 3]) }
+}

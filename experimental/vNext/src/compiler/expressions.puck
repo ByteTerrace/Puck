@@ -442,7 +442,15 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   var of = Checking.Said()
   var count: u32 = 0
   if says {
-    if c.kind(c.part(type, 0)) == .ArrayType { c.stop(.tables_of_tables, it.node) }
+    if c.kind(c.part(type, 0)) == .ArrayType {
+      let inner = c.first(type)
+      if it.is_exported or c.kind(type) != .ViewType or said(&c, c.first(inner)).type != c.plain(.u8) {
+        c.stop(.tables_of_tables, it.node)
+        return 0
+      }
+      let across = count_of(&c, c.part(inner, 1), Tables.most)
+      return if c.goes_on() then Tables.lines(&c, it.name, value, across) else 0
+    }
     of = said(&c, c.part(type, 0))
     if c.kind(type) == .ArrayType { count = count_of(&c, c.part(type, 1), Tables.most) }
   } else {
@@ -502,6 +510,12 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
 
 /// 1 more than the number of the table that [node] names, or 0 if it names none.
 export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
+  let own = any_table(&c, node)
+  if own != 0 and Tables.across(&c, own) != 0 { c.stop(.tables_of_tables, node) return 0 }
+  return own
+}
+
+positional fn any_table(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
   let what = c.meant(node)
   if what.means != .constant { return 0 }
@@ -1846,9 +1860,8 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   }
   let is_name = c.kind(callee) == .Name
   if Leads.given(&c, callee) != 0 { return given_call(&c, callee, node) }
-  let stops = c.kind(callee) == .Select and Records.selected(&c, callee) == "stop"
-  let script = if stops and Scripts.is_named(&c, c.part(callee, 0)) then c.part(callee, 0) else callee
-  if Scripts.is_named(&c, script) { return begun(&c, script, node) }
+  let script = Scripts.called(&c, node)
+  if script != nowhere { return begun(&c, script, node) }
   if not is_name and c.kind(callee) != .Select { return never(&c, .calls_of_other_things, node) }
   if c.is_query(node) { return query(&c, c.built_in(node), argument(&c, node, 0), node) }
   let text = c.word(callee, 0)
@@ -2109,7 +2122,7 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
 // `length(v)`: how many a view or a table shows.
 positional fn measured(c: &Checking.Checking, first: u32) -> Checking.Found {
   let from = c.draft.here()
-  let table = table(&c, first)
+  let table = any_table(&c, first)
   if table != 0 { return Tables.size(&c, table) }
   let all = seen(&c, first)
   var number = all.length
@@ -3628,6 +3641,18 @@ positional fn snapshot(
     return Snapshots.apart(&c, a, b, node)
   }
   if c.kind(node) == .Element {
+    let near = c.first(node)
+    if c.kind(near) == .Element {
+      let table = any_table(&c, c.first(near))
+      let width = Tables.across(&c, table)
+      if width != 0 {
+        let row = shader_index(&c, c.part(near, 1), Tables.count(&c, table) / width)
+        let col = shader_index(&c, c.part(node, 1), width)
+        if not c.goes_on() { return Checking.Found() }
+        let index = Snapshots.cell(&c, row, col, width)
+        return Snapshots.element(&c, table, index, when, node)
+      }
+    }
     let table = table(&c, c.first(node))
     if table != 0 {
       return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), when)
