@@ -215,7 +215,6 @@ const later: [Later] = [
   Later(kind = .Fact, what = .where_clauses),
   Later(kind = .Input, what = .worlds),
   Later(kind = .Script, what = .worlds),
-  Later(kind = .Entry, what = .worlds),
   Later(kind = .Migrate, what = .worlds),
   Later(kind = .Lineage, what = .worlds),
   Later(kind = .Platform, what = .worlds)

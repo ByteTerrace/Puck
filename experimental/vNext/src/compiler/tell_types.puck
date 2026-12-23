@@ -1852,7 +1852,21 @@ positional fn signed_width(to: Kinds.Kind) -> Kinds.Kind {
 }
 
 export positional fn entry(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T017, "`entry` needs one `ptr` parameter and must return `u32`")
+  if not start(&c, node) { return }
+  let head = c.tree.tokens.token(c.tree.node(node).first)
+  let whole = Telling.span(&c.tree, node)
+  let block = c.child(node, .Block)
+  let end = if block != Pir.nowhere then c.tree.tokens.token(c.tree.node(block).first).start else whole.end
+  let b = &c.told.book
+  b.tell(
+    .T017,
+    head.start,
+    head.end,
+    "`entry` requires one `ptr` parameter and a `u32` result\nnote: `entry` receives the platform start value and returns the exit code.\nhelp: Declare `entry(start: ptr) -> u32 { ... }`.",
+    "",
+    "",
+  )
+  b.more(whole.start, end, "\nplaceholder: entry(start: ptr) -> u32 ")
 }
 
 export positional fn block_exit(c: &Checking.Checking, node: u32) {
