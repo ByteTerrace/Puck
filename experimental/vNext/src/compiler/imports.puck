@@ -200,7 +200,6 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   if it.form == .table {
     let of = before[it.of] else Known()
     if of.why != .none { return of }
-    if c.row(of.type).is.form == .table { return Known(why = .tables_of_tables) }
     return Known(type = Tables.type_of(&c, of.type, it.count).type)
   }
   // A function that gives nothing gives this.
@@ -553,8 +552,13 @@ positional fn begun(c: &Checking.Checking, type: u32, lanes: [Interfaces.Lane]) 
 // 1 more than the number of the table [name] of the type [is], or 0 if it holds what no table does.
 positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, lanes: [Interfaces.Lane]) -> u32 {
   if is_listed(&c, is.of) { return 0 }
-  let count = u64(is.count) * Records.widths(&c, Records.leaves(&c, is.of))
-  return Tables.add(&c, name, is.of, is.count, numbers(&c, lanes, count), texts(&c, lanes, count))
+  let row = Tables.as_array(&c, is.of)
+  let cells = Records.cells(&c, row)
+  let rows = sat(is.count * cells.count)
+  let count = u64(rows) * Records.widths(&c, Records.leaves(&c, cells.of))
+  let made = Tables.add(&c, name, cells.of, rows, numbers(&c, lanes, count), texts(&c, lanes, count))
+  if row != cells.of { Tables.in_rows(&c, made, row) }
+  return made
 }
 
 // The number without a type that [it] is, or nothing if that is worked out by a formula.

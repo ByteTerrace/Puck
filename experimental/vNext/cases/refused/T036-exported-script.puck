@@ -1,0 +1,25 @@
+// What a script takes from another world and gives back can lie in a state, and one place of a world asks for it.
+module Doors
+struct Row { all: [u32; 2] }
+state { x: u32 = 0 }
+// says T036
+export script knock(at: [u32]) -> u32 {
+  wait 1 tick
+  return 3
+}
+// says T036
+export script ring(row: Row) -> u32 {
+  wait 1 tick
+  return 3
+}
+// says T036
+export script greet() -> [u8] {
+  wait 1 tick
+  return ""
+}
+script inner() -> u32 {
+  wait 1 tick
+  return 3
+}
+// says T036 "is not exported"
+input asked: inner

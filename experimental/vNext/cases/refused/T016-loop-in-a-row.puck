@@ -1,0 +1,5 @@
+// The inner loop makes a row of three, and each row has two.
+module Quilt
+// says T016 placeholder
+const patches: [[u32; 2]; 4] = [for y in 0..4 { [for x in 0..3 { x + y }] }]
+fn first(y: u32 in 0..4) -> u32 { return patches[y][0] }

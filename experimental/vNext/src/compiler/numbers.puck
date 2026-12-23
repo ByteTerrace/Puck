@@ -16,6 +16,7 @@ import Names
 import Pir
 import Operators
 import Reals
+import TellRanges
 
 const nowhere: u32 = Pir.nowhere
 
@@ -561,7 +562,8 @@ export positional fn placed(
     return Elses.within(&c, Operators.into(&c, own, to.kind), to.limits)
   }
   if not range.within(to.limits) and not c.tries {
-    return c.unproved(.value_within_limits, own, node)
+    TellRanges.fit(&c, node, to.kind, range, to.limits)
+    return own
   }
   return Operators.into(&c, own, to.kind)
 }
@@ -778,7 +780,8 @@ export positional fn absolute(c: &Checking.Checking, a: Checking.Found, node: u3
   }
   let low = if range.low >= 0 then range.low else if range.high <= 0 then sat(0 - range.high) else 0
   let made = Bounds.Range(low = low, high = max(range.high, sat(0 - range.low)), nonzero = range.excludes_zero())
-  if a.kind == .i128 and a.gives == .value and range.within(Bounds.full(.i64)) { return unsigned(&c, a, made) }
+  let is_one = a.gives == .value and c.draft.code.type(a.value).lanes == 1
+  if a.kind == .i128 and is_one and range.within(Bounds.full(.i64)) { return unsigned(&c, a, made) }
   return Operators.work(&c, Operators.Made(op = .absolute, range = made, ease = .asked), a, Checking.Found())
 }
 

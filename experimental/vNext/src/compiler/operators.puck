@@ -155,7 +155,7 @@ export positional fn said(a: Checking.Found) -> Kinds.Kind { return if a.said ==
 /// Stops the checker if [a] would become wider beside a number that the source has as a [kind], and be another number
 /// there.
 export positional fn meets(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) {
-  if width(kind) > width(said(a)) and is_cut(&c, a, kind) { c.stop(.type_of_a_wrap, 0) }
+  if not c.cuts and width(kind) > width(said(a)) and is_cut(&c, a, kind) { c.stop(.type_of_a_wrap, 0) }
 }
 
 /// Two numbers of one type.

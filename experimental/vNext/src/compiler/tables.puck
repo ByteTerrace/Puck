@@ -68,9 +68,13 @@ export positional fn put(c: &Checking.Checking, values: &[u128], nth: u32, of: u
   return Records.put(&c, found, to)
 }
 
-/// The type of a table of [count] elements of the type [of].
+/// The type of a table of [count] elements or rows of the type [of].
 export positional fn type_of(c: &Checking.Checking, of: u32, count: u32) -> Checking.Said {
-  return Checking.Said(type = c.entered(Types.Type(form = .table, of = of, count = count)))
+  let one = as_table(&c, of) else {
+    c.stop(.deep_types, 0)
+    return Checking.Said()
+  }
+  return Checking.Said(type = c.entered(Types.Type(form = .table, of = one, count = count)))
 }
 
 /// Makes the table [name] of [rows] elements of the type [of], and returns 1 more than its number. In [values] a text
@@ -170,51 +174,74 @@ export positional fn listed(c: &Checking.Checking, of: u32, values: &[u128]) -> 
   return first(&c, at)
 }
 
-// ---- Texts
+// ---- Tables of tables
 
-/// The rows of a local byte table. A row is a string literal of exactly [across] bytes. The PIR table is flat, but the
-/// two source indices must be checked separately (Checker.Expressions.cs, CellIndex).
-export positional fn lines(c: &Checking.Checking, name: u32, value: u32, across: u32) -> u32 {
-  let count = c.count(value)
-  let bytes = u64(count) * across
-  if c.kind(value) != .List or bytes == 0 or bytes > most { c.stop(.tables_of_tables, value) return 0 }
-  let all: &[u128] = c.kept.zeros(bytes)
-  var next = c.first(value)
-  for k in 0..count {
-    if c.kind(next) != .Text { c.stop(.tables_of_tables, next) return 0 }
-    let text = c.tree.tokens.value(c.tree.node(next).first)
-    if length(text) != across { c.stop(.as_many_elements_as_the_table_has, next) return 0 }
-    for j in 0..length(text) {
-      let at = u64(k) * across + j
-      if at < length(all) { all[at] = text[j] }
-    }
-    next = c.after(value, next)
+/// Has the elements of the table with the number [table] - 1 lie in rows of the type [row], which is an array.
+export positional fn in_rows(c: &Checking.Checking, table: u32, row: u32) {
+  if let own = &c.tables.items[wrap(table - 1)] { own.row = row }
+}
+
+/// The type of a row of the table with the number [table] - 1, which is an array, or 0 if it has none.
+export positional fn row_of(c: &Checking.Checking, table: u32) -> u32 {
+  return (c.tables.get(wrap(table - 1)) else Checking.Table()).row
+}
+
+/// How many indices an element takes.
+export positional fn levels(c: &Checking.Checking, table: u32) -> u32 {
+  var all: u32 = 1
+  var row = c.row(row_of(&c, table)).is
+  while row.form == .array bound Checking.most_nested else { return all } {
+    row = c.row(row.of).is
+    sat(all += 1)
   }
-  let table = add(&c, name, c.plain(.u8), u32(bytes), all, "")
-  if let own = &c.tables.items[wrap(table - 1)] { own.across = across }
-  return table
+  return all
 }
 
-/// A flattened table cannot exceed [most]. Finish the row index before evaluating the column index.
-export positional fn start_of(c: &Checking.Checking, row: Checking.Found, width: u32) -> Checking.Found {
-  let a = Operators.turn(&c, row, .u32)
-  let base = Operators.Made(op = .multiply, range = Bounds.result(.multiply, c.range(a), Bounds.exactly(width)))
-  if a.gives == .number { return c.number(.u32, base.range.low, c.draft.here()) }
-  return Operators.work(&c, base, a, c.number(.u32, width, c.draft.here()))
+/// How many rows the table with the number [table] - 1 has, or how many elements if it has none.
+export positional fn length_of(c: &Checking.Checking, table: u32) -> u32 {
+  let row = row_of(&c, table)
+  return count(&c, table) / max(if row == 0 then 1 else Records.cells(&c, row).count, 1)
 }
 
-/// Both indices have been checked against their own dimension.
-export positional fn cell(c: &Checking.Checking, start: Checking.Found, col: Checking.Found) -> Checking.Found {
-  let b = Operators.turn(&c, col, .u32)
-  let sum = Operators.Made(op = .add, range = Bounds.result(.add, c.range(start), c.range(b)))
-  if start.gives == .number and b.gives == .number { return c.number(.u32, sum.range.low, c.draft.here()) }
-  return Operators.work(&c, sum, start, b)
+/// The number of the first of [width] elements or rows that lie in the row [nth]. It is worked out before what says
+/// which of them it is.
+export positional fn start_of(c: &Checking.Checking, nth: Checking.Found, width: u32) -> Checking.Found {
+  let range = Bounds.result(.multiply, c.range(nth), Bounds.exactly(width))
+  if nth.gives == .number { return c.number(.u32, range.low, c.draft.here()) }
+  return Operators.work(&c, Operators.Made(op = .multiply, range = range), nth, c.number(.u32, width, c.draft.here()))
 }
 
-/// Number of bytes per row, or zero if the table has one index.
-export positional fn across(c: &Checking.Checking, table: u32) -> u32 {
-  return (c.tables.get(wrap(table - 1)) else Checking.Table()).across
+/// The number of the element or the row [nth] behind [start], which is one of the whole table.
+export positional fn cell(c: &Checking.Checking, start: Checking.Found, nth: Checking.Found) -> Checking.Found {
+  let by = Operators.turn(&c, nth, .u32)
+  let range = Bounds.result(.add, c.range(start), c.range(by))
+  if start.gives == .number and by.gives == .number { return c.number(.u32, range.low, c.draft.here()) }
+  return Operators.work(&c, Operators.Made(op = .add, range = range), start, by)
 }
+
+// The type of a table whose rows are the arrays [row], or [row] if that is no array.
+positional fn as_table(c: &Checking.Checking, row: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let is = c.row(row).is
+  if is.form != .array { return row }
+  return c.entered(Types.Type(form = .table, of = as_table(&c, is.of), count = is.count))
+}
+
+/// The array that has the elements of the table type [type], or [type] if that is none.
+export positional fn as_array(c: &Checking.Checking, type: u32) -> u32 {
+  let one = nested_array(&c, type) else {
+    c.stop(.deep_types, 0)
+    return 0
+  }
+  return one
+}
+
+positional fn nested_array(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form != .table { return type }
+  return c.entered(Types.Type(form = .array, of = nested_array(&c, is.of), count = is.count))
+}
+
+// ---- Texts
 
 struct Text { run: u32 = 0 at: u32 = 0 }
 
@@ -430,14 +457,17 @@ export positional fn first(c: &Checking.Checking, table: u32) -> Checking.Found 
 
 /// Whether the table with the number [table] - 1 has bytes, so that another constant can hold it as a text.
 export positional fn is_text(c: &Checking.Checking, table: u32) -> bool {
-  return (c.tables.get(wrap(table - 1)) else Checking.Table()).of == c.plain(.u8)
+  let own = c.tables.get(wrap(table - 1)) else Checking.Table()
+  return own.of == c.plain(.u8) and own.row == 0
 }
 
-/// All elements of the table with the number [table] - 1 as a view.
+/// All elements or rows of the table with the number [table] - 1 as a view.
 export positional fn shown(c: &Checking.Checking, table: u32) -> Checking.Found {
-  let type = c.entered(Types.Type(form = .view, of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of))
+  let row = row_of(&c, table)
+  let of = if row == 0 then (c.tables.get(wrap(table - 1)) else Checking.Table()).of else row
+  let type = c.entered(Types.Type(form = .view, of = of))
   let at = if c.function == nowhere and is_text(&c, table) then Quotes.known(&c, bytes(&c, table)) else first(&c, table)
-  return Places.view(&c, type, at, c.number(.u64, count(&c, table), c.draft.here()), false)
+  return Places.view(&c, type, at, c.number(.u64, length_of(&c, table), c.draft.here()), false)
 }
 
 /// What a loop over the table with the number [table] - 1 goes over. It has no address: a turn reads its [element].
@@ -457,12 +487,12 @@ export positional fn bytes(c: &Checking.Checking, table: u32) -> [u8] {
 /// The length of the table with the number [table] - 1, which has the type of its place. What asks one of single
 /// numbers counts as code that has its address.
 export positional fn size(c: &Checking.Checking, table: u32) -> Checking.Found {
-  let width = across(&c, table)
-  if width != 0 { return c.number(.none, count(&c, table) / width, c.draft.here()) }
+  let count = length_of(&c, table)
+  if row_of(&c, table) != 0 { return c.number(.none, count, c.draft.here()) }
   // In a shader the table is a tree of constants. Its length needs no address.
-  let own = c.functions.get(c.function) else { return c.number(.none, count(&c, table), c.draft.here()) }
+  let own = c.functions.get(c.function) else { return c.number(.none, count, c.draft.here()) }
   if own.stage == .none and is_number(&c, (c.tables.get(wrap(table - 1)) else Checking.Table()).of) { reaches(&c) }
-  return c.number(.none, count(&c, table), c.draft.here())
+  return c.number(.none, count, c.draft.here())
 }
 
 /// How many elements the table with the number [table] - 1 has.

@@ -1,0 +1,189 @@
+/// What a `property` has for a population that it takes. Nothing can be drawn as the bytes of one, so that a list is
+/// drawn instead, and the test begins with code that adds its elements:
+///
+///     property(of: &flock, id: flock.Id) { ... }
+///
+///     // `flock` has 8 places
+///     fn @f'property(%of.0: ptr, %of.1: u64, %id: u32, ...)      // `[Sheep?]` and a number below 8
+///     %p = stack 296                                               // what `of` stands for in the block
+///
+/// The element at each place of the list is the member with that place, and one that is `none` leaves its place free,
+/// with a generation that was used. `id` is the name that the first member of a place had.
+module Populated
+import Bounds
+import Bulk
+import Checking
+import Expressions
+import Learned
+import Locals
+import Numbers
+import Operators
+import Optionals
+import Payloads
+import Peopled
+import Pir
+import Places
+import Records
+import Scripts
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+// The most elements that a list is drawn with, and one more.
+const longest: i256 = 40
+
+// The population that a parameter of [type] leads to, or 0.
+positional fn crowd(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  return if is.form == .reference and Peopled.is_one(&c, is.of) then is.of else 0
+}
+
+/// Has the `property` [at] take what can be drawn for the populations and the names of their members in its parameters.
+export positional fn change(c: &Checking.Checking, at: u32) {
+  let own = c.functions.get(at) else { return }
+  for nth in 0..own.params.count {
+    let k = wrap(own.params.at + nth)
+    let param = c.params.get(k) else { break }
+    let type = param.type.type
+    var said = param.type
+    let people = crowd(&c, type)
+    if people != 0 {
+      let of = c.row(people).is.of
+      if any(for one in c.members(of) { Scripts.is_one(&c, one.type) }) { c.stop(.what_scripts_go_on_in, own.node) }
+      let is_apart = c.row(of).traits & .in_place != .none
+      let each = if is_apart then of else Payloads.nested(&c, of)
+      said = Records.said(&c, c.entered(Types.Type(form = .view, of = each)))
+    } else if Peopled.is_name(&c, type) and names_one(&c, own, type) {
+      let count = i256(c.row(type).is.count)
+      said = Records.said(&c, c.plain(.u32))
+      said.limits = Bounds.between(0, max(min(count, longest), 1) - 1)
+    } else {
+      continue
+    }
+    if not c.goes_on() { return }
+    if let one = &c.params.items[k] {
+      one.fills = type
+      one.type = said
+    }
+  }
+}
+
+// Whether [type] is that of the names of the members of a population that [own] takes.
+positional fn names_one(c: &Checking.Checking, own: Checking.Function, type: u32) -> bool {
+  for param in c.params_of(own.params) {
+    let people = crowd(&c, if param.fills != 0 then param.fills else param.type.type)
+    if people != 0 and Peopled.names_of(&c, people) == type { return true }
+  }
+  return false
+}
+
+/// Has the name of [param] stand for what is made of the numbers [first] and [second] that were drawn for it.
+export positional fn fill(c: &Checking.Checking, param: Checking.Param, first: u32, second: u32, node: u32) {
+  let type = param.fills
+  if Peopled.is_name(&c, type) {
+    let here = c.draft.here()
+    let parts = c.parts.count
+    c.kept.push(&c.parts, c.value(first, c.plain(.u32), here))
+    c.kept.push(&c.parts, c.number(.u32, 1, here))
+    c.kept.push(&c.parts, c.number(.u64, 0, here))
+    Locals.bind(&c, param.name, Records.said(&c, type), Records.made(&c, type, parts), false)
+    return
+  }
+  let people = crowd(&c, type)
+  let count = max(c.row(people).is.count, 1)
+  let room = Expressions.frame(&c, .sim, c.row(people).bytes, c.draft.code.no_values())
+  let parts = c.parts.count
+  c.kept.push(&c.parts, room)
+  Locals.bind(&c, param.name, Records.said(&c, type), Records.made(&c, type, parts), false)
+  var at = Places.past(&c, room, 0, people)
+  at.writes = true
+  let length = c.value(second, c.plain(.u64), c.draft.here())
+  let least = Numbers.extreme(&c, .least, length, c.number(.u64, count, c.draft.here()), node)
+  if not c.goes_on() { return }
+  let step = Pir.Step(op = .wrap)
+  let turns = Bounds.between(0, count)
+  let many = c.draft.put(step, [Operators.held(&c, least).value], Pir.single(kind = .u32), turns, c.labels.t)
+  let taking = open(&c, many, count)
+  Peopled.take(&c, at, node)
+  close(&c, taking)
+  let turn = open(&c, many, count)
+  let each = c.row(param.type.type).is.of
+  let next = Pir.Step(op = .index, number = Records.stride(&c, each))
+  let from = c.draft.put(next, [first, turn.nth], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let place = c.value(turn.counter, c.plain(.u32), c.draft.here())
+  let of = c.row(people).is.of
+  if each == of {
+    let to = Places.address(&c, Peopled.member(&c, at, place)).value
+    Bulk.copy(&c, to, from, c.row(of).bytes)
+  } else {
+    item(&c, at, place, Places.past(&c, c.value(from, c.plain(.ptr), c.draft.here()), 0, each), node)
+  }
+  close(&c, turn)
+  Places.wrote(&c, at)
+}
+
+// Has the member in [place] of the population at [at] be what lies at [from], or none if that is none.
+positional fn item(c: &Checking.Checking, at: Checking.Found, place: Checking.Found, from: Checking.Found, node: u32) {
+  let read = Places.read(&c, from, c.draft.here())
+  if not c.goes_on() { return }
+  let one = Optionals.opened(&c, Payloads.opened(&c, read))
+  if not c.goes_on() { return }
+  let was = c.draft.open()
+  Places.fill(&c, Peopled.member(&c, at, place), one.value)
+  let yes = c.draft.shut(was)
+  let _ = c.draft.open()
+  Peopled.free(&c, at, place, node)
+  let no = c.draft.shut(was)
+  if not c.goes_on() { return }
+  c.draft.end(yes, Pir.Step(op = .yield), c.draft.code.no_values())
+  c.draft.end(no, Pir.Step(op = .yield), c.draft.code.no_values())
+  let _ = c.draft.branch(one.there.value, yes, no, c.draft.code.no_values(), .learnt)
+}
+
+// A loop over the first elements of a list, whose code comes between [open] and [close].
+struct Turn {
+  outer: u32 = 0    /// The region around the loop,
+  middle: u32 = 0   /// and the one that runs if there is any turn, which [asks] says.
+  asks: u32 = 0
+  mark: Learned.Mark = Learned.Mark(0, 0, 0, 0)
+  counter: u32 = 0
+  nth: u32 = 0      /// The counter as an u64.
+  many: u32 = 0     /// How many turns there are,
+  most: u32 = 1     /// and how many there can be.
+}
+
+positional fn open(c: &Checking.Checking, many: u32, most: u32) -> Turn {
+  var turn = Turn(many = many, most = most)
+  turn.asks = less(&c, c.draft.constant(.u32, 0, c.labels.c), many, c.labels.any)
+  turn.outer = c.draft.open()
+  turn.middle = c.draft.region
+  turn.mark = c.learned.mark()
+  let _ = c.draft.open()
+  let turns = Bounds.between(0, i256(most) - 1)
+  turn.counter = c.draft.value(Pir.single(kind = .u32), turns, c.name("item"))
+  turn.nth = c.draft.put(Pir.Step(op = .convert), [turn.counter], Pir.single(kind = .u64), turns, c.labels.step)
+  return turn
+}
+
+positional fn close(c: &Checking.Checking, turn: Turn) {
+  if not c.goes_on() { return }
+  let numbers = Pir.single(kind = .u32)
+  let label = c.name("item")
+  let turns = Bounds.between(1, turn.most)
+  let one = c.draft.constant(.u32, 1, c.labels.c)
+  let next = c.draft.put(Pir.Step(op = .add, mode = .proved), [turn.counter, one], numbers, turns, label)
+  let more = less(&c, next, turn.many, c.labels.more)
+  c.draft.end(c.draft.region, Pir.Step(op = .next, traits = .optional), [next, more])
+  let body = c.draft.shut(turn.middle)
+  let row = Pir.Step(op = .loop, traits = .ends, number = turn.most)
+  let last = c.draft.value(numbers, Bounds.full(.u32), label)
+  let _ = c.draft.loop(row, [c.draft.constant(.u32, 0, c.labels.c)], body, [turn.counter], [last])
+  let yes = c.draft.shut(turn.outer)
+  c.draft.end(yes, Pir.Step(op = .yield), c.draft.code.no_values())
+  let _ = c.draft.branch(turn.asks, yes, nowhere, c.draft.code.no_values(), .learnt)
+  let _ = c.learned.leave(&c.draft, turn.mark)
+}
+
+positional fn less(c: &Checking.Checking, a: u32, b: u32, label: u32) -> u32 {
+  return c.draft.put(Pir.Step(op = .less), [a, b], Pir.single(kind = .bool), Bounds.full(.bool), label)
+}

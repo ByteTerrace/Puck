@@ -133,16 +133,15 @@ positional fn scripts(c: &Checking.Checking, f: &Face) -> [Interfaces.Function] 
     let names: &[[u8]] = c.kept.zeros(length(params))
     for k in 0..min(length(takes), length(params)) { takes[k] = type(&c, &f, params[k].type.type) }
     for k in 0..min(length(names), length(params)) { names[k] = c.names.text(params[k].name) }
-    all[at] = Interfaces.Function(
-      name = c.names.text(one.name),
-      signature = "fn()->()",
-      takes = takes,
-      gives = type(&c, &f, one.gives.type),
-      effect = u8(Pir.Effect.sim),
-      names = names,
-      keeping = Interfaces.keeps_all,
-      asker = one.asker,
-    ) else { break }
+    let to = &all[at] else { break }
+    to.name = c.names.text(one.name)
+    to.signature = "fn()->()"
+    to.takes = takes
+    to.gives = type(&c, &f, one.gives.type)
+    to.effect = u8(Pir.Effect.sim)
+    to.names = names
+    to.keeping = Interfaces.keeps_all
+    to.asker = one.asker
     wrap(at += 1)
   }
   return all

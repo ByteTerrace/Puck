@@ -1,0 +1,49 @@
+// A script cannot start or stop itself, by its name or through functions that are handed the state.
+module Doors
+state { opened: u32 = 0 is_open: bool = false }
+script knock() {
+  wait 1 tick
+  // says E016
+  knock()
+}
+script close() {
+  until is_open {
+    wait 1 tick
+    // says E016
+    close.stop()
+  }
+}
+script open() {
+  wait 1 tick
+  opened = sat(opened + 1)
+  // says E016 "through `again`"
+  again(own = &state)
+}
+fn again(own: &State) { own.open() }
+script lock() {
+  // says E016 "through `outer`"
+  outer(own = &state)
+  wait 1 tick
+}
+fn outer(own: &State) { inner(own = &own) }
+fn inner(own: &State) { own.lock.stop() }
+script greet(times: u32 in 0..4) {
+  for i: u32 in 0..times {
+    wait 1 tick
+    if is_open {
+      // says E016
+      greet(times = 1)
+    }
+  }
+}
+// Another script can do both, and so can two that start each other.
+script watch() {
+  wait 1 tick
+  greet.stop()
+  again(own = &state)
+  answer()
+}
+script answer() {
+  wait 1 tick
+  watch()
+}

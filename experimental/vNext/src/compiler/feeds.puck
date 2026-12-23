@@ -72,6 +72,11 @@ export positional fn others(c: &Checking.Checking) {
     let one = &c.inputs.items[k] else { break }
     if one.is_owner or c.meaning(one.name).means != .input { continue }
     typed(&c, &one)
+    if c.why == .fault {
+      let first = c.retell()
+      typed(&c, &one)
+      c.told_at(first)
+    }
     let _ = c.is_done(one.name, true)
   }
 }

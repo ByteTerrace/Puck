@@ -187,6 +187,14 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
     return own
   }
   let found = Expressions.fitted(&c, value, type)
+  // An invalid initial value does not hide the field's type from the functions that write it.
+  if c.why == .fault {
+    let first = c.retell()
+    let _ = Expressions.fitted(&c, value, type)
+    c.told_at(first)
+    let _ = c.is_done(0, false)
+    return own
+  }
   // An interface has no place for the bytes of a text here.
   if any(for nth in 0..Records.count(found) { Records.leaf(&c, found, nth).digits != 0 }) {
     c.stop(.members_that_begin_with_a_text, node)

@@ -333,7 +333,9 @@ export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
   c.kept.push(&c.fields, Types.Part(name = c.run("due"), type = c.plain(.u64)))
   c.kept.push(&c.fields, Types.Part(name = c.run("at"), type = choice))
   if own.gives.type != 0 {
-    let answer = Payloads.optional_type(&c, own.gives.type, own.node)
+    // None is an answer too, if the script says so.
+    let answer = if Payloads.is_optional(&c, own.gives.type) then Payloads.nested(&c, own.gives.type)
+        else Payloads.optional_type(&c, own.gives.type, own.node)
     c.kept.push(&c.fields, Types.Part(name = c.run(Scripts.answer), type = answer))
   }
   own.type = c.entered(Types.Type(

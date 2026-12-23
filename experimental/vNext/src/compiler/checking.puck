@@ -17,8 +17,9 @@ import Lists
 import Maps
 import Names
 import Pir
-import Plans
+import Planning
 import Reasons
+import Telling
 import Types
 
 /// In place of any number: there is none.
@@ -119,7 +120,7 @@ export struct Found {
   range: Bounds.Range = Bounds.Range()
   /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
   is_formula: bool = false
-  plan: u32 = 0          /// Which one in [Plans.Plans.nodes], or 0 for one that nothing can be made of yet.
+  plan: u32 = 0          /// Which one in [Planning.Plans.nodes], or 0 for one that nothing can be made of yet.
   // Of an address and of what lies there.
   spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
   offset: u32 = 0
@@ -247,6 +248,28 @@ export struct Input {
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
 }
 
+/// How a module draws from a random source.
+export enum Drawn: u8 { nowhere = 0 next = 1 at = 2 }
+
+/// A random source of the module. `Draws` has more.
+export struct RandomSource {
+  name: u32 = 0
+  oldest: u32 = 0          /// The first name that it had, by which it gives its numbers.
+  is_timeless: bool = false  /// Whether it gives the same in each tick.
+  drawn: Drawn = .nowhere
+  count: u32 = nowhere     /// The local that holds how often the function that is checked drew from it, if it counts.
+}
+
+/// What all draws of a block need, which it reads once: the number of the tick and the words of its instance.
+export struct Drawing { tick: u32 = 0 a: u32 = 0 b: u32 = 0 c: u32 = 0 }
+
+/// The draw at the value [index] of [Checking.sources] that the call [node] made behind the step [mark].
+export struct Drew { mark: u32 = 0 node: u32 = 0 source: u32 = 0 index: u32 = 0 }
+
+/// That [region] is a turn of a loop of up to [most], or of nobody knows how many for 0. Which one it is stands in
+/// [counter], if that is a value.
+export struct Lap { region: u32 = 0 counter: u32 = nowhere most: i64 = 0 }
+
 /// A script of the module. The state has a field of its name for it, behind those that the source has there.
 export struct Script {
   name: u32 = 0
@@ -297,7 +320,8 @@ export struct Table {
   name: u32 = 0
   of: u32 = 0              /// The type of an element.
   count: u32 = 0           /// How many there are.
-  across: u32 = 0          /// Bytes in a fixed-length row of text, or zero for a single index.
+  /// The type of a row, an array, if this is a table of tables, whose elements all follow each other.
+  row: u32 = 0
   /// The bits of each number of the first element, then those of the second one and so on. The address of a text is
   /// where it begins in [pool].
   values: [u128] = []
@@ -307,12 +331,33 @@ export struct Table {
   is_laid: bool = false    /// Whether the module has them.
 }
 
+/// How far a loop brings the field [spot] of the state: in front of it this lies in [start], and all turns together add
+/// what lies in [gain], which has 0 in it ([Paces]).
+export struct Pace {
+  spot: Learned.Spot = Learned.Spot()
+  type: u32 = 0
+  start: Bounds.Range = Bounds.Range()
+  gain: Bounds.Range = Bounds.Range()
+}
+
+/// Where the field lies in front of a step that adds what lies in [by], with 0 in it.
+export positional fn reach(of: Pace, by: Bounds.Range) -> Bounds.Range {
+  return Bounds.Range(
+    low = sat(sat(of.start.low + of.gain.low) - by.low),
+    high = sat(sat(of.start.high + of.gain.high) - by.high),
+  )
+}
+
+/// That the assignment that is checked adds what lies in [by] to the field [spot].
+export struct Step { spot: Learned.Spot = Learned.Spot() by: Bounds.Range = Bounds.Range() }
+
 /// A parameter of a function.
 export struct Param {
   name: u32 = 0
   type: Said = Said()
   lent: u32 = 0    /// The first of the buffers that it shows, one behind the other,
   levels: u32 = 0  /// and how many there are.
+  fills: u32 = 0   /// The type that its name has in the block of a test, if something else is drawn for it, or 0.
 }
 
 /// That something in a call gives [type] for the open type with the number [open], and whether that has to be [exactly]
@@ -624,6 +669,13 @@ export struct Checking {
   /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
   played: u32
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
+  sources: Lists.List(RandomSource)
+  drawing: Drawing               /// In a block that draws, what its draws read.
+  counts: Pir.Span               /// The locals of it that count draws,
+  indices: Lists.List(Drew)      /// and its draws at an index.
+  laps: Lists.List(Lap)          /// The turns of its loops, for [Repeats].
+  /// The region where the statement that is checked puts its steps, or [nowhere] if that is part of an expression.
+  stretch: u32
   world: u32                     /// There, the value that leads to what the world has besides the state.
   ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
   scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
@@ -680,12 +732,13 @@ export struct Checking {
   module: Pir.Module
   // Of the function that is checked.
   draft: Draft.Draft
-  plans: Plans.Plans             /// Its formulas.
+  plans: Planning.Plans          /// Its formulas.
   learned: Learned.Learned
   locals: Lists.List(Local)
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
   test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
+  has_claims: bool               /// Whether the result can have a bound given by a parameter.
   result: u32                    /// The local for that, or [nowhere].
   discarded: u32                 /// The flag a fragment sets to discard, or [nowhere].
   deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
@@ -719,6 +772,8 @@ export struct Checking {
   gained: Lists.List(End)        /// The values that a loop on trial added to others, each with its gain.
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
+  paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
+  step: Step
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
   waiting: u32
@@ -744,6 +799,8 @@ export struct Checking {
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
+  telling: bool                  /// Only while revisiting a failed item.
+  told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
 }
 
 /// The numbers of the names that the checker gives by itself.
@@ -756,6 +813,35 @@ export struct Labels {
 export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
   if c.why != .none { return }
   c.why = why
+  c.where = at
+}
+
+/// Stops for a fault that has a message. Only the second walk writes it, before the evidence goes away.
+export positional fn fault(c: &Checking, at: u32) -> bool {
+  if not c.goes_on() { return false }
+  c.stop(.fault, at)
+  if c.telling { c.told.begin() }
+  return c.telling
+}
+
+/// Withdraws an attempt. The first walk may try more than one type even in a good program.
+export positional fn retry(c: &Checking) {
+  if c.telling and c.why == .fault { c.told.undo() }
+  c.why = .none
+}
+
+/// Repeats just the failed item. The first walk decides acceptance, even if recovery reaches the end.
+export positional fn retell(c: &Checking) -> u32 {
+  let at = c.where
+  c.why = .none
+  c.telling = true
+  c.told.book.source = c.tree.tokens.source
+  return at
+}
+
+export positional fn told_at(c: &Checking, at: u32) {
+  c.telling = false
+  c.why = .fault
   c.where = at
 }
 
@@ -1052,6 +1138,11 @@ export positional fn is_unsaid(c: &Checking, name: u32) -> bool {
 positional fn spoken(c: &Checking, node: u32) -> Meaning {
   let own = if c.kind(node) == .Invoke then c.part(node, 0) else node
   let kind = c.kind(own)
+  // `wide(T)(x)` converts to the type that its first call is.
+  if kind == .Invoke {
+    let to = c.number_named(own)
+    return if to == .none then Meaning() else Meaning(means = .kind, at = Kinds.number(to))
+  }
   if kind != .Name and kind != .NamedType { return Meaning() }
   var what = c.called(c.name(c.word(own, 0)))
   // Over a loop only the language has a name, whatever the module calls so.
@@ -1079,6 +1170,28 @@ export positional fn kind_named(c: &Checking, node: u32) -> Kinds.Kind {
   let what = c.spoken(node)
   if what.means != .kind { return .none }
   return Kinds.nth(what.at) else .none
+}
+
+/// Whether [node] looks like `wide(T)`, a type beside another one, where an expression stands.
+export positional fn is_beside(c: &Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name { return false }
+  let all = c.part(node, 1)
+  return Kinds.is_beside(text = c.word(node, 0)) and c.count(all) == 1 and c.tree.own_token(c.part(all, 0)) == none
+}
+
+/// The kind of the type that [node] is where an expression stands: `u32`, `T` or `wide(T)`. For any other it is `none`.
+export positional fn number_named(c: &Checking, node: u32) -> Kinds.Kind {
+  return nested_number(&c, node) else .none
+}
+
+positional fn nested_number(c: &Checking, node: u32) -> Kinds.Kind? depth most_nested bound most_nested {
+  if c.kind(node) == .Name {
+    let what = c.called(c.name(c.word(node, 0)))
+    return if what.means == .kind then Kinds.nth(what.at) else none
+  }
+  if not c.is_beside(node) { return none }
+  let of = nested_number(&c, c.part(c.part(c.part(node, 1), 0), 0)) else { return none }
+  return Kinds.beside(text = c.word(node, 0), of = of)
 }
 
 /// Has the names of the language stand for what it has by them.

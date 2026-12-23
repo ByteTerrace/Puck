@@ -1,0 +1,6 @@
+// The ends of a fixed-point type are numbers of it.
+module Fixed
+fn most() -> fixed64 in 0..=5 {
+  // says R015 placeholder
+  return greatest(fixed64)
+}

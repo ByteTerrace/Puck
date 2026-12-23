@@ -243,6 +243,7 @@ positional fn nested_ends(c: &Checking.Checking, node: u32) depth Checking.most_
 /// Whether the call [node], or whatever it is, gives something.
 export positional fn gives(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) != .Invoke { return true }
+  if c.built_in(node).does == .store { return false }
   let given = Leads.given(&c, c.part(node, 0))
   if given != 0 { return c.row(given).is.of != 0 }
   var to = Leads.target(&c, node)
@@ -565,7 +566,8 @@ export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Writ
   }
 }
 
-/// Puts the blocks behind the functions that they stand in, with whose effect they run.
+/// A block runs with its enclosing function's effect and reads the same push block, even when a different stage of the
+/// pass was the first to ask for the frame (Lower/Behaviour.cs, Beside).
 export positional fn place(c: &Checking.Checking) {
   let m = &c.module
   let was = m.functions.used()
@@ -578,6 +580,7 @@ export positional fn place(c: &Checking.Checking) {
       if one.of != k { continue }
       var row = one.row
       row.effect = own.effect
+      row.push = own.push
       c.kept.push(&m.functions, row)
     }
   }

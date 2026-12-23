@@ -1,0 +1,174 @@
+/// How far the turns of a loop bring a field of the state that they only add to:
+///
+///     state { safe: u32 in 0..=8 = 0 hits: [u32; 8] }
+///     tick {
+///       safe = 0
+///       for i in 0..8 { if hits[i] > 3 { safe += 1 } }
+///     }
+///
+/// [Turns] says that of a variable, whose value goes along from turn to turn. A field is read and written in its place,
+/// so what is known of it is said to who reads it: in the loop above it is at most 8, and in front of the step at most
+/// 7, since no turn takes that step twice.
+///
+/// This is only so for a field that no address leads to, where all that the loop does with it are steps by numbers that
+/// are known here, and where it is known how often each of them can run. A loop in which a script waits gives none,
+/// since ticks between its turns may write the field.
+module Paces
+import Bounds
+import Checking
+import Expressions
+import Learned
+import Pir
+import Places
+import Turns
+
+const nowhere: u32 = Pir.nowhere
+
+// Two numbers of steps, of which the first is at most 0 and the second at least that.
+const none_at_all: Bounds.Range = Bounds.Range(low = 0, high = 0)
+
+/// Notes in front of [loop_] what it does to the fields that it only adds to. Whoever calls this has
+/// [Checking.Checking.paces] be as long as before when the loop is done.
+export positional fn enter(c: &Checking.Checking, loop_: &Turns.Loop) {
+  if c.learned.state == 0 or not Turns.is_limited(&loop_) { return }
+  let from = c.paces.count
+  let end = c.tree.node(loop_.node).next
+  for node in loop_.body..max(loop_.body, end) {
+    if c.kind(node) != .Assign { continue }
+    let place = Places.lies(&c, c.target(node))
+    if not can_be(&c, place) { continue }
+    if any(for k in from..c.paces.count { Places.is_same((c.paces.get(k) else Checking.Pace()).spot, place.spot) }) {
+      continue
+    }
+    let gain = gain(&c, &loop_, place) else { continue }
+    let turns = if loop_.asks == nowhere then loop_.turns else loop_.limit
+    let all = times(gain, turns)
+    let start = start_of(&c, place, all)
+    if start.is_empty() { continue }
+    let own = Checking.Pace(spot = place.spot, type = place.type, start = start, gain = all)
+    c.draft.code.room.push(&c.paces, own)
+  }
+  if c.paces.count > from and any(for node in loop_.node..max(loop_.node, end) { opens(&c, node) }) {
+    c.paces.count = min(c.paces.count, from)
+  }
+}
+
+// Whether others may write any field at [node]: a tick between two turns of a script that waits, or who gets the state.
+positional fn opens(c: &Checking.Checking, node: u32) -> bool {
+  let kind = c.kind(node)
+  return kind == .Wait or (kind == .Name and (c.word(node, 0) == "state" or c.word(node, 0) == "self"))
+}
+
+/// Says behind a loop where the fields lie that it added to, of which [Checking.Checking.paces] has notes from [from]
+/// on, and forgets these.
+export positional fn leave(c: &Checking.Checking, from: u32) {
+  for k in from..max(from, c.paces.count) {
+    let one = c.paces.get(k) else { break }
+    Places.expect(&c, one.spot, one.type, one.reach(none_at_all))
+  }
+  c.paces.count = min(c.paces.count, from)
+}
+
+/// Has whoever reads the field that the assignment [node] adds to know that this step is still to come. Returns what
+/// [Checking.Checking.step] was before.
+export positional fn step(c: &Checking.Checking, node: u32) -> Checking.Step {
+  let was = c.step
+  if c.paces.count == 0 { return was }
+  let place = Places.lies(&c, c.target(node))
+  if place.bytes == 0 or place.spot.root != c.learned.state { return was }
+  if not any(for one in c.paces.used() { Places.is_same(one.spot, place.spot) }) { return was }
+  let by = adds(&c, node, place) else { return was }
+  c.step = Checking.Step(spot = place.spot, by = by)
+  return was
+}
+
+positional fn times(of: Bounds.Range, turns: i256) -> Bounds.Range {
+  return Bounds.result(.multiply, of, Bounds.exactly(turns))
+}
+
+// Whether [place] is a number in a field that no address leads to.
+positional fn can_be(c: &Checking.Checking, place: Learned.Held) -> bool {
+  let is = c.row(place.type).is
+  let counts = is.form == .plain and is.lanes == 1 and (is.kind.is_integer() or is.kind.is_fixed())
+  return counts and place.bytes > 0 and place.spot.root == c.learned.state and Places.is_alone(&c, place.spot)
+}
+
+// Where the field lies in front of the loop, which adds [gain], or nothing if that is not known. For a loop around it
+// that is one step more.
+positional fn start_of(c: &Checking.Checking, place: Learned.Held, gain: Bounds.Range) -> Bounds.Range {
+  var all = Bounds.nothing
+  if let held = c.learned.held(place.spot, place.type) { all = c.learned.range(&c.draft, held.value) }
+  for one in c.paces.used() {
+    if Places.is_same(one.spot, place.spot) {
+      let known = one.reach(gain)
+      all = if all.is_empty() then known else all.meet(known)
+    }
+  }
+  return all
+}
+
+// What a turn of [loop_] can add to [place], if it does nothing else to it.
+positional fn gain(c: &Checking.Checking, loop_: &Turns.Loop, place: Learned.Held) -> Bounds.Range? {
+  var all = none_at_all
+  for node in loop_.body..max(loop_.body, c.tree.node(loop_.node).next) {
+    if c.kind(node) != .Assign { continue }
+    let one = Places.lies(&c, c.target(node))
+    if one.bytes == 0 or one.spot.root != place.spot.root { continue }
+    if one.spot.past >= place.spot.past + place.bytes or place.spot.past >= one.spot.past + one.bytes { continue }
+    if not Places.is_same(one.spot, place.spot) { return none }
+    let by = adds(&c, node, place) else { return none }
+    let often = turns_in(&c, loop_.body, node) else { return none }
+    all = Bounds.result(.add, all, times(by, often))
+  }
+  return all
+}
+
+// How often [node] runs at most each time that [body] around it does, if only loops from one number to another and
+// conditions stand between them.
+positional fn turns_in(c: &Checking.Checking, body: u32, node: u32) -> i256? {
+  var all: i256 = 1
+  for at in body..node {
+    if node >= c.tree.node(at).next { continue }
+    let kind = c.kind(at)
+    if kind == .For {
+      let first = number(&c, c.part(at, 0), c.plain(.i64)) else { return none }
+      let last = number(&c, c.part(at, 1), c.plain(.i64)) else { return none }
+      let extra: i256 in 0..=1 = if c.tree.tokens.text(c.tree.node(c.part(at, 0)).end) == "..=" then 1 else 0
+      all = sat(all * sat(max(sat(last - first), 0) + extra))
+    } else if kind != .Block and kind != .If and kind != .Match and kind != .Arm and kind != .Otherwise {
+      return none
+    }
+  }
+  return all
+}
+
+// What the assignment [node] adds to [place], as 0 and more or less, if it is a number that is known here.
+positional fn adds(c: &Checking.Checking, node: u32, place: Learned.Held) -> Bounds.Range? {
+  let is_short = c.tree.adds(node)
+  if c.count(node) != (if is_short then 1 else 2) { return none }
+  var rest = c.part(node, if is_short then 0 else 1)
+  var sum: i256 = 0
+  while c.kind(rest) == .Binary and c.count(rest) == 2 and (c.own(rest) == "+" or c.own(rest) == "-") bound nowhere {
+    let by = number(&c, c.part(rest, 1), place.type) else { return none }
+    sum = if c.own(rest) == "-" then sat(sum - by) else sat(sum + by)
+    rest = c.part(rest, 0)
+  }
+  let first = Places.lies(&c, rest)
+  let is_own = (c.kind(rest) == .Name or c.kind(rest) == .Select) and first.bytes > 0
+  if not is_own or not Places.is_same(first.spot, place.spot) { return none }
+  return Bounds.between(min(sum, 0), max(sum, 0))
+}
+
+// The number that [node] says in steps of the type [type], if it names nothing but constants.
+positional fn number(c: &Checking.Checking, node: u32, type: u32) -> i256? {
+  if node == nowhere { return none }
+  for at in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(at)
+    let is_constant = (kind == .Name or kind == .Select) and c.meant(at).means == .constant
+    if kind != .Number and kind != .Unary and kind != .Binary and kind != .Group and not is_constant { return none }
+  }
+  let from = c.draft.here()
+  let range = Turns.added(&c, node, Checking.Said(type = type, kind = c.row(type).is.kind))
+  c.draft.cut(from)
+  return if c.goes_on() and range.is_one() then range.low else none
+}

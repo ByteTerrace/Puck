@@ -1,0 +1,46 @@
+/// Scripts that wait in a loop and give an answer behind it: only once the last turn is over, and not in the tick in
+/// which they wait.
+module Answers
+state { x: u32 = 5 after: u32 = 0 }
+
+script turns(n: u32 in 0..=5) -> u32 {
+  var sum: u32 = 0
+  for i: u32 in 0..n { wait 1 tick sum = wrap(sum + i) }
+  after = wrap(after + 1)
+  return wrap(sum + x)
+}
+script whiles(n: u32 in 0..=5) -> u32? {
+  var left: u32 = n
+  while left > 0 { wait 2 ticks left = sat(left - 1) }
+  if x % 3 == 0 { return none }
+  after = wrap(after + 10)
+  return x
+}
+script nested(n: u32 in 0..=5, how: bool) -> i32 {
+  for i: u32 in 0..n {
+    for j: u32 in 0..i { wait 1 tick }
+    if how and i == 3 { return -1 }
+    wait 1 tick
+  }
+  after = wrap(after + 100)
+  if how { wait 2 ticks }
+  after = wrap(after + 1000)
+  return i32(n)
+}
+
+example {
+  let own = stack(State)
+  own.turns(n = 3)
+  own.whiles(n = 2)
+  own.nested(n = 2, how = true)
+  tick(own = &own)
+  own.turns.running and own.whiles.running and own.nested.running
+  own.after == 0
+  for i in 0..9 { tick(own = &own) }
+  (own.turns.answer else 0) == 8
+  (own.nested.answer else 0) == 2
+  own.after == 1111
+  own.nested(n = 5, how = true)
+  for i in 0..20 { tick(own = &own) }
+  (own.nested.answer else 0) == -1
+}

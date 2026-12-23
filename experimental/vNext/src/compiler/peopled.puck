@@ -243,8 +243,9 @@ positional fn load(c: &Checking.Checking, from: Checking.Found, bytes: u32, kind
   return found
 }
 
-// The member in [place] of the population at [at], where it lies.
-positional fn member(c: &Checking.Checking, at: Checking.Found, own: Parts, place: Checking.Found) -> Checking.Found {
+/// The member in [place] of the population at [at], where it lies.
+export positional fn member(c: &Checking.Checking, at: Checking.Found, place: Checking.Found) -> Checking.Found {
+  let own = parts_of(&c, at.type)
   let there = index(&c, past(&c, at, own.first), place, own.step)
   var found = Places.past(&c, there, 0, c.row(at.type).is.of)
   found.writes = at.writes
@@ -522,7 +523,7 @@ export positional fn found(
   for nth in 0..Records.count(id) { Records.zero(&c, Records.leaf(&c, id, nth)) }
   if c.fails { Elses.require(&c, lives(&c, at, own, id, node)) }
   if not c.goes_on() { return Checking.Found() }
-  let there = member(&c, at, own, Records.leaf(&c, id, 0))
+  let there = member(&c, at, Records.leaf(&c, id, 0))
   c.kept.push(&c.homes, Checking.Home(value = there.value, type = at.type, at = at, name = id))
   c.learned.begin_life(&c.draft, there.value)
   return there
@@ -577,6 +578,22 @@ export positional fn is_named(c: &Checking.Checking, node: u32) -> bool {
   return c.kind(node) == .Element and is_one(&c, Leads.led(&c, Leads.before(&c, c.part(node, 0))))
 }
 
+/// Takes the next free place of the population at [at], for a member that was drawn.
+export positional fn take(c: &Checking.Checking, at: Checking.Found, node: u32) {
+  let _ = taking(&c, at, parts_of(&c, at.type), node)
+}
+
+/// Frees the place [place] of the population at [at], and clears it.
+export positional fn free(c: &Checking.Checking, at: Checking.Found, place: Checking.Found, node: u32) {
+  let own = parts_of(&c, at.type)
+  let from = c.args.count
+  show(&c, past(&c, at, 0), own.rows, .u64, true)
+  c.kept.push(&c.args, Operators.proved(&c, place, false, c.draft.here()))
+  let gone = index(&c, past(&c, at, own.first), place, own.step)
+  show(&c, gone, own.step, .u8, true)
+  let _ = call(&c, "free", from, node)
+}
+
 /// Removes the member that [name] names from the population at [at], and returns whether it was there.
 export positional fn remove(
   c: &Checking.Checking,
@@ -590,12 +607,7 @@ export positional fn remove(
   let there = lives(&c, at, own, id, node)
   if not c.goes_on() { return there }
   let was = c.draft.open()
-  let from = c.args.count
-  show(&c, past(&c, at, 0), own.rows, .u64, true)
-  c.kept.push(&c.args, slot(&c, id))
-  let gone = index(&c, past(&c, at, own.first), Records.leaf(&c, id, 0), own.step)
-  show(&c, gone, own.step, .u8, true)
-  let _ = call(&c, "free", from, node)
+  free(&c, at, Records.leaf(&c, id, 0), node)
   c.kept.push(&c.stirs, Checking.Stir(type = at.type))
   let yes = c.draft.shut(was)
   if not c.goes_on() { return there }
@@ -1126,7 +1138,7 @@ export positional fn is_there(c: &Checking.Checking, own: Round, name: Checking.
 /// What a turn of the loop [own] has of the member that [name] names: a value, or a reference to where it lies.
 export positional fn visited(c: &Checking.Checking, own: Round, name: Checking.Found) -> Checking.Found {
   let from = c.draft.here()
-  let there = member(&c, own.at, parts_of(&c, own.at.type), Records.leaf(&c, name, 0))
+  let there = member(&c, own.at, Records.leaf(&c, name, 0))
   let is_value = c.row(there.type).traits & .in_place == .none
   if not own.writes and is_value { return Places.read(&c, there, from) }
   c.kept.push(&c.homes, Checking.Home(value = there.value, type = own.at.type, at = own.at, name = name))

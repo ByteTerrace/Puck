@@ -83,6 +83,30 @@ export fn named(text: [u8]) -> Kind? {
   return none
 }
 
+/// Whether [text] stands before a type in brackets for the one beside it, as in `wide(T)`.
+export fn is_beside(text: [u8]) -> bool {
+  return text == "unsigned" or text == "signed" or text == "wide" or text == "unit"
+}
+
+/// The kind that `text(of)` names, such as `u64` for `wide(u32)`, or `none` if [of] has none.
+export fn beside(text: [u8], of: Kind) -> Kind? {
+  if text == "unit" {
+    if of == .float32 { return of }
+    return if of == .fixed64 or of == .unit64 then .unit64 else none
+  }
+  if not of.is_integer() { return none }
+  let bytes = if text == "wide" then 2 * of.bytes() else of.bytes()
+  let wanted: Sort = if text == "signed" or (text == "wide" and of.is_signed()) then .signed else .unsigned
+  for r in 1..length(rows) { if rows[r].sort == wanted and rows[r].bytes == bytes { return rows[r].kind } }
+  return none
+}
+
+example {
+  beside(text = "wide", of = .i32) == .i64 and beside(text = "wide", of = .u256) == none
+  beside(text = "signed", of = .u8) == .i8 and beside(text = "unsigned", of = .fixed64) == none
+  beside(text = "unit", of = .fixed64) == .unit64 and beside(text = "unit", of = .u32) == none
+}
+
 /// The kinds that sources can name, by a number from 0 on.
 export positional fn nth(at: u32) -> Kind? {
   let row = rows[u64(at) + 1] else { return none }

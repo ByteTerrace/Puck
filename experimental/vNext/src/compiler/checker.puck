@@ -26,7 +26,7 @@
 /// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
 ///
 /// [Passes] links vertex outputs to fragment inputs. Each stage is checked like a function. [Shading] emits the steps
-/// that depend on the device and [Snapshots] chooses among constant rows without a memory read.
+/// that depend on the device and [SnapshotReads] chooses among constant rows without a memory read.
 ///
 /// A struct is no value of its own in the code: it is the numbers that it is made of, one behind the other, and
 /// [Records] makes it of them and takes them out. What an expression gives is one number or a row of `Checking.parts`
@@ -56,6 +56,7 @@ import Checking
 import Claims
 import Clauses
 import Draft
+import Draws
 import Edited
 import Endings
 import Escapes
@@ -75,19 +76,22 @@ import Pages
 import Opens
 import Passes
 import Shading
-import Snapshots
+import SnapshotReads
 import Pir
+import Populated
 import Plays
 import Places
 import Reasons
 import Raws
 import Records
+import Repeats
 import Recursion
 import Rounds
 import Scripts
 import Sketches
 import Statements
 import Structs
+import Supplies
 import Versions
 import Texts
 import Types
@@ -140,17 +144,20 @@ export fn check(
   c.played = nowhere
   c.chosen = nowhere
   c.span = Checking.Span()
-  of.asks = module(&c, lent)
-  let _ = c.is_done(0, false)
-  let goes_on = c.stops.count == 0
-  of.layout = Sketches.write(&c)
-  let _ = c.is_done(0, false)
-  if goes_on { Faces.write(&c, &of.interface) }
-  if tests and of.asks == "" { examine(&c) }
+  // The book grows on the first message. Its memory belongs to the module even after the draft is gone.
+  let fits = c.told.book.supply.run(from = &c.kept.arena.source, work = () {
+    of.asks = module(&c, lent)
+    let _ = c.is_done(0, false)
+    let goes_on = c.stops.count == 0
+    of.layout = Sketches.write(&c)
+    let _ = c.is_done(0, false)
+    if goes_on { Faces.write(&c, &of.interface) }
+    if tests and of.asks == "" { examine(&c) }
+  })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
   c.where = first.where
-  if c.kept.full or c.draft.is_full() { c.stop(.no_room, 0) }
+  if not fits or c.kept.full or c.draft.is_full() { c.stop(.no_room, 0) }
   c.draft.code.room.arena.close()
   of.why = Reasons.words(c.why)
   of.at = c.tree.tokens.token(c.tree.node(c.where).first).start
@@ -237,7 +244,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
       if called < functions and (c.functions.get(called) else done).several != nowhere { is_asked(&c, called) }
     }
   }
-  if Snapshots.repack(&c) {
+  if SnapshotReads.repack(&c) {
     for k in 0..functions {
       let one = c.functions.get(k) else { break }
       let drawing = c.graphics.get(one.of_pass) else { continue }
@@ -340,6 +347,15 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     unwritten(&c, at, &to)
   } else if not one.is_unsaid {
     function(&c, at, &to)
+    if c.why == .fault {
+      c.forget(meanings)
+      c.calls.count = calls
+      let _ = c.functions.set(index = at, item = one)
+      let first = c.retell()
+      function(&c, at, &to)
+      c.told_at(first)
+      let _ = c.functions.set(index = at, item = one)
+    }
   }
   // Its row takes the place that waits for it.
   if let row = c.module.functions.get(count) { let _ = c.module.functions.set(index = at, item = row) }
@@ -368,7 +384,7 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
     // No end of calls that go in circles is looked for in what the module does not have.
     for called in c.calls_of(done.calls) {
       if called < count and (c.functions.get(called) else own).several == own.several {
-        c.stop(.chosen_types, own.node)
+        if own.depth == 0 { c.stop(.end_of_recursion, own.node) } else { c.stop(.chosen_types, own.node) }
         let _ = c.is_done(own.name, false)
       }
     }
@@ -445,6 +461,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   if kind == .Script {
     let text = c.word(node, if c.word(node, 0) == "export" then 2 else 1)
     if is_new(&c, node, text) { Scripts.declare(&c, c.name(text), node) }
+    return
+  }
+  if kind == .Random {
+    let text = c.word(node, 1)
+    if is_new(&c, node, text) { Draws.declare(&c, c.name(text), node) }
     return
   }
   if kind == .Input {
@@ -533,6 +554,11 @@ positional fn settled(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [
   if c.meaning(own.name).means != .constant { return }
   constant(&c, at)
   if not c.goes_on() and not c.is_unproved() { work_out(&c, at, &w, lent, &to) }
+  if c.why == .fault {
+    let first = c.retell()
+    constant(&c, at)
+    c.told_at(first)
+  }
   let _ = c.is_done(own.name, true)
 }
 
@@ -590,23 +616,20 @@ positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Ed
 // Has the constant [at] be what its code gives.
 positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited.Written) {
   let job = stack(Workings.Job)
-  Workings.plan(&c, &w, at, &job)
-  var nth: u32 = 0
-  while c.goes_on() and nth < job.parts bound nowhere {
-    let parts = job.parts
+  Workings.plan(&c, at, &job)
+  while Workings.goes_on(&c, &job) bound nowhere {
     let count = c.functions.count
     let meanings = c.meanings.count
     let functions = c.module.functions.count
-    if Workings.open(&c, &job, nth) {
+    if Workings.open(&c, &w, &job) {
       function(&c, count, &to)
       c.forget(meanings)
       c.functions.count = min(c.functions.count, count)
       c.function = nowhere
-      Workings.run(&c, &w, &job, nth)
+      Workings.run(&c, &w, &job)
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
       c.module.functions.count = min(c.module.functions.count, functions)
     }
-    if job.parts == parts { wrap(nth += 1) }
   }
   Workings.close(&c, &job, at)
 }
@@ -793,7 +816,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.ticks = nowhere
   if own.is_test { Plays.begin(&c, own.node) }
   if own.stage != .none {
-    Snapshots.prepare(&c, own.of_pass)
+    SnapshotReads.prepare(&c, own.of_pass)
     let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
     if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
   }
@@ -814,6 +837,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       }
       if nth == 1 {
         c.world = values[0] else nowhere
+        Draws.begin(&c, own.node, c.world)
         Feeds.find(&c, c.world)
       }
       next_at = next
@@ -826,12 +850,13 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     if own.stage == .compute {
       let id = Shading.element_index(&c, values[0] else nowhere, param.type.limits)
       c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, [id], false))
-    } else {
+    } else if param.fills == 0 {
       c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
     }
     next_at = next
   }
   Claims.begin(&c)
+  if own.is_test { fill(&c, own) }
   if own.makes == .tick {
     Statements.go_on(&c)
   } else if own.makes != .nothing {
@@ -848,6 +873,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
+  if c.telling { return }
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
   if own.stage == .fragment { Passes.discard_if_set(&c) }
@@ -860,6 +886,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   Escapes.note(&c)
+  Repeats.check(&c)
   Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
@@ -870,6 +897,18 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
   let name = if Rounds.is_counted(Rounds.of(&c, at)) then Rounds.again(&c, own.name) else own.name
   put(&c, own, &to, name)
+}
+
+// Makes what the block of the test [own] has for the parameters for which something else was drawn.
+positional fn fill(c: &Checking.Checking, own: Checking.Function) {
+  var next: u32 = 0
+  for nth in 0..own.params.count {
+    let param = c.params.get(wrap(own.params.at + nth)) else { return }
+    let first = c.args.get(next) else nowhere
+    let second = c.args.get(wrap(next + 1)) else nowhere
+    if param.fills != 0 and c.goes_on() { Populated.fill(&c, param, first, second, own.node) }
+    next = sat(next + Records.leaves(&c, param.type.type).count)
+  }
 }
 
 // Makes the function [at], which no source writes.
@@ -903,6 +942,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.plans.begin()
   c.function = at
   c.gives = own.gives
+  c.has_claims = own.claims.count != 0
   c.discarded = nowhere
   c.result = nowhere
   c.deeper = nowhere
@@ -926,6 +966,11 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.homes.count = 0
   c.stirs.count = 0
   c.sites.count = 0
+  c.indices.count = 0
+  c.laps.count = 0
+  c.paces = Lists.List(items = [], count = 0)
+  c.counts = Pir.Span()
+  c.stretch = c.draft.region
   c.returned.count = 0
   c.valued.count = 0
   c.checks.count = 0
@@ -968,6 +1013,11 @@ positional fn examine(c: &Checking.Checking) {
     }
     c.test.block = c.child(test.node, .Block)
     if c.goes_on() { function(&c, test.function, &to) }
+    if c.why == .fault {
+      let first = c.retell()
+      function(&c, test.function, &to)
+      c.told_at(first)
+    }
     let own = c.functions.get(test.function) else { break }
     if c.goes_on() and Examples.reaches(&c, test.function) { c.stop(.what_no_test_can_do, test.node) }
     if c.goes_on() and is_whole { Escapes.again(&c, test.function) }

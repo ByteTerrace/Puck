@@ -2,7 +2,7 @@
 /// its numbers need, and it is rounded once: `a * b + c` of `fixed64` numbers is a product of 128 bits with `c` moved
 /// up by 16 of them, and only its sum goes back to 64 bits.
 ///
-/// While a function is checked such an end is one step that reads what the formula reads ([Plans.End]), so a formula
+/// While a function is checked such an end is one step that reads what the formula reads ([Planning.End]), so a formula
 /// that turns out to be a part of a larger one costs nothing. When the function is whole, `all` works them out. A value
 /// that a formula reads gets its bits where it was made, and an operator stands behind the last of its operands.
 module Endings
@@ -14,12 +14,12 @@ import Learned
 import Limbs
 import Numerals
 import Pir
-import Plans
+import Planning
 
 const nowhere: u32 = Pir.nowhere
 
 // The most bits that a formula has.
-const most_bits: u32 = Plans.most_bits
+const most_bits: u32 = Planning.most_bits
 
 // ---- Where steps go
 
@@ -76,7 +76,7 @@ positional fn numbers(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span {
 }
 
 // The same as steps that the part [at] of [whole] counts in, with [bits].
-positional fn aligned(c: &Checking.Checking, at: u32, whole: Plans.Node, bits: u32, asks: Asks) -> Pir.Span {
+positional fn aligned(c: &Checking.Checking, at: u32, whole: Planning.Node, bits: u32, asks: Asks) -> Pir.Span {
   let part = c.plans.node(at)
   let by = c.plans.count(part, whole.step)
   let all = numbers(&c, at, Asks(end = asks.end, cut = asks.cut, is_late = asks.is_late))
@@ -92,7 +92,7 @@ positional fn aligned(c: &Checking.Checking, at: u32, whole: Plans.Node, bits: u
 // (Sethi and Ullman, 1970), unless one of them does more than to work numbers out.
 positional struct Both { a: Pir.Span b: Pir.Span }
 
-positional fn both(c: &Checking.Checking, f: Plans.Node, bits: u32, is_aligned: bool, asks: Asks) -> Both {
+positional fn both(c: &Checking.Checking, f: Planning.Node, bits: u32, is_aligned: bool, asks: Asks) -> Both {
   let x = c.plans.node(f.a)
   let y = c.plans.node(f.b)
   let turns = y.need > x.need and x.is_free and y.is_free
@@ -126,7 +126,7 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
   } else if f.op == .lanes {
     // The numbers of a lane lie behind what they were made of, so they are put there again.
     let spans = stack([Pir.Span; 4])
-    for k in 0..f.count { spans[k] = aligned(&c, Plans.part(f, k), f, bits, own) }
+    for k in 0..f.count { spans[k] = aligned(&c, Planning.part(f, k), f, bits, own) }
     let first = c.draft.terms.count
     for k in 0..f.count { for lane in 0..spans[k].count { put(&c, term(&c, spans[k], lane)) } }
     all = since(&c, first)
@@ -152,8 +152,8 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
     let is_held = asks.is_last
         and bits > 128
         and is_sum
-        and Plans.wide(x, c.plans.count(x, f.step)) <= 128
-        and Plans.wide(y, c.plans.count(y, f.step)) <= 128
+        and Planning.wide(x, c.plans.count(x, f.step)) <= 128
+        and Planning.wide(y, c.plans.count(y, f.step)) <= 128
     if is_held { bits = 128 }
     let parts = both(&c, f, bits, true, own)
     let first = c.draft.terms.count
@@ -180,7 +180,7 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
 }
 
 // The numbers of a choice between two parts, of which only one is worked out.
-positional fn chosen(c: &Checking.Checking, f: Plans.Node, bits: u32, end: u32) -> Pir.Span {
+positional fn chosen(c: &Checking.Checking, f: Planning.Node, bits: u32, end: u32) -> Pir.Span {
   let first = c.draft.terms.count
   go_behind(&c, end, f.after)
   wait(&c, f.a, end)
@@ -210,7 +210,7 @@ positional fn chosen(c: &Checking.Checking, f: Plans.Node, bits: u32, end: u32) 
 
 // The region that works the part [at] of the choice [f] out and gives its [count] words. If the part reads what has code
 // in the way [region], that is where.
-positional fn way(c: &Checking.Checking, at: u32, f: Plans.Node, region: u32, bits: u32, count: u32) -> u32 {
+positional fn way(c: &Checking.Checking, at: u32, f: Planning.Node, region: u32, bits: u32, count: u32) -> u32 {
   let was = Numerals.open(&c)
   var end = nowhere
   if region != 0 {
@@ -245,14 +245,14 @@ positional fn waited(c: &Checking.Checking, at: u32, end: u32) -> bool depth 100
   let f = c.plans.node(at)
   if f.op == .read or f.op == .select { go_behind(&c, end, f.after) }
   for k in 0..f.count {
-    let is_done = waited(&c, Plans.part(f, k), end) else false
+    let is_done = waited(&c, Planning.part(f, k), end) else false
     if not is_done { return false }
   }
   return true
 }
 
 // The numbers of what the formula reads.
-positional fn read(c: &Checking.Checking, f: Plans.Node, asks: Asks) -> Pir.Span {
+positional fn read(c: &Checking.Checking, f: Planning.Node, asks: Asks) -> Pir.Span {
   go_behind(&c, asks.end, f.after)
   let value = c.draft.code.stand(f.value)
   let code = &c.draft.code
@@ -275,7 +275,7 @@ positional fn read(c: &Checking.Checking, f: Plans.Node, asks: Asks) -> Pir.Span
 }
 
 // The steps that the value [one] of [f] is, or the whole number, in 64 bits if these hold it.
-positional fn bits_of(c: &Checking.Checking, f: Plans.Node, one: u32) -> u32 {
+positional fn bits_of(c: &Checking.Checking, f: Planning.Node, one: u32) -> u32 {
   let kind = Numerals.kind(&c, one)
   if kind == .fixed32 { return Numerals.turned(&c, Numerals.turned(&c, one, .fixed64, .convert), .i64, .raw) }
   if not kind.is_integer() { return Numerals.turned(&c, one, .i64, .raw) }
@@ -286,12 +286,12 @@ positional fn bits_of(c: &Checking.Checking, f: Plans.Node, one: u32) -> u32 {
 }
 
 // The product of two numbers of the parts of [f].
-positional fn product(c: &Checking.Checking, f: Plans.Node, parts: Both, lane: u32, bits: u32) -> Draft.Number {
+positional fn product(c: &Checking.Checking, f: Planning.Node, parts: Both, lane: u32, bits: u32) -> Draft.Number {
   let x = c.plans.node(f.a)
   let y = c.plans.node(f.b)
   let a = term(&c, parts.a, lane)
   let b = term(&c, parts.b, lane)
-  if Plans.is_zero(x) or Plans.is_zero(y) { return Numerals.number(&c, 0, bits) }
+  if Planning.is_zero(x) or Planning.is_zero(y) { return Numerals.number(&c, 0, bits) }
   if x.op == .number or y.op == .number {
     let one = if x.op == .number then b else a
     let sign = if x.op == .number then x.low else y.low
@@ -316,7 +316,7 @@ positional fn bare(c: &Checking.Checking, a: Draft.Number) -> Draft.Number {
 // Puts the sum [f] of four parts as one of two pairs, if 128 bits hold each of these. Two products of whole `unit64`
 // numbers can be one more than these bits hold, so a number goes from one pair to the other where that helps. The last
 // sum stops at the ends.
-positional fn balanced(c: &Checking.Checking, f: Plans.Node, asks: Asks) -> bool {
+positional fn balanced(c: &Checking.Checking, f: Planning.Node, asks: Asks) -> bool {
   let one = c.plans.node(f.a)
   let left = c.plans.node(one.a)
   if (one.op != .add and one.op != .subtract) or (left.op != .add and left.op != .subtract) { return false }
@@ -346,7 +346,7 @@ positional fn balanced(c: &Checking.Checking, f: Plans.Node, asks: Asks) -> bool
 }
 
 // The sum of two parts of [f] in 128 bits, or the difference if it [takes] the second.
-positional fn pair(c: &Checking.Checking, a: u32, b: u32, takes: bool, f: Plans.Node, asks: Asks) -> Draft.Number {
+positional fn pair(c: &Checking.Checking, a: u32, b: u32, takes: bool, f: Planning.Node, asks: Asks) -> Draft.Number {
   let x = term(&c, aligned(&c, a, f, 128, Asks(end = asks.end)), 0)
   let y = term(&c, aligned(&c, b, f, 128, Asks(end = asks.end)), 0)
   return Numerals.sum(&c, x, y, takes, .wrap)
@@ -355,7 +355,7 @@ positional fn pair(c: &Checking.Checking, a: u32, b: u32, takes: bool, f: Plans.
 // ---- Comparisons
 
 // Whether the comparison of the formulas of [own] holds.
-positional fn compared(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
+positional fn compared(c: &Checking.Checking, own: Planning.End, end: u32) -> u32 {
   let p = &c.plans
   let x = p.node(own.f)
   let y = p.node(own.other)
@@ -366,7 +366,7 @@ positional fn compared(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
     let made = beside(&c, own, unit, end)
     if made != nowhere { return made }
   }
-  let bits = Numerals.size(max(Plans.wide(x, x_count), Plans.wide(y, y_count)))
+  let bits = Numerals.size(max(Planning.wide(x, x_count), Planning.wide(y, y_count)))
   let x_range = p.range(x, x_count)
   let y_range = p.range(y, y_count)
   let bare_ends = Bounds.between(0, i256(greatest(u128)))
@@ -387,7 +387,7 @@ positional fn compared(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
   if bits > 64
       and is_order
       and is_one
-      and Plans.is_power(times)
+      and Planning.is_power(times)
       and times > 1
       and times < 1i256 << 63
       and is_short
@@ -421,7 +421,7 @@ positional fn bare_pair(c: &Checking.Checking, at: u32, by: i256, end: u32) -> u
 
 // `abs(a - b) > r` and `abs(a - b) <= r` where the difference has one bit more than a word, or [Pir.nowhere] for
 // another comparison: the greater one less the other has the right bits all the same, without a sign.
-positional fn beside(c: &Checking.Checking, own: Plans.End, unit: Plans.Step, end: u32) -> u32 {
+positional fn beside(c: &Checking.Checking, own: Planning.End, unit: Planning.Step, end: u32) -> u32 {
   let p = &c.plans
   let x = p.node(own.f)
   let y = p.node(own.other)
@@ -432,7 +432,7 @@ positional fn beside(c: &Checking.Checking, own: Plans.End, unit: Plans.Step, en
   if p.bits(gap) != 65 or p.bits(y) > 64 { return nowhere }
   let a_count = p.count(a, unit)
   let b_count = p.count(b, unit)
-  if Plans.wide(a, a_count) > 64 or Plans.wide(b, b_count) > 64 { return nowhere }
+  if Planning.wide(a, a_count) > 64 or Planning.wide(b, b_count) > 64 { return nowhere }
   let one = Numerals.word(&c, Numerals.scaled(&c, lone(&c, gap.a, end), a_count, 64), 0)
   let two = Numerals.word(&c, Numerals.scaled(&c, lone(&c, gap.b, end), b_count, 64), 0)
   let most = Numerals.word(&c, Numerals.scaled(&c, lone(&c, own.other, end), 1, 64), 0)
@@ -529,7 +529,7 @@ positional fn mostly_word(
 }
 
 // [from] by 2^[places], rounded down or to the nearest.
-positional fn shifted(c: &Checking.Checking, from: Draft.Number, places: u32, how: Plans.Rounds) -> Draft.Number {
+positional fn shifted(c: &Checking.Checking, from: Draft.Number, places: u32, how: Planning.Rounds) -> Draft.Number {
   if places == 0 { return from }
   var n = from
   let bits = Numerals.width(&c, n)
@@ -586,8 +586,8 @@ positional fn by_fraction(
   c: &Checking.Checking,
   n: Draft.Number,
   range: Bounds.Range,
-  step: Plans.Step,
-  how: Plans.Rounds,
+  step: Planning.Step,
+  how: Planning.Rounds,
 ) -> Draft.Number {
   let none_of = Draft.Number()
   let one = 1i256 << 64
@@ -632,7 +632,7 @@ positional fn by_pair(
   n: Draft.Number,
   range: Bounds.Range,
   d: i256,
-  how: Plans.Rounds,
+  how: Planning.Rounds,
 ) -> Draft.Number {
   if d > i256(greatest(u64)) or d < 1 { return Draft.Number() }
   let by = clamp(d, 1, i256(greatest(u64)))
@@ -662,7 +662,7 @@ positional fn divided(
   d: Draft.Number,
   known: i256,
   most: i256,
-  how: Plans.Rounds,
+  how: Planning.Rounds,
 ) -> Draft.Number {
   let below = Numerals.below_zero(&c, n)
   if known == 1 { return n }
@@ -746,10 +746,10 @@ positional fn root(c: &Checking.Checking, n: Draft.Number, d: i256, most: i256) 
 
 // What the end [own] of a formula rounds, and by what it goes.
 struct Ended {
-  own: Plans.End
-  f: Plans.Node
-  by: Plans.Node            // What it is divided by, if it is.
-  step: Plans.Step          // The step of the formula in steps of the place.
+  own: Planning.End
+  f: Planning.Node
+  by: Planning.Node            // What it is divided by, if it is.
+  step: Planning.Step          // The step of the formula in steps of the place.
   bits: u32 = 0             // How many it takes to round it.
   range: Bounds.Range       // Between which steps of the place it lies.
   is_within: bool = false   // Whether these are all of the type, which one with a divisor does not know.
@@ -766,7 +766,7 @@ enum Form: u8 {
 }
 
 // The value that the end [own] of a formula gives.
-positional fn ended(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
+positional fn ended(c: &Checking.Checking, own: Planning.End, end: u32) -> u32 {
   let p = &c.plans
   let f = p.node(own.f)
   let type = Pir.vector(kind = own.kind, lanes = clamp(own.lanes, 1, 4))
@@ -775,7 +775,7 @@ positional fn ended(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
     let lanes = stack([u32; 4])
     for k in 0..f.count {
       var one = own
-      one.f = Plans.part(f, k)
+      one.f = Planning.part(f, k)
       one.lanes = 1
       lanes[k] = ended_one(&c, one, end)
     }
@@ -790,13 +790,13 @@ positional fn joined(c: &Checking.Checking, lanes: [u32], type: Pir.Type) -> u32
   return made
 }
 
-positional fn ended_one(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
+positional fn ended_one(c: &Checking.Checking, own: Planning.End, end: u32) -> u32 {
   let p = &c.plans
   let f = p.node(own.f)
   if own.is_apart { return apart(&c, own, f, end) }
   let early = simple(&c, own, f, end)
   if early != nowhere { return early }
-  let scale = Plans.scale(own.kind)
+  let scale = Planning.scale(own.kind)
   let by = p.node(own.by)
   let is_fixed = own.kind.is_fixed()
   let is_root = own.how == .root
@@ -808,7 +808,7 @@ positional fn ended_one(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 
   what.bits = Numerals.size(p.end_bits(f, what.step))
   what.range = p.rounded(f, scale, own.how)
   what.is_within = is_free and what.range.within(Bounds.full(own.kind))
-  let is_shift = what.step.over == 1 and Plans.is_power(what.step.under)
+  let is_shift = what.step.over == 1 and Planning.is_power(what.step.under)
   let places = if is_shift then log(what.step.under) else 0
   let is_short = places > 0 and places < 63
   let is_fast = is_free and not wraps and is_fixed and (is_short or (places == 63 and p.bits(f) > 64))
@@ -821,7 +821,7 @@ positional fn ended_one(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 
       and not wraps
       and own.how == .nearest
       and own.kind == .fixed64
-      and Plans.is_power(what.step.under)
+      and Planning.is_power(what.step.under)
       and what.step.under > 1
       and what.step.under <= 1i256 << 63
       and p.end_bits(f, what.step) > 64
@@ -850,7 +850,7 @@ positional fn ended_one(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 
 }
 
 // The one difference [f], which wraps in 64 bits: what is known of its numbers says that it fits.
-positional fn apart(c: &Checking.Checking, own: Plans.End, f: Plans.Node, end: u32) -> u32 {
+positional fn apart(c: &Checking.Checking, own: Planning.End, f: Planning.Node, end: u32) -> u32 {
   let x = c.plans.node(f.a)
   let y = c.plans.node(f.b)
   go_behind(&c, end, x.after)
@@ -860,7 +860,7 @@ positional fn apart(c: &Checking.Checking, own: Plans.End, f: Plans.Node, end: u
   let b = as(&c, c.draft.code.stand(y.value), words)
   let far = c.draft.value(words, Bounds.full(.i64), c.name("apart"))
   Numerals.put(&c, Pir.Step(op = .subtract, mode = .wrap), [a, b], [far])
-  let range = c.plans.rounded(f, Plans.scale(own.kind), .nearest)
+  let range = c.plans.rounded(f, Planning.scale(own.kind), .nearest)
   let fits = Numerals.proved(&c, far, Bounds.between(range.low, range.high), "apart")
   return as(&c, fits, Pir.vector(kind = own.kind, lanes = clamp(own.lanes, 1, 4)))
 }
@@ -873,24 +873,24 @@ positional fn as(c: &Checking.Checking, value: u32, type: Pir.Type) -> u32 {
 }
 
 // Whether [f] reads a whole number.
-positional fn is_whole(c: &Checking.Checking, f: Plans.Node) -> bool {
+positional fn is_whole(c: &Checking.Checking, f: Planning.Node) -> bool {
   return f.op == .read and c.draft.code.type(f.value).kind.is_integer()
 }
 
 // The end of a sum of which one side counts whole steps of the place, so that it can be rounded without it, or
 // [Pir.nowhere] for another formula.
-positional fn simple(c: &Checking.Checking, own: Plans.End, f: Plans.Node, end: u32) -> u32 {
+positional fn simple(c: &Checking.Checking, own: Planning.End, f: Planning.Node, end: u32) -> u32 {
   let p = &c.plans
   if own.how != .nearest or own.by != 0 or (f.op != .add and f.op != .subtract) { return nowhere }
   let x = p.node(f.a)
   let y = p.node(f.b)
-  let scale = Plans.scale(own.kind)
+  let scale = Planning.scale(own.kind)
   let op: Pir.Op = if f.op == .add then .add else .subtract
   let mode: Pir.Mode = if own.mode == .wrap then .wrap else .proved
   let type = Pir.vector(kind = own.kind, lanes = clamp(own.lanes, 1, 4))
   if own.kind == .unit64 and own.lanes == 1 and x.op == .multiply and y.op == .read {
-    let whole = Plans.Step(over = 1, under = 1)
-    let is_unit = p.to(x, scale) == Plans.Step(over = 1, under = scale) and p.to(y, scale) == whole
+    let whole = Planning.Step(over = 1, under = 1)
+    let is_unit = p.to(x, scale) == Planning.Step(over = 1, under = scale) and p.to(y, scale) == whole
     if is_unit and p.around(x, scale).within(Bounds.full(.i64)) {
       // Of what is added only the last bit tells the even one of two from the other.
       let product = Numerals.word(&c, Numerals.resized(&c, lone(&c, f.a, end), 128), 0)
@@ -908,7 +908,7 @@ positional fn simple(c: &Checking.Checking, own: Plans.End, f: Plans.Node, end: 
   let is_held = is_whole(&c, x) and from.lanes == type.lanes and p.around(x, scale).within(Bounds.full(own.kind))
   if not is_same and not is_held { return nowhere }
   let offset = p.to(y, scale)
-  let rounded = Plans.nearest(p.product(y.low, offset.over), offset.under)
+  let rounded = Planning.nearest(p.product(y.low, offset.over), offset.under)
   if offset.under == 2 or not Bounds.exactly(rounded).within(Bounds.full(own.kind)) { return nowhere }
   go_behind(&c, end, x.after)
   var value = x.value
@@ -961,7 +961,7 @@ positional fn lane(
     let all = Numerals.word(&c, Numerals.resized(&c, n, 128), 0)
     return placed(&c, what, rounded_pair(&c, all, by, false, .wrap, Edge()))
   }
-  let is_shift = step.over == 1 and Plans.is_power(step.under)
+  let is_shift = step.over == 1 and Planning.is_power(step.under)
   let is_free = own.by == 0 and own.how != .root
   if is_free
       and own.how != .floor
@@ -986,24 +986,24 @@ positional fn lane(
     }
     return placed(&c, what, mostly_word(&c, one, by, stops, own.kind))
   }
-  let is_known = is_free and not Plans.is_power(step.under)
+  let is_known = is_free and not Planning.is_power(step.under)
   let own_range = Bounds.Range(low = f.low, high = f.high)
   var quick = if is_known then by_fraction(&c, n, own_range, step, own.how) else Draft.Number()
   if quick.count == 0 { n = Numerals.scaled(&c, n, step.over, if is_bare then 128 else what.bits) }
   let all = p.range(f, step.over)
   if is_known and step.over != 1 and quick.count == 0 {
-    quick = by_fraction(&c, n, all, Plans.Step(over = 1, under = step.under), own.how)
+    quick = by_fraction(&c, n, all, Planning.Step(over = 1, under = step.under), own.how)
   }
   if is_known and what.bits == 128 and quick.count == 0 { quick = by_pair(&c, n, all, step.under, own.how) }
   var made = quick
   if quick.count == 0 {
     if own.how == .root {
-      made = root(&c, n, step.under, Plans.below(all.high, step.under))
+      made = root(&c, n, step.under, Planning.below(all.high, step.under))
     } else if own.by != 0 {
       let ends = p.range(what.by, step.under)
       let most = max(sat(abs(ends.low)), sat(abs(ends.high)))
       made = divided(&c, n, Numerals.scaled(&c, term(&c, divisors, nth), step.under, what.bits), 0, most, .nearest)
-    } else if Plans.is_power(step.under) {
+    } else if Planning.is_power(step.under) {
       made = shifted(&c, n, log(step.under), own.how)
     } else {
       let d = Numerals.number(&c, step.under, what.bits)
@@ -1040,7 +1040,7 @@ positional fn plain_pair(c: &Checking.Checking, low: u32, high: u32) -> u32 {
 }
 
 // The whole number [n] in the type of the place, which it may leave only if its mode says what becomes of it then.
-positional fn whole(c: &Checking.Checking, n: Draft.Number, own: Plans.End) -> u32 {
+positional fn whole(c: &Checking.Checking, n: Draft.Number, own: Planning.End) -> u32 {
   var made = n
   if own.mode == .saturate {
     let full = Bounds.full(own.kind)
@@ -1071,7 +1071,7 @@ positional fn widened(c: &Checking.Checking, at: u32) -> u32 depth 100 bound now
     let kind = c.draft.code.type(f.value).kind
     return c.plans.read(
       &room,
-      Plans.Read(
+      Planning.Read(
         value = f.value,
         after = f.after,
         lanes = clamp(f.lanes, 1, 4),
