@@ -116,6 +116,10 @@ export struct Checked {
   asks: [u8]
   /// The descriptor of its state ([Checker.Checked.layout]).
   layout: [u8]
+  /// The checker's book, with the same byte offsets as the parser's.
+  mistakes: [Said.Mistake]
+  edits: [Said.Edit]
+  words: [u8]
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
@@ -174,6 +178,9 @@ export fn check(
   to.stops = lines.written() else ""
   to.asks = made.asks
   to.layout = made.layout
+  to.mistakes = c.told.book.mistakes.used()
+  to.edits = c.told.book.edits.used()
+  to.words = c.told.book.words.used()
   return place
 }
 

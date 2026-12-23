@@ -19,6 +19,7 @@ import Names
 import Pir
 import Plans
 import Reasons
+import Telling
 import Types
 
 /// In place of any number: there is none.
@@ -715,6 +716,8 @@ export struct Checking {
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
+  telling: bool                  /// Only while revisiting a failed item.
+  told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
 }
 
 /// The numbers of the names that the checker gives by itself.
