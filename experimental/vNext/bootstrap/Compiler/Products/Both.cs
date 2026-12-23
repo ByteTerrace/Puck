@@ -141,6 +141,7 @@ static partial class Both {
         var startChecks = new ConcurrentBag<bool>();
         // Of each function with explanation marks, if requested, whether explained PIR matches C#.
         var explainedRows = new ConcurrentBag<(string Module, string Function, string? Diff)>();
+        var unexplained = new ConcurrentBag<string>();
         var answers = new ConcurrentBag<string>();
         // Of each function with the same code, if somebody asks, how many steps it has and which of them stand for another statement in Puck.
         var marked = new ConcurrentBag<(string Module, string Function, (int Steps, string[] Other) Marks)>();
@@ -234,21 +235,21 @@ static partial class Both {
                 var samePrivate = expectedPrivate.Encode().AsSpan().SequenceEqual(signatures);
                 privates.Add(samePrivate);
                 if (!samePrivate) rows.Add(new(name, "", Sort.Other, $"the private and test signatures differ {Apart(expectedPrivate, signatures)}", m.Source!.Path));
-                var expectedWaits = WaitsOf(m.Symbol!);
+                var (expectedWaits, expectedStarts) = original.Scripts;
                 var sameWaits = SameWaits(expectedWaits, scriptWaits);
                 waitChecks.Add(sameWaits);
                 if (!sameWaits) rows.Add(new(name, "", Sort.Other, $"the script waits differ (C# {expectedWaits.Length}, Puck {scriptWaits.Length})", m.Source!.Path));
-                var expectedStarts = Reach.StartsOf(m.Examples ?? m.LateExamples?.Invoke() ?? m.Symbol!);
                 (string From, string[] To)[] gotStarts = [.. scriptStarts.Select(s => (s.From.Length == 0 ? "" : $"{name}.{s.From}", To: s.To.Select(t => $"{name}.{t}").ToArray()))];
                 var sameStarts = SameStarts(expectedStarts, gotStarts);
                 startChecks.Add(sameStarts);
                 if (!sameStarts) rows.Add(new(name, "", Sort.Other, $"the script starts differ (C# {FormatStarts(expectedStarts)}, Puck {FormatStarts(gotStarts)})", m.Source!.Path));
-                if (asked.Contains("explained")) {
+                if (asked.Contains("explained") && original.Explained.Value is null) unexplained.Add(name);
+                else if (asked.Contains("explained")) {
                     var exp = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: one.Made.Interfaces.Values);
                     if (exp.Why is null && exp.Stops.Length == 0) {
                         var puckExp = Marked(Parser.Parse(exp.Pir), exp.Marks);
                         Verifier.Verify(puckExp);
-                        var csExp = Lowering.Explained(m.Symbol!, m.Given);
+                        var csExp = original.Explained.Value!;
                         var puckBy = puckExp.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
                         foreach (var cf in csExp.Functions) {
                             if (!puckBy.TryGetValue(cf.Name, out var pf)) {
@@ -269,6 +270,7 @@ static partial class Both {
             foreach (var (module, function, diff) in explainedRows.Where(o => o.Diff is not null).OrderBy(o => o.Module, StringComparer.Ordinal).ThenBy(o => o.Function, StringComparer.Ordinal))
                 say($"EXPLAINED {module}.{function}  {diff}");
             say($"explained PIR checked for {explainedRows.Count} functions, {explainedRows.Count(o => o.Diff is null)} identical, {explainedRows.Count(o => o.Diff is not null)} differ");
+            if (!unexplained.IsEmpty) say($"C# makes no explained PIR of {unexplained.Count} modules: {string.Join(", ", unexplained.Order(StringComparer.Ordinal))}");
         }
         if (asked.Contains("marks")) {
             foreach (var (module, function, (_, other)) in marked.Where(o => o.Marks.Other.Length > 0).OrderBy(o => o.Module, StringComparer.Ordinal).ThenBy(o => o.Function, StringComparer.Ordinal))

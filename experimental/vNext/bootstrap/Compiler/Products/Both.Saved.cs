@@ -115,7 +115,8 @@ static partial class Both {
                 if (pir.Name != name) throw new IOException($"Expected module {name} in {file}.");
                 return Records.Marked(pir, Bytes(file + ".marks")) ?? throw new IOException($"The number of steps differs in {file}.");
             }
-            return new(Read(stem + ".pir"), tests ? Read(stem + ".tests.pir") : null, [.. Records.Names(Bytes(stem + ".names"))]);
+            return new(Read(stem + ".pir"), tests ? Read(stem + ".tests.pir") : null, [.. Records.Names(Bytes(stem + ".names"))],
+                Scripts.Of(File.ReadAllText(FileAt(stem + ".scripts"))), new(() => File.Exists(FileAt(stem + ".explained.pir")) ? Read(stem + ".explained.pir") : null));
         }
     }
 }

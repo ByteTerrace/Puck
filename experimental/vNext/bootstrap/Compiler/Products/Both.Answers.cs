@@ -11,9 +11,21 @@ static partial class Both {
     static string FileOf(string home, Source s) => s.File is null ? s.Path : Path.GetRelativePath(home, s.File).Replace('\\', '/');
     static string ProgramOf(string home, Source[] sources) => Bodies.Hash(string.Join('\n', sources.Select(s => FileOf(home, s)).Order(StringComparer.Ordinal))).ToString();
 
+    /// <summary>Where the scripts of a module wait, and which scripts each function starts.</summary>
+    internal sealed record Scripts(Front.ScriptWait[] Waits, (string From, string[] To)[] Starts) {
+        public string Text => string.Concat(Waits.Select(w => $"wait\t{w.Name}\t{w.NodeAt}\t{string.Join(',', w.Waits)}\n").Concat(Starts.Select(s => $"start\t{s.From}\t{string.Join(',', s.To)}\n")));
+
+        public static Scripts Of(string text) {
+            static string[] All(string list) => list.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            var rows = text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).ToLookup(r => r[0], StringComparer.Ordinal);
+            return new([.. rows["wait"].Select(r => new Front.ScriptWait(r[1], int.Parse(r[2]), [.. All(r[3]).Select(int.Parse)]))], [.. rows["start"].Select(r => (r[1], All(r[2])))]);
+        }
+    }
+
     /// <summary>The bodies before the first pass. Checking the tests can add versions that no ordinary call needs.</summary>
+    /// <param name="Explained">What `why` plays, or null where the checker in C# makes none that is valid, as for a module that no world can have.</param>
     /// <param name="Names">What the names in the code and the tests stand for.</param>
-    internal sealed record Original(Module Main, Module? Tests, HashSet<Reference> Names) {
+    internal sealed record Original(Module Main, Module? Tests, HashSet<Reference> Names, Scripts Scripts, Lazy<Module?> Explained) {
         public Module All => Tests ?? Main;
 
         public Dictionary<string, string> Functions(bool beside) {
