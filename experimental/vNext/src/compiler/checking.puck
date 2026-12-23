@@ -457,7 +457,7 @@ export struct Block {
 export struct Made { of: u32 row: Pir.Function }
 
 /// A state field read by one pass. The module itself precedes all owners, numbered from one.
-export struct Field { owner: u32 = 0 at: u32 = 0 type: u32 = 0 offset: u32 = 0 read: bool = false }
+export struct Field { owner: u32 = 0 at: u32 = 0 nth: u32 = 0 type: u32 = 0 offset: u32 = 0 read: bool = false }
 
 /// The settings shared by both stages. The clear colour is a run of four constant lanes.
 export struct Graphics {

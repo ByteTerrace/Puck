@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 public static unsafe partial class Front {
     /// <summary><c>Front.Checked</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks, Signatures, Names, Waits, Starts; }
+    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks, Signatures, Names, Waits, Starts, Passes; }
     /// <summary><c>Checking.Shown</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Shown { public Tree.View Module, Interface; }
@@ -21,6 +21,7 @@ public static unsafe partial class Front {
         Explained = 8,
         Waits = 16,
         Starts = 32,
+        Passes = 64,
     }
 
     /// <summary>A script's declaration offset and the source offsets of its <c>wait</c>/<c>until</c> stands.</summary>
@@ -38,7 +39,8 @@ public static unsafe partial class Front {
         byte[] Signatures,
         IReadOnlyList<Reference> Names,
         ScriptWait[] Waits,
-        (string From, string[] To)[] Starts);
+        (string From, string[] To)[] Starts,
+        PassShape[] Passes);
 
     static readonly Lazy<nint> types = new(() => ((delegate* unmanaged<nint, nint>)Entered("types"))(made!.Value.System) is not 0 and var all ? all : throw new OutOfMemoryException("the system gives no memory for types"));
 
@@ -93,6 +95,7 @@ public static unsafe partial class Front {
             IReadOnlyList<Reference> references = !again && (asked & Asked.Names) != 0 ? [.. Named(tree, Encoding.UTF8.GetString(to.Names.Of<byte>()))] : [];
             var scriptWaits = to.Waits.Length > 0 ? ParseWaits(tree, Encoding.UTF8.GetString(to.Waits.Of<byte>())) : [];
             var scriptStarts = to.Starts.Length > 0 ? ParseStarts(Encoding.UTF8.GetString(to.Starts.Of<byte>())) : [];
+            var passes = to.Passes.Length > 0 ? ParsePasses(Encoding.UTF8.GetString(to.Passes.Of<byte>())) : [];
             answer = new(
                 Encoding.UTF8.GetString(to.Text.Of<byte>()),
                 to.Interface.Of<byte>().ToArray(),
@@ -104,7 +107,8 @@ public static unsafe partial class Front {
                 to.Signatures.Length > 0 ? to.Signatures.Of<byte>().ToArray() : [],
                 references,
                 scriptWaits,
-                scriptStarts);
+                scriptStarts,
+                passes);
             if (!again && said is not null) tree.Tell(said, to.Mistakes, to.Edits, to.Words);
         } finally {
             Close(all);
@@ -131,6 +135,34 @@ public static unsafe partial class Front {
             .Where(parts => parts.Length == 2)
             .GroupBy(parts => parts[0], StringComparer.Ordinal)
             .Select(g => (g.Key, To: g.Select(p => p[1]).Distinct(StringComparer.Ordinal).ToArray()))];
+
+    static PassShape[] ParsePasses(string text) {
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var list = new List<PassShape>();
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries)) {
+            var parts = line.Split('\t');
+            if (parts.Length < 10) continue;
+            float[]? clear = parts[3].Length == 0 ? null : [.. parts[3].Split(',').Select(s => BitConverter.UInt32BitsToSingle(uint.Parse(s, invariant)))];
+            (int Input, int Field, int Offset, int Size)[] fields = parts[9].Length == 0 ? [] : [.. parts[9].Split(',').Select(entry => {
+                var cols = entry.Split(':');
+                return (int.Parse(cols[0], invariant), int.Parse(cols[1], invariant), int.Parse(cols[2], invariant), int.Parse(cols[3], invariant));
+            })];
+            list.Add(new PassShape(new PassProduct(
+                parts[0],
+                clear,
+                parts[4] == "1",
+                (Formats.Blend)uint.Parse(parts[5], invariant),
+                fields,
+                int.Parse(parts[8], invariant),
+                uint.Parse(parts[6], invariant),
+                uint.Parse(parts[7], invariant),
+                Formats.Digest.Zero,
+                Formats.Digest.Zero),
+                parts[1],
+                parts[2].Length > 0 ? parts[2] : null));
+        }
+        return [.. list];
+    }
 
     /// <summary>Reads the lines of <c>References.write</c>.</summary>
     static IEnumerable<Reference> Named(Tree tree, string lines) => Checker.Owned(tree.Root.All(SyntaxKind.Module).First(), lines.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(f => {
