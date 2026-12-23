@@ -14,7 +14,9 @@
 /// in `state = State(round = round + 1)`, are worked out before the call and written behind it. What `stack(State)`
 /// makes in a test begins by such a function too, `state'kept`, for which the room is zeroed already.
 module Afresh
+import Begins
 import Bounds
+import Bulk
 import Checking
 import Copies
 import Defaults
@@ -22,12 +24,14 @@ import Expressions
 import Handed
 import Operators
 import Orders
+import Peopled
 import Pir
 import Places
 import Plays
 import Records
 import Scripts
 import Tables
+import Texts
 import Types
 import Views
 
@@ -122,24 +126,54 @@ export positional fn takes(c: &Checking.Checking, own: &Checking.Function) {
 export positional fn write(c: &Checking.Checking, makes: Checking.Makes) {
   let own = c.locals.get(0) else { return }
   let into = c.value(own.value, c.plain(.ptr), c.draft.here())
-  if c.row(c.state).traits & .peopled != .none { c.stop(.populations, 0) }
   let bytes = Defaults.image(&c)
   if not c.goes_on() { return }
   let count = u32(min(length(bytes), greatest(u32)))
   if makes == .kept or makes == .begun {
     let name = if makes == .kept then "state'kept'defaults" else "state'begun'defaults"
-    copied(&c, into, bytes, 0, sat(length_of(bytes) + 7) / 8, name)
+    copied(&c, into, bytes, 0, sat(length_of(bytes) + 7) / 8, c.name(name))
+    Peopled.count_all(&c, into, c.state)
     if makes == .begun { Plays.begun(&c, into, c.child(c.child(0, .Module), .Begin)) }
     return
   }
+  var from: u32 = 0
+  var next: u32 = 0
+  for one in c.members(c.state) {
+    next = Places.aligned(&c, next, one.type)
+    let room: u32 = c.row(one.type).bytes
+    if c.row(one.type).traits & .peopled != .none {
+      again(&c, into, bytes, from, next)
+      from = sat(next + room)
+      let _ = c.draft.constant(.ptr, 0, c.labels.c)
+      let there = behind(&c, into, next)
+      Peopled.blank(&c, there, one.type, 0)
+      Begins.one(&c, there, one.type)
+    }
+    next = sat(next + room)
+  }
+  again(&c, into, bytes, from, count)
+}
+
+// The address [past] bytes behind [into].
+positional fn behind(c: &Checking.Checking, into: Checking.Found, past: u32) -> Checking.Found {
+  return if past == 0 then into else Places.address(&c, Places.past(&c, into, past, c.plain(.u8)))
+}
+
+// Has what lies from [low] up to [high] behind the address [into] begin again as [image] says: without the populations,
+// which keep their numbers.
+positional fn again(c: &Checking.Checking, into: Checking.Found, image: [u8], low: u32, high: u32) {
+  if low >= high or not c.goes_on() { return }
+  let count = high - low
+  let bytes = image[u64(low)..max(low, min(high, length(image)))] else image[0..0]
+  let base = behind(&c, into, low)
   // A loop counts from 0.
-  if count > Copies.unrolled { let _ = c.draft.constant(.u32, 0, c.labels.c) }
-  Copies.clear(&c, into.value, count)
+  if count > Bulk.unrolled { let _ = c.draft.constant(.u32, 0, c.labels.c) }
+  Bulk.clear(&c, base.value, 0, count)
   var words: u32 = 0
   var first = count
   var at: u32 = 0
   while at < count bound nowhere {
-    let size = min(Copies.word_size(count - at), 8)
+    let size = min(Bulk.word_size(count - at), 8)
     if word(bytes, at, size) != 0 {
       first = min(first, at)
       wrap(words += 1)
@@ -148,15 +182,19 @@ export positional fn write(c: &Checking.Checking, makes: Checking.Makes) {
   }
   at = first
   if words > most_single {
-    copied(&c, into, bytes, first, (count - first) / 8, "state'again'0")
+    let name = stack(Texts.Writer)
+    name.to = c.kept.zeros(32)
+    name.write("state'again'")
+    name.write_u64(low)
+    copied(&c, base, bytes, first, (count - first) / 8, c.name(name.written() else ""))
     at = count & ~7u32
   }
   while at < count bound nowhere {
-    let size = min(Copies.word_size(count - at), 8)
+    let size = min(Bulk.word_size(count - at), 8)
     let bits = word(bytes, at, size)
     if bits != 0 {
-      let type = c.plain(Copies.word_of(size))
-      Places.write(&c, Places.past(&c, into, at, type), c.number(Copies.word_of(size), bits, c.draft.here()))
+      let type = c.plain(Bulk.word_of(size))
+      Places.write(&c, Places.past(&c, base, at, type), c.number(Bulk.word_of(size), bits, c.draft.here()))
     }
     wrap(at += size)
   }
@@ -177,12 +215,12 @@ positional fn word(bytes: [u8], at: u32, size: u32) -> u64 {
 }
 
 // Has a loop write [count] words of [bytes] from [first] on behind the address [into], from the table [name].
-positional fn copied(c: &Checking.Checking, into: Checking.Found, bytes: [u8], first: u32, count: u32, name: [u8]) {
+positional fn copied(c: &Checking.Checking, into: Checking.Found, bytes: [u8], first: u32, count: u32, name: u32) {
   if count == 0 { return }
   let type = c.plain(.u64)
   let values: &[u128] = c.kept.zeros(count)
   for k in 0..length(values) { values[k] = word(bytes, sat(u32(first + 8 * k)), 8) }
-  let table = Tables.add(&c, c.name(name), type, count, values, "")
+  let table = Tables.add(&c, name, type, count, values, "")
   let _ = c.draft.constant(.u32, 0, c.labels.c)
   let turns = Bounds.between(0, i256(count) - 1)
   let outer = c.draft.open()
