@@ -14,6 +14,7 @@ import Lists
 import Operators
 import Peopled
 import Pir
+import TellEffects
 import Places
 import Records
 import Sampling
@@ -79,7 +80,7 @@ positional fn kind_of(c: &Checking.Checking, stored: Kinds.Kind, when: Checking.
   if when == .latest and stored.bytes() == 8 and (stored.is_integer() or stored.is_fixed()) { return stored }
   if stored.is_fixed() { return .float32 }
   if stored.is_integer() and stored.bytes() < 4 { return if stored.is_signed() then .i32 else .u32 }
-  c.stop(if stored.is_integer() and stored.bytes() > 4 then .snapshot_width else .snapshot_type, node)
+  if stored.is_integer() and stored.bytes() > 4 { let _ = TellEffects.read(&c, node, .wide) } else { c.stop(.snapshot_type, node) }
   return .none
 }
 
@@ -139,8 +140,8 @@ positional fn choose(c: &Checking.Checking, of: Choice, low: u32, high: u32) -> 
   let middle = wrap(low + high) / 2
   let at = d.constant(d.code.type(of.index).kind, i256(middle), c.labels.c)
   let left = d.put(Pir.Step(op = .less), [of.index, at], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
-  let a = choose(&c, of, low, middle) else { c.stop(.shader_table, 0) return Pir.nowhere }
-  let b = choose(&c, of, middle, high) else { c.stop(.shader_table, 0) return Pir.nowhere }
+  let a = choose(&c, of, low, middle) else { c.no_room() return Pir.nowhere }
+  let b = choose(&c, of, middle, high) else { c.no_room() return Pir.nowhere }
   let range = d.known(a).range.join(d.known(b).range)
   return d.put(Pir.Step(op = .select), [left, a, b], of.type, range, c.labels.t)
 }
@@ -191,7 +192,7 @@ positional fn gather(
       let found = if one.state then taken(&c, record(&c, one), node) else read(&c, one, node)
       if not c.goes_on() { return }
       let value = Lanes.opened(&c, found)
-      if value.kind != stored.kind { c.stop(.snapshot_keeps_type, node) return }
+      if value.kind != stored.kind { let _ = TellEffects.read(&c, node, .changes) return }
       c.parts.count = min(first, c.parts.count)
       c.kept.push(&c.parts, value)
     }
@@ -251,7 +252,7 @@ positional fn read(c: &Checking.Checking, sample: Checking.Sample, node: u32) ->
     }
   }
   let of = Choice(index = sample.index, type = type, values = values)
-  let made = choose(&c, of, 0, own.count) else { c.stop(.shader_table, node) return Checking.Found() }
+  let made = choose(&c, of, 0, own.count) else { let _ = TellEffects.read(&c, node, .table) return Checking.Found() }
   return Lanes.closed(&c, c.value(made, c.plain_of(type), c.draft.code.maker(made)))
 }
 
@@ -264,7 +265,7 @@ export positional fn element(
   node: u32,
 ) -> Checking.Found {
   let own = c.tables.get(wrap(table - 1)) else { c.no_room() return Checking.Found() }
-  if own.count == 0 or own.count > most { c.stop(.shader_table, node) return Checking.Found() }
+  if own.count == 0 or own.count > most { let _ = TellEffects.read(&c, node, .table) return Checking.Found() }
   if when == .direct {
     let leaves = Records.leaves(&c, own.of)
     for k in 0..leaves.count {
@@ -280,7 +281,7 @@ export positional fn element(
 
 /// Only a difference of two matching fixed64 fields may be taken before conversion.
 export positional fn apart(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
-  if a.gives != .sampled or b.gives != .sampled { c.stop(.snapshot_difference, node) return Checking.Found() }
+  if a.gives != .sampled or b.gives != .sampled { let _ = TellEffects.read(&c, node, .different) return Checking.Found() }
   var one = c.samples.get(a.value) else { c.no_room() return Checking.Found() }
   var other = c.samples.get(b.value) else { c.no_room() return Checking.Found() }
   let left = c.row(one.type).is
@@ -292,7 +293,7 @@ export positional fn apart(c: &Checking.Checking, a: Checking.Found, b: Checking
       or left.lanes != right.lanes
       or one.less != Pir.nowhere
       or other.less != Pir.nowhere {
-    c.stop(.snapshot_difference, node)
+    let _ = TellEffects.read(&c, node, .different)
     return Checking.Found()
   }
   one = Sampling.placed(&c, one)
@@ -420,7 +421,7 @@ export positional fn root(c: &Checking.Checking, node: u32, when: Checking.Momen
 }
 
 positional fn packed(c: &Checking.Checking, one: Checking.Field, node: u32, when: Checking.Moment) -> Checking.Found {
-  let own = c.functions.get(c.function) else { c.stop(.in_a_stage, node) return Checking.Found() }
+  let own = c.functions.get(c.function) else { let _ = TellEffects.stage(&c, node) return Checking.Found() }
   let drawing = c.graphics.get(own.of_pass) else { c.no_room() return Checking.Found() }
   for k in 0..length(drawing.fields) {
     let found = drawing.fields[k]

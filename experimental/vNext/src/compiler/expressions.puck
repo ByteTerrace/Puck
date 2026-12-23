@@ -11,6 +11,7 @@ import Bounds
 import Builtins
 import Bulk
 import Checking
+import TellRecursion
 import Counts
 import Claims
 import Draft
@@ -41,6 +42,7 @@ import Numbers
 import Opens
 import Peopled
 import Pir
+import TellEffects
 import TellResults
 import TellMath
 import Places
@@ -299,9 +301,11 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return Places.read(&c, unscripted(&c, field(&c, node), Checking.Want(), node), after)
   }
   if what.means == .input and c.plays { return port(&c, what.at) }
-  if what.means == .computed { return never(&c, .in_a_stage, node) }
+  if what.means == .computed { return TellEffects.stage(&c, node) }
   if what.means == .later { return never(&c, what.why, node) }
-  if what.means == .field or what.means == .input { return TellNames.field_or_input(&c, node, what) }
+  if what.means == .field or what.means == .input {
+    return if Shading.stage(&c) != .none then TellEffects.field(&c, node) else TellNames.field_or_input(&c, node, what)
+  }
   let text = c.word(node, 0)
   if text == "screen_size" { return Shading.screen(&c, node) }
   if text == "true" or text == "false" { return c.number(.bool, if text == "true" then 1 else 0, after) }
@@ -2279,12 +2283,12 @@ positional fn native(
 ) -> Checking.Found {
   match of.does {
     corner {
-      if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
+      if Shading.stage(&c) == .none { return TellEffects.stage(&c, node) }
       let index = fitted(&c, first, Records.said(&c, c.plain(.i32)))
       return if c.goes_on() then Shading.corner(&c, index) else Checking.Found()
     }
     snapshot {
-      if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
+      if Shading.stage(&c) == .none { return TellEffects.stage(&c, node) }
       let when = SnapshotReads.moment(c.word(node, 0))
       let found = snapshot(&c, first, when, want.asks_member) else never(&c, .deep_expressions, first)
       return SnapshotReads.taken(&c, found, first)
@@ -2534,7 +2538,7 @@ positional fn an_address(c: &Checking.Checking) -> Checking.Said {
 // What the turns of the loop [of] come to by the way of [by].
 positional fn query(c: &Checking.Checking, by: Builtins.BuiltIn, of: u32, node: u32) -> Checking.Found {
   if by.way == .none { return never(&c, .built_ins, node) }
-  if c.in_constant() { return never(&c, .constant_without_a_loop, node) }
+  if c.in_constant() { return TellEffects.query(&c, node) }
   let outer = Elses.aside(&c)
   let cuts = c.cuts
   c.cuts = false
@@ -3875,12 +3879,12 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   c.cuts = outer
   c.spreads = spreads
   if own.cycle != 0 and own.cycle == to.cycle and (hands or c.inside != 0) {
-    return never(&c, .calls_with_blocks_that_are_counted_while_they_run, node)
+    return TellRecursion.block(&c, node)
   }
   // Each call that gives its type inside another one would be one of a version more.
   let is_again = own.cycle != 0 and own.cycle == to.cycle and with != 0
   if is_again and any(for one in Opens.list(&c, with) { Opens.is_open(&c, one) and c.row(one).is.form != .open }) {
-    return never(&c, .open_type_that_stays, node)
+    return TellRecursion.grows(&c, node)
   }
   // With the arguments in it, the depth of the one called has to be less than that of the caller.
   let is_nearer = to.terms.count == own.terms.count and nearer < own.plus - clamp(to.plus, 0, 65536)
@@ -4004,7 +4008,7 @@ positional fn foreign(c: &Checking.Checking, at: u32, node: u32) -> Checking.Fou
 positional fn hosted(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
   let all = c.part(node, 1)
   let at = Hosts.entry(Records.selected(&c, callee)) else { return TellNames.missing_host_entry(&c, callee, node) }
-  if Hosts.is_fixed(at) and not c.reaches_os { return never(&c, .module_that_reaches_the_system, node) }
+  if Hosts.is_fixed(at) and not c.reaches_os { return TellEffects.host(&c, node) }
   if c.count(all) != Hosts.count(at) { return never(&c, .calls_with_other_arguments, node) }
   let from = c.args.count
   let outer = c.cuts
@@ -4203,7 +4207,7 @@ positional fn snapshot(
   asks_member: bool,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if c.kind(node) == .Binary {
-    if c.own(node) != "-" or when == .latest { return never(&c, .snapshot_place, node) }
+    if c.own(node) != "-" or when == .latest { return TellEffects.read(&c, node, .place) }
     let a = snapshot(&c, c.first(node), when, false)
     let b = snapshot(&c, c.part(node, 1), when, false)
     return SnapshotReads.apart(&c, a, b, node)
@@ -4241,7 +4245,7 @@ positional fn snapshot(
       found.after = c.draft.here()
       return SnapshotReads.constant(&c, found, when, node)
     }
-    if what.means == .local or what.means == .sampled { return never(&c, .snapshot_place, node) }
+    if what.means == .local or what.means == .sampled { return TellEffects.read(&c, node, .place) }
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when, false)
       if not c.goes_on() { return Checking.Found() }
@@ -4669,9 +4673,9 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.kind(c.first(node)) == .Name and Shading.stage(&c) != .none {
     let what = c.meant(c.first(node))
     if what.means == .computed {
-      let from = c.graphics.get(what.at) else { return never(&c, .compute_order, node) }
-      let own = c.functions.get(c.function) else { return never(&c, .compute_order, node) }
-      if what.at >= own.of_pass or from.elements == 0 { return never(&c, .compute_order, node) }
+      let from = c.graphics.get(what.at) else { return TellEffects.read(&c, node, .order) }
+      let own = c.functions.get(c.function) else { return TellEffects.read(&c, node, .order) }
+      if what.at >= own.of_pass or from.elements == 0 { return TellEffects.read(&c, node, .order) }
       let nth = shader_index(&c, c.part(node, 1), from.elements)
       return if c.goes_on() then Shading.computed(&c, what.at, nth, node) else Checking.Found()
     }

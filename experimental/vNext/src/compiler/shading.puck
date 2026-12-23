@@ -7,6 +7,7 @@ import Lanes
 import Numbers
 import Operators
 import Pir
+import TellEffects
 import TellTypes
 
 /// The entry stage of the current function, if it has one.
@@ -83,12 +84,12 @@ positional fn term(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
 
 /// Only the distance between passes is known before the composer places the instances.
 export positional fn computed(c: &Checking.Checking, at: u32, index: Checking.Found, node: u32) -> Checking.Found {
-  let own = c.functions.get(c.function) else { c.stop(.in_a_stage, node) return Checking.Found() }
-  let here = c.graphics.get(own.of_pass) else { c.stop(.in_a_stage, node) return Checking.Found() }
+  let own = c.functions.get(c.function) else { let _ = TellEffects.stage(&c, node) return Checking.Found() }
+  let here = c.graphics.get(own.of_pass) else { let _ = TellEffects.stage(&c, node) return Checking.Found() }
   let from = c.graphics.get(at) else { c.no_room() return Checking.Found() }
-  let kernel = c.functions.get(from.kernel) else { c.stop(.compute_order, node) return Checking.Found() }
+  let kernel = c.functions.get(from.kernel) else { let _ = TellEffects.read(&c, node, .order) return Checking.Found() }
   if at >= own.of_pass or kernel.is_unsaid or here.first_word < from.first_word {
-    c.stop(.compute_order, node)
+    let _ = TellEffects.read(&c, node, .order)
     return Checking.Found()
   }
   let block = require_frame(&c, node)
@@ -120,8 +121,8 @@ export positional fn read(c: &Checking.Checking, made: u32) -> Checking.Found {
 
 /// Both stages name the frame even if only one reads the dimensions or a snapshot.
 export positional fn require_frame(c: &Checking.Checking, node: u32) -> u32 {
-  let own = c.functions.get(c.function) else { c.stop(.in_a_stage, node) return 0 }
-  let drawing = &c.graphics.items[own.of_pass] else { c.stop(.in_a_stage, node) return 0 }
+  let own = c.functions.get(c.function) else { let _ = TellEffects.stage(&c, node) return 0 }
+  let drawing = &c.graphics.items[own.of_pass] else { let _ = TellEffects.stage(&c, node) return 0 }
   let block = frame(&c)
   drawing.push = block
   return block
@@ -201,9 +202,9 @@ positional fn angle(c: &Checking.Checking, vector: u32) -> u32 {
 }
 
 positional fn needed(c: &Checking.Checking, node: u32) -> bool {
-  let own = &c.functions.items[c.function] else { c.stop(.on_gpu, node) return false }
+  let own = &c.functions.items[c.function] else { let _ = TellEffects.read(&c, node, .gpu) return false }
   if c.in_constant() or (own.effect != .pure and own.effect != .floats and own.effect != .gpu) {
-    c.stop(.on_gpu, node)
+    let _ = TellEffects.read(&c, node, .gpu)
     return false
   }
   own.effect = .gpu
