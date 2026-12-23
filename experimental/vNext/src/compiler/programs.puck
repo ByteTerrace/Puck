@@ -35,6 +35,25 @@ const nowhere: u32 = Pir.nowhere
 /// The system that starts the program.
 export enum System: u8 { windows = 0 linux = 1 }
 
+/// What was just done on the way to a program.
+export enum Phase: u32 {
+  versions = 0  /// The versions of functions that its calls ask for are made.
+  inlined = 1   /// Small functions stand in those that call them.
+  blocks = 2    /// Large values go by their addresses.
+  verified = 3  /// The module is found right.
+  linked = 4    /// The machine code is made and has its place.
+}
+
+/// Who wants to know when a [Phase] ends: the address of a `fn(given: u64, phase: u32)`, or 0 for nobody, and what that
+/// gets.
+export struct Watch { call: u64 = 0 given: u64 = 0 }
+
+foreign puck { fn ended(given: u64, phase: u32) }
+
+positional fn tell(w: Watch, phase: Phase) {
+  if w.call != 0 { ended(at = ptr(w.call), given = w.given, phase = u32(phase)) }
+}
+
 /// What programs and images are made in. It is large and stays where it is while it is open.
 export struct Work {
   merge: Merged.Merge
@@ -43,6 +62,7 @@ export struct Work {
   linker: Linker.Linker
   linked: Linker.Linked
   system: System
+  watch: Watch
 }
 
 /// Opens [w] for programs of [system]. Returns `false` if the system gives no memory.
@@ -109,8 +129,20 @@ export positional fn weave(
   roots: [u32],
   told: &Texts.Writer,
 ) -> bool {
+  return weave_told(&c, &to, &m, roots, &told, Watch())
+}
+
+positional fn weave_told(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  roots: [u32],
+  told: &Texts.Writer,
+  watch: Watch,
+) -> bool {
   Supplied.run(&c, &to, &m)
   Merged.keep(&c.room, &m, roots, false)
+  tell(watch, .versions)
   let stays: &[bool] = c.room.zeros(m.symbols.count)
   for one in roots { stays[one] = true else { continue } }
   for one in m.steps.used() { if one.op == .address { stays[one.symbol] = true else { continue } } }
@@ -121,7 +153,9 @@ export positional fn weave(
     if is_kept { says[k] = .kept else { break } }
   }
   Inliner.run(&c, &to, &m, says)
+  tell(watch, .inlined)
   Blocks.run(&c, &to, &m, stays)
+  tell(watch, .blocks)
   Merged.keep(&c.room, &m, roots, false)
   if c.room.short {
     told.write("the system gives no memory for the code")
@@ -147,13 +181,15 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, told: &Texts.W
   let roots = stack(Lists.List(u32))
   w.code.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
   for one in m.externals.used() { if Linker.is_exit(&m, one) { w.code.room.push(&roots, one.name) } }
-  if not weave(&w.code, &w.made, &m, roots.used(), &told) { return none }
+  if not weave_told(&w.code, &w.made, &m, roots.used(), &told, w.watch) { return none }
+  tell(w.watch, .verified)
   let l = &w.linker
   let start = Merged.symbol_in(&w.code.room, &m, Linker.process_start)
   l.names = Selection.index(&l.room, &m)
   let first = stack([u32; 1])
   first[0] = start
   if not Linker.link(&l, &m, first, &w.linked, &told) { return none }
+  tell(w.watch, .linked)
   let image = stack(Executables.Image)
   if not w.fill(&image) {
     told.write("the system gives no memory for the program")

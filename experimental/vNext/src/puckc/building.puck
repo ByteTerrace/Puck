@@ -3,7 +3,9 @@ raw module Building
 import Blueprints
 import Builds
 import Images
+import Linking
 import Lists
+import MemoryMap
 import Messages
 import Pens
 import Sessions
@@ -110,13 +112,22 @@ positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
   }
   Workspace.open_library(&m, &library)
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  Linking.tell(&m, &s, "reading")
   resume(&m, &s, out, folder)
   s.makes = true
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
+  Linking.tell(&m, &s, "checking")
   let is_done = write(&m, &s, &b, out, plans)
+  let r = stack(MemoryMap.Map)
+  if r.open(&m) {
+    r.shell(&m)
+    r.session(&s)
+    r.build(&b)
+    r.say("making the images and the plans")
+  }
   Shell.warn(b.told.used())
   b.close()
   s.close()
