@@ -594,10 +594,13 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Builds what the checker in Puck made, with the numbers that a world gives or with the module's own.
         ModuleProduct Built(FromPuck made, Module pir, ModuleProduct? before, Seq<Seq<UInt128>>? numbers) {
             var face = made.Face!;
+            pir = Both.Idled(pir);
+            // Scripts and passes need a tick where the source has none.
+            var ticks = pir.Functions.Any(f => f.Name == "tick");
             return Builder.Build(new Checked(name, syntax, pir, () => face, made.State,
                 // The interface that a module implements has the names in the same order.
-                [.. implemented is not null && syntax.Child(SyntaxKind.Tick) is not null ? ["tick"] : Array.Empty<string>(), .. face.Exports.Select(e => e.Name)],
-                [.. face.Askable.Select(e => e.Name)], syntax.Child(SyntaxKind.Tick) is not null, syntax.Child(SyntaxKind.Begin) is not null, pir.Functions.Any(f => f.Name == "migrate"),
+                [.. implemented is not null && ticks ? ["tick"] : Array.Empty<string>(), .. face.Exports.Select(e => e.Name)],
+                [.. face.Askable.Select(e => e.Name)], ticks, syntax.Child(SyntaxKind.Begin) is not null, pir.Functions.Any(f => f.Name == "migrate"),
                 [.. Checker.ImportsOf(syntax).Select(i => i.Name).Concat(pir.Externals.Where(e => e.Convention == Convention.Puck).Select(e => e.Library)).Distinct()],
                 face.Generics.FirstOrDefault() is { } several ? (several.Name, "generic function")
                     : face.Exports.FirstOrDefault(e => e.Parameters.Any(t => t is Ty.Behaviour || t.IsOpen)) is { } open ? (open.Name, open.Parameters.Any(t => t is Ty.Behaviour) ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
