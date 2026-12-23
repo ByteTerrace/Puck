@@ -43,8 +43,17 @@ export positional fn meeting(
   b: Checking.Found,
   want: Checking.Want,
 ) -> Kinds.Kind {
-  let x = c.range(a)
-  let y = c.range(b)
+  return meeting_in(a, b, c.range(a), c.range(b), want)
+}
+
+/// The same where [a] lies in [x] and [b] in [y], which is known only where they were worked out.
+export positional fn meeting_in(
+  a: Checking.Found,
+  b: Checking.Found,
+  x: Bounds.Range,
+  y: Bounds.Range,
+  want: Checking.Want,
+) -> Kinds.Kind {
   if a.kind == b.kind or Bounds.takes(a.kind, b.kind, y) { return a.kind }
   if Bounds.takes(b.kind, a.kind, x) { return b.kind }
   return wider(a.kind.is_signed() and b.kind.is_signed(), x.join(y), grows(want, a.kind, b.kind))
@@ -159,7 +168,11 @@ export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checkin
 
 // Whether the sum [op] of [a] and [b] can be worked out by a formula for [Bounds.result] that says less than all.
 positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Bounds.Range {
-  let made = Bounds.made(op, c.range(a), a.kind, c.range(b), b.kind)
+  var made = Bounds.made(op, c.range(a), a.kind, c.range(b), b.kind)
+  if op == .add and a.gives == .value and b.gives == .value {
+    let most = min(c.learned.reaches(&c.draft, a.value, b.value), c.learned.reaches(&c.draft, b.value, a.value))
+    if most >= made.low { made.high = min(made.high, most) }
+  }
   let it = middle(&c, op, a, b)
   if it.low != nowhere {
     let ends = Bounds.between(

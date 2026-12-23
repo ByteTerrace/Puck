@@ -493,6 +493,27 @@ positional fn of_both(l: &Learned, d: &Draft.Draft, x: Term, y: Term, sum: u32) 
   return l.range(&d, value).plus(more, d.code.type(value).kind)
 }
 
+/// The greatest number that `a + b` can be where [a] is known to be at most a difference of which [b] is taken:
+/// `n < 64 - used` says that `n + used` is less than 64.
+export positional fn reaches(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
+  let x = term(&d, a)
+  let y = term(&d, b)
+  var most = greatest(i256)
+  if x.of == nowhere or y.of == nowhere { return most }
+  var at = Draft.known(&d, x.of).up
+  while at != 0 bound nowhere {
+    let fact = l.facts.get(wrap(at - 1)) else { break }
+    at = fact.up
+    let own = halves(&d, fact.high, .subtract) else { continue }
+    if own.b.of != y.of { continue }
+    let more = sat(sat(sat(x.plus + y.plus) - own.b.plus) - fact.gap)
+    let all = if own.a.of == nowhere then Bounds.exactly(own.a.plus)
+        else l.range(&d, own.a.of).plus(own.a.plus, d.code.type(own.a.of).kind)
+    if not all.is_empty() and all.high < greatest(i256) { most = min(most, sat(all.high + more)) }
+  }
+  return most
+}
+
 // The two values that the exact sum or difference [value] is made of.
 positional fn halves(d: &Draft.Draft, value: u32, op: Pir.Op) -> Halves? {
   let at = d.code.maker(value)

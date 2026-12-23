@@ -40,7 +40,6 @@ export enum Reason: u16 {
   clamp_to_its_place = 23
   code_that_a_world_can_run = 293
   comparing_vectors = 24
-  comparing_views_that_say_how_many_they_show = 237
   comparing_views_without_the_module_views = 238
   comparing_what_views_of_other_values_show = 239
   comparing_what_views_show = 25
@@ -167,7 +166,6 @@ export enum Reason: u16 {
   number_of_its_type = 120
   number_of_the_type_u64 = 121
   number_that_has_an_opposite = 122
-  numbers_of_256_bits_that_a_block_takes_or_gives = 247
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
   one_depth_and_bound = 260
@@ -346,7 +344,6 @@ const rows: [Row] = [
   (.clamp_to_its_place, "`clamp` to its place", false),
   (.code_that_a_world_can_run, "not proved: code that a world can run", true),
   (.comparing_vectors, "comparing vectors", false),
-  (.comparing_views_that_say_how_many_they_show, "comparing views that say how many they show", false),
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
   (.comparing_what_views_of_other_values_show, "comparing what views of other values show", false),
   (.comparing_what_views_show, "comparing what views show", false),
@@ -477,7 +474,6 @@ const rows: [Row] = [
   (.number_of_its_type, "not proved: a number of its type", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
-  (.numbers_of_256_bits_that_a_block_takes_or_gives, "numbers of 256 bits that a block takes or gives", false),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
   (.one_depth_and_bound, "not proved: one depth and one bound for calls that go in circles", true),

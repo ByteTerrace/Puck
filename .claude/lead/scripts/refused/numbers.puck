@@ -126,7 +126,7 @@ fn j9(n: u64, k: u32) -> u32 in 1..=8 { return if k > 3 then (n else 2) else 9 }
 
 fn c5(v: u256) -> i256 { return i256(v >> 1) }
 
-fn c6(v: u256, n: u32 in 0..9) -> i256 { return i256(v << n >> n) }
+fn c6(v: u256, n: u32 in 0..9) -> i256 { return i256((v << n) >> n) }
 
 fn c7(v: u256) -> i128 { return i128(v >> 1) }
 
