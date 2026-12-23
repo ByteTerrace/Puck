@@ -1,0 +1,31 @@
+// `floor` and `round` into 256 bits work in 128, which the result has to fit.
+module RoundedInto256
+const million: fixed64 = 1000000
+const square: i256 = 1000000000000000000000000
+
+fn down(x: fixed64) -> i256 { return floor(x * x) }
+fn near(x: fixed64) -> i256 { return round(x * x) }
+fn alone(x: fixed64) -> i256 { return floor(x) }
+fn positive(x: fixed64) -> u256 { return floor(x * x) }
+fn in_128(x: fixed64) -> u128 { return floor(x * x) }
+fn fourth(x: fixed64 in -1000000..=1000000) -> i256 { return floor(x * x * x * x) }
+
+example {
+  down(x = million * million) == square
+  down(x = -million * million) == square
+  near(x = million * million) == square
+  near(x = 1.5) == 2
+  alone(x = -million * million - 0.5) == -1000000000001
+  positive(x = million * million) == u256(square)
+  in_128(x = million * million) == u128(square)
+  fourth(x = 65536) == 1i256 << 64
+  fourth(x = -million) == square
+  fourth(x = 1.5) == 5
+}
+
+property(x: fixed64) {
+  let n: i128 = floor(x * x)
+  down(x = x) == n
+  in_128(x = x) == u128(n)
+  positive(x = x) == u256(n)
+}

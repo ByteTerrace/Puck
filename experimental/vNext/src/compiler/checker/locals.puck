@@ -75,7 +75,7 @@ export positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said,
     if c.explaining and (values.count == 1 or Limbs.is_wide(type.kind)) and is_source_name(c.names.text(name)) {
       let wrapped = stack([u32; 1])
       let value = all[0] else nowhere
-      let zero = c.draft.constant(c.draft.code.type(value).kind, 0, c.labels.c)
+      let zero = Records.held_zero(&c, c.draft.code.type(value))
       wrapped[0] = why_wrap(&c, value, zero, c.names.text(name), 0, 1, false)
       c.mean(name, .local, declare(&c, name, type, wrapped, changes))
     } else {
@@ -130,11 +130,15 @@ export positional fn why_wrap(
     }
   }
   let label = c.name(w.written() else "")
+  return noted(&c, value, if old_ != nowhere and c.draft.code.type(old_) == type then old_ else value, label)
+}
+
+/// The value [value] again under [label], which `puckc why` tells of, with what it takes the place of. It is the same
+/// number to all that is known of numbers.
+export positional fn noted(c: &Checking.Checking, value: u32, was: u32, label: u32) -> u32 {
   let yes = c.draft.constant(.bool, 1, c.labels.c)
-  let fallback = if old_ != nowhere and c.draft.code.type(old_) == type then old_ else value
   let range = c.draft.known(value).range
-  let made = c.draft.put(Pir.Step(op = .select), [yes, value, fallback], type, range, label)
-  c.learned.learn(&c.draft, made, 0, value)
-  c.learned.learn(&c.draft, value, 0, made)
+  let made = c.draft.put(Pir.Step(op = .select), [yes, value, was], c.draft.code.type(value), range, label)
+  c.draft.set_same(made, value)
   return made
 }

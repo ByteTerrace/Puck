@@ -38,6 +38,14 @@ fn left(bag: u32, taken: u32) -> u32 {
   the case. Review `--say` output before keeping it; it records current
   behaviour, including mistakes.
 
+## A state from before
+
+`NAME.before.puck` is the program whose worlds ran before `NAME.puck`. A
+`migrate` is then checked against its state. Both need the same `world`, by
+which the two states find each other. `puckc both --run` plays the program
+before and compares what both checkers' `migrate`s make of its state after
+each tick.
+
 ## Pages
 
 `puckc check --each <path>` checks fenced `puck` blocks in the named page

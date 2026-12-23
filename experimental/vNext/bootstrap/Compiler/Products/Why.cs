@@ -5,29 +5,10 @@ namespace Puck.Compiler;
 
 /// <summary>Answers questions about the state after a tick by replaying the checked source.</summary>
 internal static partial class Why {
-    internal static (Module Pir, Dictionary<string, Front.ScriptWait> Waits) ExplainedOf(Compiled made, ModuleProduct product) {
-        if (!Both.Mixes || product.Source is not { } source) {
-            var symbol = product.Symbol!;
-            return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
-        }
-        using var only = Both.Only(source, product.Name);
-        ModuleInterface[] others = [.. made.Modules.Values.Where(o => o.Name != product.Name).Select(o => o.Interface)];
-        string Lend(string[] names) => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null);
-        var res = Front.Checked(only, others, Lend, asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: made.Interfaces.Values, given: product.Given);
-        if ((res.Why is not null || res.Stops.Length > 0) && product.Given is not null) {
-            res = Front.Checked(only, others, Lend, asked: Front.Asked.Explained | Front.Asked.Waits | Front.Asked.Unfolded, interfaces: made.Interfaces.Values, given: product.Given);
-        }
-        if (res.Why is not null || res.Stops.Length > 0) {
-            var symbol = product.Symbol!;
-            return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
-        }
-        var pir = Both.Marked(Pir.Parser.Parse(res.Pir), res.Marks);
-        Verifier.Verify(pir);
-        return (pir, res.Waits.ToDictionary(w => w.Name, StringComparer.Ordinal));
-    }
+    static Dictionary<string, Front.ScriptWait> WaitsOf(ModuleProduct product) => product.Explained.Waits.ToDictionary(w => w.Name, StringComparer.Ordinal);
 
     static Dictionary<string, Dictionary<string, Front.ScriptWait>> WaitsMap(Compiled made) =>
-        made.Modules.Values.Where(m => m.Symbol is not null).ToDictionary(m => m.Name, m => ExplainedOf(made, m).Waits, StringComparer.Ordinal);
+        made.Modules.Values.Where(m => m.Source is not null).ToDictionary(m => m.Name, WaitsOf, StringComparer.Ordinal);
 
     static Compiled Compile(string path) {
         var files = Files.Find([path]);
@@ -260,12 +241,12 @@ internal static partial class Why {
                 type = s.Fields[j].Type;
                 if (type is StructType record && field[at..] is "" or ".running" or ".ticks_left" && ScriptPlace.Named(made, world, block, name, record, waits) is { } script)
                     return new(offset, type) { Script = ScriptPlace.Of(script, world.Made[block.Key].Source!, record) with { Member = field[at..] } };
-            } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key)?.Symbol?.Passes
-                .FirstOrDefault(p => p.Name == name) is { Kernel: { } kernel } pass) {
-                var source = kernel.Syntax.Tree.Source;
-                var line = source.Position(kernel.Syntax.Span.Start).Line;
-                var reads = pass.Samples.Select(s => s.Field).Where(f => f.Of is null && f.Name is not (Scripts.Clock or Scripts.Rows))
-                    .Select(f => $"{block.Key}.{f.Name}").Distinct().ToList();
+            } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key) is { } drawn && drawn.Inside.Syntax.All(SyntaxKind.Pass).Where(p => p.Name(1) == name)
+                .Select(p => p.Child(SyntaxKind.Kernel)).FirstOrDefault() is { } kernel) {
+                var source = kernel.Tree.Source;
+                var line = source.Position(kernel.Span.Start).Line;
+                var reads = (drawn.LateNames?.Invoke() ?? drawn.Symbol!.References).Where(r => r is { Module: "", Name: "state", Member: not (null or Scripts.Clock or Scripts.Rows) } && kernel.Span.Start <= r.At.Start && r.At.End <= kernel.Span.End)
+                    .Select(r => $"{block.Key}.{r.Member}").Distinct().ToList();
                 var hint = reads.Count == 0 ? "" : $" The kernel reads {string.Join(", ", reads)}.";
                 throw new IOException($"`{prefix}.{name}` is a compute pass at {Path.GetFileName(source.Path)}:{line}. " +
                     $"Its results belong to a frame and have no value at a simulation tick.{hint}");
@@ -381,14 +362,13 @@ internal static partial class Why {
             Last = new ulong[world.Plan.ArenaSize];
             var capacity = Math.Max(1, CheckpointBytes / Math.Max(1, Last.LongLength * (1 + sizeof(ulong))));
             interval = 1 + (until - 1) / (ulong)capacity;
-            var bodies = new Dictionary<ModuleProduct, (Module Pir, Dictionary<string, Front.ScriptWait> Waits)>(ReferenceEqualityComparer.Instance);
+            var bodies = new Dictionary<ModuleProduct, Module>(ReferenceEqualityComparer.Instance);
             Module Body(ModuleProduct product) {
                 if (!bodies.TryGetValue(product, out var body)) {
-                    body = ExplainedOf(made, product);
-                    bodies.Add(product, body);
-                    scriptWaits[product.Name] = body.Waits;
+                    bodies.Add(product, body = product.Explained.Pir);
+                    scriptWaits[product.Name] = WaitsOf(product);
                 }
-                return body.Pir;
+                return body;
             }
             play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
                 var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: Track);

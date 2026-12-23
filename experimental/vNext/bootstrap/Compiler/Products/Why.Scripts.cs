@@ -12,6 +12,12 @@ internal static partial class Why {
             waits.TryGetValue(product.Name, out var byName) &&
             byName.TryGetValue(name, out var script) ? script : null;
 
+        /// <summary>The struct in <paramref name="type"/> whose own script <paramref name="name"/> is, or null.</summary>
+        public static StructType? Holder(LType type, string name) => type switch {
+            StructType s => s.Fields.Any(f => f.Name == name && f.Type is StructType { Fields: [{ Key: Scripts.Due }, { Key: Scripts.At }, ..] }) ? s : s.Fields.Select(f => Holder(f.Type, name)).FirstOrDefault(h => h is not null),
+            ArrayType a => Holder(a.Element, name), PoolType p => Holder(p.Element, name), _ => null,
+        };
+
         public ulong Due(byte[] memory, int at) => BinaryPrimitives.ReadUInt64LittleEndian(memory.AsSpan(at));
         public string Value(byte[] memory, int at, ulong tick) {
             var tag = memory[at + Tag];

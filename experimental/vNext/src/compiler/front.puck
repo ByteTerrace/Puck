@@ -95,7 +95,7 @@ export fn keyword(list: u32, id: u32, to: &[u8; 16]) -> i64 {
   var word: [u8] = ""
   if list == 0 and id < length(Grammar.reserved) { word = Grammar.reserved[id] }
   if list == 1 and id < length(Grammar.items) { word = Grammar.items[id] }
-  for i in 0..min(length(word), 16) { to[i] = word[i] }
+  Views.copy(to = to, from = word)
   return i64(length(word))
 }
 

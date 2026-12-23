@@ -1,0 +1,62 @@
+// A `migrate` reads the state of `kennels.before.puck` and gives this one what changed.
+module Kennels
+
+export enum Mood: u8 { calm = 0 wild = 1 tame = 2 }
+export struct Dog { barks: u32 = 0 mood: Mood = .calm retired age }
+export struct Heard { barks: u32 = 0 by: pack.Id }
+struct Yard { grass: u32 = 7 size: u32x2 = (2, 3) is_wet: bool = false }
+
+state {
+  millilitres: u64 = 0
+  day: u32 = 1
+  level: fixed64 = 0.5
+  heat: u32 = 0
+  total: u32 = 0
+  bowls: [u32; 6]
+  yard: Yard
+  pack: [Dog; ..=8]
+  heard: [Heard; ..=8]
+  best: u32 = 0
+  is_late: bool = false
+  retired litres
+  retired is_open
+  retired strays
+}
+
+fn doubled(x: u32) -> u32 { return min(x, 1000) * 2 }
+
+migrate {
+  let litres = u64(old.litres)
+  millilitres = litres * 1000
+  heat = if old.is_open then 1 else doubled(x = old.day)
+  for i in 0..6 { bowls[i] = u32(old.bowls[i]) }
+  yard = Yard(grass = min(old.yard.grass, 100) + 1, size = old.yard.size)
+  var sum: u32 = 0
+  for (id, dog) in old.pack {
+    let mood: Mood = match dog.mood {
+      calm { .calm }
+      wild { .tame }
+    }
+    let to = pack.add(Dog(barks = u32(dog.barks), mood = mood)) else { continue }
+    heard.add(Heard(barks = u32(dog.barks), by = to))
+    sum = min(sum, 100000) + u32(dog.barks)
+  }
+  for dog in old.strays { pack.add(Dog(barks = u32(dog.barks))) }
+  total = sum
+  if let was = old.pack[old.best] { best = u32(was.barks) } else { best = 2 }
+  if old.day < 2 {
+    is_late = false
+    return
+  }
+  is_late = old.day > 9
+}
+
+tick {
+  sat(day += 1)
+}
+
+world Bay {
+  rate 60
+  Kennels()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

@@ -38,21 +38,21 @@ static partial class Both {
             })).Value;
         }
 
-        Front.CheckResult Checked(Tree tree, Compiled made, Dictionary<string, ModuleProduct> below, Front.Asked asked, Diagnostics? said) {
+        Front.CheckResult Checked(Tree tree, Compiled made, Dictionary<string, ModuleProduct> below, Front.Asked asked, Diagnostics? said, LayoutDescriptor? before = null) {
             var ones = below.Keys.ToDictionary(n => n, n => Of(made, n), StringComparer.Ordinal);
-            return Front.Checked(tree, [.. ones.Values.Select(o => o.Face)], names => Bodies.Lent(names, o => below.GetValueOrDefault(o) is { Travels: true } ? ones[o].Pir : null), asked: asked, said: said, interfaces: made.Interfaces.Values);
+            return Front.Checked(tree, [.. ones.Values.Select(o => o.Face)], names => Bodies.Lent(names, o => below.GetValueOrDefault(o) is { Travels: true } ? ones[o].Pir : null), asked: asked, said: said, interfaces: made.Interfaces.Values, before: before);
         }
 
         /// <summary>
         /// What the checker in Puck says of <paramref name="tree"/> with all that it makes itself of the others, and what of that is other than in C#, or null where nothing is: then
         /// it is asked the same again. <paramref name="lent"/> are the functions whose code it asked for to work out constants, and null where it asked for none.
         /// </summary>
-        public (Front.CheckResult Says, string By)? Again(Tree tree, Compiled made, Front.Asked asked, string[]? lent, Diagnostics? said = null) {
+        public (Front.CheckResult Says, string By)? Again(Tree tree, Compiled made, Front.Asked asked, string[]? lent, Diagnostics? said = null, LayoutDescriptor? before = null) {
             var below = Below(made, tree.Root.All(SyntaxKind.Module).First());
             var by = below.Keys.Where(n => Of(made, n).Differs).Order(StringComparer.Ordinal).Select(n => $"the interface of {n}").ToList();
             string Code(Func<string, Module?> of) => Bodies.Lent(lent!, o => below.GetValueOrDefault(o) is { Travels: true } ? of(o) : null);
             if (lent is not null && Code(o => below[o].Pir) != Code(o => Of(made, o).Pir)) by.Add($"the code of {string.Join(", ", lent)} for constants");
-            return by.Count == 0 ? null : (Checked(tree, made, below, asked, said), string.Join(", ", by));
+            return by.Count == 0 ? null : (Checked(tree, made, below, asked, said, before), string.Join(", ", by));
         }
     }
 }

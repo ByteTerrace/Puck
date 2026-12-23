@@ -5,7 +5,7 @@
 ///     let grid = stack(Grids.Shape)
 ///     if not grid.lay_out(rectangle = map, memory = stack([u64; 64])) { return }
 ///     let group = stack([u64; 6])
-///     Grids.add(to = group, cell = map.cell(row = 3, column = 15))
+///     BitSets.add(to = group, number = map.cell(row = 3, column = 15))
 ///     grid.flood(cells = group, through = open)
 ///
 /// Now `group` is every cell of `open` that is connected to the one at row 3 and column 15. What one cell reaches to
@@ -14,9 +14,9 @@
 ///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.left)
 ///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.right)
 ///
-/// A set is a view of words. Bit `cell % 64` of word `cell / 64` says whether the cell is in it. Words that a set lacks
-/// count as empty. Sets hold only cells that exist: if you make one with `~`, call [complement] instead, which keeps
-/// the others out. A [Shape] says which cells exist and which lie next to each other. It lies outside the state.
+/// The sets are those of the module BitSets, with the numbers of cells in them. They hold only cells that exist: where
+/// you would make one with `~`, call [complement] instead, which keeps the others out. A [Shape] says which cells exist
+/// and which lie next to each other. It lies outside the state.
 ///
 /// Where the grid has at most 128 cells, a set also fits into a `u64` or a `u128`. The functions whose names end in
 /// `_small` take and return such a number, so that calls can stand in each other. These are the cells at most two steps
@@ -29,6 +29,7 @@
 /// numbers, use `|`, `&` and `popcount`. For one cell on 8x8 cells the tables of the module BitGrids take less time.
 module Grids
 import Bits
+import BitSets
 
 const word = bits(u64)
 const word_log2: u32 = tzcnt(bits(u64))
@@ -232,7 +233,7 @@ property(radius: u32 in 0..=tried_radius, direction: u32 in 0..most_directions) 
     if max(max(abs(down_by), abs(right_by)), abs(down_by + right_by)) <= radius { set(to = near, cell = cell) }
   }
   for cell in 0..side * side {
-    contains(of = hexagon.cells, cell = cell) == is_set(of = near, cell = cell)
+    BitSets.contains(of = hexagon.cells, number = cell) == is_set(of = near, cell = cell)
     if is_set(of = near, cell = cell) {
       let next = hexagon.neighbor(cell = cell, direction = direction) else side * side
       let wanted = walk(on = rectangle, existing = near, cell = cell, direction = direction) else side * side
@@ -243,47 +244,12 @@ property(radius: u32 in 0..=tried_radius, direction: u32 in 0..most_directions) 
 
 // ---- Cells
 
-/// Puts [cell] into the set. Does nothing if that has no word for it.
-export fn add(to: &[u64], cell: u32) {
-  let at = cell / word
-  to[at] = to[at] | (1 << u64(cell % word)) else { return }
-}
-
-/// Takes [cell] out of the set.
-export fn remove(from: &[u64], cell: u32) {
-  let at = cell / word
-  from[at] = from[at] & ~(1 << u64(cell % word)) else { return }
-}
-
-/// Returns whether [cell] is in the set.
-export fn contains(of: [u64], cell: u32) -> bool {
-  let cells = of[cell / word] else { return false }
-  return (cells >> (cell % word)) & 1 != 0
-}
-
-/// Returns how many cells are in the set.
-export fn count(of: [u64]) -> u32 { return sat(u32(sum(for cells in of { u64(popcount(cells)) }))) }
-
-property(cells: [u64], cell: u32) {
-  let set_cells = stack([u64; tried_set])
-  let n = min(length(cells), tried_set)
-  let drawn = cell % (tried_set * word)
-  for i in 0..n { set_cells[i] = cells[i] }
-  let all = &set_cells[0..n]
-  count(of = all) == count(for i in 0..n * word where is_set(of = cells, cell = i))
-  contains(of = all, cell = drawn) == is_set(of = cells[0..n], cell = drawn)
-  add(to = all, cell = drawn)
-  for i in 0..n * word { is_set(of = all, cell = i) == (is_set(of = cells, cell = i) or i == drawn) }
-  remove(from = all, cell = drawn)
-  for i in 0..n * word { is_set(of = all, cell = i) == (is_set(of = cells, cell = i) and i != drawn) }
-}
-
 /// Returns the cell that lies next to [cell] in [direction], or `none` if there is none.
 export fn neighbor(on: &Shape, cell: u32, direction: u32) -> u32? {
   for i in 0..on.shifts_each {
     let shift = on.shift_at(u64(direction) * on.shifts_each + i) else { return none }
     let next = i64(cell) + shift.distance
-    if next >= 0 and next <= greatest(u32) and contains(of = shift.landings, cell = next) { return next }
+    if next >= 0 and next <= greatest(u32) and BitSets.contains(of = shift.landings, number = next) { return next }
   }
   return none
 }
@@ -311,8 +277,6 @@ const tried_memory = tried_words + most_directions * most_crossings * (tried_wor
 // Its rows and columns have fewer cells than [tried_words] hold.
 const tried_radius = 16
 const tried_steps = 5
-// Words of a set without a grid.
-const tried_set: u32 = 40
 
 // A board for Go, on which the workloads play.
 const board: Rectangle = Rectangle(rows = 19, columns = 19)
@@ -537,7 +501,7 @@ property(by: Drawn, start: u32, steps: u32 in 0..=tried_steps) {
     let (tall, wide) = (abs(down_by), abs(right_by))
     let distance = if directions == sides then tall + wide
         else (if directions == most_directions then max(tall, wide) else max(max(tall, wide), abs(down_by + right_by)))
-    contains(of = near[steps], cell = cell) == (distance <= steps)
+    BitSets.contains(of = near[steps], number = cell) == (distance <= steps)
   }
 }
 
@@ -562,8 +526,8 @@ export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u
     var cell = u32(start)
     for _ in 0..most_cells {
       cell = on.neighbor(cell = cell, direction = direction) else { break }
-      add(to = to, cell = cell)
-      if cell == start or contains(of = taken, cell = cell) { break }
+      BitSets.add(to = to, number = cell)
+      if cell == start or BitSets.contains(of = taken, number = cell) { break }
     }
   }
 }
@@ -593,7 +557,7 @@ workload(cell: u32 in 0..board_cells, taken: u64x3, more: u64x3, also: u64x3, la
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   let one = stack([u64; board_words])
-  add(to = one, cell = cell)
+  BitSets.add(to = one, number = cell)
   let x = taken & also
   let y = more & last
   trace(
@@ -658,7 +622,7 @@ workload(cell: u32 in 0..board_cells, through: u64x3, more: u64x3) {
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   let group = stack([u64; board_words])
-  add(to = group, cell = cell)
+  BitSets.add(to = group, number = cell)
   flood(on = &grid, cells = group, through = [through.x, through.y, through.z, more.x, more.y, more.z])
 }
 
@@ -812,15 +776,15 @@ example {
   // The four corners of the grid are connected through the edge and not through the rest.
   let edge = stack([u64; board_words])
   for i in 0..19 {
-    add(to = edge, cell = board.cell(row = 0, column = i))
-    add(to = edge, cell = board.cell(row = 18, column = i))
-    add(to = edge, cell = board.cell(row = i, column = 0))
-    add(to = edge, cell = board.cell(row = i, column = 18))
+    BitSets.add(to = edge, number = board.cell(row = 0, column = i))
+    BitSets.add(to = edge, number = board.cell(row = 18, column = i))
+    BitSets.add(to = edge, number = board.cell(row = i, column = 0))
+    BitSets.add(to = edge, number = board.cell(row = i, column = 18))
   }
   let group = stack([u64; board_words])
-  add(to = group, cell = 0)
+  BitSets.add(to = group, number = 0)
   grid.flood(cells = group, through = edge)
-  count(of = group) == 72
+  BitSets.count(of = group) == 72
   grid.expand_small(1u64) == 1
   grid.lay_out(rectangle = hexagons, memory = stack([u64; 64]))
   let start: u128 = single_small(cell = hexagons.cell(row = 5, column = 5))

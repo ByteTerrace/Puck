@@ -523,6 +523,12 @@ export positional fn is_text(c: &Checking.Checking, table: u32) -> bool {
   return own.of == c.plain(.u8) and own.row == 0
 }
 
+/// Whether a view can show the table with the number [table] - 1: its elements are single numbers.
+export positional fn is_shown(c: &Checking.Checking, table: u32) -> bool {
+  let own = c.tables.get(wrap(table - 1)) else { return false }
+  return is_number(&c, own.of)
+}
+
 /// All elements or rows of the table with the number [table] - 1 as a view.
 export positional fn shown(c: &Checking.Checking, table: u32) -> Checking.Found {
   let row = row_of(&c, table)

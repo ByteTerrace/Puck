@@ -49,6 +49,24 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
             starts);
     }
 
+    /// <summary>The same of what the checker in Puck handed over. A call that the source names may be worked out and gone from the code, and one that only the code has stands for an operator.</summary>
+    /// <param name="pir">The module with its blocks.</param>
+    public static Reach Of(string module, Syntax syntax, Pir.Module pir, IEnumerable<Reference> names, Inside inside, (string From, string[] To)[] starts) {
+        string Own(string name) => $"{module}.{Written(name)}";
+        string From(string function) => Trials.IsTestBlock(function) || Usuals.IsBlock(function) ? "" : Own(function);
+        var node = inside.Functions.Where(f => f.Effect.HasFlag(Pir.Effect.Node)).Select(f => Written(f.Name)).ToHashSet(StringComparer.Ordinal);
+        var scripts = syntax.All(SyntaxKind.Script).Where(s => s.Declared is not null).Select(s => s.TextOf(s.Declared!.Value)).ToHashSet(StringComparer.Ordinal);
+        var exports = syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null && !Shades(f)).Select(f => f.TextOf(f.Declared!.Value));
+        var asked = exports.Concat(scripts).Concat(syntax.Child(SyntaxKind.Tick) is null ? [] : ["tick"]).Where(n => !node.Contains(n)).Distinct().Select(Own).ToArray();
+        var items = syntax.Nodes.Where(n => n.Kind is not SyntaxKind.Foreign).Select(n => (n.Span, From: n.Kind switch {
+            SyntaxKind.Function or SyntaxKind.Script when n.Declared is { } d => Own(n.TextOf(d)), SyntaxKind.Tick => Own("tick"), SyntaxKind.Begin => Own("begin"), SyntaxKind.Migrate => Own("migrate"), _ => "",
+        })).ToArray();
+        var others = pir.Externals.Where(e => e.Convention == Convention.Puck).ToDictionary(e => e.Name, e => $"{e.Library}.{Written(e.Symbol)}", StringComparer.Ordinal);
+        var written = names.Where(r => r.Use == Uses.Calls && r.Module is not ("local" or "host")).Select(r => (From: items.LastOrDefault(i => i.Span.Start <= r.At.Start).From ?? "", To: r.Module.Length == 0 ? Own(r.Name) : $"{r.Module}.{r.Name}"));
+        var made = pir.Functions.SelectMany(f => Pir.Rewrite.All(f.Body).OfType<Pir.Call>().Select(c => (From: From(f.Name), To: others.GetValueOrDefault(c.Callee) ?? Own(c.Callee))));
+        return new(module, asked, [.. scripts.Select(Own)], pir.Functions.Any(f => From(f.Name).Length == 0), [.. written.Concat(made).Distinct().GroupBy(c => c.From, c => c.To).Select(g => (g.Key, g.ToArray()))], starts);
+    }
+
     /// <summary>Returns the functions of <paramref name="of"/> that no block of <paramref name="all"/> reaches. A script also has to be started.</summary>
     static List<string> Missed(IReadOnlyList<Reach> all, IReadOnlyList<Reach> of) {
         ILookup<string, string> By(Func<Reach, (string From, string[] To)[]> edges) => all.SelectMany(r => edges(r)).SelectMany(e => e.To.Select(to => (e.From, To: to))).ToLookup(e => e.From, e => e.To);

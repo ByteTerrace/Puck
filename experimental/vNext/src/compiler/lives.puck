@@ -4,6 +4,7 @@
 /// Walks from the last step to the first keep the set of the values that are still read, block by block, until the sets
 /// between blocks no longer change ([flow], after Aho et al., Compilers, §9.2.5). One more walk then notes the ranges.
 module Lives
+import BitSets
 import Lists
 import Machine
 import Supplies
@@ -122,16 +123,13 @@ export positional fn behind(b: &Flow, steps: [Machine.Step], block: u32, live: &
 
 /// Whether `v` is still read where `block` begins.
 export positional fn is_read(b: &Flow, block: u32, v: u32) -> bool {
-  return ((b.before[block * b.words + v / 64] else 0) >> (v & 63)) & 1 != 0
+  return BitSets.contains(of = b.before[block * b.words..] else [], number = v)
 }
-
-/// Whether the set `live` has `v`.
-export positional fn has(live: [u64], v: u32) -> bool { return ((live[v / 64] else 0) >> (v & 63)) & 1 != 0 }
 
 /// Takes `live` from what is read behind the step `s` to what is read before it.
 export positional fn step(live: &[u64], s: Machine.Step, f: &Machine.Function) {
-  for d in s.defined(&f) { mark(live, d.value, false) }
-  for u in s.used(&f) { if u.value != Machine.nothing { mark(live, u.value, true) } }
+  for d in s.defined(&f) { BitSets.remove(from = live, number = d.value) }
+  for u in s.used(&f) { if u.value != Machine.nothing { BitSets.add(to = live, number = u.value) } }
 }
 
 /// Finds the blocks of `f` and what is read between them. Returns `false` if [supply] is short.
@@ -200,41 +198,24 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
     let start = blocks.start(b)
     let end = blocks.start(b + 1)
     blocks.behind(steps, b, live)
-    each_of(set = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end), &supply) })
+    BitSets.each(of = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end), &supply) })
     for j in 0..sat(end - start) {
       let i: u32 = sat(end - 1 - j)
       let s = steps[i] else { return false }
       let weight = 1u64 << (3 * min(l.depth[i] else 0, deepest))
       for d in s.defined(&f) {
-        mark(live, d.value, false)
+        BitSets.remove(from = live, number = d.value)
         l.begin(d.value, sat(2 * i + 1), weight, &supply)
       }
-      if s.what == .call { each_of(set = live, do = (v) { l.cross(v) }) }
+      if s.what == .call { BitSets.each(of = live, do = (v) { l.cross(v) }) }
       for u in s.used(&f) {
         if u.value == Machine.nothing { continue }
-        mark(live, u.value, true)
+        BitSets.add(to = live, number = u.value)
         l.read(u.value, sat(2 * start), sat(2 * i + 1), weight, &supply)
       }
     }
   }
   return not supply.short
-}
-
-/// Puts `v` into the set, or takes it out.
-export positional fn mark(set: &[u64], v: u32, is_in: bool) {
-  let word = set[v / 64] else { return }
-  let own = 1u64 << (v & 63)
-  set[v / 64] = if is_in then word | own else word & ~own else { return }
-}
-
-fn each_of(set: [u64], do: fn(v: u32)) {
-  for w in 0..length(set) {
-    var left = set[w]
-    while left != 0 bound 64 {
-      do(v = wrap(w * 64 + tzcnt(left)))
-      left = left & (left - 1)
-    }
-  }
 }
 
 // Notes a read of `v` at a point before `to`, in a block that begins at `from`.

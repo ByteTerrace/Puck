@@ -598,6 +598,14 @@ export positional fn test_cannot_run(c: &Checking.Checking, test: Checking.Test)
   b.more(whole.start, whole.end, "\nplaceholder: ")
 }
 
+/// Tells `X008` when the last line [node] of a `workload` block does more than call the function [name] that it times.
+export positional fn workload_call(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not fault_always(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let words = "This `workload` must end with a call to `{a}`\nnote: Only that call is timed. The lines in front of it prepare its arguments.\nhelp: Make the call the last line of the block.\nplaceholder: "
+  c.told.book.tell(.X008, at.start, at.end, words, name, "")
+}
+
 /// Tells `X003` when a `property` or `workload` parameter has a type that cannot be drawn.
 export positional fn undrawable_param(
   c: &Checking.Checking,

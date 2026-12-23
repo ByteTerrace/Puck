@@ -23,6 +23,7 @@ import Expressions
 import Gathers
 import Grammar
 import Handed
+import Heirs
 import Kinds
 import Leads
 import Limbs
@@ -962,6 +963,8 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
       if c.gives.type != 0 { c.stop(.result, node) }
       Stated.keep(&c, Stated.own(&c), node, "at this `return`")
       flag(&c, returns)
+    } else if c.gives.type == 0 {
+      TellResults.given(&c, c.first(node))
     } else {
       let answer = answer_of(&c, node)
       Stated.keep(&c, Stated.own(&c), node, "at this `return`")
@@ -1089,7 +1092,7 @@ positional fn measured(c: &Checking.Checking, node: u32) {
   let call = Expressions.ungrouped(&c, last)
   let to = if c.kind(call) == .Invoke then Leads.target(&c, call) else Checking.Meaning()
   let own = c.called(c.test.of)
-  if to.means != own.means or to.at != own.at { c.stop(.workload_that_ends_with_its_call, node) }
+  if to.means != own.means or to.at != own.at { TellDeclared.workload_call(&c, node, c.names.text(c.test.of)) }
   c.test.call = call
   let _ = Expressions.expression(&c, call, want)
   if c.goes_on() { leave(&c, c.number(.u32, 0, c.draft.here())) }
@@ -1259,17 +1262,18 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
       else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
   if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, c.part(node, 1)) return }
   if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
+    if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, c.part(node, 1)) }
     if found.gives != .parts { TellTypes.parts(&c, node, found) } else { c.stop(.values_of_several_parts, node) }
   }
   if not c.goes_on() { return }
   if Lanes.is_one(&c, found) {
-    apart(&c, names, found, changes)
+    apart(&c, node, names, found, changes)
     return
   }
   let members = c.members(found.type)
   // The names stand between brackets, with commas between them.
   if c.tree.node(names).end != c.tree.node(names).first + 2 * length(members) + 1 {
-    c.stop(.name_for_each_member, node)
+    TellTypes.name_each(&c, node, sat(u32(min(length(members), 1000))))
     return
   }
   for k in 0..length(members) {
@@ -1281,10 +1285,10 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
 }
 
 // `let (x, y) = v`: a name for each lane.
-positional fn apart(c: &Checking.Checking, names: u32, found: Checking.Found, changes: bool) {
+positional fn apart(c: &Checking.Checking, node: u32, names: u32, found: Checking.Found, changes: bool) {
   let count = Lanes.count(&c, found.type)
   if c.tree.node(names).end != c.tree.node(names).first + 2 * count + 1 {
-    c.stop(.name_for_each_member, names)
+    TellTypes.name_each(&c, node, count)
     return
   }
   var whole = Lanes.opened(&c, found)
@@ -1335,6 +1339,10 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
 
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
+  if c.migrates and Heirs.is_state(&c, Expressions.rooted(&c, c.target(node))) {
+    TellEarlier.written(&c, node)
+    return
+  }
   if c.is_script and c.kind(c.target(node)) == .Name {
     let field = c.meant(c.target(node))
     if field.means == .field {
@@ -1404,7 +1412,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   if not to.changes {
     let is = c.row(to.type.type).is
     if is.form == .view and is.marks & (.sized | .writes) == (.sized | .writes) and to.lane == nowhere {
-      Copies.shown(&c, Expressions.located(&c, c.target(node)), last)
+      Copies.shown(&c, Expressions.target(&c, c.target(node)), last)
       return
     }
     TellNames.cannot_assign_name(&c, node, c.target(node))
@@ -1545,6 +1553,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
     return own
   }
   if found.gives != .sampled { found = Expressions.taken(&c, found, own.type, last) }
+  if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, last) }
   if c.goes_on() and c.checks.count == from { c.stop(.something_that_can_fail, node) }
   if own.type.type == 0 {
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, last) }
@@ -1640,6 +1649,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     }
   }
   if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
+  if found.gives == .nothing and c.checks.count == from { let _ = TellTypes.no_value(&c, value) }
   hand_over(&c)
   if not c.goes_on() { return }
   if own.there.gives == .place { c.draft.lower(first_step, own.there.value) }
@@ -1839,7 +1849,7 @@ positional fn said_by(c: &Checking.Checking, of: u32) -> Checking.Valued {
     own.type = Records.place(&c, c.target(of)).type
     if own.type.type == 0 {
       // The place is worked out before the arms run.
-      own.there = Expressions.located(&c, c.target(of))
+      own.there = Expressions.target(&c, c.target(of))
       own.type = Records.said(&c, own.there.type)
       if Copies.takes(&c, own.there) { c.stop(.values_in_memory, of) }
     }
@@ -1977,52 +1987,99 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
 }
 
 // Goes on with what the statement [node] has in it, where a value that nobody knows stopped it. Returns whether that is
-// all of it.
+// all of it, so that no name is left without a type.
 positional fn beyond(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
-  if (kind == .Let or kind == .Var) and c.count(node) == 2 and Expressions.is_type(c.kind(c.first(node))) {
-    let name = c.name(c.word(node, 1))
-    let type = Expressions.said(&c, c.first(node))
-    if not c.goes_on() or not c.is_free(name) {
-      c.why = .none
-      return false
-    }
-    let from = c.args.count
-    let values = Records.fresh(&c, type, name, true)
-    let own = Checking.args_of(&c, values.at, sat(values.at + values.count))
-    if name != c.name("_") { c.mean(name, .local, Locals.declare(&c, name, type, own, kind == .Var)) }
-    c.args.count = min(c.args.count, from)
+  let is_local = kind == .Let or kind == .Var
+  strays(&c, node)
+  if kind == .Value and c.kind(c.first(node)) == .Select and c.goes_on() {
+    TellTypes.unused(&c, node, Checking.Found())
+  }
+  if kind == .If {
+    either_way(&c, node)
     return true
   }
-  if kind != .If { return false }
+  var part = c.first(node)
+  while part != nowhere bound nowhere {
+    let what = c.kind(part)
+    if what == .Block or ((what == .Arm or what == .Otherwise) and kind == .Match) {
+      let way = begin(&c)
+      c.why = .none
+      if kind == .For {
+        nameless(&c, c.name(Peopled.told(&c, node)))
+        nameless(&c, c.name(Peopled.each(&c, node)))
+      }
+      if what == .Arm { nameless(&c, Matches.names(&c, part)) }
+      let block = if what == .Block then part else c.child(part, .Block)
+      nested_block(&c, block) else { c.stop(.deep_statements, node) }
+      let _ = finish(&c, way, none)
+    }
+    part = c.after(node, part)
+  }
+  c.why = .none
+  if not is_local { return true }
+  if not Expressions.is_type(c.kind(c.first(node))) or c.first(node) == whole_of_let(&c, node) { return false }
+  // What the source says of the type is known all the same.
+  let name = c.name(c.word(node, 1))
+  let type = Expressions.said(&c, c.first(node))
+  if not c.goes_on() or not c.is_free(name) {
+    c.why = .none
+    return false
+  }
+  let values = Records.fresh(&c, type, name, true)
+  let own = Checking.args_of(&c, values.at, sat(values.at + values.count))
+  if name != c.name("_") { c.mean(name, .local, Locals.declare(&c, name, type, own, kind == .Var)) }
+  c.args.count = min(c.args.count, values.at)
+  return true
+}
+
+// Walks both ways of the `if` [node], of whose condition nobody knows what it is.
+positional fn either_way(c: &Checking.Checking, node: u32) {
+  c.why = .none
   let ask = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
   let merged = written(&c, node, c.tree.node(node).next, nowhere)
   let one = begin(&c)
   let first = c.first(node)
-  if c.kind(first) == .Let { nameless(&c, first) }
+  if c.kind(first) == .Let { nameless(&c, c.name(c.word(first, 1))) }
   nested_block(&c, c.part(node, 1)) else { c.stop(.deep_statements, node) }
   let yes = finish(&c, one, merged)
   let two = begin(&c)
   let other = c.part(node, 2)
-  if other != nowhere {
-    if c.kind(other) == .If {
-      let _ = told(&c, other, Rest())
-    } else {
-      nested_block(&c, other) else { c.stop(.deep_statements, node) }
-    }
+  if c.kind(other) == .If {
+    let _ = told(&c, other, Rest())
+  } else if other != nowhere {
+    nested_block(&c, other) else { c.stop(.deep_statements, node) }
   }
   let no = finish(&c, two, merged)
   meet(&c, ask, merged, yes, no, .learnt)
   c.merged.count = min(c.merged.count, merged.at)
   c.why = .none
-  return true
 }
 
-// Has the name that the `let` [node] says stand for a value that nobody knows.
-positional fn nameless(c: &Checking.Checking, node: u32) {
+// Tells of the names in the statement [node] that stand for nothing here, or for what cannot be read. Those that a part
+// of an expression declares are known only in it, so it is passed over.
+positional fn strays(c: &Checking.Checking, node: u32) {
+  let end = c.tree.node(node).next
+  var at = wrap(node + 1)
+  if c.kind(node) == .Assign and c.first(node) == c.target(node) { at = c.tree.node(at).next }
+  while at < end bound nowhere {
+    let kind = c.kind(at)
+    let is_block = kind == .Block or kind == .Arm or kind == .Otherwise
+    if is_block or kind == .Handed or kind == .For or kind == .Match or (kind == .Let and at != node) {
+      at = c.tree.node(at).next
+      continue
+    }
+    if kind == .Name and c.kind(wrap(at - 1)) != .Invoke { Expressions.stray(&c, at) }
+    c.why = .none
+    wrap(at += 1)
+  }
+}
+
+// Has [name] stand for a value that nobody knows.
+positional fn nameless(c: &Checking.Checking, name: u32) {
+  if name == 0 or name == c.name("_") { return }
   let type = c.entered(Types.Type(form = .special, name = c.run("unknown")))
-  let name = c.name(c.word(node, 1))
-  if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, Checking.Local(label = name, type = type))) }
+  c.mean(name, .local, c.kept.put(&c.locals, Checking.Local(label = name, type = type)))
 }
 
 positional fn try_out(c: &Checking.Checking) -> Trial {
@@ -2357,7 +2414,12 @@ export positional fn script(c: &Checking.Checking, node: u32) {
     if not c.goes_on() { return }
     let yes = finish(&c, way, nothing)
     let other = begin(&c)
-    meet(&c, is_here, nothing, yes, finish(&c, other, nothing), .learnt)
+    let no = finish(&c, other, nothing)
+    // The question stands for the `wait`, by which `puckc why` finds where the script goes on.
+    let around = c.draft.standing()
+    if nth != Scripts.begins { c.draft.stands(stand.node) }
+    meet(&c, is_here, nothing, yes, no, .learnt)
+    c.draft.stands(around)
   }
   for at in block..max(block, c.tree.node(block).next) { if c.kind(at) == .Block { is_reached(&c, at) } }
 }
@@ -2420,7 +2482,8 @@ positional fn take_back(c: &Checking.Checking, home: u32, g: Goes) {
       let keep = c.stays.get(wrap(g.stand.kept.at + nth)) else { break }
       if keep.scoped != at { continue }
       let part = Records.member(&c, g.held.type, c.text(keep.name)) else { break }
-      Locals.bind(&c, name, Records.said(&c, one.type), Records.part(&c, g.held, part), c.kind(one.node) == .Var)
+      let is_var = c.kind(one.node) == .Var
+      Locals.bind(&c, name, Records.said(&c, one.type), Records.part(&c, g.held, part), is_var)
       is_there = true
     }
     if not is_there and one.sort != .end { c.miss(name, .local, .variables_that_a_script_did_not_keep) }
@@ -2431,6 +2494,7 @@ positional fn take_back(c: &Checking.Checking, home: u32, g: Goes) {
 positional fn goes_on(c: &Checking.Checking, node: u32, g: Goes) depth Checking.most_nested bound Views.most {
   let meanings = c.meanings.count
   let around = c.draft.standing()
+  if c.explaining { c.draft.stands(g.stand.node) }
   take_back(&c, node, g)
   let at = holds_wait(&c, node, g)
   let next = c.after(node, at)
@@ -2920,16 +2984,14 @@ positional fn next_turns(
   first.type = type.type
   let x = c.range(first)
   let y = c.range(end)
-  let said = c.after(
-    node,
-    c.after(node, if Expressions.is_type(c.kind(c.first(node))) then c.part(node, 1) else c.first(node)),
-  )
+  let last = c.after(node, if Expressions.is_type(c.kind(c.first(node))) then c.part(node, 1) else c.first(node))
+  let said = c.after(node, last)
   let trips = if x.is_empty() or y.is_empty() then 0 else sat(sat(y.high - x.low) + extra)
   let is_limited = c.kind(said) != .Block
   let limited = if is_limited then Expressions.expression(&c, said, Checking.Want()) else Checking.Found()
   let stops = not passes(&c, body(&c, node))
   let most = if stops then 1 else if is_limited then limited.range.low else Turns.most_turns
-  if trips > most and not stops and not is_limited { c.stop(.limit_for_the_turns_of_a_loop, node) }
+  if trips > most and not stops and not is_limited { TellEffects.too_many(&c, last) }
   if c.goes_on() and trips > 0 {
     let whole = stack(Turns.Loop(node = node, body = body(&c, node), limit = 1, turns = 1))
     whole.limit = clamp(min(trips, most), 1, Turns.most_turns)
@@ -3173,6 +3235,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let is_known = first.gives == .number and end.gives == .number
   // One that waits in each turn takes one in this tick, and the others later.
   let is_too_long = trips > limit and is_known and not stops and past(&c, node) == nowhere
+  if trips > Turns.most_turns and not is_limited and not stops { TellEffects.too_many(&c, high) return Rest() }
   if limit > Turns.most_turns or limit < 1 or is_too_long {
     c.stop(.limit_for_the_turns_of_a_loop, node)
     return Rest()
@@ -3659,13 +3722,8 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     if not is_visit and not c.is_free(l.name) { TellDeclared.duplicate_name(&c, l.node, c.names.text(l.name)) }
     if not is_visit and c.names.text(l.name) != "_" {
       var shown = counter
-      if c.explaining and how == .code {
-        let yes = c.draft.constant(.bool, 1, c.labels.c)
-        let type = c.draft.code.type(counter)
-        let label = Locals.prefixed_label(&c, "'for'", c.names.text(l.name))
-        shown = c.draft.put(Pir.Step(op = .select), [yes, counter, counter], type, c.draft.known(counter).range, label)
-        c.learned.learn(&c.draft, shown, 0, counter)
-        c.learned.learn(&c.draft, counter, 0, shown)
+      if c.explaining and how == .code and Locals.is_source_name(c.names.text(l.name)) {
+        shown = Locals.noted(&c, counter, counter, Locals.prefixed_label(&c, "'for'", c.names.text(l.name)))
       }
       counts = Locals.declare(&c, l.name, l.type, [shown], false)
       c.mean(l.name, .local, counts)

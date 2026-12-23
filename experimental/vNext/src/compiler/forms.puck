@@ -18,6 +18,7 @@
 module Forms
 import Instructions
 import Operations
+import Texts
 
 /// The texts, by what they do.
 export enum Form: u8 {
@@ -732,8 +733,6 @@ positional fn parts(text: [u8], by: u8) -> u32 {
   return n
 }
 
-positional fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
-
 // A number in digits, or in hexadecimal ones behind `0x`.
 positional fn number(text: [u8]) -> i64 {
   var value: u64 = 0
@@ -742,8 +741,8 @@ positional fn number(text: [u8]) -> i64 {
   for i in 0..length(text) {
     let c = text[i]
     if high and i > 1 {
-      value = (value << 4) | ((if is_digit(c) then sat(c - '0') else sat(c - 55)) & 15)
-    } else if not high and is_digit(c) {
+      value = (value << 4) | ((if Texts.is_digit(c = c) then sat(c - '0') else sat(c - 55)) & 15)
+    } else if not high and Texts.is_digit(c = c) {
       value = wrap(value * 10 + sat(c - '0'))
     }
   }
@@ -785,7 +784,7 @@ positional fn with_address(of: Line, text: [u8]) -> Line {
   for k: u32 in 1..parts(inner, '+') {
     let own = part(inner, '+', k)
     let c = own[0] else ' '
-    if is_digit(c) or c == '-' or source(own) != .text {
+    if Texts.is_digit(c = c) or c == '-' or source(own) != .text {
       l.past = source(own)
       l.disp = if l.past == .text then sat(i32(number(own))) else 0
       continue
@@ -810,7 +809,7 @@ positional fn line(text: [u8], k: u32) -> Line {
     l.what = .aside
     return l
   }
-  if is_digit(first) or word == "loop" {
+  if Texts.is_digit(c = first) or word == "loop" {
     l.what = if word == "loop" then .loop else .bind
     l.label = wrap(number(if word == "loop" then part(own, ' ', 1) else part(word, ':', 0)))
     l.from = source(part(own, ' ', 2))
@@ -848,7 +847,7 @@ positional fn line(text: [u8], k: u32) -> Line {
       l.label = wrap(number(all))
       continue
     }
-    if is_digit(c) or c == '-' or c == '@' or source(all) != .text {
+    if Texts.is_digit(c = c) or c == '-' or c == '@' or source(all) != .text {
       l.from = if c == '@' then .register else source(all)
       l.number = if c == '@' then operand(all) else if l.from == .text then number(all) else 0
       if not counted { l.traits = l.traits | .numbered }

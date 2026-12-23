@@ -18,6 +18,7 @@
 /// state a queue of the module Queues waits in line.
 module Rings
 import Lists
+import Views
 
 // The places of the largest memory that a test moves a ring to, and how many elements it hands over at once at most,
 // which is more. The elements of each step begin at the next multiple of [apart], so that no two steps share a number.
@@ -134,16 +135,9 @@ export fn push_latest(to: &Ring(T), item: T) -> T? where T in any {
 export fn push_all(to: &Ring(T), items: [T]) -> bool where T in any {
   let count = length(items)
   if count > to.left() { return false }
-  let done = copy(to = to.first_free(), from = items)
-  let _ = copy(to = to.second_free(), from = items[min(done, count)..count])
+  let done = Views.copy_items(to = to.first_free(), from = items)
+  let _ = Views.copy_items(to = to.second_free(), from = items[min(done, count)..count])
   return to.extend(count)
-}
-
-// Copies as many elements as both views have, and returns how many that are.
-fn copy(to: &[T], from: [T]) -> u32 where T in any {
-  let n = min(length(to), length(from))
-  for i in 0..n { to[i] = from[i] }
-  return n
 }
 
 /// Takes the oldest element away and returns it, or returns `none` if the ring is empty.
@@ -161,8 +155,8 @@ export fn pop(from: &Ring(T)) -> T? where T in any {
 /// Takes the oldest elements away and writes them to [to], in their order, as many as there are and as fit. Returns how
 /// many those are. [to] may not lie in the ring.
 export fn pop_into(from: &Ring(T), to: &[T]) -> u32 where T in any {
-  let done = copy(to = to, from = from.first())
-  let more = copy(to = &to[min(done, length(to))..length(to)], from = from.second())
+  let done = Views.copy_items(to = to, from = from.first())
+  let more = Views.copy_items(to = &to[min(done, length(to))..length(to)], from = from.second())
   return from.drop_first(sat(done + more))
 }
 
@@ -185,8 +179,8 @@ export fn clear(of: &Ring(T)) where T in any {
 /// changes nothing, if they do not fit. The old memory is the owner's again. [memory] may not overlap it.
 export fn move_into(of: &Ring(T), memory: &[T]) -> bool where T in any {
   if of.count > length(memory) { return false }
-  let done = copy(to = memory, from = of.first())
-  let _ = copy(to = &memory[min(done, length(memory))..length(memory)], from = of.second())
+  let done = Views.copy_items(to = memory, from = of.first())
+  let _ = Views.copy_items(to = &memory[min(done, length(memory))..length(memory)], from = of.second())
   of.items = memory
   of.head = 0
   return true

@@ -6,6 +6,7 @@
 /// Replication, PLDI 1995). A path passes over labels, copies and tests alone, and so repeats nothing but the copies
 /// that are still read. It never passes the head of a loop, which would then have two.
 module Shortcuts
+import BitSets
 import Lists
 import Lives
 import Machine
@@ -514,16 +515,16 @@ positional fn drop_unread(r: &Revisions.Revision) -> bool {
       let i: u32 = sat(i64(end) - 1 - j)
       let o = r.at(i)
       var s = m.steps[i] else { return false }
-      if o.code == .compare and not Lives.has(live, wrap(u32(r.define(o, 0)))) {
+      if o.code == .compare and not BitSets.contains(of = live, number = wrap(u32(r.define(o, 0)))) {
         r.drop(i)
         continue
       }
       if o.code == .moves {
-        let kept = r.keep(i, (v) { Lives.has(live, wrap(u32(v))) })
+        let kept = r.keep(i, (v) { BitSets.contains(of = live, number = wrap(u32(v))) })
         if kept == 0 { r.drop(i) }
         if kept != o.defines {
-          for d in r.defines(o) { Lives.mark(live, wrap(u32(d.value)), false) }
-          for u in r.uses(r.at(i)) { if u.value >= 0 { Lives.mark(live, wrap(u32(u.value)), true) } }
+          for d in r.defines(o) { BitSets.remove(from = live, number = wrap(u32(d.value))) }
+          for u in r.uses(r.at(i)) { if u.value >= 0 { BitSets.add(to = live, number = wrap(u32(u.value))) } }
           continue
         }
       }

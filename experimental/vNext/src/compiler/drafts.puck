@@ -18,6 +18,7 @@ import Measures
 import Memory
 import Pens
 import Sorts
+import Texts
 import Views
 
 // The kinds of records that are no plain number (`spec/layout.md` §4).
@@ -145,18 +146,6 @@ positional fn held(d: &Draft, type: u32, begins: bool, start: [u8]) {
 const most_terms: u32 = 4
 struct Term { at: u32 kind: u32 times: i64 }
 
-// The number that [text] says in decimals.
-fn decimal(text: [u8]) -> i128? {
-  let negative = (text[0] else 0) == '-'
-  let digits = text[(if negative then 1 else 0)..] else { return none }
-  var n: i128 = 0
-  for c in digits {
-    if c < '0' or c > '9' { return none }
-    n = n * 10 + (c - '0') else { return none }
-  }
-  return if negative then wrap(-n) else n
-}
-
 // Whether the layout says the [facts]: it does if all their names are numbers.
 fn are_told(facts: [Interfaces.Fact], members: [Member]) -> bool {
   for fact in facts {
@@ -191,7 +180,7 @@ positional fn whole_record(d: &Draft, members: &[Member], gone: [[u8]], facts: [
 positional fn fact(d: &Draft, it: Interfaces.Fact, members: [Member]) {
   let terms = stack([Term; most_terms])
   let count = length(it.terms)
-  let plus = decimal(text = it.plus) else {
+  let plus = Texts.parse_i128(text = it.plus) else {
     d.wrong = true
     return
   }
@@ -202,7 +191,7 @@ positional fn fact(d: &Draft, it: Interfaces.Fact, members: [Member]) {
   for i in 0..count {
     let term = it.terms[i]
     let of = members[wrap(term.of - 1)] else { return }
-    let times = decimal(text = term.times) else 0
+    let times = Texts.parse_i128(text = term.times) else 0
     let lane = sat(sat(term.lane - 1) * Measures.width(kind = of.of.lane))
     own[i] = Term(at = sat(of.at + lane), kind = of.of.lane, times = clamp(times))
   }

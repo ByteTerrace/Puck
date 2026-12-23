@@ -18,7 +18,6 @@ export enum Reason: u16 {
   bit_counts_of_other_types = 12
   bits_of_numbers_of_another_type = 14
   block_of_one_value = 15
-  block_or_a_function_for_what_is_handed_over = 233
   blocks_that_are_values = 252
   bswap_of_other_values = 17
   built_ins = 18
@@ -39,7 +38,6 @@ export enum Reason: u16 {
   conditions_of_another_kind = 28
   constant_that_ends_well = 253
   constant_with_its_type = 29
-  conversion_that_there_is = 31
   conversions_of_256_bits = 32
   conversions_of_other_values = 33
   deep_expressions = 37
@@ -103,7 +101,6 @@ export enum Reason: u16 {
   mul_wide_of_other_values = 104
   name_before_its_value = 106
   name_for_each_argument = 107
-  name_for_each_member = 108
   name_for_each_value_that_a_block_is_given = 246
   name_for_each_workload = 273
   no_room = 115
@@ -152,10 +149,8 @@ export enum Reason: u16 {
   table_of_single_numbers = 167
   test_that_calls_it = 400
   type_for_a_sum_with_else = 171
-  type_for_an_open_one = 172
   type_for_each_that_is_left_open = 173
   type_for_the_value_of_a_match = 174
-  type_for_this_place = 175
   type_of_a_view = 176
   type_of_a_wrap = 177
   type_or_thing_in_memory = 179
@@ -176,7 +171,6 @@ export enum Reason: u16 {
   vectors = 213
   view_of_whole_numbers = 218
   views = 222
-  views_of_one_type = 250
   what_a_table_holds = 224
   what_scripts_go_on_in = 288
   where_clauses = 225
@@ -207,7 +201,6 @@ const rows: [Row] = [
   (.bit_counts_of_other_types, "bit counts of other types", false),
   (.bits_of_numbers_of_another_type, "bits of numbers of another type", false),
   (.block_of_one_value, "not proved: a block of one value", true),
-  (.block_or_a_function_for_what_is_handed_over, "not proved: a block or a function for what is handed over", true),
   (.blocks_that_are_values, "blocks that are values", false),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
@@ -228,7 +221,6 @@ const rows: [Row] = [
   (.conditions_of_another_kind, "conditions of another kind", false),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
-  (.conversion_that_there_is, "not proved: a conversion that there is", true),
   (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
   (.conversions_of_other_values, "conversions of other values", false),
   (.deep_expressions, "expressions that are nested too deeply", false),
@@ -296,7 +288,6 @@ const rows: [Row] = [
   (.mul_wide_of_other_values, "`mul_wide` of other values", false),
   (.name_before_its_value, "a name before its value", false),
   (.name_for_each_argument, "not proved: a name for each argument", true),
-  (.name_for_each_member, "not proved: a name for each member", true),
   (.name_for_each_value_that_a_block_is_given, "not proved: a name for each value that a block is given", true),
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
   (.no_room, "no room", false),
@@ -345,10 +336,8 @@ const rows: [Row] = [
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
-  (.type_for_an_open_one, "not proved: a type that can stand for an open one", true),
   (.type_for_each_that_is_left_open, "not proved: a type for each that is left open", true),
   (.type_for_the_value_of_a_match, "not proved: a type for the value of a `match`", true),
-  (.type_for_this_place, "not proved: a type for this place", true),
   (.type_of_a_view, "not proved: the type of a view", true),
   (.type_of_a_wrap, "not proved: a `wrap` or `sat` in a type that is written there", true),
   (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
@@ -373,7 +362,6 @@ const rows: [Row] = [
   (.vectors, "vectors", false),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
   (.views, "views", false),
-  (.views_of_one_type, "not proved: views of one type", true),
   (.what_a_table_holds, "what a table holds", false),
   (.what_scripts_go_on_in, "what scripts go on in", false),
   (.where_clauses, "`where`", false),
