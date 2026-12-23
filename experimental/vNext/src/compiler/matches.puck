@@ -7,6 +7,7 @@ import Locals
 import Numbers
 import Pir
 import Records
+import TellNames
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -31,7 +32,9 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
     while c.kind(one) == .Name and c.goes_on() bound nowhere {
       let name = c.word(one, 0)
       let own = Enums.find(&c, found.type, name) else Types.Part()
-      if own.name == 0 or is_named(&c, node, one) { c.stop(.variant_that_no_other_arm_names, one) }
+      if own.name == 0 or is_named(&c, node, one) {
+        TellNames.bad_match_arm(&c, found.type, part, one, own.name != 0)
+      }
       wrap(named += 1)
       one = c.after(part, one)
       if c.kind(one) == .Bindings and (own.type == 0 or wrap(from + 1) != named) {

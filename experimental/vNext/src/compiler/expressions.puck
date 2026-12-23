@@ -298,7 +298,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .input and c.plays { return port(&c, what.at) }
   if what.means == .computed { return never(&c, .in_a_stage, node) }
   if what.means == .later { return never(&c, what.why, node) }
-  if what.means == .field or what.means == .input { return never(&c, .field_or_input_in_tick, node) }
+  if what.means == .field or what.means == .input { return TellNames.field_or_input(&c, node, what) }
   let text = c.word(node, 0)
   if text == "screen_size" { return Shading.screen(&c, node) }
   if text == "true" or text == "false" { return c.number(.bool, if text == "true" then 1 else 0, after) }
@@ -376,7 +376,7 @@ positional fn lies_in_field(c: &Checking.Checking, node: u32) -> bool {
 
 /// Where the state lies that `tick` and `begin` have.
 export positional fn played(c: &Checking.Checking) -> Checking.Found {
-  return behind_it(&c, local_named(&c, c.played, c.draft.here()))
+  return behind_it(&c, local_named(&c, c.played, c.draft.here()), 0)
 }
 
 /// What the local [at] stands for, for code behind the step [after].
@@ -2185,7 +2185,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
 // script goes on behind the tick.
 positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.Found {
   if c.alone != node { return never(&c, .statement_that_starts_or_stops, node) }
-  if c.kind(script) == .Name and not c.plays { return never(&c, .field_or_input_in_tick, script) }
+  if c.kind(script) == .Name and not c.plays { return TellNames.script_in_function(&c, script, node) }
   let starts = script == c.part(node, 0)
   let name = if c.kind(script) == .Name then c.word(script, 0) else Records.selected(&c, script)
   let own = c.scripts.get(Scripts.numbered(&c, name)) else { return Checking.Found() }
@@ -3453,10 +3453,14 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   if not c.goes_on() { return Checking.Found() }
   if Hosts.is_one(&c, type) { return hosted(&c, callee, node) }
   if Peopled.is_one(&c, type) { return changed(&c, node, true) }
-  if not Leads.leads(&c, type) { return never(&c, .functions_behind_other_values, node) }
+  if not Leads.leads(&c, type) { return TellNames.not_value_function(&c, node, callee, own, type) }
   let name = Records.selected(&c, callee)
   let what = Leads.of(&c, type, name)
-  if what.means == .later { return never(&c, what.why, node) }
+  if what.means == .later {
+    return if what.why == .test_that_calls_it
+        then TellNames.not_value_function(&c, node, callee, own, type)
+        else never(&c, what.why, node)
+  }
   var at = what.at
   if what.means == .several { at = chosen(&c, what.at, x, want, node) }
   if not c.goes_on() { return Checking.Found() }
@@ -3469,7 +3473,7 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
           else Opens.is_one(&c, Leads.led(&c, takes), type) or Families.are_kin(&c, Leads.led(&c, takes), type))
   let run = c.run(name)
   if not is_right or any(for one in c.members(type) { one.name == run }) {
-    return never(&c, .function_of_the_value, node)
+    return TellNames.not_value_function(&c, node, callee, own, type)
   }
   return call(&c, at, x, want, node)
 }
@@ -3655,7 +3659,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   if sat(c.count(all) + led) != to.params.count { return never(&c, .calls_with_other_arguments, node) }
   let first_type = (c.params.get(to.params.at) else Checking.Param()).type.type
   if x == nowhere and to.params.count > 0 and Leads.is_owner(&c, first_type) {
-    return never(&c, .function_of_the_value, node)
+    return TellNames.not_value_function(&c, node, c.part(node, 0), 0, first_type)
   }
   let from = c.args.count
   let outer = c.cuts
@@ -3927,7 +3931,7 @@ positional fn foreign(c: &Checking.Checking, at: u32, node: u32) -> Checking.Fou
 // A call of what the table of the host has by the name that stands behind the point.
 positional fn hosted(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
   let all = c.part(node, 1)
-  let at = Hosts.entry(Records.selected(&c, callee)) else { return never(&c, .entry_that_the_host_has, node) }
+  let at = Hosts.entry(Records.selected(&c, callee)) else { return TellNames.missing_host_entry(&c, callee, node) }
   if Hosts.is_fixed(at) and not c.reaches_os { return never(&c, .module_that_reaches_the_system, node) }
   if c.count(all) != Hosts.count(at) { return never(&c, .calls_with_other_arguments, node) }
   let from = c.args.count
@@ -4190,7 +4194,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   let base = c.part(node, 0)
   if c.meant(node).means != .nothing { return named(&c, node, Checking.Want()) }
   let what = c.meant(base)
-  if what.means == .module { return never(&c, .name_that_the_module_shows, node) }
+  if what.means == .module { return TellNames.missing_module_member(&c, node) }
   if what.means == .type {
     let type = (c.structs.get(what.at) else Checking.Struct()).type
     if type == want.type { return never(&c, .variant_without_its_enum, node) }
@@ -4222,11 +4226,12 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
       let one = Checking.Beside(type = found.type, offset = sat(own.offset - found.offset))
       own.beside = wrap(c.kept.put(&c.besides, one) + 1)
     }
-    return if own.gives == .nothing then never(&c, .member_that_there_is, node) else unscripted(&c, own, want, node)
+    return if own.gives == .nothing then TellNames.missing_member(&c, found.type, name, node)
+        else unscripted(&c, own, want, node)
   }
-  if found.gives != .parts or not c.goes_on() { return never(&c, .members_of_other_values, node) }
+  if found.gives != .parts or not c.goes_on() { return TellNames.not_member_base(&c, found, node) }
   let own = Records.member(&c, found.type, name) else {
-    return never(&c, .member_that_there_is, node)
+    return TellNames.missing_member(&c, found.type, name, node)
   }
   if Tied.names(&c, found.type, name) { Tied.tell(&c, found) }
   return Records.part(&c, found, own)
@@ -4246,7 +4251,9 @@ positional fn unscripted(
 // Lane [nth] of the vector [found], or the place of that.
 positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
-  if nth >= Lanes.count(&c, found.type) { return never(&c, .member_that_there_is, node) }
+  if nth >= Lanes.count(&c, found.type) {
+    return TellNames.missing_member(&c, found.type, Records.selected(&c, node), node)
+  }
   if found.gives == .place { return Places.lane(&c, found, nth) }
   let own = Lanes.lane(&c, found, nth)
   if Lanes.is_known(&c, found) { Lanes.forget(&c, found) }
@@ -4298,15 +4305,15 @@ positional fn nested_located(
   let form = c.row(found.type).is.form
   // Only a member of an owner is read. By itself it stands for no state that a place could have.
   let leads = form == .reference or (form == .owner and want.is_base)
-  return if found.gives == .parts and leads then behind_it(&c, found) else found
+  return if found.gives == .parts and leads then behind_it(&c, found, node) else found
 }
 
 // The struct that the reference or the owner [found] leads to, where it lies.
-positional fn behind_it(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+positional fn behind_it(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   var at = Records.leaf(&c, found, 0)
   at.writes = Records.may_change(&c, found.type)
   let type = Leads.led(&c, found.type)
-  if type == 0 { c.stop(.state_that_the_module_shows, 0) }
+  if type == 0 { TellNames.unexported_state(&c, found.type, node) }
   return Places.past(&c, at, 0, type)
 }
 
@@ -5022,7 +5029,7 @@ export positional fn valued(c: &Checking.Checking, node: u32, found: Checking.Fo
 positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   if not c.goes_on() or found.gives != .parts or c.row(found.type).is.form != .reference { return found }
   let from = c.draft.here()
-  return Places.read(&c, behind_it(&c, found), from)
+  return Places.read(&c, behind_it(&c, found, 0), from)
 }
 
 /// The struct with arrays made in place by [node]. A single unnamed argument can also be a raw address.

@@ -51,7 +51,7 @@ positional fn type_name(c: &Checking.Checking, type: u32) -> [u8] {
     if length(text) > 0 { return text }
   }
   if is.form == .population {
-    let text = c.names.text(is.name)
+    let text = c.text(is.name)
     if length(text) > 0 { return text }
   }
   return "u8"
@@ -212,6 +212,32 @@ export positional fn cannot_assign_name(c: &Checking.Checking, node: u32, target
       )
     }
     b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    return
+  }
+  if what.means == .field {
+    let sp = state_param_name(&c)
+    let b = &c.told.book
+    if sp != "" {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to state field `{a}` here\nnote: State fields can only be assigned in `begin`, `tick` or `migrate`.\nhelp: Write `{b}.{a}`.",
+        root_name,
+        sp,
+      )
+      b.more(root_span.start, root_span.start, "\nsuggestion: {b}.")
+    } else {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to state field `{a}` here\nnote: State fields can only be assigned in `begin`, `tick` or `migrate`.\nhelp: Return the new value, or take the parameter `own: &State` and assign `own.{a}`.",
+        root_name,
+        "",
+      )
+      b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    }
     return
   }
   let decl = find_decl(&c, root_name, node)
@@ -936,6 +962,17 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
     )
     return Checking.Found()
   }
+  if text == "old" {
+    c.told.book.tell(
+      .N007,
+      at.start,
+      at.end,
+      "Cannot use `old` outside a `migrate` block\nhelp: Remove `old` or move this logic into a `migrate` block.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return Checking.Found()
+  }
   let choice = find_variant_enum(&c, text, want.type)
   if choice != "" {
     c.told.book.tell(
@@ -1275,4 +1312,614 @@ export positional fn flush_deferred(c: &Checking.Checking) {
       "",
     )
   }
+}
+
+// ---- N009, N010: scopes, members, variants, and value functions
+
+positional fn join_dot(c: &Checking.Checking, left: [u8], right: [u8]) -> [u8] {
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(sat(length(left) + length(right) + 2))
+  w.write(left)
+  w.write(".")
+  w.write(right)
+  return w.written() else right
+}
+
+positional fn qualified_type_name(c: &Checking.Checking, type: u32) -> [u8] {
+  let is = c.row(type).is
+  if is.form == .owner { return c.text(is.name) }
+  if (is.form == .record or is.form == .choice) and is.home != 0 {
+    let home = c.text(is.home)
+    let own = c.word(c.child(0, .Module), 1)
+    let name = c.text(is.name)
+    if home != "" and home != own and name != "" { return join_dot(&c, home, name) }
+  }
+  return type_name(&c, type)
+}
+
+positional fn state_param_name(c: &Checking.Checking) -> [u8] {
+  if c.function == nowhere or c.state == 0 { return "" }
+  let fn_info = c.functions.get(c.function) else { return "" }
+  for param in c.params_of(fn_info.params) {
+    let is = c.row(param.type.type).is
+    if is.form == .reference and is.of == c.state { return c.names.text(param.name) }
+  }
+  return ""
+}
+
+positional fn is_host_type(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .special and c.text(is.name) == "Host"
+}
+
+positional fn select_member_token(c: &Checking.Checking, node: u32) -> Grammar.Span {
+  let whole = c.tree.node(node)
+  let tok = c.tree.tokens.token(max(whole.end, 1) - 1)
+  return (tok.start, tok.end)
+}
+
+positional fn member_list(c: &Checking.Checking, type: u32) -> [u8] {
+  let parts = c.members(type)
+  if length(parts) == 0 { return "" }
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(256)
+  var written: u32 = 0
+  for one in parts {
+    let name = c.text(one.name)
+    if length(name) == 0 or name[0] == '\'' { continue }
+    if written >= 16 { break }
+    if written > 0 { w.write(", ") }
+    w.write("`")
+    w.write(name)
+    w.write("`")
+    wrap(written += 1)
+  }
+  return if written == 0 then "" else (w.written() else "")
+}
+
+positional fn first_member_name(c: &Checking.Checking, type: u32) -> [u8] {
+  for one in c.members(type) {
+    let name = c.text(one.name)
+    if length(name) > 0 and name[0] != '\'' { return name }
+  }
+  return ""
+}
+
+positional fn near_member(c: &Checking.Checking, type: u32, target: [u8]) -> [u8] {
+  var best: u32 = 99
+  var found: [u8] = ""
+  for one in c.members(type) {
+    let text = c.text(one.name)
+    if length(text) == 0 or text[0] == '\'' { continue }
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  return found
+}
+
+positional fn near_variant(c: &Checking.Checking, type: u32, target: [u8]) -> [u8] {
+  var best: u32 = 99
+  var found: [u8] = ""
+  for one in c.variants(type) {
+    let text = c.text(one.name)
+    if length(text) == 0 { continue }
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  return found
+}
+
+positional fn module_exports_function(c: &Checking.Checking, home: [u8], name: [u8]) -> bool {
+  let own = c.word(c.child(0, .Module), 1)
+  if home == "" or home == own {
+    let what = c.meaning(c.name(name))
+    return what.means == .function or what.means == .several
+  }
+  let full = join_dot(&c, home, name)
+  let what = c.meaning(c.name(full))
+  return what.means == .function or what.means == .several
+}
+
+positional fn near_module_function(c: &Checking.Checking, home: [u8], target: [u8]) -> [u8] {
+  let own = c.word(c.child(0, .Module), 1)
+  var best: u32 = 99
+  var found: [u8] = ""
+  for one in c.meanings.used() {
+    if (one.means != .function and one.means != .several) or one.name == 0 { continue }
+    let full = c.names.text(one.name)
+    let suffix = if home == "" or home == own then (if has_char(full, '.') then "" else full) else after_dot(full, home)
+    if length(suffix) == 0 or suffix[0] == '\'' { continue }
+    let d = is_near(target, suffix)
+    if d < best {
+      best = d
+      found = suffix
+    }
+  }
+  return found
+}
+
+positional fn is_script_struct_name(c: &Checking.Checking, type: u32) -> bool {
+  let text = c.text(c.row(type).is.name)
+  let len = length(text)
+  return len >= 7 and text[len - 7..] == "'script"
+}
+
+/// Tells `N009` when a constant or function directly names a state field or module input.
+export positional fn field_or_input(c: &Checking.Checking, node: u32, what: Checking.Meaning) -> Checking.Found {
+  if not fault_here(&c, node) { return Checking.Found() }
+  let name = text_of(&c, node)
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  if c.function == nowhere {
+    if what.means == .input {
+      b.tell(
+        .N009,
+        at.start,
+        at.end,
+        "Cannot use module number input `{a}` here\nnote: Lengths, ranges, and constants must be shared across all instances.\nhelp: Use a constant upper bound here, and branch on `{a}` in `begin` or `tick`.\nplaceholder: 1",
+        name,
+        "",
+      )
+    } else {
+      b.tell(
+        .N009,
+        at.start,
+        at.end,
+        "Cannot use state field `{a}` here\nnote: Lengths, ranges, and constants must be shared across all instances.\nhelp: Use a constant upper bound here, and branch on `{a}` in `begin` or `tick`.\nplaceholder: 1",
+        name,
+        "",
+      )
+    }
+    return Checking.Found()
+  }
+  if what.means == .field {
+    let sp = state_param_name(&c)
+    if node >= 1 and c.kind(wrap(node - 1)) == .Assign and c.target(wrap(node - 1)) == node {
+      let stmt = Telling.span(&c.tree, wrap(node - 1))
+      if sp != "" {
+        b.tell(
+          .N011,
+          at.start,
+          at.end,
+          "Cannot assign to state field `{a}` here\nnote: State fields can only be assigned in `begin`, `tick` or `migrate`.\nhelp: Write `{b}.{a}`.",
+          name,
+          sp,
+        )
+        b.more(at.start, at.start, "\nsuggestion: {b}.")
+      } else {
+        b.tell(
+          .N011,
+          at.start,
+          at.end,
+          "Cannot assign to state field `{a}` here\nnote: State fields can only be assigned in `begin`, `tick` or `migrate`.\nhelp: Return the new value, or take the parameter `own: &State` and assign `own.{a}`.",
+          name,
+          "",
+        )
+        b.more(stmt.start, stmt.end, "\nplaceholder: ")
+      }
+      return Checking.Found()
+    }
+    if sp != "" {
+      b.tell(
+        .N009,
+        at.start,
+        at.end,
+        "Function cannot access state field `{a}` directly\nhelp: Write `{b}.{a}`.",
+        name,
+        sp,
+      )
+      b.more(at.start, at.start, "\nsuggestion: {b}.")
+    } else {
+      let ft = qualified_type_name(&c, field_type(&c, name))
+      b.tell(
+        .N009,
+        at.start,
+        at.end,
+        "Function cannot access state field `{a}` directly\nhelp: Add the parameter `{a}: {b}` and pass `{a} = {a}`. To change the field, return its new value.\nplaceholder: 0",
+        name,
+        ft,
+      )
+    }
+    return Checking.Found()
+  }
+  let inp = c.inputs.get(what.at) else Checking.Input()
+  let it = qualified_type_name(&c, inp.type)
+  b.tell(
+    .N009,
+    at.start,
+    at.end,
+    "Function cannot access input `{a}` directly\nhelp: Add the parameter `{a}: {b}` and pass `{a} = {a}`.\nplaceholder: 0",
+    name,
+    it,
+  )
+  return Checking.Found()
+}
+
+/// Tells `N009` when a function tries to start or stop a state script by name.
+export positional fn script_in_function(c: &Checking.Checking, script: u32, node: u32) -> Checking.Found {
+  if not c.fault(script) { return Checking.Found() }
+  let name = text_of(&c, script)
+  let at = Telling.span(&c.tree, script)
+  let call_span = Telling.span(&c.tree, node)
+  let sp = state_param_name(&c)
+  let b = &c.told.book
+  if sp != "" {
+    if script == c.part(node, 0) {
+      b.tell(
+        .N009,
+        at.start,
+        at.end,
+        "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Write `{b}.{a}(...)`, where `{b}` is a parameter of type `&State`.",
+        name,
+        sp,
+      )
+    } else {
+      b.tell(
+        .N009,
+        at.start,
+        at.end,
+        "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Write `{b}.{a}.stop()`, where `{b}` is a parameter of type `&State`.",
+        name,
+        sp,
+      )
+    }
+    b.more(at.start, at.start, "\nplaceholder: {b}.")
+  } else {
+    b.tell(
+      .N009,
+      at.start,
+      at.end,
+      "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Take a parameter `own: &State` and reach it through `own`.",
+      name,
+      "",
+    )
+    b.more(call_span.start, call_span.end, "\nplaceholder: ")
+  }
+  return Checking.Found()
+}
+
+/// Tells `N009` when a function reads `.ticks_left` on a script.
+export positional fn ticks_left_in_function(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let mtok = select_member_token(&c, node)
+  let whole = Telling.span(&c.tree, node)
+  let base = c.part(node, 0)
+  let sname = if c.kind(base) == .Select then Records.selected(&c, base) else text_of(&c, base)
+  let b = &c.told.book
+  b.tell(
+    .N009,
+    mtok.start,
+    mtok.end,
+    "Only `begin`, `tick` and scripts of its module know how long `{a}` still waits\nnote: It is worked out from the world's tick, which a function is not given.\nhelp: Pass `{a}.ticks_left` as an argument.",
+    sname,
+    "",
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: 0")
+}
+
+/// Tells `N010` when asking for an unknown member on a script.
+export positional fn missing_script_member(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not c.fault(node) { return }
+  let mtok = select_member_token(&c, node)
+  let base = c.part(node, 0)
+  let sname = if c.kind(base) == .Select then Records.selected(&c, base) else text_of(&c, base)
+  c.told.book.tell(
+    .N010,
+    mtok.start,
+    mtok.end,
+    "Script `{a}` has no member `{b}`\nnote: It has `running`, `left` and `stop()`.\nplaceholder: ticks_left",
+    sname,
+    name,
+  )
+}
+
+/// Tells `N010` (or `N008` for an uncalled host entry) when a member or lane does not exist on [type].
+export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
+  if not c.goes_on() or not fault_here(&c, node) { return Checking.Found() }
+  let whole = Telling.span(&c.tree, node)
+  let mtok = select_member_token(&c, node)
+  let b = &c.told.book
+  if is_host_type(&c, type) {
+    b.tell(.N008, whole.start, whole.end, "Host entry `{a}` requires a call\nplaceholder: 0", name, "")
+    return Checking.Found()
+  }
+  let is = c.row(type).is
+  if is.form == .plain and is.lanes > 1 {
+    let owner = qualified_type_name(&c, type)
+    b.tell(.N010, mtok.start, mtok.end, "Vector `{a}` has no lane `{b}`\nplaceholder: x", owner, name)
+    return Checking.Found()
+  }
+  let owner = qualified_type_name(&c, type)
+  let list = member_list(&c, type)
+  let near = near_member(&c, type, name)
+  if near != "" {
+    b.tell(.N010, mtok.start, mtok.end, "`{a}` has no member `{b}`", owner, name)
+    if list != "" {
+      b.c = list
+      b.more(mtok.start, mtok.end, "\nnote: Members are {c}.")
+    }
+    b.c = near
+    b.more(mtok.start, mtok.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
+    return Checking.Found()
+  }
+  b.tell(.N010, mtok.start, mtok.end, "`{a}` has no member `{b}`", owner, name)
+  if list != "" {
+    b.c = list
+    b.more(mtok.start, mtok.end, "\nnote: Members are {c}.")
+  }
+  let first = if is_script_struct_name(&c, type) then "" else first_member_name(&c, type)
+  if first != "" {
+    b.c = first
+    b.more(mtok.start, mtok.end, "\nplaceholder: {c}")
+  } else {
+    b.more(whole.start, whole.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
+/// Tells `N010` (or `N008` for an uncalled host entry) when selecting a member on a value without members.
+export positional fn not_member_base(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  if not fault_here(&c, node) { return Checking.Found() }
+  let whole = Telling.span(&c.tree, node)
+  let mtok = select_member_token(&c, node)
+  let name = Records.selected(&c, node)
+  let b = &c.told.book
+  if is_host_type(&c, found.type) {
+    b.tell(.N008, whole.start, whole.end, "Host entry `{a}` requires a call\nplaceholder: 0", name, "")
+    return Checking.Found()
+  }
+  let owner = if found.type != 0 then qualified_type_name(&c, found.type) else "value"
+  b.tell(.N010, mtok.start, mtok.end, "`{a}` has no member `{b}`", owner, name)
+  b.more(whole.start, whole.end, "\nplaceholder: 0")
+  return Checking.Found()
+}
+
+/// Tells `N010` when reading a member that a module does not export.
+export positional fn missing_module_member(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not fault_here(&c, node) { return Checking.Found() }
+  let mod_name = text_of(&c, c.part(node, 0))
+  let name = Records.selected(&c, node)
+  let mtok = select_member_token(&c, node)
+  let whole = Telling.span(&c.tree, node)
+  var best: u32 = 99
+  var near: [u8] = ""
+  for one in c.meanings.used() {
+    if (one.means != .constant and one.means != .function and one.means != .several) or one.name == 0 { continue }
+    let suffix = after_dot(c.names.text(one.name), mod_name)
+    if suffix == "" { continue }
+    let d = is_near(name, suffix)
+    if d < best {
+      best = d
+      near = suffix
+    }
+  }
+  let b = &c.told.book
+  if near != "" {
+    b.tell(.N010, mtok.start, mtok.end, "Module `{a}` does not export constant `{b}`", mod_name, name)
+    b.c = near
+    b.more(mtok.start, mtok.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
+  } else {
+    b.tell(.N010, mtok.start, mtok.end, "Module `{a}` does not export constant `{b}`", mod_name, name)
+    b.more(whole.start, whole.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
+/// Tells `N010` when naming a variant that [type] does not have.
+export positional fn unknown_variant(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
+  if not fault_here(&c, node) { return Checking.Found() }
+  let ename = qualified_type_name(&c, type)
+  let vtok = select_member_token(&c, node)
+  let near = near_variant(&c, type, name)
+  let b = &c.told.book
+  if near != "" {
+    b.tell(.N010, vtok.start, vtok.end, "Enum `{a}` has no variant `{b}`", ename, name)
+    b.c = near
+    b.more(vtok.start, vtok.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
+  } else {
+    let first = c.text((c.variants(type)[0] else Types.Part()).name)
+    b.tell(.N010, vtok.start, vtok.end, "Enum `{a}` has no variant `{b}`", ename, name)
+    if first != "" {
+      b.c = first
+      b.more(vtok.start, vtok.end, "\nplaceholder: {c}")
+    }
+  }
+  return Checking.Found()
+}
+
+/// Tells `N002` for a duplicate `match` arm or `N010` for an unknown variant in a `match` arm.
+export positional fn bad_match_arm(c: &Checking.Checking, type: u32, arm: u32, name_node: u32, is_duplicate: bool) {
+  if not c.fault(name_node) { return }
+  let at = Telling.span(&c.tree, name_node)
+  let arm_span = Telling.span(&c.tree, arm)
+  let name = c.word(name_node, 0)
+  let b = &c.told.book
+  if is_duplicate {
+    b.tell(
+      .N002,
+      at.start,
+      at.end,
+      "Variant `{a}` already has a `match` arm\nhelp: Combine the cases or remove the duplicate arm.",
+      name,
+      "",
+    )
+    b.more(arm_span.start, arm_span.end, "\nplaceholder: ")
+    return
+  }
+  let ename = qualified_type_name(&c, type)
+  let near = near_variant(&c, type, name)
+  if near != "" {
+    b.tell(.N010, at.start, at.end, "Enum `{a}` has no variant `{b}`", ename, name)
+    b.c = near
+    b.more(at.start, at.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
+  } else {
+    b.tell(.N010, at.start, at.end, "Enum `{a}` has no variant `{b}`", ename, name)
+    b.more(arm_span.start, arm_span.end, "\nplaceholder: ")
+  }
+}
+
+/// Tells `N010` (or `N008` when a member and function share a name) for a dot call with no matching function.
+export positional fn not_value_function(
+  c: &Checking.Checking,
+  node: u32,
+  callee: u32,
+  own: u32,
+  type: u32,
+) -> Checking.Found {
+  if not fault_here(&c, node) { return Checking.Found() }
+  let call_span = Telling.span(&c.tree, node)
+  let mtok = select_member_token(&c, callee)
+  let name = if c.kind(callee) == .Select then Records.selected(&c, callee) else text_of(&c, callee)
+  let base_text = if c.kind(callee) == .Select then text_of(&c, c.part(callee, 0)) else ""
+  let own_is = c.row(own).is
+  let is = c.row(type).is
+  let own_mod = c.word(c.child(0, .Module), 1)
+  let home = if own_is.form == .owner then c.text(own_is.name)
+      else if is.home != 0 then c.text(is.home)
+      else own_mod
+  let owner_text = qualified_type_name(&c, type)
+  let b = &c.told.book
+  if name == "tick" or name == "begin" {
+    b.c = base_text
+    b.tell(
+      .N010,
+      mtok.start,
+      mtok.end,
+      "`{a}` has no function `{b}`\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
+      owner_text,
+      name,
+    )
+    b.more(call_span.start, call_span.end, "\nplaceholder: 0")
+    return Checking.Found()
+  }
+  if own_is.form == .owner {
+    b.tell(.N010, mtok.start, mtok.end, "Module `{a}` does not export function `{b}`", home, name)
+    b.more(call_span.start, call_span.end, "\nplaceholder: 0")
+    return Checking.Found()
+  }
+  let run = c.run(name)
+  let has_member = any(for one in c.members(type) { one.name == run })
+  let has_fn = module_exports_function(&c, home, name)
+  if has_member {
+    if has_fn {
+      let callee_span = Telling.span(&c.tree, callee)
+      b.c = home
+      b.tell(
+        .N008,
+        callee_span.start,
+        callee_span.end,
+        "`{a}` is a member of `{b}` and also a function of `{c}`\nhelp: Call the function as `{c}.{a}(...)`.",
+        name,
+        owner_text,
+      )
+      b.more(call_span.start, call_span.end, "\nplaceholder: 0")
+    } else {
+      let callee_text = text_of(&c, callee)
+      b.tell(
+        .N010,
+        mtok.start,
+        mtok.end,
+        "`{a}` has no function `{b}`\nnote: `{b}` is a member of `{a}`.\nhelp: Remove the parentheses.",
+        owner_text,
+        name,
+      )
+      b.c = callee_text
+      b.more(call_span.start, call_span.end, "\nplaceholder: {c}")
+    }
+    return Checking.Found()
+  }
+  if has_fn {
+    let full = if home == "" or home == own_mod then name else join_dot(&c, home, name)
+    b.c = full
+    b.tell(
+      .N010,
+      mtok.start,
+      mtok.end,
+      "`{a}` has no function `{b}`\nnote: `{c}` does not take a `{a}` first.\nhelp: Call it as `{c}(...)`.",
+      owner_text,
+      name,
+    )
+    b.more(call_span.start, call_span.end, "\nplaceholder: 0")
+    return Checking.Found()
+  }
+  let near = near_module_function(&c, home, name)
+  if near != "" {
+    b.tell(.N010, mtok.start, mtok.end, "`{a}` has no function `{b}`", owner_text, name)
+    b.c = near
+    b.more(mtok.start, mtok.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
+    return Checking.Found()
+  }
+  b.c = home
+  b.tell(
+    .N010,
+    mtok.start,
+    mtok.end,
+    "`{a}` has no function `{b}`\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
+    owner_text,
+    name,
+  )
+  b.more(call_span.start, call_span.end, "\nplaceholder: 0")
+  return Checking.Found()
+}
+
+/// Tells `N010` when calling an unknown entry on `host`.
+export positional fn missing_host_entry(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
+  if not fault_here(&c, node) { return Checking.Found() }
+  let mtok = select_member_token(&c, callee)
+  let call_span = Telling.span(&c.tree, node)
+  let name = Records.selected(&c, callee)
+  let b = &c.told.book
+  b.tell(
+    .N010,
+    mtok.start,
+    mtok.end,
+    "`host` has no entry `{a}`\nhelp: Check the entry name against the host interface.",
+    name,
+    "",
+  )
+  b.more(call_span.start, call_span.end, "\nplaceholder: 0")
+  return Checking.Found()
+}
+
+/// Tells `N010` when reading a field of an owner module that does not export its state.
+export positional fn unexported_state(c: &Checking.Checking, owner_type: u32, node: u32) {
+  if not fault_here(&c, node) { return }
+  let mod_name = c.text(c.row(owner_type).is.name)
+  let at = if node != 0 then Telling.span(&c.tree, node) else Grammar.Span(0, 0)
+  c.told.book.tell(
+    .N010,
+    at.start,
+    at.end,
+    "Module `{a}` does not export its state\nhelp: Call one of its functions, or add `export state` in `{a}`.\nplaceholder: 0",
+    mod_name,
+    "",
+  )
+}
+
+/// Tells `N010` when a snapshot read names a missing field on an owner module's state.
+export positional fn missing_owner_field(c: &Checking.Checking, owner_id: u32, node: u32) {
+  if not fault_here(&c, node) { return }
+  let mtok = select_member_token(&c, node)
+  let whole = Telling.span(&c.tree, node)
+  let name = Records.selected(&c, node)
+  let inp = c.inputs.get(sat(owner_id - 1)) else Checking.Input()
+  let mod_name = c.text(c.row(inp.type).is.name)
+  let state_key = join_dot(&c, mod_name, "State")
+  let what = c.meaning(c.name(state_key))
+  let stype = if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
+  let list = if stype != 0 then member_list(&c, stype) else ""
+  let b = &c.told.book
+  b.tell(.N010, mtok.start, mtok.end, "State of `{a}` has no field `{b}`", mod_name, name)
+  if list != "" {
+    b.c = list
+    b.more(mtok.start, mtok.end, "\nnote: State fields are {c}.")
+  }
+  b.more(whole.start, whole.end, "\nplaceholder: 0")
 }

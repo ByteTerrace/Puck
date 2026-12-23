@@ -368,8 +368,8 @@ export positional fn asked(c: &Checking.Checking, there: Checking.Found, name: [
     last.writes = false
     if last.gives == .place { return last }
   }
-  if name != "ticks_left" { c.stop(.member_that_there_is, node) }
-  if not c.plays and not c.is_test_run() { c.stop(.field_or_input_in_tick, node) }
+  if name != "ticks_left" { TellNames.missing_script_member(&c, node, name) }
+  if not c.plays and not c.is_test_run() { TellNames.ticks_left_in_function(&c, node) }
   if not c.goes_on() { return Checking.Found() }
   let now = clock(&c)
   let when = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
