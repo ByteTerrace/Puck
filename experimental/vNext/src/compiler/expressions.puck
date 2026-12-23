@@ -14,6 +14,7 @@ import Claims
 import Draft
 import Edited
 import Elses
+import Draws
 import Enums
 import Families
 import Fixed
@@ -160,7 +161,6 @@ const later: [Later] = [
   Later(kind = .Fact, what = .where_clauses),
   Later(kind = .Input, what = .worlds),
   Later(kind = .Script, what = .worlds),
-  Later(kind = .Random, what = .worlds),
   Later(kind = .Entry, what = .worlds),
   Later(kind = .Migrate, what = .worlds),
   Later(kind = .Lineage, what = .worlds),
@@ -1999,6 +1999,11 @@ positional fn native(
       let at = fitted(&c, argument(&c, node, 1), an_address(&c))
       let was = fitted(&c, argument(&c, node, 2), type)
       return Addresses.shared(&c, of.op, type, at, was, fitted(&c, argument(&c, node, 3), type), node)
+    }
+    draw { return Draws.drawn(&c, first, Checking.Found(), node) }
+    draw_at {
+      let index = fitted(&c, argument(&c, node, 1), Draws.index_type(&c, first))
+      return if c.goes_on() then Draws.drawn(&c, first, index, node) else index
     }
     hash {
       if c.count(c.part(node, 1)) > 2 { return never(&c, .as_many_values_as_it_takes, node) }

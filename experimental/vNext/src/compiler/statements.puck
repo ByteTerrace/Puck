@@ -12,6 +12,7 @@ import Checking
 import Claims
 import Copies
 import Draft
+import Draws
 import Edited
 import Elses
 import Enums
@@ -32,6 +33,7 @@ import Pir
 import Places
 import Plays
 import Records
+import Repeats
 import Reports
 import Scripts
 import Operators
@@ -166,6 +168,7 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
       return true
     }
     if local == c.ticks and Leads.is_tick(&c, at) { return true }
+    if Draws.counts(&c, at, local) { return true }
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
     if kind == .Discard and local == c.discarded { return true }
@@ -203,7 +206,7 @@ positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
 // ---- Ways
 
 // Where a way began.
-struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
+struct Way { was: u32 stretch: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
 // stood for there is in [Checking.Checking.ended], from [ended] on.
@@ -211,14 +214,17 @@ struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 }
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
+  let is_stretch = c.draft.region == c.stretch
   let way = Way(
     was = c.draft.open(),
+    stretch = c.stretch,
     mark = c.learned.mark(),
     saved = c.saved.count,
     meanings = c.meanings.count,
     locals = c.locals.count,
     dead = c.dead,
   )
+  c.stretch = if is_stretch then c.draft.region else nowhere
   for local in c.locals.used() { c.kept.push(&c.saved, local.value) }
   return way
 }
@@ -247,6 +253,7 @@ positional fn back(c: &Checking.Checking, way: Way) {
   c.saved.count = min(c.saved.count, way.saved)
   c.forget(way.meanings)
   c.dead = way.dead
+  c.stretch = way.stretch
 }
 
 // Has the local [at] stand for [value].
@@ -2529,6 +2536,9 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
       c.kept.push(&c.args, counter)
     }
     if let known = &c.draft.about.items[counter] { known.counts = true }
+    Repeats.enter(&c, c.args.get(l.params) else nowhere, 0)
+  } else {
+    Repeats.enter(&c, nowhere, l.limit)
   }
   fresh(&c, l.merged)
   l.noted = c.ended.count

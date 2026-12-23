@@ -73,6 +73,10 @@ export enum Reason: u16 {
   division_that_fits = 42
   divisor_other_than_zero = 43
   draw_count = 362
+  draw_from_the_source = 402
+  draw_in_a_block = 408
+  draw_of_a_tick = 403
+  draw_that_may_not_run = 409
   elements_of_other_values = 44
   elements_that_a_constant_can_hold = 45
   elements_that_a_view_can_have = 46
@@ -122,6 +126,8 @@ export enum Reason: u16 {
   in_a_stage = 366
   in_other_places = 72
   index_of_0_or_more = 73
+  index_of_a_timeless_draw = 405
+  index_of_its_own = 407
   index_within_its_view = 74
   input_that_a_test_gives = 401
   isqrt_of_other_values = 75
@@ -202,6 +208,7 @@ export enum Reason: u16 {
   one_thing_to_make_room_for = 126
   one_value_without_a_name = 127
   one_variant_that_holds_a_value = 128
+  one_way_to_draw = 406
   open_type_that_stays = 306
   operand_without_a_value = 129
   operands_of_one_type = 130
@@ -242,6 +249,7 @@ export enum Reason: u16 {
   snapshot_type = 369
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
+  source_of_the_module = 404
   stack_of_begun_values = 156
   stack_of_other_values = 157
   stage_binding = 363
@@ -422,6 +430,10 @@ const rows: [Row] = [
   (.division_that_fits, "not proved: a division that fits", true),
   (.divisor_other_than_zero, "not proved: a divisor other than zero", true),
   (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
+  (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
+  (.draw_in_a_block, "a random draw in a block that is handed over", false),
+  (.draw_of_a_tick, "not proved: a random draw in `begin`, `tick` or a script", true),
+  (.draw_that_may_not_run, "`next_random` in a part of an expression that may not run", false),
   (.elements_of_other_values, "elements of other values", false),
   (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
   (.elements_that_a_view_can_have, "not proved: as many elements as a view can have", true),
@@ -475,6 +487,8 @@ const rows: [Row] = [
   (.in_a_stage, "not proved: a shader stage around this expression", true),
   (.in_other_places, "`&` in other places", false),
   (.index_of_0_or_more, "not proved: an index of 0 or more", true),
+  (.index_of_a_timeless_draw, "not proved: an index for a draw from a timeless source", true),
+  (.index_of_its_own, "not proved: an index of its own for each random draw", true),
   (.index_within_its_view, "not proved: an index within its view", true),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
   (.isqrt_of_other_values, "`isqrt` of other values", false),
@@ -559,6 +573,7 @@ const rows: [Row] = [
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
   (.one_value_without_a_name, "not proved: one value without a name", true),
   (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
+  (.one_way_to_draw, "not proved: one of `next_random` and `random_at` for all draws from a source", true),
   (.open_type_that_stays, "not proved: an open type that a call of itself hands on as it is", true),
   (.operand_without_a_value, "an operand without a value", false),
   (.operands_of_one_type, "not proved: operands of one type", true),
@@ -603,6 +618,7 @@ const rows: [Row] = [
   (.snapshot_type, "the type or place of a shader read", false),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
+  (.source_of_the_module, "not proved: a random source of the module", true),
   (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
   (.stack_of_other_values, "`stack` of other values", false),
   (.stage_binding, "not proved: vertex and instance indices, vertex position and fragment colour", true),
