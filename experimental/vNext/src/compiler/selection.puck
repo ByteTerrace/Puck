@@ -3072,6 +3072,13 @@ positional fn share_of(step: Pir.Step) -> u32 {
   return u32(clamp(mean - 65536, 0, 65536) << 15)
 }
 
+// The mean turns of a loop with 16 fractional bits, or [Operations.unknown].
+positional fn turns_of(step: Pir.Step) -> u32 {
+  let mean = raw(step.mean)
+  if mean <= 0 { return Operations.unknown }
+  return u32(clamp(mean - 65536, 0, 0xFFFFFFFE))
+}
+
 // An arm of an `if` that hands on [results].
 positional fn arm(s: &Work, m: &Pir.Module, region: u32, results: [Operations.Operand]) {
   s.region(&m, region)
@@ -3189,6 +3196,7 @@ positional fn loop_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
     let row = Operations.Operation(
       turns = if turns == 0 then greatest(u64) else turns,
       number = wrap(i32(round.head)),
+      share = turns_of(step),
       traits = if nests then .none else .loops,
     )
     s.add(row, [], [])
