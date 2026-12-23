@@ -167,7 +167,7 @@ export positional fn choice(
   answers: Pir.Answers,
 ) -> Checking.Found {
   let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
-  if draws
+  if draws or c.witness
       or spare == 0
       or Records.is_by_length(&c, a.type)
       or not Records.is_early(&c, a)

@@ -80,7 +80,10 @@ positional fn row(c: &Checking.Checking, first: u32, what: [u8]) -> Pir.Step {
 
 // Above the operations of Pir.Op. A proof has no result of its own. A negative number on a mark keeps its place
 // through a tentative expression, so withdrawing the expression takes its proofs back too.
-export enum Proof: u8 { stored = 201 guard = 202 sum = 203 difference = 204 order = 205 index = 206 turns = 207 }
+export enum Proof: u8 {
+  stored = 201 guard = 202 sum = 203 difference = 204 order = 205 index = 206 turns = 207
+  continues = 208 present = 209
+}
 
 positional fn mark(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: Bounds.Range) {
   let d = &c.draft
@@ -108,14 +111,14 @@ export positional fn after_turns(c: &Checking.Checking, v: u32, range: Bounds.Ra
 }
 
 /// The range on the way that continues, just before it yields its value.
-export positional fn join(c: &Checking.Checking, region: u32, v: u32, range: Bounds.Range) {
+export positional fn join(c: &Checking.Checking, region: u32, v: u32, left: u32, range: Bounds.Range) {
   let code = &c.draft.code
   let kind = code.type(v).kind
-  if c.tries or not kind.is_integer() and not kind.is_fixed() { return }
+  if c.tries or (not kind.is_integer() and not kind.is_fixed()) { return }
   let last = code.ends(region).last
   let was = c.draft.region
   c.draft.region = region
-  mark(&c, .guard, v, nowhere, range)
+  mark(&c, .continues, v, left, range)
   let made = code.ends(region).last
   code.move(made, last)
   c.draft.region = was
@@ -155,7 +158,8 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
   word(&c, d.site(at))
   let known = d.known(made)
   let actual = if op == .wrap and known.fits then Pir.Op.convert else op
-  word(&c, if at == nowhere then u8(Pir.Op.constant) else u8(actual))
+  let present = known.present != nowhere and (at == nowhere or op == .call or op == .branch)
+  word(&c, if present then u8(Proof.present) else if at == nowhere then u8(Pir.Op.constant) else u8(actual))
   word(&c, u8(step.mode))
   type_of(&c, made)
   if known.words > Limbs.words {
@@ -167,13 +171,13 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
     // At the end of the walk an early return can have left us in only one arm. Its refinements apply at
     // the uses in that arm, not at the definition or the entry of the function.
     let changed = c.original[made] else 0
-    let was = c.learned.changed.get(sat(changed - 1))
     var range = known.range
-    if changed > 0 { if let one = was { range = one.range } }
+    if changed > 0 { if let one = c.learned.changed.get(changed - 1) { range = one.range } }
     limits(&c, range)
   }
   let start = c.args.count
   c.kept.push(&c.args, made)
+  if present { c.kept.push(&c.args, known.present) }
   if at != nowhere and (op == .nothing or op.within(.add, .greatest) or op == .shift_left or op == .shift_right
       or op == .negate or op == .absolute or op.within(.convert, .wrap)) {
     for v in code.reads(at) { c.kept.push(&c.args, v) }
@@ -234,7 +238,7 @@ export positional fn write(c: &Checking.Checking) {
   c.original = c.draft.code.room.zeros(c.draft.about.count)
   for k in 0..c.learned.changed.count {
     let one = c.learned.changed.get(k) else { return }
-    if let first = &c.original[one.value] { if first == 0 { first = k + 1 } }
+    if (c.original[one.value] else 1) == 0 { c.original[one.value] = k + 1 else { return } }
   }
   body(&c, 0)
   for one in c.blocks.used() { if one.region != nowhere { body(&c, one.region) } }

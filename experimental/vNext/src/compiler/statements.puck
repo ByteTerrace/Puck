@@ -233,7 +233,7 @@ struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 de
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
 // stood for there is in [Checking.Checking.ended], from [ended] on.
-struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 }
+struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 left: u32 = nowhere }
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
@@ -262,6 +262,7 @@ positional fn finish(c: &Checking.Checking, way: Way, merged: Pir.Span) -> Went 
     c.kept.push(&c.ended, end)
   }
   let went = Went(
+    left = if c.witness and c.leaves then (c.locals.get(c.left) else Checking.Local()).value else nowhere,
     region = c.draft.shut(way.was),
     kept = c.learned.leave(&c.draft, way.mark),
     dead = c.dead,
@@ -313,13 +314,12 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
     let range = if yes.dead then b else if no.dead then a else a.join(b)
     set(&c, at, c.draft.value(c.draft.code.type(local.value), range, local.label))
     let value = (c.locals.get(at) else local).value
-    if c.witness and (yes.dead or no.dead) {
+    let hidden = (c.leaves and at == c.left) or is_result(&c, at)
+    if c.witness and (yes.dead or no.dead or hidden or c.leaves) {
       // The other way leaves. Its slot can still hold a zero, or a code such as return or break.
       if let known = &c.draft.about.items[value] { known.partial = true }
-      if not yes.dead or not no.dead {
-        let live = if yes.dead then no else yes
-        Witnesses.join(&c, live.region, ended(&c, live, k).value, range)
-      }
+      if not hidden and not yes.dead { Witnesses.join(&c, yes.region, ended(&c, yes, k).value, yes.left, range) }
+      if not hidden and not no.dead { Witnesses.join(&c, no.region, ended(&c, no, k).value, no.left, range) }
     }
     c.kept.push(&c.args, value)
     if c.tries {

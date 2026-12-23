@@ -14,7 +14,7 @@ sealed class StepWitness {
     enum Op {
         Formula, Constant, Add, Subtract, Multiply, Divide, Remainder, Min, Max, Left = 12, Right, Negate = 30, Abs,
         Equal = 45, Unequal, Less, AtMost, Greater, AtLeast, Convert = 64, Round, Floor, Narrow, Wrap,
-        Stored = 201, Guard, Sum, Difference, Order, Index, Turns,
+        Stored = 201, Guard, Sum, Difference, Order, Index, Turns, Continues, Present,
     }
     enum Form { Number, Read, Add, Subtract, Multiply, Negate, Abs, Min, Max, Select, Lanes }
     enum Rounding { Nearest, Floor, Root }
@@ -184,6 +184,12 @@ sealed class StepWitness {
             if (at != given.Length) throw new LawFailure($"node {site} expected {at} arguments and got {given.Length}");
             for (var i = 0; i < made.Length; i++) {
                 BigInteger Arg(int n) => n < args.Length ? args[n][i % args[n].Length] : 0;
+                if (op is Op.Present or Op.Continues) {
+                    // A view uses the reserved length -1 instead of a separate present bit.
+                    var absent = op == Op.Continues ? !Arg(0).IsZero : inputs[0] == Kind.Bool ? Arg(0).IsZero : Arg(0) == ulong.MaxValue;
+                    if (!absent) Check(w, limits, made[i]);
+                    continue;
+                }
                 if (op >= Op.Stored) {
                     Check(w, limits, op == Op.Sum ? made[i] + Arg(0) : made[i] - Arg(0));
                     continue;
