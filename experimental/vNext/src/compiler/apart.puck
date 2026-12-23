@@ -74,7 +74,8 @@ export struct Summary {
   strange: bool = false
   keeps: bool = false              /// Whether it may leave an address that it was handed in memory.
   touches: Pir.Span = Pir.Span()   /// In [Loop.touches].
-  gives: Pir.Span = Pir.Span()     /// The parameter in whose buffer each result lies, in [Loop.gives], or [Pir.nowhere].
+  /// The parameter in whose buffer each result lies, in [Loop.gives], or [Pir.nowhere].
+  gives: Pir.Span = Pir.Span()
 }
 
 /// Two spans that must not overlap over all turns.

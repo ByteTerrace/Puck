@@ -77,9 +77,9 @@ positional fn module_of(s: &Sessions.Session, world: u32, key: [u8]) -> u32 {
   return greatest(u32)
 }
 
-/// Says a table of all reports in [log] of what was drawn last: for each pass the middle of the reports' middles, that of
-/// their means, the least and the greatest mean, and the longest time of all. The first report is left out if there are
-/// others, as the card has not reached its clock by then.
+/// Says a table of all reports in [log] of what was drawn last: for each pass the middle of the reports' middles, that
+/// of their means, the least and the greatest mean, and the longest time of all. The first report is left out if there
+/// are others, as the card has not reached its clock by then.
 export positional fn say(m: &Shell.Shell, log: [u8], known: [Known]) {
   let all = stack(Lists.List(Time))
   let schemas = stack(Lists.List(Shell.Path))

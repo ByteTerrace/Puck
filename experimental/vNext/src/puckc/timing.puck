@@ -32,14 +32,14 @@ const edits: [Edit] = [
     "std",
     "/src/std/physics/segments.puck",
     "return a.p * b.q > b.p * a.q",
-    "return a.p * b.q >= b.p * a.q",
+    "return a.p * b.q >= b.p * a.q"
   ),
   (
     "edit-tick",
     "slice",
     "/worlds/slice/slice.puck",
     "pos = clamp(pos + vel, (-1, -1), (1, 1))",
-    "pos = clamp(pos + vel, (-1, -1), (1, 0.5))",
+    "pos = clamp(pos + vel, (-1, -1), (1, 0.5))"
   ),
   ("edit-line", "nightshift", "/worlds/nightshift/moths.puck", "inertia = 0.4,", "inertia = 0.41,"),
   (
@@ -47,14 +47,14 @@ const edits: [Edit] = [
     "nightshift",
     "/worlds/nightshift/greenhouse.puck",
     "export const radius = 0.3",
-    "export const radius = 0.31",
+    "export const radius = 0.31"
   ),
   (
     "edit-sentence",
     "node",
     "/src/std/contracts/presentslots.puck",
     "-> u64 in 0..=greatest(u32) + 7 {",
-    "-> u64 in 0..=greatest(u32) + 8 {",
+    "-> u64 in 0..=greatest(u32) + 8 {"
   )
 ]
 
@@ -80,7 +80,11 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let home = Workspace.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "times needs the checkout, of which it builds the programs", second = "", third = "")
+    return Workspace.refuse(
+      first = "times needs the checkout, of which it builds the programs",
+      second = "",
+      third = "",
+    )
   }
   let file = m.joined(home, "/spec/times.txt")
   let board = m.read(file) else ""
@@ -89,7 +93,10 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   put_number(&m, &written, runs)
   m.room.push_all(&written, " builds with nothing kept from before, then with what that build kept\n")
   m.room.push_all(&written, "# a line is slower if one of its numbers is more than half as large again and 5 ms more\n")
-  m.room.push_all(&written, "# each edit-... is the program before the edit, then the program with it and what was kept before\n")
+  m.room.push_all(
+    &written,
+    "# each edit-... is the program before the edit, then the program with it and what was kept before\n",
+  )
   let jobs = stack(Lists.List(Job))
   list_jobs(&m, home, &jobs)
   var slower: u32 = 0
@@ -233,10 +240,7 @@ positional fn build(m: &Shell.Shell, job: Job, second: bool, out: [u8], to: &[u6
   b.close()
   s.close()
   let spans = stack([
-    read - min(begun, read),
-    checked - min(read, checked),
-    made - min(checked, made),
-    composed - min(made, composed),
+    read - min(begun, read), checked - min(read, checked), made - min(checked, made), composed - min(made, composed),
     composed - min(begun, composed)
   ])
   for k in 0..length(spans) {
@@ -270,7 +274,8 @@ positional fn find(board: [u8], name: [u8], stage: [u8], to: &[u64; 2]) -> bool 
       let word = stack(Texts.Cursor)
       word.rest = word_of(&line)
       let whole_ones = word.read_until('.') else { return false }
-      to[k] = sat(sat((Texts.parse_u64(text = whole_ones) else 0) * 1000) + sat((Texts.parse_u64(text = word.rest) else 0) * 100))
+      to[k] = sat(sat((Texts.parse_u64(text = whole_ones) else 0) * 1000)
+          + sat((Texts.parse_u64(text = word.rest) else 0) * 100))
     }
     return true
   }

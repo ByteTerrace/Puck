@@ -9,8 +9,7 @@ import Workspace
 
 // Ten minutes at 60 ticks a second.
 const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
-const head: [u8] =
-  "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n"
+const head: [u8] = "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n"
 
 /// `puckc states`.
 export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {

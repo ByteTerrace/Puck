@@ -494,13 +494,7 @@ positional fn counted(c: &Edited.Code, l: &Apart.Loop, at: u32, slots: [Edited.S
     let compared = c.read_at(test, 0)
     let end = c.read_at(test, 1)
     if (compared != given and compared != slot.param) or l.is_inside(&c, end) { continue }
-    return Counting(
-      counter = k,
-      start = slot.start,
-      end = end,
-      inclusive = compared == slot.param,
-      test = goes,
-    )
+    return Counting(counter = k, start = slot.start, end = end, inclusive = compared == slot.param, test = goes)
   }
   return none
 }
@@ -549,8 +543,7 @@ positional fn taken(
   let carries = x.carries
   // The loop's own number stays below its limit in every turn. A count beside it may be proved to stay in its range only
   // because an earlier turn would have left.
-  if x.leaves
-      and any(for k in 0..length(carries) {
+  if x.leaves and any(for k in 0..length(carries) {
         carries[k].way == .counts and carries[k].step != 0 and k != steps.counter
       }) {
     return Answer(why = "a step can leave it, and a value counts on beside the number of the step")
@@ -581,7 +574,9 @@ positional fn taken(
   let summing: &[bool] = c.room.zeros(c.values.count)
   for v in l.summing.used() { summing[v] = true else { break } }
   if x.leaves and not is_unread(&c, &l, &w, &x, accesses) {
-    return Answer(why = "a step can leave the loop, and what the steps after it write can still be read. Write into a `stack` buffer, and copy that after the loop")
+    return Answer(
+      why = "a step can leave the loop, and what the steps after it write can still be read. Write into a `stack` buffer, and copy that after the loop",
+    )
   }
   lay_out(&c, &x)
   let text = stack(Lists.List(u8))
@@ -608,7 +603,8 @@ positional fn lay_out(c: &Edited.Code, x: &Split) {
   }
   for at in c.order(x.body) { c.room.push_all(&read, c.reads(at)) }
   for k in 0..length(slots) {
-    if (carries[k] else Apart.Carry(way = .gathers, step = 0, op = .nothing, chooses = false, lanes = 0)).way != .gathers {
+    if (carries[k]
+        else Apart.Carry(way = .gathers, step = 0, op = .nothing, chooses = false, lanes = 0)).way != .gathers {
       c.room.push(&read, slots[k].start)
     }
   }
@@ -727,7 +723,7 @@ positional fn buffer_of(c: &Edited.Code, l: &Apart.Loop, w: &Work, value: u32) -
   return w.buffers.count
 }
 
-// Makes the function [name] that runs the turns of a range: of the context, the first turn, the one behind the last, and
+// Makes the function [name] that runs the turns of a range: of the context, the first turn, the one after the last, and
 // the place that it gathers in. It returns the turn that left the loop, or the one behind the last.
 positional fn put_steps(
   c: &Edited.Code,
@@ -884,14 +880,7 @@ positional fn put_steps(
 
 // Puts a branch in the place of the loop: one side runs its turns in ranges, and the other has the loop as it was, for
 // one that turns out to have few turns, or that may touch the same bytes twice. Returns the branch.
-positional fn in_place(
-  c: &Edited.Code,
-  w: &Work,
-  x: &Split,
-  meetings: [Apart.Meeting],
-  name: u32,
-  grain: u32,
-) -> u32 {
+positional fn in_place(c: &Edited.Code, w: &Work, x: &Split, meetings: [Apart.Meeting], name: u32, grain: u32) -> u32 {
   c.begin()
   let front = c.region(x.at)
   let steps = x.steps
@@ -1055,7 +1044,9 @@ positional fn put_ends(c: &Edited.Code, w: &Work, x: &Split, context: u32, all: 
       continue
     }
     if way == .gathers {
-      for n in 0..x.sums.count { if (x.sums.get(n) else Held(value = nowhere, at = 0)).value == k { c.room.push(&ends, sums[n] else nowhere) } }
+      for n in 0..x.sums.count {
+        if (x.sums.get(n) else Held(value = nowhere, at = 0)).value == k { c.room.push(&ends, sums[n] else nowhere) }
+      }
       continue
     }
     for one in x.lasts.used() {
@@ -1148,16 +1139,13 @@ positional fn truth_of(c: &Edited.Code, value: u32) -> bool? {
 }
 
 // Whether a step in [region], or in one within, reads what the turns wrote, as far as that is known in this turn.
-positional fn touches_in(c: &Edited.Code, w: &Work, region: u32, left: u32 in 0..=deepest) -> bool depth deepest + 1 bound nowhere {
+positional fn touches_in(c: &Edited.Code, w: &Work, region: u32, left: u32 in 0..=deepest) -> bool depth deepest
+    + 1 bound nowhere {
   return touches_from(&c, &w, c.ends(region).first, left)
 }
 
-positional fn touches_from(
-  c: &Edited.Code,
-  w: &Work,
-  first: u32,
-  left: u32 in 0..=deepest,
-) -> bool depth deepest + 1 bound nowhere {
+positional fn touches_from(c: &Edited.Code, w: &Work, first: u32, left: u32 in 0..=deepest) -> bool depth deepest
+    + 1 bound nowhere {
   var at = first
   while at != nowhere bound nowhere {
     let step = c.step(at)

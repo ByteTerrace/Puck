@@ -19,7 +19,7 @@ const parts: [[u8]] = [
   "/src/stub/cas.puck",
   "/src/stub/installs.puck",
   "/src/stub/terminal.puck",
-  "/src/stub/test-root"
+  "/src/stub/test-root",
 ]
 
 /// `puckc hashes`.
@@ -30,7 +30,11 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let home = Workspace.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "hashes needs the checkout, of which it links the compiler", second = "", third = "")
+    return Workspace.refuse(
+      first = "hashes needs the checkout, of which it links the compiler",
+      second = "",
+      third = "",
+    )
   }
   let was = m.system.secret
   let folders = stack([Shell.Path; 2])
