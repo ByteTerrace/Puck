@@ -1,0 +1,6 @@
+// edits mend it
+module Roots
+// says R014 placeholder "negative"
+fn below(x: fixed64 in -4..=-1) -> fixed64 { return sqrt(x) }
+// says R014 placeholder "lane"
+fn pair(x: fixed64x2) -> fixed64x2 { return sqrt(x) }

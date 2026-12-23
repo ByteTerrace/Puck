@@ -2353,7 +2353,7 @@ positional fn native(
       return Shading.math(&c, of.op, args[0..count], want, node)
     }
     square {
-      let a = expression(&c, first, want)
+      let a = laned(&c, first, want)
       return Lanes.closed(&c, Natives.rooted(&c, Lanes.opened(&c, a), want, node))
     }
     direction { return Lanewise.direction(&c, laned(&c, first, Checking.Want()), node) }
