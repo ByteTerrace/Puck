@@ -360,6 +360,10 @@ export positional fn reach(of: Pace, by: Bounds.Range) -> Bounds.Range {
 /// That the assignment that is checked adds what lies in [by] to the field [spot].
 export struct Step { spot: Learned.Spot = Learned.Spot() by: Bounds.Range = Bounds.Range() }
 
+/// The place in memory that the assignment which is checked writes to, if a call in it says which: the node of its
+/// name.
+export struct Aim { node: u32 = Pir.nowhere found: Found = Found() }
+
 /// A parameter of a function.
 export struct Param {
   name: u32 = 0
@@ -784,6 +788,7 @@ export struct Checking {
   turn: Turn
   paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
   step: Step
+  aim: Aim
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
   waiting: u32

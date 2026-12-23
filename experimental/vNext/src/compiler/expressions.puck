@@ -4150,6 +4150,7 @@ positional fn read(c: &Checking.Checking, place: Checking.Found, from: u32) -> C
 
 // A member of what stands before the point, or a variant of the enum that is named there.
 positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  if node == c.aim.node { return c.aim.found }
   let base = c.part(node, 0)
   if c.meant(node).means != .nothing { return named(&c, node, Checking.Want()) }
   let what = c.meant(base)
@@ -4221,6 +4222,15 @@ positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32, node:
 /// What [node] gives, or the place in memory that it names.
 export positional fn located(c: &Checking.Checking, node: u32) -> Checking.Found {
   return located_for(&c, node, Checking.Want(several = true))
+}
+
+/// The place [node] that an assignment writes to. In `x[next()] += 1` the sum reads it as well, and the call runs once.
+export positional fn aimed(c: &Checking.Checking, node: u32) -> Checking.Found {
+  c.aim = Checking.Aim()
+  let found = located(&c, node)
+  let calls = found.gives == .place and any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Invoke })
+  if calls { c.aim = Checking.Aim(node = node, found = found) }
+  return found
 }
 
 // The same where a place asks for it that has a type.
@@ -4538,6 +4548,7 @@ positional fn subscripts(c: &Checking.Checking, table: u32, node: u32) -> Checki
 
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if node == c.aim.node { return c.aim.found }
   if Peopled.is_named(&c, node) { return of_people(&c, node, false) }
   if c.kind(c.first(node)) == .Name and Shading.stage(&c) != .none {
     let what = c.meant(c.first(node))
