@@ -1,0 +1,7 @@
+/// Two functions have one name only where the second is for `float32` and the first is not.
+module FloatsFirst
+
+fn half(x: float32) -> float32 { return x * 0.5 }
+
+// says N002 placeholder
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }

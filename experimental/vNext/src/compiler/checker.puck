@@ -489,6 +489,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let text = c.word(node, from + (if is_positional then 2 else 1))
   let name = c.name(text)
   if kind == .Function and (text == "tick" or text == "migrate") { c.stop(.name_of_its_own, node) }
+  if kind == .Function and Versions.second(&c, name, node, is_exported, is_positional) { return }
   if not is_new(&c, node, text) { return }
   if kind == .Struct and Families.is_one(&c, node) {
     Families.declare(&c, name, node, is_exported, is_positional)
@@ -507,7 +508,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
       outside = "",
     )
     if Versions.is_one(&c, node) {
-      Versions.declare(&c, name, node, is_exported, is_positional)
+      Versions.declare(&c, name, node, is_exported, is_positional, nowhere)
     } else {
       c.mean(name, .function, c.kept.put(&c.functions, own))
     }
@@ -543,11 +544,8 @@ positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
 
 // Whether nothing else that the module declares has the name [text], which the item [node] gives.
 positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
-  let what = c.meaning(c.name(text)).means
   let is_so = c.is_unsaid(c.name(text)) and text != Hosts.digest_name
-  // One of two functions of a name can be for shaders.
-  let is_twin = what == .function and c.kind(node) == .Function
-  if not is_so { c.stop(if is_twin then .shaders else .name_of_its_own, node) }
+  if not is_so { c.stop(.name_of_its_own, node) }
   return is_so
 }
 

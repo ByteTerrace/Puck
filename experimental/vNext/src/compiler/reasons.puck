@@ -161,6 +161,7 @@ export enum Reason: u16 {
   name_that_can_be_assigned_to = 110
   name_that_the_module_shows = 111
   names_of_other_things = 112
+  names_of_the_function_before = 436
   nearer_call = 113
   needless_way_out_of_a_loop = 114
   no_room = 115
@@ -319,6 +320,7 @@ export enum Reason: u16 {
 positional struct Row { why: Reason words: [u8] proves: bool }
 
 const rows: [Row] = [
+  (.names_of_the_function_before, "not proved: the names of parameters of the function before", true),
   (.none, "", false),
   (.abs_in_a_wider_type, "`abs` in a wider type", false),
   (.addresses_of_such_functions, "addresses of such functions", false),

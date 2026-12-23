@@ -1,0 +1,8 @@
+/// There is no third one.
+module Three
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+
+// says N002 placeholder
+fn half(x: float32x2) -> float32x2 { return x * 0.5 }
