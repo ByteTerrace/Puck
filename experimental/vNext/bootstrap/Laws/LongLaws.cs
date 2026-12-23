@@ -174,9 +174,14 @@ static class LongLaws {
 
             """;
         string Of(string text) => Regex.Replace(text.ReplaceLineEndings("\n"), @"\bT\b", t.Name);
-        var made = new Session().Compile([new Source("far.puck", Of(Far)), new Source("near.puck", Of(Near))], true);
-        Assert.True(made.Succeeded, $"`{t.Name}` does not cross between modules: {string.Join('\n', made.All.Take(4))}");
-        Assert.True(new Trials().Try(made).FirstOrDefault() is not { } wrong, $"{new Trials().Try(made).FirstOrDefault()}");
+        Source[] sources = [new("far.puck", Of(Far)), new("near.puck", Of(Near))];
+        // The world must still compose. The property and register check use Puck's own modules.
+        var world = new Session().Compile(sources, true);
+        Assert.True(world.Succeeded, $"`{t.Name}` does not cross between modules: {string.Join('\n', world.All.Take(4))}");
+        var made = FrontLaws.Modules(sources, tests: true);
+        var near = new Planting.Made(made, "Near", made.Modules["Near"].Pir!);
+        Assert.Equal(1, near.Blocks.Count(), $"property for `{t.Name}` across modules");
+        if (Trials.Failures(made, [near]).FirstOrDefault() is { } wrong) throw new LawFailure(wrong);
         var words = string.Join(',', Enumerable.Repeat("u64", t.Size / sizeof(ulong)));
         Assert.Equal($"fn({words},u64,{words})->{words}", made.Modules["Far"].Interface.Exports.Single(e => e.Name == "less").Signature.Text, $"the registers of `{t.Name}`");
     }

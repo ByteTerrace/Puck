@@ -1,0 +1,284 @@
+/// The claims that the checker makes of numbers, for front/ranges-hold alone. At the place where the number is
+/// available a call hands it to the witness. Its name gives the module and a position in [Checking.Checking.evidence].
+/// This lets ordinary PIR carry the right values through branches, loops, blocks and versions of open functions.
+/// The calls go in before Endings and Wides. A witness needs the original operands even when the code that runs
+/// uses only some of their bits. A number of 256 bits becomes four arguments like any other such number.
+module Witnesses
+import Bounds
+import Checking
+import Draft
+import Kinds
+import Limbs
+import Longs
+import Pir
+import Planning
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+positional fn word(c: &Checking.Checking, x: u64) { c.kept.push(&c.evidence, x) }
+
+positional fn wide(c: &Checking.Checking, x: i256) {
+  for k in 0..Limbs.words { word(&c, Limbs.word_of(x, k)) }
+}
+
+positional fn limits(c: &Checking.Checking, range: Bounds.Range) {
+  word(&c, Limbs.words)
+  wide(&c, range.low)
+  wide(&c, range.high)
+  word(&c, if range.nonzero then 1 else 0)
+  word(&c, if range.ends then 1 else 0)
+}
+
+// The low byte names the kind. Beyond 256 bits the next gives the number of words.
+positional fn type_of(c: &Checking.Checking, made: u32) {
+  let count = c.draft.known(made).words
+  word(&c, u64(u8(c.draft.code.type(made).kind)) | (u64(count) << 8))
+}
+
+// A node followed by its parts in the order in which Planning.reads hands over their operands. Its low and high
+// count in steps of over / under. The witness works out the number itself before asking how many steps it is.
+positional fn part(c: &Checking.Checking, at: u32) {
+  let p = &c.plans
+  p.waits.count = 0
+  if at != 0 { c.kept.push(&p.waits, Planning.Wait(node = at, at = 0)) }
+  while p.waits.count > 0 bound nowhere {
+    let one = p.waits.pop() else { break }
+    let f = p.node(one.node)
+    word(&c, u8(f.op))
+    word(&c, f.count)
+    word(&c, f.lanes)
+    wide(&c, f.step.over)
+    wide(&c, f.step.under)
+    limits(&c, Bounds.Range(low = f.low, high = f.high, nonzero = f.nonzero))
+    for k in 0..f.count {
+      c.kept.push(&p.waits, Planning.Wait(node = Planning.part(f, sat(f.count - 1 - k)), at = 0))
+    }
+  }
+}
+
+positional fn formula(c: &Checking.Checking, end: Planning.End) {
+  word(&c, u8(end.op))
+  word(&c, u8(end.how))
+  word(&c, u8(end.mode))
+  word(&c, if end.by != 0 then 1 else 0)
+  part(&c, end.f)
+  part(&c, end.by)
+  part(&c, end.other)
+}
+
+positional fn row(c: &Checking.Checking, first: u32, what: [u8]) -> Pir.Step {
+  let home = Pir.text(of = &c.module, symbol = c.module.name)
+  let name = stack(Texts.Writer)
+  // Ten decimal places hold a u32.
+  name.to = c.kept.zeros(length(home) + length(what) + 10)
+  name.write(home)
+  name.write(what)
+  name.write_u64(first)
+  return Pir.Step(op = .call, symbol = c.symbol(c.name(name.written() else "")))
+}
+
+// Above the operations of Pir.Op. A proof has no result of its own. A negative number on a mark keeps its place
+// through a tentative expression, so withdrawing the expression takes its proofs back too.
+export enum Proof: u8 {
+  stored = 201 guard = 202 sum = 203 difference = 204 order = 205 index = 206 turns = 207
+  continues = 208 present = 209 linear = 210
+}
+
+/// A function, struct or state requires that the weighted sum of the names and the constant be at most zero.
+/// Keep the original coefficients. Substituting a range that the checker thinks exact could conceal its mistake.
+export positional fn fact(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found], there: u32) {
+  if c.tries or not c.goes_on() { return }
+  let first = c.evidence.count
+  let from = c.args.count
+  word(&c, c.draft.standing())
+  word(&c, u8(Proof.linear))
+  word(&c, if there == nowhere then 0 else 1)
+  wide(&c, one.plus)
+  if there != nowhere { c.kept.push(&c.args, there) }
+  for nth in 0..Checking.most_claimed {
+    let name = Checking.claimed(one, nth)
+    if name.times == 0 { continue }
+    let a = values[nth] else { return }
+    wide(&c, name.times)
+    if a.gives == .number {
+      word(&c, 0)
+      wide(&c, a.range.low)
+    } else {
+      var v = a.value
+      if a.observed != nowhere {
+        let row = Pir.Step(op = .load, number = a.offset)
+        v = c.draft.put(row, [a.observed], Pir.single(kind = a.kind), Bounds.full(a.kind), c.labels.t)
+      }
+      type_of(&c, v)
+      c.kept.push(&c.args, v)
+    }
+  }
+  wide(&c, 0)
+  c.draft.end(c.draft.region, Pir.Step(number = -1 - i64(first)), Checking.args_of(&c, from, c.args.count))
+  c.args.count = min(c.args.count, from)
+}
+
+positional fn mark(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: Bounds.Range) {
+  let d = &c.draft
+  let first = c.evidence.count
+  word(&c, d.standing())
+  word(&c, u8(proof))
+  word(&c, 0)
+  type_of(&c, a)
+  limits(&c, range)
+  word(&c, if b == nowhere then 0 else 1)
+  if b != nowhere { type_of(&c, b) }
+  let step = Pir.Step(number = -1 - i64(first))
+  if b == nowhere { d.end(d.region, step, [a]) } else { d.end(d.region, step, [a, b]) }
+}
+
+/// The limits of a place, or those that a guard proved at this use.
+export positional fn within(c: &Checking.Checking, proof: Proof, a: Checking.Found, range: Bounds.Range) {
+  if not c.witness or c.tries or not c.goes_on() or a.gives != .value { return }
+  if a.kind.is_integer() or a.kind.is_fixed() { mark(&c, proof, a.value, nowhere, range) }
+}
+
+/// What a loop proves of a variable by how much each turn changes it.
+export positional fn after_turns(c: &Checking.Checking, v: u32, range: Bounds.Range) {
+  if not c.tries and not c.draft.known(v).partial { mark(&c, .turns, v, nowhere, range) }
+}
+
+/// The range on the way that continues, just before it yields its value.
+export positional fn join(c: &Checking.Checking, region: u32, v: u32, left: u32, range: Bounds.Range) {
+  let code = &c.draft.code
+  let kind = code.type(v).kind
+  if c.tries or (not kind.is_integer() and not kind.is_fixed()) { return }
+  let last = code.ends(region).last
+  let was = c.draft.region
+  c.draft.region = region
+  mark(&c, .continues, v, left, range)
+  let made = code.ends(region).last
+  code.move(made, last)
+  c.draft.region = was
+}
+
+/// The bounds of the exact sum or difference, before applying any mode.
+export positional fn pair(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: Bounds.Range) {
+  if not c.witness or c.tries or not c.goes_on() or range == Bounds.any { return }
+  mark(&c, proof, a, b, range)
+}
+
+/// The fact that a + gap is at most b. One end may be a constant.
+export positional fn order(c: &Checking.Checking, a: Checking.Found, gap: i256, b: Checking.Found) {
+  if not c.witness or c.tries or not c.goes_on() { return }
+  if a.gives == .value and b.gives == .value {
+    mark(&c, .order, a.value, b.value, Bounds.between(least(i256), sat(0 - gap)))
+  } else if a.gives == .value and b.gives == .number {
+    within(&c, .order, a, Bounds.between(least(i256), sat(b.range.low - gap)))
+  } else if a.gives == .number and b.gives == .value {
+    within(&c, .order, b, Bounds.between(sat(a.range.low + gap), greatest(i256)))
+  }
+}
+
+// The first words of every claim give its site, operation, mode, kind and range. The result comes first in the
+// call. Where one operation can lose bits the operands follow, with their original kinds beside the claim.
+positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
+  let d = &c.draft
+  let code = &d.code
+  let kind = code.type(made).kind
+  let step = code.step(at)
+  let op = step.op
+  if d.known(made).partial { return }
+  if not kind.is_integer() and not kind.is_fixed() and not (at != nowhere and op == .nothing and kind == .bool) {
+    return
+  }
+  let first = c.evidence.count
+  word(&c, d.site(at))
+  let known = d.known(made)
+  let actual = if op == .wrap and known.fits then Pir.Op.convert else op
+  let present = known.present != nowhere and (at == nowhere or op == .call or op == .branch)
+  word(&c, if present then u8(Proof.present) else if at == nowhere then u8(Pir.Op.constant) else u8(actual))
+  word(&c, u8(step.mode))
+  type_of(&c, made)
+  if known.words > Limbs.words {
+    word(&c, Longs.end_words)
+    for k in 0..2 * Longs.end_words { word(&c, d.ends.items[u64(known.far) + k] else 0) }
+    word(&c, 0)
+    word(&c, 1)
+  } else {
+    // At the end of the walk an early return can have left us in only one arm. Its refinements apply at
+    // the uses in that arm, not at the definition or the entry of the function.
+    let changed = c.original[made] else 0
+    var range = known.range
+    if changed > 0 { if let one = c.learned.changed.get(changed - 1) { range = one.range } }
+    limits(&c, range)
+  }
+  let start = c.args.count
+  c.kept.push(&c.args, made)
+  if present { c.kept.push(&c.args, known.present) }
+  if at != nowhere and (op == .nothing or op.within(.add, .greatest) or op == .shift_left or op == .shift_right
+      or op == .negate or op == .absolute or op.within(.convert, .wrap)) {
+    for v in code.reads(at) { c.kept.push(&c.args, v) }
+  }
+  word(&c, sat(sat(c.args.count - start) - 1))
+  let end_at = c.args.count
+  c.args.count = min(end_at, sat(start + 1))
+  for k in sat(start + 1)..end_at {
+    let v = c.args.items[k] else { return }
+    let maker = code.maker(v)
+    // A choice in a formula can read values that exist only inside one arm. Hand them over there. The call
+    // that checks the formula itself reads only values available in its own region or parameters.
+    if op == .nothing and maker != nowhere and code.place(maker).region != code.place(at).region {
+      let key = c.evidence.count
+      let _ = d.put_after(maker, row(&c, key, "'read'"), [v], code.no_values())
+      word(&c, (1 << 16) | u64(u8(code.type(v).kind)))
+    } else {
+      type_of(&c, v)
+      c.kept.push(&c.args, v)
+    }
+  }
+  if at != nowhere and op == .nothing {
+    let end = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
+    formula(&c, end)
+  }
+  let values = Checking.args_of(&c, start, c.args.count)
+  if at == nowhere {
+    let _ = code.add(row(&c, first, "'hold'"), values, code.no_values(), before)
+  } else {
+    let _ = d.put_after(at, row(&c, first, "'hold'"), values, code.no_values())
+  }
+  c.args.count = min(c.args.count, start)
+}
+
+positional fn parameters(c: &Checking.Checking, region: u32) {
+  let code = &c.draft.code
+  let before = code.ends(region).first
+  for v in code.params(region) { value(&c, nowhere, before, v) }
+}
+
+positional fn body(c: &Checking.Checking, region: u32) {
+  let code = &c.draft.code
+  parameters(&c, region)
+  for at in code.order(region) {
+    let step = code.step(at)
+    if step.op == .nothing and step.number < 0 {
+      code.become(at, row(&c, sat(u32(-1 - step.number)), "'hold'"), code.reads(at))
+      continue
+    }
+    if step.op == .loop { parameters(&c, step.region) }
+    let before = code.place(at).after
+    for v in code.gives(at) { value(&c, at, before, v) }
+  }
+}
+
+/// Puts the claims of this function behind the steps that give the values.
+export positional fn write(c: &Checking.Checking) {
+  c.original = c.draft.code.room.zeros(c.draft.about.count)
+  for k in 0..c.learned.changed.count {
+    let one = c.learned.changed.get(k) else { return }
+    if (c.original[one.value] else 1) == 0 { c.original[one.value] = k + 1 else { return } }
+  }
+  body(&c, 0)
+  for one in c.blocks.used() { if one.region != nowhere { body(&c, one.region) } }
+  // A larger formula has taken the place of a choice. Its arms stay separate until Endings joins them.
+  for f in c.plans.nodes.used() {
+    if f.yes != 0 { body(&c, f.yes) }
+    if f.no != 0 { body(&c, f.no) }
+  }
+}

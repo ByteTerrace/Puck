@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 public static unsafe partial class Front {
     /// <summary><c>Front.Checked</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks, Signatures, Names, Waits, Starts, Passes; }
+    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks, Signatures, Names, Waits, Starts, Passes, Evidence; }
     /// <summary><c>Checking.Shown</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Shown { public Tree.View Module, Interface; }
@@ -22,6 +22,7 @@ public static unsafe partial class Front {
         Waits = 16,
         Starts = 32,
         Passes = 64,
+        Witness = 128,
     }
 
     /// <summary>A script's declaration offset and the source offsets of its <c>wait</c>/<c>until</c> stands.</summary>
@@ -40,7 +41,8 @@ public static unsafe partial class Front {
         IReadOnlyList<Reference> Names,
         ScriptWait[] Waits,
         (string From, string[] To)[] Starts,
-        PassShape[] Passes);
+        PassShape[] Passes,
+        ulong[] Evidence);
 
     static readonly Lazy<nint> types = new(() => ((delegate* unmanaged<nint, nint>)Entered("types"))(made!.Value.System) is not 0 and var all ? all : throw new OutOfMemoryException("the system gives no memory for types"));
 
@@ -50,7 +52,7 @@ public static unsafe partial class Front {
     /// of those that declare a type in these, and <paramref name="lend"/> gives the text of a module with the functions of others that the constants take, and with all that these call.
     /// <c>Marks</c> has for each step, in the order of the text, where in the source the statement begins that it was written for.
     /// <paramref name="interfaces"/> are those that the module can implement.
-    /// <paramref name="asked"/> selects optional outputs (<c>Tests</c>, <c>Signatures</c>, <c>Names</c>, <c>Explained</c>, <c>Waits</c>, <c>Starts</c>).
+    /// <paramref name="asked"/> selects optional outputs (<c>Tests</c>, <c>Signatures</c>, <c>Names</c>, <c>Explained</c>, <c>Waits</c>, <c>Starts</c>, <c>Passes</c>, <c>Witness</c>).
     /// </summary>
     internal static CheckResult Checked(
         Tree tree,
@@ -108,7 +110,8 @@ public static unsafe partial class Front {
                 references,
                 scriptWaits,
                 scriptStarts,
-                passes);
+                passes,
+                !again && (asked & Asked.Witness) != 0 ? to.Evidence.Of<ulong>().ToArray() : []);
             if (!again && said is not null) tree.Tell(said, to.Mistakes, to.Edits, to.Words);
         } finally {
             Close(all);

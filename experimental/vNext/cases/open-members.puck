@@ -1,0 +1,69 @@
+module OpenOptional
+struct Pair { a: T? b: u32 } where T in any
+fn first(p: Pair(u32)) -> u32 { return p.a else p.b }
+example {
+  first(p = Pair(a = 7, b = 2)) == 7
+  first(p = Pair(a = none, b = 2)) == 2
+}
+
+module OpenMembers
+
+struct Window { items: [T] } where T in any
+fn last(w: Window(u32)) -> u32 {
+  if length(w.items) == 0 { return 0 }
+  return w.items[length(w.items) - 1]
+}
+example {
+  last(w = Window(items = stack([4, 6, 9]))) == 9
+}
+
+struct Four { items: [T; 4] } where T in any
+fn replace(row: &Four(T), item: T) where T in any { row.items[3] = item }
+example {
+  let row = stack(Four(u32))
+  row.items[1] = 5
+  replace(row = &row, item = 11)
+  row.items[1] == 5 and row.items[3] == 11
+}
+
+struct Cell { value: T } where T in any
+struct Borrow { items: &[T] } where T in any
+fn set_first(borrow: Borrow(T), item: T) where T in any {
+  if length(borrow.items) > 0 { borrow.items[0] = item }
+}
+example {
+  let row = stack([5u32, 8])
+  set_first(borrow = Borrow(items = row), item = 21)
+  row[0] == 21 and row[1] == 8
+}
+
+fn swap(cell: &Cell(T), next: T) -> T where T in any {
+  let before = cell.value
+  cell.value = next
+  return before
+}
+example {
+  let cell = stack(Cell(value = 9u32))
+  swap(cell = &cell, next = 13) == 9
+  cell.value == 13
+}
+
+positional struct Entry { key: u32 data: T } where T in any
+struct Book { entry: Entry(T) } where T in any
+fn entry(n: i32) -> Book(i32) { return Book(entry = (5, n)) }
+example {
+  let book = entry(n = -3)
+  book.entry.key == 5 and book.entry.data == -3
+}
+
+enum Answer { absent found(Cell(u32)) }
+fn read(cell: Cell(Answer)) -> u32 {
+  match cell.value {
+    absent { return 0 }
+    found(item) { return item.value }
+  }
+}
+example {
+  read(cell = Cell(value = .found(Cell(value = 17)))) == 17
+  read(cell = Cell(value = .absent)) == 0
+}

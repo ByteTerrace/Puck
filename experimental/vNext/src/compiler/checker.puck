@@ -107,6 +107,7 @@ import Versions
 import Texts
 import Types
 import Wides
+import Witnesses
 import Workings
 import Stated
 
@@ -150,12 +151,13 @@ export flags Asked: u32 {
   waits = 16
   starts = 32
   passes = 64
+  witness = 128
 }
 
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
 /// constants take, or nothing before somebody knows of these. [asked] chooses optional outputs (`tests`, `signatures`,
-/// `names`, `explained`, `waits`, `starts`, `passes`). [of] is empty, but for the arena that it lies in, and [tree] and
+/// `names`, `explained`, `waits`, `starts`, `passes`, `witness`). [of] is empty, but for the arena that it lies in, and [tree] and
 /// [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
@@ -178,6 +180,7 @@ export fn check(
   c.chosen = nowhere
   c.span = Checking.Span()
   c.explaining = asked & .explained != .none
+  c.witness = asked & .witness != .none
   // The book grows on the first message. Its memory belongs to the module even after the draft is gone.
   let fits = c.told.book.supply.run(from = &c.kept.arena.source, work = () {
     of.asks = module(&c, lent)
@@ -771,7 +774,13 @@ positional fn settled(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [
   let own = c.constants.get(at) else { return }
   if c.meaning(own.name).means != .constant { return }
   constant(&c, at)
-  if not c.goes_on() and not c.is_unproved() { work_out(&c, at, &w, lent, &to) }
+  if not c.goes_on() and not c.is_unproved() {
+    // These temporary functions run in the checker itself, without a witness.
+    let witness = c.witness
+    c.witness = false
+    work_out(&c, at, &w, lent, &to)
+    c.witness = witness
+  }
   if c.why == .fault {
     let first = c.retell()
     constant(&c, at)
@@ -1169,6 +1178,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.code.set_params(0, params)
   Escapes.note(&c)
   Repeats.check(&c)
+  if c.witness and c.goes_on() { Witnesses.write(&c) }
   Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }

@@ -255,6 +255,12 @@ export positional fn anything(c: &Checking.Checking, found: Checking.Found) -> C
 
 /// What a step of the code gives that has [results] of the type [type].
 export positional fn given(c: &Checking.Checking, type: Checking.Said, results: [u32], after: u32) -> Checking.Found {
+  if c.witness and c.row(type.type).is.form == .maybe and length(results) > 0 {
+    let last = results[length(results) - 1]
+    for value in results {
+      if let known = &c.draft.about.items[value] { known.present = last }
+    }
+  }
   let from = c.parts.count
   for nth in 0..length(results) {
     let one = results[nth]
@@ -490,7 +496,7 @@ export positional fn choice(
   let ones = Pir.rows(of = c.args.items, span = first) else c.args.items[0..0]
   let others = Pir.rows(of = c.args.items, span = second) else c.args.items[0..0]
   let from = c.parts.count
-  if not c.explaining and eases {
+  if not c.explaining and not c.witness and eases {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     for nth in 0..all {

@@ -22,7 +22,8 @@ const most_words: u32 = 8
 
 // Where a number lies: the least and the greatest that it can be, the lowest word first. Each has a word more than the
 // number, for its sign.
-const end_words: u64 = most_words + 1
+/// The words of each end in Draft.ends, including its sign.
+export const end_words: u64 = most_words + 1
 struct Ends { low: [u64; end_words] high: [u64; end_words] }
 
 /// Whether [a] is one.
