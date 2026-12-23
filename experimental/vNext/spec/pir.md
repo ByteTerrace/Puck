@@ -37,23 +37,42 @@ Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`
 - Comments start with `#`; apostrophes distinguish generated names; dots separate module and member.
 - Print one instruction per line, 2 spaces per region depth, blank line between top-level items, decimal integers, `(a, b)` vectors, and shortest exact-bit fixed/float literals.
 
-See [arithmetic](arithmetic.md) for numeric results and conversions.
+See [arithmetic](arithmetic.md) for numeric results.
 Scalars can broadcast in arithmetic. Integer `add sub mul shl` and `unit64`
 `add sub` accept `.wrap`. Integer `add sub mul` also accept `.sat`.
 Only `const ptr null` denotes a literal address.
 
+Conversions preserve lane count. The verifier accepts these pairs, subject
+to the effect limits in §4.
+
+| Instruction | From → to |
+|---|---|
+| `convert` | Integer → wider integer of the same signedness, or unsigned → wider signed |
+| `convert` | Integer → any fixed point, `fixed32` → `fixed64`, `fixed64` ↔ `unit64`, `snorm16` → `fixed32` or `fixed64` |
+| `convert` | Numeric type (including `snorm16`) → `float16` or `float32`, excluding identity conversions |
+| `convert` | `ptr` ↔ `u64` (§3.2) |
+| `narrow` | Integer → a smaller width or different signedness, or `fixed64` → `fixed32`. Both saturate. |
+| `wrap` | Any two distinct integer types, modulo the result width |
+| `round`, `floor` | Fixed point → integer |
+| `raw` | `i64` ↔ `fixed64` or `unit64`, and scalar `float32` → `u32` (CPU only) |
+
+- `eq ne lt le gt ge` take two scalars of the same type except `ptr`
+  and return `bool`.
+- `popcount lzcnt tzcnt` take and return scalar `u32` or `u64`.
+  `bswap` also accepts `u16` and, on the CPU, `u32x4`.
 - `sqrt` on `u128` rounds to nearest and caps at `i64.MAX`. `isqrt` on
   `u64` rounds down. `direction` takes a `unit64` vector.
-- `hash` requires an open operand (`PIR04`). CPU `raw` also exposes
-  `float32` bits as `u32`.
+- `hash` requires an open operand (`PIR04`).
 - `lanes.eq` gives all ones for equal lanes and zero otherwise.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
   eight-byte group into `u64x4`. `lanes.bits` packs the top bit of each
   byte into `u32`. `lanes.least` returns the smallest lane.
 - `disjoint` tests byte ranges given as two address and `u64` size pairs.
-- `shade` uses `float32` and radians. `floor` and `nearest` saturate to
-  `i32` or `u32` and map NaN to the least value.
+- For `shade` in `gpu` code, `sqrt sin cos exp fract` take one operand,
+  `atan2 pow` take two and `smoothstep` takes three. Operands and result share one
+  `float32` scalar or vector type. Angles use radians. `shade floor` and
+  `shade nearest` saturate each lane to `i32` or `u32` and map NaN to the least value.
 - `if` may omit `else` only without results. `guessed` marks a
   data-dependent branch and `mostly` a rare `else`. A fragment `discard`
   stands alone before `yield` in a resultless `if` without `else` (`PIR05`).
@@ -166,6 +185,20 @@ See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault r
 ### 3.10 Byte loops
 
 [Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
+All four support `const load store add.wrap sub.wrap min max and or xor`
+and the five `lanes.` operations above. The following limits apply to the
+additional operations Abreast emits directly. Shifts take a constant
+from zero up to but excluding the lane width in bits.
+
+| Vector | `add.sat sub.sat` | `mul.wrap` | `shl.wrap shr` |
+|---|---|---|---|
+| `u8x32` | yes | no | no |
+| `u16x16` | yes | yes | yes |
+| `u32x8` | no | yes | yes |
+| `u64x4` | no | no | yes |
+
+Ordinary `u64x4` code also admits saturating sums and differences.
+The [x86 selector](../bootstrap/Compiler/X64/Packed.cs) implements them lane by lane.
 
 ### 3.11 Functions that call themselves
 
