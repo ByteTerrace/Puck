@@ -553,7 +553,6 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Makes the product of what the checker in Puck hands over. It is found again only where all that it reaches is the same.
         ModuleProduct? Taken() {
             versions[name] = TakenVersion;
-            if (previous is not null) throw FromPuck.Lacking($"what the `migrate` of `{name}` makes of the state of a running world");
             var key = Builder.Key(default, text, [.. from, .. below.Values.Select(p => ($"all of {p.Name}", p.TextKey))]);
             if (!unbuilt && built.TryGetValue(key, out var stands) && stands.Source == source) {
                 changes.Add(new(stands, latest.GetValueOrDefault(name) ?? stands));
@@ -562,7 +561,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             // It checks no module of which it cannot see an import that is there, and none whose text has a mistake. Of one that is nowhere it says so.
             if (brokenHere || Checker.ImportsOf(syntax).Any(i => failed.Contains(i.Name))) return null;
             ModuleProduct[] seen = [.. products.Values];
-            FromPuck Handed(string stage, bool tests) => stages.Run(stage, () => FromPuck.Of(source, name, products.Values, declared.Values, tests));
+            FromPuck Handed(string stage, bool tests) => stages.Run(stage, () => FromPuck.Of(source, name, products.Values, declared.Values, tests, before: previous, settled: settled));
             var blocks = syntax.All(SyntaxKind.Example).ToArray();
             var made = Handed("check", false);
             d.AddRange(made.Said);
@@ -598,7 +597,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             return Builder.Build(new Checked(name, syntax, pir, () => face, made.State,
                 // The interface that a module implements has the names in the same order.
                 [.. implemented is not null && syntax.Child(SyntaxKind.Tick) is not null ? ["tick"] : Array.Empty<string>(), .. face.Exports.Select(e => e.Name)],
-                [.. face.Askable.Select(e => e.Name)], syntax.Child(SyntaxKind.Tick) is not null, syntax.Child(SyntaxKind.Begin) is not null, false,
+                [.. face.Askable.Select(e => e.Name)], syntax.Child(SyntaxKind.Tick) is not null, syntax.Child(SyntaxKind.Begin) is not null, pir.Functions.Any(f => f.Name == "migrate"),
                 [.. Checker.ImportsOf(syntax).Select(i => i.Name).Concat(pir.Externals.Where(e => e.Convention == Convention.Puck).Select(e => e.Library)).Distinct()],
                 face.Generics.FirstOrDefault() is { } several ? (several.Name, "generic function")
                     : face.Exports.FirstOrDefault(e => e.Parameters.Any(t => t is Ty.Behaviour || t.IsOpen)) is { } open ? (open.Name, open.Parameters.Any(t => t is Ty.Behaviour) ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
@@ -614,7 +613,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 return cached;
             }
             ModuleProduct[] seen = [.. products.Values];
-            FromPuck Handed(bool unfolded) => stages.Run("check", () => FromPuck.Of(source, name, seen, declared.Values, tests: false, given: numbers, unfolded: unfolded));
+            FromPuck Handed(bool unfolded) => stages.Run("check", () => FromPuck.Of(source, name, seen, declared.Values, tests: false, given: numbers, unfolded: unfolded, before: previous, settled: settled));
             var made = Handed(false);
             var unfolded = made.Said.Count > 0 && made.Stops.Count == 0;
             if (unfolded) made = Handed(true);
