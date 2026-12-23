@@ -255,6 +255,7 @@ public sealed partial class Checker {
             if (type is Ty.Owner o) {
                 var inner = value is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand } ? value.Nodes[0] : value;
                 var bound = Bind(inner, null);
+                if (inner != value) Turned(inner, Uses.Addresses);
                 return bound.Type.IsUnknown ? UnknownValue : bound.Type == o && inner != value ? Held(bound)
                     : Bad("T036", value.Span, bound.Type == o ? new($"Expected `&{o.Module}`, found `{o.Module}` for `{inner.Text}`") { Help = $"Prefix `{inner.Text}` with `&` to pass it by reference." }
                         : new($"Owner input requires `&{o.Module}`") { Help = $"Declare `let {o.Module.ToLowerInvariant()} = stack({o.Module}.State)` and pass `&{o.Module.ToLowerInvariant()}`." },

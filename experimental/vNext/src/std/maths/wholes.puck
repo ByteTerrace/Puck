@@ -265,6 +265,10 @@ example {
   let pool = stack(Pool)
   pool.words = stack([u64; tried])
   let power = pool.power_of_two(130)
+  // A negative number has the same words, even when it starts after another number in the pool.
+  let other = pool.power_of_two(65)
+  pool.magnitude(other.negated()) == stack([0u64, 2])
+  pool.magnitude(power) == stack([0u64, 0, 4])
   pool.bits(power) == 131
   pool.value(power) == none
   pool.value(pool.divide(power.negated(), pool.power_of_two(100))) == -1 << 30

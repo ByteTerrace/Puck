@@ -234,6 +234,25 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   }
 }
 
+example {
+  let plan = stack(Plans.Plan)
+  plan.seats = stack([Plans.Seat; 1])
+  let seat = &plan.seats[0] else { return false }
+  seat.players = 0
+  seat.places = 3
+  seat.offset = 24
+  seat.layout.bytes = 3
+  let arena = stack([u8; 28])
+  arena[27] = 81
+  apply(input = busy_tick[0..length(busy_tick) - 2], p = &plan, arena = arena)
+  seat.player_at(state = arena, place = 2) == 257
+  arena[24..27] == stack([5u8, 6, 7])
+  // The next tick keeps the player, but clears the command and leaves the next byte alone.
+  apply(input = quiet_tick[0..length(quiet_tick) - 2], p = &plan, arena = arena)
+  seat.player_at(state = arena, place = 2) == 257
+  arena[24..28] == stack([0u8, 0, 0, 81])
+}
+
 /// Runs the functions that the questions of a validated [input] ask for, one after another in their order
 /// (`spec/input.md` §5). [room] holds one question at a time.
 export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {

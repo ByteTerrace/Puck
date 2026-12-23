@@ -2188,7 +2188,9 @@ public sealed partial class Checker {
             module.Fields.Add(new FieldSymbol(new Variable(Scripts.Rows, rows, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, Constants(UnknownValue, rows), default, default, default));
         }
         module.Retired.AddRange(blocks.Count == 0 ? [] : Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
-        if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {
+        // What a script was given twice under one name is told with its body, and no layout can hold it.
+        var givenOnce = scripts.Values.All(s => s.Parameters.DistinctBy(p => p.Name).Count() == s.Parameters.Count());
+        if (!diagnostics.Any && givenOnce && module.Fields.All(f => !f.Variable.Type.IsBroken)) {
             module.State = Layout();
         }
     }
