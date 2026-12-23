@@ -63,19 +63,12 @@ export const columns: [Column] = [
     "checks that nothing proved: bounds, range, a call that may give none, what stops the program"
   ),
   ("dear", "dear", 5, 0, false, "instructions of ten cycles and more"),
-  (
-    "images",
-    "images",
-    6,
-    0,
-    false,
-    "images in which it stands as a function; in the others its callers have its body"
-  ),
+  ("images", "images", 6, 0, false, "images in which it stands as a function; in the others its callers have its body"),
   ("same", "same", 4, 0, false, "other functions with the same code after the passes but for its names"),
   ("alike", "alike", 5, 0, false, "other functions with the same code but for its names and numbers"),
   ("leaf", "leaf", 4, 0, false, "1 for a function without a call"),
   ("exported", "exported", 8, 0, false, "1 for an export"),
-  ("assumed", "assumed", 7, 0, true, "1 where a loop has no known number of turns, so that 100 are taken"),
+  ("assumed", "assumed", 7, 0, true, "1 where a loop has no known number of turns, so that 100 are taken")
 ]
 
 /// The column that [word] names, which can be shortened, or `none`.

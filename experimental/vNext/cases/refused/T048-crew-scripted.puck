@@ -1,6 +1,5 @@
 module Crews
 struct Sailor { rank: u32 = 0 }
-// says T026 placeholder
 script drill(s: &Sailor) {
   wait 1
   s.rank = 1

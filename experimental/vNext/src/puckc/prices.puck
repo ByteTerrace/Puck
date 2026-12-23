@@ -422,7 +422,9 @@ positional fn write_written(
 // ---- Blocks of `workload`
 
 positional fn refusal(m: &Shell.Shell, module: [u8], one: Workloads.Block) -> [u8] {
-  let parts: [[u8]] = stack(["X010 the `workload` block of `", module, ".", one.function, "` rejected too many inputs: ", one.refused, "\n"])
+  let parts: [[u8]] = stack([
+    "X010 the `workload` block of `", module, ".", one.function, "` rejected too many inputs: ", one.refused, "\n"
+  ])
   return text_of(&m, parts)
 }
 

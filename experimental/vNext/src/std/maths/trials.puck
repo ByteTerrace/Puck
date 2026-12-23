@@ -4,25 +4,24 @@
 /// results. Both are the same in every version of std. Take [Chance] for the draws of a world and [Hashes] to look
 /// something up.
 module Trials
-import Primes
+import Multipliers
 
-// 2^64 divided by the golden ratio, from the first 64 fractional bits of the square root of 5, the third prime.
-const golden_ratio_64: u64 = (Primes.root_fraction(rank = 2, cube = false) + (1 << bits(u64))) / 2
+// David Stafford found these and the shifts beside them by a search ("Better Bit Mixing", 2011, mix 13).
+const first_mix: u64 = 0xBF58476D1CE4E5B9
+const second_mix: u64 = 0x94D049BB133111EB
 
 /// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]. It is faster
 /// than [Chance.philox] for one number and good enough to make test cases, but gives no independent streams: every seed
 /// begins somewhere in the same cycle.
 export fn splitmix64(seed: u64, index: u64) -> u64 {
-  var z = wrap(seed + (index + 1) * golden_ratio_64)
-  // David Stafford found the shifts and the multipliers by a search ("Better Bit Mixing", 2011, mix 13).
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
+  var z = wrap(seed + (index + 1) * Multipliers.golden)
+  z = wrap((z ^ (z >> 30)) * first_mix)
+  z = wrap((z ^ (z >> 27)) * second_mix)
   return z ^ (z >> 31)
 }
 
 // The first numbers of the reference program with the seed 0.
 example {
-  golden_ratio_64 == 0x9E3779B97F4A7C15
   splitmix64(seed = 0, index = 0) == 0xE220A8397B1DCDAF
   splitmix64(seed = 0, index = 1) == 0x6E789E6AA1B965F4
 }

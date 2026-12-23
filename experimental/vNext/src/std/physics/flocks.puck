@@ -2,12 +2,14 @@
 /// current heading, capping the output length at 1. Sums use exact integer arithmetic, so neighbor order does not
 /// affect results. Matches FixedFlockSteering.
 module Flocks
+import Bits
 import Integers
+import Multipliers
 import SpatialGrid
 import Trials
 
 // The bits after the point of a `fixed64`, and 1.0 in raw steps.
-const raw_bits = 16
+const raw_bits = Bits.fixed64_fraction
 const one_raw = 1 << raw_bits
 
 /// Perceived neighbor expressed relative to the observer.
@@ -320,8 +322,8 @@ workload(v: fixed64x3 in -4..=4) { project_direction(v = v, normal = (0, 1, 0)) 
 fn axis_of(a: u32, b: u32) -> fixed64x3 in 0..=1 {
   return axes[wrap(min(a, b) * first_factor + max(a, b) * second_factor) % length(axes)]
 }
-const first_factor: u32 = 0x9E3779B9
-const second_factor: u32 = 0x85EBCA6B
+const first_factor: u32 = Multipliers.golden >> bits(u32)
+const second_factor: u32 = Multipliers.murmur
 const axes: [fixed64x3 in 0..=1; 3] = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
 
 /// Returns the antisymmetric separation direction for coincident slots [own] and [other] within the plane perpendicular

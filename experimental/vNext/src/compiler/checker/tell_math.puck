@@ -228,6 +228,15 @@ export positional fn limits(
   return value
 }
 
+/// Tells `R007` for the `floor` or `round` [node] of a floating-point number, whose range nobody knows.
+export positional fn endless(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let words = "`{a}` of a floating-point number can leave the range of whole numbers\nhelp: `sat` ends it at the limits of the type.\nsuggestion: sat({})"
+  c.told.book.tell(.R007, at.start, at.end, words, c.word(node, 0), "")
+  return Checking.Found()
+}
+
 export positional fn rounded(
   c: &Checking.Checking,
   node: u32,

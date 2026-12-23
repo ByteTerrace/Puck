@@ -11,11 +11,10 @@ pass repeated: compute(2) {
 }
 pass matches: compute(2) {
   kernel(i: element_index) -> u32 {
-    // says E007 placeholder, E007 placeholder
+    // says E007 placeholder
     let other = if i == 0 then shown(lights[1]) else shown(lights[0])
     // says E007 placeholder
     let equal = same(a = shown(lights[i]), b = other)
-    // says E007 placeholder
     return if equal and shown(lights[i]) == other then 1 else 0
   }
 }

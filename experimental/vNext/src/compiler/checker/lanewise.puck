@@ -177,6 +177,7 @@ export positional fn whole(
   node: u32,
 ) -> Checking.Found {
   let one = Lanes.opened(&c, of)
+  if one.kind.is_float() { return TellMath.endless(&c, node) }
   if not one.kind.is_fixed() { return never(&c, .floats, node) }
   // The place says of which type each lane is, as it does for a number.
   let row = c.row(want.type).is

@@ -1,0 +1,7 @@
+module Turned
+// says T001 "from `float32` to `u32`"
+fn a(x: float32) -> u32 { return u32(x) }
+// says T001 "from `float32` to `fixed64`"
+fn b(x: float32) -> fixed64 { return fixed64(x) }
+// says T001 "Nothing is converted to a `bool`"
+fn c(x: u32) -> bool { return bool(x) }

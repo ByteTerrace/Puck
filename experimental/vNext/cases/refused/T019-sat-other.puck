@@ -1,0 +1,11 @@
+// `sat` goes around one operation that can leave its type, and nothing else.
+module Others
+fn half(n: u64) -> u64 { return n / 2 }
+// says T019 "goes around one operation"
+fn a(n: u64) -> u32 { return sat(half(n = n)) }
+// says T019 "goes around one operation"
+fn b(n: u32, k: u32) -> u32 { return sat(n & k) }
+// says T019 "goes around one operation"
+fn c(n: u32, k: u32) -> u32 { return sat(min(n, k)) }
+// says T019 "goes around one operation"
+fn d(v: &[u8]) -> u32 { return u32(sat(length(v))) }

@@ -8,6 +8,7 @@ description: >-
 # Writing Puck vNext code
 
 Start in `experimental/vNext` with [puckc setup](../../../experimental/vNext/spec/author.md#set-up).
+[Puck in one page](../../../experimental/vNext/spec/syntax.md) shows the syntax and where it differs from other languages.
 For a port, see [habits that change the result](references/habits.md).
 The [library guide](../../../experimental/vNext/src/std/README.md) explains which module to use.
 `puckc ask Name` lists module exports from syntax alone. `puckc ask Name.function` shows a declaration and its uses.

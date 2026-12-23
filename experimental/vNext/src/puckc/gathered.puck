@@ -38,9 +38,9 @@ export struct Facts {
   timed: bool
 }
 
-/// Collects the functions of the programs of [a]. [has_paths] says whether somebody named them: else the library is told
-/// of too, as the first program. With [Facts.timed] the calls are priced, and those counted that the worlds of [c] made.
-/// Returns `false` once it said why not.
+/// Collects the functions of the programs of [a]. [has_paths] says whether somebody named them: else the library is
+/// told of too, as the first program. With [Facts.timed] the calls are priced, and those counted that the worlds of [c]
+/// made. Returns `false` once it said why not.
 export positional fn collect(
   g: &Facts,
   a: &Answers.Answer,
@@ -239,13 +239,7 @@ positional fn thousandths(calls: u64, ticks: u64) -> u64 {
 
 // Adds what a world ran of [code]: first as the world calls it, so that a function has the ranges that its callers give
 // it, and then each function alone that every caller has the body of.
-positional fn add_ran(
-  g: &Facts,
-  by: &Pages.System,
-  t: &Symbols.Table,
-  h: &Replays.History,
-  code: &Slices.Code,
-) {
+positional fn add_ran(g: &Facts, by: &Pages.System, t: &Symbols.Table, h: &Replays.History, code: &Slices.Code) {
   let from = &code.merge.to
   let own_name = unit_name(&h, code.part)
   let s = session_of(&t, own_name) else { return }

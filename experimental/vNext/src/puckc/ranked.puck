@@ -21,7 +21,7 @@ const nowhere: u32 = greatest(u32)
 // The columns that stand in every table, unless nothing is in them.
 const shown: [Conditions.What] = [
   .tick, .runs, .call, .longest, .bytes, .operations, .registers, .stack, .spills, .reloads, .calls, .vector, .branches,
-  .checks, .dear,
+  .checks, .dear
 ]
 // The most twins that are named, and the most bytes of a source line.
 const most_twins: u32 = 8
@@ -97,8 +97,14 @@ positional fn tell_words(m: &Shell.Shell, wrong: [u8]) -> u32 {
   let all = stack(Lists.List(u8))
   let r = &m.room
   r.push_all(&all, wrong)
-  r.push_all(&all, " A condition is made of these words with `>`, `<`, `>=`, `<=`, `=` and `!=`, `and`, `or`, `not` and ")
-  r.push_all(&all, "brackets; a word alone means more than 0, and a name such as `Lists` or `Lists.push` narrows to it.")
+  r.push_all(
+    &all,
+    " A condition is made of these words with `>`, `<`, `>=`, `<=`, `=` and `!=`, `and`, `or`, `not` and ",
+  )
+  r.push_all(
+    &all,
+    "brackets; a word alone means more than 0, and a name such as `Lists` or `Lists.push` narrows to it.",
+  )
   for one in Conditions.columns {
     r.push_all(&all, "\n")
     Columns.left(&r, &all, one.name, 13)

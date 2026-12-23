@@ -3,6 +3,15 @@ module Bits
 
 const word: u32 = bits(u64)
 const ones: u64 = greatest(u64)
+
+/// How many bits of a `fixed64` lie behind the point. As a plain number it takes the type of what stands beside it,
+/// which one worked out from the type could not.
+export const fixed64_fraction = 16
+/// How many bits of a `unit64` lie behind the point.
+export const unit64_fraction = 62
+
+example { fixed64_fraction == tzcnt(u64(raw(fixed64(1)))) and unit64_fraction == tzcnt(u64(raw(unit64(1)))) }
+
 const levels: u32 = tzcnt(word)  // Blocks of 2^0 to 2^5 bits are shorter than a word.
 
 // A mask plus its copy shifted left by one block, which is the mask times 2^(2^k) + 1, is a word of ones. The division

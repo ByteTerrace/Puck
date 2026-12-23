@@ -703,7 +703,7 @@ export positional fn converted(
   }
   if a.gives == .nothing { return TellTypes.no_value(&c, node) }
   if not a.kind.is_integer() or not kind.is_integer() {
-    c.stop(.conversions_of_other_values, node)
+    TellTypes.no_conversion(&c, node, a.kind, kind)
     return a
   }
   let full = Bounds.full(kind)

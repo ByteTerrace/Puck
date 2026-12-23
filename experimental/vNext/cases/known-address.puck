@@ -1,0 +1,4 @@
+// A number that is written out is an address too.
+raw module Known
+fn at() -> u64 { return u64(ptr(4096) + 4) }
+example { at() == 4100 }

@@ -133,8 +133,14 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
       return Checking.Found()
     }
   }
-  if (is.form == .maybe or is.marks & .optional != .none) and c.row(to).is.form != .maybe {
-    return missing(&c, node)
+  if is.form == .maybe or is.marks & .optional != .none {
+    if dest.form != .maybe and dest.marks & .optional == .none { return missing(&c, node) }
+    return wrong(
+      &c,
+      node,
+      .T001,
+      "This place takes another value that may be `none`\nhelp: Open this one with `if let`, and give what fits the place.\nplaceholder: none",
+    )
   }
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
@@ -177,8 +183,23 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     }
   } else if given == need {
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
+  } else if want.form == .plain and want.lanes > 1 and found.gives == .whole {
+    let say = "This place needs `{a}`, and one number is not repeated by itself\nsuggestion: {a}({})"
+    b.tell(.T001, at.start, at.end, say, need, "")
+    return Checking.Found()
   } else {
+    let is_free = c.is_raw and b.c == ""
+    let help: [u8] = if not is_free then ""
+        else if want.kind == .ptr and is.form == .reference then "\nsuggestion: &{}"
+        else if want.kind == .ptr and (is.form == .view or is.form == .array) then "\nsuggestion: address({})"
+        else if want.kind == .ptr and is.kind == .u64 and is.lanes <= 1 then "\nsuggestion: ptr({})"
+        else if want.kind == .u64 and want.lanes <= 1 and is.kind == .ptr then "\nsuggestion: u64({})"
+        else ""
     b.tell(.T001, at.start, at.end, "This place needs `{a}`, but the value has type `{b}`", need, given)
+    if help != "" {
+      b.more(at.start, at.end, help)
+      return Checking.Found()
+    }
   }
   if want.form == .plain and want.lanes > 1 {
     b.more(at.start, at.end, "\nplaceholder: {a}(0)")
@@ -1418,7 +1439,12 @@ export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Ki
 }
 
 export positional fn untyped_decimal(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T039, "This decimal needs a type\nhelp: Give the argument a type.\nplaceholder: fixed64({})")
+  stop(
+    &c,
+    node,
+    .T039,
+    "This decimal needs a type\nhelp: Say it here or where the value goes.\nplaceholder: fixed64({})",
+  )
 }
 
 export positional fn fractional_argument(c: &Checking.Checking, node: u32, integer: bool) -> Checking.Found {
@@ -1550,8 +1576,23 @@ export positional fn no_cut(c: &Checking.Checking, node: u32) -> Checking.Found 
 export positional fn no_conversion(c: &Checking.Checking, node: u32, from: Kinds.Kind, to: Kinds.Kind) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
-  let words = "There is no conversion from `{a}` to `{b}`\nhelp: Use `floor` or `round` for a whole number.\nplaceholder: 0"
+  let words = if to == .bool
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Compare the number, as in `n != 0`.\nplaceholder: false"
+      else if from.is_float() and to.is_fixed()
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Work with the fixed-point number that this was before.\nplaceholder: 0"
+      else if from.is_float()
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Round it, as in `sat(floor(x))`.\nplaceholder: 0"
+      else "There is no conversion from `{a}` to `{b}`\nhelp: Use `floor` or `round` for a whole number.\nplaceholder: 0"
   c.told.book.tell(.T001, at.start, at.end, words, from.name(), to.name())
+}
+
+/// Tells `T001` for `bool(...)` of [inner], which nothing converts.
+export positional fn no_bool(c: &Checking.Checking, node: u32, inner: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let words = "Nothing is converted to a `bool`\nhelp: Compare the value, as in `{a} != 0`.\nplaceholder: false"
+  c.told.book.tell(.T001, at.start, at.end, words, source(&c, inner), "")
+  return Checking.Found()
 }
 
 export positional fn no_such_view(c: &Checking.Checking, node: u32, one: u32, two: u32) {
@@ -1942,6 +1983,36 @@ export positional fn foreign_type(c: &Checking.Checking, node: u32) {
     .T012,
     "This type cannot cross the foreign calling convention\nhelp: Pass a number or a pointer.\nplaceholder: u64",
   )
+}
+
+/// Tells `T012` for the type [node] of what a foreign function gives, whose limits nothing proves.
+export positional fn foreign_range(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T012,
+    "Nothing proves that a foreign function keeps to a range\nhelp: Leave the range out, and check what the function gives.",
+  )
+}
+
+/// Tells `T012` for the argument [node], which stands where the foreign function names no parameter.
+export positional fn foreign_value(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T012,
+    "Only a whole or fixed-point number of up to 64 bits, a `bool` or an address can stand for `...`\nplaceholder: 0",
+  )
+}
+
+/// Tells `T001` for the `size` [node] of [of], which is [found] and lies nowhere.
+export positional fn unplaced(c: &Checking.Checking, node: u32, of: u32, found: Checking.Found) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, of)
+  let own = actual(&c, found)
+  let say = "`size` needs a type or what lies in memory\nhelp: `{a}` is the type of this value.\nsuggestion: {a}"
+  c.told.book.tell(.T001, at.start, at.end, say, own, "")
+  return Checking.Found()
 }
 
 export positional fn foreign_parameter(c: &Checking.Checking, node: u32, key: u32) {

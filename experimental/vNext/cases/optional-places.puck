@@ -1,0 +1,47 @@
+// A place of a `T?` takes one of a narrower range, and what each way of an `if` or an arm of a `match` gives.
+module Places
+enum Kind { a b(u32) c }
+struct Row { p: u32 = 0 q: u32 in 0..=9 = 0 }
+struct Kept { a: u32? = none }
+state { own: Kept level: u32? = none }
+
+positional fn digit(n: u32) -> u32 in 0..=9? {
+  if n > 9 { return none }
+  return n
+}
+fn found(rows: [Row], p: u32) -> u32? { return first(for x in rows where x.p == p { x.q }) }
+fn small(all: [u32], n: u32 in 0..=9) -> u32 in 0..=9? { return first(for x in all where x < n { x }) }
+positional fn passed(n: u32) -> u32? { return digit(n) }
+positional fn joined(n: u32) -> u32 {
+  let a: u32 in 0..=9? = digit(n)
+  var b: u32? = a
+  if n == 5 { b = digit(6) }
+  let row = Kept(a = digit(n))
+  if row.a != b { return 20 }
+  return b else 30
+}
+positional fn taken(n: u32?) -> u32 { return n else 11 }
+fn either(n: u32, on: bool) -> u32? { return if on then digit(n) else n }
+positional fn other(n: u32) -> u32 in 0..=20? { return digit(n) else digit(2) }
+positional fn of(kind: Kind) -> u32? {
+  return match kind { a { digit(3) } b(n) { if n > 50 then none else n } c { none } }
+}
+
+tick {
+  level = digit(3)
+  own.a = if level == 3 then digit(4) else level
+}
+
+example { (found(rows = stack([Row(p = 1, q = 7)]), p = 1) else 0) == 7 }
+example { (small(all = stack([12, 7, 3]), n = 5) else 9) == 3 }
+example { passed(12) == none }
+example { joined(3) == 3 }
+example { joined(12) == 30 }
+example { joined(5) == 20 }
+example { taken(digit(12)) == 11 }
+example { (either(n = 12, on = false) else 0) == 12 }
+example { either(n = 12, on = true) == none }
+example { (other(12) else 0) == 2 }
+example { (of(.a) else 0) == 3 }
+example { (of(.b(40)) else 0) == 40 }
+example { of(.b(60)) == none }

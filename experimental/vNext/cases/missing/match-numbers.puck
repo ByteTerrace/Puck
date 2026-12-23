@@ -1,7 +1,6 @@
 // Missing: `match` refuses numbers and text, such as `'('` and `"tick"`.
 module Words
 fn kind(c: u8) -> u32 {
-  // says T030 placeholder
   match c {
     // says S002 placeholder
     '(' { return 1 }
