@@ -506,13 +506,13 @@ positional fn facts_text(w: &Work, of: Type) -> [u8] {
 // ---- The program
 
 positional fn put(w: &Work, to: &Lists.List(u8), bytes: [u8]) {
-  if not Growable.push_bytes(to = &to, bytes = bytes, from = &w.from) { w.short = true }
+  if not Growable.push_all(to = &to, items = bytes, from = &w.from) { w.short = true }
 }
 
 positional fn put_string(w: &Work, to: &Lists.List(u8), text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
-  if not Growable.push_bytes(to = &to, bytes = count, from = &w.from) { w.short = true }
+  if not Growable.push_all(to = &to, items = count, from = &w.from) { w.short = true }
   w.put(&to, text)
 }
 

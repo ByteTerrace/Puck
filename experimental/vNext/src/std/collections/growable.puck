@@ -40,7 +40,6 @@ import Rings
 import Sets
 import Lists
 import Maps
-import Views
 
 // The least capacity that a list gets at first, and the least slots that an index gets.
 const first_capacity: u64 = 8
@@ -96,23 +95,13 @@ export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool
   return reserve(of = &to, least = to.count + length(items), from = &from) and to.push_all(items)
 }
 
-/// Puts [bytes] at the end of [to] as [push_all] does, many of them at a time: what text is made with.
-export fn push_bytes(to: &Lists.List(u8), bytes: [u8], from: &Memory.Source) -> bool {
-  let count = to.count
-  if not reserve(of = &to, least = count + length(bytes), from = &from) { return false }
-  let free = to.items[count..count + length(bytes)] else { return false }
-  to.count = count + length(bytes)
-  Views.copy(to = free, from = bytes)
-  return true
-}
-
 example {
   let text = stack(Lists.List(u8))
   text.items = stack([u8; 64])
   // A list that has the capacity already never asks its source, so one without functions serves.
   let from = stack(Memory.Source)
-  push_bytes(to = &text, bytes = "a text of more than one vector of 32 bytes, ", from = &from)
-  push_bytes(to = &text, bytes = "and more", from = &from)
+  push_all(to = &text, items = "a text of more than one vector of 32 bytes, ", from = &from)
+  push_all(to = &text, items = "and more", from = &from)
   text.used() == "a text of more than one vector of 32 bytes, and more"
 }
 
@@ -154,11 +143,8 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
       let least = (draw >> 32) % 700
       fits = reserve(of = &grown, least = least, from = &arena.source)
       fits == (length(grown.items) >= least)
-    } else if kind < 14 {
-      fits = push_all(to = &text, items = part, from = &arena.source)
-      if fits { plain.push_all(part) }
     } else {
-      fits = push_bytes(to = &text, bytes = part, from = &arena.source)
+      fits = push_all(to = &text, items = part, from = &arena.source)
       if fits { plain.push_all(part) }
     }
     fits or bytes < 65536
