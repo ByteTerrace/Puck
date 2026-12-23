@@ -565,6 +565,7 @@ A floating-point overload immediately follows its fixed-point function with iden
 `random sea` declares a stateless [Philox source](arithmetic.md#4-random-draws).
 
 ```puck
+import Chance
 random sea
 random land timeless
 random spray from foam
@@ -662,6 +663,7 @@ for the additional `saves` pool.
 ## 8. Worlds
 
 Worlds and nodes share a namespace. A world declares a tick rate dividing 50,400, seats, module instances, and a [budget](budget.md).
+An instance is the name of a module with its inputs in parentheses, `Ferry(helm = pad)`, or `Lamps()` without any.
 Bind inputs by name; give repeated instances distinct names; rename with `from` to preserve state.
 `begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
 
