@@ -628,8 +628,12 @@ export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
 export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return named_type(&c, node) }
   let of = named_type(&c, c.part(node, 0)).type
-  // Nobody knows how many bytes an open type has, so only a result can be one of these or none.
-  if Opens.is_open(&c, of) { TellTypes.optional_open(&c, node) }
+  // A struct describes the storage. Only when it is used as a value must the size of the payload be known.
+  if Opens.is_open(&c, of) {
+    var around = TellTypes.enclosing(&c, node)
+    while is_type(c.kind(around)) bound Checking.most_nested { around = TellTypes.enclosing(&c, around) }
+    if c.kind(around) != .Member { TellTypes.optional_open(&c, node) }
+  }
   return Checking.Said(type = Payloads.optional_type(&c, of, node))
 }
 
@@ -4516,6 +4520,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   if found.gives == .place {
     var own = Places.member(&c, found, name)
+    if packed(&c, own.type, node) { return Checking.Found() }
     if own.gives == .place and Tied.names(&c, found.type, name) {
       let one = Checking.Beside(type = found.type, offset = sat(own.offset - found.offset))
       own.beside = wrap(c.kept.put(&c.besides, one) + 1)
@@ -4917,6 +4922,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   }
   let all = seen_in(&c, base, before, c.first(node))
   if not c.goes_on() { return Checking.Found() }
+  if packed(&c, all.of, node) { return Checking.Found() }
   let index = c.part(node, 1)
   let steps = c.draft.code.steps.count
   let given = uncounted(&c, index, true)
@@ -5491,10 +5497,18 @@ export positional fn struct_at(c: &Checking.Checking, type: u32, found: Checking
   return if c.goes_on() then Places.address(&c, from).value else Pir.nowhere
 }
 
+// A reference or view can name a struct with an open optional. Reading the value needs its packed size.
+positional fn packed(c: &Checking.Checking, type: u32, node: u32) -> bool {
+  if c.row(type).traits & (.packs | .in_place) != .packs { return false }
+  TellTypes.packed(&c, node)
+  return true
+}
+
 /// How a parameter of the type [said] is handed over: a struct that holds arrays is read where it lies, and so is a
 /// population.
 export positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
   let row = c.row(said.type)
+  if packed(&c, said.type, c.first(node)) { return said }
   if row.traits & .in_place == .none or not c.goes_on() { return said }
   let is_struct = row.is.form == .record and row.traits & .holds_view == .none and row.is.marks & .asks == .none
   if not is_struct and row.is.form != .population {

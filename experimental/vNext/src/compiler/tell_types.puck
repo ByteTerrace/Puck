@@ -1616,6 +1616,15 @@ export positional fn redundant(c: &Checking.Checking, node: u32, callee: u32) ->
   return Checking.Found()
 }
 
+export positional fn packed(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T049,
+    "The size of this optional value depends on a type left open\nhelp: Give the type before reading the value, or keep the payload and a `bool` separately.\nplaceholder: 0",
+  )
+}
+
 export positional fn optional_open(c: &Checking.Checking, node: u32) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
