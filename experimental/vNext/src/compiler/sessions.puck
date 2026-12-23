@@ -536,6 +536,14 @@ positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
   return all.used()
 }
 
+/// Checks the module at [at] once more, with its blocks of `example`, `test` and `property`. Their calls would keep its
+/// code from others, so what others take has none of them. Returns the address of the [Checker.Checked], or null.
+export positional fn examined(s: &Session, at: u32) -> u64 {
+  let place = s.ask(at, s.asked | .tests)
+  if place != 0 { s.room.push(&s.extra, place) }
+  return place
+}
+
 // Checks the module at [at]. Returns where the answer lies, or null if the system gives no memory.
 positional fn ask(s: &Session, at: u32, asked: Checker.Asked) -> u64 {
   let one = s.parts.get(at) else { return 0 }
