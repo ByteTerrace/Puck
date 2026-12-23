@@ -149,7 +149,11 @@ positional fn add_image(
     fail(&g, part.name, "its code could not be linked")
     return
   }
-  for row in rows.used() { if row.symbol != 0 { g.room.push(&roots, row.symbol) } }
+  for row in rows.used() {
+    // Some versions are for shaders alone.
+    let f = Pir.function(of = &s.merge.to, symbol = row.symbol) else { continue }
+    if f.effect != .gpu { g.room.push(&roots, row.symbol) }
+  }
   let written = &Sessions.checked_at(part.made)[0].checking.module
   let only: [u8] = if part.has_entry then "entry" else ""
   if rows.count == 0 and s.linked(at, &written, false, only) == 0 { return }
@@ -162,6 +166,8 @@ positional fn add_image(
   let b = stack(Priced.Bench)
   let m = &s.merge.to
   if b.open(&by, g.upper) and b.make(&by, &m, roots.used(), false) {
+    // For a program a rough time is enough, so its functions share the times of what they call.
+    b.cost.is_shared = part.has_entry
     if g.timed { b.cost.renew(elements = few, turns = few) }
     for place in 0..b.linked.functions.count {
       let placed = b.linked.functions.get(place) else { break }
