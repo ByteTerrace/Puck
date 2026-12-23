@@ -52,6 +52,7 @@ import Shading
 import SnapshotReads
 import Raws
 import Records
+import Rows
 import Operators
 import Optionals
 import Orders
@@ -2301,6 +2302,7 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   if not c.goes_on() { return held }
   let there = located_for(&c, script, Checking.Want(is_base = true))
   if there.gives != .place { in_copy(&c, script, own, starts, node) }
+  if own.of != 0 and c.has_rows { c.stop(.what_scripts_go_on_in, node) }
   if not c.goes_on() { return Checking.Found() }
   Scripts.set(&c, there, starts, held)
   c.kept.push(&c.sets, Checking.Set(by = c.function, script = Scripts.numbered(&c, name), node = node))
@@ -5374,6 +5376,7 @@ export positional fn crowd(c: &Checking.Checking, node: u32) -> Checking.Found {
   let row = c.row(type)
   // It would give the populations in its members numbers that others have too.
   if c.row(row.is.of).traits & .peopled != .none { return TellTypes.local_population(&c, node) }
+  if Rows.waits(&c, row.is.of) { return TellTypes.waiting_local(&c, node) }
   if row.bytes > 1 << 20 { return never(&c, .lengths_of_another_kind, node) }
   let at = frame(&c, .sim, row.bytes, c.draft.code.no_values())
   let parts = c.parts.count

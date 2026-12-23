@@ -13,6 +13,7 @@ import Peopled
 import Pir
 import Places
 import Records
+import Rows
 import TellFlow
 import TellTypes
 import Types
@@ -44,6 +45,7 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   if is_peopled and to.type != c.state and not Peopled.is_field(&c, to.type) {
     let _ = TellTypes.peopled(&c, node)
   }
+  Rows.stop(&c, to.type, node)
   if not c.goes_on() { return }
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let into = Places.address(&c, to).value

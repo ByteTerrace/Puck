@@ -718,7 +718,10 @@ export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
 export positional fn for_script(c: &Checking.Checking, node: u32) {
   let params = c.child(node, .Parameters)
   let first = c.first(params)
-  let per_member = first != Pir.nowhere and c.kind(c.first(first)) == .ReferenceType
+  // The name of a member can stand in front of it.
+  let next = if first == Pir.nowhere then Pir.nowhere else c.after(params, first)
+  let per_member = (first != Pir.nowhere and c.kind(c.first(first)) == .ReferenceType)
+      or (next != Pir.nowhere and c.kind(c.first(next)) == .ReferenceType)
   let block = c.child(node, .Block)
   let gives = params != Pir.nowhere and c.after(node, params) != block
   if c.word(node, 0) != "export" or (gives and not per_member) {
@@ -841,6 +844,26 @@ export positional fn local_population(c: &Checking.Checking, node: u32) -> Check
     node,
     .T048,
     "The member type holds a population, so its population cannot be a local\nhelp: Declare it in the state instead.\nplaceholder: ",
+  )
+}
+
+/// Tells `T048` at [node], the type of the members of a population that hold others whose members have scripts.
+export positional fn waiting_members(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T048,
+    "A struct with a population whose members have scripts cannot be a member of a population\nnote: The scripts of a population are found in the state and in its structs, not in the members of another one.\nhelp: Keep that population in a field of `state`, or in a struct that lies in the state.\nplaceholder: u32",
+  )
+}
+
+/// Tells `T048` at the variable [node], a population whose members have scripts.
+export positional fn waiting_local(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T048,
+    "The member type has a script, so its population cannot be a local\nnote: A script waits beyond the block in which the local lives.\nhelp: Make it a field of `state`, or a member of a struct in the state.\nplaceholder: ",
   )
 }
 
