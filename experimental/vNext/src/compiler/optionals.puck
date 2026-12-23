@@ -32,9 +32,15 @@ export positional fn inner(c: &Checking.Checking, type: u32) -> Checking.Said {
   return Records.said(&c, c.row(type).is.of)
 }
 
-/// Whether [node] is the word `none`.
+/// Whether [node] is the word `none`. Where a value can be missing it says that, also if the module has a constant of
+/// that name. Only a variable hides it.
 export positional fn is_none(c: &Checking.Checking, node: u32) -> bool {
-  return c.kind(node) == .Name and c.word(node, 0) == "none" and c.meaning(c.name("none")).means == .nothing
+  return c.kind(node) == .Name and c.word(node, 0) == "none" and c.meaning(c.name("none")).means != .local
+}
+
+/// Whether the module has something of its own by the name `none`, which stands for that beside other numbers.
+export positional fn is_hidden(c: &Checking.Checking) -> bool {
+  return c.meaning(c.name("none")).means != .nothing
 }
 
 /// An optional value: whether it is one, and which. [whole] is both.

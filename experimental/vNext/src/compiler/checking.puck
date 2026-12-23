@@ -292,6 +292,7 @@ export struct Function {
   is_said: bool = false    /// Whether [params] and [gives] are known,
   is_unsaid: bool = false  /// or something stopped the checker there.
   effect: Pir.Effect = .pure
+  inbound: Pir.Convention = .puck  /// How it is called. Only foreign code calls those of another language.
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
   // What [Escapes] finds.
@@ -320,10 +321,16 @@ export struct Function {
 
 /// A function that is not Puck's own, of which only the head is known.
 export struct Foreign {
-  name: u32 = 0
   node: u32 = 0
-  params: Pir.Span = Pir.Span()  /// In [Checking.params].
-  gives: Said = Said()
+  /// What the checker knows of it, in [Checking.functions]. It takes the address `at` first, if no library has it.
+  function: u32 = 0
+  convention: Pir.Convention = .c
+  has_library: bool = false
+  is_variadic: bool = false  /// Whether any number of arguments can follow those that it names.
+  versioned: bool = false    /// Whether it says which [version] of the [symbol] it means.
+  library: u32 = 0
+  symbol: u32 = 0
+  version: u32 = 0
 }
 
 /// A function with a type that is chosen from a list or with a number of lanes, which is one of its own for each.
@@ -406,7 +413,8 @@ export struct Fit {
   at: u32 = 0       /// and from here on in [Checking.masks] in what each of its views shows.
 }
 
-/// That the step [step] calls the function [at] with the types of the run [with] for those that it leaves open.
+/// That the step [step] calls the function [at] with the types of the run [with] for those that it leaves open. The one
+/// of the host has no row, and [Pir.nowhere] for that.
 export struct Called { step: u32 at: u32 with: u32 = 0 }
 
 /// That the variable with the name [name], or a number of it, was [value] at some time.
@@ -422,6 +430,8 @@ export struct Checking {
   types: &[Types.Table]
   names: Names.Names
   shown: [Shown]                 /// What this module may see of others.
+  /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
+  reaches_os: bool
   /// The names of the other modules whose functions and types have names here, those that it imports first.
   modules: Lists.List(u32)
   meanings: Lists.List(Meaning)
@@ -556,6 +566,11 @@ export positional fn leaves_simulation(c: &Checking) {
 /// Notes that the function that is checked works with addresses, or names one.
 export positional fn reaches(c: &Checking) {
   c.leaves_simulation()
+  c.bears()
+}
+
+/// Notes that the function that is checked holds an address by itself, whatever it does with that.
+export positional fn bears(c: &Checking) {
   if let own = &c.functions.items[c.function] { own.is_bare = true }
 }
 

@@ -138,14 +138,21 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   labels(&c)
   c.speak()
   let own = c.child(0, .Module)
-  if own == nowhere or c.count(0) != 1 {
-    c.stop(.worlds, 0)
-    return ""
+  // A world and a node lie beside the module that they are made of, and nothing in that has to do with them.
+  var beside = c.first(0)
+  while beside != nowhere bound nowhere {
+    if beside != own {
+      c.stop(.worlds, beside)
+      let _ = c.is_done(c.name(c.word(beside, 1)), false)
+    }
+    beside = c.after(0, beside)
   }
+  if own == nowhere { return "" }
   let is_raw = c.word(own, 0) != "module"
   c.is_raw = is_raw
   if c.word(own, if is_raw then 3 else 2) == "implements" { c.stop(.imports, own) }
   let _ = c.is_done(0, false)
+  c.reaches_os = Raws.reaches_os(&c, own)
   c.module.name = c.symbol(c.name(c.word(own, if is_raw then 2 else 1)))
   var at = c.first(own)
   while at != nowhere and c.goes_on() bound nowhere {
@@ -155,6 +162,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   }
   // The functions of other modules stand behind these.
   let functions = c.functions.count
+  Raws.place(&c)
   Imports.read(&c)
   Structs.all(&c)
   let asks = if lent == "" then Workings.asks(&c) else ""
@@ -342,7 +350,8 @@ positional fn labels(c: &Checking.Checking) {
 positional fn declare(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   // Whether what examples say holds is asked where they run, and that the module is raw is known.
-  if kind == .Example or kind == .Raw { return }
+  // What it `takes` is asked where a program is put together.
+  if kind == .Example or kind == .Raw or kind == .Takes { return }
   if kind == .Import and is_new(&c, node, c.word(node, 1)) { Imports.declare(&c, node) }
   if kind == .Import { return }
   if kind == .Cell {
@@ -352,7 +361,8 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   if kind == .Foreign {
     var one = c.first(node)
     while one != nowhere and c.goes_on() bound nowhere {
-      if is_new(&c, one, c.word(one, 1)) { Raws.declare_foreign(&c, c.name(c.word(one, 1)), one, node) }
+      let text = c.word(one, if c.word(one, 0) == "positional" then 2 else 1)
+      if is_new(&c, one, text) { Raws.declare_foreign(&c, c.name(text), one, node) }
       one = c.after(node, one)
     }
     return
@@ -489,6 +499,7 @@ positional fn head(c: &Checking.Checking, at: u32) {
   if (c.functions.get(at) else Checking.Function(outside = "")).is_said { return }
   signature(&c, at)
   let one = &c.functions.items[at] else { return }
+  if c.kind(one.node) == .ForeignFunction { Raws.entered(&c, at) }
   one.is_said = true
   one.is_unsaid = not c.is_done(one.name, true)
   c.chosen = nowhere
@@ -496,23 +507,27 @@ positional fn head(c: &Checking.Checking, at: u32) {
 
 // Works out what the foreign function [at] takes and gives.
 positional fn foreign_head(c: &Checking.Checking, at: u32) {
-  var own = c.foreigns.get(at) else { return }
+  let to = c.foreigns.get(at) else { return }
+  let own = &c.functions.items[to.function] else { return }
   own.params.at = c.params.count
-  var part = c.first(own.node)
+  if not to.has_library {
+    c.kept.push(&c.params, Checking.Param(name = c.labels.at, type = Records.said(&c, c.plain(.ptr))))
+  }
+  var part = c.first(to.node)
   while part != nowhere and c.goes_on() bound nowhere {
     let is_list = c.kind(part) == .Parameters
     var one = if is_list then c.first(part) else part
     while one != nowhere and c.goes_on() bound nowhere {
       let type = Expressions.said(&c, if is_list then c.part(one, 0) else one)
-      if not Raws.crosses(&c, type) or c.word(one, 0) == "at" { c.stop(.raw_modules, one) }
+      let is_taken = is_list and not to.has_library and c.word(one, 0) == "at"
+      if is_taken or not Raws.crosses(&c, type, not is_list) { c.stop(.type_that_foreign_code_knows, one) }
       if is_list { c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type)) }
       if not is_list { own.gives = type }
       one = if is_list then c.after(part, one) else nowhere
     }
-    part = c.after(own.node, part)
+    part = c.after(to.node, part)
   }
   own.params.count = sat(c.params.count - own.params.at)
-  let _ = c.foreigns.set(index = at, item = own)
   let _ = c.is_done(own.name, true)
 }
 
@@ -593,7 +608,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let meanings = c.meanings.count
   let calls = c.calls.count
   Versions.again(&c, at)
-  let is_value = c.kind(own.node) != .Function
+  let is_value = c.kind(own.node) != .Function and c.kind(own.node) != .ForeignFunction
   let body = if is_value then own.node else c.child(own.node, .Block)
   Opens.again(&c, own.opens)
   Statements.make_room(&c, body, own.gives)
@@ -684,6 +699,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   row = Pir.begin(of = &m)
   row.name = c.symbol(name)
   row.effect = own.effect
+  row.inbound = own.inbound
   row.fillers.at = c.fillers
   row.distances.at = c.distances
   for k in 0..own.opens.count {

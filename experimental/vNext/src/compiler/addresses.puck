@@ -13,6 +13,7 @@ import Elses
 import Operators
 import Pir
 import Places
+import Raws
 import Records
 import Types
 
@@ -27,6 +28,15 @@ export positional fn is_one(c: &Checking.Checking, found: Checking.Found) -> boo
 positional fn reach(c: &Checking.Checking, node: u32) {
   if not c.is_raw { c.stop(.raw_module_around_an_address, node) }
   c.reaches()
+}
+
+/// [found] as an address by itself, if it is one that says what lies there: a reference, or the table of the host.
+export positional fn bare(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  let form = c.row(found.type).is.form
+  if not c.goes_on() or found.gives != .parts or (form != .reference and form != .special) { return found }
+  if not c.is_raw { c.stop(.raw_module_around_an_address, node) }
+  c.bears()
+  return Records.leaf(&c, found, 0)
 }
 
 /// The address [by] bytes behind [at], or before it if it [is_before].
@@ -179,20 +189,14 @@ export positional fn of_function(c: &Checking.Checking, at: u32, node: u32) -> C
   reach(&c, node)
   let to = c.functions.get(at) else { return Checking.Found() }
   if to.node == 0 { c.stop(.function_of_this_module, node) }
-  if to.gives.type != 0 and not is_word(&c, to.gives.type) { c.stop(.addresses_of_such_functions, node) }
+  if to.gives.type != 0 and not Raws.crosses(&c, to.gives, false) { c.stop(.addresses_of_such_functions, node) }
   for param in c.params_of(to.params) {
-    if not is_word(&c, param.type.type) { c.stop(.addresses_of_such_functions, node) }
+    if not Raws.crosses(&c, param.type, false) { c.stop(.addresses_of_such_functions, node) }
   }
   if not c.goes_on() { return Checking.Found() }
   let step = Pir.Step(op = .address, symbol = c.symbol(to.name))
   let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
-}
-
-positional fn is_word(c: &Checking.Checking, type: u32) -> bool {
-  let is = c.row(type).is
-  let is_plain = is.form == .plain and is.lanes == 1 and (is.kind.is_integer() or is.kind == .bool or is.kind == .ptr)
-  return is.form == .reference or (is_plain and is.kind.bytes() <= 8)
 }
 
 /// The view of the [length] elements of [of] from the address [at] on, which can be written if it [writes].
