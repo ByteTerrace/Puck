@@ -1376,33 +1376,22 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns the ABI scalar kind of <paramref name="type"/> (<c>spec/abi.md</c> §4), or <see langword="null"/> if it has none.</summary>
-    public static Kind? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
+    public static Kind? AbiOf(Ty type) => type.Held is { IsVector: false } t ? t.Abi : null;
 
     /// <summary>Returns the scalar lanes <paramref name="type"/> crosses a module boundary as, including any presence flag, or <see langword="null"/> if it cannot cross.</summary>
     public static Kind[]? Crossing(Ty type) => type switch {
-        Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
+        Ty.View => [.. type.Leaves.Select(l => l.Abi!.Value)],
         Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
         Ty.Maybe { Of: Ty.Record { InPlace: false, HoldsView: false } or Ty.Enum { Holds: true } } m => Crossing(m.Of) is { } parts ? [.. parts, Kind.Bool] : null,
         Ty.Record { InPlace: false, HoldsView: false } r => r.Members.Select(m => Crossing(m.Type)).ToList() is var all && all.Any(p => p is null) ? null : [.. all.SelectMany(p => p!)],
-        Ty.Maybe { Of.Held: { } t } when Words(t) is { } words and not [Kind.Float32, ..] => [.. words, Kind.Bool],
-        Ty.Enum { Holds: true } e => [.. e.WordTypes.Select(w => AbiOf(w)!.Value)],
-        _ => type.Held is { } held ? Words(held) : null,
+        Ty.Maybe { Of.Held: { } t } when t.Words is { } words and not [Kind.Float32, ..] => [.. words, Kind.Bool],
+        Ty.Enum { Holds: true } e => [.. e.WordTypes.Select(w => w.Abi!.Value)],
+        _ => type.Held is { } held ? held.Words : null,
     };
-
-    /// <summary>What the registers of a number are in a signature: one for each lane, and for an integer of more than 64 bits one for each word, the lowest first. Null for what cannot cross.</summary>
-    public static Kind[]? Words(PType t) {
-        Kind[]? lane = t.Kind.IsInt && t.Kind.Size > Kind.U64.Size ? [.. Enumerable.Repeat(Kind.U64, t.Kind.Size / Kind.U64.Size)] : AbiOf(t) is { } k ? [k] : null;
-        return lane is null ? null : [.. Enumerable.Repeat(lane, t.Lanes).SelectMany(l => l)];
-    }
 
     /// <summary>Builds an export ABI signature, substituting <see cref="Kind.I32"/> for types that cannot cross or are unknown.</summary>
     public static Signature SignatureOf(IEnumerable<Ty> parameters, Ty result) =>
         Signature.Of([.. parameters.Where(p => p is not Ty.Behaviour).SelectMany(p => Crossing(p) ?? [Kind.I32])], result == Ty.None ? [] : Crossing(result) ?? [Kind.I32]);
-
-    public static Kind? AbiOf(PType t) => t.Kind switch {
-        Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.I256 or Kind.U256 or Kind.Float16 or Kind.Open => null,
-        Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Float32 or Kind.Ptr => t.Kind,
-    };
 
     // ---- types
 
