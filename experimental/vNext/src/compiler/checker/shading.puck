@@ -1,5 +1,5 @@
 /// Expressions of a shader which make their own steps, and the frame shared by its two stages. See
-/// bootstrap/Compiler/Lower/Lowering.cs (Shader, Behind and Shaded) and spec/frame.md.
+/// spec/frame.md.
 module Shading
 import Bounds
 import Checking

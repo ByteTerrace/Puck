@@ -1,6 +1,6 @@
 # ABI
 
-Windows and Linux share the [Puck ABI](../bootstrap/Formats/Abi.cs) for each instruction set.
+Windows and Linux share the [Puck ABI](../src/compiler/conventions.puck) for each instruction set.
 
 ## 1. The Puck ABI
 
@@ -67,7 +67,7 @@ MigrateEnv, 8-aligned
 28        u32 0
 ```
 
-The stub’s [boot record](../bootstrap/Formats/Boot.cs) stays read-only until `run` returns.
+The stub’s [boot record](../src/std/contracts/boots.puck) stays read-only until `run` returns.
 [Boots](../src/std/contracts/boots.puck) requires nonempty families and nonzero starting
 and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5.
 
@@ -149,7 +149,7 @@ off        field
 56 + 8i    ptr  entry i
 ```
 
-Hash the [entries](../bootstrap/Formats/Abi.cs) below as ASCII including
+Hash the entries below as ASCII including
 the final LF. The [checker](../src/compiler/checker/hosts.puck) and
 [stub](../src/stub/host.puck) use this order. Before calling even `log`,
 compare the digest to `host_interface_hash`. Return 5 on mismatch (`ABI01`).

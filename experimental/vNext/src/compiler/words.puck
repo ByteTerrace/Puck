@@ -12,7 +12,7 @@ import StateMachines
 import Utf8
 import Views
 
-/// The kinds of tokens, by the numbers of `bootstrap/Compiler/Front/Tokens.cs`.
+/// The kinds of tokens.
 export enum TokenKind: u8 {
   End = 0
   Name = 1

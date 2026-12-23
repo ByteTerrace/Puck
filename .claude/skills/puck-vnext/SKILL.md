@@ -15,20 +15,18 @@ The [library guide](../../../experimental/vNext/src/std/README.md) explains whic
 
 ## Tests
 
-Run `puckc check` on what you changed. After a compiler change, build it,
-run `puckc seed` and rebuild so it embeds the [seed](../../../experimental/vNext/bootstrap/seed/README.md).
-`puckc both --run` tests Puck output with C# fallback. `puckc both cases/refused` fails if Puck accepts a module C# rejects.
-Its `says` count measures the messages and repairs supplied by Puck.
-`puckc both cases/refused says` shows differing reports side by side.
+Run `puckc check` on what you changed. After a compiler change, run `puckc seed`,
+which puts the new compiler into the [seed](../../../experimental/vNext/bootstrap/seed/README.md)
+once it has made itself again.
 
 Before a merge, `puckc states` compares each world's final state with
 [states.txt](../../../experimental/vNext/spec/states.txt). For an intended change,
 use `puckc states --keep` and explain why in the commit. Trace unexpected changes
-with [puckc why](../../../experimental/vNext/bootstrap/Compiler/README.md#asking-why).
+with [puckc why](../../../experimental/vNext/src/puckc/README.md#asking-why).
 
-Run no suite unless the owner asks. This includes laws, records, the price board,
+Run no suite unless the owner asks. This includes records, the price board,
 planted mistakes, timings and a second platform, even at merge or in the background.
-Write no C# law. Say what you did not check.
+Say what you did not check.
 
 ## When the checker refuses code
 

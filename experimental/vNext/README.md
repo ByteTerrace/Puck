@@ -6,20 +6,15 @@
 module's exports or `puckc ask mul_wide` for a built-in. For a browsable index,
 `puckc reference` writes `out/index.md` and `out/types.md`.
 
-The [compiler](bootstrap/Compiler/README.md) builds the [standard modules](src/std/README.md)
+The [compiler](src/puckc/README.md) builds the [standard modules](src/std/README.md)
 and the runtime. The [selector](src/selector/selector.puck) chooses a [stub](src/stub/README.md).
 The stub loads the [node](src/node/README.md), which runs worlds and hands
 scenes to the [GPU](src/gpu/README.md).
 
-## Build and laws
+## Build
 
-From `experimental/vNext` with the pinned SDK, run
-
-```text
-dotnet build vNext.slnx -c Release
-```
-
-The solution also [prepares the first run](bootstrap/Compiler/README.md#what-the-next-process-finds).
+Nothing has to be built: the [seed](bootstrap/seed/README.md) is the compiler. After a
+change to the compiler, `puckc seed` makes it anew.
 
 See [Tests](../../.claude/skills/puck-vnext/SKILL.md#tests) for what to run.
 The [reference tables](spec/vectors/README.md) supply values from outside.

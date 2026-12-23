@@ -1,5 +1,5 @@
 /// Runs a module of PIR step by step, to learn what its code gives and what it does on the way (`spec/pir.md`). The
-/// compiler works out constants with it and counts what worlds do, and the laws hold machine code against it.
+/// compiler works out constants with it and counts what worlds do, and the trials hold machine code against it.
 ///
 /// [open] makes a [Run] of the tables of a module. [enter] begins a call, whose arguments the caller put into
 /// [arguments], and [go] runs it up to a [Stop]. Each value lies as bits in one list, a number for each lane, in the

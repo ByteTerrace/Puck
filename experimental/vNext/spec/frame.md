@@ -202,7 +202,7 @@ queue lacks timestamps, report that once and omit timings.
 
 [Frame reports](../src/node/frames.puck) give the upper median, mean and longest
 time in microseconds per pass and overall. `puckc run --frames` shows
-[pass names](../bootstrap/Compiler/Products/PassTimes.cs) and the
+pass names and the
 [frame budget](budget.md#1-what-a-world-declares). The budget covers the
 whole frame.
 

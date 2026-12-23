@@ -12,8 +12,5 @@ indent_size = 4
 [*.md]
 trim_trailing_whitespace = false
 
-[*.{json,slnx,props,targets,csproj}]
+[*.json]
 indent_size = 4
-
-[*.cs]
-csharp_style_namespace_declarations = file_scoped:warning

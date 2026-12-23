@@ -1,5 +1,5 @@
-// A draw of `next_random` counts where it runs, also in a loop, in an arm and in a block that is handed over. Those on
-// which the checker in C# is wrong are in `missing/draws-that-may-not-run.puck`.
+// A draw of `next_random` counts where it runs, also in a loop, in an arm and in a block that is handed over. See also
+// `draws-that-may-not-run.puck`.
 module DrawsInParts
 
 random sea

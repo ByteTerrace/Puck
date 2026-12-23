@@ -25,7 +25,7 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 ```
 
 [Blueprints](../src/std/contracts/blueprints.puck) writes these fields in order.
-[Plan.cs](../bootstrap/Formats/Plan.cs) reads the section. The [stub](../src/stub/plan.puck)
+It reads the section too. The [stub](../src/stub/plan.puck)
 skips to the pools, so even a node writes the unused fields.
 Node plans zero the world budgets, needs and target count. If the entry state
 has a `worlds` array, its length must match `max worlds` (`W011`).
@@ -33,17 +33,17 @@ World plans have no node limits or pools (`BUD06`).
 
 ### Reading an estimate
 
-[Longest tick](../bootstrap/Compiler/Products/Compose.cs) adds the ticks of all
+[Longest tick](../src/compiler/composer.puck) adds the ticks of all
 instances and one call per possible asker for each answer. A deferred answer
-adds one more call. [Stack depth](../bootstrap/Compiler/X64/Linker.cs) follows
+adds one more call. [Stack depth](../src/compiler/linker.puck) follows
 the deepest call chain, including saved registers and return addresses.
 The composer allows 8 MiB for an unresolved system call. Frame recording
 counts five operations per pass.
 
-[Cost](../bootstrap/Compiler/Products/Cost.cs) estimates emitted instructions
+[Costs](../src/compiler/costs.puck) estimates emitted instructions
 with L1 hits, averaged over dispatch alignments. Longest includes rare
 paths and full quotient widths. Usual uses branch and loop estimates.
-See [Zen 2](../bootstrap/Compiler/X64/Zen2.cs) and [Zen 4](../bootstrap/Compiler/X64/Zen4.cs)
+See [Cores](../src/compiler/cores.puck)
 for clocks and branch penalties.
 
 An estimate cannot predict data-dependent store dependencies. Repeated
@@ -51,15 +51,15 @@ updates to one table entry can serialize a loop that runs quickly on
 distinct entries. Compare [measured loops](loops.txt) before relying on
 the estimate.
 
-For an unknown loop length, [CallTime](../bootstrap/Compiler/Products/CallTime.cs)
+For an unknown loop length, the estimate
 compares 100, 200 and 300 iterations. `each` gives the slope per element.
 `at 100 each` describes nested loops without a constant slope.
 `no limit known` gives no duration. Foreign calls include only call overhead.
 
 A [workload](lang.md#what-a-function-usually-gets) supplies branch shares, loop
-counts and quotient widths. The [estimator](../bootstrap/Compiler/Products/Usual.cs)
+counts and quotient widths. The estimator
 needs 1,000 accepted calls in at most 2,000 seeded draws.
-[World recordings](../bootstrap/Compiler/Products/CallRecords.cs) estimate
+[World recordings](records) estimate
 usual cost in isolation. They miss incoming questions and answers from
 peers. They retain frequent argument tuples and weight a sample of the
 rest. View records include sortedness and bit distribution because
