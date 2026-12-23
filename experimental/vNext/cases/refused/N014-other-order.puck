@@ -1,0 +1,8 @@
+// says N014 no edit
+module Door implements Way
+export fn closes() -> bool { return true }
+export fn opens(key: u32) -> bool { return key == 3 }
+interface Way {
+  fn opens(key: u32) -> bool
+  fn closes() -> bool
+}

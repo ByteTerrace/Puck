@@ -125,7 +125,9 @@ static class Refusals {
             var item = items[on];
             if (item.Kind != SyntaxKind.Module) { yield return Told(null, $"in a `{source.Slice(item.Span).Split(' ')[0]}`, which is no module"); continue; }
             var name = Checker.NameOf(item, 1)!;
-            if (!heard.Has(d, name)) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
+            // What a module does not do of its interface is found where its own is made, and said at its name.
+            var conforms = item.Has("implements") && item.Token(TokenKind.Name, 1)?.Span == d.Span;
+            if (!conforms && !heard.Has(d, name)) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
             if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && Checker.NameOf(o, 1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
             var all = ask(name);
             if (all.Count == 0) { yield return Told(Does.Takes, ""); continue; }
@@ -143,7 +145,7 @@ static class Refusals {
         using var tree = Both.Only(source, name);
         var local = new Diagnostics();
         var shown = repaired?.Values.AsEnumerable() ?? made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface);
-        var (_, face, why, at, stops, _) = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, said: local);
+        var (_, face, why, at, stops, _) = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, said: local, interfaces: made.Interfaces.Values);
         // Only blanked the other modules. Convert byte offsets with that tree, but group and edit the original source.
         words.AddRange([.. local.All.Select(d => d with { Source = source })]);
         if (repaired is not null && why is null) repaired[name] = ModuleInterface.Decode(face);

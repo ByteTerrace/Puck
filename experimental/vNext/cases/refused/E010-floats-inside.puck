@@ -1,0 +1,6 @@
+// says E010 no edit
+module Door implements Way
+export fn opens(key: u32) -> u32 { return if float32(key) * 0.5 > 3.0 then 1 else 0 }
+interface Way {
+  fn opens(key: u32) -> u32 pure
+}

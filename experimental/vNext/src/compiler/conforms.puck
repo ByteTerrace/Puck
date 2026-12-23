@@ -1,0 +1,169 @@
+/// The interface that a module implements: whether the module does what that declares, and what others see of it then,
+/// which is the same for all modules that implement it.
+///
+///     interface Os platform { fn windows() -> bool }
+///     raw module Headless implements Os
+///     export fn windows() -> bool { return false }
+module Conforms
+import Checking
+import Imports
+import Interfaces
+import Pens
+import Pir
+import TellConforms
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// What stands before the name of a declared interface in [Checking.Shown.module]. A module can have no such name.
+export const mark: [u8] = "interface "
+
+// Why no shader can call a function that an interface declares.
+const outside: [u8] = "an interface implementation"
+
+/// The name of the interface that the module [node] implements, or nothing.
+export positional fn name(c: &Checking.Checking, node: u32) -> [u8] {
+  let at: u32 = if c.word(node, 0) == "module" then 2 else 3
+  return if c.word(node, at) == "implements" then c.word(node, at + 1) else ""
+}
+
+/// Has the interface that the module [node] implements known, if it does that, or says that there is none. One for
+/// systems, which its interface marks as raw, takes a raw module.
+export positional fn begin(c: &Checking.Checking, node: u32) {
+  let asked = name(&c, node)
+  if asked == "" { return }
+  for one in c.shown {
+    if not is_named(one.module, asked) { continue }
+    let face = stack(Interfaces.Interface)
+    let pen = stack(Pens.Pen)
+    pen.read(one.interface, &c.kept.arena.source)
+    if not Interfaces.pass(&pen, &face) {
+      c.no_room()
+      return
+    }
+    c.implements = c.name(one.module)
+    c.is_platform = face.marks & Interfaces.raw != 0
+    if c.is_platform and not c.is_raw { TellConforms.raw_implementer(&c, node) }
+    Imports.bring(&c, c.implements)
+    return
+  }
+  TellConforms.missing_interface(&c, node, asked)
+}
+
+positional fn is_named(module: [u8], asked: [u8]) -> bool {
+  let start = length(mark)
+  return length(module) > start and module[0..start] == mark and module[start..] == asked
+}
+
+/// Makes [it], what the module shows of itself, what the interface shows that it implements, if it does what that
+/// declares. [rows] says of each of its functions which one of [Checking.Checking.functions] it is, or [nowhere].
+export positional fn take(c: &Checking.Checking, it: &Interfaces.Interface, rows: [u32]) {
+  let node = c.child(0, .Module)
+  let home = c.names.text(c.implements)
+  let face = stack(Interfaces.Interface)
+  let pen = stack(Pens.Pen)
+  for one in c.shown { if one.module == home { pen.read(one.interface, &c.kept.arena.source) } }
+  if not Interfaces.pass(&pen, &face) {
+    c.no_room()
+    return
+  }
+  if not are_named(&c, it, face, node) { return }
+  let shown = it.functions
+  let asked = face.functions
+  for k in 0..min(length(shown), length(asked)) {
+    let what = c.meaning(Imports.under(&c, home, asked[k].name))
+    if what.means != .function {
+      c.stop(what.why, node)
+      return
+    }
+    let want = c.functions.get(what.at) else { return }
+    let row = rows[k] else nowhere
+    let own = c.functions.get(row) else { return }
+    if not takes_the_same(&c, own, want) {
+      TellConforms.other_signature(&c, node, row, what.at)
+      return
+    }
+    if any(for fact in shown[k].facts where not any(for term in fact.terms { term.of == 0 })) {
+      TellConforms.facts_beyond(&c, node, row)
+      return
+    }
+    if u8(own.effect) & ~u8(want.effect) != 0 {
+      TellConforms.effect_beyond(&c, node, row, want.effect)
+      return
+    }
+  }
+  it.module = face.module
+  if c.is_raw != c.is_platform or length(it.inputs) > 0 or length(it.numbers) > 0 {
+    it.marks = it.marks | Interfaces.implements | (if c.is_platform then Interfaces.implements_raw else 0)
+  }
+  let made: &[Interfaces.Function] = c.kept.zeros(length(shown))
+  for k in 0..length(made) {
+    let want = asked[k] else { return }
+    made[k] = shown[k] else { return }
+    made[k].positional = want.positional
+    made[k].names = want.names
+    made[k].effect = want.effect
+    declared(&made[k])
+  }
+  it.functions = made
+}
+
+/// Has [it], a function that an interface declares, say what nobody knows before a module implements it.
+export positional fn declared(it: &Interfaces.Function) {
+  it.outside = outside
+  it.facts = []
+  it.keeping = Interfaces.keeps_all
+  it.keeps = []
+}
+
+// Whether the module shows the functions of the interface [face] in their order, and nothing else.
+positional fn are_named(
+  c: &Checking.Checking,
+  it: Interfaces.Interface,
+  face: Interfaces.Interface,
+  node: u32,
+) -> bool {
+  let more = length(it.scripts) + length(it.generics) + length(it.exported) + length(it.constants)
+  let own: &[[u8]] = c.kept.zeros(length(it.functions) + more)
+  var count: u64 = 0
+  for one in it.functions { count = put(&own, count, one.name) }
+  for one in it.scripts { count = put(&own, count, one.name) }
+  for one in it.generics { count = put(&own, count, one.name) }
+  for one in it.exported { count = put(&own, count, it.types[one].name else "") }
+  for one in it.constants { count = put(&own, count, one.name) }
+  let want: &[[u8]] = c.kept.zeros(length(face.functions))
+  for k in 0..min(length(want), length(face.functions)) { want[k] = face.functions[k].name }
+  let missing = without(&c, want, own)
+  let extra = without(&c, own, want)
+  if length(missing) > 0 or length(extra) > 0 {
+    TellConforms.other_names(&c, node, missing, extra)
+    return false
+  }
+  for k in 0..min(length(want), length(own)) {
+    if want[k] == own[k] { continue }
+    TellConforms.other_order(&c, node, own, want)
+    return false
+  }
+  return true
+}
+
+positional fn put(to: &[[u8]], at: u64, name: [u8]) -> u64 {
+  if at < length(to) { to[at] = name }
+  return at + 1 else at
+}
+
+// Those of [all] that are not in [others].
+positional fn without(c: &Checking.Checking, all: [[u8]], others: [[u8]]) -> [[u8]] {
+  let left: &[[u8]] = c.kept.zeros(length(all))
+  var count: u64 = 0
+  for one in all { if not any(for other in others { other == one }) { count = put(&left, count, one) } }
+  return left[0..count] else left
+}
+
+positional fn takes_the_same(c: &Checking.Checking, a: Checking.Function, b: Checking.Function) -> bool {
+  let one = c.params_of(a.params)
+  let two = c.params_of(b.params)
+  if length(one) != length(two) or a.gives.type != b.gives.type { return false }
+  for k in 0..min(length(one), length(two)) { if one[k].type.type != two[k].type.type { return false } }
+  return true
+}

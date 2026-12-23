@@ -692,6 +692,8 @@ export struct Checking {
   shown: [Shown]                 /// What this module may see of others.
   /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
   reaches_os: bool
+  implements: u32                /// The name in [shown] of the interface that the module implements, or 0,
+  is_platform: bool              /// and whether each system has a module of its own for that.
   /// The names of the other modules whose functions and types have names here, those that it imports first.
   modules: Lists.List(u32)
   owners: Lists.List(u32)        /// The names of those whose state can be an input.
@@ -1055,9 +1057,9 @@ export positional fn after(c: &Checking, node: u32, part: u32) -> u32 {
   return if part != nowhere and next < c.tree.node(node).next then next else nowhere
 }
 
-/// The first part of [node], or [nowhere].
+/// The first part of [node], or [nowhere], as for a node that is nowhere itself.
 export positional fn first(c: &Checking, node: u32) -> u32 {
-  return if c.tree.node(node).next > wrap(node + 1) then wrap(node + 1) else nowhere
+  return if node != nowhere and c.tree.node(node).next > wrap(node + 1) then wrap(node + 1) else nowhere
 }
 
 /// How many parts [node] has.
