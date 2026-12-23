@@ -425,7 +425,7 @@ static partial class Both {
             return more is null ? "it takes what it stops at otherwise" : $"it stops at `{more[0]}`: {more[2]}";
         }
         if (one.Pir != two.Pir) return $"other code {Differs(one.Pir, two.Pir)}";
-        return !one.Interface.AsSpan().SequenceEqual(two.Interface) ? "another interface" : !one.Layout.AsSpan().SequenceEqual(two.Layout) ? "another layout" : !one.Signatures.AsSpan().SequenceEqual(two.Signatures) ? "other signatures" : null;
+        return !one.Interface.AsSpan().SequenceEqual(two.Interface) ? "another interface" : !one.Layout.AsSpan().SequenceEqual(two.Layout) ? "another layout" : !one.Signatures.AsSpan().SequenceEqual(two.Signatures) ? "other signatures" : !SamePasses(one.Passes, two.Passes) ? "other passes" : null;
     }
 
     /// <summary>Whether this is a block, which stands apart from its function only where the function does not take it in.</summary>
