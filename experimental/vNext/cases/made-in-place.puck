@@ -1,4 +1,5 @@
-module S
+// A struct with a `where` that is made in its place, since it holds an array.
+module Made
 struct Strip { row: [u16; 4] = 1 from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 } where from <= to
 struct Two { a: u32x2 = (1, 2) b: u32 in 0..9 = 1 c: [u8; 5] = 7 d: Strip } where a.x <= b
 state { strips: [Strip; ..=3] kept: Strip two: Two all: [Strip; 3] }
@@ -30,7 +31,7 @@ example {
   own.kept.from == 7
 }
 
-module Held
+module HeldBehindArrays
 state { row: [u16; 4] = 1 people: [u32; ..=3] low: u32 in 0..=9 = 0 high: u32 in 0..=9 = 3 } where low <= high
 tick { if low < high { low = low + 1 } people.add(high - low) }
 example {
@@ -40,4 +41,27 @@ example {
   own.low == 2
   own.row[3] == 1
   sum(for p in own.people { p % 10 }) == 3
+}
+
+module MadeOrLeft
+struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 9 row: [u16; 4] = 2 } where from <= to
+state { n: u32 = 0 kept: Strip all: [Strip; 4] }
+fn put(own: &State, xs: [u32 in 0..=9], i: u32) -> bool {
+  own.kept = Strip(from = xs[i]) else { return false }
+  own.all[i] = Strip(from = xs[wrap(i + 1)], row = own.kept.row) else { return false }
+  own.all = Strip(from = xs[i]) else { return false }
+  return true
+}
+example {
+  let own = stack(State)
+  own.kept.row[1] = 7
+  not put(own = &own, xs = stack([1, 2, 3]), i = 3)
+  own.kept.from == 0
+  own.kept.row[1] == 7
+  put(own = &own, xs = stack([1, 2, 3]), i = 0)
+  own.kept.row[1] == 2
+  own.all[3].from == 1
+  not put(own = &own, xs = stack([1, 2, 3, 4, 5, 6]), i = 4)
+  own.kept.from == 5
+  own.all[2].from == 1
 }
