@@ -2034,7 +2034,9 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
     l.first = Operators.held(&c, l.first)
     if not l.is_indexed { l.end = Operators.held(&c, l.end) }
   }
-  if Places.may_write(&c, l.body) { Places.forget(&c) }
+  // The condition of a `while` runs in each turn too.
+  let turn = if l.asks == nowhere then l.body else l.node
+  if Places.may_write(&c, turn) { Places.forget_in(&c, turn) }
   l.known = c.learned.memory.count
   l.merged = written(&c, if l.asks == nowhere then l.body else l.node, c.tree.node(l.node).next, past(&c, l.node))
   if l.count != nowhere { c.kept.push(&c.merged, l.count) }
