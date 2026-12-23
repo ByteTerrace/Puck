@@ -1,0 +1,9 @@
+// edits mend it
+raw module Files
+foreign win64 "kernel32.dll" {
+  fn Beep(tone: u32, millis: u32) -> i32
+}
+fn sound() {
+  // says T033
+  let _ = Beep(millis = 3, tone = 440)
+}

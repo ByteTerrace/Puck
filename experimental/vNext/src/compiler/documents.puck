@@ -54,7 +54,7 @@ positional fn put_lines(
     }
     let is_said = (text[comment..u64(comment) + 3] else "") == "///" and comment < last
     if is_said and is_beside == beside {
-      if not is_open and not beside { to.count = from }
+      if not is_open and not beside { to.truncate(from) }
       is_open = true
       let whole = length(without_end(text[comment..last] else ""))
       room.push(&to, Grammar.Span(sat(comment + 3), sat(comment + u32(min(whole, greatest(u32))))))

@@ -1,0 +1,9 @@
+// edits mend it
+module Steps
+fn step(at: u32) -> u32? { return if at > 5 then none else at }
+fn main(n: u32) -> bool {
+  var missed = false
+  // says T022 suggestion "leaves its result unused"
+  step(at = n) else { missed = true }
+  return missed
+}

@@ -1,0 +1,150 @@
+// The first turn of a loop that a condition picks, or none: over numbers, arrays, views, tables and populations.
+module FirstOfALoop
+
+struct Row { key: u32 weight: u16 name: [u8] = "" }
+struct Pair { key: u32 at: u64 }
+
+fn index_of(keys: [u32], key: u32) -> u64? { return first(for i in 0..length(keys) where keys[i] == key) }
+
+// What the loop knows of its counter still holds behind it: this reads without a second check.
+fn from_it_on(keys: [u32], key: u32) -> u32 {
+  let at = first(for i in 0..length(keys) where keys[i] == key) else { return 0 }
+  return max(keys[at], u32(length(keys[at..]) & 255))
+}
+fn before(keys: [u32], key: u32) -> u32 {
+  if let at = first(for i in 1..length(keys) where keys[i] == key) { return keys[at - 1] }
+  return 99
+}
+
+example {
+  let keys = stack([4u32, 7, 7, 9])
+  index_of(keys = keys, key = 7) == 1
+  index_of(keys = keys, key = 4) == 0
+  index_of(keys = keys, key = 5) == none
+  index_of(keys = keys[0..0], key = 5) == none
+  from_it_on(keys = keys, key = 9) == 9
+  from_it_on(keys = keys, key = 7) == 7
+  before(keys = keys, key = 9) == 7
+  before(keys = keys, key = 4) == 99
+  before(keys = keys, key = 7) == 4
+}
+
+// The block runs for the one that is picked, and knows what the condition says.
+fn share(of: [u32], goal: u32) -> u32 { return first(for x in of where x > 3 { goal / x }) else 1000 }
+example {
+  share(of = [0, 1, 5, 7], goal = 35) == 7
+  share(of = [0, 1], goal = 35) == 1000
+}
+
+// A struct, one made in the block, and a view come out of it as well.
+fn row(of: [Row], key: u32) -> Row? { return first(for r in of where r.key == key) }
+fn pair(of: [Row], key: u32) -> Pair {
+  return first(for i in 0..length(of) where of[i].key == key { Pair(key = of[i].weight, at = i) })
+      else Pair(key = 0, at = 77)
+}
+fn name(of: [Row], key: u32) -> [u8] { return first(for r in of where r.key == key { r.name }) else "nobody" }
+example {
+  let rows = stack([Row(key = 1, weight = 10, name = "one"), Row(key = 2, weight = 20), Row(key = 2, weight = 30)])
+  let two = row(of = rows, key = 2) else { return false }
+  two.weight == 20
+  row(of = rows, key = 3) == none
+  pair(of = rows, key = 2) == Pair(key = 20, at = 1)
+  pair(of = rows, key = 3).at == 77
+  name(of = rows, key = 1) == "one"
+  name(of = rows, key = 2) == ""
+  name(of = rows, key = 3) == "nobody"
+}
+
+// Numbers from one end to another, which may lie the wrong way round, and with a sign.
+fn next_square(n: u32 in 0..=1000) -> u32 { return first(for i in 0..=32 where i * i >= n { i * i }) else 0 }
+fn between(low: i32 in -50..=50, high: i32 in -50..=50, by: i32 in 1..=9) -> i32? {
+  return first(for i in low..high where i % by == 0)
+}
+example {
+  next_square(n = 0) == 0 and next_square(n = 17) == 25 and next_square(n = 1000) == 1024
+  between(low = -7, high = 7, by = 5) == -5
+  between(low = 1, high = 5, by = 7) == none
+  between(low = 5, high = 1, by = 1) == none
+}
+property(low: i32 in -50..=50, high: i32 in -50..=50, by: i32 in 1..=9) {
+  let found = between(low = low, high = high, by = by) else { return not any(for i in low..high { i % by == 0 }) }
+  found % by == 0 and found >= low and found < high and not any(for i in low..found { i % by == 0 })
+}
+
+// Decimals, a vector, a truth value, an enum and a table.
+enum Sort { small middle great }
+struct Kind { below: u32 sort: Sort }
+const kinds: [Kind] = [Kind(below = 10, sort = .small), Kind(below = 100, sort = .middle)]
+fn sort(n: u32) -> Sort { return first(for k in kinds where n < k.below { k.sort }) else .great }
+fn half(of: [fixed64]) -> fixed64 { return first(for x in of where x > 1 { x / 2 }) else 0 }
+fn corner(of: [u32x4]) -> u32x4 { return first(for v in of where v.x == 3) else u32x4(9) }
+fn is_even(of: [u32]) -> bool { return first(for x in of where x > 10 { x % 2 == 0 }) else false }
+example {
+  sort(n = 3) == .small and sort(n = 10) == .middle and sort(n = 100) == .great
+  half(of = [0.5, 3, 5]) == 1.5
+  corner(of = [(1, 2, 3, 4), (3, 4, 5, 6)]) == (3, 4, 5, 6)
+  corner(of = [(1, 1, 1, 1)]) == u32x4(9)
+  is_even(of = [2, 12, 13]) and not is_even(of = [2, 13, 12]) and not is_even(of = [2])
+}
+
+// One within another, and one beside what may fail.
+fn shared(a: [u32], b: [u32]) -> u32 {
+  return first(for x in a where first(for y in b where y == x) != none) else 0
+}
+fn after(keys: [u32], key: u32) -> u32 { return keys[index_of(keys = keys, key = key) + 1] else 0 }
+example {
+  shared(a = [1, 2, 3, 4], b = [9, 4, 3]) == 3 and shared(a = [1, 2], b = [9]) == 0
+  after(keys = [4, 7], key = 4) == 7 and after(keys = [4, 7], key = 7) == 0 and after(keys = [4], key = 1) == 0
+}
+
+// What it gives goes to the type of its place, as what a `return` gives does.
+fn place_of(x: [u8], byte: u8) -> u32? where result < length(x) {
+  return first(for i in 0..length(x) where x[i] == byte)
+}
+fn small(x: [u32]) -> u8? { return first(for y in x where y < 9) }
+fn five(x: [u8]) -> u8? { return first(for y in x where y < 9 { 5 }) }
+fn from(x: [u8], byte: u8) -> [u8] { return first(for k in 0..length(x) where x[k] == byte { x[k..] }) else x }
+example {
+  place_of(x = "abc", byte = 'c') == 2
+  place_of(x = "abc", byte = 'd') == none
+  small(x = [300, 8]) == 8
+  five(x = [4]) == 5
+  from(x = "abc", byte = 'b') == "bc"
+  from(x = "abc", byte = 'z') == "abc"
+}
+
+// Members of a population, by name and by what they are.
+struct Boat { cargo: u32 = 0 moored: bool = false }
+state { boats: [Boat; ..=70] seen: u32 = 0 }
+fn moored(of: &State) -> u32 {
+  let boat = first(for b in of.boats where b.moored) else { return 0 }
+  return boat.cargo
+}
+fn load(of: &State, more: u32) -> bool {
+  let id = first(for (id, b) in of.boats where not b.moored { id }) else { return false }
+  let boat = &of.boats[id] else { return false }
+  boat.cargo = sat(boat.cargo + more)
+  boat.moored = true
+  return true
+}
+example {
+  let own = stack(State)
+  moored(of = &own) == 0 and not load(of = &own, more = 1)
+  for i in 0..70 { own.boats.add(Boat(cargo = i)) }
+  moored(of = &own) == 0
+  load(of = &own, more = 5) and moored(of = &own) == 5
+  for (id, b) in &own.boats { if b.cargo < 66 { own.boats.remove(id) } }
+  moored(of = &own) == 0
+  load(of = &own, more = 100) and moored(of = &own) == 166
+}
+
+// A function of that name is another thing.
+fn first(of: [u32]) -> u32 { return of[0] else 0 }
+example { first(of = [6, 7]) == 6 }
+
+tick { }
+world fleet {
+  rate 60
+  FirstOfALoop()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

@@ -57,7 +57,17 @@ export positional fn is_steady(c: &Checking.Checking, type: u32) -> bool {
 /// Whether what shows elements of the type [type] shows them to somebody who only reads elements of the type [to].
 export positional fn shows(c: &Checking.Checking, type: u32, to: u32) -> bool {
   let is_same = Heirs.are_same(&c, type, to)
-  return is_same or c.row(Records.read_only(&c, type)).same == c.row(Records.read_only(&c, to)).same
+  return is_same
+      or is_narrower(&c, type, to)
+      or c.row(Records.read_only(&c, type)).same == c.row(Records.read_only(&c, to)).same
+}
+
+// Whether [type] is the number or vector [to] within limits that lie inside those of [to].
+positional fn is_narrower(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let a = c.row(type).is
+  let b = c.row(to).is
+  if a.form != .plain or b.form != .plain or a.kind != b.kind or a.lanes != b.lanes { return false }
+  return Records.said(&c, type).limits.within(Records.said(&c, to).limits)
 }
 
 /// Whether a view of the type [type] is one of the type [to] as it stands: what can be written can be read.

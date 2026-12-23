@@ -1,6 +1,6 @@
-/// `puckc ask`: what a name is, where it is declared and what uses it. Its declaration, its comment and the exports of a
-/// module come from the sources alone, and are said at once. Then the files that can use the name are checked with what
-/// they need, for its effect, its uses and its time.
+/// `puckc ask`: what a name is, where it is declared and what uses it. Its declaration, its comment and the exports of
+/// a module come from the sources alone, and are said at once. Then the files that can use the name are checked with
+/// what they need, for its effect, its uses and its time.
 raw module Asking
 import Answers
 import Checkout
@@ -195,14 +195,7 @@ positional fn describe(m: &Shell.Shell, word: [u8], to: &Lists.List(Sentence)) {
   }
 }
 
-positional fn put_sentence(
-  m: &Shell.Shell,
-  text: [u8],
-  path: [u8],
-  line: u32,
-  word: [u8],
-  to: &Lists.List(Sentence),
-) {
+positional fn put_sentence(m: &Shell.Shell, text: [u8], path: [u8], line: u32, word: [u8], to: &Lists.List(Sentence)) {
   let there = shown_in(text, word)
   if there.bytes == 0 { return }
   var from: u64 = 0
@@ -337,7 +330,9 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
 positional fn say_modules(a: &Answers.Answer, asked: [u8]) -> u32 {
   if any(for c in asked { c >= 'A' and c <= 'Z' }) { return 0 }
   for page in a.table.pages.used() {
-    if (page.kind != .Module and page.kind != .Interface) or page.name == asked or not is_same(page.name, asked) { continue }
+    if (page.kind != .Module and page.kind != .Interface) or page.name == asked or not is_same(page.name, asked) {
+      continue
+    }
     a.say("`")
     a.say(page.name)
     a.say("` is a module. Run `puckc ask ")
@@ -523,7 +518,7 @@ positional fn by_path(a: &Answers.Answer) -> [u32] {
 // Whether a program has both files.
 positional fn is_beside(a: &Answers.Answer, one: u32, other: u32) -> bool {
   for program in a.table.programs.used() {
-    let files = Pir.each(a.table.members.items, program.files)
+    let files = Pir.each(a.table.members.used(), program.files)
     if any(for x in files { x == one }) and any(for x in files { x == other }) { return true }
   }
   return false
@@ -533,7 +528,9 @@ positional fn say_importing(a: &Answers.Answer, of: u32) {
   let own = page(&a, of)
   let all = stack(Lists.List(u32))
   for k in by_path(&a) {
-    if k == of or imports_at(&a, k, own.name) == nowhere or not is_beside(&a, own.source, page(&a, k).source) { continue }
+    if k == of or imports_at(&a, k, own.name) == nowhere or not is_beside(&a, own.source, page(&a, k).source) {
+      continue
+    }
     a.table.room.push(&all, k)
   }
   if all.count == 0 {
@@ -687,7 +684,8 @@ positional fn put_made_of(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Nam
       if tree.kind(x.item) != .Constant { continue }
       let whole = tree.node(x.item)
       let is_made = if x.page == one.page
-          then x.item != one.item and any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == one.of })
+          then x.item != one.item
+              and any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == one.of })
           else uses(&tree, &l, whole.first, whole.end)
       if is_made and not any(for had in to.used() { is_same_name(&a, had, x) }) { a.table.room.push(&to, x) }
     }
@@ -720,7 +718,7 @@ positional fn has_at(all: [bool], at: u64) -> bool { return all[at] else false }
 positional fn spread(a: &Answers.Answer, program: Symbols.Program, named: [bool], marks: &[bool], back: bool) {
   let t = &a.table
   let wide = u64(t.pages.count)
-  let files = Pir.each(t.members.items, program.files)
+  let files = Pir.each(t.members.used(), program.files)
   for _ in 0..length(files) {
     var is_changed = false
     for from in files {
@@ -750,7 +748,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
   let parts: &[bool] = t.room.zeros(count * t.programs.count)
   for p in 0..t.programs.count {
     let program = t.programs.get(p) else { break }
-    let files = Pir.each(t.members.items, program.files)
+    let files = Pir.each(t.members.used(), program.files)
     let part = &parts[count * p..count * p + count] else { break }
     for n in wanted {
       let own = page(&a, n.page)
@@ -836,7 +834,7 @@ positional fn say_lines(a: &Answers.Answer, all: [Symbols.Reference], first: [u8
 // The runs of [all] that stand in one page, in the order of the paths, each given to [say].
 positional fn each_page(a: &Answers.Answer, all: [Symbols.Reference], pages: [u32], say: fn(from: u64, to: u64)) {
   for page in pages {
-    let first = Views.find_index(items = all, predicate = (it) { it.from == page }) else { continue }
+    let first = first_position(for it in all where it.from == page) else { continue }
     var end = u64(first)
     while end < length(all) bound greatest(u32) {
       if all[end].from != page { break }
@@ -1047,7 +1045,7 @@ positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.T
     let before = a.text.text.count
     a.say(" (")
     let from = &Symbols.session_at(page(&a, n.page).session)[0]
-    if Estimates.time(&a.text, &from, page(&a, n.page).part, name) { a.say(")") } else { a.text.text.count = before }
+    if Estimates.time(&a.text, &from, page(&a, n.page).part, name) { a.say(")") } else { a.text.text.truncate(before) }
   }
   if c.severals.count > 0 and any(for x in c.severals.used() { c.names.text(x.name) == n.of }) {
     a.say(if count == 0 then "  No callers instantiate this generic function.\n" else ".\n")
@@ -1061,7 +1059,7 @@ positional fn say_time(a: &Answers.Answer, n: Symbols.Name) {
   let before = a.text.text.count
   a.say("  Estimated Steam Deck time (spec/budget.md §2): ")
   if not Estimates.time(&a.text, &from, page.part, n.of) {
-    a.text.text.count = before
+    a.text.text.truncate(before)
     return
   }
   if n.of == "tick" or n.of == "begin" {

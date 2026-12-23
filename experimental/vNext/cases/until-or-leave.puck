@@ -1,0 +1,25 @@
+/// A loop whose `until` has an `else` that waits or leaves waits in each turn, so it needs no bound.
+module UntilOrLeave
+
+state { won: bool = false rounds: u32 = 0 rests: u32 = 0 }
+
+script play() {
+  while true {
+    until won {
+      wait 2
+      rounds = sat(rounds + 1)
+    } else { break }
+  }
+  rests = 9
+}
+
+tick {
+  if rounds == 0 and not play.running and rests == 0 { play() }
+  if rounds == 2 { won = true }
+}
+
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.rounds == 2 and own.rests == 9
+}

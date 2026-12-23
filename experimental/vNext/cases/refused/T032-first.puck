@@ -1,0 +1,10 @@
+// A `first` that finds something cannot give `none`, and what it gives may be none itself.
+module Main
+fn half(x: u32) -> u32? { if x % 2 == 0 { return x / 2 } return none }
+fn of_optionals(all: [u32]) -> u32 {
+  return first(for x in all where x > 3 { half(x = x) }) else 0  // says T032 "already says that `first` found nothing"
+}
+fn not_opened(all: [u32]) -> u32 {
+  let x = first(for x in all where x > 3)  // says T032 "may be `none`"
+  return x
+}

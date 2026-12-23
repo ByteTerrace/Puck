@@ -73,7 +73,7 @@ export struct Text { path: [u8] = "" text: [u8] = "" }
 positional fn word_after(line: [u8], from: [u8]) -> [u8] {
   if (line[0..length(from)] else "") != from { return "" }
   let rest = line[length(from)..] else ""
-  let end = Views.find_index(items = rest, predicate = (c) { not is_name(c) }) else wrap(u32(length(rest)))
+  let end = first_position(for c in rest where not is_name(c)) else wrap(u32(length(rest)))
   return rest[0..end] else rest
 }
 
@@ -85,7 +85,7 @@ positional fn is_name(c: u8) -> bool {
 positional fn split_line(text: &[[u8]; 1], line: &[[u8]; 1]) -> bool {
   let all = text[0]
   if length(all) == 0 { return false }
-  let end = u64(Views.find_index(items = all, predicate = (c) { c == '\n' }) else wrap(u32(length(all))))
+  let end = u64(first_position(for c in all where c == '\n') else wrap(u32(length(all))))
   var from: u64 = 0
   while from < end bound greatest(u32) {
     let c = all[from] else { break }
@@ -139,7 +139,7 @@ export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], f
     let _ = refuse(first = "path not found: `", second = missing, third = "`")
     return none
   }
-  let sorted = &files.items[0..files.count] else { return none }
+  let sorted = &files.used()
   m.sort_paths(&sorted)
   let count = files.count
   let own = stack(Lists.List(Volume))
@@ -148,7 +148,7 @@ export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], f
   for name in Sessions.uncalled { ask_for(&m, &l, own.used(), &files, name) }
   var next: u32 = 0
   while next < files.count bound greatest(u32) {
-    let path = (files.items[next] else Shell.Path()).text
+    let path = (files.used()[next] else Shell.Path()).text
     next += 1
     let rest = stack([[u8]; 1])
     let line = stack([[u8]; 1])
@@ -176,7 +176,7 @@ export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
   let count = gather(&m, &l, paths, &files) else { return false }
   let own = stack(Lists.List(Volume))
   for k in 0..files.count {
-    let path = (files.items[k] else Shell.Path()).text
+    let path = (files.used()[k] else Shell.Path()).text
     let shown = m.shown(path)
     let text = text_at(&m, &l, path) else ""
     if k < count { list_modules(&m, path, text, &own) }
@@ -189,7 +189,7 @@ export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
   for one in l.volumes.used() {
     let is_there = any(for file in files.used() { file.text == one.path })
     if is_there or any(for other in own.used() { other.name == one.name }) { continue }
-    let top = if is_linked(&m, &l, files.items[0..count] else [], one.name) then top_of(&m, &l, one)
+    let top = if is_linked(&m, &l, files.used()[0..count] else [], one.name) then top_of(&m, &l, one)
         else Comments.Top(name = one.name)
     s.room.push(&s.beyond, top)
   }
@@ -229,6 +229,6 @@ positional fn ask_for(m: &Shell.Shell, l: &Library, own: [Volume], files: &Lists
 /// Has [text] stand for what the file at [path] holds.
 export positional fn replace(l: &Library, path: [u8], text: [u8]) {
   for k in 0..l.texts.count {
-    if let one = &l.texts.items[k] { if one.path == path { one.text = text } }
+    if let one = &l.texts.used()[k] { if one.path == path { one.text = text } }
   }
 }

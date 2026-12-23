@@ -118,7 +118,7 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
   n.tables = g.room.zeros(m.symbols.count)
   n.shapes = g.room.zeros(m.shapes.count)
   for k in 1..m.shapes.count {
-    let like = m.shapes.items[k] else { break }
+    let like = m.shapes.used()[k] else { break }
     n.shapes[k] = g.shape(&m, &n, like) else { break }
   }
   for one in m.externals.used() {
@@ -154,7 +154,7 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
     var made = one
     made.name = name
     let bytes = Pir.Span(at = one.at, count = sat(one.count * one.type.kind.bytes()))
-    made.at = g.room.put_all(&g.to.data, Pir.each(m.data.items, bytes)).at
+    made.at = g.room.put_all(&g.to.data, Pir.each(m.data.used(), bytes)).at
     g.room.push(&g.to.tables, made)
   }
   if first and g.stages { g.pushes(&m) }
@@ -173,7 +173,7 @@ positional fn pushes(g: &Merge, m: &Pir.Module) {
     var made = one
     made.name = g.symbol(Pir.text(of = &m, symbol = one.name))
     made.members.at = g.to.members.count
-    for each in Pir.each(m.members.items, one.members) {
+    for each in Pir.each(m.members.used(), one.members) {
       var member = each
       member.name = g.symbol(Pir.text(of = &m, symbol = each.name))
       g.room.push(&g.to.members, member)
@@ -183,7 +183,7 @@ positional fn pushes(g: &Merge, m: &Pir.Module) {
 }
 
 positional fn types(g: &Merge, m: &Pir.Module, span: Pir.Span) -> Pir.Span {
-  return g.room.put_all(&g.to.types, Pir.each(m.types.items, span))
+  return g.room.put_all(&g.to.types, Pir.each(m.types.used(), span))
 }
 
 // The parts of a shape stand before it.
@@ -191,7 +191,7 @@ positional fn shape(g: &Merge, m: &Pir.Module, n: &Names, like: Pir.Shape) -> u3
   var made = like
   made.each = n.shapes[like.each] else 0
   Edited.empty(&g.parts, true)
-  for part in Pir.each(m.parts.items, like.parts) {
+  for part in Pir.each(m.parts.used(), like.parts) {
     g.room.push(&g.parts, n.shapes[part] else 0)
   }
   let number = Pir.shape(of = &g.to, like = made, parts = g.parts.used(), from = &g.room.arena.source) else {
@@ -228,11 +228,11 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
     g.room.push(&g.to.params, param)
   }
   made.params.count = f.params.count
-  for one in Pir.each(m.outcomes.items, f.gives) {
+  for one in Pir.each(m.outcomes.used(), f.gives) {
     g.room.push(&g.to.outcomes, Pir.Outcome(type = one.type, binding = g.binding(&m, one.binding)))
   }
   made.gives.count = f.gives.count
-  for one in Pir.each(m.openings.items, f.takes) {
+  for one in Pir.each(m.openings.used(), f.takes) {
     let name = g.own(&m, one.name, first)
     let opening = Pir.Opening(
       name = name,
@@ -318,7 +318,7 @@ export positional fn hashes(room: &Edited.Room, m: &Pir.Module, name: [u8]) -> u
 export positional fn by_symbol(room: &Edited.Room, m: &Pir.Module) -> &[u32] {
   let rows: &[u32] = room.zeros(m.symbols.count)
   for k in 0..m.functions.count {
-    let one = m.functions.items[k] else { break }
+    let one = m.functions.used()[k] else { break }
     rows[one.name] = k + 1 else { break }
   }
   return rows
@@ -336,14 +336,14 @@ export positional fn keep(room: &Edited.Room, m: &Pir.Module, roots: [u32], near
   let body = stack(Pir.Body)
   var next: u32 = 0
   while next < waiting.count bound nowhere {
-    let symbol = waiting.items[next] else { break }
+    let symbol = waiting.used()[next] else { break }
     next += 1
     if (places[symbol] else 1) != 0 { continue }
     room.push(&found, symbol)
     places[symbol] = found.count else { continue }
     let row = rows[symbol] else 0
     if row == 0 { continue }
-    let f = m.functions.items[row - 1] else { break }
+    let f = m.functions.used()[row - 1] else { break }
     if not Pir.show(of = &m, function = f, to = &body) { return }
     for step in body.steps { put_named(&room, &m, &body, step, &waiting) }
   }
@@ -354,24 +354,24 @@ export positional fn keep(room: &Edited.Room, m: &Pir.Module, roots: [u32], near
   if nearest {
     let kinds: &[u32] = room.zeros(u64(m.symbols.count))
     for k in 0..m.tables.count {
-      let one = m.tables.items[k] else { break }
+      let one = m.tables.used()[k] else { break }
       kinds[one.name] = k + 1 else { break }
     }
     let outside: &[u32] = room.zeros(u64(m.symbols.count))
     for k in 0..m.externals.count {
-      let one = m.externals.items[k] else { break }
+      let one = m.externals.used()[k] else { break }
       outside[one.name] = k + 1 else { break }
     }
     let own: &[u32] = room.zeros(u64(m.symbols.count))
     for one in m.cells.used() { own[one] = 1 else { break } }
     for symbol in found.used() {
       let row = rows[symbol] else 0
-      if row != 0 { if let one = m.functions.items[row - 1] { room.push(&functions, one) } }
+      if row != 0 { if let one = m.functions.used()[row - 1] { room.push(&functions, one) } }
       let table = kinds[symbol] else 0
-      if table != 0 { if let one = m.tables.items[table - 1] { room.push(&tables, one) } }
+      if table != 0 { if let one = m.tables.used()[table - 1] { room.push(&tables, one) } }
       if (own[symbol] else 0) != 0 { room.push(&cells, symbol) }
       let external = outside[symbol] else 0
-      if external != 0 { if let one = m.externals.items[external - 1] { room.push(&externals, one) } }
+      if external != 0 { if let one = m.externals.used()[external - 1] { room.push(&externals, one) } }
     }
   } else {
     for one in m.functions.used() { if (places[one.name] else 0) != 0 { room.push(&functions, one) } }

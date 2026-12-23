@@ -296,7 +296,7 @@ positional fn row_of(
   for before in code.gives(maker) { c.kept.push(&c.args, before) }
   c.kept.push(&c.args, row)
   code.set_gives(maker, Checking.args_of(&c, from, c.args.count))
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   return row
 }
 
@@ -312,7 +312,7 @@ positional fn gives_more(c: &Checking.Checking, region: u32, value: u32) {
   for one in c.draft.code.reads(end) { c.kept.push(&c.args, one) }
   c.kept.push(&c.args, value)
   c.draft.code.set_reads(end, Checking.args_of(&c, from, c.args.count))
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
 }
 
 // The address of a word that nobody reads, which stands for the row where a reference leads into no member.

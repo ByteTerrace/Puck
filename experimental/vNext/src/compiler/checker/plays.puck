@@ -24,6 +24,7 @@ import Pir
 import Places
 import Records
 import Sha256
+import TellCalls
 import TellTypes
 import Texts
 import Types
@@ -50,7 +51,7 @@ export positional fn begin(c: &Checking.Checking, node: u32) {
 // The number of the tick that is played now, a value. The next one has the number after it.
 positional fn next_tick(c: &Checking.Checking) -> u32 {
   let one = c.draft.constant(.u64, 1, c.labels.c)
-  let count = &c.locals.items[c.ticks] else { return one }
+  let count = &c.locals.used()[c.ticks] else { return one }
   let now = count.value
   let step = Pir.Step(op = .add, mode = .wrap)
   count.value = c.draft.put(step, [now, one], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
@@ -96,7 +97,7 @@ export positional fn call(c: &Checking.Checking, node: u32) {
   let nth = if text == "tick" then next_tick(&c) else c.draft.constant(.u64, 1, c.labels.c)
   let env = world(&c, given, nth)
   if not c.goes_on() { return }
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   run(&c, text, own, env, node)
 }
 
@@ -113,23 +114,22 @@ positional fn run(c: &Checking.Checking, text: [u8], own: u32, env: u32, node: u
 // Notes for each input in [given] the node of the value that the arguments [all] give it, or [nowhere].
 positional fn give(c: &Checking.Checking, all: u32, given: &[u32]) {
   for k in 0..length(given) { given[k] = nowhere }
-  if c.count(all) == 0 { c.stop(.as_many_values_as_it_takes, all) }
+  if c.count(all) == 0 { TellCalls.played(&c, all, c.inputs.used()) }
   var next: u64 = 0
   for k in 0..c.count(all) {
     let one = c.part(all, k)
     let name: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
     if k == 0 {
-      if name != "own" { c.stop(.name_for_each_argument, one) }
+      if name != "own" { TellCalls.played(&c, all, c.inputs.used()) }
       continue
     }
     // They stand in the order in which the module has them.
-    while next < length(given)
-        and c.names.text((c.inputs.get(u32(next)) else Checking.Input()).name) != name bound nowhere {
+    while next < length(given) and c.names.text((c.inputs.get(next) else Checking.Input()).name) != name bound nowhere {
       wrap(next += 1)
     }
     let input = c.inputs.get(sat(u32(next))) else Checking.Input()
     if next >= length(given) or input.is_number {
-      c.stop(.name_for_each_argument, one)
+      TellCalls.played(&c, all, c.inputs.used())
       return
     }
     given[next] = c.part(one, 0)
@@ -166,7 +166,7 @@ positional fn address(c: &Checking.Checking, node: u32, type: Checking.Said) -> 
   if not c.goes_on() { return nowhere }
   let values = Records.values(&c, found, false)
   let first = c.args.get(values.at) else nowhere
-  c.args.count = min(c.args.count, values.at)
+  c.args.truncate(values.at)
   return first
 }
 
@@ -176,7 +176,7 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
   var count: u32 = 0
   var most: u32 = 0
   for k in 0..length(places) {
-    let one = c.inputs.get(u32(k)) else { break }
+    let one = c.inputs.get(k) else { break }
     let what = c.meaning(one.name)
     if what.means == .later { c.stop(what.why, one.node) }
     if not c.goes_on() { return nowhere }
@@ -198,7 +198,7 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
   put(&c, env, inputs, c.number(.u32, count, c.draft.here()))
   var next: u32 = Feeds.before_inputs
   for k in 0..length(places) {
-    let one = c.inputs.get(u32(k)) else { break }
+    let one = c.inputs.get(k) else { break }
     if one.is_number { continue }
     let node = given[k] else nowhere
     var at = if node == nowhere then rest else c.value(places[k], c.plain(.ptr), c.draft.here())

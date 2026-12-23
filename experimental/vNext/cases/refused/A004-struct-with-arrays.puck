@@ -1,0 +1,5 @@
+// edits mend it
+module Refused
+struct Ring { items: [u8; 4] from: u32 = 0 }
+// says A004 placeholder "An array, or a struct that has one, begins here as its members say"
+state { ring: Ring = Ring(from = 4) }

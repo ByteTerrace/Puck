@@ -67,7 +67,7 @@ positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
       let gave = w.gave[u.value] else { continue }
       if gave > first and gave != own + 1 {
         w.need(own, gave - 1)
-        let other = &w.pieces.items[gave - 1] else { return }
+        let other = &w.pieces.used()[gave - 1] else { return }
         other.wanted = true
       }
       w.supply.push(&w.readers, Reader(piece = own, next = (read[u.value] else 0)))
@@ -84,7 +84,7 @@ positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
       if gave > first { w.need(own, gave - 1) }
       var r = read[d.value] else 0
       while r != 0 bound greatest(u32) {
-        let reader = w.readers.items[r] else { break }
+        let reader = w.readers.used()[r] else { break }
         if reader.piece < first { break }
         w.need(own, reader.piece)
         r = reader.next
@@ -100,7 +100,7 @@ positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
   // First what nothing here needs, with all that it needs, and then what is left.
   for turn in 0..2 {
     for n in first..last {
-      let own = w.pieces.items[n] else { return }
+      let own = w.pieces.used()[n] else { return }
       if turn == 1 or not own.wanted { w.place(n) }
     }
   }
@@ -110,9 +110,9 @@ positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
 positional fn need(w: &Work, own: u32, other: u32) { if other != own { w.supply.push(&w.needs, other) } }
 
 positional fn needs_of(w: &Work, n: u32) -> &[u32] {
-  let from = w.pieces.items[n] else { return w.needs.items[0..0] }
-  let to = w.pieces.items[u64(n) + 1] else { return w.needs.items[0..0] }
-  return w.needs.items[from.needs..to.needs] else w.needs.items[0..0]
+  let from = w.pieces.used()[n] else { return [] }
+  let to = w.pieces.used()[u64(n) + 1] else { return [] }
+  return w.needs.used()[from.needs..to.needs] else []
 }
 
 // Puts the needs of the piece `n` in the order of the code. One that stands there twice does no harm.
@@ -136,23 +136,23 @@ positional fn place(w: &Work, root: u32) {
   if not w.enter(root) { return }
   while w.open.count > 0 bound greatest(u32) {
     let last = w.open.count - 1
-    let top = w.open.items[last] else { return }
+    let top = w.open.used()[last] else { return }
     let needs = w.needs_of(top.x)
     if let other = needs[top.y] {
-      w.open.items[last] = (top.x, wrap(top.y + 1)) else { return }
+      w.open.used()[last] = (top.x, wrap(top.y + 1)) else { return }
       let _ = w.enter(other)
       continue
     }
-    let from = w.pieces.items[top.x] else { return }
-    let to = w.pieces.items[u64(top.x) + 1] else { return }
+    let from = w.pieces.used()[top.x] else { return }
+    let to = w.pieces.used()[u64(top.x) + 1] else { return }
     for i in from.step..to.step { w.supply.push(&w.order, i) }
-    w.open.count = last
+    w.open.truncate(last)
   }
 }
 
 // Has `place` go on with the piece `n`, unless it has its place or waits for it already.
 positional fn enter(w: &Work, n: u32) -> bool {
-  let own = &w.pieces.items[n] else { return false }
+  let own = &w.pieces.used()[n] else { return false }
   if own.done { return false }
   own.done = true
   w.supply.push(&w.open, (n, 0))

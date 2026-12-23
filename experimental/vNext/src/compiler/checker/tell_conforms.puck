@@ -1,10 +1,12 @@
 /// Diagnostics for a module and the interface that it implements (`N014`, `N015`, `T025`, `E010`, `E012`).
 module TellConforms
+import Bounds
 import Checking
 import Grammar
 import Pir
 import TellNames
 import Telling
+import TellRanges
 import TellTypes
 import Texts
 
@@ -117,16 +119,27 @@ positional fn name_of(c: &Checking.Checking, at: u32) -> [u8] {
   return c.names.text((c.functions.get(at) else Checking.Function(outside = "")).name)
 }
 
+// A range belongs to the signature, so that two of one type can differ by it.
+positional fn write_type(c: &Checking.Checking, w: &Texts.Writer, type: Checking.Said) {
+  w.write(TellTypes.name(&c, type.type))
+  let is = c.row(type.type).is
+  if is.form != .plain or not is.kind.is_integer() or c.limits(type.type) == Bounds.full(is.kind) { return }
+  let range = TellRanges.show(&c, is.kind, c.limits(type.type))
+  w.write(" in ")
+  // It stands inside the quotes of the signature.
+  w.write(range[1..sat(length(range) - 1)] else range)
+}
+
 positional fn write_signature(c: &Checking.Checking, w: &Texts.Writer, at: u32) {
   let of = c.functions.get(at) else { return }
   w.write("fn(")
   let params = c.params_of(of.params)
   for k in 0..length(params) {
     if k > 0 { w.write(", ") }
-    w.write(TellTypes.name(&c, params[k].type.type))
+    write_type(&c, &w, params[k].type)
   }
   w.write(") -> ")
-  w.write(if of.gives.type == 0 then "()" else TellTypes.name(&c, of.gives.type))
+  if of.gives.type == 0 { w.write("()") } else { write_type(&c, &w, of.gives) }
 }
 
 /// Tells `T025` for the function [own] of the module [node], which takes or gives something else than [want].

@@ -195,7 +195,7 @@ positional fn invoked(c: &Checking.Checking, node: u32) {
     run(&c, to.at)
   } else if to.means == .several {
     let all = (c.severals.get(to.at) else Checking.Several()).versions
-    for k in 0..all.count { run(&c, (c.versions.get(wrap(all.at + k)) else Checking.Version()).function) }
+    for k in 0..all.count { run(&c, (c.versions.get(all.at + k) else Checking.Version()).function) }
   } else {
     end_all(&c)
   }

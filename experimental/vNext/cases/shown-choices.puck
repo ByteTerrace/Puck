@@ -1,0 +1,70 @@
+// A shader opens enums with payloads and optional values, each read from one tick.
+module ShownChoices
+struct Lamp { glow: fixed64 = 0 hue: u8 = 0 at: fixed64x2 = (0, 0) }
+enum Dye { plain dyed(u8) }
+enum Light { off beam(fixed64) lamp(Lamp) spot(fixed64x2) long(u64) mixed(Dye) }
+struct Row { gap: u8 = 0 light: Light = .off heat: fixed64? = none dye: Dye = .plain }
+state {
+  light: Light = .off
+  heat: fixed64? = none
+  spare: Lamp? = none
+  rows: [Row; 5]
+  lights: [Light; 5] = .off
+  flock: [Row; ..=5]
+}
+pass each_variant: compute(3) {
+  kernel(i: element_index) -> float32 {
+    match shown(light) {
+      off { return 0 }
+      beam(far) { return far }
+      lamp(one) { return one.glow + one.at.y + float32(one.hue) }
+      spot(at) { return at.x }
+      long(_) { return 1 }
+      mixed(dye) {
+        match dye { plain { return 0 } dyed(hue) { return float32(hue) } }
+      }
+    }
+  }
+}
+pass exactly: compute(3) {
+  kernel(i: element_index) -> float32 {
+    match latest(light) {
+      off { return 0 }
+      beam(far) { return float32(far) }
+      lamp(one) { return float32(one.glow * 2) }
+      spot(at) { return float32(at.x) }
+      long(n) { return float32(n) }
+      mixed(_) { return 2 }
+    }
+  }
+}
+pass values: compute(5) {
+  kernel(i: element_index) -> float32 {
+    let far: float32 = match shown_before(lights[i]) {
+      off { 0 }
+      beam(x) { x }
+      lamp(one) { one.glow }
+      spot(at) { at.y }
+      long(_) { 1 }
+      mixed(_) { 2 }
+    }
+    let warm = shown(heat) else 0
+    return far + warm
+  }
+}
+pass maybe: compute(5) {
+  kernel(i: element_index) -> float32 {
+    if let one = shown(spare) { return one.at.x + float32(one.hue) }
+    let row = shown(rows[i])
+    if let warm = row.heat { return warm }
+    match row.dye { plain { return 0 } dyed(hue) { return float32(hue) } }
+  }
+}
+pass members: compute(5) {
+  kernel(i: element_index) -> float32 {
+    if let row = shown(flock[i]) {
+      if let warm = row.heat { return warm }
+    }
+    return 0
+  }
+}

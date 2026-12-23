@@ -42,7 +42,7 @@ positional fn crowd(c: &Checking.Checking, type: u32) -> u32 {
 export positional fn change(c: &Checking.Checking, at: u32) {
   let own = c.functions.get(at) else { return }
   for nth in 0..own.params.count {
-    let k = wrap(own.params.at + nth)
+    let k: u32 = wrap(own.params.at + nth)
     let param = c.params.get(k) else { break }
     let type = param.type.type
     var said = param.type
@@ -60,7 +60,7 @@ export positional fn change(c: &Checking.Checking, at: u32) {
       continue
     }
     if not c.goes_on() { return }
-    if let one = &c.params.items[k] {
+    if let one = &c.params.used()[k] {
       one.fills = type
       one.type = said
     }

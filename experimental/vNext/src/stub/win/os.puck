@@ -15,6 +15,8 @@ foreign win64 "kernel32.dll" {
   fn CloseHandle(handle: ptr)
   fn FlushFileBuffers(handle: ptr) -> i32
   fn GetFileSizeEx(handle: ptr, size: ptr) -> i32
+  fn SetFilePointerEx(handle: ptr, distance: i64, place: ptr, from: u32) -> i32
+  fn SetHandleInformation(handle: ptr, mask: u32, flags: u32) -> i32
   fn SetFileInformationByHandle(file: ptr, kind: i32, information: ptr, size: u32) -> i32
   fn SetLastError(code: u32)
   fn DeleteFileW(path: ptr) -> i32
@@ -89,6 +91,12 @@ foreign win64 "ws2_32.dll" {
   fn winsock_send(s: u64, bytes: ptr, count: i32, flags: i32) -> i32 as "send"
   fn recv(s: u64, bytes: ptr, count: i32, flags: i32) -> i32
   fn closesocket(s: u64)
+  fn bind(s: u64, address: ptr, length: i32) -> i32
+  fn winsock_listen(s: u64, waiting: i32) -> i32 as "listen"
+  fn getsockname(s: u64, address: ptr, length: ptr) -> i32
+  fn winsock_accept(s: u64, address: ptr, length: ptr) -> u64 as "accept"
+  fn shutdown(s: u64, how: i32) -> i32
+  fn setsockopt(s: u64, level: i32, name: i32, value: ptr, length: i32) -> i32
   fn ioctlsocket(s: u64, command: u32, value: ptr) -> i32
   fn getsockopt(s: u64, level: i32, name: i32, value: ptr, length: ptr) -> i32
   fn WSAPoll(sockets: ptr, count: u32, milliseconds: i32) -> i32
@@ -240,6 +248,11 @@ export fn write(file: u64, bytes: [u8]) -> bool { return write_all(handle = ptr(
 export fn sync(file: u64) -> bool { return FlushFileBuffers(handle = ptr(file)) != 0 }
 
 export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
+
+/// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
+export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
+  return SetFilePointerEx(handle = ptr(file), distance = i64(at), place = null, from = 0) != 0
+}
 
 // FILE_RENAME_INFO.
 struct Renaming { replaces: u8 folder: ptr bytes: u32 name: [u16; 1024] }
@@ -485,6 +498,43 @@ export fn receive(s: u64, to: &[u8]) -> i64 {
 
 export fn close_socket(s: u64) { closesocket(s = s) }
 
+/// Has [s] send small pieces at once and not wait for an answer to those before (`TCP_NODELAY`).
+export fn send_at_once(s: u64) {
+  let yes = stack(8)
+  store(u32, yes, 1)
+  let _ = setsockopt(s = s, level = 6, name = 1, value = yes, length = 4)
+}
+
+/// Tells the other end of [s] that nothing more comes. It can still send.
+export fn end_sending(s: u64) { let _ = shutdown(s = s, how = 1) }
+
+/// Opens a TCP socket that others can connect to at the IPv4 address at [at], and writes to [at] which port it got.
+/// Returns `0` on failure.
+export fn listen(at: ptr) -> u64 {
+  let s = open_socket()
+  if s == 0 { return 0 }
+  let length = stack(8)
+  store(u32, length, 16)
+  if bind(s = s, address = at, length = 16) == 0
+      and winsock_listen(s = s, waiting = 128) == 0
+      and getsockname(s = s, address = at, length = length) == 0 {
+    return s
+  }
+  closesocket(s = s)
+  return 0
+}
+
+/// Takes the next connection that waits at [s], whose calls never wait either. Returns `0` if there is none.
+export fn accept(s: u64) -> u64 {
+  let one = winsock_accept(s = s, address = null, length = null)
+  if one == greatest(u64) { return 0 }
+  let yes = stack(8)
+  store(u32, yes, 1)
+  if ioctlsocket(s = one, command = 0x8004667E, value = yes) == 0 { return one }        // FIONBIO
+  closesocket(s = one)
+  return 0
+}
+
 /// Returns monotonic time in nanoseconds (for pacing and timeouts, never simulation).
 export fn now_ns() -> u64 {
   let count = stack(8)
@@ -655,15 +705,22 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
 /// Spawns [path] with [arguments], each NUL-terminated, inheriting standard streams, and waits for exit. Returns the
 /// child's exit code (NTSTATUS on crash), `0xFFFFFFFF` if Windows does not tell it, or `none` if launching failed.
 export fn run_program(path: ptr, arguments: [u8]) -> u32? {
+  return run_program_into(path = path, arguments = arguments, to = 0)
+}
+
+/// Does what [run_program] does, and has the program write its output and its errors to the file [to], unless that is
+/// `0`.
+export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
+  if to != 0 and SetHandleInformation(handle = ptr(to), mask = 1, flags = 1) == 0 { return none }
   // UTF-8 command line (first 32 KiB) followed by UTF-16 conversion buffer (64 KiB).
   let line = reserve(bytes = 32768 + 65536)
   if line == null { return none }
-  let code: u32? = run_line(line = line, path = path, arguments = arguments)
+  let code: u32? = run_line(line = line, path = path, arguments = arguments, to = to)
   release(at = line)
   return code
 }
 
-fn run_line(line: ptr, path: ptr, arguments: [u8]) -> u32? {
+fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64) -> u32? {
   var at = quote(line = line, from = 0, text = path)
   var rest = arguments
   while length(rest) > 0 and at < 32766 bound 32768 {
@@ -681,8 +738,8 @@ fn run_line(line: ptr, path: ptr, arguments: [u8]) -> u32? {
   store(u32, startup, 104)
   store(u32, startup + 60, 0x100)
   store(ptr, startup + 80, GetStdHandle(which = 0xFFFFFFF6))
-  store(ptr, startup + 88, GetStdHandle(which = standard_output))
-  store(ptr, startup + 96, GetStdHandle(which = standard_error))
+  store(ptr, startup + 88, if to == 0 then GetStdHandle(which = standard_output) else ptr(to))
+  store(ptr, startup + 96, if to == 0 then GetStdHandle(which = standard_error) else ptr(to))
   let information = stack(24)
   // Suppress OS crash dialogs so the selector handles trial crashes and rollbacks silently.
   SetErrorMode(mode = 3)

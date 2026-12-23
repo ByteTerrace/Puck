@@ -8,8 +8,8 @@
 ///     for one in table.incoming(page) { ... }
 ///     table.close()
 ///
-/// A file that several programs have is read once and has one [Page] for each module in it. Each program is checked in a
-/// [Sessions.Session] of its own, since two can have different modules of one name. The names stand in the memory of
+/// A file that several programs have is read once and has one [Page] for each module in it. Each program is checked in
+/// a [Sessions.Session] of its own, since two can have different modules of one name. The names stand in the memory of
 /// those, so they last until [close].
 ///
 /// The module is raw because trees and sessions are reached by their addresses.
@@ -124,9 +124,9 @@ export fn begin_program(t: &Table) {
 
 /// Adds a file to the last program. [path] and [text] have to stay. Returns `false` if there is no memory.
 export fn give(t: &Table, path: [u8], text: [u8], standard: bool) -> bool {
-  let last = &t.programs.items[sat(t.programs.count - 1)] else { return false }
+  let last = &t.programs.used()[sat(t.programs.count - 1)] else { return false }
   var at = nowhere
-  for k in 0..t.sources.count { if (t.sources.items[k] else Source()).path == path { at = k } }
+  for k in 0..t.sources.count { if (t.sources.used()[k] else Source()).path == path { at = k } }
   if at == nowhere {
     let file = u64(Files.read(source = text, asked = .tree, by = &t.by))
     if file == 0 { return false }
@@ -271,7 +271,7 @@ export positional fn means(n: &Name, r: &Reference) -> bool {
 /// if that says anything, and notes what its names stand for. [asked] is asked beside those. Gives the session, whose
 /// messages say what is wrong, or nothing if there is no memory. What another file declares is known to it by name.
 export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> &[Sessions.Session] {
-  let whole = &t.programs.items[program] else { return [] }
+  let whole = &t.programs.used()[program] else { return [] }
   let memory: &[u128] = t.room.zeros(size(Sessions.Session) / size(u128) + 1)
   if length(memory) == 0 { return [] }
   let made = session_at(u64(address(memory)))
@@ -282,7 +282,7 @@ export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> 
   // What asks for the waits plays the program, and has no state from before.
   s.makes = asked & .waits != .none
   let given = stack(Lists.List(u32))
-  for at in Pir.each(t.members.items, whole.files) {
+  for at in Pir.each(t.members.used(), whole.files) {
     let is_left_out = length(only) > 0 and not (only[at] else false)
     if is_left_out { continue }
     let one = t.sources.get(at) else { continue }
@@ -321,20 +321,20 @@ positional fn page_of(t: &Table, s: &Sessions.Session, given: [u32], at: u32) ->
 }
 
 positional fn homes(t: &Table, s: &Sessions.Session, given: [u32], all: &Taking, name: [u8]) -> [u32] {
-  for one in all.homes.used() { if one.name == name { return Pir.each(all.targets.items, one.targets) } }
+  for one in all.homes.used() { if one.name == name { return Pir.each(all.targets.used(), one.targets) } }
   let from = all.targets.count
   if name == "host" {
     for k in 0..t.pages.count { if (t.pages.get(k) else Page()).name == "Host" { t.room.push(&all.targets, k) } }
   } else {
     for k in 0..s.parts.count {
-      let part = &s.parts.items[k] else { break }
+      let part = &s.parts.used()[k] else { break }
       if u8(part.sort) > u8(Sessions.Sort.platform) or (part.name != name and part.implements != name) { continue }
       if let page = page_of(&t, &s, given, k) { t.room.push(&all.targets, page) }
     }
   }
   let targets = Pir.Span(at = from, count = wrap(all.targets.count - from))
   t.room.push(&all.homes, Home(name = name, targets = targets))
-  return Pir.each(all.targets.items, targets)
+  return Pir.each(all.targets.used(), targets)
 }
 
 // Takes what the names in the modules of [s] stand for.
@@ -344,7 +344,7 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
     let part = s.parts.get(k) else { break }
     if u8(part.sort) > u8(Sessions.Sort.platform) or part.made == 0 or part.state != .checked { continue }
     let from = page_of(&t, &s, given, k) else { continue }
-    let page = &t.pages.items[from] else { continue }
+    let page = &t.pages.used()[from] else { continue }
     if page.made == 0 {
       page.made = part.made
       page.session = u64(address(s))
@@ -374,7 +374,15 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
         item = next
         next = next_item(&tree, node, item)
       }
-      var one = Reference(from = from, to = from, start = start, end = end, use = use_of(use), item = item, member = member)
+      var one = Reference(
+        from = from,
+        to = from,
+        start = start,
+        end = end,
+        use = use_of(use),
+        item = item,
+        member = member,
+      )
       if home == "local" {
         one.is_local = true
         let declared = Texts.parse_u64(text = name) else 0
@@ -410,7 +418,7 @@ positional fn use_of(number: u32) -> Use {
 
 /// The name of a function in the source, from that of a version of it, such as `min'u32`.
 export positional fn written(name: [u8]) -> [u8] {
-  let at = Views.find_index(items = name, predicate = (c) { c == '\'' }) else { return name }
+  let at = first_position(for c in name where c == '\'') else { return name }
   return if at == 0 then name else name[0..at]
 }
 
@@ -419,7 +427,7 @@ export positional fn written(name: [u8]) -> [u8] {
 // The modules and interfaces that a link in a file of [program] can name, its own first.
 positional fn tops(t: &Table, program: Program) -> [Comments.Top] {
   let all = stack(Lists.List(Comments.Top))
-  let own = Pir.each(t.members.items, program.files)
+  let own = Pir.each(t.members.used(), program.files)
   for others in 0..2 {
     for one in t.pages.used() {
       if one.kind != .Module and one.kind != .Interface { continue }
@@ -444,7 +452,7 @@ positional fn follow(t: &Table) {
   let done: &[bool] = t.room.zeros(t.sources.count)
   for program in t.programs.used() {
     let near = tops(&t, program)
-    for source in Pir.each(t.members.items, program.files) {
+    for source in Pir.each(t.members.used(), program.files) {
       let is_done = done[source] else true
       if is_done { continue }
       done[source] = true else { continue }
@@ -518,7 +526,8 @@ positional fn leaves_before(all: [Reference], a: u32, b: u32) -> bool {
   return if x.from != y.from then x.from < y.from else if x.start != y.start then x.start < y.start else a < b
 }
 
-/// Puts the references in order, each once, with those of the [links] in comments. Call it when all programs are checked.
+/// Puts the references in order, each once, with those of the [links] in comments. Call it when all programs are
+/// checked.
 export fn settle(t: &Table, links: bool) {
   if links { follow(&t) }
   let order: &[u32] = t.room.zeros(t.references.count)
@@ -529,7 +538,7 @@ export fn settle(t: &Table, links: bool) {
   let kept = stack(Lists.List(Reference))
   for k in order {
     let one = all[k] else { break }
-    if let last = kept.get(sat(kept.count - 1)) {
+    if let last = kept.get(kept.count - 1) {
       let is_same = last.to == one.to and last.from == one.from and last.start == one.start and last.use == one.use
       if is_same and last.name == one.name and last.member == one.member { continue }
     }

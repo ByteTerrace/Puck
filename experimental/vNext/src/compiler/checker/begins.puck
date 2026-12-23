@@ -12,6 +12,7 @@ module Begins
 import Bounds
 import Bulk
 import Checking
+import Lists
 import Pir
 import Places
 import Records
@@ -70,10 +71,8 @@ example {
   let t = &tables[0]
   t.arena.over(stack([u8; 8192]))
   t.work.over(stack([u8; 4096]))
-  t.rows.items = stack([Types.Row; 8])
-  t.runs.items = stack([[u8]; 16])
-  t.rows.count = 1
-  t.runs.count = 1
+  t.rows = Lists.List(memory = stack([Types.Row; 8]), count = 1)
+  t.runs = Lists.List(memory = stack([[u8]; 16]), count = 1)
   c.kept.arena.over(stack([u8; 8192]))
   let code = &c.draft.code
   code.room.arena.over(stack([u8; 8192]))

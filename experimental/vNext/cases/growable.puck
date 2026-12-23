@@ -37,7 +37,7 @@ fn count_word(
     from = &from,
   ) else { return false }
   if place == next { return Growable.push(to = &words, item = Word(start = start, end = end, times = 1), from = &from) }
-  let word = &words.items[place] else { return false }
+  let word = &words.used()[place] else { return false }
   word.times = sat(word.times + 1)
   return true
 }
@@ -82,7 +82,7 @@ export fn repeated(text: [u8], from: &Memory.Source) -> &[Word]? {
   if not count_words(text = text, words = &words, from = &from) { return none }
   let found = chosen(items = Lists.used(of = &words), that = (it) { it.times > 1 }, from = &from) else { return none }
   // The room of the list goes back, and nobody needs to know whether the source took it.
-  let _ = room([Word; 0], &from, words.items)
+  let _ = room([Word; 0], &from, words.memory)
   return found
 }
 

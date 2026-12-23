@@ -73,7 +73,7 @@ export positional fn view(
   }
   var own = Records.made(&c, type, from)
   own.fresh = not is_kept
-  if is_kept { if let one = &c.parts.items[from] { one.ease = .asked } }
+  if is_kept { if let one = &c.parts.used()[from] { one.ease = .asked } }
   return Records.whole(&c, own)
 }
 
@@ -218,7 +218,7 @@ export positional fn begin(c: &Checking.Checking, at: Checking.Found) -> u32 {
   let from = c.learned.strides.count
   let was = c.learned.spot(at.spot).by
   for k in 0..was.count {
-    let one = c.learned.strides.get(wrap(was.at + k)) else { break }
+    let one = c.learned.strides.get(was.at + k) else { break }
     c.draft.code.room.push(&c.learned.strides, one)
   }
   return from
@@ -331,7 +331,7 @@ positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.m
         c.kept.push(&c.path, Pir.Distance(shape = Opens.shape(&c, at.type), nth = nth, part = true))
       }
       wander(&c, own)
-      c.path.count = min(c.path.count, count)
+      c.path.truncate(count)
       offset = sat(offset + c.row(one.type).bytes)
       wrap(nth += 1)
     }
@@ -355,7 +355,7 @@ positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.m
     own.offset = c.args.get(k) else 0
     c.kept.push(&c.ways, way(&c, own))
   }
-  c.args.count = min(c.args.count, first)
+  c.args.truncate(first)
 }
 
 // Puts where each number of a [type] lies that begins at [at] behind [Checking.Checking.args].
@@ -451,7 +451,7 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
   let has = c.row(at.type)
   let is_bare = has.traits & (.holds_view | .open) == .none and has.is.form != .reference
   for nth in 0..all.count {
-    let own = c.numbers.get(wrap(all.at + nth)) else { break }
+    let own = c.numbers.get(all.at + nth) else { break }
     let way = c.ways.get(nth) else Checking.Way()
     let step = Pir.Step(op = .load, extra = way.past, number = way.offset)
     let value = c.draft.put(step, [at.value], c.held_as(own.kind, own.type), own.limits, c.labels.t)
@@ -462,7 +462,7 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
   }
   if type.kind == .none {
     if has_length(&c, at.type) and c.parts.count > 0 {
-      let own = (c.parts.get(wrap(c.parts.count - 1)) else Checking.Found()).value
+      let own = (c.parts.get(c.parts.count - 1) else Checking.Found()).value
       let there = length_of(&c, at)
       let was = c.learned.held(length_spot(place), there.type) else Learned.Held()
       if was.name != 0 { tie(&c, was.value, own) }
@@ -611,16 +611,16 @@ export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Che
     hold(&c, at, place, held_val, 0)
   }
   if has_length(&c, at.type) {
-    hold(&c, length_of(&c, at), length_spot(place), c.args.get(wrap(from + 1)) else nowhere, 0)
+    hold(&c, length_of(&c, at), length_spot(place), c.args.get(from + 1) else nowhere, 0)
   }
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
 }
 
 /// The same where nobody has a name for the place [at] yet, so that nothing is known of it and nothing is forgotten.
 export positional fn fill(c: &Checking.Checking, at: Checking.Found, found: Checking.Found) {
   let from = c.args.count
   stored(&c, at, found)
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
 }
 
 // Leaves what was written behind [Checking.Checking.args].
@@ -631,7 +631,7 @@ positional fn stored(c: &Checking.Checking, at: Checking.Found, found: Checking.
   if c.ways.count != values.count { c.stop(.values_in_memory, 0) }
   if not c.goes_on() { return }
   for nth in 0..values.count {
-    let value = c.args.get(wrap(values.at + nth)) else nowhere
+    let value = c.args.get(values.at + nth) else nowhere
     let way = c.ways.get(nth) else Checking.Way()
     let row = Pir.Step(op = .store, extra = way.past, number = way.offset)
     let _ = c.draft.code.append(row, [value, at.value], c.draft.code.no_values(), c.draft.region)
@@ -713,8 +713,7 @@ positional fn nested_lies(
   if c.kind(node) != .Select or base.bytes == 0 { return base }
   let run = c.run(Records.selected(&c, node))
   let all = c.members(base.type)
-  for k in 0..length(all) { if all[k].name == run { return inside(&c, base, u32(k)) } }
-  return base
+  return first(for k in 0..length(all) where all[k].name == run { inside(&c, base, u32(k)) }) else base
 }
 
 // The member [nth] of the struct [of].

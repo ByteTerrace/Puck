@@ -36,7 +36,8 @@ export positional fn whole(picoseconds: u64) -> Time {
   return if picoseconds == greatest(u64) then endless else Time(call = picoseconds)
 }
 
-/// The same where the model took [Costs.few] turns for a loop of which nobody knows how often it turns, if [is_unknown].
+/// The same where the model took [Costs.few] turns for a loop of which nobody knows how often it turns, if
+/// [is_unknown].
 export positional fn assumed(picoseconds: u64, is_unknown: bool) -> Time {
   if not is_unknown { return whole(picoseconds) }
   return if picoseconds < second then Time(call = picoseconds, sort = .nested) else endless
@@ -61,8 +62,8 @@ export positional fn by_turns(ten: u64, twenty: u64) -> Time {
   return Time(call = sat(ten - sat(10 * each)), each = each, sort = .turns)
 }
 
-/// The longest time [longest], no part of which is less than that of the [usual] one, though a cycle or two can be saved
-/// in how instructions follow each other.
+/// The longest time [longest], no part of which is less than that of the [usual] one, though a cycle or two can be
+/// saved in how instructions follow each other.
 export positional fn at_least(longest: Time, usual: Time) -> Time {
   let is_like = longest.sort == usual.sort or (longest.sort == .elements and usual.sort == .whole)
   if not is_like { return longest }

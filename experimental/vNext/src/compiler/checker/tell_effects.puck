@@ -30,6 +30,13 @@ export positional fn state(c: &Checking.Checking, node: u32) {
 export positional fn simulation(c: &Checking.Checking, index: u32) {
   let own = c.functions.get(index) else { return }
   if not c.final_fault(own.node) { return }
+  for part in own.node..max(own.node, c.tree.node(own.node).next) {
+    if c.kind(part) != .While or c.word(c.part(part, 1), 0) != "unbounded" { continue }
+    let at = Telling.span(&c.tree, c.part(part, 1))
+    let words = "The simulation runs no loop without a bound\nhelp: Name the most turns that the loop can take.\nplaceholder: bound 64"
+    c.told.book.tell(.E002, at.start, at.end, words, "", "")
+    return
+  }
   let at = Telling.span(&c.tree, own.node)
   c.told.book.tell(
     if u8(own.effect) & ~u8(Pir.Effect.present) != 0 then .E002 else .E001,
@@ -114,6 +121,9 @@ export positional fn stage(c: &Checking.Checking, node: u32) -> Checking.Found {
       c.word(node, 0),
       b.source[part.start..part.end] else "",
     )
+  } else if (c.functions.get(c.function) else Checking.Function(outside = "")).stage != .none {
+    let say = "`{a}` has a value for each element\nhelp: Choose one, as in `{a}[i]`.\nplaceholder: {a}[0]"
+    b.tell(.E003, at.start, at.end, say, c.word(node, 0), "")
   } else {
     b.tell(
       .E006,
@@ -140,6 +150,22 @@ export positional fn mismatch(c: &Checking.Checking, node: u32) {
   )
 }
 
+// Tells `E003` for the constant [node], which holds numbers that no shader has.
+positional fn unshown(c: &Checking.Checking, node: u32) {
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .E003,
+    at.start,
+    at.end,
+    "A shader has no numbers of the type that {a} holds\nhelp: `shown` converts them.",
+    TellRanges.quote(&c, at, "this expression"),
+    "",
+  )
+  b.more(at.start, at.start, "\nsuggestion: shown(")
+  b.more(at.end, at.end, "\nsuggestion: )")
+}
+
 export positional fn shader(c: &Checking.Checking, index: u32) {
   let own = c.functions.get(index) else { return }
   if not c.final_fault(own.node) { return }
@@ -162,25 +188,63 @@ export positional fn shader(c: &Checking.Checking, index: u32) {
     }
   }
   if count != 1 { site = own.node }
+  if site == own.node and own.outside_at != 0 {
+    let kind = c.kind(own.outside_at)
+    if own.stage != .none and (kind == .Name or kind == .Select) and c.meant(own.outside_at).means == .constant {
+      unshown(&c, own.outside_at)
+      return
+    }
+    site = own.outside_at
+  }
   let at = Telling.span(&c.tree, site)
   b.tell(.E003, at.start, at.end, "A shader cannot use {a}", why, "")
   b.more(
     at.start,
     at.end,
     if why == recursive then "\nhelp: Use a bounded loop instead of a recursive call.\nplaceholder: 0"
-        else if site != own.node
-        then "\nhelp: Make both operands nonnegative before taking the remainder.\nplaceholder: 0"
+        else if count == 1 then "\nhelp: Make both operands nonnegative before taking the remainder.\nplaceholder: 0"
         else "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0",
   )
 }
 
-export enum Read { place wide different changes order table gpu }
+export enum Read { place wide different changes order table gpu unshown held list view }
 export positional fn read(c: &Checking.Checking, node: u32, why: Read) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
   let b = &c.told.book
   let at = Telling.span(&c.tree, node)
   let what = TellRanges.quote(&c, at, "this expression")
   match why {
+    unshown { unshown(&c, node) }
+    held {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "A shader cannot read what the variants of {a} hold\nhelp: Keep the value in the state, or use an enum without payloads.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    view {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "A shader cannot read {a}, a view in a constant\nhelp: Give its elements a table of their own, such as `const cave: [[u8; 4]; 3]`.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    list {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "A shader reads one element of {a} at a time\nhelp: Write each index inside `shown`, as in `shown(cave[y][x])`.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
     table {
       b.tell(
         .E003,
@@ -278,6 +342,15 @@ export positional fn immutable(c: &Checking.Checking, node: u32, value: u32) {
   b.more(word.start, word.end, "\nsuggestion: let")
 }
 
+/// Tells that the snapshot [node] of an enum with payloads is no value.
+export positional fn payloads(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let say = "A shader opens the snapshot of an enum with payloads by a `match`\nhelp: Write `match {} { ... }` in its place."
+  c.told.book.tell(.E007, at.start, at.end, say, "", "")
+  return Checking.Found()
+}
+
 export positional fn discard_here(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
@@ -334,11 +407,50 @@ export positional fn wait_here(c: &Checking.Checking, node: u32, script: bool) {
   )
 }
 
-export positional fn too_many(c: &Checking.Checking, end: u32) {
+/// Tells `R009` for the end [end] of the range of a loop, which can have a bound if it [is_statement].
+export positional fn too_many(c: &Checking.Checking, end: u32, is_statement: bool) {
   if not c.fault(end) { return }
   let at = Telling.span(&c.tree, end)
-  let words = "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else`.\nplaceholder: 1"
-  c.told.book.tell(.R009, at.start, at.end, words, "", "")
+  let say = if is_statement
+      then "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else`.\nplaceholder: 1"
+      else "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own.\nplaceholder: 1"
+  c.told.book.tell(.R009, at.start, at.end, say, "", "")
+}
+
+/// Tells `R009` for the bound [said] of a loop that takes [turns], or 0 where it is no number that bounds a loop.
+export positional fn most_turns(c: &Checking.Checking, said: u32, turns: i256) {
+  if not c.fault(said) { return }
+  let at = Telling.span(&c.tree, said)
+  let b = &c.told.book
+  if turns > 0 {
+    b.number = u32(clamp(turns, 1, greatest(u32)))
+    b.tell(
+      .R009,
+      at.start,
+      at.end,
+      "This loop takes {number} turns, more than its bound\nhelp: Raise the bound, or leave it out.",
+      "",
+      "",
+    )
+    b.more(at.start, at.end, "\nplaceholder: {number}")
+  } else {
+    let words = "A bound is a constant from 1 through 4294967295\nhelp: Name the most turns that the loop can take.\nplaceholder: 64"
+    b.tell(.R009, at.start, at.end, words, "", "")
+  }
+}
+
+/// Tells `R009` for the `unbounded` [said] of a loop that waits in each turn.
+export positional fn needless_word(c: &Checking.Checking, said: u32) {
+  if not c.fault(said) { return }
+  let at = Telling.span(&c.tree, said)
+  c.told.book.tell(
+    .R009,
+    at.start,
+    at.end,
+    "A loop of a script is without a bound where it waits in each turn\nfix: ",
+    "",
+    "",
+  )
 }
 
 export positional fn turns(c: &Checking.Checking, node: u32, body: u32) {

@@ -473,7 +473,7 @@ positional fn count_of(s: &Work, value: u32) -> u32 { return s.note(value).lanes
 
 positional fn lane(s: &Work, value: u32, k: u32) -> Operations.Operand {
   let span = s.note(value).lanes
-  return s.lanes.get(wrap(span.at + (if span.count == 1 then 0 else k))) else no_operand
+  return s.lanes.get(span.at + (if span.count == 1 then 0 else k)) else no_operand
 }
 
 positional fn one(s: &Work, value: u32) -> Operations.Operand { return s.lane(value, 0) }
@@ -547,7 +547,7 @@ positional fn list_steps(s: &Work) {
 
 positional fn steps_in(s: &Work, region: u32) -> [u32] {
   let span = s.owned[region] else { return [] }
-  return Pir.rows(of = s.own.items, span = span) else []
+  return Pir.rows(of = s.own.used(), span = span) else []
 }
 
 // The step that ends [region].
@@ -693,7 +693,7 @@ positional fn new_way(s: &Work, region: u32, at: u32, arm: u32, parent: u32) -> 
 }
 
 positional fn way_at(s: &Work, way: u32) -> Way {
-  return s.ways.get(wrap(way - 1)) else Way(region = 0, at = 0, arm = 0, parent = 0)
+  return s.ways.get(way - 1) else Way(region = 0, at = 0, arm = 0, parent = 0)
 }
 
 // The `if` of [way].
@@ -1030,7 +1030,7 @@ positional fn alike(s: &Work, low: Operations.Operand, sign: Operations.Operand)
     var known = s.known_of(low)
     known.sign = sign
     known.signed = true
-    let _ = s.known.set(index = u32(low.value), item = known)
+    let _ = s.known.set(index = low.value, item = known)
   }
   return Pair(low = low, high = sign)
 }
@@ -1054,7 +1054,7 @@ positional fn turned_pair(s: &Work, x: Pair, size: Pair) -> Pair {
     known.high = x.high
     known.low_size = size.low
     known.high_size = size.high
-    let _ = s.known.set(index = u32(x.low.value), item = known)
+    let _ = s.known.set(index = x.low.value, item = known)
   }
   return x
 }
@@ -1250,7 +1250,7 @@ positional fn convert_pair(s: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kin
 positional fn same_lanes(s: &Work, a: Pir.Span, b: Pir.Span) -> bool {
   if a.count != b.count { return false }
   for k in 0..a.count {
-    if (s.lanes.get(wrap(a.at + k)) else no_operand) != (s.lanes.get(wrap(b.at + k)) else no_operand) { return false }
+    if (s.lanes.get(a.at + k) else no_operand) != (s.lanes.get(b.at + k) else no_operand) { return false }
   }
   return true
 }
@@ -1282,8 +1282,8 @@ positional fn divide(s: &Work, step: Pir.Step) -> Pir.Span {
   for k in 0..type.lanes {
     let i = if x.count == each then 0u32 else each * k
     let j = if y.count == each then 0u32 else each * k
-    let p = Pair(low = x.get(i) else no_operand, high = x.get(wrap(i + 1)) else no_operand)
-    let q = Pair(low = y.get(j) else no_operand, high = y.get(wrap(j + 1)) else no_operand)
+    let p = Pair(low = x.get(i) else no_operand, high = x.get(i + 1) else no_operand)
+    let q = Pair(low = y.get(j) else no_operand, high = y.get(j + 1) else no_operand)
     let made = if wide then s.wide_quotient(kind, p, q, s.limits(a), s.limits(b))
         else s.quotient(kind, p.low, q.low, s.limits(a), s.limits(b))
     s.room.push(&quotients, made.quotient.low)
@@ -1393,7 +1393,12 @@ positional fn wide_quotient(
     let low = s.new(.u64)
     let rest = s.new(.u64)
     let high = s.new(.u64)
-    let row = Operations.Operation(bits = s.quotient_bits, code = .divide, kind = .u64, mode = if fits then .proved else .wrap)
+    let row = Operations.Operation(
+      bits = s.quotient_bits,
+      code = .divide,
+      kind = .u64,
+      mode = if fits then .proved else .wrap,
+    )
     s.add(row, [low, rest, high], [size.low, size.high, d.low])
     q = Pair(low = low, high = if fits then no_operand else high)
     r = Pair(low = rest)
@@ -1783,7 +1788,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
       return true
     }
     if op == .divide or op == .remainder {
-      let lanes = Pir.rows(of = s.lanes.items, span = s.divide(step)) else []
+      let lanes = Pir.rows(of = s.lanes.used(), span = s.divide(step)) else []
       s.set(value, [s.pack(kind, .build, 0, lanes)])
       return true
     }
@@ -1914,7 +1919,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
   }
   if op == .processor {
     let made = s.pack(.u32, .processor, 0, [s.one(a), s.one(b)])
-    if let known = &s.known.items[wrap(u32(made.value))] { known.processor = true }
+    if let known = &s.known.used()[made.value] { known.processor = true }
     s.set(value, [made])
     return true
   }
@@ -2219,7 +2224,7 @@ positional fn arrived(s: &Work, first: u32, count: u32) {
     let value = wrap(first + k)
     let type = s.type_of(value)
     if not is_packed(type) or s.note(value).loose { continue }
-    let lanes = Pir.rows(of = s.lanes.items, span = s.note(value).lanes) else []
+    let lanes = Pir.rows(of = s.lanes.used(), span = s.note(value).lanes) else []
     s.set(value, [s.pack(type.kind, .build, 0, lanes)])
   }
 }
@@ -2566,11 +2571,11 @@ positional fn select_unary(s: &Work, step: Pir.Step) {
       and s.last == a
       and s.last_count == s.operations.count {
     // Behind a load it is part of that.
-    if let load = &s.operations.items[wrap(s.operations.count - 1)] {
+    if let load = &s.operations.used()[s.operations.count - 1] {
       if load.code == .load {
         s.define(value)
         load.traits = load.traits | .swapped
-        if let to = &s.operands.items[load.first] { to = s.one(value) }
+        if let to = &s.operands.used()[load.first] { to = s.one(value) }
         return
       }
     }
@@ -2777,10 +2782,10 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
       and s.note(stored).uses == 1
       and s.last == stored
       and s.last_count == s.operations.count {
-    let before = s.operations.get(wrap(s.operations.count - 1)) else Operations.Operation()
+    let before = s.operations.get(s.operations.count - 1) else Operations.Operation()
     if before.code == .unary and before.op == .swap_bytes {
       let _ = s.operations.pop()
-      let from = s.operands.get(wrap(before.first + 1)) else no_operand
+      let from = s.operands.get(before.first + 1) else no_operand
       s.memory(Operations.Operation(traits = .swapped, code = .store, kind = kind), [], p, step.number, [from])
       return
     }
@@ -3054,8 +3059,8 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
 
 // Forgets what was made only for the code of a region that ends here.
 positional fn forget(s: &Work, divided: u32, spread: u32) {
-  s.divided.count = min(s.divided.count, divided)
-  s.spread.count = min(s.spread.count, spread)
+  s.divided.truncate(divided)
+  s.spread.truncate(spread)
 }
 
 positional fn region(s: &Work, m: &Pir.Module, region: u32) {
@@ -3209,15 +3214,15 @@ positional fn loop_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
   // A value that starts as a constant and stays that needs no moves, and the way out takes the constant.
   let moving: &[bool] = s.room.zeros(carried.count)
   for k in 0..length(moving) {
-    let start = starts.get(wrap(u32(k))) else no_operand
+    let start = starts.get(k) else no_operand
     moving[k] = not is_number(start)
-        or any(for t in round.turns.used() { (round.given.get(wrap(u32(t.given + k))) else no_operand) != start })
+        or any(for t in round.turns.used() { (round.given.get(t.given + k) else no_operand) != start })
   }
   for t in round.turns.used() {
     let left = stack(Lists.List(Operations.Operand))
     let right = stack(Lists.List(Operations.Operand))
     for k in 0..carried.count {
-      let next = round.given.get(wrap(t.given + k)) else no_operand
+      let next = round.given.get(t.given + k) else no_operand
       let param = carried.get(k) else no_operand
       if not (moving[k] else false) or next == param { continue }
       s.room.push(&left, param)
@@ -3226,7 +3231,7 @@ positional fn loop_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
     let first = s.operands.count
     s.room.push_all(&s.operands, left.used())
     s.room.push_all(&s.operands, right.used())
-    if let row = &s.operations.items[t.at] {
+    if let row = &s.operations.used()[t.at] {
       row.first = first
       row.defines = left.count
       row.uses = right.count
@@ -3265,7 +3270,7 @@ positional fn loop_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
       continue
     }
     s.mark(way.label, false)
-    s.moves(round.results.used(), Pir.rows(of = s.lanes.items, span = way.given) else [])
+    s.moves(round.results.used(), Pir.rows(of = s.lanes.used(), span = way.given) else [])
     s.jump(round.end)
   }
   s.mark(round.end, false)
@@ -3425,6 +3430,6 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module, f: Pir.Function) {
     }
   }
   s.operations = all
-  for k in 0..all.count { if let row = &s.operations.items[k] { row.origin = k } }
+  for k in 0..all.count { if let row = &s.operations.used()[k] { row.origin = k } }
   if s.room.full { s.fault = .room }
 }

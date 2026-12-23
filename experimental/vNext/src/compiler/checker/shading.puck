@@ -121,7 +121,7 @@ export positional fn read(c: &Checking.Checking, made: u32) -> Checking.Found {
 /// Both stages name the frame even if only one reads the dimensions or a snapshot.
 export positional fn require_frame(c: &Checking.Checking, node: u32) -> u32 {
   let own = c.functions.get(c.function) else { let _ = TellEffects.stage(&c, node) return 0 }
-  let drawing = &c.graphics.items[own.of_pass] else { let _ = TellEffects.stage(&c, node) return 0 }
+  let drawing = &c.graphics.used()[own.of_pass] else { let _ = TellEffects.stage(&c, node) return 0 }
   let block = frame(&c)
   drawing.push = block
   return block
@@ -130,7 +130,7 @@ export positional fn require_frame(c: &Checking.Checking, node: u32) -> u32 {
 /// A stopped stage can still tell its partner that the pass reads the screen dimensions. The first spelling must itself
 /// be a read, as an earlier declaration could hide the name. The stage stays stopped.
 export positional fn unreached(c: &Checking.Checking, at: u32, node: u32) {
-  let drawing = &c.graphics.items[at] else { return }
+  let drawing = &c.graphics.used()[at] else { return }
   if drawing.push != 0 or c.meaning(c.name("screen_size")).means != .nothing { return }
   let stage = c.tree.node(node)
   for token in stage.first..max(stage.first, stage.end) {
@@ -201,7 +201,7 @@ positional fn angle(c: &Checking.Checking, vector: u32) -> u32 {
 }
 
 positional fn needed(c: &Checking.Checking, node: u32) -> bool {
-  let own = &c.functions.items[c.function] else { let _ = TellEffects.read(&c, node, .gpu) return false }
+  let own = &c.functions.used()[c.function] else { let _ = TellEffects.read(&c, node, .gpu) return false }
   if c.in_constant() or (own.effect != .pure and own.effect != .floats and own.effect != .gpu) {
     let _ = TellEffects.read(&c, node, .gpu)
     return false

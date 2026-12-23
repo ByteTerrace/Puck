@@ -89,6 +89,9 @@ export struct Book {
   words: Lists.List(u8)
   supply: Supplies.Supply
   told: bool      // whether the last [tell] added a mistake, to which [more] belongs
+  /// Whether something was passed over without a message. What is told then may only follow from that, but for a name
+  /// that is nowhere.
+  unsure: bool
   a: [u8]
   b: [u8]
   c: [u8]
@@ -106,9 +109,9 @@ export positional fn mark(b: &Book) -> Mark { return (b.mistakes.count, b.edits.
 
 /// Keeps the room for another attempt. Exhaustion still fails the enclosing run of the supply.
 export positional fn cut(b: &Book, to: Mark) {
-  b.mistakes.count = min(b.mistakes.count, to.mistakes)
-  b.edits.count = min(b.edits.count, to.edits)
-  b.words.count = min(b.words.count, to.words)
+  b.mistakes.truncate(to.mistakes)
+  b.edits.truncate(to.edits)
+  b.words.truncate(to.words)
   b.told = false
 }
 
@@ -166,7 +169,7 @@ positional fn put_string(b: &Book, literal: [u8]) {
 /// Tells a mistake at the bytes `start..end`, unless one of the same code was told there.
 export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8], first: [u8], second: [u8]) {
   b.told = false
-  if b.mistakes.count >= most { return }
+  if b.mistakes.count >= most or (b.unsure and code != .N001) { return }
   for one in b.mistakes.used() { if one.code == code and one.start == start { return } }
   b.supply.push(&b.mistakes, Mistake(start = start, end = end, code = code))
   b.told = true

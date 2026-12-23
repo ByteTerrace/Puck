@@ -705,12 +705,9 @@ export fn dress(p: &Plan) -> Refusals.Why {
 /// of question and answer, or `none`.
 export fn answered(p: &Plan, key: [u8], question: [u8], answer: [u8]) -> u32? {
   let answers = p.answers
-  for i in 0..length(answers) {
-    if answers[i].key == key and answers[i].question.name == question and answers[i].answer.name == answer {
-      return wrap(u32(i))
-    }
-  }
-  return none
+  return first_position(for it in answers where it.key == key
+      and it.question.name == question
+      and it.answer.name == answer)
 }
 
 /// Returns whether row [row] of [state] is the one of this place of [world].
@@ -838,12 +835,7 @@ export fn row_at(answer: &Answer, row: u32) -> u64 {
 /// Returns the export of [p] with this key and 32-byte layout digest, or `none`.
 export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
   let exports = p.exports
-  for i in 0..length(exports) {
-    if exports[i].key == key and exports[i].layout == layout {
-      return wrap(u32(i))
-    }
-  }
-  return none
+  return first_position(for it in exports where it.key == key and it.layout == layout)
 }
 
 /// Returns how many places [seat] has.
@@ -1003,8 +995,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
 /// Returns the step index executing [block], or `none` if no step references that block.
 export fn step_of(p: &Plan, block: u32) -> u64? {
   let steps = p.steps
-  for i in 0..length(steps) { if steps[i].block == block { return i } }
-  return none
+  return first_position(for it in steps where it.block == block)
 }
 
 /// Returns whether a switch added a step whose `begin` has not run yet.

@@ -50,14 +50,14 @@ export positional fn lend(c: &Checking.Checking, at: u32) -> u32 {
   let own = c.functions.get(at) else { return 0 }
   var count: u32 = 0
   for k in 0..own.params.count {
-    let param = &c.params.items[wrap(own.params.at + k)] else { break }
+    let param = &c.params.used()[own.params.at + k] else { break }
     let is = c.row(param.type.type).is
     param.lent = count
     // Of a parameter that is a function this is what that gives.
     param.levels = levels(&c, if is.form == .behaviour then is.of else param.type.type)
     count = sat(count + param.levels)
   }
-  if let row = &c.functions.items[at] { row.lends = min(count, most_apart) }
+  if let row = &c.functions.used()[at] { row.lends = min(count, most_apart) }
   return count
 }
 
@@ -69,11 +69,11 @@ export positional fn open(c: &Checking.Checking, row: &Checking.Function, lends:
   for _ in 0..row.leads_to.count { c.kept.push(&c.origins, Checking.Origin()) }
   // Each buffer that a parameter shows lies in the one before.
   for k in 0..row.params.count {
-    let param = c.params.get(wrap(row.params.at + k)) else { break }
+    let param = c.params.get(row.params.at + k) else { break }
     for deep in 1..clamp(param.levels, 1, most_apart) {
       let last = sat(param.lent + (deep - 1))
       if last >= row.lends { break }
-      if let held = &c.origins.items[wrap(row.leads_to.at + last)] { held.lent = held.lent | bit(sat(last + 1)) }
+      if let held = &c.origins.used()[row.leads_to.at + last] { held.lent = held.lent | bit(sat(last + 1)) }
     }
   }
 }
@@ -99,7 +99,7 @@ positional fn row_of(c: &Checking.Checking, params: Pir.Span, lends: u32, into: 
   if into == result_there { return result(lends) }
   if into == room_there { return room_of(lends) }
   if into >= params.count { return none }
-  let param = c.params.get(wrap(params.at + into)) else { return none }
+  let param = c.params.get(params.at + into) else { return none }
   return if at < param.levels then sat(param.lent + at) else none
 }
 
@@ -111,16 +111,16 @@ export positional fn show(c: &Checking.Checking, at: u32, to: &Interfaces.Functi
   let all = stack(Lists.List(Interfaces.Kept))
   let count = min(own.params.count, room_there)
   for of in 0..count {
-    let from = c.params.get(wrap(own.params.at + of)) else Checking.Param()
+    let from = c.params.get(own.params.at + of) else Checking.Param()
     for deep in 0..from.levels {
       for k in 0..count + 2 {
         let into = if k < count then k else if k == count then room_there else result_there
-        let levels = if k < count then (c.params.get(wrap(own.params.at + k)) else Checking.Param()).levels else 1
+        let levels = if k < count then (c.params.get(own.params.at + k) else Checking.Param()).levels else 1
         for place in 0..levels {
           // What a parameter shows stands there from the start.
           if into == of and deep == place + 1 { continue }
           let row = row_of(&c, own.params, own.lends, into, place) else { continue }
-          let held = c.origins.get(wrap(own.leads_to.at + row)) else { continue }
+          let held = c.origins.get(own.leads_to.at + row) else { continue }
           if held.lent & bit(sat(from.lent + deep)) != 0 {
             c.kept.push(&all, Interfaces.Kept(of = of, deep = deep, into = into, at = place))
           }
@@ -136,13 +136,13 @@ export positional fn show(c: &Checking.Checking, at: u32, to: &Interfaces.Functi
 /// Notes of the function [at], which is of another module, that it [keeps] these views, [keeping] of them.
 export positional fn take(c: &Checking.Checking, at: u32, keeping: u32, keeps: [Interfaces.Kept]) {
   let lends = lend(&c, at)
-  let row = &c.functions.items[at] else { return }
+  let row = &c.functions.used()[at] else { return }
   row.is_bare = keeping == Interfaces.keeps_all or lends > most_apart
   open(&c, &row, lends, 0, 0)
   for one in keeps {
-    let from = c.params.get(wrap(row.params.at + one.of)) else { continue }
+    let from = c.params.get(row.params.at + one.of) else { continue }
     let to = row_of(&c, row.params, row.lends, one.into, one.at) else { continue }
-    if let held = &c.origins.items[wrap(row.leads_to.at + to)] {
+    if let held = &c.origins.used()[row.leads_to.at + to] {
       held.lent = held.lent | bit(sat(from.lent + one.deep))
     }
   }

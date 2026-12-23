@@ -88,6 +88,24 @@ export positional fn view(c: &Checking.Checking, node: u32, value: u32, text: bo
   b.more(at.start, at.end, if text then "\nplaceholder: \"\"" else "\nplaceholder: []")
 }
 
+/// Tells `A004` of the default [node] of an array whose elements show something in memory or are of a type left open.
+export positional fn stored(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .A004,
+    at.start,
+    at.end,
+    "An array of views, addresses or values of an open type cannot begin with {a}\nhelp: Leave the default out, and fill the array in code.",
+    TellRanges.quote(&c, at, "this default"),
+    "",
+  )
+  // The `=` before it goes too.
+  let type = wrap(c.tree.node(node).first - 2)
+  b.more(c.tree.tokens.token(type).end, at.end, "\nsuggestion: ")
+}
+
 export positional fn begins(c: &Checking.Checking, node: u32, invalid: bool) {
   if not c.final_fault(node) { return }
   let field = c.kind(node) == .Field or c.kind(node) == .Member
@@ -96,6 +114,13 @@ export positional fn begins(c: &Checking.Checking, node: u32, invalid: bool) {
   if invalid {
     let part = if field then c.part(node, 1) else node
     let value = Telling.span(&c.tree, part)
+    if c.kind(part) == .Invoke and c.meant(c.part(part, 0)).means != .constant {
+      let say = "An array, or a struct that has one, begins here as its members say\nhelp: Leave the value out, and give the members defaults."
+      let equals = c.tree.tokens.token(sat(c.tree.node(part).first - 1))
+      b.tell(.A004, value.start, value.end, say, "", "")
+      b.more(equals.start, value.end, "\nplaceholder: ")
+      return
+    }
     b.tell(
       .A004,
       at.start,
@@ -259,6 +284,20 @@ export positional fn result(c: &Checking.Checking, node: u32) {
   )
   let end = sat(at.end - 1)
   b.more(end, end, "\nplaceholder:  return 0 ")
+}
+
+/// Tells `A007` where the block [node] is to give a value, and some way through it ends with none.
+export positional fn no_value(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let end = Telling.span(&c.tree, node).end
+  c.told.book.tell(
+    .A007,
+    sat(end - 1),
+    end,
+    "This block can end without a value\nhelp: End it with a value on every path.\nplaceholder:  0 }",
+    "",
+    "",
+  )
 }
 
 export positional fn condition(c: &Checking.Checking, node: u32) {

@@ -7,8 +7,8 @@
 ///     }
 ///     b.close()
 ///
-/// The code is that of the baseline target on the processor of a Steam Deck (Zen 2), or that of the upper target on
-/// Zen 4.
+/// The code is that of the baseline target on the processor of a Steam Deck (Zen 2), or that of the upper target on Zen
+/// 4.
 raw module Priced
 import Backend
 import CallTimes
@@ -178,8 +178,8 @@ positional fn put_caller(r: &Edited.Room, m: &Pir.Module, f: Pir.Function) -> [u
   r.push_all(&text, "'priced")
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body) { return "" }
-  let gives = Pir.each(m.outcomes.items, f.gives)
-  let openings = Pir.each(m.openings.items, f.takes)
+  let gives = Pir.each(m.outcomes.used(), f.gives)
+  let openings = Pir.each(m.openings.used(), f.takes)
   let count = f.params.count
   let own = stack(Pir.Function)
   own = Pir.begin(of = &m)
@@ -198,12 +198,8 @@ positional fn put_caller(r: &Edited.Room, m: &Pir.Module, f: Pir.Function) -> [u
   }
   own.params.count = count
   own.gives.count = f.gives.count
-  let shape = Pir.shape(
-    of = &m,
-    like = Pir.Shape(type = Pir.single(kind = .u32)),
-    parts = [],
-    from = &r.arena.source,
-  ) else 0
+  let shape = Pir.shape(of = &m, like = Pir.Shape(type = Pir.single(kind = .u32)), parts = [], from = &r.arena.source)
+      else 0
   for _ in 0..length(openings) { r.push(&m.fillers, Pir.Filler(shape = shape)) }
   let results = Pir.Span(at = count, count = f.gives.count)
   let call = Pir.Step(
@@ -277,7 +273,9 @@ export positional fn put_with(r: &Edited.Room, m: &Pir.Module, symbol: u32, writ
     let value = body.values[k] else Pir.Value()
     if value.type.kind == .ptr { continue }
     let text = body.names[value.name.at..value.name.at + value.name.count] else ""
-    let is_length = k > 0 and (body.values[k - 1] else Pir.Value()).type.kind == .ptr and text[sat(length(text) - 2)..] == "'1"
+    let is_length = k > 0
+        and (body.values[k - 1] else Pir.Value()).type.kind == .ptr
+        and text[sat(length(text) - 2)..] == "'1"
     let name = told_name(&r, text, is_length)
     if is_length { continue }
     for n in 0..length(written) { if written[n] == name and n < length(values) { which[k] = n + 1 else { break } } }
@@ -288,7 +286,7 @@ export positional fn put_with(r: &Edited.Room, m: &Pir.Module, symbol: u32, writ
   r.push_all(&text, Pir.text(of = &m, symbol = f.name))
   r.push_all(&text, "'with")
   r.put_number(&text, m.functions.count)
-  let gives = Pir.each(m.outcomes.items, f.gives)
+  let gives = Pir.each(m.outcomes.used(), f.gives)
   let own = stack(Pir.Function)
   own = Pir.begin(of = &m)
   own.name = Merged.symbol_in(&r, &m, text.used())
@@ -327,12 +325,7 @@ export positional fn put_with(r: &Edited.Room, m: &Pir.Module, symbol: u32, writ
   own.params.count = rest
   own.gives.count = f.gives.count
   let results = Pir.Span(at = count, count = f.gives.count)
-  r.push(&m.steps, Pir.Step(
-    op = .call,
-    results = results,
-    operands = Pir.Span(at = 0, count = count),
-    symbol = f.name,
-  ))
+  r.push(&m.steps, Pir.Step(op = .call, results = results, operands = Pir.Span(at = 0, count = count), symbol = f.name))
   r.push(&m.steps, Pir.Step(op = .leave, operands = results))
   let region = Pir.Region(params = Pir.Span(at = 0, count = rest), end = sat(step + 2), owner = nowhere)
   r.push(&m.regions, region)
@@ -414,7 +407,7 @@ export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -
     if f.name == "tick" or not is_priced(&face, f) { continue }
     let symbol = Pir.find(of = &own, name = f.name) else { continue }
     let code = Pir.function(of = &own, symbol = symbol) else { continue }
-    let types = count(for x in Pir.each(own.openings.items, code.takes) where x.is_type)
+    let types = count(for x in Pir.each(own.openings.used(), code.takes) where x.is_type)
     let line = stack(Lists.List(u8))
     r.push_all(&line, part.name)
     r.push_all(&line, ".")
@@ -431,7 +424,7 @@ export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -
   // The version that each caller asks for stands in its call.
   let m = &s.merge.to
   for k in from..to.count {
-    let row = &to.items[k] else { break }
+    let row = &to.used()[k] else { break }
     let symbol = Pir.find(of = &m, name = row.name) else { continue }
     row.symbol = symbol
     if row.is_plain or not row.is_widest or not is_caller(row.name) { continue }
@@ -476,7 +469,7 @@ export positional fn spent(b: &Bench, s: &Sessions.Session, symbol: u32, to: &Li
     let byte = byte_of(&s, wrap(one.statement), true)
     var is_there = false
     for k in 0..to.count {
-      let had = &to.items[k] else { break }
+      let had = &to.used()[k] else { break }
       if had.byte != byte { continue }
       had.cycles = sat(had.cycles + one.cycles)
       is_there = true
@@ -498,6 +491,6 @@ export positional fn alone(s: &Sessions.Session, at: u32, name: [u8]) -> u32? {
   if not linked(&s, at, &Sessions.checked_at(part.made)[0].checking.module, name) { return none }
   let symbol = Pir.find(of = &s.merge.to, name = name) else { return none }
   let f = Pir.function(of = &s.merge.to, symbol = symbol) else { return none }
-  if f.effect == .gpu or any(for x in Pir.each(s.merge.to.openings.items, f.takes) { x.is_type }) { return none }
+  if f.effect == .gpu or any(for x in Pir.each(s.merge.to.openings.used(), f.takes) { x.is_type }) { return none }
   return symbol
 }

@@ -1,0 +1,62 @@
+// The last value behind `else` may be `none` where the place holds an optional value.
+module ElseNone
+enum Hue: u8 { red = 0 blue = 1 }
+struct Pair { a: u32 b: u8 }
+struct Row { at: fixed64x2? = none k: u8? = none }
+state {
+  rows: [Row; 3]
+  all: [u8; 4] = 5
+  o: u8? = none
+  m: u8 = 0
+  step: u32 = 0
+  at: [fixed64x2; 2] = (1, 2)
+}
+fn may(n: u32) -> u8? {
+  if n > 3 { return 9 }
+  return none
+}
+tick {
+  o = all[step] else none
+  rows[1].k = all[step] else may(n = step)
+  rows[2] = Row(at = at[step] else none, k = all[step] else none)
+  rows[0].at = at[step] else none
+  let k: u8? = all[step] else none
+  if let x = k { m = x } else { m = 1 }
+  o = may(n = step) else none
+}
+example {
+  let own = stack(State)
+  own.step = 1
+  tick(own = &own)
+  own.rows[1].k == 5 and own.rows[2].at == (1, 2) and own.rows[0].at == (1, 2) and own.m == 5 and own.o == none
+  own.step = 3
+  tick(own = &own)
+  own.rows[1].k == 5 and own.rows[2].at == none and own.rows[2].k == 5 and own.rows[0].at == none and own.m == 5
+  own.step = 4
+  tick(own = &own)
+  own.rows[1].k == 9 and own.rows[2].k == none and own.m == 1 and own.o == 9
+}
+fn part(v: [u8], n: u64) -> [u8]? { return v[n..n + 2] else none }
+example { part(v = "abc", n = 1) == "bc" }
+example { part(v = "abc", n = 2) == none }
+fn whole(v: [Pair], n: u32) -> Pair? { return v[n] else none }
+fn second(v: [Pair], n: u32) -> u32 {
+  let one = whole(v = v, n = n) else { return 77 }
+  return one.a
+}
+example { second(v = [Pair(a = 3, b = 1)], n = 0) == 3 }
+example { second(v = [Pair(a = 3, b = 1)], n = 1) == 77 }
+fn thrice(v: [u8], n: u32) -> u8? { return v[n] * 3 else none }
+example { thrice(v = [9, 100], n = 0) == 27 }
+example { thrice(v = [9, 100], n = 1) == none }
+example { thrice(v = [9, 100], n = 2) == none }
+fn chosen(v: [u8], n: u32) -> u8? { return v[n] else if n > 7 then 9 else none }
+example { chosen(v = [9, 100], n = 2) == none }
+example { chosen(v = [9, 100], n = 8) == 9 }
+fn either(v: [u32], n: u32) -> u32? { return v[n] else v[wrap(n * 2) & 7] else none }
+example { either(v = [9, 100, 5], n = 1) == 100 }
+example { either(v = [9, 100, 5], n = 4) == 9 }
+example { either(v = [9, 100, 5], n = 6) == none }
+fn hue(n: u8) -> Hue? { return Hue(n) else none }
+example { hue(n = 1) == .blue }
+example { hue(n = 2) == none }

@@ -28,8 +28,7 @@ export positional fn is_choice(c: &Checking.Checking, type: u32) -> bool { retur
 /// The variant [name] of the enum [type], or none.
 export positional fn find(c: &Checking.Checking, type: u32, name: [u8]) -> Types.Part? {
   let run = c.run(name)
-  for one in c.variants(type) { if one.name == run { return one } }
-  return none
+  return first(for one in c.variants(type) where one.name == run)
 }
 
 /// The value of [type] that the number [one] is.
@@ -228,7 +227,7 @@ export positional fn operated(
 export positional fn others(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   let is = c.row(found.type).is
   if is.marks & .set == .none {
-    c.stop(.set_of_flags, node)
+    TellTypes.no_number(&c, node, found)
     return Checking.Found()
   }
   let one = Records.leaf(&c, found, 0)

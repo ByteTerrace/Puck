@@ -354,6 +354,24 @@ export positional fn bad_convention(c: &Checking.Checking, all: u32, is_puck_lib
   )
 }
 
+/// Tells `N005` where the pass [node] is neither a graphics pass nor a compute pass.
+export positional fn pass_kind(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let say = "There is no pass of the kind `{a}`\nhelp: Write `graphics(screen)`, or `compute(n)` for `n` elements."
+  c.told.book.tell(.N005, at.start, at.end, say, c.word(node, 3), "")
+}
+
+/// Tells `T018` where the options [args] of a graphics pass do not begin with the screen.
+export positional fn no_screen(c: &Checking.Checking, args: u32) {
+  if not fault_here(&c, args) { return }
+  let at = Telling.span(&c.tree, args)
+  let b = &c.told.book
+  b.tell(.T018, at.start, at.end, "The first option of a graphics pass is `screen`, which it draws on", "", "")
+  let inside = min(at.start + 1, at.end)
+  b.more(inside, inside, if c.count(args) == 0 then "\nsuggestion: screen" else "\nsuggestion: screen, ")
+}
+
 /// Tells `N005` for an invalid vertex input or shader output binding.
 export positional fn bad_stage_binding(c: &Checking.Checking, node: u32, expected: [u8]) {
   if not fault_here(&c, node) { return }
@@ -452,6 +470,11 @@ export positional fn missing_graphics_item(c: &Checking.Checking, node: u32) {
       else if c.child(node, .Fragment) == nowhere then "fragment"
       else "draw"
   let at = Telling.span(&c.tree, node)
+  if c.child(node, .Draw) != nowhere and missing == "draw" {
+    let say = "A graphics pass has one `vertex`, one `fragment` and one `draw`\nhelp: Give what is more a pass of its own."
+    c.told.book.tell(.N012, at.start, at.end, say, "", "")
+    return
+  }
   c.told.book.tell(
     .N012,
     at.start,
@@ -475,7 +498,8 @@ positional fn type_label(c: &Checking.Checking, type: u32) -> [u8] {
     return w.written() else "&T"
   }
   if is.form == .view {
-    let inner = c.text(c.row(is.of).is.name)
+    let of = c.row(is.of).is
+    let inner = if of.form == .plain and of.lanes <= 1 then of.kind.name() else c.text(of.name)
     let w = stack(Texts.Writer)
     w.to = c.kept.zeros(sat(length(inner) + 6))
     if is.marks & .writes != .none { w.write("&") }
@@ -528,7 +552,9 @@ export positional fn missing_test_owner(c: &Checking.Checking, node: u32) {
     .X001,
     at.start,
     at.end,
-    "`{a}` needs a preceding function, constant, `script`, `tick` or `begin`\nhelp: Place `{a}` immediately after what it tests.\nplaceholder: ",
+    if word == "workload"
+        then "`{a}` needs a preceding function\nhelp: Place `{a}` immediately after what it times.\nplaceholder: "
+        else "`{a}` needs a preceding function, constant, `script`, `tick` or `begin`\nhelp: Place `{a}` immediately after what it tests.\nplaceholder: ",
     word,
     "",
   )
@@ -669,7 +695,7 @@ export positional fn undrawable_param(
       .X003,
       at.start,
       at.end,
-      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.\nhelp: Draw the members that the block needs as parameters, and set them on `let {b} = stack(State)` in the block; or write an `example`.",
+      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Draw the members that the block needs as parameters, and set them on `let {b} = stack(State)` in the block; or write an `example`.",
       tname,
       pname,
     )
@@ -678,7 +704,7 @@ export positional fn undrawable_param(
       .X003,
       at.start,
       at.end,
-      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.\nhelp: Use an explicit `example` block for this case.",
+      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Use an explicit `example` block for this case.",
       tname,
       pname,
     )

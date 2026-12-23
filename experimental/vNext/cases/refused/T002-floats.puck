@@ -1,0 +1,7 @@
+// edits mend it
+module Sizes
+fn a() -> float32 { return 99999999999 }  // says T002 suggestion "only up to 16777216"
+fn b(x: float32) -> float32 { return x + 99999999999 }  // says T002 placeholder
+fn c() -> float32 { return 400000000000000000000000000000000000000000.0 }  // says T002 placeholder "`float32`"
+fn d() -> fixed64 { return 400000000000000000000000000000000000000000.0 }  // says T002 placeholder "`fixed64`"
+fn e(x: u32) -> u32 { return x + 0.5 }  // says T001 placeholder "an integer and a decimal"

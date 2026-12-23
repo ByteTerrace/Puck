@@ -1,0 +1,131 @@
+/// Texts that the generators of bindings put together, and the folder of the checkout that they work on. The module is
+/// raw because [Shell] is.
+raw module Phrases
+import Lists
+import Shell
+import Texts
+import Views
+
+/// Puts all of [parts] behind [to].
+export positional fn add(m: &Shell.Shell, to: &Lists.List(u8), parts: [[u8]]) {
+  for one in parts { m.room.push_all(&to, one) }
+}
+
+/// All of [parts] in one text.
+export positional fn joined(m: &Shell.Shell, parts: [[u8]]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  add(&m, &to, parts)
+  return to.used()
+}
+
+/// [number] in decimal.
+export positional fn decimal(m: &Shell.Shell, number: i128) -> [u8] {
+  let digits = stack([u8; 40])
+  var left = if number < 0 then u128(-(number + 1)) + 1 else u128(number)
+  var at: u32 in 0..=40 = 40
+  for _ in 0..39 {
+    if at == 0 { break }
+    at -= 1
+    digits[at] = '0' + u8(left % 10)
+    left /= 10
+    if left == 0 { break }
+  }
+  return m.joined(if number < 0 then "-" else "", digits[at..])
+}
+
+/// [number] with `0x` and capital digits.
+export positional fn hexadecimal(m: &Shell.Shell, number: u128) -> [u8] {
+  let digits = stack([u8; 32])
+  var left = number
+  var at: u32 in 0..=32 = 32
+  for _ in 0..32 {
+    if at == 0 { break }
+    at -= 1
+    digits[at] = "0123456789ABCDEF"[left & 15]
+    left = left >> 4
+    if left == 0 { break }
+  }
+  return m.joined("0x", digits[at..])
+}
+
+/// The word [nth] of [line], from 0, or an empty one behind the last. A `#` ends the words.
+export positional fn words(line: [u8], nth: u32) -> [u8] {
+  let end = first_position(for c in line where c == '#') else wrap(u32(length(line)))
+  var rest = line[0..end] else ""
+  var left = nth
+  while length(rest) > 0 bound greatest(u32) {
+    let from = first_position(for c in rest where c > ' ') else { break }
+    rest = rest[from..]
+    let to = first_position(for c in rest where c <= ' ') else wrap(u32(length(rest)))
+    if left == 0 { return rest[0..to] else "" }
+    left -= 1
+    rest = rest[to..] else ""
+  }
+  return ""
+}
+
+/// The first line of [text], and what comes after it in [rest].
+export positional fn line(text: [u8], rest: &[[u8]; 1]) -> [u8] {
+  let end = first_position(for c in text where c == '\n') else {
+    rest[0] = ""
+    return text
+  }
+  rest[0] = text[end + 1..]
+  return text[0..end]
+}
+
+/// Where [part] begins in [text] from [from] on.
+export positional fn find(text: [u8], part: [u8], from: u64) -> u64? {
+  var at = from
+  while sat(at + length(part)) <= length(text) bound greatest(u32) {
+    if (text[at..at + length(part)] else "") == part { return at }
+    at = sat(at + 1)
+  }
+  return none
+}
+
+/// Whether [text] begins with [front].
+export positional fn begins(text: [u8], front: [u8]) -> bool {
+  return length(text) >= length(front) and text[0..length(front)] == front
+}
+
+/// [text] without the blanks at both ends.
+export positional fn trimmed(text: [u8]) -> [u8] {
+  let from = first_position(for c in text where c > ' ') else { return "" }
+  var end = length(text)
+  while end > from bound greatest(u32) {
+    if text[end - 1] > ' ' { break }
+    end -= 1
+  }
+  return text[from..end]
+}
+
+/// Reads and advances [r] past a decimal number, or returns `none` without advancing if none begins here.
+export positional fn next_number(r: &Texts.Cursor) -> u32? {
+  let digits = first_position(for c in r.rest where not Texts.is_digit(c = c)) else wrap(u32(length(r.rest)))
+  let number = Texts.parse_u64(text = r.rest[0..digits] else "") else { return none }
+  let _ = r.read_bytes(digits)
+  return u32(min(number, greatest(u32)))
+}
+
+/// The folder `experimental/vNext` of the checkout: the nearest above the folder that the command runs in, or above the
+/// program. Empty if there is none.
+export positional fn home(m: &Shell.Shell) -> [u8] {
+  if let there = above(&m, m.here) { return there }
+  if let there = above(&m, Shell.folder_of(m.own_path())) { return there }
+  return ""
+}
+
+const sign: [u8] = "/src/std/memory/memory.puck"
+
+positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
+  var at = from
+  for _ in 0..64 {
+    if Shell.is_file(m.joined(at, sign)) { return at }
+    let inner = m.joined(at, "/experimental/vNext")
+    if Shell.is_file(m.joined(inner, sign)) { return inner }
+    if at == "" { break }
+    at = Shell.folder_of(at)
+  }
+  return none
+}

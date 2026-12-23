@@ -24,8 +24,8 @@ const most_steps: u64 = 10000000
 export const cases: u32 = 1000
 const draws: u32 = 2 * cases
 
-/// A `workload` that was priced, or [refused], which says why. [shares] is what its cases did, as `spec/prices.txt`
-/// has it.
+/// A `workload` that was priced, or [refused], which says why. [shares] is what its cases did, as `spec/prices.txt` has
+/// it.
 export struct Block {
   function: [u8] = ""
   name: [u8] = ""
@@ -121,7 +121,8 @@ positional fn gather(
     for leaf in i.leaves.used() {
       let bytes = leaf.type.kind.bytes()
       for lane in 0..u32(leaf.type.lanes) {
-        let value = if leaf.points then u128(sat(base + leaf.at)) else read(run.memory, sat(leaf.at + lane * bytes), bytes)
+        let value = if leaf.points then u128(sat(base + leaf.at))
+            else read(run.memory, sat(leaf.at + lane * bytes), bytes)
         args[at] = value else { break }
         wrap(at += 1)
         if leaf.points { break }
@@ -151,7 +152,7 @@ positional fn gather(
 struct Measured { seen: &[Interpreter.Seen] nones: u32 }
 
 positional fn returns_none(m: &Pir.Module, f: Pir.Function) -> bool {
-  let gives = Pir.each(m.outcomes.items, f.gives)
+  let gives = Pir.each(m.outcomes.used(), f.gives)
   let last = gives[sat(u64(f.gives.count) - 1)] else { return false }
   return f.gives.count > 1 and last.type.kind == .bool and last.type.lanes == 1
 }
@@ -174,7 +175,7 @@ positional fn measure(m: &Pir.Module, r: &Edited.Room, f: u32, from: &Cases, to:
     if pass == 0 and m.cells.count == 0 { continue }
     run.weight = if pass == 0 then 0 else 1
     for k in 0..from.stacks.count {
-      let open = from.stacks.items[k] else { break }
+      let open = from.stacks.used()[k] else { break }
       let room = run.stack_on(wrap(u32(length(open))), &r.arena.source) else { return false }
       for n in 0..length(open) { room[n] = open[n] else { break } }
       let args = run.arguments(from.count, &r.arena.source) else { return false }
@@ -192,40 +193,33 @@ positional fn measure(m: &Pir.Module, r: &Edited.Room, f: u32, from: &Cases, to:
   return true
 }
 
-// Gives [list] rows of its own.
-positional fn part(r: &Edited.Room, list: &Lists.List(T)) where T in zeroed {
-  let made: &[T] = r.zeros(list.count)
-  for k in 0..length(made) { made[k] = list.items[k] else { break } }
-  list.items = &made
-}
-
 /// Makes [to] a copy of [from] whose steps say what they did, as [note] puts it. What makes code of a module changes it
 /// where it lies.
 export positional fn put_noted(r: &Edited.Room, from: &Pir.Module, seen: [Interpreter.Seen], to: &Pir.Module) {
   to = from
-  part(&r, &to.externals)
-  part(&r, &to.functions)
-  part(&r, &to.params)
-  part(&r, &to.outcomes)
-  part(&r, &to.openings)
-  part(&r, &to.steps)
-  part(&r, &to.values)
-  part(&r, &to.regions)
-  part(&r, &to.operands)
-  part(&r, &to.numbers)
-  part(&r, &to.distances)
-  part(&r, &to.fillers)
-  part(&r, &to.names)
-  part(&r, &to.marks)
-  part(&r, &to.symbols)
-  part(&r, &to.text)
+  r.take_in(&to.externals)
+  r.take_in(&to.functions)
+  r.take_in(&to.params)
+  r.take_in(&to.outcomes)
+  r.take_in(&to.openings)
+  r.take_in(&to.steps)
+  r.take_in(&to.values)
+  r.take_in(&to.regions)
+  r.take_in(&to.operands)
+  r.take_in(&to.numbers)
+  r.take_in(&to.distances)
+  r.take_in(&to.fillers)
+  r.take_in(&to.names)
+  r.take_in(&to.marks)
+  r.take_in(&to.symbols)
+  r.take_in(&to.text)
   note(&to, seen)
 }
 
 /// Says in the steps of [m] what they did. A loop that never ran takes no turns, so that it is not taken to its limit.
 export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
   for k in 0..m.steps.count {
-    let step = &m.steps.items[k] else { break }
+    let step = &m.steps.used()[k] else { break }
     let did = seen[k] else { break }
     let divides = step.op == .divide or step.op == .remainder
     if step.op != .loop and (not (step.op == .branch or divides) or did.whole == 0) { continue }
@@ -259,7 +253,7 @@ positional fn shares(m: &Pir.Module, r: &Edited.Room, did: &Measured, from: &Cas
   var is_first = true
   for own in m.functions.used() {
     for k in 0..own.steps.count {
-      let at = wrap(own.steps.at + k)
+      let at: u32 = wrap(own.steps.at + k)
       let step = m.steps.get(at) else { break }
       let seen = did.seen[at] else { break }
       if step.op != .branch or step.answers == .mostly or seen.whole == 0 { continue }
@@ -276,7 +270,7 @@ positional fn shares(m: &Pir.Module, r: &Edited.Room, did: &Measured, from: &Cas
   is_first = true
   for one in m.functions.used() {
     for k in 0..one.steps.count {
-      let at = wrap(one.steps.at + k)
+      let at: u32 = wrap(one.steps.at + k)
       let step = m.steps.get(at) else { break }
       let seen = did.seen[at] else { break }
       if step.op != .loop { continue }
@@ -382,7 +376,7 @@ export positional fn run(
   let c = &made.checking
   let sign: [u8] = "'workload."
   for k in 0..c.tests.count {
-    let test = c.tests.items[k] else { break }
+    let test = c.tests.used()[k] else { break }
     if test.sort != .workload { continue }
     let of = c.names.text(test.of)
     if only != "" and of != only { continue }

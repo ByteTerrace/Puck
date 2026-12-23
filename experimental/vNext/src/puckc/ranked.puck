@@ -130,7 +130,7 @@ positional fn tell(
   most: u32,
 ) {
   let r = &g.room
-  let all = &g.all.items[0..g.all.count] else { return }
+  let all = &g.all.used()
   let found: &[u32] = r.zeros(length(all))
   let scratch: &[u32] = r.zeros(2 * length(all))
   var count: u64 = 0

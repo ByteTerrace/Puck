@@ -53,7 +53,7 @@ export positional fn remove(c: &Edited.Code) {
         c.set_gives(at, kept(&c, &n, gives, gives))
       }
       if c.give_count(at) == 0 and step.other != 0 and c.ends(step.other).first == c.ends(step.other).last {
-        if let row = &c.steps.items[at] { row.other = 0 }
+        if let row = &c.steps.used()[at] { row.other = 0 }
         c.changed = true
       }
     } else if step.op == .loop {

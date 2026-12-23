@@ -11,9 +11,7 @@ import Shell
 import Views
 
 const folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b"]
-const zeros: [u8; 32] = [
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-]
+const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 /// Whether there is a store in [root].
 export positional fn is_store(m: &Shell.Shell, root: [u8]) -> bool {

@@ -158,10 +158,7 @@ export fn last(place: u32 in 0..ranges) -> ptr { return call_at(place) }
 // Returns the first of the calls at the places `from..to` that [thread] runs, or null.
 fn running(thread: u64, from: u32, to: u32 in 0..=places) -> ptr {
   if State(address(state)).calls == null { return null }
-  for place in from..to {
-    if Call(call_at(place)).thread_of() == thread { return call_at(place) }
-  }
-  return null
+  return first(for place in from..to where Call(call_at(place)).thread_of() == thread { call_at(place) }) else null
 }
 
 positional fn take_fault(to: &Call, from: &Call) {

@@ -48,13 +48,13 @@ export positional fn operated(
       let x = Lanes.lane(&c, one, k)
       let y = Lanes.lane(&c, two, k)
       let part = Natives.operated(&c, op, x, y, Checking.Want(kind = .u64), node)
-      if not c.goes_on() { c.given.count = min(first, c.given.count) return part }
+      if not c.goes_on() { c.given.truncate(first) return part }
       c.kept.push(&c.given, part)
     }
     Lanes.forget(&c, one)
     Lanes.forget(&c, two)
     let all = Lanes.gathered(&c, .u64, first)
-    c.given.count = min(first, c.given.count)
+    c.given.truncate(first)
     return all
   }
   if op == .multiply and is_wide and max(c.range(a).high, c.range(b).high) <= greatest(u32) {
@@ -87,7 +87,7 @@ export positional fn operated(
 positional fn half(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
   let mask = Operators.held(&c, c.number(.u64, greatest(u32), c.draft.here()))
   let made = Operators.work(&c, Operators.Made(op = .bits_and, range = c.range(a)), a, mask)
-  if let known = &c.draft.about.items[made.value] { known.label = c.name("half") }
+  if let known = &c.draft.about.used()[made.value] { known.label = c.name("half") }
   return made
 }
 
@@ -149,7 +149,7 @@ export positional fn raw(c: &Checking.Checking, of: Checking.Found, kind: Kinds.
 positional fn turned(c: &Checking.Checking, of: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
   let own = Fixed.raw(&c, of, kind, node)
   if own.gives == .value {
-    if let known = &c.draft.about.items[own.value] { known.label = c.name("convert") }
+    if let known = &c.draft.about.used()[own.value] { known.label = c.name("convert") }
   }
   return own
 }
@@ -208,7 +208,7 @@ export positional fn converted(
       c.kept.push(&c.given, Numbers.converted(&c, Lanes.lane(&c, of, nth), kind, how, node))
     }
     if c.goes_on() { found = Lanes.gathered(&c, kind, first) }
-    c.given.count = min(c.given.count, first)
+    c.given.truncate(first)
     Lanes.forget(&c, of)
   } else {
     found = Lanes.closed(&c, Numbers.converted(&c, one, kind, how, node))
@@ -233,7 +233,7 @@ export positional fn nearest(c: &Checking.Checking, of: Checking.Found, to: u32,
     let first = c.given.count
     for nth in 0..count { c.kept.push(&c.given, closest(&c, Lanes.lane(&c, of, nth), kind, limits)) }
     let found = Lanes.gathered(&c, kind, first)
-    c.given.count = min(c.given.count, first)
+    c.given.truncate(first)
     Lanes.forget(&c, of)
     return found
   }

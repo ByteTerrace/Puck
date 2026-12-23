@@ -43,7 +43,7 @@ export positional fn say(
   var hides = false
   for one in blocks {
     if one.key == "" { continue }
-    let at = Views.find_index(items = layouts, predicate = (it) { it.name == one.layout }) else { continue }
+    let at = first_position(for it in layouts where it.name == one.layout) else { continue }
     let text = (layouts[at]).text
     let block = arena[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
     if say_block(&m, one.key, text, block, &to, shows) { hides = true }

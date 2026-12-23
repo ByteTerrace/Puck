@@ -1,0 +1,13 @@
+// edits mend it
+module shows
+enum Hue { red blue }
+const first_hue: Hue = .blue
+state { n: u32 in 0..3 = 0 hue: Hue = .red }
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position {
+    // says T001 suggestion "first_hue"
+    return (if shown(hue) == first_hue then 1 else 0, 0, 0, 1)
+  }
+  fragment -> color0 { return (1, 1, 1, 1) }
+  draw 3
+}

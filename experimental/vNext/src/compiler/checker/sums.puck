@@ -109,8 +109,7 @@ positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u
 
 // How often [of] is in [all].
 positional fn times_of(all: &Sum, of: u32) -> i256 {
-  for k in 0..all.count { if all.parts[k].of == of { return all.parts[k].times } }
-  return 0
+  return first(for k in 0..all.count where all.parts[k].of == of { all.parts[k].times }) else 0
 }
 
 // Whether [sum] is at most 0.
@@ -218,7 +217,7 @@ positional fn claim(l: &Learned.Learned, d: &Draft.Draft, nth: u32, known: &Sum)
 // Adds the values and the number of [sum].
 positional fn put(l: &Learned.Learned, d: &Draft.Draft, to: &Sum, sum: Learned.Sum) {
   for k in 0..sum.parts.count {
-    let part = l.parts.get(wrap(sum.parts.at + k)) else { break }
+    let part = l.parts.get(sum.parts.at + k) else { break }
     gather(&d, &to, part.of, part.times)
   }
   add_number(&to, sum.plus)
@@ -287,15 +286,16 @@ export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more
       and (l.proves(&d, a, more, two) or proves(&l, &d, a, more, two))
 }
 
-/// Between which numbers [a] lies together with [times] times [b], which is 1 or -1, by what the claims say that are
-/// known. The end counts, and not only whether it is low enough: it says how wide a number has to be.
+/// Between which numbers [a] lies together with [times] times [b], which is 1 or -1, or alone if [b] is `nowhere`, by
+/// what the claims say that are known. The end counts, and not only whether it is low enough: it says how wide a number
+/// has to be.
 export positional fn total(l: &Learned.Learned, d: &Draft.Draft, a: u32, b: u32, times: i256) -> Bounds.Range {
   let ends = stack([i256; 2])
   for side in 0..2 {
     let sum = stack(Sum)
     let sign: i256 = if side == 0 then -1 else 1
     gather(&d, &sum, a, sign)
-    gather(&d, &sum, b, sat(sign * times))
+    if b != nowhere { gather(&d, &sum, b, sat(sign * times)) }
     let quest = stack(Quest(left = patience))
     ends[side] = if sum.fails then greatest(i256) else most(&l, &d, &sum, &quest, total_steps)
   }
@@ -342,8 +342,9 @@ positional fn most(
     rest = sum
     for part in known.parts[0..known.count] { add(&rest, part.of, sat(0 - part.times)) }
     add_number(&rest, sat(0 - known.plus))
-    if rest.fails or rest.count > sum.count { continue }
-    end = min(end, most(&l, &d, &rest, &quest, steps - 1))
+    if rest.fails { continue }
+    // Of what has more values than before only the ranges are asked.
+    end = min(end, most(&l, &d, &rest, &quest, if rest.count > sum.count then 0 else steps - 1))
   }
   return end
 }
@@ -353,7 +354,7 @@ positional fn most(
 export positional fn is_told(l: &Learned.Learned, d: &Draft.Draft, nth: u32) -> bool {
   let own = l.sums.get(nth) else { return false }
   for k in 0..own.parts.count {
-    let part = l.parts.get(wrap(own.parts.at + k)) else { break }
+    let part = l.parts.get(own.parts.at + k) else { break }
     let maker = d.code.maker(part.of)
     if maker != nowhere and d.code.step(maker).op == .constant { return false }
   }

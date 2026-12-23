@@ -1,6 +1,6 @@
-/// `puckc explain`: what the code of a message means. It runs a program that is refused with the code, shows what
-/// puckc says of it, and a program that is right. They lie in the folder `explain` of the checkout, with a line for
-/// each in `says.txt`, in the order that they are listed in.
+/// `puckc explain`: what the code of a message means. It runs a program that is refused with the code, shows what puckc
+/// says of it, and a program that is right. They lie in the folder `explain` of the checkout, with a line for each in
+/// `says.txt`, in the order that they are listed in.
 raw module Explaining
 import Builds
 import Building
@@ -48,7 +48,11 @@ export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let folder = m.joined(home, "/explain/")
   let text = m.read(m.joined(folder, "says.txt")) else ""
   if home == "" or text == "" {
-    return Workspace.refuse(first = "explain must run in a checkout, whose folder `explain` has the programs", second = "", third = "")
+    return Workspace.refuse(
+      first = "explain must run in a checkout, whose folder `explain` has the programs",
+      second = "",
+      third = "",
+    )
   }
   let all = entries(&m, text)
   let asked = (words[0] else Shell.Path()).text

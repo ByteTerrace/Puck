@@ -127,8 +127,8 @@ export positional fn said(a: &Answer, of: u32, node: u32) -> [u8] {
   return Documents.said(&a.table.room, &a.table.tree(page(&a, of).source)[0].tree, node)
 }
 
-/// How [node], an item of the page [of], is declared: its text without `export` and without its block. [values] says how
-/// many values a constant may have to be shown with them.
+/// How [node], an item of the page [of], is declared: its text without `export` and without its block. [values] says
+/// how many values a constant may have to be shown with them.
 export positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [u8] {
   let tree = &a.table.tree(page(&a, of).source)[0].tree
   var whole = Symbols.span_of(&tree, node)
@@ -153,7 +153,7 @@ export positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [
     }
     let breaks = count(for c in head where c == '\n')
     if count > values or breaks > 16 {
-      if let sign = Views.find_index(items = head, predicate = (c) { c == '=' }) { head = head[0..sign] }
+      if let sign = first_position(for c in head where c == '=') { head = head[0..sign] }
     }
   }
   var n = length(head)
@@ -170,8 +170,8 @@ export positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [
 /// What the module of the page [of] shows and has, if a program with it was checked.
 export positional fn faced(a: &Answer, of: u32) -> &[Faced] {
   for k in 0..a.faces.count {
-    let is_it = (a.faces.items[k].page else nowhere) == of
-    if is_it { return &a.faces.items[k..k + 1] else [] }
+    let is_it = (a.faces.used()[k].page else nowhere) == of
+    if is_it { return &a.faces.used()[k..k + 1] else [] }
   }
   let made = page(&a, of).made
   if made == 0 { return [] }
@@ -181,7 +181,7 @@ export positional fn faced(a: &Answer, of: u32) -> &[Faced] {
   if not read_face(&a, page(&a, of).name, checked.interface.used(), &one.face) { return [] }
   if checked.signatures.count > 0 { let _ = read_face(&a, page(&a, of).name, checked.signatures.used(), &one.within) }
   a.table.room.push(&a.faces, one)
-  return &a.faces.items[a.faces.count - 1..a.faces.count] else []
+  return &a.faces.used()[a.faces.count - 1..a.faces.count] else []
 }
 
 positional fn read_face(a: &Answer, name: [u8], bytes: [u8], to: &Interfaces.Interface) -> bool {

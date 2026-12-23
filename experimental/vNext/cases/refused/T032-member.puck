@@ -1,0 +1,3 @@
+module Boxes
+struct Box { size: u32 = 0 }
+fn size(of: Box?) -> u32 { return of.size }  // says T032 no edit "has no members"

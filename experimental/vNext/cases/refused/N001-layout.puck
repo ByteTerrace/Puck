@@ -1,0 +1,6 @@
+// The hash of a seat's layout is the value of a constant, and stands nowhere else.
+module Hashes
+import Gamepads
+const pad: [u8; 32] = layout(Gamepads.Gamepad)
+// says N001 no edit "`layout` gives a value only to a constant of its own"
+fn first() -> u8 { return pad[0] ^ layout(Gamepads.Gamepad)[1] }

@@ -1,4 +1,3 @@
-// edits mend it
 raw module Wrong
-// says T040 placeholder
+// says N001 "Unknown type `B`"
 export fn f(b: B(2)) -> fixed64 { return b.v.x }

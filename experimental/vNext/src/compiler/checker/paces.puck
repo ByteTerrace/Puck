@@ -49,7 +49,7 @@ export positional fn enter(c: &Checking.Checking, loop_: &Turns.Loop) {
     c.draft.code.room.push(&c.paces, own)
   }
   if c.paces.count > from and any(for node in loop_.node..max(loop_.node, end) { opens(&c, node) }) {
-    c.paces.count = min(c.paces.count, from)
+    c.paces.truncate(from)
   }
 }
 
@@ -66,7 +66,7 @@ export positional fn leave(c: &Checking.Checking, from: u32) {
     let one = c.paces.get(k) else { break }
     Places.expect(&c, one.spot, one.type, one.reach(none_at_all))
   }
-  c.paces.count = min(c.paces.count, from)
+  c.paces.truncate(from)
 }
 
 /// Has whoever reads the field that the assignment [node] adds to know that this step is still to come. Returns what

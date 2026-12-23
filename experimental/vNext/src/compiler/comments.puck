@@ -357,7 +357,7 @@ positional fn follow(c: &Check, room: &Edited.Room, token: u32, start: u32, path
   let led = lead(&c, &room, token, path)
   c.path_at = 0
   if led.found { return }
-  c.links.count = before
+  c.links.truncate(before)
   let b = &c.book
   let word = is_word(path)
   let end = wrap(start + wrap(u32(length(path))))

@@ -37,7 +37,7 @@ export positional fn declare(c: &Checking.Checking, node: u32, claims: Pir.Span,
   let begun: &[Types.Part] = c.kept.zeros(length(parts))
   for k in 0..length(begun) {
     begun[k] = parts[k] else { break }
-    begun[k].start = c.starts.get(wrap(u32(k))) else 0
+    begun[k].start = c.starts.get(k) else 0
   }
   for one in all {
     if Tied.is_broken(&c, begun, one) {

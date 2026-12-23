@@ -238,7 +238,7 @@ export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Cor
     let one = placed[k]
     if one.stands { c.begins[one.offset] = k + 1 else { continue } }
     if one.cycle == 0 or one.piece.row == 0 { continue }
-    let own = m.functions.items[one.piece.row - 1] else { continue }
+    let own = m.functions.used()[one.piece.row - 1] else { continue }
     let most = c.calls[one.cycle] else 0
     c.calls[one.cycle] = max(most, if own.calls == 0 then greatest(u64) else own.calls) else { continue }
   }
@@ -490,7 +490,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   // Prices. A comparison takes the jump behind it with it.
   var line: u32 = 0
   for k in 0..count {
-    let row = &c.rows.items[first_row + k] else { break }
+    let row = &c.rows.used()[first_row + k] else { break }
     let here: u32 = sat(row.step.at - offset)
     let said = lines[here] else 0
     if said != 0 { line = said }
@@ -502,7 +502,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       row.longest = Cores.Timing(places = 15, latency = 1)
     }
     if row.step.is_conditional() and k > 0 and not (starts[here] else false) {
-      let before = &c.rows.items[first_row + k - 1] else { break }
+      let before = &c.rows.used()[first_row + k - 1] else { break }
       if Cores.fuses(&c.machine.core, &before.step) {
         before.longest.places = c.machine.core.jumps
         before.usual.places = c.machine.core.jumps
@@ -521,13 +521,13 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   if c.work.full or c.room.full { return Graph() }
   var from: u32 = 0
   for k in 0..count {
-    let row = &c.rows.items[first_row + k] else { break }
+    let row = &c.rows.used()[first_row + k] else { break }
     let step = &row.step
     let next_at: u32 = sat(step.next - offset)
     let ends = step.is_last() or step.is_jump()
     let is_end = k + 1 == count or ends or (starts[next_at] else true)
     if not is_end { continue }
-    let head = c.rows.items[first_row + from] else { break }
+    let head = c.rows.used()[first_row + from] else { break }
     let head_at: u32 = sat(head.step.at - offset)
     let here: u32 = sat(step.at - offset)
     var made = Block(first = first_row + from, count = k + 1 - min(from, k))
@@ -551,7 +551,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     from = k + 1
   }
   for k in first..c.blocks.count {
-    let one = &c.blocks.items[k] else { break }
+    let one = &c.blocks.used()[k] else { break }
     if one.jumps != nowhere { one.jumps = sat((block_at[one.jumps] else 0) - 1) }
     if one.falls != nowhere { one.falls = sat((block_at[one.falls] else 0) - 1) }
   }
@@ -595,9 +595,9 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let loops_at = c.loops.count
   let words = blocks / 64 + 1
   for latch in latches.used() {
-    let head = &c.blocks.items[latch.head] else { break }
+    let head = &c.blocks.used()[latch.head] else { break }
     if head.loop == 0 {
-      let head_row = c.rows.items[head.first] else { break }
+      let head_row = c.rows.used()[head.first] else { break }
       let here: u32 = sat(head_row.step.at - offset)
       var made = Loop(head = latch.head, base = first)
       let limit = turns[here] else 0
@@ -637,7 +637,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       c.room.push(&c.order, which)
       sat(steps += c.block(which).count)
     }
-    if let to = &c.loops.items[k] {
+    if let to = &c.loops.used()[k] {
       to.steps = steps
       to.order = Pir.Span(at = from_at, count = sat(c.order.count - from_at))
     }
@@ -669,12 +669,12 @@ positional fn walk(
   let made = stack(Walked)
   let loop = if within == 0 then Loop() else (c.loops.get(within - 1) else Loop())
   let order = if within == 0 then g.order else loop.order
-  if let first = &c.blocks.items[from] { first.way = way }
+  if let first = &c.blocks.used()[from] { first.way = way }
   for nth in 0..order.count {
     let at = c.order.get(wrap(order.at + nth)) else { break }
     let b = c.block(at)
     if b.way == 0 { continue }
-    if let own = &c.blocks.items[at] { own.way = 0 }
+    if let own = &c.blocks.used()[at] { own.way = 0 }
     if b.loop != 0 and b.loop != within {
       var exit = c.loop_from(g, b.loop, b.way)
       while exit != 0 bound nowhere {
@@ -768,7 +768,7 @@ positional fn go(c: &Cost, made: &Walked, within: u32, loop: Loop, to: u32, way:
     made.back = c.joined(made.back, way)
   } else if to != nowhere and (within == 0 or c.is_inside(loop, to)) {
     let both = c.joined(c.block(to).way, way)
-    if let own = &c.blocks.items[to] { own.way = both }
+    if let own = &c.blocks.used()[to] { own.way = both }
   } else {
     made.exits = c.left(made.exits, to, way)
   }
@@ -788,7 +788,7 @@ positional fn is_flipped(c: &Cost, number: u32) -> bool {
 positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound most_calls {
   var here = way
   for k in 0..b.count {
-    let row = &c.rows.items[u64(b.first) + k] else { break }
+    let row = &c.rows.used()[u64(b.first) + k] else { break }
     let line = row.line
     let s = &c.states[wrap(here - 1)] else { break }
     let before = if c.logs then Pipelines.cycles(&s) else 0
@@ -1028,7 +1028,7 @@ struct Rounds { exits: u32 = 0 holds: bool = true }
 // Runs the turns of a loop, and returns the first of the ways that leave it. Of the turns that cannot be the last one,
 // the ways out are not followed. Where such a turn does leave the loop, all is run again with them.
 positional fn loop_from(c: &Cost, g: Graph, number: u32, way: u32) -> u32 depth deepest bound most_calls {
-  let loop = c.loops.get(sat(number - 1)) else { return 0 }
+  let loop = c.loops.get(number - 1) else { return 0 }
   if loop.turns <= 1 { return c.rounds(g, number, loop, way, false).exits }
   let begun = c.copy(way)
   let memo = c.memo.count
@@ -1264,7 +1264,7 @@ positional fn solved(c: &Cost, loop: Loop, tests: u32, loose: u32, way: u32) -> 
   for k in tests..c.tests.count {
     let test = c.tests.get(k) else { break }
     let until = c.until(test, loose, way, true)
-    if let own = &c.tests.items[k] { own.until = until }
+    if let own = &c.tests.used()[k] { own.until = until }
   }
   var best: u64 = greatest(u64)
   for k in tests..c.tests.count {
@@ -1283,14 +1283,14 @@ positional fn is_always(c: &Cost, loop: Loop, tests: u32, which: u32, only: bool
   for k in tests..c.tests.count {
     let test = c.tests.get(k) else { break }
     if (only and k != which) or test.until > limit { continue }
-    if let own = &c.blocks.items[test.block] { own.seen = c.turn }
+    if let own = &c.blocks.used()[test.block] { own.seen = c.turn }
   }
   let mark = c.waiting.count
   c.room.push(&c.waiting, loop.head)
   while c.waiting.count > mark bound nowhere {
     let at = c.waiting.pop() else { break }
     if not c.is_inside(loop, at) { continue }
-    let own = &c.blocks.items[at] else { continue }
+    let own = &c.blocks.used()[at] else { continue }
     if own.seen == c.turn { continue }
     own.seen = c.turn
     if c.bit(loop.latches, loop.base, at) {
@@ -1575,12 +1575,12 @@ export positional fn lines(c: &Cost, place: u32, to: &Lists.List(Line)) {
     }
   }
   c.logs = false
-  for k in 0..to.count { if let one = &to.items[k] { one.cycles = one.cycles / slots } }
+  for k in 0..to.count { if let one = &to.used()[k] { one.cycles = one.cycles / slots } }
 }
 
 positional fn put_line(c: &Cost, to: &Lists.List(Line), statement: u32, cycles: u64) {
   for k in 0..to.count {
-    let one = &to.items[k] else { break }
+    let one = &to.used()[k] else { break }
     if one.statement == statement {
       one.cycles = sat(one.cycles + cycles)
       return

@@ -1,0 +1,4 @@
+module Endless
+state { n: u32 = 0 }
+// says E002 "The simulation runs no loop without a bound"
+tick { while n > 3 unbounded { wrap(n += 1) } }

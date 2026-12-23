@@ -15,6 +15,12 @@ export const nothing: u32 = greatest(u32)
 /// In place of the number of a register: there is none.
 export const nowhere: u8 = 255
 
+/// In the number of a slot: it is no slot of the function's own. The first ones are those behind its return address,
+/// where its caller left operands and looks for results,
+export const callers: u32 = 1 << 28
+/// and these are those at the end of its frame, where it leaves operands for what it calls and finds the results.
+export const calls: u32 = 1 << 29
+
 /// What a step does, as far as the choice of registers depends on it.
 export enum What: u8 {
   plain = 0            /// An instruction, or a few.
@@ -53,6 +59,8 @@ export positional struct Operand {
   value: u32
   wish: u8 = nowhere   /// The register that the convention of calls has for it, if it has one.
   asks: Ask = .none
+  /// The slot that it has for it, from [callers] or [calls] on, if it has one. A use of something else has one too.
+  slot: u32 = nothing
 }
 
 /// A step. Step `n` reads at the point `2 * n` and writes at `2 * n + 1`, so that what it defines can take the register
@@ -95,6 +103,15 @@ export positional fn defined(s: Step, f: &Function) -> [Operand] {
 export positional fn used(s: Step, f: &Function) -> [Operand] {
   let from = u64(s.first) + s.defines
   return f.operands[from..from + s.uses] else f.operands[0..0]
+}
+
+/// How many of the slots from [calls] on the call `s` may write to: whom it calls owns those of the operands and of the
+/// results.
+export positional fn stacked(s: Step, f: &Function) -> u32 {
+  let all = f.operands[s.first..u64(s.first) + s.defines + s.uses] else f.operands[0..0]
+  var most: u32 = 0
+  for o in all { if o.slot >= calls and o.slot != nothing { most = max(most, sat(o.slot - calls + 1)) } }
+  return most
 }
 
 /// Whether the step behind one that is a `what` is only reached through a label.

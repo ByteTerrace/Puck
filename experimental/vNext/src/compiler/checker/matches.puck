@@ -23,13 +23,15 @@ export const most_tried: u32 = 16
 export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Found) {
   if not c.goes_on() { return }
   let is = c.row(found.type).is
-  if found.gives != .parts or is.form != .choice or is.marks & (.set | .optional) != .none {
-    TellTypes.matched(&c, node, found.type)
+  if (found.gives != .parts and found.gives != .sampled)
+      or is.form != .choice
+      or is.marks & (.set | .optional) != .none {
+    TellTypes.matched(&c, node, found)
     // An else arm is invalid independently of what the match is over.
     if c.telling and found.type != 0 {
       var arm = c.after(node, c.first(node))
       while arm != nowhere bound nowhere {
-        if c.kind(arm) != .Arm { TellResults.extra(&c, arm) }
+        if c.kind(arm) == .Otherwise { TellResults.extra(&c, arm) }
         arm = c.after(node, arm)
       }
     }
@@ -51,7 +53,7 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
       wrap(named += 1)
       one = c.after(part, one)
       if c.kind(one) == .Bindings and (own.type == 0 or wrap(from + 1) != named) {
-        c.stop(.one_variant_that_holds_a_value, part)
+        TellNames.no_payload(&c, one, if own.type == 0 then name else "")
       }
     }
     part = c.after(node, part)
@@ -159,10 +161,6 @@ export positional fn value_of(c: &Checking.Checking, node: u32) -> u32 {
 /// Whether [at] is the last statement of an arm of the `match` [node], whose value that arm has.
 export positional fn is_end(c: &Checking.Checking, node: u32, at: u32) -> bool {
   if c.kind(at) != .Value { return false }
-  // The block of a constant ends with its value.
-  if c.kind(node) == .Block and node == (c.functions.get(c.function) else Checking.Function(outside = "")).node {
-    return c.part(node, max(c.count(node), 1) - 1) == at
-  }
   if c.kind(node) != .Match { return false }
   var part = c.after(node, c.first(node))
   while part != nowhere bound nowhere {
@@ -187,13 +185,13 @@ export positional fn last_of(c: &Checking.Checking, part: u32) -> u32 {
 
 /// The value of the `match` that was worked out last.
 export positional fn given(c: &Checking.Checking) -> Checking.Found {
-  let own = c.valued.get(wrap(c.valued.count - 1)) else { return Checking.Found() }
+  let own = c.valued.get(c.valued.count - 1) else { return Checking.Found() }
   if own.into == nowhere { return own.found }
   let from = c.args.count
   let all = Locals.values_of(&c, own.into)
-  for nth in 0..all.count { c.kept.push(&c.args, (c.locals.get(wrap(all.at + nth)) else Checking.Local()).value) }
+  for nth in 0..all.count { c.kept.push(&c.args, (c.locals.get(all.at + nth) else Checking.Local()).value) }
   let values = Checking.args_of(&c, from, c.args.count)
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   var type = own.type
   type.type = if type.kind == .none then type.type else c.plain(type.kind)
   var found = Records.given(&c, type, values, c.draft.here())
@@ -204,7 +202,7 @@ export positional fn given(c: &Checking.Checking) -> Checking.Found {
 /// The value of the `match` [node], which stands in the middle of an expression. [Statements] tries that out first, and
 /// gets the type that is asked for here. Then it runs the arms, and comes back.
 export positional fn inside(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
-  let own = &c.valued.items[wrap(c.valued.count - 1)] else {
+  let own = &c.valued.used()[c.valued.count - 1] else {
     if c.in_constant() { let _ = TellEffects.query(&c, node) } else { c.stop(.match_in_an_expression, node) }
     return Checking.Found()
   }

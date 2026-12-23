@@ -40,7 +40,9 @@ struct Place {
 }
 
 // The page that is written of a module.
-struct Leaf { is: bool = false folder: [u8] = "" file: [u8] = "" label: [u8] = "" source: [u8] = "" first: u32 = 0 count: u32 = 0 }
+struct Leaf {
+  is: bool = false folder: [u8] = "" file: [u8] = "" label: [u8] = "" source: [u8] = "" first: u32 = 0 count: u32 = 0
+}
 
 // [coming] has for each use the place that is used in its upper half, and the place that uses it in the lower one,
 // shifted by one, with 1 for a link. [going] has the two the other way.
@@ -328,7 +330,7 @@ positional fn digits(a: &Answers.Answer, number: u64) -> [u8] {
   let all = stack(Lists.List(u8))
   let own = a.text.text.used()
   a.table.room.push_all(&all, own[before..] else own)
-  a.text.text.count = before
+  a.text.text.truncate(before)
   return all.used()
 }
 
@@ -358,7 +360,11 @@ positional fn linked(a: &Answers.Answer, j: &Job, page: u32, line: Grammar.Span,
   while at < line.end bound nowhere {
     let c = text[at] else ' '
     var end = wrap(at + 1)
-    if c == '[' { while end < line.end and (is_plain(text[end] else ' ') and (text[end] else '/') != '/') bound nowhere { wrap(end += 1) } }
+    if c == '[' {
+      while end < line.end and (is_plain(text[end] else ' ') and (text[end] else '/') != '/') bound nowhere {
+        wrap(end += 1)
+      }
+    }
     let is_link = c == '[' and end > at + 1 and (text[end] else ' ') == ']' and (text[u64(end) + 1] else ' ') != '('
     if not is_link {
       room.push(&all, c)
@@ -746,7 +752,10 @@ positional fn is_taken_before(a: Taking, b: Taking, a_common: bool, b_common: bo
   let x = bare(a.type)
   let y = bare(b.type)
   if not is_same(x, y) { return is_text_less(x, y) }
-  if a.type != b.type { return Views.is_less(a = b.type, b = a.type) != (length(a.type) < length(b.type)) and length(a.type) <= length(b.type) }
+  if a.type != b.type {
+    return Views.is_less(a = b.type, b = a.type) != (length(a.type) < length(b.type))
+        and length(a.type) <= length(b.type)
+  }
   if (a.link == "") != (b.link == "") { return a.link == "" }
   if a.gives != b.gives { return b.gives }
   return is_text_less(a.link, b.link)
@@ -875,7 +884,11 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
     if kind == .Function and page.session != 0 and all & in_node == 0 and not begins(leaf.folder, "src/compiler") {
       let before = a.text.text.count
       a.say("Steam Deck estimate ")
-      if Estimates.time(&a.text, &Symbols.session_at(page.session)[0], page.part, one.name) { a.say(" · ") } else { a.text.text.count = before }
+      if Estimates.time(&a.text, &Symbols.session_at(page.session)[0], page.part, one.name) {
+        a.say(" · ")
+      } else {
+        a.text.text.truncate(before)
+      }
     }
     if not is_node and all != 0 {
       a.say(say_runs(&a, all))
@@ -906,7 +919,7 @@ positional fn say_given(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) {
   let text = a.slice(one.page, span.start, span.end)
   var page = one.page
   var name = text
-  if let dot = Views.find_index(items = text, predicate = (c) { c == '.' }) {
+  if let dot = first_position(for c in text where c == '.') {
     let home = text[0..dot]
     name = text[u64(dot) + 1..]
     page = nowhere
@@ -947,7 +960,7 @@ positional fn others(a: &Answers.Answer, all: [u64], at: u32, link: u64) -> [u32
   for one in own {
     if one & 1 != link { continue }
     let place = wrap(u32((one & greatest(u32)) >> 1))
-    if (made.get(sat(made.count - 1)) else nowhere) != place { a.table.room.push(&made, place) }
+    if (made.get(made.count - 1) else nowhere) != place { a.table.room.push(&made, place) }
   }
   return made.used()
 }

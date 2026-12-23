@@ -238,7 +238,7 @@ positional fn is_member(w: &Windows, at: u32) -> bool {
   return member.window != 0 and (w.all.get(member.window - 1) else Window()).lives
 }
 
-positional fn drop(w: &Windows, number: u32) { if let one = &w.all.items[number] { one.lives = false } }
+positional fn drop(w: &Windows, number: u32) { if let one = &w.all.used()[number] { one.lives = false } }
 
 // Leaves the windows of which each vector is one shuffle, and that pass no access but those of others. Returns whether
 // there are any.
@@ -288,7 +288,7 @@ positional fn unread(c: &Edited.Code, w: &Windows, at: u32) -> bool {
     if c.step(step).op != .load or not is_member(&w, step) { continue }
     let member = w.members[step] else { continue }
     wrap(count += 1)
-    if k < 4 { from[k] = Lane(vector = (w.all.get(wrap(member.window - 1)) else Window()).vector, lane = member.lane) }
+    if k < 4 { from[k] = Lane(vector = (w.all.get(member.window - 1) else Window()).vector, lane = member.lane) }
   }
   if count == 0 or (count == 4 and length(parts) == 4 and is_shuffle(&c, from)) { return false }
   for part in parts {
@@ -446,17 +446,17 @@ positional fn cover_region(c: &Edited.Code, l: &Logic, region: u32, has: bool) -
   }
   for k in 0..l.own.count {
     let node = l.own.get(k) else { break }
-    for v in c.reads(node.step) { if let one = &l.own.items[wrap(node_of(&l, v) - 1)] { wrap(one.inner += 1) } }
+    for v in c.reads(node.step) { if let one = &l.own.used()[node_of(&l, v) - 1] { wrap(one.inner += 1) } }
   }
   for k in 0..l.own.count { find_cuts(&c, &l, k) }
   var after: u32 = 0
   for k in 0..l.own.count {
-    let node = l.own.get(wrap(l.own.count - 1 - k)) else { break }
+    let node = l.own.get(l.own.count - 1 - k) else { break }
     if node.stands {
       let cell = l.cuts.get(node.cuts.at) else Cell()
       if cell.count > 0 { wrap(after += 1) }
       for i in 0..cell.count {
-        if let one = &l.own.items[wrap(node_of(&l, input(cell, i)) - 1)] { one.stands = true }
+        if let one = &l.own.used()[node_of(&l, input(cell, i)) - 1] { one.stands = true }
       }
     }
     if node.value < length(l.nodes) { l.nodes[node.value] = 0 }
@@ -484,12 +484,12 @@ positional fn find_cuts(c: &Edited.Code, l: &Logic, k: u32) {
   let third = if op == .lanes_blend then cuts_of(&c, &l, c.read_at(node.step, 2)) else nothing
   let from = l.cuts.count
   for i in 0..first.count {
-    let x = l.cuts.get(wrap(first.at + i)) else { break }
+    let x = l.cuts.get(first.at + i) else { break }
     for j in 0..second.count {
-      let y = l.cuts.get(wrap(second.at + j)) else { break }
+      let y = l.cuts.get(second.at + j) else { break }
       let two = both(x, y) else { continue }
       for h in 0..third.count {
-        let z = l.cuts.get(wrap(third.at + h)) else { break }
+        let z = l.cuts.get(third.at + h) else { break }
         var sum = both(two, z) else { continue }
         let p = moved(x, sum)
         let q = moved(y, sum)
@@ -501,7 +501,7 @@ positional fn find_cuts(c: &Edited.Code, l: &Logic, k: u32) {
         sum = needed(sum)
         sum.cost = if sum.count == 0 then 0 else if plain(&c, sum) != .nothing then one_step else one_step + sum.count
         for n in 0..sum.count {
-          if let one = l.own.get(wrap(node_of(&l, input(sum, n)) - 1)) { sat(sum.cost += one.share) }
+          if let one = l.own.get(node_of(&l, input(sum, n)) - 1) { sat(sum.cost += one.share) }
         }
         keep(&c, &l, from, sum)
       }
@@ -509,7 +509,7 @@ positional fn find_cuts(c: &Edited.Code, l: &Logic, k: u32) {
   }
   let best = l.cuts.get(from) else { return }
   c.room.push(&l.cuts, itself(node.value))
-  let own = &l.own.items[k] else { return }
+  let own = &l.own.used()[k] else { return }
   own.stands = node.inner == 0 or (l.uses[node.value] else 0) != node.inner
   own.share = if own.stands then 0 else best.cost / max(node.inner, 1)
   own.cuts = Pir.Span(at = from, count = wrap(l.cuts.count - from))
@@ -521,11 +521,11 @@ positional fn itself(value: u32) -> Cell {
 
 // Where in [Logic.cuts] the ways to work out [value] are.
 positional fn cuts_of(c: &Edited.Code, l: &Logic, value: u32) -> Pir.Span {
-  if let node = l.own.get(wrap(node_of(&l, value) - 1)) { return node.cuts }
+  if let node = l.own.get(node_of(&l, value) - 1) { return node.cuts }
   var cell = itself(value)
   let step = c.step(c.maker(value))
   if step.op == .constant and is_packed(c.type(value)) {
-    let lanes = Pir.rows(of = c.numbers.items, span = step.extra) else c.numbers.items[0..0]
+    let lanes = Pir.rows(of = c.numbers.used(), span = step.extra) else []
     let lane = lanes[0] else 1
     let full = (1u128 << (8 * min(c.type(value).kind.bytes(), 8))) - 1
     if (lane == 0 or lane == full) and all(for one in lanes { one == lane }) {
@@ -550,7 +550,7 @@ positional fn keep(c: &Edited.Code, l: &Logic, from: u32, cell: Cell) {
     k = sat(k - 1)
     let _ = l.cuts.set(index = k, item = cell)
   }
-  l.cuts.count = min(l.cuts.count, sat(from + most_cuts))
+  l.cuts.truncate(sat(from + most_cuts))
 }
 
 // ---- Tables
@@ -639,7 +639,7 @@ positional fn behind(c: &Edited.Code, value: u32) -> u32 {
 // Whether [value] is a constant of which each lane is between [low] and [high].
 positional fn is_between(c: &Edited.Code, value: u32, low: u128, high: u128) -> bool {
   let step = c.step(c.maker(behind(&c, value)))
-  let lanes = Pir.rows(of = c.numbers.items, span = step.extra) else { return false }
+  let lanes = Pir.rows(of = c.numbers.used(), span = step.extra) else { return false }
   return step.op == .constant and all(for lane in lanes { lane >= low and lane <= high })
 }
 

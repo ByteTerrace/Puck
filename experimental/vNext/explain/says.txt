@@ -137,7 +137,7 @@ T027 An enum or flag set is backed by an integer type that can hold its numbers.
 T028 Each variant or flag has its own number, and an enum without a backing type numbers nothing itself.
 T029 What a module exports uses only types that it also exports.
 T030 `match` takes an enum, and each arm names one of its variants.
-T031 `load` and `store` move numbers, vectors and structs of them; a `bool`, a view, or a struct holding one has no raw byte form.
+T031 `load` and `store` move whole numbers, vectors of them and flag sets; not every bit pattern is a `bool`, an enum or a fixed-point number.
 T032 An optional value `T?` can be `none`, so it must be unwrapped before use; and `else` follows only what can fail.
 T033.names Name each unnamed argument.
 T033.order Pass named arguments in declaration order.

@@ -113,10 +113,8 @@ property(steps: [u8], bytes: u32 in 0..=4096) {
 struct Job { supply: Supply each: Lists.List(u32) all: Lists.List(u8) more: &[u16] }
 
 positional fn fill(j: &Job, steps: [u8]) {
-  j.each.items = []
-  j.each.count = 0
-  j.all.items = []
-  j.all.count = 0
+  j.each = Lists.List(memory = [])
+  j.all = Lists.List(memory = [])
   for step in steps {
     j.supply.push(&j.each, step)
     j.supply.push_all(&j.all, [step, 1, step])
@@ -128,5 +126,5 @@ positional fn has(j: &Job, steps: [u8]) -> bool {
   return length(j.more) == length(steps)
       and j.each.count == length(steps)
       and j.all.count == 3 * length(steps)
-      and all(for i in 0..length(steps) { j.each.get(i) == steps[i] and (j.all.items[3 * i + 2] else 0) == steps[i] })
+      and all(for i in 0..length(steps) { j.each.get(i) == steps[i] and (j.all.get(3 * i + 2) else 0) == steps[i] })
 }

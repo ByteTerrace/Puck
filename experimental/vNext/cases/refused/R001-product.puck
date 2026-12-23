@@ -1,0 +1,12 @@
+// The product of two numbers of 128 bits can be more than `i256` holds, and one of 256 bits more than any type does.
+module Products
+fn signed(a: u128, b: u128) -> i256 {
+  // says R001 placeholder "Cannot prove that `a * b` fits `i256`"
+  let all: i256 = a * b
+  return all
+}
+fn wider(a: u256, b: u128) -> u256 {
+  // says R001 placeholder "Cannot fit the values of `a * b` together in one integer type"
+  let all: u256 = a * b
+  return all
+}

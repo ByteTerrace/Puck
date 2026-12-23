@@ -236,7 +236,7 @@ positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer)
   }
   let offsets: &[u32] = room.zeros(c.blocks.count)
   for k in 0..c.blocks.count {
-    let name = c.blocks.items[k] else { break }
+    let name = c.blocks.used()[k] else { break }
     let one = from.functions.get(wrap((from.placed_at.get(name) else 0) - 1)) else { continue }
     // The rest of the stack is for whoever calls and for the handlers of the system.
     if one.stack < sat(c.host.stack - spare_stack) { offsets[k] = one.offset + 1 else { break } }
@@ -256,13 +256,13 @@ positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer)
 
 /// For which instruction set the code of [image] is: 1, 2, or 0 where it is the same for both.
 export positional fn isa(c: &Code, image: u32) -> u32 {
-  let one = &c.images.items[image] else { return 0 }
+  let one = &c.images.used()[image] else { return 0 }
   return one.isa
 }
 
 /// Whether the thread has the stack that the block [nth] may take.
 export positional fn runs(c: &Code, image: u32, nth: u32) -> bool {
-  let one = &c.images.items[image] else { return false }
+  let one = &c.images.used()[image] else { return false }
   return (one.offsets[nth] else 0) != 0
 }
 
@@ -271,7 +271,7 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
   c.ended.line = 0
   c.ended.way = .returned
   c.ended.count = 0
-  let one = &c.images.items[image] else { return }
+  let one = &c.images.used()[image] else { return }
   let offset = one.offsets[nth] else 0
   if offset == 0 { return }
   let target = ptr(one.base) + (offset - 1)

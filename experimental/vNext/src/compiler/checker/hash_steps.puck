@@ -149,7 +149,7 @@ export positional fn of(
     w.seed = if has_seed then by else constant(&c, .u64, 0)
     w.hash = called(&c, begins, [w.seed])
     for nth in 0..all.count {
-      let value = c.args.get(wrap(all.at + nth)) else { break }
+      let value = c.args.get(all.at + nth) else { break }
       let type = c.draft.code.type(value)
       if type.lanes <= 1 {
         number(&c, &w, value, node)
@@ -164,7 +164,7 @@ export positional fn of(
     fold(&c, &w, if w.word == Pir.nowhere then constant(&c, .u64, 0) else w.word)
     made = w.hash
   }
-  c.args.count = min(c.args.count, first)
+  c.args.truncate(first)
   if not c.goes_on() { return Checking.Found() }
   var own = c.value(made, c.plain(.u64), c.draft.code.maker(made))
   own.fresh = true

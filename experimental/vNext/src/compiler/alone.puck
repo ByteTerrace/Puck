@@ -67,7 +67,7 @@ positional struct Sign { op: Pir.Op sign: [u8] }
 const signs: [Sign] = [
   (.add, "+"), (.subtract, "-"), (.multiply, "*"), (.divide, "/"), (.remainder, "%"), (.bits_and, "&"), (.bits_or, "|"),
   (.bits_xor, "^"), (.shift_left, "<<"), (.shift_right, ">>"), (.equal, "=="), (.unequal, "!="), (.less, "<"),
-  (.at_most, "<="), (.greater, ">"), (.at_least, ">="),
+  (.at_most, "<="), (.greater, ">"), (.at_least, ">=")
 ]
 
 positional fn write_type(r: &Edited.Room, to: &Lists.List(u8), type: Pir.Type) {
@@ -267,7 +267,8 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
   let held = stack(Lists.List(u32))
   for at in steps {
     let step = b.steps[at] else { return false }
-    let is_shaped = step.shape != 0 or ((step.op == .load or step.op == .store or step.op == .offset) and step.extra.count != 0)
+    let is_shaped = step.shape != 0
+        or ((step.op == .load or step.op == .store or step.op == .offset) and step.extra.count != 0)
     if is_shaped or step.region != 0 { return false }
     for was in Pir.each(b.operands, step.operands) {
       let value = behind(&b, was)
@@ -368,13 +369,16 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
   f.values = Pir.Span(at = d.values, count = wrap(m.values.count - d.values))
   f.operands = Pir.Span(at = d.operands, count = wrap(m.operands.count - d.operands))
   f.numbers = Pir.Span(at = d.numbers, count = wrap(m.numbers.count - d.numbers))
-  g.room.push(&m.regions, Pir.Region(
-    params = Pir.Span(at = 0, count = f.params.count),
-    first = 0,
-    end = f.steps.count,
-    owner = nowhere,
-    parent = nowhere,
-  ))
+  g.room.push(
+    &m.regions,
+    Pir.Region(
+      params = Pir.Span(at = 0, count = f.params.count),
+      first = 0,
+      end = f.steps.count,
+      owner = nowhere,
+      parent = nowhere,
+    ),
+  )
   g.room.push(&m.functions, f)
   return not g.room.full
 }
@@ -429,7 +433,7 @@ positional fn time(
           c.renew(elements = Costs.few, turns = 0)
           let one = c.time(place, false)
           if one != greatest(u64) { made = one }
-          if let placed = &linked.functions.items[place] {
+          if let placed = &linked.functions.used()[place] {
             bytes.bytes = sat(u32(length(placed.piece.bytes)))
             if lists { list(&r, linked.text.used(), placed.offset, wrap(placed.offset + bytes.bytes), &listing) }
           }

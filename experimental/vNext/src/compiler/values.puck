@@ -89,14 +89,14 @@ export positional fn number(c: &Edited.Code, given: &Given, found: &Lists.List(u
   w.before = c.steps.count
   for v in 0..c.values.count { c.room.push(&w.facts.about, Facts.About(uses = 0)) }
   for at in c.order(0) {
-    for v in c.reads(at) { if let about = &w.facts.about.items[v] { wrap(about.uses += 1) } }
+    for v in c.reads(at) { if let about = &w.facts.about.used()[v] { wrap(about.uses += 1) } }
   }
   var at = open(&c, &w, 0, 0, 0)
   while w.blocks.count != 0 and not c.room.full bound nowhere {
     if at == nowhere {
       at = close(&c, &w)
     } else {
-      if let block = &w.blocks.items[inner(&w)] { block.point = at }
+      if let block = &w.blocks.used()[inner(&w)] { block.point = at }
       at = visit(&c, &w, at, &found)
     }
   }
@@ -120,7 +120,7 @@ positional fn open_side(c: &Edited.Code, w: &Work, at: u32, region: u32, held: b
   let first = open(&c, &w, region, top(&w).level, known)
   let truth = literal(&c, &w, Pir.single(kind = .bool), if held then 1 else 0, inner(&w))
   c.replace(condition, truth)
-  if let block = &w.blocks.items[inner(&w)] { block.condition = condition }
+  if let block = &w.blocks.used()[inner(&w)] { block.condition = condition }
   return first
 }
 
@@ -134,7 +134,7 @@ positional fn top(w: &Work) -> Block {
 // Leaves the innermost region, and gives the step to go on with.
 positional fn close(c: &Edited.Code, w: &Work) -> u32 {
   let block = w.blocks.pop() else { return nowhere }
-  w.facts.known.count = min(w.facts.known.count, block.known)
+  w.facts.known.truncate(block.known)
   if block.condition != nowhere { c.replace(block.condition, nowhere) }
   let owner = (c.regions.get(block.region) else Pir.Region(owner = nowhere)).owner
   if owner == nowhere { return nowhere }
@@ -195,8 +195,8 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
     line.past = wrap(line.past + wrap(u64(step.number)))
     let spot = parts(&c, &w, line, 16)
     if spot.at == nowhere { return after }
-    c.operands.items[u64(c.step(at).operands.at) + nth] = spot.at else { return after }
-    if let row = &c.steps.items[at] { row.number = spot.past }
+    c.operands.used()[u64(c.step(at).operands.at) + nth] = spot.at else { return after }
+    if let row = &c.steps.used()[at] { row.number = spot.past }
     c.changed = true
     return after
   }
@@ -227,7 +227,7 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
   if op == .prove or (words and (op == .convert or (op == .wrap and w.facts.range(&c, first).within(full)))) {
     // It has the same bits in its register.
     set_line(&w, result, line_of(&c, &w, first))
-    if let about = &w.facts.about.items[result] { about.same = w.facts.class(first) }
+    if let about = &w.facts.about.used()[result] { about.same = w.facts.class(first) }
   } else if op == .wrap and words and type.kind.bytes() == 8 {
     set_line(&w, result, line_of(&c, &w, first))
   } else if words and op.is_binary() {
@@ -236,7 +236,7 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
   } else if op == .lookup and not type.kind.is_float() {
     if let index = Facts.constant(&c, first) {
       let table = w.given.tables[wrap(step.member - 1)] else Pir.Span()
-      let numbers = Pir.rows(of = c.numbers.items, span = table) else c.numbers.items[0..0]
+      let numbers = Pir.rows(of = c.numbers.used(), span = table) else []
       if let number = numbers[wrap(u64(index))] { become_number(&c, at, number) }
     }
   } else if op == .multiply_wide {
@@ -258,7 +258,7 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
       and not type.kind.is_signed() {
     // A difference does not wrap where the conditions around say which one is greater.
     if (w.facts.decided(.at_least, w.facts.term(&c, first), w.facts.term(&c, second), true) else false) {
-      if let row = &c.steps.items[at] { row.mode = .proved }
+      if let row = &c.steps.used()[at] { row.mode = .proved }
     }
   }
   w.facts.describe(&c, at)
@@ -344,7 +344,7 @@ positional fn hash_of(c: &Edited.Code, w: &Work, at: u32) -> u64 {
 positional fn numbers_of(c: &Edited.Code, at: u32) -> [u128] {
   let step = c.step(at)
   let span = if step.op == .constant or step.op == .prove then step.extra else Pir.Span()
-  return Pir.rows(of = c.numbers.items, span = span) else c.numbers.items[0..0]
+  return Pir.rows(of = c.numbers.used(), span = span) else []
 }
 
 positional fn is_equal(c: &Edited.Code, w: &Work, a: u32, b: u32) -> bool {
@@ -397,7 +397,7 @@ positional fn unique(c: &Edited.Code, w: &Work, at: u32, depth: u32) -> u32 {
   }
   if best.step != nowhere {
     if w.given.asks {
-      if let about = &w.facts.about.items[result] { about.same = w.facts.class(c.result(best.step)) }
+      if let about = &w.facts.about.used()[result] { about.same = w.facts.class(c.result(best.step)) }
       return result
     }
     for k in 0..step.results.count { c.replace(c.give_at(at, k), c.give_at(best.step, k)) }
@@ -416,13 +416,13 @@ positional fn unique(c: &Edited.Code, w: &Work, at: u32, depth: u32) -> u32 {
 struct Sum { line: Facts.Line lined: bool }
 
 positional fn set_line(w: &Work, value: u32, line: Facts.Line) {
-  let about = &w.facts.about.items[value] else { return }
+  let about = &w.facts.about.used()[value] else { return }
   about.line = line
   about.lined = true
 }
 
 positional fn line_of(c: &Edited.Code, w: &Work, value: u32) -> Facts.Line {
-  if let about = &w.facts.about.items[value] { if about.lined { return about.line } }
+  if let about = &w.facts.about.used()[value] { if about.lined { return about.line } }
   if c.type(value).kind == .ptr { return Facts.Line(base = value) }
   if let number = Facts.constant(&c, value) { return Facts.Line(past = wrap(u64(number))) }
   return Facts.Line(count = value, scale = 1)
@@ -570,10 +570,10 @@ positional fn moving(c: &Edited.Code, w: &Work, line: Facts.Line, left: u32 in 0
   let step: i64 = wrap(counter.step * line.scale)
   if count == most_moving or step < -far or step > far { return nowhere }
   // Where it starts is worked out before the loop.
-  let blocks = w.blocks.count
-  let walks = w.walks.count
-  w.blocks.count = wrap(walk.before + 1)
-  w.walks.count = level - 1
+  let blocks = w.blocks
+  let walks = w.walks
+  w.blocks.truncate(sat(walk.before + 1))
+  w.walks.truncate(level - 1)
   var from = times(counter.start, line.scale)
   from.base = line.base
   let first = if left == 0 then Spot() else parts(&c, &w, from, left - 1)
@@ -582,11 +582,11 @@ positional fn moving(c: &Edited.Code, w: &Work, line: Facts.Line, left: u32 in 0
   if start != nowhere and first.past != 0 {
     start = emit(&c, &w, Pir.Step(op = .offset, number = first.past), [start], type, walk.before)
   }
-  w.blocks.count = blocks
-  w.walks.count = walks
+  w.blocks = blocks
+  w.walks = walks
   if start == nowhere { return nowhere }
   let at = fresh(&c, &w, type)
-  if let value = &c.values.items[at] { value.region = c.step(walk.step).region }
+  if let value = &c.values.used()[at] { value.region = c.step(walk.step).region }
   let made = Mover(
     owner = walk.step,
     base = line.base,
@@ -637,7 +637,7 @@ positional fn step_of(c: &Edited.Code, region: u32, p: u32, next: u32) -> u64? {
 
 positional fn leave_loop(c: &Edited.Code, w: &Work, at: u32) {
   let walk = w.walks.pop() else { return }
-  w.counters.count = min(w.counters.count, walk.counters)
+  w.counters.truncate(walk.counters)
   let step = c.step(at)
   let last = c.ends(step.region).last
   if step.traits & .ends == .ends and step.number != 0 and c.step(last).traits & .optional == .optional {
@@ -646,7 +646,7 @@ positional fn leave_loop(c: &Edited.Code, w: &Work, at: u32) {
     let faults = any(for one in c.order(step.region) { c.step(one).op == .fault })
     if not faults and holds_always(&c, c.read_at(last, step.operands.count)) {
       let never = literal(&c, &w, Pir.single(kind = .bool), 0, inner(&w))
-      c.operands.items[u64(c.step(last).operands.at) + step.operands.count] = never else { return }
+      c.operands.used()[u64(c.step(last).operands.at) + step.operands.count] = never else { return }
     }
   }
   if not any(for one in w.movers.used() { one.owner == at }) { return }
@@ -865,7 +865,7 @@ positional fn record(c: &Edited.Code, w: &Work, a: &Around, found: &Lists.List(u
     let term = w.given.rules[whole.size - k] else { return }
     if term.is != .step and term.is != .type { continue }
     let mark = c.step(a.steps[(at.at[sat(whole.size - k - 1)] else 0) % most_nodes]).mark
-    let before = found.items[wrap(first + 1)..found.count] else { return }
+    let before = found.used()[wrap(first + 1)..found.count] else { return }
     if any(for one in before { one == mark }) { continue }
     c.room.push(&found, mark)
     wrap(count += 1)

@@ -365,7 +365,7 @@ positional fn close(p: &Parser, from: Mark, kind: SyntaxKind) {
 
 // The node that closed [back] nodes before the last one.
 positional fn closed(p: &Parser, back: u32) -> Made {
-  return p.made.get(wrap(p.made.count - 1 - back)) else Made(.Error, 0, 0, 0)
+  return p.made.get(p.made.count - 1 - back) else Made(.Error, 0, 0, 0)
 }
 
 // ---- what can begin here
@@ -438,7 +438,8 @@ positional fn constrains(p: &Parser) -> bool {
 }
 
 positional fn starts_instance(p: &Parser) -> bool {
-  return p.kind == .Name and (p.next == .OpenParen or p.next == .Colon)
+  return p.kind == .Name
+      and (p.next == .OpenParen or p.next == .Colon or (p.next == .Assign and p.kind_at(wrap(p.at + 2)) == .Name))
 }
 
 positional fn starts_expr(p: &Parser) -> bool {
@@ -1214,6 +1215,16 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
     p.signature(true)
     p.close(from, .BehaviourType)
     return
+  } else if p.kind == .OpenParen {
+    p.report(
+      .S001,
+      p.start,
+      p.end,
+      "Expected {a}, found `{}`\nhelp: Several values together are a struct, such as `struct Pair { a: u32 b: u32 }`.",
+      "a type",
+      "",
+    )
+    p.close(from, .Missing)
   } else if p.kind != .Name or is_reserved(p.word) {
     p.wants("a type", "fixed64")
     p.close(from, .Missing)
@@ -2006,7 +2017,15 @@ positional fn pass_block(p: &Parser) {
 positional fn instance(p: &Parser) {
   let from = p.mark()
   p.name("the instance", "Module")
-  if p.accept(.Colon) { p.name("the module", "Module") }
+  if p.kind == .Assign {
+    let say = "Expected `:`, found `{}`\nhelp: `:` stands between the name of an instance and its module."
+    p.tell(.S004, p.start, p.end, say, "", "")
+    p.book.more(p.before, p.end, "\nsuggestion: :")
+    p.take()
+    p.name("the module", "Module")
+  } else if p.accept(.Colon) {
+    p.name("the module", "Module")
+  }
   p.arguments(false)
   p.lineage("the instance's earlier name", false)
   p.close(from, .Instance)

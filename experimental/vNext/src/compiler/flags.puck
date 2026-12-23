@@ -111,8 +111,7 @@ positional fn copy_to(r: &Revisions.Revision, o: Operations.Operation, value: i3
 }
 positional fn copy_from(r: &Revisions.Revision, o: Operations.Operation, value: i32) -> u32? {
   if o.code != .moves { return none }
-  for k in 0..o.uses { if r.use(o, k).value == value { return k } }
-  return none
+  return first(for k in 0..o.uses where r.use(o, k).value == value)
 }
 
 positional fn is_plain(o: Operations.Operand) -> bool { return o.value >= 0 or o.value == Operations.constant }

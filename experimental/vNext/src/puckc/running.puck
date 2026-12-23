@@ -6,6 +6,7 @@
 raw module Running
 import Building
 import Builds
+import CardTimes
 import Cas
 import Holdings
 import Identities
@@ -290,7 +291,7 @@ positional fn compose_all(
 positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = one.name)) } }
-  if let own = &all.items[0..all.count] { m.sort_paths(&own) }
+  m.sort_paths(&all.used())
   return all.used()
 }
 
@@ -391,7 +392,7 @@ positional fn edit(
         Shell.warn("puckc: the edit was not taken: the worlds have to stay the same while they play\n")
       } else if compose_all(&m, &s, &b, &worlds) and publish(&m, p.root, worlds.used()) {
         for k in 0..worlds.count {
-          let one = &worlds.items[k] else { break }
+          let one = &worlds.used()[k] else { break }
           Building.say_plan(&m, false, &one)
           m.room.push(
             &known,
@@ -468,6 +469,12 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
 
 /// `puckc run`.
 export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  return play_with(&m, words, stack(Lists.List(u8)))
+}
+
+/// Does what `puckc run` does with [words], and puts what it says of each world at the end of a run with `--ticks`
+/// behind [told] too.
+export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
   let o = stack(Options)
   o.out = "out"
   let paths = stack(Lists.List(Shell.Path))
@@ -593,7 +600,8 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   // The launcher hears Ctrl+C itself, saves the worlds and ends. This program waits for that.
   let _ = Os.listen_quit()
-  var from = length(heard(&m, p.root))
+  let begun = length(heard(&m, p.root))
+  var from = begun
   let known = stack(Lists.List(Builds.World))
   m.room.push_all(&known, worlds.used())
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
@@ -613,9 +621,14 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let _ = edit(&m, &p, paths.used(), names, &known)
   }
   let _ = hear(&m, p.root, from, known.used())
+  if o.frames != 0 {
+    let drawn = stack(Lists.List(CardTimes.Known))
+    for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) }
+    CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used())
+  }
   if p.code == 0xFFFFFFFF { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
   if p.code != 0 or not o.headless { return p.code }
-  return if say_all(&m, &p, names) then 0 else 1
+  return if say_all(&m, &p, names, &told) then 0 else 1
 }
 
 // The checkpoint [digest] of the store, if it is whole.
@@ -635,7 +648,7 @@ positional fn checkpoint(
 }
 
 // Says what each world holds in its last save, and writes all of it to `state.txt`.
-positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path]) -> bool {
+positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lists.List(u8)) -> bool {
   let whole = stack(Lists.List(u8))
   var is_good = true
   for name in names {
@@ -659,18 +672,24 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path]) -> bool {
       is_good = false
       continue
     }
-    let running = &s.running.items[0] else { continue }
+    let running = &s.running.used()[0] else { continue }
     let arena = Holdings.arena_of(bytes)
     let _ = Holdings.say(&m, &running.plan, running.layouts, arena, &whole, true)
     let id = stack([u8; 32])
     c.identity.world_id(id)
-    Shell.say(name.text)
-    Shell.say(" tick ")
-    Shell.say_number(c.tick)
-    Shell.say(", state ")
-    Shell.say(Builds.hex(&m.room, c.state))
-    Shell.say(", holds ")
-    Shell.say(Builds.hex(&m.room, Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
+    let from = told.count
+    m.room.push_all(&told, name.text)
+    m.room.push_all(&told, " tick ")
+    let tick = stack(Texts.Writer)
+    tick.to = stack([u8; 24])
+    tick.write_u64(c.tick)
+    m.room.push_all(&told, tick.written() else "")
+    m.room.push_all(&told, ", state ")
+    m.room.push_all(&told, Builds.hex(&m.room, c.state))
+    m.room.push_all(&told, ", holds ")
+    m.room.push_all(&told, Builds.hex(&m.room, Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
+    Shell.say(told.used()[from..] else "")
+    m.room.push(&told, '\n')
     let simulation = stack([u8; 32])
     Holdings.computes(running.text, simulation)
     let is_true = Holdings.fingerprint(&m, id, c.tick, simulation, arena) == c.state

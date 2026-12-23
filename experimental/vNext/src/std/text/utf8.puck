@@ -149,8 +149,7 @@ const taken_in: [u8; states] = [0, 0, 1, 1, 2, 1, 2, 3, 1, 1, 1, 1]
 const taken: [u8; bits(u32)] = [for p in 0..bits(u32) { taken_at(place = p) }]
 
 fn taken_at(place: u32 in 0..bits(u32)) -> u8 {
-  for s in 0..states { if shifts[s] == place { return taken_in[s] } }
-  return 0
+  return first(for s in 0..states where shifts[s] == place { taken_in[s] }) else 0
 }
 
 // How long a text is in which a test looks for one byte: two words of 32 bytes and two of 8 bytes.

@@ -61,7 +61,7 @@ export positional fn is_word(type: Pir.Type) -> bool {
 
 /// The value that has the bits of [value], for all that have them.
 export positional fn class(f: &Facts, value: u32) -> u32 {
-  let about = &f.about.items[value] else { return value }
+  let about = &f.about.used()[value] else { return value }
   return if about.same == nowhere then value else about.same
 }
 
@@ -83,21 +83,21 @@ positional fn number_of(c: &Edited.Code, value: u32) -> i256? {
 /// Between which numbers [value] lies: none for one that [Ranges.full] has no range for.
 export positional fn range(f: &Facts, c: &Edited.Code, value: u32) -> Ranges.Range {
   if let number = number_of(&c, value) { return Ranges.exactly(number) }
-  if let about = &f.about.items[value] { if about.narrow { return about.range } }
+  if let about = &f.about.used()[value] { if about.narrow { return about.range } }
   return Ranges.full(c.type(value)) else Ranges.Range(low = 1)
 }
 
 /// Notes that [value] lies in [range]. An empty one is that of code that nothing reaches, and says nothing.
 export positional fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Ranges.Range) {
   let full = Ranges.full(c.type(value)) else { return }
-  let about = &f.about.items[value] else { return }
+  let about = &f.about.used()[value] else { return }
   about.narrow = not (range.is_empty() or (full.within(range) and not range.nonzero))
   about.range = range.meet(full)
 }
 
 positional fn is_known(f: &Facts, c: &Edited.Code, value: u32) -> bool {
   if number_of(&c, value) != none { return true }
-  let about = &f.about.items[value] else { return false }
+  let about = &f.about.used()[value] else { return false }
   return about.narrow
 }
 
@@ -170,7 +170,7 @@ export positional fn describe(f: &Facts, c: &Edited.Code, at: u32) {
   }
   let x = f.term(&c, c.read_at(at, 0))
   let y = f.term(&c, c.read_at(at, 1))
-  let about = &f.about.items[result] else { return }
+  let about = &f.about.used()[result] else { return }
   if step.op == .add {
     if x.of != nowhere and y.of != nowhere { return }
     about.sum = Term(of = if x.of == nowhere then y.of else x.of, plus = wrap(x.plus + y.plus))
@@ -184,7 +184,7 @@ export positional fn describe(f: &Facts, c: &Edited.Code, at: u32) {
 }
 
 positional fn set_top(f: &Facts, value: u32, top: Term) {
-  let about = &f.about.items[value] else { return }
+  let about = &f.about.used()[value] else { return }
   about.top = top
   if not about.topped { wrap(f.tops += 1) }
   about.topped = true
@@ -298,7 +298,7 @@ positional fn reaches(f: &Facts, from: Term, to: Term, gap: i128, plain: bool) -
   ends[0] = Term(of = to.of, plus = wrap(gap - to.plus))
   for _ in 1..longest {
     let last = ends[max(count, 1) - 1]
-    let about = &f.about.items[last.of] else { break }
+    let about = &f.about.used()[last.of] else { break }
     if not about.summed or count >= longest { break }
     ends[count] = Term(of = about.sum.of, plus = wrap(last.plus - about.sum.plus))
     count += 1
@@ -319,7 +319,7 @@ positional fn reaches(f: &Facts, from: Term, to: Term, gap: i128, plain: bool) -
       if any(for end in ends[0..count] { end.of == one.of and one.less >= end.plus }) { return true }
       if turn > longest { continue }
       more = true
-      if let about = &f.about.items[one.of] {
+      if let about = &f.about.used()[one.of] {
         if about.summed { way.come(about.sum.of, wrap(one.less - about.sum.plus)) }
         if about.topped { way.come(about.top.of, wrap(one.less - about.top.plus)) }
       }
@@ -382,7 +382,7 @@ positional fn goes_on(f: &Facts, c: &Edited.Code, at: u32, p: u32, next: u32, st
 export positional fn on_way(f: &Facts, value: u32) -> u32 {
   var v = value
   for _ in 0..nowhere {
-    let about = &f.about.items[v] else { return v }
+    let about = &f.about.used()[v] else { return v }
     if about.arm == nowhere { return v }
     v = about.arm
   }
@@ -402,7 +402,7 @@ export positional fn within(f: &Facts, c: &Edited.Code, at: u32, value: u32) -> 
 // Has the results of the branch [at] be those of its side [region], or themselves again for 0.
 export positional fn take(f: &Facts, c: &Edited.Code, at: u32, region: u32) {
   for k in 0..c.give_count(at) {
-    if let about = &f.about.items[c.give_at(at, k)] {
+    if let about = &f.about.used()[c.give_at(at, k)] {
       about.arm = if region == 0 then nowhere else c.end_read(region, k)
     }
   }

@@ -194,10 +194,10 @@ positional fn hold(t: &Table) {
 positional fn let_go(t: &Table) { let _ = atomic_exchange(u32, address(t.busy), 0) }
 
 /// The row of the type [number].
-export positional fn row(t: &Table, number: u32) -> Row { return t.rows.items[number] else Row(is = Type()) }
+export positional fn row(t: &Table, number: u32) -> Row { return t.rows.used()[number] else Row(is = Type()) }
 
 /// The bytes of the run [number].
-export positional fn run(t: &Table, number: u32) -> [u8] { return t.runs.items[number] else "" }
+export positional fn run(t: &Table, number: u32) -> [u8] { return t.runs.used()[number] else "" }
 
 /// The parts that the run [number] lists.
 export positional fn parts(t: &Table, number: u32) -> [Part] {

@@ -1,0 +1,9 @@
+// An arm of a `match` takes a value only from a variant that holds one.
+module Arms
+enum Key { up down(u32) left(u32) }
+// says T039 fix "Variant `up` holds no value"
+fn one(key: Key) -> u32 { return match key { up(x) { 1 } down(x) { x } left(x) { x } } }
+// says T039 placeholder "Only an arm for one variant takes its value"
+fn two(key: Key) -> u32 { return match key { up { 1 } down, left(x) { 3 } } }
+// says T032 no edit "and `match` needs an enum"
+fn three(key: Key?) -> u32 { return match key { up { 1 } down(x) { x } left(x) { x } } }

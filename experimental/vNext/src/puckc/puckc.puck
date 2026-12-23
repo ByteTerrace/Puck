@@ -1,18 +1,25 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, Cas, Cases, Checkout, Checks, Codes, Columns, Comments, Costs, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Formats, Gates, Gathered, Holdings, Images, Installs, Linking, Measured, Memory, Messages, Numbered, Often, Os, Pages, Pe, Piecing, PresentSlots, Priced, Prices, Programs, Ranked, Referring, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Ticked, TrialCode, Types, Usage, Using, Why, Workloads, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Codes, Columns, Comments, Costs, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Formats, Gates, Gathered, Holdings, Images, Installs, Linking, Measured, Memory, Messages, Moving, Numbered, Often, Os, Outcomes, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Programs, Ranked, Refactors, Referring, Renaming, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Why, Workloads, Workspace
 import Asking
 import Building
+import Changing
 import Checks
 import Explaining
 import Finding
 import Formats
 import Linking
+import Moving
+import Outcomes
+import Planting
 import Prices
 import Ranked
 import Referring
+import Renaming
 import Running
 import Seeding
 import Shell
+import Timing
+import Twice
 import Usage
 import Using
 import Why
@@ -44,7 +51,14 @@ fn command(start: ptr) -> u32 {
   if word == "facts" { return Ranked.facts(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
+  if word == "states" { return Outcomes.states(&m, rest) }
+  if word == "times" { return Timing.times(&m, rest) }
+  if word == "hashes" { return Twice.hashes(&m, rest) }
   if word == "reference" { return Referring.reference(&m, rest) }
+  if word == "change" { return Changing.change(&m, rest) }
+  if word == "move" { return Moving.move(&m, rest) }
+  if word == "plant" { return Planting.plant(&m, rest) }
+  if word == "rename" { return Renaming.rename(&m, rest) }
   if word == "help" or word == "--help" or word == "-h" {
     let of = (rest[0] else Shell.Path()).text
     if of == "" or of == "compiler" { Usage.all(of != "") } else { Usage.say(of) }

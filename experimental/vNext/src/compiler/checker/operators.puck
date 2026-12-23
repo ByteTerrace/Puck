@@ -42,7 +42,7 @@ export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.
   made.gives = .value
   made.value = c.draft.code.result(made.after)
   if a.kind.is_float() { made.range = Bounds.any }
-  if a.is_cut { if let known = &c.draft.about.items[made.value] { known.is_cut = true } }
+  if a.is_cut { if let known = &c.draft.about.used()[made.value] { known.is_cut = true } }
   return made
 }
 
@@ -123,7 +123,7 @@ export positional fn put(
   if is_wide {
     c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = c.draft.code.maker(value), a = reach.a, b = reach.b))
   }
-  if let known = &c.draft.about.items[value] {
+  if let known = &c.draft.about.used()[value] {
     known.ends = (a.after, b.after)
     known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
   }
@@ -230,7 +230,7 @@ export positional fn fitting(
   range: Bounds.Range,
 ) -> Checking.Found {
   let made = convert(&c, op, a, kind, range)
-  if c.witness and op == .wrap { if let own = &c.draft.about.items[made.value] { own.fits = true } }
+  if c.witness and op == .wrap { if let own = &c.draft.about.used()[made.value] { own.fits = true } }
   return made
 }
 
@@ -363,7 +363,7 @@ export positional fn convert(
   c.asked = true
   let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
   if a.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }
-  if let known = &c.draft.about.items[value] {
+  if let known = &c.draft.about.used()[value] {
     known.ends = (x.after, nowhere)
     known.fresh = if x.fresh then 1 else 0
   }

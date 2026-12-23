@@ -50,8 +50,7 @@ positional fn distance(a: [u8], b: [u8]) -> u32 {
 // How many bytes the two have in common at their start.
 positional fn shared(a: [u8], b: [u8]) -> u64 {
   let n = min(length(a), length(b))
-  for i in 0..n { if a[i] != b[i] { return i } }
-  return n
+  return first(for i in 0..n where a[i] != b[i]) else n
 }
 
 /// Returns whether [word] can mean [a], and more likely than [b], which it can mean too or which is empty. It can mean

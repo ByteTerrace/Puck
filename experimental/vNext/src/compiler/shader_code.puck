@@ -106,7 +106,7 @@ export positional fn new_block(g: &Graph) -> u32 {
 
 /// Goes on in the block [number], which has nothing in it.
 export positional fn enter(g: &Graph, number: u32) {
-  let block = &g.blocks.items[number] else { return }
+  let block = &g.blocks.used()[number] else { return }
   block.phis.at = g.phis.count
   block.nodes.at = g.nodes.count
   g.current = number
@@ -114,7 +114,7 @@ export positional fn enter(g: &Graph, number: u32) {
 
 // Ends the current block by [how].
 positional fn finish(g: &Graph, how: Exit, condition: u32, to: u32, other: u32) {
-  let block = &g.blocks.items[g.current] else { return }
+  let block = &g.blocks.used()[g.current] else { return }
   block.exit = how
   block.condition = condition
   block.to = to
@@ -146,15 +146,15 @@ positional fn is_pure(node: Node) -> bool {
 /// Lays the sides of the branch at the end of the block [before] into that block, if they hold no other block and only
 /// a few nodes that work out numbers. Then what follows goes on there, and true comes back.
 export positional fn flatten(g: &Graph, before: u32) -> bool {
-  let block = &g.blocks.items[before] else { return false }
+  let block = &g.blocks.used()[before] else { return false }
   if u64(block.merge) + 1 != g.blocks.count { return false }
   let from = sat(block.nodes.at + block.nodes.count)
   if g.nodes.count > u64(from) + most_beside { return false }
   for i in from..g.nodes.count bound most_beside {
-    let node = g.nodes.items[i] else { return false }
+    let node = g.nodes.used()[i] else { return false }
     if not is_pure(node) { return false }
   }
-  g.blocks.count = block.to
+  g.blocks.truncate(block.to)
   block.nodes.count = sat(g.nodes.count - block.nodes.at)
   block.exit = .open
   block.merge = nowhere
@@ -165,7 +165,7 @@ export positional fn flatten(g: &Graph, before: u32) -> bool {
 /// Says where the ways from the current block meet again: at [merge], and for the first block of a loop with [turn],
 /// which ends each turn.
 export positional fn meet(g: &Graph, merge: u32, turn: u32) {
-  let block = &g.blocks.items[g.current] else { return }
+  let block = &g.blocks.used()[g.current] else { return }
   block.merge = merge
   block.turn = turn
 }
@@ -191,7 +191,7 @@ export positional fn with_nth(of: u32x4, k: u32, value: u32) -> u32x4 {
 }
 
 /// The value [v], or a constant that is false for a number that names none.
-export positional fn value(g: &Graph, v: u32) -> Val { return g.values.items[v] else (bool_type, true) }
+export positional fn value(g: &Graph, v: u32) -> Val { return g.values.used()[v] else (bool_type, true) }
 
 /// The type of the value [v].
 export positional fn type_of(g: &Graph, v: u32) -> Pir.Type { return value(&g, v).type }
@@ -211,7 +211,7 @@ export positional fn every(g: &Graph, type: Pir.Type, bits: u64) -> u32 { return
 
 /// Adds a node to the current block.
 export positional fn add_node(g: &Graph, node: Node) {
-  let block = &g.blocks.items[g.current] else { return }
+  let block = &g.blocks.used()[g.current] else { return }
   g.supply.push(&g.nodes, node)
   block.nodes.count = sat(g.nodes.count - block.nodes.at)
 }
@@ -219,7 +219,7 @@ export positional fn add_node(g: &Graph, node: Node) {
 /// Adds a phi of [type] to the current block, and returns its place. Its ways are set by [arrive].
 export positional fn add_phi(g: &Graph, type: Pir.Type) -> u32 {
   let at = g.phis.count
-  let block = &g.blocks.items[g.current] else { return at }
+  let block = &g.blocks.used()[g.current] else { return at }
   g.supply.push(&g.phis, Phi(new_value(&g, Val(type, false))))
   block.phis.count = sat(g.phis.count - block.phis.at)
   return at
@@ -227,13 +227,13 @@ export positional fn add_phi(g: &Graph, type: Pir.Type) -> u32 {
 
 /// The value that the phi at [at] gives.
 export positional fn phi_value(g: &Graph, at: u32) -> u32 {
-  let phi = g.phis.items[at] else { return 0 }
+  let phi = g.phis.used()[at] else { return 0 }
   return phi.out
 }
 
 /// Has the phi at [at] give [value] where its block is reached from [from], the first or the second of its two ways.
 export positional fn arrive(g: &Graph, at: u32, way: u32 in 0..2, value: u32, from: u32) {
-  let phi = &g.phis.items[at] else { return }
+  let phi = &g.phis.used()[at] else { return }
   if way == 0 {
     phi.values.x = value
     phi.from.x = from
@@ -403,7 +403,7 @@ export positional fn part(g: &Graph, a: u32, n: u32, type: Pir.Type) -> u32 {
     let bits = whole.bits
     return every(&g, type, if n == 0 then bits.x else if n == 1 then bits.y else if n == 2 then bits.z else bits.w)
   }
-  if let made = g.nodes.items[whole.node] {
+  if let made = g.nodes.used()[whole.node] {
     if made.code == .composite_construct { return bits_as(&g, nth(made.arguments, n), type) }
   }
   let own = if whole.type == pair_type then u64_type else type

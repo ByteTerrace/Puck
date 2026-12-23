@@ -3,7 +3,6 @@ raw module Said
 import Growable
 import Lists
 import Memory
-import Views
 
 struct Part { key: [u8] was: [[u8]] = [] }
 struct Work { text: &[u8] count: u32 = 0 last: [u8] = "" names: [[u8]] = [] parts: Lists.List(Part) }
@@ -87,10 +86,14 @@ example {
 fn keep_last(to: &[T], items: [T]) where T in any { if length(to) > 0 { for it in items { to[0] = it } } }
 fn lasts(w: &Work, to: &[[u8]], key: [u8]) { keep_last(to = &to, items = ["", key]) }
 
+fn place(items: [T], picks: fn(it: T) -> bool) -> u32? where T in any {
+  return first_position(for it in items where picks(it = it))
+}
+
 // A list that is only searched may lie on the stack, and so may what the block looks at.
 fn known(key: [u8], n: u8) -> bool {
   let own = stack([n])
-  return Views.find_index(items = [key, "text"], predicate = (it) { it == own }) != none
+  return place(items = [key, "text"], picks = (it) { it == own }) != none
 }
 
 example { known(key = "a", n = 'a') and not known(key = "a", n = 'b') }

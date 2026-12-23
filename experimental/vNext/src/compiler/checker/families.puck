@@ -47,7 +47,10 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
     one = c.after(node, one)
   }
   if not has_one { TellCalls.unused_member(&c, node) }
-  if not c.goes_on() { return }
+  if not c.goes_on() {
+    c.lose(name, .type)
+    return
+  }
   for k in low..min(high, most) + 1 {
     let own = Checking.Struct(
       name = called(&c, name, k),
@@ -67,11 +70,8 @@ export positional fn lanes(c: &Checking.Checking, node: u32) -> u32 {
   return if length(text) == 1 and text[0] >= '0' and text[0] <= '9' then text[0] - '0' else 9
 }
 
-/// Stops the checker at the `where` [node], whose numbers of lanes are none that there are, or not known here.
-export positional fn beyond(c: &Checking.Checking, node: u32) {
-  let is_known = c.kind(c.part(node, 0)) == .Number and c.kind(c.part(node, 1)) == .Number
-  if is_known { TellCalls.choices(&c, node, .range) } else { c.stop(.chosen_types, node) }
-}
+/// Tells that the numbers of lanes of the `where` [node] are none that there are, or no numbers.
+export positional fn beyond(c: &Checking.Checking, node: u32) { TellCalls.choices(&c, node, .range) }
 
 /// Whether the type [node] is written with [name], by itself or as in `Tx3` or `u32xN`.
 export positional fn is_in(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
@@ -102,8 +102,7 @@ positional fn called(c: &Checking.Checking, name: u32, lanes: u32) -> u32 {
 /// The family that the exported name [name] of `Box(2)` belongs to, or 0 if that is no such name.
 export positional fn around(c: &Checking.Checking, name: u32) -> u32 {
   let text = c.names.text(name)
-  for k in 0..length(text) { if text[k] == '(' { return c.name(text[0..k]) } }
-  return 0
+  return first(for k in 0..length(text) where text[k] == '(' { c.name(text[0..k]) }) else 0
 }
 
 /// What the struct with [lanes] in the family [name] is.
@@ -129,7 +128,10 @@ export positional fn meant(c: &Checking.Checking, node: u32) -> Checking.Meaning
 /// The type of the struct in the family [name] with as many lanes as [count] says. Stops the checker if there is none.
 export positional fn type(c: &Checking.Checking, name: u32, count: u32, node: u32) -> u32 {
   let lanes = said(&c, count)
-  if lanes == 0 and count != nowhere { c.stop(.chosen_types, node) }
+  if lanes == 0 and count != nowhere {
+    TellCalls.count(&c, node, name, some(&c, name))
+    return 0
+  }
   return of(&c, name, lanes, node)
 }
 

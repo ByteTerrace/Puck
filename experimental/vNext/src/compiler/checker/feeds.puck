@@ -37,7 +37,7 @@ export const before_inputs: u32 = 40
 /// Finds out whether the input [at] is the state of another module: its type is a name that nothing here has. Then that
 /// module is imported by it.
 export positional fn owner(c: &Checking.Checking, at: u32) {
-  let one = &c.inputs.items[at] else { return }
+  let one = &c.inputs.used()[at] else { return }
   let type = c.part(one.node, 0)
   let whole = c.tree.node(type)
   let text = c.word(type, 0)
@@ -61,7 +61,7 @@ export positional fn owner(c: &Checking.Checking, at: u32) {
 /// Notes the types of those, whose modules were read since.
 export positional fn owners(c: &Checking.Checking) {
   for k in 0..c.inputs.count {
-    let one = &c.inputs.items[k] else { break }
+    let one = &c.inputs.used()[k] else { break }
     if not one.is_owner or c.meaning(one.name).means != .input { continue }
     let name = c.word(c.part(one.node, 0), 0)
     if not any(for other in c.owners.used() { c.names.text(other) == name }) {
@@ -76,7 +76,7 @@ export positional fn owners(c: &Checking.Checking) {
 export positional fn others(c: &Checking.Checking) {
   c.function = nowhere
   for k in 0..c.inputs.count {
-    let one = &c.inputs.items[k] else { break }
+    let one = &c.inputs.used()[k] else { break }
     if one.is_owner or c.meaning(one.name).means != .input { continue }
     typed(&c, &one)
     if c.why == .fault {
@@ -182,7 +182,7 @@ export positional fn give(c: &Checking.Checking, raw: [u8]) {
   var pos: u64 = 4
   var seen: u32 = 0
   for k in 0..c.inputs.count {
-    let one = &c.inputs.items[k] else { break }
+    let one = &c.inputs.used()[k] else { break }
     if not one.is_number { continue }
     if seen >= total {
       c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
