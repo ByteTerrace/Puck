@@ -3136,12 +3136,13 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
 // Behind a loop only a `return` in it still counts.
 positional fn left_behind(c: &Checking.Checking, l: &Turns.Loop) {
   let zero = c.draft.constant(.u32, 0, c.labels.c)
-  // A loop that never gives the function its result has it no more among what it takes along.
+  // A loop that never gives the function its result has it no more among what it takes along. In one that waits, a script
+  // may have left all the same, and what stands behind the loop is for a later tick.
   let has_result = c.gives.type != 0
   let gives_it = any(for k in 0..l.merged.count {
     is_result(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere)
   })
-  if not may_return(&c, l.body) or (has_result and not gives_it) {
+  if not may_return(&c, l.body) or (has_result and not gives_it and not waits(&c, l.node)) {
     set(&c, c.left, zero)
     return
   }
