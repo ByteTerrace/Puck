@@ -133,7 +133,14 @@ public static class Bodies {
         }
         var none = new Module("lent", Seq<PushBlock>.Empty, Seq<Function>.Empty);
         if (others.Count == 0) return Printer.Print(none);
-        return Printer.Print(Ordered(Versions.Made(Ordered(X64.Linker.Merge([none, .. others.Values]), names), null), names));
+        var whole = Ordered(X64.Linker.Merge([none, .. others.Values]), names);
+        var made = Versions.Made(whole);
+        // `Versions` leaves an empty body for a function that takes others. The checker hands those over itself, so it
+        // gets what was written, and nothing at all where a type is open too.
+        var closed = made.Functions.Select(f => f.Name).Except(whole.Functions.Where(f => f.IsOpen).Select(f => f.Name)).ToHashSet(StringComparer.Ordinal);
+        return Printer.Print(Ordered(made with {
+            Functions = [.. made.Functions.Where(f => closed.Contains(f.Name)), .. whole.Functions.Where(f => f.Types == 0 && !closed.Contains(f.Name))],
+        }, names));
     }
 
     /// <summary>Links items reachable from <paramref name="roots"/> together with imported modules returned by <paramref name="find"/>; includes shader stages when <paramref name="stages"/> is true.</summary>

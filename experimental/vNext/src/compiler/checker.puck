@@ -56,6 +56,7 @@ import Carriers
 import Checking
 import TellRecursion
 import Claims
+import Conforms
 import Clauses
 import Draft
 import Draws
@@ -161,6 +162,7 @@ export fn check(
     of.layout = Sketches.write(&c)
     let _ = c.is_done(0, false)
     if goes_on { Faces.write(&c, &of.interface) }
+    let _ = c.is_done(0, false)
     if tests and of.asks == "" { examine(&c) }
     TellNames.flush_deferred(&c)
   })
@@ -185,16 +187,20 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   // [Worlds] checks a world or a node beside the module, whose code is the same with and without them.
   var beside = c.first(0)
   while beside != nowhere bound nowhere {
-    if beside != own and c.kind(beside) != .World and c.kind(beside) != .Node {
+    let kind = c.kind(beside)
+    if beside != own and kind != .World and kind != .Node and kind != .Interface {
       c.stop(.worlds, beside)
       let _ = c.is_done(c.name(c.word(beside, 1)), false)
     }
     beside = c.after(0, beside)
   }
-  if own == nowhere { return "" }
+  if own == nowhere {
+    interface(&c, c.child(0, .Interface))
+    return ""
+  }
   let is_raw = c.word(own, 0) != "module"
   c.is_raw = is_raw
-  if c.word(own, if is_raw then 3 else 2) == "implements" { c.stop(.imports, own) }
+  Conforms.begin(&c, own)
   let _ = c.is_done(0, false)
   c.reaches_os = Raws.reaches_os(&c, own)
   c.module.name = c.symbol(c.name(c.word(own, if is_raw then 2 else 1)))
@@ -281,6 +287,38 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   enter_all(&c)
   Handed.place(&c)
   return ""
+}
+
+// Works out what the functions take and give that the interface [node] declares, and what they may do. One that is said
+// to be pure works with floating-point numbers only if it is handed one or gives one.
+positional fn interface(c: &Checking.Checking, node: u32) {
+  if node == nowhere { return }
+  c.module.name = c.symbol(c.name(c.word(node, 1)))
+  c.is_raw = c.word(node, 2) == "platform"
+  var one = c.first(node)
+  while one != nowhere bound nowhere {
+    let is_positional = c.word(one, 0) == "positional"
+    let text = c.word(one, if is_positional then 2 else 1)
+    if is_new(&c, one, text) {
+      let own = Checking.Function(
+        name = c.name(text),
+        node = one,
+        is_exported = true,
+        is_positional = is_positional,
+        outside = "",
+      )
+      c.mean(own.name, .function, c.kept.put(&c.functions, own))
+    }
+    let _ = c.is_done(0, false)
+    one = c.after(node, one)
+  }
+  for k in 0..c.functions.count {
+    head(&c, k)
+    let own = &c.functions.items[k] else { break }
+    let has_float = own.gives.kind == .float32
+        or any(for param in c.params_of(own.params) { param.type.kind == .float32 })
+    own.effect = if not c.has(own.node, "pure") then .node else if has_float then .present else .sim
+  }
 }
 
 // Makes for each function whose calls are counted the one that begins the counts. [Handed.place] puts it behind that.
@@ -618,12 +656,23 @@ positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Ed
   if own.is_unsaid { return }
   let meanings = c.meanings.count
   // Which functions call each other is only known behind the constants, so what counts its calls does not run here.
+  let made = c.made.count
   if own.counts or own.total > 0 { c.stop(.worked_out_constants, own.node) } else { function(&c, at, &to) }
+  stand(&c, made)
+  c.made.count = min(c.made.count, made)
   Workings.wrote(&c, &w, at)
   c.forget(meanings)
   let _ = c.functions.set(index = at, item = own)
   c.function = nowhere
   c.chosen = nowhere
+}
+
+// Puts the blocks that were handed over since there were [made] behind all functions, where a run finds them.
+positional fn stand(c: &Checking.Checking, made: u32) {
+  if not c.goes_on() { return }
+  for k in made..max(made, c.made.count) {
+    if let one = c.made.get(k) { c.kept.push(&c.module.functions, one.row) }
+  }
 }
 
 // Has the constant [at] be what its code gives.
@@ -651,11 +700,7 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
       c.forget(meanings)
       c.functions.count = min(c.functions.count, count)
       c.function = nowhere
-      if c.goes_on() {
-        for k in made..max(made, c.made.count) {
-          if let one = c.made.get(k) { c.kept.push(&c.module.functions, one.row) }
-        }
-      }
+      stand(&c, made)
       Workings.run(&c, &w, &job, functions)
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
       c.module.functions.count = min(c.module.functions.count, functions)
@@ -694,7 +739,7 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
       if is_taken {
         TellDeclared.foreign_at_param(&c, one, to.node)
       } else if not Raws.crosses(&c, type, not is_list) {
-        c.stop(.type_that_foreign_code_knows, one)
+        TellTypes.foreign_type(&c, if is_list then c.first(one) else one)
       }
       if is_list { c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type)) }
       if not is_list { own.gives = type }

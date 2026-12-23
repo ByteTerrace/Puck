@@ -1125,7 +1125,7 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   let found = if is_given or is_match then Matches.given(&c)
       else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
   if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
-    c.stop(.values_of_several_parts, node)
+    if found.gives != .parts { TellTypes.parts(&c, node, found) } else { c.stop(.values_of_several_parts, node) }
   }
   if not c.goes_on() { return }
   if Lanes.is_one(&c, found) {
@@ -1757,10 +1757,20 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
   let kind = c.kind(node)
   let assigned = kind == .Assign and c.kind(c.target(node)) == .Name and c.meant(c.target(node)).means == .local
   if kind == .Let or kind == .Var or assigned {
-    let name = if assigned then c.name(c.word(c.target(node), 0)) else c.name(c.word(node, 1))
+    // A failed destructuring still declares each name between the parentheses.
+    let all = c.first(node)
+    let split_names = not assigned and c.kind(all) == .Bindings
+    let list = c.tree.node(all)
+    let names = if split_names then sat(sat(list.end - list.first) - 1) / 2 else 1
     let type = c.entered(Types.Type(form = .special, name = c.run("unknown")))
-    let local = Checking.Local(label = name, type = type)
-    if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
+    for k in 0..names {
+      let word = if assigned then c.word(c.target(node), 0)
+          else if split_names then c.word(all, wrap(2 * k + 1))
+          else c.word(node, 1)
+      let name = c.name(word)
+      let local = Checking.Local(label = name, type = type)
+      if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
+    }
   }
   return Rest()
 }
@@ -3343,7 +3353,10 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   }
   if l.asks != nowhere {
     let from = c.draft.here()
-    Expressions.learn(&c, Operators.held(&c, Expressions.condition(&c, l.asks)), true)
+    let asked = Operators.held(&c, Expressions.condition(&c, l.asks))
+    // Where a pair leaves an `else` in it nothing to do, the turn has to do without what it says: a pair that stands all
+    // the same makes the `else` wrong, and one that falls gives it something to do.
+    if not c.turn.is_sure { Expressions.learn(&c, asked, true) }
     Counts.cut(&c, from)
     if how != .gains and l.is_limited() { Turns.reach(&c, &l, l.limit - 1) }
   } else {

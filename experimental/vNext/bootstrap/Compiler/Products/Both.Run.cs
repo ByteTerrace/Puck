@@ -33,7 +33,7 @@ static partial class Both {
         // Of a file with several modules it looks at the first.
         if (tree.Root.All(SyntaxKind.Module).First().Id != symbol.Syntax.Id) return made;
         var all = others.Where(o => o.Name != symbol.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, reason, _, stops, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
+        var (text, _, reason, _, stops, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null), interfaces: symbol.Declared is { } face ? [face] : []);
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
@@ -161,7 +161,7 @@ static partial class Both {
             if (asked.Count == 0) {
                 var (same, ran) = Itself(home, rows.Where(r => !r.Test).Select(r => r.Function), say);
                 good &= same;
-                if (same) rows = [.. rows.Select(r => r.How is Judged.Unreached && ran.Contains(r.Function) ? r with { How = Judged.Compiler } : r)];
+                if (same) rows = [.. rows.Select(r => (r.How is Judged.Unreached || !r.Test && r.How is Judged.Tests) && ran.Contains(r.Function) ? r with { How = Judged.Compiler } : r)];
             }
             all.AddRange(rows);
         }

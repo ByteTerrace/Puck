@@ -1,0 +1,41 @@
+/// Half of the numbers of `u256` are too great for `i256`. A guard says which half one is in, and nothing of the sums
+/// behind it.
+module Past
+
+fn made(all: u256) -> i256 {
+  if all > u256(greatest(i256)) { return 0 }
+  // says R001 placeholder
+  return i256(all) + 1
+}
+
+module One
+
+fn made(all: u256) -> i256 {
+  if all > u256(greatest(i256)) + 1 { return 0 }
+  // says R001 placeholder
+  return i256(all)
+}
+
+module Either
+
+fn made(all: u256, n: u32) -> i256 {
+  if all > u256(greatest(i256)) and n > 7 { return 0 }
+  // says R001 placeholder
+  return i256(all)
+}
+
+module Twice
+
+fn made(all: u256) -> u256 {
+  if all > u256(greatest(i256)) { return 0 }
+  // says R001 placeholder
+  return all + all + 2
+}
+
+module Unasked
+
+fn made(all: u256) -> i256 {
+  let own: i256 = wrap(i256(all))
+  // says R001 placeholder
+  return -own
+}

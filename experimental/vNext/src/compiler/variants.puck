@@ -15,6 +15,7 @@ import Pir
 import TellResults
 import Records
 import TellDeclared
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -28,7 +29,7 @@ export positional fn declared(c: &Checking.Checking, own: Checking.Struct) -> u3
   if counts {
     to = Expressions.said(&c, part)
     let is_whole = to.kind.is_integer() and to.kind.bytes() <= 8 and c.row(to.type).is.low == 0
-    if not is_whole { c.stop(.type_to_count_in, part) }
+    if not is_whole { TellTypes.count_type(&c, part) }
     part = c.after(own.node, part)
   }
   let all: &[Types.Part] = c.kept.zeros(c.count(own.node))
@@ -43,13 +44,19 @@ export positional fn declared(c: &Checking.Checking, own: Checking.Struct) -> u3
     let left = gone[0..retired] else gone
     if any(for x in used where x.name == one.name or x.number == one.number)
         or any(for x in left where x.number == one.number) {
-      TellDeclared.duplicate_variant(&c, own.node, part, any(for x in used where x.name == one.name))
+      let same_name = any(for x in used where x.name == one.name)
+      if same_name or is_gone or not counts {
+        TellDeclared.duplicate_variant(&c, own.node, part, same_name)
+      } else {
+        TellTypes.duplicate(&c, part)
+      }
     }
     if is_gone { place(&c, &gone, retired, one) } else { place(&c, &all, count, one) }
     if is_gone { wrap(retired += 1) } else { wrap(count += 1) }
     part = c.after(own.node, part)
   }
-  if count == 0 or (not counts and count > 256) { c.stop(.from_1_to_256_variants, own.node) }
+  if count == 0 { TellTypes.empty(&c, own.node, true, counts) }
+  if not counts and count > 256 { c.stop(.from_1_to_256_variants, own.node) }
   let types = &c.types[0] else { return 0 }
   let _ = Lineages.retired(&c, own.node, .EnumValue)
   if not c.goes_on() { return 0 }
@@ -90,6 +97,7 @@ positional fn variant(c: &Checking.Checking, node: u32, to: Checking.Said, count
 // The variant [own], which [node] declares, with what it holds.
 positional fn holding(c: &Checking.Checking, node: u32, own: Types.Part) -> Types.Part {
   let first = c.first(node)
+  if c.kind(first) == .Number { TellTypes.unnumbered(&c, node, first) return own }
   let type = Expressions.said(&c, first)
   if not c.goes_on() { return own }
   if c.row(type.type).traits & .kept == .none { c.stop(.value_that_can_be_kept, node) }

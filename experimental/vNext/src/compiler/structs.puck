@@ -157,9 +157,9 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
       TellCalls.unused_member(&c, own.node)
     }
   }
-  if length(parts) == 0 and not is_state { c.stop(.structs_without_members, own.node) }
+  if length(parts) == 0 and not is_state { TellTypes.empty(&c, own.node, false, false) }
   // `Pair(p)` would be a `Pair` at the address `p`.
-  if own.is_positional and takes_one(&c, parts[0..said] else parts) { c.stop(.struct_with_two_members, own.node) }
+  if own.is_positional and takes_one(&c, parts[0..said] else parts) { TellTypes.positional_member(&c, own) }
   // Where the members of a population have scripts, words behind it say which of them are due.
   if any(for one in parts { Carriers.has_waiting_members(&c, one.type) }) { c.stop(.what_scripts_go_on_in, own.node) }
   if not c.goes_on() { return }
@@ -256,7 +256,7 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   let row = c.row(type)
   if length(c.word(node, 0)) > 64 { TellDeclared.long_field_name(&c, node) }
   if row.traits & (.floating | .addressed | .holds_address | .holds_view) != .none {
-    TellEffects.state(&c, node)
+    if row.traits & .floating != .none { TellEffects.state(&c, node) } else { TellTypes.field_type(&c, node) }
   }
   if row.bytes == Types.too_large { c.stop(.type_whose_size_is_known, node) }
   Carriers.refuse_foreign(&c, type, node)

@@ -19,6 +19,7 @@ import Records
 import TellFlow
 import TellNames
 import TellRanges
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -118,7 +119,7 @@ positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u3
     c.stop(.view_of_whole_numbers, node)
   }
   let is_total = if is.form == .choice then is.marks & .set == .set else is.low == 0 and is.kind.is_integer()
-  if not is_total { c.stop(.type_that_all_bits_are_a_value_of, node) }
+  if not is_total { TellTypes.raw_bits(&c, node, type) }
   if not c.goes_on() { return false }
   let stride = max(Records.stride(&c, all.of), 1)
   let count = (i256(c.row(type).bytes) + (stride - 1)) / stride

@@ -378,7 +378,9 @@ positional fn worked(
     return a
   }
   // `1u256 << 255` is more than any number here, so a step gives it.
-  let is_past = kind == .u256 and op == .shift_left and made.high == greatest(i256)
+  let is_past = kind == .u256
+      and made.high == greatest(i256)
+      and (op == .shift_left or (op == .add and Bounds.number(op, a.range.low, b.range.low) == none))
   if a.gives == .number and b.gives == .number and not (is_past and c.function != Pir.nowhere) {
     return folded(&c, op, mode, a, b, node)
   }
@@ -605,11 +607,11 @@ export positional fn settled(
   if kind.is_float() { return Reals.number(&c, found, kind, node) }
   if kind.is_fixed() { return Fixed.number(&c, found, kind, node) }
   if not kind.is_integer() or found.gives == .fraction {
-    c.stop(.number_of_its_type, node)
+    TellTypes.numeric(&c, node, found, kind)
     return found
   }
   if not found.range.within(Bounds.full(kind)) {
-    c.stop(.number_of_its_type, node)
+    TellTypes.too_large(&c, node, kind)
     return found
   }
   return c.number(kind, found.range.low, found.after)
@@ -632,15 +634,6 @@ export positional fn beside(
     return settled(&c, found, kind, node)
   }
   return settled(&c, found, wider(kind.is_signed(), found.range, true), node)
-}
-
-// Whether [a] is a `u256` that a shift to the right made at most half of all. Its range cannot say so: the greatest
-// number of a range stands for all above it too.
-positional fn is_halved(c: &Checking.Checking, a: Checking.Found) -> bool {
-  if a.kind != .u256 or a.gives != .value { return false }
-  let maker = c.draft.code.maker(Learned.plain(&c.draft, a.value))
-  if c.draft.code.step(maker).op != .shift_right { return false }
-  return c.draft.known(c.draft.code.read_at(maker, 1)).range.low >= 1
 }
 
 /// What `kind(...)` makes of [a], with [mode] for what does not fit. An `else` around says nothing of that: it is asked
@@ -672,7 +665,7 @@ export positional fn converted(
   }
   let full = Bounds.full(kind)
   let range = c.range(a)
-  let is_held = Bounds.takes(kind, a.kind, range) or (kind == .i256 and is_halved(&c, a))
+  let is_held = Bounds.takes(kind, a.kind, range)
   if a.gives == .number and not (kind == .u256 and range.low < 0) {
     if is_held or mode == .wrap { return c.number(kind, Bounds.cyclic(kind, a.range.low), a.after) }
   }
@@ -729,7 +722,8 @@ export positional fn between_ends(
   high: Checking.Found,
 ) -> Checking.Found {
   let known = Operators.is_known(&c, low) and Operators.is_known(&c, high)
-  let range = Bounds.result(.least, Bounds.result(.greatest, c.range(value), c.range(low)), c.range(high))
+  let raised = Bounds.made(.greatest, c.range(value), value.kind, c.range(low), low.kind)
+  let range = Bounds.made(.least, raised, value.kind, c.range(high), high.kind)
   let a = Operators.held(&c, value)
   let b = Operators.held(&c, low)
   let d = Operators.held(&c, high)
@@ -767,7 +761,12 @@ export positional fn extreme(
   }
   return Operators.work(
     &c,
-    Operators.Made(op = op, range = Bounds.result(op, c.range(a), c.range(b)), ease = .always, early = true),
+    Operators.Made(
+      op = op,
+      range = Bounds.made(op, c.range(a), a.kind, c.range(b), b.kind),
+      ease = .always,
+      early = true,
+    ),
     a,
     b,
   )

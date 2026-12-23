@@ -22,6 +22,7 @@ import Places
 import Records
 import TellDeclared
 import TellFlow
+import TellTypes
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -37,8 +38,7 @@ export positional fn declare_cell(c: &Checking.Checking, name: u32, node: u32) {
 /// what an interface asks of each system.
 export positional fn reaches_os(c: &Checking.Checking, node: u32) -> bool {
   if c.child(node, .Entry) != nowhere { return true }
-  // Whether an interface is one for systems nobody says here, so such a module has been stopped.
-  if c.word(node, if c.word(node, 0) == "module" then 2 else 3) == "implements" { return true }
+  if c.is_platform { return true }
   var one = c.first(node)
   while one != nowhere bound Views.most {
     if c.kind(one) == .Foreign and has_library(&c, one) { return true }
@@ -90,7 +90,7 @@ export positional fn declare_foreign(c: &Checking.Checking, name: u32, node: u32
     c.mean(name, .function, c.kept.put(&c.functions, own))
     return
   }
-  if is_variadic and by == .puck { TellEffects.foreign_block(&c, node, all, false) }
+  if is_variadic and by == .puck { TellTypes.variadic(&c, node) }
   var to = Checking.Foreign(
     node = node,
     convention = by,
@@ -144,9 +144,11 @@ export positional fn place(c: &Checking.Checking) {
 export positional fn entered(c: &Checking.Checking, at: u32) {
   let own = c.functions.get(at) else { return }
   for param in c.params_of(own.params) {
-    if not crosses(&c, param.type, true) { c.stop(.type_that_foreign_code_knows, own.node) }
+    if not crosses(&c, param.type, true) { TellTypes.foreign_parameter(&c, own.node, param.name) }
   }
-  if own.gives.type != 0 and not crosses(&c, own.gives, false) { c.stop(.type_that_foreign_code_knows, own.node) }
+  if own.gives.type != 0 and not crosses(&c, own.gives, false) {
+    TellTypes.foreign_type(&c, c.after(own.node, c.child(own.node, .Parameters)))
+  }
 }
 
 /// Whether foreign code knows values of the type [to]: a number of up to 64 bits, or an address. One that [comes] from

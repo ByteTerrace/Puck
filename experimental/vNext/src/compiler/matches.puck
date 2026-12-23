@@ -10,6 +10,7 @@ import TellEffects
 import TellResults
 import Records
 import TellNames
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -22,7 +23,7 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
   if not c.goes_on() { return }
   let is = c.row(found.type).is
   if found.gives != .parts or is.form != .choice or is.marks & (.set | .optional) != .none {
-    c.stop(if is.form == .maybe then .enum_to_match else .enum_to_match, node)
+    TellTypes.matched(&c, node, found.type)
     return
   }
   var named: u32 = 0

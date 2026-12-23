@@ -52,9 +52,9 @@ public sealed partial class Checker {
     /// <summary>True for a program, native library importer, or platform implementation; these may use fixed calling conventions and <c>host.sym</c>.</summary>
     bool reachesOs;
 
-    readonly IReadOnlyDictionary<string, bool>? interfaces;
+    readonly IReadOnlyDictionary<string, DeclaredInterface>? interfaces;
 
-    Checker(Syntax syntax, Diagnostics diagnostics, Doors doors, LayoutDescriptor? previous, IReadOnlyDictionary<string, bool>? interfaces, IReadOnlyCollection<string>? broken) {
+    Checker(Syntax syntax, Diagnostics diagnostics, Doors doors, LayoutDescriptor? previous, IReadOnlyDictionary<string, DeclaredInterface>? interfaces, IReadOnlyCollection<string>? broken) {
         this.diagnostics = diagnostics;
         this.doors = doors;
         this.interfaces = interfaces;
@@ -67,8 +67,8 @@ public sealed partial class Checker {
         if (syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } i) {
             var name = syntax.TextOf(i);
             if (interfaces is not null && interfaces.TryGetValue(name, out var p)) {
-                module.Implements = name;
-                platform = p;
+                module.Declared = p;
+                platform = p.Platform;
                 if (platform) {
                     NeedsRaw(i.Span, "implementing a platform interface", "import the interface instead");
                 }
@@ -86,7 +86,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks a module and returns its typed symbol tree.</summary>
     /// <param name="previous">Layout for <c>old</c>. Without it the checker discards the migration after checking what it can.</param>
-    /// <param name="interfaces">Declared interfaces mapped to whether each is a platform interface; null skips implementation checks.</param>
+    /// <param name="interfaces">Declared interfaces by their names; null skips implementation checks.</param>
     /// <param name="broken">Modules in this compilation that failed to check.</param>
     /// <param name="known">Names of every module and interface in the source set.</param>
     /// <param name="below">Built dependency modules available for compile-time constant evaluation.</param>
@@ -96,7 +96,7 @@ public sealed partial class Checker {
     /// <param name="given">Concrete module number inputs supplied by the world; null leaves them symbolic.</param>
     /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
     /// <param name="beyond">Finds the interface of a module that is not imported, for a call through a value of its types.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, Func<string, ModuleInterface?>? beyond = null) {
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, DeclaredInterface>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, Func<string, ModuleInterface?>? beyond = null) {
         var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below, beyond), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
         c.Module();
         if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {
@@ -133,7 +133,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
-        input.Nodes.Count > 0 && input.Nodes[0] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && !Language.Contains(name)
+        input.Nodes.Count > 0 && input.Nodes[0] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && !Tokens.Language.Contains(name)
             && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.Function or SyntaxKind.Script && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
@@ -293,7 +293,7 @@ public sealed partial class Checker {
     /// <summary>Checks independent subexpressions (unresolved names and malformed calls) skipped beside an earlier error.</summary>
     void Missed(Syntax s) {
         foreach (var n in s.Nodes.Where(n => n.Kind is not (SyntaxKind.Block or SyntaxKind.Bindings or SyntaxKind.For or SyntaxKind.Conditional or SyntaxKind.Arm))) {
-            if (n.Kind is SyntaxKind.Name ? !naming.Contains(n.Span.Start) && Find(n.Text) is null && !declared.ContainsKey(n.Text) && !(s.Kind == SyntaxKind.Invoke && n.First == s.First) && !Language.Contains(n.Text)
+            if (n.Kind is SyntaxKind.Name ? !naming.Contains(n.Span.Start) && Find(n.Text) is null && !declared.ContainsKey(n.Text) && !(s.Kind == SyntaxKind.Invoke && n.First == s.First) && !Tokens.Language.Contains(n.Text)
                 : n.Kind == SyntaxKind.Invoke && (n.Nodes[0] is { Kind: SyntaxKind.Name } callee ? functions.GetValueOrDefault(callee.Text)?.Result
                     : n.Nodes[0] is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } from] } far && module.Imports.Contains(from.Text) ? doors.To(from.Text)?.Function(NameOf(far, 0) ?? "")?.Result : null) is not (null or Ty.Maybe)) {
                 Unwrapped(() => Bind(n, null));
@@ -1376,40 +1376,26 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns the ABI scalar kind of <paramref name="type"/> (<c>spec/abi.md</c> §4), or <see langword="null"/> if it has none.</summary>
-    public static Kind? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
+    public static Kind? AbiOf(Ty type) => type.Held is { IsVector: false } t ? t.Abi : null;
 
     /// <summary>Returns the scalar lanes <paramref name="type"/> crosses a module boundary as, including any presence flag, or <see langword="null"/> if it cannot cross.</summary>
     public static Kind[]? Crossing(Ty type) => type switch {
-        Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
+        Ty.View => [.. type.Leaves.Select(l => l.Abi!.Value)],
         Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
         Ty.Maybe { Of: Ty.Record { InPlace: false, HoldsView: false } or Ty.Enum { Holds: true } } m => Crossing(m.Of) is { } parts ? [.. parts, Kind.Bool] : null,
         Ty.Record { InPlace: false, HoldsView: false } r => r.Members.Select(m => Crossing(m.Type)).ToList() is var all && all.Any(p => p is null) ? null : [.. all.SelectMany(p => p!)],
-        Ty.Maybe { Of.Held: { } t } when Words(t) is { } words and not [Kind.Float32, ..] => [.. words, Kind.Bool],
-        Ty.Enum { Holds: true } e => [.. e.WordTypes.Select(w => AbiOf(w)!.Value)],
-        _ => type.Held is { } held ? Words(held) : null,
+        Ty.Maybe { Of.Held: { } t } when t.Words is { } words and not [Kind.Float32, ..] => [.. words, Kind.Bool],
+        Ty.Enum { Holds: true } e => [.. e.WordTypes.Select(w => w.Abi!.Value)],
+        _ => type.Held is { } held ? held.Words : null,
     };
-
-    /// <summary>What the registers of a number are in a signature: one for each lane, and for an integer of more than 64 bits one for each word, the lowest first. Null for what cannot cross.</summary>
-    public static Kind[]? Words(PType t) {
-        Kind[]? lane = t.Kind.IsInt && t.Kind.Size > Kind.U64.Size ? [.. Enumerable.Repeat(Kind.U64, t.Kind.Size / Kind.U64.Size)] : AbiOf(t) is { } k ? [k] : null;
-        return lane is null ? null : [.. Enumerable.Repeat(lane, t.Lanes).SelectMany(l => l)];
-    }
 
     /// <summary>Builds an export ABI signature, substituting <see cref="Kind.I32"/> for types that cannot cross or are unknown.</summary>
     public static Signature SignatureOf(IEnumerable<Ty> parameters, Ty result) =>
         Signature.Of([.. parameters.Where(p => p is not Ty.Behaviour).SelectMany(p => Crossing(p) ?? [Kind.I32])], result == Ty.None ? [] : Crossing(result) ?? [Kind.I32]);
 
-    public static Kind? AbiOf(PType t) => t.Kind switch {
-        Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.I256 or Kind.U256 or Kind.Float16 or Kind.Open => null,
-        Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Float32 or Kind.Ptr => t.Kind,
-    };
-
     // ---- types
 
     static readonly Dictionary<string, Ty> Plains = MakePlains();
-    /// <summary>Gets all built-in language keywords, types, and intrinsic names allowed in backticks in doc comments.</summary>
-    internal static HashSet<string> Language => language ??= new([.. Tokens.Reserved, .. Tokens.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "none", "timeless", PictureSize], StringComparer.Ordinal);
-    static HashSet<string>? language;
 
     static Dictionary<string, Ty> MakePlains() {
         var map = new Dictionary<string, Ty>(StringComparer.Ordinal) { ["Host"] = Ty.Host };

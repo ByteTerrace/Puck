@@ -1,0 +1,8 @@
+// says N014 no edit
+module Door implements Way
+export const most: u32 = 4
+export fn opens(key: u32) -> bool { return key < most }
+export fn knocks(times: u32) -> bool { return times > 1 }
+interface Way {
+  fn opens(key: u32) -> bool
+}

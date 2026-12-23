@@ -55,17 +55,12 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     /// For <c>script ride(car: &amp;Car, ...)</c>, the struct of which each has a script of its own, held as a member of the script's name, and what the
     /// script calls it. Null for a script of the module.
     /// </summary>
-    public string? Of { get; } = Taken(syntax) is var (_, of, _) ? of : null;
-    public string? Each { get; } = Taken(syntax) is var (each, _, _) ? each : null;
+    public string? Of { get; } = syntax.ScriptOwner() is var (_, of, _) ? of : null;
+    public string? Each { get; } = syntax.ScriptOwner() is var (each, _, _) ? each : null;
     /// <summary>For <c>script graze(id: flock.Id, sheep: &amp;Sheep, ...)</c>, the parameter that is the name of the member. It names the one population that has the script.</summary>
-    public Syntax? Id { get; } = Taken(syntax) is var (_, _, id) ? id : null;
+    public Syntax? Id { get; } = syntax.ScriptOwner() is var (_, _, id) ? id : null;
     /// <summary>How many parameters say whose script it is. A start does not give them.</summary>
     public int Skips => Of is null ? 0 : Id is null ? 1 : 2;
-    internal static (string Name, string Of, Syntax? Id)? Taken(Syntax s) {
-        var all = s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Take(2).ToList() ?? [];
-        Syntax? id = all is [{ Nodes: [.., { Kind: SyntaxKind.NamedType } named] } first, _] && named.Token(TokenKind.Dot) is not null && first.Token(TokenKind.Name) is not null ? first : null;
-        return all.Skip(id is null ? 0 : 1).FirstOrDefault() is { Tree: not null } p && p.Token(TokenKind.Name) is { } n && p.Nodes is [.., { Kind: SyntaxKind.ReferenceType, Nodes: [var to] }] ? (p.TextOf(n), to.Text, id) : null;
-    }
     /// <summary>How many structs with this script the state holds.</summary>
     public long Many { get; set; } = 1;
     /// <summary>The populations of which a member holds the struct, and whether all structs with this script lie in one.</summary>
