@@ -57,7 +57,7 @@ public sealed partial class Checker {
         var said = x switch {
             { Kind: SyntaxKind.Name } => Find(x.Text)?.Type,
             { Kind: SyntaxKind.Select, Nodes: [var of] } when x.Token(TokenKind.Name) is { } name && !ModuleNamed(of) && Declaring(Before(of))?.Type is Ty.Record r && r.Find(x.TextOf(name)) is >= 0 and var i => r.Members[i].Type,
-            { Kind: SyntaxKind.Invoke } when where != Where.Shader && LedBy(x) is { Forms: [var only], Door: var door } && !only.Result.IsOpen && door?.FloatForm(NameOf(x.Nodes[0], 0)!) is null => only.Result,
+            { Kind: SyntaxKind.Invoke } when where != Where.Shader && LedBy(x) is { Forms: [var only], Door: var door } && !only.Result.IsOpen && door?.FloatForm(x.Nodes[0].Name()!) is null => only.Result,
             _ => null,
         };
         return Declaring(said) is not null ? said : Own(x);

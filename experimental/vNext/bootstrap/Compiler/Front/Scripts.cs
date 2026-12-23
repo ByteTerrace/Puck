@@ -275,7 +275,7 @@ public sealed partial class Checker {
                 return (null, InConstant(() => Bind(s, Ty.I64)) is Literal { Type.IsUnknown: false } known ? known.Range : null);
             }
             var type = s.Kind != SyntaxKind.Name ? null : scope.LastOrDefault(l => l.Name == s.Text && l.Loop < 0) is { } local ? local.Type()
-                : module.Syntax.Child(SyntaxKind.State)?.All(SyntaxKind.Field).Where(f => NameOf(f, 0) == s.Text && f.Nodes.Count > 0).Select(f => Stored(f.Nodes[0], field: true)).FirstOrDefault();
+                : module.Syntax.Child(SyntaxKind.State)?.All(SyntaxKind.Field).Where(f => f.Name() == s.Text && f.Nodes.Count > 0).Select(f => Stored(f.Nodes[0], field: true)).FirstOrDefault();
             return type is Ty.Plain { IsWhole: true } p ? (new Ty.Plain(p.Type), p.Domain) : (null, null);
         }
     }

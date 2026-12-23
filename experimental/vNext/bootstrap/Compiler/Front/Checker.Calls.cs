@@ -14,7 +14,7 @@ public sealed partial class Checker {
         if (call.Leads) list.Add(new Argument(null, call.Nodes[0].Nodes[0], call.Nodes[0].Nodes[0]));
         if (call.Kind == SyntaxKind.Group) list.AddRange(call.Nodes.Select(n => new Argument(null, n, n)));
         foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
-            list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? NameOf(a, 0) : null, a.Nodes[^1], a));
+            list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? a.Name() : null, a.Nodes[^1], a));
         }
         return list;
     }

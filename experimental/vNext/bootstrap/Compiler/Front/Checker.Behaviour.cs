@@ -32,7 +32,7 @@ public sealed partial class Checker {
             }, Stand(type.Span, "u32"));
             return Ty.Unknown;
         }
-        var takes = (s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Where(p => p.Nodes.Count > 0 && NameOf(p, 0) is not null).Select(p => (NameOf(p, 0)!, Plain(p.Nodes[^1], false))).ToArray();
+        var takes = (s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Where(p => p.Nodes.Count > 0 && p.Name() is not null).Select(p => (p.Name()!, Plain(p.Nodes[^1], false))).ToArray();
         var made = new Ty.Behaviour(takes, ResultNode(s) is { } r ? Plain(r, true) : Ty.None);
         foreach (var type in made.Takes.Select(t => t.Type).Append(made.Gives)) {
             Touch(type, s.Span, f);

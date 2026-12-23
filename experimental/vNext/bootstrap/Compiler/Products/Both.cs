@@ -60,7 +60,7 @@ static partial class Both {
             void Take(string name) {
                 if (!made.Modules.TryGetValue(name, out var m) || !ours.Add(name)) return;
                 using var tree = Front.Parse(m.Source!, new Diagnostics());
-                foreach (var import in Checker.ImportsOf(tree.Root.All(SyntaxKind.Module).First(n => Checker.NameOf(n, 1) == name))) Take(import.Name);
+                foreach (var import in Checker.ImportsOf(tree.Root.All(SyntaxKind.Module).First(n => n.Name(1) == name))) Take(import.Name);
             }
             foreach (var m in made.Modules.Values) {
                 if (named.Count > 0) {
@@ -116,7 +116,7 @@ static partial class Both {
     /// </summary>
     internal static Tree Only(Source source, string name) {
         var whole = Front.Parse(source, new Diagnostics());
-        var others = whole.Root.All(SyntaxKind.Module).Where(n => Checker.NameOf(n, 1) != name).Select(n => n.Span).ToArray();
+        var others = whole.Root.All(SyntaxKind.Module).Where(n => n.Name(1) != name).Select(n => n.Span).ToArray();
         if (others.Length == 0) return whole;
         var text = source.Text.ToCharArray();
         foreach (var span in others) for (var i = span.Start; i < span.End; i++) if (text[i] is not ('\n' or '\r')) text[i] = ' ';

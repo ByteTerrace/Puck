@@ -69,7 +69,7 @@ static class CheckedLaws {
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics));
         foreach (var source in sources) {
             using var tree = Front.Parse(source, new Diagnostics());
-            var name = Checker.NameOf(tree.Root.Nodes[0], 1)!;
+            var name = tree.Root.Nodes[0].Name(1)!;
             var (_, face, why, at, _, _) = Front.Checked(tree, [.. made.Modules.Values.Select(m => m.Interface).Where(i => i.Module != name)]);
             if (why is not null) throw new LawFailure($"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}: {why}");
             var wanted = made.Modules[name].Interface;

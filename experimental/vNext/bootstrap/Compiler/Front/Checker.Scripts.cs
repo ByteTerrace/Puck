@@ -1160,7 +1160,7 @@ public sealed partial class Checker {
             return false;
         }
         var name = s.TextOf(member);
-        return scripts.ContainsKey(name) || of.Kind == SyntaxKind.Name && module.Syntax.All(SyntaxKind.Input).Where(i => NameOf(i, 1) == of.Text).Select(i => OwnerOf(module.Syntax, i)?.Name).FirstOrDefault() is { } owner
+        return scripts.ContainsKey(name) || of.Kind == SyntaxKind.Name && module.Syntax.All(SyntaxKind.Input).Where(i => i.Name(1) == of.Text).Select(i => OwnerOf(module.Syntax, i)?.Name).FirstOrDefault() is { } owner
             && doors.To(owner)?.Type("State") is Ty.Record state && state.Find(name) is >= 0 and var i && ScriptSymbol.Is(state.Members[i].Type);
     }
 

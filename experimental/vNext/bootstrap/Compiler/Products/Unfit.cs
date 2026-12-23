@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 static class Unfit {
     /// <summary>Resolves a rejected layout path (<c>spec/layout.md §5</c>) to its owning module, declaration, syntax item, and prior types.</summary>
     static (ModuleSymbol Module, Syntax Holder, Syntax? Item, LType? Held, LType? Was)? Declared(string[] path, ModuleSymbol module, IReadOnlyDictionary<string, ModuleProduct> modules, StructType running) {
-        static string? Key(Syntax item) => Checker.NameOf(item, item.Kind == SyntaxKind.Retired ? 1 : 0);
+        static string? Key(Syntax item) => item.Name(item.Kind == SyntaxKind.Retired ? 1 : 0);
         if (module.Syntax.Child(SyntaxKind.State) is not { } holder) {
             return null;
         }
@@ -60,9 +60,9 @@ static class Unfit {
 
     /// <summary>Renames the declaration and its recorded local references.</summary>
     static IEnumerable<Edit> Another(ModuleSymbol module, Syntax holder, Syntax item) {
-        var (name, at) = (Checker.NameOf(item, 0)!, item.Token(TokenKind.Name)!.Value.Span);
+        var (name, at) = (item.Name()!, item.Token(TokenKind.Name)!.Value.Span);
         var of = holder.Kind == SyntaxKind.State ? "state" : holder.TextOf(holder.Declared!.Value);
-        var fresh = Free(name, holder.Nodes.SelectMany(n => n.Kind == item.Kind || n.Kind == SyntaxKind.Retired ? Names(n).Select(x => x.Text).Append(Checker.NameOf(n, 0)!) : []));
+        var fresh = Free(name, holder.Nodes.SelectMany(n => n.Kind == item.Kind || n.Kind == SyntaxKind.Retired ? Names(n).Select(x => x.Text).Append(n.Name()!) : []));
         return module.References.Where(r => r.Module.Length == 0 && r.Name == of && r.Member == name).Select(r => r.At).Prepend(at).Distinct().Select(a => new Edit(a, fresh));
     }
 
@@ -84,7 +84,7 @@ static class Unfit {
             diagnostics.Add(r.Code, world.Tree.Source, instance.Span, r.Text, new Edit(Span.At(instance.Syntax.Span.End), instance.Was.Count == 0 ? $" from {earlier}" : $", {earlier}"));
             return;
         }
-        if (r.Key == Scripts.Stops && symbol.Syntax.All(SyntaxKind.Script).Where(s => Checker.NameOf(s, 1) == path[1]).Select(s => (Syntax?)s).FirstOrDefault() is { } script) {
+        if (r.Key == Scripts.Stops && symbol.Syntax.All(SyntaxKind.Script).Where(s => s.Name(1) == path[1]).Select(s => (Syntax?)s).FirstOrDefault() is { } script) {
             var stop = $"{path[1]}.stop()";
             diagnostics.Add(r.Code, symbol.Source, script.Declared!.Value.Span, r.Text, symbol.Syntax.Child(SyntaxKind.Migrate)?.Child(SyntaxKind.Block) is { } migrate
                 ? new Edit(Span.At(migrate.Span.Start + 1), $" {stop}", Trust: Trust.Placeholder) : new Edit(Span.At(script.Span.End), $"\n\nmigrate {{ {stop} }}", Trust: Trust.Placeholder));
@@ -120,7 +120,7 @@ static class Unfit {
             }, Checker.SuggestMigration(symbol, running));
             return;
         }
-        if (at.Item is { } first && r.Key is { } lost && at.Holder.Nodes.Where(x => x.Kind == first.Kind && x != first && Checker.NameOf(x, 0) == lost).Select(x => (Syntax?)x).FirstOrDefault() is { } taken) {
+        if (at.Item is { } first && r.Key is { } lost && at.Holder.Nodes.Where(x => x.Kind == first.Kind && x != first && x.Name() == lost).Select(x => (Syntax?)x).FirstOrDefault() is { } taken) {
             diagnostics.Add(r.Code, at.Module.Source, taken.Token(TokenKind.Name)!.Value.Span, r.Text, [Earlier(first, lost), .. Another(at.Module, at.Holder, taken)]);
             return;
         }
@@ -128,7 +128,7 @@ static class Unfit {
             // Only a variant that the refusal names is certain. That a new one stands for the lost one is a guess, and saved values would turn into it.
             static IEnumerable<string> Before(Syntax v) => v.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? [];
             var names = at.Holder.All(SyntaxKind.EnumValue).ToList();
-            var fresh = names.Where(v => !had.Values.Any(o => o.Key == Checker.NameOf(v, 0) || Before(v).Contains(o.Key))).ToList();
+            var fresh = names.Where(v => !had.Values.Any(o => o.Key == v.Name() || Before(v).Contains(o.Key))).ToList();
             var heir = at.Item ?? (fresh.Count == 1 ? fresh[0] : names[0]);
             diagnostics.Add(r.Code, at.Module.Source, heir.Token(TokenKind.Name)!.Value.Span, r.Text,
                 new Edit(Span.At(heir.Span.End), $"{(Before(heir).Any() ? "," : " from")} {r.Key}", Trust: at.Item is null ? Trust.Suggestion : Trust.Fix));
@@ -150,7 +150,7 @@ static class Unfit {
             } else if (added.Count != 1) {
                 text = new($"Field `{name}` was removed but not retired") { Note = "Earlier saves hold its value. Retiring the field discards it.", Help = $"Write `retired {name}`, or add `from {name}` to the field that replaces it." };
             } else {
-                var heir = at.Holder.Nodes.First(n => n.Kind is SyntaxKind.Field or SyntaxKind.Member && Checker.NameOf(n, 0) == added[0].Key);
+                var heir = at.Holder.Nodes.First(n => n.Kind is SyntaxKind.Field or SyntaxKind.Member && n.Name() == added[0].Key);
                 diagnostics.Add(r.Code, at.Module.Source, heir.Token(TokenKind.Name)!.Value.Span, new($"Field `{added[0].Key}` is new while `{name}` was removed") {
                     Note = $"Earlier saves hold `{name}`, which has the same type.",
                     Help = $"Add `from {name}` if this is a rename; otherwise write `retired {name}`, which discards the value.",

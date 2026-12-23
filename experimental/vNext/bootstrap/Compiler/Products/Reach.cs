@@ -22,7 +22,7 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
 
     /// <summary>The names of values and functions in <paramref name="n"/>, also of a function in <c>x.f(...)</c>.</summary>
     internal static IEnumerable<string> Names(Syntax n) => Within(n).Select(n => n.Kind == SyntaxKind.Name ? n.Text
-        : n is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Select } callee, ..] } ? Checker.NameOf(callee, 0) : null).OfType<string>();
+        : n is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Select } callee, ..] } ? callee.Name() : null).OfType<string>();
 
     public static Reach Of(ModuleSymbol m) {
         string Own(string name) => $"{m.Name}.{Written(name)}";

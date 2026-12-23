@@ -287,7 +287,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         Syntax? Named(string name) => modules.TryGetValue(name, out var it) || interfaces.TryGetValue(name, out it) ? it : beyond.GetOrAdd(name, Unread);
         Syntax? Unread(string name) {
             if (Beyond(name) is not { } source) return null;
-            var top = Parse(source).Tree.Root.Nodes.Find(n => n.Kind is SyntaxKind.Module or SyntaxKind.Interface && Checker.NameOf(n, 1) == name);
+            var top = Parse(source).Tree.Root.Nodes.Find(n => n.Kind is SyntaxKind.Module or SyntaxKind.Interface && n.Name(1) == name);
             return top.Tree is null ? null : top;
         }
 

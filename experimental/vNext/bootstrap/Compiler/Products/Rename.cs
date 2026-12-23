@@ -127,7 +127,7 @@ public sealed partial class ReferencePages {
                 foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == n.Path[1] && u.Name.Use == Uses.Calls)) Named_(from, r.At, old, now);
                 foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == $"{n.Path[1]}.question" && u.Name.Member == old)) Edit(from.Syntax.Tree.Source, r.At, now);
                 // The key of a world has one name, in its head and in each function that it exports.
-                foreach (var top in tops.Where(t => t.Kind == SyntaxKind.World && Checker.NameOf(t, 3) == old)) {
+                foreach (var top in tops.Where(t => t.Kind == SyntaxKind.World && t.Name(3) == old)) {
                     var exported = Exported(top).Select(e => (Of(top, e.Nodes[0].Text), e.TextOf(e.Token(TokenKind.Name)!.Value))).ToHashSet();
                     if (!exported.Contains((n.Page.Name, n.Path[1])) || !Edit(top.Tree.Source, top.Token(TokenKind.Name, 3)!.Value.Span, now)) continue;
                     foreach (var other in Names(parameters: true).Where(x => x.Path.Length == 4 && x.Path[3] == old && exported.Contains((x.Page.Name, x.Path[1]))).ToList()) Renamed(other, now);
@@ -189,7 +189,7 @@ public sealed partial class ReferencePages {
         } else if (n.Item.Kind == SyntaxKind.Input) {
             // Update world and node argument bindings for the renamed input.
             foreach (var i in tops.SelectMany(t => t.All(SyntaxKind.Instance).Concat(t.All(SyntaxKind.NodeEntry).SelectMany(e => e.All(SyntaxKind.Instance))))) {
-                if (Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) != n.Page.Name) continue;
+                if (i.Name(i.Token(TokenKind.Colon) is null ? 0 : 1) != n.Page.Name) continue;
                 foreach (var a in i.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
                     if (a.Token(TokenKind.Name) is { } name && a.TextOf(name) == old) Edit(i.Tree.Source, name.Span, now);
                 }
@@ -222,7 +222,7 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>The modules that a loaded world plays.</summary>
-    HashSet<string> Stateful => tops.Where(t => t.Kind == SyntaxKind.World).SelectMany(w => w.All(SyntaxKind.Instance)).Select(i => Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1)!).ToHashSet(StringComparer.Ordinal);
+    HashSet<string> Stateful => tops.Where(t => t.Kind == SyntaxKind.World).SelectMany(w => w.All(SyntaxKind.Instance)).Select(i => i.Name(i.Token(TokenKind.Colon) is null ? 0 : 1)!).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>Estimates whether a field, member or variant belongs to state in a loaded world (<c>spec/layout.md §5</c>).</summary>
     bool Saved(Named n) {
