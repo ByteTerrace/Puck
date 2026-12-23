@@ -348,6 +348,16 @@ export fn signature_form(signature: [u8; signature_bytes]) -> SignatureForm {
   return if below(a = n_half, b = s) then .high_s else .valid
 }
 
+/// Puts `n - s` in the place of the second scalar `s` of [signature] if that exceeds half the order `n`. It then is
+/// genuine for the same message and key, and [signature_form] takes it.
+export fn lower(signature: &[u8; signature_bytes]) {
+  let s = stack([u64; limbs])
+  read(bytes = signature[number_bytes..signature_bytes], out = s)
+  if not below(a = n_half, b = s) { return }
+  let _ = subtract(a = n_words, b = s, out = s)
+  for i in 0..limbs { store(u64, &signature[number_bytes + i * size(u64)..], bswap(s[last - i])) }
+}
+
 /// Verifies a low-S P-384 signature of [message] with SHA-384. Returns `false` for an invalid key or signature.
 export fn verify(message: [u8], signature: [u8; signature_bytes], key: [u8; key_bytes]) -> bool {
   let q = stack(Point)
