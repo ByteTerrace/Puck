@@ -152,6 +152,7 @@ struct Env { tick: u64 world: ptr draws: [u8; 12] zero: u32 inputs: u32 rest: u3
 foreign puck {
   fn beat(self: ptr, env: ptr)
   fn decide(self: ptr, question: ptr, answer: ptr, asker: u32)
+  fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
 }
 
 /// Returns the upper-bound index memory size (in bytes) required for a valid plan of [length] bytes. Each list's index
@@ -1053,9 +1054,15 @@ export fn advance(p: &Plan, t: u64) {
   }
 }
 
-/// Keeps the answers of the scripts that returned in this tick, after all steps ran. [poll] asks the script whether it
-/// is still running, putting its result in the answer slot if it has one.
-export fn finish(p: &Plan, state: &[u8], poll: fn(call: ptr, self: ptr, answer: ptr, asker: u32) -> bool) {
+/// Keeps the answers of the scripts that returned in this tick, after all steps ran.
+export fn finish_tick(p: &Plan, state: &[u8]) {
+  p.finish(state = state, poll = (call, self, answer, asker) {
+    still(at = call, self = self, question = null, answer = answer, asker = asker)
+  })
+}
+
+// Poll a running script, putting its result in the answer slot if it has one.
+fn finish(p: &Plan, state: &[u8], poll: fn(call: ptr, self: ptr, answer: ptr, asker: u32) -> bool) {
   let answers = p.answers
   for i in 0..length(answers) {
     let one = &answers[i]
