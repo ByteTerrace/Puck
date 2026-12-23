@@ -79,6 +79,7 @@ import Passes
 import Shading
 import SnapshotReads
 import Pir
+import TellResults
 import Populated
 import Plays
 import Places
@@ -630,7 +631,7 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
     if Workings.open(&c, &w, &job) {
       function(&c, count, &to)
       // A table may fail on just one turn. Its parameters disappear when this temporary function is dropped.
-      if job.is_apart and c.why == .fault {
+      if c.why == .fault {
         c.forget(meanings)
         let first = c.retell()
         function(&c, count, &to)
@@ -887,7 +888,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
   if c.telling { return }
-  if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
+  if gives.count > 0 and not c.dead and not is_value { TellResults.result(&c, own.node) }
   if not c.goes_on() { return }
   if own.stage == .fragment { Passes.discard_if_set(&c) }
   let params = Checking.args_of(&c, 0, end)

@@ -31,6 +31,7 @@ import Natives
 import Numbers
 import Peopled
 import Pir
+import TellResults
 import Places
 import Plays
 import Records
@@ -498,7 +499,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     // Behind a `wait` a script goes on later.
     if c.dead and c.is_script { return }
     if c.dead {
-      c.stop(.statements_that_nothing_gets_to, at)
+      TellResults.unreachable(&c, at)
       return
     }
     if c.is_script {
@@ -704,7 +705,7 @@ positional fn behind(
   let two = begin(&c)
   c.learned.narrow(&c.draft, check.ask, false)
   otherwise(&c, own.node)
-  if not c.dead { c.stop(.block_that_leaves, own.node) }
+  if not c.dead { TellResults.otherwise(&c, own.node) }
   let no = finish(&c, two, merged)
   meet(&c, check.ask, merged, yes, no, .learnt)
   c.merged.count = min(c.merged.count, merged.at)
@@ -837,7 +838,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     flag(&c, returns)
   } else if kind == .Break or kind == .Continue {
     let own = c.functions.get(c.function) else { return Rest() }
-    if not is_inner(&c, own.node, node) { c.stop(.loop_around_this, node) }
+    if not is_inner(&c, own.node, node) { TellResults.loop(&c, node) }
     Turns.note(&c)
     flag(&c, if kind == .Break then breaks else continues)
   } else if kind == .For {
@@ -894,7 +895,7 @@ positional fn claim(c: &Checking.Checking, node: u32) {
   let said = c.first(node)
   let line = c.number(.u32, Reports.line(&c, node), c.draft.here())
   if said == nowhere {
-    if c.test.elses == 0 and c.test.sort != .workload { c.stop(.condition_behind_the_return_of_a_test, node) }
+    if c.test.elses == 0 and c.test.sort != .workload { TellResults.condition(&c, node) }
     leave(&c, line)
     return
   }
@@ -1005,7 +1006,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   let is_typed = c.kind(first) != .Missing and Expressions.is_type(c.kind(first))
   let is_crowd = Peopled.is_crowd(&c, node)
   if first == nowhere or (is_typed and first == last and not is_crowd) {
-    c.stop(.variable_without_a_value, node)
+    if first == nowhere { TellResults.binding(&c, node) } else { c.stop(.variable_without_a_value, node) }
     return
   }
   let name = c.name(c.word(node, 1))
@@ -2040,7 +2041,7 @@ export positional fn script(c: &Checking.Checking, node: u32) {
       goes_on(&c, block, g) else { c.stop(.deep_statements, node) }
     }
     if c.goes_on() and not c.dead {
-      if own.gives.type != 0 { c.stop(.result_at_each_end, node) }
+      if own.gives.type != 0 { TellResults.result(&c, node) }
       let guard = enter(&c, nothing)
       stand(&c, c.number(.u64, 0, c.draft.here()), Scripts.idle, Checking.Found(), Checking.Found())
       leave_it(&c, guard)
@@ -2061,7 +2062,7 @@ positional fn is_reached(c: &Checking.Checking, node: u32) {
   var at = c.first(node)
   while at != nowhere bound nowhere {
     let is_so = c.reached[wrap(at - from)] else false
-    if was and not is_so { c.stop(.statements_that_nothing_gets_to, at) }
+    if was and not is_so { TellResults.unreachable(&c, at) }
     was = is_so
     at = c.after(node, at)
   }
@@ -2256,7 +2257,7 @@ positional fn kept_at(c: &Checking.Checking, stand: Checking.Stand, type: u32, o
   for k in 0..stand.kept.count {
     let keep = c.stays.get(wrap(stand.kept.at + k)) else { break }
     let one = c.scopes.get(keep.scoped) else { break }
-    if one.type == 0 { c.stop(.type_of_a_variable_that_is_kept, one.node) }
+    if one.type == 0 { TellResults.wait_type(&c, one.node, stand.node) }
     if not c.goes_on() { return Checking.Found() }
     let to = Records.said(&c, one.type)
     let own = c.meaning(if one.sort == .end then Stands.end_of(&c, one.node) else one.name)
@@ -2269,7 +2270,7 @@ positional fn kept_at(c: &Checking.Checking, stand: Checking.Stand, type: u32, o
           else c.number(to.kind, max(to.limits.low, min(0, to.limits.high)), c.draft.here())
     } else if one.sort != .tick or c.names.text(one.name) != Stands.wakes {
       found = Expressions.local_named(&c, own.at, c.draft.here())
-      if to.kind != .none and found.kind != to.kind { c.stop(.type_of_a_variable_that_is_kept, one.node) }
+      if to.kind != .none and found.kind != to.kind { TellResults.wait_type(&c, one.node, stand.node) }
       found = if to.kind != .none then Numbers.placed(&c, found, to, one.node)
           else Records.placed(&c, found, one.type, one.node)
     }
@@ -2513,7 +2514,7 @@ positional fn turns(c: &Checking.Checking, node: u32, g: Goes) {
   if is_for {
     let kept = c.locals.get(counter.at) else Checking.Local()
     if counter.means != .local {
-      c.stop(.type_of_a_variable_that_is_kept, node)
+      TellResults.wait_type(&c, node, nowhere)
       return
     }
     type = Records.said(&c, c.plain(c.row(kept.type).is.kind))

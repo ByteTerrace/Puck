@@ -13,6 +13,8 @@ import Opens
 import Pir
 import Places
 import Records
+import TellInvariants
+import TellResults
 import Types
 import Views
 
@@ -111,7 +113,7 @@ export positional fn prove(c: &Checking.Checking, whole: Checking.Found, node: u
     let b = number(&c, whole, one.high, one.lane)
     if a.gives != .nothing and b.gives != .nothing and Places.is_inside(&c, a, one.gap, b) { continue }
     if not Claims.put(&c, a, one.gap, b) {
-      c.stop(.what_a_struct_says_of_its_members, node)
+      TellInvariants.relation(&c, node, whole.type, one)
       return
     }
   }
@@ -158,7 +160,7 @@ export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u3
       }
     }
     if not Places.is_inside(&c, sides[0], one.gap, sides[1]) {
-      c.stop(.what_a_struct_says_of_its_members, node)
+      TellInvariants.relation(&c, node, own.type, one)
       return
     }
   }
@@ -205,4 +207,40 @@ export positional fn tell(c: &Checking.Checking, whole: Checking.Found) {
     let one = at(&c, whole.type, nth)
     Claims.tie(&c, number(&c, whole, one.low, one.lane), one.gap, number(&c, whole, one.high, one.lane), nowhere)
   }
+}
+
+// Only a failed initialization needs to find the particular claim inside a nested record or a zero variant.
+export positional fn start_fault(c: &Checking.Checking, node: u32, type: u32) {
+  let declaration = c.kind(node) == .Fact
+  if not (if declaration then c.final_fault(node) else c.fault(node)) { return }
+  if not (explain(&c, node, type, 0) else false) { TellResults.stack_type(&c, node) }
+}
+
+positional fn explain(c: &Checking.Checking, node: u32, type: u32, tag: u32) -> bool depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  let is = row.is
+  if tag != 0 and row.traits & .has_zero != .none { return false }
+  if tag == 0 and row.traits & .can_start != .none { return false }
+  if is.form == .array { return explain(&c, node, is.of, tag) else false }
+  if is.form == .choice {
+    for one in c.variants(type) {
+      if one.type != 0 and Views.is_zero(of = c.text(one.number)) {
+        return explain(&c, node, one.type, type) else false
+      }
+    }
+  }
+  if is.form != .record { return false }
+  let parts = c.members(type)
+  for nth in 0..count(&c, type) {
+    let one = at(&c, type, nth)
+    let fails = if tag != 0 then one.gap > 0 else first(&c, parts, one.low) + one.gap > first(&c, parts, one.high)
+    if fails {
+      TellInvariants.begins(&c, node, type, one, tag)
+      return true
+    }
+  }
+  for part in parts {
+    if part.start == 0 and (explain(&c, node, part.type, tag) else false) { return true }
+  }
+  return false
 }

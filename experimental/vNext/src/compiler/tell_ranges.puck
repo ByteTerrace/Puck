@@ -237,6 +237,7 @@ export positional fn ticks(c: &Checking.Checking, node: u32, most: i256, rate: i
 
 // The enclosing syntax, needed only to extend an edit beyond the offending index.
 export positional fn parent(c: &Checking.Checking, node: u32) -> u32 {
+  if node == Pir.nowhere { return Pir.nowhere }
   var n = node
   while n > 0 bound Pir.nowhere {
     n -= 1

@@ -41,6 +41,7 @@ import Numbers
 import Opens
 import Peopled
 import Pir
+import TellResults
 import TellMath
 import Places
 import Reals
@@ -429,7 +430,7 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   if found.gives == .fraction and found.plan != 0 { found = Fixed.kept(&c, found, value) }
   if found.gives == .value { return never(&c, .worked_out_constants, value) }
   if c.row(found.type).traits & .holds_address != .none {
-    return never(&c, .constant_without_addresses, value)
+    return TellResults.constant(&c, value, false)
   }
   found.fresh = true
   if c.count(it.node) > 1 { found.is_formula = false }
@@ -737,7 +738,7 @@ export positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u3
   let found = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32))
   let number = found.range.low
   if (found.gives != .whole and found.gives != .number) or found.digits != 0 or number < 1 or number > most {
-    c.stop(.lengths_of_another_kind, node)
+    TellResults.count(&c, node, most, false)
     return 1
   }
   return u32(number)
@@ -3636,7 +3637,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   if not c.goes_on() { return Checking.Found() }
   if with != 0 and c.in_constant() { return never(&c, .constant_without_open_types, node) }
   if c.in_constant() and not is_constant(&c, to.gives.type) {
-    return never(&c, .constant_that_a_call_can_give, node)
+    return TellResults.constant(&c, node, false)
   }
   if is_measured and c.test.sort == .workload { return sampled(&c, at, x, with, node) }
   let own = c.functions.get(c.function) else Checking.Function(outside = "")
@@ -5025,6 +5026,7 @@ positional fn nested_initial(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let row = c.row(type)
   if row.is.facts != 0 or row.traits & (.open | .holds_view) != .none {
+    if row.is.marks & .fails != .none and c.count(c.part(node, 1)) == 0 { Tied.start_fault(&c, node, type) }
     return never(&c, .values_in_memory, node)
   }
   let members = c.members(type)
@@ -5169,7 +5171,7 @@ positional fn asking_type(c: &Checking.Checking, node: u32) -> u32 {
 // `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.
 positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
   if c.count(c.part(node, 1)) != 1 { return never(&c, .one_thing_to_make_room_for, node) }
-  if c.in_constant() { return never(&c, .constant_without_addresses, node) }
+  if c.in_constant() { return TellResults.constant(&c, node, false) }
   if c.kind(first) == .List and c.count(first) > 0 {
     // `[T]` alone is a type that does not say how many.
     let named = type_in(&c, first) else 0
@@ -5262,7 +5264,7 @@ positional fn begun_state(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn roomy(c: &Checking.Checking, count: Checking.Found, type: u32, node: u32) -> Checking.Found {
   let size = Records.stride(&c, type)
   let limits = c.range(count)
-  if limits.high > (1 << 20) / max(size, 1) { return never(&c, .lengths_of_another_kind, node) }
+  if limits.high > (1 << 20) / max(size, 1) { return TellResults.room_for(&c, node, (1 << 20) / max(size, 1)) }
   if c.row(type).traits & .begins_apart != .none { c.stop(.lengths_of_another_kind, node) }
   if not c.goes_on() or not starts(&c, type, node) { return Checking.Found() }
   let own = Optionals.stored(&c, count)
@@ -5368,7 +5370,7 @@ positional fn is_state(c: &Checking.Checking, node: u32, type: u32) -> bool {
 positional fn starts(c: &Checking.Checking, type: u32, node: u32) -> bool {
   let traits = c.row(type).traits
   if traits & .can_start != .none or traits & (.begins_apart | .has_zero) == .has_zero { return true }
-  c.stop(.stack_of_begun_values, node)
+  Tied.start_fault(&c, node, type)
   return false
 }
 
