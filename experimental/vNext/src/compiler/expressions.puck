@@ -526,7 +526,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     c.stop(.types_with_a_name, node)
     return Checking.Said()
   }
-  let is_real = of.kind == .float32 and not ranged and of.lanes == 1
+  let is_real = of.kind == .float32 and not ranged
   let is_number = of.kind.is_integer() or of.kind.is_fixed() or of.kind == .bool or is_real
   if not is_number and (of.kind != .ptr or ranged) { c.stop(.floats, node) }
   var own = Types.Type(form = .plain, kind = of.kind, lanes = of.lanes)
@@ -879,7 +879,7 @@ positional fn filled(c: &Checking.Checking, type: Pir.Type, node: u32) -> Checki
   if c.count(all) != 1 or c.tree.own_token(c.part(all, 0)) != none {
     return never(&c, .as_many_values_as_it_takes, node)
   }
-  if type.kind.is_float() or type.kind == .bool { return never(&c, .vectors, node) }
+  if type.kind == .bool { return never(&c, .vectors, node) }
   let of = Records.said(&c, c.plain(type.kind))
   let found = expression(&c, argument(&c, node, 0), Checking.Want(type = of.type, kind = of.kind))
   var one = Numbers.placed(&c, found, of, node)
@@ -2743,7 +2743,7 @@ positional fn given_type(c: &Checking.Checking, node: u32) -> u32 depth Checking
   let kind = c.kind(node)
   if own == 0 and kind == .Name and c.is_unsaid(c.name(c.word(node, 0))) {
     let vector = Versions.vector(&c, c.word(node, 0))
-    return if vector.lanes == 1 or vector.kind.is_float() then 0 else c.plain_of(vector)
+    return if vector.lanes == 1 then 0 else c.plain_of(vector)
   }
   if own != 0 and (kind == .Name or kind == .Select) and Opens.is_open(&c, own) and c.row(own).is.form != .open {
     c.stop(.type_for_each_that_is_left_open, node)

@@ -2,10 +2,12 @@
 /// Its bindings belong to that function in PIR (spec/pir.md §5).
 module Passes
 import Checking
+import Expressions
 import Grammar
 import Pir
 import Records
 import Texts
+import Types
 
 const nowhere: u32 = Pir.nowhere
 
@@ -23,7 +25,7 @@ positional fn stage(c: &Checking.Checking, pass_node: u32, node: u32, which: Pir
     node = node,
     effect = .gpu,
     stage = which,
-    of_pass = pass_node,
+    of_pass = c.graphics.count,
     outside = "",
   )
   c.kept.push(&c.functions, own)
@@ -41,26 +43,163 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
   }
   stage(&c, node, v, .vertex)
   stage(&c, node, f, .fragment)
+  c.kept.push(&c.graphics, Checking.Graphics(node = node))
 }
 
-/// Checks what one stage takes and gives.
-export positional fn signature(c: &Checking.Checking, own: &Checking.Function) {
-  let node = own.node
-  if own.stage != .fragment or c.count(node) != 1 or c.word(node, 2) != "color0" {
-    c.stop(.shaders, node)
+// A keyword of the item itself, skipping parameters and expressions.
+positional fn keyword(c: &Checking.Checking, node: u32, nth: u32) -> [u8] {
+  let at = c.tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
+  return c.tree.tokens.text(at)
+}
+
+positional fn word(c: &Checking.Checking, node: u32) -> [u8] {
+  let one = c.tree.node(node)
+  return if one.end == one.first + 1 then c.word(node, 0) else ""
+}
+
+// Draw counts fit u32. A vertex or instance index in the shader is an i32 (Checker.Statements.cs, Pass).
+positional fn count(c: &Checking.Checking, node: u32) -> u32 {
+  let n = Expressions.expression(&c, node, Checking.Want(type = c.plain(.i64), kind = .i64))
+  let integer = n.gives == .whole or (n.gives == .number and n.kind.is_integer())
+  if not integer or n.digits != 0 or n.range.low < 1 or n.range.low > greatest(u32) {
+    c.stop(.draw_count, node)
+    return 1
+  }
+  return min(u32(n.range.low), u32(greatest(i32)))
+}
+
+positional fn settings(c: &Checking.Checking, drawing: &Checking.Graphics, first: bool, colour: Checking.Said) {
+  let args = c.child(drawing.node, .Arguments)
+  let screen = c.first(args)
+  if screen == nowhere or c.own(screen) != "" or word(&c, c.first(screen)) != "screen" {
+    c.stop(.screen_options, args)
     return
   }
-  let body = c.child(node, .Block)
-  for k in body..max(body, c.tree.node(body).next) {
-    let kind = c.kind(k)
-    if kind != .Block and kind != .Value and kind != .Number and kind != .Group { c.stop(.shaders, k) }
+  var at = c.after(args, screen)
+  while at != nowhere and c.goes_on() bound nowhere {
+    let name = c.own(at)
+    let value = c.first(at)
+    let option = word(&c, value)
+    if name == "" and option == "depth" {
+      drawing.depth = true
+    } else if name == "blend" and (option == "over" or option == "add") {
+      drawing.blend = if option == "over" then .over else .add
+    } else if name == "clear" and first {
+      let found = Expressions.fitted(&c, value, colour)
+      if not c.goes_on() { return }
+      drawing.clear = Records.constant(&c, found)
+      if drawing.clear == 0 { c.stop(.screen_options, value) }
+    } else {
+      c.stop(.screen_options, at)
+    }
+    at = c.after(args, at)
   }
-  own.gives = Records.said(&c, c.plain_of(Pir.vector(kind = .float32, lanes = 4)))
+  let draw = c.child(drawing.node, .Draw)
+  drawing.vertices = count(&c, c.first(draw))
+  let instances = c.part(draw, 1)
+  if instances != nowhere {
+    if keyword(&c, draw, 1) != "instances" { c.stop(.draw_count, draw) }
+    drawing.instances = count(&c, instances)
+  }
 }
 
-/// Gives the function its stage and its result binding.
-export positional fn bind(c: &Checking.Checking, which: Pir.Stage, row: &Pir.Function) {
+// The two index inputs have the same representation but generally different bounds.
+positional fn index(c: &Checking.Checking, node: u32, drawing: &Checking.Graphics) -> Checking.Said {
+  let name = word(&c, c.first(node))
+  if name != "vertex_index" and name != "instance_index" { c.stop(.stage_binding, node) }
+  let n = if name == "vertex_index" then drawing.vertices else drawing.instances
+  return Records.said(&c, c.entered(Types.Type(form = .plain, kind = .i32, lanes = 1, low = c.limit(0), high = c.limit(sat(n - 1)))))
+}
+
+positional fn passed(c: &Checking.Checking, node: u32) -> Checking.Said {
+  let type = Expressions.said(&c, c.first(node))
+  let row = c.row(type.type).is
+  if row.form != .plain or (row.kind != .float32 and row.kind != .i32 and row.kind != .u32) {
+    c.stop(.matching_stages, node)
+  }
+  return type
+}
+
+// Each extra output becomes one member behind the position. The ordinary tuple checker then checks every return.
+positional fn outputs(c: &Checking.Checking, node: u32, position: Checking.Said) -> Checking.Said {
+  let first = c.child(node, .Parameter)
+  if first == nowhere { return position }
+  let parts: &[Types.Part] = c.kept.zeros(sat(c.count(node) - 1))
+  if let one = &parts[0] { one = Types.Part(name = c.run("position"), type = position.type) }
+  var at = first
+  for nth in 1..max(1, length(parts)) {
+    let type = passed(&c, at)
+    parts[nth] = Types.Part(name = c.run(c.word(at, 0)), type = type.type)
+    at = c.after(node, at)
+  }
+  let types = &c.types[0] else { return Checking.Said() }
+  return Checking.Said(type = c.entered(Types.Type(
+    form = .record,
+    marks = .positional,
+    name = c.run("a vertex's values"),
+    home = c.run(""),
+    parts = types.enter_parts(parts),
+  )))
+}
+
+/// Checks both stages in order. A fragment can omit trailing outputs of the vertex stage.
+export positional fn signature(c: &Checking.Checking, own: &Checking.Function, at: u32) {
+  let node = own.node
+  let drawing = &c.graphics.items[own.of_pass] else { c.no_room() return }
+  let vertex = own.stage == .vertex
+  var given: u32 = 0
+  let four = Records.said(&c, c.plain_of(Pir.vector(kind = .float32, lanes = 4)))
+  if vertex {
+    settings(&c, &drawing, own.of_pass == 0, four)
+    if keyword(&c, node, 1) != "position" { c.stop(.stage_binding, node) }
+    if not c.goes_on() { return }
+    own.gives = outputs(&c, node, four)
+  } else {
+    let before = c.functions.get(sat(at - 1)) else { c.no_room() return }
+    if before.is_unsaid { c.stop(.matching_stages, node) return }
+    given = before.gives.type
+    if keyword(&c, node, 1) != "color0" { c.stop(.stage_binding, node) }
+    let second = keyword(&c, node, 2)
+    if second != "" {
+      if second != "position" or not drawing.depth { c.stop(.stage_binding, node) }
+      c.stop(.depth_output, node)
+    }
+    own.gives = four
+  }
+  own.params.at = c.params.count
+  let params = c.child(node, .Parameters)
+  var p = c.first(params)
+  while p != nowhere and c.goes_on() bound nowhere {
+    let name = c.word(p, 0)
+    let type = if vertex then index(&c, p, &drawing) else passed(&c, p)
+    if not vertex {
+      let out = c.members(given)[sat(own.params.count + 1)] else { c.stop(.matching_stages, p) return }
+      if c.text(out.name) != name or out.type != type.type { c.stop(.matching_stages, p) }
+    }
+    c.kept.push(&c.params, Checking.Param(name = c.name(name), type = type))
+    own.params.count = sat(c.params.count - own.params.at)
+    p = c.after(params, p)
+  }
+}
+
+positional fn location(c: &Checking.Checking, nth: u32) -> Pir.Binding {
+  return Pir.Binding(name = c.symbol(c.name("location")), number = nth, numbered = true)
+}
+
+/// Gives the function its stage and bindings, in the order its parameters and results were declared.
+export positional fn bind(c: &Checking.Checking, which: Pir.Stage, node: u32, row: &Pir.Function) {
   row.stage = which
-  let out = &c.module.outcomes.items[row.gives.at] else { c.no_room() return }
-  out.binding = Pir.Binding(name = c.symbol(c.name("location")), numbered = true)
+  let params = c.child(node, .Parameters)
+  var p = c.first(params)
+  for nth in 0..row.params.count {
+    let param = &c.module.params.items[wrap(row.params.at + nth)] else { c.no_room() return }
+    param.binding = if which == .fragment then location(&c, nth)
+        else Pir.Binding(name = c.symbol(c.name(word(&c, c.first(p)))))
+    p = c.after(params, p)
+  }
+  for nth in 0..row.gives.count {
+    let out = &c.module.outcomes.items[wrap(row.gives.at + nth)] else { c.no_room() return }
+    out.binding = if which == .fragment then location(&c, nth)
+        else if nth == 0 then Pir.Binding(name = c.symbol(c.name("position"))) else location(&c, sat(nth - 1))
+  }
 }

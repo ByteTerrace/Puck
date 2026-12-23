@@ -306,6 +306,18 @@ export struct Block {
 /// A function that a block of the function [of] became.
 export struct Made { of: u32 row: Pir.Function }
 
+/// The settings shared by both stages. The clear colour is a run of four constant lanes.
+export struct Graphics {
+  node: u32
+  vertices: u32 = 1
+  instances: u32 = 1
+  clear: u32 = 0
+  depth: bool = false
+  blend: Blend = .none
+}
+
+export enum Blend: u8 { none = 0 over = 1 add = 2 }
+
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
@@ -321,7 +333,7 @@ export struct Function {
   is_unsaid: bool = false  /// or something stopped the checker there.
   effect: Pir.Effect = .pure
   stage: Pir.Stage = .none
-  of_pass: u32 = nowhere        /// The pass whose vertex or fragment stage this is.
+  of_pass: u32 = nowhere        /// In [Checking.graphics].
   inbound: Pir.Convention = .puck  /// How it is called. Only foreign code calls those of another language.
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
@@ -521,6 +533,7 @@ export struct Checking {
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
   functions: Lists.List(Function)
+  graphics: Lists.List(Graphics)
   severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
   versions: Lists.List(Version)

@@ -213,6 +213,13 @@ export enum Reason: u16 {
   set_of_flags = 151
   shaders = 152
   graphics_items = 314
+  screen_options = 315
+  draw_count = 316
+  stage_binding = 317
+  matching_stages = 318
+  on_gpu = 319
+  depth_output = 320
+  snapshot_layout = 321
   signed_number = 153
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
@@ -536,6 +543,13 @@ const rows: [Row] = [
   (.set_of_flags, "not proved: a set of flags", true),
   (.shaders, "shaders", false),
   (.graphics_items, "not proved: one vertex, fragment and draw in a graphics pass", true),
+  (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
+  (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
+  (.stage_binding, "not proved: vertex and instance indices, vertex position and fragment colour", true),
+  (.matching_stages, "not proved: fragment inputs matching the vertex outputs in order, name and type", true),
+  (.on_gpu, "not proved: code a shader can run", true),
+  (.depth_output, "a fragment that returns a position for depth", false),
+  (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
   (.signed_number, "not proved: a signed number", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),

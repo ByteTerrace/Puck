@@ -1,0 +1,8 @@
+module varying
+pass tint: graphics(screen, depth, clear = (0.125, 0, 0, 1), blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    ((0, 0, 0, 1), (float32(i), 0.5, float32(n)))
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = 2
+}

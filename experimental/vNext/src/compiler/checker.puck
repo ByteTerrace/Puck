@@ -609,7 +609,7 @@ positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
-  if own.stage != .none { Passes.signature(&c, &own) return }
+  if own.stage != .none { Passes.signature(&c, &own, at) return }
   let meanings = c.meanings.count
   Versions.again(&c, at)
   own.opens = Opens.declare(&c, own.node)
@@ -685,7 +685,7 @@ positional fn play(c: &Checking.Checking, node: u32) {
   if c.kind(node) == .Tick {
     // Scripts go on in it, and it hands over what the passes show.
     if c.child(c.child(0, .Module), .Script) != nowhere { c.stop(.what_scripts_go_on_in, node) }
-    if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.shaders, node) }
+    if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.snapshot_layout, node) }
   }
   let bare = Records.said(&c, c.plain(.ptr))
   let lent = Types.Type(form = .reference, of = c.state)
@@ -911,7 +911,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
     for _ in 0..Limbs.count(one.kind) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
   }
   row.gives.count = sat(m.outcomes.count - row.gives.at)
-  if own.stage != .none { Passes.bind(&c, own.stage, &row) }
+  if own.stage != .none { Passes.bind(&c, own.stage, own.node, &row) }
   let spare = stack(Handed.Spare(fillers = [], distances = []))
   if c.blocks.count > 0 {
     Handed.spare(&c, &spare)
@@ -952,6 +952,10 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     let row = &c.module.functions.items[k] else { break }
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
+    if own.stage != .none and (own.effect != .gpu or own.outside != "") {
+      c.stop(.on_gpu, own.node)
+      let _ = c.is_done(own.name, false)
+    }
     // Every machine has to come to the same state.
     if is_played(&c, own) and u8(own.effect) & ~u8(Pir.Effect.sim) != 0 {
       c.stop(.code_that_a_world_can_run, own.node)
