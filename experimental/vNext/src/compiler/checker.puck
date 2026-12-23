@@ -654,12 +654,23 @@ positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Ed
   if own.is_unsaid { return }
   let meanings = c.meanings.count
   // Which functions call each other is only known behind the constants, so what counts its calls does not run here.
+  let made = c.made.count
   if own.counts or own.total > 0 { c.stop(.worked_out_constants, own.node) } else { function(&c, at, &to) }
+  stand(&c, made)
+  c.made.count = min(c.made.count, made)
   Workings.wrote(&c, &w, at)
   c.forget(meanings)
   let _ = c.functions.set(index = at, item = own)
   c.function = nowhere
   c.chosen = nowhere
+}
+
+// Puts the blocks that were handed over since there were [made] behind all functions, where a run finds them.
+positional fn stand(c: &Checking.Checking, made: u32) {
+  if not c.goes_on() { return }
+  for k in made..max(made, c.made.count) {
+    if let one = c.made.get(k) { c.kept.push(&c.module.functions, one.row) }
+  }
 }
 
 // Has the constant [at] be what its code gives.
@@ -687,11 +698,7 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
       c.forget(meanings)
       c.functions.count = min(c.functions.count, count)
       c.function = nowhere
-      if c.goes_on() {
-        for k in made..max(made, c.made.count) {
-          if let one = c.made.get(k) { c.kept.push(&c.module.functions, one.row) }
-        }
-      }
+      stand(&c, made)
       Workings.run(&c, &w, &job, functions)
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
       c.module.functions.count = min(c.module.functions.count, functions)
