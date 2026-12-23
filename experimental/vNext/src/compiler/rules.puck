@@ -660,7 +660,8 @@ fn worked(op: Pir.Op, a: i128, b: i128) -> i128? {
   }
   if op == .shift_left {
     if b < 0 or b > 126 { return none }
-    value = a << b else { return none }
+    value = a << b
+    if value >> b != a { return none }
   }
   if op == .least { value = min(a, b) }
   if op == .greatest { value = max(a, b) }

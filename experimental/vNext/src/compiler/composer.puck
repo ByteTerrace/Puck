@@ -226,7 +226,7 @@ positional fn written(w: &Work, p: &Pens.Pen) -> [u8] {
 
 positional fn digest(w: &Work, text: [u8]) -> [u8] {
   let all: &[u8] = w.zeros(Pens.digest_bytes)
-  if let out = &all[0..Pens.digest_bytes] { Sha256.hash_in_software(data = text, out = out) }
+  if let out = &all[0..Pens.digest_bytes] { Sha256.hash_software(data = text, out = out) }
   return all
 }
 
@@ -1278,7 +1278,7 @@ positional fn running(w: &Work, plan: &Blueprints.Plan) -> u64 {
 // The bytes of the arena of a plan, of the state after the last tick with its digests, and of what readers may still
 // look at.
 positional fn resting(plan: &Blueprints.Plan) -> u64 {
-  let state = 2 * u64(plan.arena) + Fingerprints.pages(bytes = plan.arena) * page_digest
+  let state = 2 * u64(plan.arena) + Fingerprints.page_count(bytes = plan.arena) * page_digest
   return sat(state + PresentSlots.region_bytes(count = plan.present))
 }
 

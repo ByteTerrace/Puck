@@ -1,0 +1,4 @@
+module Desk
+struct Visit { at: u32 }
+// says A003 placeholder
+state { visits: [Visit; 3] last: Visit }

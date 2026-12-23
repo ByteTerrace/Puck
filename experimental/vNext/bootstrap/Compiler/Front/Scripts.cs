@@ -61,7 +61,7 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     public Syntax? Id { get; } = Taken(syntax) is var (_, _, id) ? id : null;
     /// <summary>How many parameters say whose script it is. A start does not give them.</summary>
     public int Skips => Of is null ? 0 : Id is null ? 1 : 2;
-    static (string Name, string Of, Syntax? Id)? Taken(Syntax s) {
+    internal static (string Name, string Of, Syntax? Id)? Taken(Syntax s) {
         var all = s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Take(2).ToList() ?? [];
         Syntax? id = all is [{ Nodes: [.., { Kind: SyntaxKind.NamedType } named] } first, _] && named.Token(TokenKind.Dot) is not null && first.Token(TokenKind.Name) is not null ? first : null;
         return all.Skip(id is null ? 0 : 1).FirstOrDefault() is { Tree: not null } p && p.Token(TokenKind.Name) is { } n && p.Nodes is [.., { Kind: SyntaxKind.ReferenceType, Nodes: [var to] }] ? (p.TextOf(n), to.Text, id) : null;

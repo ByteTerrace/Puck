@@ -489,9 +489,9 @@ export fn layout_value(of: &Value) -> i64 {
   return 0
 }
 
-/// Writes the fingerprint of [arena] at tick [t] to [out] ([Fingerprints.state]).
+/// Writes the fingerprint of [arena] at tick [t] to [out] ([Fingerprints.of_state]).
 export fn fingerprint(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out: &[u8; 16]) {
-  Fingerprints.state(world = world, t = t, simulation = simulation, arena = arena, out = &out)
+  Fingerprints.of_state(world = world, t = t, simulation = simulation, arena = arena, out = &out)
 }
 
 /// Machine code from [at] to [end], and room for its instructions.

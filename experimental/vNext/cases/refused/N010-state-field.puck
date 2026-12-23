@@ -1,0 +1,4 @@
+module Desk
+state { asked: u32 = 0 }
+// says N010 placeholder
+fn ask(own: &State) { own.answered = 1 }

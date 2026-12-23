@@ -1,0 +1,5 @@
+module Desk
+state { names: [u8; 4] at: u32 = 0 }
+fn move(own: &State) { own.at = 9 }
+// says R011 placeholder
+tick { if at < 4 { move(own = &state) names[at] = 1 } }

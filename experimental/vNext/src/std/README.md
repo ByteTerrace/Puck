@@ -9,7 +9,7 @@ supplies system function addresses to [Pages](memory/pages.puck).
 Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
-Use [P384](hashing/p384.puck) only on public data. Its operations take variable time.
+Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
 Which of two neighbours to take:
 
@@ -17,10 +17,9 @@ Which of two neighbours to take:
   [Bytes](memory/bytes.puck) is for `raw` code that has addresses and no lengths.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
-- `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh3](hashing/xxh3.puck) to tell data apart in files
-  and states, and [Sha256](hashing/sha256.puck) where someone could gain by two that are alike.
-  [Lattices](hashing/lattices.puck) gives a number for a place, [Trials](hashing/trials.puck) the numbers of a test,
-  and [ElfHashes](hashing/elfhashes.puck) the hash that a file format prescribes.
+- `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh128](hashing/xxh128.puck) to tell data apart in files
+  and states, and [Sha256](crypto/sha256.puck) where someone could gain by two that are alike.
+  [Lattices](maths/lattices.puck) gives a number for a place, and [Trials](maths/trials.puck) the numbers of a test.
 - A [list](collections/lists.puck) for what is read in order, a [queue](collections/queues.puck) for what waits its
   turn in a state and a [ring](collections/rings.puck) for the same outside it, a [map](collections/maps.puck) for
   what is found by a key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck)

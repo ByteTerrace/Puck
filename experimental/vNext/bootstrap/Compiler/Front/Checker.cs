@@ -216,7 +216,7 @@ public sealed partial class Checker {
         if (Lost(new Span(body.Start, current.Syntax.Child(SyntaxKind.Block)?.Span.Start ?? body.End))) {
             return true;  // The name may be a parameter in the part of the signature that was lost.
         }
-        return misnamed.Concat(lost).Any(m => body.Start <= m.Start && m.End <= span.Start) && (Nearest.To(name, Visible()) is not { } near || near.Length == 1 && name.Length == 1);
+        return misnamed.Concat(lost).Any(m => body.Start <= m.Start && m.End <= span.Start) && Nearest.To(name, Visible()) is null;
     }
 
     /// <summary>Returns whether a recovery span touches <paramref name="span"/>.</summary>
@@ -331,13 +331,13 @@ public sealed partial class Checker {
     }
 
     /// <summary>Rejects function names reserved for a module's <c>tick</c> or <c>migrate</c> block.</summary>
-    bool Taken(string name, Span span) {
+    bool Taken(string name, Span span, Syntax s) {
         if (name is not ("tick" or "migrate")) {
             return false;
         }
         Error("N002", span, new($"Function name `{name}` is reserved for a `{name}` block") {
-            Help = "Choose a different name for the function.",
-        }, Replace(span, Fresh(name)));
+            Help = $"Write `{name} {{ ... }}` for the block that {(name == "tick" ? "runs in each tick" : "takes over an earlier state")}, or give the function another name.",
+        }, s.Child(SyntaxKind.Parameters)?.Nodes.Count is null or 0 && ResultNode(s) is null && s.Child(SyntaxKind.Block) is { } body ? Stand(new Span(s.Span.Start, body.Span.Start), $"{name} ") : Stand(span, Fresh(name)));
         return true;
     }
 
@@ -636,7 +636,7 @@ public sealed partial class Checker {
                             Help = "Match the floating-point overload's parameter names to the fixed-point declaration.",
                         }, Stand(s.Span, ""));
                     }
-                } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), What.Function, n.Span)) {
+                } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span, s) && Declare(s.TextOf(n), What.Function, n.Span)) {
                     if (AnyOf(s) is { Count: > 0 } any) {
                         OpenFunction(s, s.TextOf(n), any);
                         break;
@@ -1647,6 +1647,14 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         if (MisspelledNumber(name, n.Span)) {
+            return Ty.Unknown;
+        }
+        if (name == "State" && module.Syntax.Child(SyntaxKind.State) is not null) {
+            Error("N001", n.Span, new("`State` is no type of a value") {
+                Name = name,
+                Note = "The state of a module lies in one place, and a function reaches it there.",
+                Help = "Take it as `&State`, and pass `&state` in `tick`.",
+            }, Insert(s.Span.Start, "&"));
             return Ty.Unknown;
         }
         var near = Nearest.To(name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));

@@ -1,0 +1,10 @@
+module Main
+state { v: fixed64x3 = (1, 0, 0) }
+fn half(a: fixed64x3) -> fixed64x3 { return a * 0.5 }
+fn put(own: &State) -> bool { own.v = (0, 0, 0) return true }
+tick {
+  // says T022 placeholder "as in `v = half(a = v)`"
+  half(a = v)
+  // says T022 suggestion
+  put(own = &state)
+}

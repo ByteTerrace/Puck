@@ -153,7 +153,8 @@ public sealed partial class Checker {
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
                 return Bad("T032", span, new($"Optional value {Quoted(Text(span), "here")} of type `{maybe}` may be `none`") {
-                    Help = "Unwrap it with `if let`, bind it with `let` and an exiting `else` branch, or drop it with `let _ =`.",
+                    Help = span == dropped ? "Unwrap it with `if let`, bind it with `let` and an exiting `else` branch, or drop it with `let _ =`."
+                        : $"Say what to take instead of `none`, as in `({(Quoted(Text(span), "") is { Length: > 0 } ? Text(span) : "...")} else {(maybe.Of.Pir is null ? "..." : Zero(maybe.Of))})`, unwrap it with `if let`, or bind it with `let` and an exiting `else` branch.",
                 }, fix);
             }
             var (store, name) = Keep(e);
@@ -1320,13 +1321,13 @@ public sealed partial class Checker {
     /// <summary>Notes that the function calls what mixes the words of a <c>hash</c>, the two functions of <see cref="Hashing.In"/>, and returns whether they are there.</summary>
     bool Mixes(Syntax s) {
         if (module.Name == Hashing.In) {
-            foreach (var name in new[] { Hashing.Begin, Hashing.Mix }) {
+            foreach (var name in new[] { Hashing.Start, Hashing.Fold }) {
                 if (functions.GetValueOrDefault(name) is { } own) current.Calls.Add((own, s.Span));
             }
             return true;
         }
         var symbols = new List<ExternalSymbol>();
-        foreach (var (name, words) in new[] { (Hashing.Begin, 1), (Hashing.Mix, 3) }) {
+        foreach (var (name, words) in new[] { (Hashing.Start, 1), (Hashing.Fold, 3) }) {
             if (doors.Beyond(Hashing.In)?.Function(name) is not { } made || made.Parameters.Count != words || made.Parameters.Any(p => p != Ty.U64) || made.Result != Ty.U64) {
                 Error("N004", s.Span, new($"`hash` needs the module `{Hashing.In}` of std") {
                     Help = "Pass its folder on the command line (for example `puckc check mine src/std`).",

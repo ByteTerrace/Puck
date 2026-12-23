@@ -60,7 +60,7 @@ public sealed partial class ReferencePages {
         var all = programs.Select(paths => Files.Find(paths, ReadOnce)).ToList();
         var root = Files.Root([.. files.Keys]);
         foreach (var (path, source) in files) {
-            files[path] = new Source(Relative(root, path), source.Text) { Standard = source.Standard };
+            files[path] = new Source(Relative(root, path), source.Text) { Standard = source.Standard, File = path };
         }
         loaded = [.. all.Select(program => program.Select(f => files[f]).ToList())];
         return root;

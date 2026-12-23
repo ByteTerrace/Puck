@@ -125,13 +125,13 @@ static class Unfit {
             return;
         }
         if (at.Held is EnumType { Set: false } had) {
-            // Use the named variant or the sole new one as a fix. Otherwise suggest the first variant.
+            // Only a variant that the refusal names is certain. That a new one stands for the lost one is a guess, and saved values would turn into it.
             static IEnumerable<string> Before(Syntax v) => v.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? [];
             var names = at.Holder.All(SyntaxKind.EnumValue).ToList();
             var fresh = names.Where(v => !had.Values.Any(o => o.Key == Checker.NameOf(v, 0) || Before(v).Contains(o.Key))).ToList();
             var heir = at.Item ?? (fresh.Count == 1 ? fresh[0] : names[0]);
             diagnostics.Add(r.Code, at.Module.Source, heir.Token(TokenKind.Name)!.Value.Span, r.Text,
-                new Edit(Span.At(heir.Span.End), $"{(Before(heir).Any() ? "," : " from")} {r.Key}", Trust: at.Item is null && fresh.Count != 1 ? Trust.Suggestion : Trust.Fix));
+                new Edit(Span.At(heir.Span.End), $"{(Before(heir).Any() ? "," : " from")} {r.Key}", Trust: at.Item is null ? Trust.Suggestion : Trust.Fix));
             return;
         }
         // Retire removed names, or restore a dropped `from` lineage entry.

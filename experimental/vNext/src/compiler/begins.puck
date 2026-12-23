@@ -20,6 +20,9 @@ import Views
 // The element [nth] of [of] from the address [at] on.
 struct Element { at: Checking.Found nth: Checking.Found of: u32 }
 
+// The most elements that are written one by one.
+const most_listed: u32 = 256
+
 /// Has the [count] elements of [type] from the address [at] on begin with what the type says.
 export positional fn elements(c: &Checking.Checking, at: Checking.Found, type: u32, count: u32) {
   if not c.goes_on() or count == 0 or c.row(type).traits & .begins_apart == .none { return }
@@ -63,6 +66,10 @@ positional fn part(
   }
   if run == 0 and row.traits & .begins_apart == .none { return }
   if run != 0 and all(for byte in c.text(run) { byte == 0 }) { return }
+  if run != 0 and row.is.form == .array {
+    listed(&c, &own, offset, row.is, c.text(run)) else { c.stop(.deep_types, 0) }
+    return
+  }
   if is_apart {
     c.stop(.stack_of_begun_values, 0)
     return
@@ -70,4 +77,24 @@ positional fn part(
   let at = Places.past(&c, Places.step(&c, own.at, own.nth, own.of, 0, none), offset, type)
   let begun = if run != 0 then Records.begun(&c, Types.Part(type = type, start = run)) else Records.starts(&c, type)
   Places.write(&c, at, begun)
+}
+
+// The same for the array [is], which begins with the numbers of all its elements in [bytes].
+positional fn listed(
+  c: &Checking.Checking,
+  own: &Element,
+  offset: u32,
+  is: Types.Type,
+  bytes: [u8],
+) depth Checking.most_nested bound Views.most {
+  let room = length(bytes) / max(is.count, 1)
+  if room < 16 or is.count > most_listed {
+    c.stop(.arrays_that_begin_with_values, 0)
+    return
+  }
+  let size = Records.stride(&c, is.of)
+  for nth in 0..is.count {
+    let run = c.run(bytes[nth * room..][0..room] else "")
+    part(&c, &own, sat(offset + sat(nth * size)), is.of, run)
+  }
 }

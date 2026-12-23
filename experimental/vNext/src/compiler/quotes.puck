@@ -6,7 +6,6 @@ module Quotes
 import Checking
 import Pir
 import Sha256
-import Views
 
 /// The text [bytes] before there is code.
 export positional fn known(c: &Checking.Checking, bytes: [u8]) -> Checking.Found {
@@ -54,15 +53,7 @@ export positional fn name_of(c: &Checking.Checking, begin: [u8], bytes: [u8]) ->
 
 // The first 8 bytes of the SHA-256 of [data]. The compiler has no state, so it cannot ask what the processor can do.
 positional fn digest(data: [u8]) -> u64 {
-  let hasher = stack(Sha256.Hasher)
-  Sha256.begin(h = &hasher)
-  let rest = Sha256.compress_software(words = hasher.state, data = data)
-  let last = stack([u8; 128])
-  Views.copy(to = last, from = rest)
-  let used = length(rest) & 63
-  last[used] = 0x80
-  let end = if used < 56 then 64 else 128
-  store(u64, last[end - 8..], bswap(wrap(length(data) * 8)))
-  let _ = Sha256.compress_software(words = hasher.state, data = last[0..end])
-  return (u64(hasher.state[0]) << 32) | hasher.state[1]
+  let whole = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = data, out = whole)
+  return bswap(load(u64, whole))
 }

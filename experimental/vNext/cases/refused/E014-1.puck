@@ -1,4 +1,3 @@
-// edits mend it
 raw module Wrong
 struct Unit { n: u32 }
 // says E014 placeholder

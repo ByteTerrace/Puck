@@ -1167,6 +1167,10 @@ public sealed partial class Checker {
         return now is null ? [] : [new(value.Span, $"{place.Text} = {now}", place.Holds(SyntaxKind.Invoke) && only.Trust == Trust.Fix ? Trust.Suggestion : only.Trust)];
     }
 
+    /// <summary>What <paramref name="wrap"/> makes of the text at <paramref name="all"/>. Of the <c>a += 3</c> that is checked it makes a statement, such as <c>a = wrap(a + 3)</c>.</summary>
+    string InFull(Span all, Func<string, string> wrap) => summing && compound is { Compound: { } value } sum && value.Span == all && Lengthened(sum, [Stand(all, wrap(Text(all)))]) is [var whole]
+        ? whole.Text : wrap(Text(all));
+
     Statement? Assigned(Syntax s) {
         if (s.Nodes.Count < 2) {
             return null;
@@ -1241,7 +1245,8 @@ public sealed partial class Checker {
         if (place.Only) {
             var one = ReadBy(left);
             Error("N011", left.Span, new(one is null ? $"Cannot assign to `{left.Text}` through a read-only view" : $"Cannot assign to `{left.Text}`, which is only read here") {
-                Help = one is null ? "Use a writable view (`&[T]`) if you intend to modify this value." : $"Give the parameter the type `{one}`, or go over the members with `&`.",
+                Help = one is null ? "Use a writable view (`&[T]`) if you intend to modify this value." : Find(RootOf(left).Text) is { } reader && CopyOf(reader, "") is var (_, there, _, _) ? $"{there}."
+                    : $"Give the parameter `{RootOf(left).Text}` the type `{one}`.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
@@ -1303,8 +1308,8 @@ public sealed partial class Checker {
         if (root.Kind != SyntaxKind.Name) {
             if (!Unsaid(s)) {  // Skip if the base type came from a module that failed to check.
                 Error("N011", s.Span, new("Assignment target must be a state field, `var`, or memory location") {
-                    Help = root is { Kind: SyntaxKind.Element, Nodes: [var of, _] } && Quietly(of, null).Type.Pir is { IsVector: true }
-                        ? $"Assign a lane by its name, such as `{of.Text}.x`." : "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
+                    Help = root is { Kind: SyntaxKind.Element, Nodes: [var of, var lane] } && Quietly(of, null).Type.Pir is { IsVector: true }
+                        ? $"Assign a lane by its name, such as `{of.Text}.{(int.TryParse(lane.Text, out var nth) && nth is >= 0 and < 4 ? "xyzw"[nth] : 'x')}`." : "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
                 }, Stand(statement.Span, ""));
             }
             return null;
@@ -1321,8 +1326,8 @@ public sealed partial class Checker {
             var near = Nearest.To(name, locals.Values.Where(x => x.Mutable).Select(x => x.Name).Concat(where is Where.Tick or Where.Migrate ? module.Fields.Select(f => f.Variable.Name) : []));
             Error("N001", root.Span, new($"Cannot find `{name}` in this scope") {
                 Name = name,
-                Help = near is null ? "Check the target name and declare it before assigning." : $"Did you mean `{near}`?",
-            }, near is null ? StandAt(statement.Span.Start, "var ") : Stand(root.Span, near));
+                Help = StateNamed(name) ? "The fields of the state go by their own names here. Leave out `state.`." : near is null ? "Check the target name and declare it before assigning." : $"Did you mean `{near}`?",
+            }, StateNamed(name) && chain.Count > 0 && module.Fields.Any(f => f.Variable.Name == s.TextOf(chain[0])) ? Replace(new Span(root.Span.Start, chain[0].Start), "") : near is null ? StandAt(statement.Span.Start, "var ") : Stand(root.Span, near));
             return null;
         }
         Local(v, root.Span);
@@ -1337,8 +1342,14 @@ public sealed partial class Checker {
             Edit fix;
             // The state of another module, whatever its name is here: no `var` makes it writable.
             var owned = v.Type as Ty.Owner;
+            if (owned is null && !taken.Contains(v) && NotTheCopy(v, Text(new Span(root.Span.End, s.Span.End))) is var (copy, edits)) {
+                Error("N011", root.Span, copy, edits.Length > 0 ? edits : [Stand(statement.Span, "")]);
+                return null;
+            }
             if (owned is null && v.Kind == VariableKind.Local && Text(new Span(Math.Max(0, v.Span.Start - 4), v.Span.Start)) == "let ") {
                 fix = Stand(new Span(v.Span.Start - 4, v.Span.Start - 1), "var");
+            } else if (v.Kind == VariableKind.State && OwnParameter() is { } own) {
+                fix = Replace(root.Span, $"{own}.{name}");
             } else {
                 fix = Stand(statement.Span, "");
             }
@@ -1364,6 +1375,9 @@ public sealed partial class Checker {
                     VariableKind.Local when !taken.Contains(v) => "Use a separate `var` for a mutable copy of a value.",
                     VariableKind.Local => "Update the enclosing enum if it is writable.",
                     VariableKind.Number => "Store mutable values in `state`.",
+                    VariableKind.State when OwnParameter() is { } own => $"Write `{own}.{name}`.",
+                    VariableKind.State when where == Where.Function => $"Return the new value, or take the parameter `own: &State` and assign `own.{name}`.",
+                    VariableKind.Parameter when where == Where.Function && v.Type is Ty.Record { InPlace: false } && chain.Count > 0 => $"Give `{name}` the type `&{v.Type}` to change what the caller has, or copy it into a `var` and return that.",
                     VariableKind.Input or VariableKind.Parameter or VariableKind.State or VariableKind.Old or VariableKind.Place => null,
                 },
             }, fix);
@@ -2108,6 +2122,19 @@ public sealed partial class Checker {
         return last;
     }
 
+    /// <summary>Whether a call can do nothing but give its value: nothing that it is given can be written, and it is no node code.</summary>
+    bool Idle(Invoke call) {
+        static bool Acts(Ty t) => t is Ty.Ref or Ty.Behaviour || t == Ty.Ptr || t == Ty.Host || Writable(t);
+        return !module.Raw && call.Callee switch {
+            Callee.Local { Function: var f } => !f.Parameters.Any(p => Acts(p.Type)),
+            Callee.Outside { External: var x } => x.Effect != Effect.Node && !x.Parameters.Any(Acts),
+            _ => false,
+        };
+    }
+
+    /// <summary>The last call that stood alone as a statement, where nothing asks for its value.</summary>
+    Span dropped;
+
     Statement? CallAlone(Syntax s) {
         if (s.Nodes.Count == 0) {
             return null;
@@ -2167,6 +2194,7 @@ public sealed partial class Checker {
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         alone = call.Span;
+        dropped = call.Span;
         if (call.Nodes[0] is { Kind: SyntaxKind.Select, Nodes.Count: > 0 } to && to.Token(TokenKind.Name) is { } named && Peopled(call, to, to.TextOf(named)) is { } done) {
             return done is Sequence { First: var steps } ? new Do(new Sequence(steps, Constant(Ty.U32, 0))) : null;
         }
@@ -2184,10 +2212,13 @@ public sealed partial class Checker {
                 return new Do(bound);
             }
             var asks = bound is Invoke { Callee: Callee.Local { Function.Name: var called } } && called.EndsWith(FunctionSymbol.Ask, StringComparison.Ordinal);
+            var idle = !asks && Idle((Invoke)bound);
             Error("T022", call.Span, new($"Unused return value of type `{answer}` from `{call.Nodes[0].Text}`") {
-                Note = asks ? "It is `false` if the last question has no answer yet. Then nothing was asked." : null,
-                Help = asks ? "Test the value, or write `let _ = ...` if the question may be left out." : "Use the value, or discard it explicitly with `let _ = ...`.",
-            }, new Edit(Span.At(call.Span.Start), "let _ = ", Trust: Trust.Fix));
+                Note = asks ? "It is `false` if the last question has no answer yet. Then nothing was asked." : idle ? "The call gives a value and changes nothing, not what it is given either." : null,
+                Help = asks ? "Test the value, or write `let _ = ...` if the question may be left out."
+                    : idle ? $"Use the value, as in `{(ArgumentsOf(call).Select(a => a.Value).FirstOrDefault(a => a.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && CanWrite(a) && TypeThere(a) == answer) is { Tree: not null } same ? same.Text : "let value")} = {(Quoted(call.Text, "") is { Length: > 0 } ? call.Text : $"{call.Nodes[0].Text}(...)")}`."
+                    : "Use the value, or discard it explicitly with `let _ = ...`.",
+            }, new Edit(Span.At(call.Span.Start), "let _ = ", idle ? Trust.Placeholder : Trust.Suggestion));
         }
         if (bound is Invoke or AtomicUpdate or Sequence { Then: Invoke }) {
             return new Do(bound);

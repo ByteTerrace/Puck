@@ -1,0 +1,74 @@
+module T
+struct Own { n: u32 = 0 m: u32 = 0 }
+fn take(own: &Own, by: u32) -> u32? { own.n = by  if by > 7 { return none }  return by }
+positional fn put(own: &Own, by: u32) -> u32 { own.n = by  return by & 7 }
+// ---
+fn a1(own: &Own, v: [u32], k: u32) -> u32 { if own.n > 3 { return 0 }  if let x = own.take(v[k]) { return x } else { return own.n } }
+
+fn a2(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = own.take(v[k]) else { return n + own.n }  return x }
+
+fn a3(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = own.take(v[k]) else own.n  return x & n }
+
+fn a4(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = own.take(v[k]) else 9  return x & n & own.n }
+
+fn a5(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  if let x = own.take(v[k]) { return x & own.n & n }  return own.n & n }
+
+fn a6(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  if let x = own.take(v[k]) { let _ = x } else { return n & own.n }  return own.n & n }
+
+fn a7(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  var x = 0u32  x = own.take(v[k]) else { return n & own.n }  return own.n & n & x }
+
+fn a8(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = own.take(v[k]) else own.take(v[k & 1]) else own.n  return own.n & n & x }
+
+fn a9(own: &Own, v: [u32], k: u32) -> bool { let n = own.n  let x = (own.take(v[k]) else 4) > 3 and own.n > n  return x and own.n == n }
+
+fn b1(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = v[k] else (own.take(3) else 0)  return x & n & own.n }
+
+fn b2(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = v[k] else put(&own, 3)  return x & n & own.n }
+
+fn b3(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = own.take(3) else put(&own, 3)  return x & n & own.n }
+
+fn b4(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = if k > 3 then put(&own, 3) else 4  return x & n & own.n }
+
+fn b5(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = if k > 3 then 5 else put(&own, 3)  return x & n & own.n }
+
+fn b6(own: &Own, v: [u32], k: u32) -> bool { let n = own.n  let x = k > 3 and put(&own, 3) > 2  return x and n == own.n }
+
+fn b7(own: &Own, v: [u32], k: u32) -> bool { let n = own.n  return (k > 3 or put(&own, 3) > 2) and n == own.n }
+
+fn b8(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  return (v[put(&own, 4)] else own.n) & n }
+
+fn b9(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  own.m = v[k] else put(&own, 4)  return own.n & n }
+
+fn c1(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = v[k] else v[put(&own, 9)] else 4  return x & n & own.n }
+
+fn c2(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = v[put(&own, k)] else { return own.n & n }  return x & n & own.n }
+
+fn c3(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = (v[k] else 3) & v[put(&own, 9)] & v[k & 3] else own.n  return x & n & own.n }
+
+fn c4(own: &Own, v: [u32], k: u32) -> u32? { let n = own.n  let x: u32? = own.take(v[k]) else own.take(1)  if n == own.n { return none } return x }
+
+fn c5(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = match k { 1 { put(&own, 3) } else { 5 } }  return x & n & own.n }
+
+fn c6(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = min(k, put(&own, 3)) else 5  return x & n & own.n }
+
+fn c7(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  if (v[k] else put(&own, 3)) > 3 { return own.n & n }  return n & own.n & 1 }
+
+fn d1(own: &Own, k: u32) -> u32 { let n = own.n  let x = match k { 0 { 1 } 1 { put(&own, 2) } else { 3 } }  return n & own.n & x }
+
+fn d2(own: &Own, k: u32) -> u32 { let n = own.n  let x = if k > 3 then (if k > 5 then put(&own, 2) else 1) else 4  return n & own.n & x }
+
+fn d3(own: &Own, k: u32) -> u32 { let n = own.n  let x = if k > 3 then own.m else own.m + 0  return n & own.n & x & own.m }
+
+fn d4(own: &Own, k: u32) -> Own { let n = own.n  let x = if k > 3 then Own(n = put(&own, 2)) else Own(m = n)  return Own(n = x.n & own.n, m = x.m & n) }
+
+fn d5(own: &Own, k: u32) -> u32 { let n = own.n  let x = [1, put(&own, 3)]  return n & own.n & x[k & 1] }
+
+fn d6(own: &Own, k: u32) -> u32 { return own.n & (if k > 3 then put(&own, 3) else 4) & own.n }
+
+fn d7(own: &Own, k: u32) -> u32 { let n = own.n  let ok = k > 3 or (put(&own, 3) > 1 and own.n > 2)  if ok { return own.n & n }  return own.n }
+
+fn d8(own: &Own, k: u32) -> u32 { var n = own.n  for i in 0..k { n = n & (if i > 3 then put(&own, 3) else 4) & own.n }  return n & own.n }
+
+fn e1(own: &Own, k: u32) -> bool { let n = own.n  let x: u32? = if k > 3 then own.take(2) else none  return n == own.n and x == none }
+
+fn e2(own: &Own, k: u32) -> bool { let n = own.n  let x: u32? = if k > 3 then none else own.take(2)  return n == own.n and x == none }

@@ -347,7 +347,7 @@ export fn open_object(folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> Resu
 
 /// Returns `true` if the SHA-256 content digest of [bytes] equals [name].
 export fn hashes(bytes: [u8], name: [u8; 32]) -> bool {
-  let digest = stack([u8; 32])
+  let digest = stack([u8; Sha256.digest_bytes])
   Sha256.hash(data = bytes, out = digest)
   return digest == name
 }
@@ -435,7 +435,7 @@ fn note_draft(what: [u8], name: [u8; 16]) -> bool {
 /// Flushes and closes [w], verifies its SHA-256 matches [name], and installs it into objects/. Removes the temporary
 /// file and returns [Result.wrong] on mismatch or [Result.refused] on I/O failure.
 export fn finish(w: &Writer, name: [u8; 32]) -> Result {
-  let digest = stack([u8; 32])
+  let digest = stack([u8; Sha256.digest_bytes])
   w.hash.finish(digest)
   if digest != name {
     w.abandon()

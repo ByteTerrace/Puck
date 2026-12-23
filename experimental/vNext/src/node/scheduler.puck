@@ -29,7 +29,7 @@ import States
 import Texts
 import Views
 import Integers
-import Xxh3
+import Xxh128
 
 // Lifecycle states documented in src/node/README.md.
 enum GenerationState { free made running retiring }
@@ -972,7 +972,6 @@ positional fn has_ended(w: &World) -> bool { return w.state == .dormant or w.dam
 
 positional fn chain_first(w: &World, g: &Generation) {
   let h = stack(Sha256.Hasher)
-  h.begin()
   h.update("puck.chain.genesis.v1\0")
   h.update(w.id)
   h.update(g.plan)
@@ -985,7 +984,6 @@ positional fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
   store(u64, words[4..], t)
   store(u32, words[12..], u32(length(input)))
   let h = stack(Sha256.Hasher)
-  h.begin()
   h.update("puck.chain.v1\0")
   h.update(w.chain)
   h.update(w.id)
@@ -1771,11 +1769,11 @@ positional fn shuffle(w: &World, picks: &[Pick], t: u64) {
 // Draws a number for tick t from the id of a world. Every tick draws anew.
 positional fn lot(id: [u8; 32], t: u64, n: u64) -> u64 {
   let text = stack([u8; 48])
-  let drawn = stack([u8; 16])
+  let drawn = stack([u8; Xxh128.digest_bytes])
   Views.copy(to = text, from = id)
   store(u64, text[32..], t)
   store(u64, text[40..], n)
-  Xxh3.hash(data = text, out = drawn)
+  Xxh128.hash(data = text, out = drawn)
   return load(u64, drawn)
 }
 
@@ -4195,9 +4193,9 @@ positional fn follow(host: Host, node: &State) {
   var answer = host.edit(view = view, length = count)
   if answer == 0 {
     let text = view_from_pointer([u8], load(ptr, view), min(load(u64, count), most_edit))
-    let hash = stack([u8; 16])
+    let hash = stack([u8; Xxh128.digest_bytes])
     let names = atomic_add(u64, address(node.names), 0)
-    Xxh3.hash(data = text, out = hash)
+    Xxh128.hash(data = text, out = hash)
     if node.heard == 0 and hash == node.edit and names == node.edit_names {
       host.release(object = address(text))
       return

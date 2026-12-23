@@ -95,7 +95,7 @@ Noise.value_and_gradient        66.5     58.5    74  66.2  705d5ad4ea0c  1458b51
 Noise.value_and_gradient3          -        -   218     -             -  244daa7336a1  as the flat one
 Noise.value                     67.5       56  73.8  65.7  cd91d654615e  726471798c46  by hand, best.s: four hashes at once; behind: as Noise.value_and_gradient, whose slopes it makes too
 Noise.value3                       -        -   216     -             -  b4bdde1eeed8  as the flat one
-P384.check_signature               -        -     -     -             -             -  the engine's own step
+P384.signature_form                -        -     -     -             -             -  the engine's own step
 P384.on_curve                      -        -     -     -             -             -  the engine's own step
 P384.verify                        -        -     -     -             -             -  OpenSSL 3.6, by its time; new signatures cost the same; behind: one signature at a start
 Transforms.inverse                 -        -  78.7     -             -  5c5776f4f602  none beside it
@@ -128,11 +128,9 @@ Rotations.inverse                5.2        4   5.9     -  b2273ca0f318  f98b975
 Rotations.compose                  -        -  88.9     -             -  0e78126061c3  none beside it
 Rotations.rotate_vector            -        -  74.1     -             -  6571750e9c35  none beside it
 Sha256.begin                       -        -     -     -             -             -  as Sha256.hash
-Sha256.compress_sha_ni             -        -     -     -             -             -  as Sha256.hash
-Sha256.compress_software           -        -     -     -             -             -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; only for a processor without SHA instructions
-Sha256.compress                    -        -     -     -             -             -  as Sha256.hash
 Sha256.finish                      -        -     -     -             -             -  as Sha256.hash
 Sha256.hash                        -        -     -     -             -             -  OpenSSL 3.6, SHA instructions, 1024 bytes
+Sha256.hash_software               -        -     -     -             -             -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; for code that cannot ask for SHA instructions
 Sha256.update                      -        -     -     -             -             -  as Sha256.hash
 Sha384.begin                       -        -     -     -             -             -  as Sha384.hash
 Sha384.finish                      -        -     -     -             -             -  as Sha384.hash
@@ -181,10 +179,10 @@ Integers.floor_modulo             18     18.9    32  31.8  6d581b78821a  c767955
 Integers.gcd                       -        -   250   270             -             -  Stein, as Lemire 2013; its loop ends by the numbers, so over new cases both guess wrong once a call, 205 against 195
 Integers.inverse_mod_power_of_two 19       19  20.2  20.2  4955c7f8b41c  6decdde349fe  Hurchalla 2022
 Integers.lcm                       -        -   118   116             -             -  Stein, as Lemire 2013
-Xxh3.begin                         -        -     -     -             -             -  as Xxh3.hash
-Xxh3.finish                        -        -     -     -             -             -  as Xxh3.hash
-Xxh3.hash                          -        -     -     -             -             -  libxxhash 0.8.3 at 16 bytes a time, 1024 bytes
-Xxh3.update                        -        -     -     -             -             -  as Xxh3.hash
+Xxh128.begin                       -        -     -     -             -             -  as Xxh128.hash
+Xxh128.finish                      -        -     -     -             -             -  as Xxh128.hash
+Xxh128.hash                        -        -     -     -             -             -  libxxhash 0.8.3 at 16 bytes a time, 1024 bytes
+Xxh128.update                      -        -     -     -             -             -  as Xxh128.hash
 Morton.is_less2                  5.1        7   5.6     9  e0a8575bcb34  7a0044a4a924  Chan 2002, LLVM 22 for znver2
 Morton.is_less3                    -        -  11.6  13.2             -  f748177aa8bf  Chan 2002, LLVM 22 for znver2
 Morton.decode2                    19     28.5    22  32.7  03c572a8f910  9980379f70c4  LLVM 22 for znver2
