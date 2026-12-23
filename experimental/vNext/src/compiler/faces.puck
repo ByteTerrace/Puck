@@ -51,6 +51,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
     wrap(at += 1)
   }
   f.it.functions = functions
+  f.it.scripts = scripts(&c, &f)
   generics(&c, &f)
   f.it.exported = exported(&c, &f)
   constants(&c, &f)
@@ -120,6 +121,32 @@ positional fn numbers(c: &Checking.Checking, f: &Face) -> [Interfaces.Constant] 
 }
 
 // ---- Functions
+
+// The scripts that other worlds ask for. They are no functions, so nothing says how they are called.
+positional fn scripts(c: &Checking.Checking, f: &Face) -> [Interfaces.Function] {
+  let all: &[Interfaces.Function] = c.kept.zeros(count(for one in c.scripts.used() where one.is_exported))
+  var at: u32 = 0
+  for one in c.scripts.used() {
+    if not one.is_exported { continue }
+    let params = c.params_of(one.takes)
+    let takes: &[u32] = c.kept.zeros(length(params))
+    let names: &[[u8]] = c.kept.zeros(length(params))
+    for k in 0..min(length(takes), length(params)) { takes[k] = type(&c, &f, params[k].type.type) }
+    for k in 0..min(length(names), length(params)) { names[k] = c.names.text(params[k].name) }
+    all[at] = Interfaces.Function(
+      name = c.names.text(one.name),
+      signature = "fn()->()",
+      takes = takes,
+      gives = type(&c, &f, one.gives.type),
+      effect = u8(Pir.Effect.sim),
+      names = names,
+      keeping = Interfaces.keeps_all,
+      asker = one.asker,
+    ) else { break }
+    wrap(at += 1)
+  }
+  return all
+}
 
 // Those with versions, as the source has them, and the versions as their `where` lists them.
 positional fn generics(c: &Checking.Checking, f: &Face) {

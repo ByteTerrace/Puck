@@ -270,7 +270,7 @@ public sealed partial class Checker {
     /// question. Without one it writes the optional answer, and returns whether the script still runs.
     /// </summary>
     void Entered(ScriptSymbol s) {
-        if (s.Of is not null || s.Type!.Find(ScriptSymbol.Answer) is not (>= 0 and var gives) || s.Parameters.Any(p => p.Type.IsBroken) || OwnState() is not { } state) {
+        if (s.Of is not null || s.Type!.Find(ScriptSymbol.Answer) is not (>= 0 and var gives) || s.Parameters.Any(p => p.Type.IsBroken || !Keeps(p.Type)) || OwnState() is not { } state) {
             return;
         }
         var entry = new FunctionSymbol(s.Name + FunctionSymbol.Asked, s.Syntax) { Effect = Effect.Sim, Result = Ty.Bool };
