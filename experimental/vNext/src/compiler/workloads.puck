@@ -192,6 +192,36 @@ positional fn measure(m: &Pir.Module, r: &Edited.Room, f: u32, from: &Cases, to:
   return true
 }
 
+// Gives [list] rows of its own.
+positional fn part(r: &Edited.Room, list: &Lists.List(T)) where T in zeroed {
+  let made: &[T] = r.zeros(list.count)
+  for k in 0..length(made) { made[k] = list.items[k] else { break } }
+  list.items = &made
+}
+
+/// Makes [to] a copy of [from] whose steps say what they did, as [note] puts it. What makes code of a module changes it
+/// where it lies.
+export positional fn put_noted(r: &Edited.Room, from: &Pir.Module, seen: [Interpreter.Seen], to: &Pir.Module) {
+  to = from
+  part(&r, &to.externals)
+  part(&r, &to.functions)
+  part(&r, &to.params)
+  part(&r, &to.outcomes)
+  part(&r, &to.openings)
+  part(&r, &to.steps)
+  part(&r, &to.values)
+  part(&r, &to.regions)
+  part(&r, &to.operands)
+  part(&r, &to.numbers)
+  part(&r, &to.distances)
+  part(&r, &to.fillers)
+  part(&r, &to.names)
+  part(&r, &to.marks)
+  part(&r, &to.symbols)
+  part(&r, &to.text)
+  note(&to, seen)
+}
+
 /// Says in the steps of [m] what they did. A loop that never ran takes no turns, so that it is not taken to its limit.
 export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
   for k in 0..m.steps.count {

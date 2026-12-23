@@ -144,22 +144,19 @@ positional fn add_image(
 ) {
   let part = s.parts.get(at) else { return }
   let roots = stack(Lists.List(u32))
-  if part.sort == .module and not part.has_entry {
-    let rows = stack(Lists.List(Priced.Row))
-    if not Priced.list(&s, at, &rows) {
-      fail(&g, part.name, "its code could not be linked")
-      return
-    }
-    for row in rows.used() { if row.symbol != 0 { g.room.push(&roots, row.symbol) } }
-  } else {
-    let own = &Sessions.checked_at(part.made)[0].checking.module
-    let only: [u8] = if part.has_entry then "entry" else ""
-    if s.linked(at, &own, false, only) == 0 { return }
-    for f in own.functions.used() {
-      let name = Pir.text(of = &own, symbol = f.name)
-      if not is_begun(name) and name != "entry" { continue }
-      if let symbol = Pir.find(of = &s.merge.to, name = name) { g.room.push(&roots, symbol) }
-    }
+  let rows = stack(Lists.List(Priced.Row))
+  if part.sort == .module and not part.has_entry and not Priced.list(&s, at, &rows) {
+    fail(&g, part.name, "its code could not be linked")
+    return
+  }
+  for row in rows.used() { if row.symbol != 0 { g.room.push(&roots, row.symbol) } }
+  let written = &Sessions.checked_at(part.made)[0].checking.module
+  let only: [u8] = if part.has_entry then "entry" else ""
+  if rows.count == 0 and s.linked(at, &written, false, only) == 0 { return }
+  for f in written.functions.used() {
+    let name = Pir.text(of = &written, symbol = f.name)
+    if not is_begun(name) and name != only { continue }
+    if let symbol = Pir.find(of = &s.merge.to, name = name) { g.room.push(&roots, symbol) }
   }
   if roots.count == 0 { return }
   let b = stack(Priced.Bench)
@@ -257,8 +254,7 @@ positional fn add_ran(
     }
     if roots.count == 0 { continue }
     let m = stack(Pir.Module)
-    m = from
-    Workloads.note(&m, code.run.seen)
+    Workloads.put_noted(&g.room, &from, code.run.seen, &m)
     let b = stack(Priced.Bench)
     if b.open(&by, g.upper) and b.make(&by, &m, roots.used(), false) {
       for k in 0..length(left) {

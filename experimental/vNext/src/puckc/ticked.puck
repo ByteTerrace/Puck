@@ -4,6 +4,7 @@ raw module Ticked
 import Answers
 import Boards
 import CallTimes
+import Edited
 import Lists
 import Often
 import Pages
@@ -45,8 +46,8 @@ export positional fn run(
       line.name = m.joined("world ", c.worlds.items[k] else "")
       let shared = stack(Boards.Line)
       shared.name = m.joined(line.name, " on 4 cores")
-      if price(&m.system, &h, 0, &line) { m.room.push(&to, line) }
-      if price(&m.system, &h, 4, &shared) { m.room.push(&to, shared) }
+      if price(&m.room, &m.system, &h, 0, &line) { m.room.push(&to, line) }
+      if price(&m.room, &m.system, &h, 4, &shared) { m.room.push(&to, shared) }
       h.close()
     }
     for one in c.silent.used() {
@@ -67,7 +68,7 @@ export positional fn run(
 }
 
 // Prices one tick of the world in [h]. With several [cores] that is only told of one with a loop that they share.
-positional fn price(by: &Pages.System, h: &Replays.History, cores: u32, to: &Boards.Line) -> bool {
+positional fn price(r: &Edited.Room, by: &Pages.System, h: &Replays.History, cores: u32, to: &Boards.Line) -> bool {
   var shares = false
   var usual: u64 = 0
   var longest: u64 = 0
@@ -77,8 +78,7 @@ positional fn price(by: &Pages.System, h: &Replays.History, cores: u32, to: &Boa
     let symbol = Pir.find(of = &code.merge.to, name = "tick") else { continue }
     if times == 0 { continue }
     let own = stack(Pir.Module)
-    own = code.merge.to
-    Workloads.note(&own, code.run.seen)
+    Workloads.put_noted(&r, &code.merge.to, code.run.seen, &own)
     let b = stack(Priced.Bench)
     let roots = stack([u32; 1])
     roots[0] = symbol
