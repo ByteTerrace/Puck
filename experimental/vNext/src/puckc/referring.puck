@@ -46,6 +46,7 @@ struct Leaf { is: bool = false folder: [u8] = "" file: [u8] = "" label: [u8] = "
 // shifted by one, with 1 for a link. [going] has the two the other way.
 struct Job {
   out: [u8]
+  home: [u8]           // The folder of the checkout, or nothing where the sources have their whole paths.
   leaves: &[Leaf]
   places: Lists.List(Place)
   coming: Lists.List(u64)
@@ -131,6 +132,7 @@ positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
   let home = Workspace.home(&m)
   let leaves: &[Leaf] = t.room.zeros(t.pages.count)
   j.leaves = leaves
+  j.home = home
   for k in 0..length(leaves) {
     let page = t.pages.get(wrap(u32(k))) else { break }
     if page.kind != .Module and page.kind != .Interface { continue }
@@ -271,18 +273,10 @@ positional fn relative(a: &Answers.Answer, from: [u8], to: [u8]) -> [u8] {
 }
 
 // The way from the page [from], which lies in [Job.out], to the source of the page [to] in the checkout.
-positional fn to_source(a: &Answers.Answer, j: &Job, m_home: [u8], from: [u8], to: u32) -> [u8] {
+positional fn to_source(a: &Answers.Answer, j: &Job, from: [u8], to: u32) -> [u8] {
   let folder = if from == "" then j.out else put_all(&a, stack([j.out, "/", from]))
-  let file = put_all(&a, stack([m_home, "/", (j.leaves[to] else Leaf()).source]))
-  return relative(&a, folder, file)
-}
-
-positional fn home_of(a: &Answers.Answer, j: &Job, page: u32) -> [u8] {
-  // The path that the program gave ends with the one below the root.
-  let whole = (a.table.sources.get((a.table.pages.get(page) else Symbols.Page()).source) else Symbols.Source()).path
-  let own = (j.leaves[page] else Leaf()).source
-  if length(own) >= length(whole) { return "." }
-  return whole[0..length(whole) - length(own) - 1]
+  let own = (j.leaves[to] else Leaf()).source
+  return relative(&a, folder, if j.home == "" then own else put_all(&a, stack([j.home, "/", own])))
 }
 
 positional fn anchor(a: &Answers.Answer, tree: &Grammar.Tree, one: Place) -> [u8] {
@@ -325,7 +319,7 @@ positional fn destination(a: &Answers.Answer, j: &Job, folder: [u8], to: u32, me
     }
   }
   let line = a.line((a.table.pages.get(one.page) else Symbols.Page()).source, Symbols.span_of(&tree, node).start)
-  return put_all(&a, stack([to_source(&a, &j, home_of(&a, &j, one.page), folder, one.page), "#L", digits(&a, line)]))
+  return put_all(&a, stack([to_source(&a, &j, folder, one.page), "#L", digits(&a, line)]))
 }
 
 positional fn digits(a: &Answers.Answer, number: u64) -> [u8] {
@@ -667,7 +661,10 @@ positional fn types(a: &Answers.Answer, j: &Job) {
     for f in forms(&a, one.page, one.name) {
       let first = rows.count
       let takes = f.takes
-      for type in takes { room.push(&rows, Taking(type = type_text(&a, one.page, type), link = link)) }
+      for type in takes {
+        let text = type_text(&a, one.page, type)
+        if text != "" { room.push(&rows, Taking(type = text, link = link)) }
+      }
       let given = gives(&a, one.page, f)
       if given != "" { room.push(&rows, Taking(type = given, gives = true, link = link)) }
       if not is_world { continue }
@@ -843,7 +840,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
     say_part(&a, put_all(&a, stack(["```puck\n", a.signature(one.page, item.node, 16), "\n```"])))
     say_part(&a, prose(&a, &j, one.page, item.node, leaf.folder))
     let line = digits(&a, a.line(page.source, Symbols.span_of(&tree, item.node).start))
-    let source = to_source(&a, &j, home_of(&a, &j, one.page), leaf.folder, one.page)
+    let source = to_source(&a, &j, leaf.folder, one.page)
     room.push_all(&places, " · [")
     for part in stack([leaf.source, ":", line, "](", source, "#L", line, ")"]) { room.push_all(&places, part) }
   }
