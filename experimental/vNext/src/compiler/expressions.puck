@@ -2762,8 +2762,9 @@ positional fn low_of(
   }
   if Lanes.is_one(&c, own) {
     let kind = Lanes.opened(&c, own).kind
-    if place != .none or not kind.is_integer() { return never(&c, .vectors, at) }
-    return cutting(&c, node, Checking.Want(mode = .wrap, is_low = true, several = true))
+    if not kind.is_integer() { return never(&c, .wrap_or_sat_of_whole_numbers, at) }
+    let lanes = cutting(&c, node, Checking.Want(mode = .wrap, is_low = true, several = true))
+    return if place == .none then lanes else Lanewise.converted(&c, lanes, place, .wrap, at)
   }
   if own.kind == .ptr { return Numbers.converted(&c, strict(&c, node, Checking.Want()), place, .proved, at) }
   if own.gives == .parts and c.row(own.type).is.form == .choice {
