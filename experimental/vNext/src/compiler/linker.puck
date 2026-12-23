@@ -14,6 +14,7 @@ import Kinds
 import Lists
 import Merged
 import Notes
+import Operations
 import Pages
 import Pir
 import Revisions
@@ -44,7 +45,9 @@ export struct Fixup { at: u32 next: u32 past: i32 symbol: u32 sort: Selection.So
 /// The bytes of a constant that code reads.
 export struct Constant { symbol: u32 bytes: [u8] }
 
-/// A place in the code, and what is there to say of it.
+/// A place in the code, and what is there to say of it: for `begin` the number is where in the source the statement
+/// begins, for a jump in how many of [Operations.always] runs it is taken, and for `usual` the mean turns of the loop
+/// with 16 fractional bits.
 export struct Told { at: u32 mark: Notes.Mark number: u64 }
 
 /// The code of one function.
@@ -72,6 +75,7 @@ export struct Placed {
   stands: bool           /// Whether the code there is its own, and not that of another version.
   stack: u64             /// The most that it takes, with all that it calls here.
   outside: Pir.Span      /// In [Linked.outside].
+  cycle: u32             /// The number of the cycle of calls that it lies on, or 0.
 }
 
 /// What was linked for one target.
@@ -273,7 +277,15 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
       let at = (made.function.operations[one.number] else Revisions.no_operation).at
       if at != 0 { l.room.push(&told, Told(at = one.at, mark = .begin, number = at)) }
     }
-    if one.mark == .loop { l.room.push(&told, Told(at = one.at, mark = .loop, number = one.number)) }
+    if one.mark == .loop or one.mark == .seldom or one.mark == .guessed or one.mark == .width {
+      l.room.push(&told, Told(at = one.at, mark = one.mark, number = one.number))
+    }
+    if one.mark == .taken or one.mark == .untaken or one.mark == .usual {
+      let share = (made.function.operations[one.number] else Revisions.no_operation).share
+      if share == Operations.unknown { continue }
+      let goes = if one.mark == .taken then sat(Operations.always - share) else share
+      l.room.push(&told, Told(at = one.at, mark = if one.mark == .usual then .usual else .taken, number = goes))
+    }
   }
   return Piece(
     name = name,
@@ -790,6 +802,7 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
       stands = first(&p, k) == k,
       stack = p.stacks[k] else 0,
       outside = p.outside[k] else Pir.Span(),
+      cycle = p.cycle[k] else 0,
     )
     enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
   }

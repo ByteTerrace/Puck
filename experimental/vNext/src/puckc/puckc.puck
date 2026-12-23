@@ -1,15 +1,21 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alterations, Answers, Arenas, Asking, Bytes, Cases, Changing, Checkout, Checks, Comments, Cpu, Derivation, Elf, Estimates, Faults, Files, Floats, Formats, Gates, Linking, Memory, Messages, Moving, Os, Pages, Pe, Planted, Planting, Programs, Refactors, Renaming, Rooms, Sessions, Shell, Symbols, Types, Usage, Workspace
+raw module Puckc takes Alterations, Answers, Arenas, Asking, Boots, Building, Builds, Bytes, Cas, Cases, Changing, Checkout, Checks, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Moving, Os, Pages, Pe, Planted, Planting, PresentSlots, Programs, Refactors, Referring, Renaming, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, TrialCode, Types, Usage, Why, Workspace
 import Asking
+import Building
 import Changing
 import Checks
+import Explaining
 import Formats
 import Linking
 import Moving
 import Planting
+import Referring
 import Renaming
+import Running
+import Seeding
 import Shell
 import Usage
+import Why
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
@@ -24,10 +30,18 @@ fn command(start: ptr) -> u32 {
   let rest = all[1..] else all[0..0]
   let word = first.text
   if word == "ask" { return Asking.ask(&m, rest) }
-  if word == "change" { return Changing.change(&m, rest) }
   if word == "check" { return Checks.check(&m, rest) }
+  if word == "build" { return Building.build(&m, rest) }
+  if word == "compose" { return Building.compose(&m, rest) }
+  if word == "explain" { return Explaining.explain(&m, rest) }
   if word == "format" { return Formats.format(&m, rest) }
+  if word == "run" { return Running.run(&m, rest) }
+  if word == "serve" { return Running.serve(&m, rest) }
+  if word == "why" { return Why.why(&m, rest) }
+  if word == "seed" { return Seeding.seed(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
+  if word == "reference" { return Referring.reference(&m, rest) }
+  if word == "change" { return Changing.change(&m, rest) }
   if word == "move" { return Moving.move(&m, rest) }
   if word == "plant" { return Planting.plant(&m, rest) }
   if word == "rename" { return Renaming.rename(&m, rest) }

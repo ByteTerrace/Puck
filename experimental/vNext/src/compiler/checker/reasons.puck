@@ -1,4 +1,4 @@
-/// Why the checker stops at something. `puckc both` groups what is not taken yet by the words of these.
+/// Why the checker stops at something.
 ///
 /// Add reasons only for unfinished work or lack of room. A proved fault belongs to its subject, which tells it on the
 /// second walk. Remove an old reason when the last place that uses it can tell its fault.

@@ -3,6 +3,7 @@ raw module Planting
 import Excerpts
 import Grammar
 import Lists
+import Messages
 import Mistakes
 import Planted
 import Sessions
@@ -52,6 +53,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for one in s.messages.used() {
     if one.remark { continue }
     let path = (s.sources.get(one.source) else Sessions.Source()).path
+    let _ = Messages.say(&m, &s)
     let why = " does not pass `puckc check`, so no mistake can be told from those it has"
     return Workspace.refuse(first = "", second = path, third = why)
   }

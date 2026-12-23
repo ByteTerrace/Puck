@@ -33,6 +33,7 @@ import Sha256
 import Sorts
 import Supplied
 import Texts
+import TrialCode
 import Tried
 import Types
 import Unused
@@ -133,6 +134,8 @@ export struct Session {
   makes: bool
   extra: Lists.List(u64)                // The arenas of modules that were checked with numbers of a world.
   trial: Edited.Room                    /// What the blocks of a module work in while they are tried.
+  host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
+  coded: TrialCode.Code                 /// Their machine code.
 }
 
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
@@ -551,7 +554,7 @@ positional fn ask(s: &Session, at: u32, asked: Checker.Asked) -> u64 {
 export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
   let one = s.parts.get(at) else { return 0 }
   if one.file == 0 { return 0 }
-  for asked in stack([Checker.Asked.passes, .passes | .unfolded]) {
+  for asked in stack([s.asked | .passes, s.asked | .passes | .unfolded]) {
     let place = s.ask_of(one.file, at, asked, given)
     if place == 0 { return 0 }
     s.room.push(&s.extra, place)
@@ -690,6 +693,14 @@ export positional fn allows(s: &Session, program: u32, name: [u8]) -> bool {
   return false
 }
 
+/// Whether the module at [at] of [Session.parts] has a block of the kind [kind], such as its `tick`.
+export positional fn has_block(s: &Session, at: u32, kind: Grammar.SyntaxKind) -> bool {
+  let one = s.parts.get(at) else { return false }
+  if one.file == 0 { return false }
+  let tree = &file_at(one.file)[0].tree
+  return child(&tree, one_module(&tree), kind) != nowhere
+}
+
 /// The raw modules that the program of the module at [at] allows.
 export positional fn allowed(s: &Session, at: u32) -> [[u8]] {
   let all = stack(Lists.List([u8]))
@@ -697,10 +708,10 @@ export positional fn allowed(s: &Session, at: u32) -> [[u8]] {
   let tree = &file_at(one.file)[0].tree
   let clause = child(&tree, one_module(&tree), .Takes)
   if clause == nowhere { return [] }
-  for nth in 1..256 {
-    let name = named(&tree, clause, nth)
-    if name == "" { break }
-    s.room.push(&all, name)
+  let row = tree.node(clause)
+  for k in row.first..max(row.first, row.end) {
+    let name = tree.tokens.text(k)
+    if name != "," and name != "takes" { s.room.push(&all, name) }
   }
   return all.used()
 }
@@ -1065,7 +1076,7 @@ positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Inst
       lanes = kept
       differs = true
     }
-    for a in w.arguments(&w.tree, i.at) {
+    for a in w.given_by(i.at) {
       if Worlds.name(&w.tree, a, 0) != one.name { continue }
       let given = s.number(&realm, world, of, one, wrap(a + 1)) else { return none }
       lanes = given
@@ -1174,9 +1185,13 @@ positional fn number(
   return none
 }
 
+/// Finds the modules, worlds and other parts in the sources, as [check] does. The names of the worlds are known then, so
+/// that [accept] can say what they run before their modules are checked.
+export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() } }
+
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory.
 export fn check(s: &Session) -> bool {
-  s.list_parts()
+  s.list()
   for k in 0..s.parts.count { s.find_before(k) }
   for k in 0..s.parts.count {
     let sort = (s.parts.get(k) else Part()).sort
@@ -1397,7 +1412,8 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
   let failures = stack(Lists.List(Tried.Failure))
   s.trial.arena.reset(0)
   s.trial.full = false
-  Tried.run(&c, &s.merge.to, &s.trial, &failures, &to)
+  TrialCode.clear(&s.coded)
+  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
   for x in failures.used() {
     let text = if x.note == "" then failed_bare else if x.is_property then failed_property else failed_example
     s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")
@@ -1460,11 +1476,32 @@ export positional fn let_go(again: Again) {
 /// leave open. With [tests] only their blocks stay, and with a name in [only] that function. Returns how many functions
 /// there are.
 export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool, only: [u8]) -> u32 {
-  let g = &s.merge
+  let roots = stack(Lists.List([u8]))
+  for f in own.functions.used() {
+    let name = Pir.text(of = &own, symbol = f.name)
+    let is_test = Views.find_index(items = name, predicate = (it) { it == '\'' }) != none
+    let is_root = if only != "" then name == only else (not tests or is_test)
+    if is_root { s.room.push(&roots, name) }
+  }
+  s.merge.stages = only != ""
+  return s.link_into(at, &own, roots.used(), &s.merge, &s.code, &s.made)
+}
+
+/// Puts [own], the code of the module at [at], and that of all that it calls into [g], and closes what they leave open.
+/// Only what [roots] reach stays. [c] and [made] are room for that work. A mark of a step says at which part it was made.
+/// Returns how many functions there are.
+export positional fn link_into(
+  s: &Session,
+  at: u32,
+  own: &Pir.Module,
+  roots: [[u8]],
+  g: &Merged.Merge,
+  c: &Edited.Code,
+  made: &Edited.Written,
+) -> u32 {
   Merged.clear(&g)
-  let c = &s.code
   c.room.arena.reset(0)
-  Edited.forget(&c, &s.made, false)
+  Edited.forget(&c, &made, false)
   Merged.begin(&g, name_of(s.parts.used(), at))
   let all = stack(Lists.List(u32))
   s.room.push(&all, at)
@@ -1482,21 +1519,14 @@ export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool,
   }
   let others = all.used()[1..] else []
   for k in others { Merged.link(&g, name_of(s.parts.used(), k)) }
-  Merged.add(&g, &own, true, 0)
-  for k in others { Merged.add(&g, &checked_at((s.parts.get(k) else Part()).made)[0].checking.module, false, 0) }
+  Merged.add(&g, &own, true, at)
+  for k in others { Merged.add(&g, &checked_at((s.parts.get(k) else Part()).made)[0].checking.module, false, k) }
   let m = &g.to
-  let roots = stack(Lists.List(u32))
-  for f in own.functions.used() {
-    let name = Pir.text(of = &own, symbol = f.name)
-    let is_test = Views.find_index(items = name, predicate = (it) { it == '\'' }) != none
-    let is_root = if only != "" then name == only else (not tests or is_test)
-    if is_root {
-      s.room.push(&roots, Merged.symbol_in(&g.room, &m, name))
-    }
-  }
-  Merged.keep(&c.room, &m, roots.used(), false)
-  Supplied.run(&c, &s.made, &m)
-  Merged.keep(&c.room, &m, roots.used(), false)
+  let kept = stack(Lists.List(u32))
+  for name in roots { s.room.push(&kept, Merged.symbol_in(&g.room, &m, name)) }
+  Merged.keep(&c.room, &m, kept.used(), false)
+  Supplied.run(&c, &made, &m)
+  Merged.keep(&c.room, &m, kept.used(), false)
   return m.functions.count
 }
 

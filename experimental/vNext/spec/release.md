@@ -1,6 +1,6 @@
 # Release
 
-[Canonical texts](../bootstrap/Formats/Release.cs) and [local records](../src/stub/installs.puck)
+[Canonical texts](../src/stub/release.puck) and [local records](../src/stub/installs.puck)
 share the [wire conventions](README.md#conventions) except where specified.
 
 ## 0. Signatures and names
@@ -311,7 +311,7 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
    Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
    (`/tr {timestamp} /td SHA256`, optional for test files) so the signature survives certificate expiry. Require exit 0
    and the unchanged program under the signature (`REL28`). Require chain and revocation trust (`REL27`).
-4. Compute the [plan closure](../bootstrap/Formats/Closure.cs), sign the manifest and publish it. Repeat on a new parent.
+4. Compute the plan closure, sign the manifest and publish it. Repeat on a new parent.
    Releases carry no selector. Sign it separately with `puck-channel sign program`.
 
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.

@@ -1,6 +1,6 @@
 # Channel
 
-The [server](../bootstrap/Channel/ChannelServer.cs) uses plain HTTP/1.1.
+The [server](../src/channel/serving.puck) uses plain HTTP/1.1.
 Keep it on a trusted LAN. Clients verify object names and [signatures](release.md#0-signatures-and-names).
 
 ## 1. Messages

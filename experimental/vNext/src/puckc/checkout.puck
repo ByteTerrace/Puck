@@ -15,7 +15,7 @@ const ours: [[u8]] = [
   "src/stub/* src/stub/win src/stub/test-root src/std",
   "src/stub/* src/stub/linux src/stub/test-root src/std",
   "src/selector src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/installs.puck src/stub/terminal.puck src/stub/win",
-  "src/puckc src/compiler src/std src/stub/win src/stub/faults.puck src/stub/gates.puck",
+  "src/puckc src/compiler src/std src/stub/win src/stub/test-root src/stub/faults.puck src/stub/gates.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck",
 ]
 
 // Puts the paths in [line], with a blank between them, behind [to], each below [root].

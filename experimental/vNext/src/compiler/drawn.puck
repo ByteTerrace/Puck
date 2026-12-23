@@ -460,6 +460,23 @@ export positional fn nth(i: &Inputs, r: &Edited.Room, place: u64, to: &Input) {
   }
 }
 
+/// Writes into [frame], which holds the input at [place] among all that there are, the one behind that. This way each
+/// of many costs little.
+export positional fn turn(i: &Inputs, place: u64, frame: &[u8]) {
+  var left = place
+  let items = i.items.used()
+  for back in 1..=length(items) {
+    let one = items[length(items) - back]
+    let spread: u64 = wrap(u64(one.span))
+    let many: u64 = max(u64(sat(spread + 1)), 1)
+    let digit = left % many
+    left /= many
+    let next = if digit + 1 >= many then 0 else digit + 1
+    put(&frame, one.at, one.kind.bytes(), if one.closed then known(&i, one, wrap(u32(next))) else wrap(one.low + next))
+    if next != 0 { return }
+  }
+}
+
 // ---- In memory
 
 positional fn number_of(to: &Input, item: u32) -> u256 {

@@ -1,6 +1,6 @@
 # Image
 
-[PKM](../bootstrap/Formats/Pkm.cs) holds code for the stub to map.
+[PKM](../src/compiler/images.puck) holds code for the stub to map.
 The OS loads the selector and stub as [executables](executables.md).
 
 ## 1. What an image is
@@ -71,10 +71,9 @@ first failure in this order. Check records in file order, one at a time.
 | Text, padding, const | Short text or padding (`PKM01`), nonzero padding (`PKM10`), short const (`PKM01`) |
 | End of file | Trailing bytes (`PKM11`), invalid unwind table (`PKM09`) |
 
-The [C# reader](../bootstrap/Formats/Pkm.cs) checks header fields as it
-reads them, so `PKM03` can precede a later short read. For `split` it
-checks the exact signature (`PKM14`) before `word1` (`PKM10`).
-The stub checks the exact signature when binding (`PKM23`).
+The [stub](../src/stub/pkm.puck) checks header fields as it
+reads them, so `PKM03` can precede a later short read. It checks the
+exact signature of `split` when binding (`PKM23`).
 
 ## 3. Mapped layout
 

@@ -14,9 +14,9 @@ import Views
 /// The longest path that a command takes.
 export const longest: u64 = 1000
 
-// The stack of the thread that a command runs on. The checker walks 200 expressions deep and again for the constants
-// in them.
-const stack_bytes: u64 = 256 << 20
+/// The stack of the thread that a command runs on. The checker walks 200 expressions deep and again for the constants
+/// in them.
+export const stack_bytes: u64 = 256 << 20
 
 /// A path. Views of views can live in no struct of their own.
 export struct Path { text: [u8] = "" }
@@ -161,6 +161,9 @@ export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bo
 /// Takes the file at [path] away.
 export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, stack([u8; 1024]))) }
 
+/// Takes the folder at [path] away if it is empty.
+export positional fn remove_folder(path: [u8]) { let _ = Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
+
 // Where the names of a folder go.
 struct Names { shell: ptr folder: ptr to: ptr }
 
@@ -296,6 +299,14 @@ export positional fn own_path(m: &Shell) -> [u8] {
 
 /// Writes [text] to where the command says things.
 export positional fn say(text: [u8]) { let _ = Os.out(text = text) }
+
+/// Says [number] in digits.
+export positional fn say_number(number: u64) {
+  let told = stack(Texts.Writer)
+  told.to = stack([u8; 24])
+  told.write_u64(value = number)
+  say(told.written() else "")
+}
 
 /// Writes [text] to where the command says what went wrong.
 export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }

@@ -10,7 +10,7 @@ import Said
 import Views
 import Words
 
-/// The kinds of nodes, in the order of [SyntaxKind] in `bootstrap/Compiler/Front/Syntax.cs`.
+/// The kinds of nodes.
 export enum SyntaxKind {
   File Module Raw Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
   Migrate Script Function Parameters Parameter Foreign ForeignFunction Cell Entry Random Pass Vertex Fragment Draw
@@ -2376,7 +2376,7 @@ fn settle(made: [Made], to: &Tree, supply: &Supplies.Supply) -> bool {
   return true
 }
 
-// ---- laws & examples
+// ---- Examples
 
 example {
   // The parser finishes the nodes of (a + b) + c from the inside out.
