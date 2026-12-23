@@ -124,7 +124,7 @@ export fn numbered(slots: u32 in 0..=most_slots) -> u32 in 0..=most_slots * size
     + most_slots / bits(u8)
     + 2 * word_bytes
     - 1 {
-  return Integers.align_down(x = ages(slots = slots) + slots * size(u32) + (word_bytes - 1), to = u64(word_bytes))
+  return Integers.align_down(x = ages(slots = slots) + slots * size(u32) + (word_bytes - 1), to = word_bytes)
 }
 
 /// Where the parts of a pool lie: its first slot, the bytes from one slot to the next, and what the whole takes.
