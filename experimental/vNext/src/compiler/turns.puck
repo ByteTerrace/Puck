@@ -10,6 +10,7 @@
 ///
 /// [Statements] walks. What stands here says what a turn begins with, and looks at where it ends.
 module Turns
+import Witnesses
 import Bounds
 import Checking
 import Edited
@@ -363,7 +364,9 @@ export positional fn reach(c: &Checking.Checking, loop_: &Loop, turns: i256) {
     let gain = gain(&c, &loop_, k) else { continue }
     if start.range.is_empty() { continue }
     let own = local(&c, &loop_, k).value
-    c.learned.refine(&c.draft, own, gain.times(turns).from(start.range, c.draft.code.type(own).kind))
+    let range = gain.times(turns).from(start.range, c.draft.code.type(own).kind)
+    if c.witness { Witnesses.after_turns(&c, own, range) }
+    c.learned.refine(&c.draft, own, range)
   }
 }
 

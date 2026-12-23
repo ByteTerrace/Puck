@@ -710,6 +710,7 @@ export struct Checking {
   kept: Edited.Room
   witness: bool                  /// Whether to report the claims on which the steps of a function rely.
   evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
+  original: &[u32]               /// Which change first narrowed a number on the current path, for Witnesses.
   tree: Grammar.Tree
   types: &[Types.Table]
   names: Names.Names

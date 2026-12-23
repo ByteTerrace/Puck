@@ -32,6 +32,7 @@ export struct Known {
   ends: u32x2 = u32x2(nowhere)
   fresh: u32 = 0
   counts: bool = false  /// Whether it is the counter of a loop.
+  partial: bool = false  /// Whether a join states a range only on the way that continues.
   fits: bool = false    /// Whether its step wraps only since it may run where nobody asked for it.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
   width_node: u32 = nowhere  /// The operation whose width matters if a later use widens this value.

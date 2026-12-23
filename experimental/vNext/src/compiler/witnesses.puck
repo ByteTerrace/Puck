@@ -80,7 +80,7 @@ positional fn row(c: &Checking.Checking, first: u32, what: [u8]) -> Pir.Step {
 
 // Above the operations of Pir.Op. A proof has no result of its own. A negative number on a mark keeps its place
 // through a tentative expression, so withdrawing the expression takes its proofs back too.
-export enum Proof: u8 { stored = 201 guard = 202 sum = 203 difference = 204 order = 205 index = 206 }
+export enum Proof: u8 { stored = 201 guard = 202 sum = 203 difference = 204 order = 205 index = 206 turns = 207 }
 
 positional fn mark(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: Bounds.Range) {
   let d = &c.draft
@@ -100,6 +100,25 @@ positional fn mark(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: B
 export positional fn within(c: &Checking.Checking, proof: Proof, a: Checking.Found, range: Bounds.Range) {
   if not c.witness or c.tries or not c.goes_on() or a.gives != .value { return }
   if a.kind.is_integer() or a.kind.is_fixed() { mark(&c, proof, a.value, nowhere, range) }
+}
+
+/// What a loop proves of a variable by how much each turn changes it.
+export positional fn after_turns(c: &Checking.Checking, v: u32, range: Bounds.Range) {
+  if not c.tries and not c.draft.known(v).partial { mark(&c, .turns, v, nowhere, range) }
+}
+
+/// The range on the way that continues, just before it yields its value.
+export positional fn join(c: &Checking.Checking, region: u32, v: u32, range: Bounds.Range) {
+  let code = &c.draft.code
+  let kind = code.type(v).kind
+  if c.tries or not kind.is_integer() and not kind.is_fixed() { return }
+  let last = code.ends(region).last
+  let was = c.draft.region
+  c.draft.region = region
+  mark(&c, .guard, v, nowhere, range)
+  let made = code.ends(region).last
+  code.move(made, last)
+  c.draft.region = was
 }
 
 /// The bounds of the exact sum or difference, before applying any mode.
@@ -128,6 +147,7 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
   let kind = code.type(made).kind
   let step = code.step(at)
   let op = step.op
+  if d.known(made).partial { return }
   if not kind.is_integer() and not kind.is_fixed() and not (at != nowhere and op == .nothing and kind == .bool) {
     return
   }
@@ -144,7 +164,13 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
     word(&c, 0)
     word(&c, 1)
   } else {
-    limits(&c, known.range)
+    // At the end of the walk an early return can have left us in only one arm. Its refinements apply at
+    // the uses in that arm, not at the definition or the entry of the function.
+    let changed = c.original[made] else 0
+    let was = c.learned.changed.get(sat(changed - 1))
+    var range = known.range
+    if changed > 0 { if let one = was { range = one.range } }
+    limits(&c, range)
   }
   let start = c.args.count
   c.kept.push(&c.args, made)
@@ -173,7 +199,12 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
     let end = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
     formula(&c, end)
   }
-  let _ = code.add(row(&c, first, "'hold'"), Checking.args_of(&c, start, c.args.count), code.no_values(), before)
+  let values = Checking.args_of(&c, start, c.args.count)
+  if at == nowhere {
+    let _ = code.add(row(&c, first, "'hold'"), values, code.no_values(), before)
+  } else {
+    let _ = d.put_after(at, row(&c, first, "'hold'"), values, code.no_values())
+  }
   c.args.count = min(c.args.count, start)
 }
 
@@ -200,6 +231,11 @@ positional fn body(c: &Checking.Checking, region: u32) {
 
 /// Puts the claims of this function behind the steps that give the values.
 export positional fn write(c: &Checking.Checking) {
+  c.original = c.draft.code.room.zeros(c.draft.about.count)
+  for k in 0..c.learned.changed.count {
+    let one = c.learned.changed.get(k) else { return }
+    if let first = &c.original[one.value] { if first == 0 { first = k + 1 } }
+  }
   body(&c, 0)
   for one in c.blocks.used() { if one.region != nowhere { body(&c, one.region) } }
 }

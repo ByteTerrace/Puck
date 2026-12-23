@@ -5,6 +5,7 @@
 /// A function ends in one place. Where a `return` stands before other statements, the local `left` says that the
 /// function was left there, and what follows runs only if it was not: so a `return` is an assignment like others.
 module Statements
+import Witnesses
 import Afresh
 import Borrows
 import Bounds
@@ -312,6 +313,14 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
     let range = if yes.dead then b else if no.dead then a else a.join(b)
     set(&c, at, c.draft.value(c.draft.code.type(local.value), range, local.label))
     let value = (c.locals.get(at) else local).value
+    if c.witness and (yes.dead or no.dead) {
+      // The other way leaves. Its slot can still hold a zero, or a code such as return or break.
+      if let known = &c.draft.about.items[value] { known.partial = true }
+      if not yes.dead or not no.dead {
+        let live = if yes.dead then no else yes
+        Witnesses.join(&c, live.region, ended(&c, live, k).value, range)
+      }
+    }
     c.kept.push(&c.args, value)
     if c.tries {
       Turns.meet(
@@ -3293,6 +3302,10 @@ positional fn fresh(c: &Checking.Checking, merged: Pir.Span) {
     let local = c.locals.get(at) else { return }
     let type = c.draft.code.type(local.value)
     let value = c.draft.value(type, local.limits.meet(Bounds.full(type.kind)), local.label)
+    if c.witness and (is_result(&c, at) or at == c.left) {
+      // The unfilled return slots travel through a turn too. They are checked where they are filled.
+      if let known = &c.draft.about.items[value] { known.partial = true }
+    }
     c.kept.push(&c.args, value)
     set(&c, at, value)
   }
