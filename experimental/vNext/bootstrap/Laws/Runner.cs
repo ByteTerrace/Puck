@@ -109,6 +109,7 @@ public static class Runner {
     }
 
     public static async Task<int> Main(string[] args) {
+        if (Environment.GetEnvironmentVariable(Compiler.Program.OnTrial) is { Length: > 0 } trial) Compiler.Front.From = trial;
         // A law may verify PIR before it uses anything of the compiler, which gives the search for cycles of calls.
         Puck.Compiler.Front.Serve();
         try {

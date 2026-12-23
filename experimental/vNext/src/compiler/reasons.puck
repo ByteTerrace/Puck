@@ -74,6 +74,7 @@ export enum Reason: u16 {
   imports = 71
   in_other_places = 72
   input_that_a_test_gives = 401
+  input_that_was_given = 441
   lengths_of_another_kind = 76
   limit_for_the_turns_of_a_loop = 77
   limits_without_numbers = 79
@@ -266,6 +267,7 @@ const rows: [Row] = [
   (.imports, "imports", false),
   (.in_other_places, "`&` in other places", false),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
+  (.input_that_was_given, "not proved: a value for each numeric input that the world gives", true),
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
   (.limits_without_numbers, "limits of a type that are no numbers", false),

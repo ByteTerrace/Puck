@@ -196,7 +196,20 @@ export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.
     same.type = c.plain(kind)
     return same
   }
-  return convert(&c, cast(a.kind, kind), a, kind, c.range(a))
+  return fitting(&c, cast(a.kind, kind), a, kind, c.range(a))
+}
+
+/// A plain cast can become a wrap in PIR only because its operand is already known to fit.
+export positional fn fitting(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  range: Bounds.Range,
+) -> Checking.Found {
+  let made = convert(&c, op, a, kind, range)
+  if c.witness and op == .wrap { if let own = &c.draft.about.items[made.value] { own.fits = true } }
+  return made
 }
 
 // Whether something in [a] lost bits or stopped at an end of its type, and would have been another number in the wider

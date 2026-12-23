@@ -9,6 +9,7 @@
 ///
 /// [Clauses] reads them, and [Faces] and [Imports] take them from module to module.
 module Claims
+import Witnesses
 import Bounds
 import Checking
 import Elses
@@ -110,6 +111,12 @@ positional fn reduce(one: Checking.Claim, values: [Checking.Found], to: &Reduced
 
 /// Whether the claim [one] is proved where [values] are its names, in their order.
 export positional fn shows(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
+  if not proved(&c, one, values) { return false }
+  if c.witness { Witnesses.fact(&c, one, values, nowhere) }
+  return true
+}
+
+positional fn proved(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
   let own = stack(Reduced)
   if not reduce(one, values, &own) { return false }
   if own.count == 0 { return own.plus <= 0 }
@@ -142,6 +149,7 @@ export positional fn is_told(c: &Checking.Checking, one: Checking.Claim, values:
 export positional fn tell(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found], there: u32) {
   let own = stack(Reduced)
   if not reduce(one, values, &own) or own.count == 0 { return }
+  if c.witness { Witnesses.fact(&c, one, values, there) }
   if own.is_pair {
     let low = if own.names.low == nowhere then nowhere else side(&c, values, own.names.low).value
     let high = if own.names.high == nowhere then nowhere else side(&c, values, own.names.high).value

@@ -137,6 +137,7 @@ export struct Found {
   plan: u32 = 0          /// Which one in [Planning.Plans.nodes], or 0 for one that nothing can be made of yet.
   // Of an address and of what lies there.
   spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
+  observed: u32 = nowhere  /// The address of an unread member whose value a witness may need.
   offset: u32 = 0
   over: Pir.Distance = Pir.Distance()  /// In place of [offset], if that hangs on an open type.
   writes: bool = false   /// Whether it can be written.
@@ -267,6 +268,8 @@ export struct Input {
   is_begun: bool = false   /// Whether the source says which number it is where the world says none.
   shows: u32 = 0           /// For an array of another world, the view of it that may be none, which reading it gives.
   start: u32 = 0           /// That number, as [Types.Part.start] has it.
+  given: u32 = 0           /// What the world gives this number, as [Types.Part.start] has it, or 0.
+  is_given: bool = false   /// Whether the world supplied a value for this number.
   value: u32 = nowhere     /// In `tick` and `begin`, the value that is the number or the address.
   ask: u32 = nowhere       /// The row that waits for the function by which it asks another world.
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
@@ -743,6 +746,9 @@ export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
   kept: Edited.Room
+  witness: bool                  /// Whether to report the claims on which the steps of a function rely.
+  evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
+  original: &[u32]               /// Which change first narrowed a number on the current path, for Witnesses.
   tree: Grammar.Tree
   types: &[Types.Table]
   names: Names.Names
@@ -908,6 +914,8 @@ export struct Checking {
   tries: bool
   /// Whether `why` requested explanation marks (`'why'`, `'for'`, `'until'`, `'here`, reloads, no early speculation).
   explaining: bool
+  /// Whether world-given module numbers stay symbolic during checking and are substituted only in lowering.
+  unfold_given: bool
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
@@ -976,7 +984,11 @@ export positional fn is_done(c: &Checking, name: u32, is_gone: bool) -> bool {
   let stop = Stop(name = name, why = c.why, where = c.where)
   c.kept.push(&c.stops, stop)
   c.why = .none
-  if is_gone { c.miss(name, c.meaning(name).means, stop.why) }
+  if is_gone {
+    // A failed header can already be hidden, as for the script of a struct. Keep what the name stood for.
+    let was = c.meaning(name)
+    c.miss(name, if was.means == .later then was.hides else was.means, stop.why)
+  }
   return false
 }
 
@@ -1450,6 +1462,7 @@ export positional fn lying(c: &Checking, what: Meaning) -> u32 {
   }
   if what.means != .input or not c.plays { return 0 }
   let one = c.inputs.get(what.at) else Input()
+  if one.is_number and one.is_given and not c.unfold_given { return 0 }
   return if one.shows == 0 then one.type else 0
 }
 

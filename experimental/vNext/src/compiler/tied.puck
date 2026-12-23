@@ -257,9 +257,19 @@ positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.
     let scalar = Lanes.of_one(&c, own.type)
     place.offset = sat(place.offset + sat((name.lane - 1) * scalar.kind.bytes()))
     place.type = scalar.type
-    return Places.unread(&c, place, scalar)
+    return unread(&c, place, scalar)
   }
-  return Places.unread(&c, place, own)
+  return unread(&c, place, own)
+}
+
+// The proof needs only a name. Leave the address for the witness to read if the proof succeeds.
+positional fn unread(c: &Checking.Checking, place: Checking.Found, own: Checking.Said) -> Checking.Found {
+  var found = Places.unread(&c, place, own)
+  if c.witness {
+    found.observed = place.value
+    found.offset = place.offset
+  }
+  return found
 }
 
 // Which of the numbers of the struct [type] the name [name] is, as [Places.offsets] has them.

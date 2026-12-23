@@ -2,6 +2,7 @@
 /// kind of a node who does that. All that is about numbers stands in [Numbers], and all that is about what is known in
 /// [Learned]. What a part of the language still lacks stands in `later`, with the words by which the checker says so.
 module Expressions
+import Witnesses
 import Addresses
 import Alike
 import Asks
@@ -331,7 +332,31 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     }
     return Places.read(&c, unscripted(&c, field(&c, node), Checking.Want(), node), after)
   }
-  if what.means == .input and c.plays { return port(&c, what.at) }
+  if what.means == .input {
+    let one = c.inputs.get(what.at) else Checking.Input()
+    if one.is_number and (c.plays or Shading.stage(&c) != .none) {
+      if Shading.stage(&c) != .none {
+        let leaf = c.row(Records.bare_type(&c, one)).is
+        let fits = leaf.form == .plain
+            and (leaf.kind == .bool
+                or leaf.kind == .float32
+                or leaf.kind == .i32
+                or leaf.kind == .u32
+                or leaf.kind == .i64
+                or leaf.kind == .u64
+                or leaf.kind == .fixed64
+                or leaf.kind == .unit64)
+        if not fits {
+          let _ = TellEffects.read(&c, node, .changes)
+          return Checking.Found()
+        }
+      }
+      if (one.is_given and not c.unfold_given) or Shading.stage(&c) != .none {
+        return kept_as(&c, Records.input_value(&c, one), after)
+      }
+    }
+    if c.plays { return port(&c, what.at) }
+  }
   if what.means == .computed { return TellEffects.stage(&c, node) }
   if what.means == .later and what.hides == .field { return TellScripts.no_value(&c, node) }
   if what.means == .later { return never(&c, what.why, node) }
@@ -638,8 +663,12 @@ export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
 export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return named_type(&c, node) }
   let of = named_type(&c, c.part(node, 0)).type
-  // Nobody knows how many bytes an open type has, so only a result can be one of these or none.
-  if Opens.is_open(&c, of) { TellTypes.optional_open(&c, node) }
+  // A struct describes the storage. Only when it is used as a value must the size of the payload be known.
+  if Opens.is_open(&c, of) {
+    var around = TellTypes.enclosing(&c, node)
+    while is_type(c.kind(around)) bound Checking.most_nested { around = TellTypes.enclosing(&c, around) }
+    if c.kind(around) != .Member { TellTypes.optional_open(&c, node) }
+  }
   return Checking.Said(type = Payloads.optional_type(&c, of, node))
 }
 
@@ -1750,7 +1779,8 @@ export positional fn choice(
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
   let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
-  if not c.explaining and a.ease != .asked and b.ease != .asked and not draws {
+  // A bound learned in one way holds only when that way is taken.
+  if not c.explaining and not c.witness and a.ease != .asked and b.ease != .asked and not draws {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     var made = Operators.put(
@@ -4473,12 +4503,13 @@ positional fn ahead(
   let param = c.params.get(wrap(own.params.at + (term & ~Checking.is_less))) else Checking.Param()
   let local = c.locals.get(c.meaning(param.name).at) else Checking.Local()
   let here = c.range(c.value(local.value, local.type, nowhere))
-  if is_taken {
-    let least = sat(here.high - c.range(found).low)
-    return if found.gives == .value then min(least, c.learned.apart(&c.draft, local.value, found.value).high) else least
-  }
-  let most = sat(c.range(found).high - here.low)
-  return if found.gives == .value then min(most, c.learned.apart(&c.draft, found.value, local.value).high) else most
+  let most = if is_taken then sat(here.high - c.range(found).low) else sat(c.range(found).high - here.low)
+  if found.gives != .value { return most }
+  let a = if is_taken then local.value else found.value
+  let b = if is_taken then found.value else local.value
+  let apart = c.learned.apart(&c.draft, a, b)
+  if c.witness { Witnesses.pair(&c, .difference, a, b, apart) }
+  return min(most, apart.high)
 }
 
 // Whether [type] is a struct that is written without the names of its members.
@@ -4628,6 +4659,14 @@ positional fn snapshot(
       found.after = c.draft.here()
       return SnapshotReads.constant(&c, found, when, node)
     }
+    if what.means == .input {
+      let one = c.inputs.get(what.at) else Checking.Input()
+      if one.is_number {
+        var found = Records.input_value(&c, one)
+        found.after = c.draft.here()
+        return SnapshotReads.constant(&c, found, when, node)
+      }
+    }
     if what.means == .local or what.means == .sampled { return TellEffects.read(&c, node, .place) }
     if what.means == .nothing and c.kind(node) == .Name { return TellNames.unknown_snapshot(&c, node, call) }
     if c.kind(node) == .Select {
@@ -4698,6 +4737,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   if found.gives == .place {
     var own = Places.member(&c, found, name)
+    if packed(&c, own.type, node) { return Checking.Found() }
     if own.gives == .place and Tied.names(&c, found.type, name) {
       let one = Checking.Beside(whole = found, offset = Places.offset_of(&c, found.type, name))
       own.beside = wrap(c.kept.put(&c.besides, one) + 1)
@@ -5055,6 +5095,7 @@ positional fn element_of(
     nth.fresh = false
   }
   nth = Elses.within(&c, nth, ends)
+  if c.witness { Witnesses.within(&c, .index, nth, ends) }
   if not c.goes_on() { return Checking.Found() }
   if Shading.stage(&c) != .none { return SnapshotReads.element(&c, table, nth, when, node) }
   var own = Tables.element(&c, table, nth, part)
@@ -5117,6 +5158,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   }
   let all = seen_in(&c, base, before, c.first(node))
   if not c.goes_on() { return Checking.Found() }
+  if packed(&c, all.of, node) { return Checking.Found() }
   let index = c.part(node, 1)
   let steps = c.draft.code.steps.count
   let given = uncounted(&c, index, true)
@@ -5137,6 +5179,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
       TellRanges.outside(&c, index, nth, c.range(all.length), 1, false)
     }
   }
+  if c.witness { Witnesses.order(&c, nth, 1, all.length) }
   let own = stepped(&c, all, nth, index)
   return if all.is_kept then Places.past(&c, Places.address(&c, own), 0, all.of) else own
 }
@@ -5237,12 +5280,14 @@ positional fn part_of(c: &Checking.Checking, node: u32, writes: bool) -> Checkin
   if high != nowhere and not Places.is_inside(&c, end, past, all.length) {
     TellRanges.outside(&c, high, end, c.range(all.length), past, true)
   }
+  if c.witness and high != nowhere { Witnesses.order(&c, end, past, all.length) }
   if past != 0 { end = past_it(&c, end, all.length) }
   // What is added is counted below, so it is no negative number.
   let more = if high == nowhere or past != 0 or not stays then nowhere else beyond(&c, first, low, high)
   if more == nowhere and not Places.is_inside(&c, first, 0, end) {
     TellRanges.start(&c, node, first, end)
   }
+  if c.witness { Witnesses.order(&c, first, 0, end) }
   if not c.goes_on() { return Checking.Found() }
   var count = Checking.Found()
   if first.gives == .number and end.gives == .number {
@@ -5251,7 +5296,8 @@ positional fn part_of(c: &Checking.Checking, node: u32, writes: bool) -> Checkin
     count = end
   } else {
     if more != nowhere {
-      Counts.cut(&c, mark)
+      // The witness checks the original end even when the length alone will do.
+      if not c.witness { Counts.cut(&c, mark) }
       count = counted(&c, more)
     } else {
       let begin = if takes_work then first else counted(&c, low)
@@ -5294,6 +5340,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
   if high != nowhere and not Places.is_inside(&c, end, past, all.length) {
     Elses.compare(&c, if past != 0 then .less else .at_most, as_count(&c, end), all.length)
   }
+  if c.witness and high != nowhere { Witnesses.order(&c, end, past, all.length) }
   if past != 0 and c.goes_on() { end = past_it(&c, as_count(&c, end), all.length) }
   let more = if high == nowhere or past != 0 or not stays or not c.goes_on() then nowhere
       else beyond(&c, first, low, high)
@@ -5301,6 +5348,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     let begin = as_count(&c, first)
     Elses.compare(&c, .at_most, begin, as_count(&c, end))
   }
+  if c.witness { Witnesses.order(&c, first, 0, end) }
   if not c.goes_on() { return Checking.Found() }
   let is_all = first.gives == .number and first.range.low == 0
   let at = if is_all then all.at else Places.address(&c, stepped(&c, all, as_count(&c, first), low))
@@ -5695,10 +5743,18 @@ export positional fn struct_at(c: &Checking.Checking, type: u32, found: Checking
   return if c.goes_on() then Places.address(&c, from).value else Pir.nowhere
 }
 
+// A reference or view can name a struct with an open optional. Reading the value needs its packed size.
+positional fn packed(c: &Checking.Checking, type: u32, node: u32) -> bool {
+  if c.row(type).traits & (.packs | .in_place) != .packs { return false }
+  TellTypes.packed(&c, node)
+  return true
+}
+
 /// How a parameter of the type [said] is handed over: a struct that holds arrays is read where it lies, and so is a
 /// population.
 export positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
   let row = c.row(said.type)
+  if packed(&c, said.type, c.first(node)) { return said }
   if row.traits & .in_place == .none or not c.goes_on() { return said }
   let is_struct = row.is.form == .record and row.traits & .holds_view == .none and row.is.marks & .asks == .none
   if not is_struct and row.is.form != .population {
@@ -5741,7 +5797,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     let asks = asking_type(&c, c.part(first, 0))
     let of = if asks != 0 then Records.said(&c, asks) else said(&c, c.part(first, 0))
     if not c.goes_on() { return Checking.Found() }
-    if Opens.is_open(&c, of.type) { c.stop(.type_whose_size_is_known, node) }
+    if Opens.is_open(&c, of.type) { return TellTypes.unsized_buffer(&c, first, of.type, node) }
     let size = Records.stride(&c, of.type)
     let here = c.draft.here()
     let long = strict_fitted(&c, c.part(first, 1), Records.said(&c, c.plain(.u64)))
@@ -6181,6 +6237,7 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
 // The elements of the list [node], each in a place of the type [of], in a buffer of the function, as a view of [type].
 // If the list [is_alone], no place says the type of the elements, and the first one has to name its enum.
 positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Said, is_alone: bool) -> Checking.Found {
+  if Opens.is_open(&c, of.type) { return TellTypes.unsized_buffer(&c, node, of.type, node) }
   let count = c.count(node)
   let size = Records.stride(&c, of.type)
   let bytes = u64(count) * size
@@ -6612,7 +6669,7 @@ positional fn checked(
   var other = following(&c, node, nth, want, said_of(one))
   let no = Counts.shut(&c, was)
   if not c.goes_on() { return Checking.Found() }
-  if not c.explaining and Records.is_early(&c, other) and not Counts.is_drawn(&c, no) {
+  if not c.explaining and not c.witness and Records.is_early(&c, other) and not Counts.is_drawn(&c, no) {
     c.draft.hoist(no)
     // The variable for the answer begins with zeros, behind what it is where a check fails.
     let count = Records.count(one)
@@ -6695,7 +6752,10 @@ positional fn alone(c: &Checking.Checking, node: u32, to: Checking.Said) -> Chec
   if Numbers.is_bare(found) { return Numbers.settled(&c, found, .i32, node) }
   let full = Bounds.full(kind)
   let is_long = Longs.is_one(&c, found)
-  if is_sum(&c, node) and (is_long or not c.range(found).within(full)) {
+  // As in Checker.Attempt, the check is against the type of the operands in the source. A wider
+  // subtraction such as n - 1 for a u32 still goes to the alternative when n is zero.
+  let known = found.gives == .value and Operators.said(found) == kind and not found.is_cut
+  if is_sum(&c, node) and (is_long or (not known and not c.range(found).within(full))) {
     return never(&c, .type_for_a_sum_with_else, node)
   }
   if is_long { return Longs.fitted(&c, found, kind, node) }

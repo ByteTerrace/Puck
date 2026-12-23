@@ -154,7 +154,10 @@ positional fn is_low(
       rest = sum
       add(&rest, part.of, sat(0 - part.times))
       gather(&d, &rest, next.of, part.times)
-      add_number(&rest, sat(0 - sat(next.plus * part.times)))
+      // With a negative coefficient we substitute a lower bound. If x >= y + gap, then
+      // -x <= -y - gap. In either direction the gap is subtracted once for each copy.
+      let copies = if part.times < 0 then sat(0 - part.times) else part.times
+      add_number(&rest, sat(0 - sat(next.plus * copies)))
       if rest.count <= sum.count and is_low(&l, &d, &rest, &quest, steps - 1) { return true }
     }
   }

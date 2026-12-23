@@ -15,12 +15,15 @@ sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? Sta
     /// <summary>Asks the checker in Puck. All that is on trial comes through here.</summary>
     /// <param name="others">The modules that this one can see. One that implements an interface is seen as that interface.</param>
     /// <param name="tests">Whether to hand over the blocks of tests too.</param>
-    public static FromPuck Of(Source source, string name, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, bool tests) {
+    /// <param name="given">Concrete module number inputs supplied by a world instance, or null for defaults.</param>
+    /// <param name="unfolded">Keep given numbers symbolic while checking and substitute them only in lowering.</param>
+    public static FromPuck Of(Source source, string name, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, bool tests, Seq<Seq<UInt128>>? given = null, bool unfolded = false) {
         using var tree = Both.Only(source, name);
         var bodies = others.ToDictionary(o => o.Name, StringComparer.Ordinal);
         var said = new Diagnostics();
+        var asked = Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Starts | (tests ? Front.Asked.Tests : Front.Asked.Passes) | (unfolded ? Front.Asked.Unfolded : Front.Asked.None);
         var made = Front.Checked(tree, [.. others.Where(o => o.Implements is null).Select(o => o.Interface), .. interfaces.Select(i => i.Face)], asked => Bodies.Lent(asked, o => bodies.GetValueOrDefault(o) is { Travels: true } p ? p.Pir : null),
-            asked: Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Starts | (tests ? Front.Asked.Tests : Front.Asked.Passes), said: said, interfaces: interfaces);
+            asked: asked, said: said, interfaces: interfaces, given: given);
         string At(int at) => $"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}";
         string[] stopped = [.. made.Stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(s => $"{At(int.Parse(s[1]))}  {name}{(s[0].Length > 0 ? $".{s[0]}" : "")}  {s[2]}")];
         if (made.Why is not null && stopped.Length == 0) stopped = [$"{At(made.At)}  {name}  {made.Why}"];

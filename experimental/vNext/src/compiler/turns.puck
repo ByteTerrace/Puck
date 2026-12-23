@@ -10,6 +10,7 @@
 ///
 /// [Statements] walks. What stands here says what a turn begins with, and looks at where it ends.
 module Turns
+import Witnesses
 import Bounds
 import Checking
 import Edited
@@ -106,10 +107,14 @@ positional fn is_counted(c: &Checking.Checking, own: Checking.Local) -> bool {
 
 // Whether each assignment to the local [at] between [first] and [end] adds something to it: `n = n + a - b`.
 positional fn is_steady(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool {
+  var inner: u32 = 0
   for node in first..max(first, end) {
-    if c.kind(node) == .Assign and Records.names_local(&c, c.target(node), at) and not is_step(&c, at, node) {
-      return false
-    }
+    if c.kind(node) == .Handed { inner = max(inner, c.tree.node(node).next) }
+    let cut = c.kind(node) == .Argument and c.tree.adds(node)
+    if c.kind(node) != .Assign and not cut { continue }
+    if not Records.lies_with(&c, c.target(node), at) { continue }
+    // A handed block may run any number of times. A wrapped or saturated write need not add its operand.
+    if node < inner or cut or not is_step(&c, at, node) { return false }
   }
   return true
 }
@@ -208,7 +213,10 @@ positional fn either(a: Gains.Gain?, b: Gains.Gain?) -> Gains.Gain? {
 
 /// Notes that [value] is what one of two ways gave, [a] or [b], or only one of them if the other does not get here.
 export positional fn meet(c: &Checking.Checking, value: u32, a: u32, b: u32) {
-  gains(&c, value, if a == b then gain_of(&c, a) else either(gain_of(&c, a), gain_of(&c, b)))
+  // Either arm can leave the variable alone. In that arm the step is zero.
+  let x = gain_of(&c, a) else Gains.Gain()
+  let y = gain_of(&c, b) else Gains.Gain()
+  gains(&c, value, x.join(y))
 }
 
 // ---- Trials
@@ -363,7 +371,9 @@ export positional fn reach(c: &Checking.Checking, loop_: &Loop, turns: i256) {
     let gain = gain(&c, &loop_, k) else { continue }
     if start.range.is_empty() { continue }
     let own = local(&c, &loop_, k).value
-    c.learned.refine(&c.draft, own, gain.times(turns).from(start.range, c.draft.code.type(own).kind))
+    let range = gain.times(turns).from(start.range, c.draft.code.type(own).kind)
+    if c.witness { Witnesses.after_turns(&c, own, range) }
+    c.learned.refine(&c.draft, own, range)
   }
 }
 

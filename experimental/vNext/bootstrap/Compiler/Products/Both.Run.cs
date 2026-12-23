@@ -14,6 +14,9 @@ static partial class Both {
     /// <summary>Whether <see cref="Lowering.Lower"/> takes what the checker in Puck gives. It is set before anything is compiled.</summary>
     public static bool Mixes { get; set; }
 
+    /// <summary>The functions of modules with the numbers of a world that are those of C# on trial, with the reason. It is filled while <see cref="Mixes"/> is set.</summary>
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Unmixed = new(StringComparer.Ordinal);
+
     /// <summary>How a line begins with which a world on trial says that it plays code of C#.</summary>
     internal const string OfNumbers = "not run, since C# makes the code of";
 
@@ -32,17 +35,22 @@ static partial class Both {
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
     /// <param name="bad">Is told of each that is no valid PIR, with the fault.</param>
     /// <param name="lacks">Is told of each function of C# that the checker in Puck does not give, with the reason.</param>
-    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null, Action<string, string>? lacks = null) {
+    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null, Action<string, string>? lacks = null, Seq<Seq<UInt128>>? given = null) {
         // Of a file with several modules it looks at one, and is given a tree with that alone.
         using var alone = tree.Root.All(SyntaxKind.Module).Count() > 1 ? Only(tree.Source, made.Name) : null;
         tree = alone ?? tree;
         var all = others.Where(o => o.Name != made.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: tests ? Front.Asked.Tests : Front.Asked.None, interfaces: declared is null ? [] : [declared]);
+        string Lend(string[] names) => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null);
+        var asked = tests ? Front.Asked.Tests : Front.Asked.None;
+        var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], Lend, asked: asked, interfaces: declared is null ? [] : [declared], given: given);
+        if (r.Pir.Length == 0 && given is not null) {
+            r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], Lend, asked: asked | Front.Asked.Unfolded, interfaces: declared is null ? [] : [declared], given: given);
+        }
         var (text, reason, stops, marks) = (r.Pir, r.Why, r.Stops, r.Marks);
         // What runs in place of a function that the checker in Puck does not give is that of C#, and shows nothing of Puck.
-        void Lacks(HashSet<string> given) {
+        void Lacks(HashSet<string> has) {
             var whys = stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Where(l => l[0].Length > 0).DistinctBy(l => l[0]).ToDictionary(l => l[0], l => l[2], StringComparer.Ordinal);
-            foreach (var f in made.Functions.Select(f => Whole(f.Name)).Distinct().Where(f => !given.Contains(f))) lacks?.Invoke(f, whys.GetValueOrDefault(f) ?? reason ?? "Puck does not make it");
+            foreach (var f in made.Functions.Select(f => Whole(f.Name)).Distinct().Where(f => !has.Contains(f))) lacks?.Invoke(f, whys.GetValueOrDefault(f) ?? reason ?? "Puck does not make it");
         }
         if (text.Length == 0) {
             Lacks([]);

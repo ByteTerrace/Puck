@@ -148,8 +148,7 @@ public static partial class LocalPlayer {
         foreach (var d in initial.All.Concat(session.Unsaid(initial))) Console.Error.WriteLine(d);
         if (initial.All.Count != 0) return 1;
         WorldProduct[] worlds = [.. families.Select(f => initial.Worlds.Single(w => w.World == f))];
-        // The checker in Puck is given no numbers of an instance yet, so that this code is none of Puck's.
-        if (Both.Mixes) foreach (var w in worlds) foreach (var (key, m) in w.Made.Where(i => initial.Modules[i.Value.Name].TextKey != i.Value.TextKey)) Console.WriteLine($"{Both.OfNumbers} `{m.Name}` for the numbers that the world {w.World} gives `{key}`");
+        foreach (var (f, why) in Both.Unmixed.OrderBy(f => f.Key, StringComparer.Ordinal)) Console.WriteLine($"{Both.OfNumbers} `{f}` with the numbers of a world: {why}");
         var (node, program) = (making.GetAwaiter().GetResult(), linking.GetAwaiter().GetResult());
         var player = Plan.Decode(node[0]);
         if (names.Length > player.Budget.MaxWorlds) throw new IOException($"The node runs at most {player.Budget.MaxWorlds} worlds, and these paths declare {names.Length}: {string.Join(", ", names.Take(8))}{(names.Length > 8 ? " and more" : "")}");
