@@ -30,17 +30,22 @@ public sealed class Asking(Tier tier) {
     /// <summary>Whether a pass asked something that the targets answer differently.</summary>
     public bool Asked { get; private set; }
 
+    /// <summary>Whether that was more than <see cref="Tables"/>, which only the last pass asks for: then the two targets part before it.</summary>
+    public bool Early { get; private set; }
+
     /// <summary><see cref="Tier.Scatters"/>. Ask only where the function deposits or extracts.</summary>
-    public bool Scatters => Answer(t => t.Scatters);
+    public bool Scatters => Answer(t => t.Scatters, true);
 
     /// <summary><see cref="Tier.Tables"/>. Ask only where a function would be other code with them.</summary>
-    public bool Tables => Answer(t => t.Tables);
+    public bool Tables => Answer(t => t.Tables, false);
 
     /// <summary><see cref="Tier.Width"/>. Ask only where a loop is to run in lanes. A vector of <c>Width</c> bytes holds <c>Width / size</c> elements.</summary>
-    public int Width => Answer(t => t.Width);
+    public int Width => Answer(t => t.Width, true);
 
-    T Answer<T>(Func<Tier, T> of) where T : IEquatable<T> {
-        Asked |= !of(Tier.Low).Equals(of(Tier.Upper));
+    T Answer<T>(Func<Tier, T> of, bool early) where T : IEquatable<T> {
+        var apart = !of(Tier.Low).Equals(of(Tier.Upper));
+        Asked |= apart;
+        Early |= apart && early;
         return of(tier);
     }
 }

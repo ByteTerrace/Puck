@@ -353,38 +353,30 @@ positional fn place(c: &Edited.Code, one: Window, number: u32, members: [Member]
 
 // ---- Any logic of three vectors as one instruction
 
-// The most operations that are read as one expression. The value at which a longer one is cut stays a value of its own.
-const most_read: u32 = 64
-// The most operations of a region for which it is tried, for one shared value after the other, whether each user can
-// work it out again. Each try covers the region anew.
-const most_tried: u32 = 256
 // What each input reads from the index of a table, so that an expression worked out on these bytes is its table.
 const columns: [u8; 3] = [0xF0, 0xCC, 0xAA]
+// The most ways that are kept for each value to be one table.
+const most_cuts: u32 = 8
+// What an instruction counts when ways are compared. One input less and a shorter form tip the scale between equals.
+const one_step: u32 = 1 << 16
 
-// An expression is a number, its term: twice the number of its [Group], and 1 more where all of its bits are turned
-// over. This is the one with every bit set, a group of nothing.
-const ones: u32 = 0
-
-// A value, or its [parts], which are terms, all anded or all xored.
-struct Group { value: u32 = nowhere xors: bool = false parts: Pir.Span = Pir.Span() }
-
-// A function of at most three values. Its table holds, for each index whose bits are those of the values, the first in
-// the highest, the bit that it gives.
+// A function of at most three values, which is a way to work out another one: a cut of the graph of the logic. Its table
+// holds, for each index whose bits are those of the values, the first in the highest, the bit that it gives. They stand
+// in the order of their numbers, with [nowhere], the highest, behind them.
 struct Cell {
-  result: u32 = nowhere
-  root: u32 = 0
   count: u32 in 0..=3 = 0
   inputs: u32x3 = u32x3(nowhere)
   table: u8 = 0
+  cost: u32 = 0        // Its instruction, and its part of those that its inputs take, in [one_step]s.
 }
 
 positional fn input(of: Cell, nth: u32) -> u32 {
   return if nth == 0 then of.inputs.x else if nth == 1 then of.inputs.y else of.inputs.z
 }
 
-// An operation of a region: the value it gives, how often the logic of the region reads that, whether its users work it
-// out again, and whether it stays a value since an expression grew too long there.
-struct Node { step: u32 value: u32 inner: u32 = 0 again: bool = false cut: bool = false }
+// An operation of a region: the value it gives, how often the logic of the region reads that, whether it has to be a
+// value, and in [Logic.cuts] the ways to work it out, the best first, with the value itself behind them.
+struct Node { step: u32 value: u32 inner: u32 = 0 stands: bool = false cuts: Pir.Span = Pir.Span() share: u32 = 0 }
 
 struct Logic {
   // How often each value is read, and the number of its [Node] in the region at hand, from 1.
@@ -394,13 +386,7 @@ struct Logic {
   // would cost an instruction, and the product would lose its form.
   free: &[bool]
   own: Lists.List(Node)
-  groups: Lists.List(Group)
-  parts: Lists.List(u32)
-  boxes: Lists.List(Cell)
-  cells: Lists.List(Cell)
-  // The [Node] at which an expression grew too long, or [Pir.nowhere].
-  long: u32
-  left: u32
+  cuts: Lists.List(Cell)
 }
 
 // Whether each bit of the result comes from the bits at its place. It does where lanes are chosen: every bit of a lane
@@ -412,33 +398,31 @@ positional fn is_bitwise(c: &Edited.Code, at: u32) -> bool {
   return logic and is_packed(c.type(c.result(at)))
 }
 
-/// Covers expressions of `and`, `or`, `xor`, `not` and chosen lanes over vectors with as few functions of three inputs
-/// as it finds, each of which a processor with AVX-512 runs as one `vpternlog`.
+/// Covers `and`, `or`, `xor`, `not` and chosen lanes over vectors with functions of three inputs, each of which a
+/// processor with AVX-512 runs as one `vpternlog`.
 ///
-/// This is the mapping of logic to lookup tables, as for an FPGA. An expression becomes groups of terms, either all
-/// anded or all xored, since an `or` is an `and` of inverted terms and tables invert for nothing. From the inputs up,
-/// each group packs its terms into tables, the largest first, and the fullest table then fills a place in another
-/// (Francis, Rose and Vranesic, Chortle-crf: Fast Technology Mapping for Lookup Table-Based FPGAs, 1991). For inputs
-/// that all differ that gives the fewest tables. Terms that share inputs go together. A value with several users stays
-/// a value of its own, unless the region needs no more tables when each user works it out again.
+/// This is the mapping of logic to lookup tables, as for an FPGA. From the first operation of a region to the last,
+/// each joins the ways to work out its operands; one that reads at most three values is a table, whatever lies between
+/// those and the result (Cong and Ding, FlowMap, 1994). Of those the cheapest few are kept (Mishchenko, Cho, Chatterjee
+/// and Brayton, Combinational and Sequential Mapping with Priority Cuts, 2007), by the instructions that they take,
+/// where a value that several read counts for each a part (area flow). Then each value that something else reads takes
+/// its best table, and so does each input of those.
 ///
-/// Returns whether that would change anything, and changes it only if the processor [has] them.
+/// Returns whether that would take fewer instructions, and changes anything only if the processor [has] them.
 export positional fn tabulate(c: &Edited.Code, has: bool) -> bool {
   let order = c.order(0)
   if not any(for at in order { is_bitwise(&c, at) }) { return false }
-  c.copies = 0
   let l = stack(Logic)
-  // The tables of an operation are fewer than its inputs. Each is a new value, and so is each of a try.
   l.uses = c.room.zeros(c.values.count)
   l.nodes = c.room.zeros(c.values.count)
   l.free = c.room.zeros(c.values.count)
-  c.room.push(&l.groups, Group())
   for at in order { for v in c.reads(at) { if v < length(l.uses) { wrap(l.uses[v] += 1) } } }
   find_free(&c, &l.free)
   var better = false
   for at in order {
     let place = c.place(at)
     if place.after == nowhere and cover_region(&c, &l, place.region, has) { better = true }
+    if better and not has { break }
   }
   return better
 }
@@ -446,9 +430,9 @@ export positional fn tabulate(c: &Edited.Code, has: bool) -> bool {
 // Covers the logic of [region]. Returns whether that takes fewer instructions.
 positional fn cover_region(c: &Edited.Code, l: &Logic, region: u32, has: bool) -> bool {
   l.own.clear()
-  let nodes = l.nodes
-  for v in 0..length(nodes) { nodes[v] = 0 }
-  var best: u32 = 0
+  l.cuts.clear()
+  c.room.push(&l.cuts, Cell())
+  var before: u32 = 0
   var here = c.ends(region).first
   while here != nowhere bound nowhere {
     let value = c.result(here)
@@ -456,161 +440,122 @@ positional fn cover_region(c: &Edited.Code, l: &Logic, region: u32, has: bool) -
       let number = c.room.put(&l.own, Node(step = here, value = value))
       if value < length(l.nodes) { l.nodes[value] = wrap(number + 1) }
       // An operation on a register is one instruction, and `not` is two: every bit set, and an `xor`.
-      wrap(best += if c.step(here).op == .complement then 2 else 1)
+      wrap(before += if c.step(here).op == .complement then 2 else 1)
     }
     here = c.place(here).after
   }
-  if l.own.count == 0 { return false }
-  for k in 0..l.own.count {
-    let own = l.own.get(k) else { break }
-    for v in c.reads(own.step) {
-      if let node = &l.own.items[wrap(node_of(&l, v) - 1)] { wrap(node.inner += 1) }
-    }
-  }
-  while not covered(&c, &l) bound nowhere {
-    if let node = &l.own.items[l.long] { node.cut = true } else { return false }
-  }
-  let kept = stack(Lists.List(Cell))
-  c.room.push_all(&kept, l.cells.used())
   for k in 0..l.own.count {
     let node = l.own.get(k) else { break }
-    let shared = node.inner > 1 or (l.uses[node.value] else 0) != node.inner
-    if l.own.count > most_tried or node.inner == 0 or node.cut or not shared { continue }
-    if let one = &l.own.items[k] { one.again = true }
-    if covered(&c, &l) and l.cells.count <= kept.count {
-      kept.clear()
-      c.room.push_all(&kept, l.cells.used())
-    } else if let one = &l.own.items[k] {
-      one.again = false
+    for v in c.reads(node.step) { if let one = &l.own.items[wrap(node_of(&l, v) - 1)] { wrap(one.inner += 1) } }
+  }
+  for k in 0..l.own.count { find_cuts(&c, &l, k) }
+  var after: u32 = 0
+  for k in 0..l.own.count {
+    let node = l.own.get(wrap(l.own.count - 1 - k)) else { break }
+    if node.stands {
+      let cell = l.cuts.get(node.cuts.at) else Cell()
+      if cell.count > 0 { wrap(after += 1) }
+      for i in 0..cell.count {
+        if let one = &l.own.items[wrap(node_of(&l, input(cell, i)) - 1)] { one.stands = true }
+      }
     }
+    if node.value < length(l.nodes) { l.nodes[node.value] = 0 }
   }
-  if kept.count >= best { return false }
+  if after >= before { return false }
   if not has { return true }
-  for cell in kept.used() {
-    let root = l.own.get(cell.root) else { break }
-    make(&c, cell, root.step)
+  for k in 0..l.own.count {
+    let node = l.own.get(k) else { break }
+    if node.stands { make(&c, l.cuts.get(node.cuts.at) else Cell(), node.value, node.step) }
+    c.remove(node.step)
   }
-  for node in l.own.used() { c.remove(node.step) }
   return true
 }
 
 // The number of the [Node] that gives [value], from 1, or 0.
 positional fn node_of(l: &Logic, value: u32) -> u32 { return l.nodes[value] else 0 }
 
-// Whether the value of a node is needed as such.
-positional fn stands(l: &Logic, node: Node) -> bool {
-  return (l.uses[node.value] else 0) != node.inner or node.inner == 0 or node.cut or (node.inner > 1 and not node.again)
+// Finds the ways to work out the node [k], of which the operands have theirs.
+positional fn find_cuts(c: &Edited.Code, l: &Logic, k: u32) {
+  let node = l.own.get(k) else { return }
+  let op = c.step(node.step).op
+  let nothing = Pir.Span(at = 0, count = 1)
+  let first = cuts_of(&c, &l, c.read_at(node.step, 0))
+  let second = if op == .complement then nothing else cuts_of(&c, &l, c.read_at(node.step, 1))
+  let third = if op == .lanes_blend then cuts_of(&c, &l, c.read_at(node.step, 2)) else nothing
+  let from = l.cuts.count
+  for i in 0..first.count {
+    let x = l.cuts.get(wrap(first.at + i)) else { break }
+    for j in 0..second.count {
+      let y = l.cuts.get(wrap(second.at + j)) else { break }
+      let two = both(x, y) else { continue }
+      for h in 0..third.count {
+        let z = l.cuts.get(wrap(third.at + h)) else { break }
+        var sum = both(two, z) else { continue }
+        let p = moved(x, sum)
+        let q = moved(y, sum)
+        sum.table = if op == .bits_and then p & q
+            else if op == .bits_or then p | q
+            else if op == .bits_xor then p ^ q
+            else if op == .complement then ~p
+            else (p & q) | (~p & moved(z, sum))
+        sum = needed(sum)
+        sum.cost = if sum.count == 0 then 0 else if plain(&c, sum) != .nothing then one_step else one_step + sum.count
+        for n in 0..sum.count {
+          if let one = l.own.get(wrap(node_of(&l, input(sum, n)) - 1)) { sat(sum.cost += one.share) }
+        }
+        keep(&c, &l, from, sum)
+      }
+    }
+  }
+  let best = l.cuts.get(from) else { return }
+  c.room.push(&l.cuts, itself(node.value))
+  let own = &l.own.items[k] else { return }
+  own.stands = node.inner == 0 or (l.uses[node.value] else 0) != node.inner
+  own.share = if own.stands then 0 else best.cost / max(node.inner, 1)
+  own.cuts = Pir.Span(at = from, count = wrap(l.cuts.count - from))
 }
 
-// Puts the tables of every value that stands into [Logic.cells]. Returns `false` where an expression grows too long.
-positional fn covered(c: &Edited.Code, l: &Logic) -> bool {
-  l.cells.clear()
-  l.groups.count = 1
-  l.parts.clear()
-  l.long = nowhere
-  for k in 0..l.own.count {
-    let node = l.own.get(k) else { break }
-    if not stands(&l, node) { continue }
-    l.left = most_read
-    let term = read(&c, &l, k)
-    if l.long != nowhere { return false }
-    var last = packed(&c, &l, term, k)
-    last.result = node.value
-    c.room.push(&l.cells, last)
-  }
-  return true
+positional fn itself(value: u32) -> Cell {
+  return Cell(count = 1, inputs = (value, nowhere, nowhere), table = columns[0])
 }
 
-// The expression that the node [number] is.
-positional fn read(c: &Edited.Code, l: &Logic, number: u32) -> u32 depth 128 bound 1024 {
-  if l.left == 0 {
-    if l.long == nowhere { l.long = number }
-    return ones
-  }
-  wrap(l.left -= 1)
-  let node = l.own.get(number) else { return ones }
-  let at = node.step
-  let op = c.step(at).op
-  let x = read_value(&c, &l, c.read_at(at, 0))
-  if op == .complement { return x ^ 1 }
-  let y = read_value(&c, &l, c.read_at(at, 1))
-  if op == .lanes_blend {
-    let z = read_value(&c, &l, c.read_at(at, 2))
-    let taken = grouped(&c, &l, false, x, y)
-    let other = grouped(&c, &l, false, x ^ 1, z)
-    return grouped(&c, &l, false, taken ^ 1, other ^ 1) ^ 1
-  }
-  if op == .bits_or { return grouped(&c, &l, false, x ^ 1, y ^ 1) ^ 1 }
-  return grouped(&c, &l, op == .bits_xor, x, y)
-}
-
-positional fn read_value(c: &Edited.Code, l: &Logic, value: u32) -> u32 depth 128 bound 1024 {
+// Where in [Logic.cuts] the ways to work out [value] are.
+positional fn cuts_of(c: &Edited.Code, l: &Logic, value: u32) -> Pir.Span {
+  if let node = l.own.get(wrap(node_of(&l, value) - 1)) { return node.cuts }
+  var cell = itself(value)
   let step = c.step(c.maker(value))
   if step.op == .constant and is_packed(c.type(value)) {
     let lanes = Pir.rows(of = c.numbers.items, span = step.extra) else c.numbers.items[0..0]
     let lane = lanes[0] else 1
     let full = (1u128 << (8 * min(c.type(value).kind.bytes(), 8))) - 1
-    if all(for one in lanes { one == lane }) and (lane == 0 or lane == full) {
-      return if lane == 0 then ones ^ 1 else ones
+    if (lane == 0 or lane == full) and all(for one in lanes { one == lane }) {
+      cell = Cell(table = if lane == 0 then 0 else 0xFF)
     }
   }
-  let number = node_of(&l, value)
-  if number != 0 {
-    let node = l.own.get(number - 1) else { return ones }
-    if node.again or not stands(&l, node) { return read(&c, &l, number - 1) }
-  }
-  return 2 * (c.room.put(&l.groups, Group(value = value)) & 0x7FFFFFFF)
+  return Pir.Span(at = c.room.put(&l.cuts, cell), count = 1)
 }
 
-// Both terms anded or xored. The parts of one that is a group of this kind join in.
-positional fn grouped(c: &Edited.Code, l: &Logic, xors: bool, a: u32, b: u32) -> u32 {
-  let from = l.parts.count
-  let nothing = ones ^ 1
-  var turned: u32 = 0
-  for k in 0..2 {
-    let given = if k == 0 then a else b
-    let group = l.groups.get(given >> 1) else { return ones }
-    let joins = group.parts.count > 0 and group.xors == xors and (xors or given & 1 == 0)
-    for i in 0..(if joins then group.parts.count else 1) {
-      let own = l.parts.get(wrap(group.parts.at + i)) else ones
-      let one = if joins then own else if xors then given & ~1u32 else given
-      if one >> 1 == 0 {
-        if xors {
-          turned = turned ^ (one & 1) ^ 1
-        } else if one & 1 == 1 {
-          l.parts.count = min(from, l.parts.count)
-          return nothing
-        }
-        continue
-      }
-      let value = (l.groups.get(one >> 1) else Group()).value
-      var same = from
-      while same < l.parts.count bound nowhere {
-        let other = l.parts.get(same) else ones
-        if value != nowhere and (l.groups.get(other >> 1) else Group()).value == value { break }
-        same = same + 1
-      }
-      if same >= l.parts.count {
-        c.room.push(&l.parts, one)
-      } else if xors {
-        let _ = l.parts.remove(same)
-      } else if ((l.parts.get(same) else one) ^ one) & 1 == 1 {
-        l.parts.count = min(from, l.parts.count)
-        return nothing
-      }
-    }
-    if xors { turned = turned ^ (given & 1) }
+// Puts [cell] among the ways from [from] on, if it reads other values than each of them and is among the cheapest.
+positional fn keep(c: &Edited.Code, l: &Logic, from: u32, cell: Cell) {
+  for k in from..l.cuts.count {
+    let other = l.cuts.get(k) else { break }
+    if all(for i in 0..3 { input(other, i) == input(cell, i) }) { return }
   }
-  let span = Pir.Span(at = from, count = wrap(l.parts.count - from))
-  if span.count == 0 { return ones ^ turned ^ (if xors then 1 else 0) }
-  if span.count == 1 { return (l.parts.get(from) else ones) ^ turned }
-  let made = c.room.put(&l.groups, Group(xors = xors, parts = span))
-  return (2 * (made & 0x7FFFFFFF)) ^ turned
+  var k = c.room.put(&l.cuts, cell)
+  for _ in 0..most_cuts {
+    if k <= from { break }
+    let other = l.cuts.get(sat(k - 1)) else { break }
+    if other.cost <= cell.cost { break }
+    let _ = l.cuts.set(index = k, item = other)
+    k = sat(k - 1)
+    let _ = l.cuts.set(index = k, item = cell)
+  }
+  l.cuts.count = min(l.cuts.count, sat(from + most_cuts))
 }
 
 // ---- Tables
 
-// The table of [of] for the inputs of [to], which has all of its own.
+// The table of [of] for the inputs of [to]. It does not depend on what [to] lacks of its own.
 positional fn moved(of: Cell, to: Cell) -> u8 {
   var table: u8 = 0
   for index in 0..8 {
@@ -632,16 +577,21 @@ positional fn both(a: Cell, b: Cell) -> Cell? {
     if any(for i in 0..a.count { input(a, i) == input(b, k) }) { continue }
     if sum.count == 3 { return none }
     let one = input(b, k)
-    if sum.count == 0 { sum.inputs.x = one } else if sum.count == 1 { sum.inputs.y = one } else { sum.inputs.z = one }
+    let (x, y) = (sum.inputs.x, sum.inputs.y)
+    sum.inputs = if one < x then (one, x, y) else if one < y then (x, one, y) else (x, y, one)
     sum.count = sum.count + 1
   }
   return sum
 }
 
-// Both tables anded or xored, over the inputs of [sum].
-positional fn combined(xors: bool, a: Cell, b: Cell, sum: Cell) -> Cell {
-  var made = sum
-  made.table = if xors then moved(a, sum) ^ moved(b, sum) else moved(a, sum) & moved(b, sum)
+// [of] without the inputs that its table does not depend on.
+positional fn needed(of: Cell) -> Cell {
+  var made = Cell()
+  for k in 0..of.count {
+    let off = ~columns[k]
+    if (of.table ^ (of.table >> (4u32 >> k))) & off != 0 { made = both(made, itself(input(of, k))) else made }
+  }
+  made.table = moved(of, made)
   return made
 }
 
@@ -654,112 +604,27 @@ positional fn plain(c: &Edited.Code, of: Cell) -> Pir.Op {
       else .nothing
 }
 
-// The table that ends an expression, not yet made so that a user can take it in. Those before it are put into
-// [Logic.cells], for the node [root].
-positional fn packed(c: &Edited.Code, l: &Logic, term: u32, root: u32) -> Cell depth 128 bound 1024 {
-  let group = l.groups.get(term >> 1) else { return Cell(root = root) }
-  let turned: u8 = if term & 1 == 1 then 0xFF else 0
-  if group.value != nowhere {
-    return Cell(root = root, count = 1, inputs = u32x3(group.value), table = columns[0] ^ turned)
-  }
-  let from = l.boxes.count
-  let empty = Cell(root = root, table = if group.xors then 0 else 0xFF)
-  for k in 0..group.parts.count {
-    let part = l.parts.get(wrap(group.parts.at + k)) else ones
-    let box = packed(&c, &l, part, root)
-    c.room.push(&l.boxes, box)
-  }
-  // All into one table, where that has the inputs.
-  var sum = empty
-  var fits = true
-  for k in 0..group.parts.count {
-    let box = l.boxes.get(wrap(from + k)) else { break }
-    let next = both(sum, box) else {
-      fits = false
-      break
-    }
-    sum = combined(group.xors, sum, box, next)
-  }
-  if fits {
-    sum.table = sum.table ^ turned
-    l.boxes.count = min(from, l.boxes.count)
-    return sum
-  }
-  // The largest first, each into the table whose inputs grow least.
-  let bins = l.boxes.count
-  for size in 0..4 {
-    for k in from..bins {
-      let box = l.boxes.get(k) else { break }
-      if box.count == 3 - size { fill(&c, &l, bins, group.xors, box) }
-    }
-  }
-  while l.boxes.count > bins + 1 bound nowhere {
-    var full = bins
-    for k in bins..l.boxes.count {
-      if (l.boxes.get(k) else empty).count > (l.boxes.get(full) else empty).count { full = k }
-    }
-    var cell = l.boxes.remove(full) else { break }
-    wrap(c.copies += 1)
-    let node = l.own.get(root) else { break }
-    cell.result = c.fresh(c.type(node.value), nowhere, "table^", c.copies)
-    // The user of this table inverts for nothing, so it holds the plain operation where one of the two is.
-    var other = cell
-    other.table = ~cell.table
-    let inverted = plain(&c, cell) == .nothing and plain(&c, other) != .nothing
-    c.room.push(&l.cells, if inverted then other else cell)
-    let table = if inverted then ~columns[0] else columns[0]
-    fill(&c, &l, bins, group.xors, Cell(root = root, count = 1, inputs = u32x3(cell.result), table = table))
-  }
-  var last = l.boxes.get(bins) else empty
-  last.table = last.table ^ turned
-  l.boxes.count = min(from, l.boxes.count)
-  return last
-}
-
-// Puts [box] into the table from [bins] on whose inputs grow least, and of those the fullest, or into a new one.
-positional fn fill(c: &Edited.Code, l: &Logic, bins: u32, xors: bool, box: Cell) {
-  var best = nowhere
-  var grown: u32 = 4
-  var most: u32 = 0
-  for k in bins..l.boxes.count {
-    let bin = l.boxes.get(k) else { break }
-    let sum = both(bin, box) else { continue }
-    let grows = wrap(sum.count - bin.count)
-    if grows < grown or (grows == grown and sum.count > most) {
-      best = k
-      grown = grows
-      most = sum.count
-    }
-  }
-  let bin = l.boxes.get(best) else {
-    c.room.push(&l.boxes, box)
-    return
-  }
-  let sum = both(bin, box) else { return }
-  let _ = l.boxes.set(index = best, item = combined(xors, bin, box, sum))
-}
-
-// Puts the step that is [cell] before the step [at].
-positional fn make(c: &Edited.Code, cell: Cell, at: u32) {
+// Puts the step that works out [value] as [cell] before the step [at].
+positional fn make(c: &Edited.Code, cell: Cell, value: u32, at: u32) {
   let mark = c.step(at).mark
-  let type = c.type(cell.result)
+  let type = c.type(value)
   let op = plain(&c, cell)
   if cell.count == 0 {
     let full = (1u128 << (8 * min(type.kind.bytes(), 8))) - 1
     let lanes = c.lanes_of(if cell.table & 1 == 1 then full else 0, type)
     let row = Pir.Step(op = .constant, extra = lanes, mark = mark)
-    let _ = c.add(row, c.no_values(), [cell.result], at)
+    let _ = c.add(row, c.no_values(), [value], at)
     return
   }
   let last = input(cell, max(cell.count, 1) - 1)
   if op != .nothing {
     let row = Pir.Step(op = op, mark = mark)
-    let _ = c.add(row, [cell.inputs.x, last], [cell.result], at)
+    let _ = c.add(row, [cell.inputs.x, last], [value], at)
     return
   }
   let second = if cell.count == 1 then cell.inputs.x else cell.inputs.y
   let row = Pir.Step(op = .table, mark = mark, number = cell.table)
-  let _ = c.add(row, [cell.inputs.x, second, last], [cell.result], at)
+  let _ = c.add(row, [cell.inputs.x, second, last], [value], at)
 }
 
 // ---- Masks that cost nothing
