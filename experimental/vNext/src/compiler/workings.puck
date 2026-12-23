@@ -4,9 +4,14 @@
 ///     const halves: [u64; 6] = [for k in 0..6 { all / ((1 << (1 << k)) | 1) }]
 ///
 /// Such a value is written as if it were a function, `positional fn (k: u32 in 0..6) -> u64 { … }`, and that runs here
-/// ([Interpreter]), once for each turn. The functions that it calls have to be written before, and what these call, and
-/// the constants that all of them name have to be known. [next] says in which order: it follows the names in the
-/// source, so it finds too much at times, and never too little.
+/// ([Interpreter]), once for each turn. Where nothing proves that its numbers fit, the calls in it run first, each by
+/// itself, and it is written again with what they gave:
+///
+///     export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
+///
+/// The functions that it calls have to be written before, and what these call, and the constants that all of them name
+/// have to be known. [next] says in which order: it follows the names in the source, so it finds too much at times, and
+/// never too little.
 ///
 /// The code of other modules comes from whoever checks this one. [asks] says which functions it takes, before anything
 /// is worked out, and he hands over a module that has them and all that they call. What is written here to be run goes
@@ -209,7 +214,14 @@ export struct Job {
   is_apart: bool
   is_value: bool       /// Whether the function that was opened last is an expression, and no code of a block.
   can_run: bool        /// Whether code that runs here can give such a value.
+  node: u32            /// The value of the function that was opened last.
+  knows_calls: bool    /// Whether the calls in it run first, for each turn by itself.
+  calls: Lists.List(Call)
+  call: u32            /// Which of them is next.
 }
+
+/// A call in the value of a constant, and what it gives.
+export struct Call { node: u32 = nowhere gives: Checking.Said = Checking.Said() }
 
 /// Begins to work out the constant [at].
 export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
@@ -259,14 +271,22 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
     }
   }
   if not c.goes_on() { return }
+  to.lanes = width(&c, to.type.type)
   let all = Records.leaves(&c, to.type.type)
   to.can_run = true
   for nth in 0..all.count {
-    let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
-    wrap(to.lanes += Records.width(one))
-    if not one.kind.is_integer() and not one.kind.is_fixed() and one.kind != .bool { to.can_run = false }
+    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
+    if not kind.is_integer() and not kind.is_fixed() and kind != .bool { to.can_run = false }
   }
   to.made = c.kept.zeros(u64(to.count) * to.lanes)
+}
+
+// How many numbers of PIR a value of [type] is.
+positional fn width(c: &Checking.Checking, type: u32) -> u32 {
+  let all = Records.leaves(&c, type)
+  var count: u32 = 0
+  for nth in 0..all.count { count = sat(count + Records.width(c.numbers.get(wrap(all.at + nth)) else Checking.Said())) }
+  return count
 }
 
 // The type of an untyped worked-out constant expression, inferred from its calls or operands.
@@ -314,8 +334,10 @@ positional fn place(job: &Job, cell: Listings.Cell, nth: u32) -> u32 {
 }
 
 // Goes on with what is next once the function of [job], or what needs none, has given its values.
-positional fn step(job: &Job) {
+positional fn step(c: &Checking.Checking, job: &Job) {
   let cell = job.cells.cells.get(job.cell) else { return }
+  c.answers.count = 0
+  job.call = 0
   if job.is_apart and sat(job.turn + 1) < turns_of(&job, cell.turn) {
     wrap(job.turn += 1)
     return
@@ -323,6 +345,36 @@ positional fn step(job: &Job) {
   wrap(job.cell += 1)
   job.turn = 0
   job.is_apart = false
+  job.knows_calls = false
+}
+
+// Whether what was opened last is a call that runs before the value that it stands in.
+positional fn is_call(job: &Job) -> bool { return job.knows_calls and job.call < job.calls.count }
+
+/// Whether [run] has another way for what was opened last and could not be written: each turn by itself, or the calls
+/// in it before it. What is wrong is only told where there is none.
+export positional fn tries_again(c: &Checking.Checking, job: &Job) -> bool {
+  let cell = job.cells.cells.get(job.cell) else { return false }
+  return is_call(&job)
+      or (not job.is_apart and turns_of(&job, cell.turn) > 1 and c.is_unproved())
+      or (not job.knows_calls and has_calls(&c, &job))
+}
+
+// Notes the calls in the value that was opened last, what stands in one of them before that. Those of a block run with
+// it, as they do in a function.
+positional fn has_calls(c: &Checking.Checking, job: &Job) -> bool {
+  job.calls.count = 0
+  if not job.is_value { return false }
+  let count = sat(c.tree.node(job.node).next - job.node)
+  for k in 0..count {
+    let node = sat(job.node + (count - 1 - k))
+    if c.kind(node) != .Invoke { continue }
+    let what = Leads.target(&c, node)
+    let to = c.functions.get(what.at) else { continue }
+    if what.means != .function or to.opens.count > 0 or not Expressions.is_constant(&c, to.gives.type) { continue }
+    c.kept.push(&job.calls, Call(node = node, gives = to.gives))
+  }
+  return job.calls.count > 0
 }
 
 /// Whether something of [job] is still to be done.
@@ -341,14 +393,14 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
       let from = place(&job, cell, nth)
       for k in 0..length(text) { job.made[u64(from) + k] = text[k] else { return false } }
     }
-    step(&job)
+    step(&c, &job)
     return false
   }
   var params = Pir.Span(at = c.params.count)
   if job.is_table and cell.turn == 0 {
     let found = Expressions.fitted(&c, node, job.type)
     if c.goes_on() and Tables.put(&c, job.made, cell.at, job.type.type, found) {
-      step(&job)
+      step(&c, &job)
       return false
     }
     if c.is_unproved() { return false }
@@ -379,11 +431,14 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
     node = alone
     if cell.turn != 0 { job.is_value = true }
   }
+  job.node = node
+  let call = job.calls.get(job.call) else Call()
+  let is_call = is_call(&job)
   let own = Checking.Function(
     name = c.name("'value"),
-    node = node,
+    node = if is_call then call.node else node,
     params = params,
-    gives = job.type,
+    gives = if is_call then call.gives else job.type,
     outside = "",
     is_value = job.is_value,
   )
@@ -395,12 +450,18 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
 export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, entry: u32) {
   let cell = job.cells.cells.get(job.cell) else { return }
   let all = turns_of(&job, cell.turn)
+  let is_call = is_call(&job)
   if not c.goes_on() {
-    // Where nothing is proved for all turns together, it may be for each.
-    if not job.is_apart and all > 1 and c.is_unproved() {
-      c.why = .none
-      job.is_apart = true
+    if not tries_again(&c, &job) { return }
+    c.why = .none
+    if is_call {
+      // Where the value cannot do without it, that says why.
+      wrap(job.call += 1)
+      return
     }
+    // Where nothing is proved for all turns together, it may be for each.
+    if job.is_apart or all <= 1 { job.knows_calls = true }
+    job.is_apart = true
     return
   }
   if w.is_barred or (job.is_value and reaches_memory(&c, entry)) { let _ = TellResults.constant(&c, job.value, true) }
@@ -421,6 +482,14 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, entry: u32)
     var stop = r.enter(entry, &from)
     if stop == .none { stop = r.go(&from) }
     let gives = r.handed()
+    if is_call {
+      let call = job.calls.get(job.call) else Call()
+      if stop == .done and u64(length(gives)) == width(&c, call.gives.type) {
+        c.kept.push(&c.answers, Checking.Answer(node = call.node, type = call.gives.type, start = run_of(&c, gives)))
+      }
+      wrap(job.call += 1)
+      return
+    }
     if stop != .done or length(gives) != job.lanes {
       c.stop(told(stop, w.why), job.value)
       return
@@ -428,7 +497,14 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, entry: u32)
     let to = u64(place(&job, cell, nth)) * job.lanes
     for k in 0..length(gives) { job.made[to + k] = gives[k] else { return } }
   }
-  step(&job)
+  step(&c, &job)
+}
+
+// The numbers [made] of a value as [Types.Part.start] has them.
+positional fn run_of(c: &Checking.Checking, made: [u128]) -> u32 {
+  let bytes: &[u8] = c.kept.zeros(16 * length(made))
+  for k in 0..length(made) { if let to = &bytes[16 * k..16 * k + 16] { store(u128, to, made[k]) } }
+  return c.run(bytes)
 }
 
 // Has the next call find the numbers of the loops around [cell] in the turn [nth] of all of them. Returns `false` if
@@ -482,9 +558,7 @@ export positional fn close(c: &Checking.Checking, job: &Job, at: u32) {
     let of = if job.row == 0 then job.type.type else job.row
     row.type = Tables.type_of(&c, of, Tables.length_of(&c, table))
   } else {
-    let bytes: &[u8] = c.kept.zeros(16 * length(job.made))
-    for k in 0..length(job.made) { if let to = &bytes[16 * k..16 * k + 16] { store(u128, to, job.made[k] else 0) } }
-    let start = c.run(bytes)
+    let start = run_of(&c, job.made)
     row.found = Records.begun(&c, Types.Part(type = job.type.type, start = start))
     row.found.fresh = true
     if row.found.gives == .parts or Records.is_vector(&c, job.type.type) { row.start = start }
