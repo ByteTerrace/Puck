@@ -16,22 +16,6 @@ const lines: [Line] = [
   ("ask", false, "                                          that a number in it is, and recorded world call rates. Without a path the function is"),
   ("ask", false, "                                          one of the standard library. --upper compiles for the upper target (Zen 4) and"),
   ("ask", false, "                                          estimates timing on Zen 4."),
-  ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]"),
-  ("run", false, "                                          [--end low]"),
-  ("run", false, "                                          Play the worlds of these paths together and watch edits. --headless"),
-  ("run", false, "                                          plays without a window until Ctrl+C. --ticks n advances the fastest"),
-  ("run", false, "                                          world by n more ticks as fast as they compute, without a window or"),
-  ("run", false, "                                          edits (n > 0). Both save and print the state at the end:"),
-  ("run", false, "                                          16 lines of each array, and all of it in state.txt beside the save."),
-  ("run", false, "                                          --cores k lets a tick use at most k cores (1 to 64). They change its"),
-  ("run", false, "                                          time and never its result."),
-  ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...]."),
-  ("run", false, "                                          --fresh replaces that save. Use --fresh --seed s to repeat a run"),
-  ("run", false, "                                          (1 to 32 hex digits). --frames includes healthy 300-frame reports."),
-  ("run", false, "                                          --frames n draws n frames as fast as the card can, in a window that"),
-  ("run", false, "                                          stays hidden, tells what each pass took on the card, and ends."),
-  ("run", false, "                                          --end low runs the code that every processor can run,"),
-  ("run", false, "                                          also where this one has code of its own."),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
   ("why", false, "          [--recording <file>] [--world <name>] [--out <dir>]"),
   ("why", false, "puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]"),
@@ -40,30 +24,167 @@ const lines: [Line] = [
   ("why", false, "                                          --against finds the first difference in that field through tick n."),
   ("why", false, "                                          Without a field, tell why the world stopped: the tick that failed,"),
   ("why", false, "                                          its line and the values there."),
-  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say]"),
-  ("check", false, "                                          Check sources and run examples and `property` tests. --fix applies"),
-  ("check", false, "                                          edits marked as fixes in place, even if errors remain."),
-  ("check", false, "                                          --json prints diagnostics as JSON Lines and omits file update notices."),
-  ("check", false, "                                          A file with `// says` comments is a case: it passes when the check says"),
-  ("check", false, "                                          what it says, and --fix leaves it. --each checks each file under the"),
-  ("check", false, "                                          paths as a program of its own."),
-  ("check", false, "                                          --say writes into each file what the check says of it."),
-  ("explain", false, "puckc explain [<code>[.<case>]]           Show a rejected program and its correction. For a code with several cases,"),
-  ("explain", false, "                                          choose one for details, as in puckc explain T011.stack. Omit the code to list all."),
-  ("format", false, "puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting"),
-  ("format", false, "                                          and exits with 1 if any need changes. It writes nothing."),
-  ("build", false, "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."),
-  ("compose", false, "puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans"),
-  ("compose", false, "                                          and update plan digests in <dir>/w/<name>. No saves are migrated here."),
-  ("serve", false, "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."),
-  ("link", false, "puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]"),
-  ("link", false, "           [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]"),
-  ("link", false, "                                          Link one entry module and its imports. Output defaults to the module"),
-  ("link", false, "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"),
-  ("link", false, "                                          console) and the optional product identity flags."),
   ("reference", false, "puckc reference [<path>... [--and <path>...]...] [--out <dir>]"),
   ("reference", false, "                                          Write Markdown pages for modules and interfaces under <dir>, mirroring"),
   ("reference", false, "                                          source directories. Start at index.md."),
+  (
+    "run",
+    false,
+    "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]"
+  ),
+  ("run", false, "                                          [--end low]"),
+  (
+    "run",
+    false,
+    "                                          Play the worlds of these paths together and watch edits. --headless"
+  ),
+  (
+    "run",
+    false,
+    "                                          plays without a window until Ctrl+C. --ticks n advances the fastest"
+  ),
+  (
+    "run",
+    false,
+    "                                          world by n more ticks as fast as they compute, without a window or"
+  ),
+  ("run", false, "                                          edits (n > 0). Both save and print the state at the end:"),
+  (
+    "run",
+    false,
+    "                                          16 lines of each array, and all of it in state.txt beside the save."
+  ),
+  (
+    "run",
+    false,
+    "                                          --cores k lets a tick use at most k cores (1 to 64). They change its"
+  ),
+  ("run", false, "                                          time and never its result."),
+  ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...]."),
+  (
+    "run",
+    false,
+    "                                          --fresh replaces that save. Use --fresh --seed s to repeat a run"
+  ),
+  (
+    "run",
+    false,
+    "                                          (1 to 32 hex digits). --frames includes healthy 300-frame reports."
+  ),
+  (
+    "run",
+    false,
+    "                                          --frames n draws n frames as fast as the card can, in a window that"
+  ),
+  (
+    "run",
+    false,
+    "                                          stays hidden, tells what each pass took on the card, and ends."
+  ),
+  ("run", false, "                                          --end low runs the code that every processor can run,"),
+  ("run", false, "                                          also where this one has code of its own."),
+  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say]"),
+  (
+    "check",
+    false,
+    "                                          Check sources and run examples and `property` tests. --fix applies"
+  ),
+  ("check", false, "                                          edits marked as fixes in place, even if errors remain."),
+  (
+    "check",
+    false,
+    "                                          --json prints diagnostics as JSON Lines and omits file update notices."
+  ),
+  (
+    "check",
+    false,
+    "                                          A file with `// says` comments is a case: it passes when the check says"
+  ),
+  (
+    "check",
+    false,
+    "                                          what it says, and --fix leaves it. --each checks each file under the"
+  ),
+  ("check", false, "                                          paths as a program of its own."),
+  ("check", false, "                                          --say writes into each file what the check says of it."),
+  (
+    "explain",
+    false,
+    "puckc explain [<code>[.<case>]]           Show a rejected program and its correction. For a code with several cases,"
+  ),
+  (
+    "explain",
+    false,
+    "                                          choose one for details, as in puckc explain T011.stack. Omit the code to list all."
+  ),
+  (
+    "format",
+    false,
+    "puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting"
+  ),
+  (
+    "format",
+    false,
+    "                                          and exits with 1 if any need changes. It writes nothing."
+  ),
+  (
+    "build",
+    false,
+    "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
+  ),
+  (
+    "compose",
+    false,
+    "puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans"
+  ),
+  (
+    "compose",
+    false,
+    "                                          and update plan digests in <dir>/w/<name>. No saves are migrated here."
+  ),
+  (
+    "serve",
+    false,
+    "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
+  ),
+  ("link", false, "puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]"),
+  (
+    "link",
+    false,
+    "           [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]"
+  ),
+  (
+    "link",
+    false,
+    "                                          Link one entry module and its imports. Output defaults to the module"
+  ),
+  (
+    "link",
+    false,
+    "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
+  ),
+  ("link", false, "                                          console) and the optional product identity flags."),
+  (
+    "",
+    false,
+    "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."
+  ),
+  (
+    "",
+    false,
+    "For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects"
+  ),
+  (
+    "",
+    false,
+    "the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules."
+  ),
+  ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code."),
+  (
+    "seed",
+    true,
+    "puckc seed                                Write bootstrap/seed: the compiler as a program for Windows and Linux, once"
+  ),
   ("uses", true, "puckc uses [functions|constants|tables] [<path>...] [--most n]"),
   ("uses", true, "                                          Rank what the code names by how often all uses of one thing run in a tick, with the places"),
   ("uses", true, "                                          that use it. Each world plays 120 ticks for it. A second list ranks them by one job of the"),
@@ -79,10 +200,6 @@ const lines: [Line] = [
   ("find", true, "                                          List each place whose code is that expression, such as \"max(x, y) - min(x, y)\", with how often"),
   ("find", true, "                                          it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The"),
   ("find", true, "                                          letters a to k are constants, the others any values."),
-  ("", false, "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."),
-  ("", false, "For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects"),
-  ("", false, "the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules."),
-  ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code."),
   ("prices", true, "puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions"),
   ("prices", true, "                                          and world ticks, and compare with spec/prices.txt."),
   ("prices", true, "                                          --keep updates spec/prices.txt."),
@@ -99,7 +216,6 @@ const lines: [Line] = [
   ("facts", true, "                                          unknown word lists the columns. --sizes leaves out every time and count"),
   ("facts", true, "                                          of runs, and so is the fastest. --upper tells of the code for the upper"),
   ("facts", true, "                                          target (Zen 4)."),
-  ("seed", true, "puckc seed                                Write bootstrap/seed: the compiler as a program for Windows and Linux, once"),
   ("seed", true, "                                          that has made itself again.")
 ]
 

@@ -1,5 +1,5 @@
-/// Makes the image of a module (`spec/image.md`): its code with that of all modules which others may take into their own,
-/// once for every processor and once more for those with the upper instructions, if that code is another.
+/// Makes the image of a module (`spec/image.md`): its code with that of all modules which others may take into their
+/// own, once for every processor and once more for those with the upper instructions, if that code is another.
 ///
 ///     work.open(by = &by, windows = true)
 ///     work.begin("Game")
@@ -210,7 +210,10 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
     for n in stack([Composer.of_platform, offset_of(&linked, linux), offset_of(&linked, windows), 0]) {
       put(&room, &table, n)
     }
-    room.push(&imports, Composer.Import(kind = Composer.of_platform, binding = nothing, ordinal = offset_of(&linked, linux)))
+    room.push(
+      &imports,
+      Composer.Import(kind = Composer.of_platform, binding = nothing, ordinal = offset_of(&linked, linux)),
+    )
   }
   let split_at: u32 = clamp(calls.count + length(platforms), 0, 1 << 24)
   if linked.splits {
@@ -240,7 +243,9 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
       if x.sort == .cell {
         slot = sat(slot + cells_at)
       } else if slot == nowhere {
-        if (name[0..6] else "") == "split " { slot = split_at } else {
+        if (name[0..6] else "") == "split " {
+          slot = split_at
+        } else {
           slot = sat(calls.count + place_of(platforms, x.symbol))
         }
       }
@@ -256,7 +261,9 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   for n in stack([header_bytes, if face.is_raw then 1 else 0, isa, page]) { put(&room, &out, n) }
   room.push_all(&out, face.binding)
   let count = table.count / import_bytes
-  for n in stack([text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, infos.count, 0, 0]) {
+  for n in stack([
+    text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, infos.count, 0, 0
+  ]) {
     put(&room, &out, n)
   }
   room.push_all(&out, table.used())

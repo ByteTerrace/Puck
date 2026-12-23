@@ -69,7 +69,8 @@ export struct Part {
   state: State = .waiting
   is_raw: bool = false
   has_entry: bool = false
-  is_broken: bool = false  /// Whether its file cannot be read as it stands. It is checked for other mistakes, and none use it.
+  /// Whether its file cannot be read as it stands. It is checked for other mistakes, and none use it.
+  is_broken: bool = false
   source: u32 = 0  /// In [Session.sources].
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
@@ -129,7 +130,8 @@ export struct Session {
   made: Edited.Written
   merge: Merged.Merge
   running: Lists.List(Running)
-  makes: bool                           /// Whether code is to be made, so that a `migrate` without a state before it is left out.
+  /// Whether code is to be made, so that a `migrate` without a state before it is left out.
+  makes: bool
   extra: Lists.List(u64)                // The arenas of modules that were checked with numbers of a world.
   trial: Edited.Room                    /// What the blocks of a module work in while they are tried.
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
@@ -207,13 +209,7 @@ positional fn tell(s: &Session, source: u32, mistakes: [Said.Mistake], edits: [S
 }
 
 /// Adds [mistakes] of the source [source] to the messages.
-export positional fn tell_more(
-  s: &Session,
-  source: u32,
-  mistakes: [Said.Mistake],
-  edits: [Said.Edit],
-  words: [u8],
-) {
+export positional fn tell_more(s: &Session, source: u32, mistakes: [Said.Mistake], edits: [Said.Edit], words: [u8]) {
   tell(&s, source, mistakes, edits, words)
 }
 
@@ -853,7 +849,15 @@ positional fn tell_open(s: &Session, at: u32) -> bool {
   let tree = &file_at(one.file)[0].tree
   let token = tree.own_token_of(id = one_module(&tree), kind = .Name, nth = 1) else { return false }
   let place = tree.tokens.token(token)
-  s.say(source = one.source, code = .T040, start = place.start, end = place.end, text = unshared, first = name, second = why)
+  s.say(
+    source = one.source,
+    code = .T040,
+    start = place.start,
+    end = place.end,
+    text = unshared,
+    first = name,
+    second = why,
+  )
   return true
 }
 
@@ -936,7 +940,8 @@ positional fn find_before(s: &Session, at: u32) {
         let lineage = child(&own, id, .Lineage)
         let blocks = before.plan.blocks
         for b in blocks {
-          let is_old = lineage != nowhere and any(for nth in 0..64 { b.key != "" and named(&own, lineage, nth) == b.key })
+          let is_old = lineage != nowhere
+              and any(for nth in 0..64 { b.key != "" and named(&own, lineage, nth) == b.key })
           if b.key != key and not is_old { continue }
           let mark = stack(Lists.List(u8))
           s.room.push_all(&mark, "puck.migrated.v1\0")
@@ -951,7 +956,9 @@ positional fn find_before(s: &Session, at: u32) {
             is_done = true
             continue
           }
-          let text = Views.find_index(items = before.layouts, predicate = (it) { it.name == b.layout }) else { continue }
+          let text = Views.find_index(items = before.layouts, predicate = (it) { it.name == b.layout }) else {
+            continue
+          }
           let own_text = (before.layouts[text]).text
           if layout != "" and layout != own_text {
             let place = tree.node(block)
@@ -1178,8 +1185,8 @@ positional fn number(
   return none
 }
 
-/// Finds the modules, worlds and other parts in the sources, as [check] does. The names of the worlds are known then, so
-/// that [accept] can say what they run before their modules are checked.
+/// Finds the modules, worlds and other parts in the sources, as [check] does. The names of the worlds are known then,
+/// so that [accept] can say what they run before their modules are checked.
 export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() } }
 
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory.
@@ -1202,8 +1209,8 @@ export fn check(s: &Session) -> bool {
 const most_tried: u32 = 16
 
 /// Drops the remarks that wait until nothing is wrong, and tries the edits that claim to mend something: one whose text
-/// cannot be read stays a placeholder, and one that brings another mistake a suggestion. Only for sources that were asked
-/// for. It checks the program again for each, so it has [most_tried] tries.
+/// cannot be read stays a placeholder, and one that brings another mistake a suggestion. Only for sources that were
+/// asked for. It checks the program again for each, so it has [most_tried] tries.
 export fn settle(s: &Session) {
   if not any(for one in s.messages.used() { not one.remark }) { return }
   let kept = stack(Lists.List(Message))
@@ -1371,10 +1378,16 @@ positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
 }
 
 /// Checks the blocks of tests of the module at [at] of [Session.parts], which is checked, and tries them. [to] counts
-/// them. Returns `false` if the system gives no memory.
-export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
+/// them if [runs], or else only says what is wrong with them. Returns `false` if the system gives no memory.
+export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> bool {
   let one = &s.parts.items[at] else { return true }
-  if one.state != .checked or one.sort != .module { return true }
+  if one.sort != .module or one.made == 0 or one.is_broken { return true }
+  if one.state != .checked {
+    // What is wrong with its imports would be told again.
+    for link in Pir.each(s.links.items, one.imports) {
+      if (s.parts.get(find(&s, link.name) else nowhere) else Part()).state != .checked { return true }
+    }
+  }
   let place = s.ask(at, .tests)
   if place == 0 { return false }
   one.tested = place
@@ -1394,7 +1407,7 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
     )
     s.room.push(&s.messages, message)
   }
-  if is_wrong { return true }
+  if is_wrong or not runs { return true }
   if made.why != "" or made.checking.stops.count > 0 {
     put_stop(&s, at, &made)
     return true
@@ -1415,7 +1428,8 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
 }
 
 /// Puts [own], the code of the module at [at], and that of all that it calls into [Session.merge], and closes what they
-/// leave open. With [tests] only their blocks stay, and with a name in [only] that function. Returns how many functions there are.
+/// leave open. With [tests] only their blocks stay, and with a name in [only] that function. Returns how many functions
+/// there are.
 export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool, only: [u8]) -> u32 {
   let roots = stack(Lists.List([u8]))
   for f in own.functions.used() {

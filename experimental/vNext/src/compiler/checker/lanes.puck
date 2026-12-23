@@ -151,8 +151,8 @@ export positional fn told(c: &Checking.Checking, found: Checking.Found, nth: u32
   return c.value(made, c.plain(one.kind), nowhere)
 }
 
-/// One lane by a checked index. Evaluate the vector and the index once. The last lane
-/// needs no test. A PIR vector holds at most 32 one-byte lanes.
+/// One lane by a checked index. Evaluate the vector and the index once. The last lane needs no test. A PIR vector holds
+/// at most 32 one-byte lanes.
 export positional fn indexed(c: &Checking.Checking, found: Checking.Found, nth: Checking.Found) -> Checking.Found {
   let index = Operators.turn(&c, nth, .u32)
   let lanes = count(&c, found.type)
