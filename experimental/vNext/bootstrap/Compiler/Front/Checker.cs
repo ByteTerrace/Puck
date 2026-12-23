@@ -742,7 +742,7 @@ public sealed partial class Checker {
         }
         // A tick finds who is due by rows that lie behind each population whose members have scripts: those of the state in the
         // state, those of a struct in the struct, so that each struct holds the rows of its own populations.
-        if (members.Count > 0 && RowsOf(members.Select(x => x.Type)) is { } due) members.Add(new Ty.Member(Scripts.Rows, due, Seq<string>.Empty) { Start = due.Starts.ToArray() });
+        if (members.Count > 0 && RowsOf(members.Select(x => x.Type)) is { } due) members.Add(new Ty.Member(Scripts.Rows, due, Seq<string>.Empty) { Start = Ty.U64.Starts.ToArray() });
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }

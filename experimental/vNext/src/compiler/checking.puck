@@ -315,6 +315,7 @@ export struct Script {
   /// The name of the struct of which each has this script, or 0 for one that the module has once.
   of: u32 = 0
   led: u32 = nowhere            /// Then the parameter that is the struct,
+  named: u32 = nowhere          /// the one before it that is its name as a member of a population, if there is one,
   many: u32 = 1                 /// and how many of them the state holds.
 }
 
@@ -738,7 +739,8 @@ export struct Checking {
   world: u32                     /// There, the value that leads to what the world has besides the state.
   ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
   scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
-  scripts_stopped: bool          /// Whether there are others, which the checker cannot do yet.
+  scripts_stopped: bool          /// Whether there are others, whose header is wrong.
+  has_rows: bool                 /// Whether members of populations have scripts, as [Rows] says.
   is_script: bool                /// Whether the function that is checked goes on with a script,
   script: u32                    /// and with which one.
   reached: &[bool]               /// Which nodes of that are statements that something gets to.

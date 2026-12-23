@@ -38,6 +38,7 @@ import Places
 import Plays
 import Records
 import References
+import Rows
 import Repeats
 import Reports
 import Scripts
@@ -1227,6 +1228,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if lane != nowhere and lane >= Lanes.count(&c, into.type) { c.stop(.member_that_there_is, target) return }
     let there = if lane == nowhere then into else Places.lane(&c, into, lane)
     if there.gives != .place or not there.writes { TellNames.cannot_write_place(&c, node, target, there) }
+    if there.type != c.state { Rows.stop(&c, there.type, node) }
     if not c.goes_on() { return }
     if is_tied {
       let found = fitted(&c, last, Records.said(&c, there.type))

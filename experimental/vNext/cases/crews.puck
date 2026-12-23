@@ -29,3 +29,22 @@ world camps {
   Camps()
   budget { cpu 64 KiB, gpu 1 MiB }
 }
+
+// Structs that begin with other numbers than 0 and hold a population whose members have scripts, two of them in one
+// struct, and with more places than one word has bits.
+module Kennels
+struct Dog { barks: u32 = 0 }
+struct Kennel { name: u16 = 7 pack: [Dog; ..=70] cats: [u32; ..=3] pups: [Dog; ..=64] tail: u8 = 3 }
+state { kennels: [Kennel; 3] pack: [Dog; ..=65] log: u32 = 0 }
+script bark(d: &Dog) {
+  wait 3
+  d.barks = wrap(d.barks + 1)
+}
+fn count(own: &State) { own.log = wrap(own.log + 1) }
+example {
+  let own = stack(State)
+  count(own = &own)
+  own.kennels[2].name == 7
+  own.kennels[1].tail == 3
+  own.log == 1
+}

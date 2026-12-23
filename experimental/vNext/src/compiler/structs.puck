@@ -18,6 +18,7 @@ import Pir
 import TellEffects
 import TellResults
 import Records
+import Rows
 import Scripts
 import Stands
 import TellCalls
@@ -134,8 +135,10 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   let others = wrap(wrap(opens.count + says) + wrap(gone + (if own.lanes == 0 then 0 else 1)))
   let said = if is_bare then 0 else sat(c.count(own.node) - others)
-  let parts: &[Types.Part] = c.kept.zeros(u64(said)
-      + (if is_state then Scripts.members(&c) else Scripts.count_of(&c, own.name)))
+  let many = u64(said) + (if is_state then Scripts.members(&c) else Scripts.count_of(&c, own.name))
+  // One more for the rows of the populations.
+  let all: &[Types.Part] = c.kept.zeros(many + 1)
+  let parts = &all[0..min(many, length(all))]
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if k >= said {
@@ -185,12 +188,21 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if length(parts) == 0 and not is_state { TellTypes.empty(&c, own.node, false, false) }
   // `Pair(p)` would be a `Pair` at the address `p`.
   if own.is_positional and takes_one(&c, parts[0..said] else parts) { TellTypes.positional_member(&c, own) }
-  // Where the members of a population have scripts, words behind it say which of them are due.
-  if any(for one in parts { Carriers.has_waiting_members(&c, one.type) }) { c.stop(.what_scripts_go_on_in, own.node) }
   if not c.goes_on() { return }
+  // Where the members of a population have scripts, words behind it say which of them are due.
+  var whole: [Types.Part] = parts
+  if let rows = Rows.member(&c, parts) {
+    if let last = &all[length(parts)] {
+      last = rows
+      if is_state { last.start = 0 }
+    }
+    if is_state { c.kept.push(&c.starts, 0) }
+    c.has_rows = true
+    whole = all
+  }
   let claims = if says == 0 then Pir.Span() else Clauses.beside(&c, own.node, parts)
   let facts = Tied.pack(&c, claims)
-  let begins = Tied.marks(&c, Claims.of(&c, claims), parts)
+  let begins = Tied.marks(&c, Claims.of(&c, claims), whole)
   if says != 0 { c.is_tied = true }
   let types = &c.types[0] else { return }
   let type = c.entered(Types.Type(
@@ -198,7 +210,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     marks = begins | (if own.is_positional then .positional else .none),
     name = c.run(c.names.text(own.name)),
     home = c.run(""),
-    parts = types.enter_parts(parts),
+    parts = types.enter_parts(whole),
     retired = retired,
     given = if opens.count == 0 then 0 else given,
     facts = facts,

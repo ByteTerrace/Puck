@@ -13,9 +13,11 @@ import Crowds
 import Expressions
 import Handed
 import Operators
+import Peopled
 import Pir
 import Places
 import Records
+import Rows
 import Scripts
 import TellScripts
 import Types
@@ -32,29 +34,6 @@ export const number_name: [u8] = "number'"
 positional fn is_it(c: &Checking.Checking, type: u32, name: u32) -> bool {
   let is = c.row(type).is
   return is.form == .record and c.text(is.name) == c.names.text(name) and c.text(is.home) == ""
-}
-
-positional fn waits(c: &Checking.Checking, type: u32) -> bool { return nested_waits(&c, type) else true }
-
-positional fn nested_waits(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
-  let is = c.row(type).is
-  let is_row = is.form == .array or is.form == .population
-  return Scripts.is_any(&c, type)
-      or (is_row and waits(&c, is.of))
-      or any(for part in c.members(type) { waits(&c, part.type) })
-      or any(for part in c.variants(type) where part.type != 0 { waits(&c, part.type) })
-}
-
-/// Whether [type] is or holds a population whose members have scripts.
-export positional fn has_waiting_members(c: &Checking.Checking, type: u32) -> bool {
-  return nested_members(&c, type) else true
-}
-
-positional fn nested_members(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
-  let is = c.row(type).is
-  if is.form == .population { return waits(&c, is.of) }
-  return (is.form == .array and has_waiting_members(&c, is.of))
-      or any(for part in c.members(type) { has_waiting_members(&c, part.type) })
 }
 
 /// Refuses the field [node] of the state if its [type] holds a struct with scripts of another module, whose code goes
@@ -84,8 +63,9 @@ positional fn nested_foreign(c: &Checking.Checking, type: u32) -> u32 depth Chec
   return 0
 }
 
-// How many of a struct a field holds, and whether one lies in an enum, which may not have it.
-struct Homes { many: u64 = 0 is_hidden: bool = false }
+// How many of a struct a field holds, whether one lies in an enum, which may not have it, and whether one lies in an
+// array of the type.
+struct Homes { many: u64 = 0 is_hidden: bool = false is_rowed: bool = false }
 
 positional fn homes(c: &Checking.Checking, type: u32, name: u32) -> Homes {
   let all = stack(Homes)
@@ -106,6 +86,7 @@ positional fn count_homes(
   }
   let is = c.row(type).is
   if is.form == .array or is.form == .population {
+    if is.form == .array and homes(&c, is.of, name).many > 0 { all.is_rowed = true }
     count_homes(&c, is.of, name, sat(times * is.count), &all) else { c.stop(.deep_types, 0) }
     return
   }
@@ -115,6 +96,29 @@ positional fn count_homes(
   for part in c.variants(type) {
     if part.type != 0 and homes(&c, part.type, name).many > 0 { all.is_hidden = true }
   }
+}
+
+// How many of the struct [name] in [type] are the members of the population whose names are of the type [named].
+positional fn members_of(
+  c: &Checking.Checking,
+  type: u32,
+  name: u32,
+  named: u32,
+) -> u64 depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .population {
+    return if is_it(&c, is.of, name) and Peopled.names_of(&c, type) == named then is.count else 0
+  }
+  if is.form == .array {
+    let each = members_of(&c, is.of, name, named) else 0
+    return sat(each * is.count)
+  }
+  var all: u64 = 0
+  for part in c.members(type) {
+    let each = members_of(&c, part.type, name, named) else 0
+    all = sat(all + each)
+  }
+  return all
 }
 
 /// Looks where in the state the structs with scripts lie, once all types are known, and refuses a script that can go on
@@ -146,10 +150,21 @@ positional fn looked(c: &Checking.Checking, at: u32) {
     let one = homes(&c, part.type, own.of)
     let is_place = c.row(part.type).traits & .in_place != .none
     if one.is_hidden or (one.many > 0 and not is_place) { TellScripts.not_in_array(&c, own, node, is_place) }
+    if c.row(part.type).is.form == .population and homes(&c, c.row(part.type).is.of, own.of).is_rowed {
+      TellScripts.in_member_array(&c, own, node)
+    }
     many = sat(many + one.many)
     node = c.after(block, node)
   }
   if many == 0 { TellScripts.nowhere_held(&c, own) }
+  if own.named != nowhere and c.goes_on() {
+    // Each of them has to be a member of the population that the name says.
+    let named = Expressions.said(&c, c.part(own.named, 0)).type
+    if not c.goes_on() { return }
+    var among: u64 = 0
+    for part in c.members(c.state) { among = sat(among + (members_of(&c, part.type, own.of, named) else 0)) }
+    if among != many { TellScripts.not_a_member(&c, own, named) }
+  }
   own.many = u32(min(many, greatest(u32)))
 }
 
@@ -162,7 +177,7 @@ export positional fn takes(c: &Checking.Checking, node: u32) {
     if own.node != node or own.of == 0 { continue }
     let what = c.meaning(own.of)
     let of = (c.structs.get(what.at) else Checking.Struct()).type
-    if what.means != .type or of == 0 {
+    if what.means != .type or of == 0 or c.has_rows or own.named != nowhere {
       c.stop(.what_scripts_go_on_in, node)
       return
     }
@@ -215,6 +230,10 @@ positional fn each(
       each(&c, t, there, next) else { c.stop(.deep_types, t.own.node) }
       next = further(&c, next, c.number(.u32, many, c.draft.here()))
     }
+    return
+  }
+  if c.row(at.type).is.form == .population {
+    c.stop(.what_scripts_go_on_in, t.own.node)
     return
   }
   let cells = Records.cells(&c, at.type)

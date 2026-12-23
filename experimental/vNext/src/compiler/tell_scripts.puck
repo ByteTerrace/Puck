@@ -41,6 +41,24 @@ export positional fn not_in_array(c: &Checking.Checking, own: Checking.Script, f
   b.more(at.start, at.end, "\nplaceholder: [{a}; 1]")
 }
 
+/// Tells `T026` if the field [field] of the state is a population whose members hold the struct of the script [own] in
+/// an array.
+export positional fn in_member_array(c: &Checking.Checking, own: Checking.Script, field: u32) {
+  let type = c.first(field)
+  if not c.final_fault(type) { return }
+  let at = Telling.span(&c.tree, type)
+  let b = &c.told.book
+  b.tell(
+    .T026,
+    at.start,
+    at.end,
+    "`{a}` has script `{b}` and lies in an array within a member of a population\nnote: A script goes on in a member itself, and in no array that the member holds yet.\nhelp: Hold each `{a}` as a member of its own name, or in a population beside this one.",
+    c.names.text(own.of),
+    c.names.text(own.name),
+  )
+  b.more(at.start, at.end, "\nplaceholder: [{a}; 1]")
+}
+
 /// Tells `T026` if the state holds no struct that has the script [own].
 export positional fn nowhere_held(c: &Checking.Checking, own: Checking.Script) {
   let type = c.part(own.led, 0)
@@ -57,6 +75,28 @@ export positional fn nowhere_held(c: &Checking.Checking, own: Checking.Script) {
     c.names.text(own.name),
   )
   b.more(given.start, given.end, "\nplaceholder: ")
+}
+
+/// Tells `T026` if the script [own] begins with a name of the type [named], and not each struct that has it is a member
+/// of the population of these names.
+export positional fn not_a_member(c: &Checking.Checking, own: Checking.Script, named: u32) {
+  if not c.final_fault(own.named) { return }
+  let at = Telling.span(&c.tree, own.named)
+  let struct_at = Telling.span(&c.tree, own.led)
+  let is = c.row(named).is
+  let is_name = is.form == .record and is.marks & .names != .none
+  let b = &c.told.book
+  b.tell(
+    .T026,
+    at.start,
+    at.end,
+    if is_name
+        then "Script `{a}` takes the name of a member of `{b}`, and each struct that has the script must be one\nhelp: Leave the name out, or hold each of these structs in that population alone."
+        else "Script `{a}` cannot begin with this parameter, which no start gives it\nnote: What stands before the struct is the name of that member, as in `for (id, one) in &flock`.\nhelp: Leave it out, or hold each of these structs in that population alone.",
+    c.names.text(own.name),
+    c.text(is.name),
+  )
+  b.more(at.start, struct_at.start, "\nplaceholder: ")
 }
 
 /// Tells `T026` if the field [field] of the state holds the struct [type] of another module, which has scripts.

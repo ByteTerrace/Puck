@@ -1,0 +1,66 @@
+/// What a state or a struct keeps of each population whose members have scripts, so that a tick finds those that are
+/// due and looks at none of the others: 64 places are a row, and each row has a tick before which none of its scripts
+/// goes on. Behind the ticks lies a bit for each place that says whether it was given since the last pass.
+///
+///     state { units: [Unit; ..=70] log: u32 = 0 }      // and `_due: [u64; 4]`, if a `Unit` has a script
+///
+/// Whatever holds the population holds its rows, behind all other members.
+module Rows
+import Checking
+import Pir
+import Records
+import Types
+import Views
+
+/// The member with the rows of all populations that a state or a struct holds itself.
+export const name: [u8] = "_due"
+
+/// How the name of the type of a script's field ends.
+export const script_suffix: [u8] = "'script"
+
+/// How many places a row has.
+export const places: u32 = 64
+
+/// Whether [type] is what a state or a struct has for a script.
+export positional fn is_script(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  let called = c.text(is.name)
+  let end = sat(length(called) - length(script_suffix))
+  return is.form == .record and end > 0 and called[end..] == script_suffix
+}
+
+/// Whether a value of [type] holds a script.
+export positional fn waits(c: &Checking.Checking, type: u32) -> bool { return nested_waits(&c, type) else true }
+
+positional fn nested_waits(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  let is_row = is.form == .array or is.form == .population
+  return is_script(&c, type)
+      or (is_row and waits(&c, is.of))
+      or any(for part in c.members(type) { waits(&c, part.type) })
+      or any(for part in c.variants(type) where part.type != 0 { waits(&c, part.type) })
+}
+
+/// How many rows the population [type] has, or 0 for one whose members have no script, and for any other type.
+export positional fn of(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  if is.form != .population or not waits(&c, is.of) { return 0 }
+  return is.count / places + (if is.count % places == 0 then 0 else 1)
+}
+
+/// The member for the rows of all populations among [parts], or none if no member of theirs has a script.
+export positional fn member(c: &Checking.Checking, parts: [Types.Part]) -> Types.Part? {
+  var all: u32 = 0
+  for one in parts { all = sat(all + of(&c, one.type)) }
+  if all == 0 { return none }
+  let type = c.entered(Types.Type(form = .array, of = c.plain(.u64), count = sat(2 * all)))
+  // What one of them begins with, all of them do.
+  let zeros: &[u8] = c.kept.zeros(Records.run_bytes(&c, c.plain(.u64)))
+  return Types.Part(name = c.run(name), type = type, start = c.run(zeros))
+}
+
+/// Stops at [node] if the module has such rows and [type] holds a script: what is done with one there may have to say
+/// when its row is due.
+export positional fn stop(c: &Checking.Checking, type: u32, node: u32) {
+  if c.has_rows and waits(&c, type) { c.stop(.what_scripts_go_on_in, node) }
+}
