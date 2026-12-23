@@ -83,7 +83,6 @@ export enum Reason: u16 {
   from_1_to_256_variants = 64
   function_of_the_type_that_is_asked_for = 240
   function_of_this_module = 66
-  function_or_constant_before_its_tests = 271
   function_that_a_population_has = 321
   function_that_another_world_can_ask_for = 315
   function_that_gives_a_value = 241
@@ -108,7 +107,6 @@ export enum Reason: u16 {
   let_for_a_place = 245
   limit_for_the_turns_of_a_loop = 77
   limits_without_numbers = 79
-  line_for_each_statement_of_a_test = 272
   list = 80
   list_for_a_parameter_or_a_member = 81
   list_in_a_constant = 82
@@ -195,7 +193,6 @@ export enum Reason: u16 {
   screen_options = 361
   script_around_this_wait = 377
   script_that_leaves_itself_alone = 433
-  script_that_other_worlds_ask_for = 437
   set_of_flags = 151
   shader_table = 370
   shaders = 152
@@ -239,7 +236,6 @@ export enum Reason: u16 {
   type_that_a_script_can_keep = 405
   type_that_all_bits_are_a_value_of = 180
   type_that_an_input_can_have = 299
-  type_that_can_be_drawn = 275
   type_that_foreign_code_knows = 284
   type_that_others_can_name = 181
   type_to_count_in = 182
@@ -274,14 +270,12 @@ export enum Reason: u16 {
   wait_in_each_turn_or_a_bound = 407
   what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_table_holds = 224
-  what_no_test_can_do = 276
   what_scripts_go_on_in = 288
   where_clauses = 225
   where_of_other_sums = 256
   whole_numbers_beside_fixed_point_ones = 334
   words_of_256_bits = 227
   worked_out_constants = 228
-  workload_behind_all_other_tests = 277
   workload_that_ends_with_its_call = 278
   worlds = 229
   wrap_of_numbers_without_a_type = 232
@@ -382,7 +376,6 @@ const rows: [Row] = [
   (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
   (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
   (.function_of_this_module, "not proved: a function of this module", true),
-  (.function_or_constant_before_its_tests, "not proved: a function or a constant before its tests", true),
   (.function_that_a_population_has, "not proved: a function that a population has", true),
   (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
   (.function_that_gives_a_value, "not proved: a function that gives a value", true),
@@ -407,7 +400,6 @@ const rows: [Row] = [
   (.let_for_a_place, "not proved: a `let` for a place", true),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
   (.limits_without_numbers, "limits of a type that are no numbers", false),
-  (.line_for_each_statement_of_a_test, "not proved: a line for each statement of a test", true),
   (.list, "not proved: a list", true),
   (.list_for_a_parameter_or_a_member, "not proved: a list for a parameter or a member", true),
   (.list_in_a_constant, "not proved: a list in a constant", true),
@@ -497,7 +489,6 @@ const rows: [Row] = [
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
   (.script_around_this_wait, "not proved: a script around this `wait`", true),
   (.script_that_leaves_itself_alone, "not proved: a script that does not start or stop itself", true),
-  (.script_that_other_worlds_ask_for, "not proved: a script that its own module starts or stops", true),
   (.set_of_flags, "not proved: a set of flags", true),
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
   (.shaders, "shaders", false),
@@ -541,7 +532,6 @@ const rows: [Row] = [
   (.type_that_a_script_can_keep, "not proved: a type that a script can keep", true),
   (.type_that_all_bits_are_a_value_of, "not proved: a type that all bits are a value of", true),
   (.type_that_an_input_can_have, "not proved: a type that an input can have", true),
-  (.type_that_can_be_drawn, "not proved: a type whose values can be drawn", true),
   (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
   (.type_that_others_can_name, "not proved: a type that others can name", true),
   (.type_to_count_in, "not proved: a type to count in", true),
@@ -584,14 +574,12 @@ const rows: [Row] = [
   (.wait_in_each_turn_or_a_bound, "not proved: a `wait` in each turn of a loop, or a bound", true),
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
   (.what_a_table_holds, "what a table holds", false),
-  (.what_no_test_can_do, "what no test can do", false),
   (.what_scripts_go_on_in, "what scripts go on in", false),
   (.where_clauses, "`where`", false),
   (.where_of_other_sums, "`where` of other sums", false),
   (.whole_numbers_beside_fixed_point_ones, "not proved: a whole number that fits beside a fixed-point one", true),
   (.words_of_256_bits, "a number of 256 bits before its words", false),
   (.worked_out_constants, "constants that have to be worked out", false),
-  (.workload_behind_all_other_tests, "not proved: a `workload` behind all other tests", true),
   (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
   (.worlds, "worlds", false),
   (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false),

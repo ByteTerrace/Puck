@@ -13,6 +13,7 @@ import Handed
 import Peopled
 import Pir
 import Scripts
+import TellDeclared
 
 const nowhere: u32 = Pir.nowhere
 
@@ -61,7 +62,7 @@ export positional fn begin(c: &Checking.Checking, block: u32, node: u32) {
   if node != c.first(block) {
     let first = c.tree.node(node).first
     let text = c.tree.tokens.source[c.tree.tokens.token(sat(first - 1)).end..c.start(node)] else ""
-    if not any(for one in text { one == '\n' }) { c.stop(.line_for_each_statement_of_a_test, node) }
+    if not any(for one in text { one == '\n' }) { TellDeclared.same_line_statement(&c, node) }
   }
   let _ = store(&c, c.draft.constant(.u32, line(&c, node), c.labels.c), 0)
 }

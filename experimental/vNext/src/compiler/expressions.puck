@@ -2216,7 +2216,7 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   let name = if c.kind(script) == .Name then c.word(script, 0) else Records.selected(&c, script)
   let own = c.scripts.get(Scripts.numbered(&c, name)) else { return Checking.Found() }
   let held = if starts then given_to(&c, own, c.part(node, 1), node) else Checking.Found()
-  if own.is_exported and not c.is_test_run() { return never(&c, .script_that_other_worlds_ask_for, node) }
+  if own.is_exported and not c.is_test_run() { return TellNames.exported_script_call(&c, script, node) }
   if not starts and c.count(c.part(node, 1)) != 0 { return never(&c, .as_many_values_as_it_takes, node) }
   if not c.goes_on() { return held }
   let there = located_for(&c, script, Checking.Want(is_base = true))

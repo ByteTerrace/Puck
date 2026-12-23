@@ -1042,14 +1042,16 @@ positional fn examine(c: &Checking.Checking) {
       Examples.complete(&c, test)
     }
     c.test.block = c.child(test.node, .Block)
-    if c.goes_on() { function(&c, test.function, &to) }
-    if c.why == .fault {
-      let first = c.retell()
+    if c.goes_on() {
       function(&c, test.function, &to)
-      c.told_at(first)
+      if c.why == .fault {
+        let first = c.retell()
+        function(&c, test.function, &to)
+        c.told_at(first)
+      }
     }
     let own = c.functions.get(test.function) else { break }
-    if c.goes_on() and Examples.reaches(&c, test.function) { c.stop(.what_no_test_can_do, test.node) }
+    if c.goes_on() and Examples.reaches(&c, test.function) { TellDeclared.test_cannot_run(&c, test) }
     if c.goes_on() and is_whole { Escapes.again(&c, test.function) }
     c.test = Checking.Test()
     c.forget(meanings)
