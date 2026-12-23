@@ -71,6 +71,8 @@ export positional fn say(
   most: u32,
 ) -> u32 {
   let made = stack(Made)
+  // One for each name of an instruction and each shape.
+  made.holders.items = a.table.room.zeros(4096)
   for p in a.table.pages.used() {
     let source = a.table.sources.get(p.source) else Symbols.Source()
     if p.made == 0 or p.kind != .Module or source.standard == has_paths { continue }

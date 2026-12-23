@@ -1,0 +1,370 @@
+/// Prices the `workload` blocks of a module (`spec/lang.md`, "Documentation"; `spec/budget.md` §2). The lines of a
+/// block run in the interpreter for inputs that are drawn, up to the call at their end. That call stands in a function
+/// of its own, a copy as a caller has it, which then runs for each of them, and what its branches and loops did says
+/// how its machine code usually goes.
+raw module Workloads
+import CallTimes
+import Checking
+import Drawn
+import Edited
+import Interpreter
+import Lists
+import Merged
+import Pages
+import Pir
+import Priced
+import Sessions
+import Sha256
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+const base: u64 = 4096
+const most_steps: u64 = 10000000
+/// The inputs that each estimate takes, of which at least one of two has to reach the call.
+export const cases: u32 = 1000
+const draws: u32 = 2 * cases
+
+/// A `workload` that was priced, or [refused], which says why. [shares] is what its cases did, as `spec/prices.txt`
+/// has it.
+export struct Block {
+  function: [u8] = ""
+  name: [u8] = ""
+  usual: CallTimes.Time = CallTimes.Time()
+  longest: CallTimes.Time = CallTimes.Time()
+  shares: [u8] = ""
+  refused: [u8] = ""
+  start: u32 = 0
+  end: u32 = 0
+}
+
+// ---- Numbers
+
+// The generator of the cases (O'Neill, PCG: A Family of Simple Fast Space-Efficient Statistically Good Algorithms for
+// Random Number Generation, 2014).
+struct Dice { state: u64 }
+
+positional fn roll(d: &Dice) -> u32 {
+  let was = d.state
+  d.state = wrap(wrap(was * 6364136223846793005) + 3)
+  let x: u32 = wrap(u32(((was >> 18) ^ was) >> 27))
+  let by = u32(was >> 59)
+  return (x >> by) | (x << ((32 - by) & 31))
+}
+
+positional fn seed(d: &Dice, name: [u8]) {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = name, out = digest)
+  d.state = 0
+  let _ = roll(&d)
+  d.state = wrap(d.state + load(u64, digest))
+  let _ = roll(&d)
+}
+
+// Draws each number evenly within its range.
+positional fn draw(i: &Drawn.Inputs, r: &Edited.Room, d: &Dice, to: &Drawn.Input) {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  for one in i.items.used() {
+    var n: u256 = 0
+    for _ in 0..5 { n = (n << 32) | roll(&d) }
+    let far = if one.span == greatest(u256) then n else n % max(sat(one.span + 1), 1)
+    r.push(&to.runs, Pir.Span(at = to.numbers.count, count = 1))
+    r.push(&to.numbers, wrap(one.low + far))
+  }
+}
+
+positional fn read(memory: [u8], at: u32, bytes: u32) -> u128 {
+  var made: u128 = 0
+  for k in 0..min(bytes, 16) { made = made | (u128(memory[sat(at + k)] else 0) << (8 * k)) }
+  return made
+}
+
+// ---- The cases
+
+// What the call took each time: [count] numbers behind each other in [given], and the buffers that were open then.
+struct Cases { given: Lists.List(u128) stacks: Lists.List([u8]) count: u32 drawn: u32 redrawn: u32 }
+
+// Runs the block [f] until enough inputs reach the call of [copy].
+positional fn gather(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  r: &Edited.Room,
+  test: Checking.Test,
+  f: u32,
+  copy: u32,
+  name: [u8],
+  to: &Cases,
+) -> bool {
+  let i = stack(Drawn.Inputs)
+  Drawn.list(&c, &i, &r, test.function, [])
+  let run = stack(Interpreter.Run)
+  run.module = m
+  run.base = base
+  run.weight = 1
+  let watched: &[bool] = r.zeros(m.functions.count)
+  watched[copy] = true else { return false }
+  run.watched = watched
+  let frame: &[u8] = r.zeros(max(u64(i.bytes), 1 << 16))
+  if not run.open(from = &r.arena.source) { return false }
+  let d = stack(Dice)
+  seed(&d, name)
+  let now = stack(Drawn.Input)
+  while to.stacks.count < cases and to.drawn < draws bound draws {
+    sat(to.drawn += 1)
+    draw(&i, &r, &d, &now)
+    Drawn.write(&i, &now, &frame)
+    run.memory = &frame
+    var lanes: u32 = 1
+    for leaf in i.leaves.used() { lanes = sat(lanes + u32(leaf.type.lanes)) }
+    let args = run.arguments(lanes, &r.arena.source) else { return false }
+    var at: u32 = 0
+    for leaf in i.leaves.used() {
+      let bytes = leaf.type.kind.bytes()
+      for lane in 0..u32(leaf.type.lanes) {
+        let value = if leaf.points then u128(sat(base + leaf.at)) else read(run.memory, sat(leaf.at + lane * bytes), bytes)
+        args[at] = value else { break }
+        wrap(at += 1)
+        if leaf.points { break }
+      }
+    }
+    args[at] = base else { return false }
+    run.left = most_steps
+    var stop = run.enter(f, &r.arena.source)
+    if stop == .none { stop = run.go(&r.arena.source) }
+    if stop == .asks_call {
+      let given = run.handed()
+      to.count = wrap(u32(length(given)))
+      r.push_all(&to.given, given)
+      let open: &[u8] = r.zeros(run.stacked())
+      let from = run.bytes(1 << 30, length(open)) else &open[0..0]
+      for k in 0..length(open) { open[k] = from[k] else { break } }
+      r.push(&to.stacks, open)
+    } else {
+      sat(to.redrawn += 1)
+    }
+    run.unwind(0)
+  }
+  return true
+}
+
+// What the copy did for all cases.
+struct Measured { seen: &[Interpreter.Seen] nones: u32 }
+
+positional fn returns_none(m: &Pir.Module, f: Pir.Function) -> bool {
+  let gives = Pir.each(m.outcomes.items, f.gives)
+  let last = gives[sat(u64(f.gives.count) - 1)] else { return false }
+  return f.gives.count > 1 and last.type.kind == .bool and last.type.lanes == 1
+}
+
+// Runs the function [f] of [m] for all cases.
+positional fn measure(m: &Pir.Module, r: &Edited.Room, f: u32, from: &Cases, to: &Measured) -> bool {
+  let own = m.functions.get(f) else { return false }
+  let maybe = returns_none(&m, own)
+  let run = stack(Interpreter.Run)
+  run.module = m
+  run.base = base
+  to.seen = r.zeros(m.steps.count)
+  run.seen = to.seen
+  let frame: &[u8] = r.zeros(1 << 16)
+  run.memory = &frame
+  if not run.open(from = &r.arena.source) { return false }
+  // Where a module keeps state in a cell, a call finds what earlier ones left there: then each case runs once without
+  // being counted.
+  for pass: u32 in 0..2 {
+    if pass == 0 and m.cells.count == 0 { continue }
+    run.weight = if pass == 0 then 0 else 1
+    for k in 0..from.stacks.count {
+      let open = from.stacks.items[k] else { break }
+      let room = run.stack_on(wrap(u32(length(open))), &r.arena.source) else { return false }
+      for n in 0..length(open) { room[n] = open[n] else { break } }
+      let args = run.arguments(from.count, &r.arena.source) else { return false }
+      for n in 0..from.count { args[n] = from.given.get(wrap(k * from.count + n)) else 0 else { break } }
+      run.left = most_steps
+      var stop = run.enter(f, &r.arena.source)
+      if stop == .none { stop = run.go(&r.arena.source) }
+      if stop == .done and pass == 1 and maybe {
+        let given = run.handed()
+        if length(given) > 0 { if given[length(given) - 1] == 0 { sat(to.nones += 1) } }
+      }
+      run.unwind(0)
+    }
+  }
+  return true
+}
+
+/// Says in the steps of [m] what they did. A loop that never ran takes no turns, so that it is not taken to its limit.
+export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
+  for k in 0..m.steps.count {
+    let step = &m.steps.items[k] else { break }
+    let did = seen[k] else { break }
+    if step.op != .loop and (step.op != .branch or did.whole == 0) { continue }
+    if did.whole == 0 {
+      step.mean = 1
+      continue
+    }
+    let bits = (u128(did.part) << 16) / did.whole
+    let mean: fixed64 = from_raw(i64(min(bits, 1 << 48)))
+    step.mean = mean + 1
+  }
+}
+
+// ---- What the cases did, in words
+
+positional fn put(r: &Edited.Room, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
+
+// Puts [part] of [whole] with [digits] after the point.
+positional fn put_share(r: &Edited.Room, to: &Lists.List(u8), part: u64, whole: u64, digits: u32 in 1..=2) {
+  let unit: u128 = if digits == 1 then 10 else 100
+  let made: u64 = wrap(u64((u128(part) * unit * 2 + whole) / max(u128(whole) * 2, 1)))
+  let by = u64(unit)
+  r.put_number(&to, wrap(u32(made / max(by, 1))))
+  put(&r, &to, ".")
+  if digits == 2 { r.put_number(&to, wrap(u32(made / 10 % 10))) }
+  r.put_number(&to, wrap(u32(made % 10)))
+}
+
+positional fn shares(m: &Pir.Module, r: &Edited.Room, did: &Measured, from: &Cases, f: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  var is_first = true
+  for own in m.functions.used() {
+    for k in 0..own.steps.count {
+      let at = wrap(own.steps.at + k)
+      let step = m.steps.get(at) else { break }
+      let seen = did.seen[at] else { break }
+      if step.op != .branch or step.answers == .mostly or seen.whole == 0 { continue }
+      put(&r, &to, if is_first then "jumps " else " ")
+      is_first = false
+      put_share(&r, &to, seen.part, seen.whole, 2)
+    }
+  }
+  let own = m.functions.get(f) else { return "" }
+  if returns_none(&m, own) {
+    put(&r, &to, if to.count > 0 then ", none " else "none ")
+    put_share(&r, &to, did.nones, max(from.stacks.count, 1), 2)
+  }
+  is_first = true
+  for one in m.functions.used() {
+    for k in 0..one.steps.count {
+      let at = wrap(one.steps.at + k)
+      let step = m.steps.get(at) else { break }
+      let seen = did.seen[at] else { break }
+      if step.op != .loop { continue }
+      if is_first and to.count > 0 { put(&r, &to, ", ") }
+      put(&r, &to, if is_first then "turns " else " ")
+      is_first = false
+      put_share(&r, &to, seen.part, max(seen.whole, 1), 1)
+    }
+  }
+  if from.redrawn > 0 {
+    put(&r, &to, if to.count > 0 then ", redraws " else "redraws ")
+    put_share(&r, &to, from.redrawn, max(from.drawn, 1), 2)
+  }
+  return to.used()
+}
+
+// ---- Blocks
+
+positional fn row_of(m: &Pir.Module, name: [u8]) -> u32? {
+  let symbol = Pir.find(of = &m, name = name) else { return none }
+  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
+  return none
+}
+
+positional fn price(
+  s: &Sessions.Session,
+  at: u32,
+  c: &Checking.Checking,
+  test: Checking.Test,
+  by: &Pages.System,
+  upper: bool,
+  separate: bool,
+  block: &Block,
+) -> bool {
+  let own = c.functions.get(test.function) else { return false }
+  let name = c.names.text(own.name)
+  let r = &s.trial
+  r.arena.reset(0)
+  r.full = false
+  let text = stack(Lists.List(u8))
+  r.push_all(&text, name)
+  r.push_all(&text, "'call")
+  if s.linked(at, &c.module, true, name) == 0 { return false }
+  let m = &s.merge.to
+  let whole = stack(Pir.Module)
+  whole = m
+  let f = row_of(&m, name) else { return false }
+  let copy = row_of(&m, text.used()) else { return false }
+  let from = stack(Cases)
+  if not gather(&c, &whole, &r, test, f, copy, name, &from) { return false }
+  if from.stacks.count < cases {
+    let why = stack(Lists.List(u8))
+    s.room.push_all(&why, "Only ")
+    s.room.put_number(&why, from.stacks.count)
+    s.room.push_all(&why, " of ")
+    s.room.put_number(&why, from.drawn)
+    s.room.push_all(&why, " draws reached the call (at least 1000 required).")
+    block.refused = why.used()
+    return true
+  }
+  let symbol = (m.functions.get(copy) else Pir.Function()).name
+  let roots = stack([u32; 1])
+  roots[0] = symbol
+  let b = stack(Priced.Bench)
+  var is_done = b.open(&by, upper) and b.weave(&m, roots, separate)
+  if is_done {
+    let did = stack(Measured)
+    let place = row_of(&m, text.used()) else nowhere
+    is_done = measure(&m, &r, place, &from, &did)
+    if is_done {
+      note(&m, did.seen)
+      let kept = stack(Lists.List(u8))
+      s.room.push_all(&kept, shares(&m, &r, &did, &from, place))
+      block.shares = kept.used()
+      is_done = b.link(&by, &m, roots)
+    }
+  }
+  if is_done {
+    let usual = b.counted(symbol, false, 0)
+    block.usual = CallTimes.whole(usual)
+    block.longest = CallTimes.whole(max(usual, b.counted(symbol, true, 0)))
+  }
+  b.close()
+  return is_done
+}
+
+/// Prices every `workload` of the module at [at] of the parts of [s], or only those of the function [only], and puts
+/// them behind [to]. With [separate] every call stays one. What cannot be priced is left out.
+export positional fn run(
+  s: &Sessions.Session,
+  at: u32,
+  by: &Pages.System,
+  upper: bool,
+  separate: bool,
+  only: [u8],
+  to: &Lists.List(Block),
+) {
+  if not s.has_block(at, .Example) { return }
+  let place = s.examined(at)
+  if place == 0 { return }
+  let made = &Sessions.checked_at(place)[0]
+  if made.why != "" { return }
+  let c = &made.checking
+  let sign: [u8] = "'workload."
+  for k in 0..c.tests.count {
+    let test = c.tests.items[k] else { break }
+    if test.sort != .workload { continue }
+    let of = c.names.text(test.of)
+    if only != "" and of != only { continue }
+    let own = c.functions.get(test.function) else { continue }
+    let name = c.names.text(own.name)
+    let block = stack(Block)
+    block.function = of
+    for n in 0..length(name) {
+      if (name[n..n + length(sign)] else "") == sign { block.name = name[n + length(sign)..] else "" }
+    }
+    block.start = c.start(test.node)
+    let row = c.tree.node(test.node)
+    block.end = c.tree.tokens.token(wrap(row.end - 1)).end
+    if price(&s, at, &c, test, &by, upper, separate, &block) { s.room.push(&to, block) }
+  }
+}

@@ -426,6 +426,7 @@ positional fn time(
       let c = stack(Costs.Cost)
       if c.open(linked = &linked, m = &w.merge.to, core = if upper then Cores.high else Cores.low, by = &by) {
         if let place = c.place_of(w.merge.to.find(title) else 0) {
+          c.renew(elements = Costs.few, turns = 0)
           let one = c.time(place, false)
           if one != greatest(u64) { made = one }
           if let placed = &linked.functions.items[place] {
