@@ -19,9 +19,6 @@ import Reals
 
 const nowhere: u32 = Pir.nowhere
 
-// How many steps behind a lane [is_same] looks at: its own and a conversion or two, as a formula writes them.
-const most_steps: u32 = 4
-
 // The types that numbers meet in where neither of theirs holds both, the first that does: from those of signed
 // numbers, and from all others.
 const meeting_places: [[Kinds.Kind; 4]; 2] = [[.u64, .i64, .u128, .i128], [.i64, .u64, .i128, .u128]]
@@ -189,28 +186,11 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
     return made.meet(Bounds.made(op, c.proved(a), a.kind, c.proved(b), b.kind))
   }
   if a.gives != .value or b.gives != .value { return made }
-  if op == .multiply and is_same(&c, a.value, b.value) { return made.meet(Bounds.between(0, greatest(i256))) }
+  if op == .multiply and Operators.is_same(&c, a.value, b.value) { return made.meet(Bounds.between(0, greatest(i256))) }
   if op == .subtract { return made.meet(c.learned.apart(&c.draft, a.value, b.value)) }
   if op != .add or made.within(Bounds.full(a.kind)) { return made }
   let both = made.meet(c.learned.together(&c.draft, a.value, b.value))
   return if both.is_empty() then made else both
-}
-
-// Whether [a] and [b] are the same number, where each time that a lane is named has a step of its own.
-positional fn is_same(c: &Checking.Checking, a: u32, b: u32) -> bool {
-  var x = a
-  var y = b
-  while x != y bound most_steps {
-    let one = c.draft.code.maker(x)
-    let two = c.draft.code.maker(y)
-    let step = c.draft.code.step(one)
-    let other = c.draft.code.step(two)
-    let is_like = step.op == other.op and step.number == other.number and c.draft.code.type(x) == c.draft.code.type(y)
-    if not is_like or (step.op != .extract and step.op != .convert) { return false }
-    x = c.draft.code.read_at(one, 0)
-    y = c.draft.code.read_at(two, 0)
-  }
-  return x == y
 }
 
 // The numbers that a middle lies between, if [low] is there, and how much less than [high] it is.
@@ -439,12 +419,7 @@ export positional fn compared(
     if not a.kind.is_integer() or not b.kind.is_integer() { c.stop(.comparisons_of_other_values, node) }
     return Longs.compared(&c, op, a, b)
   }
-  if a.kind.is_fixed() != b.kind.is_fixed() {
-    // Beside a fixed-point number stands a whole one that is sure to be one too.
-    let kind = if a.kind.is_fixed() then a.kind else b.kind
-    if a.kind.is_integer() and Fixed.takes(kind, c.range(a)) { a = Fixed.converted(&c, a, kind, node) }
-    if b.kind.is_integer() and Fixed.takes(kind, c.range(b)) { b = Fixed.converted(&c, b, kind, node) }
-  }
+  if a.kind.is_fixed() or b.kind.is_fixed() { return Fixed.compared(&c, op, a, b, node) }
   if a.kind != b.kind {
     if not a.kind.is_integer() or not b.kind.is_integer() {
       c.stop(.comparisons_of_other_values, node)
@@ -459,18 +434,12 @@ export positional fn compared(
     a = same.a
     b = same.b
   }
-  if a.kind.is_fixed() {
-    // Beside a stored number a constant is what storing it gives.
-    if a.gives == .number and not b.is_formula { a.is_formula = false }
-    if b.gives == .number and not a.is_formula { b.is_formula = false }
-    let _ = Fixed.stored(&c, a, b, node)
-  }
   if a.kind == .ptr {
     if op != .equal and op != .unequal { c.stop(.values_that_have_an_order, node) }
     a = converted(&c, a, .u64, .proved, node)
     b = converted(&c, b, .u64, .proved, node)
   }
-  if not a.kind.is_integer() and not a.kind.is_fixed() and a.kind != .bool {
+  if not a.kind.is_integer() and a.kind != .bool {
     c.stop(.comparisons_of_other_values, node)
   }
   if not c.goes_on() { return Checking.Found() }
@@ -683,13 +652,13 @@ export positional fn limited(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return value }
+  if value.kind.is_fixed() { return Fixed.limited(&c, value, low, high, node) }
   let x = c.range(value)
   let from = c.range(low)
   let to = c.range(high)
   let known = low.gives == .number and high.gives == .number
   let is_inside = known and not x.goes_on(value.kind) and x.within(Bounds.between(from.high, to.low))
-  // An operator of fixed-point numbers is exact, and so are its ends.
-  if not value.kind.is_integer() and not is_inside { c.stop(.formulas, node) }
+  if not value.kind.is_integer() { c.stop(.clamp_of_other_types, node) }
   if not c.goes_on() { return value }
   let is_past = from.goes_on(value.kind) and low.gives != .number
   if not from.is_empty() and not to.is_empty() and (from.high > to.low or is_past) {
@@ -734,7 +703,7 @@ export positional fn extreme(
   let both = common(&c, left, right)
   let a = both.a
   let b = both.b
-  if a.kind.is_fixed() { return Fixed.extreme(&c, op, a, b, node) }
+  if a.kind.is_fixed() or b.kind.is_fixed() { return Fixed.extreme(&c, op, a, b, node) }
   if a.kind != b.kind or not a.kind.is_integer() {
     c.stop(.operands_of_one_type, node)
     return a

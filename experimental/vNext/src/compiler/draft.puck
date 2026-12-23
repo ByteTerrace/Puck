@@ -88,6 +88,9 @@ const optional: u32 = 1
 // What it says of a sum that runs before it is asked for. It wraps, but whoever asks for it knows what was proved of it.
 const asked: u32 = 2
 
+/// What it says of the end of a formula, of which all steps run before it is asked for.
+export const sooner: u32 = 3
+
 /// Whether [step] gives the sum that it says and not only its low bits, wherever something is known of what it gives.
 export positional fn is_exact(step: Pir.Step) -> bool { return step.mode == .proved or step.mark == asked }
 
@@ -233,8 +236,8 @@ export positional fn behind_constants(d: &Draft, after: u32) -> u32 {
   var last = after
   var at = d.code.place(after).after
   while at != nowhere bound nowhere {
-    let op = d.code.step(at).op
-    if op == .constant { last = at } else if op != .nothing { break }
+    let step = d.code.step(at)
+    if step.op == .constant { last = at } else if step.op != .nothing or step.results.count > 0 { break }
     at = d.code.place(at).after
   }
   return last
@@ -446,6 +449,7 @@ export positional fn hoist(d: &Draft, region: u32) {
         if let known = &d.about.items[d.code.result(at)] { known.fits = true }
       }
     }
+    if step.op == .nothing { if let own = &d.code.steps.items[at] { own.mark = sooner } }
     d.code.put_last(at, d.region)
   }
 }
@@ -454,7 +458,8 @@ export positional fn hoist(d: &Draft, region: u32) {
 export positional fn is_idle(d: &Draft, region: u32) -> bool {
   var at = d.code.ends(region).first
   while at != nowhere bound nowhere {
-    if d.code.step(at).op != .nothing { return false }
+    let step = d.code.step(at)
+    if step.op != .nothing or step.results.count > 0 { return false }
     at = d.code.place(at).after
   }
   return true

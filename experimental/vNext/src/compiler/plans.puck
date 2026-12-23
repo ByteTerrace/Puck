@@ -59,6 +59,8 @@ export struct End {
   mode: Pir.Mode = .proved  /// What becomes of a number that is outside of its type.
   kind: Kinds.Kind = .none
   lanes: u32 in 0..=4 = 1
+  /// Whether it is one difference that only fits because of what is known of its two numbers together.
+  is_apart: bool = false
 }
 
 /// How many bits a number of a formula may have.
@@ -94,6 +96,11 @@ export positional fn part(f: Node, nth: u32) -> u32 {
   return if nth == 0 then f.a else if nth == 1 then f.b else if nth == 2 then f.c else f.d
 }
 
+/// How many steps of [kind] are the number 1. A whole number counts by itself.
+export positional fn scale(kind: Kinds.Kind) -> i256 in 1..=1 << 62 {
+  return if not kind.is_fixed() then 1 else if kind == .unit64 then 1i256 << 62 else 65536
+}
+
 // ---- Numbers
 
 /// Whether [number] is a power of two.
@@ -108,8 +115,8 @@ export positional fn product(p: &Plans, a: i256, b: i256) -> i256 {
   return all
 }
 
-// How many bits the number `a * b` has with its sign, or more than any formula may have.
-positional fn width(a: i256, b: i256) -> u32 {
+/// How many bits the number `a * b` has with its sign, or more than any formula may have.
+export positional fn width(a: i256, b: i256) -> u32 {
   let all = sat(a * b)
   return if all == greatest(i256) or all == least(i256) then most_bits + 1 else Limbs.length_of(all) + 1
 }
@@ -281,6 +288,19 @@ export positional fn is_between(p: &Plans, f: Node, scale: i256) -> bool {
   // Two halves that are the same number make a whole one.
   let is_double = f.op == .add and f.known == 1 and f.written == 0
   return not is_double or p.to(p.node(f.a), p.product(2, scale)).under != 1
+}
+
+/// Adds the values that the formula [at] reads to [all]. False if there is no room.
+export positional fn reads(p: &Plans, room: &Edited.Room, at: u32, all: &Lists.List(u32)) -> bool {
+  p.waits.count = 0
+  if at != 0 { room.push(&p.waits, Wait(node = at, at = 0)) }
+  while p.waits.count > 0 bound most_parts {
+    let one = p.waits.pop() else { break }
+    let f = p.node(one.node)
+    if f.op == .read or f.op == .select { room.push(&all, f.value) }
+    for k in 0..f.count { room.push(&p.waits, Wait(node = part(f, sat(f.count - 1 - k)), at = 0)) }
+  }
+  return not room.full
 }
 
 // ---- What formulas are made of
@@ -495,13 +515,44 @@ positional fn taken(p: &Plans, value: Wholes.Whole) -> i256 {
   return if value.size < 0 then -made else made
 }
 
-/// Has [at] lie in [range] too, which counts in its steps.
-export positional fn meet(p: &Plans, at: u32, range: Bounds.Range) {
+/// Has [at] lie in [range] too, which counts steps of a place of which [scale] are the number 1.
+export positional fn meet_steps(p: &Plans, at: u32, range: Bounds.Range, scale: i256) {
+  let step = p.to(p.node(at), scale)
+  var own = Bounds.Range(low = least(i256), high = greatest(i256), nonzero = range.nonzero)
+  let low = sat(sat(0 - range.low) * step.under)
+  let high = sat(range.high * step.under)
+  if range.is_empty() {
+    own = Bounds.nothing
+  } else {
+    if low < greatest(i256) { own.low = sat(0 - below(low, step.over)) }
+    if high < greatest(i256) { own.high = below(high, step.over) }
+  }
+  p.meet(at, own)
+}
+
+/// Has the sum [at] lie between its part [start] and the number [end].
+export positional fn meet_ends(p: &Plans, at: u32, start: Node, end: Node) {
+  let step = p.node(at).step
+  let first = p.range(start, p.count(start, step))
+  let by = p.times(end.step, Step(over = step.under, under = step.over))
+  let low = below(p.product(end.low, by.over), by.under)
+  let high = sat(0 - below(sat(0 - p.product(end.high, by.over)), by.under))
+  let all = first.join(Bounds.Range(low = low, high = high))
+  p.meet(at, Bounds.between(all.low, all.high))
+}
+
+// Has [at] lie in [range] too, which counts in its steps.
+positional fn meet(p: &Plans, at: u32, range: Bounds.Range) {
   let f = &p.nodes.items[at] else { return }
   let both = Bounds.meet(Bounds.Range(low = f.low, high = f.high, nonzero = f.nonzero), range)
   f.low = both.low
   f.high = both.high
   f.nonzero = both.nonzero
+}
+
+/// One of [a] and [b], as the condition [value] says.
+export positional fn select(p: &Plans, room: &Edited.Room, value: u32, a: u32, b: u32) -> u32 {
+  return if p.full then 0 else p.made(&room, Node(op = .select, count = 2, a = a, b = b, value = value))
 }
 
 // Lane [nth] of the constant [f], or [f] itself if it is one number.

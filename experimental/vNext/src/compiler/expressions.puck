@@ -519,7 +519,9 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   let inner = if c.kind(node) == .ReferenceType then c.part(node, 0) else node
   let is_sized = c.kind(inner) == .ArrayType
   let is_one = c.kind(inner) != .ViewType and not is_sized
-  let is_part = is_sized and inner == node and (around == .Member or around == .Field or around == .ArrayType or around == .ViewType)
+  let is_part = is_sized
+      and inner == node
+      and (around == .Member or around == .Field or around == .ArrayType or around == .ViewType)
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
     return Checking.Said()
@@ -937,7 +939,12 @@ positional fn lying_by(c: &Checking.Checking, node: u32) -> Alike.Side {
   let row = c.row(found.type)
   var own = Alike.Side()
   if found.gives == .place and row.is.form == .record and c.goes_on() {
-    own.seen = Places.Seen(at = Places.address(&c, found), length = c.number(.u64, 1, 0), of = found.type, is_sized = true)
+    own.seen = Places.Seen(
+      at = Places.address(&c, found),
+      length = c.number(.u64, 1, 0),
+      of = found.type,
+      is_sized = true,
+    )
   } else {
     own = shown_by(&c, node, found, from)
   }
@@ -1149,10 +1156,9 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
     if not Records.are_alike(&c, a, b.type) { return never(&c, .operands_of_one_type, node) }
     let all = Records.choice(&c, ask, a, b, yes, no, if by_data(&c, ask, false) then .guessed else .learnt)
     let made = Lanes.opened(&c, all)
-    return if made.kind.is_fixed() then Lanes.closed(&c, Fixed.formula(made)) else all
+    return if made.kind.is_fixed() then Lanes.closed(&c, Fixed.formula(made, 0)) else all
   }
-  let made = choice(&c, ask, a, b, yes, no, want, node)
-  return if made.kind.is_fixed() then Fixed.formula(made) else made
+  return choice(&c, ask, a, b, yes, no, want, node)
 }
 
 // Whether one of the calls from [first] to before [end] is of a function that states a depth, and no bound.
@@ -1202,7 +1208,13 @@ export positional fn choice(
     a = same.a
     b = same.b
   }
-  if a.kind.is_fixed() and not Fixed.stored(&c, a, b, node) { return Checking.Found() }
+  if a.kind.is_fixed() != b.kind.is_fixed() {
+    // A whole number that is sure to be one too stands beside a fixed-point one.
+    if a.kind.is_integer() and Fixed.takes(b.kind, c.range(a)) { a = Fixed.converted(&c, a, b.kind, node) }
+    if b.kind.is_integer() and Fixed.takes(a.kind, c.range(b)) { b = Fixed.converted(&c, b, a.kind, node) }
+  }
+  let is_formula = a.kind.is_fixed() and b.kind.is_fixed()
+  let plan = if is_formula then Fixed.selected(&c, ask.value, a, b, node) else 0
   // What the way knows of a number still holds where that has another type.
   a.range = known_as(one, a)
   b.range = known_as(two, b)
@@ -1223,14 +1235,15 @@ export positional fn choice(
       b,
     )
     if ask.ease != .always { made.ease = if ask.ease == .early and made.ease != .asked then .early else .asked }
-    return made
+    return if is_formula then Fixed.formula(made, plan) else made
   }
   let _ = c.draft.constant(a.kind, 0, c.labels.c)
   c.draft.end(yes, Pir.Step(op = .yield), [a.value])
   c.draft.end(no, Pir.Step(op = .yield), [b.value])
   let made = c.draft.value(Pir.single(kind = a.kind), range, c.labels.t)
   let at = c.draft.branch(ask.value, yes, no, [made], if by_data(&c, ask, false) then .guessed else .learnt)
-  return Numbers.chosen(&c, made, a, b, a.type, at)
+  let found = Numbers.chosen(&c, made, a, b, a.type, at)
+  return if is_formula then Fixed.formula(found, plan) else found
 }
 
 /// Whether a condition hangs on what a program works with, so that no processor learns how it goes: one that orders

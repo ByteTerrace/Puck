@@ -10,6 +10,7 @@ import Bounds
 import Checking
 import Draft
 import Kinds
+import Learned
 import Limbs
 import Numerals
 import Pir
@@ -289,7 +290,7 @@ positional fn compared(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
   let one = if is_turned then y else x
   let many = if is_turned then x else y
   let times = if is_turned then x_count else y_count
-  let op = if is_turned then mirrored(own.op) else own.op
+  let op = if is_turned then Learned.mirrored(own.op) else own.op
   let is_order = op != .equal and op != .unequal
   let is_short = p.bits(one) <= 64 and p.bits(many) <= 64
   let has_room = op == .less or op == .at_least or one.low > i256(least(i64))
@@ -317,14 +318,6 @@ positional fn compared(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
 }
 
 positional fn log(power: i256) -> u32 in 0..=255 { return min(sat(Limbs.length_of(power) - 1), 255) }
-
-positional fn mirrored(op: Pir.Op) -> Pir.Op {
-  return if op == .less then .greater
-      else if op == .greater then .less
-      else if op == .at_most then .at_least
-      else if op == .at_least then .at_most
-      else op
-}
 
 // The one number of the part [at].
 positional fn lone(c: &Checking.Checking, at: u32, end: u32) -> Draft.Number {
@@ -662,11 +655,6 @@ positional fn root(c: &Checking.Checking, n: Draft.Number, d: i256, most: i256) 
 
 // ---- Ends
 
-/// How many steps of [kind] are the number 1. A whole number counts by itself.
-export positional fn scale(kind: Kinds.Kind) -> i256 {
-  return if not kind.is_fixed() then 1 else if kind == .unit64 then 1i256 << 62 else 65536
-}
-
 // What the end [own] of a formula rounds, and by what it goes.
 struct Ended {
   own: Plans.End
@@ -716,9 +704,10 @@ positional fn joined(c: &Checking.Checking, lanes: [u32], type: Pir.Type) -> u32
 positional fn ended_one(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 {
   let p = &c.plans
   let f = p.node(own.f)
+  if own.is_apart { return apart(&c, own, f, end) }
   let early = simple(&c, own, f, end)
   if early != nowhere { return early }
-  let scale = scale(own.kind)
+  let scale = Plans.scale(own.kind)
   let by = p.node(own.by)
   let is_fixed = own.kind.is_fixed()
   let is_root = own.how == .root
@@ -771,6 +760,29 @@ positional fn ended_one(c: &Checking.Checking, own: Plans.End, end: u32) -> u32 
   return joined(&c, lanes[0..count], Pir.vector(kind = own.kind, lanes = clamp(count, 1, 4)))
 }
 
+// The one difference [f], which wraps in 64 bits: what is known of its numbers says that it fits.
+positional fn apart(c: &Checking.Checking, own: Plans.End, f: Plans.Node, end: u32) -> u32 {
+  let x = c.plans.node(f.a)
+  let y = c.plans.node(f.b)
+  go_behind(&c, end, x.after)
+  go_behind(&c, end, y.after)
+  let words = Pir.vector(kind = .i64, lanes = clamp(own.lanes, 1, 4))
+  let a = as(&c, c.draft.code.stand(x.value), words)
+  let b = as(&c, c.draft.code.stand(y.value), words)
+  let far = c.draft.value(words, Bounds.full(.i64), c.name("apart"))
+  Numerals.put(&c, Pir.Step(op = .subtract, mode = .wrap), [a, b], [far])
+  let range = c.plans.rounded(f, Plans.scale(own.kind), .nearest)
+  let fits = Numerals.proved(&c, far, Bounds.between(range.low, range.high), "apart")
+  return as(&c, fits, Pir.vector(kind = own.kind, lanes = clamp(own.lanes, 1, 4)))
+}
+
+// The bits of [value] as a [type].
+positional fn as(c: &Checking.Checking, value: u32, type: Pir.Type) -> u32 {
+  let made = c.draft.value(type, Bounds.full(type.kind), c.name("convert"))
+  Numerals.put(&c, Pir.Step(op = .raw), [value], [made])
+  return made
+}
+
 // Whether [f] reads a whole number.
 positional fn is_whole(c: &Checking.Checking, f: Plans.Node) -> bool {
   return f.op == .read and c.draft.code.type(f.value).kind.is_integer()
@@ -783,7 +795,7 @@ positional fn simple(c: &Checking.Checking, own: Plans.End, f: Plans.Node, end: 
   if own.how != .nearest or own.by != 0 or (f.op != .add and f.op != .subtract) { return nowhere }
   let x = p.node(f.a)
   let y = p.node(f.b)
-  let scale = scale(own.kind)
+  let scale = Plans.scale(own.kind)
   let op: Pir.Op = if f.op == .add then .add else .subtract
   let mode: Pir.Mode = if own.mode == .wrap then .wrap else .proved
   let type = Pir.vector(kind = own.kind, lanes = clamp(own.lanes, 1, 4))
@@ -967,6 +979,39 @@ positional fn whole(c: &Checking.Checking, n: Draft.Number, own: Plans.End) -> u
 /// Whether the step [step] is where a formula ends.
 export positional fn is_end(step: Pir.Step) -> bool { return step.op == .nothing and step.results.count > 0 }
 
+// The formula [at] where it runs before it is asked for, so that what it reads may be any number of its type.
+positional fn sooner(c: &Checking.Checking, at: u32) -> u32 { return widened(&c, at) else 0 }
+
+positional fn widened(c: &Checking.Checking, at: u32) -> u32 depth 100 bound nowhere {
+  let f = c.plans.node(at)
+  let room = &c.kept
+  if f.op == .number { return at }
+  if f.op == .read {
+    let kind = c.draft.code.type(f.value).kind
+    return c.plans.read(
+      &room,
+      Plans.Read(
+        value = f.value,
+        after = f.after,
+        lanes = clamp(f.lanes, 1, 4),
+        is_free = f.is_free,
+        is_name = f.is_name,
+        scale = f.step.under,
+        range = Bounds.full(kind),
+        same = f.name,
+      ),
+    )
+  }
+  let a = widened(&c, f.a) else { return 0 }
+  if f.op == .negate or f.op == .absolute { return c.plans.unary(&room, f.op, a) }
+  let b = widened(&c, f.b) else { return 0 }
+  if f.op == .select { return c.plans.select(&room, f.value, a, b) }
+  if f.op != .lanes { return c.plans.binary(&room, f.op, a, b) }
+  let d = if f.count > 2 then (widened(&c, f.c) else 0) else 0
+  let e = if f.count > 3 then (widened(&c, f.d) else 0) else 0
+  return c.plans.joined(&room, clamp(f.count, 2, 4), a, b, d, e)
+}
+
 /// Works out all formulas of the function that is checked.
 export positional fn all(c: &Checking.Checking) {
   if c.plans.ends.count == 0 { return }
@@ -982,7 +1027,12 @@ positional fn in_region(c: &Checking.Checking, region: u32) {
     walk = code.next(walk)
     let step = code.step(at)
     if not is_end(step) { continue }
-    let own = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
+    var own = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
+    if step.mark == Draft.sooner {
+      own.f = sooner(&c, own.f)
+      if own.other != 0 { own.other = sooner(&c, own.other) }
+      own.is_apart = false
+    }
     c.draft.terms.count = 0
     c.draft.before = at
     c.plans.is_begun = false

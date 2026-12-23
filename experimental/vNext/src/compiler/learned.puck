@@ -42,8 +42,25 @@ export positional struct Was { value: u32 range: Bounds.Range proved: Bounds.Ran
 /// A condition: a comparison of two values, or [Pir.Op.bits_and], [Pir.Op.bits_or] and [Pir.Op.complement] of others.
 /// Or, for [Pir.Op.prove], that [a] and [more] is at most [b], of which one may be 0 instead, for [nowhere]: that says
 /// nothing where it does not hold. For the first two [more] is one above a condition that is so too where the whole
-/// says how both are, or 0.
+/// says how both are, or 0. For [Pir.Op.clamp] what stands at [a] to before [b] in [Learned.fences] is so.
 export positional struct Ask { op: Pir.Op a: u32 b: u32 more: i256 }
+
+/// That the number [a] is beside a formula as [op] says. It counts steps, and the formula lies between two numbers that
+/// need not be whole ones: from [low] on or, without that one, from [above] on, and up to [high] or [below]. With [b]
+/// it is `a - b` that does, or how far the two are from each other if it [is_far].
+export struct Fence {
+  a: u32
+  b: u32 = nowhere
+  is_far: bool = false
+  op: Pir.Op
+  low: i256
+  above: i256
+  high: i256
+  below: i256
+  nonzero: bool = false
+  is_one: bool = false     /// Whether the formula is one number,
+  is_empty: bool = false   /// or none, where nothing gets to.
+}
 
 /// A condition and whether it holds.
 export positional struct Said { condition: u32 holds: bool }
@@ -82,6 +99,7 @@ export struct Learned {
   facts: Lists.List(Row)
   changed: Lists.List(Was)      /// The ranges that conditions made less, as they were before.
   asks: Lists.List(Ask)
+  fences: Lists.List(Fence)
   todo: Lists.List(Said)
   way: Lists.List(u32)          /// The values that a question reached.
   kept_facts: Lists.List(Fact)
@@ -494,8 +512,8 @@ positional fn of_both(l: &Learned, d: &Draft.Draft, x: Term, y: Term, sum: u32) 
   return l.range(&d, value).plus(more, d.code.type(value).kind)
 }
 
-/// The greatest number that `a + b` can be where [a] is known to be at most a difference of which [b] is taken:
-/// `n < 64 - used` says that `n + used` is less than 64.
+/// The greatest number that `a + b` can be where [a] is known to be at most a difference of which [b] is taken: `n < 64
+/// - used` says that `n + used` is less than 64.
 export positional fn reaches(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
   let x = term(&d, a)
   let y = term(&d, b)
@@ -805,6 +823,44 @@ export positional fn add_to(l: &Learned, d: &Draft.Draft, value: u32, told: u32)
   if own.op == .bits_and or own.op == .bits_or { own.more = i256(told) + 1 }
 }
 
+/// Has the condition [value] say what [fence] does, and all of these that it was given last.
+export positional fn fence(l: &Learned, d: &Draft.Draft, value: u32, fence: Fence) {
+  let at = l.fences.count
+  d.code.room.push(&l.fences, fence)
+  let own = l.asks.get(Draft.known(&d, value).ask) else Ask(.nothing, 0, 0, 0)
+  l.ask(&d, value, .clamp, if own.op == .clamp and own.b == at then own.a else at, sat(at + 1))
+}
+
+// Learns that what [fence] says is so, or is not.
+positional fn divide(l: &Learned, d: &Draft.Draft, fence: Fence, holds: bool) {
+  let op = if holds then fence.op else opposite(fence.op)
+  var range = Bounds.any
+  if fence.is_empty {
+    range = Bounds.nothing
+  } else if op == .less or op == .at_most {
+    range.high = if op == .less then fence.below else fence.high
+  } else if op == .greater or op == .at_least {
+    range.low = if op == .greater then fence.above else fence.low
+  } else if op == .equal {
+    range = Bounds.Range(low = fence.low, high = fence.high, nonzero = fence.nonzero)
+  } else if fence.is_one and fence.low == fence.high and fence.b == nowhere {
+    range = l.range(&d, fence.a).without(fence.low, d.code.type(fence.a).kind)
+  } else {
+    return
+  }
+  if fence.b == nowhere {
+    l.refine(&d, fence.a, range)
+    return
+  }
+  if fence.is_far {
+    if range.high < 0 { return }
+    range.low = sat(0 - range.high)
+  }
+  if range.is_empty() { return }
+  if range.high < greatest(i256) { l.learn(&d, fence.a, sat(0 - range.high), fence.b) }
+  if range.low > least(i256) + 1 { l.learn(&d, fence.b, range.low, fence.a) }
+}
+
 /// The comparison that holds where [op] does not.
 export positional fn opposite(op: Pir.Op) -> Pir.Op {
   if op == .equal { return .unequal }
@@ -812,6 +868,15 @@ export positional fn opposite(op: Pir.Op) -> Pir.Op {
   if op == .less { return .at_least }
   if op == .at_least { return .less }
   return if op == .greater then .at_most else .greater
+}
+
+/// The comparison that says of the second number what [op] does of the first.
+export positional fn mirrored(op: Pir.Op) -> Pir.Op {
+  return if op == .less then .greater
+      else if op == .greater then .less
+      else if op == .at_most then .at_least
+      else if op == .at_least then .at_most
+      else op
 }
 
 /// Learns what it says that [condition] holds, or that it does not.
@@ -826,6 +891,8 @@ export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds:
     let ask = l.asks.get(known.ask) else { continue }
     if ask.op == .prove {
       if one.holds { l.at_most(&d, ask.a, ask.more, ask.b) }
+    } else if ask.op == .clamp {
+      for k in ask.a..max(ask.a, ask.b) { if let own = l.fences.get(k) { l.divide(&d, own, one.holds) } }
     } else if ask.op == .complement {
       d.code.room.push(&l.todo, (ask.a, not one.holds))
     } else if ask.op == .bits_and or ask.op == .bits_or {

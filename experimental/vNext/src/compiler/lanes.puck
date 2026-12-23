@@ -7,10 +7,12 @@ import Bounds
 import Checking
 import Elses
 import Evaluator
+import Fixed
 import Kinds
 import Numbers
 import Operators
 import Pir
+import Plans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -148,16 +150,21 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
     return Checking.Found()
   }
   let type = Pir.vector(kind = kind, lanes = clamp(lanes))
+  let plan = if is_formula then planned(&c, first, is_known) else 0
   if is_known {
     for k in first..max(first, c.given.count) { forget(&c, c.given.get(k) else Checking.Found()) }
     let after = c.draft.vector_after(c.draft.here(), type, bits[0..lanes], c.labels.c)
     var own = c.value(c.draft.code.result(after), 0, after)
     own.fresh = true
     own.is_formula = is_formula
+    own.plan = plan
     return closed(&c, own)
   }
+  var fresh: u32 = 0
   for k in first..max(first, c.given.count) {
-    let held = Operators.held(&c, opened(&c, c.given.get(k) else Checking.Found()))
+    let was = opened(&c, c.given.get(k) else Checking.Found())
+    let held = Operators.held(&c, was)
+    if was.is_formula or was.gives == .number { fresh = fresh | (1u32 << min(sat(k - first), 31)) }
     if let one = &c.given.items[k] { one = held }
   }
   let from = c.args.count
@@ -178,7 +185,29 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
   var own = c.value(value, 0, c.draft.code.maker(value))
   own.ease = if is_always then .always else .asked
   own.is_formula = is_formula
+  own.plan = plan
+  // Which lanes were only made for this, if it has none that is a vector.
+  if let known = &c.draft.about.items[value] { if lanes == c.given.count - first { known.fresh = fresh } }
   return closed(&c, own)
+}
+
+// The formula of the numbers and vectors that stand in [Checking.Checking.given] from [first] on, or 0 if one of them
+// has none. Those that are all known are the numbers of one constant.
+positional fn planned(c: &Checking.Checking, first: u32, is_known: bool) -> u32 {
+  let parts = stack([u32; 4])
+  var count: u32 = 0
+  for k in first..max(first, c.given.count) {
+    let one = opened(&c, c.given.get(k) else Checking.Found())
+    if one.is_formula and one.plan == 0 { return 0 }
+    let plan = Fixed.plan_of(&c, one, 0)
+    let own = c.plans.node(plan)
+    let inner = if is_known and own.op == .lanes then own.count else 0
+    for nth in 0..max(inner, 1) {
+      if count < most { parts[count] = if inner == 0 then plan else Plans.part(own, nth) }
+      sat(count += 1)
+    }
+  }
+  return c.plans.joined(&c.kept, clamp(count, 2, 4), parts[0], parts[1], parts[2], parts[3])
 }
 
 /// Whether [found] is a vector of numbers that only a constant gives.
