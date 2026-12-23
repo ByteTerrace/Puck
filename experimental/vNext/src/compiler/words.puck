@@ -204,7 +204,10 @@ flags Class: u8 {
   gap = 32      // what stands between tokens
 }
 
-const classes: [Class; 256] = [for c in 0..256 {
+// How many values a byte has: the length of a table by one.
+const byte_values: u32 = greatest(u8) + 1
+
+const classes: [Class; byte_values] = [for c in 0..byte_values {
     let digit = c >= '0' and c <= '9'
     let small = c | 0x20
     var all: Class = if digit then .digit | .hex else .none
@@ -606,7 +609,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
 // ---- signs and names
 
 // The kind of each sign of one byte.
-const signs: [TokenKind; 256] = [for c in 0..256 {
+const signs: [TokenKind; byte_values] = [for c in 0..byte_values {
     var kind: TokenKind = .Unknown
     for i in 0..length(spellings) {
       let text = spellings[i]
@@ -682,8 +685,10 @@ const after_e2_80: u8 = 3
 const after_e2_81: u8 = 4
 // A mark was met. It stays so, until the block is read again scalar by scalar.
 const turned: u8 = 5
+const turn_states: u32 = turned + 1
+const most_symbols = StateMachines.most_symbols
 
-fn turn_move(state: u32 in 0..6, byte: u32 in 0..256) -> u8 {
+fn turn_move(state: u32 in 0..turn_states, byte: u32 in 0..most_symbols) -> u8 {
   if state == turned { return turned }
   if state == after_d8 and byte == 0x9C { return turned }
   if state == after_e2_80 and (byte == 0x8E or byte == 0x8F or (byte >= 0xAA and byte <= 0xAE)) { return turned }
@@ -696,21 +701,23 @@ fn turn_move(state: u32 in 0..6, byte: u32 in 0..256) -> u8 {
 }
 
 // Six states without a rejecting move lie side by side in 32 bits, so the compiler works their shifts and the words out.
-const turn_moves: [u8; 1536] = [for i in 0..1536 { turn_move(state = i / 256, byte = i % 256) }]
-const turn_shifts: [u8; 6] = [for s in 0..6 {
+const turn_moves: [u8; turn_states * most_symbols] = [
+  for i in 0..turn_states * most_symbols { turn_move(state = i / most_symbols, byte = i % most_symbols) }
+]
+const turn_shifts: [u8; turn_states] = [for s in 0..turn_states {
     let shift = StateMachines.plain_shift(state = s, width = .narrow) else StateMachines.reject
     shift
   }]
-const turn_words: [u32; 256] = [for b in 0..256 {
+const turn_words: [u32; most_symbols] = [for b in 0..most_symbols {
     let word = StateMachines.pack_symbol(
       table = turn_moves,
-      symbols = 256,
+      symbols = most_symbols,
       shifts = turn_shifts,
       width = .narrow,
       symbol = b,
     )
         else 0
-    u32(word & 0xFFFFFFFF)
+    wrap(u32(word))
   }]
 const turn_start: u32 = turn_shifts[idle]
 const turn_found: u32 = turn_shifts[turned]

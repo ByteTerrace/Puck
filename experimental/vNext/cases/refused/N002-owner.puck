@@ -1,0 +1,22 @@
+// An input that is the state of a module imports it by itself.
+module Keys
+export state { n: u32 in 0..=9 = 0 v: [u8; 4] at: Spot }
+export struct Spot { x: fixed64 = 0 y: fixed64 = 0 }
+export fn next(own: &State) -> u32 { return own.n }
+export fn add(own: &State, more: u32 in 0..=9) { own.n = min(own.n + more, 9) }
+export fn plain(more: u32) -> u32 { return more }
+
+module Twice
+// says N002 suggestion
+import Keys
+input keys: Keys
+tick { }
+
+module Shadow
+input keys: Keys
+state { n: u32 = 0 v: [u8; 4] }
+tick {
+  // says N002 placeholder
+  let keys = 3
+  n = keys
+}

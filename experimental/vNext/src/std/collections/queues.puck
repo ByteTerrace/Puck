@@ -11,7 +11,7 @@
 /// outside the state, of any size, is a ring of the module Rings.
 module Queues
 
-/// How many things a queue holds.
+/// How many things a queue holds. It is a choice, and a power of two: of those the remainder is one instruction.
 export const capacity: u32 = 32
 
 /// Things that wait, the first at `items[head]` and each next one place on, around the end.
@@ -31,7 +31,7 @@ export struct Queue {
 export fn push(to: &Queue(T), item: T) -> bool where T in any {
   let count = to.count
   if count >= capacity { return false }
-  // Of a constant power of two the remainder is one instruction, and the comparison that a ring makes would be three.
+  // The comparison that a ring makes in place of a remainder would be three instructions.
   to.items[(to.head + count) % capacity] = item
   to.count = count + 1
   return true
@@ -92,11 +92,11 @@ property(steps: [u8]) {
 
 example {
   let q = stack(Queue(u8))
-  for i in 0..32 { q.push(i) }
+  for i in 0..capacity { q.push(i) }
   not q.push(99)
   q.pop() == 0
-  q.push(32)
-  q.get(31) == 32
+  q.push(capacity)
+  q.get(capacity - 1) == capacity
 }
 
 struct Order { unit: u32 = 7 weight: u32 in 3..=9 = 5 }

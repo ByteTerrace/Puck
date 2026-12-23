@@ -1,0 +1,39 @@
+// What a loop assigns to a field is not known at the start of its next turn.
+module Loops
+struct Pair { a: u32 = 0 b: u32 = 0 }
+state { n: u32 = 0 v: [u8; 4] both: Pair }
+fn run(times: u32, by: fn()) { for k in 0..times { by() } }
+fn all(own: &State) -> u32 {
+  own.n = 9
+  return 1
+}
+tick {
+  if n < 4 {
+    for k in 0..4 {
+      // says R011 placeholder
+      v[n] = 1
+      n = wrap(n + k)
+    }
+  }
+  if both.a < 4 {
+    for k in 0..4 {
+      // says R011 placeholder
+      v[both.a] = 1
+      both = Pair(a = 9)
+    }
+  }
+  if n < 4 {
+    for k in 0..4 {
+      // says R011 placeholder
+      v[n] = 1
+      let _ = state.all()
+    }
+  }
+  if n < 4 {
+    run(times = 3, by = () {
+      // says R011 placeholder
+      v[n] = 1
+      n = 9
+    })
+  }
+}

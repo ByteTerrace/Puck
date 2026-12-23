@@ -120,12 +120,12 @@ public static class CallRecordLaws {
         return string.Join(" ", lines).Contains(Model, StringComparison.Ordinal);
     }
 
-    // Gives `Cpu.features` the target's answer in place of the processor's (`.sha` when supported, else `.none` for `--anywhere` trials), and leaves the rest of it as it is.
+    // Gives `Cpu.answers` the target's answer in place of the processor's (`.sha` when supported, else `.none` for `--anywhere` trials), and leaves the rest of it as it is.
     static string Swapped(string text, bool sha) {
-        const string Asked = "    let sha = ";
+        const string Asked = "  let found: Features = ";
         var at = text.IndexOf(Asked, StringComparison.Ordinal);
-        Assert.True(at >= 0, "`Cpu.features` does not say `let sha = ` in `src/std/cpu.puck`");
-        return text[..at] + Asked + (sha ? "true" : "false") + text[text.IndexOf('\n', at)..];
+        Assert.True(at >= 0, "`Cpu.answers` does not say `let found: Features = ` in `src/std/cpu.puck`");
+        return text[..at] + Asked + (sha ? ".sha" : ".none") + text[text.IndexOf('\n', at)..];
     }
 
     // Returns the processor brand string from CPUID leaves `0x80000002..=0x80000004`.

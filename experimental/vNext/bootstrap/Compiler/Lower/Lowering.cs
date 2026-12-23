@@ -41,9 +41,11 @@ public sealed partial class Lowering {
     /// <summary>Lowers, optimizes, and verifies <paramref name="module"/> to PIR (CPU and shader stages).</summary>
     /// <param name="given">World-supplied module numbers, or <see langword="null"/> for defaults.</param>
     /// <param name="stages">Times lowering as <c>lower</c> and the optimizer as <c>optimize</c>, if given.</param>
-    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null) {
+    /// <param name="others">The modules that this one reaches, which the checker in Puck is shown where <see cref="Both.Mixes"/> is set.</param>
+    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null, IEnumerable<ModuleProduct>? others = null) {
         stages ??= new Stages();
         var made = stages.Run("lower", () => new Lowering(module, given).Module());
+        if (Both.Mixes && given is null && others is not null) made = Both.Mixed(module, made, others);
         made = stages.Run("optimize", () => made with { Functions = made.Functions.Select(f => cleaned.GetValue(f, Rows.Cleaned)).ToArray() });
         stages.Run("lower", () => Verifier.Verify(made));
         return made;

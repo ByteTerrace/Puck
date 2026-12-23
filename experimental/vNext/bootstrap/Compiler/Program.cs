@@ -102,6 +102,10 @@ public static class Program {
                                                   modules under the paths (worlds, src/node). `other` lists the functions with other code but
                                                   those that spec/kept.txt names, and `kept` lists these. --upper runs
                                                   its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
+        puckc both --run [--upper] [<Module>|<path>]...
+                                                  Run what the checker in Puck makes of these modules, with what the one in C# makes where
+                                                  it takes no function: their tests, the worlds under `worlds` against spec/states.txt, and,
+                                                  if nothing is named, the compiler itself. Say of each function that is other what judged it.
         puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
                                                   and name those that end in another state than spec/states.txt says. --keep writes it.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
@@ -165,6 +169,10 @@ public static class Program {
         try {
             // Before any thread reads a source, since what `Ahead` begins reads some.
             if (Trial(args) is { } trial) Front.From = trial;
+            // A world that `puckc both --run` plays is made of what the checker in Puck gives.
+            Both.Mixes = args is ["run", ..] && Front.From is not null;
+            if (Environment.GetEnvironmentVariable(Both.MixesBy) is { Length: > 0 } mixes) Both.Mix(mixes);
+            if (Environment.GetEnvironmentVariable(Both.MarksIn) is { Length: > 0 } marks) Both.Mark(marks);
             var directory = Environment.CurrentDirectory;
             if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
                 return answered;
@@ -179,12 +187,12 @@ public static class Program {
         }
     }
 
-    /// <summary>What names the file with the seed on trial to the process that `puckc both` starts.</summary>
-    const string OnTrial = "PUCK_BOTH";
+    /// <summary>What names the file with the seed on trial to a process that `puckc both` starts, and to those that this one starts.</summary>
+    internal const string OnTrial = "PUCK_BOTH";
 
     /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
     static string? Trial(string[] args) => args switch {
-        ["both", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
+        ["both" or "run" or "hashes" or "link", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
         ["seed", var file] => file,
         ["seed", var code, _] => code,
         _ => null,
@@ -283,6 +291,7 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
+                case "--run" when args[0] == "both": say = true; break;
                 case "--upper" when args[0] is "both" or "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
@@ -406,7 +415,7 @@ public static class Program {
             if (Programs.Home() is not { } at) throw new IOException("both must be run inside a Puck vNext checkout");
             if (Front.From is not null) {
                 if (upper) Console.WriteLine("this runs the checker's code for the upper target (Zen 4)");
-                return Both.Say(at, paths, Shelf.Of(output), Console.WriteLine) ? 0 : 1;
+                return (say ? Both.Run(at, paths, Shelf.Of(output), Console.WriteLine) : Both.Say(at, paths, Shelf.Of(output), Console.WriteLine)) ? 0 : 1;
             }
             if (upper && !X64.Tier.UpperRuns) {
                 Console.Error.WriteLine("puckc: this processor does not run the code for the upper target (Zen 4). Leave out --upper to run the checker's code for Zen 2.");
@@ -483,7 +492,7 @@ public static class Program {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
             if (args[0] == "ask") {
-                return Report(ReferencePages.Ask(programs, asked[0], shelf, pieces, Console.WriteLine), false);
+                return Report(ReferencePages.Ask(programs, asked[0], shelf, pieces, Standby.Say), false);
             }
             if (args[0] is "rename" or "change" or "move") {
                 return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Shelf, Pieces?, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], shelf, pieces, Console.WriteLine);
