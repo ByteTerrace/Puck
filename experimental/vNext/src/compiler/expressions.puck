@@ -277,6 +277,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return Places.read(&c, unscripted(&c, field(&c, node), Checking.Want(), node), after)
   }
   if what.means == .input and c.plays { return port(&c, what.at) }
+  if what.means == .computed { return never(&c, .in_a_stage, node) }
   if what.means == .later { return never(&c, what.why, node) }
   if what.means == .field or what.means == .input { return never(&c, .field_or_input_in_tick, node) }
   let text = c.word(node, 0)
@@ -3827,7 +3828,8 @@ positional fn snapshot(
   when: Checking.Moment,
   asks_member: bool,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
-  if c.kind(node) == .Binary and c.own(node) == "-" and when != .latest {
+  if c.kind(node) == .Binary {
+    if c.own(node) != "-" or when == .latest { return never(&c, .snapshot_place, node) }
     let a = snapshot(&c, c.first(node), when, false)
     let b = snapshot(&c, c.part(node, 1), when, false)
     return SnapshotReads.apart(&c, a, b, node)
@@ -3837,7 +3839,8 @@ positional fn snapshot(
     if table != 0 { return element_of(&c, table, node, Tables.whole(&c, table), when) }
     let base = snapshot(&c, c.first(node), when, false)
     let is = c.row(base.type).is
-    if asks_member and base.gives == .sampled and is.form == .population {
+    if base.gives == .sampled and is.form == .population {
+      if not asks_member { return never(&c, .member_that_is_still_there, node) }
       let fails = c.fails
       let from = c.checks.count
       c.fails = true
@@ -3864,7 +3867,7 @@ positional fn snapshot(
       found.after = c.draft.here()
       return SnapshotReads.constant(&c, found, when, node)
     }
-    if what.means == .local or what.means == .sampled { return never(&c, .snapshot_type, node) }
+    if what.means == .local or what.means == .sampled { return never(&c, .snapshot_place, node) }
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when, false)
       if not c.goes_on() { return Checking.Found() }
