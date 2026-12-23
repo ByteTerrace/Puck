@@ -2335,7 +2335,7 @@ positional fn native(
     snapshot {
       if Shading.stage(&c) == .none { return TellEffects.stage(&c, node) }
       let when = SnapshotReads.moment(c.word(node, 0))
-      let found = snapshot(&c, first, when, want.asks_member) else never(&c, .deep_expressions, first)
+      let found = snapshot(&c, first, when, want.asks_member, node) else never(&c, .deep_expressions, first)
       return SnapshotReads.taken(&c, found, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
@@ -4292,17 +4292,18 @@ positional fn snapshot(
   node: u32,
   when: Checking.Moment,
   asks_member: bool,
+  call: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if c.kind(node) == .Binary {
     if c.own(node) != "-" or when == .latest { return TellEffects.read(&c, node, .place) }
-    let a = snapshot(&c, c.first(node), when, false)
-    let b = snapshot(&c, c.part(node, 1), when, false)
+    let a = snapshot(&c, c.first(node), when, false, call)
+    let b = snapshot(&c, c.part(node, 1), when, false, call)
     return SnapshotReads.apart(&c, a, b, node)
   }
   if c.kind(node) == .Element {
     let table = table_with(&c, node)
     if table != 0 { return element_of(&c, table, node, Tables.whole(&c, table), when) }
-    let base = snapshot(&c, c.first(node), when, false)
+    let base = snapshot(&c, c.first(node), when, false, call)
     let is = c.row(base.type).is
     if base.gives == .sampled and is.form == .population {
       if not asks_member { return TellTypes.may_be_gone(&c, node, true) }
@@ -4333,8 +4334,9 @@ positional fn snapshot(
       return SnapshotReads.constant(&c, found, when, node)
     }
     if what.means == .local or what.means == .sampled { return TellEffects.read(&c, node, .place) }
+    if what.means == .nothing and c.kind(node) == .Name { return TellNames.unknown_snapshot(&c, node, call) }
     if c.kind(node) == .Select {
-      let base = snapshot(&c, c.first(node), when, false)
+      let base = snapshot(&c, c.first(node), when, false, call)
       if not c.goes_on() { return Checking.Found() }
       if base.gives == .sampled { return SnapshotReads.inside(&c, base, node) }
       if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }

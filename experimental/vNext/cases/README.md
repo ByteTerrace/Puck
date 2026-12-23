@@ -11,6 +11,9 @@ messages and repairs that Puck supplies with the expectations below.
 It includes parsing and world declarations even when the module checker
 has no part in the refusal.
 `puckc both cases/refused says` lists the differences with both reports.
+For `refuses`, a stop decides whether Puck refused the module. Each message
+with the same code and line as a C# error accounts for one occurrence.
+An error without a matching message is compared with the stop itself.
 Name a file to see both reports even when the case passes. An edited case
 that still stops the checker has not been mended.
 

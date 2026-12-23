@@ -396,7 +396,8 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     unwritten(&c, at, &to)
   } else if not one.is_unsaid {
     function(&c, at, &to)
-    if c.why == .fault {
+    // Even a proved stop without words can hide an independent fault in the next statement.
+    if c.why != .none and Reasons.proves(c.why) {
       c.forget(meanings)
       c.calls.count = calls
       let _ = c.functions.set(index = at, item = one)
