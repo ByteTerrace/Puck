@@ -371,6 +371,9 @@ positional fn nested_holds(
   return type == one
       or ((is_there or is_row or is.form == .maybe) and holds(&c, is.of, one))
       or any(for given in types.types(is.given) { holds(&c, given, one) })
+      or (not any(for named in c.structs.used() { named.type == type and named.node != 0 and named.is_exported })
+          and (any(for part in c.members(type) { holds(&c, part.type, one) })
+              or any(for part in c.variants(type) where part.type != 0 { holds(&c, part.type, one) })))
 }
 
 // A single argument could name the address to read. More than one member does not prevent that reading

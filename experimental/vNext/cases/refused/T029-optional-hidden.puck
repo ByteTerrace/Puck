@@ -1,0 +1,7 @@
+module Main
+enum Hidden { first second }
+// says T029
+export struct Shown { value: Hidden? }
+export fn read(v: Shown) { }
+// says T029
+export fn take(v: Hidden?) { }
