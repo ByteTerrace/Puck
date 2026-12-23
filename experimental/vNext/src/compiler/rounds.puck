@@ -106,7 +106,8 @@ positional fn target(c: &Checking.Checking, node: u32) -> u32 {
 }
 
 /// Which of the first [count] functions the function [at] reaches and is reached from. Of the cycle with the number
-/// [of], if that is not 0, only the functions count that state no number, and how they call each other.
+/// [of], if that is not 0, only the functions count that state no number, and how they call each other: as their code
+/// does, which is there by then, while [find] goes by the names in the source.
 export positional fn circle(c: &Checking.Checking, at: u32, count: u32, of: u32) -> [bool] {
   let after: &[bool] = c.kept.zeros(count)
   let before: &[bool] = c.kept.zeros(count)
@@ -115,7 +116,8 @@ export positional fn circle(c: &Checking.Checking, at: u32, count: u32, of: u32)
     changed = false
     for k in 0..count {
       if not is_part(&c, k, of) { continue }
-      for to in leads(&c, k) {
+      for to in (if of == 0 then leads(&c, k)
+          else c.calls_of((c.functions.get(k) else Checking.Function(outside = "")).calls)) {
         if not is_part(&c, to, of) { continue }
         if (k == at or (after[k] else false)) and not (after[to] else true) {
           after[to] = true else { break }

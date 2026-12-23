@@ -1,0 +1,22 @@
+/// Two sides of a comparison have at most 512 bits, those of a product of two numbers of 256.
+module Unsigned
+
+fn full(a: u256, b: u256, r: u256) -> bool { return a * b + r + r == a }
+
+// says R001 placeholder
+fn past(a: u256, b: u256, r: u256) -> bool { return a * b + r + r + 1 == a }
+
+/// One of them is for the sign.
+module Signed
+
+fn near(a: u256, b: u256) -> bool { return a * b + b > a }
+
+// says R001 placeholder
+fn past(a: u256, b: u256) -> bool { return a * b - b > a }
+
+module Twice
+
+fn half(a: i256 in 0.., b: i256 in 0..) -> bool { return a * b + b * a == a }
+
+// says R001 placeholder
+fn past(a: i256, b: i256) -> bool { return a * b + b * a == a }

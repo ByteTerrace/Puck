@@ -299,8 +299,9 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
     let known: i256? = if is_known then c.draft.known(two).range.low else none
     return shifted(&c, op, whole(&c, one), count, known, signed)
   }
-  let a_signed = signed and reach.a.low < 0
-  let b_signed = signed and reach.b.low < 0
+  // A square has no sign, whatever it is made of.
+  let a_signed = Numerals.kind(&c, one).is_signed() and reach.a.low < 0
+  let b_signed = Numerals.kind(&c, two).is_signed() and reach.b.low < 0
   let count = clamp(c.draft.known(c.draft.code.result(at)).words, 4, 8)
   let is_product = op == .multiply
   let a = extended(&c, whole(&c, one), if is_product then 4 else count, a_signed)

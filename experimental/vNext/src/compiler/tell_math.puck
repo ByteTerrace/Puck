@@ -241,6 +241,40 @@ export positional fn rounded(
   return like
 }
 
+export positional fn root(
+  c: &Checking.Checking,
+  node: u32,
+  a: Checking.Found,
+  negative: bool,
+  several: bool,
+) -> Checking.Found {
+  if c.tries { return c.unproved(.none, a, node) }
+  if c.fault(node) {
+    let input = c.first(c.first(c.part(node, 1)))
+    let at = Telling.span(&c.tree, input)
+    c.told.book.tell(
+      .R014,
+      at.start,
+      at.end,
+      if negative then "`sqrt` needs a nonnegative argument, but {a} is negative"
+          else if several then "Cannot prove that {a} is nonnegative in every lane of `sqrt`"
+          else "Cannot prove that {a} is nonnegative for `sqrt`",
+      TellRanges.quote(&c, at, "this value"),
+      "",
+    )
+    if not a.is_formula {
+      c.told.book.b = TellRanges.show(&c, a.kind, c.range(a))
+      c.told.book.more(0, 0, "\nnote: The inferred range is {b}.")
+    }
+    c.told.book.more(
+      at.start,
+      at.end,
+      "\nhelp: Check the sign first or use `max` if negative inputs should give zero.\nplaceholder: max({}, 0)",
+    )
+  }
+  return a
+}
+
 export positional fn decimal(c: &Checking.Checking, node: u32, digits: u32) {
   if not c.fault(node) { return }
   var at = Telling.span(&c.tree, node)

@@ -1,0 +1,20 @@
+/// Sums and products of numbers of 256 bits, which no type holds and only a comparison takes.
+module LongSums
+
+fn is_split(a: i256, b: i256 in 1..) -> bool {
+  let q = a / b
+  return q * b + a % b == a
+}
+
+fn is_whole(a: u256, b: u256 in 1..) -> bool { return a / b * b + a % b == a }
+
+// The square of a number below zero has no sign, and the number has one.
+fn is_square_past(a: i256, b: i256) -> bool { return a * a + b > a + b }
+
+property(a: i256, b: i256 in 1..) { is_split(a = a, b = b) }
+property(a: u256, b: u256 in 1..) { is_whole(a = a, b = b) }
+property(a: i256, b: i256) { is_square_past(a = a, b = b) == (a != 0 and a != 1) }
+example {
+  is_square_past(a = -1, b = 0)
+  not is_square_past(a = 1, b = -1)
+}

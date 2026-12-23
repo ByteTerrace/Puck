@@ -132,7 +132,7 @@ export positional fn together(
   if c.row(a.type).is.form == .maybe { return missing(&c, c.first(node)) }
   if c.row(b.type).is.form == .maybe { return missing(&c, c.part(node, 1)) }
   // A wrap tries the operands again in the width of its destination.
-  if c.cuts { c.stop(.operands_of_one_type, node) return Checking.Found() }
+  if c.cuts or c.chooses { c.stop(.operands_of_one_type, node) return Checking.Found() }
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
   let book = &c.told.book
