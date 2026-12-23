@@ -19,7 +19,7 @@ static partial class Both {
 
     /// <summary>
     /// The module <paramref name="made"/> of C# with the functions of the checker in Puck in the place of its own, before any pass. Types, exports, the state and what a function
-    /// does as a whole (its effect, how deep it calls itself) stay those of C#: the checker in Puck knows the last two only where it takes the whole module.
+    /// does as a whole (its effect, how deep it calls itself) stay those of C# where the checker in Puck does not take the whole module, since it does not know them there.
     /// </summary>
     /// <param name="others">The modules that this one reaches.</param>
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
@@ -28,8 +28,10 @@ static partial class Both {
         // Of a file with several modules it looks at the first.
         if (tree.Root.All(SyntaxKind.Module).First().Id != symbol.Syntax.Id) return made;
         var all = others.Where(o => o.Name != symbol.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, _, _, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
+        var (text, _, reason, _, stops) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
         if (text.Length == 0) return made;
+        // A test that stopped changes nothing for the functions.
+        var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
         var puck = Parser.Parse(text);
         var ours = puck.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var functions = made.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -43,7 +45,7 @@ static partial class Both {
                 continue;
             }
             foreach (var f in whole) {
-                functions[f.Name] = functions.TryGetValue(f.Name, out var his) ? f with { Effect = his.Effect, Inbound = his.Inbound, Depth = his.Depth, Counted = his.Counted, Calls = his.Calls }
+                functions[f.Name] = isWhole ? f : functions.TryGetValue(f.Name, out var his) ? f with { Effect = his.Effect, Inbound = his.Inbound, Depth = his.Depth, Counted = his.Counted, Calls = his.Calls }
                     : f with { Effect = functions.GetValueOrDefault(whole.Key)?.Effect ?? f.Effect };
                 foreach (var name in Bodies.Uses(f)) {
                     if (moreTables.TryGetValue(name, out var table)) tables.TryAdd(name, table);
