@@ -294,6 +294,9 @@ public sealed class Pipeline {
         if (stored) {
             kept[stores++ % kept.Length] = (place, done);
             // Zen 4 stores 64 bytes in four steps of its two store units, one each 2 cycles (design/zen4/evex).
+            if (Core.Data != 0) {
+                Free(Core.Data, done, 1);
+            }
             done = whole = Math.Max(done, Free(Core.Stores, Math.Max(start, address), i.Size == 64 ? 4 : 1) + 1);
         }
         void Out(Uses use, int r, long when, bool memory = false) {
