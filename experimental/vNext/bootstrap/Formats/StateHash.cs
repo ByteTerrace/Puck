@@ -6,7 +6,7 @@ public static class StateHash {
     /// <summary>The bytes of an arena are a multiple of this many.</summary>
     public const int Line = 64;
 
-    /// <summary>Writes the fingerprint of an arena: <c>src/std/hashing/fingerprints.puck</c>, which the compiler sets when it is loaded.</summary>
+    /// <summary>Writes the fingerprint of an arena: <c>src/std/fingerprints.puck</c>, which the compiler sets when it is loaded.</summary>
     public delegate Fingerprint Hasher(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena);
     public static Hasher? Hashes { get; set; }
 

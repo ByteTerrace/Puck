@@ -1,7 +1,7 @@
-/// What `hash` makes of a value: its bytes one after the other in words of 64 bits, which [Hashes.begin] and
-/// [Hashes.mix] make one number of. Every program that has that module finds them, without an import.
+/// What `hash` makes of a value: its bytes one after the other in words of 64 bits, which [Hashes.start] and
+/// [Hashes.fold_word] make one number of. Every program that has that module finds them, without an import.
 ///
-///     hash(a, seed)     // %h = call Hashes.begin(%seed); %h'1 = call Hashes.mix(%h, %a, %seed)
+///     hash(a, seed)     // %h = call Hashes.start(%seed); %h'1 = call Hashes.fold_word(%h, %a, %seed)
 ///
 /// Of a value of an open type only the code for each type knows the bytes, so that gets one step for all of it.
 module HashSteps
@@ -15,7 +15,7 @@ import Records
 
 // A hash that is being made: the function that puts a word into it, what it is by now, its seed, and the word that is
 // not in it yet, of which [filled] bytes are there.
-struct Work { mix: u32 = 0 hash: u32 = 0 seed: u32 = 0 word: u32 = Pir.nowhere filled: u32 = 0 }
+struct Work { fold: u32 = 0 hash: u32 = 0 seed: u32 = 0 word: u32 = Pir.nowhere filled: u32 = 0 }
 
 positional fn constant(c: &Checking.Checking, kind: Kinds.Kind, number: i256) -> u32 {
   return c.draft.constant(kind, number, c.labels.c)
@@ -63,8 +63,8 @@ positional fn called(c: &Checking.Checking, at: u32, reads: [u32]) -> u32 {
 }
 
 // Puts [word] into the hash.
-positional fn mix(c: &Checking.Checking, w: &Work, word: u32) {
-  w.hash = called(&c, w.mix, [w.hash, word, w.seed])
+positional fn fold(c: &Checking.Checking, w: &Work, word: u32) {
+  w.hash = called(&c, w.fold, [w.hash, word, w.seed])
 }
 
 // Takes the [bytes] low bytes of the word [bits], which has nothing above them.
@@ -77,7 +77,7 @@ positional fn take(c: &Checking.Checking, w: &Work, bits: u32, bytes: u32) {
     w.filled = sat(w.filled + bytes)
     return
   }
-  if w.word != Pir.nowhere { mix(&c, &w, w.word) }
+  if w.word != Pir.nowhere { fold(&c, &w, w.word) }
   w.word = bits
   w.filled = bytes
 }
@@ -125,8 +125,8 @@ export positional fn of(
   if traits & .stands == .none or traits & .holds_view != .none { c.stop(.type_without_views, node) }
   if not c.goes_on() { return Checking.Found() }
   c.outside("`hash`")
-  let begins = step_of(&c, "begin", 1, node)
-  let mixes = step_of(&c, "mix", 3, node)
+  let begins = step_of(&c, "start", 1, node)
+  let folds = step_of(&c, "fold_word", 3, node)
   if not c.goes_on() { return Checking.Found() }
   let is_early = Records.is_early(&c, found) and seed.ease != .asked
   let has_seed = seed.gives != .nothing
@@ -142,7 +142,7 @@ export positional fn of(
     made = c.draft.put(step, reads, Pir.single(kind = .u64), Bounds.full(.u64), c.name("h"))
   } else {
     let w = stack(Work())
-    w.mix = mixes
+    w.fold = folds
     w.seed = if has_seed then by else constant(&c, .u64, 0)
     w.hash = called(&c, begins, [w.seed])
     for nth in 0..all.count {
@@ -158,7 +158,7 @@ export positional fn of(
         number(&c, &w, own, node)
       }
     }
-    mix(&c, &w, if w.word == Pir.nowhere then constant(&c, .u64, 0) else w.word)
+    fold(&c, &w, if w.word == Pir.nowhere then constant(&c, .u64, 0) else w.word)
     made = w.hash
   }
   c.args.count = min(c.args.count, first)

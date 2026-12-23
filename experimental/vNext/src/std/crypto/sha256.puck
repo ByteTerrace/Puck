@@ -1,12 +1,18 @@
-/// SHA-256 (FIPS 180-4): [hash] for a single view, or [begin], [update], and [finish] for chunks.
+/// The SHA-256 digest of bytes, to name content that someone could try to forge, and never for passwords.
+///
+/// It is that of FIPS 180-4. Use [hash] for one view, or [update] and [finish] for chunks. To look something up, take
+/// [Hashes], and to tell apart data that nobody would forge, [Xxh128]: both are far faster.
 module Sha256
 import Cpu
 import Primes
 import Views
 
-/// Incremental SHA-256 state.
+/// Bytes of a digest.
+export const digest_bytes: u64 = 256 / 8
+
+/// Incremental SHA-256 state. A new one is ready for [update].
 export struct Hasher {
-  state: [u32; 8]
+  state: [u32; 8] = initial
   total_bytes: u64          /// total input bytes
   buffered: u32            /// buffered bytes (< 64)
   buffer: [u8; 64]
@@ -17,15 +23,15 @@ export struct Hasher {
 const k: [u32; 64] = [for i in 0..64 { Primes.root_fraction(rank = i, cube = true) >> 32 }]
 const initial: [u32; 8] = [for i in 0..8 { Primes.root_fraction(rank = i, cube = false) >> 32 }]
 
-/// Compresses complete 64-byte blocks of [data] into [words] and returns the tail (< 64 bytes). Uses SHA extensions if
-/// present.
-export fn compress(words: &[u32; 8], data: [u8]) -> [u8] {
+// Compresses complete 64-byte blocks of [data] into [words] and returns the tail (< 64 bytes). Uses SHA extensions if
+// present.
+fn compress(words: &[u32; 8], data: [u8]) -> [u8] {
   if Cpu.features() & .sha != .none { return compress_sha_ni(words = words, data = data) }
   return compress_software(words = words, data = data)
 }
 
-/// Compresses complete 64-byte blocks of [data] into [words] in software and returns the tail (< 64 bytes).
-export fn compress_software(words: &[u32; 8], data: [u8]) -> [u8] {
+// Compresses complete 64-byte blocks of [data] into [words] in software and returns the tail (< 64 bytes).
+fn compress_software(words: &[u32; 8], data: [u8]) -> [u8] {
   let w = stack([u32; 64])
   var rest = data
   while length(rest) >= 64 bound Views.most {
@@ -104,9 +110,9 @@ fn round(s: Working, root: u32, word: u32) -> Working {
   return Working(a = wrap(t1 + t2), b = s.a, c = s.b, d = s.c, e = wrap(s.d + t1), f = s.e, g = s.f, h = s.g)
 }
 
-/// Returns the remaining 0 to 63 bytes of [data] after compressing complete blocks into [words] with x86 SHA
-/// instructions. Check [Cpu.Features.sha] first. Executing a SHA instruction on an unsupported CPU faults.
-export fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
+// Returns the remaining 0 to 63 bytes of [data] after compressing complete blocks into [words] with x86 SHA
+// instructions. Check [Cpu.Features.sha] first. Executing a SHA instruction on an unsupported CPU faults.
+fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
   // State (f, e, b, a) and (h, g, d, c). Two rounds per rnds2, four per iteration with four schedule words
   // (Gulley et al., Intel SHA Extensions, 2013).
   var feba: u32x4 = (words[5], words[4], words[1], words[0])
@@ -145,11 +151,18 @@ export fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
   return rest
 }
 
-/// Initializes [h] for a new SHA-256 digest.
+/// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
 export fn begin(h: &Hasher) {
   h.state = initial
   h.total_bytes = 0
   h.buffered = 0
+}
+
+example {
+  let new = stack(Hasher)
+  let begun = stack(Hasher)
+  begun.begin()
+  new.state == begun.state
 }
 
 /// Feeds [data] into [h]. Keep the total below 2^61 bytes so the bit count fits in `u64`.
@@ -172,8 +185,8 @@ export fn update(h: &Hasher, data: [u8]) {
   h.buffered = length(over)
 }
 
-/// Writes the 32-byte digest of [h] to [out]. Call [begin] before reusing [h].
-export fn finish(h: &Hasher, out: &[u8; 32]) {
+/// Writes the digest of what [h] was given to [out], and makes [h] ready for a new one.
+export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   let bits = wrap(h.total_bytes * 8)
   let used = h.buffered & 63
   let pad = stack([u8; 72])
@@ -182,19 +195,19 @@ export fn finish(h: &Hasher, out: &[u8; 32]) {
   store(u64, pad[zeros..], bswap(bits))
   h.update(pad[0..zeros + 8])
   for i in 0..8 { store(u32, out[i * 4..], bswap(h.state[i])) }
+  h.begin()
 }
 
-/// Computes the 32-byte SHA-256 digest of [data] into [out].
-export fn hash(data: [u8], out: &[u8; 32]) {
+/// Computes the SHA-256 digest of [data] into [out].
+export fn hash(data: [u8], out: &[u8; digest_bytes]) {
   let h = stack(Hasher)
-  h.begin()
   h.update(data)
   h.finish(out)
 }
 
 /// Does what [hash] does, and does not ask the processor whether it has SHA instructions: for code that has no place to
 /// keep the answer.
-export fn hash_in_software(data: [u8], out: &[u8; 32]) {
+export fn hash_software(data: [u8], out: &[u8; digest_bytes]) {
   let words = stack([u32; 8])
   for i in 0..8 { words[i] = initial[i] }
   let rest = compress_software(words = words, data = data)
@@ -211,9 +224,9 @@ export fn hash_in_software(data: [u8], out: &[u8; 32]) {
 
 // The test vectors from above: one ends in its first block, and the other needs a second one.
 example {
-  let out = stack([u8; 32])
-  hash_in_software(data = "abc", out = out)
+  let out = stack([u8; digest_bytes])
+  hash_software(data = "abc", out = out)
   all(for i in 0..8 { load(u32, out[i * 4..]) == bswap(digest_of_one[i]) })
-  hash_in_software(data = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", out = out)
+  hash_software(data = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", out = out)
   all(for i in 0..8 { load(u32, out[i * 4..]) == bswap(digest_of_two[i]) })
 }

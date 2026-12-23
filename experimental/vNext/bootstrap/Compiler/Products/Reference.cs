@@ -90,7 +90,7 @@ public sealed partial class ReferencePages {
 
     static string Section(Page p, IEnumerable<Entry> entries) {
         if (!p.Syntax.Tree.Source.Standard) return p.Folder.StartsWith("worlds/", StringComparison.Ordinal) ? "Worlds" : "Engine";
-        if (p.Name is "P384" or "Sha256" or "Sha384") return "Cryptography";
+        if (p.Folder.EndsWith("std/crypto", StringComparison.Ordinal)) return "Cryptography";
         if (p.Face?.Raw == true) return "Raw modules";
         var runs = entries.SelectMany(e => e.Forms).SelectMany(Runs).ToHashSet();
         return runs.Count == 0 || runs.Contains("ticks") || runs.Contains("shaders") ? "For worlds" : "Outside ticks";

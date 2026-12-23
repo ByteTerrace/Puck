@@ -330,14 +330,14 @@ positional fn hash_of(c: &Edited.Code, w: &Work, at: u32) -> u64 {
   let step = c.step(at)
   let type = c.type(c.result(at))
   let what = u32(step.op) + u32(type.kind) * 256 + u32(type.lanes) * 65536
-  var hash = Hashes.mix(Hashes.begin(seed), (u64(what) << 32) | step.member, seed)
-  hash = Hashes.mix(hash, wrap(u64(step.number)), seed)
+  var hash = Hashes.fold_word(Hashes.start(seed), (u64(what) << 32) | step.member, seed)
+  hash = Hashes.fold_word(hash, wrap(u64(step.number)), seed)
   if trades(&c, at) {
     let sum = u64(w.facts.class(c.read_at(at, 0))) + w.facts.class(c.read_at(at, 1))
-    return Hashes.mix(hash, sum, seed)
+    return Hashes.fold_word(hash, sum, seed)
   }
-  for v in c.reads(at) { hash = Hashes.mix(hash, w.facts.class(v), seed) }
-  for number in numbers_of(&c, at) { hash = Hashes.mix(hash, wrap(u64(number)), seed) }
+  for v in c.reads(at) { hash = Hashes.fold_word(hash, w.facts.class(v), seed) }
+  for number in numbers_of(&c, at) { hash = Hashes.fold_word(hash, wrap(u64(number)), seed) }
   return hash
 }
 
