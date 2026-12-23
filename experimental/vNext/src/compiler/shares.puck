@@ -31,6 +31,8 @@ export const range: u64 = 5000000
 const ranges: u64 = 64
 // A loop that allows more turns than this has a limit that says nothing, such as the greatest length of a view.
 const most: u64 = 1 << 20
+// What a loop takes that is only tried: enough, so that a range has some turns.
+const slowest_time: u64 = 1 << 40
 // The turns of a loop inside a turn if nothing says how many.
 const unsaid: u64 = 100
 // More picoseconds than each operation takes. A loop that is too short even so is not priced.
@@ -49,6 +51,10 @@ export struct Decision {
   time: u64              /// The picoseconds for the most turns on one core, or 0 if it was not priced.
   why: [u8]
 }
+
+/// A long loop that can be split, before it is known whether that is worth it: the step [at] of [function], which turns
+/// [most] times. [name] is the function of its turns, and [time] what all of them take on one core in picoseconds.
+export struct Trial { function: u32 at: u32 most: u64 name: u32 time: u64 = 0 }
 
 // How a loop counts its turns: with its own index if [counter] is [nowhere], else with the carried value of that
 // number, which grows by one from [start] on while [test] finds it below [end], or with [inclusive] until it was there.
@@ -73,12 +79,15 @@ struct Work {
   params: [Pir.Param]
 }
 
-/// Splits the loops of [m] that are worth it. [m] leaves nothing open, and its functions are not put into each other
-/// yet. [told], if [tells] says so, gets what was decided about each long loop.
+/// Splits the loops of [m] that [trials] gives a time that is worth it. [m] leaves nothing open, and its functions are
+/// not put into each other yet. With [tries] every long loop is split that can be, and [trials] gets it. [told], if
+/// [tells] says so, gets what was decided about each long loop.
 export positional fn run(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
+  trials: &Lists.List(Trial),
+  tries: bool,
   tells: bool,
   told: &Lists.List(Decision),
 ) {
@@ -123,7 +132,7 @@ export positional fn run(
         continue
       }
       let mark = c.step(at).mark
-      let time = time_of(&c, regions, at)
+      let time = if tries then slowest_time else time_of(trials.used(), f.name, at)
       var says: [u8] = ""
       var grain: u32 = 0
       if time >= least {
@@ -139,6 +148,9 @@ export positional fn run(
           c.room.push(&told, Decision(function = f.name, mark = mark, grain = own, time = time, why = says))
         }
         if instead != nowhere {
+          if tries {
+            c.room.push(&trials, Trial(function = f.name, at = at, most = turns, name = found.name))
+          }
           wrap(number += 1)
           // A loop inside a split one is left as it is.
           walk = c.next(Edited.Walk(at = instead, done = true))
@@ -274,13 +286,10 @@ positional fn is_candidate(c: &Edited.Code, regions: [u64], at: u32) -> bool {
   return sat(sat((regions[step.region] else 0) * u64(step.number)) * slowest) >= least
 }
 
-// The usual picoseconds of all turns of the loop [at].
-// STAND-IN: cost. The price model tells this from the machine code of the turns, for the lower target and Zen 2, with
-// [unsaid] turns for a loop of which nothing says how many. Until it is there, 80 for each operation, which half of
-// the functions of the library stay below.
-positional fn time_of(c: &Edited.Code, regions: [u64], at: u32) -> u64 {
-  let step = c.step(at)
-  return sat(sat((regions[step.region] else 0) * u64(max(step.number, 0))) * 80)
+// The usual picoseconds of all turns of the loop [at] of [function], or 0 if it was not tried.
+positional fn time_of(trials: [Trial], function: u32, at: u32) -> u64 {
+  for one in trials { if one.function == function and one.at == at { return one.time } }
+  return 0
 }
 
 // ---- What functions touch
@@ -440,7 +449,7 @@ positional fn put_back(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, k: 
 // ---- One loop
 
 // The step that stands for a loop now, or why there is none.
-struct Answer { at: u32 = nowhere why: [u8] = "" }
+struct Answer { at: u32 = nowhere why: [u8] = "" name: u32 = nowhere }
 
 // What the pieces of a split loop share.
 struct Split {
@@ -585,7 +594,7 @@ positional fn taken(
   c.room.put_number(&text, nth)
   let name = Merged.symbol_in(&c.room, &m, text.used())
   put_steps(&c, &to, &m, &l, &w, &x, f, name, summing)
-  return Answer(at = in_place(&c, &w, &x, meetings, name, grain))
+  return Answer(at = in_place(&c, &w, &x, meetings, name, grain), name = name)
 }
 
 // Gives all that the turns read a place in the context.

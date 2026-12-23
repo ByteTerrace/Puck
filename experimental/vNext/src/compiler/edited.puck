@@ -18,6 +18,7 @@ module Edited
 import Arenas
 import Evaluator
 import Growable
+import Indexes
 import Kinds
 import Lists
 import Memory
@@ -124,6 +125,43 @@ export positional fn take_in(from: &Room, of: &Lists.List(T)) where T in zeroed 
   let given = of.used()
   empty(&of, false)
   from.push_all(&of, given)
+}
+
+positional fn own_index(from: &Room, of: &Indexes.Index) {
+  let given = of.slots
+  let made: &[u64] = from.zeros(length(given))
+  for k in 0..length(made) { made[k] = given[k] else { break } }
+  of.slots = &made
+}
+
+/// Has [m], which is a copy of another module, hold its rows here. What makes code of a module changes it where it lies.
+export positional fn own_rows(from: &Room, m: &Pir.Module) {
+  from.take_in(&m.text)
+  from.take_in(&m.symbols)
+  from.take_in(&m.shapes)
+  from.take_in(&m.parts)
+  from.take_in(&m.types)
+  from.take_in(&m.pushes)
+  from.take_in(&m.members)
+  from.take_in(&m.tables)
+  from.take_in(&m.data)
+  from.take_in(&m.cells)
+  from.take_in(&m.externals)
+  from.take_in(&m.functions)
+  from.take_in(&m.params)
+  from.take_in(&m.outcomes)
+  from.take_in(&m.openings)
+  from.take_in(&m.steps)
+  from.take_in(&m.values)
+  from.take_in(&m.regions)
+  from.take_in(&m.operands)
+  from.take_in(&m.numbers)
+  from.take_in(&m.distances)
+  from.take_in(&m.fillers)
+  from.take_in(&m.names)
+  from.take_in(&m.marks)
+  own_index(&from, &m.symbol_index)
+  own_index(&from, &m.shape_index)
 }
 
 /// Puts [items] behind [Code.operands].

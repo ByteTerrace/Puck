@@ -50,7 +50,6 @@ fn command(start: ptr) -> u32 {
   if word == "prices" { return Prices.prices(&m, rest) }
   if word == "facts" { return Ranked.facts(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
-  if word == "why" { return Why.why(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
   if word == "states" { return Outcomes.states(&m, rest) }
   if word == "times" { return Timing.times(&m, rest) }

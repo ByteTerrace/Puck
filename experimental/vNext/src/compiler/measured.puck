@@ -206,7 +206,7 @@ positional fn read_steps(
     put_check(&r, &s, origin_of(&g, &m, step.mark), step, &to.checks)
     var h = Hashes.fold_word(u64(u8(step.op)), (u64(u8(step.mode)) << 8) | u8(step.traits), 0)
     for k in 0..step.results.count {
-      let at: u32 = wrap(step.results.at + k)
+      let at = u64(step.results.at) + k
       h = fold_type(h, (w.values.get(at) else Pir.Value()).type)
       wrap(next += 1)
       numbers[at] = next else { continue }

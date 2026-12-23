@@ -19,7 +19,6 @@ import Shell
 import Slices
 import Sorts
 import Symbols
-import Views
 import Workloads
 import Workspace
 
@@ -59,7 +58,7 @@ export positional fn collect(
     let program = t.programs.get(k) else { break }
     let s = &Symbols.session_at(program.session)[0]
     s.merge.marks = true
-    let entry = first_position(for x in s.parts.used() where x.has_entry) != none
+    let entry = any(for x in s.parts.used() { x.has_entry })
     for at in 0..s.parts.count {
       let part = s.parts.get(at) else { break }
       if part.made == 0 or part.sort == .interface or part.sort == .platform { continue }
@@ -350,7 +349,7 @@ positional fn compare(g: &Facts) {
   let count = g.all.count
   let order: &[u32] = g.room.zeros(count)
   let scratch: &[u32] = g.room.zeros(2 * u64(count))
-  let all = &g.all.memory[0..count] else { return }
+  let all = &g.all.used()
   for by_form in 0..2 {
     for k in 0..length(order) { order[k] = wrap(u32(k)) }
     let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) {
