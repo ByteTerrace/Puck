@@ -198,7 +198,9 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   }
   if is_said {
     // Of what stays in memory only zeros can be said yet, which it is anyway.
-    if not is_zero(&c, c.part(node, 1)) or is_bare_enum(&c, flat(&c, type)) { c.stop(.arrays_that_begin_with_values, node) }
+    if not is_zero(&c, c.part(node, 1)) or is_bare_enum(&c, flat(&c, type)) {
+      c.stop(.arrays_that_begin_with_values, node)
+    }
     if row.traits & .begins_apart != .none { c.stop(.value_that_a_field_begins_with, node) }
   }
   let is_enum = row.is.form == .array and is_bare_enum(&c, flat(&c, type))

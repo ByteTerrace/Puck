@@ -494,8 +494,8 @@ positional fn of_both(l: &Learned, d: &Draft.Draft, x: Term, y: Term, sum: u32) 
   return l.range(&d, value).plus(more, d.code.type(value).kind)
 }
 
-/// The greatest number that `a + b` can be where [a] is known to be at most a difference of which [b] is taken:
-/// `n < 64 - used` says that `n + used` is less than 64.
+/// The greatest number that `a + b` can be where [a] is known to be at most a difference of which [b] is taken: `n < 64
+/// - used` says that `n + used` is less than 64.
 export positional fn reaches(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
   let x = term(&d, a)
   let y = term(&d, b)
