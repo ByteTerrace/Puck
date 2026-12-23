@@ -243,13 +243,13 @@ static partial class Both {
                 var sameStarts = SameStarts(expectedStarts, gotStarts);
                 startChecks.Add(sameStarts);
                 if (!sameStarts) rows.Add(new(name, "", Sort.Other, $"the script starts differ (C# {FormatStarts(expectedStarts)}, Puck {FormatStarts(gotStarts)})", m.Source!.Path));
-                if (asked.Contains("explained") && original.Explained.Value is null) unexplained.Add(name);
-                else if (asked.Contains("explained")) {
+                var csExp = asked.Contains("explained") ? original.Explained() : null;
+                if (asked.Contains("explained") && csExp is null) unexplained.Add(name);
+                if (csExp is not null) {
                     var exp = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: one.Made.Interfaces.Values);
                     if (exp.Why is null && exp.Stops.Length == 0) {
                         var puckExp = Marked(Parser.Parse(exp.Pir), exp.Marks);
                         Verifier.Verify(puckExp);
-                        var csExp = original.Explained.Value!;
                         var puckBy = puckExp.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
                         foreach (var cf in csExp.Functions) {
                             if (!puckBy.TryGetValue(cf.Name, out var pf)) {

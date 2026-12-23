@@ -23,9 +23,9 @@ static partial class Both {
     }
 
     /// <summary>The bodies before the first pass. Checking the tests can add versions that no ordinary call needs.</summary>
-    /// <param name="Explained">What `why` plays, or null where the checker in C# makes none that is valid, as for a module that no world can have.</param>
+    /// <param name="Explained">What `why` plays, or null where the checker in C# makes none that is valid, as for a module that no world can have. It is large, so nobody keeps it.</param>
     /// <param name="Names">What the names in the code and the tests stand for.</param>
-    internal sealed record Original(Module Main, Module? Tests, HashSet<Reference> Names, Scripts Scripts, Lazy<Module?> Explained) {
+    internal sealed record Original(Module Main, Module? Tests, HashSet<Reference> Names, Scripts Scripts, Func<Module?> Explained) {
         public Module All => Tests ?? Main;
 
         public Dictionary<string, string> Functions(bool beside) {

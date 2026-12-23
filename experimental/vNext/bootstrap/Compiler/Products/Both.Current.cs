@@ -40,9 +40,9 @@ static partial class Both {
                 var m = p.Value;
                 var tests = m.Examples ?? m.LateExamples?.Invoke();
                 return new(Lowering.Unpassed(m.Symbol!), tests is null ? null : Lowering.Unpassed(tests), [.. m.Symbol!.References, .. tests?.References ?? []],
-                    new(WaitsOf(m.Symbol!), Reach.StartsOf(tests ?? m.Symbol!)), new(() => {
+                    new(WaitsOf(m.Symbol!), Reach.StartsOf(tests ?? m.Symbol!)), () => {
                         try { return Lowering.Explained(m.Symbol!, m.Given); } catch (Refusal) { return null; }
-                    }));
+                    });
             }), StringComparer.Ordinal);
             var errors = made.All.SelectMany(d => d.Also.Prepend(d)).Select(d => new Fault(d.Source, d.Span, d.Code, d.Problem,
                 heard.Contains((d.Source, d.Code, d.Span.Start)) || silent.Any(s => s.Item1 == d.Source && s.Item2.Start <= d.Span.Start && d.Span.Start < s.Item2.End))).ToArray();
