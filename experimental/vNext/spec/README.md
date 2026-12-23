@@ -22,7 +22,7 @@ implicit padding. Padding and reserved bytes are zero.
 - `tag("x")` is ASCII `x` followed by one zero byte. Tags separate hash domains.
 - `str` is a `u16` byte count followed by UTF-8 without a terminator.
 - Images, plans, layouts and frame programs start with seven ASCII bytes
-  (`PUCKPKM`, `PUCKPLN`, `PUCKLAY` or `PUCKFRM`) and a one-byte version.
+  and a one-byte version.
 
 A canonical encoding has one byte sequence per value. Re-encoding a decoded
 record reproduces those bytes. PIR text is a working notation.

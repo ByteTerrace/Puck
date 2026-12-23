@@ -2,7 +2,6 @@
 
 `import Vectors` resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
-Use `puckc reference src/std` for the [library](../../README.md).
 
 Keep host and OS calls outside this tree. [Paging](../os/paging.puck)
 supplies system function addresses to [Pages](memory/pages.puck).
@@ -14,7 +13,7 @@ Use [P384](crypto/p384.puck) only on public data. Its operations take variable t
 Which of two neighbours to take:
 
 - Bytes of views that are long, or worked on often: [Views](memory/views.puck). `==` and a loop do for the rest.
-  [Bytes](memory/bytes.puck) is for `raw` code that has addresses and no lengths.
+  [Bytes](memory/bytes.puck) takes unchecked pointers in `raw` code.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
 - `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh128](hashing/xxh128.puck) to tell data apart in files
@@ -24,7 +23,7 @@ Which of two neighbours to take:
   turn in a state and a [ring](collections/rings.puck) for the same outside it, a [map](collections/maps.puck) for
   what is found by a key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck)
   finds by a key what already lies in numbered places, such as texts.
-- [Growable](collections/growable.puck) where one of these has to grow, and [Supplies](collections/supplies.puck) where a job
-  fills many of them and asks once, at its end, whether there was memory.
+- [Growable](collections/growable.puck) reports allocation failure at each operation.
+  [Supplies](collections/supplies.puck) lets a job check once at the end.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
-  [BitGrids](collections/bitgrids.puck) has faster tables for the lines from one cell on 8x8 cells.
+  [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.

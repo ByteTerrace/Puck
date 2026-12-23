@@ -5,3 +5,4 @@ script ring() {
   wait 2 seconds
   rings = before
 }
+begin { ring() }

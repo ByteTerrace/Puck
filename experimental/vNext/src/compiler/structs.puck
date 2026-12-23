@@ -6,6 +6,7 @@ import Checking
 import Clauses
 import Edited
 import Expressions
+import Families
 import Lists
 import Opens
 import Pir
@@ -58,7 +59,12 @@ export positional fn waits_for(c: &Checking.Checking, at: u32) -> bool {
 }
 
 positional fn known(c: &Checking.Checking, at: u32) {
+  let own = c.structs.get(at) else { return }
+  let outer = c.span
+  c.span = if own.lanes == 0 then Checking.Span()
+      else Checking.Span(name = c.name(c.word(c.child(own.node, .Where), 1)), lanes = own.lanes)
   nested(&c, at) else { c.stop(.deep_types, 0) }
+  c.span = outer
 }
 
 positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested bound Views.most {
@@ -74,7 +80,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     // Those that are given to another stand there as names.
     let kind = c.kind(node)
     if kind != .NamedType and kind != .Name { continue }
-    let what = c.meant(node)
+    let what = Families.meant(&c, node)
     if what.means == .type { known(&c, what.at) }
   }
   if c.kind(own.node) == .Enum {
@@ -94,7 +100,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   c.opens.count = min(c.opens.count, from)
   var says: u32 = 0
   for node in own.node..max(own.node, c.tree.node(own.node).next) { if c.kind(node) == .Fact { wrap(says += 1) } }
-  let parts: &[Types.Part] = c.kept.zeros(sat(sat(c.count(own.node) - opens.count) - says))
+  let others = wrap(wrap(opens.count + says) + (if own.lanes == 0 then 0 else 1))
+  let parts: &[Types.Part] = c.kept.zeros(sat(c.count(own.node) - others))
   var part = c.first(own.node)
   for k in 0..length(parts) {
     let kind = c.kind(part)

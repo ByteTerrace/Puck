@@ -697,7 +697,8 @@ positional fn is_simple(c: &Checking.Checking, node: u32) -> bool {
     if kind == .Select {
       if Records.place(&c, at).type.type == 0 and c.meant(at).means == .nothing { return false }
     } else if kind == .Invoke {
-      if Leads.target(&c, at).means != .type { return false }
+      let means = Leads.target(&c, at).means
+      if means != .type and means != .family { return false }
     } else if kind == .Element or kind == .Part or kind == .Text or kind == .Instead or kind == .Match {
       return false
     }

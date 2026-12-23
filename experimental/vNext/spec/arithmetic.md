@@ -5,7 +5,9 @@ Simulation results must agree across machines and back ends.
 
 ## 1. Notation
 
-- `raw(x)` is the stored two's-complement integer. Its value is `raw(x) / S`, where `1 / S` is one step in the table below.
+`raw(x)` is the stored two's-complement integer. The represented value
+is `raw(x) / S`, where `1 / S` is one step in the table below.
+
 - `RNE(n / d)` rounds the exact quotient to the nearest integer. For negative divisors negate both operands first.
   Ties go to the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`).
 - `S_k(n)` clamps to `[-2^k + 1, 2^k - 1]`. For `unit64` the interval also includes `−2^k`.
@@ -93,7 +95,7 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 |---|---|
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
 | `raw` / `unit_from_raw` | `unit64` ↔ `i64` unchanged |
-| stored `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
+| stored `fixed64` → `unit64` / reverse | [Source](../src/compiler/fixed.puck) must prove `−131072 ≤ raw ≤ 131071`. [PIR](../src/compiler/evaluator.puck) shifts left 46 and saturates. The reverse gives `RNE(raw / 2^46)`. |
 | integer `i` → `unit64` | [Source](../bootstrap/Compiler/Front/Checker.Calls.cs) requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../bootstrap/Formats/Fixed.cs) clamps `i × 2^62` to signed 64 bits. |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
@@ -109,9 +111,8 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 from positive x. Quarter turns give exact sine and cosine. Changing the
 approximation elsewhere can alter a replay even within the same error bound.
 
-**Open.** The stated error bound for `Angles.sin` is less than two `unit64`
-steps. The identities beside `sincos` do not establish that bound against
-the mathematical sine.
+The identities beside `sincos` check consistency. They do not bound
+the error against mathematical sine.
 
 ### Vectors
 
@@ -122,18 +123,18 @@ when storing it would round or saturate.
 
 ### Rotations
 
-[Rotations](../src/std/maths/rotations.puck) uses right-handed unit
-quaternions `(x, y, z, w)` with real part `w`. Normalize arbitrary inputs.
-Applying `a` then `b` takes the Hamilton product `b * a`. For opposite
-directions both `from_to` overloads cross the input direction with the
-x axis if `abs(x) <= abs(y)`, otherwise the y axis. Choosing different
-axes would give different half-turns.
+[Rotations](../src/std/maths/rotations.puck) composes `a` then `b` as
+`b * a`. Opposite directions admit many half-turns. For replay, `from_to`
+crosses the normalized input with the x axis if `abs(x) <= abs(y)` and
+with the y axis otherwise.
 
 ## 3. Integers
 
 Signed and unsigned integers have widths of 8, 16, 32, 64, 128 or 256 bits.
-See [wide lowering](pir.md#35-integers-of-128-bits-and-longer-ones) and
-[exact intermediates](lang.md#operators-and-loops).
+[Source expressions](lang.md#operators-and-loops) may use wider intermediates.
+The table describes individual operations. See [wide lowering](pir.md#35-integers-of-128-bits-and-longer-ones).
+
+`mul_wide` doubles the width of matching 64- or 128-bit source integers.
 
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 `[MIN, MAX]` (`FIX06`). `wrap` reduces modulo 2^w and `sat` saturates to
@@ -153,7 +154,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `bswap a` | Reverse bytes in each lane of `u16`, `u32`, `u64` or CPU `u32x4`. |
 | `popcount a`, `lzcnt a`, `tzcnt a` | Count ones, leading zeros or trailing zeros in the same unsigned type. Zero gives `0`, `w` or `w` respectively. |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
-| `mul.wide a b` | PIR takes matching 64-bit integers and gives the exact 128-bit product. Source `mul_wide` also accepts matching 128-bit integers and multiplies them in 256 bits. |
+| `mul.wide a b` | PIR multiplies matching 64-bit integers exactly in 128 bits. |
 | `clmul a b` | The carryless `u64 × u64 → u128` product is the XOR of `a × 2^i` for each set bit `i` of `b`. It is below `2^127`. |
 | `crc32 h x` | Update raw `u32` CRC-32C state with `u64 x`, low byte first, without inversion. Start at `r = x xor h`. Repeat `r = (r >> 1) xor (if (r & 1) != 0 then 0x82F63B78 else 0)` 64 times. |
 | `hash a … s` | [Pack](../bootstrap/Pir/Hashing.cs) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From [`start(s)`](../src/std/hashing/hashes.puck), apply `h = fold_word(h, word, s)` per word, including one zero word for empty input. The default seed is zero. |

@@ -5,26 +5,32 @@ and [product keys](../../spec/plan.md#1-products-and-their-keys).
 
 ## The front end in Puck
 
-The compiler must read its own [Puck sources](../../src/compiler/front.puck)
-before it can build them. It embeds a [seed](../seed/README.md) for this.
-When changing syntax, teach the old spelling and the new one together.
-Renew the seed and rebuild before using the new spelling in compiler sources
-or requiring new exports in [Front.cs](Front/Front.cs).
+The [seed](../seed/README.md) lets the compiler read its own [sources](../../src/compiler/front.puck).
+Keep the language frozen while the Puck checker replaces the C# checker.
+Add new front-end exports to the seed before [C#](Front/Front.cs) calls them.
+
+[`puckc both`](Products/Both.cs) compares the two checkers' output.
+[`puckc both --run`](Products/Both.Run.cs) can run a mixture. It keeps C#
+functions where the Puck checker supplies no compatible replacement. A
+passing run alone cannot establish which checker supplied a function.
 
 [Files](../../src/compiler/files.puck) owns one arena per source. A second
-arena holds scratch data only until the call returns. The flat syntax tree
-uses preorder so each subtree occupies one interval. Each node stores a kind
-byte and three 32-bit indices: the node after the subtree, the first token, and the exclusive end token. Index additional tables by the same node numbers.
+arena holds scratch data only until the call returns. Preorder makes each subtree a
+contiguous interval. Index side tables by the same node numbers.
 
 [Syntax.cs](Front/Syntax.cs) reads that memory in place. Replacing a source
 cannot release its arena. Cached products can still point into the old tree.
 The last reference to the tree determines its lifetime.
 
 Keep the assembler, decoder and listing on the same [instruction table](../../src/compiler/instructions.puck).
-The seed must reproduce itself without building an [executable](../../spec/executables.md)
+Seed generation must work without linking an [executable](../../spec/executables.md)
 or running a shader.
 
 ## What a program uses
+
+[`puckc ask`](Products/Ask.cs) can list a module from syntax alone. For a
+specific declaration it narrows the check to potential uses and their
+dependencies. A lookup cannot certify the whole program.
 
 Read `uses` counts as statement executions. A hoisted expression still counts
 on each loop iteration. Short-circuited operands can count even when skipped.
@@ -33,19 +39,20 @@ Number counts group equal values. Name counts keep distinct constants apart.
 An instruction annotation matches a value among constants the function or
 its callees read. It cannot establish which constant supplied the bits.
 
-`puckc find` compares the pattern (left side of a [rule](../../src/compiler/rules.puck), `a`–`k` constants)
-against the front-end tree before inlining, allowing commuted operands and equal values; algebraically equivalent
-operations are not matched.
+`puckc find` matches the left side of a [rule](../../src/compiler/rules.puck)
+before inlining. Repeated letters match equal values. `a`–`k` match only
+constants. It allows commutation but does no algebraic simplification.
 
 ## What a function is like
 
-`puckc facts` lists code twins when a condition names `same` or `alike` (an unknown word lists the columns).
-A function that every caller has the body of is told as it would stand alone: `in its callers`.
-`at 100 each` says that nobody knows how often a loop turns and 100 are taken, and `no limit known` that not even
-that gives a time. The times of the functions of the compiler and of the node are rough: a call has one time for the
-same arguments, whoever makes it. `--sizes` leaves out every time and is the fastest, and leaves out what every caller has
-the body of. The build cache keeps the times by the code, so a second run prices what changed. The reference shows the machine code of each function of the library
-that calls nothing and has at most 40 instructions.
+In `puckc facts`, `same` compares code and `alike` ignores numeric differences.
+`in its callers` means the estimate treats an inlined function as a separate
+call. `--sizes` skips timings and run counts, so it can miss functions
+that appear only in callers.
+
+Compiler and node estimates reuse one time for calls with the same arguments
+across callers. The build cache keeps estimates until the function or a
+callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
 ## Playing worlds
 
@@ -78,15 +85,12 @@ Prefix a directory named in hex with `./` to distinguish it from a seed.
 
 ## Renaming
 
-`rename`, `move` and `change` check every program of the checkout, the old
-text and the new, without machine code. Modules and references come from the
-cache, so only what an edit reaches is checked again. A rename is written if
-the new text checks and [nothing but names](Products/Unnamed.cs) differs: the
-PIR of each function, what passes show, and what a save can read. A move is
-held to the same, wherever its functions now stand. A change alters calls on
-purpose, so it is checked and not compared. Not compared: the words of a
-stop, links and test blocks (they are checked), the machine code, and the
-text outside `.puck`, whose places a rename lists.
+`rename`, `move` and `change` check the programs in scope before and after
+the edit. A [rename or move](Products/Unnamed.cs) must preserve function PIR,
+pass output and save compatibility up to names. This comparison excludes
+stop messages, links, test blocks and machine code. `change` deliberately
+rewrites calls and requires only a successful check. Review references
+outside `.puck` files separately.
 
 ## What the next process finds
 
@@ -97,7 +101,8 @@ compiler identity separates builds. Missing or corrupt entries rebuild.
 
 The [solution build](../../Directory.Solution.targets) also prepares a
 read-only fallback under `ahead/<running compiler identity>` beside the
-compiler. Building one project skips this step.
+compiler. A project build skips this step.
+If preparation fails, the first run builds the missing products.
 
 A [standby process](Products/Standby.cs) can retain [function pieces](../../spec/plan.md#pieces-of-a-function)
 across commands in one checkout and build. A concurrent command runs on

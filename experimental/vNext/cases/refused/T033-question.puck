@@ -1,0 +1,7 @@
+// What is asked goes by its name, also if it is all there is.
+module Named
+export state { n: u32 = 0 }
+export fn cast(own: &State, who: asker in 0..4, size: u32) -> u32 { return size }
+input net: cast
+// says T033 fix
+tick { if net.ask(7) { n = 1 } }

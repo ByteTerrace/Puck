@@ -15,11 +15,11 @@ the next acquire. The handoff can outlast the frame gate.
 
 ## Program slots
 
-Each program owns separate slices for two [frames in flight](../../spec/frame.md#4-the-frame-program).
-Wait for the frame fence before writing its slice.
+Wait for the frame fence before writing its [slice](../../spec/frame.md#4-the-frame-program).
 
 Keep the requested digest, schema and size fixed until the worker answers.
-After `spare_free` the worker fills the spare slot. Publish `ready_slot` before
+The worker clears `spare_free` in [Frames.Area](../node/frames.puck)
+before filling the inactive slot. Publish `ready_slot` before
 `ready`. Return a slot overtaken before first use immediately. After a switch,
 release the previous slot on the third submission of the new scene.
 

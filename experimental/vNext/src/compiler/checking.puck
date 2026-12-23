@@ -17,6 +17,7 @@ import Lists
 import Maps
 import Names
 import Pir
+import Plans
 import Reasons
 import Types
 
@@ -44,6 +45,7 @@ export enum Means: u8 {
   state = 12     /// The type of the module's own state, in [Checking.structs]. It names what lies there, and no value.
   field = 13     /// A field of that state: the member with this number.
   input = 14     /// [Checking.inputs]. Only `tick` and `begin` name one.
+  family = 15    /// Structs with a number of lanes ([Families]).
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -94,6 +96,7 @@ export struct Found {
   range: Bounds.Range = Bounds.Range()
   /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
   is_formula: bool = false
+  plan: u32 = 0          /// Which one in [Plans.Plans.nodes], or 0 for one that nothing can be made of yet.
   // Of an address and of what lies there.
   spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
   offset: u32 = 0
@@ -120,6 +123,8 @@ export struct Want {
   is_alone: bool = false
   /// Whether [type] is that of what stands beside it, and not that of the place.
   is_beside: bool = false
+  /// Whether [kind] is that of the other factor of a product, which says nothing of a fraction beside a whole number.
+  is_factor: bool = false
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
   /// Whether each value around an `else` goes into a place of [kind] by itself, so that one that does not fit takes the
@@ -197,7 +202,11 @@ export struct Struct {
   is_exported: bool = false
   is_positional: bool = false
   is_begun: bool = false  /// Whether somebody works [type] out.
+  lanes: u32 = 0         /// How many lanes it has, if it is one of a family.
 }
+
+/// What the name of a number of lanes stands for, or nothing if [name] is 0.
+export struct Span { name: u32 = 0 lanes: u32 = 0 }
 
 /// What a world gives an instance, from the item [node].
 export struct Input {
@@ -210,6 +219,7 @@ export struct Input {
   shows: u32 = 0           /// For an array of another world, the view of it that may be none, which reading it gives.
   start: u32 = 0           /// That number, as [Types.Part.start] has it.
   value: u32 = nowhere     /// In `tick` and `begin`, the value that is the number or the address.
+  ask: u32 = nowhere       /// The row that waits for the function by which it asks another world.
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
 }
 
@@ -347,6 +357,10 @@ export struct Function {
   version: u32 = nowhere        /// Which one of [Checking.versions] it is.
   is_value: bool = false        /// Whether it gives the value of a constant, which it runs for, and nobody calls it.
   is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
+  asker: u32 = 0                /// 1 more than the parameter that says who asks, or 0 if no world can.
+  is_unwritten: bool = false    /// Whether no source writes it, but [Asks]:
+  asks: u32 = 0                 /// the function by which an input with this record asks,
+  answers: u32 = nowhere        /// or the one that worlds reach for this function.
   is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
 }
 
@@ -534,10 +548,12 @@ export struct Checking {
   lanes: u32                     /// How many there are then,
   lane_kind: Kinds.Kind          /// and of which type each is.
   steady: Lists.List(Steady)     /// What was worked out in front of the lanes, since it is no operator of numbers.
+  laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool
   tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
+  span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   params: Lists.List(Param)
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
@@ -561,6 +577,7 @@ export struct Checking {
   module: Pir.Module
   // Of the function that is checked.
   draft: Draft.Draft
+  plans: Plans.Plans             /// Its formulas.
   learned: Learned.Learned
   locals: Lists.List(Local)
   function: u32                  /// Its number, or [nowhere] while constants are worked out.

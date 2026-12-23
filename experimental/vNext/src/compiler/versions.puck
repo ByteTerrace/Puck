@@ -8,6 +8,7 @@
 /// ones are left while that is found out are the bits of a number, in the order in which the `where` lists them.
 module Versions
 import Checking
+import Families
 import Kinds
 import Lanes
 import Leads
@@ -79,26 +80,13 @@ positional fn is_told(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
     if kind == .Parameters {
       var one = c.first(part)
       while one != nowhere bound nowhere {
-        if is_in(&c, c.part(one, 0), name) { return true }
+        if Families.is_in(&c, c.part(one, 0), name) { return true }
         one = c.after(part, one)
       }
     } else if kind != .Block and kind != .Where and kind != .Depth and kind != .Bound and kind != .Fact {
-      if is_in(&c, part, name) { return true }
+      if Families.is_in(&c, part, name) { return true }
     }
     part = c.after(node, part)
-  }
-  return false
-}
-
-// Whether the type [node] is written with [name], by itself or as in `Tx3` or `u32xN`.
-positional fn is_in(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
-  let whole = c.tree.node(node)
-  for at in whole.first..max(whole.first, whole.end) {
-    let text = c.tree.tokens.text(at)
-    if text == name { return true }
-    for k in 1..min(length(text), 256) {
-      if text[k] == 'x' and (text[0..k] == name or text[k + 1..] == name) { return true }
-    }
   }
   return false
 }
@@ -127,8 +115,8 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
     let sign = c.tree.tokens.text(c.tree.node(first).end)
     if not chooses(&c, part) { c.stop(.chosen_types, part) }
     if sign == ".." or sign == "..=" {
-      low = lanes(&c, first)
-      high = lanes(&c, c.part(part, 1))
+      low = Families.lanes(&c, first)
+      high = Families.lanes(&c, c.part(part, 1))
       if sign == ".." { high = sat(high - 1) }
       if many.lanes != 0 or low < 1 or high > 4 or low > high { c.stop(.chosen_types, part) }
       many.lanes = c.name(word)
@@ -191,11 +179,6 @@ positional fn add(to: &Listed, kind: Kinds.Kind) {
   to.count += 1
 }
 
-positional fn lanes(c: &Checking.Checking, node: u32) -> u32 {
-  let text = if c.kind(node) == .Number then c.word(node, 0) else ""
-  return if length(text) == 1 and text[0] >= '0' and text[0] <= '9' then text[0] - '0' else 9
-}
-
 // The name `f'u32x3` of the version for [kind] and [lanes] of the function [name].
 positional fn called(c: &Checking.Checking, name: u32, kind: Kinds.Kind, lanes: u32) -> u32 {
   let line = stack(Texts.Writer)
@@ -214,11 +197,13 @@ positional fn called(c: &Checking.Checking, name: u32, kind: Kinds.Kind, lanes: 
 /// them.
 export positional fn again(c: &Checking.Checking, at: u32) {
   c.chosen = nowhere
+  c.span = Checking.Span()
   let own = c.functions.get(at) else { return }
   if own.several == nowhere { return }
   let many = c.severals.get(own.several) else { return }
   let it = c.versions.get(own.version) else { return }
   c.chosen = own.version
+  c.span = Checking.Span(name = many.lanes, lanes = it.lanes)
   if many.type != 0 { c.mean(many.type, .kind, Kinds.number(it.kind)) }
 }
 
@@ -226,12 +211,8 @@ export positional fn again(c: &Checking.Checking, at: u32) {
 /// the kind `none`.
 export positional fn vector(c: &Checking.Checking, text: [u8]) -> Pir.Type {
   let own = Lanes.named(text)
-  if own.lanes != 1 or c.chosen == nowhere { return own }
-  let it = c.versions.get(c.chosen) else { return own }
-  let many = c.severals.get((c.functions.get(it.function) else Checking.Function(outside = "")).several) else {
-    return own
-  }
-  let span: [u8] = if many.lanes == 0 then "" else c.names.text(many.lanes)
+  if own.lanes != 1 or (c.chosen == nowhere and c.span.name == 0) { return own }
+  let span: [u8] = if c.span.name == 0 then "" else c.names.text(c.span.name)
   for k in 1..min(length(text), 256) {
     if text[k] != 'x' { continue }
     let rest = text[k + 1..]
@@ -242,7 +223,7 @@ export positional fn vector(c: &Checking.Checking, text: [u8]) -> Pir.Type {
     let is_known = digit >= '2' and digit <= '4'
     let is_own = length(span) != 0 and rest == span
     if not is_known and not is_own { continue }
-    let lanes = if is_own then it.lanes else sat(digit - '0')
+    let lanes = if is_own then c.span.lanes else sat(digit - '0')
     if lanes == 1 { return Pir.single(kind = kind) }
     return if kind.bytes() > 16 or lanes > 4 then own else Pir.vector(kind = kind, lanes = clamp(lanes, 2, 4))
   }

@@ -6,3 +6,4 @@ script ring() {
     wait 2
   }
 }
+begin { ring() }

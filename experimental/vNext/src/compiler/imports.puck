@@ -13,6 +13,7 @@ module Imports
 import Bounds
 import Checking
 import Claims
+import Families
 import Interfaces
 import Kinds
 import Limbs
@@ -103,6 +104,8 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
     let own = types[it] else Known()
     if own.why == .none { c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = own.type))) }
     later(&c, name, .type, own.why)
+    let family = Families.around(&c, name)
+    if family != 0 and c.meaning(family).means == .nothing { c.mean(family, .family, 0) }
   }
   for it in face.functions { function(&c, under(&c, one.module, it.name), it, types) }
   for it in face.generics {
@@ -229,7 +232,8 @@ positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
 
 positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   let kind = kind_of(it.kind)
-  if not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
+  let is_real = kind == .float32 and it.form == .number and it.count == 1
+  if not is_real and not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
     return Known(why = .floats)
   }
   let lanes: u8 = clamp(it.count, 1, 32)
@@ -371,6 +375,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
     is_positional = it.positional,
     effect = effect,
     outside = it.outside,
+    asker = it.asker,
   )
   for k in 0..length(it.takes) {
     let type = (types[it.takes[k]] else Known()).type
@@ -534,9 +539,17 @@ positional fn exact(c: &Checking.Checking, it: Interfaces.Type) -> Checking.Foun
     for byte in digits { value = clamp(value * 10 + (i256(byte) - '0')) }
     return c.number(.none, if is_below then -value else value, Checking.nowhere)
   }
-  let text = unsigned(it.low)
-  if any(for byte in text { byte != '.' and byte != '_' and (byte < '0' or byte > '9') }) { return Checking.Found() }
   let sign = Bounds.exactly(if is_below then -1 else 1)
+  let text = unsigned(it.low)
+  if any(for byte in text { byte != '.' and byte != '_' and (byte < '0' or byte > '9') }) {
+    if it.marks & 2 != 0 or length(digits) + length(it.name) > 78 { return Checking.Found() }
+    let line = stack(Texts.Writer)
+    line.to = c.kept.zeros(80)
+    line.write(digits)
+    line.write("/")
+    line.write(it.name)
+    return Checking.Found(gives = .fraction, fresh = true, digits = c.run(line.written() else ""), range = sign)
+  }
   return Checking.Found(gives = .fraction, fresh = true, digits = c.run(text), range = sign)
 }
 

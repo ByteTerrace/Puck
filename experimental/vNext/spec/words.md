@@ -3,7 +3,7 @@
 ## Messages
 
 Name the operation, object and mismatch on one line without a final period.
-[Cases](../bootstrap/Compiler/Products/Cases.cs) enforce both formatting rules.
+[Cases](../bootstrap/Compiler/Products/Cases.cs) check line breaks and the final period.
 Put evidence in `note` and the next action or choice in `help`. A missing proof
 means “cannot prove”, even when the counterexample looks plausible.
 

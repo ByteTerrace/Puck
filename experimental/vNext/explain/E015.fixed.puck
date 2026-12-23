@@ -5,3 +5,4 @@ script ring() {
   wait 2
   on = false
 }
+begin { ring() }
