@@ -813,7 +813,9 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if kind == .Let or kind == .Var {
     local(&c, node, kind == .Var)
   } else if kind == .Assign {
+    let outer = c.aim
     assign(&c, node)
+    c.aim = outer
   } else if kind == .If {
     nested_if(&c, node) else { c.stop(.deep_statements, node) }
   } else if kind == .Return {
@@ -1157,12 +1159,6 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
-// Whether the assignment [node] is a step, such as `x += 1`, of a place in which something is called.
-positional fn steps_a_call(c: &Checking.Checking, node: u32) -> bool {
-  let to = c.target(node)
-  return to != c.part(node, 0) and any(for at in to..max(to, c.tree.node(to).next) { c.kind(at) == .Invoke })
-}
-
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
   if Afresh.is_one(&c, node) {
@@ -1182,7 +1178,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let own = c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)
     let is_located = own.node == last and own.there.gives != .nothing
     if is_located and lane != nowhere { c.stop(.where_clauses, node) return }
-    let into = if is_located then own.there else Expressions.located(&c, member)
+    let into = if is_located then own.there else Expressions.aimed(&c, member)
     if lane != nowhere and lane >= Lanes.count(&c, into.type) { c.stop(.member_that_there_is, target) return }
     let there = if lane == nowhere then into else Places.lane(&c, into, lane)
     if there.gives != .place or not there.writes { TellNames.cannot_write_place(&c, node, target, there) }
@@ -1209,11 +1205,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       return
     }
     let step = Paces.step(&c, node)
-    let stepped = c.stepped
-    // The value reads the same place, and what is called in it runs once.
-    if steps_a_call(&c, node) { c.stepped = Checking.Stepped(node = c.target(node), there = there) }
     let found = fitted(&c, last, Records.said(&c, there.type))
-    c.stepped = stepped
     c.step = step
     // What is written may have removed members.
     if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
@@ -1416,7 +1408,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     if to.locals.count == 0 {
       let fails = c.fails
       c.fails = true
-      own.there = Expressions.located(&c, c.target(of))
+      own.there = Expressions.aimed(&c, c.target(of))
       c.fails = fails
       own.type = Records.said(&c, own.there.type)
     }

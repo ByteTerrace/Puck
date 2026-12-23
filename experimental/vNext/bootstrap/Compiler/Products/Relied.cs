@@ -40,8 +40,11 @@ public static class Relied {
         var all = relied.ToDictionary(StringComparer.Ordinal);
         foreach (var f in pir.Functions) {
             string[] names = [Cycle.Written(f.Name.Split(FunctionSymbol.Block)[0]), f.Name.Split(FunctionSymbol.Made)[0]];
-            if (names.FirstOrDefault(all.ContainsKey) is not { } name) continue;
-            var facts = new SortedDictionary<string, Digest>(all[name].ToDictionary(r => r.Question, r => r.Answer), StringComparer.Ordinal);
+            // C# has no function that begins the state for tests of other modules.
+            var begins = f.Name == "state'begun";
+            if ((names.FirstOrDefault(all.ContainsKey) ?? (begins ? f.Name : null)) is not { } name) continue;
+            var facts = new SortedDictionary<string, Digest>((all.GetValueOrDefault(name) ?? []).ToDictionary(r => r.Question, r => r.Answer), StringComparer.Ordinal);
+            if (begins) facts.TryAdd($"{pir.Name}.begin", Digest.Zero);
             foreach (var c in Rewrite.All(f.Body).OfType<Call>()) {
                 if (!externals.TryGetValue(c.Callee, out var e) || e.Library is not { } library) continue;
                 var named = e.Symbol.Split(FunctionSymbol.Made)[0];

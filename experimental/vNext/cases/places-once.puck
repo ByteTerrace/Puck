@@ -1,0 +1,86 @@
+// The place that `x[next()] += 1` adds to is worked out once, whatever stands around the sum: the call in it runs once,
+// and a random number is drawn once.
+module PlacesOnce
+random sea
+enum Kind { low high }
+struct Pair { v: u32x4 = u32x4(1) n: i32 in 0..=9 = 0 all: [i32 in 0..=9; 3] = 1 }
+state {
+  x: [u32; 4] = 3 asked: u32 = 0 f: [u32x4; 4] = u32x4(2) p: [Pair; 4] s: [fixed64; 4] = 2 m: u32 = 0 kind: Kind = .low
+}
+fn at(own: &State) -> u32 in 0..4 {
+  own.asked = wrap(own.asked + 1)
+  return own.asked % 4
+}
+fn twice(n: u32, do: fn(k: u32) -> u32) -> u32 { return wrap(do(k = n) + do(k = n)) }
+fn checked(own: &State) { own.x[at(own = &own)] += 1 else { return } }
+fn wrapped(own: &State) { wrap(own.x[at(own = &own)] += 1) }
+fn cut(own: &State) { sat(own.x[at(own = &own)] -= 5) }
+fn doubled(own: &State) { wrap(own.x[at(own = &own)] *= 2) }
+fn written_out(own: &State) { own.x[at(own = &own)] = wrap(own.x[at(own = &own)] * 2) }
+fn lanes(own: &State) { own.f[at(own = &own)] = wrap(own.f[at(own = &own)] + 1) }
+fn lanes_by(own: &State) { wrap(own.f[at(own = &own)] += 1) }
+fn a_lane(own: &State) { wrap(own.f[at(own = &own)].y += 1) }
+fn members(own: &State) { own.p[at(own = &own)].n += 1 else { return } }
+fn all_in(own: &State) {
+  own.p[at(own = &own)].all[at(own = &own) % 3] -= 1 else {
+    own.m = 1
+    return
+  }
+}
+fn fixed(own: &State) { own.s[at(own = &own)] *= 1.5 else { return } }
+fn by_call(own: &State) { sat(own.x[at(own = &own)] += at(own = &own)) }
+fn step(own: &State, k: u32) -> u32 {
+  wrap(own.f[at(own = &own)].x += k)
+  return k
+}
+fn by_block(own: &State) { wrap(own.x[at(own = &own)] += twice(n = 2, do = (k) { step(own = &own, k = k) })) }
+fn by_match(own: &State) {
+  own.x[at(own = &own)] = match own.kind { low { 5 } high { 6 } }
+}
+tick {
+  x[next_random(sea) % 4] += 1 else { return }
+  wrap(x[next_random(sea) % 4] += 1)
+  m = next_random(sea)
+}
+example {
+  let own = stack(State)
+  own.lanes()
+  own.asked == 2
+  own.lanes_by()
+  own.asked == 3 and own.f[3] == u32x4(3)
+  own.a_lane()
+  own.asked == 4 and own.f[0].y == 3 + 0 * own.asked
+  own.members()
+  own.asked == 5 and own.p[1].n == 1
+  own.all_in()
+  own.asked == 7 and own.p[2].all[0] == 0
+  own.all_in()
+  own.asked == 9 and own.m == 0
+  own.fixed()
+  own.asked == 10 and own.s[2] == 3
+  own.by_call()
+  own.asked == 12 and own.x[3] == 3
+  own.by_block()
+  own.asked == 15
+  own.by_match()
+  own.asked == 16 and own.x[0] == 5
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.x[0] + own.x[1] + own.x[2] + own.x[3] == 14
+}
+
+example {
+  let own = stack(State)
+  own.checked()
+  own.asked == 1 and own.x[1] == 4
+  own.wrapped()
+  own.asked == 2 and own.x[2] == 4
+  own.cut()
+  own.asked == 3 and own.x[3] == 0
+  own.doubled()
+  own.asked == 4 and own.x[0] == 6
+  own.written_out()
+  own.asked == 6
+}
