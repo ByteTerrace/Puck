@@ -73,7 +73,7 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   }
   let takes_work = takes_steps(one) or takes_steps(two)
   if a.seen.length.gives == .number and b.seen.length.gives == .number {
-    var found = Operators.held(&c, shows(&c, &a, &b, node))
+    var found = Operators.held(&c, shows(&c, &a, &b, false, node))
     if takes_work { found.ease = .asked }
     return found
   }
