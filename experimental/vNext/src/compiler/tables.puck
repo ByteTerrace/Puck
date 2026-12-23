@@ -195,6 +195,22 @@ export positional fn lines(c: &Checking.Checking, name: u32, value: u32, across:
   return table
 }
 
+/// A flattened table cannot exceed [most]. Finish the row index before evaluating the column index.
+export positional fn start_of(c: &Checking.Checking, row: Checking.Found, width: u32) -> Checking.Found {
+  let a = Operators.turn(&c, row, .u32)
+  let base = Operators.Made(op = .multiply, range = Bounds.result(.multiply, c.range(a), Bounds.exactly(width)))
+  if a.gives == .number { return c.number(.u32, base.range.low, c.draft.here()) }
+  return Operators.work(&c, base, a, c.number(.u32, width, c.draft.here()))
+}
+
+/// Both indices have been checked against their own dimension.
+export positional fn cell(c: &Checking.Checking, start: Checking.Found, col: Checking.Found) -> Checking.Found {
+  let b = Operators.turn(&c, col, .u32)
+  let sum = Operators.Made(op = .add, range = Bounds.result(.add, c.range(start), c.range(b)))
+  if start.gives == .number and b.gives == .number { return c.number(.u32, sum.range.low, c.draft.here()) }
+  return Operators.work(&c, sum, start, b)
+}
+
 /// Number of bytes per row, or zero if the table has one index.
 export positional fn across(c: &Checking.Checking, table: u32) -> u32 {
   return (c.tables.get(wrap(table - 1)) else Checking.Table()).across

@@ -1,0 +1,4 @@
+module Rows
+const names: [[u8; 3]; 2] = ["CAT", "DOG"]
+// says R005 placeholder
+fn letter(y: u32 in 0..=2) -> u8 { return names[y][0] }
