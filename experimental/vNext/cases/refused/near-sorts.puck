@@ -1,0 +1,42 @@
+// Values that do not go into their place. Each module is a program of its own, and has to be refused.
+module Sorts1
+// says T040
+fn f(a: u32) -> u32 where N in 2..=4 { return a }
+module Sorts2
+// says T040
+fn f(a: T) -> u32 where T in unsigned, N in 2..=4 { return 1 }
+module Sorts3
+// says T040
+fn f(a: u32xN) -> u32 where T in unsigned, N in 2..=4 { return 1 }
+module Sorts4
+// says T040
+fn f(a: u32 in 0..=bits(T)) -> u32 where T in unsigned { return a }
+module Sorts5
+// says T040
+fn f(a: u32) -> u32 where T in unsigned { let b: T = 1 return a }
+raw module Sorts6
+// says T040
+export fn f(a: T) -> T where T in any { return a }
+raw module Sorts7
+// says T040
+export fn f(a: u32xN) -> u32 where N in 2..=4 { return 1 }
+module Sorts8
+// says T040
+fn f(a: unit(T)xN) -> u32 where T in unsigned, N in 2..=4 { return 1 }
+module Sorts9
+// says T040
+fn f(a: Mx3) -> u32 where T in unsigned { return 1 }
+module Sorts10
+// says N001
+fn f(a: T) -> T where T in unsigned { return b }
+module Sorts11
+fn f(a: T) -> T where T in any { return b }
+module Sorts12
+// says T040
+fn f(a: u32) -> unsigned(T) where T in i32, u32 { return 1 }
+module Sorts13
+// says T040
+fn f(a: T, b: T) -> T where T in u32, u32 { return a }
+module Sorts14
+// says T040
+fn f(a: u32) -> u32 where T in u32 { return a }

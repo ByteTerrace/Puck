@@ -42,6 +42,7 @@ public sealed partial class Checker {
             return own || doors.Has(of) && interfaces?.ContainsKey(of) != true && !doors.Keeps(of) ? UnknownValue
                 : Bad("X002", first.Span, new($"Cannot construct state for `{of}` in an example") { Note = doors.Keeps(of) ? $"`{of}` keeps its implementation behind an interface." : $"`{of}` has no available initialization code." }, Stand(s.Span, "0"));
         }
+        if (!own) Noted(first.Token(TokenKind.Name)!.Value.Span, of, "State", null, Uses.Types);
         if (from.State.Size > 1 << 20) {
             return Bad("R008", first.Span, new($"State size ({from.State.Size} bytes) exceeds the 1048576-byte stack buffer limit") { Help = "Reduce the module's state size to initialize it in an example." }, Stand(s.Span, "0"));
         }

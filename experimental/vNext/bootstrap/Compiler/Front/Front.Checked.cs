@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 public static unsafe partial class Front {
     /// <summary><c>Front.Checked</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks, Signatures; }
+    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks, Signatures, Names; }
     /// <summary><c>Checking.Shown</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Shown { public Tree.View Module, Interface; }
@@ -19,10 +19,11 @@ public static unsafe partial class Front {
     /// of those that declare a type in these, and <paramref name="lend"/> gives the text of a module with the functions of others that the constants take, and with all that these call.
     /// `Marks` has for each step, in the order of the text, where in the source the statement begins that it was written for.
     /// <paramref name="interfaces"/> are those that the module can implement.
+    /// <paramref name="names"/> gets what the names in the source stand for, but not those in comments.
     /// With <paramref name="tests"/> the text has a function for each `example`, `property` and `workload` too.
     /// With <paramref name="signatures"/> it also writes the signatures of private functions and tests in interface form.
     /// </summary>
-    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout, int[] Marks, byte[] Signatures) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null, IEnumerable<DeclaredInterface>? interfaces = null, bool signatures = false) {
+    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout, int[] Marks, byte[] Signatures) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null, IEnumerable<DeclaredInterface>? interfaces = null, bool signatures = false, List<Reference>? names = null) {
         if (Entered("check") == 0) throw Older("checker.puck");
         var pins = new List<GCHandle>();
         Tree.View Pinned(byte[] bytes) {
@@ -41,7 +42,7 @@ public static unsafe partial class Front {
             try {
                 fixed (byte* code = lent)
                 fixed (Shown* first = others)
-                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, byte, byte, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (byte)(tests ? 1 : 0), (byte)(signatures ? 1 : 0));
+                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, byte, byte, byte, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (byte)(tests ? 1 : 0), (byte)(signatures ? 1 : 0), (byte)(names is null ? 0 : 1));
             } catch (Exception e) { wrong = e; }
         }, (int)X64.Linker.ForeignStack);
         walk.Start();
@@ -55,11 +56,18 @@ public static unsafe partial class Front {
         var asks = Encoding.UTF8.GetString(to.Asks.Of<byte>());
         var again = asks.Length > 0 && lent is null;
         try {
+            if (!again) names?.AddRange(Named(tree, Encoding.UTF8.GetString(to.Names.Of<byte>())));
             if (!again && said is not null) tree.Tell(said, to.Mistakes, to.Edits, to.Words);
         } finally {
             Close(all);
         }
-        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), tests, said, interfaces, signatures);
+        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), tests, said, interfaces, signatures, names);
         return answer;
     }
+
+    /// <summary>Reads the lines of <c>References.write</c>.</summary>
+    static IEnumerable<Reference> Named(Tree tree, string lines) => Checker.Owned(tree.Root.All(SyntaxKind.Module).First(), lines.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(f => {
+        int At(string at) => tree.At(int.Parse(at));
+        return new Reference("", f[3], f[3] == "local" ? $"{At(f[4])}" : f[4], f[5].Length > 0 ? f[5] : null, (Uses)(byte.Parse(f[2]) - 1), new(At(f[0]), At(f[1])));
+    }));
 }

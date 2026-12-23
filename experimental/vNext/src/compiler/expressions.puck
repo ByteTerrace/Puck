@@ -59,6 +59,7 @@ import Payloads
 import Queries
 import Quotes
 import Reasons
+import References
 import Rounds
 import Scripts
 import Tables
@@ -279,7 +280,10 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     while k > 0 bound nowhere {
       k -= 1
       let one = c.loop_counts.get(k) else { break }
-      if one.name == target { return c.number(.u32, one.value, after) }
+      if one.name == target {
+        c.note(node, Checking.Meaning(means = .local))
+        return c.number(.u32, one.value, after)
+      }
     }
   }
   let what = c.meant(node)
@@ -2235,9 +2239,13 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
         else never(&c, .as_many_values_as_it_takes, node)
   }
   if not is_name and c.kind(callee) != .Select { return never(&c, .calls_of_other_things, node) }
-  if c.is_query(node) { return query(&c, c.built_in(node), argument(&c, node, 0), node) }
+  if c.is_query(node) {
+    c.note(callee, Checking.Meaning(means = .built_in))
+    return query(&c, c.built_in(node), argument(&c, node, 0), node)
+  }
   let text = c.word(callee, 0)
   let what = if is_name then c.called(c.name(text)) else c.meant(callee)
+  if is_name { c.note(callee, what) }
   if what.means == .function {
     let version = floated(&c, what.at, nowhere, want, node)
     return if c.goes_on() then call(&c, version, nowhere, want, node) else Checking.Found()
@@ -2302,6 +2310,7 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   let there = located_for(&c, script, Checking.Want(is_base = true))
   if there.gives != .place { in_copy(&c, script, own, starts, node) }
   if not c.goes_on() { return Checking.Found() }
+  if starts or c.kind(script) == .Name { References.called(&c, References.last(&c, script), "", name) }
   Scripts.set(&c, there, starts, held)
   c.kept.push(&c.sets, Checking.Set(by = c.function, script = Scripts.numbered(&c, name), node = node))
   return Checking.Found()
@@ -2809,6 +2818,7 @@ export positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
 positional fn filling(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
   let all = c.part(node, 1)
   let own = Enums.find(&c, type, name) else Types.Part()
+  References.member(&c, References.last(&c, c.first(node)), type, name)
   if own.type == 0 { return never(&c, .variant_that_holds_a_value, node) }
   if c.count(all) == 0 and own.begins != 0 {
     return Payloads.filled(&c, type, own, Records.begun(&c, Types.Part(type = own.type, start = own.start)))
@@ -2971,6 +2981,7 @@ positional fn address(c: &Checking.Checking, first: u32, node: u32) -> Checking.
   if c.kind(first) == .Name {
     let what = c.meaning(c.name(c.word(first, 0)))
     if what.means == .nothing and c.word(first, 0) == Hosts.digest_name { return Hosts.digest(&c, node) }
+    if what.means == .function or what.means == .cell { c.note(first, what) }
     if what.means == .function { return Addresses.of_function(&c, what.at, node) }
     if what.means == .cell { return Raws.cell(&c, what.at) }
   }
@@ -3632,6 +3643,11 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
     }
     return TellNames.not_value_function(&c, node, callee, own, type)
   }
+  let taken = c.row(takes).is
+  let lends = not Leads.is_owner(&c, own)
+      and (if taken.form == .reference then Records.may_change(&c, takes)
+          else taken.form == .view and taken.marks & .writes != .none)
+  if length(c.notes) != 0 { References.led(&c, callee, type, lends) }
   return call(&c, at, x, want, node)
 }
 
@@ -3643,6 +3659,7 @@ export positional fn changed(c: &Checking.Checking, node: u32, is_told: bool) ->
   let at = located(&c, c.part(c.part(node, 0), 0))
   if not c.goes_on() { return at }
   if at.gives != .place { return never(&c, .populations, node) }
+  References.turn(&c, c.part(c.part(node, 0), 0), .writes)
   if not at.writes { return TellNames.cannot_change_population(&c, node) }
   let all = c.part(node, 1)
   if c.count(all) != (if does == .clear then 0 else 1) { return never(&c, .calls_with_other_arguments, node) }
@@ -3961,6 +3978,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
       if with != 0 and Opens.is_flagged(&c, param.type.type, type.type) { return never(&c, .optional_views, one) }
       if Handed.is_one(&c, type.type) {
+        if c.kind(value) == .Name { c.note(value, c.meant(value)) }
         c.kept.push(&c.gives_over, Checking.Give(node = value, type = type.type, nth = nth))
         continue
       }
@@ -4157,6 +4175,7 @@ positional fn hosted(c: &Checking.Checking, callee: u32, node: u32) -> Checking.
   let at = Hosts.entry(Records.selected(&c, callee)) else { return TellNames.missing_host_entry(&c, callee, node) }
   if Hosts.is_fixed(at) and not c.reaches_os { return TellEffects.host(&c, node) }
   if c.count(all) != Hosts.count(at) { return never(&c, .calls_with_other_arguments, node) }
+  References.called(&c, References.last(&c, callee), "host", Records.selected(&c, callee))
   let from = c.args.count
   let outer = c.cuts
   c.cuts = false
@@ -4181,6 +4200,7 @@ positional fn hosted(c: &Checking.Checking, callee: u32, node: u32) -> Checking.
 positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
   let own = c.functions.get(c.function) else { return Checking.Found() }
   let type = Leads.given(&c, callee)
+  c.note(callee, c.meant(callee))
   let takes = Handed.takes(&c, type)
   let all = c.part(node, 1)
   if c.count(all) != length(takes) { return never(&c, .calls_with_other_arguments, node) }
@@ -4419,6 +4439,7 @@ positional fn snapshot(
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when, false, call)
       if not c.goes_on() { return Checking.Found() }
+      References.member(&c, References.last(&c, node), base.type, Records.selected(&c, node))
       if base.gives == .sampled { return SnapshotReads.inside(&c, base, node) }
       if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }
       return never(&c, .snapshot_type, node)
@@ -4458,9 +4479,11 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if table != 0 {
     // Of an element all is read, but what shows something is read alone.
     let own = Records.member(&c, Tables.whole(&c, table).type.type, name) else Records.Member()
+    References.member(&c, References.last(&c, node), Tables.whole(&c, table).type.type, name)
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, base, own, .direct) }
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
+  References.member(&c, References.last(&c, node), found.type, name)
   if found.gives == .sampled { return SnapshotReads.taken(&c, SnapshotReads.inside(&c, found, node), node) }
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
   if found.gives == .place and Peopled.is_one(&c, found.type) {
@@ -5464,7 +5487,9 @@ positional fn asking_type(c: &Checking.Checking, node: u32) -> u32 {
   let kind = c.kind(node)
   if kind != .Name and kind != .Select and kind != .NamedType { return 0 }
   if c.meant(node).means != .function and not Asks.is_script(&c, node) { return 0 }
-  return Asks.named(&c, node)
+  let type = Asks.named(&c, node)
+  if type != 0 { References.asked(&c, node, type) }
+  return type
 }
 
 // `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.
@@ -5508,7 +5533,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   }
   if c.meant(first).means == .state and c.kind(first) == .Name { return begun_state(&c, node) }
   let from = c.draft.here()
-  var type = max(asking_type(&c, first), type_in(&c, first) else 0)
+  let written = type_in(&c, first) else 0
+  var type = max(asking_type(&c, first), written)
   let is_type = type != 0
   let constructed = initial_type(&c, first)
   if constructed != 0 { type = constructed }
@@ -5866,7 +5892,11 @@ positional fn constant_run(
 positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let count = c.count(node)
   let is_list = c.kind(node) == .List and count > 0 and c.row(to.type).is.form == .view
-  if not is_list or c.function == nowhere { return fitted(&c, node, to) }
+  if not is_list or c.function == nowhere {
+    let found = fitted(&c, node, to)
+    if c.row(to.type).is.form == .view and c.row(to.type).is.marks & .writes != .none { References.written(&c, node) }
+    return found
+  }
   let want = c.row(to.type).is
   if want.marks & .writes != .none { return TellTypes.mutable_list(&c, node) }
   if c.kind(c.first(node)) == .For { return TellTypes.comprehension(&c, node) }

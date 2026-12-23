@@ -292,6 +292,7 @@ public sealed partial class Checker {
 
     Expr Expression(Syntax s, Ty? want) {
         if (shownAs.Count > 0 && s.Kind is SyntaxKind.Select or SyntaxKind.Element && RootOf(s) is { Kind: SyntaxKind.Name } of && Find(of.Text) is { } taken && shownAs.TryGetValue(taken, out var from)) {
+            Local(taken, of.Span);
             // `d.swim.ticks_left` of what `if let d = shown(ducks[n])` found.
             if (s is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Select } script] } && s.Token(TokenKind.Name) is { } asks && s.TextOf(asks) is "ticks_left" or "running" && NamesScript(script)) {
                 return Sample(s, script, from) is { } stands && ScriptSymbol.Is(stands.Type) ? ScriptShown(s, s, stands, s.TextOf(asks)) : UnknownValue;
@@ -882,7 +883,8 @@ public sealed partial class Checker {
                     }, Stand(s.Span, "0"));
         }
         if (where == Where.Constant && counting?.Of(name) is { } now) {
-            return Constant(Ty.U32, now);
+            Noted(s.Span, "local", $"{now.At.Start}", name, Uses.Reads);
+            return Constant(Ty.U32, now.Now);
         }
         if (Find(name) is { } v) {
             return stands.TryGetValue(v, out var stood) ? Stood(s, v, stood) : ReadOf(v, s.Span);
@@ -974,6 +976,7 @@ public sealed partial class Checker {
             }, Stand(span, "0"));
         }
         if (shownAs.TryGetValue(v, out var place)) {
+            Local(v, span);
             return ShownAt(span, span, place);
         }
         if (v.Type is Ty.View { One: true, Element: var one, Writes: var writes }) {
@@ -981,7 +984,8 @@ public sealed partial class Checker {
         }
         // In `migrate` a population has the members that were carried over already, and gives names only by itself.
         if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span || where == Where.Migrate && v.Type.IsPeopled)) {
-            Noted(span, "", "state", v.Name, Uses.Reads);
+            var script = ScriptSymbol.Is(v.Type);
+            Noted(span, "", script ? v.Name : "state", script ? null : v.Name, Uses.Reads);
             return Through(v.Type, new StateAddress(v), writing != span && where != Where.Migrate);
         }
         if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick || v.Kind == VariableKind.Number && where is not (Where.Tick or Where.Shader)) {
@@ -997,7 +1001,8 @@ public sealed partial class Checker {
             }
         }
         if (v.Kind is VariableKind.State or VariableKind.Input) {
-            Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
+            var field = v.Kind == VariableKind.State && !ScriptSymbol.Is(v.Type);
+            Noted(span, "", field ? "state" : v.Name, field ? v.Name : null, Uses.Reads);
         }
         if (v.Kind == VariableKind.Input && v.Type.InPlace) {
             return Through(v.Type, new Read(new Place(v, 0, 1, -1, Ty.Ptr)), true);
