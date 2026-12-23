@@ -337,7 +337,9 @@ export positional fn whole(
   if Numbers.is_bare(a) or a.kind.is_integer() {
     return TellTypes.fractional_argument(&c, node, a.gives != .fraction)
   }
-  return Fixed.whole(&c, op, a, if want.kind.is_integer() then want.kind else .i64, want.mode, node)
+  // The other side of a comparison is not a destination. Swapping the sides must not change where sat stops.
+  let kind = if want.kind.is_integer() and not want.is_beside then want.kind else .i64
+  return Fixed.whole(&c, op, a, kind, want.mode, node)
 }
 
 /// What is asked of a word that [of] takes. Without a type of its own a number has that of its place, if that is one of

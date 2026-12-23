@@ -1,0 +1,6 @@
+module BesideRounded
+// says T050
+fn f(a: i32, x: fixed64) -> bool { return wrap(a + a) < sat(round(x)) }
+module BesideTruncated
+// says T050
+fn f(n: i256, limit: u32) -> bool { return limit < wrap(u16(n)) }

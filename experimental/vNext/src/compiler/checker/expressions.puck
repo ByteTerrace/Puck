@@ -2694,7 +2694,7 @@ positional fn native(
       return SnapshotReads.taken(&c, found, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
-    wrap { return lost(wrapped(&c, first, .none, want, true, node)) }
+    wrap { return lost(&c, wrapped(&c, first, .none, want, true, node)) }
     sat { return saturated(&c, first, want, node) }
     extreme {
       let count = c.count(c.part(node, 1))
@@ -3202,10 +3202,18 @@ positional fn written(c: &Checking.Checking, found: Checking.Found) -> Checking.
 }
 
 // What a `wrap` gave: nobody asks here how much of a number that is known was lost.
-positional fn lost(found: Checking.Found) -> Checking.Found {
-  var own = found
-  own.is_cut = found.gives == .number
-  return own
+positional fn lost(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  // A narrowing conversion is a wrap step too. A plain cast proved to fit uses the same step.
+  if found.gives == .value and found.fresh and found.kind.is_integer() {
+    let code = &c.draft.code
+    let maker = code.maker(found.value)
+    if code.step(maker).op == .wrap {
+      let value = code.read_at(maker, 0)
+      let fits = Bounds.takes(found.kind, code.type(value).kind, c.draft.known(value).range)
+      return Natives.marked(&c, found, not fits)
+    }
+  }
+  return Natives.marked(&c, found, found.gives == .number)
 }
 
 // What `Kind(...)` gives for the enum [type]: the variant that a number names, or what is one already.
