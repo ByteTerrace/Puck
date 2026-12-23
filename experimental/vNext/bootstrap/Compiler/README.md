@@ -50,8 +50,8 @@ parser, world declarations and checker use [Said.Book](../../src/compiler/said.p
 An ordinary check stops at the first fault of an item. Only a failed item
 is checked again to write messages while its names and proofs are available.
 A trial that is abandoned withdraws its messages too. Keep the words and
-edits together by subject, as in [TellRanges](../../src/compiler/tell_ranges.puck).
-Leave gaps in the checker in [Reasons](../../src/compiler/reasons.puck).
+edits together by subject, as in [TellRanges](../../src/compiler/checker/tell_ranges.puck).
+Leave gaps in the checker in [Reasons](../../src/compiler/checker/reasons.puck).
 
 [Files](../../src/compiler/files.puck) owns one arena per source. A second
 arena holds scratch data only until the call returns. Preorder makes each subtree a

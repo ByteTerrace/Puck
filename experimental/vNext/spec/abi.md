@@ -150,7 +150,7 @@ off        field
 ```
 
 Hash the [entries](../bootstrap/Formats/Abi.cs) below as ASCII including
-the final LF. The [checker](../src/compiler/hosts.puck) and
+the final LF. The [checker](../src/compiler/checker/hosts.puck) and
 [stub](../src/stub/host.puck) use this order. Before calling even `log`,
 compare the digest to `host_interface_hash`. Return 5 on mismatch (`ABI01`).
 

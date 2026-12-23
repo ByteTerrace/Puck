@@ -4,7 +4,7 @@ Work in [Puck vNext](experimental/vNext/README.md). We are writing the engine in
 The C# engine in `src/`, its [manuals](docs/README.md) and its skills are prior art for ports.
 Their instructions do not apply to vNext.
 
-The [checker in Puck](experimental/vNext/src/compiler/) is replacing the
+The [checker in Puck](experimental/vNext/src/compiler/checker/) is replacing the
 [C# checker](experimental/vNext/bootstrap/Compiler/Front/). **The language is frozen until that replacement is complete.**
 
 ## Start here

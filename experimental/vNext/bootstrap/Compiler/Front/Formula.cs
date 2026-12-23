@@ -133,7 +133,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     /// </summary>
     int Known { get; init; }
 
-    /// <summary>What <paramref name="op"/> makes of <paramref name="parts"/>, with the step and the bounds that <c>src/compiler/formulas.puck</c> finds for it.</summary>
+    /// <summary>What <paramref name="op"/> makes of <paramref name="parts"/>, with the step and the bounds that <c>src/compiler/checker/formulas.puck</c> finds for it.</summary>
     static Formula Made(Form op, Expr? leaf, params Formula[] parts) {
         var (unit, bounds, known) = Front.Finished(new(op, default, default, leaf, parts));
         return new(op, unit, bounds, leaf, parts) { Known = known };

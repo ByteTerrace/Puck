@@ -13,7 +13,7 @@ public static class ExplainLaws {
         var named = Directory.EnumerateFiles(compiler, "*.cs", SearchOption.AllDirectories)
             .Where(f => Path.GetRelativePath(compiler, f).Split(Path.DirectorySeparatorChar)[0] is not ("bin" or "obj") && Path.GetFileName(f) != "Explain.Codes.cs")
             .SelectMany(f => Regex.Matches(File.ReadAllText(f), "\"([A-Z][0-9]{3})\"").Select(m => m.Groups[1].Value))
-            .Concat(Directory.EnumerateFiles(Path.Combine(Paths.Root, "src", "compiler"), "*.puck").SelectMany(f => Regex.Matches(File.ReadAllText(f), "\\.([A-Z][0-9]{3})\\b").Select(m => m.Groups[1].Value)))
+            .Concat(Directory.EnumerateFiles(Path.Combine(Paths.Root, "src", "compiler"), "*.puck", SearchOption.AllDirectories).SelectMany(f => Regex.Matches(File.ReadAllText(f), "\\.([A-Z][0-9]{3})\\b").Select(m => m.Groups[1].Value)))
             .ToHashSet(StringComparer.Ordinal);
         var codes = Explain.All.Select(e => e.Code).ToList();
         foreach (var group in Explain.All.GroupBy(e => e.Code)) {
