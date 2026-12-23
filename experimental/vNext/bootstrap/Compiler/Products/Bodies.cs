@@ -30,7 +30,7 @@ public static class Bodies {
         public bool Unknowing { get; set; }
     }
 
-    static string[] Uses(Function f) => Own.Of(f).Uses;
+    internal static string[] Uses(Function f) => Own.Of(f).Uses;
 
     /// <summary>Computes the content digest of every function in <paramref name="m"/>.</summary>
     /// <param name="elsewhere">Returns the digest of an imported function, or null to fall back to its name and signature.</param>

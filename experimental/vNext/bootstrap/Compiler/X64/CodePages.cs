@@ -4,9 +4,10 @@ namespace Puck.Compiler.X64;
 
 /// <summary>Whole pages from the operating system, for machine code that this process runs.</summary>
 public static partial class CodePages {
-    public static nint Allocate(nuint size) {
-        var p = OperatingSystem.IsWindows() ? VirtualAlloc(0, size, 0x3000, 0x04) : mmap(0, size, 3, 0x22, -1, 0);
-        return p != 0 && p != -1 ? p : throw new InvalidOperationException("failed to allocate memory for native code");
+    /// <param name="at">Where they have to lie, or 0 for wherever the system puts them.</param>
+    public static nint Allocate(nuint size, nint at = 0) {
+        var p = OperatingSystem.IsWindows() ? VirtualAlloc(at, size, 0x3000, 0x04) : mmap(at, size, 3, at == 0 ? 0x22 : 0x100022, -1, 0);
+        return p != 0 && p != -1 && (at == 0 || p == at) ? p : throw new InvalidOperationException("failed to allocate memory for native code");
     }
 
     /// <summary>Makes pages readable alone, or readable and <paramref name="executable"/>.</summary>
