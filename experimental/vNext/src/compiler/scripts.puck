@@ -9,6 +9,7 @@ module Scripts
 import Bounds
 import Checking
 import Leads
+import Lists
 import Operators
 import Payloads
 import Pir
@@ -72,13 +73,19 @@ positional fn is_own(c: &Checking.Checking, node: u32) -> bool {
 export positional fn place(c: &Checking.Checking) {
   if c.scripts.count == 0 { return }
   let state = c.child(c.child(0, .Module), .State)
-  if state == nowhere {
-    c.stop(.what_scripts_go_on_in, 0)
-    let _ = c.is_done(0, false)
-    return
-  }
   var fields: u32 = 0
-  var one = c.first(state)
+  // Without a `state` the module has one of its scripts alone.
+  if state == nowhere {
+    let own = Checking.Struct(name = c.name("State"), node = (c.scripts.get(0) else Checking.Script()).node)
+    if c.is_unsaid(own.name) {
+      c.mean(own.name, .state, c.kept.put(&c.structs, own))
+    } else {
+      c.stop(.name_of_its_own, own.node)
+      let _ = c.is_done(0, false)
+      return
+    }
+  }
+  var one = if state == nowhere then nowhere else c.first(state)
   while one != nowhere bound nowhere {
     if c.kind(one) == .Field { wrap(fields += 1) }
     one = c.after(state, one)
@@ -93,6 +100,31 @@ export positional fn place(c: &Checking.Checking) {
   let own = Checking.Function(name = c.name("tick"), node = node, effect = .sim, outside = "", makes = .tick)
   c.kept.push(&c.functions, own)
   c.miss(own.name, .function, .test_that_calls_it)
+}
+
+/// Refuses a script that starts or stops itself, also through functions: its next `wait` would write another place over
+/// that. All calls are known.
+export positional fn selves(c: &Checking.Checking) {
+  let is_seen: &[bool] = c.kept.zeros(c.functions.count)
+  let way = stack(Lists.List(u32))
+  for k in 0..c.scripts.count {
+    let own = c.scripts.get(k) else { break }
+    for nth in 0..length(is_seen) { is_seen[nth] = false }
+    way.clear()
+    c.kept.push(&way, own.function)
+    while way.count > 0 and c.goes_on() bound nowhere {
+      let by = way.pop() else { break }
+      if (is_seen[by] else true) { continue }
+      is_seen[by] = true else { continue }
+      for one in c.sets.used() {
+        if one.by == by and one.script == k { c.stop(.script_that_leaves_itself_alone, one.node) }
+      }
+      for called in c.calls_of((c.functions.get(by) else Checking.Function(outside = "")).calls) {
+        c.kept.push(&way, called)
+      }
+    }
+    let _ = c.is_done(own.name, false)
+  }
 }
 
 /// Adds the input with the ticks of a second, if a script waits for seconds. It is a number like others.
@@ -330,7 +362,9 @@ export positional fn clock(c: &Checking.Checking) -> Checking.Found {
 export positional fn asked(c: &Checking.Checking, there: Checking.Found, name: [u8], node: u32) -> Checking.Found {
   if name == "running" { return is_running(&c, there) }
   if name == answer {
-    let last = Places.member(&c, there, answer)
+    var last = Places.member(&c, there, answer)
+    // Only what the script returns is written there.
+    last.writes = false
     if last.gives == .place { return last }
   }
   if name != "ticks_left" { c.stop(.member_that_there_is, node) }
