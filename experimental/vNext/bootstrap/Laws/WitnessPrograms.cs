@@ -128,6 +128,9 @@ sealed class WitnessPrograms {
             throw new RangeWitness.Stopped("steps");
         } catch (Refusal e) when (e.Code == "fault") {
             throw new RangeWitness.Stopped("a fault");
+        } catch (ArgumentOutOfRangeException) {
+            // The map has every address of a buffer, and none of them is as low as those that reach the memory without it.
+            throw new RangeWitness.Uncovered("an address that no buffer gave");
         } catch (NotSupportedException e) {
             throw new RangeWitness.Uncovered(e.Message);
         }

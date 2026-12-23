@@ -157,8 +157,23 @@ export positional fn said(a: Checking.Found) -> Kinds.Kind { return if a.said ==
 /// there.
 export positional fn meets(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) {
   if not c.weighs and width(kind) > width(said(a)) and is_cut(&c, a, kind) {
-    TellTypes.widen(&c, c.width_node, said(a), kind)
+    TellTypes.widen(&c, if c.width_node == nowhere then narrowing(&c) else c.width_node, said(a), kind)
   }
+}
+
+// The last operation up to the end of the statement at hand that keeps to the type of its operands, or [nowhere].
+positional fn narrowing(c: &Checking.Checking) -> u32 {
+  if not c.telling { return nowhere }
+  let own = c.functions.get(c.function) else { return nowhere }
+  let here = c.draft.standing()
+  let end = c.tree.node(if here == 0 then own.node else here).next
+  var last = nowhere
+  for at in own.node..max(own.node, end) {
+    let kind = c.kind(at)
+    let is_call = kind == .Invoke and (c.built_in(at).does == .wrap or c.built_in(at).does == .sat)
+    if is_call or (kind == .Unary and c.word(at, 0) == "~") or (kind == .Binary and c.own(at) == "<<") { last = at }
+  }
+  return last
 }
 
 /// Two numbers of one type.

@@ -290,7 +290,7 @@ static partial class Planting {
         if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Tests: not null } product) return null;
         var home = new Made(start, product.Name);
         // Only shaders call the overload of a function that takes float32.
-        var functions = product.Inside.Syntax.All(SyntaxKind.Function).Concat(product.Inside.Syntax.All(SyntaxKind.Constant))
+        var functions = product.Syntax.All(SyntaxKind.Function).Concat(product.Syntax.All(SyntaxKind.Constant))
             .Where(f => f.Declared is { } name && !Reach.Shades(f) && !home.Helpers.Contains(f.TextOf(name)) && (only is null || f.TextOf(name) == only)).ToList();
         var cases = functions.SelectMany(f => Places(f).SelectMany((p, n) => p.Select(m => new Case(f, m, n)))).ToList();
 

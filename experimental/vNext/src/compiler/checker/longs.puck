@@ -138,7 +138,7 @@ export positional fn sum(
   write_ends(&c, x, &one)
   write_ends(&c, y, &two)
   if not make(op, &one, &two, &ends) {
-    c.stop(.more_than_256_bits, node)
+    TellMath.too_long(&c, node)
     return Checking.Found()
   }
   if op == .multiply and x.value == y.value { ends.low = 0 }

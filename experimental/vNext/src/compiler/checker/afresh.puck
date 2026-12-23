@@ -31,6 +31,7 @@ import Orders
 import Peopled
 import Pir
 import Places
+import TellDeclared
 import TellNames
 import Plays
 import Records
@@ -97,6 +98,7 @@ export positional fn prepare(c: &Checking.Checking) -> u32 {
     let begins = Plays.begins(&c) and not calls_begin(&c, test.node)
     let made = if begins then add(&c, "state'begun", .begun) else add(&c, "state'kept", .kept)
     if let own = &c.tests.items[k] { own.begins = made }
+    if not begins { left_out(&c, test.node) }
   }
   return first
 }
@@ -139,6 +141,21 @@ positional fn calls_begin(c: &Checking.Checking, node: u32) -> bool {
   return any(for at in node..max(node, c.tree.node(node).next) {
     c.kind(at) == .Invoke and c.kind(c.part(at, 0)) == .Name and c.word(at, 0) == "begin"
   })
+}
+
+// Remarks on `stack(State)` in the test [node] where the `begin` of the module needs the state of another one.
+positional fn left_out(c: &Checking.Checking, node: u32) {
+  let begin = c.child(c.child(0, .Module), .Begin)
+  if begin == nowhere or calls_begin(&c, node) { return }
+  for one in c.inputs.used() {
+    if not one.is_owner or not Checking.reads(&c, begin, one.name) { continue }
+    for at in node..max(node, c.tree.node(node).next) {
+      if c.kind(at) != .Invoke or c.word(at, 0) != "stack" { continue }
+      let of = c.part(c.part(c.part(at, 1), 0), 0)
+      if of != nowhere and c.word(of, 0) == "State" { TellDeclared.begin_left_out(&c, at, c.names.text(one.name)) return }
+    }
+    return
+  }
 }
 
 // ---- The functions

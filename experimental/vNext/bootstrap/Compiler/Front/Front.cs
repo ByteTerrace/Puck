@@ -464,7 +464,7 @@ public static unsafe partial class Front {
         shelf?.Write();
         var first = made.Modules["Front"].Pir!;
         // All that front.puck exports, and not what this compiler calls of it: so a compiler from before a function was added there makes a seed that has it.
-        string[] entries = [.. made.Modules["Front"].Inside.Syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null).Select(f => f.TextOf(f.Declared!.Value))];
+        string[] entries = [.. made.Modules["Front"].Syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null).Select(f => f.TextOf(f.Declared!.Value))];
         var whole = Inliner.Run(Both.Marked(Linker.Merge([first, .. made.Modules.Values.Where(m => m.Name != "Front" && m.Pir is not null).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => m.Pir!)])), entries);
         static Symbol[] Ways(string entry) => [Thunks.Inbound(entry, Convention.SysV), Thunks.Inbound(entry, Convention.Win64)];
         string[] roots = [.. entries.SelectMany(Ways).Select(w => w.Name)];

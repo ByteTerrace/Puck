@@ -1318,8 +1318,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
 positional fn play_on(c: &Checking.Checking, param: Checking.Param, values: [u32]) {
   // The implicit state parameter is not a use of an address by the author, even in a raw module.
   let state_local = Checking.Local(label = param.name, type = param.type.type, is_named = true)
-  c.played = if c.migrates then Locals.declare(&c, param.name, param.type, values, false)
-      else Locals.stand(&c, state_local, values)
+  c.played = Locals.stand(&c, state_local, values)
   let lies = c.locals.get(Locals.values_of(&c, c.played).at) else Checking.Local()
   c.learned.state = lies.own
   c.learned.state_at = lies.value

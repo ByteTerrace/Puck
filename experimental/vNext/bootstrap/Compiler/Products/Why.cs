@@ -241,7 +241,7 @@ internal static partial class Why {
                 type = s.Fields[j].Type;
                 if (type is StructType record && field[at..] is "" or ".running" or ".ticks_left" && ScriptPlace.Named(made, world, block, name, record, waits) is { } script)
                     return new(offset, type) { Script = ScriptPlace.Of(script, world.Made[block.Key].Source!, record) with { Member = field[at..] } };
-            } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key) is { } drawn && drawn.Inside.Syntax.All(SyntaxKind.Pass).Where(p => p.Name(1) == name)
+            } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key) is { } drawn && drawn.Syntax.All(SyntaxKind.Pass).Where(p => p.Name(1) == name)
                 .Select(p => p.Child(SyntaxKind.Kernel)).FirstOrDefault() is { } kernel) {
                 var source = kernel.Tree.Source;
                 var line = source.Position(kernel.Span.Start).Line;

@@ -109,7 +109,7 @@ fn tell() { }
 fn f(v: [u32]) -> u32 { match tell() { else { return 1 } } }
 module Nothings27
 fn tell() { }
-// says T022
+// says T001
 fn f() -> u32 { return u32(tell()) }
 module Nothings28
 fn tell() { }
@@ -117,7 +117,7 @@ fn tell() { }
 fn f() -> u32 { return min(tell(), 3) }
 module Nothings29
 fn tell() { }
-// says T022
+// says T001
 fn f() { let n = (tell(), tell()) }
 module Nothings30
 fn tell() { }

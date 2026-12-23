@@ -122,11 +122,16 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     /// <summary>Checks the module with its test functions, for one who needs them also where <see cref="Examples"/> has none.</summary>
     internal Func<ModuleSymbol?>? LateExamples { get; init; }
     /// <summary>What the tools ask of the code beyond the interface.</summary>
-    internal Inside Inside { get => inside ??= Inside.Of(Symbol!); init => inside = value; }
+    internal Inside Inside { get => inside ??= LateInside?.Invoke() ?? Inside.Of(Symbol!); init => inside = value; }
     Inside? inside;
+    internal Func<Inside>? LateInside { get; init; }
+    /// <summary>The module as it is written.</summary>
+    internal Syntax Syntax { get => syntax ?? Inside.Syntax; init => syntax = value; }
+    Syntax? syntax;
     /// <summary>The blocks of tests as they were checked, or null for a module without one.</summary>
-    internal Tests? Tests { get => tests ??= Examples is { } checkedBlocks ? Tests.Of(checkedBlocks) : null; init => tests = value; }
+    internal Tests? Tests { get => tests ??= LateTests?.Invoke() ?? (Examples is { } checkedBlocks ? Tests.Of(checkedBlocks) : null); init => tests = value; }
     Tests? tests;
+    internal Func<Tests?>? LateTests { get; init; }
     /// <summary>What the names in the code and in the blocks of tests stand for, where the checker gave that with the module (<see cref="Session.NamesOf"/>).</summary>
     internal Func<IReadOnlyCollection<Reference>>? LateNames { get; init; }
     /// <summary>The code with a note of every assignment and return, before any pass, and the places where each script waits. <c>puckc why</c> plays it.</summary>

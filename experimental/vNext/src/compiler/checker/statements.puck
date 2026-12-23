@@ -38,6 +38,7 @@ import Peopled
 import Pir
 import TellEarlier
 import TellEffects
+import TellCalls
 import TellResults
 import Places
 import Plays
@@ -99,10 +100,21 @@ positional fn is_whole(c: &Checking.Checking, node: u32) -> bool {
   return node == c.child((c.functions.get(c.function) else Checking.Function(outside = "")).node, .Block)
 }
 
+// Whether [node] is what a stage of a pass gives. A call of a function that gives nothing is a line like any other.
+positional fn is_stage_answer(c: &Checking.Checking, node: u32) -> bool {
+  let own = c.functions.get(c.function) else { return false }
+  if c.kind(node) != .Value or own.stage == .none { return false }
+  let call = c.first(node)
+  if c.kind(call) != .Invoke { return true }
+  let to = c.meant(c.first(call))
+  let does = c.functions.get(to.at) else { return true }
+  return to.means != .function or does.gives.type != 0
+}
+
 // Whether the function is left at [at]: a `return`, or a line of a test that does not hold.
 positional fn is_exit(c: &Checking.Checking, at: u32) -> bool {
   let kind = c.kind(at)
-  if kind == .Value and (c.functions.get(c.function) else Checking.Function(outside = "")).stage != .none {
+  if is_stage_answer(&c, at) {
     return not is_end(&c, at)
   }
   if kind == .Wait { return c.is_script }
@@ -994,7 +1006,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     end_arm(&c, node)
   } else if (kind == .Call or kind == .Value) and c.part(node, 1) != nowhere {
     guarded(&c, node, c.part(node, 1))
-  } else if kind == .Value and (c.functions.get(c.function) else Checking.Function(outside = "")).stage != .none {
+  } else if is_stage_answer(&c, node) {
     let answer = Expressions.fitted(&c, c.first(node), c.gives)
     if c.goes_on() { leave(&c, answer) }
   } else if (kind == .Call or kind == .Value) and Handed.is_end(&c, node) {
@@ -1072,7 +1084,7 @@ positional fn claim(c: &Checking.Checking, node: u32) {
 positional fn asked_line(c: &Checking.Checking, node: u32) -> Checking.Found {
   if Peopled.change(&c, node) == .add { return Operators.held(&c, Expressions.arrived(&c, node)) }
   if not Reports.is_property(&c, node) { return Operators.held(&c, Expressions.condition(&c, node)) }
-  if c.test.asks.means == .nothing { c.stop(.property_before_the_example_that_asks_it, node) }
+  if c.test.asks.means == .nothing { TellDeclared.no_property(&c, node) }
   let gives = Expressions.expression(&c, node, Checking.Want())
   if not c.goes_on() { return Checking.Found() }
   let holds = test(&c, .equal, gives.value, c.draft.constant(.u32, 0, c.labels.c), c.labels.t)
@@ -1227,7 +1239,7 @@ positional fn unassigned(c: &Checking.Checking, node: u32) {
       }
     }
   }
-  c.stop(.variable_without_a_value, node)
+  TellResults.unset(&c, node)
 }
 
 // `let _ = room([T; 0], &from, had)`: gives memory back, or asks for some that nobody takes. That there is none goes
@@ -2345,7 +2357,7 @@ positional fn take_given(c: &Checking.Checking, give: Checking.Give) {
   let begins = c.tree.node(c.child(node, .Block)).first
   let words = if count > 0 then 2 * count + 1 else if c.word(node, 0) == "{" then 0 else 2
   if begins != c.tree.node(node).first + words {
-    c.stop(.name_for_each_value_that_a_block_is_given, node)
+    TellCalls.block_names(&c, node, count)
     return
   }
   // The function that runs the block is taken to give it each number once.

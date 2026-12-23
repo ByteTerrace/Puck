@@ -78,7 +78,7 @@ public static partial class FrontLaws {
         var read = Compile(sampled);
         Assert.True(read.Succeeded, $"vertex index should be proved in bounds of sampled array:\n{string.Join('\n', read.Diagnostics)}");
         var pass = new Session().Compile([new Source("dots.puck", sampled)], false).Modules.Values.Single().Passes.Single();
-        Assert.Equal("", string.Join(' ', pass.Fields), "the fields that the pass reads");
+        Assert.Equal("(-1, 0, 0, 72)", string.Join(' ', pass.Fields), "the pass reads all of `dots`, which are three of 24 bytes");
         Assert.True(Compile(sampled.Replace("draw 3", "draw 4", StringComparison.Ordinal)).Diagnostics.Any(d => d.Code == "R005"), "draw 4 must report R005 for reading past sampled array");
         // Expect no diagnostics for the nested u64x4 calls, or R013 for a stack allocation or the inlining limit.
         const string Through = "raw module Four\nfn mixed(v: u64x4) -> u64x4 { WORK return v ^ (v >> 7) }\nfn twice(v: u64x4) -> u64x4 { return mixed(v = mixed(v = v)) }\nexport fn f(p: [u8; 32]) -> u64 { return twice(v = load(u64x4, p)).x }\n";

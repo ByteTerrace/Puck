@@ -218,7 +218,9 @@ positional fn nested(
       return Places.view(&c, want.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
     }
   }
-  if kind == .List { return TellTypes.list(&c, node) }
+  if kind == .List {
+    return if Lanes.count(&c, want.type) > 1 then TellTypes.vector_list(&c, node) else TellTypes.list(&c, node)
+  }
   return never(&c, not_yet(kind), node)
 }
 
@@ -356,6 +358,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       return Checking.Found()
     }
     if local.parts.count == 0 and local.value == nowhere {
+      if Handed.is_one(&c, local.type) { return TellTypes.kept_function(&c, node) }
       // What it was made of comes from a state that nobody knows here.
       return never(&c, if c.migrates and c.older == 0 then .earlier_state else .name_before_its_value, node)
     }
@@ -442,7 +445,16 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let receiver = c.kind(parent) == .Select and c.kind(wrap(parent - 1)) == .Invoke
     if (address or receiver) and not is_lent_state(&c, node) { return TellTypes.state(&c, node) }
   }
+  if text == "state" and c.state == 0 and c.kind(wrap(node - 1)) == .Unary and is_played(&c) {
+    return TellTypes.no_state(&c, node)
+  }
   return TellNames.unknown_name(&c, node, want)
+}
+
+// Whether this is the code of `tick` or `begin`.
+positional fn is_played(c: &Checking.Checking) -> bool {
+  let kind = c.kind((c.functions.get(c.function) else Checking.Function(outside = "")).node)
+  return kind == .Tick or kind == .Begin
 }
 
 // The array of another world that the input [at] shows: where it lies, and whether it is there.
@@ -1228,6 +1240,12 @@ positional fn facing(
   left: u32,
   right: u32,
 ) -> Checking.Want {
+  // A vector of numbers without a type has that of the vector beside it.
+  if asked.type == 0 and c.kind(ungrouped(&c, left)) == .Group and is_untyped(&c, left) and not is_untyped(&c, right) {
+    let type = probed(&c, right)
+    let kind = c.row(type).is.kind
+    if Lanes.count(&c, type) > 1 { return beside(&c, asked, Checking.Found(gives = .value, kind = kind, type = type)) }
+  }
   // A conversion around flag arithmetic asks for a number. Only the other operand says whose flags they are.
   if (asked.type == 0 or asked.kind.is_integer())
       and (is_nameless(&c, left) or (qualified(&c, left) and not qualified(&c, right)))
@@ -1252,6 +1270,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   // Where the place says nothing, the first number that has a type says it.
   var kind: Kinds.Kind = if has_type then c.row(want.type).is.kind else .none
   let is_vector = stack([bool; 4])
+  var has_fraction = false
   if not has_type or lanes != count {
     for k in 0..count {
       let part = c.part(node, k)
@@ -1260,6 +1279,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       if Lanes.is_one(&c, one) { is_vector[k] = true }
       let own = Lanes.opened(&c, one)
       if own.gives == .fraction and kind == .none and Shading.stage(&c) != .none { kind = .float32 }
+      if own.gives == .fraction { has_fraction = true }
       // A later lane can supply the type of an exact fraction. Fit it below, after seeing every lane.
       if own.gives == .parts or own.gives == .place { return TellTypes.tuple_part(&c, node, own.type) }
       if own.gives == .nothing { return TellTypes.missing_operand(&c, part) }
@@ -1267,6 +1287,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     }
   }
   if kind == .none and want.several { kind = want.kind }
+  if kind == .none and has_fraction { kind = .fixed64 }
   if kind == .none { return TellTypes.untyped_tuple(&c, node) }
   let first = c.given.count
   let outer = c.cuts
@@ -2555,7 +2576,13 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   }
   let of = c.built_in(node)
   if of.does == .query { return over_lanes(&c, of.way, first, want, node) }
-  if of.does == .nothing { return TellNames.unknown_function(&c, node, callee) }
+  if of.does == .nothing {
+    let other = c.meant(callee)
+    let local = c.locals.get(if other.means == .local then other.at else nowhere) else Checking.Local()
+    // The line that should have given the name its value has said what is wrong.
+    if c.row(local.type).traits & .broken != .none { c.stop(.fault, node) return Checking.Found() }
+    return TellNames.unknown_function(&c, node, callee)
+  }
   if of.is_raw and not c.is_raw { return TellFlow.raw_only(&c, node) }
   let count = c.count(c.part(node, 1))
   let is_taken = if of.more then count >= of.takes else count == of.takes
@@ -4626,7 +4653,7 @@ positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Check
   c.note(callee, c.meant(callee))
   let takes = Handed.takes(&c, type)
   let all = c.part(node, 1)
-  if c.count(all) != length(takes) { return never(&c, .calls_with_other_arguments, node) }
+  if c.count(all) != length(takes) { return TellCalls.given_count(&c, node, length(takes)) }
   let from = c.args.count
   let outer = c.cuts
   c.cuts = false
@@ -6167,14 +6194,27 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
   var first = steps.count
   var count = Grants.held(&c, strict_fitted(&c, c.part(first_of, 1), Records.said(&c, c.plain(.u64))), first)
   let given = ungrouped(&c, argument(&c, node, 1))
-  if c.kind(given) != .Unary or c.word(given, 0) != "&" { return TellTypes.memory(&c, given) }
   first = steps.count
-  let place = located(&c, c.part(given, 0))
-  if not c.goes_on() { return Checking.Found() }
-  if place.gives != .place or not place.writes or not Grants.is_source(&c, place.type) {
-    return TellTypes.memory(&c, given)
+  var place = Checking.Found()
+  if c.kind(given) == .Conditional {
+    // Either side lends a source.
+    let found = expression(&c, given, Checking.Want(several = true))
+    if not c.goes_on() { return Checking.Found() }
+    let is = c.row(found.type).is
+    if is.form != .reference or is.marks & .one != .none or not Grants.is_source(&c, is.of) {
+      return TellTypes.memory(&c, given)
+    }
+    place = Checking.Found(gives = .value, kind = .ptr, type = c.plain(.ptr), value = found.value, after = found.after)
+  } else {
+    if c.kind(given) != .Unary or c.word(given, 0) != "&" { return TellTypes.memory(&c, given) }
+    place = located(&c, c.part(given, 0))
+    if not c.goes_on() { return Checking.Found() }
+    if place.gives != .place or not place.writes or not Grants.is_source(&c, place.type) {
+      return TellTypes.memory(&c, given)
+    }
+    place = Places.address(&c, place)
   }
-  let source = Grants.held(&c, Places.address(&c, place), first)
+  let source = Grants.held(&c, place, first)
   let fails = c.fails
   c.fails = true
   count = Grants.limit(&c, of.type, count, node)

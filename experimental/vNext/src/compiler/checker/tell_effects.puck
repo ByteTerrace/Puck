@@ -32,7 +32,7 @@ export positional fn simulation(c: &Checking.Checking, index: u32) {
   if not c.final_fault(own.node) { return }
   let at = Telling.span(&c.tree, own.node)
   c.told.book.tell(
-    .E002,
+    if u8(own.effect) & ~u8(Pir.Effect.present) != 0 then .E002 else .E001,
     at.start,
     at.end,
     "The simulation cannot run `{a}`\nnote: A calculation or a call here depends on the machine.\nhelp: Keep addresses, system calls and floating-point arithmetic out of the simulation.\nplaceholder: ",

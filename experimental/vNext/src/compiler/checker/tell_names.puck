@@ -1062,6 +1062,12 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
   let call_span = Telling.span(&c.tree, node)
   let at = Telling.span(&c.tree, callee)
   let name = text_of(&c, callee)
+  if c.meant(callee).means == .constant {
+    let words = "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses."
+    c.told.book.tell(.N008, at.start, at.end, words, name, "")
+    c.told.book.more(call_span.start, call_span.end, "\nsuggestion: {a}")
+    return Checking.Found()
+  }
   if name == "State" {
     c.told.book.tell(
       .N001,
@@ -1747,6 +1753,11 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
     return Checking.Found()
   }
   let is = c.row(type).is
+  if is.form == .open {
+    let words = "Code that leaves `{a}` open knows no member `{b}` of it\nhelp: Hand over a function that reads it, or name the type."
+    b.tell(.T049, mtok.start, mtok.end, words, c.text(is.name), name)
+    return Checking.Found()
+  }
   if is.form == .plain and is.lanes > 1 {
     let owner = qualified_type_name(&c, type)
     b.tell(.N010, mtok.start, mtok.end, "Vector `{a}` has no lane `{b}`\nplaceholder: x", owner, name)

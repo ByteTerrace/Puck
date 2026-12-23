@@ -429,6 +429,30 @@ export positional fn arguments(
   return Checking.Found()
 }
 
+/// Tells `T018` where a function that this one is given is called with other than [need] arguments.
+export positional fn given_count(c: &Checking.Checking, node: u32, need: u64) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let all = c.part(node, 1)
+  let at = Telling.span(&c.tree, all)
+  let has = decimal(&c, c.count(all))
+  c.told.book.tell(.T018, at.start, at.end, "This call needs {a} arguments and has {b}", decimal(&c, need), has)
+  return Checking.Found()
+}
+
+/// Tells `T018` where the block [node] names other than the [need] values that it is given.
+export positional fn block_names(c: &Checking.Checking, node: u32, need: u64) {
+  if not TellTypes.start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T018,
+    at.start,
+    at.end,
+    "This block is given {a} values and has to name each\nhelp: Write `_` for one that it does not need.",
+    decimal(&c, need),
+    "",
+  )
+}
+
 export positional fn positional_only(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
   let args = c.part(node, 1)

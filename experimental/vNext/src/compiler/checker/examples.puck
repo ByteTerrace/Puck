@@ -128,7 +128,7 @@ positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Chec
   for k in own.first_workload..max(own.first_workload, c.tests.count) {
     let other = c.functions.get((c.tests.get(k) else Checking.Test()).function) else { break }
     // One without a name can only stand alone.
-    if other.name == name or not is_named or c.word(other.node, 1) == "(" { c.stop(.name_for_each_workload, node) }
+    if other.name == name or not is_named or c.word(other.node, 1) == "(" { TellDeclared.unnamed_workload(&c, node) }
   }
   let block = c.child(node, .Block)
   let last = c.part(block, max(c.count(block), 1) - 1)

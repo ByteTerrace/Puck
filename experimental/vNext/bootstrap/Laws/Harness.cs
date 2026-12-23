@@ -288,8 +288,14 @@ public static class MappedModules {
 
 /// <summary>The structs of a module, also the private ones, as the checker hands them over.</summary>
 static class Structs {
-    public static StructType Of(ModuleProduct module, string name) =>
-        (StructType)(module.Interface.Type(name) ?? module.Internals?.Type(name) ?? throw new LawFailure($"no signature of `{module.Name}` says what `{name}` is")).InMemory();
+    public static StructType Of(ModuleProduct module, string name) {
+        static IEnumerable<Ty> All(Ty type) => (type switch {
+            Ty.Array a => All(a.Element), Ty.View v => All(v.Element), Ty.Ref r => All(r.Target), Ty.Maybe m => All(m.Of), Ty.Record r => r.Members.SelectMany(m => All(m.Type)), _ => [],
+        }).Prepend(type);
+        var signed = module.Interface.Exports.Concat(module.Internals?.Exports ?? []).SelectMany(e => e.Parameters.Append(e.Result)).Where(t => t is not null).SelectMany(t => All(t!));
+        return (StructType)(module.Interface.Type(name) ?? module.Internals?.Type(name) ?? signed.OfType<Ty.Record>().FirstOrDefault(r => r.Name == name)
+            ?? throw new LawFailure($"no signature of `{module.Name}` says what `{name}` is: {string.Join(", ", module.Internals?.Exports.Select(e => $"{e.Name}({string.Join(", ", e.Parameters)})") ?? [])}")).InMemory();
+    }
 
     public static (int Size, IReadOnlyDictionary<string, int> Offsets) Placement(ModuleProduct module, string name) {
         var type = Of(module, name);

@@ -4,7 +4,7 @@ struct R { d: [u32; 4] }
 // says T048
 fn f(r: &R) { for d in &r.d { } }
 module Walks2
-// says N011
+// says T048
 fn f(d: [u32]) { for x in &d { } }
 module Walks3
 const t: [u32] = [1, 2]

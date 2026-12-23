@@ -237,6 +237,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
         // A module without code stops those that import it. The build says so where it does all in order, so it begins again that way.
         if (products.Values.Where(p => !Generates(p)).ToList() is { Count: > 0 } codeless) {
+            kept.Clear();
             foreach (var p in codeless) {
                 built.Remove(p.TextKey);
                 latest.Remove(p.Name);
@@ -244,6 +245,12 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             return Compile(sources, compose, stages, checking, false);
         }
         rebuilt.AddRange(changes.Where(c => c.Differs).Select(c => c.Now.Name).Distinct());
+        foreach (var (key, made) in kept) {
+            shelf?.Keep(Uncoded ? Bare : "module", key, () => Records.Of(made));
+            shelf?.Keep("reach", key, () => made.Reached!.To(new ByteWriter()).ToArray());
+            if (!Uncoded) shelf?.Keep("marks", Records.MarksOf(made), () => Records.Marks(made.Pir!));
+        }
+        kept.Clear();
         foreach (var (made, _, _) in changes.Where(c => c.Fresh)) {
             shelf?.Keep(Uncoded ? Bare : "module", made.TextKey, () => Records.Of(made));
             if (!Uncoded) shelf?.Keep("marks", Records.MarksOf(made), () => Records.Marks(made.Pir!));
@@ -378,6 +385,9 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     const string Bare = "bare module";
 
     /// <summary>A product of a build, the last one of its module before it, and whether this build made it.</summary>
+    // What the checker in Puck made in this build, under the keys that a later process finds it by.
+    readonly List<(Digest Key, ModuleProduct Made)> kept = [];
+
     readonly record struct Change(ModuleProduct Now, ModuleProduct? Before, bool Fresh = false) {
         public bool Differs => Before is null || !Now.Bytes.Keys.ToHashSet().SetEquals(Before.Bytes.Keys);
     }
@@ -555,7 +565,9 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Makes the product of what the checker in Puck hands over. It is found again only where all that it reaches is the same.
         ModuleProduct? Taken() {
             versions[name] = TakenVersion;
-            var key = Builder.Key(default, text, [.. from, .. below.Values.Select(p => ($"all of {p.Name}", p.TextKey))]);
+            // Of an interface that it imports the module knows all that is declared there.
+            var asked = Checker.ImportsOf(syntax).Where(i => declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct().Select(i => ($"interface {i}", declared[i].Face.Hash));
+            var key = Builder.Key(default, text, [.. from, .. asked, .. below.Values.Select(p => ($"all of {p.Name}", p.TextKey))]);
             if (!unbuilt && built.TryGetValue(key, out var stands) && stands.Source == source) {
                 changes.Add(new(stands, latest.GetValueOrDefault(name) ?? stands));
                 return Used(stands);
@@ -563,14 +575,31 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             // It checks no module of which it cannot see an import that is there, and none whose text has a mistake. Of one that is nowhere it says so.
             if (brokenHere || Checker.ImportsOf(syntax).Any(i => failed.Contains(i.Name))) return null;
             ModuleProduct[] seen = [.. products.Values];
-            FromPuck Handed(string stage, bool tests) => stages.Run(stage, () => FromPuck.Of(source, name, products.Values, declared.Values, tests, before: previous, settled: settled));
+            FromPuck Handed(string stage, bool tests) => stages.Run(stage, () => FromPuck.Of(source, name, seen, declared.Values, tests, before: previous, settled: settled));
             var blocks = syntax.All(SyntaxKind.Example).ToArray();
+            var written = Written(key);
+            if (!unbuilt && Found(written) is { } found && (blocks.Length == 0 || source.Standard && !ours || shelf!.Take("right", written) is not null) && shelf!.Take("reach", written) is { } reach) {
+                var (once, tried) = (Builder.Once(() => Handed("check", false)), Builder.Once(() => blocks.Length > 0 ? Handed("examples", true) : null));
+                var r = Records.Reader(reach);
+                found = found with {
+                    TextKey = key, Migrated = migrate is { } from ? Builder.Tokens(from) : null, Reached = Reach.From(ref r),
+                    TestsCached = (ours || !source.Standard) && blocks.Any(s => !Checker.IsUsual(s)),
+                    LateInternals = Builder.Once(() => tried()?.Internals ?? once().Internals), LateNames = () => tried() is { Names.Count: > 0 } all ? all.Names : once().Names,
+                    LateExplained = () => FromPuck.Explained(source, name, seen, declared.Values, before: previous),
+                    LateInside = Builder.Once(() => Inside.Of(syntax, once().Pir!, once().Face!, (tried()?.Internals ?? once().Internals)!)),
+                };
+                found = found with { Remark = Idle(found) };
+                changes.Add(new(found, latest.GetValueOrDefault(name) ?? found));
+                return Used(found);
+            }
             var made = Handed("check", false);
             d.AddRange(made.Said);
             words.AddRange(made.Remarks);
             // Without a message for the author the reason stands for one.
             if (!d.Any) untaken.AddRange(made.Stops);
             var tests = blocks.Length > 0 && (d.Any || made.Pir is not null) ? Handed("examples", true) : null;
+            // Some remarks are of what only the tests have.
+            words.AddRange((tests?.Remarks ?? []).Where(e => !made.Remarks.Any(m => m.Code == e.Code && m.Span == e.Span)).ToArray());
             Diagnostic[] aside = [.. (tests?.Said ?? []).Where(e => blocks.Any(x => x.Span.Start <= e.Span.Start && e.Span.End <= x.Span.End))];
             if (d.Any || made.Pir is not { } pir) {
                 words.AddRange(aside);
@@ -581,16 +610,37 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 var product = Built(made, pir, latest.GetValueOrDefault(name), null) with {
                     Source = source, TextKey = key, BuildKey = key, Internals = tests?.Internals ?? made.Internals, Aside = aside, Migrated = migrate is { } own ? Builder.Tokens(own) : null,
                     LateNames = () => tests is null || tests.Names.Count == 0 ? made.Names : tests.Names,
-                    LateExplained = () => FromPuck.Explained(source, name, [.. seen], declared.Values),
+                    LateExplained = () => FromPuck.Explained(source, name, [.. seen], declared.Values, before: previous),
                     Tests = tests?.Pir is { } code ? Tests.Of(code, syntax) : null, Inside = Inside.Of(syntax, pir, made.Face!, (tests?.Internals ?? made.Internals)!),
                 };
                 product = product with { Remark = Idle(product), Reached = Reach.Of(name, syntax, tests?.Pir ?? pir, (tests ?? made).Names, product.Inside, (tests ?? made).Starts) };
                 changes.Add(new(product, latest.GetValueOrDefault(name)));
+                // What a build has to say again is worked out again.
+                if (shelf is not null && aside.Length == 0 && made.Remarks.Count == 0 && tests is not { Remarks.Count: > 0 }) {
+                    kept.Add((written, product));
+                    if (blocks.Length > 0) product = product with { Held = () => shelf.Keep("right", written, () => [1]) };
+                }
                 return Used(product);
             } catch (Refusal r) when (r.Code != FromPuck.Code) {
                 d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
                 return null;
             }
+        }
+
+        // The key of a product in the build cache. Its places are those of the source as it stands.
+        Digest Written(Digest key) => Digest.Of(new ByteWriter().D(key).Text(source.Path).Text(source.Text).ToArray());
+
+        // Finds a product of the checker in Puck in the build cache.
+        ModuleProduct? Found(Digest written) {
+            if (shelf is null || (shelf.Take("module", written) ?? (Uncoded ? shelf.Take(Bare, written) : null)) is not { } bytes || Records.Product(bytes, _ => true) is not { } p) return null;
+            p = p with { Source = source, Syntax = syntax, ByPuck = true };
+            if (X64.Emitter.Keeps.Value) {
+                // Who asks for the notes of the back end asks for the statements too.
+                if (shelf.Take("marks", Records.MarksOf(p)) is not { } marks) return null;
+                var bare = p;
+                p = p with { LatePir = Builder.Once(() => Records.Marked(bare.Pir!, marks) ?? throw new InvalidOperationException($"the build cache has marks for other code of `{name}`")) };
+            }
+            return Builder.Coded(p, below, stages, shelf, FunctionPieces);
         }
 
         // Builds what the checker in Puck made, with the numbers that a world gives or with the module's own.
@@ -607,7 +657,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 face.Generics.FirstOrDefault() is { } several ? (several.Name, "generic function")
                     : face.Exports.FirstOrDefault(e => e.Parameters.Any(t => t is Ty.Behaviour || t.IsOpen)) is { } open ? (open.Name, open.Parameters.Any(t => t is Ty.Behaviour) ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
                 () => made.Passes),
-                Face, stages, implemented, below, before, shelf, given: numbers, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with { ByPuck = true };
+                Face, stages, implemented, below, before, shelf, given: numbers, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with { ByPuck = true, Syntax = syntax };
         }
 
         // Makes the product of a module with the numbers supplied by a world instance.
@@ -618,6 +668,17 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 return cached;
             }
             ModuleProduct[] seen = [.. products.Values];
+            var written = Written(vkey);
+            if (Found(written) is { } found && shelf!.Take("reach", written) is not null) {
+                var once = Builder.Once(() => Handed(false) is var bound && bound.Said.Count > 0 && bound.Stops.Count == 0 ? (Of: Handed(true), Unfolded: true) : (Of: bound, Unfolded: false));
+                found = found with {
+                    TextKey = vkey, Given = numbers, Migrated = p.Migrated, LateInternals = () => once().Of.Internals, LateNames = () => once().Of.Names,
+                    LateExplained = () => FromPuck.Explained(source, name, seen, declared.Values, numbers, once().Unfolded, previous),
+                    LateInside = Builder.Once(() => Inside.Of(syntax, once().Of.Pir!, once().Of.Face!, once().Of.Internals!)),
+                };
+                built.Add(vkey, found);
+                return found;
+            }
             FromPuck Handed(bool unfolded) => stages.Run("check", () => FromPuck.Of(source, name, seen, declared.Values, tests: false, given: numbers, unfolded: unfolded, before: previous, settled: settled));
             var made = Handed(false);
             var unfolded = made.Said.Count > 0 && made.Stops.Count == 0;
@@ -631,10 +692,15 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             }
             var product = Built(made, pir, p, numbers) with {
                 Source = source, TextKey = vkey, BuildKey = vkey, Migrated = p.Migrated, Internals = made.Internals,
-                LateNames = () => made.Names, LateExplained = () => FromPuck.Explained(source, name, seen, declared.Values, numbers, unfolded),
+                LateNames = () => made.Names, LateExplained = () => FromPuck.Explained(source, name, seen, declared.Values, numbers, unfolded, previous),
                 Inside = Inside.Of(syntax, pir, made.Face!, made.Internals!),
             };
             if (instance != name || !rebuilt.Contains(name)) rebuilt.Add(instance == name ? name : $"{name} of {instance}");
+            if (shelf is not null) {
+                shelf.Keep(Uncoded ? Bare : "module", written, () => Records.Of(product));
+                shelf.Keep("reach", written, () => [1]);
+                if (!Uncoded) shelf.Keep("marks", Records.MarksOf(product), () => Records.Marks(product.Pir!));
+            }
             built.Add(vkey, product);
             return product;
         }

@@ -668,7 +668,7 @@ public static class Program {
             Report(result.All, false);
             return null;
         }
-        var programs = result.Modules.Values.Where(m => m.Inside.Syntax.Child(SyntaxKind.Entry) is not null).ToList();
+        var programs = result.Modules.Values.Where(m => m.Syntax.Child(SyntaxKind.Entry) is not null).ToList();
         if (programs.Count != 1) {
             Console.Error.WriteLine($"puckc: expected 1 program entry point, found {programs.Count}{(programs.Count == 0 ? "" : $" ({string.Join(", ", programs.Select(p => p.Name))})")}");
             return null;

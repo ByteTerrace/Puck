@@ -718,6 +718,16 @@ export positional fn copied(c: &Checking.Checking, node: u32, type: u32) -> Chec
   return Checking.Found()
 }
 
+/// Tells `T011` where a list stands for a vector.
+export positional fn vector_list(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T011, "A list is no vector\nhelp: Write the lanes in parentheses, as in `(1, 2)`.")
+}
+
+/// Tells `T045` where a function that this one is given is taken for a value.
+export positional fn kept_function(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T045, "A function that is handed over can only be called or handed on\nhelp: Use its own name.")
+}
+
 export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
   let parent = enclosing(&c, node)
   if c.kind(parent) == .Let or c.kind(parent) == .Var {
@@ -1168,6 +1178,11 @@ export positional fn enclosing(c: &Checking.Checking, node: u32) -> u32 {
     if c.tree.node(at).next > node { return at }
   }
   return Pir.nowhere
+}
+
+/// Tells `T036` where a `tick` lends the state of a module that has none.
+export positional fn no_state(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T036, "This module has no `state` to pass\nhelp: Give it a `state` block.\nplaceholder: 0")
 }
 
 export positional fn state(c: &Checking.Checking, node: u32) -> Checking.Found {

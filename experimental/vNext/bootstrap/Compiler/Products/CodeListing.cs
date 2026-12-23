@@ -161,7 +161,7 @@ public static class CodeListing {
                 if (r.Use == Uses.Calls) {
                     Walk(home, r.Name);
                 } else if (r.Use == Uses.Reads && known(home) is var (there, _) && there.Inside.Numbers.TryGetValue(r.Name, out var worth) && named.Add((home, r.Name))) {
-                    var item = there.Inside.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Constant && n.Declared is { } token && n.TextOf(token) == r.Name);
+                    var item = there.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Constant && n.Declared is { } token && n.TextOf(token) == r.Name);
                     var formula = item.Tree is not null && item.Nodes is [.., var value] ? string.Join(' ', value.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) : "";
                     var name = home == module ? r.Name : $"{home}.{r.Name}";
                     found.Add((Pir.Literals.Value(worth.Type.Pir!, worth.Values[0]), formula.Length is 0 or > MostFormula || formula == there.Inside.Worth(r.Name) ? name : $"{name} = {formula}"));

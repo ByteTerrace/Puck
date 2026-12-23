@@ -88,7 +88,8 @@ export fn is_valid(boot: &Boot) -> bool {
 
 // Two worlds, `a` with two switches and `b` with one.
 const tried_bytes: u64 = size(Boot) + 2 * size(Entry) + 3 * size(Scheduled)
-fn try(boot: &Boot) {
+fn try(room: &[u64; tried_bytes / size(u64)]) {
+  let boot = &Boot(address(room))
   boot.version = version
   boot.reason = 1
   boot.worlds = 2
@@ -108,8 +109,9 @@ fn try(boot: &Boot) {
 }
 
 example {
-  let boot = &Boot(address(stack([u64; tried_bytes / size(u64)])))
-  boot.try()
+  let room = stack([u64; tried_bytes / size(u64)])
+  try(room = room)
+  let boot = &Boot(address(room))
   boot.is_valid()
   let worlds = boot.entries()
   let all = boot.switches()
@@ -124,8 +126,9 @@ example {
 
 // Each of these alone makes the record invalid.
 property(kind: u32 in 0..=14) {
-  let boot = &Boot(address(stack([u64; tried_bytes / size(u64)])))
-  boot.try()
+  let room = stack([u64; tried_bytes / size(u64)])
+  try(room = room)
+  let boot = &Boot(address(room))
   let a = &boot.entries()[0] else { return false }
   let b = &boot.entries()[1] else { return false }
   let first = &boot.switches()[0] else { return false }

@@ -38,10 +38,11 @@ sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? Sta
 
     /// <summary>The code of a module that has no mistake with a note of every assignment, before any pass, and the places where its scripts wait.</summary>
     /// <param name="given">The numbers that a world gives the module, or null for its own, and <paramref name="unfolded"/> as in <see cref="Of"/>.</param>
-    public static (Module Pir, Front.ScriptWait[] Waits) Explained(Source source, string name, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, Seq<Seq<UInt128>>? given = null, bool unfolded = false) {
+    /// <param name="before">The state that `migrate` takes over, as in <see cref="Of"/>.</param>
+    public static (Module Pir, Front.ScriptWait[] Waits) Explained(Source source, string name, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, Seq<Seq<UInt128>>? given = null, bool unfolded = false, LayoutDescriptor? before = null) {
         using var tree = Both.Only(source, name);
         var said = new Diagnostics();
-        var made = Asked(tree, others, interfaces, Front.Asked.Explained | Front.Asked.Waits | Front.Asked.Settled | (unfolded ? Front.Asked.Unfolded : Front.Asked.None), said, given);
+        var made = Asked(tree, others, interfaces, Front.Asked.Explained | Front.Asked.Waits | (before is null ? Front.Asked.Settled : Front.Asked.None) | (unfolded ? Front.Asked.Unfolded : Front.Asked.None), said, given, before);
         if ((said.All.FirstOrDefault(d => !d.Remark) is { } wrong ? $"{wrong.Code} {wrong.Problem}" : made.Why ?? (made.Stops.Length > 0 ? made.Stops.Split('\n')[0].Split('\t')[^1] : null)) is { } why) {
             throw Lacking($"in the notes of `{name}` for `puckc why`: {source.Path}:{source.Position(Math.Min(said.All.FirstOrDefault(d => !d.Remark)?.Span.Start ?? made.At, source.Text.Length)).Line}  {why}");
         }

@@ -101,7 +101,7 @@ public sealed unsafe class Tree : IDisposable {
             }
             var message = new Message(Said(m.Problem)!) { Note = Said(m.Note), Help = Said(m.Help), Name = Said(m.Name), Places = places };
             var span = new Span(At(m.Start), At(m.End));
-            if (Codes[m.Code] is Puck.Compiler.Words.Unstarted or "T043") diagnostics.Remark(Codes[m.Code], Source, span, message, [.. fix]);
+            if (Codes[m.Code] is Puck.Compiler.Words.Unstarted or "T043" or "X005") diagnostics.Remark(Codes[m.Code], Source, span, message, [.. fix]);
             else diagnostics.Add(Codes[m.Code], Source, span, message, [.. fix]);
         }
     }
