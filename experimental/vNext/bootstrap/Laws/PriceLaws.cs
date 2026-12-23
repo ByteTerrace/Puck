@@ -28,10 +28,18 @@ public static class PriceLaws {
 // using the `workload` blocks in `spec/best.puck`. Zen 2 models cold branch cases; Zen 4 models learned branches
 // (`Core.Learned`). A number holds for the code that was timed and for its cases, which its row names: a row whose function has
 // other code or other cases by now is listed as to be timed again and not compared. A row also has what the model said on the day it was timed. Its code is the
-// same, so only the model can have moved, and over these rows its mean error may not be greater than on that day.
+// same, so only the model can have moved, and over these rows its mean error may not be greater than on that day. A processor with fewer
+// than `Fewest` rows left fails, or the law would pass once every row is stale.
 public static class MeasuredLaws {
     /// <summary>Target core model, and the `spec/best.txt` columns of our cycles, of the code that took them and of what the model said of it.</summary>
     static readonly (Compiler.X64.Core Core, int Column, int Code, int Said)[] Cores = [(Compiler.X64.Zen2.Core, 3, 6, 8), (Compiler.X64.Zen4.Core.Learned(), 1, 5, 7)];
+
+    /// <summary>With fewer rows of one processor the mean says which were timed last, and no longer how good the model is.</summary>
+    /// <remarks>
+    /// Drawn 20,000 times from the 81 rows of Zen 2 (their errors spread by 7.9 points around a mean of 9.3) and from the 42 of Zen 4 (8.7 around 7.7): the mean of 15 rows is more than
+    /// half off the mean of all in 1 draw of 100 and in 3. Of 10 rows it is in 5 and in 11, and of 6 in 13 and in 25.
+    /// </remarks>
+    const int Fewest = 15;
 
     /// <summary>Maps a `spec/best.txt` row name to its `spec/best.puck` wrapper function (for example, `Angles.sincos_half` to `angles_sincos_half`).</summary>
     static string Wrapper(string row) => row.Replace('.', '_').ToLowerInvariant();
@@ -84,6 +92,9 @@ public static class MeasuredLaws {
             }
             var (says, worse) = Held($"{core.Name}, {held.Count} of {held.Count + stale.Count} functions have the code and cases that were timed", held);
             if (worse is not null) wrong.Add(worse);
+            if (held.Count < Fewest) {
+                wrong.Add($"{core.Name}: {held.Count} rows have the code and cases that were timed, and fewer than {Fewest} say nothing of the model. Time these again, as the head of spec/best.txt says: {string.Join(", ", stale.Select(s => s.Name))}");
+            }
             Console.WriteLine($"prices/measured: {says}; {missing.Count} rows without cases in spec/best.puck skipped");
             foreach (var e in held.OrderByDescending(e => Math.Abs(e.Now / e.Measured - 1))) {
                 Console.WriteLine(System.FormattableString.Invariant($"  {e.Name,-28} measured {e.Measured,8:0.0}  model {e.Now,8:0.00}{(e.Now == e.Then ? "" : $", {Said(e.Then)} when it was timed")}  {100 * (e.Now / e.Measured - 1),+6:+0;-0;0}%"));
