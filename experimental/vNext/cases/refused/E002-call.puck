@@ -1,0 +1,17 @@
+// The call that no simulation can make is named, wherever it stands.
+interface Tides { fn now() -> u64 }
+module Shore
+import Tides
+state { n: u64 = 0 }
+tick {
+  let k = n / 2
+  // says E002 "cannot call `Tides.now`"
+  n = k + Tides.now() % 5
+}
+module Halves
+state { n: u64 = 0 }
+fn far(x: u64) -> bool { return float32(x) / 2 > 1 }
+tick {
+  // says E001 "cannot call `far`"
+  if far(x = n) { n = 3 }
+}

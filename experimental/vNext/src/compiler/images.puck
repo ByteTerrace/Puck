@@ -16,6 +16,7 @@ import Closed
 import Composer
 import Conventions
 import Edited
+import Grains
 import Integers
 import Linker
 import Lists
@@ -26,7 +27,6 @@ import Programs
 import Rooms
 import Selection
 import Sha256
-import Shares
 import Supplied
 import Supplies
 import Texts
@@ -50,10 +50,12 @@ export struct Work {
   upper: Linker.Linked
   roots: Lists.List(u32)
   is_two: bool         /// Whether the code for the upper instructions is another one.
+  by: Pages.System
 }
 
 /// Opens [w] for images. Returns `false` if the system gives no memory.
 export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
+  w.by = by
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
   return Rooms.open(arena = &w.merge.arena, supply = &w.merge.room, by = &by, most = 1 << 36)
       and Rooms.open(arena = &w.code.arena, supply = &w.code.room, by = &by, most = 1 << 36)
@@ -97,7 +99,7 @@ export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool 
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for name in names { name == "tick" }) {
-    Shares.run(&w.code, &w.made, &m, false, stack(Lists.List(Shares.Decision)))
+    Grains.split(&w.code, &w.made, &m, &w.by)
   }
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &told) { return false }
   let l = &w.linker
@@ -119,11 +121,10 @@ export positional fn digest(room: &Supplies.Supply, text: [u8]) -> [u8] {
 
 // The digest by which both sides of a call know its signature.
 positional fn signature(room: &Supplies.Supply, s: &Conventions.Signature) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = room.zeros(256 + 32 * (length(s.takes) + length(s.gives)))
-  w.write("puck.sig.v2\0")
-  Conventions.write_hashed(w = &w, s = &s)
-  return digest(&room, w.written() else "")
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, "puck.sig.v2\0")
+  Conventions.write_hashed(r = &room, to = &text, s = &s)
+  return digest(&room, text.used())
 }
 
 positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), number: u64) {
@@ -315,14 +316,14 @@ export positional fn functions(w: &Work, upper: bool, to: &Supplies.Supply) -> [
       for e in m.externals.used() {
         if e.name != there.symbol { continue }
         let call = Composer.Call(
-          module = to.copied(Pir.text(of = &m, symbol = e.library)),
-          name = to.copied(Pir.text(of = &m, symbol = e.symbol)),
+          module = to.copy(Pir.text(of = &m, symbol = e.library)),
+          name = to.copy(Pir.text(of = &m, symbol = e.symbol)),
           stack = there.stack,
         )
         to.push(&calls, call)
       }
     }
-    let name = to.copied(Pir.text(of = &m, symbol = one.piece.name))
+    let name = to.copy(Pir.text(of = &m, symbol = one.piece.name))
     to.push(&all, Composer.Function(name = name, stack = one.stack, calls = calls.used()))
   }
   return all.used()

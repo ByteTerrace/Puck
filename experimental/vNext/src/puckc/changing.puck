@@ -9,6 +9,7 @@ import Pir
 import Refactors
 import Shell
 import Symbols
+import Texts
 import Usage
 
 const nowhere: u32 = Pir.nowhere
@@ -41,22 +42,6 @@ export positional fn change(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page { return w.table.pages.get(at) else Symbols.Page() }
 
-positional fn trimmed(text: [u8]) -> [u8] {
-  var from: u64 = 0
-  var end = length(text)
-  while from < end bound greatest(u32) {
-    let c = text[from]
-    if c != ' ' and c != '\n' and c != '\r' { break }
-    from += 1
-  }
-  while end > from bound greatest(u32) {
-    let c = text[end - 1]
-    if c != ' ' and c != '\n' and c != '\r' { break }
-    end -= 1
-  }
-  return text[from..end]
-}
-
 // Takes [text], a list in brackets, apart. Returns `false` if it is none.
 positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.List(Param)) -> bool {
   if (text[0] else ' ') != '(' or (text[sat(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
@@ -84,7 +69,7 @@ positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.
     if kind == .Assign and equal == nowhere { equal = one.start }
     if kind != .Comma and kind != .End { continue }
     let end = min(equal, one.start)
-    if trimmed(list[from..one.start] else "") != "" {
+    if Texts.trimmed(list[from..one.start] else "") != "" {
       if colon <= from or colon >= end {
         fits = false
         break
@@ -93,9 +78,9 @@ positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.
       w.table.room.push(
         &to,
         Param(
-          name = trimmed(list[from..colon] else ""),
-          head = trimmed(list[from..end] else ""),
-          value = if has_value then trimmed(list[equal + 1..one.start] else "") else "",
+          name = Texts.trimmed(list[from..colon] else ""),
+          head = Texts.trimmed(list[from..end] else ""),
+          value = if has_value then Texts.trimmed(list[equal + 1..one.start] else "") else "",
           has_value = has_value,
         ),
       )
@@ -142,7 +127,7 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
     return 1
   }
   let to = stack(Lists.List(Param))
-  if not split(&w, &m, trimmed(list), &to) {
+  if not split(&w, &m, Texts.trimmed(list), &to) {
     Refactors.say(
       "Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.",
       "",
@@ -212,8 +197,9 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   let _ = w.finish(&m)
   let is_right = w.recheck(&m)
   if not w.save(&m) { return 1 }
-  let end = if is_right then ", checks passed" else w.table.room.joined(["; errors that remain: ", w.number(w.errors)])
-  w.say_done(w.table.room.joined([name, trimmed(list)]), end)
+  let end = if is_right then ", checks passed"
+      else w.table.room.joined(["; errors that remain: ", w.table.room.decimal(w.errors)])
+  w.say_done(w.table.room.joined([name, Texts.trimmed(list)]), end)
   return if is_right then 0 else 1
 }
 
@@ -380,7 +366,7 @@ positional fn value_for(
   var type: [u8] = ""
   for k in 0..length(param.head) {
     if param.head[k] == ':' {
-      type = trimmed(param.head[k + 1..])
+      type = Texts.trimmed(param.head[k + 1..])
       break
     }
   }
@@ -408,7 +394,7 @@ positional fn as_view(w: &Refactors.Work, tree: &Grammar.Tree, node: u32, text: 
   if tree.kind(node) == .Invoke and Alterations.text_of(&tree, wrap(node + 1)) == "address" {
     var open: u64 = 0
     while open < length(text) and text[open] != '(' bound greatest(u32) { open += 1 }
-    of = trimmed(text[open + 1..length(text) - 1] else "")
+    of = Texts.trimmed(text[open + 1..length(text) - 1] else "")
   }
   if (type[0] else ' ') == '&' and (type[1] else ' ') != '[' {
     if of == "" { return w.table.room.joined([type, "(", text, ")"]) }
@@ -418,7 +404,7 @@ positional fn as_view(w: &Refactors.Work, tree: &Grammar.Tree, node: u32, text: 
   var bare = type
   for k in 0..length(type) {
     if type[k] != ';' { continue }
-    fixedly = trimmed(type[k + 1..length(type) - 1] else "")
+    fixedly = Texts.trimmed(type[k + 1..length(type) - 1] else "")
     bare = w.table.room.joined([type[0..k], "]"])
     break
   }

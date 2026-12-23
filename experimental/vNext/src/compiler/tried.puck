@@ -149,21 +149,13 @@ positional fn make_code(
     if first == nowhere { first = k }
   }
   let test = c.tests.get(first) else { return true }
-  let why = stack(Texts.Writer)
-  why.to = room.zeros(1024)
+  let why = stack(Texts.Writer(to = room.zeros(1024)))
   if code.make(&why) { return true }
-  let w = stack(Texts.Writer)
-  w.to = room.zeros(2048)
-  w.write("`puckc` cannot make the machine code of the blocks of this module: ")
-  w.write(why.written() else "")
-  w.write(".")
+  let w = room.joined(["`puckc` cannot make the machine code of the blocks of this module: ", why.shortened(), "."])
   let row = c.tree.node(test.node)
   let end = c.tree.tokens.token(wrap(row.end - 1)).end
   let is_property = test.sort == .property
-  room.push(
-    &failures,
-    Failure(is_property = is_property, start = c.start(test.node), end = end, note = w.written() else ""),
-  )
+  room.push(&failures, Failure(is_property = is_property, start = c.start(test.node), end = end, note = w))
   return false
 }
 
@@ -494,16 +486,16 @@ positional fn why(stop: Interpreter.Stop) -> [u8] {
 }
 
 // Writes the value of [type] at [at] of the report.
-positional fn write_reported(w: &Texts.Writer, memory: [u8], type: Pir.Type, at: u32) {
+positional fn write_reported(r: &Supplies.Supply, to: &Lists.List(u8), memory: [u8], type: Pir.Type, at: u32) {
   let bytes = type.kind.bytes()
-  if type.lanes > 1 { w.write("(") }
+  if type.lanes > 1 { r.push(&to, '(') }
   for k in 0..u32(type.lanes) {
-    if k > 0 { w.write(", ") }
+    if k > 0 { r.push_all(&to, ", ") }
     var number: u256 = read(memory, sat(at + k * bytes), min(bytes, 16))
     if bytes > 16 { number = number | (u256(read(memory, sat(at + 16), 16)) << 128) }
-    Drawn.write_number(&w, type.kind, number)
+    Drawn.write_number(&r, &to, type.kind, number)
   }
-  if type.lanes > 1 { w.write(")") }
+  if type.lanes > 1 { r.push(&to, ')') }
 }
 
 positional fn tell(
@@ -531,59 +523,57 @@ positional fn tell(
     t.line = if code.ended.line != 0 then code.ended.line else wrap(u32(read(memory, 0, 4)))
   }
   let at = stands(&c, test.node, t.line)
-  let w = stack(Texts.Writer)
-  w.to = room.zeros(16384)
+  let to = stack(Lists.List(u8))
   if i.items.count > 0 {
-    w.write("Failing input: `")
-    Drawn.write_input(&c, &w, &now, test.function)
-    w.write("`.")
+    room.push_all(&to, "Failing input: `")
+    Drawn.write_input(&c, &room, &to, &now, test.function)
+    room.push_all(&to, "`.")
   }
   if image != nowhere {
-    if i.items.count > 0 { w.write(" ") }
-    write_code(&w, &code, code.isa(image), t.tired)
-    if code.ended.way == .returned { write_observed(&c, &m, &w, memory, test, f, at, true) }
+    if i.items.count > 0 { room.push(&to, ' ') }
+    write_code(&room, &to, &code, code.isa(image), t.tired)
+    if code.ended.way == .returned { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
   } else if t.stop != .done {
-    w.write(if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
-    w.write(why(t.stop))
-    w.write(".")
+    room.push_all(&to, if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
+    room.push_all(&to, why(t.stop))
+    room.push(&to, '.')
   } else {
-    write_observed(&c, &m, &w, memory, test, f, at, i.items.count > 0)
+    write_observed(&c, &m, &room, &to, memory, test, f, at, i.items.count > 0)
     if holds {
-      if w.used > 0 { w.write(" ") }
-      w.write("The interpreter fails here and the machine code does not, which is a fault of `puckc`.")
+      if to.count > 0 { room.push(&to, ' ') }
+      room.push_all(&to, "The interpreter fails here and the machine code does not, which is a fault of `puckc`.")
     }
   }
   let row = c.tree.node(at)
   let end = c.tree.tokens.token(wrap(row.end - 1)).end
-  room.push(
-    &failures,
-    Failure(is_property = test.sort == .property, start = c.start(at), end = end, note = w.written() else ""),
-  )
+  room.push(&failures, Failure(is_property = test.sort == .property, start = c.start(at), end = end, note = to.used()))
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.
-positional fn write_code(w: &Texts.Writer, code: &TrialCode.Code, isa: u32, is_tired: bool) {
-  w.write("The machine code")
-  if isa != 0 { w.write(if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
+positional fn write_code(r: &Supplies.Supply, to: &Lists.List(u8), code: &TrialCode.Code, isa: u32, is_tired: bool) {
+  r.push_all(&to, "The machine code")
+  if isa != 0 { r.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
   if code.ended.way == .returned {
-    w.write(" fails here")
+    r.push_all(&to, " fails here")
   } else {
-    w.write(" stopped here (")
-    w.write(code.ended.text[0..code.ended.count] else "")
-    w.write(")")
+    r.push_all(&to, " stopped here (")
+    let why: [u8] = code.ended.text[0..code.ended.count] else ""
+    r.push_all(&to, why)
+    r.push(&to, ')')
   }
   // The interpreter gives up on a call that takes long, and then knows nothing of it.
   if is_tired {
-    w.write(". The interpreter did not come to the end.")
+    r.push_all(&to, ". The interpreter did not come to the end.")
   } else {
-    w.write(" and the interpreter does not, which is a fault of `puckc`.")
+    r.push_all(&to, " and the interpreter does not, which is a fault of `puckc`.")
   }
 }
 
 positional fn write_observed(
   c: &Checking.Checking,
   m: &Pir.Module,
-  w: &Texts.Writer,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
   memory: [u8],
   test: Checking.Test,
   f: u32,
@@ -601,8 +591,7 @@ positional fn write_observed(
   for step in body.steps {
     if step.op != .store or step.number <= said { continue }
     let reads = step.operands.each(body.operands)
-    let to = reads[1] else nowhere
-    if to != report { continue }
+    if (reads[1] else nowhere) != report { continue }
     said = step.number
     // The statement that has the name.
     var node = nowhere
@@ -620,19 +609,19 @@ positional fn write_observed(
     let first = wrap(node + 1)
     if tree.kind(node) == .Let and tree.kind(first) == .Bindings { name = c.word(first, 1) }
     let value = reads[0] else 0
-    w.write(if not is_first then ", " else if has_input then " Observed " else "Observed ")
+    r.push_all(&to, if not is_first then ", " else if has_input then " Observed " else "Observed ")
     is_first = false
-    w.write(name)
-    w.write(" is ")
-    write_reported(&w, memory, (body.values[value] else Pir.Value()).type, wrap(u32(step.number)))
+    r.push_all(&to, name)
+    r.push_all(&to, " is ")
+    write_reported(&r, &to, memory, (body.values[value] else Pir.Value()).type, wrap(u32(step.number)))
   }
   let kind = Kinds.Kind(memory[type_at] else 0) else .none
   if kind != .none and kind != .bool {
-    w.write(if not is_first then ", " else if has_input then " Observed " else "Observed ")
+    r.push_all(&to, if not is_first then ", " else if has_input then " Observed " else "Observed ")
     is_first = false
-    write_reported(&w, memory, Pir.single(kind = kind), wrap(u32(left_at)))
-    w.write(" is not ")
-    write_reported(&w, memory, Pir.single(kind = kind), wrap(u32(right_at)))
+    write_reported(&r, &to, memory, Pir.single(kind = kind), wrap(u32(left_at)))
+    r.push_all(&to, " is not ")
+    write_reported(&r, &to, memory, Pir.single(kind = kind), wrap(u32(right_at)))
   }
-  if not is_first { w.write(".") }
+  if not is_first { r.push(&to, '.') }
 }

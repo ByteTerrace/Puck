@@ -1,0 +1,32 @@
+/// Multipliers with which hashes mix the bits of a number, where more than one module takes the same. Each stands here
+/// once, as the formula or the search that it comes from. One that a single hash uses stands there.
+module Multipliers
+import Primes
+
+/// The first 64 bits after the point of the golden ratio, which is also 2^64 divided by it. Of all numbers it is the
+/// one that fractions come least close to, so its multiples lie evenly spread (Knuth, The Art of Computer Programming
+/// 3, 6.4). The high half is the same for 32 bits.
+export const golden: u64 = (Primes.root_fraction(rank = 2, cube = false) + (1 << bits(u64))) / 2
+
+/// The largest prime below 2^32 divided by the golden ratio.
+export const golden_prime: u32 = {
+  let prime = Primes.previous_prime(n = golden >> bits(u32)) else 0
+  wrap(prime)
+}
+
+/// The first multiplier of the last steps of MurmurHash3 (Appleby, 2011). A search found it, as one of two with which a
+/// change of one bit changes each bit of the result about half the time. No formula gives it.
+export const murmur: u32 = 0x85EBCA6B
+
+/// The first prime after [murmur], which xxHash takes in its place.
+export const murmur_prime: u32 = {
+  let prime = Primes.next_prime(n = murmur) else 0
+  wrap(prime)
+}
+
+// As the hashes that use them print them.
+example {
+  golden == 0x9E3779B97F4A7C15 and golden & 1 == 1
+  golden_prime == 0x9E3779B1 and golden_prime == 2654435761
+  murmur_prime == 0x85EBCA77
+}

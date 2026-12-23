@@ -22,7 +22,7 @@ const length_bytes = size(u64)
 const length_at = block_bytes - length_bytes
 const four_words = size(u32x4)
 // The bit 1 that follows the message (5.1.1), and the zeros that fill its byte.
-const end_mark: u8 = 0x80
+const end_mark: u8 = 1 << (bits(u8) - 1)
 
 /// Incremental SHA-256 state. A new one is ready for [update].
 export struct Hasher {
@@ -165,18 +165,20 @@ export fn update(h: &Hasher, data: [u8]) {
   var rest = data
   let used = h.buffered % block_bytes
   if used > 0 {
-    let room = h.buffer[used..]
-    Views.copy(to = room, from = rest)
+    let room = &h.buffer[used..]
     if length(rest) < length(room) {
+      Views.copy(to = room, from = rest)
       h.buffered = used + length(rest)
       return
     }
+    Views.copy(to = room, from = rest[0..length(room)])
     let _ = compress(words = h.state, data = h.buffer)
     rest = rest[length(room)..]
   }
   let over = compress(words = h.state, data = rest)
-  Views.copy(to = h.buffer, from = over)
-  h.buffered = length(over)
+  let left = length(over) % block_bytes
+  Views.copy(to = h.buffer, from = over[0..left])
+  h.buffered = left
 }
 
 /// Writes the digest of what [h] was given to [out], and makes [h] ready for a new one.
@@ -208,8 +210,8 @@ export fn hash_software(data: [u8], out: &[u8; digest_bytes]) {
   let rest = compress_software(words = words, data = data)
   // What is left, a byte that ends it, and the number of bits at the end of a block.
   let last = stack([u8; 2 * block_bytes])
-  Views.copy(to = last, from = rest)
   let used = length(rest) % block_bytes
+  Views.copy(to = last, from = rest[0..used])
   last[used] = end_mark
   let end: u64 = if used < length_at then block_bytes else 2 * block_bytes
   store(u64, last[end - length_bytes..], bswap(wrap(length(data) * bits(u8))))

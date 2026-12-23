@@ -77,8 +77,8 @@ positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8]) -> [u
   m.list(m.room.joined([home, "/src/stub/test-root"]), false, &files)
   m.list(m.room.joined([home, "/src/stub/", Shell.system]), false, &files)
   for one in files.used() {
-    let is_release = Shell.ends_with(one.text, "/stub/root.puck")
-    if Shell.ends_with(one.text, ".puck") and not is_release { m.room.push(&paths, one) }
+    let is_release = Texts.ends_with(text = one.text, end = "/stub/root.puck")
+    if Texts.ends_with(text = one.text, end = ".puck") and not is_release { m.room.push(&paths, one) }
   }
   let s = stack(Sessions.Session)
   if not checked(&m, &l, &s, paths.used()) { return "" }
@@ -117,7 +117,7 @@ positional fn node(
     let one = s.parts.get(k) else { break }
     if one.sort != .node or one.name != name { continue }
     let made = stack(Builds.World)
-    if b.compose(&s, k, false, &made) { digest = m.room.copied(made.digest) }
+    if b.compose(&s, k, false, &made) { digest = m.room.copy(made.digest) }
   }
   Shell.warn(b.told.used())
   b.close()
@@ -190,19 +190,12 @@ positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
   return made == .changed or made == .kept
 }
 
-// The digits of [text] as 16 bytes with zeros behind them, or `false` if they are none.
-positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
+/// Reads the 1 to 32 digits in base 16 of [text] as 16 bytes, with zeros behind them. Returns `false` for another text.
+export positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
   if length(text) == 0 or length(text) > 32 { return false }
-  for k in 0..length(text) {
-    let c = text[k]
-    let digit: u8 = if c >= '0' and c <= '9' then c - '0'
-        else if c >= 'a' and c <= 'f' then c - 'a' + 10
-        else if c >= 'A' and c <= 'F' then c - 'A' + 10
-        else 255
-    if digit > 15 { return false }
-    to[k / 2] = to[k / 2] | (if k & 1 == 0 then wrap(digit << 4) else digit)
-  }
-  return true
+  let all = stack([u8; 32])
+  for k in 0..32 { all[k] = text[k] else '0' }
+  return Texts.read_hex(text = all, to = to)
 }
 
 // Writes the release that the store runs: the node and the worlds, with the launcher [active].
@@ -216,7 +209,7 @@ positional fn install(
   b: &Builds.Build,
 ) -> bool {
   let all = stack(Lists.List(u8))
-  let none_yet = Builds.hex(&m.room, zeros)
+  let none_yet = m.room.hex(zeros)
   m.room.push_all(&all, "puck-release 1\nchannel test\nsequence 1\nparent ")
   m.room.push_all(&all, none_yet)
   m.room.push_all(&all, "\nstub linux ")
@@ -241,8 +234,8 @@ positional fn install(
     let _ = Installs.refuse(found = found)
     return false
   }
-  Views.copy(to = r.active, from = active)
-  Views.copy(to = r.manifest, from = manifest)
+  Views.copy(to = r.active, from = active) else { return false }
+  Views.copy(to = r.manifest, from = manifest) else { return false }
   r.sequence = 1
   let made = Installs.replace(r = &r)
   if made == .changed or made == .kept { return true }
@@ -251,13 +244,11 @@ positional fn install(
 }
 
 positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(bytes)
+  let w = m.room.decimal(bytes)
   m.room.push(&to, ' ')
-  m.room.push_all(&to, Builds.hex(&m.room, digest))
+  m.room.push_all(&to, m.room.hex(digest))
   m.room.push(&to, ' ')
-  m.room.push_all(&to, w.written() else "")
+  m.room.push_all(&to, w)
   m.room.push(&to, '\n')
 }
 
@@ -301,7 +292,7 @@ positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Builds.World]) -> bo
   for one in worlds {
     m.room.push_all(&all, one.name)
     m.room.push(&all, ' ')
-    m.room.push_all(&all, Builds.hex(&m.room, one.digest))
+    m.room.push_all(&all, m.room.hex(one.digest))
     m.room.push(&all, '\n')
   }
   return m.write(m.room.joined([root, "/edit"]), all.used(), false)
@@ -321,10 +312,7 @@ positional fn add(m: &Shell.Shell, p: &Play, word: [u8]) { m.room.push_all(&p.ar
 positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
   if number == 0 { return }
   add(&m, &p, word)
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(number)
-  add(&m, &p, w.written() else "")
+  add(&m, &p, m.room.decimal(number))
 }
 
 // How many bytes the log of the store has.
@@ -333,14 +321,13 @@ positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] { return m.read(m.room.
 // Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
 positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]) -> u64 {
   let log = heard(&m, root)
-  let rest = stack(Texts.Cursor)
-  rest.rest = log[from..] else ""
+  let rest = stack(Texts.Cursor(rest = log[from..] else ""))
   while true bound greatest(u32) {
     let line = rest.read_until('\n') else { break }
     for one in known {
       let front = m.room.joined(["world ", one.name, " "])
       if (line[0..length(front)] else "") != front { continue }
-      let digest = Builds.hex(&m.room, one.digest)
+      let digest = m.room.hex(one.digest)
       let said = m.room.joined([": plan ", (digest[0..8] else ""), " accepted "])
       let at = sat(length(front) + 8)
       if (line[at..sat(at + length(said))] else "") == said {
@@ -397,10 +384,10 @@ positional fn edit(
           m.room.push(
             &known,
             Builds.World(
-              name = m.room.copied(one.name),
+              name = m.room.copy(one.name),
               part = one.part,
               plan = "",
-              digest = m.room.copied(one.digest),
+              digest = m.room.copy(one.digest),
               objects = [],
               dropped = "",
             ),
@@ -542,9 +529,9 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
       )
     }
     seed = entry.identity.nonce
-    let last = &checkpoint(&m, p.root, m.room.copied(entry.newer))[0] else { continue }
+    let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
     goes_on = true
-    let plan = Builds.hex(&m.room, last.plan)
+    let plan = m.room.hex(last.plan)
     if not Building.accept(&m, &s, name.text, plan, p.objects) {
       return Workspace.refuse(
         first = "the plan that `",
@@ -577,7 +564,7 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
       or not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
-  let text = Builds.hex(&m.room, seed)
+  let text = m.room.hex(seed)
   var digits = length(text)
   while digits > 1 bound 32 {
     if text[digits - 1] != '0' { break }
@@ -638,7 +625,7 @@ positional fn checkpoint(
   digest: [u8],
 ) -> &[Identities.Checkpoint] where length(result) <= 1 {
   if Views.is_zero(of = digest) { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
-  let bytes = m.read(m.room.joined([root, "/saves/", Builds.hex(&m.room, digest)])) else {
+  let bytes = m.read(m.room.joined([root, "/saves/", m.room.hex(digest)])) else {
     return view_from_pointer(&[Identities.Checkpoint], null, 0)
   }
   if length(bytes) != size(Identities.Checkpoint) or Images.digest(&m.room, bytes) != digest {
@@ -654,7 +641,7 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
   for name in names {
     let entry = stack(Installs.World)
     if not entry_of(name.text, &entry) { continue }
-    let c = &checkpoint(&m, p.root, m.room.copied(entry.newer))[0] else {
+    let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else {
       Shell.warn("puckc: `")
       Shell.warn(name.text)
       Shell.warn("` has no save\n")
@@ -663,8 +650,8 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
     }
     let s = stack(Sessions.Session)
     if not s.open(by = &m.system) { return false }
-    let plan = Builds.hex(&m.room, c.plan)
-    let bytes = m.read(m.room.joined([p.root, "/saves/", Builds.hex(&m.room, c.snapshot)])) else ""
+    let plan = m.room.hex(c.plan)
+    let bytes = m.read(m.room.joined([p.root, "/saves/", m.room.hex(c.snapshot)])) else ""
     if not Building.accept(&m, &s, name.text, plan, p.objects) or Images.digest(&m.room, bytes) != c.snapshot {
       Shell.warn("puckc: the save of `")
       Shell.warn(name.text)
@@ -680,14 +667,11 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
     let from = told.count
     m.room.push_all(&told, name.text)
     m.room.push_all(&told, " tick ")
-    let tick = stack(Texts.Writer)
-    tick.to = stack([u8; 24])
-    tick.write_u64(c.tick)
-    m.room.push_all(&told, tick.written() else "")
+    m.room.push_number(&told, c.tick)
     m.room.push_all(&told, ", state ")
-    m.room.push_all(&told, Builds.hex(&m.room, c.state))
+    m.room.push_all(&told, m.room.hex(c.state))
     m.room.push_all(&told, ", holds ")
-    m.room.push_all(&told, Builds.hex(&m.room, Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
+    m.room.push_all(&told, m.room.hex(Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
     Shell.say(told.used()[from..] else "")
     m.room.push(&told, '\n')
     let simulation = stack([u8; 32])

@@ -1,6 +1,5 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
 raw module Channel takes Arenas, Boots, Bytes, Cas, Connections, Cpu, Faults, Gates, Http, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing
-import Bytes
 import Cas
 import Http
 import Keys
@@ -10,7 +9,7 @@ import P384
 import Papers
 import Plans
 import Publishing
-import Reader
+import Readers
 import Refusals
 import Release
 import Serving
@@ -105,9 +104,7 @@ positional fn unreadable(path: [u8]) -> u32 { return refuse("cannot read `", pat
 
 positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], server: [u8]) -> u32 {
   let key = stack([u8; P384.key_bytes])
-  if length(root) != 2 * P384.key_bytes
-      or not Bytes.decode_hex(to = address(key), from = address(root), count = 97)
-      or not P384.on_curve(key = key) {
+  if not Texts.read_hex(text = root, to = key) or not P384.on_curve(key = key) {
     return refuse("the root key has to be the 194 lowercase hex digits that `puck-channel root` prints", "", "")
   }
   let to = Http.endpoint(server = server) else { return refuse("`", server, "` is no address such as 127.0.0.1:7311") }
@@ -142,7 +139,7 @@ positional fn read_secret(m: &Shell.Shell, path: [u8], to: &[u8; Keys.secret_byt
     let _ = refuse("`", path, "` is no private key: that has 48 bytes")
     return false
   }
-  for i in 0..Keys.secret_bytes { to[i] = bytes[i] }
+  Views.copy(to = to, from = bytes)
   return true
 }
 
@@ -150,13 +147,13 @@ positional fn key(m: &Shell.Shell, path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not Shell.is_file(path) {
     if not Keys.new_secret(secret) { return refuse("the system makes no key", "", "") }
-    if not m.write(path, m.room.copied(secret), false) { return refuse("cannot write `", path, "`") }
+    if not m.write(path, m.room.copy(secret), false) { return refuse("cannot write `", path, "`") }
   } else if not read_secret(&m, path, secret) {
     return 1
   }
   let public = stack([u8; P384.key_bytes])
   if not Keys.public_key(secret, public) { return refuse("`", path, "` is no private key of P-384") }
-  Shell.say(Papers.hex(&m, public))
+  Shell.say(m.room.hex(public))
   Shell.say("\n")
   return 0
 }
@@ -177,7 +174,7 @@ positional fn certify(m: &Shell.Shell, secret_path: [u8], key_path: [u8], channe
   m.room.push_all(&to, "\nnot-after ")
   m.room.push_all(&to, expiry)
   m.room.push_all(&to, "\nroot ecdsa-p384-sha384 ")
-  m.room.push_all(&to, Papers.hex(&m, root))
+  m.room.push_all(&to, m.room.hex(root))
   m.room.push_all(&to, "\n")
   let text = Papers.signed_text(&m, to.used(), secret) else { return refuse("the system makes no signature", "", "") }
   let wrong = Release.certificate(text = text, c = &stack(Release.Certificate))
@@ -253,7 +250,7 @@ positional fn sign_programs(m: &Shell.Shell, settings_path: [u8], programs: [She
     Shell.say("signed ")
     Shell.say(one.text)
     Shell.say(" ")
-    Shell.say(Papers.hex(&m, name))
+    Shell.say(m.room.hex(name))
     Shell.say("\n")
   }
   return 0
@@ -285,12 +282,10 @@ positional fn read_publisher(m: &Shell.Shell, words: [Shell.Path], p: &Publishin
 struct Role { kind: [u8] name: [u8] value: [u8] }
 
 positional fn read_role(word: [u8], to: &Role) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = word
+  let r = stack(Texts.Cursor(rest = word))
   let role = r.read_until('=') else { return false }
   to.value = r.rest
-  let of = stack(Texts.Cursor)
-  of.rest = role
+  let of = stack(Texts.Cursor(rest = role))
   to.kind = of.read_until(':') else {
     to.kind = role
     to.name = ""
@@ -332,7 +327,7 @@ positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
   }
   let hash = stack([u8; 32])
   Sha256.hash(data = bytes, out = hash)
-  if Papers.hex(&m, hash) != name {
+  if m.room.hex(hash) != name {
     let _ = refuse("`", path, "` is damaged")
     return none
   }
@@ -342,7 +337,7 @@ positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
 // Puts the digest [name] behind [to] unless it is empty or zero.
 positional fn need(m: &Shell.Shell, to: &Lists.List(Shell.Path), name: [u8]) {
   if length(name) != 32 or all(for b in name { b == 0 }) { return }
-  m.room.push(&to, Shell.Path(text = Papers.hex(&m, name)))
+  m.room.push(&to, Shell.Path(text = m.room.hex(name)))
 }
 
 const frame_head: u64 = 32
@@ -354,13 +349,12 @@ positional fn collect(m: &Shell.Shell, folder: [u8], bytes: [u8], to: &Lists.Lis
   let memory: &[u64] = m.room.zeros(Plans.room(length = length(bytes)) / 8 + 1)
   let why = p.open(bytes = bytes, memory = address(memory))
   if why != .none {
-    let w = stack(Texts.Writer)
-    w.to = stack([u8; 512])
+    let w = stack(Texts.Writer(to = stack([u8; 512])))
     Refusals.explain(w = &w, why = why)
-    let _ = refuse(w.written() else "a plan is refused", "", "")
+    let _ = refuse(w.shortened(), "", "")
     return false
   }
-  let programs = stack(Reader.Cursor)
+  let programs = stack(Readers.Reader)
   programs.open(p.programs)
   for _ in 0..p.program_count {
     if Migrations.cuts(program = Migrations.take_program(r = &programs, arena = p.arena, takes = (_, _) { true })) {
@@ -386,7 +380,7 @@ positional fn collect(m: &Shell.Shell, folder: [u8], bytes: [u8], to: &Lists.Lis
   }
   if length(p.frame) != 32 { return true }
   need(&m, &to, p.frame)
-  let frame = product(&m, folder, Papers.hex(&m, p.frame)) else { return false }
+  let frame = product(&m, folder, m.room.hex(p.frame)) else { return false }
   if (frame[0..8] else "") != "PUCKFRM\u{4}" {
     let _ = refuse("FRM05 the plan of `", p.family, "` has a frame program of another version")
     return false

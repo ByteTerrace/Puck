@@ -5,7 +5,7 @@ module Heirs
 import Checking
 import Derivation
 import Lists
-import Reader
+import Readers
 import Types
 import Views
 
@@ -126,7 +126,7 @@ export positional fn open(c: &Checking.Checking, before: [u8], after: [u8]) -> [
     from = &c.kept.from,
   )
   if not is_told { c.no_room() }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(derived.open.used())
   let names = stack(Lists.List([u8]))
   while length(r.rest) > 0 bound Views.most { c.kept.push(&names, r.string()) }

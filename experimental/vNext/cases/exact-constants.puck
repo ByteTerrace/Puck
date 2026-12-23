@@ -1,0 +1,36 @@
+// A constant has a type only if one is written, and numbers made of constants alone are exact.
+module Exact
+const p: u32 = 100
+const edge: u32 = 65536
+const wide: i64 = -7
+const n = double(8)
+const least_bit = tzcnt(u64(4096))
+const square = edge * edge
+const deep: i64 = -p * 3
+const share = half(1)
+const pages = (p + 63) / 64
+
+positional fn double(v: u32) -> u32 { return wrap(v * 2) }
+positional fn half(v: fixed64) -> fixed64 { return v / 2 }
+positional fn near(v: i64 in -n..=n) -> i64 { return v }
+positional fn far(v: i64 in -p..=p) -> i64 { return v }
+positional fn low(v: i64 in -least_bit * 2..=0) -> i64 { return v }
+positional fn split(v: u8) -> u8 { return v / n }
+positional fn is_less(v: i64) -> bool { return v < square }
+positional fn scaled(v: fixed64 in -1..=1) -> fixed64 { return v * share }
+positional fn shifted(v: T) -> T where T in unsigned { return v >> least_bit }
+
+example {
+  near(-16) == -16 and far(-100) == -100 and low(-24) == -24
+  split(200) == 12 and is_less(4294967295) and not is_less(4294967296)
+  scaled(1) == 0.5 and shifted(u16(8192)) == 2 and shifted(u64(8192)) == 2
+}
+example {
+  square == 4294967296 and deep == -300 and pages == 2
+  p - 101 == -1 and -p == -100 and p * wide == -700 and -wide - p == -93
+  min(p, -5) == -5 and max(p, wide) == 100 and abs(p - 200) == 100 and clamp(p, -3, -1) == -1
+}
+// What a `wrap` or a `sat` holds goes by the type.
+example { wrap(p - 101) == greatest(u32) and wrap(edge * edge) == 0 and sat(p - 101) == 0 }
+
+fn main() -> i32 { return if near(16) == 16 and far(100) == 100 and low(-24) == -24 then 0 else 1 }

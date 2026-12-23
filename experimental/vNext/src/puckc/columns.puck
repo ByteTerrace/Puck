@@ -2,24 +2,16 @@
 module Columns
 import Lists
 import Supplies
+import Texts
 
 /// [number] with a comma before each three digits, such as `12,000`.
 export positional fn grouped(r: &Supplies.Supply, number: u64) -> [u8] {
-  let digits = stack([u8; 32])
-  var left = number
-  var from: u32 in 0..=32 = 32
-  for k in 0u32..27 {
-    if from < 2 or (left == 0 and k != 0) { break }
-    if k % 3 == 0 and k != 0 {
-      from -= 1
-      digits[from] = ','
-    }
-    from -= 1 else { break }
-    digits[from] = '0' + left % 10 else { break }
-    left /= 10
-  }
+  let digits = Texts.decimal(number, stack([u8; Texts.longest_number]))
   let all = stack(Lists.List(u8))
-  r.push_all(&all, digits[from..])
+  for k in 0..length(digits) {
+    if k > 0 and (length(digits) - k) % 3 == 0 { r.push(&all, ',') }
+    r.push(&all, digits[k])
+  }
   return all.used()
 }
 

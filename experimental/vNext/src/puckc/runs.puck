@@ -93,19 +93,17 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
         continue
       }
       to.way = .endless
-      let w = stack(Texts.Writer)
-      w.to = to.text
+      let w = stack(Texts.Writer(to = to.text))
       w.write("it did not end within ")
-      w.write_u64(most_seconds)
+      w.write_number(most_seconds)
       w.write(" seconds")
-      to.count = wrap(u32(length(w.written() else "")))
+      to.count = wrap(u32(length(w.shortened())))
       return 0
     }
     to.way = .fault
-    let w = stack(Texts.Writer)
-    w.to = to.text
+    let w = stack(Texts.Writer(to = to.text))
     Faults.describe(w = &w, fault = &fault)
-    to.count = wrap(u32(length(w.written() else "")))
+    to.count = wrap(u32(length(w.shortened())))
     return 0
   }
   to.way = .endless

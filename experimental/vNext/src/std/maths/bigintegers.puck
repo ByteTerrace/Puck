@@ -9,6 +9,7 @@
 /// arithmetic that wraps. Only [divide] and [divide_word] refuse a short view without writing. There are no negative
 /// numbers, but [subtract] from zero gives the two's complement in as many words as the result has.
 module BigIntegers
+import Primes
 
 /// The bits of a word.
 export const word_bits: u64 = 64
@@ -18,8 +19,22 @@ export const word_bits: u64 = 64
 export const most_words: u64 = 256
 
 // The greatest power of ten that fits in a word, 10^19, and how many zeros it has.
-const tens: u64 = 10000000000000000000
-const digits: u64 = 19
+const digits: u64 = {
+  var count: u64 = 0
+  var power: u128 = 10
+  while power <= greatest(u64) bound word_bits {
+    power = power * 10
+    count += 1
+  }
+  count
+}
+const tens: u64 = {
+  var power: u64 = 1
+  for _ in 0..digits { power = wrap(power * 10) }
+  power
+}
+
+example { digits == 19 and tens == 10000000000000000000 }
 
 // How many words each turn of [multiply_row], [add_row] and [subtract_row] takes.
 const block: u64 = 4
@@ -37,7 +52,7 @@ const literal_words = 10
 
 // The greatest prime of 64 bits. The remainder of a number by it takes one line and none of the functions here, so it
 // can test them: a wrong result has the right remainder in only about one of 2^64 cases.
-const prime: u64 = greatest(u64) - 58
+const prime: u64 = Primes.greatest_prime
 
 // A view that a test draws has fewer words than [drawn], so a view of [ample] words holds every result.
 const drawn = 40

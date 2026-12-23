@@ -7,6 +7,7 @@ module Moves
 import Arenas
 import Assembler
 import Notes
+import Views
 
 /// One of the moves.
 export struct Move { to: Notes.Spot from: Notes.Spot }
@@ -118,7 +119,7 @@ positional fn ready(w: &Work) -> u32? {
 
 positional fn drop(w: &Work, k: u32) {
   let moves = &w.moves[0..w.count] else { return }
-  for i in 0..length(moves) { if i > k and i > 0 { moves[i - 1] = moves[i] } }
+  let _ = Views.copy_within(items = moves, to = k, from = k + 1, count = length(moves) - k - 1)
   sat(w.count -= 1)
 }
 

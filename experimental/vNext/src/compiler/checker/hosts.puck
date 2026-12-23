@@ -10,12 +10,12 @@ import Addresses
 import Bounds
 import Checking
 import Kinds
+import Lists
 import Pir
 import Places
 import Records
 import Sha256
 import Tables
-import Texts
 import Types
 
 // What [takes] and [gives] say: `p` is an address, `4` a `u32` and `8` a `u64`. [names] are those of the parameters.
@@ -89,25 +89,24 @@ const line_most: u64 = 80
 
 /// The address of the digest of the table, which goes into the module.
 export positional fn digest(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros((length(entries) + 1) * line_most)
-  line.write("puck.host.v1\0")
+  let line = stack(Lists.List(u8))
+  c.kept.push_all(&line, "puck.host.v1\0")
   for k in 0..length(entries) {
     let own = entries[k]
-    line.write_u64(k)
-    line.write(" ")
-    line.write(own.name)
-    line.write(" fn(")
+    c.kept.push_number(&line, k)
+    c.kept.push(&line, ' ')
+    c.kept.push_all(&line, own.name)
+    c.kept.push_all(&line, " fn(")
     for nth in 0..length(own.takes) {
-      if nth != 0 { line.write(",") }
-      line.write(kind(own.takes[nth]).name())
+      if nth != 0 { c.kept.push(&line, ',') }
+      c.kept.push_all(&line, kind(own.takes[nth]).name())
     }
-    line.write(")->")
-    line.write(if own.gives == "" then "()" else kind(own.gives[0] else 0).name())
-    line.write("\n")
+    c.kept.push_all(&line, ")->")
+    c.kept.push_all(&line, if own.gives == "" then "()" else kind(own.gives[0] else 0).name())
+    c.kept.push(&line, '\n')
   }
   let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash_software(data = line.written() else "", out = digest)
+  Sha256.hash_software(data = line.used(), out = digest)
   let name = c.name(digest_name)
   let _ = Tables.add_bytes(&c, name, digest)
   return Addresses.of_symbol(&c, name, node)

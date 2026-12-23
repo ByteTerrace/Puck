@@ -21,6 +21,7 @@ import Merged
 import Pir
 import Spans
 import Supplies
+import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -368,7 +369,7 @@ positional fn name_of(path: [u8]) -> [u8] {
 /// A place in a source as it is told: the file, the line, and what stands there.
 export positional fn told(r: &Supplies.Supply, units: &[Unit], site: &Site) -> [u8] {
   let unit = &units[site.unit] else { return "" }
-  return r.joined([name_of(unit.path), ":", Lines.number(&r, site.line), "  ", code_of(&unit, site.line)])
+  return r.joined([name_of(unit.path), ":", r.decimal(site.line), "  ", code_of(&unit, site.line)])
 }
 
 /// Puts the place of the byte [at] of [unit] into [site].
@@ -424,11 +425,6 @@ positional fn before_quote(name: [u8]) -> [u8] {
 
 const recursive: [u8] = "'recursive"
 
-positional fn holds(text: [u8], part: [u8]) -> bool {
-  for k in 0..length(text) { if (text[k..k + length(part)] else "") == part { return true } }
-  return false
-}
-
 // Finds out what the author knows the function [at] of [c] as.
 positional fn learn(s: &Slice, c: &Code, at: u32, to: &Way) {
   let m = &c.merge.to
@@ -444,8 +440,8 @@ positional fn learn(s: &Slice, c: &Code, at: u32, to: &Way) {
     let units = s.units
     for k in 0..length(units) { if units[k].name == owner { to.unit = k } }
   }
-  to.enters = holds(whole, "'beside_")
-  if not holds(whole, recursive) {
+  to.enters = (Texts.find(text = whole, part = "'beside_") != none)
+  if not (Texts.find(text = whole, part = recursive) != none) {
     let inner = c.merge.room.joined([name, recursive])
     if any(for f in m.functions.used() { Pir.text(of = &m, symbol = f.name) == inner }) { to.enters = true }
   }
@@ -527,7 +523,7 @@ positional fn value_type(c: &Code, value: u32) -> Pir.Type { return (c.run.body.
 
 positional fn lane_at(c: &Code, value: u32, lane: u32) -> u128 {
   let at = u64(c.run.now.low) + (c.run.places[value] else 0) + lane
-  return c.run.lanes.used()[at] else 0
+  return c.run.lanes.memory[at] else 0
 }
 
 positional fn label(c: &Code, value: u32) -> [u8] {
@@ -604,7 +600,7 @@ positional fn turn(s: &Slice) -> [u8] {
     if one.frame != id { break }
     at = one.around
     if s.is_counter(one.start) { continue }
-    let said = if one.counter != "" then one.counter else s.room.joined(["iteration ", Lines.number(&s.room, one.turn)])
+    let said = if one.counter != "" then one.counter else s.room.joined(["iteration ", s.room.decimal(one.turn)])
     text = s.room.joined([", ", said, text])
   }
   return text
@@ -805,8 +801,8 @@ export positional fn text(s: &Slice, at: u32) -> [u8] {
   let name = stack(Located.Named)
   Located.name_at(&r, &s.map, one.read, true, &name)
   let prior = s.times_then(one)
-  let when = if prior != 0 then r.joined([" from tick ", Lines.number(&r, prior)])
-      else if s.start != 0 then r.joined([" in the save at tick ", Lines.number(&r, s.start)])
+  let when = if prior != 0 then r.joined([" from tick ", r.decimal(prior)])
+      else if s.start != 0 then r.joined([" in the save at tick ", r.decimal(s.start)])
       else " at the start"
   let value = if one.kind.bytes() > 16 then Lines.value(&r, one.kind, one.bits)
       else shown(&r, Pir.single(kind = one.kind), [wrap(u128(one.bits))])
@@ -844,7 +840,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let name = stack(Located.Named)
   Located.name_at(&r, &s.map, offset, count == 1, &name)
   let where_ = told(&r, s.units, &own)
-  let now = r.joined([", tick ", Lines.number(&r, s.tick), turn, ")"])
+  let now = r.joined([", tick ", r.decimal(s.tick), turn, ")"])
   let place = s.placed[offset] else 0
   if place == 0 { s.placed[offset] = s.room.put(&s.places, 0) else { return } }
   let group = s.write_place(s.placed[offset] else 0, at, s.loops.get(s.loops.count - 1) else 0, s.writer(address))
@@ -1034,7 +1030,7 @@ positional fn facts(s: &Slice, c: &Code, callee: Way, step: Pir.Step) -> u32 {
         if is_length { name = r.joined(["length(", name, ")"]) }
         let said = if term.lane == 0 then r.joined([name, " = ", s.shown_value(&c, value)])
             else r.joined([name, ".", lane, " = ", shown(&r, Pir.lane(of = type), [c.lane_at(value, term.lane - 1)])])
-        if holds(inputs.used(), said) { continue }
+        if (Texts.find(text = inputs.used(), part = said) != none) { continue }
         if inputs.count > 0 { r.push_all(&inputs, ", ") }
         r.push_all(&inputs, said)
       }
@@ -1043,7 +1039,7 @@ positional fn facts(s: &Slice, c: &Code, callee: Way, step: Pir.Step) -> u32 {
     let made = stack(Cause)
     let unit = &s.units[callee.unit] else { continue }
     let line = fact_line(&unit, callee.local, fact.said)
-    made.text = r.joined([name_of(unit.path), ":", Lines.number(&r, line), "  where ", fact.said, "  ", inputs.used()])
+    made.text = r.joined([name_of(unit.path), ":", r.decimal(line), "  where ", fact.said, "  ", inputs.used()])
     r.push(&given, s.add(made))
   }
   return s.join(given.used())
@@ -1500,9 +1496,9 @@ positional fn start_script(s: &Slice, c: &Code, script: u32, held: Located.Held,
   made.text = r.joined([
     told(&r, s.units, &made.site),
     if prior > 0 then "  since tick " else "  already waiting at the save at tick ",
-    Lines.number(&r, if prior > 0 then prior else s.start),
+    r.decimal(if prior > 0 then prior else s.start),
     if is_until then ", checked at tick " else ", due at tick ",
-    Lines.number(&r, if is_until then s.tick else due)
+    r.decimal(if is_until then s.tick else due)
   ])
   if prior > 0 {
     made.tick = prior

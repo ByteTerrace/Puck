@@ -1,6 +1,6 @@
 // Missing: `where T in any` leaves out structs that hold arrays.
 module Open
 struct Row { cells: [u8; 4] }
-fn same(a: T) -> T where T in any { return a }
-// says T011 placeholder, T011 placeholder
-fn f(r: Row) -> Row { return same(a = r) }
+fn is_same(a: T, b: T) -> bool where T in any { return a == b }
+// says T011 placeholder
+fn f(r: Row) -> bool { return is_same(a = r, b = r) }

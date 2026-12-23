@@ -117,7 +117,7 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
     while j > 0 bound nowhere {
       let prev = indices[wrap(j - 1)] else { break }
       let prev_name = c.names.text((c.functions.get(prev) else Checking.Function(outside = "")).name)
-      if not is_before(key_name, prev_name) { break }
+      if not Views.is_less(a = key_name, b = prev_name) { break }
       indices[j] = prev
       wrap(j -= 1)
     }
@@ -141,16 +141,6 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
   pen.write(&c.kept.from)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
   to = pen.text
-}
-
-positional fn is_before(a: [u8], b: [u8]) -> bool {
-  let least = min(length(a), length(b))
-  for k in 0..least {
-    let ca = a[k]
-    let cb = b[k]
-    if ca != cb { return ca < cb }
-  }
-  return length(a) < length(b)
 }
 
 positional fn private_function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces.Function) {
@@ -376,34 +366,33 @@ positional fn place_of(name: Checking.Claimed) -> u32 {
 
 // How the function is called, as `fn(u32,i64)->u32`: with each number of a parameter and of the result on its own.
 positional fn signature(c: &Checking.Checking, of: Checking.Function, params: [Checking.Param]) -> [u8] {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(4096)
-  line.write("fn(")
+  let line = stack(Lists.List(u8))
+  c.kept.push_all(&line, "fn(")
   var before: [u8] = ""
   for param in params { before = words(&c, &line, param.type.type, before) }
-  line.write(")->")
-  if words(&c, &line, of.gives.type, "") == "" { line.write("()") }
-  return line.written() else ""
+  c.kept.push_all(&line, ")->")
+  if words(&c, &line, of.gives.type, "") == "" { c.kept.push_all(&line, "()") }
+  return line.used()
 }
 
 // Writes what each number of [type] is handed over as behind [before], and returns what stands before the next one.
-positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, before: [u8]) -> [u8] {
+positional fn words(c: &Checking.Checking, line: &Lists.List(u8), type: u32, before: [u8]) -> [u8] {
   let row = c.row(type)
   if row.is.form == .behaviour { return before }
   // Fractions that may be missing are written as one number, and nobody outside calls such a function.
   let inner = c.row(row.is.of).is
   let is_loose = row.is.form == .maybe and inner.form == .plain and inner.kind == .float32
   if is_loose or not crosses(&c, type) {
-    line.write(before)
-    line.write("i32")
+    c.kept.push_all(&line, before)
+    c.kept.push_all(&line, "i32")
     return ","
   }
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let own = c.numbers.get(all.at + nth) else Checking.Said()
     for lane in 0..own.lanes {
-      line.write(if nth == 0 and lane == 0 then before else ",")
-      line.write(word_of(own.kind))
+      c.kept.push_all(&line, if nth == 0 and lane == 0 then before else ",")
+      c.kept.push_all(&line, word_of(own.kind))
     }
   }
   return if all.count == 0 then before else ","
@@ -448,7 +437,7 @@ positional fn exported(c: &Checking.Checking, f: &Face) -> [u32] {
     var best: [u8] = ""
     for one in c.structs.used() {
       let name = c.names.text(one.name)
-      if one.is_exported and comes_before(last, name) and (best == "" or comes_before(name, best)) {
+      if one.is_exported and Views.is_less(a = last, b = name) and (best == "" or Views.is_less(a = name, b = best)) {
         next = one
         best = name
       }
@@ -493,7 +482,9 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
     for at in 0..c.constants.count {
       let one = c.constants.get(at) else { break }
       let name = c.names.text(one.name)
-      if is_told(&c, &f, one) and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
+      if is_told(&c, &f, one)
+          and Views.is_less(a = last, b = name)
+          and (next == nowhere or Views.is_less(a = name, b = best)) {
         next = at
         from_input = false
         best = name
@@ -503,7 +494,9 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
       for at in 0..c.inputs.count {
         let one = c.inputs.get(at) else { break }
         let name = c.names.text(one.name)
-        if is_given_number(&c, one) and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
+        if is_given_number(&c, one)
+            and Views.is_less(a = last, b = name)
+            and (next == nowhere or Views.is_less(a = name, b = best)) {
           next = at
           from_input = true
           best = name
@@ -525,10 +518,6 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
     }
   }
   f.it.constants = all
-}
-
-positional fn comes_before(a: [u8], b: [u8]) -> bool {
-  return first(for k in 0..min(length(a), length(b)) where a[k] != b[k] { a[k] < b[k] }) else length(a) < length(b)
 }
 
 positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> Interfaces.Constant {
@@ -641,12 +630,11 @@ positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> 
 }
 
 positional fn digits(c: &Checking.Checking, number: i256, node: u32) -> [u8] {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(80)
   let kind: Kinds.Kind = if number < 0 then .i128 else .u128
   if not Bounds.exactly(number).within(Bounds.full(kind)) { c.stop(.more_than_128_bits, node) }
-  Literals.write(w = &line, bits = Bounds.bits(kind, number), kind = kind)
-  return line.written() else ""
+  return c.kept.joined([
+    Literals.text(bits = Bounds.bits(kind, number), kind = kind, to = stack([u8; Literals.longest_text])),
+  ])
 }
 
 // ---- Types

@@ -197,9 +197,7 @@ export positional fn run(
     t.arena.reset(mark)
     b.work_arena.reset(0)
     b.work.open(&b.work_arena.source)
-    let shown: &[u8] = s.room.zeros(length(one.shown))
-    Views.copy(to = &shown, from = one.shown)
-    one.shown = shown
+    one.shown = s.room.copy(one.shown)
     s.room.push(&to.cases, one)
   }
   b.work_arena.close()
@@ -268,12 +266,10 @@ positional fn try_one(
   one: &Case,
 ) {
   let mistake = one.mistake
-  let w = stack(Texts.Writer)
-  w.to = b.work.zeros(sat(length(source) + length(mistake.now)))
-  w.write(source[0..mistake.start] else "")
-  w.write(mistake.now)
-  w.write(source[mistake.end..] else "")
-  let again = t.checked_as(at, w.written() else "") else {
+  let again = t.checked_as(
+    at,
+    b.work.joined([(source[0..mistake.start] else ""), mistake.now, (source[mistake.end..] else "")]),
+  ) else {
     one.how = .refused
     return
   }
@@ -523,7 +519,7 @@ positional fn ask(
 // Puts what the call that [r] hands over the values of has into [frame], as [i] lists it. Returns `false` where there is
 // nothing to read.
 positional fn gather(r: &Interpreter.Run, i: &Drawn.Inputs, frame: &[u8]) -> bool {
-  for k in 0..length(frame) { frame[k] = 0 }
+  Views.fill(to = frame, value = 0)
   let lanes = stack([u128; 1024])
   let handed = r.handed()
   for k in 0..min(length(handed), 1024) { lanes[k] = handed[k] else { break } }
@@ -556,7 +552,7 @@ positional fn gather(r: &Interpreter.Run, i: &Drawn.Inputs, frame: &[u8]) -> boo
     if bytes == 0 { continue }
     let there = r.bytes(from, bytes) else { return false }
     let to = &frame[leaf.at..] else { return false }
-    Views.copy(to = &to, from = there)
+    Views.copy(to = &to, from = there) else { return false }
   }
   return true
 }
@@ -820,35 +816,33 @@ positional fn make_smaller(
 
 // The call of the function of [q] with [given], as the language writes it.
 positional fn call_text(room: &Supplies.Supply, c: &Checking.Checking, q: &Question, given: &Drawn.Input) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = room.zeros(65536)
+  let to = stack(Lists.List(u8))
   let name = name_of(&c, q.f)
   let own = written(name)
-  w.write("`")
-  w.write(own)
-  w.write("(")
-  Drawn.write_input(&c, &w, &given, q.f)
-  w.write(")`")
+  room.push(&to, '`')
+  room.push_all(&to, own)
+  room.push(&to, '(')
+  Drawn.write_input(&c, &room, &to, &given, q.f)
+  room.push_all(&to, ")`")
   if length(own) < length(name) {
-    w.write(" as `")
-    w.write(name[length(own) + 1..])
-    w.write("`")
+    room.push_all(&to, " as `")
+    room.push_all(&to, name[length(own) + 1..])
+    room.push(&to, '`')
   }
-  return w.written() else ""
+  return to.used()
 }
 
 positional fn value_text(room: &Supplies.Supply, c: &Checking.Checking, q: &Question, of: &Answer) -> [u8] {
   if of.stops { return "nothing: it stops" }
   if q.type == 0 { return "done" }
   if of.is_none { return "none" }
-  let w = stack(Texts.Writer)
-  w.to = room.zeros(65536)
-  Drawn.write_whole(&c, &w, &of.gives, q.type)
-  return w.written() else ""
+  let to = stack(Lists.List(u8))
+  Drawn.write_whole(&c, &room, &to, &of.gives, q.type)
+  return to.used()
 }
 
 // Writes what the two texts are, or of long ones what is around the first byte that differs.
-positional fn write_both(w: &Texts.Writer, first: [u8], second: [u8]) {
+positional fn write_both(room: &Supplies.Supply, to: &Lists.List(u8), first: [u8], second: [u8]) {
   var from: u64 = 0
   if max(length(first), length(second)) > long {
     let least = min(length(first), length(second))
@@ -859,18 +853,18 @@ positional fn write_both(w: &Texts.Writer, first: [u8], second: [u8]) {
     }
     from = sat(at - 40)
   }
-  w.write("`")
-  write_cut(&w, first, from)
-  w.write("`, and with the mistake `")
-  write_cut(&w, second, from)
-  w.write("`")
+  room.push(&to, '`')
+  write_cut(&room, &to, first, from)
+  room.push_all(&to, "`, and with the mistake `")
+  write_cut(&room, &to, second, from)
+  room.push(&to, '`')
 }
 
-positional fn write_cut(w: &Texts.Writer, text: [u8], from: u64) {
-  if from > 0 { w.write("...") }
+positional fn write_cut(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8], from: u64) {
+  if from > 0 { room.push_all(&to, "...") }
   let rest = text[from..] else ""
-  w.write(rest[0..long] else rest)
-  if length(rest) > long { w.write("...") }
+  room.push_all(&to, rest[0..long] else rest)
+  if length(rest) > long { room.push_all(&to, "...") }
 }
 
 positional fn say(b: &Bench, c: &Checking.Checking, now: &Side, q: &Question, given: &Drawn.Input) -> [u8] {
@@ -878,29 +872,26 @@ positional fn say(b: &Bench, c: &Checking.Checking, now: &Side, q: &Question, gi
   let two = &now.two
   answer(&b.work, &b.room, &b.home.trial, &q, q.row, &given, &one)
   answer(&b.work, &b.work, &now.trial, &q, q.other, &given, &two)
-  let w = stack(Texts.Writer)
-  w.to = b.room.zeros(65536 + 1024)
-  w.write(call_text(&b.work, &c, &q, &given))
+  let to = stack(Lists.List(u8))
+  b.room.push_all(&to, call_text(&b.work, &c, &q, &given))
   if one.stops != two.stops or not is_same_value(&one, &two) {
-    w.write(" is ")
-    write_both(&w, value_text(&b.work, &c, &q, &one), value_text(&b.work, &c, &q, &two))
-    return w.written() else ""
+    b.room.push_all(&to, " is ")
+    write_both(&b.room, &to, value_text(&b.work, &c, &q, &one), value_text(&b.work, &c, &q, &two))
+    return to.used()
   }
   let params = c.params_of((c.functions.get(q.f) else Checking.Function(outside = "")).params)
   for k in 0..length(params) {
     if not is_written(&c, params[k].type.type) { continue }
-    let first = stack(Texts.Writer)
-    let second = stack(Texts.Writer)
-    first.to = b.work.zeros(65536)
-    second.to = b.work.zeros(65536)
-    Drawn.write_part(&c, &first, &one.left, q.f, wrap(u32(k)))
-    Drawn.write_part(&c, &second, &two.left, q.f, wrap(u32(k)))
-    if (first.written() else "") == (second.written() else "") { continue }
-    w.write(" leaves `")
-    w.write(c.names.text(params[k].name))
-    w.write("` as ")
-    write_both(&w, first.written() else "", second.written() else "")
+    let first = stack(Lists.List(u8))
+    let second = stack(Lists.List(u8))
+    Drawn.write_part(&c, &b.work, &first, &one.left, q.f, wrap(u32(k)))
+    Drawn.write_part(&c, &b.work, &second, &two.left, q.f, wrap(u32(k)))
+    if first.used() == second.used() { continue }
+    b.room.push_all(&to, " leaves `")
+    b.room.push_all(&to, c.names.text(params[k].name))
+    b.room.push_all(&to, "` as ")
+    write_both(&b.room, &to, first.used(), second.used())
     break
   }
-  return w.written() else ""
+  return to.used()
 }

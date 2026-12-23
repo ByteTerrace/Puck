@@ -101,7 +101,7 @@ positional fn take_apart(text: [u8], to: &Decimal) -> bool {
   to.raised = true
   let sign = text[at + 1] else { return false }
   at += if sign == '-' or sign == '+' then 2 else 1
-  let size = Texts.parse_u128(text = text[at..]) else { return false }
+  let size = digits(text[at..]) else { return false }
   let power: i32 in 0..=9999 = size else { return false }
   to.power = clamp(to.power + (if sign == '-' then -power else power))
   return true
@@ -184,10 +184,17 @@ positional fn read_fixed(text: [u8], kind: Kinds.Kind) -> u128? {
   return signed(size, number.negative, kind)
 }
 
+/// The whole number that the digits [text] say, or `none` if they are none or say more than 128 bits hold. A literal
+/// may begin with zeros, which [Texts.parse_u128] does not take.
+export positional fn digits(text: [u8]) -> u128? {
+  let first = first_position(for c in text where c != '0') else length(text)
+  return Texts.parse_u128(text = text[min(first, sat(length(text) - 1))..])
+}
+
 positional fn read_whole(text: [u8], kind: Kinds.Kind) -> u128? {
   if length(text) > longest { return none }
   let negative = length(text) > 0 and text[0] == '-'
-  let size = Texts.parse_u128(text = text[u64(if negative then 1 else 0)..] else "") else { return none }
+  let size = digits(text[u64(if negative then 1 else 0)..] else "") else { return none }
   return signed(size, negative, kind)
 }
 
@@ -232,27 +239,15 @@ export fn read(text: [u8], kind: Kinds.Kind) -> u128? {
   }
 }
 
-// Writes [value] with as many digits as [count] says at least.
-positional fn write_digits(w: &Texts.Writer, value: u128, count: u32 in 0..=40) {
-  let text = stack([u8; 40])
-  var rest = value
-  var at: u32 in 0..=40 = 40
-  while at > 0 bound 40 {
-    at -= 1
-    text[at] = '0' + u8(rest % 10)
-    rest /= 10
-    if rest == 0 and 40 - at >= count { break }
-  }
-  w.write(text[at..])
-}
-
 // Writes [value] × 10^-[below], with all of these digits behind the point.
 positional fn write_decimal(w: &Texts.Writer, value: u128, below: u32 in 0..=19) {
   let one: u64 in 1..=greatest(u64) = max(tens[below], 1)
-  write_digits(&w, value / one, 1)
+  let whole: u128 = value / one
+  w.write_number(whole)
   if below > 0 {
+    let behind: u64 = value % one
     w.write(".")
-    write_digits(&w, value % one, below)
+    w.write_padded(value = behind, least = below)
   }
 }
 
@@ -329,23 +324,33 @@ positional fn write_float(w: &Texts.Writer, bits: u32) {
   if power >= 9 or power < -4 {
     write_decimal(&w, short.digits, behind)
     w.write(if power < 0 then "e-" else "e+")
-    write_digits(&w, abs(power), 2)
+    w.write_padded(value = abs(power), least = 2)
   } else if i32(behind) >= power {
     write_decimal(&w, short.digits, clamp(i32(behind) - power))
   } else {
-    write_digits(&w, u128(short.digits) * tens[power - i32(behind)], 1)
+    let all: u128 = short.digits * tens[power - i32(behind)]
+    w.write_number(all)
   }
 }
 
-/// Writes the number of [kind] whose bits are [bits], as short as it can be to read back as the same bits.
-export fn write(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) {
+/// The length of the longest text of [text], the least `i128`.
+export const longest_text: u32 = 40
+
+/// The number of [kind] whose bits are [bits], as short as it can be to read back as the same bits. It lies in [to].
+export fn text(bits: u128, kind: Kinds.Kind, to: &[u8; longest_text]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  write(&w, bits, kind)
+  return w.shortened()
+}
+
+positional fn write(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) {
   match kind.sort() {
     fixed { write_fixed(&w, write_sign(&w, bits, kind), kind) }
     floating {
       let low = u32(bits & 0xFFFFFFFF)
       write_float(&w, if kind == .float16 then whole_of(u16(low & 0xFFFF)) else low)
     }
-    unsigned, signed, normal { write_digits(&w, write_sign(&w, bits, kind), 1) }
+    unsigned, signed, normal { w.write_number(write_sign(&w, bits, kind)) }
     other {
       let word = if kind == .ptr then "null" else if kind != .bool then "0" else if bits != 0 then "true" else "false"
       w.write(word)
@@ -353,13 +358,9 @@ export fn write(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) {
   }
 }
 
-positional fn same(text: [u8], kind: Kinds.Kind, bits: u128) -> bool {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 64])
-  let given = read(text = text, kind = kind) else { return false }
-  write(w = &w, bits = given, kind = kind)
-  let back = w.written() else { return false }
-  return given == bits and back == text
+positional fn same(said: [u8], kind: Kinds.Kind, bits: u128) -> bool {
+  let given = read(text = said, kind = kind) else { return false }
+  return given == bits and text(bits = given, kind = kind, to = stack([u8; longest_text])) == said
 }
 
 example {
@@ -373,8 +374,7 @@ example {
 
 example {
   same("1.5", .fixed64, 98304) and same("-0.5", .fixed32, 0xFFFF8000)
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 32])
+  let w = stack(Texts.Writer(to = stack([u8; 32])))
   write_fixed(&w, 1, .unit64)
   w.written() == "0.0000000000000000002"
   // Half a step between two decimals of five digits goes away from zero.
@@ -395,17 +395,11 @@ example {
 }
 
 property(bits: u32) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 64])
-  write(w = &w, bits = bits, kind = .float32)
-  let text = w.written() else { return false }
-  bits & (minus - 1) > infinity or read(text = text, kind = .float32) == u128(bits)
+  let written = text(bits = bits, kind = .float32, to = stack([u8; longest_text]))
+  bits & (minus - 1) > infinity or read(text = written, kind = .float32) == u128(bits)
 }
 
 property(bits: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 64])
-  write(w = &w, bits = bits, kind = .unit64)
-  let text = w.written() else { return false }
-  read(text = text, kind = .unit64) == u128(bits)
+  let written = text(bits = bits, kind = .unit64, to = stack([u8; longest_text]))
+  read(text = written, kind = .unit64) == u128(bits)
 }

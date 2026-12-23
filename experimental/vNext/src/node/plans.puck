@@ -8,7 +8,7 @@ import Integers
 import Layouts
 import Migrations
 import Origins
-import Reader
+import Readers
 import Refusals
 import Sha256
 import Views
@@ -172,16 +172,16 @@ fn more(p: &Plan, count: u64) -> ptr? {
 
 // Offset helpers within p.bytes.
 
-fn place(p: &Plan, r: &Reader.Cursor) -> u32 { return wrap(u32(length(p.bytes) - length(r.rest))) }
+fn place(p: &Plan, r: &Readers.Reader) -> u32 { return wrap(u32(length(p.bytes) - length(r.rest))) }
 
 // Skips count bytes and returns their starting offset in p.bytes.
-fn passed(p: &Plan, r: &Reader.Cursor, count: u64) -> u32 {
+fn passed(p: &Plan, r: &Readers.Reader, count: u64) -> u32 {
   let at = p.place(&r)
   r.skip(count)
   return at
 }
 
-fn passed_text(p: &Plan, r: &Reader.Cursor) -> u32 {
+fn passed_text(p: &Plan, r: &Readers.Reader) -> u32 {
   let at = p.place(&r)
   r.skip_string()
   return at
@@ -192,7 +192,7 @@ fn from(p: &Plan, at: u32) -> [u8] {
   return rest
 }
 
-fn digest(r: &Reader.Cursor) -> [u8] { return r.take(32) }
+fn digest(r: &Readers.Reader) -> [u8] { return r.take(32) }
 
 fn word(p: &Plan, list: u32, i: u32) -> u32 {
   let some = load(u32, p.bytes[u64(list) + u64(i) * 4..]) else { return none }
@@ -201,7 +201,7 @@ fn word(p: &Plan, list: u32, i: u32) -> u32 {
 
 /// Returns the length-prefixed UTF-8 slice at byte offset [at] in [p.bytes].
 export fn text(p: &Plan, at: u32) -> [u8] {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(p.from(at))
   return r.string()
 }
@@ -213,7 +213,7 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   p.bytes = bytes
   p.spare = memory
   p.spare_bytes = room(length = length(bytes))
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(bytes)
   if r.long() != 0x014e4c504b435550 { return .plan_magic }
   p.kind = Kind(r.word()) else .none
@@ -251,7 +251,7 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   return p.sound()
 }
 
-fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
+fn simulation(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
   p.family = r.string()
   p.rate = r.word()
   if p.rate == 0 or 50400 % max(p.rate, 1) != 0 { return .rate }
@@ -420,12 +420,12 @@ fn has_place(p: &Plan, act: Migrations.Act, block: u32) -> bool {
   return if act == .call then one.migrate != none else act != .begin or block > 0
 }
 
-fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
+fn budget(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
   r.skip(40)
   p.deepest = r.long()
   r.skip(8)
   var last: [u8] = ""
-  for i in 0..Reader.entries(r = &r) {
+  for i in 0..Readers.entries(r = &r) {
     let profile = r.string()
     r.skip(16)
     if i > 0 and not Views.is_less(a = last, b = profile) { return .unsorted }
@@ -486,8 +486,8 @@ fn sound(p: &Plan) -> Refusals.Why {
 fn repeated(p: &Plan, i: u64) -> bool {
   let blocks = p.blocks
   let block = &blocks[i] else { return true }
-  let mine = stack(Reader.Cursor)
-  let theirs = stack(Reader.Cursor)
+  let mine = stack(Readers.Reader)
+  let theirs = stack(Readers.Reader)
   mine.open(p.from(block.key))
   for m in 0..u64(block.aliases) + 1 bound 65536 {
     let key = next_key(r = &mine, first = m == 0)
@@ -504,7 +504,7 @@ fn repeated(p: &Plan, i: u64) -> bool {
 }
 
 // Reads a block key or alias; skips the 2-byte alias count immediately after the primary key.
-fn next_key(r: &Reader.Cursor, first: bool) -> [u8] {
+fn next_key(r: &Readers.Reader, first: bool) -> [u8] {
   let key = r.string()
   if first { r.skip(2) }
   return key
@@ -566,7 +566,7 @@ fn ordered(p: &Plan) -> Refusals.Why {
 fn placed(p: &Plan) -> Refusals.Why {
   let first = &p.blocks[0] else { return .block }
   let world = first.bytes
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(p.previous)
   while length(r.rest) > 0 bound 4294967295 {
     if not inside(r = &r, source = p.arena, to = world) { return .outside }
@@ -619,7 +619,7 @@ fn placed(p: &Plan) -> Refusals.Why {
 }
 
 // Returns true if the next (source_offset, dest_offset, byte_count) copy triple fits both bounds.
-fn inside(r: &Reader.Cursor, source: u32, to: u32) -> bool {
+fn inside(r: &Readers.Reader, source: u32, to: u32) -> bool {
   let reads = u64(r.word())
   let writes = u64(r.word())
   let count = u64(r.word())
@@ -630,7 +630,7 @@ fn inside(r: &Reader.Cursor, source: u32, to: u32) -> bool {
 
 /// Looks up pool [key] in [p] and writes its index and byte size to [out] (`out.bytes == 0` when absent).
 export fn pool(p: &Plan, key: [u8], out: &Pool) {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(p.pools)
   out.bytes = 0
   for i in 0..p.pool_count {
@@ -911,13 +911,13 @@ export fn input_most(p: &Plan) -> u64 {
 
 /// Returns the migration program slice whose source arena digest equals [origin], or `none` if absent.
 export fn program(p: &Plan, origin: [u8]) -> [u8]? {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   let op = stack(Migrations.Op)
   r.open(p.programs)
   for i in 0..p.program_count {
     let same = r.take(32) == origin
     let begin = r.rest
-    for k in 0..Reader.entries(r = &r) { Migrations.next(r = &r, op = &op) }
+    for k in 0..Readers.entries(r = &r) { Migrations.next(r = &r, op = &op) }
     if same {
       let whole = begin[0..wrap(length(begin) - length(r.rest))] else { return none }
       return whole
@@ -1119,7 +1119,7 @@ export fn number(p: &Plan, t: u64, state: &[u8]) {
 /// Stages previous-tick copies from [state] into [to] and validates [to] against [world]. Returns `false` if any
 /// destination value violates its declared range or layout invariant.
 export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) -> bool {
-  Views.copy(to = to, from = state)
+  Views.copy(to = to, from = state) else { return false }
   copies(list = list, source = state, to = to)
   return world.holds(to)
 }
@@ -1132,7 +1132,7 @@ export fn copies(list: [u8], source: [u8], to: &[u8]) {
     let reads = source[load(u32, rest)..] else { return }
     let writes = to[load(u32, rest[4..])..] else { return }
     let part = reads[0..load(u32, rest[8..])] else { return }
-    Views.copy(to = writes, from = part)
+    Views.copy(to = writes, from = part) else { return }
     rest = rest[12..]
   }
 }

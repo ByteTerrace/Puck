@@ -5,7 +5,6 @@ enum Phase { idle busy from working }
 struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from width retired old_size }
 state { row: Row = Row(phase = .idle, shape = Kinds.Shape(side = 1), uses = .read, size2 = 0) count: u32 = 0 }
 export fn run(m: &State, p: &Kinds.Shape) -> u32 {
-  // says N010 placeholder
   p.side = Kinds.most
   return Kinds.grow(s = &p) & Kinds.sizes[1]
 }

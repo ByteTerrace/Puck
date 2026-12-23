@@ -1,0 +1,360 @@
+/// The columns of `puckc facts`, and conditions about them such as `leaf and spills > 0`.
+module Conditions
+import CallTimes
+import Columns
+import Edited
+import Lists
+import Measured
+import Supplies
+
+/// What a column holds.
+export enum What: u8 {
+  tick = 0
+  runs = 1
+  call = 2
+  longest = 3
+  bytes = 4
+  instructions = 5
+  operations = 6
+  registers = 7
+  stack = 8
+  spills = 9
+  reloads = 10
+  calls = 11
+  vector = 12
+  branches = 13
+  loops = 14
+  checks = 15
+  dear = 16
+  images = 17
+  same = 18
+  alike = 19
+  leaf = 20
+  exported = 21
+  assumed = 22
+}
+
+/// A column. [head] stands above it, [name] is asked for, [digits] stand behind the point, and [is_timed] says that it
+/// needs a price or a count of runs.
+export positional struct Column { name: [u8] head: [u8] width: u32 digits: u32 is_timed: bool said: [u8] }
+
+/// The columns by [What].
+export const columns: [Column] = [
+  ("tick", "tick", 11, 1, true, "nanoseconds in a tick of all worlds together, with what it calls"),
+  ("runs", "runs", 9, 1, true, "calls in a tick of all worlds together"),
+  ("call", "call", 9, 1, true, "nanoseconds of a call, as the worlds make it where one was counted"),
+  ("longest", "longest", 10, 1, true, "nanoseconds of the longest call, but for a program, which no tick waits for"),
+  ("bytes", "bytes", 6, 0, false, "bytes of machine code"),
+  ("instructions", "instr", 6, 0, false, "instructions"),
+  ("operations", "ops", 5, 0, false, "operations of the intermediate code after the passes, without constants"),
+  ("registers", "regs", 4, 0, false, "registers that hold values"),
+  ("stack", "stack", 7, 0, false, "bytes of stack, with what it calls"),
+  ("spills", "spills", 6, 0, false, "instructions that put a value on the stack for want of a register"),
+  ("reloads", "reloads", 7, 0, false, "instructions that take one from there"),
+  ("calls", "calls", 5, 0, false, "calls that are left"),
+  ("vector", "vector", 6, 0, false, "bytes of the widest vector"),
+  ("branches", "jumps", 5, 0, false, "conditional jumps"),
+  ("loops", "loops", 5, 0, false, "loops"),
+  (
+    "checks",
+    "checks",
+    6,
+    0,
+    false,
+    "checks that nothing proved: bounds, range, a call that may give none, what stops the program"
+  ),
+  ("dear", "dear", 5, 0, false, "instructions of ten cycles and more"),
+  ("images", "images", 6, 0, false, "images in which it stands as a function; in the others its callers have its body"),
+  ("same", "same", 4, 0, false, "other functions with the same code after the passes but for its names"),
+  ("alike", "alike", 5, 0, false, "other functions with the same code but for its names and numbers"),
+  ("leaf", "leaf", 4, 0, false, "1 for a function without a call"),
+  ("exported", "exported", 8, 0, false, "1 for an export"),
+  ("assumed", "assumed", 7, 0, true, "1 where a loop has no known number of turns, so that 100 are taken")
+]
+
+/// The column that [word] names, which can be shortened, or `none`.
+export positional fn column_of(word: [u8]) -> u32 in 0..length(columns)? {
+  for k in 0..length(columns) { if columns[k].name == word { return k } }
+  if length(word) < 3 { return none }
+  let found = count(for x in columns where (x.name[0..length(word)] else "") == word)
+  if found != 1 { return none }
+  for k in 0..length(columns) { if (columns[k].name[0..length(word)] else "") == word { return k } }
+  return none
+}
+
+/// What the column [at] says of [f], in thousandths. Times are in nanoseconds.
+export positional fn value(f: &Measured.Fact, at: u32) -> u64 {
+  let what = What(wrap(u8(at))) else { return 0 }
+  if what == .tick { return f.spent }
+  if what == .runs { return f.runs }
+  if what == .call { return Measured.each(of = &f) }
+  if what == .longest { return if f.longest == 0 then 0 else max(f.longest, Measured.each(of = &f)) }
+  let whole: u64 = match what {
+    bytes { f.bytes }
+    instructions { f.instructions }
+    operations { f.operations }
+    registers { f.registers }
+    stack { f.stack }
+    spills { f.spills }
+    reloads { f.reloads }
+    calls { f.calls }
+    vector { f.vector }
+    branches { f.branches }
+    loops { f.loops }
+    checks { f.checks.count }
+    dear { f.dear.count }
+    images { f.images }
+    same { f.same.count }
+    alike { f.alike.count }
+    leaf { if f.calls == 0 then 1 else 0 }
+    exported { if f.is_exported then 1 else 0 }
+    assumed { if f.is_assumed then 1 else 0 }
+    tick, runs, call, longest { 0 }
+  }
+  return sat(whole * 1000)
+}
+
+/// The same as it stands in the table, or nothing for 0.
+export positional fn text_of(r: &Supplies.Supply, f: &Measured.Fact, at: u32) -> [u8] {
+  let number = value(&f, at)
+  if number == 0 { return "" }
+  let what = What(wrap(u8(at))) else { return "" }
+  if (columns[at] else columns[0]).digits == 0 { return Columns.grouped(&r, number / 1000) }
+  if what != .call and what != .longest { return Columns.few(&r, number, greatest(u32)) }
+  // A time that no caller ran is a guess.
+  let is_guess = f.is_assumed and (what == .longest or f.runs == 0)
+  let time = CallTimes.assumed(number, is_guess)
+  let all = stack(Lists.List(u8))
+  if is_guess and what == .call { r.push(&all, '~') }
+  if time.sort == .endless {
+    r.push_all(&all, CallTimes.unknown)
+  } else {
+    r.push_all(&all, Columns.few(&r, number, greatest(u32)))
+    if time.sort == .nested { r.push_all(&all, " at 100 each") }
+  }
+  return all.used()
+}
+
+// ---- Conditions
+
+/// What a part of a condition does with the numbers before it: `value` puts one there, and `name` whether a function
+/// has the name.
+export enum Does: u8 {
+  number = 0
+  value = 1
+  name = 2
+  less = 3
+  more = 4
+  at_most = 5
+  at_least = 6
+  equal = 7
+  unequal = 8
+  negated = 9
+  both = 10
+  either = 11
+  open = 12
+}
+
+/// A part of a condition. Those of a whole one stand in the order in which they are worked out.
+export struct Part { does: Does = .number number: u64 = 0 text: [u8] = "" }
+
+positional fn is_letter(c: u8) -> bool { return (c | 32 >= 'a' and c | 32 <= 'z') or c == '_' }
+positional fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
+
+// Takes the next word of `rest[0]`, or nothing at its end.
+positional fn next_word(rest: &[[u8]; 1]) -> [u8] {
+  var text = rest[0]
+  while (text[0] else 'x') == ' ' bound 65536 { text = text[1..] else "" }
+  let first = text[0] else {
+    rest[0] = ""
+    return ""
+  }
+  var end: u64 = 1
+  if is_letter(first) or is_digit(first) {
+    while end < length(text) bound 65536 {
+      let c = text[end]
+      let goes_on = is_digit(c) or c == '.' or (is_letter(first) and (is_letter(c) or c == '\''))
+      if not goes_on { break }
+      end += 1
+    }
+  } else if first == '<' or first == '>' or first == '=' or first == '!' {
+    if (text[1] else ' ') == '=' { end = 2 }
+  }
+  rest[0] = text[end..] else ""
+  return text[0..end] else ""
+}
+
+// Thousandths of the number [text].
+positional fn number_of(text: [u8]) -> u64 {
+  var made: u64 = 0
+  var places: u32 = 0
+  var is_past = false
+  for c in text {
+    if c == '.' { is_past = true }
+    if not is_digit(c) or places == 3 { continue }
+    made = sat(sat(made * 10) + sat(c - '0'))
+    if is_past { sat(places += 1) }
+  }
+  while places < 3 bound 3 {
+    made = sat(made * 10)
+    places += 1
+  }
+  return made
+}
+
+positional fn compares(word: [u8]) -> Does? {
+  if word == "<" { return .less }
+  if word == ">" { return .more }
+  if word == "<=" { return .at_most }
+  if word == ">=" { return .at_least }
+  if word == "=" or word == "==" { return .equal }
+  if word == "!=" { return .unequal }
+  return none
+}
+
+positional fn rank(does: Does) -> u32 {
+  if does == .either { return 1 }
+  if does == .both { return 2 }
+  return if does == .negated then 3 else 0
+}
+
+// Reads a number or a column into [to]. Returns what is wrong, or nothing.
+positional fn read_number(r: &Supplies.Supply, word: [u8], to: &Lists.List(Part)) -> [u8] {
+  let first = word[0] else { return "The condition ends where a word or a number has to stand." }
+  if is_digit(first) {
+    r.push(&to, Part(does = .number, number = number_of(word)))
+    return ""
+  }
+  if let column = column_of(word) {
+    r.push(&to, Part(does = .value, number = column))
+    return ""
+  }
+  let all = stack(Lists.List(u8))
+  for one in stack(["`", word, "` is no column."]) { r.push_all(&all, one) }
+  return all.used()
+}
+
+/// Reads [text] into [to]. Returns what in it means nothing, or an empty text.
+export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Part)) -> [u8] {
+  let rest = stack([[u8]; 1])
+  rest[0] = text
+  let waits = stack(Lists.List(Part))
+  var word = next_word(&rest)
+  if word == "" { return "" }
+  var is_open = true
+  while length(word) > 0 bound 65536 {
+    if is_open {
+      if word == "not" or word == "(" {
+        r.push(&waits, Part(does = if word == "(" then .open else .negated))
+        word = next_word(&rest)
+        continue
+      }
+      is_open = false
+      let first = word[0]
+      if first >= 'A' and first <= 'Z' {
+        r.push(&to, Part(does = .name, text = word))
+        word = next_word(&rest)
+        continue
+      }
+      let wrong = read_number(&r, word, &to)
+      if wrong != "" { return wrong }
+      word = next_word(&rest)
+      var how = Part(does = .more)
+      if let does = compares(word) {
+        how.does = does
+        let more = read_number(&r, next_word(&rest), &to)
+        if more != "" { return more }
+        word = next_word(&rest)
+      } else {
+        // A word alone means more than 0.
+        r.push(&to, Part(does = .number))
+      }
+      r.push(&to, how)
+      continue
+    }
+    let is_bracket = word == ")"
+    if not is_bracket and word != "and" and word != "or" { return ends_at(&r, word) }
+    let own: Does = if word == "or" then .either else .both
+    let least = if is_bracket then 1 else rank(own)
+    while waits.count > 0 bound nowhere {
+      let top = waits.get(waits.count - 1) else { break }
+      if rank(top.does) < least { break }
+      r.push(&to, top)
+      waits.count -= 1 else { break }
+    }
+    if is_bracket {
+      waits.count -= 1 else { return ends_at(&r, word) }
+    } else {
+      r.push(&waits, Part(does = own))
+      is_open = true
+    }
+    word = next_word(&rest)
+  }
+  if is_open { return "The condition ends where a word or a number has to stand." }
+  while waits.count > 0 bound nowhere {
+    let top = waits.pop() else { break }
+    if top.does == .open { return "A bracket is not closed." }
+    r.push(&to, top)
+  }
+  return ""
+}
+
+const nowhere: u32 = greatest(u32)
+
+positional fn ends_at(r: &Supplies.Supply, word: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for one in stack(["`", word, "` stands where the condition was at its end."]) { r.push_all(&all, one) }
+  return all.used()
+}
+
+/// Whether [parts] name the column [at].
+export positional fn names(parts: [Part], at: u32) -> bool {
+  return any(for x in parts { x.does == .value and x.number == at })
+}
+
+/// Whether the condition of [parts] holds for [f]. One without a word holds for every function.
+export positional fn holds(parts: [Part], f: &Measured.Fact) -> bool {
+  let values = stack([u64; 64])
+  var count: u32 in 0..=64 = 0
+  for x in parts {
+    if x.does.within(.number, .name) {
+      var own = x.number
+      if x.does == .value { own = value(&f, sat(u32(x.number))) }
+      if x.does == .name {
+        let next = f.name[length(x.text)] else '.'
+        let is_it = (f.name[0..length(x.text)] else "") == x.text and (next == '.' or next == '\'')
+        own = if is_it then 1 else 0
+      }
+      if count == 64 { return false }
+      values[count] = own
+      count += 1
+      continue
+    }
+    if x.does == .negated {
+      if count == 0 { return false }
+      values[count - 1] = if values[count - 1] == 0 then 1 else 0
+      continue
+    }
+    if count < 2 { return false }
+    let a = values[count - 2]
+    let b = values[count - 1]
+    count -= 1
+    let is_so = match x.does {
+      less { a < b }
+      more { a > b }
+      at_most { a <= b }
+      at_least { a >= b }
+      equal { a == b }
+      unequal { a != b }
+      both { a != 0 and b != 0 }
+      either { a != 0 or b != 0 }
+      number, value, name, negated, open { false }
+    }
+    values[count - 1] = if is_so then 1 else 0
+  }
+  return count == 0 or values[0] != 0
+}
+
+positional fn within(does: Does, first: Does, last: Does) -> bool {
+  return u8(does) >= u8(first) and u8(does) <= u8(last)
+}

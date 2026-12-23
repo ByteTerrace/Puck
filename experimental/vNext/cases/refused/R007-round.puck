@@ -1,4 +1,4 @@
 // edits mend it
 module Main
-// says R007 placeholder
+// says R007 suggestion
 fn f(x: float32) -> u32 { return round(x) }

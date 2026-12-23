@@ -6,6 +6,7 @@ import Checking
 import Draft
 import Kinds
 import Limbs
+import Lists
 import Optionals
 import Pir
 import Records
@@ -95,11 +96,7 @@ export positional fn is_source_name(name: [u8]) -> bool {
 
 /// Builds a `'for'<name>` or `'why'<name>...` label in `c.names`.
 export positional fn prefixed_label(c: &Checking.Checking, prefix: [u8], name: [u8]) -> u32 {
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(length(prefix) + length(name) + 1)
-  w.write(prefix)
-  w.write(name)
-  return c.name(w.written() else "")
+  return c.name(c.kept.joined([prefix, name]))
 }
 
 /// When `c.explaining` is true, wraps [value] in `select(true, value, old)` labeled `'why'<name>...`.
@@ -115,22 +112,21 @@ export positional fn why_wrap(
   if not c.explaining or value == nowhere { return value }
   let type = c.draft.code.type(value)
   if type.kind == .ptr or type.kind == .none { return value }
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(length(name) + 32)
-  w.write("'why'")
-  w.write(name)
+  let w = stack(Lists.List(u8))
+  c.kept.push_all(&w, "'why'")
+  c.kept.push_all(&w, name)
   if Limbs.is_wide(type.kind) {
-    w.write("'")
-    w.write_u64(nth)
-    w.write("'")
-    w.write(type.kind.name())
+    c.kept.push(&w, '\'')
+    c.kept.push_number(&w, nth)
+    c.kept.push(&w, '\'')
+    c.kept.push_all(&w, type.kind.name())
   } else if total > 1 or is_return {
     if total > 1 {
-      w.write("'")
-      w.write_u64(nth)
+      c.kept.push(&w, '\'')
+      c.kept.push_number(&w, nth)
     }
   }
-  let label = c.name(w.written() else "")
+  let label = c.name(w.used())
   return noted(&c, value, if old_ != nowhere and c.draft.code.type(old_) == type then old_ else value, label)
 }
 

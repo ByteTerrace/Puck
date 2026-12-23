@@ -1,0 +1,3 @@
+raw module Rooms
+// says R008 "constant count"
+fn a(n: u64) -> u64 { return u64(stack(n)) }

@@ -20,7 +20,7 @@ import Maps
 import Measures
 import Memory
 import Migrations
-import Reader
+import Readers
 import Supplies
 import Texts
 import Views
@@ -137,7 +137,7 @@ struct Work {
 // A descriptor under way, whose words for types are written anew as they are read.
 struct Opening {
   record: &[u8]          // What says the type that is read.
-  r: Reader.Cursor
+  r: Readers.Reader
   places: &[u32]         // The place of each of its types in the table.
   parts: &[Part]
   used: u32
@@ -151,7 +151,7 @@ positional fn next_type(s: &Opening) -> u32 {
   return place
 }
 
-positional fn next_names(w: &Work, r: &Reader.Cursor) -> [[u8]] {
+positional fn next_names(w: &Work, r: &Readers.Reader) -> [[u8]] {
   let count = r.half()
   if count == 0 { return [] }
   let all: &[[u8]] = w.supply.zeros(count)
@@ -185,8 +185,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let l = stack(Layouts.Layout)
   if not w.open(&l, text) { return none }
   let s = stack(Opening)
-  let copy: &[u8] = w.supply.zeros(length(text))
-  Views.copy(to = copy, from = text)
+  let copy = w.supply.copy(text)
   let own = l.types
   let places = room([u32; length(own)], &w.supply.from) else { return none }
   s.places = places
@@ -224,7 +223,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     if one.kind == .handle { to.name = s.r.string() }
     if one.kind == .pool {
       s.r.skip(4)
-      to.start = w.begun(s.r.bytes(), under.bytes)
+      to.start = w.begun(s.r.long_text(), under.bytes)
       to.pools = w.pools_of(Pools(by = .pool, first = w.known))
     }
     if one.kind == .record {
@@ -250,7 +249,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
             part.of = s.next_type()
             if part.of != nothing {
               part.begins = s.r.word() != 0
-              part.start = w.begun(s.r.bytes(), w.type(part.of).bytes)
+              part.start = w.begun(s.r.long_text(), w.type(part.of).bytes)
             }
             part.bare = w.next_names(&s.r)
           }
@@ -349,8 +348,6 @@ positional fn earlier(of: [Part], now: Part) -> u32? where result < length(of) {
   return first_position(for it in of where now.knows(it.key) and now.key != rows)
 }
 
-positional fn starts(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
-
 // ---- Places
 
 positional fn inside(of: Value, type: u32, at: u64) -> Value {
@@ -424,7 +421,7 @@ positional fn keeps_names(w: &Work, what: [u8], was: Part, now: Part, others: [P
 
 // Adds [text] to a list of texts that has each once.
 positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(to.used())
   while length(r.rest) != 0 bound Views.most { if r.string() == text { return } }
   w.put_string(&to, text)
@@ -432,21 +429,13 @@ positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
 
 // The number of [kind] whose bits are [bits], as an author would write it.
 positional fn number(w: &Work, bits: u256, kind: Kinds.Kind) -> [u8] {
-  if kind.bytes() <= 16 {
-    let to = stack(Texts.Writer)
-    to.to = w.supply.zeros(80)
-    Literals.write(w = &to, bits = wrap(bits), kind = kind)
-    return to.written() else ""
+  let digits = stack([u8; Texts.longest_number])
+  if kind == .i256 {
+    let signed: i256 = wrap(bits)
+    return w.said("$", [Texts.decimal(signed, digits)])
   }
-  let below = kind == .i256 and bits >> 255 == 1
-  var rest = if below then wrap(0 - bits) else bits
-  var text: [u8] = ""
-  while rest != 0 or text == "" bound 78 {
-    let digit = u32(rest % 10)
-    text = w.said("$$", ["0123456789"[digit..digit + 1], text])
-    rest /= 10
-  }
-  return w.said(if below then "-$" else "$", [text])
+  if kind.bytes() > 16 { return w.said("$", [Texts.decimal(bits, digits)]) }
+  return w.said("$", [Literals.text(bits = wrap(bits), kind = kind, to = stack([u8; Literals.longest_text]))])
 }
 
 positional fn range(w: &Work, t: Type) -> [u8] {
@@ -488,7 +477,7 @@ positional fn type_text(w: &Work, t: u32) -> [u8] depth 40 bound Views.most {
 // What a struct says of its members, as an author would write it: `low + 3 <= high`. A term that counts for less than
 // nothing stands on the right, and so does a constant.
 positional fn facts_text(w: &Work, of: Type) -> [u8] {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(of.facts)
   var text: [u8] = ""
   for _ in 0..r.half() {
@@ -639,7 +628,9 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
       let say = "Removed field key `@` is unaccounted for. Keep the field or mark `$` as retired."
       return w.refuse(7, key, key, say, [key])
     }
-    let what = if starts(key, "answer_") then "export" else if starts(key, "seat_") then "seat" else "port"
+    let what = if Texts.starts_with(text = key, front = "answer_") then "export"
+        else if Texts.starts_with(text = key, front = "seat_") then "seat"
+        else "port"
     w.note(&w.to.dropped, if outer then w.said("$ `$`", [what, had.name]) else w.whole(had.key))
   }
   return true
@@ -673,21 +664,21 @@ positional fn begins_well(w: &Work, new: Part, to: Value) -> bool {
 // none: seats and ports are filled by the next input, a seat keeps who has a place that is still there, a question keeps its world and is forgotten only if its type
 // changed, and the rows of an answer keep who asked and what was decided last.
 positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
-  if starts(new.key, "port_") { return true }
-  if starts(new.key, "seat_") {
+  if Texts.starts_with(text = new.key, front = "port_") { return true }
+  if Texts.starts_with(text = new.key, front = "seat_") {
     let had = named(w.type(o.of).parts, "players") else { return true }
     let has = named(w.type(n.of).parts, "players") else { return true }
     w.copy(o, had.at, n, has.at, min(w.type(had.of).bytes, w.type(has.of).bytes))
     return true
   }
-  if starts(new.key, "ask_") {
+  if Texts.starts_with(text = new.key, front = "ask_") {
     w.copy(o, 0, n, 0, record_at)
     let records = w.type(o.of).parts[1] else { return true }
     let records_now = w.type(n.of).parts[1] else { return true }
     w.rows_over(o.inside(records.of, record_at), n.inside(records_now.of, record_at), true)
     return true
   }
-  if not starts(new.key, "answer_") { return false }
+  if not Texts.starts_with(text = new.key, front = "answer_") { return false }
   w.rows_over(o, n, false)
   let had = w.type(o.of)
   let has = w.type(n.of)
@@ -896,7 +887,7 @@ positional fn widened(number: [u8], signed: bool) -> u256 {
   let all = stack([u8; 32])
   let last = number[wrap(length(number) - 1)] else 0
   if signed and last >= 128 { for i in 0..32 { all[i] = 255 } }
-  Views.copy(to = all, from = number)
+  Views.copy(to = all, from = number) else { return 0 }
   return load(u256, all)
 }
 
@@ -982,8 +973,8 @@ positional fn begin_variant(w: &Work, n: Value, now: Type, v: Part) {
   let image: &[u8] = w.supply.zeros(now.bytes)
   let number = stack([u8; 8])
   store(u64, number, v.number)
-  Views.copy(to = image, from = number[0..min(now.whole.bytes(), 8)])
-  if let held = &image[now.room..] { Views.copy(to = held, from = v.start) }
+  Views.copy(to = image, from = number[0..min(now.whole.bytes(), 8)]) else { return }
+  if let held = &image[now.room..] { Views.copy(to = held, from = v.start) else { return } }
   w.step(.put, [n.at])
   w.bytes_out(image)
 }
@@ -1083,11 +1074,10 @@ positional fn places(w: &Work, of: Type) -> u32 {
 
 // Whether a key says a `wait`, as `until_dawn_2_of_3`, `seconds_1_of_1` and `ticks_1_of_2` do.
 positional fn is_wait(key: [u8]) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = key
+  let r = stack(Texts.Cursor(rest = key))
   let first = r.read_until('_') else ""
   return (first == "until" or first == "seconds" or first == "ticks")
-      and any(for i in 0..length(key) { starts(key[i..], "_of_") })
+      and any(for i in 0..length(key) { Texts.starts_with(text = key[i..], front = "_of_") })
 }
 
 // The place [v] of a script among [places], if it is still there and keeps no more than before, so that no local begins
@@ -1162,12 +1152,11 @@ positional fn part_at(w: &Work, of: Type, at: u32) -> Part? {
 }
 
 // Reads the next fact of struct [now], and returns whether struct [was] said it of the same members.
-positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> bool {
+positional fn was_said(w: &Work, was: Type, now: Type, r: &Readers.Reader) -> bool {
   let plus = r.take(16)
   let terms = r.take(r.half() * 16)
   // The same fact with the places that its numbers had. The terms stand in the order of those.
-  let own: &[u8] = w.supply.zeros(length(terms))
-  Views.copy(to = own, from = terms)
+  let own = w.supply.copy(terms)
   for k in 0..length(own) / 16 {
     let term = &own[k * 16..k * 16 + 4]
     let at = load(u32, term)
@@ -1177,7 +1166,7 @@ positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> boo
     if had.of != part.of { return false }
     store(u32, term, wrap(had.at + (at - part.at)))
   }
-  let s = stack(Reader.Cursor)
+  let s = stack(Readers.Reader)
   s.open(was.facts)
   for _ in 0..s.half() {
     let its = s.take(16)
@@ -1204,7 +1193,7 @@ example {
   store(u32, next[18..], 5)
   let w = stack(Work)
   w.types = stack([Type(bytes = 4)])
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 128]))
   var same = false
@@ -1222,7 +1211,7 @@ example {
 // Sees to what a struct says of its members, unless it said the same of the same numbers before. An author's run mends
 // what breaks it, and any other plan is refused.
 positional fn mended(w: &Work, was: Type, n: Value, now: Type) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(now.facts)
   var known = true
   for _ in 0..r.half() { known = w.was_said(was, now, &r) and known }

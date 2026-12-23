@@ -49,6 +49,7 @@ import Rows
 import Repeats
 import Reports
 import Scripts
+import Shading
 import SnapshotReads
 import Stands
 import Operators
@@ -1965,7 +1966,12 @@ positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking
   own.is_said = own.type.type != 0
   if not own.is_said { own.type = type_of(&c, node) }
   if own.type.type == 0 { c.stop(.type_for_the_value_of_a_match, node) }
-  if Optionals.is_one(&c, own.type.type) { c.stop(.optional_values, node) }
+  if Optionals.is_one(&c, own.type.type) {
+    // What the arms give is kept until the statement goes on.
+    let held = c.row(own.type.type).is.of
+    if c.row(held).traits & .kept == .none { let _ = TellNames.view_or_none(&c, node) return }
+    own.type = Records.said(&c, Payloads.nested(&c, held))
+  }
   if not c.goes_on() { return }
   let all = Records.leaves(&c, own.type.type)
   let from = c.args.count
@@ -1999,6 +2005,7 @@ struct Trial {
   args: u32
   given: u32
   checks: u32
+  valued: u32  // A statement left there would pass for one whose value is already worked out.
   handed: u32
   blocks: u32
   fillers: u32
@@ -2009,7 +2016,6 @@ struct Trial {
 // statement has a sound starting point. A broken local has no value, so its uses stop quietly in Expressions.named.
 positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
   let trial = remember(&c, c.draft.here(), save(&c, c.draft.region))
-  let count = c.valued.count
   c.given_up = nowhere
   let next = if rest.part == .whole then statement(&c, node) else second(&c, node, rest)
   if c.goes_on() or c.why == .no_room {
@@ -2020,7 +2026,6 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
   let _ = c.learned.leave(&c.draft, trial.way.mark)
   back(&c, trial.way)
   restore(&c, trial)
-  c.valued.truncate(count)
   let is_unknown = c.why == .earlier_state
   if c.unseen == .none and not is_unknown and not c.is_unproved() { c.unseen = c.why }
   c.why = .none
@@ -2175,6 +2180,7 @@ positional fn remember(c: &Checking.Checking, from: u32, way: Way) -> Trial {
     args = c.args.count,
     given = c.given.count,
     checks = c.checks.count,
+    valued = c.valued.count,
     handed = c.gives_over.count,
     blocks = c.blocks.count,
     fillers = c.module.fillers.count,
@@ -2187,8 +2193,9 @@ positional fn remember(c: &Checking.Checking, from: u32, way: Way) -> Trial {
 // Ends the trial, and returns what it knew of its `match`.
 positional fn given_up(c: &Checking.Checking, trial: Trial) -> Checking.Valued {
   let _ = finish(&c, trial.way, none)
+  let known = c.valued.pop() else Checking.Valued(node = 0)
   restore(&c, trial)
-  return c.valued.pop() else Checking.Valued(node = 0)
+  return known
 }
 
 positional fn restore(c: &Checking.Checking, trial: Trial) {
@@ -2200,6 +2207,7 @@ positional fn restore(c: &Checking.Checking, trial: Trial) {
   c.args.truncate(trial.args)
   c.given.truncate(trial.given)
   c.checks.truncate(trial.checks)
+  c.valued.truncate(trial.valued)
   c.gives_over.truncate(trial.handed)
   c.blocks.truncate(trial.blocks)
   c.module.fillers.truncate(trial.fillers)
@@ -2226,7 +2234,10 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
     found = Expressions.fitted(&c, value, own.type)
   } else {
     found = Expressions.expression(&c, value, Checking.Want(several = true))
-    if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
+    if found.gives == .fraction and Shading.stage(&c) == .none { TellTypes.untyped_decimal(&c, value) return }
+    if Numbers.is_bare(found) {
+      found = Numbers.settled(&c, found, if found.gives == .fraction then .float32 else .i32, value)
+    }
     own.type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
     own.is_said = true
     if Payloads.is_optional(&c, found.type) { let _ = TellTypes.missing(&c, value) }
@@ -2238,6 +2249,9 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
 positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   if c.kind(node) != .Match and c.kind(node) != .Block { return Expressions.fitted(&c, node, to) }
   let found = Matches.given(&c)
+  if c.goes_on() and Optionals.is_one(&c, to.type) and Payloads.is_optional(&c, found.type) {
+    return Payloads.opened(&c, found)
+  }
   if to.kind != .none { return Numbers.placed(&c, found, to, node) }
   if not Records.is_view(&c, to.type) { return Records.placed(&c, found, to.type, node) }
   if c.goes_on() and not Borrows.is_shown_as(&c, found.type, to.type) {
@@ -3534,7 +3548,7 @@ positional fn message(c: &Checking.Checking, nth: u32, keeps: bool) -> u32 {
   c.kept.push_all(&data, ".")
   c.kept.push_all(&data, c.names.text(own.name))
   c.kept.push_all(&data, " loop ")
-  Edited.put_number(&c.kept, &data, nth)
+  c.kept.push_number(&data, nth)
   c.kept.push_all(&data, "\0")
   return Quotes.text(&c, from, keeps)
 }
@@ -3713,16 +3727,8 @@ positional fn fresh(c: &Checking.Checking, merged: Spans.Span) {
 
 // Walks a turn and keeps nothing of it but what it says of the variables. Returns `false` if it could not be walked.
 positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool {
-  let own = c.functions.get(c.function) else { return false }
-  let calls = c.calls.count
-  let loops = c.loops
-  let args = c.args.count
+  let trial = remember(&c, c.draft.here(), save(&c, c.draft.region))
   let merged = c.merged.count
-  let fillers = c.module.fillers.count
-  let distances = c.module.distances.count
-  let handed = c.gives_over.count
-  let blocks = c.blocks.count
-  let from = c.draft.here()
   // No step or message of this turn survives, even when the walk succeeds.
   let telling = c.telling
   c.telling = false
@@ -3731,15 +3737,10 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let _ = nested_turn(&c, &l, how)
       else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0, told = 0, covered = 0)
   c.tries = false
-  c.draft.cut(from)
-  c.gives_over.truncate(handed)
-  c.blocks.truncate(blocks)
-  let _ = c.functions.set(index = c.function, item = own)
-  c.calls.truncate(calls)
-  c.loops = loops
-  c.module.fillers.truncate(fillers)
-  c.module.distances.truncate(distances)
-  c.args.truncate(args)
+  c.draft.region = trial.way.was
+  let _ = c.learned.leave(&c.draft, trial.way.mark)
+  back(&c, trial.way)
+  restore(&c, trial)
   c.merged.truncate(merged)
   c.telling = telling
   if c.goes_on() { return true }

@@ -72,10 +72,7 @@ export struct Work {
 /// The functions of other modules that may run for the constants of this one, each as `Primes.next` in a line.
 export positional fn asks(c: &Checking.Checking) -> [u8] {
   let w = stack(Work)
-  let line = stack(Texts.Writer)
-  var most: u64 = 0
-  for one in c.functions.used() { if one.node == 0 { most = sat(sat(most + length(c.names.text(one.name))) + 1) } }
-  line.to = c.kept.zeros(most)
+  let line = stack(Lists.List(u8))
   room(&c, &w)
   for k in 0..c.constants.count {
     let own = c.constants.get(k) else { break }
@@ -87,10 +84,10 @@ export positional fn asks(c: &Checking.Checking) -> [u8] {
     if not (w.functions[k] else false) { continue }
     let one = c.functions.get(k) else { break }
     if one.node != 0 { continue }
-    line.write(c.names.text(one.name))
-    line.write("\n")
+    c.kept.push_all(&line, c.names.text(one.name))
+    c.kept.push(&line, '\n')
   }
-  return line.written() else ""
+  return line.used()
 }
 
 positional fn room(c: &Checking.Checking, w: &Work) {

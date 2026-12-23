@@ -147,7 +147,7 @@ export fn commands(
 ) {
   let seats = p.seats
   let before = w.used
-  w.write_low_bytes(value = 0, count = 2)
+  w.write_value(0u16)
   var count: u64 = 0
   let pads = stack([Pad; 4])
   for i in 0..length(seats) {
@@ -164,16 +164,16 @@ export fn commands(
     }
     if not told { continue }
     count += 1
-    w.write_low_bytes(value = i, count = 2)
-    w.write_low_bytes(value = seats[i].layout.bytes, count = 2)
+    w.write_value(wrap(u16(i)))
+    w.write_value(wrap(u16(seats[i].layout.bytes)))
     for place in 0..seats[i].count() bound 65535 {
       var pad = Pad()
       for k in 0..4 { if pads[k].assigned != 0 and players.places[k].place == place { pad = pads[k] } }
       // An optional Gamepad begins with 8 bytes that say whether it is there.
-      if seats[i].places != 0 { w.write_low_bytes(value = pad.assigned, count = 8) }
-      w.write_low_bytes(value = pushed(axis = pad.x), count = 8)
-      w.write_low_bytes(value = pushed(axis = pad.y), count = 8)
-      w.write_low_bytes(value = pad.buttons, count = 8)
+      if seats[i].places != 0 { w.write_value(u64(pad.assigned)) }
+      w.write_value(pushed(axis = pad.x))
+      w.write_value(pushed(axis = pad.y))
+      w.write_value(u64(pad.buttons))
     }
   }
   w.to[before] = min(count, 4) else { return }

@@ -14,8 +14,8 @@ import Vectors
 const reach = Segments.about / 2
 const whole: i64 = raw(unit64(1))
 // The bits after the point of a `fixed64` and of a `unit64`.
-const raw_bits = 16
-const unit_bits = 62
+const raw_bits = Bits.fixed64_fraction
+const unit_bits = Bits.unit64_fraction
 // How long a body's core may be along each axis, and the greatest radius, in meters. A choice.
 const longest_core = 16
 const thickest = 16

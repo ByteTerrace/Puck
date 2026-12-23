@@ -11,7 +11,6 @@ import TellTypes
 import Telling
 import Texts
 import Types
-import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -31,23 +30,7 @@ positional fn root_of(c: &Checking.Checking, node: u32) -> u32 {
 positional fn type_name(c: &Checking.Checking, type: u32) -> [u8] {
   let is = c.row(type).is
   if is.form == .plain and is.lanes <= 1 { return is.kind.name() }
-  if is.form == .plain {
-    let w = stack(Texts.Writer)
-    w.to = c.kept.zeros(32)
-    w.write(is.kind.name())
-    w.write("x")
-    var n = is.lanes
-    let digits = stack([u8; 10])
-    var i: u32 in 0..=10 = 10
-    while i > 0 bound 10 {
-      i -= 1
-      digits[i] = wrap(u8('0' + n % 10))
-      n /= 10
-      if n == 0 { break }
-    }
-    w.write(digits[i..])
-    return w.written() else is.kind.name()
-  }
+  if is.form == .plain { return c.kept.joined([is.kind.name(), "x", c.kept.decimal(is.lanes)]) }
   if is.form == .record or is.form == .choice {
     let text = c.text(is.name)
     if length(text) > 0 { return text }
@@ -898,15 +881,16 @@ positional fn header_end(c: &Checking.Checking) -> u32 {
 
 // ---- N001, N008, N004: names, uses, and modules
 
-/// A choice has one type, and `none` stands for no view in it.
+/// A choice has one type that something can keep, and no view or floating-point number is kept with whether it is
+/// there.
 export positional fn view_or_none(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.fault(node) {
     let at = Telling.span(&c.tree, node)
     c.told.book.tell(
-      .N001,
+      .T032,
       at.start,
       at.end,
-      "A choice between a view and `none` has no type\nhelp: Return each of the two from an `if`.\nplaceholder: none",
+      "A choice cannot give a view or a `float32` that may be `none`\nhelp: Return each of its values by itself.\nplaceholder: none",
       "",
       "",
     )
@@ -1162,12 +1146,7 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
     let sea = if c.sources.count > 0 then c.names.text((c.sources.get(0) else Checking.RandomSource()).name) else "sea"
     let args = c.part(node, 1)
     let below = if c.count(args) == 1 then text_of(&c, c.part(args, 0)) else "6"
-    let w = stack(Texts.Writer)
-    w.to = c.kept.zeros(sat(length(sea) + 16))
-    w.write("next_random(")
-    w.write(sea)
-    w.write(")")
-    let draw = w.written() else "next_random(sea)"
+    let draw = c.kept.joined(["next_random(", sea, ")"])
     let b = &c.told.book
     b.c = below
     b.tell(
@@ -1522,12 +1501,7 @@ export positional fn flush_deferred(c: &Checking.Checking) {
 // ---- N009, N010: scopes, members, variants, and value functions
 
 positional fn join_dot(c: &Checking.Checking, left: [u8], right: [u8]) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(sat(length(left) + length(right) + 2))
-  w.write(left)
-  w.write(".")
-  w.write(right)
-  return w.written() else right
+  return c.kept.joined([left, ".", right])
 }
 
 positional fn qualified_type_name(c: &Checking.Checking, type: u32) -> [u8] {
@@ -1568,20 +1542,19 @@ positional fn select_member_token(c: &Checking.Checking, node: u32) -> Grammar.S
 positional fn member_list(c: &Checking.Checking, type: u32) -> [u8] {
   let parts = c.members(type)
   if length(parts) == 0 { return "" }
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(256)
+  let w = stack(Lists.List(u8))
   var written: u32 = 0
   for one in parts {
     let name = c.text(one.name)
     if length(name) == 0 or name[0] == '\'' { continue }
     if written >= 16 { break }
-    if written > 0 { w.write(", ") }
-    w.write("`")
-    w.write(name)
-    w.write("`")
+    if written > 0 { c.kept.push_all(&w, ", ") }
+    c.kept.push(&w, '`')
+    c.kept.push_all(&w, name)
+    c.kept.push(&w, '`')
     wrap(written += 1)
   }
-  return if written == 0 then "" else (w.written() else "")
+  return w.used()
 }
 
 positional fn first_member_name(c: &Checking.Checking, type: u32) -> [u8] {

@@ -455,16 +455,15 @@ fn refused_statistic(host: Host, d: &Device.Block, s: &Vk.PipelineExecutableStat
   let bools = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.bool32)
   let value = s.value.u64 & (if bools then greatest(u32) else if floats then greatest(i64) else greatest(u64))
   if value == 0 or not spill_statistic(name = address(s.name)) { return false }
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 1024])
+  let line = stack(Texts.Writer(to = stack([u8; 1024])))
   line.write("FRM02: pipeline ")
-  line.write_u64(pass)
+  line.write_number(pass)
   line.write(" on ")
   line.write(Bytes.borrow_c_string(p = address(d.name)))
   line.write(" reports ")
   line.write(Bytes.borrow_c_string(p = address(s.name)))
   line.write(" = ")
-  line.write_u64(value)
+  line.write_number(value)
   if floats { line.write(" (float64 bits)") }
   line.write(": it spills, which ACO has miscompiled; simplify the pass or split it")
   host.log(text = address(line.to), length = line.used)
@@ -511,8 +510,7 @@ export fn prepare(
 }
 
 fn say_refused(host: Host, why: Outcome) {
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 512])
+  let line = stack(Texts.Writer(to = stack([u8; 512])))
   line.write("FRM10: this frame program is not drawn: ")
   let reason = match why {
     ready { "" }

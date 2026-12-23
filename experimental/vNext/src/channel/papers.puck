@@ -2,14 +2,15 @@
 /// (`spec/release.md`, `spec/channel.md` §5), reports, leases and prepares (`spec/input.md`). [Release] reads the first
 /// three. The module is raw because [Keys] and [Release] are.
 raw module Papers
-import Bytes
 import Keys
 import Lists
 import P384
-import Reader
+import Pens
+import Readers
 import Release
 import Shell
 import Texts
+import Views
 
 const scheme: [u8] = "ecdsa-p384-sha384"
 
@@ -40,22 +41,6 @@ export positional fn told(why: Release.Refusal) -> [u8] {
   }
 }
 
-/// Puts [number] in decimal behind [to].
-export positional fn put_number(m: &Shell.Shell, to: &Lists.List(u8), number: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 20])
-  w.write_u64(number)
-  m.room.push_all(&to, w.written() else "")
-}
-
-/// The lowercase hex digits of [bytes].
-export positional fn hex(m: &Shell.Shell, bytes: [u8]) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = m.room.zeros(2 * length(bytes))
-  w.write_hex(bytes)
-  return w.written() else ""
-}
-
 /// [text], which ends the part that is signed, with the line of its signature under [secret]. Returns `none` if the
 /// system makes no signature.
 export positional fn signed_text(m: &Shell.Shell, text: [u8], secret: [u8; Keys.secret_bytes]) -> [u8]? {
@@ -66,7 +51,7 @@ export positional fn signed_text(m: &Shell.Shell, text: [u8], secret: [u8; Keys.
   m.room.push_all(&to, "signature ")
   m.room.push_all(&to, scheme)
   m.room.push_all(&to, " ")
-  m.room.push_all(&to, hex(&m, signature))
+  m.room.push_all(&to, m.room.hex(signature))
   m.room.push_all(&to, "\n")
   return to.used()
 }
@@ -101,13 +86,8 @@ export struct Report {
 // Reads the next line of [r], which has to start with [key]. Gives an empty text, which no line may have, if it does
 // not.
 positional fn line(r: &Texts.Cursor, key: [u8]) -> [u8] {
-  let one = stack(Texts.Cursor)
-  one.rest = r.read_until('\n') else ""
+  let one = stack(Texts.Cursor(rest = r.read_until('\n') else ""))
   return if one.consume_prefix(key) then one.rest else ""
-}
-
-positional fn is_hash(text: [u8], to: &[u8; 32]) -> bool {
-  return length(text) == 64 and Bytes.decode_hex(to = address(to), from = address(text), count = 32)
 }
 
 positional fn is_number(text: [u8]) -> bool { return Texts.parse_u64(text = text) != none }
@@ -117,20 +97,20 @@ positional fn is_number(text: [u8]) -> bool { return Texts.parse_u64(text = text
 export positional fn report(text: [u8], is_body: bool, to: &Report) -> [u8] {
   let bad = "INP12 the text is no canonical report"
   if any(for c in text { c > '~' or (c < ' ' and c != '\n') }) { return bad }
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   let hash = stack([u8; 32])
   if not r.consume_prefix("puck-report 1\n")
-      or not is_hash(line(&r, "world "), hash)
-      or not is_hash(line(&r, "node "), to.node) {
+      or not Texts.read_hex(text = line(&r, "world "), to = hash)
+      or not Texts.read_hex(text = line(&r, "node "), to = to.node) {
     return bad
   }
   let epoch = Texts.parse_u64(text = line(&r, "epoch ")) else { return bad }
-  if epoch > greatest(u32) or not is_hash(line(&r, "release "), hash) or not is_hash(line(&r, "plan "), hash) {
+  if epoch > greatest(u32)
+      or not Texts.read_hex(text = line(&r, "release "), to = hash)
+      or not Texts.read_hex(text = line(&r, "plan "), to = hash) {
     return bad
   }
-  let outcome = stack(Texts.Cursor)
-  outcome.rest = line(&r, "outcome ")
+  let outcome = stack(Texts.Cursor(rest = line(&r, "outcome ")))
   if outcome.consume_prefix("accepted ") {
     if not is_number(outcome.rest) { return bad }
   } else {
@@ -140,14 +120,12 @@ export positional fn report(text: [u8], is_body: bool, to: &Report) -> [u8] {
   }
   to.signed = text[0..sat(length(text) - length(r.rest))]
   if is_body { return if length(r.rest) == 0 then "" else bad }
-  let last = stack(Texts.Cursor)
-  last.rest = line(&r, "signature ")
+  let last = stack(Texts.Cursor(rest = line(&r, "signature ")))
   let own = last.read_until(' ') else { return bad }
   let digits = last.rest
   if length(r.rest) > 0
       or own != scheme
-      or length(digits) != 2 * P384.signature_bytes
-      or not Bytes.decode_hex(to = address(to.signature), from = address(digits), count = P384.signature_bytes)
+      or not Texts.read_hex(text = digits, to = to.signature)
       or P384.signature_form(signature = to.signature) != .valid {
     return "INP17 the signature of the report is none of `ecdsa-p384-sha384`"
   }
@@ -161,14 +139,12 @@ export positional fn report(text: [u8], is_body: bool, to: &Report) -> [u8] {
 positional fn put_signature(m: &Shell.Shell, to: &Lists.List(u8), body: [u8], secret: [u8; 48]) -> bool {
   let signature = stack([u8; P384.signature_bytes])
   if not Keys.sign(secret, body, signature) { return false }
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 160])
-  w.write_low_bytes(value = length(scheme), count = 2)
-  w.write(scheme)
-  w.write_low_bytes(value = length(signature), count = 4)
-  w.write(signature)
-  m.room.push_all(&to, w.written() else "")
-  return true
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.string(scheme)
+  let _ = p.long_text(signature)
+  m.room.push_all(&to, p.text.used())
+  return p.is_whole()
 }
 
 const lease_tag: [u8] = "puck.lease.v1\0"
@@ -197,7 +173,7 @@ export positional fn signed_lease(
 /// Reads [body], which is signed of a prepare: its tag, the world, the epoch, the node, two plans, the status and the
 /// reason. Writes the node to [node], or returns `false` if it is none.
 export positional fn prepare(body: [u8], node: &[u8; 32]) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(body)
   if r.take(length(prepare_tag)) != prepare_tag { return false }
   r.skip(32 + 4)
@@ -206,7 +182,7 @@ export positional fn prepare(body: [u8], node: &[u8; 32]) -> bool {
   let status = r.word()
   let reason = r.string()
   if r.cut or length(r.rest) > 0 { return false }
-  for i in 0..32 { node[i] = own[i] else 0 }
+  Views.copy(to = node, from = own) else { return false }
   return (status == 1 and length(reason) == 0) or (status == 2 and length(reason) > 0)
 }
 

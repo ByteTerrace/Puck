@@ -160,6 +160,19 @@ struct Decimal { over: i256 in 0..=1 << 180 = 0 under: i256 in 1..=1 << 180 = 1 
 /// Whether [text] says a fraction by two whole numbers, as [kept] has it.
 export positional fn is_quotient(text: [u8]) -> bool { return any(for byte in text { byte == '/' }) }
 
+/// The number [a] without its type, which loses nothing. What is no number of a fixed point or whole stays as it is.
+export positional fn typeless(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+  if not a.range.is_one() or not (a.kind.is_integer() or a.kind.is_fixed()) { return a }
+  if a.kind.is_integer() { return c.number(.none, a.range.low, a.after) }
+  return Checking.Found(
+    gives = .fraction,
+    fresh = true,
+    after = a.after,
+    range = Bounds.exactly(1),
+    plan = c.plans.number(&c.kept, a.range.low, Planning.scale(a.kind), a.after),
+  )
+}
+
 /// The number without a type that [a] is, whose formula goes with its function, as one that a constant keeps: two whole
 /// numbers, of which the first is divided by the second.
 export positional fn kept(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
@@ -170,19 +183,13 @@ export positional fn kept(c: &Checking.Checking, a: Checking.Found, node: u32) -
     c.stop(.more_than_128_bits, node)
     return a
   }
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(80)
-  Literals.write(w = &line, bits = Bounds.bits(.u128, over), kind = .u128)
-  line.write("/")
-  Literals.write(w = &line, bits = Bounds.bits(.u128, f.step.under), kind = .u128)
+  let line = c.kept.joined([
+    c.kept.decimal(Bounds.bits(.u128, over)),
+    "/",
+    c.kept.decimal(Bounds.bits(.u128, f.step.under))
+  ])
   let sign = Bounds.exactly(if f.low < 0 then -1 else 1)
-  return Checking.Found(
-    gives = .fraction,
-    fresh = true,
-    after = a.after,
-    digits = c.run(line.written() else ""),
-    range = sign,
-  )
+  return Checking.Found(gives = .fraction, fresh = true, after = a.after, digits = c.run(line), range = sign)
 }
 
 positional fn decimal(text: [u8]) -> Decimal {
@@ -1195,7 +1202,7 @@ positional fn narrow(
   mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
-  if a.kind.is_float() { return TellMath.rounded(&c, node, kind, a, false) }
+  if a.kind.is_float() { return TellMath.endless(&c, node) }
   if not a.kind.is_fixed() { c.stop(.fixed_point_number, node) }
   let plan = plan_of(&c, a, node)
   if (a.is_formula and not fits(&c, plan, 1, node)) or not c.goes_on() { return a }

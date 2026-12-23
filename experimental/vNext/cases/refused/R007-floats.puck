@@ -1,0 +1,6 @@
+// edits mend it
+module Cells
+// says R007 suggestion "`floor` of a floating-point number"
+fn cell(x: float32) -> i32 { return floor(x) }
+// says R007 suggestion "`round` of a floating-point number"
+fn cells(x: float32x2) -> i32x2 { return round(x) }

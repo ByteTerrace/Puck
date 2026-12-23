@@ -8,7 +8,7 @@ import Messages
 import Pens
 import Sessions
 import Shell
-import Views
+import Texts
 import Workspace
 
 /// Says that the plans whose digests lie in the folder `w` of [out] run, so that the next ones take over their states.
@@ -18,7 +18,7 @@ export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], fo
   m.list(m.room.joined([out, "/w"]), false, &heads)
   for head in heads.used() {
     let name = Shell.name_of(head.text)
-    if Shell.ends_with(name, ".part") { continue }
+    if Texts.ends_with(text = name, end = ".part") { continue }
     let text = m.read(head.text) else ""
     let digest = text[0..64] else ""
     if digest != "" and not accept(&m, &s, name, digest, folder) {
@@ -61,7 +61,7 @@ export positional fn accept(m: &Shell.Shell, s: &Sessions.Session, world: [u8], 
   let layouts = stack(Lists.List(Sessions.Layout))
   for name in names.used() {
     if any(for x in layouts.used() { x.name == name }) or not any(for c in name { c != 0 }) { continue }
-    let bytes = object(&m, folder, Builds.hex(&m.room, name)) else { return false }
+    let bytes = object(&m, folder, m.room.hex(name)) else { return false }
     m.room.push(&layouts, Sessions.Layout(name = name, text = bytes))
   }
   return s.accept(world, text, layouts.used())
@@ -70,7 +70,7 @@ export positional fn accept(m: &Shell.Shell, s: &Sessions.Session, world: [u8], 
 // The bytes of the file that is named by [digest], if they are those.
 positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
   let bytes = m.read(m.room.joined([folder, "/", digest])) else { return none }
-  if Builds.hex(&m.room, Images.digest(&m.room, bytes)) != digest { return none }
+  if m.room.hex(Images.digest(&m.room, bytes)) != digest { return none }
   return bytes
 }
 
@@ -138,16 +138,16 @@ positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out
     let image = made.sheet.image
     if any(for c in image { c != 0 }) {
       Shell.say(" image ")
-      Shell.say(Builds.hex(&m.room, image))
+      Shell.say(m.room.hex(image))
       if made.sheet.upper != image {
         Shell.say(" upper image ")
-        Shell.say(Builds.hex(&m.room, made.sheet.upper))
+        Shell.say(m.room.hex(made.sheet.upper))
       }
     } else {
       Shell.say(" no image (`link` makes a program of it)")
     }
     Shell.say(" interface ")
-    Shell.say(Builds.hex(&m.room, made.interface))
+    Shell.say(m.room.hex(made.interface))
     Shell.say("\n")
   }
   if not plans { return true }
@@ -169,7 +169,7 @@ positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out
 /// Writes that the plan with the digest [digest] is the one of [world] from now on.
 export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8]) -> bool {
   let path = m.room.joined([out, "/w/", world])
-  if m.write(path, m.room.joined([Builds.hex(&m.room, digest), "\n"]), false) { return true }
+  if m.write(path, m.room.joined([m.room.hex(digest), "\n"]), false) { return true }
   let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
   return false
 }
@@ -179,7 +179,7 @@ export positional fn say_plan(m: &Shell.Shell, node: bool, world: &Builds.World)
   Shell.say(if node then "node " else "world ")
   Shell.say(world.name)
   Shell.say(" plan ")
-  Shell.say(Builds.hex(&m.room, world.digest))
+  Shell.say(m.room.hex(world.digest))
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
   p.read(world.plan, &m.room.from)

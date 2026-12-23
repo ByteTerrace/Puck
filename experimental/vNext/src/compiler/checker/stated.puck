@@ -179,11 +179,6 @@ export positional fn ends(c: &Checking.Checking, block: u32) {
   let at = own(&c)
   if at.gives == .nothing or c.dead or not c.goes_on() { return }
   let one = broken(&c, at) else { return }
-  let line = stack(Texts.Writer)
   let name = c.names.text((c.functions.get(c.function) else Checking.Function(outside = "")).name)
-  line.to = c.kept.zeros(length(name) + 16)
-  line.write("where `")
-  line.write(name)
-  line.write("` ends")
-  TellInvariants.state_kept(&c, block, one, true, line.written() else "")
+  TellInvariants.state_kept(&c, block, one, true, c.kept.joined(["where `", name, "` ends"]))
 }

@@ -24,21 +24,6 @@ export struct Line {
   said: [u8] = ""
 }
 
-positional fn trimmed(text: [u8]) -> [u8] {
-  var from: u64 = 0
-  var end = length(text)
-  while from < end bound greatest(u32) {
-    if text[from] != ' ' { break }
-    from += 1
-  }
-  while end > from bound greatest(u32) {
-    let last = text[end - 1]
-    if last != ' ' and last != '\r' { break }
-    end -= 1
-  }
-  return text[from..end]
-}
-
 // The first field of [text], which ends at two spaces, and where the next one begins.
 positional fn field(text: [u8]) -> u64 {
   for k in 0..length(text) { if (text[k..k + 2] else "") == "  " { return k } }
@@ -47,16 +32,15 @@ positional fn field(text: [u8]) -> u64 {
 
 /// Reads the lines of [text] into [to].
 export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Line)) {
-  let lines = stack(Texts.Cursor)
-  lines.rest = text
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_until('\n') else lines.rest
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     if (line[0] else '#') == '#' { continue }
     let end = field(line)
     if end == length(line) { continue }
-    let rest = trimmed(line[end..] else "")
+    let rest = Texts.trimmed(line[end..] else "")
     let usual = field(rest)
-    let behind = trimmed(rest[usual..] else "")
+    let behind = Texts.trimmed(rest[usual..] else "")
     let longest = field(behind)
     let one = CallTimes.read(rest[0..usual] else "")
     r.push(
@@ -65,7 +49,7 @@ export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Line)
         name = line[0..end] else "",
         usual = one,
         longest = if behind == "" then one else CallTimes.read(behind[0..longest] else ""),
-        said = trimmed(behind[longest..] else ""),
+        said = Texts.trimmed(behind[longest..] else ""),
       ),
     )
   }

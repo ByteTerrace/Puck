@@ -469,8 +469,7 @@ fn hear_devices(w: &Block) {
 
 // Parses the 1-to-3-digit numeric suffix of a NUL-terminated "event<N>" device name.
 fn event_number(name: [u8]) -> u32? {
-  let r = stack(Texts.Cursor)
-  r.rest = name
+  let r = stack(Texts.Cursor(rest = name))
   if not r.consume_prefix("event") { return none }
   let n = decimal(r = &r, end = '\0') else { return none }
   if n > 999 { return none }
@@ -559,10 +558,9 @@ fn ask_axes(w: &Block, pad: &PadFile) {
 }
 
 fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
-  let path = stack(Texts.Writer)
-  path.to = stack([u8; 32])
+  let path = stack(Texts.Writer(to = stack([u8; 32])))
   path.write(kind)
-  path.write_u64(n)
+  path.write_number(n)
   return libc_open(at = w.fn_open, path = address(path.to), flags = flags)
 }
 
@@ -799,10 +797,9 @@ fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> u32 {
 // Reads the DRM connector id from /sys/class/drm/card<n>-<name>/connector_id, returning 0 on failure.
 fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   if length(called) == 0 { return 0 }
-  let path = stack(Texts.Writer)
-  path.to = stack([u8; 128])
+  let path = stack(Texts.Writer(to = stack([u8; 128])))
   path.write("/sys/class/drm/card")
-  path.write_u64(card)
+  path.write_number(card)
   path.write("-")
   path.write(called)
   path.write("/connector_id")
@@ -811,8 +808,7 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   let said = stack([u8; 16])
   let _ = libc_read(at = w.fn_read, fd = fd, buf = address(said), count = 16)
   libc_close(at = w.fn_close, fd = fd)
-  let r = stack(Texts.Cursor)
-  r.rest = said
+  let r = stack(Texts.Cursor(rest = said))
   let id = decimal(r = &r, end = '\n') else { return 0 }
   return wrap(u32(id))
 }

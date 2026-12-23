@@ -42,8 +42,7 @@ export fn explain(w: &Texts.Writer, why: Why) {
   let family = min(u32(why) / 1000, 6)
   let code = u32(why) % 1000
   w.write(families[3 * family..3 * family + 3])
-  if code < 10 { w.write("0") }
-  w.write_u64(code)
+  w.write_padded(value = code, least = 2)
   w.write(why.said())
 }
 

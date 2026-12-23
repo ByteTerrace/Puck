@@ -6,7 +6,7 @@ import Boots
 import Cas
 import Heads
 import Identities
-import Reader
+import Readers
 import Release
 import Terminal
 import Texts
@@ -121,7 +121,7 @@ enum Walk { whole cut more late }
 // Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut, none has a switch
 // and only the last one failed.
 fn walk(ticks: [u8]) -> Walk {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(ticks)
   while length(r.rest) > 0 bound 4294967295 {
     r.skip(8)

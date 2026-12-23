@@ -4,6 +4,7 @@ module Documents
 import Grammar
 import Lists
 import Supplies
+import Texts
 
 // Where the text of a line ends that begins at [at] of [text].
 positional fn line_end(text: [u8], at: u32) -> u32 {
@@ -20,12 +21,6 @@ positional fn without_end(text: [u8]) -> [u8] {
     end -= 1
   }
   return text[0..end]
-}
-
-positional fn trimmed(text: [u8]) -> [u8] {
-  var from: u64 = 0
-  while (text[from] else 'x') == ' ' bound greatest(u32) { sat(from += 1) }
-  return without_end(text[from..] else "")
 }
 
 // Puts the lines of `///` before the token [token] behind [to]: those beside the token before it, or the last ones above
@@ -95,7 +90,7 @@ export positional fn join(room: &Supplies.Supply, to: &Lists.List(u8), line: [u8
     room.push_all(&to, line)
   } else {
     if not is_new { room.push(&to, ' ') }
-    room.push_all(&to, trimmed(line))
+    room.push_all(&to, Texts.trimmed(line))
   }
 }
 

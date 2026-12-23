@@ -17,6 +17,7 @@ import Expressions
 import Feeds
 import Handed
 import Leads
+import Lists
 import Locals
 import Operators
 import Payloads
@@ -29,6 +30,7 @@ import TellCalls
 import TellTypes
 import Texts
 import Types
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -114,7 +116,7 @@ positional fn run(c: &Checking.Checking, text: [u8], own: u32, env: u32, node: u
 
 // Notes for each input in [given] the node of the value that the arguments [all] give it, or [nowhere].
 positional fn give(c: &Checking.Checking, all: u32, given: &[u32]) {
-  for k in 0..length(given) { given[k] = nowhere }
+  Views.fill(to = given, value = nowhere)
   if c.count(all) == 0 { TellCalls.played(&c, all, c.inputs.used()) }
   var next: u64 = 0
   for k in 0..c.count(all) {
@@ -279,11 +281,11 @@ positional fn instance(c: &Checking.Checking) -> Draws.Words {
   let name = Pir.text(of = &c.module, symbol = c.module.name)
   let digest = stack([u8; Sha256.digest_bytes])
   Sha256.hash_software(data = "example", out = digest)
-  let line = stack(Texts.Writer)
-  Draws.begin_line(&c, &line, "puck.draw.v1", sat(length(name) + Sha256.digest_bytes + 2))
-  line.write(digest)
-  Draws.write_name(&line, name)
-  return Draws.words(&line)
+  let line = stack(Lists.List(u8))
+  Draws.begin_line(&c, &line, "puck.draw.v1")
+  c.kept.push_all(&line, digest)
+  Draws.write_name(&c, &line, name)
+  return Draws.words(line.used())
 }
 
 /// Whether a state that a test makes begins with the `begin` of the module: there is one, and it reads the state of no
@@ -297,7 +299,7 @@ export positional fn begins(c: &Checking.Checking) -> bool {
 /// Has the state at [into], which a test makes, begin as the `begin` of the module says.
 export positional fn begun(c: &Checking.Checking, into: Checking.Found, node: u32) {
   let none_given: &[u32] = c.kept.zeros(c.inputs.count)
-  for k in 0..length(none_given) { none_given[k] = nowhere }
+  Views.fill(to = none_given, value = nowhere)
   let env = world(&c, none_given, c.draft.constant(.u64, 1, c.labels.c))
   if c.goes_on() { run(&c, "begin", into.value, env, node) }
 }

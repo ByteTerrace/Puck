@@ -113,12 +113,8 @@ positional fn look(
       let f = module.functions.get(n) else { break }
       let body = stack(Pir.Body)
       if not Pir.show(of = &module, function = f, to = &body) { continue }
-      let steps: &[Pir.Step] = r.zeros(length(body.steps))
-      let from = body.steps
-      for s in 0..length(steps) {
-        steps[s] = from[s] else { break }
-        steps[s].mark = wrap(u32(s))
-      }
+      let steps = r.copy(body.steps)
+      for s in 0..length(steps) { steps[s].mark = wrap(u32(s)) }
       let numbered = stack(Pir.Body)
       numbered = body
       numbered.steps = steps
@@ -146,9 +142,7 @@ positional fn look(
         one.runs = c.runs(&a.table, k, item, one.at, "")
         one.times = 1
         one.function = n
-        let kept: &[u32] = r.zeros(count)
-        for s in 0..length(kept) { kept[s] = some[s] else { break } }
-        one.steps = kept
+        one.steps = r.copy(some[0..count])
         r.push(&to, one)
       }
     }

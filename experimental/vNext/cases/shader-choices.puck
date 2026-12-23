@@ -1,0 +1,15 @@
+// A `match` as a value and whole numbers of floating-point ones in a stage of a pass.
+module shader_choices
+enum Kind { off on(fixed64) }
+state { kind: Kind = .off size: fixed64 = 1 at: fixed64x2 = fixed64x2(0) }
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 {
+    let far = match shown(kind) { off { 0.0 } on(d) { d } }
+    let step = match latest(kind) { off { 0.5 } on(d) { 1.5 } }
+    let cell: i32x2 = sat(floor(shown(at)))
+    let near: u32 = sat(round(shown(size)))
+    (far, step, float32(cell.x), float32(near))
+  }
+  draw 3
+}

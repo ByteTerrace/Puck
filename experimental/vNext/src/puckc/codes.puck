@@ -72,10 +72,7 @@ export positional fn write_identity(p: &Excerpts.Page, code: &Linker.Linked) {
   h.update(data = code.tables.used())
   let digest = stack([u8; 32])
   h.finish(out = digest)
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 64])
-  w.write_hex(digest[0..6])
-  p.write(w.written() else "")
+  p.write(p.room.hex(digest[0..6]))
 }
 
 // ---- Constants
@@ -220,18 +217,14 @@ export positional fn write_step(
   name: [u8],
   constants: [Constant],
 ) {
-  let digits = "0123456789abcdef"
+  let digits = stack([u8; Texts.longest_number])
   let at = wrap(i.at - origin)
   p.write("  ")
-  for k in 0..4 {
-    let digit = (at >> (12 - 4 * k)) & 15
-    p.write(digits[digit..digit + 1])
-  }
+  p.write(Texts.hexadecimal(value = at & 0xFFFF, least = 4, capitals = false, to = digits))
   p.write("  ")
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 256])
-  Listing.write(w = &w, i = i, origin = origin, name = name)
-  let text = w.written() else ""
+  let line = stack(Lists.List(u8))
+  Listing.write(r = &p.room, to = &line, i = i, origin = origin, name = name)
+  let text = line.used()
   p.write(text)
   for _ in length(text)..max(length(text), 44) { p.write(" ") }
   let step = stack(Instructions.Step)

@@ -10,7 +10,6 @@ import Said
 import Telling
 import Texts
 import Types
-import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -491,22 +490,13 @@ positional fn type_label(c: &Checking.Checking, type: u32) -> [u8] {
   let is = c.row(type).is
   if is.form == .reference {
     let inner = c.text(c.row(is.of).is.name)
-    let w = stack(Texts.Writer)
-    w.to = c.kept.zeros(sat(length(inner) + 4))
-    w.write("&")
-    w.write(if inner != "" then inner else "T")
-    return w.written() else "&T"
+    return c.kept.joined(["&", if inner != "" then inner else "T"])
   }
   if is.form == .view {
     let of = c.row(is.of).is
     let inner = if of.form == .plain and of.lanes <= 1 then of.kind.name() else c.text(of.name)
-    let w = stack(Texts.Writer)
-    w.to = c.kept.zeros(sat(length(inner) + 6))
-    if is.marks & .writes != .none { w.write("&") }
-    w.write("[")
-    w.write(if inner != "" then inner else "T")
-    w.write("]")
-    return w.written() else "[T]"
+    let start = if is.marks & .writes != .none then "&[" else "["
+    return c.kept.joined([start, if inner != "" then inner else "T", "]"])
   }
   if is.form == .record or is.form == .choice or is.form == .population {
     let text = c.text(is.name)

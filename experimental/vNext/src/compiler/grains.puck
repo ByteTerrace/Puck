@@ -1,0 +1,111 @@
+/// Decides which loops of the code of a world run on several cores ([Shares]): each long one is split on trial, and the
+/// price model says what its turns take.
+module Grains
+import Arenas
+import Edited
+import Lists
+import Merged
+import Pages
+import Pir
+import Priced
+import Rooms
+import Shares
+import Spans
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+// The turns that a call is priced with if one alone takes less than this many picoseconds: then the call would take a
+// good part of it.
+const together: u64 = 64
+const light: u64 = 100000
+// The turns of a loop inside a turn if nothing says how many.
+const unsaid: u64 = 100
+const pointer: Pir.Type = Pir.single(kind = .ptr)
+const word: Pir.Type = Pir.single(kind = .u32)
+
+/// Splits the loops of [m] that are worth it. [m] leaves nothing open, and its functions are not put into each other
+/// yet. The time is always that of the code for all processors, so that both images of a module have the same
+/// functions.
+export positional fn split(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, by: &Pages.System) {
+  if not any(for one in m.steps.used() { one.op == .loop }) { return }
+  let arena = stack(Arenas.Arena)
+  let r = stack(Supplies.Supply)
+  if not Rooms.open(arena = &arena, supply = &r, by = &by, most = 1 << 36) { return }
+  let trials = stack(Lists.List(Shares.Trial))
+  let kept = stack(Lists.List(Shares.Trial))
+  let told = stack(Lists.List(Shares.Decision))
+  let tried = stack(Pir.Module)
+  tried = m
+  Edited.own_rows(&r, &tried)
+  Shares.run(&c, &to, &tried, &trials, true, false, &told)
+  for one in trials.used() {
+    var priced = one
+    priced.time = time_of(&r, &by, &tried, one)
+    if priced.time >= Shares.least { r.push(&kept, priced) }
+  }
+  if kept.count > 0 { Shares.run(&c, &to, &m, &kept, false, false, &told) }
+  arena.close()
+}
+
+// The usual picoseconds of all turns: those of one, or of a few together, times their number.
+positional fn time_of(r: &Supplies.Supply, by: &Pages.System, m: &Pir.Module, one: Shares.Trial) -> u64 {
+  let single = call_of(&r, &by, &m, one.name, 1)
+  if single >= light { return sat(single * one.most) }
+  let few = clamp(one.most, 1, together)
+  return sat(call_of(&r, &by, &m, one.name, few) / few * one.most)
+}
+
+positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, type: Pir.Type, step: u32) {
+  let at = wrap(m.names.count - f.names.at)
+  r.push(&m.names, 'v')
+  r.push_number(&m.names, wrap(m.values.count - f.values.at))
+  let name = Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
+  r.push(&m.values, Pir.Value(type = type, name = name, step = step))
+}
+
+// The picoseconds of a call of the function [name] of a loop's turns for the first [count] of them.
+positional fn call_of(r: &Supplies.Supply, by: &Pages.System, from: &Pir.Module, name: u32, count: u64) -> u64 {
+  let m = stack(Pir.Module)
+  m = from
+  Edited.own_rows(&r, &m)
+  let steps = Pir.function(of = &m, symbol = name) else { return 0 }
+  let text = stack(Lists.List(u8))
+  r.push_all(&text, Pir.text(of = &m, symbol = name))
+  r.push_all(&text, "'tried")
+  let f = stack(Pir.Function)
+  f = Pir.begin(of = &m)
+  f.name = Merged.symbol_in(&r, &m, text.used())
+  f.effect = steps.effect
+  put_value(&r, &m, &f, pointer, nowhere)
+  put_value(&r, &m, &f, word, 0)
+  put_value(&r, &m, &f, word, 1)
+  put_value(&r, &m, &f, word, 2)
+  r.push(&m.params, Pir.Param())
+  r.push(&m.outcomes, Pir.Outcome(type = word))
+  r.push(&m.numbers, 0)
+  r.push(&m.numbers, count)
+  // Its context, the first turn, the last one, the place of its sums, and the turn that left.
+  r.push_all(&m.operands, stack([0u32, 1, 2, 1, 3]))
+  let zero = Spans.Span(at = 1, count = 1)
+  let end = Spans.Span(at = 2, count = 1)
+  let left = Spans.Span(at = 3, count = 1)
+  r.push(&m.steps, Pir.Step(op = .constant, results = zero, extra = Spans.Span(at = 0, count = 1)))
+  r.push(&m.steps, Pir.Step(op = .constant, results = end, extra = Spans.Span(at = 1, count = 1)))
+  r.push(&m.steps, Pir.Step(op = .call, results = left, operands = Spans.Span(at = 0, count = 4), symbol = name))
+  r.push(&m.steps, Pir.Step(op = .leave, operands = Spans.Span(at = 4, count = 1)))
+  r.push(&m.regions, Pir.Region(params = Spans.Span(at = 0, count = 1), end = 4, owner = nowhere))
+  f.params.count = 1
+  f.gives.count = 1
+  Pir.finish(of = &m, function = &f)
+  r.push(&m.functions, f)
+  let roots = stack([u32; 1])
+  roots[0] = f.name
+  let b = stack(Priced.Bench)
+  var time: u64 = 0
+  if b.open(&by, false) and b.make(&by, &m, roots, false) {
+    b.cost.renew(elements = unsaid, turns = 0)
+    if let place = b.place(f.name) { time = b.cost.about(place) }
+  }
+  b.close()
+  return time
+}

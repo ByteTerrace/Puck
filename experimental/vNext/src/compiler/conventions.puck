@@ -1,10 +1,13 @@
 /// Where a convention of calls has each argument and result (`spec/abi.md` §2), and the text that names a signature
 /// (§4). The code of a function, the thunks between conventions and the hashes of images all go by this one table.
 module Conventions
+import Arenas
+import Edited
 import Kinds
+import Lists
 import Operations
 import Pir
-import Texts
+import Supplies
 
 // General registers by their numbers, in the order in which values take them.
 const puck_takes: [u8; 6] = [7, 6, 2, 1, 8, 9]
@@ -87,62 +90,62 @@ export struct Signature {
 }
 
 /// Writes the text of [s], such as `c fn(ptr,u32)->u32`. [as_convention] stands in place of its own.
-export fn write(w: &Texts.Writer, s: &Signature, as_convention: Pir.Convention) {
-  if as_convention == .win64 { w.write("win64 ") }
-  if as_convention == .sysv { w.write("sysv ") }
-  if as_convention == .c { w.write("c ") }
+export fn write(r: &Supplies.Supply, to: &Lists.List(u8), s: &Signature, as_convention: Pir.Convention) {
+  if as_convention == .win64 { r.push_all(&to, "win64 ") }
+  if as_convention == .sysv { r.push_all(&to, "sysv ") }
+  if as_convention == .c { r.push_all(&to, "c ") }
   let takes = s.takes
   let gives = s.gives
-  w.write("fn(")
+  r.push_all(&to, "fn(")
   for k in 0..length(takes) {
-    if k > 0 { w.write(",") }
-    w.write(Kinds.name(of = takes[k]))
+    if k > 0 { r.push(&to, ',') }
+    r.push_all(&to, Kinds.name(of = takes[k]))
   }
-  if s.variadic { w.write(if length(s.takes) > 0 then ",..." else "...") }
-  w.write(")->")
-  if length(s.gives) == 0 { w.write("()") }
+  if s.variadic { r.push_all(&to, if length(s.takes) > 0 then ",..." else "...") }
+  r.push_all(&to, ")->")
+  if length(s.gives) == 0 { r.push_all(&to, "()") }
   for k in 0..length(gives) {
-    if k > 0 { w.write(",") }
-    w.write(Kinds.name(of = gives[k]))
+    if k > 0 { r.push(&to, ',') }
+    r.push_all(&to, Kinds.name(of = gives[k]))
   }
 }
 
 /// Writes what the hash of a signature is of: its text, and for a function of this language where its values lie and
 /// what it preserves, so that images by other rules refuse each other.
-export fn write_hashed(w: &Texts.Writer, s: &Signature) {
-  write(w = &w, s = &s, as_convention = s.convention)
+export fn write_hashed(r: &Supplies.Supply, to: &Lists.List(u8), s: &Signature) {
+  write(r = &r, to = &to, s = &s, as_convention = s.convention)
   if s.convention != .puck { return }
   let l = stack(Locator)
   let takes = s.takes
   let gives = s.gives
-  w.write(" = ")
-  if length(s.takes) == 0 { w.write("-") }
+  r.push_all(&to, " = ")
+  if length(s.takes) == 0 { r.push(&to, '-') }
   for k in 0..length(takes) {
-    if k > 0 { w.write(" ") }
-    write_place(&w, l.take(.puck, takes[k]))
+    if k > 0 { r.push(&to, ' ') }
+    write_place(&r, &to, l.take(.puck, takes[k]))
   }
-  w.write(" ; ")
+  r.push_all(&to, " ; ")
   l.begin_results()
-  if length(s.gives) == 0 { w.write("-") }
+  if length(s.gives) == 0 { r.push(&to, '-') }
   for k in 0..length(gives) {
-    if k > 0 { w.write(" ") }
-    write_place(&w, l.give(gives[k]))
+    if k > 0 { r.push(&to, ' ') }
+    write_place(&r, &to, l.give(gives[k]))
   }
-  w.write(" ; ")
-  w.write(preserved)
+  r.push_all(&to, " ; ")
+  r.push_all(&to, preserved)
 }
 
 // Writes a register, or the slot as the callee finds it, with the return address below.
-positional fn write_place(w: &Texts.Writer, place: Operations.Place) {
+positional fn write_place(r: &Supplies.Supply, to: &Lists.List(u8), place: Operations.Place) {
   if not place.in_register {
-    w.write("[rsp+")
-    w.write_u64(8 * (u64(place.number) + 1))
-    w.write("]")
+    r.push_all(&to, "[rsp+")
+    r.push_number(&to, 8 * (u64(place.number) + 1))
+    r.push(&to, ']')
   } else if let general = registers[place.number] {
-    w.write(general)
+    r.push_all(&to, general)
   } else {
-    w.write("xmm")
-    w.write_u64(sat(place.number - 16))
+    r.push_all(&to, "xmm")
+    r.push_number(&to, sat(place.number - 16))
   }
 }
 
@@ -155,10 +158,17 @@ export fn vector_registers(takes: [Kinds.Kind]) -> u32 in 0..=most_vectors {
 }
 
 fn is_written(s: &Signature, hashed: bool, text: [u8]) -> bool {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 256])
-  if hashed { write_hashed(w = &w, s = &s) } else { write(w = &w, s = &s, as_convention = s.convention) }
-  return (w.written() else "") == text
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let to = stack(Lists.List(u8))
+  if hashed {
+    write_hashed(r = &r, to = &to, s = &s)
+  } else {
+    write(r = &r, to = &to, s = &s, as_convention = s.convention)
+  }
+  return not r.short and to.used() == text
 }
 
 example {

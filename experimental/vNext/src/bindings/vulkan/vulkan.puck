@@ -67,10 +67,10 @@ positional fn written(m: &Shell.Shell, path: [u8], text: [u8], from: [u8]) -> u3
   let file = &view_from_pointer(&[Files.File], at, 1)[0]
   if let said = file.mistakes[0] {
     let where = Excerpts.position(text, said.start)
-    return refuse("wrote no Puck: ", m.room.joined(["line ", Phrases.decimal(&m, where.line)]), "")
+    return refuse("wrote no Puck: ", m.room.joined(["line ", m.room.decimal(where.line)]), "")
   }
   if not m.write(path, file.text, false) { return refuse("cannot write `", path, "`") }
   let lines = count(for c in file.text where c == '\n')
-  Shell.say(m.room.joined(["wrote ", path, ", ", Phrases.decimal(&m, lines), " lines, from ", from, "\n"]))
+  Shell.say(m.room.joined(["wrote ", path, ", ", m.room.decimal(lines), " lines, from ", from, "\n"]))
   return 0
 }

@@ -3,7 +3,7 @@
 module Migrations
 import Layouts
 import Measures
-import Reader
+import Readers
 import Texts
 import Views
 import Integers
@@ -56,7 +56,7 @@ export struct Op {
 export const every: u32 = greatest(u32)
 
 /// Decodes the next migration operation from [r] into [op].
-export fn next(r: &Reader.Cursor, op: &Op) {
+export fn next(r: &Readers.Reader, op: &Op) {
   op.act = Act(r.word()) else .none
   op.from = 0
   op.to = 0
@@ -93,7 +93,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
     }
     put {
       op.to = r.word()
-      op.bytes = r.bytes()
+      op.bytes = r.long_text()
     }
     repeat {
       // Nested repeat ops are rejected (count forced to 0) because a single stride pair tracks one loop level.
@@ -123,14 +123,14 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.count = r.word()
       op.limit = r.word()
       op.path = r.string()
-      op.bytes = r.bytes()
+      op.bytes = r.long_text()
     }
     mend {
       op.to = r.word()
       op.path = r.string()
       op.within = r.string()
-      op.low = r.bytes()
-      op.bytes = r.bytes()
+      op.low = r.long_text()
+      op.bytes = r.long_text()
     }
     call {
       op.block = r.word()
@@ -175,7 +175,7 @@ fn living_bytes(slots: u32) -> u64 { return Integers.ceil_divide(a = u64(slots),
 /// Moves [r] past the program at it and returns that, with its number of operations. Of one that is cut off or has an
 /// operation that is none, or that writes outside a target arena of [arena] bytes, or calls or begins a block for which
 /// [takes] is false, it returns nothing at all.
-export fn take_program(r: &Reader.Cursor, arena: u32, takes: fn(act: Act, block: u32) -> bool) -> [u8] {
+export fn take_program(r: &Readers.Reader, arena: u32, takes: fn(act: Act, block: u32) -> bool) -> [u8] {
   let op = stack(Op)
   let whole = r.rest
   for i in 0..r.entries() {
@@ -191,7 +191,7 @@ export fn take_program(r: &Reader.Cursor, arena: u32, takes: fn(act: Act, block:
 
 /// Returns whether [program] holds or drops what no longer fits, which only an author's own run may do.
 export fn cuts(program: [u8]) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   let op = stack(Op)
   r.open(program)
   for i in 0..r.entries() {
@@ -203,7 +203,7 @@ export fn cuts(program: [u8]) -> bool {
 
 /// Returns `true` if every operation in [program] reads within a source arena of [arena] bytes and is untruncated.
 export fn reads(program: [u8], arena: u32) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   let op = stack(Op)
   r.open(program)
   for i in 0..r.entries() {
@@ -232,7 +232,7 @@ export fn run(
   told: &Texts.Writer,
   rest: fn(act: Act, block: u32, from: u32) -> bool,
 ) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   let op = stack(Op)
   r.open(program)
   var left = r.entries()
@@ -251,8 +251,6 @@ export fn run(
   var place: u32 = 0
   var living = every
   let notes = stack(Notes)
-  let said = stack(Texts.Writer)
-  said.to = told.to
   while left > 0 or inside > 0 or turns > 0 bound greatest(u32) {
     if inside == 0 and turns > 0 {
       turns -= 1
@@ -280,7 +278,7 @@ export fn run(
     match op.act {
       none { return false }
       unless { if read_number(of = from, count = op.count) != op.number { skipped = op.ops } }
-      put { Views.copy(to = to, from = op.bytes) }
+      put { Views.copy(to = to, from = op.bytes) else { return false } }
       repeat {
         again = r.rest
         ops = op.ops
@@ -295,15 +293,14 @@ export fn run(
       }
       copy {
         let part = from[0..op.count] else { return false }
-        Views.copy(to = to, from = part)
+        Views.copy(to = to, from = part) else { return false }
       }
       sext, zext { widen(to = to, from = from, op = &op) }
       shrink {
         for slot in op.limit..op.count {
           let live = load(u64, from[u64(slot / word_bits) * word..]) else { return false }
           if (live >> (slot & (word_bits - 1))) & 1 != 0 {
-            shrunk(w = &said, op = &op, slot = slot)
-            told.used = said.used
+            shrunk(w = &told, op = &op, slot = slot)
             return false
           }
         }
@@ -316,7 +313,7 @@ export fn run(
           if below or not Measures.ordered(a = held, b = op.high, signed = op.signed) {
             let end = if below then op.low else op.high
             notes.note(op = &op, count = 1, was = held, now = end)
-            Views.copy(to = held, from = end)
+            Views.copy(to = held, from = end) else { return false }
           }
         }
       }
@@ -337,8 +334,7 @@ export fn run(
       }
     }
   }
-  say_notes(w = &said, notes = &notes)
-  told.used = said.used
+  say_notes(w = &told, notes = &notes)
   return true
 }
 
@@ -415,53 +411,50 @@ fn say_notes(w: &Texts.Writer, notes: &Notes) {
   for i in 0..most_notes {
     if i >= notes.used { break }
     let one = &notes.of[i]
-    let line = stack(Texts.Writer)
-    line.to = stack([u8; longest_note])
-    if w.used > 0 { say(&line, "\n") }
-    say(&line, one.path)
-    say(&line, ": ")
+    let line = stack(Texts.Writer(to = stack([u8; longest_note])))
+    if w.used > 0 { line.write("\n") }
+    line.write(one.path)
+    line.write(": ")
     if one.count == 1 and one.plain {
       put_whole(w = &line, value = one.was, signed = one.signed)
-      say(&line, " held at ")
+      line.write(" held at ")
       put_whole(w = &line, value = one.now, signed = one.signed)
     } else {
-      line.write_u64(one.count)
+      line.write_number(one.count)
       if one.act == .mend {
-        say(&line, " started over, breaking ")
-        say(&line, one.within)
+        line.write(" started over, breaking ")
+        line.write(one.within)
       } else if one.act != .gone {
-        say(&line, " held in ")
-        say(&line, one.within)
+        line.write(" held in ")
+        line.write(one.within)
       } else if one.kept == 0 {
         // A script that stood at a `wait` which the new plan no longer has.
-        say(&line, " stopped, since the wait is gone")
+        line.write(" stopped, since the wait is gone")
       } else {
-        say(&line, " behind the first ")
-        line.write_u64(one.kept)
-        say(&line, if one.count == 1 then " is gone" else " are gone")
+        line.write(" behind the first ")
+        line.write_number(one.kept)
+        line.write(if one.count == 1 then " is gone" else " are gone")
       }
     }
     let text = line.written() else {
       notes.others = true
       continue
     }
-    if w.used + length(text) + length(others) > length(w.to) { notes.others = true } else { say(&w, text) }
+    if w.used + length(text) + length(others) > length(w.to) { notes.others = true } else { w.write(text) }
   }
-  if notes.others { say(&w, others) }
+  if notes.others { w.write(others) }
 }
 
-positional fn say(w: &Texts.Writer, text: [u8]) { w.write(text) }
-
 fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
-  let below = signed and value >> (word_bits - 1) == 1
-  if below { say(&w, "-") }
-  w.write_u64(if below then wrap(0 - value) else value)
+  let number: i64 = wrap(value)
+  if signed { w.write_number(number) } else { w.write_number(value) }
 }
 
 // Reads a little-endian integer of [count] bytes (up to 8) from [of].
 fn read_number(of: [u8], count: u32) -> u64 {
   let bytes = stack([u8; word])
-  Views.copy(to = bytes[0..min(count, word)], from = of)
+  let part = of[0..min(count, word)] else { return 0 }
+  Views.copy(to = bytes, from = part)
   return load(u64, bytes)
 }
 
@@ -472,16 +465,17 @@ fn widen(to: &[u8], from: [u8], op: &Op) {
     let highest = part[wrap(length(part) - 1)] else { return }
     let fill: u64 = if op.act == .sext and highest > greatest(i8) then greatest(u64) else 0
     for k in 0..Layouts.widest / word { store(u64, value[k * word..], fill) }
-    Views.copy(to = value, from = part)
-    let out = to[i * op.wide..i * op.wide + op.wide] else { return }
-    Views.copy(to = out, from = value)
+    Views.copy(to = value, from = part) else { return }
+    let whole = value[0..op.wide] else { return }
+    let out = to[i * op.wide..i * op.wide + length(whole)] else { return }
+    Views.copy(to = out, from = whole)
   }
 }
 
 fn shrunk(w: &Texts.Writer, op: &Op, slot: u32) {
-  say(&w, op.path)
-  say(&w, " has room for ")
-  w.write_u64(op.limit)
-  say(&w, " now, and a member lives at place ")
-  w.write_u64(slot)
+  w.write(op.path)
+  w.write(" has room for ")
+  w.write_number(op.limit)
+  w.write(" now, and a member lives at place ")
+  w.write_number(slot)
 }

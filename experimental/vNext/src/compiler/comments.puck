@@ -362,10 +362,7 @@ positional fn follow(c: &Check, room: &Supplies.Supply, token: u32, start: u32, 
   let b = &c.book
   let word = is_word(path)
   let end = wrap(start + wrap(u32(length(path))))
-  let whole = stack(Texts.Writer)
-  whole.to = room.zeros(length(path) + length(led.near) + 1)
-  whole.write(path[0..led.from] else "")
-  whole.write(led.near)
+  let whole = room.joined([(path[0..led.from] else ""), led.near])
   b.tell(.D002, start, end, no_link, led.hidden, "")
   if not b.told { return }
   b.a = if led.hidden != "" then led.hidden else path
@@ -378,7 +375,7 @@ positional fn follow(c: &Check, room: &Supplies.Supply, token: u32, start: u32, 
   )
   b.b = path[led.to..] else ""
   if led.near != "" {
-    b.a = whole.written() else ""
+    b.a = whole
     b.b = ""
     b.more(start, end, "\nhelp: Did you mean `[{a}]`?")
     b.more(start, end, "\nsuggestion: {a}")

@@ -131,7 +131,7 @@ positional fn put_name(c: &Code, f: &Pir.Function, number: u32) -> Spans.Span {
   let m = &c.merge.to
   let at = wrap(m.names.count - f.names.at)
   c.merge.room.push_all(&m.names, "v")
-  Edited.put_number(&c.merge.room, &m.names, number)
+  c.merge.room.push_number(&m.names, number)
   return Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
 }
 
@@ -217,8 +217,10 @@ positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer)
   let cells = tables + rounded(from.tables.count, cell_bytes)
   let slot = cells + cell_bytes * u64(m.cells.count)
   let bytes: &[u8] = room.zeros(slot + 8)
-  if let to = &bytes[0..from.text.count] { Views.copy(to = &to, from = from.text.used()) }
-  if let to = &bytes[tables..tables + from.tables.count] { Views.copy(to = &to, from = from.tables.used()) }
+  let text = from.text.used()
+  let data = from.tables.used()
+  if let to = &bytes[0..length(text)] { Views.copy(to = &to, from = text) }
+  if let to = &bytes[tables..tables + length(data)] { Views.copy(to = &to, from = data) }
   for x in from.fixups.used() {
     var target = slot
     if x.sort == .table {

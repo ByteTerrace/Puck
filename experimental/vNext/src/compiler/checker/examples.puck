@@ -17,7 +17,6 @@ import Populated
 import Records
 import Spans
 import TellDeclared
-import Texts
 import Types
 import Views
 
@@ -147,11 +146,7 @@ positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Chec
 // The name of the test at [nth] of its sort, from 1, of the function [of].
 positional fn numbered(c: &Checking.Checking, of: u32, nth: u32, sort: [u8]) -> u32 {
   if nth == 1 { return Handed.joined(&c, c.names.text(of), sort, "") }
-  let digits = stack(Texts.Writer)
-  digits.to = stack([u8; 20])
-  digits.write("'")
-  digits.write_u64(nth)
-  return Handed.joined(&c, c.names.text(of), digits.written() else "", sort)
+  return Handed.joined(&c, c.names.text(of), c.kept.joined(["'", c.kept.decimal(nth)]), sort)
 }
 
 // Makes the function [name] for [test], which is about [of], and returns its number.

@@ -72,12 +72,12 @@ struct Scribe {
   region: u32              // its region under way
   depth: u32               // how many regions lie around that, with it
   operand: u32             // the next row of the module's `operands`
-  out: Texts.Writer
+  out: Lists.List(u8)
+  from: Memory.Source      // what [out] or the lists of [module] grow from
   // What follows is for reading.
   source: [u8]
   at: u32                  // the first byte that is still to be read, and no space
   fault: Fault
-  from: Memory.Source
   names: Indexes.Index     // the values of the function by the hash of their names, with some of functions before it
   order: u64               // how many functions came before it, which goes into its hashes beside the seed
   waiting: Lists.List(u32)       // the parts, so far, of the shapes that are being read, one inside the other
@@ -91,7 +91,9 @@ positional fn is_word(c: u8) -> bool {
 positional fn is_name(c: u8) -> bool { return is_word(c) or c == '.' or c == '\'' }
 positional fn is_space(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
 
-positional fn put(s: &Scribe, text: [u8]) { s.out.write(text) }
+positional fn put(s: &Scribe, text: [u8]) {
+  if not Growable.push_all(to = &s.out, items = text, from = &s.from) { s.miss(.room) }
+}
 
 // The byte at [at], or 0 behind the end.
 positional fn byte(s: &Scribe, at: u32) -> u8 { return s.source[at] else 0 }
@@ -176,7 +178,7 @@ positional fn scan(s: &Scribe, kind: Kinds.Kind) -> u128? {
 // Goes over the number of [kind] that has the bits [bits].
 positional fn literal(s: &Scribe, kind: Kinds.Kind, bits: u128) -> u128 {
   if s.is_writing {
-    Literals.write(w = &s.out, bits = bits, kind = kind)
+    s.put(Literals.text(bits = bits, kind = kind, to = stack([u8; Literals.longest_text])))
     return bits
   }
   if let read = s.scan(kind) { return read }
@@ -187,8 +189,7 @@ positional fn literal(s: &Scribe, kind: Kinds.Kind, bits: u128) -> u128 {
 // Goes over a whole number from [low] to [high].
 positional fn whole(s: &Scribe, value: T, low: T, high: T) -> T where T in u32, u64, i64 {
   if s.is_writing {
-    if value < 0 { s.put("-") }
-    s.out.write_u64(abs(i128(value)))
+    s.put(Texts.decimal(value, stack([u8; Texts.longest_number])))
     return value
   }
   let start = s.at
@@ -291,18 +292,23 @@ positional fn type_named(text: [u8]) -> Pir.Type? {
   return Pir.vector(kind = kind, lanes = u8(lanes & 0xFF))
 }
 
-/// Writes the name of the type [of].
-export positional fn write_type(w: &Texts.Writer, of: Pir.Type) {
+/// The length of the longest text of [type_text], with some to spare.
+export const longest_type: u32 = 16
+
+/// The name of the type [of]. It lies in [to].
+export fn type_text(of: Pir.Type, to: &[u8; longest_type]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
   w.write(of.kind.name())
   if of.lanes > 1 { w.write("x") }
   if of.kind == .open or of.lanes > 1 {
-    w.write_u64(if of.kind == .open then u64(of.open) else u64(of.lanes))
+    w.write_number(if of.kind == .open then u64(of.open) else u64(of.lanes))
   }
+  return w.shortened()
 }
 
 positional fn type(s: &Scribe, of: Pir.Type) -> Pir.Type {
   if s.is_writing {
-    write_type(&s.out, of)
+    s.put(type_text(of = of, to = stack([u8; longest_type])))
     return of
   }
   let end = s.past(at = s.at, goes = is_word)
@@ -410,14 +416,17 @@ positional fn shape(s: &Scribe, number: u32) -> u32 depth 64 bound 1048576 {
   return kept
 }
 
-/// Writes the shape [number] of [of].
-export positional fn write_shape(w: &Texts.Writer, of: &Pir.Module, number: u32) {
+/// Puts the text of the shape [number] of [of] at the end of [to], which grows from [from]. Returns `false` if there is
+/// no room for all of it.
+export fn write_shape(to: &Lists.List(u8), of: &Pir.Module, number: u32, from: &Memory.Source) -> bool {
   let s = stack(Scribe)
   s.is_writing = true
   s.module = of
-  s.out = w
+  s.out = to
+  s.from = from
   let _ = s.shape(number) else 0
-  w = s.out
+  to = s.out
+  return s.fault.wanted == .nothing
 }
 
 positional fn binding(s: &Scribe, of: Pir.Binding) -> Pir.Binding {
@@ -1104,7 +1113,7 @@ positional fn tell(w: &Texts.Writer, source: [u8], fault: Fault) {
   let found = source[fault.at..end] else "end of text"
   let is_value = fault.wanted == .fresh or fault.wanted == .value
   w.write(if fault.wanted == .fresh then "PIR02 Line " else if is_value then "PIR03 Line " else "PIR01 Line ")
-  w.write_u64(line)
+  w.write_number(line)
   if is_value {
     w.write(": SSA value `")
     w.write(found)
@@ -1113,7 +1122,8 @@ positional fn tell(w: &Texts.Writer, source: [u8], fault: Fault) {
     return
   }
   w.write(", column ")
-  w.write_u64(sat(fault.at - start) + 1)
+  let column: u64 = sat(fault.at - start) + 1
+  w.write_number(column)
   w.write(" in PIR expected ")
   // The words stand between blanks in the text, which are not said.
   let words = fault.words
@@ -1150,14 +1160,17 @@ export fn read(source: [u8], to: &Pir.Module, told: &Texts.Writer, from: &Memory
   return false
 }
 
-/// Writes [of] to [w] as text, with two spaces for each region around a step and an empty line before each item.
-export fn write(w: &Texts.Writer, of: &Pir.Module) {
+/// Puts [of] at the end of [to] as text, with two spaces for each region around a step and an empty line before each
+/// item. [to] grows from [from]. Returns `false` if there is no room for all of it.
+export fn write(to: &Lists.List(u8), of: &Pir.Module, from: &Memory.Source) -> bool {
   let s = stack(Scribe)
   s.is_writing = true
   s.module = of
-  s.out = w
+  s.out = to
+  s.from = from
   module(&s)
-  w = s.out
+  to = s.out
+  return s.fault.wanted == .nothing
 }
 
 example {
@@ -1178,16 +1191,20 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 16384]))
   let m = stack(Pir.Module)
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 256])
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
   read(source = text, to = &m, told = &w, from = &arena.source)
   m.steps.count == 5
-  write(w = &w, of = &m)
-  w.written() == text
+  let back = stack(Lists.List(u8))
+  write(to = &back, of = &m, from = &arena.source)
+  back.used() == text
+  // Where there is no room for all of it, it says so.
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 64]))
+  not write(to = stack(Lists.List(u8)), of = &m, from = &small.source)
 
   // Nothing defines `%c`.
   let broken = "module m\nfn @f() -> (u32) effect pure {\n  return %c\n}"
-  w.used = 0
+  w.clear()
   not read(source = broken, to = stack(Pir.Module), told = &w, from = &arena.source)
   w.written() == "PIR03 Line 3: SSA value `%c` is not defined on any enclosing path. Define it before use in this or an enclosing region."
 }

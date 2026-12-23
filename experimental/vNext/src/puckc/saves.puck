@@ -31,7 +31,7 @@ positional fn is_meant(m: &Shell.Shell, one: &Installs.World, family: [u8], id: 
   if id == "" { return one.identity.maker == zeros }
   let own = stack([u8; 32])
   one.identity.world_id(own)
-  return (Builds.hex(&m.room, own)[0..length(id)] else "") == id
+  return (m.room.hex(own)[0..length(id)] else "") == id
 }
 
 /// Puts the entry of the world of [family] into [to] whose id begins with the text [id], or without one that of the
@@ -68,7 +68,7 @@ export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], t
 
 /// The bytes of the save [digest] of the store, or `none` if it is missing or damaged.
 export positional fn bytes_of(m: &Shell.Shell, root: [u8], digest: [u8]) -> [u8]? {
-  let path = m.room.joined([root, "/saves/", Builds.hex(&m.room, digest)])
+  let path = m.room.joined([root, "/saves/", m.room.hex(digest)])
   let bytes = m.read(path) else { return none }
   if Images.digest(&m.room, bytes) != digest { return none }
   return bytes
@@ -85,17 +85,17 @@ positional fn take(m: &Shell.Shell, root: [u8], digest: [u8], to: &Identities.Ch
 /// Puts the last checkpoint of the world [of] into [to]: the newer one, or if it or its state is damaged the older one.
 /// Returns `false` if there is none.
 export positional fn last(m: &Shell.Shell, root: [u8], of: &Installs.World, to: &Identities.Checkpoint) -> bool {
-  let older = m.room.copied(of.older)
-  let newer = m.room.copied(of.newer)
+  let older = m.room.copy(of.older)
+  let newer = m.room.copy(of.newer)
   if take(&m, root, newer, &to) {
-    if Views.is_zero(of = older) or bytes_of(&m, root, m.room.copied(to.snapshot)) != none { return true }
+    if Views.is_zero(of = older) or bytes_of(&m, root, m.room.copy(to.snapshot)) != none { return true }
   }
   return take(&m, root, older, &to)
 }
 
 /// The state that the checkpoint [of] names, or `none` if it is damaged or not of that world and tick.
 export positional fn arena_of(m: &Shell.Shell, root: [u8], of: &Identities.Checkpoint) -> [u8]? {
-  let bytes = bytes_of(&m, root, m.room.copied(of.snapshot)) else { return none }
+  let bytes = bytes_of(&m, root, m.room.copy(of.snapshot)) else { return none }
   let head = stack([u8; Identities.snapshot_head_bytes])
   Identities.write_snapshot_head(to = head, of = &of)
   if (bytes[0..length(head)] else "") != head { return none }

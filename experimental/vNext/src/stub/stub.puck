@@ -92,7 +92,7 @@ fn first_install() -> u32 {
   let channel = Terminal.argument(index = 4, to = stack([u8; 1024])) else { return usage() }
   let digest = Terminal.argument(index = 5, to = stack([u8; 1024])) else { return usage() }
   let own = stack([u8; 32])
-  if not Http.is_server(text = server) or not Terminal.read_name(text = digest, to = own) { return usage() }
+  if not Http.is_server(text = server) or not Texts.read_hex(text = digest, to = own) { return usage() }
   if not Http.is_channel(text = channel) {
     Terminal.say(text = "refused REL05\n")
     return u32(Exit.refused)
@@ -123,7 +123,7 @@ fn read_asked(to: &Asked) -> bool {
       continue
     }
     if at == 3 and Http.is_server(text = word) {
-      Views.copy(to = to.server, from = word)
+      Views.copy(to = to.server, from = word) else { return false }
       continue
     }
     let value = Terminal.argument(index = i, to = values) else { return false }
@@ -149,7 +149,7 @@ fn add_play(family: [u8], recording: [u8], to: &Asked) -> bool {
   Views.copy(to = play.family, from = family)
   if Replays.has_family(plays = &to.plays[0..at], family = play.family) { return false }
   to.played = at + 1
-  return Terminal.read_name(text = recording, to = play.recording)
+  return Texts.read_hex(text = recording, to = play.recording)
 }
 
 // Adds a switch to the last --play. The ticks have to rise.
@@ -160,7 +160,7 @@ fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
   next.at = Texts.parse_u64(text = tick) else { return false }
   if next.at == 0 or (k > 0 and next.at <= play.schedule[k - 1].at) { return false }
   play.switches = k + 1
-  return Terminal.read_name(text = plan, to = next.plan)
+  return Texts.read_hex(text = plan, to = next.plan)
 }
 
 // Takes an option with one value. Each but --end is taken once, --from once for each --play.
@@ -188,7 +188,7 @@ fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
 
 // Decodes a non-zero 32-byte digest (all zeros is reserved for "none").
 fn read_name(text: [u8], to: &[u8; 32]) -> bool {
-  return Terminal.read_name(text = text, to = to) and not Views.is_zero(of = to)
+  return Texts.read_hex(text = text, to = to) and not Views.is_zero(of = to)
 }
 
 // Launch parameters and world rows assembled for the boot record, in pages of its own.
@@ -202,12 +202,11 @@ struct Launch {
 fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   if not Terminal.enter(create = false, who = "the launcher") { return u32(Exit.refused) }
   if length(unheard) > 0 {
-    let w = stack(Texts.Writer)
-    w.to = stack([u8; 256])
+    let w = stack(Texts.Writer(to = stack([u8; 256])))
     w.write("the system does not let the launcher hear ")
     w.write(unheard)
     w.write("\n")
-    if let line = w.written() { Terminal.note(text = line) }
+    Terminal.note(text = w.shortened())
   }
   let r = stack(Installs.Record)
   if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
@@ -499,8 +498,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
 fn explain_node(line: [u8]) {
   let code = line[0..5] else { return }
   let sentence = line[6..] else { return }
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 1200])
+  let w = stack(Texts.Writer(to = stack([u8; 1200])))
   w.write(sentence)
   w.write(".\n")
   let plain = &w.to[0..w.used] else { return }

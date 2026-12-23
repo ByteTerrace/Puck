@@ -8,6 +8,7 @@ import Cases
 import Excerpts
 import Lists
 import Messages
+import Prices
 import Sessions
 import Shell
 import Texts
@@ -30,14 +31,6 @@ const whole: [u8] = "module Odd\n// a \u{1F41F} whole\n"
 
 positional fn lone(m: &Shell.Shell) -> [u8] {
   return m.room.joined(["module Odd\n// a ", half, " alone\n"])
-}
-
-// The next line of [r], also the last one if nothing ends it.
-positional fn next_line(r: &Texts.Cursor) -> [u8] {
-  if let line = r.read_until('\n') { return line }
-  let last = r.rest
-  r.rest = ""
-  return last
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
@@ -108,22 +101,18 @@ positional fn upper(m: &Shell.Shell, text: [u8]) -> [u8] {
 }
 
 positional fn first_line(text: [u8]) -> [u8] {
-  let r = stack(Texts.Cursor)
-  r.rest = text
-  return r.read_until('\n') else text
+  let r = stack(Texts.Cursor(rest = text))
+  return r.read_part('\n')
 }
 
 positional fn entries(m: &Shell.Shell, text: [u8]) -> [Entry] {
   let all = stack(Lists.List(Entry))
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   while length(r.rest) > 0 bound greatest(u32) {
-    let line = next_line(&r)
-    let own = stack(Texts.Cursor)
-    own.rest = line
+    let line = r.read_part('\n')
+    let own = stack(Texts.Cursor(rest = line))
     let key = own.read_until(' ') else { continue }
-    let k = stack(Texts.Cursor)
-    k.rest = key
+    let k = stack(Texts.Cursor(rest = key))
     m.room.push(&all, Entry(key = key, code = k.read_until('.') else key, says = own.rest))
   }
   return all.used()
@@ -131,11 +120,10 @@ positional fn entries(m: &Shell.Shell, text: [u8]) -> [Entry] {
 
 // Says [text] with the numbers of its lines.
 positional fn say_program(p: &Excerpts.Page, text: [u8]) {
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   var row: u64 = 0
   while length(r.rest) > 0 bound greatest(u32) {
-    let line = next_line(&r)
+    let line = r.read_part('\n')
     sat(row += 1)
     for k in 0..4 { if row < stack([10u64, 100, 1000, 10000])[k] { p.write(" ") } }
     p.write_number(row)
@@ -189,10 +177,7 @@ positional fn compose(m: &Shell.Shell, b: &Builds.Build, s: &Sessions.Session, r
     if one.sort != .world and one.sort != .node { continue }
     let world = stack(Builds.World)
     if not b.compose(&s, k, false, &world) { return false }
-    m.room.push(
-      &running,
-      Running(name = m.room.copied(world.name), digest = m.room.copied(Builds.hex(&m.room, world.digest))),
-    )
+    m.room.push(&running, Running(name = m.room.copy(world.name), digest = m.room.copy(m.room.hex(world.digest))))
   }
   return true
 }
@@ -239,8 +224,13 @@ positional fn tell(m: &Shell.Shell, one: Entry, folder: [u8], out: [u8]) -> u32 
   if not has_messages(&s) {
     verb = "compose"
     let _ = compose(&m, &b, &s, &running)
-    // STAND-IN: cost. What `puckc prices` refuses is not asked for here.
-    if not has_messages(&s) and b.told.count == 0 { verb = "prices" }
+    if not has_messages(&s) and b.told.count == 0 {
+      verb = "prices"
+      for k in 0..s.parts.count {
+        let source = s.sources.get((s.parts.get(k) else Sessions.Part()).source) else Sessions.Source()
+        if not source.standard { b.room.push_all(&b.told, Prices.refused(&m, &s, k)) }
+      }
+    }
   }
   p.write("\n`puckc ")
   p.write(verb)

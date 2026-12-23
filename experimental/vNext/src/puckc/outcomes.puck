@@ -38,19 +38,17 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       is_whole = false
       continue
     }
-    let rest = stack(Texts.Cursor)
-    rest.rest = told.used()
+    let rest = stack(Texts.Cursor(rest = told.used()))
     while length(rest.rest) > 0 bound greatest(u32) {
-      if let one = shortened(&m, line_of(&rest)) { m.room.push(&now, Shell.Path(text = one)) }
+      if let one = shortened(&m, rest.read_part('\n')) { m.room.push(&now, Shell.Path(text = one)) }
     }
   }
   m.sort_paths(&now.used())
   let file = m.room.joined([home, "/spec/states.txt"])
   let was = stack(Lists.List(Shell.Path))
-  let rest = stack(Texts.Cursor)
-  rest.rest = m.read(file) else ""
+  let rest = stack(Texts.Cursor(rest = m.read(file) else ""))
   while length(rest.rest) > 0 bound greatest(u32) {
-    let line = line_of(&rest)
+    let line = rest.read_part('\n')
     if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }
   }
   var differ: u32 = 0
@@ -103,31 +101,17 @@ positional fn played(m: &Shell.Shell, folder: [u8], out: [u8]) -> [Shell.Path] {
   return all.used()
 }
 
-// The next line of [rest], without its end.
-positional fn line_of(rest: &Texts.Cursor) -> [u8] {
-  if let line = rest.read_until('\n') { return line }
-  let line = rest.rest
-  rest.rest = ""
-  return line
-}
-
 // `<name> tick <n> holds <hex>` of what a run says of a world at its end, or `none` for another line.
 positional fn shortened(m: &Shell.Shell, line: [u8]) -> [u8]? {
-  let state = place_of(line, ", state ") else { return none }
-  let holds = place_of(line, ", holds ") else { return none }
-  if place_of(line, " tick ") == none { return none }
-  return m.room.joined([(line[0..state] else ""), (line[holds + 1..] else "")])
-}
-
-// Where [word] begins in [line].
-positional fn place_of(line: [u8], word: [u8]) -> u64? {
-  for k in 0..length(line) { if (line[k..sat(k + length(word))] else "") == word { return k } }
-  return none
+  let state = Texts.find(text = line, part = ", state ") else { return none }
+  let holds = Texts.find(text = line, part = ", holds ") else { return none }
+  if Texts.find(text = line, part = " tick ") == none { return none }
+  return m.room.joined([line[0..state], line[holds + 1..]])
 }
 
 // The world that a line is of, with its key if it has one.
 positional fn world_of(line: [u8]) -> [u8] {
-  let end = place_of(line, " tick ") else 0
+  let end = Texts.find(text = line, part = " tick ") else 0
   return line[0..end] else ""
 }
 

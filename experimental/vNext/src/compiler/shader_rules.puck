@@ -77,9 +77,9 @@ positional fn breaks(told: &Texts.Writer, w: &Walk, rule: [u8], wanted: [u8]) ->
   say(&told, "` with `")
   say(&told, Spirv.name(number = w.number))
   say(&told, "` (")
-  told.write_u64(w.number)
+  told.write_number(w.number)
   say(&told, ") before word ")
-  told.write_u64(w.at)
+  told.write_number(w.at)
   say(&told, ": ")
   say(&told, wanted)
   return false
@@ -203,7 +203,7 @@ const tried: [u32] = [
 // Whether these with an instruction behind them, which begins with [head] and works on [a] and [b], keep the rules.
 positional fn would_keep(head: u32, a: u32, b: u32) -> bool {
   let words = stack([u32; 26])
-  let _ = Views.copy_items(to = words, from = tried)
+  Views.copy_items(to = words, from = tried)
   words[21] = head
   words[22] = 1
   words[23] = 5
@@ -211,8 +211,7 @@ positional fn would_keep(head: u32, a: u32, b: u32) -> bool {
   words[25] = b
   let facts = stack([Fact; 8])
   let room = stack([u8; 400])
-  let told = stack(Texts.Writer)
-  told.to = room
+  let told = stack(Texts.Writer(to = room))
   return keeps(words, .fragment, &facts, &told)
 }
 

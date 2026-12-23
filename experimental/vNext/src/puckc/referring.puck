@@ -15,6 +15,7 @@ import Sessions
 import Shell
 import Sorts
 import Symbols
+import Texts
 import Usage
 import Views
 import Workspace
@@ -117,18 +118,6 @@ positional fn tree_of(a: &Answers.Answer, page: u32) -> &[Grammar.Tree] where le
 
 positional fn lower(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + 32 else c }
 
-positional fn is_same(a: [u8], b: [u8]) -> bool {
-  if length(a) != length(b) { return false }
-  for k in 0..length(a) { if lower(a[k]) != lower(b[k]) { return false } }
-  return true
-}
-
-positional fn put_all(a: &Answers.Answer, parts: [[u8]]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for part in parts { a.table.room.push_all(&all, part) }
-  return all.used()
-}
-
 positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
   let t = &a.table
   let home = Workspace.home(&m)
@@ -146,17 +135,19 @@ positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
     }
     let folder = Shell.folder_of(leaf.source)
     leaf.folder = folder
-    let front: [u8] = if folder == "" then "" else put_all(&a, stack([folder, "/"]))
-    leaf.file = put_all(&a, stack([front, page.name, ".md"]))
+    let front: [u8] = if folder == "" then "" else a.table.room.joined([folder, "/"])
+    leaf.file = a.table.room.joined([front, page.name, ".md"])
     leaf.label = page.name
     for i in 0..length(leaves) {
       if i == k or not leaves[i].is { continue }
       let other = t.pages.get(wrap(u32(i))) else { break }
-      if i < k and is_same(leaves[i].file, leaf.file) { leaf.file = put_all(&a, stack([front, page.name, "-2.md"])) }
+      if i < k and Texts.is_same_word(a = leaves[i].file, b = leaf.file) {
+        leaf.file = a.table.room.joined([front, page.name, "-2.md"])
+      }
       if other.name != page.name { continue }
-      leaf.label = put_all(&a, stack([front, page.name]))
+      leaf.label = a.table.room.joined([front, page.name])
       let its = leaves[i].folder
-      leaves[i].label = put_all(&a, stack([its, if its == "" then "" else "/", page.name]))
+      leaves[i].label = a.table.room.joined([its, if its == "" then "" else "/", page.name])
     }
     leaf.first = j.places.count
     let tree = &t.tree(page.source)[0].tree
@@ -168,14 +159,14 @@ positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
         var one = Place(page = wrap(u32(k)), node = item, name = name, head = j.places.count)
         one.seen = if page.kind == .Module then Symbols.is_exported(&tree, item) else kind == .InterfaceFunction
         if kind == .State and one.seen { one.name = "State" }
-        one.clash = one.seen and is_same(one.name, page.name)
+        one.clash = one.seen and Texts.is_same_word(a = one.name, b = page.name)
         for n in leaf.first..j.places.count {
           let had = j.places.get(n) else { break }
           if had.name == one.name {
             one.head = had.head
             break
           }
-          if one.seen and had.seen and is_same(had.name, one.name) { one.clash = true }
+          if one.seen and had.seen and Texts.is_same_word(a = had.name, b = one.name) { one.clash = true }
         }
         t.room.push(&j.places, one)
       }
@@ -245,10 +236,9 @@ positional fn url(a: &Answers.Answer, path: [u8]) -> [u8] {
     if is_plain(c) {
       a.table.room.push(&all, c)
     } else {
-      let digits = "0123456789ABCDEF"
+      let digits = stack([u8; Texts.longest_number])
       a.table.room.push(&all, '%')
-      a.table.room.push(&all, digits[c >> 4])
-      a.table.room.push(&all, digits[c & 15])
+      a.table.room.push_all(&all, Texts.hexadecimal(value = c, least = 2, capitals = true, to = digits))
     }
   }
   return all.used()
@@ -276,9 +266,9 @@ positional fn relative(a: &Answers.Answer, from: [u8], to: [u8]) -> [u8] {
 
 // The way from the page [from], which lies in [Job.out], to the source of the page [to] in the checkout.
 positional fn to_source(a: &Answers.Answer, j: &Job, from: [u8], to: u32) -> [u8] {
-  let folder = if from == "" then j.out else put_all(&a, stack([j.out, "/", from]))
+  let folder = if from == "" then j.out else a.table.room.joined([j.out, "/", from])
   let own = (j.leaves[to] else Leaf()).source
-  return relative(&a, folder, if j.home == "" then own else put_all(&a, stack([j.home, "/", own])))
+  return relative(&a, folder, if j.home == "" then own else a.table.room.joined([j.home, "/", own]))
 }
 
 positional fn anchor(a: &Answers.Answer, tree: &Grammar.Tree, one: Place) -> [u8] {
@@ -310,7 +300,7 @@ positional fn destination(a: &Answers.Answer, j: &Job, folder: [u8], to: u32, me
   let one = j.places.get(to) else { return "" }
   let tree = &tree_of(&a, one.page)[0]
   let leaf = j.leaves[one.page] else { return "" }
-  if one.seen { return put_all(&a, stack([relative(&a, folder, leaf.file), anchor(&a, &tree, one)])) }
+  if one.seen { return a.table.room.joined([relative(&a, folder, leaf.file), anchor(&a, &tree, one)]) }
   var node = one.node
   if member != "" {
     for k in one.node..tree.node(one.node).next {
@@ -321,17 +311,7 @@ positional fn destination(a: &Answers.Answer, j: &Job, folder: [u8], to: u32, me
     }
   }
   let line = a.line((a.table.pages.get(one.page) else Symbols.Page()).source, Symbols.span_of(&tree, node).start)
-  return put_all(&a, stack([to_source(&a, &j, folder, one.page), "#L", digits(&a, line)]))
-}
-
-positional fn digits(a: &Answers.Answer, number: u64) -> [u8] {
-  let before = a.text.text.count
-  a.text.write_number(number)
-  let all = stack(Lists.List(u8))
-  let own = a.text.text.used()
-  a.table.room.push_all(&all, own[before..] else own)
-  a.text.text.truncate(before)
-  return all.used()
+  return a.table.room.joined([to_source(&a, &j, folder, one.page), "#L", a.table.room.decimal(line)])
 }
 
 // ---- What the comments say
@@ -470,15 +450,13 @@ positional fn gives(a: &Answers.Answer, page: u32, f: Interfaces.Function) -> [u
 
 const sections: [[u8]] = ["For worlds", "Worlds", "Raw modules", "Outside ticks", "Cryptography", "Engine"]
 
-positional fn begins(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
-
 positional fn section_of(a: &Answers.Answer, j: &Job, page: u32) -> u32 {
   let leaf = j.leaves[page] else { return 5 }
   let own = a.table.pages.get(page) else { return 5 }
   if not (a.table.sources.get(own.source) else Symbols.Source()).standard {
-    return if begins(leaf.folder, "worlds/") then 1 else 5
+    return if Texts.starts_with(text = leaf.folder, front = "worlds/") then 1 else 5
   }
-  if Shell.ends_with(leaf.folder, "std/crypto") { return 4 }
+  if Texts.ends_with(text = leaf.folder, end = "std/crypto") { return 4 }
   let found = a.faced(page)
   if length(found) > 0 and found[0].face.marks & Interfaces.raw != 0 { return 2 }
   var all: u32 = 0
@@ -504,7 +482,7 @@ positional fn summary(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) -> 
   if is_function(kind) {
     for f in forms(&a, one.page, one.name) {
       let type = gives(&a, one.page, f)
-      if type != "" { return put_all(&a, stack(["Returns `", type, "`."])) }
+      if type != "" { return a.table.room.joined(["Returns `", type, "`."]) }
       break
     }
     return "Function"
@@ -514,7 +492,7 @@ positional fn summary(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) -> 
   let has_type = is == .NamedType or is == .RangedType or is == .ArrayType or is == .ViewType or is == .MaybeType
   if kind == .Constant and has_type {
     let at = Symbols.span_of(&tree, type)
-    return put_all(&a, stack(["Constant of type `", a.slice(one.page, at.start, at.end), "`."]))
+    return a.table.room.joined(["Constant of type `", a.slice(one.page, at.start, at.end), "`."])
   }
   return kind_of(kind)
 }
@@ -591,7 +569,7 @@ positional fn index(a: &Answers.Answer, j: &Job) {
   let names = ordered(a = &a, count = length(places), less = (n, o) {
     let x = places[n] else Place()
     let y = places[o] else Place()
-    if is_same(x.name, y.name) { n < o } else { is_text_less(x.name, y.name) }
+    if Texts.is_same_word(a = x.name, b = y.name) { n < o } else { is_text_less(x.name, y.name) }
   })
   for said in 0..2 {
     var letter: u8 = 0
@@ -637,7 +615,9 @@ positional fn runs_at(a: &Answers.Answer, j: &Job, at: u32) -> u32 {
 // A function that takes or returns a type, or the declaration of one, which has no [link].
 struct Taking { type: [u8] = "" gives: bool = false link: [u8] = "" declared: u32 = 0 }
 
-positional fn bare(type: [u8]) -> [u8] { return if begins(type, "&") then (type[1..] else "") else type }
+positional fn bare(type: [u8]) -> [u8] {
+  return if Texts.starts_with(text = type, front = "&") then (type[1..] else "") else type
+}
 
 positional fn is_known(all: [[u8]], type: [u8]) -> bool {
   let own = bare(type)
@@ -657,13 +637,13 @@ positional fn types(a: &Answers.Answer, j: &Job) {
     let is_world = section_of(&a, &j, one.page) == 0
     let page = (a.table.pages.get(one.page) else Symbols.Page()).name
     if kind == .Struct or kind == .Enum {
-      let name = put_all(&a, stack([page, ".", one.name]))
+      let name = a.table.room.joined([page, ".", one.name])
       room.push(&rows, Taking(type = name, declared = k + 1))
       if is_world and not is_known(common.used(), name) { room.push(&common, name) }
     }
     if not is_function(kind) { continue }
     let label = (j.leaves[one.page] else Leaf()).label
-    let link = put_all(&a, stack(["[`", label, ".", one.name, "`](", destination(&a, &j, "", k, ""), ")"]))
+    let link = a.table.room.joined(["[`", label, ".", one.name, "`](", destination(&a, &j, "", k, ""), ")"])
     for f in forms(&a, one.page, one.name) {
       let first = rows.count
       let takes = f.takes
@@ -751,7 +731,7 @@ positional fn is_taken_before(a: Taking, b: Taking, a_common: bool, b_common: bo
   }
   let x = bare(a.type)
   let y = bare(b.type)
-  if not is_same(x, y) { return is_text_less(x, y) }
+  if not Texts.is_same_word(a = x, b = y) { return is_text_less(x, y) }
   if a.type != b.type {
     return Views.is_less(a = b.type, b = a.type) != (length(a.type) < length(b.type))
         and length(a.type) <= length(b.type)
@@ -810,7 +790,7 @@ positional fn write_page(a: &Answers.Answer, j: &Job, page: u32) {
   for k in leaf.first..sat(leaf.first + leaf.count) { all = all | runs_at(&a, &j, k) }
   let is_node = all == in_node
   let words = prose(&a, &j, page, own.node, leaf.folder)
-  say_part(&a, if is_node then put_all(&a, stack(["Node code. ", words])) else words)
+  say_part(&a, if is_node then a.table.room.joined(["Node code. ", words]) else words)
   let entry = place_of(&j, page, "entry")
   if entry != nowhere { say_relations(&a, &j, entry, leaf.folder) }
   say_table(&a, &j, page, false)
@@ -846,9 +826,9 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   for k in at..sat(leaf.first + leaf.count) {
     let item = j.places.get(k) else { break }
     if item.head != at or not item.seen { continue }
-    say_part(&a, put_all(&a, stack(["```puck\n", a.signature(one.page, item.node, 16), "\n```"])))
+    say_part(&a, a.table.room.joined(["```puck\n", a.signature(one.page, item.node, 16), "\n```"]))
     say_part(&a, prose(&a, &j, one.page, item.node, leaf.folder))
-    let line = digits(&a, a.line(page.source, Symbols.span_of(&tree, item.node).start))
+    let line = a.table.room.decimal(a.line(page.source, Symbols.span_of(&tree, item.node).start))
     let source = to_source(&a, &j, leaf.folder, one.page)
     room.push_all(&places, " · [")
     for part in stack([leaf.source, ":", line, "](", source, "#L", line, ")"]) { room.push_all(&places, part) }
@@ -856,8 +836,8 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   if kind == .Constant {
     let worth = a.worth(one.page, one.name)
     let text = a.slice(one.page, Symbols.span_of(&tree, one.node).start, Symbols.span_of(&tree, one.node).end)
-    if worth != "" and not Shell.ends_with(text, put_all(&a, stack(["= ", worth]))) {
-      say_part(&a, put_all(&a, stack(["Value: `", worth, "`."])))
+    if worth != "" and not Texts.ends_with(text = text, end = a.table.room.joined(["= ", worth])) {
+      say_part(&a, a.table.room.joined(["Value: `", worth, "`."]))
     }
   }
   for tests in 0..2 {
@@ -869,10 +849,10 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
         let span = Symbols.span_of(&tree, next)
         let text = a.slice(one.page, span.start, span.end)
         next = tree.node(next).next
-        let is_always = begins(text, "property")
+        let is_always = Texts.starts_with(text = text, front = "property")
         if is_always != (tests == 1) { continue }
         if is_always { a.say("\n<details>\n<summary>What always holds</summary>\n") }
-        say_part(&a, put_all(&a, stack(["```puck\n", text, "\n```"])))
+        say_part(&a, a.table.room.joined(["```puck\n", text, "\n```"]))
         if is_always { a.say("\n</details>\n") }
       }
     }
@@ -881,7 +861,10 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   a.say("\n")
   if is_function(kind) {
     let all = runs(&a, one.page, one.name)
-    if kind == .Function and page.session != 0 and all & in_node == 0 and not begins(leaf.folder, "src/compiler") {
+    if kind == .Function
+        and page.session != 0
+        and all & in_node == 0
+        and not Texts.starts_with(text = leaf.folder, front = "src/compiler") {
       let before = a.text.text.count
       a.say("Steam Deck estimate ")
       if Estimates.time(&a.text, &Symbols.session_at(page.session)[0], page.part, one.name) {
@@ -968,7 +951,10 @@ positional fn others(a: &Answers.Answer, all: [u64], at: u32, link: u64) -> [u32
 positional fn is_in(all: [u32], one: u32) -> bool { return any(for x in all { x == one }) }
 
 positional fn is_of_world(j: &Job, at: u32) -> bool {
-  return begins((j.leaves[(j.places.get(at) else Place()).page] else Leaf()).folder, "worlds/")
+  return Texts.starts_with(
+    text = (j.leaves[(j.places.get(at) else Place()).page] else Leaf()).folder,
+    front = "worlds/",
+  )
 }
 
 positional fn say_relations(a: &Answers.Answer, j: &Job, at: u32, folder: [u8]) {
@@ -995,7 +981,7 @@ positional fn say_relations(a: &Answers.Answer, j: &Job, at: u32, folder: [u8]) 
 positional fn is_leaf_before(leaves: [Leaf], a: u32, b: u32) -> bool {
   let x = (leaves[a] else Leaf()).label
   let y = (leaves[b] else Leaf()).label
-  return if is_same(x, y) then a < b else is_text_less(x, y)
+  return if Texts.is_same_word(a = x, b = y) then a < b else is_text_less(x, y)
 }
 
 // Says the places [all] by their modules, those with the most first.

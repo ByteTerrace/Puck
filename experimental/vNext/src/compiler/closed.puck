@@ -144,33 +144,24 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
   let whole = measure(&m, number)
   var end: u64 = 0
   var most: u64 = 1
-  let w = stack(Texts.Writer)
   for k in start..s.leaves.count {
     let leaf = s.leaves.used()[k] else { break }
     let align: u64 = max(leaf.type.kind.bytes(), 1)
-    let room = stack([u8; 64])
-    w.to = room
-    w.used = 0
-    if k != start { w.write(".") }
-    PirText.write_type(&w, leaf.type)
+    if k != start { c.room.push(&s.text, '.') }
+    c.room.push_all(&s.text, PirText.type_text(of = leaf.type, to = stack([u8; PirText.longest_type])))
     if leaf.at != up(end, align) {
-      w.write("_")
-      w.write_u64(leaf.at)
+      c.room.push(&s.text, '_')
+      c.room.push_number(&s.text, leaf.at)
     }
-    c.room.push_all(&s.text, w.written() else "")
     end = sat(leaf.at + align * leaf.type.lanes)
     most = max(most, align)
   }
   s.leaves.truncate(start)
   if whole.align != most or whole.bytes != up(end, most) {
-    let room = stack([u8; 64])
-    w.to = room
-    w.used = 0
-    w.write("_")
-    w.write_u64(whole.bytes)
-    w.write("_")
-    w.write_u64(whole.align)
-    c.room.push_all(&s.text, w.written() else "")
+    c.room.push(&s.text, '_')
+    c.room.push_number(&s.text, whole.bytes)
+    c.room.push(&s.text, '_')
+    c.room.push_number(&s.text, whole.align)
   }
 }
 
@@ -762,7 +753,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   if not any(for one in m.openings.used() { one.is_type }) { return }
   let s = stack(Closer)
   s.rows = Merged.by_symbol(&c.room, &m)
-  let written = c.room.copied(m.functions.used())
+  let written = c.room.copy(m.functions.used())
   let count = m.functions.count
   for k in 0..count {
     let f = written[k] else { break }

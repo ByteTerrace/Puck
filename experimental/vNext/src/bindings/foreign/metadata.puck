@@ -2,13 +2,12 @@
 /// to each other, as x64 sees them. Such a file is a program without code whose tables ECMA-335 describes in part II,
 /// chapters 22 to 25. The module is raw because [Shell] is.
 raw module Metadata
-import Bytes
 import Lists
 import Models
 import Ours
 import Phrases
 import Shell
-import Views
+import Texts
 
 // The columns of the tables 0 to 0x29, by their number. A digit is a number of as many bytes; S, G and B are places in
 // the strings, the GUIDs and the blobs; a small letter is a row of the table of that number, `a` for 0, with `_` for 0x1A
@@ -152,9 +151,9 @@ export positional fn open(m: &Shell.Shell, d: &Metadata, bytes: [u8]) -> bool {
   for _ in 0..min(streams, 16) {
     let from = sat(root + number_at(bytes, at, 4))
     let name = bytes[sat(at + 8)..sat(at + 24)] else ""
-    if Phrases.begins(name, "#~\0") { tables = from }
-    if Phrases.begins(name, "#Strings\0") { one.strings = from }
-    if Phrases.begins(name, "#Blob\0") { one.blobs = from }
+    if Texts.starts_with(text = name, front = "#~\0") { tables = from }
+    if Texts.starts_with(text = name, front = "#Strings\0") { one.strings = from }
+    if Texts.starts_with(text = name, front = "#Blob\0") { one.blobs = from }
     let end = first_position(for c in name where c == 0) else 15
     at = sat(at + (8 + (u64(end) / 4 + 1) * 4))
   }
@@ -249,7 +248,7 @@ positional fn string(d: &Metadata, file: u32, at: u32) -> [u8] {
 // Whether the string at [at] is [name].
 positional fn is_named(d: &Metadata, file: u32, at: u32, name: [u8]) -> bool {
   let rest = string_rest(&d, file, at)
-  return Phrases.begins(rest, name) and (rest[length(name)] else 1) == 0
+  return Texts.starts_with(text = rest, front = name) and (rest[length(name)] else 1) == 0
 }
 
 // Reads a blob or a signature.
@@ -423,13 +422,13 @@ positional fn type(m: &Shell.Shell, d: &Metadata, c: &Cursor, is_sized: bool) ->
       let lows = packed(&c)
       for _ in 0..min(lows, 8) { let _ = packed(&c) }
     }
-    let name = m.room.joined([shown(&m, made.kind), "[", Phrases.decimal(&m, times), "]"])
+    let name = m.room.joined([shown(&m, made.kind), "[", m.room.decimal(times), "]"])
     made.step = made.kind.bytes
     made.kind = Models.Kind(shape = .record, bytes = sat(made.kind.bytes * times), name = name)
     return made
   }
   if code != 0x11 and code != 0x12 {
-    fail(&m, &d, ["the metadata has a type that no function of an operating system takes: ", Phrases.decimal(&m, code)])
+    fail(&m, &d, ["the metadata has a type that no function of an operating system takes: ", m.room.decimal(code)])
     return Laid()
   }
   let token = packed(&c)
@@ -511,7 +510,7 @@ positional fn measure(
     made.align = max(made.align, step)
     if not collects { continue }
     let name = string(&d, at.file, cell(&d, at.file, field, one, 1))
-    let is_hidden = Phrases.begins(name, "Anonymous")
+    let is_hidden = Texts.starts_with(text = name, front = "Anonymous")
     let path = if is_hidden then front else m.room.joined([front, if front == "" then "" else ".", name])
     let start: u32 = sat(offset + here)
     if not is_hidden {
@@ -549,10 +548,10 @@ positional fn read_member(m: &Shell.Shell, wanted: Models.Member, all: [Found], 
   let index = Models.number(wanted.path[u64(open) + 1..sat(length(wanted.path) - 1)] else "") else 0
   let tail = m.room.joined([".", plain])
   let same = count(for one in all where one.path == plain)
-  let near = count(for one in all where Shell.ends_with(one.path, tail))
+  let near = count(for one in all where Texts.ends_with(text = one.path, end = tail))
   if same != 1 and (same != 0 or near != 1) { return }
   for one in all {
-    if one.path != plain and (same == 1 or not Shell.ends_with(one.path, tail)) { continue }
+    if one.path != plain and (same == 1 or not Texts.ends_with(text = one.path, end = tail)) { continue }
     let step = if open == length(wanted.path) then 0 else sat(one.step * u32(max(min(index, 1 << 20), 0)))
     m.room.push(
       &s.members,

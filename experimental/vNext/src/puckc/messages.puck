@@ -6,6 +6,7 @@ import Said
 import Sessions
 import Shell
 import Sorts
+import Texts
 import Views
 
 positional fn text_of(one: Sessions.Message, run: Said.Run) -> [u8] {
@@ -121,8 +122,8 @@ positional fn write_text(p: &Excerpts.Page, text: [u8]) {
     } else if c == '\t' {
       p.write("\\t")
     } else if c < 32 {
-      p.write("\\u00")
-      p.write(['0' + c / 16, if c % 16 < 10 then '0' + c % 16 else 'a' + c % 16 - 10])
+      p.write("\\u")
+      p.write(Texts.hexadecimal(value = c, least = 4, capitals = false, to = stack([u8; Texts.longest_number])))
     } else {
       p.write([c])
     }

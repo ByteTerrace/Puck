@@ -12,7 +12,6 @@ import Spans
 import TellCalls
 import TellDeclared
 import TellTypes
-import Texts
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -21,13 +20,9 @@ const nowhere: u32 = Pir.nowhere
 positional fn stage(c: &Checking.Checking, pass_node: u32, node: u32, which: Pir.Stage) {
   let name = c.word(pass_node, 1)
   let suffix = c.word(node, 0)
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(name) + length(suffix) + 1)
-  line.write(name)
-  line.write("'")
-  line.write(suffix)
+  let line = c.kept.joined([name, "'", suffix])
   let own = Checking.Function(
-    name = c.name(line.written() else ""),
+    name = c.name(line),
     node = node,
     effect = .gpu,
     stage = which,

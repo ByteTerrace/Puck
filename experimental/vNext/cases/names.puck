@@ -70,7 +70,8 @@ fn named(parts: [Part], key: [u8]) -> Part? { return first(for it in parts where
 
 // The longest text, or none of an empty list.
 fn longest(texts: [[u8]]) -> [u8]? {
-  return Views.min_where(items = texts, predicate = (_) { true }, less = (a, b) { length(a) > length(b) })
+  let most = max(for it in texts { length(it) }) else { return none }
+  return first(for it in texts where length(it) == most)
 }
 
 // Puts the parts of [text] between commas into [to].

@@ -1,38 +1,42 @@
 /// Prints an instruction that [Instructions.read] has read in Intel syntax, with the names and the operand order that
 /// llvm-objdump uses, and says how many bytes of a number it holds.
 module Listing
+import Arenas
+import Edited
 import Instructions
+import Lists
+import Supplies
 import Texts
 
-positional fn say(w: &Texts.Writer, text: [u8]) { w.write(text) }
+positional fn say(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
 
 // The general registers by their numbers, those of 8 bytes and those of 1. The names of 4 and 2 bytes are the first ones
 // with an e for the r, and without it.
 const names = "rax rcx rdx rbx rsp rbp rsi rdi "
 const low_names = "al cl dl bl spl bpl sil dil "
 
-// Writes the name of [row], or of the member [member] of a family.
-positional fn put_member(w: &Texts.Writer, row: Instructions.Row, member: u8) {
+// The length of the longest name of an instruction, with some to spare.
+const longest_name: u32 = 24
+
+// The name of [i], which lies in [to].
+positional fn name_of(i: Instructions.Step, to: &[u8; longest_name]) -> [u8] {
+  let row = Instructions.rows[i.row] else { return "" }
+  let w = stack(Texts.Writer(to = to))
+  if row.prefix == 0xF0 { w.write("lock ") }
+  // A form with VEX that is not one on general registers alone.
+  if (i.vex or i.evex or row.forms & .short != .none) and row.forms & .general == .none { w.write("v") }
+  // Behind a `$` stands the family that [Instructions.Step.member] picks one of.
   var family = false
   for k in 0..16 {
     let letter = u8((row.name >> (8 * k)) & 0xFF)
     if family {
-      say(&w, Instructions.member_name(letter, member))
+      w.write(Instructions.member_name(letter, i.member))
     } else if letter != '$' and letter != 0 {
-      w.write_low_bytes(value = letter, count = 1)
+      w.write([letter])
     }
     family = letter == '$'
   }
-}
-
-positional fn put_name(w: &Texts.Writer, i: Instructions.Step) {
-  let row = Instructions.rows[i.row] else { return }
-  if row.prefix == 0xF0 { say(&w, "lock ") }
-  // A form with VEX that is not one on general registers alone.
-  if (i.vex or i.evex or row.forms & .short != .none) and row.forms & .general == .none {
-    say(&w, "v")
-  }
-  put_member(&w, row, i.member)
+  return w.shortened()
 }
 
 /// How many bytes the number has that [i] holds as an operand: those of its operation for one that is taken as it is, 1
@@ -49,26 +53,15 @@ export fn number_bytes(i: Instructions.Step) -> u32 in 0..=8 {
 }
 
 // [value] in lowercase hexadecimal digits after 0x.
-positional fn put_offset(w: &Texts.Writer, value: u64) {
-  let digits = stack([u8; 16])
-  var left = value
-  var at: u32 in 0..=16 = 16
-  for k in 0..16 {
-    at = 15 - k
-    let d = left & 15
-    digits[at] = if d < 10 then '0' + u8(d) else 'a' + u8(d - 10)
-    left = left >> 4
-    if left == 0 { break }
-  }
-  say(&w, "0x")
-  say(&w, digits[at..])
+positional fn put_offset(r: &Supplies.Supply, to: &Lists.List(u8), value: u64) {
+  r.push_all(&to, "0x")
+  let digits = stack([u8; Texts.longest_number])
+  r.push_all(&to, Texts.hexadecimal(value = value, least = 1, capitals = false, to = digits))
 }
 
-// A number of [size] bytes: in decimal digits up to 4095 on both sides of 0, and past that by its bits.
-positional fn put_number(w: &Texts.Writer, value: i64, size: u8) {
+positional fn put_number(r: &Supplies.Supply, to: &Lists.List(u8), value: i64, size: u8) {
   if value > -4096 and value < 4096 {
-    if value < 0 { say(&w, "-") }
-    w.write_u64(u64(abs(value)))
+    r.push_number(&to, value)
     return
   }
   let whole: u64 = wrap(u64(value))
@@ -76,108 +69,114 @@ positional fn put_number(w: &Texts.Writer, value: i64, size: u8) {
       else if size == 4 then 0xFFFFFFFF
       else if size == 2 then 0xFFFF
       else 0xFF
-  put_offset(&w, whole & mask)
+  put_offset(&r, &to, whole & mask)
 }
 
-positional fn put_register(w: &Texts.Writer, number: u8, bytes: u8, vector: bool) {
+positional fn put_register(r: &Supplies.Supply, to: &Lists.List(u8), number: u8, bytes: u8, vector: bool) {
   if vector {
-    say(&w, if bytes == 32 then "ymm" else if bytes == 64 then "zmm" else "xmm")
-    w.write_u64(number)
+    say(&r, &to, if bytes == 32 then "ymm" else if bytes == 64 then "zmm" else "xmm")
+    r.push_number(&to, number)
   } else if number >= 8 {
-    say(&w, "r")
-    w.write_u64(number)
-    say(&w, if bytes == 1 then "b" else if bytes == 2 then "w" else if bytes == 4 then "d" else "")
+    say(&r, &to, "r")
+    r.push_number(&to, number)
+    say(&r, &to, if bytes == 1 then "b" else if bytes == 2 then "w" else if bytes == 4 then "d" else "")
   } else if bytes == 1 {
-    say(&w, Instructions.word(low_names, number))
+    say(&r, &to, Instructions.word(low_names, number))
   } else {
     let name = Instructions.word(names, number)
-    if bytes == 4 { say(&w, "e") }
-    say(&w, if bytes == 8 then name else name[min(1, length(name))..])
+    if bytes == 4 { say(&r, &to, "e") }
+    say(&r, &to, if bytes == 8 then name else name[min(1, length(name))..])
   }
 }
 
 // Where an operand leads: by [name], if the code refers to something that has one, or by its distance from [origin].
-positional fn put_place(w: &Texts.Writer, place: i64, origin: u32, name: [u8]) {
-  if length(name) > 0 { say(&w, name) } else { put_offset(&w, wrap(place - origin)) }
+positional fn put_place(r: &Supplies.Supply, to: &Lists.List(u8), place: i64, origin: u32, name: [u8]) {
+  if length(name) > 0 { say(&r, &to, name) } else { put_offset(&r, &to, wrap(place - origin)) }
 }
 
 // The memory that [i] names, of [bytes] bytes, or 0 for an address alone.
-positional fn put_memory(w: &Texts.Writer, i: Instructions.Step, bytes: u8, origin: u32, name: [u8]) {
+positional fn put_memory(
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  i: Instructions.Step,
+  bytes: u8,
+  origin: u32,
+  name: [u8],
+) {
   if bytes > 0 {
     // From 16 bytes on by the vector of that length.
     if bytes >= 16 {
-      w.write_low_bytes(value = if bytes == 16 then 'x' else if bytes == 32 then 'y' else 'z', count = 1)
+      r.push(&to, if bytes == 16 then 'x' else if bytes == 32 then 'y' else 'z')
     }
     say(
-      &w,
+      &r,
+      &to,
       if bytes == 1 then "byte"
           else if bytes == 2 then "word"
           else if bytes == 4 then "dword"
           else if bytes == 8 then "qword"
           else "mmword",
     )
-    say(&w, " ptr ")
+    say(&r, &to, " ptr ")
   }
-  say(&w, "[")
+  say(&r, &to, "[")
   if i.base == Instructions.no_register {
-    say(&w, "rip + ")
-    put_place(&w, i.disp, origin, name)
+    say(&r, &to, "rip + ")
+    put_place(&r, &to, i.disp, origin, name)
   } else {
-    put_register(&w, i.base, 8, false)
+    put_register(&r, &to, i.base, 8, false)
     if i.index != Instructions.no_register {
-      say(&w, " + ")
+      say(&r, &to, " + ")
       if i.scale > 1 {
-        w.write_u64(i.scale)
-        say(&w, "*")
+        r.push_number(&to, i.scale)
+        say(&r, &to, "*")
       }
-      put_register(&w, i.index, 8, false)
+      put_register(&r, &to, i.index, 8, false)
     }
     if i.disp != 0 {
-      say(&w, if i.disp < 0 then " - " else " + ")
-      put_offset(&w, u64(abs(i128(i.disp)) & 0xFFFFFFFFFFFFFFFF))
+      say(&r, &to, if i.disp < 0 then " - " else " + ")
+      put_offset(&r, &to, u64(abs(i128(i.disp)) & 0xFFFFFFFFFFFFFFFF))
     }
   }
-  say(&w, "]")
+  say(&r, &to, "]")
 }
 
 /// The first eight letters of the name of [i], the first one in the low byte.
 export fn short_name(i: Instructions.Step) -> u64 {
-  let letters = stack([u8; 24])
-  let w = stack(Texts.Writer)
-  w.to = letters
-  put_name(&w, i)
+  let letters = stack([u8; longest_name])
+  let _ = name_of(i, letters)
   return load(u64, letters)
 }
 
-/// Writes [i] to [w]. A place in the code is told by its distance from [origin], or by [name] if that is not empty:
-/// what the instruction refers to outside itself.
-export fn write(w: &Texts.Writer, i: Instructions.Step, origin: u32, name: [u8]) {
+/// Puts the text of [i] at the end of [to]. A place in the code is told by its distance from [origin], or by [name] if
+/// that is not empty: what the instruction refers to outside itself.
+export fn write(r: &Supplies.Supply, to: &Lists.List(u8), i: Instructions.Step, origin: u32, name: [u8]) {
   let row = Instructions.rows[i.row] else { return }
-  put_name(&w, i)
+  say(&r, &to, name_of(i, stack([u8; longest_name])))
   var between = " "
   for k in 0..4 {
     let field = u8((row.operands >> (16 * k)) & 0xFF)
     let width = u8((row.operands >> (16 * k + 8)) & 0xFF)
     // Without VEX its register is the first operand, and is not said again.
     if field == 0 or (field == 'v' and not i.vex and not i.evex) { continue }
-    say(&w, between)
+    say(&r, &to, between)
     between = ", "
     let bytes = Instructions.bytes_of(width, i.vector, i.wide)
     if field == 'm' and i.memory {
-      put_memory(&w, i, if width == '0' then 0 else bytes, origin, name)
+      put_memory(&r, &to, i, if width == '0' then 0 else bytes, origin, name)
     } else if field == 'i' {
-      put_number(&w, i.immediate, i.size)
+      put_number(&r, &to, i.immediate, i.size)
     } else if field == 'u' {
-      w.write_u64(wrap(u64(i.immediate)) & 0xFF)
+      r.push_number(&to, wrap(u64(i.immediate)) & 0xFF)
     } else if field == 't' {
-      put_place(&w, i.target(), origin, name)
+      put_place(&r, &to, i.target(), origin, name)
     } else {
       let number = if field == 'r' then i.reg
           else if field == 'v' then i.first
           else if field == 'c' then 1
           else if field == 'z' then 0
           else i.rm
-      put_register(&w, number, bytes, width > '9')
+      put_register(&r, &to, number, bytes, width > '9')
     }
   }
 }
@@ -185,11 +184,13 @@ export fn write(w: &Texts.Writer, i: Instructions.Step, origin: u32, name: [u8])
 // add rax, qword ptr [r9 + 4*rcx - 8]; jne 2 bytes on; and ror esi, cl.
 const some: [u8] = [0x49, 0x03, 0x44, 0x89, 0xF8, 0x75, 0x02, 0xD3, 0xCE]
 positional fn prints(i: Instructions.Step, text: [u8]) -> bool {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 64])
-  write(w = &w, i = i, origin = 5, name = "")
-  let all = w.written() else { return false }
-  return all == text
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let to = stack(Lists.List(u8))
+  write(r = &r, to = &to, i = i, origin = 5, name = "")
+  return not r.short and to.used() == text
 }
 example {
   let steps = stack([Instructions.Step; 3])

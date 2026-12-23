@@ -1082,13 +1082,7 @@ export positional fn shades(c: &Checking, at: u32, type: u32, kind: Kinds.Kind) 
     if bytes != 16 { own.outside = kind.name() }
     return
   }
-  let word = stack(Texts.Writer)
-  let room: &[u8] = c.kept.zeros(16)
-  word.to = room
-  word.write(kind.name())
-  word.write("x")
-  word.write_u64(lanes)
-  own.outside = word.written() else kind.name()
+  own.outside = c.kept.joined([kind.name(), "x", c.kept.decimal(lanes)])
 }
 
 /// The number of the name [name] in the module that is made.

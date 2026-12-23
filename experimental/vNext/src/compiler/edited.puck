@@ -18,15 +18,17 @@ module Edited
 import Arenas
 import Evaluator
 import Growable
+import Indexes
 import Kinds
 import Lists
 import Memory
 import Pir
 import Spans
 import Supplies
+import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
-const tens: [u32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
 
 /// The marks below this one say something else to who gave them than where a step comes from.
 export const below_mark: u32 = 4
@@ -71,6 +73,37 @@ export struct Code {
 export struct Walk { at: u32 done: bool }
 
 // ---- Rows
+
+/// Has [m], which is a copy of another module, hold its rows in memory of [from]. What makes code of a module changes
+/// it where it lies.
+export positional fn own_rows(from: &Supplies.Supply, m: &Pir.Module) {
+  from.take_in(&m.text)
+  from.take_in(&m.symbols)
+  from.take_in(&m.shapes)
+  from.take_in(&m.parts)
+  from.take_in(&m.types)
+  from.take_in(&m.pushes)
+  from.take_in(&m.members)
+  from.take_in(&m.tables)
+  from.take_in(&m.data)
+  from.take_in(&m.cells)
+  from.take_in(&m.externals)
+  from.take_in(&m.functions)
+  from.take_in(&m.params)
+  from.take_in(&m.outcomes)
+  from.take_in(&m.openings)
+  from.take_in(&m.steps)
+  from.take_in(&m.values)
+  from.take_in(&m.regions)
+  from.take_in(&m.operands)
+  from.take_in(&m.numbers)
+  from.take_in(&m.distances)
+  from.take_in(&m.fillers)
+  from.take_in(&m.names)
+  from.take_in(&m.marks)
+  m.symbol_index.slots = from.copy(m.symbol_index.slots)
+  m.shape_index.slots = from.copy(m.shape_index.slots)
+}
 
 /// Puts [items] behind [Code.operands].
 export positional fn list(c: &Code, items: [u32]) -> Spans.Span { return c.room.put_all(&c.operands, items) }
@@ -207,23 +240,13 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
   c.room.push_all(&c.names, start)
   if nth != nowhere {
     c.room.push_all(&c.names, ".")
-    c.write_number(nth)
+    c.room.push_number(&c.names, nth)
   }
   c.room.push_all(&c.names, tag)
-  if number != 0 { c.write_number(number) }
+  if number != 0 { c.room.push_number(&c.names, number) }
   let name = Spans.since(at = at, end = c.names.count)
   c.room.push(&c.notes, Note())
   return c.room.put(&c.values, Pir.Value(type = type, name = name, step = nowhere))
-}
-
-positional fn write_number(c: &Code, number: u32) { put_number(&c.room, &c.names, number) }
-
-/// Puts the digits of [number] at the end of [to].
-export positional fn put_number(from: &Supplies.Supply, to: &Lists.List(u8), number: u32) {
-  for k in 0..10 {
-    let place = tens[9 - k]
-    if number >= place or k == 9 { from.push(&to, 48 + u8(number / place % 10)) }
-  }
 }
 
 /// Puts [value] into the lanes that [type] has, as the numbers of a constant.
@@ -703,7 +726,7 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
     if number != 0 {
       value.name = c.room.put_all(&c.names, v.name.of(body.names) else "")
       c.room.push_all(&c.names, tag)
-      c.write_number(number)
+      c.room.push_number(&c.names, number)
       value.name.count = wrap(c.names.count - value.name.at)
     }
     if v.step != nowhere { wrap(value.step += steps) }

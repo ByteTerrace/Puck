@@ -28,6 +28,7 @@ import Lists
 import Memory
 import Pir
 import Spans
+import Views
 
 // Where what an address can name begins. The program's own memory lies below all of these.
 const buffers_at: u64 = 1 << 30      // the buffers of `stack`
@@ -732,7 +733,7 @@ positional fn works(r: &Run, step: Pir.Step) -> Stop {
       + (if step.op == .add_carry or step.op == .subtract_borrow then 1 else 0)] else { return .full }
   if step.op == .processor or step.op == .enabled_state {
     // No processor has anything that code could ask for.
-    for k in 0..length(out) { out[k] = 0 }
+    Views.fill(to = out, value = 0)
     return .none
   }
   var count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &c, proved = proved, to = &out)
@@ -836,7 +837,7 @@ positional fn writes(r: &Run, at: u64, row: &Row, lanes: [u128]) -> bool {
   let to = r.bytes(at, length(lanes) * each) else { return false }
   if length(r.times) != 0 {
     if let some = &r.times[wrap(at - r.base)..][0..length(lanes) * each] {
-      for k in 0..length(some) { some[k] = r.time }
+      Views.fill(to = some, value = r.time)
     }
   }
   for k in 0..length(lanes) {

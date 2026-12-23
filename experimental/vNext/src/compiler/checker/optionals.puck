@@ -147,6 +147,24 @@ export positional fn some(c: &Checking.Checking, type: u32, found: Checking.Foun
   return Records.made(&c, type, from)
 }
 
+/// [found] as one of the optional type [type] if each number that it may be is one of those, or else as it is.
+export positional fn widened(c: &Checking.Checking, found: Checking.Found, type: u32) -> Checking.Found {
+  if not c.goes_on() or found.type == type or not is_one(&c, found.type) or not is_one(&c, type) { return found }
+  let from = c.row(found.type).is.of
+  let to = c.row(type).is.of
+  let a = c.row(from).is
+  let b = c.row(to).is
+  if a.form != .plain or b.form != .plain or a.kind != b.kind or a.lanes != b.lanes { return found }
+  if not c.limits(from).within(c.limits(to)) {
+    // A loop is tried with more than may be true, and asks again later.
+    c.asked = true
+    if not c.range(Records.leaf(&c, found, 0)).within(c.limits(to)) { return found }
+  }
+  var own = found
+  own.type = type
+  return own
+}
+
 /// The value of the optional type [type] that is none.
 export positional fn nothing(c: &Checking.Checking, type: u32) -> Checking.Found {
   let all = Records.leaves(&c, type)

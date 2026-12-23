@@ -17,7 +17,6 @@ import Identities
 import Integers
 import Interpreter
 import Layouts
-import Lines
 import Lists
 import Located
 import Measures
@@ -26,7 +25,7 @@ import Migrations
 import Origins
 import Pages
 import Pir
-import Reader
+import Readers
 import Rooms
 import Sessions
 import Slices
@@ -386,20 +385,20 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
   if not Identities.is_recording_of(bytes = tape, id = h.world) {
     return h.refuse(["This is no recording of `", h.plan.family, "`."])
   }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = tape[size(Identities.RecordingHeader)..] else ""
   while length(r.rest) > 0 bound nowhere {
     let one = stack(Record)
     if not h.take_record(&r, &one) { return false }
     if one.tick != u64(h.records.count) + 1 {
-      return h.refuse(["Tick ", Lines.number(&h.scratch, one.tick), " of the recording is out of sequence."])
+      return h.refuse(["Tick ", h.scratch.decimal(one.tick), " of the recording is out of sequence."])
     }
     if one.is_failed and length(r.rest) > 0 { return h.refuse(["A recording ends with a tick that failed."]) }
     h.room.push(&h.records, one)
   }
   h.has_tape = true
   if h.records.count < until {
-    let last = Lines.number(&h.scratch, h.records.count)
+    let last = h.scratch.decimal(h.records.count)
     return h.refuse(["The recording ends at tick ", last, ". Choose an earlier tick."])
   }
   return true
@@ -407,7 +406,7 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
 
 /// Has one tick bring the input [bytes], which a node stored.
 export positional fn take_input(h: &History, bytes: [u8]) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = bytes
   let one = stack(Record)
   if not h.take_record(&r, &one) { return false }
@@ -416,12 +415,12 @@ export positional fn take_input(h: &History, bytes: [u8]) -> bool {
   return true
 }
 
-positional fn take_record(h: &History, r: &Reader.Cursor, to: &Record) -> bool {
+positional fn take_record(h: &History, r: &Readers.Reader, to: &Record) -> bool {
   to.tick = r.long()
   let flags = r.byte()
   to.is_failed = flags & Identities.tick_failed != 0
   if flags & Identities.tick_switches != 0 {
-    return h.refuse(["The recording takes another plan at tick ", Lines.number(&h.scratch, to.tick), "."])
+    return h.refuse(["The recording takes another plan at tick ", h.scratch.decimal(to.tick), "."])
   }
   let from = r.rest
   Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
@@ -442,14 +441,13 @@ export positional fn restore(h: &History, arena: [u8], tick: u64, program: [u8])
   h.start = tick
   let own = &h.memory[0..h.arena_bytes] else { return false }
   if program == "" {
-    if length(arena) != h.arena_bytes { return h.refuse(["The save has another size than the state of this plan."]) }
+    if length(arena) != length(own) { return h.refuse(["The save has another size than the state of this plan."]) }
     Views.copy(to = own, from = arena)
     return h.is_state()
   }
   Views.clear(of = own)
   if not h.genesis(wrap(tick + 1)) { return false }
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 1024])
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
   let is_new: &[bool] = h.room.zeros(length(h.plan.blocks))
   let areas = h.map.areas.used()
   let fits = Migrations.run(program = program, before = arena, after = own, told = &told, rest = (act, block, from) {
@@ -483,7 +481,7 @@ positional fn is_state(h: &History) -> bool {
 // ---- Ticks
 
 positional fn stamp(h: &History, at: u32, bytes: u32) {
-  if let some = &h.times[at..u64(at) + bytes] { for k in 0..length(some) { some[k] = h.now } }
+  if let some = &h.times[at..u64(at) + bytes] { Views.fill(to = some, value = h.now) }
 }
 
 // Notes that [bytes] bytes at [at] came from outside.
@@ -491,7 +489,7 @@ positional fn receive(h: &History, s: &Slices.Slice, at: u32, bytes: u32, text: 
   h.stamp(at, bytes)
   if not s.is_on { return }
   let said = s.room.joined(text)
-  let whole = s.room.joined([said, ", received at tick ", Lines.number(&s.room, h.now)])
+  let whole = s.room.joined([said, ", received at tick ", s.room.decimal(h.now)])
   s.give(at, bytes, s.outside(whole, is_peer))
 }
 
@@ -551,11 +549,11 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
     for k in 0..ask.places {
       let at = wrap(place_of(ask, k) + ask.answer_at)
       h.clear(at, bytes)
-      h.receive(&s, at, bytes, ["no answer on ", ask.key, "[", Lines.number(&r, k), "]"], false)
+      h.receive(&s, at, bytes, ["no answer on ", ask.key, "[", r.decimal(k), "]"], false)
     }
   }
   if lists == "" { return }
-  let c = stack(Reader.Cursor)
+  let c = stack(Readers.Reader)
   c.rest = lists
   for _ in 0..c.half() {
     let to = c.half()
@@ -578,7 +576,7 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
     let place = c.word()
     let at = wrap(seat.players + 8 * place)
     h.put_long(at, c.long())
-    h.receive(&s, at, 8, ["who has place ", Lines.number(&r, place), " of ", seat.key], false)
+    h.receive(&s, at, 8, ["who has place ", r.decimal(place), " of ", seat.key], false)
   }
   for _ in 0..c.half() {
     let seat = seats[c.half()] else { return }
@@ -589,14 +587,14 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
   for _ in 0..c.half() {
     let port = ports[c.half()] else { return }
     let tick = c.long()
-    let bytes = c.bytes()
+    let bytes = c.long_text()
     let shown = h.port_of(port)
     let sender = wrap(port.offset + 32)
     h.put_long(sender, tick)
     h.set_byte(shown.tag, 1)
     h.put(shown.value, bytes)
     let count = wrap(shown.value + wrap(u32(length(bytes))) - sender)
-    h.receive(&s, sender, count, ["sample from ", port.source, " at sender tick ", Lines.number(&r, tick)], true)
+    h.receive(&s, sender, count, ["sample from ", port.source, " at sender tick ", r.decimal(tick)], true)
   }
   for _ in 0..c.half() {
     let answer = answers[c.half()] else { return }
@@ -609,14 +607,14 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
     let four = stack([u8; 4])
     store(u32, four, place)
     h.put(wrap(row + place_at), four)
-    h.receive(&s, row, row_head, ["new asker ", Lines.number(&r, asker), " from ", Lines.hex(&r, world)], false)
+    h.receive(&s, row, row_head, ["new asker ", r.decimal(asker), " from ", r.hex(world)], false)
   }
   Identities.skip_lists(r = &c, from = Identities.questions_at, to = Identities.questions_at + 1)
   for _ in 0..c.half() {
     let ask = asks[c.half()] else { return }
     let place = c.word()
     let number = c.long()
-    let bytes = c.bytes()
+    let bytes = c.long_text()
     let at = place_of(ask, place)
     let waiting = wrap(at + waits_at)
     if h.byte_at(waiting) == 0 or h.long_at(at) != number { continue }
@@ -629,9 +627,9 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
       " to ",
       ask.key,
       "[",
-      Lines.number(&r, place),
+      r.decimal(place),
       "] asked at tick ",
-      Lines.number(&r, number)
+      r.decimal(number)
     ])
     h.receive(&s, wrap(at + answered_at), waits_at + 1 - answered_at, [said], true)
     h.receive(&s, wrap(at + ask.answer_at), wrap(u32(length(bytes))), [said], true)
@@ -684,7 +682,7 @@ positional fn call(h: &History, s: &Slices.Slice, of: Seated, function: u32, arg
   let key = block.key
   let _ = h.refuse([
     "The interpreter cannot play tick ",
-    Lines.number(&h.scratch, h.now),
+    h.scratch.decimal(h.now),
     " of `",
     key,
     "`: ",
@@ -726,7 +724,7 @@ positional fn running(h: &History, answer: Blueprints.Answer) -> u32 {
 positional fn decide(h: &History, s: &Slices.Slice, lists: [u8]) -> Went {
   let answers = h.plan.answers
   let seats = h.plan.seats
-  let c = stack(Reader.Cursor)
+  let c = stack(Readers.Reader)
   c.rest = lists
   Identities.skip_lists(r = &c, from = 0, to = Identities.questions_at)
   for _ in 0..c.half() {
@@ -735,7 +733,7 @@ positional fn decide(h: &History, s: &Slices.Slice, lists: [u8]) -> Went {
     let asker = c.word()
     let number = c.long()
     let brings = c.long()
-    let question = c.bytes()
+    let question = c.long_text()
     let row = row_of(answer, asker)
     let decided = wrap(row + decided_at)
     let last = h.long_at(decided)
@@ -753,14 +751,14 @@ positional fn decide(h: &History, s: &Slices.Slice, lists: [u8]) -> Went {
     h.put(h.question_at, question)
     if s.is_on {
       let r = &s.room
-      let world = Lines.hex(&r, h.memory[row..u64(row) + 32] else "")
+      let world = r.hex(h.memory[row..u64(row) + 32] else "")
       let origin = r.joined([
         "question from world ",
         world,
         " at tick ",
-        Lines.number(&r, number),
+        r.decimal(number),
         ", decided at tick ",
-        Lines.number(&r, h.now)
+        r.decimal(h.now)
       ])
       s.give(h.question_at, length(question), s.outside(origin, true))
     }
@@ -810,8 +808,7 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   let previous = h.plan.previous
   if length(previous) > 0 {
     let was = h.memory[0..h.arena_bytes] else { return .broken }
-    let copies: &[u8] = h.scratch.zeros(h.arena_bytes)
-    Views.copy(to = copies, from = was)
+    let copies = h.scratch.copy(was)
     for one in previous {
       h.put(one.to, copies[one.from..u64(one.from) + one.bytes] else "")
       h.stamp(one.to, one.bytes)
@@ -855,17 +852,15 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
 positional fn keep_point(h: &History) {
   let last = h.points.get(h.points.count - 1) else Point(tick = 0, bytes = "", times = [])
   if h.points.count > 0 and last.tick >= h.now { return }
-  let bytes: &[u8] = h.room.zeros(h.arena_bytes)
-  let times: &[u64] = h.room.zeros(h.arena_bytes)
-  if let own = h.memory[0..h.arena_bytes] { Views.copy(to = bytes, from = own) }
-  for k in 0..length(times) { times[k] = h.times[k] else 0 }
+  let own = h.memory[0..h.arena_bytes] else { return }
+  let bytes = h.room.copy(own)
+  let times = h.room.copy(h.times)
   h.room.push(&h.points, Point(tick = h.now, bytes = bytes, times = times))
 }
 
 positional fn go_back(h: &History, to: Point) {
-  if let own = &h.memory[0..h.arena_bytes] { Views.copy(to = own, from = to.bytes) }
-  let times = h.times
-  for k in 0..length(times) { times[k] = to.times[k] else 0 }
+  Views.copy(to = h.memory, from = to.bytes) else { return }
+  Views.copy_items(to = h.times, from = to.times) else { return }
   h.now = to.tick
 }
 
@@ -880,7 +875,7 @@ export positional fn back_before(h: &History, tick: u64) -> bool {
       return true
     }
   }
-  return h.refuse(["No state is kept from before tick ", Lines.number(&h.scratch, tick), "."])
+  return h.refuse(["No state is kept from before tick ", h.scratch.decimal(tick), "."])
 }
 
 /// Plays on up to [tick].
@@ -1003,11 +998,7 @@ positional fn find_edit(
       let cause = stack(Slices.Cause)
       s.find(k, &cause)
       if cause.site.line != 0 and h.is_edited(others, &cause.site) {
-        say(
-          &room,
-          &to,
-          ["  Different source on this path at tick ", Lines.number(&h.room, last), " in ", cause.site.function],
-        )
+        say(&room, &to, ["  Different source on this path at tick ", h.room.decimal(last), " in ", cause.site.function])
         say(&room, &to, ["    ", Slices.told(&h.room, h.units, &cause.site)])
         return
       }
@@ -1067,7 +1058,7 @@ export positional fn explain(
     } else {
       cause = if s.removal != 0 then s.removal else (s.writes[key.at] else 0)
     }
-    if cause == 0 { return h.refuse(["Could not recover the write at tick ", Lines.number(&h.scratch, key.tick), "."]) }
+    if cause == 0 { return h.refuse(["Could not recover the write at tick ", h.scratch.decimal(key.tick), "."]) }
     let seen: &[bool] = h.room.zeros(s.causes.count)
     let groups: &[bool] = h.room.zeros(s.series.count)
     // A loop can do much before it comes to the member that got an answer. Who gave that is told first, even where few
@@ -1136,18 +1127,14 @@ export positional fn explain(
           if let one = s.counted(node.series) {
             counts = h.room.joined([
               ", condition true ",
-              Lines.number(&h.room, one.yes),
+              h.room.decimal(one.yes),
               " times and false ",
-              Lines.number(&h.room, one.no),
+              h.room.decimal(one.no),
               " times"
             ])
           }
         }
-        say(
-          &room,
-          &to,
-          [indent(depth), Lines.number(&h.room, node.ordinal), " writes", counts, ". Showing the last write."],
-        )
+        say(&room, &to, [indent(depth), h.room.decimal(node.ordinal), " writes", counts, ". Showing the last write."])
         lines = sat(lines - 1)
       }
       let text = s.text(item.cause)

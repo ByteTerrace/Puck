@@ -17,6 +17,7 @@ import Pir
 import Ranges
 import Rules
 import Spans
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -85,7 +86,7 @@ export positional fn number(c: &Edited.Code, given: &Given, found: &Lists.List(u
   w.levels = c.room.zeros(c.regions.count)
   w.heads = c.room.zeros(Bits.ceil_power_of_two(x = max(c.steps.count, 16) % (1 << 24)))
   let heads = w.heads
-  for k in 0..length(heads) { heads[k] = nowhere }
+  Views.fill(to = heads, value = nowhere)
   w.around = room([Around; 1], &c.room.from) else { return }
   w.before = c.steps.count
   for v in 0..c.values.count { c.room.push(&w.facts.about, Facts.About(uses = 0)) }

@@ -8,8 +8,8 @@
 module References
 import Checking
 import Grammar
+import Lists
 import Pir
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -281,8 +281,7 @@ export positional fn write(c: &Checking.Checking) -> [u8] {
     let at = c.tree.own_token_of(id = node, kind = .Name, nth = 1) else { continue }
     ends[c.tree.node(node).end] = at else { continue }
   }
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(64 * length(c.notes) + 2 * length(tokens.source))
+  let w = stack(Lists.List(u8))
   // The item of the module that the names stand in, and where its text begins.
   let all = c.child(0, .Module)
   var item = c.first(all)
@@ -307,18 +306,18 @@ export positional fn write(c: &Checking.Checking) -> [u8] {
     let place = declared[one.name] else 0
     let is_local = one.is_local and place >= from
     let token = tokens.token(at)
-    w.write_u64(token.start)
-    w.write("\t")
-    w.write_u64(token.end)
-    w.write("\t")
-    w.write_u64(u8(one.use))
-    w.write("\t")
-    w.write(if is_local then "local" else c.names.text(one.home))
-    w.write("\t")
-    if is_local { w.write_u64(place) } else { w.write(c.names.text(one.name)) }
-    w.write("\t")
-    w.write(c.names.text(if is_local then one.name else one.member))
-    w.write("\n")
+    c.kept.push_number(&w, token.start)
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, token.end)
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, u8(one.use))
+    c.kept.push(&w, '\t')
+    c.kept.push_all(&w, if is_local then "local" else c.names.text(one.home))
+    c.kept.push(&w, '\t')
+    if is_local { c.kept.push_number(&w, place) } else { c.kept.push_all(&w, c.names.text(one.name)) }
+    c.kept.push(&w, '\t')
+    c.kept.push_all(&w, c.names.text(if is_local then one.name else one.member))
+    c.kept.push(&w, '\n')
   }
-  return w.written() else ""
+  return w.used()
 }

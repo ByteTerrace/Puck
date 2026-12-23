@@ -13,6 +13,7 @@ import Handed
 import Kinds
 import Lanes
 import Leads
+import Lists
 import Opens
 import Payloads
 import Optionals
@@ -281,16 +282,15 @@ positional fn add(to: &Listed, kind: Kinds.Kind) {
 
 // The name `f'u32x3` of the version for [kind] and [lanes] of the function [name].
 positional fn called(c: &Checking.Checking, name: u32, kind: Kinds.Kind, lanes: u32) -> u32 {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(c.names.text(name)) + 16)
-  line.write(c.names.text(name))
-  line.write("'")
-  line.write(kind.name())
+  let line = stack(Lists.List(u8))
+  c.kept.push_all(&line, c.names.text(name))
+  c.kept.push(&line, '\'')
+  c.kept.push_all(&line, kind.name())
   if lanes != 0 {
-    line.write("x")
-    line.write_u64(lanes)
+    c.kept.push(&line, 'x')
+    c.kept.push_number(&line, lanes)
   }
-  return c.name(line.written() else "")
+  return c.name(line.used())
 }
 
 /// Has the names of the function [at], if it is a version, stand for its type and its lanes. Whoever calls it forgets

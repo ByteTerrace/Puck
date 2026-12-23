@@ -10,54 +10,25 @@ import Pir
 import Said
 import Telling
 import Texts
-import Views
 
-positional fn write(w: &Texts.Writer, kind: Kinds.Kind, n: i256) {
-  if kind.is_fixed() {
-    Literals.write(w = &w, bits = Bounds.bits(kind, n), kind = kind)
-    return
-  }
-  if n < 0 { w.write("-") }
-  var size_ = wrap(u256(if n < 0 then wrap(-n) else n))
-  let digits = stack([u8; 78])
-  var i: u32 in 0..=78 = 78
-  while i > 0 bound 78 {
-    i -= 1
-    digits[i] = wrap(u8('0' + size_ % 10))
-    size_ /= 10
-    if size_ == 0 { break }
-  }
-  w.write(digits[i..])
+positional fn text(c: &Checking.Checking, kind: Kinds.Kind, n: i256) -> [u8] {
+  if not kind.is_fixed() { return c.kept.decimal(n) }
+  let digits = stack([u8; Literals.longest_text])
+  return c.kept.joined([Literals.text(bits = Bounds.bits(kind, n), kind = kind, to = digits)])
 }
 
 export positional fn show(c: &Checking.Checking, kind: Kinds.Kind, r: Bounds.Range) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(168)
   let full = Bounds.full(kind)
-  if r.low == full.low and r.high == full.high {
-    w.write("any `")
-    w.write(kind.name())
-  } else {
-    w.write("`")
-    write(&w, kind, r.low)
-    if not r.is_one() {
-      w.write("..=")
-      write(&w, kind, r.high)
-    }
-  }
-  w.write("`")
-  return w.written() else ""
+  if r.low == full.low and r.high == full.high { return c.kept.joined(["any `", kind.name(), "`"]) }
+  let low = text(&c, kind, r.low)
+  return if r.is_one() then c.kept.joined(["`", low, "`"])
+      else c.kept.joined(["`", low, "..=", text(&c, kind, r.high), "`"])
 }
 
 export positional fn quote(c: &Checking.Checking, at: Grammar.Span, otherwise: [u8]) -> [u8] {
   let text = c.tree.tokens.source[at.start..at.end] else ""
   if length(text) > 40 or any(for byte in text where byte == '\n') { return otherwise }
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(42)
-  w.write("`")
-  w.write(text)
-  w.write("`")
-  return w.written() else ""
+  return c.kept.joined(["`", text, "`"])
 }
 
 // A compound assignment is a single binary node. Its sign belongs inside the clamp, its assignment outside.
@@ -146,24 +117,11 @@ export positional fn result_range(
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  let text = c.names.text(name)
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(sat(100 + length(text)))
-  write(&w, kind, low)
-  w.write("..=")
-  if is_length { w.write("length(") }
-  w.write(text)
-  if is_length { w.write(")") }
-  if open { w.write(" - 1") }
+  let word = c.names.text(name)
+  let high = if is_length then c.kept.joined(["length(", word, ")"]) else word
+  let range = c.kept.joined([text(&c, kind, low), "..=", high, if open then " - 1" else ""])
   b.c = show(&c, kind, got)
-  b.tell(
-    .R015,
-    at.start,
-    at.end,
-    "Cannot prove that {a} is in the range `{b}`",
-    quote(&c, at, "this result"),
-    w.written() else "",
-  )
+  b.tell(.R015, at.start, at.end, "Cannot prove that {a} is in the range `{b}`", quote(&c, at, "this result"), range)
   if has_room {
     b.more(
       0,
@@ -384,16 +342,13 @@ export positional fn unequal(c: &Checking.Checking, node: u32, one: i256, two: i
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(40)
-  write(&w, .u64, one)
   b.number = clamp(two, 0, greatest(u32))
   b.tell(
     .R011,
     at.start,
     at.end,
     "A view of {a} elements never equals one of {number}\nhelp: Compare the part you mean.",
-    w.written() else "",
+    c.kept.decimal(one),
     "",
   )
   b.more(at.start, at.end, if c.own(node) == "!=" then "\nplaceholder: true" else "\nplaceholder: false")

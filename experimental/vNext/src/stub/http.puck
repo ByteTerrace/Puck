@@ -119,27 +119,9 @@ fn more(c: &Connection) -> bool {
   return true
 }
 
-// Case-insensitive ASCII comparison for HTTP header names; name must be lowercase ASCII.
-fn named(text: [u8], name: [u8]) -> bool {
-  if length(text) != length(name) { return false }
-  for i in 0..length(text) {
-    let c = text[i]
-    if (if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c) != name[i] { return false }
-  }
-  return true
-}
-
-fn trimmed(text: [u8]) -> [u8] {
-  var rest = text
-  while length(rest) > 0 and rest[0] == ' ' bound 16384 { rest = rest[1..] }
-  while length(rest) > 0 and rest[length(rest) - 1] == ' ' bound 16384 { rest = rest[0..length(rest) - 1] }
-  return rest
-}
-
 // Reads the head of an answer. Returns Code.got for HTTP 200 and sets the length of the body, or the status/error code.
 fn parse(head: [u8], body: &[u64; 1]) -> Code {
-  let r = stack(Texts.Cursor)
-  r.rest = head
+  let r = stack(Texts.Cursor(rest = head))
   // Status line: "HTTP/1.1 <3-digit code>..." followed by space or CR.
   if not r.consume_prefix("HTTP/1.1 ") { return .no_status }
   let digits = r.read_bytes(3) else { return .no_status }
@@ -154,12 +136,12 @@ fn parse(head: [u8], body: &[u64; 1]) -> Code {
     field.rest = r.read_until('\r') else { return .no_header }
     let name = field.read_until(':') else { return .no_header }
     if length(name) == 0 { return .no_header }
-    if named(text = name, name = "content-length") {
-      body[0] = Texts.parse_u64(text = trimmed(text = field.rest)) else { return .no_length }
+    if Texts.is_same_word(a = name, b = "content-length") {
+      body[0] = Texts.parse_u64(text = Texts.trimmed(field.rest)) else { return .no_length }
       sized = true
     }
-    if named(text = name, name = "transfer-encoding") { coded = true }
-    let _ = r.read_bytes(1) else { return .no_header }
+    if Texts.is_same_word(a = name, b = "transfer-encoding") { coded = true }
+    if not r.consume_prefix("\n") { return .no_header }
   }
   let bodiless = status == 204 or status == 304 or status < 200
   if not bodiless and (coded or not sized) { return .no_length }
@@ -210,6 +192,13 @@ example {
   (c.response() else .ended) == .long_head
 }
 
+// A line of the head ends with both bytes, so none can hide behind a `\r` alone.
+example {
+  let body = stack([u64; 1])
+  parse(head = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) == .got
+  parse(head = "HTTP/1.1 200 OK\r\nContent-Length: 5\rX: 1\r\n\r\n", body = body) == .no_header
+}
+
 // Returns up to most unread bytes (valid until the next call), or none on EOF/error.
 fn next(c: &Connection, most: u64) -> [u8]? {
   if c.at >= c.filled {
@@ -244,8 +233,7 @@ export fn object(name: [u8; 32], most: u64) -> Code {
 }
 
 fn download(name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 4096])
+  let line = stack(Texts.Writer(to = stack([u8; 4096])))
   line.write("GET /o/")
   line.write_hex(name)
   let c = stack(Connection)
@@ -270,8 +258,7 @@ fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Code {
 /// Fetches the [channel] head from the server into [room], setting [head.rest] to the received slice. Sends
 /// If-None-Match with lowercase hex [known] when [known] is non-empty, and returns [Code.unchanged] on HTTP 304.
 export fn head_of(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 4096])
+  let line = stack(Texts.Writer(to = stack([u8; 4096])))
   line.write("GET /c/")
   line.write(channel)
   line.write("/head")
@@ -337,8 +324,7 @@ export struct Endpoint { ipv4: u32 port: u32 in 1..=65535 }
 /// Reads [server], `a.b.c.d:port`, or returns `none` if it is anything else.
 export fn endpoint(server: [u8]) -> Endpoint? {
   if length(server) > 21 { return none }
-  let r = stack(Texts.Cursor)
-  r.rest = server
+  let r = stack(Texts.Cursor(rest = server))
   var ipv4: u32 = 0
   for i in 0..4 {
     let octet = r.read_until(if i < 3 then '.' else ':') else { return none }

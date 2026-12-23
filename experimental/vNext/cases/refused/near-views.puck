@@ -1,79 +1,79 @@
 // Views and their ends. Each module is a program of its own, and has to be refused.
 module Views1
 state { v: [u32; 3] w: [u32; 3] on: bool = false }
-// says T001
+// says T001 placeholder
 fn f(own: &State) { let rows = if own.on then own.v[..] else own.v[1..] let n = length(rows) }
 module Views2
 struct Row { v: [u32; 3] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> u64 { let rows = if on then row.v[..] else row.v[1..] return length(rows) }
 module Views3
 struct Row { v: [u32; 3] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> u64 { let rows = if on then row.v[1..] else row.v[..] return length(rows) }
 module Views4
 struct Row { v: [u32; 3] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> u64 { let rows: [u32] = if on then row.v[..] else row.v[1..] return length(rows) }
 module Views5
 struct Row { v: [u32; 3] w: [u32; 4] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> u32 { let rows = if on then row.v[..] else row.w[..] return rows[1] }
 module Views6
-// says T001
+// says T001 placeholder
 fn f(v: [u32; 3], w: [u32], on: bool) -> u64 { let rows = if on then v else w return length(rows) }
 module Views7
-// says T001
+// says T001 placeholder
 fn f(v: [u32; 3], w: [u32], on: bool) -> u64 { let rows = if on then v[..] else w[..] return length(rows) }
 module Views8
 struct Row { v: [u32; 3] }
 fn g(rows: [u32]) -> u64 { return length(rows) }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> u64 { return g(rows = if on then row.v[..] else row.v[1..]) }
 module Views9
 struct Row { v: [u32; 3] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> [u32] { return if on then row.v[..] else row.v[1..] }
 module Views10
 const table: [u32] = [1, 2, 3]
 struct Row { v: [u32; 3] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> u64 { let rows = if on then table[..] else row.v[1..] return length(rows) }
 module Views11
 const table: [u32] = [1, 2, 3]
 struct Row { v: [u32; 3] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> u64 { let rows = if on then table[..] else row.v[..] return length(rows) }
 module Views12
 struct Row { v: [u32; 3] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, on: bool) -> u64 { let all = row.v[..] let rows = if on then all else row.v[1..] return length(rows) }
 module Views13
 struct Row { v: [u32; 3] }
 fn f(row: &Row, on: bool) -> u32 {
   let rows = &row.v[..]
   rows[0] = 1
-  // says T001
+  // says T001 placeholder
   let more = if on then &row.v[..] else &row.v[1..]
   return u32(length(more))
 }
 module Views14
 struct Row { v: [u32; 3] }
 fn g(v: [u32; 4]) -> u32 { return v[2] }
-// says R011
+// says R011 placeholder
 fn f(row: &Row) -> u32 { let rows = row.v[..] return g(v = rows) }
 module Views15
 struct Row { v: [u32; 3] }
-// says N001
+// says T032 placeholder
 fn f(row: &Row, on: bool) -> [u32]? { return if on then row.v[..] else none }
 module Views16
 struct Row { v: [u32; 3] }
-// says R011
+// says R011 placeholder
 fn f(row: &Row) -> u32 { return row.v[..][3] }
 module Views17
 struct Row { v: [u32; 3] }
-// says T001
+// says T001 placeholder
 fn f(row: &Row, other: [u32]) -> u64 { let rows = if length(other) > 2 then other else row.v[..] return length(rows) }
 module Views18
-// says R011
+// says R011 placeholder
 fn f(a: [u32; 3], b: [u32; 4]) -> bool { return a == b }

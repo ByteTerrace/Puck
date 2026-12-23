@@ -195,6 +195,14 @@ positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Cases,
   return true
 }
 
+/// Makes [to] a copy of [from] whose steps say what they did, as [note] puts it. What makes code of a module changes it
+/// where it lies.
+export positional fn put_noted(r: &Supplies.Supply, from: &Pir.Module, seen: [Interpreter.Seen], to: &Pir.Module) {
+  to = from
+  Edited.own_rows(&r, &to)
+  note(&to, seen)
+}
+
 /// Says in the steps of [m] what they did. A loop that never ran takes no turns, so that it is not taken to its limit.
 export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
   for k in 0..m.steps.count {
@@ -221,10 +229,10 @@ positional fn put_share(r: &Supplies.Supply, to: &Lists.List(u8), part: u64, who
   let unit: u128 = if digits == 1 then 10 else 100
   let made: u64 = wrap(u64((u128(part) * unit * 2 + whole) / max(u128(whole) * 2, 1)))
   let by = u64(unit)
-  Edited.put_number(&r, &to, wrap(u32(made / max(by, 1))))
+  r.push_number(&to, wrap(u32(made / max(by, 1))))
   put(&r, &to, ".")
-  if digits == 2 { Edited.put_number(&r, &to, wrap(u32(made / 10 % 10))) }
-  Edited.put_number(&r, &to, wrap(u32(made % 10)))
+  if digits == 2 { r.push_number(&to, wrap(u32(made / 10 % 10))) }
+  r.push_number(&to, wrap(u32(made % 10)))
 }
 
 positional fn shares(m: &Pir.Module, r: &Supplies.Supply, did: &Measured, from: &Cases, f: u32) -> [u8] {
@@ -303,9 +311,9 @@ positional fn price(
   if from.stacks.count < cases {
     let why = stack(Lists.List(u8))
     s.room.push_all(&why, "Only ")
-    Edited.put_number(&s.room, &why, from.stacks.count)
+    s.room.push_number(&why, from.stacks.count)
     s.room.push_all(&why, " of ")
-    Edited.put_number(&s.room, &why, from.drawn)
+    s.room.push_number(&why, from.drawn)
     s.room.push_all(&why, " draws reached the call (at least 1000 required).")
     block.refused = why.used()
     return true

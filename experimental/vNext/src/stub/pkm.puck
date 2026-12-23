@@ -1,7 +1,7 @@
 /// Parses and validates PKM v2 module image files (`spec/image.md` §2).
 module Pkm
 import Integers
-import Reader
+import Readers
 import Views
 
 /// Why an image or a plan of images is not mapped. Values below 100 are the numeric PKM codes.
@@ -45,7 +45,7 @@ export struct Import { kind: Kind interface: [u8] signature: [u8] ordinal: u32 w
 export struct Export { at: u32 signature: [u8] }
 
 /// Decodes the next 80-byte import entry from [r] into `import`. Returns `false` if fewer than 80 bytes remain.
-export fn next_import(r: &Reader.Cursor, import: &Import) -> bool {
+export fn next_import(r: &Readers.Reader, import: &Import) -> bool {
   import.interface = r.take(32)
   import.signature = r.take(32)
   import.kind = Kind(r.word()) else .none
@@ -96,7 +96,7 @@ export fn read(file: [u8], image: &Image) -> Refusal {
   image.extent = extent
   image.unwind_at = word(head, 80)
   image.unwind = word(head, 84)
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = file[96..]
   image.imports = r.take(slots * 80)
   image.exports = r.take(word(head, 76) * 48)
@@ -112,7 +112,7 @@ export fn read(file: [u8], image: &Image) -> Refusal {
 }
 
 fn tables(image: &Image, text: u32) -> Refusal {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = image.imports
   let import = stack(Import)
   while length(r.rest) > 0 and next_import(r = &r, import = &import) bound 4294967295 {
@@ -160,7 +160,7 @@ fn unwinds(image: &Image) -> bool {
   let at = image.unwind_at
   if image.unwind == 0 { return at == 0 }
   if at < first or at % 4 != 0 { return false }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = image.constants
   r.skip(at - first)
   var previous: u32 = 0

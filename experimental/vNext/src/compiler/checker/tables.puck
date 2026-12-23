@@ -120,12 +120,7 @@ export positional fn add_bytes(c: &Checking.Checking, name: u32, bytes: [u8]) ->
 }
 
 positional fn under(c: &Checking.Checking, name: u32, what: [u8]) -> u32 {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(c.names.text(name)) + length(what) + 1)
-  line.write(c.names.text(name))
-  line.write("'")
-  line.write(what)
-  return c.name(line.written() else "")
+  return c.name(c.kept.joined([c.names.text(name), "'", what]))
 }
 
 // Where the numbers of [kind] in the column [nth] of [lanes] lie.
@@ -171,14 +166,13 @@ positional fn column(c: &Checking.Checking, name: u32, kind: Kinds.Kind, count: 
 /// module, once for all lists of the same.
 export positional fn listed(c: &Checking.Checking, of: u32, values: &[u128]) -> Checking.Found {
   let kind = (c.numbers.get(Records.leaves(&c, of).at) else Checking.Said()).kind
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(values) * 40 + 16)
-  line.write(kind.name())
+  let line = stack(Lists.List(u8))
+  c.kept.push_all(&line, kind.name())
   for one in values {
-    line.write(" ")
-    Literals.write(w = &line, bits = one, kind = .u128)
+    c.kept.push(&line, ' ')
+    c.kept.push_number(&line, one)
   }
-  let name = Quotes.name_of(&c, "'list", line.written() else "")
+  let name = Quotes.name_of(&c, "'list", line.used())
   var at: u32 = 0
   for k in 0..c.tables.count { if (c.tables.get(k) else Checking.Table()).name == name { at = wrap(k + 1) } }
   if at == 0 { at = add(&c, name, of, sat(u32(length(values))), values, "") }

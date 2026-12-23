@@ -31,6 +31,7 @@ import Spans
 import Supplied
 import Supplies
 import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -80,8 +81,7 @@ export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
 
 /// Puts small functions of [m] into those that call them.
 export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool) -> bool {
-  let told = stack(Texts.Writer)
-  told.to = &b.why
+  let told = stack(Texts.Writer(to = &b.why))
   if not separate {
     let is_done = Programs.weave(&b.code, &b.made, &m, roots, &told)
     b.why_bytes = told.used
@@ -91,15 +91,14 @@ export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bo
   Supplied.run(&c, &b.made, &m)
   Merged.keep(&c.room, &m, roots, false)
   let says: &[Inliner.Says] = c.room.zeros(m.functions.count)
-  for k in 0..length(says) { says[k] = .kept | .stays }
+  Views.fill(to = says, value = .kept | .stays)
   Inliner.run(&c, &b.made, &m, says)
   return not c.room.short
 }
 
 /// Makes the machine code of [m] and opens the price model for it.
 export positional fn link(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32]) -> bool {
-  let told = stack(Texts.Writer)
-  told.to = &b.why
+  let told = stack(Texts.Writer(to = &b.why))
   let l = &b.linker
   l.names = Selection.index(&l.room, &m)
   let is_done = Linker.link(&l, &m, roots, &b.linked, &told)
@@ -162,7 +161,7 @@ export struct Row { line: [u8] = "" name: [u8] = "" symbol: u32 = 0 is_plain: bo
 positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, number: u32, type: Pir.Type, step: u32) {
   let at = wrap(m.names.count - f.names.at)
   r.push_all(&m.names, "v")
-  Edited.put_number(&r, &m.names, number)
+  r.push_number(&m.names, number)
   let name = Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
   r.push(&m.values, Pir.Value(type = type, name = name, step = step))
 }
@@ -292,7 +291,7 @@ export positional fn put_with(
   let text = stack(Lists.List(u8))
   r.push_all(&text, Pir.text(of = &m, symbol = f.name))
   r.push_all(&text, "'with")
-  Edited.put_number(&r, &text, m.functions.count)
+  r.push_number(&text, m.functions.count)
   let gives = f.gives.each(m.outcomes.used())
   let own = stack(Pir.Function)
   own = Pir.begin(of = &m)
@@ -383,7 +382,7 @@ positional fn put_versions(
   }
   for v in versions {
     let number = stack(Lists.List(u8))
-    Edited.put_number(&r, &number, v.lanes)
+    r.push_number(&number, v.lanes)
     let lanes: [u8] = number.used()
     let kind: [u8] = if g.type != "" then Kinds.name(of = Kinds.Kind(v.kind) else .none) else ""
     let line = if g.type == "" then r.joined([module, ".", g.name, " for ", lanes, " lanes"])

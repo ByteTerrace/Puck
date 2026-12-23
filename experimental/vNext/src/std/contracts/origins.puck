@@ -45,7 +45,7 @@ fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
 fn finish(h: &Sha256.Hasher, out: &[u8]) {
   let digest = stack([u8; Sha256.digest_bytes])
   h.finish(digest)
-  Views.copy(to = out, from = digest)
+  Views.copy(to = out, from = digest[0..min(length(out), Sha256.digest_bytes)])
 }
 
 fn add_text(h: &Sha256.Hasher, text: [u8]) {

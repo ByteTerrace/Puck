@@ -6,17 +6,17 @@ import Bits
 import Integers
 
 // 1.0 as the `raw` of a `unit64`, 2^62, and the least value above 0.
-const unit_bits = 62
+const unit_bits = Bits.unit64_fraction
 const one_unit: u64 = 1 << unit_bits
 const least: unit64 = unit_from_raw(1)
 
-// 1.0 as the `raw` of a `fixed64`.
-const one_raw = 1 << 16
+// 1.0 as the `raw` of a `fixed64`, wide enough for the product of a logarithm and an exponent.
+const one_raw: i128 = raw(fixed64(1))
 
-example { raw(unit64(1)) == one_unit and raw(fixed64(1)) == one_raw }
+example { unit_bits == 62 and raw(unit64(1)) == one_unit and one_raw == 1 << 16 }
 
-// The C# engine kept 56 to 62 bits of a fraction in its logarithms. No reason is recorded for the least of these. At most
-// 57 leave room for -64 in an `i64`.
+// The bits of a logarithm behind the point, a choice. At most 57 leave room for -64 in an `i64`. One less than that lets
+// two logarithms be added there.
 const log_bits = 56
 /// 1.0 as a logarithm, in steps of 2^-56.
 export const one_log: i64 = 1 << log_bits
@@ -156,7 +156,7 @@ property(
 ) {
   // For an exponent a / n with n = 2^b, the n-th power of the result is x^a, within the error that [slack] gives.
   let n = 1 << b
-  let ratio = from_raw((i64(a) * one_raw) >> b)
+  let ratio = from_raw(i64((a * one_raw) >> b))
   let r = u64(raw(pow(x = x, p = ratio)))
   let t = slack(r = r, p = ratio)
   // Both sides are scaled to the same power of 2^62.

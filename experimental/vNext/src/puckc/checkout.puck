@@ -7,6 +7,7 @@ import Messages
 import Sessions
 import Shell
 import Symbols
+import Texts
 import Workspace
 
 // Each line is a program, and the last one the compiler. `*` stands for all files right in a folder. Each folder of
@@ -28,13 +29,13 @@ positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List
     from = k + 1
     if word == "" { continue }
     let path = m.room.joined([root, "/", word])
-    if not Shell.ends_with(path, "/*") {
+    if not Texts.ends_with(text = path, end = "/*") {
       m.room.push(&to, Shell.Path(text = path))
       continue
     }
     let all = stack(Lists.List(Shell.Path))
     m.list(path[0..length(path) - 2] else "", false, &all)
-    for one in all.used() { if Shell.ends_with(one.text, ".puck") { m.room.push(&to, one) } }
+    for one in all.used() { if Texts.ends_with(text = one.text, end = ".puck") { m.room.push(&to, one) } }
   }
 }
 

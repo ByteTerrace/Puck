@@ -5,7 +5,7 @@ import Files
 import Lists
 import Shell
 import Sessions
-import Views
+import Texts
 
 /// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
 /// command runs in, or above the program.
@@ -81,22 +81,6 @@ positional fn is_name(c: u8) -> bool {
   return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
 }
 
-// The rest of [text] behind its first line, whose blanks are left out in [line].
-positional fn split_line(text: &[[u8]; 1], line: &[[u8]; 1]) -> bool {
-  let all = text[0]
-  if length(all) == 0 { return false }
-  let end = u64(first_position(for c in all where c == '\n') else wrap(u32(length(all))))
-  var from: u64 = 0
-  while from < end bound greatest(u32) {
-    let c = all[from] else { break }
-    if c != ' ' { break }
-    from += 1
-  }
-  line[0] = all[from..end] else ""
-  text[0] = all[sat(end + 1)..] else ""
-  return true
-}
-
 /// Finds the modules of the standard library.
 export positional fn open_library(m: &Shell.Shell, l: &Library) {
   let root = home(&m)
@@ -111,11 +95,9 @@ export positional fn open_library(m: &Shell.Shell, l: &Library) {
 
 // Puts the modules and interfaces of [text], the file at [path], behind [to].
 positional fn list_modules(m: &Shell.Shell, path: [u8], text: [u8], to: &Lists.List(Volume)) {
-  let rest = stack([[u8]; 1])
-  let line = stack([[u8]; 1])
-  rest[0] = text
-  while split_line(&rest, &line) bound greatest(u32) {
-    let one = line[0]
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let one = Texts.trimmed(lines.read_part('\n'))
     var name = word_after(one, "module ")
     if name == "" { name = word_after(one, "raw module ") }
     if name == "" { name = word_after(one, "interface ") }
@@ -150,14 +132,13 @@ export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], f
   while next < files.count bound greatest(u32) {
     let path = (files.used()[next] else Shell.Path()).text
     next += 1
-    let rest = stack([[u8]; 1])
-    let line = stack([[u8]; 1])
-    rest[0] = text_at(&m, &l, path) else {
+    let lines = stack(Texts.Cursor)
+    lines.rest = text_at(&m, &l, path) else {
       let _ = refuse(first = "cannot read `", second = m.shown(path), third = "`")
       return none
     }
-    while split_line(&rest, &line) bound greatest(u32) {
-      let one = line[0]
+    while lines.rest != "" bound greatest(u32) {
+      let one = Texts.trimmed(lines.read_part('\n'))
       ask_for(&m, &l, own.used(), &files, word_after(one, "import "))
     }
   }

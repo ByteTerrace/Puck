@@ -4,6 +4,7 @@ module TellTypes
 import Builtins
 import Checking
 import Kinds
+import Lists
 import Pir
 import Reasons
 import Said
@@ -71,41 +72,49 @@ export positional fn wrong(c: &Checking.Checking, node: u32, code: Said.Code, wo
   return Checking.Found()
 }
 
-positional fn write(c: &Checking.Checking, w: &Texts.Writer, type: u32) depth Checking.most_nested bound Views.most {
+positional fn write(c: &Checking.Checking, to: &Lists.List(u8), type: u32) depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
   if is.form == .plain {
-    w.write(is.kind.name())
-    if is.lanes > 1 { w.write("x") w.write_u64(is.lanes) }
+    c.kept.push_all(&to, is.kind.name())
+    if is.lanes > 1 {
+      c.kept.push(&to, 'x')
+      c.kept.push_number(&to, is.lanes)
+    }
   } else if is.form == .view or is.form == .array or is.form == .reference or is.form == .maybe {
     let list = is.form == .view or is.form == .array
-    if is.form == .reference or is.marks & .writes != .none { w.write("&") }
-    if list { w.write("[") }
-    write(&c, &w, is.of) else { w.write("...") }
-    if is.form == .array or is.marks & .sized != .none { w.write("; ") w.write_u64(is.count) }
-    if list { w.write("]") }
-    if is.form == .maybe { w.write("?") }
+    if is.form == .reference or is.marks & .writes != .none { c.kept.push(&to, '&') }
+    if list { c.kept.push(&to, '[') }
+    write(&c, &to, is.of) else { c.kept.push_all(&to, "...") }
+    if is.form == .array or is.marks & .sized != .none {
+      c.kept.push_all(&to, "; ")
+      c.kept.push_number(&to, is.count)
+    }
+    if list { c.kept.push(&to, ']') }
+    if is.form == .maybe { c.kept.push(&to, '?') }
   } else if is.form == .record and c.text(is.name) == Checking.tuple_name {
-    w.write("(")
+    c.kept.push(&to, '(')
     let parts = c.members_of(is.parts)
     for k in 0..length(parts) {
-      if k != 0 { w.write(", ") }
-      write(&c, &w, parts[k].type) else { w.write("...") }
+      if k != 0 { c.kept.push_all(&to, ", ") }
+      write(&c, &to, parts[k].type) else { c.kept.push_all(&to, "...") }
     }
-    w.write(")")
+    c.kept.push(&to, ')')
   } else if is.name != 0 {
-    if c.text(is.home) != "" { w.write(c.text(is.home)) w.write(".") }
-    w.write(c.text(is.name))
+    if c.text(is.home) != "" {
+      c.kept.push_all(&to, c.text(is.home))
+      c.kept.push(&to, '.')
+    }
+    c.kept.push_all(&to, c.text(is.name))
   } else {
-    w.write("value")
+    c.kept.push_all(&to, "value")
   }
 }
 
 /// The type without the range, as it stands in a conversion.
 export positional fn name(c: &Checking.Checking, type: u32) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(256)
-  write(&c, &w, type) else { return "value" }
-  return w.written() else "value"
+  let to = stack(Lists.List(u8))
+  write(&c, &to, type) else { return "value" }
+  return to.used()
 }
 
 positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
@@ -133,8 +142,14 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
       return Checking.Found()
     }
   }
-  if (is.form == .maybe or is.marks & .optional != .none) and c.row(to).is.form != .maybe {
-    return missing(&c, node)
+  if is.form == .maybe or is.marks & .optional != .none {
+    if dest.form != .maybe and dest.marks & .optional == .none { return missing(&c, node) }
+    return wrong(
+      &c,
+      node,
+      .T001,
+      "This place takes another value that may be `none`\nhelp: Open this one with `if let`, and give what fits the place.\nplaceholder: none",
+    )
   }
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
@@ -177,8 +192,23 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     }
   } else if given == need {
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
+  } else if want.form == .plain and want.lanes > 1 and found.gives == .whole {
+    let say = "This place needs `{a}`, and one number is not repeated by itself\nsuggestion: {a}({})"
+    b.tell(.T001, at.start, at.end, say, need, "")
+    return Checking.Found()
   } else {
+    let is_free = c.is_raw and b.c == ""
+    let help: [u8] = if not is_free then ""
+        else if want.kind == .ptr and is.form == .reference then "\nsuggestion: &{}"
+        else if want.kind == .ptr and (is.form == .view or is.form == .array) then "\nsuggestion: address({})"
+        else if want.kind == .ptr and is.kind == .u64 and is.lanes <= 1 then "\nsuggestion: ptr({})"
+        else if want.kind == .u64 and want.lanes <= 1 and is.kind == .ptr then "\nsuggestion: u64({})"
+        else ""
     b.tell(.T001, at.start, at.end, "This place needs `{a}`, but the value has type `{b}`", need, given)
+    if help != "" {
+      b.more(at.start, at.end, help)
+      return Checking.Found()
+    }
   }
   if want.form == .plain and want.lanes > 1 {
     b.more(at.start, at.end, "\nplaceholder: {a}(0)")
@@ -543,17 +573,16 @@ export positional fn single(
           b.more(at.start, at.end, "\nplaceholder: 0")
           return Checking.Found()
         }
-        let list = stack(Texts.Writer)
-        list.to = c.kept.zeros((length(source(&c, node)) + length(to) + 6) * 4)
+        let list = stack(Lists.List(u8))
         for n in 0..lanes {
-          list.write(if n == 0 then "(" else ", ")
-          list.write(to[0..length(to) - 2] else "")
-          list.write("(")
-          list.write(source(&c, node))
-          list.write(if n == 0 then ".x)" else if n == 1 then ".y)" else if n == 2 then ".z)" else ".w)")
+          c.kept.push_all(&list, if n == 0 then "(" else ", ")
+          c.kept.push_all(&list, to[0..length(to) - 2] else "")
+          c.kept.push(&list, '(')
+          c.kept.push_all(&list, source(&c, node))
+          c.kept.push_all(&list, if n == 0 then ".x)" else if n == 1 then ".y)" else if n == 2 then ".z)" else ".w)")
         }
-        list.write(")")
-        b.c = list.written() else ""
+        c.kept.push(&list, ')')
+        b.c = list.used()
         b.more(call.start, call.end, "\nsuggestion: {c}")
         return Checking.Found()
       }
@@ -628,19 +657,17 @@ export positional fn tuple_part(c: &Checking.Checking, node: u32, type: u32) -> 
   let names = c.first(parent)
   let count = c.count(node)
   if c.tree.node(names).end != c.tree.node(names).first + 2 * u64(count) + 1 { return Checking.Found() }
-  let list = stack(Texts.Writer)
-  // Each binding adds a keyword, a space, an equals sign with spaces, and a separator.
-  list.to = c.kept.zeros(sat(length(source(&c, parent)) + 8 * u64(count)))
+  let list = stack(Lists.List(u8))
   for k in 0..count {
     let word = c.word(names, wrap(2 * k + 1))
-    if k != 0 { list.write(" ") }
-    list.write(if c.kind(parent) == .Var and word != "_" then "var " else "let ")
-    list.write(word)
-    list.write(" = ")
-    list.write(source(&c, c.part(node, k)))
+    if k != 0 { c.kept.push(&list, ' ') }
+    c.kept.push_all(&list, if c.kind(parent) == .Var and word != "_" then "var " else "let ")
+    c.kept.push_all(&list, word)
+    c.kept.push_all(&list, " = ")
+    c.kept.push_all(&list, source(&c, c.part(node, k)))
   }
   let whole = Telling.span(&c.tree, parent)
-  b.c = list.written() else { return Checking.Found() }
+  b.c = list.used()
   b.more(whole.start, whole.end, "\nsuggestion: {c}")
   return Checking.Found()
 }
@@ -1418,7 +1445,12 @@ export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Ki
 }
 
 export positional fn untyped_decimal(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T039, "This decimal needs a type\nhelp: Give the argument a type.\nplaceholder: fixed64({})")
+  stop(
+    &c,
+    node,
+    .T039,
+    "This decimal needs a type\nhelp: Say it here or where the value goes.\nplaceholder: fixed64({})",
+  )
 }
 
 export positional fn fractional_argument(c: &Checking.Checking, node: u32, integer: bool) -> Checking.Found {
@@ -1550,8 +1582,23 @@ export positional fn no_cut(c: &Checking.Checking, node: u32) -> Checking.Found 
 export positional fn no_conversion(c: &Checking.Checking, node: u32, from: Kinds.Kind, to: Kinds.Kind) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
-  let words = "There is no conversion from `{a}` to `{b}`\nhelp: Use `floor` or `round` for a whole number.\nplaceholder: 0"
+  let words = if to == .bool
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Compare the number, as in `n != 0`.\nplaceholder: false"
+      else if from.is_float() and to.is_fixed()
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Work with the fixed-point number that this was before.\nplaceholder: 0"
+      else if from.is_float()
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Round it, as in `sat(floor(x))`.\nplaceholder: 0"
+      else "There is no conversion from `{a}` to `{b}`\nhelp: Use `floor` or `round` for a whole number.\nplaceholder: 0"
   c.told.book.tell(.T001, at.start, at.end, words, from.name(), to.name())
+}
+
+/// Tells `T001` for `bool(...)` of [inner], which nothing converts.
+export positional fn no_bool(c: &Checking.Checking, node: u32, inner: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let words = "Nothing is converted to a `bool`\nhelp: Compare the value, as in `{a} != 0`.\nplaceholder: false"
+  c.told.book.tell(.T001, at.start, at.end, words, source(&c, inner), "")
+  return Checking.Found()
 }
 
 export positional fn no_such_view(c: &Checking.Checking, node: u32, one: u32, two: u32) {
@@ -1829,34 +1876,31 @@ export positional fn elements(c: &Checking.Checking, node: u32, need: u32, given
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   b.number = need
-  let count = stack(Texts.Writer)
-  count.to = c.kept.zeros(20)
-  count.write_u64(given)
+  let count = c.kept.decimal(given)
   let unit = if bytes then "bytes" else "elements"
   let reason = if given == need and bytes then "Text supplies bytes, but this row needs a list in square brackets"
       else "This table needs {number} {a}, but the list supplies {b}"
-  b.tell(.T016, at.start, at.end, reason, unit, count.written() else "")
-  let list = stack(Texts.Writer)
-  // A byte and its separator take at most five characters. A repeated row may take the whole source list.
-  let room = max(length(source(&c, node)), 5)
-  list.to = c.kept.zeros(sat(room * 5))
-  // Even one digit per element needs a comma and a space between each pair and two brackets.
-  if u64(need) * 3 > length(list.to) { return }
+  b.tell(.T016, at.start, at.end, reason, unit, count)
+  let list = stack(Lists.List(u8))
+  // Nobody wants an edit that is much longer than what it replaces.
+  let most = sat(max(length(source(&c, node)), 5) * 5)
+  if u64(need) * 3 > most { return }
   let text = if bytes then c.tree.tokens.value(c.tree.node(node).first) else ""
   let first = c.first(node)
-  list.write("[")
+  c.kept.push(&list, '[')
   for n in 0..need {
-    if n > 0 { list.write(", ") }
+    if n > 0 { c.kept.push_all(&list, ", ") }
     if bytes {
-      list.write_u64(text[n] else 0)
+      c.kept.push_number(&list, text[n] else 0)
     } else if given == 0 or c.kind(first) == .For {
-      list.write("0")
+      c.kept.push(&list, '0')
     } else {
-      list.write(source(&c, c.part(node, min(n, sat(c.count(node) - 1)))))
+      c.kept.push_all(&list, source(&c, c.part(node, min(n, sat(c.count(node) - 1)))))
     }
   }
-  list.write("]")
-  b.c = list.written() else { return }
+  c.kept.push(&list, ']')
+  if list.count > most { return }
+  b.c = list.used()
   b.more(at.start, at.end, "\nplaceholder: {c}")
 }
 
@@ -1942,6 +1986,36 @@ export positional fn foreign_type(c: &Checking.Checking, node: u32) {
     .T012,
     "This type cannot cross the foreign calling convention\nhelp: Pass a number or a pointer.\nplaceholder: u64",
   )
+}
+
+/// Tells `T012` for the type [node] of what a foreign function gives, whose limits nothing proves.
+export positional fn foreign_range(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T012,
+    "Nothing proves that a foreign function keeps to a range\nhelp: Leave the range out, and check what the function gives.",
+  )
+}
+
+/// Tells `T012` for the argument [node], which stands where the foreign function names no parameter.
+export positional fn foreign_value(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T012,
+    "Only a whole or fixed-point number of up to 64 bits, a `bool` or an address can stand for `...`\nplaceholder: 0",
+  )
+}
+
+/// Tells `T001` for the `size` [node] of [of], which is [found] and lies nowhere.
+export positional fn unplaced(c: &Checking.Checking, node: u32, of: u32, found: Checking.Found) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, of)
+  let own = actual(&c, found)
+  let say = "`size` needs a type or what lies in memory\nhelp: `{a}` is the type of this value.\nsuggestion: {a}"
+  c.told.book.tell(.T001, at.start, at.end, say, own, "")
+  return Checking.Found()
 }
 
 export positional fn foreign_parameter(c: &Checking.Checking, node: u32, key: u32) {
@@ -2585,15 +2659,14 @@ export positional fn widen(c: &Checking.Checking, node: u32, from: Kinds.Kind, t
     return
   }
   let wide = if from.is_signed() and not to.is_signed() then signed_width(to) else to
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(sat(length(source(&c, node)) + length(wide.name()) + 2))
-  w.write(b.source[at.start..part.start] else "")
-  w.write(wide.name())
-  w.write("(")
-  w.write(source(&c, first))
-  w.write(")")
-  w.write(b.source[part.end..at.end] else "")
-  b.d = w.written() else { return }
+  b.d = c.kept.joined([
+    (b.source[at.start..part.start] else ""),
+    wide.name(),
+    "(",
+    source(&c, first),
+    ")",
+    (b.source[part.end..at.end] else "")
+  ])
   b.more(at.start, at.end, "\nhelp: Write `{d}` to widen the operand, or `{c}({})` if `{b}` is meant.")
   b.a = wide.name()
   b.c = source(&c, first)

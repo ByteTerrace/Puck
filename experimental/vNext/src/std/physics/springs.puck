@@ -1,6 +1,7 @@
 /// Damped springs track a changing target. Start at rest with equal position and target, zero drift and zero remainder.
 module Springs
 import Angles
+import Bits
 import Integers
 
 /// State of a damped spring of one, two or three lanes: `Spring(1)` holds single numbers.
@@ -23,8 +24,8 @@ const slowest: fixed64 = 0.01
 struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
 
 // The bits after the point of a `fixed64`, of a `unit64` and of a fraction in a `u64`.
-const raw_bits = 16
-const unit_bits = 62
+const raw_bits = Bits.fixed64_fraction
+const unit_bits = Bits.unit64_fraction
 const word = bits(u64)
 const spare_bits = word - unit_bits
 const full: u64 = 1 << (word - 1)  // 1 in the scale of 2^63, for what may be a whole 1

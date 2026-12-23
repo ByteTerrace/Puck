@@ -712,5 +712,5 @@ positional fn number(d: &Draft, label: u32) {
   wrap(given.count += 1)
   if given.count == 1 { return }
   room.push_all(&d.code.names, ".")
-  Edited.put_number(&room, &d.code.names, given.count)
+  room.push_number(&d.code.names, given.count)
 }

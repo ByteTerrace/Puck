@@ -72,10 +72,7 @@ const signs: [Sign] = [
 ]
 
 positional fn write_type(r: &Supplies.Supply, to: &Lists.List(u8), type: Pir.Type) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 64])
-  PirText.write_type(&w, type)
-  r.push_all(&to, w.written() else "")
+  r.push_all(&to, PirText.type_text(of = type, to = stack([u8; PirText.longest_type])))
 }
 
 /// Puts the formula of [steps] behind [to], which are in the order of the code, the last with the result. Its other
@@ -114,7 +111,7 @@ positional fn operand(
       formula(&r, &b, steps, at, &said, inner, &to)
       if one != step.results.at {
         r.push(&to, '.')
-        r.push(&to, '0' + wrap(u8(one - step.results.at)) % 10)
+        r.push_number(&to, sat(one - step.results.at))
       }
       return
     }
@@ -179,10 +176,7 @@ positional fn formula(
       r.push(&to, '#')
     } else {
       if step.number != 1 {
-        let w = stack(Texts.Writer)
-        w.to = stack([u8; 24])
-        w.write_u64(sat(u64(step.number)))
-        r.push_all(&to, w.written() else "")
+        r.push_number(&to, sat(u64(step.number)))
         r.push_all(&to, " * ")
       }
       operand(&r, &b, steps, second, &said, true, &to)
@@ -424,8 +418,7 @@ positional fn time(
   var made: u64? = none
   if w.open(by = &by, windows = true) {
     w.begin(title)
-    let told = stack(Texts.Writer)
-    told.to = stack([u8; 256])
+    let told = stack(Texts.Writer(to = stack([u8; 256])))
     if make(&w.merge, &b, steps, is_none) and w.make([title], &told) {
       let linked = if upper and w.is_two then &w.upper else &w.low
       let c = stack(Costs.Cost)
@@ -451,11 +444,8 @@ positional fn list(r: &Supplies.Supply, code: [u8], start: u32, end: u32, to: &L
   var at = start
   while at < end bound 65536 {
     let i = Instructions.read(code, at) else { return }
-    let w = stack(Texts.Writer)
-    w.to = stack([u8; 256])
-    Listing.write(w = &w, i = i, origin = start, name = "")
     r.push_all(&to, "    ")
-    r.push_all(&to, w.written() else "")
+    Listing.write(r = &r, to = &to, i = i, origin = start, name = "")
     r.push(&to, '\n')
     at = i.next
   }

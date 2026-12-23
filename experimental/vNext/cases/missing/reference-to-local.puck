@@ -9,7 +9,6 @@ fn f() -> u32 {
   // says T026 placeholder
   set(p = &p)
   var on = false
-  // says T026 placeholder
   flag(on = &on)
   return p.a
 }

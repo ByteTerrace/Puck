@@ -268,20 +268,14 @@ positional fn number_text(p: &Pens.Pen, number: [u8], kind: Kinds.Kind) {
   let bytes = stack([u8; 32])
   let count = min(length(number), 32)
   Views.copy(to = &bytes[0..count], from = number[0..count])
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 80])
-  Literals.write(w = &w, bits = load(u128, bytes[0..16]), kind = kind)
-  say(&p, w.written() else "")
+  say(&p, Literals.text(bits = load(u128, bytes[0..16]), kind = kind, to = stack([u8; Literals.longest_text])))
 }
 
 /// Writes the type [at] of [types] as an author would.
 export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth 40 bound Views.most {
   let of = types[at] else { return }
   let kind = Kinds.Kind(of.kind) else .none
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 20])
-  w.write_u64(of.count)
-  let count = w.written() else ""
+  let count = Texts.decimal(of.count, stack([u8; Texts.longest_number]))
   if let held = held_by(types, at) {
     type_text(&p, types, held)
     say(&p, "?")

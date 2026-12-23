@@ -18,6 +18,7 @@ import Clauses
 import Expressions
 import Handed
 import Kinds
+import Lists
 import Matches
 import Payloads
 import Pir
@@ -181,11 +182,7 @@ positional fn deadline(c: &Checking.Checking, up: [u32], script: u32, node: u32)
 
 // The name of the variable that holds when an `until` ends around whose body [nth] of such stand, with its own.
 positional fn deadline_of(c: &Checking.Checking, nth: u32) -> u32 {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(until_name) + 11)
-  line.write(until_name)
-  line.write_u64(nth)
-  return c.name(line.written() else "")
+  return c.name(c.kept.joined([until_name, c.kept.decimal(nth)]))
 }
 
 /// The name of the variable that holds when the `until` [node] of the script [own] ends, which says a time.
@@ -271,20 +268,20 @@ positional fn is_again(c: &Checking.Checking, up: [u32], script: u32, wait: u32,
 // What the member is called that keeps [one], beside those from [from] on.
 positional fn member(c: &Checking.Checking, one: Checking.Scoped, from: u32) -> u32 {
   let name = c.names.text(one.name)
-  let line = stack(Texts.Writer)
-  // There are fewer members than nodes.
-  line.to = c.kept.zeros(length(name) + 5 + (c.stays.count - min(from, c.stays.count)))
-  for byte in name { line.write([if byte == '\'' then '_' else byte]) }
+  let line = stack(Lists.List(u8))
+  for byte in name { c.kept.push(&line, if byte == '\'' then '_' else byte) }
   if one.sort == .end {
     let is_reached = c.tree.tokens.text(c.tree.node(ends_of(&c, one.node).a).end) == "..="
-    line.write(if is_reached then "_last" else "_end")
+    c.kept.push_all(&line, if is_reached then "_last" else "_end")
   }
   while any(for k in from..max(from, c.stays.count) {
-    c.text((c.stays.get(k) else Checking.Keep()).name) == (line.written() else "")
+    c.text((c.stays.get(k) else Checking.Keep()).name) == line.used()
   }) bound nowhere {
-    line.write("_")
+    // A room that has no more would leave the name as it is.
+    if c.kept.short { break }
+    c.kept.push(&line, '_')
   }
-  return c.run(line.written() else "")
+  return c.run(line.used())
 }
 
 // ---- What the state has for it
@@ -556,40 +553,26 @@ positional fn key(c: &Checking.Checking, own: Checking.Script, nth: u32) -> u32 
       if k <= nth { wrap(here += 1) }
     }
   }
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(words) + 32)
-  line.write(words)
-  line.write("_")
-  line.write_u64(here)
-  line.write("_of_")
-  line.write_u64(all)
-  return c.run(line.written() else "")
+  return c.run(c.kept.joined([words, "_", c.kept.decimal(here), "_of_", c.kept.decimal(all)]))
 }
 
 // What the `wait` [node] says, without its numbers. A long text ends with digits that stand for all of it.
 positional fn said(c: &Checking.Checking, node: u32) -> [u8] {
   let whole = c.tree.node(node)
-  let line = stack(Texts.Writer)
-  let first = c.tree.tokens.token(whole.first).start
-  let last = c.tree.tokens.token(wrap(whole.end - 1)).end
-  line.to = c.kept.zeros(u64(last - min(first, last)) + 8)
-  line.write(if asks(&c, node) then "until" else if Scripts.counts_seconds(&c, node) then "seconds" else "ticks")
+  let line = stack(Lists.List(u8))
+  let what = if asks(&c, node) then "until" else if Scripts.counts_seconds(&c, node) then "seconds" else "ticks"
+  c.kept.push_all(&line, what)
   for k in wrap(whole.first + 1)..max(wrap(whole.first + 1), whole.end) {
     let word = c.tree.tokens.text(k)
     if c.tree.tokens.token(k).kind != .Name or Scripts.is_unit(word) or word == "until" { continue }
-    line.write("_")
-    line.write(word)
+    c.kept.push(&line, '_')
+    c.kept.push_all(&line, word)
   }
-  let text = line.written() else ""
+  let text = line.used()
   if length(text) <= most_said { return text }
   let digest = stack([u8; Sha256.digest_bytes])
   Sha256.hash_software(data = text, out = digest)
-  let short = stack(Texts.Writer)
-  short.to = c.kept.zeros(most_said)
-  short.write(text[0..most_said - digits - 1])
-  short.write("_")
-  short.write_hex(digest[0..digits / 2])
-  return short.written() else ""
+  return c.kept.joined([text[0..most_said - digits - 1], "_", c.kept.hex(digest[0..digits / 2])])
 }
 
 // ---- What code does with it

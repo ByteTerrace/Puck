@@ -10,7 +10,7 @@ import Lineages
 import Payloads
 import Peopled
 import Pir
-import Reader
+import Readers
 import Types
 
 // The forms of an enum that are none of numbers alone (`spec/layout.md` §4).
@@ -54,7 +54,7 @@ positional fn opened(c: &Checking.Checking, l: &Layouts.Layout, text: [u8]) -> b
 // called like the field that holds it.
 positional fn type(c: &Checking.Checking, l: Layouts.Layout, nth: u32, known: [u32]) -> u32 {
   let one = l.types[nth] else { return 0 }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(l.text[one.from..] else "")
   if one.kind == .array {
     return c.entered(Types.Type(form = .array, of = known[one.of] else 0, count = one.count))
@@ -86,7 +86,7 @@ positional fn limited(c: &Checking.Checking, l: Layouts.Layout, of: Layouts.Type
 }
 
 positional fn record(c: &Checking.Checking, l: Layouts.Layout, one: Layouts.Type, known: [u32]) -> u32 {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(l.text[one.of..] else "")
   let parts: &[Types.Part] = c.kept.zeros(one.count)
   for k in 0..length(parts) {
@@ -108,7 +108,7 @@ positional fn record(c: &Checking.Checking, l: Layouts.Layout, one: Layouts.Type
 }
 
 positional fn choice(c: &Checking.Checking, l: Layouts.Layout, one: Layouts.Type, known: [u32]) -> u32 {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(l.text[one.from..] else "")
   let of = l.types[r.word()] else { return 0 }
   let form = r.word()
@@ -145,7 +145,7 @@ positional fn choice(c: &Checking.Checking, l: Layouts.Layout, one: Layouts.Type
 }
 
 // The names that something had before, as a run.
-positional fn names(c: &Checking.Checking, r: &Reader.Cursor) -> u32 {
+positional fn names(c: &Checking.Checking, r: &Readers.Reader) -> u32 {
   let all: &[[u8]] = c.kept.zeros(r.half())
   for k in 0..length(all) { all[k] = r.string() }
   return Lineages.listed(&c, all)

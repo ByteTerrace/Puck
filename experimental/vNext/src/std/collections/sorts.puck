@@ -2,6 +2,7 @@
 /// `u64` keys with parallel `u32` indices, and is the faster one where the rule is a number: insertion sort for nearly
 /// sorted input, rank sort for few keys, LSD radix sort for the rest.
 module Sorts
+import Multipliers
 
 // ---- By a rule
 
@@ -15,9 +16,6 @@ const tried: u64 = 64
 const ranks: u8 = 5
 // How many numbers [questions] sorts at most.
 const most_asked: u32 = 300
-// The largest prime below 2^32 divided by the golden ratio, whose products mix numbers in their high bits (Knuth, The
-// Art of Computer Programming 3, 6.4).
-const golden: u32 = 2654435761
 
 /// Puts the elements in the order of the rule [less], asking it at most n log2 n times (the logarithm rounded up) for n
 /// elements. Equal elements keep their order. The rule says whether the first of two elements comes before the second.
@@ -47,7 +45,7 @@ property(all: [u8x2]) {
 // A hand or a list of units on a screen, by a number that each has.
 workload(seed: u32) {
   let units = stack([u8x4; 32])
-  for i in 0..32 { units[i] = (wrap((seed ^ i) * golden) >> (bits(u32) - bits(u8)), i, 0, 0) }
+  for i in 0..32 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
   sort(items = units, less = (a, b) { a.x < b.x })
 }
 

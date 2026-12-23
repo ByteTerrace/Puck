@@ -15,10 +15,7 @@ struct Options { fix: bool json: bool each: bool say: bool }
 const most_rounds: u32 = 20
 
 positional fn count_of(number: u64, one: [u8], many: [u8]) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(number)
-  Shell.say(w.written() else "")
+  Shell.say_number(number)
   Shell.say(" ")
   Shell.say(if number == 1 then one else many)
 }
@@ -100,7 +97,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
       let from = s.sources.get(k) else { break }
       // A case says what is wrong with it, and keeps that.
       if not from.named or Cases.speaks(from.text) { continue }
-      let now = m.room.copied(Messages.applied(&m, &s, k, false))
+      let now = m.room.copy(Messages.applied(&m, &s, k, false))
       if now == from.text { continue }
       let path = m.whole(from.path)
       if not m.write(path, now, false) {

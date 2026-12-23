@@ -117,8 +117,7 @@ fn follows(m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
 
 // Ensures every object listed in m for this platform is present, verified, and matches its declared byte size.
 fn closure(m: &Release.Manifest) -> Release.Refusal {
-  let r = stack(Texts.Cursor)
-  r.rest = m.listed
+  let r = stack(Texts.Cursor(rest = m.listed))
   let name = stack([u8; 32])
   let got = stack(Texts.Cursor)
   while true bound 1048576 {

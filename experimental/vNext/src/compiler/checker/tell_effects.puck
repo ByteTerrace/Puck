@@ -27,7 +27,8 @@ export positional fn state(c: &Checking.Checking, node: u32) {
   b.more(type.start, type.end, "\nplaceholder: fixed64")
 }
 
-export positional fn simulation(c: &Checking.Checking, index: u32) {
+/// Tells that no simulation runs the function [index], where it makes the call [site] or does so by itself.
+export positional fn simulation(c: &Checking.Checking, index: u32, site: u32) {
   let own = c.functions.get(index) else { return }
   if not c.final_fault(own.node) { return }
   for part in own.node..max(own.node, c.tree.node(own.node).next) {
@@ -35,6 +36,19 @@ export positional fn simulation(c: &Checking.Checking, index: u32) {
     let at = Telling.span(&c.tree, c.part(part, 1))
     let words = "The simulation runs no loop without a bound\nhelp: Name the most turns that the loop can take.\nplaceholder: bound 64"
     c.told.book.tell(.E002, at.start, at.end, words, "", "")
+    return
+  }
+  if site != nowhere {
+    let at = Telling.span(&c.tree, c.first(site))
+    let say = "The simulation cannot call `{}`\nnote: What it does depends on the machine: it reads an address, calls the system or counts with floating-point numbers."
+    c.told.book.tell(
+      if u8(own.effect) & ~u8(Pir.Effect.present) != 0 then .E002 else .E001,
+      at.start,
+      at.end,
+      say,
+      "",
+      "",
+    )
     return
   }
   let at = Telling.span(&c.tree, own.node)

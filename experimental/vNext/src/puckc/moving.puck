@@ -9,6 +9,7 @@ import Pir
 import Refactors
 import Shell
 import Symbols
+import Texts
 import Usage
 
 const nowhere: u32 = Pir.nowhere
@@ -26,7 +27,7 @@ export positional fn move(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let text = words[names].text
     let is_path = text == "--and"
         or any(for c in text { c == '/' or c == '\\' })
-        or Shell.ends_with(text, ".puck")
+        or Texts.ends_with(text = text, end = ".puck")
         or Shell.is_folder(text)
     if is_path { break }
     names += 1

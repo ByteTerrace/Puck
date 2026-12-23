@@ -313,8 +313,7 @@ positional fn only(s: &Session, source: u32, node: u32) -> u64 {
     at = tree.node(at).next
   }
   if others == 0 { return from.file }
-  let text: &[u8] = s.room.zeros(length(from.text))
-  Views.copy(to = &text, from = from.text)
+  let text = s.room.copy(from.text)
   at = 1
   while at < end bound nowhere {
     let one = tree.node(at)
@@ -345,6 +344,26 @@ positional fn item_around(tree: &Grammar.Tree, at: u32) -> Grammar.Span {
     id = wrap(id + 1)
   }
   return Grammar.Span(0, 0)
+}
+
+// Whether the byte [at] of [file] stands in an item that cannot be read as it is written.
+positional fn is_unread(file: &Files.File, at: u32) -> bool {
+  let around = item_around(&file.tree, at)
+  return any(for one in file.mistakes { one.start >= around.start and one.start <= around.end })
+}
+
+// Whether [word] stands in an item of [file] that cannot be read, which may declare it.
+positional fn may_declare(file: &Files.File, word: [u8]) -> bool {
+  let name = if (word[0] else 0) == '&' then (word[1..] else "") else word
+  for one in file.mistakes {
+    let around = item_around(&file.tree, one.start)
+    if any(for k in 0..sat(u32(length(file.tree.tokens.places))) where file.tree.tokens.token(k).start >= around.start {
+      file.tree.tokens.token(k).end <= around.end and file.tree.tokens.text(k) == name
+    }) {
+      return true
+    }
+  }
+  return false
 }
 
 // Tells a mistake of its own in the bytes [start]..[end] of [source], as [Said.tell] takes it.
@@ -622,10 +641,9 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   Merged.begin(&g, "lent")
   let all = stack(Lists.List(u32))
   let roots = stack(Lists.List(u32))
-  let r = stack(Texts.Cursor)
-  r.rest = names
-  while length(r.rest) > 0 bound nowhere {
-    let line = r.read_until('\n') else { break }
+  let r = stack(Texts.Cursor(rest = names))
+  while r.rest != "" bound nowhere {
+    let line = r.read_part('\n')
     s.room.push(&roots, Merged.symbol_in(&g.room, &g.to, line))
     let dot = first_position(for it in line where it == '.') else { continue }
     s.reach(&all, line[0..dot])
@@ -637,7 +655,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   }
   let m = &g.to
   Merged.keep(&c.room, &m, roots.used(), true)
-  let written = c.room.copied(m.functions.used())
+  let written = c.room.copy(m.functions.used())
   Supplied.run(&c, &s.made, &m)
   // Those that take functions were emptied. The checker hands these over itself, so it gets them as they were, and
   // nothing where a type is open too.
@@ -648,11 +666,9 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   for one in written { if one.takes.count > 0 and not has_open_type(&m, one) { c.room.push(&own, one) } }
   m.functions = own
   Merged.keep(&c.room, &m, roots.used(), true)
-  let told = stack(Texts.Writer)
-  let rows = u64(m.steps.count) + m.operands.count + m.values.count + m.functions.count + m.data.count
-  told.to = s.room.zeros(65536 + 256 * rows)
-  PirText.write(w = &told, of = &m)
-  return told.written() else ""
+  let text = stack(Lists.List(u8))
+  if not PirText.write(to = &text, of = &m, from = &s.room.from) { s.room.mark_short() }
+  return text.used()
 }
 
 positional fn has_open_type(m: &Pir.Module, f: Pir.Function) -> bool {
@@ -766,26 +782,23 @@ positional fn put_stop(s: &Session, at: u32, made: &Checker.Checked) {
   let one = s.parts.get(at) else { return }
   let from = s.sources.get(one.source) else { return }
   let c = &made.checking
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 1024])
-  line.write(from.path)
-  line.write(":")
+  s.room.push_all(&s.stops, from.path)
+  s.room.push(&s.stops, ':')
   var row: u64 = 1
   let above = from.text[0..made.at] else ""
   for b in above { if b == '\n' { sat(row += 1) } }
-  line.write_u64(row)
-  line.write("  ")
-  line.write(one.name)
+  s.room.push_number(&s.stops, row)
+  s.room.push_all(&s.stops, "  ")
+  s.room.push_all(&s.stops, one.name)
   var name: [u8] = ""
   if let first = c.stops.get(0) { name = c.names.text(first.name) }
   if name != "" {
-    line.write(".")
-    line.write(name)
+    s.room.push(&s.stops, '.')
+    s.room.push_all(&s.stops, name)
   }
-  line.write("  ")
-  line.write(made.why)
-  line.write("\n")
-  s.room.push_all(&s.stops, line.written() else "")
+  s.room.push_all(&s.stops, "  ")
+  s.room.push_all(&s.stops, made.why)
+  s.room.push(&s.stops, '\n')
 }
 
 // Checks the module or interface at [at], whose imports are checked.
@@ -810,10 +823,19 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   let book = &made.checking.told.book
   let is_wrong = book.mistakes.count > 0
       and any(for x in book.mistakes.used() { x.code != .E018 and x.code != .T043 and x.code != .X005 })
-  tell(&s, one.source, book.mistakes.used(), book.edits.used(), book.words.used())
+  let from = s.sources.get(one.source) else Source()
+  for k in 0..book.mistakes.count {
+    let x = book.mistakes.get(k) else { break }
+    // What is wrong beside a mistake of the grammar often only follows from that.
+    // What the checker cannot work out and an owner of an input that is missing are told only where nothing else is.
+    if one.is_broken and (x.code == .N004 or x.code == .R013) { continue }
+    if one.is_broken and is_unread(&file_at(from.file)[0], x.start) { continue }
+    if one.is_broken and may_declare(&file_at(from.file)[0], from.text[x.start..x.end] else "") { continue }
+    tell(&s, one.source, stack([x]), book.edits.used(), book.words.used())
+  }
   if is_wrong { return true }
   if made.why != "" or made.checking.stops.count > 0 {
-    if not cut { put_stop(&s, at, &made) }
+    if not cut and not one.is_broken { put_stop(&s, at, &made) }
     return true
   }
   one.shown = made.interface.used()

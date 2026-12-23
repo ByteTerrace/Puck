@@ -13,6 +13,7 @@ import Sessions
 import Shell
 import Spans
 import Symbols
+import Texts
 import Tried
 import Views
 import Workspace
@@ -62,26 +63,10 @@ export positional fn say(first: [u8], second: [u8], third: [u8]) {
   Shell.say("\n")
 }
 
-/// The number [number] as a text that stays.
-export positional fn number(w: &Work, number: u64) -> [u8] {
-  let made = stack(Lists.List(u8))
-  let digits = stack([u8; 20])
-  var left = number
-  var at: u32 = 20
-  while at > 0 bound 20 {
-    at -= 1
-    digits[at] = '0' + u8(left % 10)
-    left /= 10
-    if left == 0 { break }
-  }
-  w.table.room.push_all(&made, digits[at..])
-  return made.used()
-}
-
 /// Where the byte [at] of the page [of] stands, as `path:line`.
 export positional fn line(w: &Work, of: u32, at: u32) -> [u8] {
   let from = w.table.sources.get(page(&w, of).source) else Symbols.Source()
-  return w.table.room.joined([from.path, ":", number(&w, Excerpts.position(from.text, at).line)])
+  return w.table.room.joined([from.path, ":", w.table.room.decimal(Excerpts.position(from.text, at).line)])
 }
 
 /// Notes that the author should look at the byte [at] of the page [of], and why.
@@ -99,7 +84,7 @@ export positional fn text_of(w: &Work, n: &Symbols.Name) -> [u8] {
 }
 
 positional fn ends(text: [u8], asked: [u8]) -> bool {
-  if length(asked) > length(text) or not Shell.ends_with(text, asked) { return false }
+  if length(asked) > length(text) or not Texts.ends_with(text = text, end = asked) { return false }
   let before = length(text) - length(asked)
   return before == 0 or text[before - 1] == '.'
 }

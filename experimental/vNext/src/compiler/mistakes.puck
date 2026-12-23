@@ -7,7 +7,6 @@ import Lists
 import Pir
 import Supplies
 import Texts
-import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -168,13 +167,15 @@ positional fn put_near(room: &Supplies.Supply, l: &Listing, to: &Lists.List(Mist
 }
 
 // [number] with at least [places] digits between [front] and [end].
-positional fn numbered(room: &Supplies.Supply, front: [u8], number: u64, places: u32, end: [u8]) -> [u8] {
-  let digits = stack(Texts.Writer)
-  digits.to = stack([u8; 24])
-  digits.write_u64(number)
-  let own = digits.written() else ""
-  let zeros = "00000000000000000000"
-  return room.joined([front, (zeros[0..sat(places - length(own))] else ""), own, end])
+positional fn numbered(
+  room: &Supplies.Supply,
+  front: [u8],
+  number: u64,
+  places: u32 in 1..=Texts.longest_number - 1,
+  end: [u8],
+) -> [u8] {
+  let digits = stack([u8; Texts.longest_number])
+  return room.joined([front, Texts.padded(number, places, digits), end])
 }
 
 // The part of the loop [node] that is its limit, which says how often it may turn: one more or less changes nothing.

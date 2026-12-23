@@ -1,0 +1,29 @@
+// A trial turn of a loop leaves nothing behind: the block of an `else` is looked at in the real one too.
+module Doors
+struct Time { x: u32 = 0 }
+struct Row { op: u64 = 0 longest: Time = Time() }
+positional fn find(i: u64) -> Time? { if i == 3 { return none } return Time(x = 5) }
+positional fn fill(rows: &[Row], lines: [u32]) -> u32 {
+  var line: u32 = 0
+  for k in 0..length(rows) {
+    let row = &rows[k]
+    let said = lines[k] else 0
+    if said != 0 { line = said }
+    row.longest = find(row.op) else {  // says A011 "can fall through"
+      line = 4
+    }
+  }
+  return line
+}
+positional fn count(rows: &[Row], lines: [u32]) -> u32 {
+  var line: u32 = 0
+  for k in 0..length(rows) {
+    let said = lines[k] else 0
+    if said != 0 { line = said }
+    let one = find(rows[k].op) else {
+      return true  // says T001 "needs `u32`"
+    }
+    line = one.x
+  }
+  return line
+}

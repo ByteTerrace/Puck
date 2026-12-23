@@ -64,12 +64,12 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   }
   if failed > 0 or done == 0 {
     if wanted.count > 1 {
-      Refactors.say("No files changed: ", w.number(failed), " names were not found or not clear")
+      Refactors.say("No files changed: ", w.table.room.decimal(failed), " names were not found or not clear")
     }
     return if failed > 0 then 1 else 0
   }
   let first = todo.get(0) else Wish()
-  let what = if wanted.count > 1 then w.table.room.joined([w.number(done), " names"])
+  let what = if wanted.count > 1 then w.table.room.joined([w.table.room.decimal(done), " names"])
       else w.table.room.joined([name_of(&w, first), " -> ", first.now])
   let asks = todo.count
   var next: u32 = 0
@@ -108,27 +108,19 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
 
 // Reads a list of names, each with its new one behind it in the line.
 positional fn list_wanted(w: &Refactors.Work, text: [u8], to: &Lists.List(Asked)) {
-  let lines = stack(Texts.Cursor)
-  lines.rest = text
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_until('\n') else { break }
-    let words = stack(Lists.List(Shell.Path))
-    var from: u64 = 0
-    for k in 0..wrap(u32(length(line)) + 1) {
-      let c = line[k] else ' '
-      if c != ' ' and c != '\r' and c != '#' { continue }
-      let word = line[from..k] else ""
-      from = u64(k) + 1
-      if word != "" { w.table.room.push(&words, Shell.Path(text = word)) }
-      if c == '#' { break }
-    }
-    if words.count == 0 { continue }
-    if words.count != 2 {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    let rest = stack(Texts.Cursor(rest = line))
+    rest.rest = Texts.trimmed(rest.read_part('#'))
+    if rest.rest == "" { continue }
+    let name = rest.read_part(' ')
+    let now = Texts.trimmed(rest.rest)
+    if now == "" or any(for c in now where c == ' ') {
       Refactors.say("`", line, "` is not a name and its new name")
       continue
     }
-    let name = (words.get(0) else Shell.Path()).text
-    w.table.room.push(&to, Asked(name = name, now = (words.get(1) else Shell.Path()).text))
+    w.table.room.push(&to, Asked(name = name, now = now))
   }
 }
 
@@ -161,7 +153,7 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
     second = k
   }
   let file = asked[0..first]
-  if first >= second or not Shell.ends_with(file, ".puck") { return Spot() }
+  if first >= second or not Texts.ends_with(text = file, end = ".puck") { return Spot() }
   let line = Texts.parse_u64(text = asked[first + 1..second]) else 0
   let column = Texts.parse_u64(text = asked[second + 1..] else "") else 0
   let path: &[u8] = w.table.room.zeros(length(file))
@@ -171,7 +163,7 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
   }
   for k in 0..w.table.pages.count {
     let source = w.table.sources.get(page(&w, k).source) else { continue }
-    if not Shell.ends_with(source.path, path) { continue }
+    if not Texts.ends_with(text = source.path, end = path) { continue }
     let tree = &w.tree(k)[0].tree
     let node = tree.node(page(&w, k).node)
     for i in node.first..max(node.first, node.end) {
@@ -663,14 +655,15 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   }
   for page in pages.used() {
     let text = m.read(page.text) else { continue }
-    let lines = stack(Texts.Cursor)
-    lines.rest = text
+    let lines = stack(Texts.Cursor(rest = text))
     var line: u32 = 0
-    while length(lines.rest) > 0 bound greatest(u32) {
-      let own = lines.read_until('\n') else { break }
+    while lines.rest != "" bound greatest(u32) {
+      let own = lines.read_part('\n')
       sat(line += 1)
       let is_one = any(for one in all { is_named(&w, own, one) })
-      if is_one { Refactors.say("  look at ", m.shown(page.text), w.table.room.joined([":", w.number(line)])) }
+      if is_one {
+        Refactors.say("  look at ", m.shown(page.text), w.table.room.joined([":", w.table.room.decimal(line)]))
+      }
     }
   }
 }

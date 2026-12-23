@@ -5,19 +5,36 @@ import Integers
 // ---- small trial divisors
 
 // The odd primes below 61. Using Granlund-Montgomery multiplicative inverses (1994), d divides n iff
-// (n * inv(d)) <= floor((2^64 - 1) / d), avoiding division.
-const small: [u64] = [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59]
-const many: u32 = length(small)
+// (n * inv(d)) <= floor((2^64 - 1) / d), avoiding division. How many there are is a choice.
+const many: u32 = 16
+const small: [u64; many] = [for i in 0..many { odd_prime(index = i) }]
 const inverses: [u64; many] = [for i in 0..many { Integers.inverse_mod_power_of_two(n = small[i]) }]
 const quotients: [u64; many] = [for i in 0..many { greatest(u64) / small[i] }]
 // An odd n > 1 below 61^2 is prime if none of the tabulated primes divides it.
-const first_left: u64 = 61
+const first_left: u64 = odd_prime(index = many)
 
-// The greatest prime below 2^64.
-const greatest_prime: u64 = greatest(u64) - 58
+/// The greatest prime below 2^64.
+export const greatest_prime: u64 = {
+  let prime = previous_prime(n = greatest(u64)) else 0
+  prime
+}
 
 // The tests try numbers of so many bits by division. The least divisor of one that is not prime has at most half as many.
 const tried_bits = 16
+
+// Returns odd prime [index], from 3 on, by trial division. It makes the table that the functions below begin with.
+fn odd_prime(index: u32 in 0..=many) -> u64 {
+  var left = index
+  for i in 1..=u32(1 << 8) {
+    let n: u64 = 2 * i + 1
+    if any(for k in 1..i where (2 * k + 1) * (2 * k + 1) <= n and n % (2 * k + 1) == 0) { continue }
+    if left == 0 { return n }
+    left -= 1
+  }
+  return 0
+}
+
+example { small[0] == 3 and small[many - 1] == 59 and first_left == 61 and greatest_prime == greatest(u64) - 58 }
 
 // Returns the smallest odd prime <= 59 dividing n, or none.
 fn small_divisor(n: u64) -> u64? {

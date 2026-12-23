@@ -7,7 +7,7 @@ import Cas
 import Map
 import Plan
 import Pkm
-import Reader
+import Readers
 import Cpu
 import Boots
 import Bytes
@@ -136,7 +136,7 @@ export fn prepare_calls() -> bool {
 export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   let refused = Map.map(file = file, plan = &plan, out = out)
   if refused != .unverified { return refused }
-  let codes = stack(Reader.Cursor)
+  let codes = stack(Readers.Reader)
   codes.rest = plan.code
   let code = stack(Plan.Code)
   let bytes = stack(Texts.Cursor)
@@ -533,13 +533,12 @@ fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
   if Faults.run_tick(thread = Os.thread_id(), target = target, context = context, out = &ended) { return 0 }
   let place = stack(Map.Place)
   if not Map.find(mapping = ptr(plan), at = ended.instruction, to = &place) { Os.end_by_fault(call = address(ended)) }
-  let w = stack(Texts.Writer)
-  w.to = view_from_pointer(&[u8], text, fault_text_most)
+  let w = stack(Texts.Writer(to = view_from_pointer(&[u8], text, fault_text_most)))
   Faults.describe(w = &w, fault = &ended)
   // The name of the image and the offset lead to the source line of an exception. The text of a `fault` names its place.
   if ended.cause != .program {
     w.write(", at byte ")
-    w.write_u64(place.offset)
+    w.write_number(place.offset)
     w.write(" of image ")
     w.write_hex(place.image)
   }
