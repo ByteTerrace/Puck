@@ -201,13 +201,13 @@ example {
   c.filled = length(wire) - 6
   c.response() == none
   c.filled = length(wire)
-  (c.response() else Code.ended) == .got
+  (c.response() else .ended) == .got
   c.at == length(wire) - 5 and c.length == 5
   c.buffer[0] = 'X'
-  (c.response() else Code.ended) == .no_status
+  (c.response() else .ended) == .no_status
   c.filled = 8192
   Views.clear(of = c.buffer)
-  (c.response() else Code.ended) == .long_head
+  (c.response() else .ended) == .long_head
 }
 
 // Returns up to most unread bytes (valid until the next call), or none on EOF/error.
