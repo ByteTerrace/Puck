@@ -137,7 +137,7 @@ export positional fn extreme(
     want.exact,
     node,
   )
-  if want.exact {
+  if want.exact and paired.a.kind.is_integer() and paired.b.kind.is_integer() {
     let kind = Numbers.meeting(&c, paired.a, paired.b, want)
     if kind == .none { return TellMath.together(&c, node) }
     paired = Operators.beside(&c, paired.a, paired.b, kind)

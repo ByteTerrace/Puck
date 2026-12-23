@@ -593,7 +593,9 @@ positional fn by_fraction(
   let one = 1i256 << 64
   let least_one = min(range.low, 0)
   let span = sat(range.high - least_one)
-  if step.over >= step.under or span >= one or step.under > one or step.over < 1 { return none_of }
+  // Subtracting the low end below must leave exactly the distance from it in one word. A short
+  // interval can still lie entirely below -2^64, where clamping its origin would change the quotient.
+  if least_one < -one or step.over >= step.under or span >= one or step.under > one or step.over < 1 { return none_of }
   let over = clamp(step.over, 1, one)
   let under = clamp(step.under, 1, one)
   let high = clamp(range.high, -one, one)
