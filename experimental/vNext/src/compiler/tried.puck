@@ -2,7 +2,9 @@
 /// those that [Drawn] makes. An input for which a block fails is made smaller, and the message shows what is left.
 ///
 /// The blocks run in the interpreter, which stops where a claim of the checker does not hold, a loop does not end or
-/// memory is not there. Machine code would only fail in some of these cases, and not say why.
+/// memory is not there. Machine code would only fail in some of these cases, and not say why. Each input for which a
+/// block holds there is then tried with the machine code that ships ([TrialCode]), for each instruction set that this
+/// processor runs. What the two do not agree on is a fault of the compiler, and the message says so.
 module Tried
 import Checking
 import Drawn
@@ -12,8 +14,10 @@ import Interpreter
 import Kinds
 import Lists
 import Merged
+import Pages
 import Pir
 import Texts
+import TrialCode
 
 const nowhere: u32 = Pir.nowhere
 const base: u64 = 4096
@@ -23,6 +27,11 @@ const most_of_block: u64 = 1 << 25
 const most_smaller: u64 = 20000000
 // How many inputs there may be at most for all of them to be tried, if these are quick.
 const most_whole: u64 = 1 << 22
+// The same for machine code alone, where all inputs together would not take the interpreter more than so many steps. A
+// call costs as much as [step_of_call] of them.
+const most_run: u64 = 1 << 23
+const most_run_steps: u64 = 1 << 27
+const step_of_call: u64 = 16
 // Where a report says these ([Reports]).
 const type_at: u64 = 4
 const left_at: u64 = 32
@@ -36,6 +45,8 @@ export struct Told {
   properties: u32
   whole: u32       /// For how many of the properties all inputs were tried.
   inputs: u64      /// On how many inputs the properties were tried.
+  coded: u32       /// How many of the blocks ran as machine code too.
+  upper: bool      /// Whether that was also the code for the upper target.
 }
 
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
@@ -52,35 +63,105 @@ struct Trial {
   tired: bool
   line: u32
   stop: Interpreter.Stop
+  // The block as machine code: its number in [TrialCode], from 1, or 0 where there is none.
+  nth: u32
 }
 
 /// Tries all blocks of [c]. [m] is its code with that of all it calls, without anything left open. [room] is for the
-/// work, and keeps what [failures] shows.
+/// work, and keeps what [failures] shows. [host] runs machine code, if it can, which is made in [code]. Returns `false`
+/// if the system gives no memory.
 export positional fn run(
   c: &Checking.Checking,
   m: &Pir.Module,
   room: &Edited.Room,
+  host: TrialCode.Host,
+  code: &TrialCode.Code,
+  by: &Pages.System,
   failures: &Lists.List(Failure),
   told: &Told,
-) {
+) -> bool {
   let rows = Merged.by_symbol(&room, &m)
   let t = stack(Trial)
   t.run.module = m
   t.run.base = base
   t.run.weight = 1
-  if not t.run.open(from = &room.arena.source) { return }
-  for test in c.tests.used() {
-    if test.sort != .example and test.sort != .property { continue }
-    let own = c.functions.get(test.function) else { continue }
-    if own.is_unsaid { continue }
-    let name = Pir.find(of = &m, name = c.names.text(own.name)) else { continue }
-    let row = rows[name] else 0
+  if not t.run.open(from = &room.arena.source) { return false }
+  let nths: &[u32] = room.zeros(c.tests.count)
+  let has_host = TrialCode.is_there(host)
+  if has_host {
+    if not code.open(host = host, by = &by) { return false }
+    if not make_code(&c, &m, &room, rows, &code, &nths, &failures) {
+      code.close()
+      return true
+    }
+  }
+  for k in 0..c.tests.count {
+    let test = c.tests.items[k] else { break }
+    let row = row_of(&c, &m, rows, test)
     if row == 0 { continue }
     let named = numbers(&m, &room, rows, row - 1)
     let i = stack(Drawn.Inputs)
     Drawn.list(&c, &i, &room, test.function, named)
-    try_block(&c, &m, &room, &t, &i, test, row - 1, &failures, &told)
+    t.nth = nths[k] else 0
+    if has_code(&t, &code, 0) {
+      sat(told.coded += 1)
+      if host.upper { told.upper = true }
+    }
+    try_block(&c, &m, &room, &t, &code, &i, test, row - 1, &failures, &told)
   }
+  if has_host { code.close() }
+  return true
+}
+
+// The place of the function of [test] in [m], from 1, or 0 where there is nothing to try.
+positional fn row_of(c: &Checking.Checking, m: &Pir.Module, rows: &[u32], test: Checking.Test) -> u32 {
+  if test.sort != .example and test.sort != .property { return 0 }
+  let own = c.functions.get(test.function) else { return 0 }
+  if own.is_unsaid { return 0 }
+  let name = Pir.find(of = &m, name = c.names.text(own.name)) else { return 0 }
+  return rows[name] else 0
+}
+
+// Makes the machine code of all blocks. Those that have some get their number, from 1, in [nths]. Returns `false` with a
+// message in [failures] if there should be code and is none.
+positional fn make_code(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Edited.Room,
+  rows: &[u32],
+  code: &TrialCode.Code,
+  nths: &[u32],
+  failures: &Lists.List(Failure),
+) -> bool {
+  code.begin(&m)
+  if not code.is_whole() { return true }
+  var first = nowhere
+  for k in 0..c.tests.count {
+    let test = c.tests.items[k] else { break }
+    if row_of(&c, &m, rows, test) == 0 { continue }
+    let own = c.functions.get(test.function) else { break }
+    let i = stack(Drawn.Inputs)
+    Drawn.list(&c, &i, &room, test.function, [])
+    nths[k] = wrap(code.put(c.names.text(own.name), i.leaves.used()) + 1) else { break }
+    if first == nowhere { first = k }
+  }
+  let test = c.tests.get(first) else { return true }
+  let why = stack(Texts.Writer)
+  why.to = room.zeros(1024)
+  if code.make(&why) { return true }
+  let w = stack(Texts.Writer)
+  w.to = room.zeros(2048)
+  w.write("`puckc` cannot make the machine code of the blocks of this module: ")
+  w.write(why.written() else "")
+  w.write(".")
+  let row = c.tree.node(test.node)
+  let end = c.tree.tokens.token(wrap(row.end - 1)).end
+  let is_property = test.sort == .property
+  room.push(
+    &failures,
+    Failure(is_property = is_property, start = c.start(test.node), end = end, note = w.written() else ""),
+  )
+  return false
 }
 
 // The whole numbers in the code of the function [first] and of all that it calls.
@@ -171,11 +252,77 @@ positional fn read(memory: [u8], at: u32, bytes: u32) -> u128 {
   return made
 }
 
+// Calls the machine code in [image] of the block, and says whether it fails.
+positional fn code_fails(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, now: &Drawn.Input, image: u32) -> bool {
+  let frame = &code.frame
+  Drawn.write(&i, &now, &frame)
+  return runs_wrong(&t, &code, image)
+}
+
+// The same for the input that lies in the frame.
+positional fn runs_wrong(t: &Trial, code: &TrialCode.Code, image: u32) -> bool {
+  code.run(image, sat(t.nth - 1))
+  return code.ended.line != 0 or code.ended.way != .returned
+}
+
+positional fn has_code(t: &Trial, code: &TrialCode.Code, image: u32) -> bool {
+  return t.nth != 0 and code.runs(image, sat(t.nth - 1))
+}
+
+// The first image whose code fails for [now], or [nowhere].
+positional fn wrong_code(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, now: &Drawn.Input) -> u32 {
+  for image in 0..code.images.count {
+    if has_code(&t, &code, image) and code_fails(&t, &code, &i, &now, image) { return image }
+  }
+  return nowhere
+}
+
+// Whether [now] shows what went wrong: that the block fails in the interpreter, or in [image] and not there.
+positional fn shows(
+  room: &Edited.Room,
+  t: &Trial,
+  code: &TrialCode.Code,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  f: u32,
+  image: u32,
+) -> bool {
+  let fails = t.fails_with(&room, &i, &now, f)
+  if image == nowhere { return fails }
+  return not fails and code_fails(&t, &code, &i, &now, image)
+}
+
+// Tries the machine code in [image] on all inputs that there are. Returns the place of the first for which it fails,
+// which [now] has then, or [all].
+positional fn run_all(
+  t: &Trial,
+  code: &TrialCode.Code,
+  room: &Edited.Room,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  image: u32,
+  all: u64 in 0..=most_run,
+) -> u64 {
+  if not has_code(&t, &code, image) { return all }
+  Drawn.nth(&i, &room, 0, &now)
+  let frame = &code.frame
+  Drawn.write(&i, &now, &frame)
+  for place in 0..all {
+    if runs_wrong(&t, &code, image) {
+      Drawn.nth(&i, &room, place, &now)
+      return place
+    }
+    Drawn.turn(&i, place, &frame)
+  }
+  return all
+}
+
 positional fn try_block(
   c: &Checking.Checking,
   m: &Pir.Module,
   room: &Edited.Room,
   t: &Trial,
+  code: &TrialCode.Code,
   i: &Drawn.Inputs,
   test: Checking.Test,
   f: u32,
@@ -185,10 +332,13 @@ positional fn try_block(
   let frame: &[u8] = room.zeros(i.bytes)
   t.run.memory = &frame
   t.spent = 0
+  if t.nth != 0 { code.take_frame(i.bytes) }
   let now = stack(Drawn.Input)
   if i.items.count == 0 {
     sat(told.examples += 1)
-    if t.fails_with(&room, &i, &now, f) { tell(&c, &m, &room, &t, &i, &now, test, f, &failures) }
+    let failed = t.fails_with(&room, &i, &now, f)
+    let image = if failed then nowhere else wrong_code(&t, &code, &i, &now)
+    if failed or image != nowhere { tell(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures) }
     return
   }
   // All inputs where they are few, or quick by what the first ones take. That counts steps, so every machine tries the
@@ -203,29 +353,57 @@ positional fn try_block(
   var tried: u64 = 0
   var place: u64 = 0
   var failed = false
+  var image = nowhere
+  // How many inputs the interpreter tried. The machine code goes on where that would take too long.
+  var ran: u64 = 0
   while place < count bound greatest(u32) {
     if is_whole { Drawn.nth(&i, &room, place, &now) } else { Drawn.input(&i, &room, place, &now) }
-    failed = t.fails_with(&room, &i, &now, f)
     sat(tried += 1)
-    if failed or t.spent > most_of_block { break }
+    if t.spent <= most_of_block {
+      failed = t.fails_with(&room, &i, &now, f)
+      sat(ran += 1)
+      if failed { break }
+    }
+    image = wrong_code(&t, &code, &i, &now)
+    if image != nowhere { break }
     sat(place += 1)
+    if t.spent > most_of_block and (t.nth == 0 or is_whole) { break }
     if not is_whole and place == 4 and all != 0 and sat(all * (t.spent / 4)) <= most_of_block / 4 {
       is_whole = true
       count = all
       place = 0
+      tried = 0
+    }
+  }
+  var is_all = is_whole and tried >= count
+  if not failed and image == nowhere and not is_all and t.nth != 0 {
+    let most = Drawn.whole(&i, most_run)
+    let each = sat(t.spent / max(ran, 1) + step_of_call)
+    if most != 0 and sat(most * each) <= most_run_steps {
+      for k in 0..code.images.count {
+        if run_all(&t, &code, &room, &i, &now, k, min(most, most_run)) >= most { continue }
+        // The interpreter has not seen this one.
+        image = k
+        failed = t.fails_with(&room, &i, &now, f)
+        break
+      }
+      tried = most
+      is_all = true
     }
   }
   sat(told.properties += 1)
   sat(told.inputs += tried)
-  if is_whole and tried >= count { sat(told.whole += 1) }
-  if not failed { return }
-  // A smaller one that fails too says more.
+  if is_all { sat(told.whole += 1) }
+  if failed { image = nowhere }
+  if not failed and image == nowhere { return }
+  // A smaller one that fails too says more. One without an end takes too long to look for that.
   let next = stack(Drawn.Input)
   let steps = stack(Drawn.Steps)
+  let is_quick = image == nowhere or code.ended.way != .endless
   t.spent = 0
-  while t.spent < most_smaller bound 100000 {
+  while is_quick and t.spent < most_smaller bound 100000 {
     if not Drawn.smaller(&i, &room, &now, &steps, &next) { break }
-    if not t.fails_with(&room, &i, &next, f) { continue }
+    if not shows(&room, &t, &code, &i, &next, f, image) { continue }
     Edited.empty(&now.numbers, true)
     Edited.empty(&now.runs, true)
     room.push_all(&now.numbers, next.numbers.used())
@@ -239,7 +417,9 @@ positional fn try_block(
     if was_cut { again.size = size } else { again.number = steps.number }
     steps = again
   }
-  if t.fails_with(&room, &i, &now, f) { tell(&c, &m, &room, &t, &i, &now, test, f, &failures) }
+  if not is_quick or shows(&room, &t, &code, &i, &now, f, image) {
+    tell(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures)
+  }
 }
 
 positional fn fails_with(t: &Trial, room: &Edited.Room, i: &Drawn.Inputs, now: &Drawn.Input, f: u32) -> bool {
@@ -313,13 +493,25 @@ positional fn tell(
   m: &Pir.Module,
   room: &Edited.Room,
   t: &Trial,
+  code: &TrialCode.Code,
   i: &Drawn.Inputs,
   now: &Drawn.Input,
   test: Checking.Test,
   f: u32,
+  image: u32,
   failures: &Lists.List(Failure),
 ) {
-  let memory = t.run.memory
+  // Where the interpreter fails, the machine code has to fail too. What only a claim of the checker stops makes no code.
+  let holds = image == nowhere
+      and t.stop == .done
+      and t.nth != 0
+      and code.images.count > 0
+      and wrong_code(&t, &code, &i, &now) == nowhere
+  var memory: [u8] = t.run.memory
+  if image != nowhere {
+    memory = code.frame
+    t.line = if code.ended.line != 0 then code.ended.line else wrap(u32(read(memory, 0, 4)))
+  }
   let at = stands(&c, test.node, t.line)
   let w = stack(Texts.Writer)
   w.to = room.zeros(16384)
@@ -328,12 +520,20 @@ positional fn tell(
     Drawn.write_input(&c, &w, &now, test.function)
     w.write("`.")
   }
-  if t.stop != .done {
+  if image != nowhere {
+    if i.items.count > 0 { w.write(" ") }
+    write_code(&w, &code, code.isa(image), t.tired)
+    if code.ended.way == .returned { write_observed(&c, &m, &w, memory, test, f, at, true) }
+  } else if t.stop != .done {
     w.write(if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
     w.write(why(t.stop))
     w.write(".")
   } else {
     write_observed(&c, &m, &w, memory, test, f, at, i.items.count > 0)
+    if holds {
+      if w.used > 0 { w.write(" ") }
+      w.write("The interpreter fails here and the machine code does not, which is a fault of `puckc`.")
+    }
   }
   let row = c.tree.node(at)
   let end = c.tree.tokens.token(wrap(row.end - 1)).end
@@ -341,6 +541,25 @@ positional fn tell(
     &failures,
     Failure(is_property = test.sort == .property, start = c.start(at), end = end, note = w.written() else ""),
   )
+}
+
+// Writes what the machine code did, for which the block held in the interpreter.
+positional fn write_code(w: &Texts.Writer, code: &TrialCode.Code, isa: u32, is_tired: bool) {
+  w.write("The machine code")
+  if isa != 0 { w.write(if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
+  if code.ended.way == .returned {
+    w.write(" fails here")
+  } else {
+    w.write(" stopped here (")
+    w.write(code.ended.text[0..code.ended.count] else "")
+    w.write(")")
+  }
+  // The interpreter gives up on a call that takes long, and then knows nothing of it.
+  if is_tired {
+    w.write(". The interpreter did not come to the end.")
+  } else {
+    w.write(" and the interpreter does not, which is a fault of `puckc`.")
+  }
 }
 
 positional fn write_observed(
