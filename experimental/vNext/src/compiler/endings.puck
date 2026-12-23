@@ -105,7 +105,9 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
   if is_cut { bits = asks.cut }
   let own = Asks(end = asks.end, cut = if is_cut then asks.cut else 0)
   let from = c.draft.terms.count
-  if asks.is_last and bits > 128 and is_sum and f.lanes == 1 and balanced(&c, f, own) { return since(&c, from) }
+  if asks.is_last and bits > 128 and is_sum and f.lanes == 1 and balanced(&c, f, own) {
+    return Pir.Span(at = sat(c.draft.terms.count - 1), count = 1)
+  }
   var all = Pir.Span()
   if f.op == .number {
     go_behind(&c, asks.end, f.after)

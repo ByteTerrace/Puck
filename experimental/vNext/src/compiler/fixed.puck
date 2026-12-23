@@ -303,13 +303,15 @@ positional fn give_up(c: &Checking.Checking, a: Checking.Found, plan: u32) {
 positional fn take_out(c: &Checking.Checking, value: u32) {
   let code = &c.draft.code
   let at = code.maker(value)
-  let ends = c.draft.known(value).ends
-  for nth in 0..code.step(at).operands.count {
-    // What says where an operand lies was only made for this step, and so were the numbers.
+  let known = c.draft.known(value)
+  let ends = known.ends
+  let count = if code.step(at).op == .nothing then 0 else min(code.step(at).operands.count, 2)
+  for nth in 0..count {
+    // What says where an operand lies was only made for this step, and so were the numbers without a name.
     let maker = code.maker(code.read_at(at, nth))
-    let is_own = maker != nowhere and (ends.x == nowhere or maker > ends.x) and (ends.y == nowhere or maker > ends.y)
+    let is_last = maker != nowhere and (ends.x == nowhere or maker > ends.x) and (ends.y == nowhere or maker > ends.y)
     let op = code.step(maker).op
-    if is_own and (op == .prove or op == .constant) { clear(&c, maker) }
+    if (op == .prove and is_last) or (op == .constant and known.fresh & (1u32 << nth) != 0) { clear(&c, maker) }
   }
   clear(&c, at)
 }
@@ -351,7 +353,7 @@ positional fn ended(
   b: Checking.Found,
 ) -> Checking.Found {
   let first = c.args.count
-  let nth = c.draft.code.room.put(&c.plans.ends, own)
+  let nth = c.kept.put(&c.plans.ends, own)
   let has_more = c.plans.reads(&c.kept, own.f, &c.args)
       and c.plans.reads(&c.kept, own.by, &c.args)
       and c.plans.reads(&c.kept, own.other, &c.args)

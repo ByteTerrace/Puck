@@ -320,10 +320,8 @@ export positional fn compare(
   let two = resized(&c, b, bits)
   let count = min(one.count, most_words)
   if op == .equal or op == .unequal {
-    let differ = stack([u32; 8])
-    for k in 0..count { differ[k] = term(&c, .bits_xor, word(&c, one, k), word(&c, two, k)) }
-    var all = differ[0]
-    for k in 1..count { all = term(&c, .bits_or, all, differ[k]) }
+    var all = term(&c, .bits_xor, word(&c, one, 0), word(&c, two, 0))
+    for k in 1..count { all = term(&c, .bits_or, all, term(&c, .bits_xor, word(&c, one, k), word(&c, two, k))) }
     if a_signed != b_signed {
       // Equal words are different numbers if they are read with a sign on one side alone, and it is set.
       let sign = with(&c, .shift_right, top(&c, if a_signed then one else two), 63)
