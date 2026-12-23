@@ -243,9 +243,10 @@ static partial class Both {
     /// <summary>The whole compiler with a mark at the beginning of each function of <see cref="marks"/>.</summary>
     internal static Module Marked(Module whole) => marks.Length == 0 ? whole : whole with { Functions = whole.Functions.Select(f => {
         var at = Array.IndexOf(marks, Whole(f.Name.Contains('.') ? f.Name : $"{whole.Name}.{f.Name}"));
-        if (at < 0) return f;
+        // The address of a mark is a number, and only a function that may do anything makes one of that, as may only one like it call it.
+        if (at < 0) return f with { Effect = Effect.Node };
         var (number, place, one) = (new Value("mark'number", PType.Of(Kind.U64)), new Value("mark'place", PType.Ptr), new Value("mark'one", PType.Of(Kind.U8)));
-        return f with { Effect = f.Effect | Effect.Sim, Body = f.Body with { Body = [new Const(number, new UInt128[] { (UInt128)MarksAt }), new Conversion(place, ConvertOp.Convert, number), new Const(one, new UInt128[] { 1 }), new Pir.Store(one, place, at), .. f.Body.Body] } };
+        return f with { Effect = Effect.Node, Body = f.Body with { Body = [new Const(number, new UInt128[] { (UInt128)MarksAt }), new Conversion(place, ConvertOp.Convert, number), new Const(one, new UInt128[] { 1 }), new Pir.Store(one, place, at), .. f.Body.Body] } };
     }).ToArray() };
 
     /// <summary>
