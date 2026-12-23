@@ -1713,7 +1713,8 @@ export positional fn choice(
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
   let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
-  if a.ease != .asked and b.ease != .asked and not draws {
+  // A bound learned in one way holds only when that way is taken.
+  if a.ease != .asked and b.ease != .asked and not draws and not c.check_ranges {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     var made = Operators.put(

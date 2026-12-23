@@ -490,7 +490,7 @@ export positional fn choice(
   let ones = Pir.rows(of = c.args.items, span = first) else c.args.items[0..0]
   let others = Pir.rows(of = c.args.items, span = second) else c.args.items[0..0]
   let from = c.parts.count
-  if eases {
+  if eases and not c.check_ranges {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     for nth in 0..all {
