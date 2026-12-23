@@ -586,7 +586,9 @@ export positional fn check_ranges(d: &Draft) {
         // Bounds.any has 256-bit endpoints. A PIR proof keeps only 128 bits.
         let full = Bounds.full(kind)
         let range = d.known(value).range.meet(full)
-        if not range.is_empty() and not full.within(range) { let _ = d.prove(value, range, true, at) }
+        if not range.is_empty() and (range.nonzero or not full.within(range)) {
+          let _ = d.prove(value, range, true, at)
+        }
       }
     }
   }
