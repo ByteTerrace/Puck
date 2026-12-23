@@ -121,9 +121,11 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
   var counted: u32 = 0
   var bounded: u32 = 0
   var members: u32 = 0
+  var node: u32 = 0
   for k in 0..count {
     let own = at(&c, k)
     if own.cycle != cycle { continue }
+    if node == 0 { node = own.node }
     // They are counted together.
     let is_other = own.counts and (own.depth != most or own.total != total)
     if is_other or (own.total != 0 and own.total != total) {
@@ -157,7 +159,7 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
     many = sat(many * each)
     wrap(level += 1)
   }
-  if bounded == 0 and calls > greatest(u32) { c.stop(.at_most_4294967295_calls, 0) }
+  if bounded == 0 and calls > greatest(u32) { c.stop(.at_most_4294967295_calls, node) }
   if bounded != 0 { calls = if bounded == members then u64(total) else sat(calls * (u64(total) + 1)) }
   for k in 0..count {
     let own = &c.functions.items[k] else { break }
