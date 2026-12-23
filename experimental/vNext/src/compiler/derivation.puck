@@ -20,6 +20,7 @@ import Measures
 import Memory
 import Programs
 import Reader
+import Rooms
 import Texts
 import Views
 
@@ -112,8 +113,7 @@ struct Value { of: u32 at: u32 begins: [u8] }
 
 struct Work {
   to: Derived
-  from: Memory.Source
-  short: bool            // There was no more room.
+  room: Rooms.Room
   types: &[Type]         // The table, of [most] types.
   most: u32 in 0..=most_types
   known: u32 in 0..=Indexes.most   // How many types there are, and how many of them the new plan has.
@@ -129,15 +129,6 @@ struct Work {
   repeating: bool        // Steps are written that are repeated already, which no more can be.
   joins: bool            // They are for the members of a pool, which live and have no value for a new field.
   beyond: bool           // A name can lie beyond its pool now.
-}
-
-// Room for so many, all zero.
-positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
-  let all = room([T; count], &w.from) else {
-    w.short = true
-    return []
-  }
-  return all
 }
 
 // ---- What the descriptors say
@@ -162,7 +153,7 @@ positional fn next_type(s: &Opening) -> u32 {
 positional fn next_names(w: &Work, r: &Reader.Cursor) -> [[u8]] {
   let count = r.half()
   if count == 0 { return [] }
-  let all: &[[u8]] = w.zeros(count)
+  let all: &[[u8]] = w.room.zeros(count)
   for i in 0..length(all) { all[i] = r.string() }
   return all
 }
@@ -183,7 +174,7 @@ positional fn types_in(text: [u8]) -> u64 in 0..=most_types {
 }
 
 positional fn open(w: &Work, l: &Layouts.Layout, text: [u8]) -> bool {
-  let types = room([Layouts.Type; types_in(text)], &w.from) else { return false }
+  let types = room([Layouts.Type; types_in(text)], &w.room.from) else { return false }
   return l.open(types = types, text = text) == .none
 }
 
@@ -193,13 +184,13 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let l = stack(Layouts.Layout)
   if not w.open(&l, text) { return none }
   let s = stack(Opening)
-  let copy: &[u8] = w.zeros(length(text))
+  let copy: &[u8] = w.room.zeros(length(text))
   Views.copy(to = copy, from = text)
   let own = l.types
-  let places = room([u32; length(own)], &w.from) else { return none }
+  let places = room([u32; length(own)], &w.room.from) else { return none }
   s.places = places
   // The least of them is a variant with a key of one letter: 3 bytes, 8 of its number, and 2 for no earlier keys.
-  s.parts = w.zeros(length(text) / 13)
+  s.parts = w.room.zeros(length(text) / 13)
   for i in 0..length(own) {
     let one = own[i]
     let next: u64 = if i + 1 < length(own) then wrap(u64(own[i + 1].from) - 4) else wrap(length(text) - length(l.image))
@@ -273,7 +264,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       text = record,
       number = w.known,
       same = (n) { w.type(n).record == record },
-      from = &w.from,
+      from = &w.room.from,
     ) else { return none }
     if place == w.known {
       w.types[place] = to else { return none }
@@ -287,8 +278,8 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
 
 // The number of [pools]: two types have the same one only if they hold the same pools in the same order.
 positional fn pools_of(w: &Work, pools: Pools) -> u32 {
-  let at = Growable.find_or_put(into = &w.pools, key = pools, first = true, from = &w.from) else {
-    w.short = true
+  let at = Growable.find_or_put(into = &w.pools, key = pools, first = true, from = &w.room.from) else {
+    w.room.mark_full()
     return 0
   }
   return wrap(at + 1)
@@ -297,17 +288,17 @@ positional fn pools_of(w: &Work, pools: Pools) -> u32 {
 // What a value of so many bytes begins as, where a descriptor leaves it out if it is all zeros.
 positional fn begun(w: &Work, start: [u8], bytes: u32) -> [u8] {
   if length(start) != 0 { return start }
-  return w.zeros(bytes)
+  return w.room.zeros(bytes)
 }
 
 // What the state of the descriptor [text] begins as.
 positional fn defaults(w: &Work, text: [u8]) -> [u8] {
   let l = stack(Layouts.Layout)
   if not w.open(&l, text) {
-    w.short = true         // It was opened before, so there is no more room.
+    w.room.mark_full()     // It was opened before, so there is no more room.
     return ""
   }
-  let all: &[u8] = w.zeros(l.bytes)
+  let all: &[u8] = w.room.zeros(l.bytes)
   let _ = l.defaults(all)
   return all
 }
@@ -420,7 +411,7 @@ positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
 positional fn number(w: &Work, bits: u256, kind: Kinds.Kind) -> [u8] {
   if kind.bytes() <= 16 {
     let to = stack(Texts.Writer)
-    to.to = w.zeros(80)
+    to.to = w.room.zeros(80)
     Literals.write(w = &to, bits = wrap(bits), kind = kind)
     return to.written() else ""
   }
@@ -506,13 +497,13 @@ positional fn facts_text(w: &Work, of: Type) -> [u8] {
 // ---- The program
 
 positional fn put(w: &Work, to: &Lists.List(u8), bytes: [u8]) {
-  if not Growable.push_all(to = &to, items = bytes, from = &w.from) { w.short = true }
+  w.room.push_all(&to, bytes)
 }
 
 positional fn put_string(w: &Work, to: &Lists.List(u8), text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
-  if not Growable.push_all(to = &to, items = count, from = &w.from) { w.short = true }
+  w.room.push_all(&to, count)
   w.put(&to, text)
 }
 
@@ -589,8 +580,8 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
     return w.refuse(7, key, key, say, [key])
   }
   let olds = was.parts
-  let used = room([bool; length(olds)], &w.from) else {
-    w.short = true
+  let used = room([bool; length(olds)], &w.room.from) else {
+    w.room.mark_full()
     return false
   }
   for new in now.parts {
@@ -691,7 +682,7 @@ positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
   }
   let row = w.type(had.of).stride
   let path = w.said("the askers of `$`", [new.name])
-  w.gone(wrap(o.at + has.count * row), had.count - has.count, has.count, path, w.zeros(row))
+  w.gone(wrap(o.at + has.count * row), had.count - has.count, has.count, path, w.room.zeros(row))
   return true
 }
 
@@ -965,7 +956,7 @@ positional fn flag(w: &Work, was: Type, v: Part, now: Type, gone: bool) -> bool 
 
 // Makes [n] the variant [v]: its number and what its payload begins as.
 positional fn begin_variant(w: &Work, n: Value, now: Type, v: Part) {
-  let image: &[u8] = w.zeros(now.bytes)
+  let image: &[u8] = w.room.zeros(now.bytes)
   let number = stack([u8; 8])
   store(u64, number, v.number)
   Views.copy(to = image, from = number[0..min(now.whole.bytes(), 8)])
@@ -1130,7 +1121,7 @@ positional fn script(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
       }
     } else {
       w.step(.put, [n.at])
-      w.bytes_out(w.zeros(b.at + u64(places_now.bytes)))
+      w.bytes_out(w.room.zeros(b.at + u64(places_now.bytes)))
       let stopped = w.whole(v.key)
       w.gone(at.at, 1, 0, stopped, "\0")
       w.note(&w.to.dropped, stopped)
@@ -1152,7 +1143,7 @@ positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> boo
   let plus = r.take(16)
   let terms = r.take(r.half() * 16)
   // The same fact with the places that its numbers had. The terms stand in the order of those.
-  let own: &[u8] = w.zeros(length(terms))
+  let own: &[u8] = w.room.zeros(length(terms))
   Views.copy(to = own, from = terms)
   for k in 0..length(own) / 16 {
     let term = &own[k * 16..k * 16 + 4]
@@ -1217,7 +1208,7 @@ export struct Block {
 
 // The blocks as the walk takes them. The table is to have room for the types that they say.
 positional fn parts_of(w: &Work, blocks: [Block]) -> &[Part] {
-  let parts: &[Part] = w.zeros(length(blocks))
+  let parts: &[Part] = w.room.zeros(length(blocks))
   for i in 0..min(length(parts), length(blocks)) {
     let b = blocks[i]
     parts[i] = Part(key = b.key, number = b.begin, was = b.was, at = b.at, begins = b.migrates, start = b.layout)
@@ -1233,17 +1224,20 @@ positional fn parts_of(w: &Work, blocks: [Block]) -> &[Part] {
 /// no memory or a layout is none, and `true` also where the edit is refused.
 export fn derive(before: [Block], after: [Block], cuts: bool, to: &Derived, from: &Memory.Source) -> bool {
   let w = stack(Work)
-  w.from = from
-  let was = w.parts_of(before)
-  let now = w.parts_of(after)
-  w.types = w.zeros(w.most)
-  if not w.blocks(was, now, cuts) or w.short { return false }
+  var whole = false
+  let fits = w.room.attempt(from = &from, work = () {
+    let was = w.parts_of(before)
+    let now = w.parts_of(after)
+    w.types = w.room.zeros(w.most)
+    whole = w.blocks(was, now, cuts)
+  })
+  if not fits or not whole { return false }
   to = w.to
   return true
 }
 
 positional fn blocks(w: &Work, before: [Part], after: &[Part], cuts: bool) -> bool {
-  let matched = room([bool; length(before)], &w.from) else { return false }
+  let matched = room([bool; length(before)], &w.room.from) else { return false }
   // Where nothing was before, no type is asked for.
   if length(before) != 0 {
     for i in 0..length(after) { after[i].of = w.opened(after[i].start) else { return false } }
