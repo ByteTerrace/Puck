@@ -1,0 +1,298 @@
+/// What leads to what, among things that are known by numbers from 0 on: functions that call each other, modules that
+/// import each other, rooms with doors.
+///
+///     let edges = stack(Lists.List(Graphs.Edge))
+///     ... push an edge for each door ...
+///     let doors = stack(Graphs.Graph)
+///     if not doors.join(edges = edges.used(), count = rooms, from = &arena.source) { return false }
+///
+///     let is_open: &[bool] = ...
+///     is_open[entry] = true
+///     if not doors.spread(marks = &is_open, from = &arena.source) { return false }   // All that one can walk to.
+///
+/// Whoever has the edges of each thing in a list already, one group behind the other, makes a [Graph] of that and joins
+/// nothing. An edge to a number that the graph does not have leads nowhere, and is passed over.
+///
+/// What the functions work in comes from the source that they are given, for the caller to reset or close. They take
+/// next to nothing of the stack, however large the graph is.
+module Graphs
+import Arenas
+import Lists
+import Memory
+import Spans
+
+/// One leads to the other.
+export struct Edge { from: u32 to: u32 }
+
+/// The things from 0 up to the length of [ways].
+export struct Graph {
+  ways: [Spans.Span]  /// By the number of each, where in [ends] stands what it leads to.
+  ends: [u32]
+}
+
+/// Returns what the thing [at] leads to, in the order in which its edges were given, or nothing if there is none.
+export fn leads(of: &Graph, at: u32) -> [u32] {
+  return Spans.each(span = of.ways[at] else Spans.Span(), items = of.ends)
+}
+
+/// Makes [to] the graph of [count] things with [edges], which may come in any order and stand there more than once.
+/// Edges from or to a number that is not less than [count] are left out. Returns `false`, and leaves [to] as it was, if
+/// [from] has no room. It takes 8 bytes of it for each thing and 4 for each edge.
+export fn join(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> bool {
+  let ways = room([Spans.Span; count], &from) else { return false }
+  let ends = room([u32; length(edges)], &from) else { return false }
+  for edge in edges {
+    if edge.to >= count { continue }
+    let way = &ways[edge.from] else { continue }
+    way.count = sat(way.count + 1)
+  }
+  var next: u32 = 0
+  for k in 0..count {
+    ways[k].at = next
+    next = sat(next + ways[k].count)
+    ways[k].count = 0
+  }
+  for edge in edges {
+    if edge.to >= count { continue }
+    let way = &ways[edge.from] else { continue }
+    ends[u64(way.at) + way.count] = edge.to else { return false }
+    way.count = sat(way.count + 1)
+  }
+  to = Graph(ways = ways, ends = ends)
+  return true
+}
+
+/// Makes [to] the graph [of] with each edge the other way around: what leads to a thing there is what it leads to here,
+/// in the order of their numbers. Returns `false`, and leaves [to] as it was, if [from] has no room, or if [of] has
+/// more than 4,294,967,295 things or edges. It takes 8 bytes of it for each thing and 12 for each edge.
+export fn turn(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
+  let count: u32 = length(of.ways) else { return false }
+  var all: u64 = 0
+  for k in 0..count { all = sat(all + length(of.leads(k))) }
+  let edges = room([Edge; all], &from) else { return false }
+  var next: u64 = 0
+  for k in 0..count {
+    for end in of.leads(k) {
+      edges[next] = Edge(from = end, to = k) else { return false }
+      next = sat(next + 1)
+    }
+  }
+  return to.join(edges = edges, count = count, from = &from)
+}
+
+/// Marks all that the marked things of [marks] lead to, straight or by way of others. Returns `false` if [from] has no
+/// room, which takes 4 bytes for each mark, and then marks nothing. A thing past the end of [marks] is not marked, and
+/// leads nowhere.
+export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
+  let places = room([u32; length(marks)], &from) else { return false }
+  let open = stack(Lists.List(memory = places))
+  // Each stands there once, as it is marked right before.
+  for k in 0..length(marks) { if marks[k] { let _ = open.push(k) } }
+  while open.count > 0 bound greatest(u32) {
+    let at = open.pop() else { break }
+    for end in of.leads(at) {
+      let was = marks[end] else { continue }
+      if was { continue }
+      marks[end] = true
+      let _ = open.push(end)
+    }
+  }
+  return true
+}
+
+// What the search knows of a thing. [waiting] and [above] are numbers counted from 1, and 0 is none.
+struct Node {
+  // When the search reached it, from 1, or 0 before.
+  order: u32
+  // The least [order] of the things still open that it leads to.
+  lowest: u32
+  // The part that it lies in is not known yet, and before it the search reached [waiting], which is open too.
+  open: bool
+  waiting: u32
+  // It leads to itself.
+  itself: bool
+  // How many of its edges the search has looked at.
+  next: u32
+  // The thing that led to it.
+  above: u32
+}
+
+/// Gives each thing that lies on a cycle the number of its cycle in [numbers], counting from 1, and each other thing 0.
+/// Two things lie on one cycle if each leads to the other, straight or by way of others, and one alone if it leads to
+/// itself. Cycles are numbered as the search finishes them, which begins at each thing in turn that it has not reached
+/// yet and follows the edges of each in their order.
+///
+/// Returns how many cycles there are. Returns `none`, and leaves anything in [numbers], if that is shorter than the
+/// graph, if [from] has no room, which takes 28 bytes for each thing, or if things and edges are together more than
+/// 4,294,967,295.
+export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
+  let n: u32 = length(of.ways) else { return none }
+  if length(numbers) < n { return none }
+  let nodes = room([Node; n], &from) else { return none }
+  // Tarjan's search (1972), with places that it keeps in the nodes in place of a stack of calls.
+  var reached: u32 = 0
+  var count: u32 = 0
+  // The thing that was reached last of those still open.
+  var last: u32 = 0
+  // Turns of the search that are left.
+  var left: u32 = greatest(u32)
+  for root in 0..n {
+    if nodes[root].order != 0 { continue }
+    // The thing whose edges the search looks at, and the one that an edge of it led to.
+    var at: u32 = 0
+    var new: u32 = root + 1
+    while new != 0 or at != 0 bound greatest(u32) {
+      left = left - 1 else { return none }
+      if new != 0 {
+        let node = &nodes[new - 1] else { return none }
+        wrap(reached += 1)
+        node.order = reached
+        node.lowest = reached
+        node.open = true
+        node.waiting = last
+        node.above = at
+        last = new
+        at = new
+        new = 0
+      }
+      let node = &nodes[at - 1] else { return none }
+      let ends = of.leads(sat(at - 1))
+      if node.next < length(ends) {
+        let end = ends[node.next]
+        node.next = node.next + 1
+        if end >= n { continue }
+        if end == at - 1 { node.itself = true }
+        let other = nodes[end]
+        if other.order == 0 { new = end + 1 } else if other.open { node.lowest = min(node.lowest, other.order) }
+        continue
+      }
+      if node.lowest == node.order {
+        // The things that are still open from this one on are a part in which each leads to the other, and a cycle if it
+        // has more than one or the one leads to itself.
+        let is_cycle = node.itself or last != at
+        if is_cycle { wrap(count += 1) }
+        for _ in 0..n {
+          let member = last
+          let one = &nodes[member - 1] else { return none }
+          one.open = false
+          last = one.waiting
+          numbers[member - 1] = if is_cycle then count else 0 else { return none }
+          if member == at { break }
+        }
+      }
+      let low = node.lowest
+      at = node.above
+      if at != 0 {
+        let above = &nodes[at - 1] else { return none }
+        above.lowest = min(above.lowest, low)
+      }
+    }
+  }
+  return count
+}
+
+// The most things of a graph that a test makes, one bit for each in a row of what is reached.
+const tried: u32 = 8
+
+// Beside a table of what leads to what in any number of steps (Warshall, 1962), for graphs with edges to nowhere, edges
+// that stand there twice, and things without any.
+property(drawn: [u8x2], count: u32 in 0..=tried) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let edges = stack(Lists.List(memory = stack([Edge; 24])))
+  let direct = stack([bool; tried * tried])
+  for one in drawn {
+    let edge = Edge(from = one.x % (tried + 1), to = one.y % (tried + 1))
+    if not edges.push(edge) { break }
+    if edge.from < count and edge.to < count { direct[edge.from * tried + edge.to] = true else { return false } }
+  }
+  let far = stack([bool; tried * tried])
+  for k in 0..tried * tried { far[k] = direct[k] }
+  for by in 0..tried {
+    for a in 0..tried {
+      for b in 0..tried { if far[a * tried + by] and far[by * tried + b] { far[a * tried + b] = true } }
+    }
+  }
+  let graph = stack(Graph)
+  let back = stack(Graph)
+  let again = stack(Graph)
+  graph.join(edges = edges.used(), count = count, from = &arena.source)
+  back.turn(of = &graph, from = &arena.source) and again.turn(of = &back, from = &arena.source)
+  length(graph.ways) == count and length(back.ways) == count
+  for a in 0..tried {
+    // The edges of each in the order in which they were given.
+    var nth: u32 = 0
+    for edge in edges.used() {
+      if edge.from != a or a >= count or edge.to >= count { continue }
+      (graph.leads(a)[nth] else tried) == edge.to
+      nth += 1
+    }
+    length(graph.leads(a)) == nth
+    for b in 0..tried {
+      let times = count(for end in graph.leads(a) where end == b)
+      (times != 0) == direct[a * tried + b]
+      count(for end in back.leads(b) where end == a) == times
+          and count(for end in again.leads(a) where end == b) == times
+    }
+  }
+  // From each thing alone, and from two.
+  for a in 0..count {
+    let marks = stack([bool; tried])
+    let other = (a * 3 + 1) % count
+    marks[a] = true
+    marks[other] = true
+    graph.spread(marks = marks[0..count], from = &arena.source)
+    for b in 0..count {
+      marks[b] == (b == a or b == other or far[a * tried + b] or far[other * tried + b])
+    }
+  }
+  let numbers = stack([u32; tried])
+  for k in 0..tried { numbers[k] = 77 }
+  let found = graph.cycles(numbers = numbers, from = &arena.source) else { return false }
+  for a in 0..count {
+    (numbers[a] != 0) == far[a * tried + a] and numbers[a] <= found
+    for b in 0..count {
+      if a == b or numbers[a] == 0 { continue }
+      (numbers[a] == numbers[b]) == (far[a * tried + b] and far[b * tried + a])
+    }
+  }
+  for k in 1..=found { any(for a in 0..count { numbers[a] == k }) }
+  for k in count..tried { numbers[k] == 77 }
+}
+
+example {
+  // 0 and 1 lead to each other, 2 to itself, and 3 to 0 and to one that there is not. The search ends 0 and 1 first.
+  let edges = stack([
+    Edge(from = 0, to = 1),
+    Edge(from = 1, to = 0),
+    Edge(from = 2, to = 2),
+    Edge(from = 3, to = 0),
+    Edge(from = 3, to = 9)
+  ])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let graph = stack(Graph)
+  graph.join(edges = edges, count = 4, from = &arena.source)
+  let numbers = stack([u32; 4])
+  graph.cycles(numbers = numbers, from = &arena.source) == 2
+  numbers[0] == 1 and numbers[1] == 1 and numbers[2] == 2 and numbers[3] == 0
+  graph.cycles(numbers = numbers[0..3], from = &arena.source) == none
+
+  // One that has its edges in groups already joins nothing. What leads past its end is passed over.
+  let own = stack(Graph(
+    ways = stack([Spans.Span(at = 1, count = 1), Spans.Span(at = 0, count = 2)]),
+    ends = stack([0u32, 7]),
+  ))
+  length(own.leads(0)) == 1 and length(own.leads(1)) == 2 and length(own.leads(2)) == 0
+  own.cycles(numbers = numbers, from = &arena.source) == 0
+
+  // Without room there is no answer, and nothing changes.
+  let few = stack(Arenas.Arena)
+  few.over(stack([u8; 16]))
+  let marks = stack([true, false, false, false, false, false, false, false])
+  not graph.join(edges = edges, count = 4, from = &few.source) and length(graph.ways) == 4
+  not graph.turn(of = &graph, from = &few.source)
+      and not graph.spread(marks = marks, from = &few.source)
+      and not marks[1]
+  graph.cycles(numbers = numbers, from = &few.source) == none
+}

@@ -28,6 +28,8 @@ Which of two neighbours to take:
   finds by a key what already lies in numbered places, such as texts, and [names](collections/names.puck) number the
   texts themselves.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
+- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, and what is
+  reached from some of them.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each.

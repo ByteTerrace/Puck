@@ -6,7 +6,7 @@
 /// has a letter in braces for all that is known only there, and [say] has what each letter stands for.
 module Verifier
 import Arenas
-import Cycles
+import Graphs
 import Kinds
 import Lists
 import Literals
@@ -1474,21 +1474,6 @@ positional fn note_edge(c: &Check, from: u32, symbol: u32, is_called: bool) {
   c.supply.push(&c.edges, edge)
 }
 
-// Says that the calls could not be searched. A cycle that nobody looked for has to stop the module as one that was found
-// does. If they are not too many, there was no memory.
-positional fn tell_unsearched(c: &Check) {
-  if c.module.functions.count <= Cycles.most_names and c.edges.count <= Cycles.most_calls {
-    c.supply.mark_short()
-    return
-  }
-  c.x = Cycles.most_names
-  c.y = Cycles.most_calls
-  c.must(
-    false,
-    "PIR09 The module has more than {x} functions or {y} calls between them, the most that are searched for cycles. Split the module.",
-  )
-}
-
 positional fn note_edges(c: &Check) {
   for k in 0..c.module.functions.count {
     let f = c.module.functions.get(k) else Pir.Function()
@@ -1506,27 +1491,21 @@ positional fn note_edges(c: &Check) {
 
 positional fn function_at(c: &Check, at: u32) -> Pir.Function { return c.module.functions.get(at) else Pir.Function() }
 
-// Numbers the cycles that the calls which [counts] takes make, into [cycle]. Returns how many there are, or `none` if
-// there is no room for the search or the module is past the limits of [Cycles.number].
+// Numbers the cycles that the calls which [counts] takes make, into [cycle], and returns how many there are. Without
+// memory for the search it returns `none`, and marks the supply as short: a cycle that nobody looked for has to stop the
+// module as one that was found does.
 fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> u32? {
-  let edges = c.edges.used()
-  let names: &[Cycles.Name] = c.supply.zeros(length(cycle))
-  let calls: &[Cycles.Call] = c.supply.zeros(length(edges))
-  if length(calls) != length(edges) or c.supply.short { return none }
-  for k in 0..length(names) {
-    let span = c.module.symbols.get(c.function_at(wrap(u32(k))).name) else Spans.Span()
-    names[k] = Cycles.Name(start = span.at, end = wrap(span.at + span.count))
+  let calls = stack(Lists.List(Graphs.Edge))
+  for edge in c.edges.used() {
+    if counts(edge = edge) { c.supply.push(&calls, Graphs.Edge(from = edge.from, to = edge.to)) }
   }
-  var used: u64 = 0
-  for edge in edges {
-    if not counts(edge = edge) { continue }
-    let caller = names[edge.from] else Cycles.Name()
-    let callee = names[edge.to] else Cycles.Name()
-    calls[used] = Cycles.Call(caller = caller, callee = callee) else { break }
-    used += 1
+  let from = &c.supply.from
+  let graph = stack(Graphs.Graph)
+  if graph.join(edges = calls.used(), count = c.module.functions.count, from = &from) {
+    if let found = graph.cycles(numbers = &cycle, from = &from) { return found }
   }
-  let text = c.module.text.used()
-  return Cycles.number(text = text, names = names, calls = calls[0..used], cycle = &cycle, from = &c.supply.from)
+  c.supply.mark_short()
+  return none
 }
 
 // Writes the shortest way from the function [from] back to itself through functions that [within] takes.
@@ -1571,17 +1550,11 @@ positional fn check_cycles(c: &Check) {
   let cycle: &[u32] = c.supply.zeros(count)
   let proved: &[u32] = c.supply.zeros(count)
   if length(cycle) != count or length(proved) != count { return }
-  let found = number_cycles(c = &c, cycle = &cycle, counts = (_) { true }) else {
-    c.tell_unsearched()
-    return
-  }
+  let found = number_cycles(c = &c, cycle = &cycle, counts = (_) { true }) else { return }
   if found == 0 { return }
   let _ = number_cycles(c = &c, cycle = &proved, counts = (edge) {
     (cycle[edge.from] else 0) != 0 and (cycle[edge.to] else 0) != 0 and not c.function_at(edge.to).counted
-  }) else {
-    c.tell_unsearched()
-    return
-  }
+  }) else { return }
   for k in 0..count {
     let f = c.function_at(k)
     c.name = f.name

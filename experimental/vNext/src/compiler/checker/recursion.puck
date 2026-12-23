@@ -105,9 +105,10 @@ export positional fn all(c: &Checking.Checking, count: u32) {
 // calls are counted, their code has the counts already.
 positional fn leave(c: &Checking.Checking, cycle: u32, count: u32) {
   if any(for one in c.functions.used() { one.cycle == cycle and (one.counts or one.total != 0) }) { return }
+  let parts = Rounds.parts(&c, count, cycle)
   for k in 0..count {
     let own = &c.functions.used()[k] else { return }
-    if own.cycle == cycle and not (Rounds.circle(&c, k, count, cycle)[k] else false) { own.cycle = 0 }
+    if own.cycle == cycle and (parts[k] else 0) == 0 { own.cycle = 0 }
   }
 }
 
@@ -118,16 +119,7 @@ positional fn at(c: &Checking.Checking, number: u32) -> Checking.Function {
 // Holds the functions of the cycle [cycle], which reach each other, to the numbers and depths that they state.
 positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
   // Those that call each other without a counted call between are of one part, which has a number from 1.
-  let parts: &[u32] = c.kept.zeros(count)
-  var found: u32 = 0
-  for k in 0..count {
-    let own = at(&c, k)
-    if own.cycle != cycle or own.counts or (parts[k] else 1) != 0 { continue }
-    let inside = Rounds.circle(&c, k, count, cycle)
-    if not (inside[k] else false) { continue }
-    wrap(found += 1)
-    for one in 0..count { if (inside[one] else false) { parts[one] = found else { break } } }
-  }
+  let parts = Rounds.parts(&c, count, cycle)
   var most: u32 = 0
   var total: u32 = 0
   for k in 0..count {

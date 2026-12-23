@@ -7,9 +7,9 @@ module Linker
 import Arenas
 import Backend
 import Conventions
-import Cycles
 import Edited
 import Emitter
+import Graphs
 import Kinds
 import Lists
 import Merged
@@ -474,52 +474,33 @@ positional fn gather(l: &Linker, m: &Pir.Module, p: &Plan, from: u32, told: &Tex
   return next
 }
 
-// The name of the function at [place] in a text of 4 bytes for each.
-positional fn place_name(place: u32) -> Cycles.Name {
-  return Cycles.Name(start = wrap(4 * place), end = wrap(4 * place + 4))
-}
-
-// The cycles of calls among the placed functions, which [Cycles] tells by names: here the places, in 4 bytes each.
+// The cycles of calls among the placed functions, and those that are left without the calls of or by functions that
+// count theirs.
 positional fn find_cycles(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
   let count = p.order.count
-  let text: &[u8] = l.room.zeros(4 * u64(count))
-  let names: &[Cycles.Name] = l.room.zeros(count)
-  for k in 0..count {
-    let own = &text[4 * u64(k)..4 * u64(k) + 4] else { return false }
-    store(u32, own, k)
-    names[k] = place_name(k) else { return false }
-  }
   p.cycle = l.room.zeros(count)
   p.proved = l.room.zeros(count)
-  let calls = stack(Lists.List(Cycles.Call))
-  let without = stack(Lists.List(Cycles.Call))
+  let calls = stack(Lists.List(Graphs.Edge))
+  let without = stack(Lists.List(Graphs.Edge))
   for k in 0..count {
     let one = p.order.used()[k] else { break }
     let fixups = one.fixups
     for x in fixups {
       let to = if x.called then entry(&p.at, x.symbol) else 0
       if to == 0 { continue }
-      let call = Cycles.Call(caller = place_name(k), callee = place_name(to - 1))
+      let call = Graphs.Edge(from = k, to = to - 1)
       l.room.push(&calls, call)
       if not function_at(&m, &p, to - 1).counted and not function_at(&m, &p, k).counted {
         l.room.push(&without, call)
       }
     }
   }
-  let _ = Cycles.number(
-    text = text,
-    names = names,
-    calls = calls.used(),
-    cycle = &p.cycle,
-    from = &l.room.arena.source,
-  ) else { return false }
-  return Cycles.number(
-    text = text,
-    names = names,
-    calls = without.used(),
-    cycle = &p.proved,
-    from = &l.room.arena.source,
-  ) != none
+  let from = &l.room.arena.source
+  let graph = stack(Graphs.Graph)
+  if not graph.join(edges = calls.used(), count = count, from = &from) { return false }
+  let _ = graph.cycles(numbers = &p.cycle, from = &from) else { return false }
+  if not graph.join(edges = without.used(), count = count, from = &from) { return false }
+  return graph.cycles(numbers = &p.proved, from = &from) != none
 }
 
 positional fn function_at(m: &Pir.Module, p: &Plan, place: u32) -> Pir.Function {
@@ -692,8 +673,7 @@ positional fn under(
       l.put_outside(&outside, other.symbol, sat(sat(frame + above) + other.stack))
     }
   }
-  if one.row != 0
-      and any(for step in Spans.each(span = function_at(&m, &p, place).steps, items = m.steps.used()) {
+  if one.row != 0 and any(for step in Spans.each(span = function_at(&m, &p, place).steps, items = m.steps.used()) {
         step.op == .call_pointer
       }) {
     most = max(most, foreign_stack)

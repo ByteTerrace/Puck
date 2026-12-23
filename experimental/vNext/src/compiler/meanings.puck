@@ -9,6 +9,7 @@
 /// place in the source.
 module Meanings
 import Edited
+import Graphs
 import Hashes
 import Kinds
 import Lists
@@ -189,47 +190,29 @@ positional fn nth_member(m: &Pir.Module, block: u32, name: u32) -> u64 {
 
 /// Which functions of [m] the ones that [roots] marks reach, themselves among them. [known] is what [read] found.
 export positional fn reached(m: &Pir.Module, room: &Edited.Room, known: &Known, roots: [bool]) -> &[bool] {
-  let all: &[bool] = room.zeros(m.functions.count)
-  let rows = Merged.by_symbol(&room, &m)
-  let open = stack(Lists.List(u32))
-  for k in 0..m.functions.count {
-    if not (roots[k] else false) { continue }
-    all[k] = true else { break }
-    room.push(&open, k)
-  }
-  while open.count > 0 bound nowhere {
-    let at = open.pop() else { break }
-    for symbol in Spans.each(span = known.spans[at] else Spans.Span(), items = known.met.used()) {
-      let row = rows[symbol] else 0
-      if row == 0 { continue }
-      let was = all[row - 1] else true
-      if was { continue }
-      all[row - 1] = true else { continue }
-      room.push(&open, row - 1)
-    }
-  }
-  return all
+  return spread(&m, &room, &known, roots, false)
 }
 
 /// Which functions of [m] are marked in [marks] or reach one that is. [known] is what [read] found.
 export positional fn reaching(m: &Pir.Module, room: &Edited.Room, known: &Known, marks: [bool]) -> &[bool] {
+  return spread(&m, &room, &known, marks, true)
+}
+
+// What the functions that [marks] says lead to by what they name, or, [back], what leads to them.
+positional fn spread(m: &Pir.Module, room: &Edited.Room, known: &Known, marks: [bool], back: bool) -> &[bool] {
   let all: &[bool] = room.zeros(m.functions.count)
   for k in 0..length(all) { all[k] = marks[k] else false }
+  // The functions by their rows, as [known] has them by the symbols that they name.
   let rows = Merged.by_symbol(&room, &m)
-  var grows = true
-  while grows bound nowhere {
-    grows = false
-    for k in 0..m.functions.count {
-      let was = all[k] else true
-      if was { continue }
-      let met = Spans.each(span = known.spans[k] else Spans.Span(), items = known.met.used())
-      let is_one = any(for symbol in met where (rows[symbol] else 0) != 0 {
-        (all[(rows[symbol] else 1) - 1] else false)
-      })
-      if not is_one { continue }
-      all[k] = true else { break }
-      grows = true
-    }
+  let ends: &[u32] = room.zeros(known.met.count)
+  for k in 0..length(ends) {
+    let symbol = known.met.used()[k] else 0
+    ends[k] = wrap((rows[symbol] else 0) - 1)
+  }
+  let named = stack(Graphs.Graph(ways = known.spans, ends = ends))
+  let from = &room.arena.source
+  if (back and not named.turn(of = &named, from = &from)) or not named.spread(marks = &all, from = &from) {
+    room.full = true
   }
   return all
 }
