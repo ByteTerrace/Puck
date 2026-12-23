@@ -189,7 +189,7 @@ export positional fn call(
   let all_made = Checking.args_of(&c, results.at, c.args.count)
   let made = all_made[0..results.count] else all_made
   let step = c.draft.code.append(row, reads, all_made, c.draft.region)
-  c.kept.push(&c.calling, Checking.Called(step = step, at = at, with = with))
+  c.kept.push(&c.calling, Checking.Called(step = step, at = at, with = with, node = node))
   if handed != nowhere { tie(&c, handed, step, changed) }
   var found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
   if to.claims.count > 0 { found = Claims.known(&c, args, found) }
