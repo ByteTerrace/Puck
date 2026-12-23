@@ -31,6 +31,7 @@ static partial class Both {
 
     /// <summary>The only questions about the reference checker. Each standalone file has its own module namespace.</summary>
     internal abstract class Answers {
+        public virtual string? Folder => null;
         public virtual void Share(Source[][] programs) { }
         public abstract Reference Check(Source[] sources, Source? alone = null);
     }

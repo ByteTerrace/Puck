@@ -6,6 +6,16 @@ static partial class Both {
     /// <summary>Checks the original source once. Writing a comparison needs no trial build of the checker in Puck.</summary>
     sealed class Current(Shelf shelf) : Answers {
         Session? shared;
+
+        // A case can specialize a module's numbers when it makes a world. The plan and objects keep those versions.
+        public static IReadOnlyList<WorldProduct> Worlds(Source[] sources, Source alone) {
+            using var tree = Front.Parse(alone, new Diagnostics());
+            if (!tree.Root.All(SyntaxKind.World).Any()) return [];
+            var made = new Session { Cuts = true }.Compile(sources, true);
+            if (!made.Succeeded) throw new IOException($"Cannot save the worlds of {alone.Path}: {made.Diagnostics.First()}");
+            return made.Worlds;
+        }
+
         public override void Share(Source[][] programs) {
             shared = new Session { Uncoded = true };
             shared.Check([.. programs.SelectMany(p => p).Where(s => s.Standard).Distinct()]);

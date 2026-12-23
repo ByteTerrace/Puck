@@ -26,7 +26,7 @@ static partial class Both {
         void Put(string file, byte[] bytes) => Files.Whole(Path.Combine(folder, file), bytes);
         void Text(string file, string text) => Put(file, Encoding.UTF8.GetBytes(text));
 
-        void Save(Source[] sources, Reference result) {
+        void Save(Source[] sources, Reference result, Source? alone = null) {
             var key = ProgramOf(home, sources);
             var lines = new List<string>();
             void Add(params object[] fields) => lines.Add($"{key}\t{string.Join('\t', fields)}");
@@ -60,6 +60,16 @@ static partial class Both {
                 })).Value;
                 Add("code", stem, saved[stem + ".pir"].Value ? "tests" : "main");
             }
+            if (alone is not null && result.Succeeded) {
+                foreach (var world in Current.Worlds(sources, alone)) {
+                    Add("world", world.World, world.Plan.Hash);
+                    foreach (var (hash, bytes) in world.Bytes) {
+                        var file = hash.ToString();
+                        _ = saved.GetOrAdd(file, _ => new(() => { Put(file, bytes); return true; })).Value;
+                        Add("object", file);
+                    }
+                }
+            }
             foreach (var d in result.Errors) {
                 Add("error", FileOf(home, d.Source), d.Code, d.Source.Position(d.Span.Start).Line, d.Span.Start, d.Span.End, d.InModule, Uri.EscapeDataString(d.Problem));
             }
@@ -73,7 +83,7 @@ static partial class Both {
         foreach (var program in programs) Save(program.Sources, program.Made);
         Parallel.For(0, files.Length, i => {
             var source = each[i].First(s => s.File == files[i]);
-            Save(each[i], reference.Check(each[i], source));
+            Save(each[i], reference.Check(each[i], source), source);
         });
         Text(ListName, string.Join('\n', list.Concat(positions).OrderBy(p => p.Key, StringComparer.Ordinal).SelectMany(p => p.Value)) + "\n");
         say($"Wrote the comparison for {list.Count} programs in {folder}.");

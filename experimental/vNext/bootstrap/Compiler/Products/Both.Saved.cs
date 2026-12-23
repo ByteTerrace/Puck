@@ -5,8 +5,33 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 static partial class Both {
+    internal const string SavedWorlds = "PUCK_BOTH_WORLDS";
+
+    // Only the reference play of a standalone case gets the saved plan. The rival runs freshly compiled code.
+    internal static Compiled? Playback(string home, Source[] sources) =>
+        Environment.GetEnvironmentVariable(SavedWorlds) is { Length: > 0 } folder ? new Saved(home, folder).Worlds(sources) : null;
+
     /// <summary>Only the parser is needed to identify declarations, including several modules in one file.</summary>
     sealed class Saved(string home, string folder) : Answers {
+        public override string Folder => folder;
+
+        public Compiled Worlds(Source[] sources) {
+            var rows = Verify(sources);
+            var objects = new Dictionary<Digest, byte[]>();
+            foreach (var file in rows.Where(r => r[1] == "object").Select(r => r[2]).Distinct()) {
+                var bytes = Bytes(file);
+                var hash = Digest.Of(bytes);
+                if (hash.ToString() != file) throw new IOException($"The object {file} differs from its digest in {folder}.");
+                objects.Add(hash, bytes);
+            }
+            var worlds = rows.Where(r => r[1] == "world").Select(r => {
+                var hash = Digest.Parse(r[3], "PKM20", "plan");
+                return Files.LoadPlan(folder, r[2], hash.ToString()) with { Bytes = objects };
+            }).ToArray();
+            if (worlds.Length == 0) throw new IOException($"No saved worlds for {sources[0].Path} in {folder}.");
+            return new Compiled([], new Dictionary<string, ModuleProduct>(), worlds, [], new Stages()) { Words = [], Remarks = [], Interfaces = new Dictionary<string, DeclaredInterface>() };
+        }
+
         readonly ILookup<string, string[]> lines = File.ReadLines(Path.Combine(folder, ListName)).Where(s => s.Length > 0)
             .Select(s => s.Split('\t')).ToLookup(row => row[0], StringComparer.Ordinal);
         readonly ConcurrentDictionary<string, ModuleProduct> products = new(StringComparer.Ordinal);

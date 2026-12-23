@@ -165,7 +165,7 @@ static partial class Both {
             var rows = judged.ToArray();
             // Only the default is the whole compiler.
             if (asked.Count == 0) {
-                var (same, ran) = Itself(home, rows.Where(r => !r.Test).Select(r => r.Function), say);
+                var (same, ran) = Itself(home, reference.Folder, rows.Where(r => !r.Test).Select(r => r.Function), say);
                 good &= same;
                 if (same) rows = [.. rows.Select(r => (r.How is Judged.Unreached || !r.Test && r.How is Judged.Tests) && ran.Contains(r.Function) ? r with { How = Judged.Compiler } : r)];
             }
@@ -188,7 +188,7 @@ static partial class Both {
         }
         // The process that plays a world gets the seed on trial from this one, and by that compiles what the checker in Puck gives.
         if (Paths(home, asked).Any(path => Lies(path, Path.Combine(home, "worlds")))) good &= States.Say(home, false, say);
-        return good & States.Alike(home, [.. alone.Where(p => p.HasWorld && p.Program.Made.Succeeded).Select(p => p.File)], say);
+        return good & States.Alike(home, [.. alone.Where(p => p.HasWorld && p.Program.Made.Succeeded).Select(p => p.File)], say, reference.Folder);
     }
 
     /// <summary>The functions of a module whose own code the checker in Puck gives otherwise. A block and what a recursion calls count as their function.</summary>
@@ -312,12 +312,13 @@ static partial class Both {
     /// Makes the seed of what the checker in Puck gives of the compiler, and has that make the seed again, the ordinary way, check the compiler and what it imports, link the launcher and play the
     /// worlds. All has to come out as it does of what the checker of C# gives. Returns whether they do, and which of <paramref name="functions"/> ran for it. Each step is a process of its own, since a process of puckc has 2 GiB at most.
     /// </summary>
-    static (bool Good, HashSet<string> Ran) Itself(string home, IEnumerable<string> functions, Action<string> say) {
+    static (bool Good, HashSet<string> Ran) Itself(string home, string? against, IEnumerable<string> functions, Action<string> say) {
         var folder = Directory.CreateDirectory(Path.Combine(home, "out", "both")).FullName;
         var (code, made, noted, marked) = (Path.Combine(folder, "front.code"), Path.Combine(folder, "again.code"), Path.Combine(folder, "ran"), Path.Combine(folder, "marked"));
         string[] all = [.. functions.Order(StringComparer.Ordinal)];
         var (good, ran) = (true, new HashSet<string>(StringComparer.Ordinal));
-        var wanted = Said(Started(["both"], Front.From!));
+        string[] comparison = against is null ? ["both"] : ["both", "--against", against];
+        var wanted = Said(Started(comparison, Front.From!));
         var linked = Linked(Front.From!);
         // Once as it is, and once with the marks, which leave less to inline.
         foreach (var names in new[] { [], all }) {
@@ -333,7 +334,7 @@ static partial class Both {
             trouble = Started(["hashes", made], code, (MarksIn, noted));
             var same = File.Exists(made) && File.ReadAllBytes(made).AsSpan().SequenceEqual(Front.Seed);
             say(same ? $"{what} makes the same seed" : $"FAILS: {what} makes {(File.Exists(made) ? "another seed" : $"no seed:\n{trouble}")}");
-            var said = Said(Started(["both"], code, (MarksIn, noted)));
+            var said = Said(Started(comparison, code, (MarksIn, noted)));
             var alike = said == wanted;
             say(alike ? $"{what} says the same of the compiler's modules when it checks them" : $"FAILS: {what} says something else of the compiler's modules when it checks them:\n{said}");
             var links = Linked(code) == linked;

@@ -32,7 +32,10 @@ Each module has a product with its interface and state layout, unoptimized
 PIR with statement locations, and an interface for the signatures the
 test runner needs. Test bodies can require extra versions of a function
 and have their own PIR. Times go to standard error so the comparison on
-standard output can be checked as text.
+standard output can be checked as text. When a case declares worlds, the folder
+also holds the original plans and their objects. The reference player
+runs these for the same ticks as the freshly compiled case. Use a trusted
+comparison folder, since these objects contain executable code.
 
 On refused programs, [`puckc both cases/refused says`](Products/Refusals.cs)
 compares the messages and edits from Puck with the cases. The scanner,
