@@ -1311,7 +1311,12 @@ export positional fn no_stand(c: &Checking.Checking, node: u32) {
 positional fn nothing(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   let words = "A number is needed here, but the call gives no value\nhelp: Give the function a result, or call it on a line of its own.\nplaceholder: 0"
-  stop(&c, node, if kind == .Binary or (kind == .Invoke and c.meant(c.first(node)).means != .function) then .T006 else .T001, words)
+  stop(
+    &c,
+    node,
+    if kind == .Binary or (kind == .Invoke and c.meant(c.first(node)).means != .function) then .T006 else .T001,
+    words,
+  )
 }
 
 export positional fn no_cut(c: &Checking.Checking, node: u32) -> Checking.Found {
