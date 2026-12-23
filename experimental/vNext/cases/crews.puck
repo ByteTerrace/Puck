@@ -48,3 +48,43 @@ example {
   own.kennels[1].tail == 3
   own.log == 1
 }
+
+// Each population of each kennel has rows of its own, so that one start is seen in none of the others.
+fn fill(own: &State) {
+  for i in 0..70 {
+    own.pack.add(Dog())
+    for k in 0..3 {
+      own.kennels[k].pack.add(Dog())
+      own.kennels[k].pups.add(Dog())
+    }
+  }
+}
+fn barks(own: &State) -> u32 {
+  var n: u32 = 0
+  for d in own.pack { wrap(n += d.barks) }
+  for k in 0..3 {
+    for d in own.kennels[k].pack { wrap(n += d.barks) }
+    for d in own.kennels[k].pups { wrap(n += d.barks) }
+  }
+  return n
+}
+example {
+  let own = stack(State)
+  fill(own = &own)
+  // Nothing is due, so that every row says that nobody is.
+  for i in 0..3 { tick(own = &own) }
+  for (id, d) in &own.kennels[1].pack { if id.slot == 69 { d.bark() } }
+  for (id, d) in &own.kennels[2].pups { if id.slot == 63 { d.bark() } }
+  for (id, d) in &own.pack { if id.slot == 64 { d.bark() } }
+  for i in 0..3 { tick(own = &own) }
+  barks(own = &own) == 0
+  tick(own = &own)
+  barks(own = &own) == 3
+  for (id, d) in own.kennels[1].pack { d.barks == (if id.slot == 69 then 1 else 0) }
+  for (id, d) in own.kennels[2].pups { d.barks == (if id.slot == 63 then 1 else 0) }
+  for (id, d) in own.pack { d.barks == (if id.slot == 64 then 1 else 0) }
+  // The numbers around them are what they were.
+  own.kennels[2].name == 7 and own.kennels[1].tail == 3 and own.kennels[2].tail == 3
+  for i in 0..5 { tick(own = &own) }
+  barks(own = &own) == 3
+}
