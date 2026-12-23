@@ -28,12 +28,17 @@ static partial class Both {
     /// <param name="others">The modules that this one reaches.</param>
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
     /// <param name="bad">Is told of each that is no valid PIR, with the fault.</param>
-    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null) {
+    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null, Seq<Seq<UInt128>>? given = null) {
         // Of a file with several modules it looks at one, and is given a tree with that alone.
         using var alone = tree.Root.All(SyntaxKind.Module).Count() > 1 ? Only(tree.Source, made.Name) : null;
         tree = alone ?? tree;
         var all = others.Where(o => o.Name != made.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: tests ? Front.Asked.Tests : Front.Asked.None, interfaces: declared is null ? [] : [declared]);
+        string Lend(string[] names) => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null);
+        var asked = tests ? Front.Asked.Tests : Front.Asked.None;
+        var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], Lend, asked: asked, interfaces: declared is null ? [] : [declared], given: given);
+        if (r.Pir.Length == 0 && given is not null) {
+            r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], Lend, asked: asked | Front.Asked.Unfolded, interfaces: declared is null ? [] : [declared], given: given);
+        }
         var (text, reason, stops, marks) = (r.Pir, r.Why, r.Stops, r.Marks);
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
