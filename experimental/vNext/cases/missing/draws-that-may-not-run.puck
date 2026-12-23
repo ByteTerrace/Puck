@@ -1,0 +1,461 @@
+// Missing: a draw of `next_random` in a part of an expression that may not run has to count, if that part ran.
+//
+// The checker in C# forgets such a draw, so that the next one gives the same number again. The checker in Puck has it
+// right. The test therefore leaves out what C# does wrong, the programs of `forgotten`. When C# is gone, take
+// `forgotten` out and move this file to `cases`.
+module DrawsAside
+
+random sea
+random truth from sea
+random sky
+random heaven from sky
+
+enum Side { left middle right }
+
+const programs = 36
+
+// The numbers of the programs in which C# forgets a draw.
+const forgotten: [u32; 18] = [0, 1, 2, 3, 4, 5, 6, 8, 9, 18, 23, 24, 25, 26, 28, 31, 33, 34]
+
+state {
+  which: u32 = 0
+  side: Side = .left
+  on: bool = false
+  v: [u32; 8]
+  n: u32 = 0
+  m: u32 = 0
+  was_right: bool = false
+}
+
+fn some(count: u32 in 0..=8, do: fn(k: u32 in 0..8)) { for k in 0..count { do(k = k) } }
+fn each(count: u32, do: fn(k: u32)) { for k in 0..count { do(k = k) } }
+fn gather(count: u32, do: fn(k: u32) -> u32) -> u32 {
+  var all: u32 = 0
+  for k in 0..count { all = wrap(all + do(k = k)) }
+  return all
+}
+positional fn nth(w: [u32], k: u32) -> u32 { return w[k] else 0 }
+
+// Each program draws, and says before how often it will, in `k`, and what `n` will be, in `asked`. It takes that from
+// `truth`, which gives by an index what `sea` gives in its order.
+tick {
+  let was = n
+  let w = stack([u32; 48])
+  for i in 0..48 { w[i] = random_at(truth, i) }
+  var k: u32 = 0
+  var asked: u32 = 0
+  // Behind `and`.
+  if which == 0 {
+    if on { k = 1 }
+    asked = (if on and nth(w, 0) % 2 == 0 then wrap(was + 1) else was)
+    if on and next_random(sea) % 2 == 0 { n = wrap(n + 1) }
+  }
+  // Behind `or`.
+  if which == 1 {
+    if not on { k = 1 }
+    asked = (if on or nth(w, 0) > 5 then 1 else 2)
+    let b = on or next_random(sea) > 5
+    n = if b then 1 else 2
+  }
+  // In both ways of an `if`.
+  if which == 2 {
+    k = if on then 1 else 2
+    asked = (if on then nth(w, 0) else wrap(nth(w, 0) * 2 + nth(w, 1)))
+    n = if on then next_random(sea) else wrap(next_random(sea) * 2 + next_random(sea))
+  }
+  // An `if` in an `if`.
+  if which == 3 {
+    k = if on and was > 3 then 1 else 0
+    asked = (if on then (if was > 3 then nth(w, 0) else 1) else 7)
+    n = if on then (if was > 3 then next_random(sea) else 1) else 7
+  }
+  // `and` and `or`.
+  if which == 4 {
+    var at: u32 = 0
+    var yes = false
+    if on and was > 3 {
+      yes = nth(w, 0) % 2 == 0
+      at = 1
+    }
+    if not yes and was < 9 {
+      yes = nth(w, at) % 3 == 1
+      at = at + 1
+    }
+    k = at
+    asked = (if yes then 77 else was)
+    if (on and was > 3 and next_random(sea) % 2 == 0) or (was < 9 and next_random(sea) % 3 == 1) { n = 77 }
+  }
+  // Ways that give a vector.
+  if which == 5 {
+    k = if on then 2 else 1
+    asked = (if on then nth(w, 0) % 9 * 10 + nth(w, 1) % 5 else 30 + nth(w, 0) % 7)
+    let q: u32x2 = if on then (next_random(sea) % 9, next_random(sea) % 5) else (3, next_random(sea) % 7)
+    n = q.x * 10 + q.y
+  }
+  // Behind an `else`.
+  if which == 6 {
+    k = if nth(w, 0) % 16 < 8 then 1 else 2
+    asked = (v[nth(w, 0) % 16] else nth(w, 1) % 8)
+    let j = v[next_random(sea) % 16] else next_random(sea) % 8
+    n = j
+  }
+  // In front of an `else`.
+  if which == 7 {
+    k = 1
+    asked = (v[nth(w, 0) % 16] else 99)
+    let j = v[next_random(sea) % 16] else 99
+    n = j
+  }
+  // Checks between the draws, and one behind them.
+  if which == 8 {
+    let a = v[was % 12] else 0
+    let is_a = was % 12 < 8
+    let is_b = nth(w, 1) % 9 < 8
+    let b = v[nth(w, 1) % 9] else 0
+    k = if not is_a then 1 else if not is_b then 3 else 2
+    asked = (if not is_a then nth(w, 0) else if not is_b then nth(w, 2) else a ^ nth(w, 0) ^ b)
+    let j = v[was % 12] ^ next_random(sea) ^ v[next_random(sea) % 9] else next_random(sea)
+    n = j
+  }
+  // One `else` behind another.
+  if which == 9 {
+    let a = nth(w, 0) % 16
+    let b = nth(w, 1) % 16
+    k = if a < 8 then 2 else if b < 8 then 3 else 4
+    asked = (if a < 8 then v[a] ^ nth(w, 1) else if b < 8 then v[b] ^ nth(w, 2) else nth(w, 2) ^ nth(w, 3))
+    n = (v[next_random(sea) % 16] else v[next_random(sea) % 16] else next_random(sea)) ^ next_random(sea)
+  }
+  // An `else` that draws and goes on with the loop.
+  if which == 10 {
+    var at: u32 = 0
+    var all = was
+    for i in 0..6 {
+      if let a = v[(was + i) % 12] {
+        if let b = v[nth(w, at + 1) % 11] {
+          all = wrap(all * 3 + (a ^ nth(w, at) ^ b))
+          at = at + 2
+        } else {
+          all = wrap(all + nth(w, at + 2))
+          at = at + 3
+        }
+      } else {
+        all = wrap(all + nth(w, at))
+        at = at + 1
+      }
+    }
+    k = at
+    asked = all
+    for i in 0..6 {
+      let j = v[(was + i) % 12] ^ next_random(sea) ^ v[next_random(sea) % 11] else {
+        n = wrap(n + next_random(sea))
+        continue
+      }
+      n = wrap(n * 3 + j)
+    }
+  }
+  // An `else` that only goes on with the loop.
+  if which == 11 {
+    var at: u32 = 0
+    var all = was
+    for i in 0..6 {
+      if let a = v[(was + i) % 12] {
+        if let b = v[nth(w, at + 1) % 11] { all = wrap(all * 3 + (a ^ nth(w, at) ^ b)) }
+        at = at + 2
+      }
+    }
+    k = at
+    asked = all
+    for i in 0..6 {
+      let j = v[(was + i) % 12] ^ next_random(sea) ^ v[next_random(sea) % 11] else { continue }
+      n = wrap(n * 3 + j)
+    }
+  }
+  // An `else` that ends the loop.
+  if which == 12 {
+    var at: u32 = 0
+    var all = was
+    var stands = true
+    for i in 0..6 {
+      if let a = v[(was + i) % 12] {
+        if stands {
+          all = wrap(all * 3 + (a ^ nth(w, at)))
+          at = at + 1
+        }
+      } else {
+        stands = false
+      }
+    }
+    k = at
+    asked = all
+    for i in 0..6 {
+      let j = v[(was + i) % 12] ^ next_random(sea) else { break }
+      n = wrap(n * 3 + j)
+    }
+  }
+  // An `else` that draws behind several checks, and ends the tick.
+  if which == 13 {
+    let a = was % 12 < 8
+    let b = nth(w, 1) % 9 < 8
+    let d = nth(w, 2) % 10 < 8
+    k = if not a then 1 else if not b then 3 else if not d then 4 else 3
+    asked = (v[was % 12] else 0) ^ nth(w, 0) ^ (v[nth(w, 1) % 9] else 0) ^ (v[nth(w, 2) % 10] else 0)
+    let j = v[was % 12] ^ next_random(sea) ^ v[next_random(sea) % 9] ^ v[next_random(sea) % 10] else {
+      n = next_random(sea)
+      m = next_random(sea)
+      was_right = m == nth(w, k) and n == nth(w, k - 1)
+      return
+    }
+    n = j
+  }
+  // `if let`, with a draw in front of its check.
+  if which == 14 {
+    k = if nth(w, 0) % 16 < 8 then 1 else 2
+    asked = (v[nth(w, 0) % 16] else wrap(nth(w, 1) + 2))
+    if let j = v[next_random(sea) % 16] { n = j } else { n = wrap(next_random(sea) + 2) }
+  }
+  // `if let`, with a draw behind its check and one in the other way.
+  if which == 15 {
+    k = 1
+    asked = (if was % 12 < 8 then (v[was % 12] else 0) ^ nth(w, 0) else wrap(nth(w, 0) + 2))
+    if let j = v[was % 12] ^ next_random(sea) { n = j } else { n = wrap(next_random(sea) + 2) }
+  }
+  // `if let`, with a draw behind its check.
+  if which == 16 {
+    k = if was % 12 < 8 then 1 else 0
+    asked = (if was % 12 < 8 then (v[was % 12] else 0) ^ nth(w, 0) else 2)
+    if let j = v[was % 12] ^ next_random(sea) { n = j } else { n = 2 }
+  }
+  // `if let` with two checks.
+  if which == 17 {
+    let is_a = was % 12 < 8
+    let is_b = nth(w, 0) % 12 < 8
+    k = if not is_a then 0 else if not is_b then 1 else 2
+    asked = (if is_a and is_b then (v[was % 12] else 0) ^ (v[nth(w, 0) % 12] else 0) ^ nth(w, 1) else 2)
+    if let j = v[was % 12] ^ v[next_random(sea) % 12] ^ next_random(sea) { n = j } else { n = 2 }
+  }
+  // `any`, which stops at the first.
+  if which == 18 {
+    k = 8
+    var is_one = false
+    for i in 0..8 {
+      if nth(w, i) % 9 == i and not is_one {
+        is_one = true
+        k = i + 1
+      }
+    }
+    asked = (if is_one then 1 else 2)
+    n = if any(for i in 0..8 { next_random(sea) % 9 == i }) then 1 else 2
+  }
+  // `count`.
+  if which == 19 {
+    k = 8
+    var all: u32 = 0
+    for i in 0..8 { if nth(w, i) % 2 == 0 { all = wrap(all + 1) } }
+    asked = all
+    n = count(for i in 0..8 where next_random(sea) % 2 == 0)
+  }
+  // `sum`.
+  if which == 20 {
+    k = was % 8
+    var all: u32 = 0
+    for i in 0..was % 8 { all = wrap(all + nth(w, i) % 4) }
+    asked = all
+    n = sum(for i in 0..was % 8 { next_random(sea) % 4 })
+  }
+  // `sum` of what a condition picks.
+  if which == 21 {
+    var at: u32 = 0
+    var all: u32 = 0
+    for i in 0..was % 8 {
+      if on or i % 3 == 1 {
+        all = wrap(all + wrap(nth(w, at) + i) % 4)
+        at = at + 1
+      }
+    }
+    k = at
+    asked = all
+    n = sum(for i in 0..was % 8 where on or i % 3 == 1 { wrap(next_random(sea) + i) % 4 })
+  }
+  // `max`.
+  if which == 22 {
+    k = 5
+    var all: u32 = 0
+    for i in 0..5 { all = max(all, nth(w, i)) }
+    asked = all
+    n = max(for i in 0..5 { next_random(sea) }) else 0
+  }
+  // A loop in the condition of a loop.
+  if which == 23 {
+    var at: u32 = 0
+    var all: u32 = 0
+    for i in 0..4 {
+      var yes = false
+      for j in 0..3 {
+        if not yes {
+          yes = nth(w, at) % 4 == j + i
+          at = at + 1
+        }
+      }
+      if yes { all = all + 1 }
+    }
+    k = at
+    asked = all
+    n = count(for i in 0..4 where any(for j in 0..3 { next_random(sea) % 4 == j + i }))
+  }
+  // The condition of a `while`, behind `and`.
+  if which == 24 {
+    var at: u32 = 0
+    var all = was
+    var stands = true
+    for i in 0..40 {
+      if stands and all > 3 {
+        if nth(w, at) % 4 != 0 { all = all / 2 } else { stands = false }
+        at = at + 1
+      } else {
+        stands = false
+      }
+    }
+    k = at
+    asked = all
+    while n > 3 and next_random(sea) % 4 != 0 bound 40 { n = n / 2 }
+  }
+  // The condition of a `while`, behind `or`, and its block.
+  if which == 25 {
+    var at: u32 = 0
+    var all = was
+    var stands = true
+    for i in 0..20 {
+      if not stands { continue }
+      if all <= 3 {
+        stands = nth(w, at) % 4 != 0
+        at = at + 1
+        if not stands { continue }
+      }
+      all = if nth(w, at) % 2 == 0 and all > 5 then all / 2 else all / 3
+      at = at + 1
+    }
+    k = at
+    asked = all
+    while n > 3 or next_random(sea) % 4 != 0 bound 90 {
+      n = if next_random(sea) % 2 == 0 and n > 5 then n / 2 else n / 3
+    }
+  }
+  // In the turns of a loop.
+  if which == 26 {
+    var at: u32 = 0
+    var all = was
+    for i in 0..5 {
+      var yes = on
+      if not on {
+        yes = i == nth(w, at) % 5
+        at = at + 1
+      }
+      if yes {
+        if i > 2 {
+          all = wrap(all * 3 + nth(w, at))
+          at = at + 1
+        } else {
+          all = wrap(all * 3 + 2)
+        }
+      }
+    }
+    k = at
+    asked = all
+    for i in 0..5 {
+      if on or i == next_random(sea) % 5 { n = wrap(n * 3 + (if i > 2 then next_random(sea) else 2)) }
+    }
+  }
+  // In the lanes of a vector.
+  if which == 27 {
+    k = 2
+    asked = (if was % 5 < nth(w, 0) % 5 and 3 < nth(w, 1) % 5 then 1 else 2)
+    let q: u32x2 = (was % 5, 3)
+    n = if all(q < (next_random(sea) % 5, next_random(sea) % 5)) then 1 else 2
+  }
+  // In the lanes of a vector behind `and`.
+  if which == 28 {
+    k = if on then 2 else 0
+    asked = (if on and was % 5 == nth(w, 0) % 5 and 3 == nth(w, 1) % 5 then 1 else 2)
+    let q: u32x2 = (was % 5, 3)
+    n = if on and q == (next_random(sea) % 5, next_random(sea) % 5) then 1 else 2
+  }
+  // In the arms of a `match`.
+  if which == 29 {
+    k = match side { left { 1 } middle { 0 } right { 2 } }
+    asked = match side { left { nth(w, 0) } middle { 4 } right { nth(w, 0) ^ nth(w, 1) } }
+    n = match side { left { next_random(sea) } middle { 4 } right { next_random(sea) ^ next_random(sea) } }
+  }
+  // In a block that is handed over.
+  if which == 30 {
+    k = 5
+    asked = nth(w, was & 3)
+    each(count = 5, do = (i) { v[i & 7] = next_random(sea) })
+    n = v[was & 3]
+  }
+  // Behind `or` in such a block.
+  if which == 31 {
+    var at: u32 = 0
+    var all = was
+    for i in 0..5 {
+      var yes = i % 2 == 0
+      if not yes {
+        yes = nth(w, at) % 2 == 0
+        at = at + 1
+      }
+      if yes {
+        all = wrap(all * 3 + nth(w, at))
+        at = at + 1
+      }
+    }
+    k = at
+    asked = all
+    each(count = 5, do = (i) { if i % 2 == 0 or next_random(sea) % 2 == 0 { n = wrap(n * 3 + next_random(sea)) } })
+  }
+  // Beside a call that runs one.
+  if which == 32 {
+    k = 4
+    asked = wrap(wrap(nth(w, 0) + nth(w, 1) + nth(w, 2)) * 5 + nth(w, 3))
+    n = wrap(gather(count = 3, do = (i) { next_random(sea) }) * 5 + next_random(sea))
+  }
+  // A call that runs one, in a way of an `if`.
+  if which == 33 {
+    k = if on then 3 else 0
+    asked = (if on then wrap(nth(w, 0) + nth(w, 1) + nth(w, 2)) else 4)
+    n = if on then gather(count = 3, do = (i) { next_random(sea) }) else 4
+  }
+  // The same, behind `and`.
+  if which == 34 {
+    let is_even = on and wrap(1 + nth(w, 0) + nth(w, 1)) % 2 == 0
+    k = if not on then 0 else if is_even then 3 else 2
+    asked = (if is_even then nth(w, 2) else 4)
+    n = if on and gather(count = 3, do = (i) { if i > 0 { next_random(sea) } else { 1 } }) % 2 == 0
+        then next_random(sea)
+        else 4
+  }
+  // At an index in such a block.
+  if which == 35 {
+    k = 0
+    asked = random_at(heaven, 3 * (was & 3))
+    some(count = 5, do = (i) { v[i] = random_at(sky, 3 * i) })
+    n = v[was & 3]
+  }
+
+  // The next draw tells whether all were counted.
+  m = next_random(sea)
+  was_right = m == nth(w, k) and n == asked
+}
+
+example {
+  for which in 0..programs {
+    for i in 0..24 {
+      let own = stack(State)
+      own.which = which
+      own.n = i % 23
+      own.on = i % 2 == 0
+      own.side = if i % 3 == 0 then .left else if i % 3 == 1 then .middle else .right
+      for k in 0..8 { own.v[k] = k * 7 + i }
+      tick(own = &own)
+      own.was_right or any(for one in forgotten { one == which })
+    }
+  }
+}
