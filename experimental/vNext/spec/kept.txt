@@ -5,7 +5,7 @@ Apart.difference
 Assembler.fits
 Assembler.put_note
 BigIntegers.cuts
-Boats.Tide_cast'ask
+Boats.Tide_cast'ask  # Its two ways give the answer at once, and no variable says which one it was. The machine code is the same.
 Boats.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Chance.uniform
 Checking.symbol
@@ -17,10 +17,15 @@ Court.begin  # Fields that it does not write are not loaded.
 Court.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Devices.put  # What the ring says was written is not read again, as the events beside it do not change it.
 Eclipse.begin  # Fields that it does not write are not loaded.
-Eclipse.collect
-Eclipse.drain
+Eclipse.cabinet'vertex  # Values are numbered in the order of the code, and it is the same code.
+Eclipse.collect  # Constants and stores stand in another order. The machine code is the same.
+Eclipse.drain  # Constants and stores stand in another order. The machine code is the same.
+Eclipse.marbles'vertex  # Whether a member lived a tick ago is read only for one that lives now, and no variables carry it out of the test.
 Eclipse.multiball  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
+Eclipse.rubber'vertex  # A zero that nothing reads is left out, or stands where it is read.
 Eclipse.serve  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
+Eclipse.sky'fragment  # A zero that nothing reads is left out, or stands where it is read.
+Eclipse.suns'fragment  # Values are numbered in the order of the code, and it is the same code.
 Edited.claimed
 Edited.known
 Elf.put_needs
@@ -37,7 +42,7 @@ Expressions.sign
 Faces.nested_type'recursive
 Fall.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Feeds.settle  # An `else { break }` that is proved never to run is left out, and with it what the loop carries for it.
-Field.cast
+Field.cast  # Constants and stores stand in another order. The machine code is the same.
 Fixed.nearest
 Flags.run
 Flags.turns
@@ -47,7 +52,7 @@ Front.check_world
 Front.layout
 Front.rested
 Grammar.check_tree
-Greenhouse.slide
+Greenhouse.slide  # Where a table has rows, the row is looked up once its own number is known to be there. The proofs of both numbers say what the tests did.
 Gulls.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Held.join
 Http.parse  # The status is made a u32 once.
@@ -57,10 +62,13 @@ Imports.show
 Inliner.list
 Instructions.number
 Interpreter.number_cycles
+Keeper.floor'vertex  # Values are numbered in the order of the code, and it is the same code.
+Keeper.pieces'vertex  # A zero that nothing reads is left out, or stands where it is read.
+Keeper.spreading'kernel  # Values are numbered in the order of the code, and it is the same code.
 Keeper.stun  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Keeper.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Layouts.unfit
-Light.spread
+Light.spread  # Where a table has rows, the row is looked up once its own number is known to be there. The proofs of both numbers say what the tests did.
 Linux.normalize  # A proof that nobody needs is not there.
 Literals.read_float
 Lives.behind
@@ -68,11 +76,11 @@ Lives.flow
 Lives.gather
 Lives.is_read
 Marks.tick  # Each field is loaded where it is read, and `lit`, which nothing reads, is not. The world ends in the state of spec/states.txt with this code.
-Meadow._enter'ask
+Meadow._enter'ask  # Its two ways give the answer at once, and no variable says which one it was. The machine code is the same.
 Meadow.begin  # Fields that it does not write are not loaded.
 Meadow.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
-Moths.seek
-Moths.steer
+Moths.seek  # Where a table has rows, the row is looked up once its own number is known to be there. The proofs of both numbers say what the tests did. The machine code is the same.
+Moths.steer  # Constants stand in another order, and an `if` gives a number that nothing reads. The machine code is the same.
 Pieces.is_written
 Pieces.part_of
 Pieces.write
@@ -132,6 +140,7 @@ Statements.nested_take'recursive
 Statements.put_turns'recursive
 Statements.whole_loop'recursive
 Stroll.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
+Stroll.walker'vertex  # Values are numbered in the order of the code, and it is the same code.
 Tide.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Types.pool
 Types.tagged
