@@ -30,6 +30,32 @@ public static partial class FrontLaws {
         var module = Read(false);
         return new(said.All, module, ranges && module is not null ? Read(true) : null);
     }
+
+    // One module per file in dependency order. A test needs its private signatures and the bodies of the
+    // functions it calls, even when none of them is exported.
+    internal static Compiled Modules(IEnumerable<Source> sources, bool tests = false) {
+        var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
+        var stages = new Stages();
+        foreach (var source in sources) {
+            var said = new Diagnostics();
+            using var tree = Front.Parse(source, said);
+            if (said.Any) throw new LawFailure(string.Join('\n', said.All));
+            var check = tests && !source.Standard;
+            var answer = Front.Checked(tree, [.. products.Values.Select(m => m.Interface)],
+                names => Bodies.Lent(names, name => products.GetValueOrDefault(name)?.Pir),
+                tests: check, said: said, signatures: check);
+            if (said.Any || answer.Why is not null)
+                throw new LawFailure($"{source.Path}: {answer.Why} {answer.Stops}\n{string.Join('\n', said.All)}");
+            var pir = Lowering.Passed(Both.Marked(Pir.Parser.Parse(answer.Pir), answer.Marks), stages);
+            var face = ModuleInterface.Decode(answer.Interface);
+            var state = answer.Layout.Length == 0 ? new LayoutDescriptor(LayoutRule.State, new StructType()) : LayoutDescriptor.Decode(answer.Layout);
+            products.Add(pir.Name, new ModuleProduct(pir.Name, face, state, Block.None, Block.None, products.Keys.ToArray()) {
+                Source = source, Pir = pir, Internals = check ? ModuleInterface.Decode(answer.Signatures) : null,
+                Bodies = Bodies.Of(pir, e => Builder.BodyOf(e, products))
+            });
+        }
+        return new Compiled([], products, [], [], stages) { Interfaces = new Dictionary<string, DeclaredInterface>(), Words = [], Remarks = [] };
+    }
 }
 
 public static partial class StubLaws {
