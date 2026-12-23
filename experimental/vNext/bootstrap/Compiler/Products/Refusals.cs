@@ -66,7 +66,10 @@ static class Refusals {
             if (!Cases.Speaks(source)) return;
             // Ask even about items where C# found nothing. Extra messages also fail a case.
             if (parsed.Any) words.AddRange(parsed.All);
-            else foreach (var module in tree.Root.All(SyntaxKind.Module)) Ask(Checker.NameOf(module, 1)!);
+            else {
+                foreach (var module in tree.Root.All(SyntaxKind.Module)) Ask(Checker.NameOf(module, 1)!);
+                Worlds(tree, made.Modules.Values.Select(m => m.Interface), words);
+            }
             var said = Group(words);
             var differences = Cases.Differences([source], said);
             Cases.Mend([source], said, next => Recheck(next[0], made), differences);
@@ -96,6 +99,19 @@ static class Refusals {
     static string Report(IReadOnlyList<Diagnostic> said) => said.Count == 0 ? "  (nothing)" : string.Join("\n", said);
 
     static Diagnostic[] Group(Diagnostics words) => [.. Diagnostic.Once(words.All.OrderBy(d => d.Span.Start))];
+
+    // Ask the Puck world checker directly. The surrounding session also adds messages of its own.
+    static void Worlds(Tree tree, IEnumerable<ModuleInterface> shown, Diagnostics words) {
+        var worlds = tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.World or SyntaxKind.Node).ToArray();
+        if (worlds.Length == 0) return;
+        var faces = shown.ToDictionary(m => m.Module, m => (ModuleInterface?)m, StringComparer.Ordinal);
+        foreach (var module in tree.Root.All(SyntaxKind.Module)) faces.TryAdd(Checker.NameOf(module, 1)!, null);
+        var known = Front.Known(faces);
+        foreach (var world in worlds) {
+            using var declaration = new Front.Declaration(world, known, worlds);
+            declaration.Tell(words);
+        }
+    }
 
     static IEnumerable<Mistake> Judged(Tree tree, bool wrong, Compiled made, Heard heard, Func<string, List<Stop>> ask) {
         var source = tree.Source;
@@ -153,6 +169,7 @@ static class Refusals {
             var stops = Stops(source, name, made, words, shown);
             if (stops.Count > 0) stopped ??= stops[0].Why;
         }
+        Worlds(tree, shown.Values, words);
         return (Group(words), stopped);
     }
 }

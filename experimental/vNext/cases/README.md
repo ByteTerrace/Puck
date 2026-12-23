@@ -8,6 +8,8 @@ it, then move it out and remove the expectations.
 `puckc both cases/refused` asks the checker in Puck about each refused case.
 It fails if that checker takes one. The separate `says` count compares the
 messages and repairs that Puck supplies with the expectations below.
+It includes parsing and world declarations even when the module checker
+has no part in the refusal.
 `puckc both cases/refused says` lists the differences with both reports.
 Name a file to see both reports even when the case passes. An edited case
 that still stops the checker has not been mended.

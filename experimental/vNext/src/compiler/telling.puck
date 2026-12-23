@@ -3,7 +3,11 @@ module Telling
 import Grammar
 import Said
 
-export struct Told { book: Said.Book }
+export struct Told { book: Said.Book before: Said.Mark }
+
+/// A trial that changed its mind drops the whole fault, including all its edits.
+export positional fn begin(t: &Told) { t.before = t.book.mark() }
+export positional fn undo(t: &Told) { t.book.cut(t.before) }
 
 /// The bytes of the source occupied by a node, excluding space and comments on either side.
 export positional fn span(tree: &Grammar.Tree, id: u32) -> Grammar.Span {

@@ -39,8 +39,10 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import TellRanges
 import Tied
 import Turns
+import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -211,8 +213,12 @@ struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 }
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
+  return save(&c, c.draft.open())
+}
+
+positional fn save(c: &Checking.Checking, was: u32) -> Way {
   let way = Way(
-    was = c.draft.open(),
+    was = was,
     mark = c.learned.mark(),
     saved = c.saved.count,
     meanings = c.meanings.count,
@@ -504,7 +510,8 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     c.stands(at)
     if was == .whole and Reports.is_on(&c) { Reports.begin(&c, node, at) }
     let before = (c.locals.get(c.left) else Checking.Local()).value
-    now = if was == .whole then statement(&c, at) else second(&c, at, now)
+    now = if c.telling and not c.tries then told(&c, at, now)
+        else if was == .whole then statement(&c, at) else second(&c, at, now)
     hand_over(&c)
     if not c.goes_on() { return }
     if now.part == .whole and Reports.is_on(&c) { Reports.names(&c, at) }
@@ -599,7 +606,7 @@ positional fn is_plain(c: &Checking.Checking, node: u32) -> bool {
 // What such statements give, as if an `if` with values stood there. It is only worth something where both ways can run.
 positional fn answered(c: &Checking.Checking, node: u32, at: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
-  if c.kind(at) == .Return { return Expressions.fitted(&c, c.part(at, 0), c.gives) }
+  if c.kind(at) == .Return { return answer_of(&c, at) }
   return nested_answer(&c, node, at) else Checking.Found(ease = .asked)
 }
 
@@ -749,6 +756,14 @@ positional fn flag(c: &Checking.Checking, how: i256) {
   c.dead = true
 }
 
+// A return taken as one arm of a choice has the same obligations as a return on its own.
+positional fn answer_of(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let value = c.first(node)
+  let answer = fitted(&c, value, c.gives)
+  if c.has_claims and not Optionals.is_one(&c, c.gives.type) { return Claims.keep(&c, answer, value) }
+  return answer
+}
+
 // Does the statement [node], or the first part of it, and returns what is left.
 positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   let kind = c.kind(node)
@@ -785,8 +800,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
       if c.is_script and not c.is_last { stand(&c, c.number(.u64, 0, c.draft.here()), Scripts.idle) }
       flag(&c, returns)
     } else {
-      let answer = fitted(&c, c.part(node, 0), c.gives)
-      if not Optionals.is_one(&c, c.gives.type) { Claims.keep(&c, answer, node) }
+      let answer = answer_of(&c, node)
       if c.goes_on() { leave(&c, answer) }
     }
   } else if kind == .Discard {
@@ -1097,7 +1111,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   let _ = c.learned.leave(&c.draft, mark)
   c.draft.cut(from)
   if c.goes_on() or not c.is_unproved() { return false }
-  c.why = .none
+  c.retry()
   let kind = Expressions.widest(&c, node).kind
   let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
   if not c.goes_on() or not kind.is_integer() or not Expressions.is_of_one(&c, node, kind) { return false }
@@ -1629,7 +1643,38 @@ struct Trial {
   distances: u32
 }
 
+// A failed statement keeps its messages. Put back the names, proofs and draft from before it so the next
+// statement has a sound starting point. A broken local has no value, so its uses stop quietly in Expressions.named.
+positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
+  let trial = remember(&c, c.draft.here(), save(&c, c.draft.region))
+  let count = c.valued.count
+  let next = if rest.part == .whole then statement(&c, node) else second(&c, node, rest)
+  if c.goes_on() or c.why == .no_room {
+    c.saved.count = min(c.saved.count, trial.way.saved)
+    return next
+  }
+  c.draft.region = trial.way.was
+  let _ = c.learned.leave(&c.draft, trial.way.mark)
+  back(&c, trial.way)
+  restore(&c, trial)
+  c.valued.count = min(c.valued.count, count)
+  c.why = .none
+  let kind = c.kind(node)
+  let assigned = kind == .Assign and c.kind(c.target(node)) == .Name and c.meant(c.target(node)).means == .local
+  if kind == .Let or kind == .Var or assigned {
+    let name = if assigned then c.name(c.word(c.target(node), 0)) else c.name(c.word(node, 1))
+    let type = c.entered(Types.Type(form = .special, name = c.run("unknown")))
+    let local = Checking.Local(label = name, type = type)
+    if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
+  }
+  return Rest()
+}
+
 positional fn try_out(c: &Checking.Checking) -> Trial {
+  return remember(&c, c.draft.here(), begin(&c))
+}
+
+positional fn remember(c: &Checking.Checking, from: u32, way: Way) -> Trial {
   return Trial(
     own = c.functions.get(c.function) else Checking.Function(outside = ""),
     calls = c.calls.count,
@@ -1642,14 +1687,19 @@ positional fn try_out(c: &Checking.Checking) -> Trial {
     blocks = c.blocks.count,
     fillers = c.module.fillers.count,
     distances = c.module.distances.count,
-    from = c.draft.here(),
-    way = begin(&c),
+    from = from,
+    way = way,
   )
 }
 
 // Ends the trial, and returns what it knew of its `match`.
 positional fn given_up(c: &Checking.Checking, trial: Trial) -> Checking.Valued {
   let _ = finish(&c, trial.way, none)
+  restore(&c, trial)
+  return c.valued.pop() else Checking.Valued(node = 0)
+}
+
+positional fn restore(c: &Checking.Checking, trial: Trial) {
   c.draft.cut(trial.from)
   let _ = c.functions.set(index = c.function, item = trial.own)
   c.calls.count = min(c.calls.count, trial.calls)
@@ -1662,7 +1712,6 @@ positional fn given_up(c: &Checking.Checking, trial: Trial) -> Checking.Valued {
   c.blocks.count = min(c.blocks.count, trial.blocks)
   c.module.fillers.count = min(c.module.fillers.count, trial.fillers)
   c.module.distances.count = min(c.module.distances.count, trial.distances)
-  return c.valued.pop() else Checking.Valued(node = 0)
 }
 
 // The type of the first value that an arm of [node] ends with. Nothing is kept of the code.
@@ -1998,7 +2047,7 @@ positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
       says,
       Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32)),
     )
-    if c.goes_on() and c.range(ticks).low < 1 { c.stop(.wait_of_at_least_one_tick, says) }
+    if c.goes_on() and c.range(ticks).low < 1 { TellRanges.duration(&c, says, ticks, false) }
     return Operators.held(&c, Operators.turn(&c, ticks, .u64))
   }
   var span = Expressions.expression(&c, says, Checking.Want())
@@ -2007,7 +2056,7 @@ positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
   let is = c.row(span.type).is
   let is_whole = is.form == .plain and is.lanes == 1 and span.kind.is_integer() and span.kind.bytes() <= 8
   if not is_whole and span.kind != .fixed64 { c.stop(.number_of_seconds, says) }
-  if c.goes_on() and c.range(span).low < 1 { c.stop(.wait_of_at_least_one_tick, says) }
+  if c.goes_on() and c.range(span).low < 1 { TellRanges.duration(&c, says, span, true) }
   let rate = Scripts.ticks_of_a_second(&c)
   // A fixed-point number counts parts of a second. The nearest tick is the one that half a second's more would reach, and
   // every `wait` lasts one.
@@ -2017,7 +2066,7 @@ positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
   let most = sat(c.range(span).high * c.range(rate).high)
   let last = sat(most + half)
   if c.goes_on() and (if is_whole then last else last >> places) > greatest(u32) {
-    c.stop(.wait_that_fits_its_count, says)
+    TellRanges.ticks(&c, says, if is_whole then last else last >> places, c.range(rate).high)
   }
   if not c.goes_on() { return Checking.Found() }
   let steps = if is_whole then span else Operators.convert(&c, .raw, span, .i64, c.range(span))
@@ -2520,6 +2569,9 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let handed = c.gives_over.count
   let blocks = c.blocks.count
   let from = c.draft.here()
+  // No step or message of this turn survives, even when the walk succeeds.
+  let telling = c.telling
+  c.telling = false
   c.tries = how == .gains
   c.gained.clear()
   let _ = nested_turn(&c, &l, how) else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0)
@@ -2534,6 +2586,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   c.module.distances.count = min(c.module.distances.count, distances)
   c.args.count = min(c.args.count, args)
   c.merged.count = min(c.merged.count, merged)
+  c.telling = telling
   if c.goes_on() { return true }
   if c.is_unproved() { c.why = .none }
   return false

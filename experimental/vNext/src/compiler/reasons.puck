@@ -1,12 +1,13 @@
 /// Why the checker stops at something. `puckc both` groups what is not taken yet by the words of these.
 ///
-/// `.claude/lead/scripts/reasons.py --add` writes both lists: a new reason is a text at the place that stops, and the
-/// script gives it a variant and a row. The numbers mean nothing.
+/// Add reasons only for unfinished work or lack of room. A proved fault belongs to its subject, which tells it on
+/// the second walk. Remove an old reason when the last place that uses it can tell its fault.
 module Reasons
 
 /// Why the checker stops.
 export enum Reason: u16 {
   none = 0
+  fault = 201   /// A fault told by its subject. The words are in the book.
   abs_in_a_wider_type = 1
   addresses_of_such_functions = 2
   arguments_that_agree_on_a_type = 5
@@ -304,7 +305,6 @@ export enum Reason: u16 {
   value_that_is_not_none = 198
   value_that_may_be_none = 199
   value_where_nothing_gets_to = 200
-  value_within_limits = 201
   value_without_a_population_which_is_not_copied_whole = 403
   values_in_memory = 202
   values_of_several_parts = 203
@@ -326,8 +326,6 @@ export enum Reason: u16 {
   view_that_stays_inside = 221
   views = 222
   views_of_one_type = 250
-  wait_of_at_least_one_tick = 379
-  wait_that_fits_its_count = 380
   what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_function_asks_of_its_arguments = 261
   what_a_function_promises_of_its_result = 255
@@ -667,7 +665,6 @@ const rows: [Row] = [
   (.value_that_is_not_none, "not proved: a value that is not none", true),
   (.value_that_may_be_none, "not proved: a value that may be none", true),
   (.value_where_nothing_gets_to, "a value where nothing gets to", false),
-  (.value_within_limits, "not proved: a value within the limits of its place", true),
   (
     .value_without_a_population_which_is_not_copied_whole,
     "not proved: a value without a population, which is not copied whole",
@@ -697,8 +694,6 @@ const rows: [Row] = [
   (.view_that_stays_inside, "not proved: a view of a buffer that nothing outside sees", true),
   (.views, "views", false),
   (.views_of_one_type, "not proved: views of one type", true),
-  (.wait_of_at_least_one_tick, "not proved: a `wait` of at least one tick", true),
-  (.wait_that_fits_its_count, "not proved: a `wait` that fits its count of ticks", true),
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
   (.what_a_function_asks_of_its_arguments, "not proved: what a function asks of its arguments", true),
   (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
@@ -725,12 +720,14 @@ const rows: [Row] = [
 
 /// The words of [why], or nothing for `none`.
 export positional fn words(why: Reason) -> [u8] {
+  if why == .fault { return "not proved" }
   for one in rows { if one.why == why { return one.words } }
   return ""
 }
 
 /// Whether [why] is that something is not proved.
 export positional fn proves(why: Reason) -> bool {
+  if why == .fault { return true }
   for one in rows { if one.why == why { return one.proves } }
   return false
 }
