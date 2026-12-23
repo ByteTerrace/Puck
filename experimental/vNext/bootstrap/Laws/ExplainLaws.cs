@@ -8,16 +8,13 @@ namespace Puck.Laws;
 /// reports only that code and has a fixed example that passes without diagnostics.
 /// </summary>
 public static class ExplainLaws {
-    /// <summary>Literals shaped like a code that name something else.</summary>
-    static readonly HashSet<string> NotCodes = ["P384"];  // elliptic curve name in Products/Reference.cs
-
     public static void Explained() {
         var compiler = Path.Combine(Paths.Root, "bootstrap", "Compiler");
         var named = Directory.EnumerateFiles(compiler, "*.cs", SearchOption.AllDirectories)
             .Where(f => Path.GetRelativePath(compiler, f).Split(Path.DirectorySeparatorChar)[0] is not ("bin" or "obj") && Path.GetFileName(f) != "Explain.Codes.cs")
             .SelectMany(f => Regex.Matches(File.ReadAllText(f), "\"([A-Z][0-9]{3})\"").Select(m => m.Groups[1].Value))
             .Concat(Directory.EnumerateFiles(Path.Combine(Paths.Root, "src", "compiler"), "*.puck").SelectMany(f => Regex.Matches(File.ReadAllText(f), "\\.([A-Z][0-9]{3})\\b").Select(m => m.Groups[1].Value)))
-            .Where(c => !NotCodes.Contains(c)).ToHashSet(StringComparer.Ordinal);
+            .ToHashSet(StringComparer.Ordinal);
         var codes = Explain.All.Select(e => e.Code).ToList();
         foreach (var group in Explain.All.GroupBy(e => e.Code)) {
             Assert.True(group.Select(e => e.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() == group.Count(), $"Duplicate explanation for {group.Key}.");

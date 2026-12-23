@@ -39,13 +39,13 @@ export struct Manifest {
   /// Launcher digest for this platform when [has_stub] is `true`.
   stub: [u8; 32] has_stub: bool
   /// Signer certificate digest and the signed manifest prefix slice.
-  signer: [u8; 32] signed: [u8] signature: [u8; 96]
+  signer: [u8; 32] signed: [u8] signature: [u8; P384.signature_bytes]
 }
 
 export struct Certificate {
-  key: [u8; 97] channels: [u8] not_after: u64 root: [u8; 97]
+  key: [u8; P384.key_bytes] channels: [u8] not_after: u64 root: [u8; P384.key_bytes]
   /// Signed certificate prefix slice verified against [root].
-  signed: [u8] signature: [u8; 96]
+  signed: [u8] signature: [u8; P384.signature_bytes]
 }
 
 // The lines of a text, read in their order. Once one is refused, refused keeps the first reason, and what is read is
@@ -110,10 +110,12 @@ positional fn number(l: &Lines, text: [u8]) -> u64 {
   return n
 }
 
-// Decodes hex digits into to; requires exact length 2 * length(to) (at most 97 bytes).
+// Decodes hex digits into to; requires exact length 2 * length(to) (at most [P384.key_bytes]).
 positional fn unhex(text: [u8], to: &[u8]) -> bool {
   let n = length(to)
-  return n <= 97 and length(text) == n * 2 and Bytes.decode_hex(to = address(to), from = address(text), count = n)
+  return n <= P384.key_bytes
+      and length(text) == n * 2
+      and Bytes.decode_hex(to = address(to), from = address(text), count = n)
 }
 
 // Returns the text from the start of whole up to what comes after the current line.
@@ -130,16 +132,16 @@ fn curve_line(l: &Lines, key: [u8], to: &[u8]) {
   if not unhex(text, &to) { l.refuse(.hash) }
 }
 
-fn public_key(l: &Lines, key: [u8], to: &[u8; 97]) {
+fn public_key(l: &Lines, key: [u8], to: &[u8; P384.key_bytes]) {
   l.curve_line(key = key, to = &to)
   if l.refused == .none and not P384.on_curve(key = to) { l.refuse(.key) }
 }
 
 // Reads the signature in the last line, checks its P-384 range, and rejects high-S signatures.
-fn signature(l: &Lines, to: &[u8; 96]) -> Refusal {
+fn signature(l: &Lines, to: &[u8; P384.signature_bytes]) -> Refusal {
   l.curve_line(key = "signature ", to = &to)
   if l.refused != .none { return l.refused }
-  return match P384.check_signature(signature = to) {
+  return match P384.signature_form(signature = to) {
     valid { if length(l.after.rest) == 0 then .none else .form }
     out_of_range { .range }
     high_s { .high }

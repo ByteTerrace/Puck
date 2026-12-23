@@ -1,12 +1,17 @@
-/// SHA-384 (FIPS 180-4): [hash] for a single view, or [begin], [update], and [finish] for chunks. Public inputs only
-/// (not constant-time).
+/// The SHA-384 digest of bytes, for signatures that [P384] checks, and never for passwords or other secrets.
+///
+/// It is that of FIPS 180-4, and how long it takes can depend on the input. Use [hash] for one view, or [update] and
+/// [finish] for chunks. To name content, take [Sha256].
 module Sha384
 import Primes
 import Views
 
-/// Incremental SHA-384 state.
+/// Bytes of a digest.
+export const digest_bytes: u64 = 384 / 8
+
+/// Incremental SHA-384 state. A new one is ready for [update].
 export struct Hasher {
-  state: [u64; 8]
+  state: [u64; 8] = initial
   total_bytes: u64          /// total input bytes
   buffered: u32            /// buffered bytes (< 128)
   buffer: [u8; 128]
@@ -64,7 +69,7 @@ fn compress(words: &[u64; 8], data: [u8]) -> [u8] {
   return rest
 }
 
-/// Initializes [h] for a new SHA-384 digest.
+/// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
 export fn begin(h: &Hasher) {
   h.state = initial
   h.total_bytes = 0
@@ -91,8 +96,8 @@ export fn update(h: &Hasher, data: [u8]) {
   h.buffered = length(over)
 }
 
-/// Writes the 48-byte digest of [h] to [out]. Call [begin] before reusing [h].
-export fn finish(h: &Hasher, out: &[u8; 48]) {
+/// Writes the digest of what [h] was given to [out], and makes [h] ready for a new one.
+export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   let bytes = h.total_bytes
   let used = h.buffered & 127
   let pad = stack([u8; 144])
@@ -102,27 +107,27 @@ export fn finish(h: &Hasher, out: &[u8; 48]) {
   store(u64, pad[zeros + 8..], bswap(bytes << 3))
   h.update(pad[0..zeros + 16])
   for i in 0..6 { store(u64, out[i * 8..], bswap(h.state[i])) }
+  h.begin()
 }
 
-/// Computes the 48-byte SHA-384 digest of [data] into [out].
-export fn hash(data: [u8], out: &[u8; 48]) {
+/// Computes the SHA-384 digest of [data] into [out].
+export fn hash(data: [u8], out: &[u8; digest_bytes]) {
   let h = stack(Hasher)
-  h.begin()
   h.update(data)
   h.finish(out)
 }
 
 // Whether [digest] is what [words] say, the first byte the highest of the first word, as FIPS 180-4 writes a digest.
-fn is(digest: [u8; 48], words: [u64; 6]) -> bool {
+fn is(digest: [u8; digest_bytes], words: [u64; 6]) -> bool {
   return all(for i in 0..6 { bswap(load(u64, digest[i * 8..])) == words[i] })
 }
 
-// Input in pieces of up to [most] bytes gives what the whole gives, whatever the hasher was used for before.
+// Input in pieces of up to [most] bytes gives what the whole gives, whatever the hasher was used for before: a new one,
+// one that begins again in the middle, and one that is finished are alike.
 property(seed: u64, count: u32 in 0..=600, most: u32 in 1..=300) {
   let data = stack([u8; 600])
   for i in 0..600 { data[i] = u8(wrap(seed * (i + 1)) >> 56) }
   let h = stack(Hasher)
-  h.begin()
   h.update(data[0..most])
   h.begin()
   h.update("")
@@ -132,9 +137,13 @@ property(seed: u64, count: u32 in 0..=600, most: u32 in 1..=300) {
     h.update(data[at..next])
     at = next
   }
-  let whole = stack([u8; 48])
-  let pieces = stack([u8; 48])
+  let whole = stack([u8; digest_bytes])
+  let pieces = stack([u8; digest_bytes])
   hash(data = data[0..count], out = whole)
+  h.finish(pieces)
+  whole == pieces
+
+  h.update(data[0..count])
   h.finish(pieces)
   whole == pieces
 }
@@ -158,7 +167,7 @@ const of_each_length: [u64; 6] = [
 ]
 
 example {
-  let out = stack([u8; 48])
+  let out = stack([u8; digest_bytes])
   hash(data = "abc", out = out)
   is(digest = out, words = of_abc)
   hash(data = two_blocks, out = out)
@@ -167,13 +176,11 @@ example {
   let h = stack(Hasher)
   let some = stack([u8; 1000])
   for i in 0..1000 { some[i] = 'a' }
-  h.begin()
   for _ in 0..1000 { h.update(some) }
   h.finish(out)
   is(digest = out, words = of_a_million)
 
   for i in 0..1000 { some[i] = u8(i & 255) }
-  h.begin()
   for n in 0..601 {
     hash(data = some[0..n], out = out)
     h.update(out)

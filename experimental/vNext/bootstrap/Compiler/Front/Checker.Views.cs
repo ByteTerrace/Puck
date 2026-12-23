@@ -1320,13 +1320,13 @@ public sealed partial class Checker {
     /// <summary>Notes that the function calls what mixes the words of a <c>hash</c>, the two functions of <see cref="Hashing.In"/>, and returns whether they are there.</summary>
     bool Mixes(Syntax s) {
         if (module.Name == Hashing.In) {
-            foreach (var name in new[] { Hashing.Begin, Hashing.Mix }) {
+            foreach (var name in new[] { Hashing.Start, Hashing.Fold }) {
                 if (functions.GetValueOrDefault(name) is { } own) current.Calls.Add((own, s.Span));
             }
             return true;
         }
         var symbols = new List<ExternalSymbol>();
-        foreach (var (name, words) in new[] { (Hashing.Begin, 1), (Hashing.Mix, 3) }) {
+        foreach (var (name, words) in new[] { (Hashing.Start, 1), (Hashing.Fold, 3) }) {
             if (doors.Beyond(Hashing.In)?.Function(name) is not { } made || made.Parameters.Count != words || made.Parameters.Any(p => p != Ty.U64) || made.Result != Ty.U64) {
                 Error("N004", s.Span, new($"`hash` needs the module `{Hashing.In}` of std") {
                     Help = "Pass its folder on the command line (for example `puckc check mine src/std`).",

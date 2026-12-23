@@ -1,10 +1,21 @@
-/// ECDSA verification on P-384 with SHA-384 (FIPS 186-5), in variable time on public inputs only. Keys use 97-byte SEC1
-/// uncompressed form (0x04 ‖ x ‖ y), and signatures use 96 bytes (r ‖ s). Each integer is 48 big-endian bytes.
+/// Checks who signed a message, by ECDSA on the curve P-384, and never on secret data, since its time depends on it.
+///
+/// This is FIPS 186-5 with SHA-384. A key has the uncompressed form of SEC1 (0x04 ‖ x ‖ y), and a signature is r ‖ s.
+/// Each of these four integers has its most significant byte first.
 module P384
 import Sha384
 
-/// Structural validity of a signature before curve verification.
-export enum Signature {
+const bits_of_number: u32 = 384
+const number_bytes: u64 = bits_of_number / 8
+
+/// Bytes of a public key.
+export const key_bytes: u64 = 1 + 2 * number_bytes
+
+/// Bytes of a signature.
+export const signature_bytes: u64 = 2 * number_bytes
+
+/// What the two numbers of a signature look like, which says nothing of whether it is genuine ([verify]).
+export enum SignatureForm {
   valid
   out_of_range          /// r or s is zero, or >= curve order n
   high_s             /// s > n / 2 (malleable high-S twin)
@@ -41,7 +52,6 @@ const n_half: [u64; 6] = [for i in 0..6 { (n_words[i] >> 1) | (if i < 5 then n_w
 
 // Montgomery multiplication works on x * 2^384 modulo m in place of x. Doubling a number 384 times brings it there, and
 // doubling 1 as often again gives the factor that brings any other number there by one multiplication.
-const bits_of_number: u32 = 384
 
 // Returns word [i] of [number], whose most significant word stands first, times 2^times modulo [m].
 fn doubled(number: [u64; 6], times: u32 in 0..=2 * bits_of_number, m: [u64; 6], i: u32 in 0..6) -> u64 {
@@ -163,7 +173,7 @@ fn power(a: [u64; 6], e: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64, on
 
 fn bit(k: [u64; 6], i: u32 in 0..384) -> bool { return (k[i / 64] >> (i % 64)) & 1 != 0 }
 
-fn read(bytes: [u8; 48], out: &[u64; 6]) {
+fn read(bytes: [u8; number_bytes], out: &[u64; 6]) {
   for i in 0..6 { out[5 - i] = bswap(load(u64, bytes[i * 8..])) }
 }
 
@@ -277,10 +287,10 @@ fn join(a: &Point, b: &Point, out: &Point) {
   out.place(&q)
 }
 
-// Decodes a 97-byte SEC1 uncompressed key and verifies y^2 = x^3 - 3x + b mod p.
-fn point(key: [u8; 97], out: &Point) -> bool {
-  read(bytes = key[1..49], out = out.x)
-  read(bytes = key[49..97], out = out.y)
+// Decodes an uncompressed SEC1 key and verifies y^2 = x^3 - 3x + b mod p.
+fn point(key: [u8; key_bytes], out: &Point) -> bool {
+  read(bytes = key[1..1 + number_bytes], out = out.x)
+  read(bytes = key[1 + number_bytes..key_bytes], out = out.y)
   if key[0] != 4 or not below(a = out.x, b = p_words) or not below(a = out.y, b = p_words) { return false }
   multiply(out.x, p_r2, out.x)
   multiply(out.y, p_r2, out.y)
@@ -298,16 +308,17 @@ fn point(key: [u8; 97], out: &Point) -> bool {
   return left == right
 }
 
-/// Returns `true` if [key] is a valid 97-byte SEC1 uncompressed point on P-384.
-export fn on_curve(key: [u8; 97]) -> bool { return point(key = key, out = stack(Point)) }
+/// Returns `true` if [key] is a point on P-384 in the uncompressed form of SEC1.
+export fn on_curve(key: [u8; key_bytes]) -> bool { return point(key = key, out = stack(Point)) }
 
-/// Returns [Signature.out_of_range] if either scalar is zero or at least the curve order. Otherwise returns
-/// [Signature.high_s] if the second scalar exceeds half the order, or [Signature.valid].
-export fn check_signature(signature: [u8; 96]) -> Signature {
+/// Tells what [signature] looks like, and does not verify it. Returns [SignatureForm.out_of_range] if either scalar is
+/// zero or at least the curve order. Otherwise returns [SignatureForm.high_s] if the second scalar exceeds half the
+/// order, or [SignatureForm.valid].
+export fn signature_form(signature: [u8; signature_bytes]) -> SignatureForm {
   let r = stack([u64; 6])
   let s = stack([u64; 6])
-  read(bytes = signature[0..48], out = r)
-  read(bytes = signature[48..96], out = s)
+  read(bytes = signature[0..number_bytes], out = r)
+  read(bytes = signature[number_bytes..signature_bytes], out = s)
   if zero(a = r) or zero(a = s) or not below(a = r, b = n_words) or not below(a = s, b = n_words) {
     return .out_of_range
   }
@@ -315,18 +326,18 @@ export fn check_signature(signature: [u8; 96]) -> Signature {
 }
 
 /// Verifies a low-S P-384 signature of [message] with SHA-384. Returns `false` for an invalid key or signature.
-export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
+export fn verify(message: [u8], signature: [u8; signature_bytes], key: [u8; key_bytes]) -> bool {
   let q = stack(Point)
-  if check_signature(signature = signature) != .valid or not point(key = key, out = &q) { return false }
-  let digest = stack([u8; 48])
+  if signature_form(signature = signature) != .valid or not point(key = key, out = &q) { return false }
+  let digest = stack([u8; Sha384.digest_bytes])
   Sha384.hash(data = message, out = digest)
   let e = stack([u64; 6])
   let r = stack([u64; 6])
   let s = stack([u64; 6])
   read(bytes = digest, out = e)
   reduce(t = e, over = false, m = n_words, out = e)
-  read(bytes = signature[0..48], out = r)
-  read(bytes = signature[48..96], out = s)
+  read(bytes = signature[0..number_bytes], out = r)
+  read(bytes = signature[number_bytes..signature_bytes], out = s)
   // u1 = e / s and u2 = r / s mod n via Fermat's little theorem (s^(n - 2)).
   let w = stack([u64; 6])
   let u1 = stack([u64; 6])

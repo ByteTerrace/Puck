@@ -4,20 +4,20 @@ module States
 import Fingerprints
 import Snapshots
 import Views
-import Xxh3
-
-const digest: u64 = 16       // An XXH3-128 value.
+import Xxh128
 
 /// Returns the bytes that the copies of an arena of [arena] bytes need: its last hashed state, and the digest of each
 /// of its pages.
 export fn room(arena: u32) -> u64 { return arena + digests_room(arena = arena) }
 
 /// Returns the bytes for the digests of the pages of an arena of [arena] bytes.
-export fn digests_room(arena: u32) -> u64 in 0..=16777216 { return Fingerprints.pages(bytes = arena) * digest }
+export fn digests_room(arena: u32) -> u64 in 0..=16777216 {
+  return Fingerprints.page_count(bytes = arena) * Xxh128.digest_bytes
+}
 
-/// Writes the fingerprint of [arena] at tick [t] to [out], as [Fingerprints.state] does. Copies each page whose digest
-/// is not the one in [digests] to [last], so that both describe [arena] afterwards. All zeros in [digests] stand for no
-/// page. A copy of [last] that is under way in [copying] keeps the pages of the state before.
+/// Writes the fingerprint of [arena] at tick [t] to [out], as [Fingerprints.of_state] does. Copies each page whose
+/// digest is not the one in [digests] to [last], so that both describe [arena] afterwards. All zeros in [digests] stand
+/// for no page. A copy of [last] that is under way in [copying] keeps the pages of the state before.
 export fn hash(
   world: [u8; 32],
   t: u64,
@@ -26,19 +26,19 @@ export fn hash(
   last: &[u8],
   digests: &[u8],
   copying: &Snapshots.Snapshot,
-  out: &[u8; 16],
+  out: &[u8; Xxh128.digest_bytes],
 ) {
-  let h = stack(Xxh3.Hasher)
-  let part = stack([u8; 16])
-  let count = Fingerprints.pages(bytes = u32(min(length(arena), 4294967295)))
+  let h = stack(Xxh128.Hasher)
+  let part = stack([u8; Xxh128.digest_bytes])
+  let count = Fingerprints.page_count(bytes = u32(min(length(arena), 4294967295)))
   Fingerprints.begin(h = &h, world = world, t = t, simulation = simulation, count = count)
   for i in 0..count {
     let now = Fingerprints.page_of(all = arena, i = i)
-    Xxh3.hash(data = now, out = part)
+    Xxh128.hash(data = now, out = part)
     h.update(part)
-    let before = digests[i * digest..][0..digest] else { continue }
+    let before = digests[i * Xxh128.digest_bytes..][0..Xxh128.digest_bytes] else { continue }
     if before == part[..] { continue }
-    let to = last[i * Fingerprints.page..][0..length(now)] else { continue }
+    let to = last[i * Fingerprints.page_bytes..][0..length(now)] else { continue }
     copying.keep(to)
     Views.copy(to = to, from = now)
     Views.copy(to = before, from = part)
@@ -49,16 +49,18 @@ export fn hash(
 /// Restores [arena] to the state that [hash] saw last, from [last] and [digests]. Returns the number of pages that had
 /// changed since, or `none` if a page in [last] has changed too, so that the state is lost.
 export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
-  let part = stack([u8; 16])
+  let part = stack([u8; Xxh128.digest_bytes])
   var changed: u32 = 0
-  for i in 0..Fingerprints.pages(bytes = u32(min(length(arena), 4294967295))) {
-    let now = arena[i * Fingerprints.page..][0..length(Fingerprints.page_of(all = arena, i = i))] else { return none }
-    let expected = digests[i * digest..][0..digest] else { return none }
-    Xxh3.hash(data = now, out = part)
+  for i in 0..Fingerprints.page_count(bytes = u32(min(length(arena), 4294967295))) {
+    let now = arena[i * Fingerprints.page_bytes..][0..length(Fingerprints.page_of(all = arena, i = i))] else {
+      return none
+    }
+    let expected = digests[i * Xxh128.digest_bytes..][0..Xxh128.digest_bytes] else { return none }
+    Xxh128.hash(data = now, out = part)
     if expected == part[..] { continue }
     let from = Fingerprints.page_of(all = last, i = i)
     if length(from) != length(now) { return none }
-    Xxh3.hash(data = from, out = part)
+    Xxh128.hash(data = from, out = part)
     if expected != part[..] { return none }
     Views.copy(to = now, from = from)
     changed += 1

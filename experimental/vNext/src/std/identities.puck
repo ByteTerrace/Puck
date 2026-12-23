@@ -90,7 +90,6 @@ export struct RecordingHeader { tag: [u8; 18] identity: Identity }
 /// Computes the 32-byte SHA-256 WorldId of [of] into [out].
 export fn world_id(of: &Identity, out: &[u8; 32]) {
   let h = stack(Sha256.Hasher)
-  h.begin()
   h.update("puck.world.v2\0")
   h.update(of.federation)
   h.update(of.maker)
@@ -116,9 +115,8 @@ export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &
   store(u32, words, u32(min(length(source), 65535)))
   store(u32, words[4..], place)
   store(u64, words[8..], number)
-  let whole = stack([u8; 32])
+  let whole = stack([u8; Sha256.digest_bytes])
   let h = stack(Sha256.Hasher)
-  h.begin()
   h.update("puck.started.v1\0")
   h.update(maker)
   h.update(words)
@@ -129,9 +127,8 @@ export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &
 
 /// Computes into [out] the nonce of the world of its family that has [key]. Whoever names this key finds that world.
 export fn keyed(key: [u8], out: &[u8; 16]) {
-  let whole = stack([u8; 32])
+  let whole = stack([u8; Sha256.digest_bytes])
   let h = stack(Sha256.Hasher)
-  h.begin()
   h.update("puck.keyed.v1\0")
   h.update(key)
   h.finish(whole)
@@ -185,7 +182,6 @@ export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
 fn names(identity: [u8], id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   let h = stack(Sha256.Hasher)
-  h.begin()
   h.update("puck.world.v2\0")
   h.update(identity)
   h.finish(own)

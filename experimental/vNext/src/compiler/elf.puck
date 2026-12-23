@@ -8,7 +8,6 @@
 /// The formats are those of the System V gABI (ELF-64), the AMD64 psABI 1.0 (§3.7 for the registers of DWARF, §4.4 for
 /// the relocation), DWARF 5 §6.4, and LSB Core 5.0 §10.6 and §10.7 for call frames and versions of symbols.
 raw module Elf
-import ElfHashes
 import Executables
 import Memory
 import Texts
@@ -17,6 +16,21 @@ import Views
 const page: u64 = 4096
 
 const interpreter: [u8] = "/lib64/ld-linux-x86-64.so.2\0"
+
+// The hash of a name by which the loader finds a symbol or a version (System V gABI, "Hash Table").
+positional fn hash_of(name: [u8]) -> u32 {
+  var h: u32 = 0
+  for c in name {
+    h = wrap((h << 4) + c)
+    h = (h ^ ((h >> 28) << 4)) & 0x0FFFFFFF
+  }
+  return h
+}
+
+example {
+  hash_of("GLIBC_2.2.5") == 0x09691A75
+  hash_of("GLIBC_2.34") == 0x069691B4
+}
 
 // ---- The records of the format
 
@@ -263,7 +277,7 @@ positional fn put_needs(f: &File, image: &Executables.Image) -> u32 {
       if one.library != library { continue }
       sat(left -= 1)
       Version(f.place(size(Version))) = Version(
-        hash = ElfHashes.hash_of(image.text(one.version)),
+        hash = hash_of(image.text(one.version)),
         number = clamp(q + 2),
         name = one.text,
         next = if left == 0 then 0 else size(Version),
