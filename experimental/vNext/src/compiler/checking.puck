@@ -246,6 +246,28 @@ export struct Input {
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
 }
 
+/// How a module draws from a random source.
+export enum Drawn: u8 { nowhere = 0 next = 1 at = 2 }
+
+/// A random source of the module. `Draws` has more.
+export struct RandomSource {
+  name: u32 = 0
+  oldest: u32 = 0          /// The first name that it had, by which it gives its numbers.
+  is_timeless: bool = false  /// Whether it gives the same in each tick.
+  drawn: Drawn = .nowhere
+  count: u32 = nowhere     /// The local that holds how often the function that is checked drew from it, if it counts.
+}
+
+/// What all draws of a block need, which it reads once: the number of the tick and the words of its instance.
+export struct Drawing { tick: u32 = 0 a: u32 = 0 b: u32 = 0 c: u32 = 0 }
+
+/// The draw at the value [index] of [Checking.sources] that the call [node] made behind the step [mark].
+export struct Drew { mark: u32 = 0 node: u32 = 0 source: u32 = 0 index: u32 = 0 }
+
+/// That [region] is a turn of a loop of up to [most], or of nobody knows how many for 0. Which one it is stands in
+/// [counter], if that is a value.
+export struct Lap { region: u32 = 0 counter: u32 = nowhere most: i64 = 0 }
+
 /// A script of the module. The state has a field of its name for it, behind those that the source has there.
 export struct Script {
   name: u32 = 0
@@ -600,6 +622,13 @@ export struct Checking {
   /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
   played: u32
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
+  sources: Lists.List(RandomSource)
+  drawing: Drawing               /// In a block that draws, what its draws read.
+  counts: Pir.Span               /// The locals of it that count draws,
+  indices: Lists.List(Drew)      /// and its draws at an index.
+  laps: Lists.List(Lap)          /// The turns of its loops, for [Repeats].
+  /// The region where the statement that is checked puts its steps, or [nowhere] if that is part of an expression.
+  stretch: u32
   world: u32                     /// There, the value that leads to what the world has besides the state.
   ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
   scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.

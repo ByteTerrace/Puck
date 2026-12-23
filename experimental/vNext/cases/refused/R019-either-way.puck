@@ -1,0 +1,10 @@
+// No condition counts, though only one of the two draws ever runs.
+module Coins
+random sea
+state { d: [u32; 8] }
+tick {
+  for i in 0..8 {
+    // says R019 placeholder
+    if i < 3 { d[i] = random_at(sea, u32(i)) } else { d[i] = 1 + (random_at(sea, u32(i)) >> 1) }
+  }
+}

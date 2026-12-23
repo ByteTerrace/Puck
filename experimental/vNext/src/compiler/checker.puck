@@ -56,6 +56,7 @@ import Checking
 import Claims
 import Clauses
 import Draft
+import Draws
 import Edited
 import Endings
 import Escapes
@@ -82,6 +83,7 @@ import Places
 import Reasons
 import Raws
 import Records
+import Repeats
 import Recursion
 import Rounds
 import Scripts
@@ -444,6 +446,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   if kind == .Script {
     let text = c.word(node, if c.word(node, 0) == "export" then 2 else 1)
     if is_new(&c, node, text) { Scripts.declare(&c, c.name(text), node) }
+    return
+  }
+  if kind == .Random {
+    let text = c.word(node, 1)
+    if is_new(&c, node, text) { Draws.declare(&c, c.name(text), node) }
     return
   }
   if kind == .Input {
@@ -812,6 +819,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       }
       if nth == 1 {
         c.world = values[0] else nowhere
+        Draws.begin(&c, own.node, c.world)
         Feeds.find(&c, c.world)
       }
       next_at = next
@@ -858,6 +866,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   Escapes.note(&c)
+  Repeats.check(&c)
   Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
@@ -924,6 +933,10 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.homes.count = 0
   c.stirs.count = 0
   c.sites.count = 0
+  c.indices.count = 0
+  c.laps.count = 0
+  c.counts = Pir.Span()
+  c.stretch = c.draft.region
   c.returned.count = 0
   c.valued.count = 0
   c.checks.count = 0

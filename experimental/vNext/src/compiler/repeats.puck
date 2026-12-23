@@ -1,0 +1,351 @@
+/// Whether two draws of one block can take the number at the same index of their random source. `random_at` gives the
+/// same number for the same index, so a block that does that has less chance in it than it seems to have.
+///
+///     for i in 0..4 { a[i] = random_at(sea, 7) }                             // 7 in each turn
+///     for i in 0..4 { a[i] = random_at(sea, i) + random_at(sea, i + 1) }     // 1 in two turns
+///     for i in 0..4 { a[i] = random_at(sea, 2 * i) + random_at(sea, 2 * i + 1) }    // each index once
+///
+/// An index is known here if it is a sum of numbers and of multiples of the counters of the loops around it. Nothing is
+/// said of another one, and none of the conditions around a draw counts. What is proved is proved for all turns.
+module Repeats
+import Bounds
+import Checking
+import Draft
+import Growable
+import Integers
+import Pir
+import Sets
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// The most different values in a sum. An index has one for each loop around it at most.
+const most_parts: u32 = 8
+
+// Up to this many turns the indices of a draw are listed, if nothing simpler tells.
+const most_listed: u64 = 1 << 16
+
+// The numbers here are those of an index and of the turns of a loop. A sum of longer ones is none that is known.
+const longest: i128 = 1 << 62
+const farthest: i128 = 1 << 100
+
+/// [Part.by] times [Part.value].
+export positional struct Part { value: u32 = nowhere by: i128 in -longest..=longest = 0 }
+
+/// A number and multiples of values.
+export struct Sum {
+  constant: i128 in -farthest..=farthest = 0 parts: [Part; most_parts] count: u32 in 0..=most_parts = 0
+}
+
+/// The multiples of [sum].
+export positional fn used(sum: &Sum) -> [Part] { return sum.parts[0..sum.count] }
+
+// ---- What an index is made of
+
+/// Whether [to], which is empty, can say what [value] is, and does so.
+export positional fn is_sum(c: &Checking.Checking, value: u32, to: &Sum) -> bool { return adds(&c, value, 1, &to) }
+
+// Adds [by] times [value] to [to], if there is room.
+positional fn adds(c: &Checking.Checking, value: u32, by: i256, to: &Sum) -> bool {
+  return nested_adds(&c, value, by, &to) else false
+}
+
+positional fn nested_adds(
+  c: &Checking.Checking,
+  value: u32,
+  by: i256,
+  to: &Sum,
+) -> bool depth Checking.most_nested bound Views.most {
+  let code = &c.draft.code
+  let range = c.draft.known(value).range
+  if range.is_one() {
+    let all = sat(to.constant + sat(by * range.low))
+    if all < -farthest or all > farthest { return false }
+    to.constant = clamp(all)
+    return true
+  }
+  let at = code.maker(value)
+  let step = code.step(at)
+  let a = code.read_at(at, 0)
+  let b = code.read_at(at, 1)
+  let is_number = code.type(value).lanes == 1 and code.type(a).lanes == 1 and code.type(a).kind.is_integer()
+  if not is_number { return part(&to, value, by) }
+  let x = c.draft.known(a).range
+  let y = c.draft.known(b).range
+  let type = Bounds.full(code.type(value).kind)
+  if step.op == .prove or ((step.op == .convert or step.op == .wrap) and x.within(type)) { return adds(&c, a, by, &to) }
+  if step.op == .add or step.op == .subtract {
+    let least = if step.op == .add then sat(x.low + y.low) else sat(x.low - y.high)
+    let most = if step.op == .add then sat(x.high + y.high) else sat(x.high - y.low)
+    if not Draft.is_exact(step) and not Bounds.between(least, most).within(type) { return part(&to, value, by) }
+    return adds(&c, a, by, &to) and adds(&c, b, if step.op == .add then by else sat(0 - by), &to)
+  }
+  if step.op != .multiply and step.op != .shift_left { return part(&to, value, by) }
+  if step.op == .shift_left and (not y.is_one() or y.low < 0 or y.low > 63) { return part(&to, value, by) }
+  if not y.is_one() and not x.is_one() { return part(&to, value, by) }
+  let is_first = step.op == .multiply and not y.is_one()
+  let factor = if step.op == .shift_left then i256(1u64 << u32(clamp(y.low, 0, 63)))
+      else if is_first then x.low
+      else y.low
+  let of = if is_first then y else x
+  let one = sat(of.low * factor)
+  let two = sat(of.high * factor)
+  if not Draft.is_exact(step) and not Bounds.between(min(one, two), max(one, two)).within(type) {
+    return part(&to, value, by)
+  }
+  return adds(&c, if is_first then b else a, sat(by * factor), &to)
+}
+
+// Adds [by] times [value], of which nothing more is known.
+positional fn part(to: &Sum, value: u32, by: i256) -> bool {
+  for k in 0..to.count {
+    let own = &to.parts[k]
+    if own.value != value { continue }
+    let all = sat(own.by + by)
+    if all < -longest or all > longest { return false }
+    own.by = clamp(all)
+    if all == 0 {
+      to.count = sat(to.count - 1)
+      to.parts[k] = to.parts[min(to.count, most_parts - 1)]
+    }
+    return true
+  }
+  if by == 0 { return true }
+  if to.count == most_parts or by < -longest or by > longest { return false }
+  to.parts[to.count] = Part(value, clamp(by))
+  to.count += 1
+  return true
+}
+
+// ---- The turns
+
+// What the index of a draw is in the loops around it: a number, and for each loop how much a turn adds and which turns
+// there are.
+positional struct Turns {
+  by: i128 in -longest..=longest = 0
+  low: i128 in -longest..=longest = 0
+  high: i128 in -longest..=longest = 0
+}
+struct Line {
+  is_known: bool = false
+  repeats: bool = false    // Whether two turns have the same index since a loop has no part in it.
+  constant: i128 in -farthest..=farthest = 0
+  parts: [Turns; most_parts]
+  count: u32 in 0..=most_parts = 0
+  turns: u64 in 0..=most_listed + 1 = 0  // How many turns the loops in it have, or more than [most_listed].
+}
+
+/// Notes that the region where steps are put now is a turn of a loop that has up to [most] of them, or many for 0. If
+/// [counter] is a value it says which turn it is.
+export positional fn enter(c: &Checking.Checking, counter: u32, most: i64) {
+  if c.sources.count == 0 { return }
+  c.kept.push(&c.laps, Checking.Lap(region = c.draft.region, counter = counter, most = most))
+}
+
+/// Stops the checker if two draws of the function, which is written, can have the same index.
+export positional fn check(c: &Checking.Checking) {
+  let line = stack(Line)
+  let other = stack(Line)
+  for k in 0..c.indices.count {
+    let own = c.indices.get(k) else { break }
+    if not c.goes_on() { return }
+    lay(&c, own, &line)
+    if not line.is_known { continue }
+    if line.repeats or not is_spread(&c, &line) { c.stop(.index_of_its_own, own.node) }
+    for before in 0..k {
+      let one = c.indices.get(before) else { break }
+      if one.source != own.source or one.node == own.node { continue }
+      lay(&c, one, &other)
+      if other.is_known and meets(&c, &other, &line) { c.stop(.index_of_its_own, own.node) }
+    }
+  }
+}
+
+// Finds out what the index of [own] is in the loops around it. Of code that was only tried nothing is left.
+positional fn lay(c: &Checking.Checking, own: Checking.Drew, to: &Line) {
+  to.is_known = false
+  to.count = 0
+  to.turns = 1
+  let sum = stack(Sum())
+  if not is_sum(&c, own.index, &sum) { return }
+  to.constant = sum.constant
+  var region = c.draft.code.place(own.mark).region
+  var repeats = false
+  while region != 0 bound nowhere {
+    if region == nowhere { return }
+    if let lap = lap_of(&c, region) {
+      let range = if lap.counter == nowhere then Bounds.between(0, if lap.most == 0 then 1 else lap.most - 1)
+          else c.draft.known(lap.counter).range
+      if range.high < range.low { return }
+      var by: i128 in -longest..=longest = 0
+      for one in sum.used() { if one.value == lap.counter { by = one.by } }
+      if by == 0 { repeats = repeats or range.high > range.low }
+      if by != 0 and to.count < most_parts {
+        if range.low < -longest or range.high > longest { return }
+        to.parts[to.count] = Turns(by, clamp(range.low), clamp(range.high))
+        to.count += 1
+        let many: u64 = clamp(range.high - range.low + 1, 0, most_listed + 1)
+        to.turns = min(to.turns * many, most_listed + 1)
+      }
+    }
+    let around = c.draft.code.regions.get(region) else { return }
+    region = c.draft.code.place(around.owner).region
+  }
+  // A value that is no counter can be anything.
+  to.is_known = to.count == sum.count
+  to.repeats = repeats
+}
+
+// The loop of which [region] is a turn, if it is one.
+positional fn lap_of(c: &Checking.Checking, region: u32) -> Checking.Lap? {
+  for one in c.laps.used() { if one.region == region { return one } }
+  return none
+}
+
+// ---- What can be the same
+
+// The index in the turn [nth] of all those in the loops of [line].
+positional fn at(line: &Line, nth: u64) -> i128 {
+  var rest: i128 = i128(nth)
+  var all: i128 = line.constant
+  // Each index that is listed is a number of its type or none that any turn has, so it does not matter what is lost.
+  for one in line.parts[0..line.count] {
+    let many = max(one.high - one.low + 1, 1)
+    all = wrap(all + wrap(one.by * wrap(one.low + rest % many)))
+    rest = rest / many
+  }
+  return all
+}
+
+// Whether each turn of [line] has an index of its own, as far as that can be told.
+positional fn is_spread(c: &Checking.Checking, line: &Line) -> bool {
+  // The loops from the one with the shortest steps on: a step of the next one goes past all that those before reach.
+  var reach: i128 = 0
+  var done: u32 = 0
+  for _ in 0..line.count {
+    var next: u32 = nowhere
+    for k in 0..line.count {
+      let is_shorter = next == nowhere or steps(&line, k) < steps(&line, next)
+      if (done >> k) & 1 == 0 and is_shorter { next = k }
+    }
+    let own = line.parts[next] else { break }
+    if steps(&line, next) <= reach { return line.turns > most_listed or is_listed(&c, &line) }
+    reach = sat(reach + steps(&line, next) * (own.high - own.low))
+    done = done | (1 << (next & 31))
+  }
+  return true
+}
+
+// How far a turn of the loop [k] of [line] goes.
+positional fn steps(line: &Line, k: u32) -> i128 in 0..=longest { return abs((line.parts[k] else Turns()).by) }
+
+positional fn is_listed(c: &Checking.Checking, line: &Line) -> bool {
+  let seen = stack(Sets.Set(i128))
+  return listed(&c, &line, &seen)
+}
+
+// Puts the index of each turn of [line] into [seen], and returns whether none was there before.
+positional fn listed(c: &Checking.Checking, line: &Line, seen: &Sets.Set(i128)) -> bool {
+  for k in 0..min(line.turns, most_listed) {
+    let is_new = Growable.add(to = &seen, key = at(&line, k), from = &c.draft.code.room.arena.source) else {
+      c.no_room()
+      return false
+    }
+    if not is_new { return false }
+  }
+  return true
+}
+
+// Whether a turn of [line], which has one loop, has the index [index].
+positional fn has(line: &Line, index: i128) -> bool {
+  let own = line.parts[0]
+  if own.by == 0 { return index == line.constant }
+  let past = i256(index) - line.constant
+  let nth = past / own.by
+  return nth * own.by == past and nth >= own.low and nth <= own.high
+}
+
+// Whether a turn of [a] and one of [b] can have the same index, as far as that can be told.
+positional fn meets(c: &Checking.Checking, a: &Line, b: &Line) -> bool {
+  // What all steps of both have in common: the index stays the same but for that.
+  var common: u128 = 0
+  for line_is_b in 0..2 {
+    let line = if line_is_b == 1 then &b else &a
+    for k in 0..line.count { common = Integers.gcd(a = common, b = u128(steps(&line, k))) }
+  }
+  let apart = b.constant - a.constant
+  if common == 0 { return apart == 0 }
+  if u128(abs(apart)) % common != 0 { return false }
+  let x = ends(&a)
+  let y = ends(&b)
+  if x.low > y.high or y.low > x.high { return false }
+  let is_first = a.turns <= b.turns
+  let few = if is_first then &a else &b
+  let many = if is_first then &b else &a
+  if few.turns > most_listed { return a.count == 1 and b.count == 1 and crosses(&a, &b) }
+  if many.turns > most_listed {
+    return many.count == 1 and any(for k in 0..min(few.turns, most_listed) { has(&many, at(&few, k)) })
+  }
+  let seen = stack(Sets.Set(i128))
+  if not listed(&c, &few, &seen) { return true }
+  return any(for k in 0..min(many.turns, most_listed) { seen.contains(at(&many, k)) })
+}
+
+// Between which numbers the indices of [line] lie.
+positional fn ends(line: &Line) -> Bounds.Range {
+  var low = i256(line.constant)
+  var high = low
+  for one in line.parts[0..line.count] {
+    let first = sat(i256(one.by) * i256(one.low))
+    let last = sat(i256(one.by) * i256(one.high))
+    low = sat(low + min(first, last))
+    high = sat(high + max(first, last))
+  }
+  return Bounds.between(low, high)
+}
+
+// Whether a turn of [a] and one of [b] have the same index. Each has one loop, of so many turns that nobody lists them:
+//
+//     a.constant + a.by * i == b.constant + b.by * k
+//
+// That says what `i` is but for multiples of a number, by the extended algorithm of Euclid, and between which numbers it
+// lies for a `k` of the other loop.
+positional fn crosses(a: &Line, b: &Line) -> bool {
+  let x = a.parts[0]
+  let y = b.parts[0]
+  let apart = b.constant - a.constant
+  let common = max(i64(sat(i64(Integers.gcd(a = u64(steps(&a, 0)), b = u64(steps(&b, 0)))))), 1)
+  let every = max(steps(&b, 0) / common, 1)
+  let back = inverse(Integers.floor_modulo(a = x.by / common, b = every), every)
+  let turns: i128 = back * Integers.floor_modulo(a = apart / common, b = every) else { return true }
+  // Where the other loop begins and ends, counted in turns of this one.
+  let first = y.by * y.low + apart
+  let last = y.by * y.high + apart
+  let step = max(steps(&a, 0), 1)
+  let is_down = x.by < 0
+  let least = if is_down then 0 - max(first, last) else min(first, last)
+  let most = if is_down then 0 - min(first, last) else max(first, last)
+  let low = max(sat(0 - Integers.floor_divide(a = sat(0 - least), b = step)), x.low)
+  let high = min(Integers.floor_divide(a = most, b = step), x.high)
+  let next: i128 = low + Integers.floor_modulo(a = sat(turns - low), b = every) else { return true }
+  return next <= high
+}
+
+// The number below [every] that makes 1 of [of], but for multiples of [every], with which it has no factor in common.
+positional fn inverse(of: i128 in 0.., every: i128 in 1..) -> i128 {
+  var rest = every
+  var next = of
+  var back: i128 = 0
+  var one: i128 = 1
+  // None of these is ever past [every].
+  while next > 0 bound 200 {
+    let times = rest / next
+    let left = rest % next
+    let was = wrap(back - times * one)
+    rest = next
+    next = left
+    back = one
+    one = was
+  }
+  return Integers.floor_modulo(a = back, b = every)
+}
