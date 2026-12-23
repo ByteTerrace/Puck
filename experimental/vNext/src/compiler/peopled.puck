@@ -29,6 +29,7 @@ import Optionals
 import Pir
 import Places
 import Records
+import Rows
 import TellTypes
 import Types
 import Views
@@ -69,6 +70,7 @@ export positional fn is_crowd(c: &Checking.Checking, node: u32) -> bool {
 /// population of members of the type [of], at most [count].
 export positional fn type_of(c: &Checking.Checking, of: u32, count: u32, node: u32) -> u32 {
   if c.row(of).traits & .lodges == .none { c.stop(.member_of_a_population, node) }
+  if c.row(of).traits & .peopled != .none and Rows.waits(&c, of) { TellTypes.waiting_members(&c, c.part(node, 0)) }
   let sign = c.tree.tokens.text(wrap(c.tree.node(c.part(node, 0)).end + 1))
   if sign != "..=" { TellTypes.maximum(&c, node) }
   if not c.goes_on() { return 0 }
@@ -344,6 +346,8 @@ export struct New {
 /// now, and is written there before [come].
 export positional fn coming(c: &Checking.Checking, at: Checking.Found, node: u32) -> New {
   var one = New(at = at)
+  Rows.stop(&c, c.row(at.type).is.of, node)
+  if not c.goes_on() { return one }
   let own = parts_of(&c, at.type)
   let count = c.row(at.type).is.count
   one.taken = Optionals.opened(&c, allocated(&c, at, own, node))

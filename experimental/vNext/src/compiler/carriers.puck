@@ -1,0 +1,272 @@
+/// Structs of which each has a script of its own, as a script says with a first parameter `car: &Car`: where in the
+/// state they lie, and going on with their scripts behind a tick.
+///
+///     state { cars: [Car; 4] }
+///     script ride(car: &Car, to: u32) { wait 3 ticks  car.floor = to }     // `cars[i].ride` keeps where it stands
+///
+/// The script goes on where its struct lies, so that has to be a place that stays: an element of an array, by itself or
+/// in another struct, and nothing that an enum may have or not. [Structs] gives the struct the member for it.
+module Carriers
+import Bounds
+import Checking
+import Crowds
+import Expressions
+import Handed
+import Operators
+import Peopled
+import Pir
+import Places
+import Records
+import Rows
+import Scripts
+import TellScripts
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// How the parameter is called that tells a script which of all structs it goes on with, from 0 up.
+export const number_name: [u8] = "number'"
+
+// ---- What holds one
+
+// Whether [type] is the struct [name] of this module.
+positional fn is_it(c: &Checking.Checking, type: u32, name: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .record and c.text(is.name) == c.names.text(name) and c.text(is.home) == ""
+}
+
+/// Refuses the field [node] of the state if its [type] holds a struct with scripts of another module, whose code goes
+/// on in the state of that module alone.
+export positional fn refuse_foreign(c: &Checking.Checking, type: u32, node: u32) {
+  let one = foreign_in(&c, type)
+  if one != 0 { TellScripts.foreign(&c, one, node) }
+}
+
+// The struct of another module in [type] that has a script, or 0.
+positional fn foreign_in(c: &Checking.Checking, type: u32) -> u32 { return nested_foreign(&c, type) else 0 }
+
+positional fn nested_foreign(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .array or is.form == .population { return foreign_in(&c, is.of) }
+  if is.form == .record and c.text(is.home) != "" {
+    if any(for part in c.members(type) { Scripts.is_any(&c, part.type) }) { return type }
+  }
+  for part in c.members(type) {
+    let one = foreign_in(&c, part.type)
+    if one != 0 { return one }
+  }
+  for part in c.variants(type) {
+    let one = if part.type == 0 then 0 else foreign_in(&c, part.type)
+    if one != 0 { return one }
+  }
+  return 0
+}
+
+// How many of a struct a field holds, whether one lies in an enum, which may not have it, and whether one lies in an
+// array of the type.
+struct Homes { many: u64 = 0 is_hidden: bool = false is_rowed: bool = false }
+
+positional fn homes(c: &Checking.Checking, type: u32, name: u32) -> Homes {
+  let all = stack(Homes)
+  count_homes(&c, type, name, 1, &all) else { c.stop(.deep_types, 0) }
+  return all
+}
+
+positional fn count_homes(
+  c: &Checking.Checking,
+  type: u32,
+  name: u32,
+  times: u64,
+  all: &Homes,
+) depth Checking.most_nested bound Views.most {
+  if is_it(&c, type, name) {
+    all.many = sat(all.many + times)
+    return
+  }
+  let is = c.row(type).is
+  if is.form == .array or is.form == .population {
+    if is.form == .array and homes(&c, is.of, name).many > 0 { all.is_rowed = true }
+    count_homes(&c, is.of, name, sat(times * is.count), &all) else { c.stop(.deep_types, 0) }
+    return
+  }
+  for part in c.members(type) {
+    count_homes(&c, part.type, name, times, &all) else { c.stop(.deep_types, 0) }
+  }
+  for part in c.variants(type) {
+    if part.type != 0 and homes(&c, part.type, name).many > 0 { all.is_hidden = true }
+  }
+}
+
+// How many of the struct [name] in [type] are the members of the population whose names are of the type [named].
+positional fn members_of(
+  c: &Checking.Checking,
+  type: u32,
+  name: u32,
+  named: u32,
+) -> u64 depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .population {
+    return if is_it(&c, is.of, name) and Peopled.names_of(&c, type) == named then is.count else 0
+  }
+  if is.form == .array {
+    let each = members_of(&c, is.of, name, named) else 0
+    return sat(each * is.count)
+  }
+  var all: u64 = 0
+  for part in c.members(type) {
+    let each = members_of(&c, part.type, name, named) else 0
+    all = sat(all + each)
+  }
+  return all
+}
+
+/// Looks where in the state the structs with scripts lie, once all types are known, and refuses a script that can go on
+/// in none.
+export positional fn look(c: &Checking.Checking) {
+  for k in 0..c.scripts.count {
+    let own = c.scripts.get(k) else { break }
+    if own.of == 0 { continue }
+    looked(&c, k)
+    let _ = c.is_done(own.name, false)
+  }
+}
+
+positional fn looked(c: &Checking.Checking, at: u32) {
+  let own = &c.scripts.items[at] else { return }
+  let what = c.meaning(own.of)
+  if what.means == .later { c.stop(what.why, own.node) }
+  let of = c.structs.get(what.at) else Checking.Struct()
+  let is_struct = what.means == .type and c.kind(of.node) == .Struct and of.lanes == 0
+  if not is_struct { TellScripts.not_a_struct(&c, own) }
+  if not c.goes_on() or c.state == 0 { return }
+  var many: u64 = 0
+  let block = c.child(c.child(0, .Module), .State)
+  var node = if block == nowhere then nowhere else c.first(block)
+  for part in c.members(c.state) {
+    while node != nowhere and c.kind(node) != .Field bound nowhere { node = c.after(block, node) }
+    // Behind the fields stand the scripts of the module.
+    if node == nowhere { break }
+    let one = homes(&c, part.type, own.of)
+    let is_place = c.row(part.type).traits & .in_place != .none
+    if one.is_hidden or (one.many > 0 and not is_place) { TellScripts.not_in_array(&c, own, node, is_place) }
+    if c.row(part.type).is.form == .population and homes(&c, c.row(part.type).is.of, own.of).is_rowed {
+      TellScripts.in_member_array(&c, own, node)
+    }
+    many = sat(many + one.many)
+    node = c.after(block, node)
+  }
+  if many == 0 { TellScripts.nowhere_held(&c, own) }
+  if own.named != nowhere and c.goes_on() {
+    // Each of them has to be a member of the population that the name says.
+    let named = Expressions.said(&c, c.part(own.named, 0)).type
+    if not c.goes_on() { return }
+    var among: u64 = 0
+    for part in c.members(c.state) { among = sat(among + (members_of(&c, part.type, own.of, named) else 0)) }
+    if among != many { TellScripts.not_a_member(&c, own, named) }
+  }
+  own.many = u32(min(many, greatest(u32)))
+}
+
+// ---- Going on
+
+/// Adds what the function of the script [node] takes besides the state and the world, if each of a struct has it: the
+/// one that it goes on with, and which of them all that is.
+export positional fn takes(c: &Checking.Checking, node: u32) {
+  for own in c.scripts.used() {
+    if own.node != node or own.of == 0 { continue }
+    let what = c.meaning(own.of)
+    let of = (c.structs.get(what.at) else Checking.Struct()).type
+    if what.means != .type or of == 0 or c.has_rows or own.named != nowhere {
+      c.stop(.what_scripts_go_on_in, node)
+      return
+    }
+    let lent = c.entered(Types.Type(form = .reference, of = of))
+    c.kept.push(&c.params, Checking.Param(name = c.name(c.word(own.led, 0)), type = Records.said(&c, lent)))
+    c.kept.push(&c.params, Checking.Param(name = c.name(number_name), type = Records.said(&c, c.plain(.u32))))
+  }
+}
+
+// What the code that goes on with a script has at hand: the state and the script.
+struct Turn { state: Checking.Found own: Checking.Script }
+
+/// Goes on with the script [own] in each struct that has it and is due, in the order in which the state holds them.
+export positional fn go_on(c: &Checking.Checking, own: Checking.Script) {
+  // Any of them may write to all of the state.
+  let known = c.learned.mark()
+  Places.forget_all(&c)
+  let state = Expressions.played(&c)
+  let t = Turn(state = state, own = own)
+  var number: u32 = 0
+  for part in c.members(c.state) {
+    let many = homes(&c, part.type, own.of).many
+    if many == 0 { continue }
+    let there = Places.member(&c, state, c.text(part.name))
+    each(&c, t, there, c.number(.u32, number, c.draft.here())) else { c.stop(.deep_types, own.node) }
+    number = wrap(number + u32(min(many, greatest(u32))))
+  }
+  let _ = c.learned.leave(&c.draft, known)
+  Places.forget_all(&c)
+}
+
+// The same in what lies at [at], where the first of them is the one with this [number].
+positional fn each(
+  c: &Checking.Checking,
+  t: Turn,
+  at: Checking.Found,
+  number: Checking.Found,
+) depth Checking.most_nested bound Views.most {
+  if not c.goes_on() { return }
+  if is_it(&c, at.type, t.own.of) {
+    one(&c, t, at, number)
+    return
+  }
+  if c.row(at.type).is.form == .record {
+    var next = number
+    for part in c.members(at.type) {
+      let many = homes(&c, part.type, t.own.of).many
+      if many == 0 { continue }
+      let there = Places.member(&c, at, c.text(part.name))
+      each(&c, t, there, next) else { c.stop(.deep_types, t.own.node) }
+      next = further(&c, next, c.number(.u32, many, c.draft.here()))
+    }
+    return
+  }
+  if c.row(at.type).is.form == .population {
+    c.stop(.what_scripts_go_on_in, t.own.node)
+    return
+  }
+  let cells = Records.cells(&c, at.type)
+  let turn = Crowds.open(&c, Places.address(&c, at), cells.of, cells.count)
+  let there = Places.past(&c, turn.there, 0, cells.of)
+  let nth = c.value(turn.counter, c.plain(.u32), c.draft.here())
+  let times = Operators.Made(op = .multiply, mode = .wrap, range = Bounds.full(.u32))
+  let many = homes(&c, cells.of, t.own.of).many
+  let before = Operators.work(&c, times, nth, c.number(.u32, many, c.draft.here()))
+  each(&c, t, there, further(&c, number, before)) else { c.stop(.deep_types, t.own.node) }
+  Crowds.close(&c, turn)
+}
+
+positional fn further(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  return Operators.work(&c, Operators.Made(op = .add, mode = .wrap, range = Bounds.full(.u32)), a, b)
+}
+
+// Goes on with the script of the struct at [at] if it is due.
+positional fn one(c: &Checking.Checking, t: Turn, at: Checking.Found, number: Checking.Found) {
+  let script = Places.member(&c, at, c.names.text(t.own.name))
+  let is_due = Operators.held(&c, Scripts.is_due(&c, script))
+  let was = c.draft.open()
+  let there = Places.address(&c, at)
+  let nth = Operators.held(&c, number)
+  let from = c.args.count
+  c.kept.push(&c.args, t.state.value)
+  c.kept.push(&c.args, c.world)
+  c.kept.push(&c.args, there.value)
+  c.kept.push(&c.args, nth.value)
+  let _ = Handed.call(&c, t.own.function, from, 0, nowhere, Pir.Span(), t.own.node)
+  Places.forget_all(&c)
+  let none = c.draft.code.no_values()
+  let way = c.draft.shut(was)
+  c.draft.end(way, Pir.Step(op = .yield), none)
+  let _ = c.draft.branch(is_due.value, way, nowhere, none, .learnt)
+}

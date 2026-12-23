@@ -8,6 +8,7 @@ module Statements
 import Afresh
 import Borrows
 import Bounds
+import Carriers
 import Checking
 import Counts
 import Claims
@@ -36,6 +37,8 @@ import TellResults
 import Places
 import Plays
 import Records
+import References
+import Rows
 import Repeats
 import Reports
 import Scripts
@@ -111,15 +114,15 @@ positional fn may_return(c: &Checking.Checking, node: u32) -> bool {
 }
 
 // Whether the block [node] that is handed over leaves what runs it: the function around it, or a loop there.
-positional fn leaves(c: &Checking.Checking, node: u32) -> bool {
+positional fn exit_of(c: &Checking.Checking, node: u32) -> u32 {
   var inner: u32 = 0
   for at in node..max(node, c.tree.node(node).next) {
     let kind = c.kind(at)
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
-    if kind == .Return or ((kind == .Break or kind == .Continue) and not is_inner(&c, node, at)) { return true }
+    if kind == .Return or ((kind == .Break or kind == .Continue) and not is_inner(&c, node, at)) { return at }
   }
-  return false
+  return nowhere
 }
 
 // Whether what stands behind [node] may not run after it.
@@ -517,6 +520,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     let asks = now.part == .past
     c.draft.stands(at)
     if next != nowhere
+        and not c.telling
         and not Reports.is_on(&c)
         and not c.is_script
         and (if asks then is_choice(&c, past(&c, at)) and is_answer(&c, node, next) else is_answer(&c, node, at)) {
@@ -1199,6 +1203,8 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   let _ = c.learned.leave(&c.draft, mark)
   Counts.cut(&c, from)
   if c.goes_on() or not c.is_unproved() { return false }
+  // Deferring a sum can recover its width, but cannot reconcile different operand types.
+  if c.why == .fault and c.told.needs == .neither { return false }
   c.retry()
   let kind = Expressions.kind_of_all(&c, node, Expressions.widest(&c, node).kind)
   let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
@@ -1243,6 +1249,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if lane != nowhere and lane >= Lanes.count(&c, into.type) { c.stop(.member_that_there_is, target) return }
     let there = if lane == nowhere then into else Places.lane(&c, into, lane)
     if there.gives != .place or not there.writes { TellNames.cannot_write_place(&c, node, target, there) }
+    if there.type != c.state { Rows.stop(&c, there.type, node) }
     if not c.goes_on() { return }
     if is_tied {
       let found = fitted(&c, last, Records.said(&c, there.type))
@@ -1809,7 +1816,7 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
           else if split_names then c.word(all, wrap(2 * k + 1))
           else c.word(node, 1)
       let name = c.name(word)
-      let local = Checking.Local(label = name, type = type)
+      let local = Checking.Local(label = name, type = type, changes = kind == .Var)
       if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
     }
   }
@@ -1978,7 +1985,8 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   }
   let body = c.child(give.node, .Block)
   let gives = Records.said(&c, c.row(give.type).is.of)
-  if leaves(&c, c.child(give.node, .Block)) { c.stop(.block_that_runs_to_its_end, give.node) }
+  let exit = exit_of(&c, body)
+  if exit != nowhere { TellTypes.block_exit(&c, exit) }
   let at = Handed.begin(&c, nth)
   let first = c.block_values.count
   let merged = Pir.Span(at = c.merged.count, count = give.changed.count)
@@ -2123,15 +2131,22 @@ export positional fn script(c: &Checking.Checking, node: u32) {
     if nth == Scripts.begins {
       take_over(&c, own, g.held)
       mark(&c)
-      block(&c, block)
+      // Its start proved what the `where` says. Only code that was changed since can say something else, and then the
+      // script does not begin.
+      let is_so = Claims.asked(&c, own.claims, own.takes, node)
+      if is_so == nowhere {
+        begun(&c, own, block)
+      } else {
+        let right = begin(&c)
+        begun(&c, own, block)
+        let yes = finish(&c, right, nothing)
+        let wrong = begin(&c)
+        rest(&c)
+        meet(&c, is_so, nothing, yes, finish(&c, wrong, nothing), .learnt)
+      }
     } else {
       goes_on(&c, block, g) else { c.stop(.deep_statements, node) }
-    }
-    if c.goes_on() and not c.dead {
-      if own.gives.type != 0 { TellResults.result(&c, node) }
-      let guard = enter(&c, nothing)
-      stand(&c, c.number(.u64, 0, c.draft.here()), Scripts.idle, Checking.Found(), Checking.Found())
-      leave_it(&c, guard)
+      over(&c, own)
     }
     c.forget(meanings)
     if not c.goes_on() { return }
@@ -2140,6 +2155,27 @@ export positional fn script(c: &Checking.Checking, node: u32) {
     meet(&c, is_here, nothing, yes, finish(&c, other, nothing), .learnt)
   }
   for at in block..max(block, c.tree.node(block).next) { if c.kind(at) == .Block { is_reached(&c, at) } }
+}
+
+// Runs the script [own] from the start of its [block] on.
+positional fn begun(c: &Checking.Checking, own: Checking.Script, block: u32) {
+  Claims.take(&c, own.claims, own.takes, own.node)
+  block(&c, block)
+  over(&c, own)
+}
+
+// Has the script [own] end where something gets to the end of its block.
+positional fn over(c: &Checking.Checking, own: Checking.Script) {
+  if not c.goes_on() or c.dead { return }
+  if own.gives.type != 0 { TellResults.result(&c, own.node) }
+  let guard = enter(&c, Pir.Span(at = c.merged.count))
+  rest(&c)
+  leave_it(&c, guard)
+}
+
+// Has the script that is checked run no more.
+positional fn rest(c: &Checking.Checking) {
+  stand(&c, c.number(.u64, 0, c.draft.here()), Scripts.idle, Checking.Found(), Checking.Found())
 }
 
 // Stops the checker if something gets to a statement of the block [node] and nothing to the one behind it.
@@ -2315,8 +2351,10 @@ positional fn in_a_tick(c: &Checking.Checking) -> Checking.Found {
 
 // Where the state has the script that the function that is checked goes on with.
 positional fn script_of(c: &Checking.Checking) -> Checking.Found {
-  let own = c.functions.get(c.function) else { return Checking.Found() }
-  return Places.member(&c, Expressions.played(&c), c.names.text(own.name))
+  let own = c.scripts.get(c.script) else { return Checking.Found() }
+  let there = if own.of == 0 then Expressions.played(&c)
+      else Expressions.led_to(&c, c.meaning(c.name(c.word(own.led, 0))).at)
+  return Places.member(&c, there, c.names.text(own.name))
 }
 
 // Has the script that is checked stand at the `wait` [node], and leaves it.
@@ -2371,8 +2409,12 @@ positional fn kept_at(c: &Checking.Checking, stand: Checking.Stand, type: u32, o
   return Records.made(&c, type, from)
 }
 
-// Whether some code of the module starts its state over.
-positional fn starts_over(c: &Checking.Checking) -> bool { return c.meaning(c.name("state'again")).means != .nothing }
+// Whether something can begin the script that is checked anew while it runs: code of the module that starts its state
+// over, or for a struct whoever writes a whole one there.
+positional fn starts_over(c: &Checking.Checking) -> bool {
+  let own = c.scripts.get(c.script) else { return false }
+  return own.of != 0 or c.meaning(c.name("state'again")).means != .nothing
+}
 
 // Marks the script that is checked as the one that runs, if something can begin it anew meanwhile.
 positional fn mark(c: &Checking.Checking) { if starts_over(&c) and c.goes_on() { Scripts.mark(&c, script_of(&c)) } }
@@ -2745,6 +2787,11 @@ export positional fn go_on(c: &Checking.Checking) {
     Places.write(&c, Places.member(&c, Expressions.played(&c), Scripts.clock_name), now)
   }
   for script in c.scripts.used() {
+    if script.of != 0 {
+      Carriers.go_on(&c, script)
+      if not c.goes_on() { return }
+      continue
+    }
     let state = Expressions.played(&c)
     let is_due = Operators.held(&c, Scripts.is_due(&c, Places.member(&c, state, c.names.text(script.name))))
     let nothing = Pir.Span(at = c.merged.count)
@@ -2989,10 +3036,18 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let people = Peopled.gone_over(&c, node)
   if people != 0 {
     peopled(&c, node, over, people)
+    if c.kind(over) == .Unary { References.turn(&c, c.first(over), .writes) }
     return Rest()
   }
   let from = c.draft.here()
   let table = Expressions.flat_table(&c, over)
+  if table == 0 {
+    let base = if c.kind(over) == .Unary then c.first(over) else over
+    if Expressions.table(&c, base) != 0 {
+      if c.kind(over) == .Unary { Expressions.reads_each(&c, node, over) } else { TellTypes.nested_rows(&c, node) }
+      if not c.goes_on() { return Rest() }
+    }
+  }
   let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   Expressions.reads_each(&c, node, over)
   if not c.goes_on() { return Rest() }

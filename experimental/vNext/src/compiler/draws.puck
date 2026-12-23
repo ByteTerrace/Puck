@@ -26,6 +26,7 @@ import Quotes
 import Records
 import Repeats
 import Sha256
+import TellScripts
 import TellTypes
 import Texts
 
@@ -39,6 +40,9 @@ const instance: i64 = 16
 const rounds: u32 = 10
 const factors: u32x2 = (0xD2511F53, 0xCD9E8D57)
 const steps: u32x2 = (0x9E3779B9, 0xBB67AE85)
+
+// How many indices of a source one run of the script of a struct has to itself.
+const drawn_by_one: u32 = 1 << 16
 
 // ---- The words that a name stands for
 
@@ -80,8 +84,9 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
 // ---- In front of the block
 
 /// Reads once what all draws of the block [node] need, if it has any. [world] is what it gets from the world. From here
-/// on `next_random` counts from 0 for each source.
-export positional fn begin(c: &Checking.Checking, node: u32, world: u32) {
+/// on `next_random` counts from 0 for each source. The script of a struct counts from [drawn_by_one] for each struct
+/// before its own, and [number] is how many of these there are. For any other block that is [nowhere].
+export positional fn begin(c: &Checking.Checking, node: u32, world: u32, number: u32) {
   c.counts = Pir.Span()
   if c.sources.count == 0 { return }
   let end = max(node, c.tree.node(node).next)
@@ -100,7 +105,8 @@ export positional fn begin(c: &Checking.Checking, node: u32, world: u32) {
     line.to = c.kept.zeros(sat(length(c.names.text(own.name)) + 6))
     line.write(c.names.text(own.name))
     line.write("'count")
-    let first = c.draft.constant(.u32, 0, c.labels.c)
+    var first = c.draft.constant(.u32, if number == nowhere then 0 else drawn_by_one, c.labels.c)
+    if number != nowhere { first = work(&c, Pir.Step(op = .multiply, mode = .wrap), [number, first], .u32) }
     own.count = Locals.hide(&c, c.name(line.written() else ""), Records.said(&c, c.plain(.u32)), first)
   }
   c.counts.count = sat(c.locals.count - c.counts.at)
@@ -142,6 +148,10 @@ export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Fo
     return Checking.Found()
   }
   own.drawn = how
+  let script = c.scripts.get(c.script) else Checking.Script()
+  if c.is_script and script.of != 0 and not own.is_timeless {
+    if says_index or script.many > (1 << 32) / drawn_by_one { return TellScripts.draw(&c, script, says_index, node) }
+  }
   let source = own
   let at = if says_index then Operators.held(&c, index).value else next(&c, source)
   if not c.goes_on() { return Checking.Found() }
@@ -161,8 +171,10 @@ export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Fo
 positional fn next(c: &Checking.Checking, own: Checking.RandomSource) -> u32 {
   let at = (c.locals.get(own.count) else Checking.Local()).value
   let none = c.draft.code.no_values()
-  let most = c.draft.constant(.u32, greatest(u32), c.labels.c)
-  let ask = work(&c, Pir.Step(op = .equal), [at, most], .bool)
+  let is_of_struct = c.is_script and (c.scripts.get(c.script) else Checking.Script()).of != 0
+  let most = c.draft.constant(.u32, if is_of_struct then drawn_by_one - 1 else greatest(u32), c.labels.c)
+  let drawn = if is_of_struct then work(&c, Pir.Step(op = .bits_and), [at, most], .u32) else at
+  let ask = work(&c, Pir.Step(op = .equal), [drawn, most], .bool)
   let was = c.draft.open()
   let step = Pir.Step(op = .address, symbol = message(&c, own.name))
   let says = c.draft.put(step, none, Pir.single(kind = .ptr), Bounds.any, c.labels.p)

@@ -13,6 +13,7 @@ import Peopled
 import Pir
 import Places
 import Records
+import Rows
 import TellFlow
 import TellTypes
 import Types
@@ -44,6 +45,7 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   if is_peopled and to.type != c.state and not Peopled.is_field(&c, to.type) {
     let _ = TellTypes.peopled(&c, node)
   }
+  Rows.stop(&c, to.type, node)
   if not c.goes_on() { return }
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let into = Places.address(&c, to).value
@@ -98,7 +100,9 @@ export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u3
   let type = if row.is.form == .array then row.is.of else to.type
   let of = c.row(type)
   if of.is.form != .record or of.traits & .in_place == .none { return false }
-  return Expressions.initial_type(&c, node) == type
+  let made = Expressions.initial_type(&c, node)
+  if made != 0 and made != type { TellTypes.other_record(&c, node, type, made) }
+  return made == type
 }
 
 /// Has the struct at [to], or each of the array there, begin again as its members say.

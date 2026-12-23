@@ -214,7 +214,7 @@ static class Edges {
     }
 
     /// <summary>Formats inputs for diagnostics. Byte views may contain display-only <c>\xNN</c> escapes.</summary>
-    public static string Said(IEnumerable<Variable> of, BigInteger[][] input, Kind? chosen = null) {
+    public static string Said(IEnumerable<(string Name, Ty Type)> of, BigInteger[][] input, Kind? chosen = null) {
         var parts = new Queue<BigInteger[]>(input);
         BigInteger Next() => parts.Dequeue()[0];
         return string.Join(", ", of.Select(v => {
@@ -349,6 +349,16 @@ public sealed class Trials {
         }));
     }
 
+    /// <summary>Returns whether <paramref name="name"/> is a <c>property</c> or <c>example</c> test block.</summary>
+    internal static bool IsTestBlock(string name) => name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) || name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal);
+
+    /// <summary>Extracts the tested function name and 1-based block number from a <c>property</c> or <c>example</c> block name.</summary>
+    internal static (string Function, int Number) TestOf(string name) {
+        var stem = name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? name[..^FunctionSymbol.Every.Length] : name[..^FunctionSymbol.Example.Length];
+        var last = stem.LastIndexOf(Function.Made, StringComparison.Ordinal);
+        return last >= 0 && int.TryParse(stem[(last + 1)..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? (stem[..last], n) : (stem, 1);
+    }
+
     /// <summary>Executes uncached examples and <c>property</c> properties in <paramref name="c"/> and returns failing diagnostics sorted by location.</summary>
     /// <param name="only">Which modules to try, or null for those of the standard library where there is no other and else for all but these.</param>
     internal IReadOnlyList<Diagnostic> Try(Compiled c, Func<ModuleProduct, bool>? only = null) {
@@ -369,16 +379,16 @@ public sealed class Trials {
             if (stands && had.Below == below) return (Module: m, Pir: pir, Below: below, Roots: []);
             var bodies = Bodies.Of(pir, Body);
             // Hash parameter types alongside the body because declared ranges affect generated inputs.
-            var roots = m.Examples!.Functions.Where(f => f.Test is not null);
-            return (Module: m, Pir: pir, Below: below, Roots: roots.Select(f => (Function: f, Pir: pir, Key: Hash($"{bodies[f.Name]} {ModuleInterface.HashOf(f.Parameters.Select(p => p.Type))}"))).ToArray());
+            var roots = m.Internals!.Exports.Where(e => IsTestBlock(e.Name));
+            return (Module: m, Pir: pir, Below: below, Roots: roots.Select(f => (Function: f, Pir: pir, Key: Hash($"{bodies[f.Name]} {ModuleInterface.HashOf(f.Parameters)}"))).ToArray());
         }).ToList();
         var found = Look(c, [.. linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key))]);
         foreach (var (key, how) in found) known.Add(key, how);
         held.Clear();
         foreach (var (l, r) in linked.SelectMany(l => l.Roots.Select(r => (l, r))).DistinctBy(x => x.r.Key).IntersectBy(found.Select(f => f.Key), x => x.r.Key)) {
             if (r.Function.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) && known[r.Key] is { Wrong: null } tested) {
-                var (function, number) = r.Function.Test!.Value;
-                var parts = function.Split(FunctionSymbol.Made, 2);
+                var (function, number) = TestOf(r.Function.Name);
+                var parts = function.Split(Function.Made, 2);
                 held.Add(($"{l.Module.Name}.{parts[0]}", number, parts.Length == 2 ? parts[1] : "", tested.Inputs, tested.Of));
             }
         }
@@ -390,10 +400,20 @@ public sealed class Trials {
         // A module whose only blocks are `workload` has nothing to try.
         foreach (var m in all.Where(m => modules.ContainsKey(m.Name))) {
             foreach (var (name, code) in modules[m.Name].Roots) {
-                if (known[code].Wrong is { } how) Tell(wrong, m.Examples!.Functions.First(f => f.Name == name), how);
+                if (known[code].Wrong is { } how) Tell(wrong, m.Internals!.Exports.First(e => e.Name == name), m.Examples!.Functions.First(f => f.Name == name), how);
             }
         }
         return [.. wrong.All.OrderBy(d => d.Source.Path, StringComparer.Ordinal).ThenBy(d => d.Span.Start)];
+    }
+
+    /// <summary>Runs the tests of a comparison using just their interfaces and PIR, including for a saved program.</summary>
+    internal static IEnumerable<string> Failures(Compiled c, IEnumerable<Planting.Made> modules) {
+        var roots = modules.SelectMany(m => m.Blocks.Select(b => (Function: b, Pir: m.Pir, Key: m.Bodies[b.Name]))).ToList();
+        foreach (var ((f, pir, _), (_, tested)) in roots.Zip(Look(c, roots))) {
+            if (tested.Wrong is not { } wrong) continue;
+            var input = wrong.Input is { } given ? Edges.Said(f.Names!.Zip(f.Parameters), given) : "";
+            yield return $"{pir.Name}.{f.Name}, line {wrong.Line} of the test: {wrong.Stops ?? "test failed"}{(input.Length > 0 ? $" for {input}" : "")}";
+        }
     }
 
     /// <summary>A block of <paramref name="code"/> with its inputs: at least <paramref name="drawn"/> drawn ones, and all where they are few enough and <paramref name="all"/> allows it.</summary>
@@ -420,10 +440,10 @@ public sealed class Trials {
     /// Tries blocks as machine code (<see cref="MachineTrials"/>). The interpreter explains what fails there, and tries the same inputs where the
     /// processor does not run the code.
     /// </summary>
-    static List<(Digest Key, Tested Found)> Look(Compiled c, List<(FunctionSymbol Function, Module Pir, Digest Key)> roots) {
+    static List<(Digest Key, Tested Found)> Look(Compiled c, List<(InterfaceExport Function, Module Pir, Digest Key)> roots) {
         var blocks = roots.AsParallel().AsOrdered().Select(r => {
             var code = c.Linked(r.Pir, [r.Function.Name]);
-            return (Code: code, Of: Block(code, r.Function.Name, [.. r.Function.Parameters.SkipLast(1).Select(p => p.Type)]));
+            return (Code: code, Of: Block(code, r.Function.Name, [.. r.Function.Parameters]));
         }).ToList();
         var modules = roots.GroupBy(r => r.Pir, ReferenceEqualityComparer.Instance).ToDictionary(g => g.Key!, g => c.Linked(g.First().Pir, [.. g.Select(r => r.Function.Name)]), ReferenceEqualityComparer.Instance);
         var ended = MachineTrials.Try([.. roots.Zip(blocks, (r, b) => (modules[r.Pir], b.Of))]);
@@ -481,7 +501,7 @@ public sealed class Trials {
         return new(one.Fails(one.Smaller(b.Parts, Input((int)first), now => one.Fails(now) is not null)), count, b.All);
     }
 
-    static void Tell(Diagnostics wrong, FunctionSymbol f, Found found) {
+    static void Tell(Diagnostics wrong, InterfaceExport e, FunctionSymbol f, Found found) {
         var (source, begins) = (f.Syntax.Tree.Source, f.Syntax.Tree.Source.Position(f.Syntax.Span.Start).Line);
         // Place the statements in a block before the statement that holds the block when both share a source line.
         static IEnumerable<Syntax> Lines(Syntax s) => s.Kind is SyntaxKind.For or SyntaxKind.While or SyntaxKind.If or SyntaxKind.Match
@@ -503,7 +523,7 @@ public sealed class Trials {
         // Clarify that `stack(State)` runs `begin` automatically when a `begin` block is declared.
         if (f.Syntax.Text.Contains("stack(State)", StringComparison.Ordinal) && f.Syntax.Tree.Root.Nodes.Any(m => m.Nodes.Any(n => n.Kind == SyntaxKind.Begin)))
             why = $"{why} `stack(State)` has run `begin`.".TrimStart();
-        var input = found.Input is { } failing ? Edges.Said(f.Parameters.SkipLast(1), failing, f.Chosen?.Kind) : "";
+        var input = found.Input is { } failing ? Edges.Said(e.Names!.Zip(e.Parameters), failing, f.Chosen?.Kind) : "";
         var chose = f.Chosen is { } chosen ? $" (with {string.Join(" and ", new[] { (chosen.Name, chosen.Kind.Name), (chosen.Span, $"{chosen.Lanes}") }.Where(p => p.Item1.Length > 0).Select(p => $"`{p.Item1} = {p.Item2}`"))})" : "";
         wrong.Add("X004", source, at, new(f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? $"`property` test failed{chose}" : "Example failed") {
             Note = input.Length > 0 ? $"Failing input: `{input}`. {why}".TrimEnd() : why.Length > 0 ? why : null,

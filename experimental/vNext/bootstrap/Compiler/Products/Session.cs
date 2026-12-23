@@ -289,7 +289,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         Syntax? Named(string name) => modules.TryGetValue(name, out var it) || interfaces.TryGetValue(name, out it) ? it : beyond.GetOrAdd(name, Unread);
         Syntax? Unread(string name) {
             if (Beyond(name) is not { } source) return null;
-            var top = Parse(source).Tree.Root.Nodes.Find(n => n.Kind is SyntaxKind.Module or SyntaxKind.Interface && Checker.NameOf(n, 1) == name);
+            var top = Parse(source).Tree.Root.Nodes.Find(n => n.Kind is SyntaxKind.Module or SyntaxKind.Interface && n.Name(1) == name);
             return top.Tree is null ? null : top;
         }
 
@@ -625,7 +625,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Cache passing example runs until the module text, build key, or queried dependencies change.
         ModuleProduct Shown(ModuleProduct p) {
             p = p with { Examples = null, Reached = null, TestsCached = false, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p),
-                LateExamples = () => Examples(new Diagnostics(), p.Answers) };
+                LateExamples = () => Examples(new Diagnostics(), p.Answers),
+                Internals = null, LateInternals = Builder.Once<ModuleInterface?>(() => (p.Examples ?? p.LateExamples?.Invoke() ?? p.Symbol) is { } s ? Builder.PrivateFaceOf(s) : null) };
             // Who asks for the back end's notes asks nothing of the blocks.
             if (syntax.Child(SyntaxKind.Example) is null || X64.Emitter.Keeps.Value) {
                 return p;
@@ -635,7 +636,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 return p with { ExamplesAsked = asked, Reached = reach, TestsCached = (ours || !source.Standard) && syntax.All(SyntaxKind.Example).Any(s => !Checker.IsUsual(s)) };
             }
             var examples = Examples(wrong, p.Answers);
-            p = p with { Examples = examples, Reached = Reach.Of(examples!), ExamplesAsked = examples!.Asked, Aside = wrong.All };
+            p = p with { Examples = examples, Reached = Reach.Of(examples!), ExamplesAsked = examples!.Asked, Aside = wrong.All,
+                Internals = null, LateInternals = Builder.Once<ModuleInterface?>(() => Builder.PrivateFaceOf(examples!)) };
             if (wrong.Any || shelf is null) {
                 return p;
             }
@@ -667,7 +669,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 untold.UnionWith(n.Declared is { } of ? [n.TextOf(of)] : wrong.SelectMany(m => Words(module.Tree.Source.Slice(m))));
             }
         }
-        untold.UnionWith(face.Exports.Where(e => e.Parameters.Append(e.Result).Any(t => t.IsBroken)).Select(e => e.Name.Split(FunctionSymbol.Made)[0]));
+        untold.UnionWith(face.Exports.Where(e => e.Parameters.Append(e.Result).Any(t => t.IsBroken)).Select(e => e.Name.Split(Function.Made)[0]));
         untold.UnionWith(face.Generics.Where(g => g.Versions.Any(v => v.As.Parameters.Append(v.As.Result).Any(t => t.IsBroken))).Select(g => g.Name));
         untold.UnionWith(face.Types.Where(t => t.IsBroken).Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name));
         untold.UnionWith(face.Constants.Where(c => c.Type.IsBroken).Select(c => c.Name));

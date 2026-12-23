@@ -63,6 +63,42 @@ export positional fn given(c: &Checking.Checking, at: Checking.Found, past: u32,
   one_given(&c, &own, past, type, value) else { c.stop(.deep_types, 0) }
 }
 
+example {
+  let c = stack(Checking.Checking)
+  let tables = stack([Types.Table; 1])
+  c.types = tables
+  let t = &tables[0]
+  t.arena.over(stack([u8; 8192]))
+  t.work.over(stack([u8; 4096]))
+  t.rows.items = stack([Types.Row; 8])
+  t.runs.items = stack([[u8]; 16])
+  t.rows.count = 1
+  t.runs.count = 1
+  c.kept.arena.over(stack([u8; 8192]))
+  let code = &c.draft.code
+  code.room.arena.over(stack([u8; 8192]))
+  c.draft.region = code.region(Pir.nowhere)
+  let word = c.plain(.u32)
+  let base = Checking.Found(gives = .value, value = 7)
+  let value = Checking.Found(gives = .value, kind = .u32, type = word, value = 11)
+  given(&c, base, 12, word, value)
+  c.goes_on() and code.steps.count == 1
+  code.step(0).op == .store and code.step(0).number == 12
+  code.reads(0) == stack([11u32, 7])
+  // The array stays zero. The following word starts at 37, eight bytes into the record.
+  let bytes = stack([u8; 16])
+  bytes[0] = 37
+  let array = c.entered(Types.Type(form = .array, of = word, count = 2))
+  let members = t.enter_parts([Types.Part(type = array), Types.Part(type = word, start = t.enter_run(bytes))])
+  let record = c.entered(Types.Type(form = .record, parts = members))
+  given(&c, base, 0, record, Checking.Found())
+  c.goes_on()
+  let last = wrap(code.steps.count - 1)
+  code.step(last).op == .store and code.step(last).number == 8
+  let stored = code.reads(last)[0] else { return false }
+  c.draft.known(stored).range.low == 37
+}
+
 positional fn one_given(
   c: &Checking.Checking,
   own: &Element,
@@ -104,13 +140,6 @@ positional fn members(
     }
     offset = sat(offset + c.row(one.type).bytes)
   }
-}
-
-/// The same for the one value of [type] at the address [at].
-export positional fn one(c: &Checking.Checking, at: Checking.Found, type: u32) {
-  if not c.goes_on() or c.row(type).traits & .begins_apart == .none { return }
-  let own = stack(Element(at = at))
-  part(&c, &own, 0, type, 0) else { c.stop(.deep_types, 0) }
 }
 
 // Where what lies [offset] bytes behind the start of [own] is, for what has the type [type].

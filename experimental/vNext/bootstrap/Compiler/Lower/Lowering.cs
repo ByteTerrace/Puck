@@ -45,7 +45,11 @@ public sealed partial class Lowering {
     public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null, IEnumerable<ModuleProduct>? others = null) {
         stages ??= new Stages();
         var made = stages.Run("lower", () => new Lowering(module, given).Module());
-        if (Both.Mixes && given is null && others is not null) made = Both.Mixed(module, made, others);
+        if (Both.Mixes && given is null && others is not null) made = Both.Mixed(module.Syntax.Tree, module.Declared, module.Functions.Any(f => f.Test is not null), made, others);
+        return Passed(made, stages);
+    }
+
+    internal static Module Passed(Module made, Stages stages) {
         made = stages.Run("optimize", () => made with { Functions = made.Functions.Select(f => cleaned.GetValue(f, Rows.Cleaned)).ToArray() });
         stages.Run("lower", () => Verifier.Verify(made));
         return made;
@@ -190,12 +194,12 @@ public sealed partial class Lowering {
         var b = new Body(this, f) { Cycle = cycle };
         foreach (var p in f.Parameters) {
             var leaves = p.Type.Leaves.ToList();
-            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}{FunctionSymbol.Made}{i}", t))]);
+            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}{Function.Made}{i}", t))]);
         }
         var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i > 0 || t != PType.Ptr ? default : p.Type is Ty.View { Count: null } v ? new Extent(v.Element.IsOpen ? 0 : v.Stride, b.Get(p)[1]) : new(Held(p.Type)))).ToArray();
         if (holds.Any(h => h != default) && cycle is { Counts: true }) holds = [.. holds, .. cycle.Depth > 0 ? new Extent[] { default } : [], .. cycle.Bound > 0 ? new Extent[] { new(CallsLeftBytes) } : []];
-        if (cycle is { Depth: > 0 }) b.DepthLeft = b.Parameter($"{FunctionSymbol.Made}depth", PType.U32);
-        if (cycle is { Bound: > 0 }) b.CallsLeft = b.Parameter($"{FunctionSymbol.Made}calls", PType.Ptr);
+        if (cycle is { Depth: > 0 }) b.DepthLeft = b.Parameter($"{Function.Made}depth", PType.U32);
+        if (cycle is { Bound: > 0 }) b.CallsLeft = b.Parameter($"{Function.Made}calls", PType.Ptr);
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
         return b.Finish(b.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f, b.Name), Holds = holds.Any(h => h != default) ? holds : [], Behind = f.Any.Count == 0 ? [] : Behind(f) };
@@ -633,7 +637,7 @@ public sealed partial class Lowering {
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
             if (owner.explaining && (values.Length == 1 || p.Root.Type is Ty.Plain { Type.IsWide: true }) && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
-                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal)
+                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(Function.Made, StringComparison.Ordinal)
                 && (!function.Steps || owner.module.Source.Slice(p.Root.Span) == p.Root.Name))
                 values = Named(values, p.Root.Name, p.Root.Type, p.Lane >= 0
                     ? [Emit(v => new Extract(v, all[p.Leaf], p.Lane), p.Root.Name, values[0].Type)] : all[p.Leaf..(p.Leaf + values.Length)]);

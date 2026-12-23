@@ -1054,7 +1054,7 @@ public sealed partial class Checker {
     Expr Run(Ty.View view, Seq<UInt128> values) => View(view, values.Count == 0 ? Constant(Ty.Ptr, 0) : Listed(view.Element.Held!, values), Number(values.Count));
 
     /// <summary>How the name of a list's table begins; the digest of its numbers follows.</summary>
-    const string ListName = $"{FunctionSymbol.Made}list";
+    const string ListName = $"{Pir.Function.Made}list";
 
     /// <summary>The address of numbers that lie in the module. Lists of the same numbers lie there once.</summary>
     Expr Listed(PType kind, Seq<UInt128> values) {

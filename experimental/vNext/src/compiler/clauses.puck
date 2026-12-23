@@ -16,6 +16,7 @@ import Optionals
 import Pir
 import Planning
 import Records
+import References
 import TellInvariants
 import TellNames
 import TellRanges
@@ -51,6 +52,27 @@ struct Sum {
   ends: bool         // Whether it is the end of a result, which can have more than 64 bits.
   turns: bool        // Whether the source gives a whole number the fixed-point type.
   fails: bool        // Whether something of it has too many names.
+}
+
+/// Adds what the clause [part] says to the script [to], whose parameters are known. Each start proves it. The ranges of
+/// the parameters alone can already rule out a start if the least that a claim can be is more than 0.
+export positional fn script(c: &Checking.Checking, to: &Checking.Script, part: u32) {
+  let own = stack(Checking.Function(params = to.takes, outside = "", claims = to.claims))
+  read(&c, &own, part)
+  to.claims = own.claims
+  let given = c.params_of(to.takes)
+  for one in Claims.of(&c, own.claims) {
+    var low = one.plus
+    var is_whole = true
+    for nth in 0..Checking.most_claimed {
+      let name = Checking.claimed(one, nth)
+      if name.times == 0 { continue }
+      let type = (given[name.of] else Checking.Param()).type
+      is_whole = is_whole and name.leaf == 0 and name.lane == 0 and type.kind.is_integer()
+      low = sat(low + sat(name.times * (if name.times > 0 then type.limits.low else type.limits.high)))
+    }
+    if is_whole and low > 0 { TellTypes.clause(&c, to.node, false) }
+  }
 }
 
 /// Adds what the clause [node] says to the function [own], whose parameters and result are known.
@@ -483,6 +505,7 @@ positional fn add_name(c: &Checking.Checking, own: Checking.Function, sum: &Sum,
   if not c.goes_on() { return false }
   let of = place_of(&c, own, c.word(at, 0))
   if of == nowhere { TellInvariants.no_fact(&c, sum.ask) }
+  if of != nowhere and of != Claims.result { c.note(at, Checking.Meaning(means = .local)) }
   var type = if of != Claims.result then (c.params_of(own.params)[of] else Checking.Param()).type
       else if Optionals.is_one(&c, own.gives.type) then Optionals.inner(&c, own.gives.type)
       else own.gives
@@ -491,6 +514,7 @@ positional fn add_name(c: &Checking.Checking, own: Checking.Function, sum: &Sum,
   while count > 0 and c.goes_on() bound most_read {
     count = sat(count - 1)
     let text = Records.selected(&c, path[count] else nowhere)
+    References.member(&c, References.last(&c, path[count] else node), type.type, text)
     if c.row(type.type).is.form == .reference {
       TellInvariants.memory_fact(&c, sum.ask)
     } else if let one = Records.member(&c, type.type, text) {

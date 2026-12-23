@@ -51,6 +51,14 @@ positional fn write(c: &Checking.Checking, w: &Texts.Writer, type: u32) depth Ch
     if is.form == .array or is.marks & .sized != .none { w.write("; ") w.write_u64(is.count) }
     if list { w.write("]") }
     if is.form == .maybe { w.write("?") }
+  } else if is.form == .record and c.text(is.name) == Checking.tuple_name {
+    w.write("(")
+    let parts = c.members_of(is.parts)
+    for k in 0..length(parts) {
+      if k != 0 { w.write(", ") }
+      write(&c, &w, parts[k].type) else { w.write("...") }
+    }
+    w.write(")")
   } else if is.name != 0 {
     if c.text(is.home) != "" { w.write(c.text(is.home)) w.write(".") }
     w.write(c.text(is.name))
@@ -77,6 +85,10 @@ positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
 export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.Found, to: u32) -> Checking.Found {
   let is = c.row(found.type).is
   let dest = c.row(to).is
+  if c.telling and (is.form == .special or dest.form == .special) {
+    c.stop(.fault, node)
+    return Checking.Found()
+  }
   if dest.form == .choice and dest.marks & (.numbered | .set | .optional) == .none {
     let argument = enclosing(&c, node)
     let all = enclosing(&c, argument)
@@ -99,7 +111,24 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     return Checking.Found()
   }
   let need = name(&c, to)
-  if given == need {
+  let arg = enclosing(&c, node)
+  let args = enclosing(&c, arg)
+  let call = enclosing(&c, args)
+  let what = if c.kind(args) == .Arguments and c.kind(call) == .Invoke then c.meant(c.first(call))
+      else Checking.Meaning()
+  b.c = if what.means == .function then open_parameter(&c, what.at, arg) else ""
+  if what.means == .several and want.lanes > 1 and is.lanes == 1 {
+    b.tell(
+      .T041,
+      at.start,
+      at.end,
+      "This argument needs the same number of lanes as the others, `{a}` instead of `{b}`",
+      need,
+      given,
+    )
+  } else if b.c != "" {
+    b.tell(.T001, at.start, at.end, "Another argument says that `{c}` is `{a}`, but this one gives `{b}`", need, given)
+  } else if given == need {
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
   } else {
     b.tell(.T001, at.start, at.end, "This place needs `{a}`, but the value has type `{b}`", need, given)
@@ -130,6 +159,16 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     b.more(at.start, at.end, "\nplaceholder: 0")
   }
   return Checking.Found()
+}
+
+positional fn open_parameter(c: &Checking.Checking, at: u32, arg: u32) -> [u8] {
+  let own = c.functions.get(at) else { return "" }
+  for param in c.params_of(own.params) {
+    if c.names.text(param.name) != c.word(arg, 0) { continue }
+    let is = c.row(param.type.type).is
+    if is.form == .open { return c.text(is.name) }
+  }
+  return ""
 }
 
 /// A vector operation or a choice must agree on the types of both sides.
@@ -277,12 +316,35 @@ export positional fn flags(c: &Checking.Checking, node: u32, set: Checking.Found
   )
 }
 
-export positional fn reference(c: &Checking.Checking, node: u32, found: Checking.Found, to: u32) -> Checking.Found {
+export positional fn reference(
+  c: &Checking.Checking,
+  node: u32,
+  found: Checking.Found,
+  to: u32,
+  from: u32,
+) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   let need = name(&c, to)
   let yes = c.row(c.row(to).is.of).same == c.row(found.type).same
+  if yes and from != Pir.nowhere {
+    let words = if c.kind(enclosing(&c, from)) == .For
+        then "\nhelp: Write `for {a} in &{b}` to change the members, and pass `&{a}`."
+        else "\nhelp: Write `let {a} = &{b}` to change it where it lies, and pass `&{a}`."
+    b.tell(
+      .T001,
+      at.start,
+      at.end,
+      "`{a}` is a copy, and this call needs a reference",
+      source(&c, node),
+      source(&c, from),
+    )
+    b.more(at.start, at.start, words)
+    b.more(c.start(from), c.start(from), "\nsuggestion: &")
+    b.more(at.start, at.start, "\nsuggestion: &")
+    return Checking.Found()
+  }
   if yes and found.gives == .place {
     b.tell(
       .T001,
@@ -364,6 +426,7 @@ export positional fn single(
 ) -> Checking.Found {
   if c.row(found.type).is.form == .maybe { return missing(&c, node) }
   let statement = enclosing(&c, node)
+  if c.kind(statement) == .Binary and c.row(found.type).is.lanes > 1 { return comparison(&c, statement) }
   if c.kind(statement) == .Binary and c.row(found.type).is.form == .choice {
     let op = c.own(statement)
     if op == "<" or op == ">" or op == "<=" or op == ">=" { return no_order(&c, statement, found.type) }
@@ -400,6 +463,75 @@ export positional fn single(
     }
   }
   c.stop(.structs_where_numbers_stand, node)
+  return Checking.Found()
+}
+
+export positional fn disagree(c: &Checking.Checking, node: u32, first: u32, next: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T001,
+    at.start,
+    at.end,
+    "The arguments need one type, but give both `{a}` and `{b}`\nhelp: Use the same type throughout the call.\nplaceholder: 0",
+    name(&c, first),
+    name(&c, next),
+  )
+}
+
+export positional fn maybe_place(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T011,
+    "An optional result cannot hold an array\nhelp: Return an index or a view instead.\nplaceholder: u32?",
+  )
+}
+
+export positional fn other_record(c: &Checking.Checking, node: u32, type: u32, made: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T011,
+    at.start,
+    at.end,
+    "This place holds `{a}`, and `{b}` contains an array that cannot be passed by value\nplaceholder: {a}()",
+    name(&c, type),
+    name(&c, made),
+  )
+}
+
+export positional fn tuple_part(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T001,
+    at.start,
+    at.end,
+    "A tuple holds numbers, but one part has type `{a}`\nhelp: Give each part a `let` of its own.",
+    name(&c, type),
+    "",
+  )
+  let parent = enclosing(&c, node)
+  if c.kind(parent) != .Let and c.kind(parent) != .Var { return Checking.Found() }
+  let names = c.first(parent)
+  let count = c.count(node)
+  if c.tree.node(names).end != c.tree.node(names).first + 2 * u64(count) + 1 { return Checking.Found() }
+  let list = stack(Texts.Writer)
+  // Each binding adds a keyword, a space, an equals sign with spaces, and a separator.
+  list.to = c.kept.zeros(sat(length(source(&c, parent)) + 8 * u64(count)))
+  for k in 0..count {
+    let word = c.word(names, wrap(2 * k + 1))
+    if k != 0 { list.write(" ") }
+    list.write(if c.kind(parent) == .Var and word != "_" then "var " else "let ")
+    list.write(word)
+    list.write(" = ")
+    list.write(source(&c, c.part(node, k)))
+  }
+  let whole = Telling.span(&c.tree, parent)
+  b.c = list.written() else { return Checking.Found() }
+  b.more(whole.start, whole.end, "\nsuggestion: {c}")
   return Checking.Found()
 }
 
@@ -489,6 +621,10 @@ export positional fn compare(c: &Checking.Checking, node: u32, type: u32) {
 
 export positional fn required(c: &Checking.Checking, node: u32, open: u32, type: u32, zero: bool) {
   if not start(&c, node) { return }
+  requirement(&c, node, open, type, zero)
+}
+
+export positional fn requirement(c: &Checking.Checking, node: u32, open: u32, type: u32, zero: bool) {
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   let parameter = c.text(c.row(open).is.name)
@@ -590,7 +726,10 @@ export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
 export positional fn for_script(c: &Checking.Checking, node: u32) {
   let params = c.child(node, .Parameters)
   let first = c.first(params)
-  let per_member = first != Pir.nowhere and c.kind(c.first(first)) == .ReferenceType
+  // The name of a member can stand in front of it.
+  let next = if first == Pir.nowhere then Pir.nowhere else c.after(params, first)
+  let per_member = (first != Pir.nowhere and c.kind(c.first(first)) == .ReferenceType)
+      or (next != Pir.nowhere and c.kind(c.first(next)) == .ReferenceType)
   let block = c.child(node, .Block)
   let gives = params != Pir.nowhere and c.after(node, params) != block
   if c.word(node, 0) != "export" or (gives and not per_member) {
@@ -630,6 +769,23 @@ export positional fn script_value(c: &Checking.Checking, node: u32) -> Checking.
     node,
     .T011,
     "A script has no value of its own\nhelp: Ask whether the script is running.\nplaceholder: {}.running",
+  )
+}
+
+export positional fn private_script(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T036, "Script `{}` is not exported\nhelp: Export the script so that another world can ask for it.")
+}
+
+export positional fn script_bound(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T001, "The loop needs an integer here, but `{}` is a view\nplaceholder: 1")
+}
+
+export positional fn script_condition(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T047,
+    "A script cannot keep a proof about the members of this struct\nhelp: Pass the members separately and make the struct in the script.\nplaceholder: ",
   )
 }
 
@@ -699,12 +855,54 @@ export positional fn local_population(c: &Checking.Checking, node: u32) -> Check
   )
 }
 
+/// Tells `T048` at [node], the type of the members of a population that hold others whose members have scripts.
+export positional fn waiting_members(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T048,
+    "A struct with a population whose members have scripts cannot be a member of a population\nnote: The scripts of a population are found in the state and in its structs, not in the members of another one.\nhelp: Keep that population in a field of `state`, or in a struct that lies in the state.\nplaceholder: u32",
+  )
+}
+
+/// Tells `T048` at the variable [node], a population whose members have scripts.
+export positional fn waiting_local(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T048,
+    "The member type has a script, so its population cannot be a local\nnote: A script waits beyond the block in which the local lives.\nhelp: Make it a field of `state`, or a member of a struct in the state.\nplaceholder: ",
+  )
+}
+
 export positional fn owner_first(c: &Checking.Checking, node: u32) {
   stop(
     &c,
     node,
     .T036,
     "A parameter of type `&State` must come first\nhelp: Move it before the other parameters and adjust the calls.\nplaceholder: ",
+  )
+}
+
+/// What the test gives an input that is the state of a module, of the type [type], is not `&x`. With [yes] only the
+/// sign is missing.
+export positional fn owner_input(c: &Checking.Checking, node: u32, type: u32, yes: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let home = c.text(c.row(type).is.name)
+  if yes {
+    b.tell(.T036, at.start, at.end, "This input needs `&{a}`, but `{}` has no `&`", home, "")
+    b.more(at.start, at.start, "\nplaceholder: &")
+    return
+  }
+  b.tell(
+    .T036,
+    at.start,
+    at.end,
+    "This input needs `&{a}`\nhelp: Declare a local as `stack({a}.State)`, and pass it with `&`.\nplaceholder: 0",
+    home,
+    "",
   )
 }
 
@@ -846,6 +1044,30 @@ export positional fn receiver(c: &Checking.Checking, node: u32, own: u32) -> Che
   return Checking.Found()
 }
 
+// Comparing vectors already gives one truth value. Keep the comparison grouped inside a larger expression.
+export positional fn shorter(c: &Checking.Checking, node: u32, comparison: u32, every: bool) {
+  if c.tries { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let words = if every then "`==` already compares every lane\nhelp: Leave out `all`.\nfix: ({a})"
+      else "`!=` holds if any lane differs\nhelp: Leave out `any`.\nfix: ({a})"
+  b.tell(.T043, at.start, at.end, words, source(&c, comparison), "")
+}
+
+export positional fn lent(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T045,
+    at.start,
+    at.end,
+    "A behaviour cannot take or return `{}`\nhelp: Pass an index and read the element inside the block.\nplaceholder: u32",
+    "",
+    "",
+  )
+}
+
 export positional fn private(c: &Checking.Checking, node: u32, type: u32) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
@@ -871,7 +1093,7 @@ export positional fn private(c: &Checking.Checking, node: u32, type: u32) {
 }
 
 // Nodes are in preorder. An earlier sibling ends before this node, the parent ends after it.
-positional fn enclosing(c: &Checking.Checking, node: u32) -> u32 {
+export positional fn enclosing(c: &Checking.Checking, node: u32) -> u32 {
   if node == Pir.nowhere { return Pir.nowhere }
   var at = node
   while at > 0 bound Views.most {
@@ -1014,7 +1236,7 @@ export positional fn unused(c: &Checking.Checking, node: u32, found: Checking.Fo
         "This call leaves its result unused\nhelp: Save the result or discard it explicitly.\nsuggestion: let _ = {}",
       )
     }
-  } else if c.gives.type != 0 {
+  } else if c.gives.type != 0 and c.kind(enclosing(&c, enclosing(&c, node))) != .For {
     stop(&c, value, .T022, "This value is unused\nhelp: Return the value.\nsuggestion: return {}")
   } else {
     stop(&c, value, .T022, "This value is unused\nhelp: Remove it or give it a name.\nplaceholder: ")
@@ -1506,6 +1728,10 @@ export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kin
 }
 
 export positional fn numeric(c: &Checking.Checking, node: u32, given: Checking.Found, kind: Kinds.Kind) {
+  if kind == .bool {
+    stop(&c, node, .T001, "This place needs `bool`, but `{}` is a number\nplaceholder: false")
+    return
+  }
   if not kind.is_integer() or given.gives != .fraction { c.stop(.number_of_its_type, node) return }
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
@@ -1749,6 +1975,47 @@ positional fn signed_width(to: Kinds.Kind) -> Kinds.Kind {
   return .i256
 }
 
+export positional fn entry(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T017, "`entry` needs one `ptr` parameter and must return `u32`")
+}
+
+export positional fn block_exit(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T044,
+    "`{}` cannot leave a block passed to a function\nhelp: Use a condition to skip the remaining work.\nplaceholder: ",
+  )
+}
+
+export positional fn atomic(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  atomic_type(&c, node)
+}
+
+export positional fn atomic_type(c: &Checking.Checking, node: u32) {
+  let first = c.first(c.first(c.part(node, 1)))
+  let at = Telling.span(&c.tree, first)
+  let whole = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let add = c.word(node, 0) == "atomic_add"
+  b.tell(
+    .T024,
+    at.start,
+    at.end,
+    if add then "`{a}` needs `u32` or `u64`, but found `{}`"
+        else "`{a}` needs `u32`, `u64` or an enum or flags stored in one of them, but found `{}`",
+    c.word(node, 0),
+    "",
+  )
+  let parent = enclosing(&c, node)
+  b.more(
+    whole.start,
+    whole.end,
+    if c.kind(parent) == .Call or c.kind(parent) == .Value then "\nplaceholder: " else "\nplaceholder: 0",
+  )
+}
+
 export positional fn unsigned_abs(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.kind(node) != .Invoke or c.built_in(node).does != .absolute {
     c.stop(.signed_number, node)
@@ -1787,5 +2054,101 @@ export positional fn cut(c: &Checking.Checking, node: u32) -> Checking.Found {
       else "`sat` needs integer arithmetic\nhelp: Use `clamp` for fixed-point bounds."
   b.tell(.T019, at.start, at.end, words, source(&c, inner), "")
   b.more(at.start, at.end, if c.tree.adds(argument) then "\nplaceholder: {a}" else "\nplaceholder: ({a})")
+  return Checking.Found()
+}
+
+export positional fn unknown(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T014, "Unknown type `{}`\nhelp: Use `[T; N]` for an array or declare a struct.\nplaceholder: fixed64")
+}
+
+export positional fn constant_type(c: &Checking.Checking, node: u32) {
+  let text = c.kind(c.part(enclosing(&c, node), 1)) == .Text
+  stop(
+    &c,
+    node,
+    .T015,
+    if text then "A constant cannot have type `{}`\nhelp: Use a read-only view for text.\nplaceholder: [u8]"
+        else "A constant cannot have type `{}`\nhelp: Use a number, a value struct or a table.\nplaceholder: fixed64",
+  )
+}
+
+export positional fn borrowed_input(c: &Checking.Checking, node: u32) -> bool {
+  var base = c.first(node)
+  while c.kind(base) == .Select or c.kind(base) == .Element bound Views.most { base = c.first(base) }
+  if c.kind(base) != .Name { return false }
+  let what = c.meant(base)
+  if what.means != .local { return false }
+  let local = c.locals.get(what.at) else { return false }
+  if not any(for one in c.inputs.used() { one.is_owner and one.name == local.label and one.type == local.type }) {
+    return false
+  }
+  if start(&c, node) {
+    let at = Telling.span(&c.tree, node)
+    c.told.book.tell(
+      .T026,
+      at.start,
+      at.end,
+      "This input belongs to another module\nhelp: Read the value or send a request to its owner.\nplaceholder: {a}",
+      source(&c, c.first(node)),
+      "",
+    )
+  }
+  return true
+}
+
+export positional fn nested_rows(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T048, "A row of this table is itself an array\nhelp: Loop over the row indices.\nplaceholder: ")
+}
+
+export positional fn cell_length(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T001, "`length` needs a view, array, table or text\nplaceholder: 0")
+}
+
+export positional fn table_value(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T011, "`{}` names a table\nhelp: Choose an element or pass a view.\nplaceholder: 0")
+}
+
+export positional fn untyped_tuple(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let parent = enclosing(&c, node)
+  if (c.kind(parent) != .Let and c.kind(parent) != .Var) or c.count(parent) != 1 {
+    c.stop(.vectors, node)
+    return Checking.Found()
+  }
+  if start(&c, node) {
+    let at = Telling.span(&c.tree, node)
+    c.told.book.number = c.count(node)
+    c.told.book.tell(
+      .T039,
+      at.start,
+      at.end,
+      "No lane gives this vector a type\nhelp: Give the variable a vector type.\nplaceholder: i32x{number}(0)",
+      "",
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
+export positional fn literal_pair(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let at = c.first(node)
+  return wrong(
+    &c,
+    at,
+    .T039,
+    "Neither side gives the comparison a number type\nhelp: Give one operand a type.\nplaceholder: fixed64({})",
+  )
+}
+
+export positional fn comparison(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let op = c.own(node)
+  if op == "<" or op == ">" or op == "<=" or op == ">=" {
+    return wrong(
+      &c,
+      node,
+      .T007,
+      "Vectors cannot be ordered as a whole\nhelp: Compare the lanes separately.\nplaceholder: false",
+    )
+  }
+  c.stop(.structs_where_numbers_stand, node)
   return Checking.Found()
 }

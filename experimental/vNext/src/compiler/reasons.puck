@@ -10,7 +10,6 @@ export enum Reason: u16 {
   fault = 201
   abs_in_a_wider_type = 1
   addresses_of_such_functions = 2
-  arguments_that_agree_on_a_type = 5
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
@@ -20,7 +19,6 @@ export enum Reason: u16 {
   bits_of_numbers_of_another_type = 14
   block_of_one_value = 15
   block_or_a_function_for_what_is_handed_over = 233
-  block_that_runs_to_its_end = 310
   blocks_that_are_values = 252
   bswap_of_other_values = 17
   built_ins = 18
@@ -68,10 +66,8 @@ export enum Reason: u16 {
   function_of_this_module = 66
   function_that_a_population_has = 321
   function_that_another_world_can_ask_for = 315
-  function_that_gives_a_value = 241
   function_that_puck_can_call = 281
   functions_that_stopped = 316
-  functions_that_take_what_stays_in_memory = 242
   handed_functions = 69
   handing_over_functions_that_leave_types_open = 243
   handing_over_functions_whose_calls_are_counted = 244
@@ -114,7 +110,6 @@ export enum Reason: u16 {
   needless_way_out_of_a_loop = 114
   no_room = 115
   nothing_known = 116
-  number_of_32_or_64_bits = 118
   number_of_bytes = 119
   number_of_its_type = 120
   number_of_seconds = 376
@@ -160,7 +155,6 @@ export enum Reason: u16 {
   structs_where_numbers_stand = 163
   sum_min_and_max_of_other_values = 166
   table_of_single_numbers = 167
-  table_where_a_value_stands = 168
   test_that_calls_it = 400
   type_for_a_sum_with_else = 171
   type_for_an_open_one = 172
@@ -213,7 +207,6 @@ const rows: [Row] = [
   (.none, "", false),
   (.abs_in_a_wider_type, "`abs` in a wider type", false),
   (.addresses_of_such_functions, "addresses of such functions", false),
-  (.arguments_that_agree_on_a_type, "not proved: arguments that agree on a type", true),
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
@@ -223,7 +216,6 @@ const rows: [Row] = [
   (.bits_of_numbers_of_another_type, "bits of numbers of another type", false),
   (.block_of_one_value, "not proved: a block of one value", true),
   (.block_or_a_function_for_what_is_handed_over, "not proved: a block or a function for what is handed over", true),
-  (.block_that_runs_to_its_end, "not proved: a block that runs to its end", true),
   (.blocks_that_are_values, "blocks that are values", false),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
@@ -271,10 +263,8 @@ const rows: [Row] = [
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_that_a_population_has, "not proved: a function that a population has", true),
   (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
-  (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
   (.functions_that_stopped, "functions that the checker did not get through", false),
-  (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
   (.handed_functions, "functions that are handed over", false),
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
   (.handing_over_functions_whose_calls_are_counted, "handing over functions whose calls are counted", false),
@@ -321,7 +311,6 @@ const rows: [Row] = [
   (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
   (.no_room, "no room", false),
   (.nothing_known, "what no part of the checker knows yet", false),
-  (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
   (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
   (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
@@ -367,7 +356,6 @@ const rows: [Row] = [
   (.structs_where_numbers_stand, "structs where numbers stand", false),
   (.sum_min_and_max_of_other_values, "`sum`, `min` and `max` of other values", false),
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
-  (.table_where_a_value_stands, "a table where a value stands", false),
   (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
   (.type_for_an_open_one, "not proved: a type that can stand for an open one", true),

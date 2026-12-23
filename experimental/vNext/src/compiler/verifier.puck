@@ -1715,3 +1715,16 @@ example {
   unsearched > 0
   w.written() == "PIR09 Call cycle through `@f` has no known depth: `@f -> @f`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them."
 }
+
+example {
+  // A second function on the way back must appear in the reported cycle.
+  let source = "module m\nfn @f(%a: i32) -> (i32) effect pure {\n  %b = call @g(%a) -> (i32)\n  return %b\n}\nfn @g(%a: i32) -> (i32) effect pure {\n  %b = call @f(%a) -> (i32)\n  return %b\n}"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let m = stack(Pir.Module)
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 512])
+  PirText.read(source = source, to = &m, told = &w, from = &arena.source)
+  not verify(of = &m, told = &w, from = &arena.source)
+  w.written() == "PIR09 Call cycle through `@f` has no known depth: `@f -> @g -> @f`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them."
+}

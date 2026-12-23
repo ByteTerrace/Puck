@@ -14,7 +14,7 @@ public sealed partial class Checker {
         if (call.Leads) list.Add(new Argument(null, call.Nodes[0].Nodes[0], call.Nodes[0].Nodes[0]));
         if (call.Kind == SyntaxKind.Group) list.AddRange(call.Nodes.Select(n => new Argument(null, n, n)));
         foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
-            list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? NameOf(a, 0) : null, a.Nodes[^1], a));
+            list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? a.Name() : null, a.Nodes[^1], a));
         }
         return list;
     }
@@ -148,6 +148,7 @@ public sealed partial class Checker {
             return leaves is Ty.Record left ? OpenBuilt(s, left, name, want) : UnknownValue;
         }
         if (module.Declarations.TryGetValue(name, out var declaredStruct) && LanesOfStruct(name, declaredStruct) is { } laned) {
+            Noted(callee.Span, "", name, null, Uses.Types);
             return LanedBuilt(s, name, declaredStruct, laned, want);
         }
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
@@ -487,7 +488,7 @@ public sealed partial class Checker {
         // The numbers stay arguments, so that the answers of one place, as in a table's `for`, are told apart by them. What is shown lies in
         // the function itself, so a place that shows something else each time makes a function for each.
         var shown = string.Concat(args.Where(Shows).SelectMany(a => ((Build)a).Parts).Select(p => p is SymbolAddress { Symbol: var symbol } ? $" {symbol}" : $" {((Literal)p).Range.Low}")).Replace('.', ' ');
-        var made = new FunctionSymbol($"{f.Name}{FunctionSymbol.Made}given{s.Span.Start}{shown}", module.Syntax) { Effect = Effect.Sim, Result = f.Result };
+        var made = new FunctionSymbol($"{f.Name}{Pir.Function.Made}given{s.Span.Start}{shown}", module.Syntax) { Effect = Effect.Sim, Result = f.Result };
         var numbers = args.Where(a => a is not Handed && !Shows(a)).ToArray();
         Expr Passed(Expr a, int i) {
             if (a is Handed || Shows(a)) return a;
@@ -506,11 +507,11 @@ public sealed partial class Checker {
     /// table formulas around it. Functions that serve one constant are written so in its place.
     /// </summary>
     Expr BlockValue(Syntax block, Ty type) {
-        var f = new FunctionSymbol($"value{FunctionSymbol.Made}{block.Span.Start}", block) { Effect = Effect.Sim, Result = type };
+        var f = new FunctionSymbol($"value{Pir.Function.Made}{block.Span.Start}", block) { Effect = Effect.Sim, Result = type };
         var numbers = new List<Expr>();
         for (var c = counting; c is not null; c = c.Outer) {
             if (f.Parameters.Any(p => p.Name == c.Name)) continue;
-            f.Parameters.Add(new Variable(c.Name, new Ty.Plain(PType.U32, new Bounds(c.Turns.Low, c.Turns.High)), VariableKind.Parameter, block.Span, f.Parameters.Count));
+            f.Parameters.Add(new Variable(c.Name, new Ty.Plain(PType.U32, new Bounds(c.Turns.Low, c.Turns.High)), VariableKind.Parameter, c.At, f.Parameters.Count));
             numbers.Add(Constant(Ty.U32, c.Now));
         }
         var outer = (current, where, flow, counting, handing);
@@ -929,7 +930,7 @@ public sealed partial class Checker {
     ExternalSymbol Elsewhere(string from, InterfaceExport export, Span name, Span call) {
         var symbol = SymbolOf(from, export);
         Use(symbol);
-        Noted(name, from, export.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
+        Noted(name, from, export.Name.Split(Pir.Function.Made)[0], null, Uses.Calls);
         current.OutsideCalls.Add((symbol, call));
         current.Effect |= export.Effect;
         current.Node ??= export.Effect == Effect.Node ? $"it calls {FunctionSymbol.Said(symbol.Name)}, which is node code" : null;

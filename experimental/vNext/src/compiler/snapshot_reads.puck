@@ -17,6 +17,7 @@ import Pir
 import TellEffects
 import Places
 import Records
+import References
 import Sampling
 import Scripts
 import Shading
@@ -329,6 +330,7 @@ positional fn field(c: &Checking.Checking, node: u32) -> Checking.Field {
     type = Leads.led(&c, input.type)
     owner = sat(what.at + 1)
     name = Records.selected(&c, member)
+    References.member(&c, References.last(&c, member), type, name)
   } else if what.means != .field {
     return Checking.Field()
   }
@@ -382,7 +384,7 @@ export positional fn prepare(c: &Checking.Checking, pass: u32) {
       include(&c, &all, field(&c, place))
       if c.kind(place) == .Select
           and Records.selected(&c, place) == "ticks_left"
-          and Scripts.is_named(&c, c.first(place)) {
+          and Scripts.is_shown(&c, c.first(place)) {
         include(&c, &all, clock(&c))
       }
     }
@@ -449,7 +451,7 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
   let name = Records.selected(&c, node)
   let place = Checking.Found(type = own.type)
   if Scripts.is_one(&c, own.type) {
-    if (name != "running" and name != "ticks_left") or not Scripts.is_named(&c, c.first(node)) {
+    if (name != "running" and name != "ticks_left") or not Scripts.is_shown(&c, c.first(node)) {
       return TellNames.missing_member(&c, own.type, name, node)
     }
     var ahead = Pir.nowhere

@@ -136,8 +136,8 @@ export positional fn compares(c: &Checking.Checking, to: u32, with: u32, node: u
   }
 }
 
-// Notes that the function [at] compares values of [type]. Returns whether that is new for one that it leaves open.
-positional fn compared(c: &Checking.Checking, at: u32, type: u32) -> bool {
+/// Notes that the function [at] compares values of [type]. Returns whether that is new for one that it leaves open.
+export positional fn compared(c: &Checking.Checking, at: u32, type: u32) -> bool {
   let own = c.functions.get(at) else { return false }
   var all = own.compares
   for k in 0..own.opens.count {
@@ -157,9 +157,15 @@ export positional fn agree(c: &Checking.Checking) {
       let to = c.functions.get(one.of) else { return }
       if to.compares & (1u64 << (one.open & 63)) == 0 { continue }
       if compared(&c, one.by, one.type) { grows = true }
-      if c.row(one.type).traits & .holds_view != .none {
-        TellTypes.required(&c, one.node, c.opens.get(wrap(to.opens.at + one.open)) else 0, one.type, false)
-      }
+    }
+  }
+  // A call may be visited many times. Tell its fault once, when all the comparisons are known.
+  for one in c.closes.used() {
+    let to = c.functions.get(one.of) else { return }
+    if to.compares & (1u64 << (one.open & 63)) == 0 or c.row(one.type).traits & .holds_view == .none { continue }
+    if c.final_fault(one.node) {
+      TellTypes.requirement(&c, one.node, c.opens.get(wrap(to.opens.at + one.open)) else 0, one.type, false)
+      let _ = c.is_done((c.functions.get(one.by) else Checking.Function(outside = "")).name, false)
     }
   }
 }
@@ -218,6 +224,12 @@ export positional fn filled(c: &Checking.Checking, type: u32, given: [u32], node
     return 0
   }
   for k in 0..length(given) { if not fits(&c, left[k], given[k], node) { return 0 } }
+  // An unused parameter leaves the layout closed. Its argument is still part of an exported name.
+  if length(given) != 0 and not is_open(&c, type) {
+    var named = c.row(type).is
+    named.given = listed(&c, given)
+    return c.entered(named)
+  }
   return closed(&c, type, listed(&c, given))
 }
 
@@ -325,10 +337,10 @@ export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives:
   for k in from..max(from, c.says.count) {
     let one = c.says.get(k) else { break }
     if one.open != number { continue }
-    if one.exactly and one.type != first.type { c.stop(.arguments_that_agree_on_a_type, node) }
+    if one.exactly and one.type != first.type { TellTypes.disagree(&c, node, first.type, one.type) }
     // The place of a value takes a number of another type, or refuses the value itself.
     if not one.exactly and not first.exactly and bare(&c, one.type) != bare(&c, first.type) {
-      c.stop(.arguments_that_agree_on_a_type, node)
+      TellTypes.disagree(&c, node, first.type, one.type)
     }
   }
   if first.type == 0 and want != 0 {

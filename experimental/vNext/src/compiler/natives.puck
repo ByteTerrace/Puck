@@ -218,6 +218,7 @@ export positional fn absolute(
   if want.exact and a.kind.is_integer() and not a.kind.is_signed() and a.said.is_signed() { return a }
   // The difference of two such numbers can still be asked for its type alone.
   if a.kind.is_integer() and not a.kind.is_signed() { return if c.weighs then a else TellTypes.unsigned_abs(&c, node) }
+  if a.kind == .bool { TellTypes.no_number(&c, node, a) return Checking.Found() }
   if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
   if want.mode == .wrap and a.kind.is_integer() and a.kind.is_signed() and c.range(a).low == Bounds.full(a.kind).low {
     let x = Operators.held(&c, a)

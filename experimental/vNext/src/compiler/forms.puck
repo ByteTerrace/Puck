@@ -916,4 +916,8 @@ example {
   let wrong = count(for l in lines where l.row == nothing)
   wrong == 0
   all(for k in 0..length(texts) { u8(texts[k].form) == k })
+  // Each vector operation follows the named forms, with its two widths next to each other.
+  vector(.constant, false) == length(texts)
+  vector(.add, false) == length(texts) + 2
+  vector(.add, true) == length(texts) + 3
 }

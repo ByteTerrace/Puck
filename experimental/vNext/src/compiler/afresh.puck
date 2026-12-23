@@ -25,6 +25,7 @@ import Crowds
 import Defaults
 import Expressions
 import Handed
+import Locals
 import Operators
 import Orders
 import Peopled
@@ -160,7 +161,8 @@ positional fn of_state(c: &Checking.Checking) -> u32 {
 
 /// Writes what the function that is checked, which is made here, does.
 export positional fn write(c: &Checking.Checking, makes: Checking.Makes) {
-  let own = c.locals.get(0) else { return }
+  // A reference is a local with the address in another.
+  let own = c.locals.get(Locals.values_of(&c, 0).at) else { return }
   let into = c.value(own.value, c.plain(.ptr), c.draft.here())
   let state = of_state(&c)
   // No test has room for more.

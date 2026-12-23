@@ -123,7 +123,7 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
 
         /// <summary>The modules as they are written, by their names. A product of the build cache would be checked again to say that.</summary>
         readonly Dictionary<string, Syntax> written = made.Modules.Values.Select(m => m.Source).OfType<Source>().Distinct().AsParallel().SelectMany(s => Front.Parse(s, new Diagnostics()).Root.All(SyntaxKind.Module).ToArray())
-            .DistinctBy(n => Checker.NameOf(n, 1)).Where(n => Checker.NameOf(n, 1) is not null).ToDictionary(n => Checker.NameOf(n, 1)!, StringComparer.Ordinal);
+            .DistinctBy(n => n.Name(1)).Where(n => n.Name(1) is not null).ToDictionary(n => n.Name(1)!, StringComparer.Ordinal);
 
         public Facts Run(ReferencePages.Program program, string[] worlds, bool timed) {
             // The libraries of a world and of the node are told with the library.

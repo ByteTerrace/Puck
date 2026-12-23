@@ -5,7 +5,8 @@ namespace Puck.Laws;
 // Holds the estimates to `spec/prices.txt`.
 public static class PriceLaws {
     // Verifies the Zen 2 timing baseline matches `spec/prices.txt` (0.1 ns resolution; 1 Steam Deck cycle is 2/7 ns), and compiles
-    // `src/node`, `src/std`, and `worlds` twice in parallel to confirm deterministic machine code.
+    // `src/node`, `src/std`, and `worlds` twice in parallel to confirm deterministic machine code. A stored line that cannot be worked out any more fails, though
+    // `puckc prices --keep` would keep it.
     public static void Board() {
         var stored = Prices.Lines(File.ReadAllLines(Path.Combine(Paths.Root, "spec", "prices.txt")));
         Dictionary<string, byte[]> Compiled() => new[] { "src/node", "src/std", "worlds" }.SelectMany(directory => new Session()
@@ -14,9 +15,9 @@ public static class PriceLaws {
         var board = Task.Run(() => Prices.Lines(Paths.Root, Compiler.X64.Zen2.Core));
         var codes = new[] { 0, 1 }.Select(_ => Task.Run(Compiled)).ToArray();
         Task.WaitAll([board, .. codes]);
-        var now = board.Result;
+        var (now, withdrawn) = board.Result;
         var wrong = now.Where(p => stored.GetValueOrDefault(p.Key) != p.Value).Select(p => $"{p.Key}: {p.Value}, spec/prices.txt has {stored.GetValueOrDefault(p.Key) ?? "no line"}")
-            .Concat(stored.Keys.Where(k => !now.ContainsKey(k)).Select(k => $"{k}: spec/prices.txt has {stored[k]}, and the board no line"))
+            .Concat(stored.Keys.Where(k => !now.ContainsKey(k)).Select(k => $"{k}: spec/prices.txt has {stored[k]}, and {(withdrawn.TryGetValue(k, out var why) ? $"it can no longer be worked out: {why}" : "the board no line")}"))
             .Concat(codes[0].Result.Where(m => !codes[1].Result.TryGetValue(m.Key, out var other) || !other.AsSpan().SequenceEqual(m.Value))
                 .Select(m => $"{m.Key}: its machine code differs from the same compile beside it")).ToList();
         Assert.True(wrong.Count == 0, $"{wrong.Count} lines differ:\n{string.Join("\n", wrong.Take(20))}");
@@ -70,7 +71,7 @@ public static class MeasuredLaws {
         var wrong = new List<string>();
         foreach (var (core, column, timed, said) in Cores) {
             var priced = Usuals.Price(made.Modules, best, core, Compiler.X64.Tier.Low).ToDictionary(p => p.Function, StringComparer.Ordinal);
-            string Code(string wrapper) => $"{codes[wrapper]}.{Puck.Formats.Digest.Of(System.Text.Encoding.UTF8.GetBytes(priced[wrapper].Block.Syntax.Text))}"[..17];  // the code, and four digits of its cases
+            string Code(string wrapper) => $"{codes[wrapper]}.{Puck.Formats.Digest.Of(System.Text.Encoding.UTF8.GetBytes(priced[wrapper].Block.Text))}"[..17];  // the code, and four digits of its cases
             foreach (var refused in priced.Values.Where(p => p.Refusal is not null)) wrong.Add($"{core.Name}: the cases of `{refused.Function}` are refused: {refused.Refusal}");
             var (held, missing, stale) = (new List<(string Name, double Measured, double Then, double Now)>(), new List<string>(), new List<(string Name, string Was, string Now)>());
             foreach (var p in rows) {

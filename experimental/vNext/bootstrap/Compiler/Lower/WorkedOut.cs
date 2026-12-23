@@ -62,7 +62,7 @@ public sealed class WorkedOut {
         // A length that is constant now says how many bytes lie behind its view.
         var rest = (f with { Holds = f.Holds.Select(h => h.Times is { } n && given[f.Params.ToList().IndexOf(n)] is [var times] ? times * h.Bytes <= int.MaxValue ? new((int)times * h.Bytes) : default : h).ToArray() }).Keeping(k => given[k] is null);
         var body = new Body(this);
-        var version = body.Run(rest with { Name = $"{f.Name}{FunctionSymbol.Made}{versions.Count}", Body = rest.Body with { Body = constants.Concat(f.Body.Body).ToArray() } });
+        var version = body.Run(rest with { Name = $"{f.Name}{Function.Made}{versions.Count}", Body = rest.Body with { Body = constants.Concat(f.Body.Body).ToArray() } });
         if (body.Count == 0) {
             return null;
         }

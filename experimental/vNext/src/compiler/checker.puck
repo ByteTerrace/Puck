@@ -52,6 +52,7 @@ module Checker
 import Afresh
 import Asks
 import Bounds
+import Carriers
 import Checking
 import TellRecursion
 import Claims
@@ -89,6 +90,7 @@ import Places
 import Reasons
 import Raws
 import Records
+import References
 import Repeats
 import Recursion
 import Rounds
@@ -119,6 +121,8 @@ export struct Checked {
   /// The rows of the module are in [Checking.Checking.module], and these are the bytes of its interface. Both are only
   /// worth something if [why] says nothing.
   interface: Lists.List(u8)
+  /// The signatures of private functions and test blocks in interface form, written only when requested.
+  signatures: Lists.List(u8)
   /// The descriptor of its state, or nothing if it has none or something in it stopped.
   layout: [u8]
   /// What stopped the checker. What begins with `not proved` is wrong in the module, or not seen by the checker, and
@@ -133,8 +137,9 @@ export struct Checked {
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
 /// constants take, or nothing before somebody knows of these. With [tests] each `example`, `property` and `workload` is
-/// checked too, and becomes a function behind all others ([Examples]). [of] is empty, but for the arena that it lies
-/// in, and [tree] and [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
+/// checked too, and becomes a function behind all others ([Examples]). With [notes] it notes what the names in the
+/// source stand for ([References]). [of] is empty, but for the arena that it lies in, and [tree] and [shown] have to
+/// stay for as long as it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
   tree: &Grammar.Tree,
@@ -142,11 +147,14 @@ export fn check(
   shown: [Checking.Shown],
   lent: [u8],
   tests: bool,
+  notes: bool,
   by: &Pages.System,
+  signatures: bool,
 ) -> bool {
   let c = &of.checking
   if not c.draft.code.room.arena.open(by = &by, most = most_drafted) { return false }
   c.tree = tree
+  if notes { References.begin(&c) }
   c.types = &types
   c.shown = shown
   c.test = Checking.Test()
@@ -164,6 +172,7 @@ export fn check(
     if goes_on { Faces.write(&c, &of.interface) }
     let _ = c.is_done(0, false)
     if tests and of.asks == "" { examine(&c) }
+    if signatures and goes_on and of.asks == "" { Faces.write_private(&c, &of.signatures) }
     TellNames.flush_deferred(&c)
   })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
@@ -215,6 +224,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   Scripts.place(&c)
   // The functions of other modules stand behind these.
   let functions = c.functions.count
+  c.own_functions = functions
   Raws.place(&c)
   for k in 0..c.inputs.count { Feeds.owner(&c, k) }
   Imports.read(&c)
@@ -228,6 +238,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     for k in 0..c.constants.count { if Structs.waits_for(&c, k) { settled(&c, k, &work, lent, &to) } }
     let _ = Structs.all(&c, true)
   }
+  Carriers.look(&c)
   for k in 0..c.constants.count { settled(&c, k, &work, lent, &to) }
   Workings.finish(&c, &work)
   for k in 0..functions { head(&c, k) }
@@ -397,14 +408,22 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     unwritten(&c, at, &to)
   } else if not one.is_unsaid {
     function(&c, at, &to)
-    if c.why == .fault {
+    // Even a proved stop without words can hide an independent fault in the next statement.
+    if c.why != .none and Reasons.proves(c.why) {
+      let beyond = (c.functions.get(at) else one).is_beyond
       c.forget(meanings)
       c.calls.count = calls
       let _ = c.functions.set(index = at, item = one)
       let first = c.retell()
       function(&c, at, &to)
       c.told_at(first)
+      let asks = (c.functions.get(at) else one).claims
       let _ = c.functions.set(index = at, item = one)
+      // Tests still need to know if the function can wait forever. Calls need no proof of a contradictory condition.
+      if let row = &c.functions.items[at] {
+        row.is_beyond = beyond
+        row.claims = asks
+      }
     }
   }
   // Its row takes the place that waits for it.
@@ -499,6 +518,14 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   }
   if kind == .Pass {
     if is_new(&c, node, c.word(node, 1)) { Passes.declare(&c, node) }
+    return
+  }
+  if kind == .Entry {
+    if not c.is_raw or c.child(c.child(0, .Module), .Entry) != node { c.stop(.worlds, node) return }
+    let _ = c.kept.put(
+      &c.functions,
+      Checking.Function(name = c.name("entry"), node = node, effect = .node, outside = ""),
+    )
     return
   }
   if kind == .Tick or kind == .Begin {
@@ -768,6 +795,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   let meanings = c.meanings.count
   Versions.again(&c, at)
   own.opens = Opens.declare(&c, own.node)
+  var bad_depth = false
   own.params.at = c.params.count
   if is_played(&c, own) { play(&c, own.node) }
   var part = c.first(own.node)
@@ -791,6 +819,11 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Depth {
       own.params.count = sat(c.params.count - own.params.at)
       Recursion.state(&c, at, part)
+      if c.why == .fault and c.where == part {
+        // The signature still says enough to check the body, but no call can rely on this depth.
+        let _ = c.is_done(own.name, false)
+        bad_depth = true
+      }
     } else if kind == .Bound {
       Recursion.state_total(&c, at, part)
     } else if kind == .Fact {
@@ -816,6 +849,12 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     own.counts = true
   }
   if c.kind(own.node) == .Function { Asks.note(&c, at) }
+  if c.kind(own.node) == .Entry and c.goes_on() {
+    let first = c.params.get(own.params.at) else Checking.Param()
+    if own.params.count != 1 or first.type.kind != .ptr or own.gives.kind != .u32 {
+      TellTypes.entry(&c, own.node)
+    }
+  }
   // Whoever calls it makes code of it, and a raw module shows none.
   if own.opens.count > 0 and own.is_exported and c.is_raw { TellCalls.raw(&c, own.node) }
   for k in 0..own.opens.count {
@@ -827,6 +866,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     if not is_said { TellCalls.unused(&c, own.node, own.name, c.text(c.row(open).is.name)) }
   }
   c.forget(meanings)
+  if bad_depth { c.miss(own.name, .function, .fault) }
 }
 
 // Whether [own] is the `tick` or the `begin` of the module, or goes on with a script.
@@ -848,6 +888,7 @@ positional fn play(c: &Checking.Checking, node: u32) {
   let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
   c.kept.push(&c.params, Checking.Param(name = c.name("self"), type = own))
   c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
+  if c.kind(node) == .Script { Carriers.takes(&c, node) }
 }
 
 // Writes the code of the function [at] and puts it into the module.
@@ -865,6 +906,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Versions.again(&c, at)
   let is_value = not (own.stage != .none
       or c.kind(own.node) == .Function
+      or c.kind(own.node) == .Entry
       or c.kind(own.node) == .ForeignFunction
       or c.kind(own.node) == .Example
       or own.makes != .nothing
@@ -907,7 +949,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
     let next = sat(next_at + Records.leaves(&c, param.type.type).count)
     let values = Checking.args_of(&c, next_at, next)
-    if is_played(&c, own) {
+    if nth < 2 and is_played(&c, own) {
       if nth == 0 and c.state != 0 {
         c.played = Locals.declare(&c, param.name, param.type, values, false)
         let lies = c.locals.get(Locals.values_of(&c, c.played).at) else Checking.Local()
@@ -916,7 +958,9 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       }
       if nth == 1 {
         c.world = values[0] else nowhere
-        Draws.begin(&c, own.node, c.world)
+        // The script of a struct takes as its last which of all that is.
+        let last = c.args.get(3) else nowhere
+        Draws.begin(&c, own.node, c.world, if own.params.count == 4 then last else nowhere)
         Feeds.find(&c, c.world)
       }
       next_at = next
@@ -954,7 +998,14 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
-  if c.telling { return }
+  if c.telling {
+    // A discarded expression at the end still leaves the function without a return.
+    if gives.count > 0 and not c.dead and c.kind(own.node) == .Function and c.goes_on() and c.count(body) != 0 {
+      let last = c.part(body, sat(c.count(body) - 1))
+      if c.kind(last) == .Value and c.kind(c.first(last)) == .Invoke { TellResults.result(&c, own.node) }
+    }
+    return
+  }
   if gives.count > 0 and not c.dead and not is_value { TellResults.result(&c, own.node) }
   if not c.goes_on() { return }
   if own.stage == .fragment { Passes.discard_if_set(&c) }

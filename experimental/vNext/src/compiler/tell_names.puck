@@ -109,6 +109,18 @@ positional fn find_decl(c: &Checking.Checking, name: [u8], before: u32) -> Decl 
   return found
 }
 
+/// The place copied by a loop or a local binding when a later call needs its address.
+export positional fn copied_from(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Name or c.meant(node).means != .local { return nowhere }
+  let decl = find_decl(&c, c.word(node, 0), node).node
+  if decl == nowhere { return nowhere }
+  if c.kind(decl) == .For and c.row(over_type(&c, c.first(decl))).is.form == .population { return c.first(decl) }
+  if c.kind(decl) != .Let or c.count(decl) != 1 { return nowhere }
+  let rhs = c.first(decl)
+  if c.kind(rhs) != .Element or c.row(over_type(&c, c.first(rhs))).is.form != .array { return nowhere }
+  return rhs
+}
+
 positional fn field_type(c: &Checking.Checking, name: [u8]) -> u32 {
   if c.state == 0 { return 0 }
   for one in c.members(c.state) { if c.text(one.name) == name { return one.type } }
@@ -872,6 +884,24 @@ positional fn header_end(c: &Checking.Checking) -> u32 {
 
 // ---- N001, N008, N004: names, uses, and modules
 
+/// The error is on the missing name. A literal can replace the whole read, but cannot name a snapshot field.
+export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = Telling.span(&c.tree, node)
+    let read = Telling.span(&c.tree, call)
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find `{a}` in this scope\nhelp: Check the spelling and which names this pass can read.",
+      text_of(&c, node),
+      "",
+    )
+    c.told.book.more(read.start, read.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
 /// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
 export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
@@ -965,7 +995,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
       .N001,
       at.start,
       at.end,
-      "Cannot find `{a}` in this scope\nnote: `{a}` is a variant of `{b}`.\nhelp: Write `.{a}`.\nsuggestion: .{a}",
+      "Cannot find `{a}` in this scope\nname: {a}\nnote: `{a}` is a variant of `{b}`.\nhelp: Write `.{a}`.\nsuggestion: .{a}",
       text,
       choice,
     )
@@ -977,7 +1007,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
       .N001,
       at.start,
       at.end,
-      "Cannot find `{a}` in this scope\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
       text,
       near,
     )
@@ -986,7 +1016,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
       .N001,
       at.start,
       at.end,
-      "Cannot find `{a}` in this scope\nhelp: Check the spelling and where the name is declared.\nplaceholder: 0",
+      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Check the spelling and where the name is declared.\nplaceholder: 0",
       text,
       "",
     )
@@ -1437,6 +1467,21 @@ positional fn is_script_struct_name(c: &Checking.Checking, type: u32) -> bool {
   return len >= 7 and text[len - 7..] == "'script"
 }
 
+example {
+  let c = stack(Checking.Checking)
+  let types = stack([Types.Table; 1])
+  c.types = types
+  types[0].runs.items = stack(["", "flash'script", "flash'scripts", "script"])
+  types[0].rows.items = stack([
+    Types.Row(is = Types.Type()),
+    Types.Row(is = Types.Type(form = .record, name = 1)),
+    Types.Row(is = Types.Type(form = .record, name = 2)),
+    Types.Row(is = Types.Type(form = .record, name = 3))
+  ])
+  is_script_struct_name(&c, 1)
+  not is_script_struct_name(&c, 2) and not is_script_struct_name(&c, 3)
+}
+
 /// Tells `N009` when a constant or function directly names a state field or module input.
 export positional fn field_or_input(c: &Checking.Checking, node: u32, what: Checking.Meaning) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
@@ -1619,7 +1664,7 @@ export positional fn missing_script_member(c: &Checking.Checking, node: u32, nam
     .N010,
     mtok.start,
     mtok.end,
-    "Script `{a}` has no member `{b}`\nnote: It has `running`, `left` and `stop()`.\nplaceholder: ticks_left",
+    "Script `{a}` has no member `{b}`\nnote: It has `running`, `ticks_left` and `stop()`.\nplaceholder: ticks_left",
     sname,
     name,
   )
@@ -1796,7 +1841,7 @@ export positional fn not_value_function(
       .N010,
       mtok.start,
       mtok.end,
-      "`{a}` has no function `{b}`\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
+      "`{a}` has no function `{b}`\nname: {b}\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
       owner_text,
       name,
     )
@@ -1830,7 +1875,7 @@ export positional fn not_value_function(
         .N010,
         mtok.start,
         mtok.end,
-        "`{a}` has no function `{b}`\nnote: `{b}` is a member of `{a}`.\nhelp: Remove the parentheses.",
+        "`{a}` has no function `{b}`\nname: {b}\nnote: `{b}` is a member of `{a}`.\nhelp: Remove the parentheses.",
         owner_text,
         name,
       )
@@ -1846,7 +1891,7 @@ export positional fn not_value_function(
       .N010,
       mtok.start,
       mtok.end,
-      "`{a}` has no function `{b}`\nnote: `{c}` does not take a `{a}` first.\nhelp: Call it as `{c}(...)`.",
+      "`{a}` has no function `{b}`\nname: {b}\nnote: `{c}` does not take a `{a}` first.\nhelp: Call it as `{c}(...)`.",
       owner_text,
       name,
     )
@@ -1855,7 +1900,7 @@ export positional fn not_value_function(
   }
   let near = near_module_function(&c, home, name)
   if near != "" {
-    b.tell(.N010, mtok.start, mtok.end, "`{a}` has no function `{b}`", owner_text, name)
+    b.tell(.N010, mtok.start, mtok.end, "`{a}` has no function `{b}`\nname: {b}", owner_text, name)
     b.c = near
     b.more(mtok.start, mtok.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
     return Checking.Found()
@@ -1865,7 +1910,7 @@ export positional fn not_value_function(
     .N010,
     mtok.start,
     mtok.end,
-    "`{a}` has no function `{b}`\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
+    "`{a}` has no function `{b}`\nname: {b}\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
     owner_text,
     name,
   )

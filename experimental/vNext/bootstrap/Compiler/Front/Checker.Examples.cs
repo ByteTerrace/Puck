@@ -42,6 +42,7 @@ public sealed partial class Checker {
             return own || doors.Has(of) && interfaces?.ContainsKey(of) != true && !doors.Keeps(of) ? UnknownValue
                 : Bad("X002", first.Span, new($"Cannot construct state for `{of}` in an example") { Note = doors.Keeps(of) ? $"`{of}` keeps its implementation behind an interface." : $"`{of}` has no available initialization code." }, Stand(s.Span, "0"));
         }
+        if (!own) Noted(first.Token(TokenKind.Name)!.Value.Span, of, "State", null, Uses.Types);
         if (from.State.Size > 1 << 20) {
             return Bad("R008", first.Span, new($"State size ({from.State.Size} bytes) exceeds the 1048576-byte stack buffer limit") { Help = "Reduce the module's state size to initialize it in an example." }, Stand(s.Span, "0"));
         }
@@ -76,7 +77,7 @@ public sealed partial class Checker {
         if (begun.TryGetValue((of, begins), out var known)) {
             return known;
         }
-        var name = $"{(of == "" ? "state" : of)}{FunctionSymbol.Made}{(begins ? "begun" : "kept")}";
+        var name = $"{(of == "" ? "state" : of)}{Pir.Function.Made}{(begins ? "begun" : "kept")}";
         var f = begun[(of, begins)] = new FunctionSymbol(name, module.Syntax) { Effect = Effect.Sim };
         var at = new Variable("at", Ty.Ptr, VariableKind.Parameter, default);
         f.Parameters.Add(at);
@@ -85,7 +86,7 @@ public sealed partial class Checker {
         start.State.Defaults.CopyTo(image, 0);
         var words = MemoryMarshal.Cast<byte, ulong>(image).ToArray();
         if (Array.FindLastIndex(words, w => w != 0) + 1 is > 0 and var count) {
-            var table = new Table($"{name}{FunctionSymbol.Made}defaults", PType.Of(Kind.U64), words.Take(count).Select(w => (UInt128)w).ToArray());
+            var table = new Table($"{name}{Pir.Function.Made}defaults", PType.Of(Kind.U64), words.Take(count).Select(w => (UInt128)w).ToArray());
             module.Tables.Add(table);
             var i = new Variable("i", Ty.U32, VariableKind.Local, default);
             var nth = new Read(Whole(i)) { Range = new(0, count - 1) };
@@ -239,7 +240,7 @@ public sealed partial class Checker {
         // `begin` runs at tick 1; successive `tick` calls run at ticks 1, 2, 3, and so on (spec/lang.md §4).
         Expr tick = Constant(Ty.U64, 1);
         if (name == "tick") {
-            ticks ??= new Variable($"tick{FunctionSymbol.Made}", Ty.U64, VariableKind.Local, current.Syntax.Span) { Mutable = true };
+            ticks ??= new Variable($"tick{Pir.Function.Made}", Ty.U64, VariableKind.Local, current.Syntax.Span) { Mutable = true };
             (var now, tick) = Keep(new Read(Whole(ticks)));
             first.Add(now);
             first.Add(new Store(Whole(ticks), new Operate(Ty.U64, Arith.Add, Mode.Wrap, tick, Constant(Ty.U64, 1))));
@@ -254,6 +255,7 @@ public sealed partial class Checker {
             if (type is Ty.Owner o) {
                 var inner = value is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand } ? value.Nodes[0] : value;
                 var bound = Bind(inner, null);
+                if (inner != value) Turned(inner, Uses.Addresses);
                 return bound.Type.IsUnknown ? UnknownValue : bound.Type == o && inner != value ? Held(bound)
                     : Bad("T036", value.Span, bound.Type == o ? new($"Expected `&{o.Module}`, found `{o.Module}` for `{inner.Text}`") { Help = $"Prefix `{inner.Text}` with `&` to pass it by reference." }
                         : new($"Owner input requires `&{o.Module}`") { Help = $"Declare `let {o.Module.ToLowerInvariant()} = stack({o.Module}.State)` and pass `&{o.Module.ToLowerInvariant()}`." },

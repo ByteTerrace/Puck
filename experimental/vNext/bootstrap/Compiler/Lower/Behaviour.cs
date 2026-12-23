@@ -7,14 +7,14 @@ namespace Puck.Compiler;
 // that a block of this call changes, then those that one reads. It gives its value and the changed ones. `Pir.Versions` puts it into the callee.
 public sealed partial class Lowering {
     /// <summary>The name under which <paramref name="f"/> calls what it is given for <paramref name="parameter"/>.</summary>
-    static string Called(string f, Variable parameter) => $"{f}{FunctionSymbol.Made}takes{FunctionSymbol.Made}{parameter.Name}";
+    static string Called(string f, Variable parameter) => $"{f}{Function.Made}takes{Function.Made}{parameter.Name}";
 
     /// <summary>What <paramref name="f"/> leaves open to its callers, under the name of the function that it becomes.</summary>
     static Seq<Opening> Taken(FunctionSymbol f, string name) => [.. Types(f, name), .. f.Parameters.Where(p => p.Type is Ty.Behaviour).Select(p => (p, (Ty.Behaviour)p.Type)).Select(x =>
         (Opening)new Behaviour(Called(name, x.p), x.Item2.Takes.SelectMany(t => t.Type.Leaves).ToArray(), x.Item2.Gives.Leaves.ToArray()))];
 
     /// <summary>The types that <paramref name="f"/> leaves open. A block in it leaves the same ones open.</summary>
-    static Opening[] Types(FunctionSymbol f, string name) => [.. f.Any.Select(t => new AnyType($"{name}{FunctionSymbol.Made}of{FunctionSymbol.Made}{t.Name}"))];
+    static Opening[] Types(FunctionSymbol f, string name) => [.. f.Any.Select(t => new AnyType($"{name}{Function.Made}of{Function.Made}{t.Name}"))];
 
     /// <summary>The function and the blocks written in it, which run with its effect.</summary>
     static IEnumerable<Function> Beside(Function f) => f.Blocks.Count == 0 ? [f] : [f with { Blocks = Seq<Function>.Empty }, .. f.Blocks.Select(b => b with { Effect = f.Effect, Push = f.Push })];

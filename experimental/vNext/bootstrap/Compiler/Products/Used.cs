@@ -58,14 +58,14 @@ public sealed partial class ReferencePages {
     List<Program> Each() {
         var trees = Trees.ToDictionary(t => t.Key, t => t.Value.Root.Nodes, StringComparer.Ordinal);
         return [.. loaded.Select(program => {
-            var modules = program.SelectMany(s => trees[s.Path].Where(t => t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => (Name: Checker.NameOf(t, 1), s.Path, Syntax: t))).ToLookup(m => m.Name, StringComparer.Ordinal);
+            var modules = program.SelectMany(s => trees[s.Path].Where(t => t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => (Name: t.Name(1), s.Path, Syntax: t))).ToLookup(m => m.Name, StringComparer.Ordinal);
             var library = program.All(s => s.Standard);
             var reached = program.Where(s => library || !s.Standard).Select(s => s.Path).ToHashSet(StringComparer.Ordinal);
             var waiting = new Queue<string>(reached);
             while (waiting.TryDequeue(out var path)) {
                 foreach (var to in trees[path].SelectMany(Checker.ImportsOf).Select(i => i.Name).Concat(Files.Imported(Trees[path].Source)).SelectMany(i => modules[i]).Where(m => reached.Add(m.Path))) waiting.Enqueue(to.Path);
             }
-            return new Program([.. program.Where(s => reached.Contains(s.Path))], [.. program.SelectMany(s => trees[s.Path]).Where(t => t.Kind == SyntaxKind.World).Select(t => Checker.NameOf(t, 1)!)], library, [.. program.Where(s => s.Standard)]);
+            return new Program([.. program.Where(s => reached.Contains(s.Path))], [.. program.SelectMany(s => trees[s.Path]).Where(t => t.Kind == SyntaxKind.World).Select(t => t.Name(1)!)], library, [.. program.Where(s => s.Standard)]);
         }).DistinctBy(p => string.Join('\n', p.Sources.Select(s => s.Path)))];
     }
 

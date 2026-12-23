@@ -3,6 +3,6 @@ module Stacks
 enum Kind: u32 { low = 0 high = 1 }
 fn sum() -> u32 {
   var all: u32 = 0
-  for kind in stack([Kind.low, Kind.high]) { all = wrap(all + u32(kind)) } // says T037 fix "Redundant enum qualifier `Kind`"
+  for kind in stack([Kind.low, Kind.high]) { all = wrap(all + u32(kind)) }  // says T037 fix "Redundant enum qualifier `Kind`"
   return all
 }

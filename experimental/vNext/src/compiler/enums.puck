@@ -15,6 +15,7 @@ import Optionals
 import Payloads
 import Pir
 import Records
+import References
 import TellNames
 import TellTypes
 import Types
@@ -40,6 +41,7 @@ export positional fn made(c: &Checking.Checking, type: u32, one: Checking.Found)
 
 /// The variant [name] of the enum [type], written alone.
 export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
+  References.member(&c, References.last(&c, node), type, name)
   let own = find(&c, type, name) else {
     if type == 0 and c.kind(node) == .Dotted { return TellTypes.qualify(&c, node, name) }
     return TellNames.unknown_variant(&c, type, name, node)

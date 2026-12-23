@@ -884,8 +884,10 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
     r.asked = wrap(u64(first))
     return .fault
   }
-  if op != .split or step.extra.count > 0 { return .unknown }
+  if op != .split { return .unknown }
   if r.splits { return .asks_split }
+  // Whoever plays a split alone would have to hand over what it takes to each part.
+  if step.extra.count > 0 { return .unknown }
   let to = &r.lanes.items[r.end..u64(r.end) + 4] else { return .full }
   let count = to[1]
   if count == 0 {
@@ -955,6 +957,25 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
   // A function that nobody has the code of is one that leaves nothing open.
   if callee.takes.count != step.extra.count or (r.watched[function] else false) { return .unknown }
   let fillers = r.body.fillers
+  // The first pass has not yet removed the constants that initialize the results. A function
+  // with only these and a return copies lanes without having to know their width.
+  let steps = Pir.rows(of = r.module.steps.used(), span = callee.steps) else { return .unknown }
+  if around == 0 and all(for one in steps { one.op == .constant or one.op == .leave }) {
+    var copies = true
+    for k in 0..step.extra.count {
+      let opening = r.module.openings.get(wrap(callee.takes.at + k)) else { return .unknown }
+      let filler = fillers[wrap(step.extra.at + k)] else { return .unknown }
+      let shape = r.module.shapes.get(filler.shape) else Pir.Shape()
+      if not opening.is_type
+          or shape.type.lanes != 1
+          or shape.type.kind == .open
+          or shape.type.kind == .none
+          or shape.type.kind.bytes() > 16 {
+        copies = false
+      }
+    }
+    if copies { return r.begin(function, &from) }
+  }
   for k in 0..step.extra.count {
     let opening = r.module.openings.get(wrap(callee.takes.at + k)) else { return .unknown }
     let filler = fillers[wrap(step.extra.at + k)] else { return .unknown }

@@ -211,10 +211,11 @@ positional fn summed(
   return if plus == 0 then all else exactly(&c, .add, all, c.number(.i128, plus, c.draft.here()))
 }
 
-/// Asks where the program runs whether the claim [one] of [values] holds, for the `else` around, and returns whether it
-/// can.
-export positional fn put(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
-  if not c.fails { return false }
+// A comparison that code makes.
+positional struct Compared { op: Pir.Op a: Checking.Found b: Checking.Found }
+
+// The comparison that says whether the claim [one] of [values] holds.
+positional fn compared(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> Compared? {
   let names = pair(one) else Pair()
   if names.low != nowhere and names.high != nowhere and (one.plus == 0 or one.plus == 1) {
     var low = side(&c, values, names.low)
@@ -222,18 +223,23 @@ export positional fn put(c: &Checking.Checking, one: Checking.Claim, values: [Ch
     low.after = c.draft.here()
     high.after = low.after
     let (x, y) = Numbers.common(&c, low, high)
-    if x.gives == .nothing or y.gives == .nothing { return false }
-    if x.kind == y.kind {
-      Elses.compare(&c, if one.plus == 0 then .at_most else .less, x, y)
-      return true
-    }
+    if x.gives == .nothing or y.gives == .nothing { return none }
+    if x.kind == y.kind { return Compared(if one.plus == 0 then .at_most else .less, x, y) }
   }
   let a = summed(&c, one, values, 1, one.plus)
   let b = summed(&c, one, values, -1, 0)
-  if a.gives == .nothing or b.gives == .nothing { return false }
+  if a.gives == .nothing or b.gives == .nothing { return none }
   let kind = if a.kind == b.kind then a.kind else holding(c.range(a).join(c.range(b)))
-  Elses.compare(&c, .at_most, Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
-  if c.goes_on() { tell(&c, one, values, nowhere) }
+  return Compared(.at_most, Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
+}
+
+/// Asks where the program runs whether the claim [one] of [values] holds, for the `else` around, and returns whether it
+/// can.
+export positional fn put(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
+  if not c.fails { return false }
+  let ask = compared(&c, one, values) else { return false }
+  Elses.compare(&c, ask.op, ask.a, ask.b)
+  if ask.op == .at_most and c.goes_on() { tell(&c, one, values, nowhere) }
   return true
 }
 
@@ -343,18 +349,54 @@ positional fn learn(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: 
 /// Has the code of the function that is checked know what it asks of its parameters.
 export positional fn begin(c: &Checking.Checking) {
   let own = c.functions.get(c.function) else { return }
-  for one in of(&c, own.claims) {
+  if c.telling and own.claims.count != 0 {
+    let before = c.learned.mark()
+    take(&c, own.claims, own.params, own.node)
+    // An impossible condition proves nothing about the body. Check it with the declared parameter ranges.
+    if c.why == .fault {
+      let _ = c.learned.leave(&c.draft, before)
+      c.why = .none
+      if let row = &c.functions.items[c.function] { row.claims.count = 0 }
+    }
+    return
+  }
+  take(&c, own.claims, own.params, own.node)
+}
+
+/// Has the code know that its locals which are named as [params] are as [claims] say. [node] says it.
+export positional fn take(c: &Checking.Checking, claims: Pir.Span, params: Pir.Span, node: u32) {
+  for one in of(&c, claims) {
     if promises(one) { continue }
-    let all = Of(claims = own.claims, params = own.params)
+    let all = Of(claims = claims, params = params)
     // If those before it prove its opposite, nothing can call the function.
     let values = stack([Checking.Found; Checking.most_claimed])
     fill(&c, all, one, Checking.Found(), &values, false)
     if shows(&c, opposite(one), values) {
-      TellTypes.clause(&c, own.node, false)
+      TellTypes.clause(&c, node, false)
       return
     }
     tell(&c, one, values, nowhere)
   }
+}
+
+/// Asks where the program runs whether the locals that are named as [params] are as [claims] say, and returns the
+/// answer, or [Pir.nowhere] if their types prove it. [node] says it.
+export positional fn asked(c: &Checking.Checking, claims: Pir.Span, params: Pir.Span, node: u32) -> u32 {
+  let all = Of(claims = claims, params = params)
+  var answer = Checking.Found()
+  for one in of(&c, claims) {
+    if holds(&c, all, one, Checking.Found()) { continue }
+    let values = stack([Checking.Found; Checking.most_claimed])
+    fill(&c, all, one, Checking.Found(), &values, true)
+    let ask = compared(&c, one, values) else {
+      c.stop(.where_of_other_sums, node)
+      return nowhere
+    }
+    let next = Operators.work(&c, Operators.Made(op = ask.op, range = Bounds.full(.bool)), ask.a, ask.b)
+    let both = Operators.Made(op = .bits_and, range = Bounds.full(.bool))
+    answer = if answer.gives == .nothing then next else Operators.work(&c, both, answer, next)
+  }
+  return if answer.gives == .nothing then nowhere else Operators.held(&c, answer).value
 }
 
 /// Proves for a call that its arguments are as the function asks. Where an `else` is around, it is asked.

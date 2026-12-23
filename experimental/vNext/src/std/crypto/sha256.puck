@@ -151,8 +151,12 @@ export fn begin(h: &Hasher) {
 example {
   let new = stack(Hasher)
   let begun = stack(Hasher)
+  begun.state[3] = 0
+  begun.total_bytes = block_bytes + 7
+  begun.buffered = 7
   begun.begin()
   new.state == begun.state
+  begun.total_bytes == 0 and begun.buffered == 0
 }
 
 /// Feeds [data] into [h]. Keep the total below 2^61 bytes, so that the number of its bits fits in `u64`.
