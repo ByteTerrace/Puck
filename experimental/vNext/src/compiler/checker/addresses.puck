@@ -258,6 +258,7 @@ export positional fn shared(
   let to = Operators.held(&c, at)
   let y = Operators.held(&c, if is_choice and was.gives == .parts then Records.leaf(&c, was, 0) else was)
   let x = Operators.held(&c, if is_choice and one.gives == .parts then Records.leaf(&c, one, 0) else one)
+  Places.forget(&c)
   let step = Pir.Step(op = op)
   let is = Pir.single(kind = kind)
   let full = Bounds.full(kind)

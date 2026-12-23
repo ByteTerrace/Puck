@@ -639,7 +639,8 @@ positional fn nested_moves(
 /// those of all.
 export positional fn end(c: &Checking.Checking, type: u32) {
   for one in c.homes.used() {
-    if (type == 0 or one.type == type) and c.learned.is_alive(one.value) { c.learned.end_life(&c.draft, one.value) }
+    let is_one = not one.is_inside and (type == 0 or one.type == type)
+    if is_one and c.learned.is_alive(one.value) { c.learned.end_life(&c.draft, one.value) }
   }
 }
 
@@ -648,6 +649,7 @@ export positional fn end_by(c: &Checking.Checking, at: u32) {
   if c.homes.count == 0 { return }
   let to = c.functions.get(at) else { return }
   for one in c.homes.used() {
+    if one.is_inside { continue }
     let is_open = any(for param in c.params_of(to.params) { may_remove(&c, param.type.type, one.type) })
     if is_open and c.learned.is_alive(one.value) { c.learned.end_life(&c.draft, one.value) }
   }
@@ -719,7 +721,8 @@ positional fn nested_hold(
   return any(for one in c.members(type) { may_hold(&c, one.type, of) })
 }
 
-/// Whether [found] leads to a member of a population that may be gone.
+/// Whether [found] leads to a member of a population that may be gone, or into an optional or an enum that may hold
+/// something else by now.
 export positional fn is_past(c: &Checking.Checking, found: Checking.Found) -> bool {
   if c.homes.count == 0 or found.gives == .number { return false }
   if found.gives == .parts {
@@ -745,7 +748,10 @@ positional fn nested_lead(
   past: bool,
 ) -> bool depth Checking.most_nested bound Views.most {
   if value == nowhere or c.draft.code.type(value).kind != .ptr { return false }
-  if any(for one in c.homes.used() { one.value == value }) { return not past or not c.learned.is_alive(value) }
+  // What a member holds, or a member of what it holds, is gone where any of these is.
+  if any(for one in c.homes.used() { one.value == value }) and (not past or not c.learned.is_alive(value)) {
+    return true
+  }
   let code = &c.draft.code
   let maker = code.maker(value)
   if maker == nowhere { return false }

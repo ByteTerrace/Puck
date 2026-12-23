@@ -95,7 +95,19 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
 }
 
 export positional fn gone(c: &Checking.Checking, node: u32) -> Checking.Found {
-  if c.fault(node) {
+  // Without a member that is gone it is what an optional or an enum held.
+  let is_member = any(for one in c.homes.used() { not one.is_inside and not c.learned.is_alive(one.value) })
+  if not is_member and c.fault(node) {
+    let at = Telling.span(&c.tree, node)
+    c.told.book.tell(
+      .E014,
+      at.start,
+      at.end,
+      "What {a} leads to may have changed\nnote: Something of the type of the optional or enum around it may have been written since. The check does not tell one from another.\nhelp: Use the reference before that, or take it again after it.\nplaceholder: 0",
+      TellRanges.quote(&c, at, "this reference"),
+      "",
+    )
+  } else if c.fault(node) {
     let at = Telling.span(&c.tree, node)
     c.told.book.tell(
       .E014,
