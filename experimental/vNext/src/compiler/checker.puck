@@ -220,7 +220,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   if c.stops.count == 0 {
     if c.goes_on() { Recursion.all(&c, functions) }
     if c.goes_on() { Escapes.all(&c) }
-    if c.goes_on() { effects(&c, functions) }
+    if c.stops.count == 0 and c.goes_on() { effects(&c, functions) }
   }
   enter_all(&c)
   Handed.place(&c)
@@ -798,6 +798,8 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.named.count = 0
   c.calling.count = 0
   c.bares.count = 0
+  c.sites.count = 0
+  c.returned.count = 0
   c.valued.count = 0
   c.checks.count = 0
   c.fails = false
@@ -843,11 +845,10 @@ positional fn examine(c: &Checking.Checking) {
         let one = c.made.get(k) else { break }
         c.kept.push(&c.module.functions, one.row)
       }
-      if is_whole and add(&c, test.function, 0, c.functions.count) {
-        let effect = (c.functions.get(test.function) else own).effect
-        for k in count..max(count, c.module.functions.count) {
-          if let row = &c.module.functions.items[k] { row.effect = effect }
-        }
+      if is_whole { let _ = add(&c, test.function, 0, c.functions.count) }
+      let effect = (c.functions.get(test.function) else own).effect
+      for k in count..max(count, c.module.functions.count) {
+        if let row = &c.module.functions.items[k] { row.effect = effect }
       }
     } else {
       c.module.functions.count = min(c.module.functions.count, count)
@@ -864,7 +865,8 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   let row = stack(Pir.Function)
   row = Pir.begin(of = &m)
   row.name = c.symbol(name)
-  row.effect = own.effect
+  // The body adds to what the header says.
+  row.effect = (c.functions.get(c.function) else own).effect
   row.inbound = own.inbound
   row.fillers.at = c.fillers
   row.distances.at = c.distances

@@ -33,6 +33,9 @@ public static class Files {
             .Concat(tokens.Zip(tokens.Skip(1)).Any(t => t is { First.Kind: TokenKind.Name, Second.Kind: TokenKind.OpenParen } && source.Slice(t.First.Span) == "hash") ? [(true, Hashing.In)] : [])];
     }
 
+    /// <summary>The modules that <paramref name="source"/> imports, and those of std that it needs without an import.</summary>
+    internal static IEnumerable<string> Imported(Source source) => Named.GetValue(source, Names).Where(n => n.Import).Select(n => n.Name);
+
     internal static List<string> Find(IEnumerable<string> paths, Func<string, Source> read) {
         var files = Given(paths);
         files.AddRange(Missing([.. files.Select(read)], read).Except(files).ToList());

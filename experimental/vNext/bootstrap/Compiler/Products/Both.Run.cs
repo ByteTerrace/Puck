@@ -19,7 +19,7 @@ static partial class Both {
 
     /// <summary>
     /// The module <paramref name="made"/> of C# with the functions of the checker in Puck in the place of its own, before any pass. Types, exports, the state and what a function
-    /// does as a whole (its effect, how deep it calls itself) stay those of C#: the checker in Puck knows the last two only where it takes the whole module.
+    /// does as a whole (its effect, how deep it calls itself) stay those of C# where the checker in Puck does not take the whole module, since it does not know them there.
     /// </summary>
     /// <param name="others">The modules that this one reaches.</param>
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
@@ -28,8 +28,10 @@ static partial class Both {
         // Of a file with several modules it looks at the first.
         if (tree.Root.All(SyntaxKind.Module).First().Id != symbol.Syntax.Id) return made;
         var all = others.Where(o => o.Name != symbol.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, _, _, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
+        var (text, _, reason, _, stops) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
         if (text.Length == 0) return made;
+        // A test that stopped changes nothing for the functions.
+        var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
         var puck = Parser.Parse(text);
         var ours = puck.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var functions = made.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -43,7 +45,7 @@ static partial class Both {
                 continue;
             }
             foreach (var f in whole) {
-                functions[f.Name] = functions.TryGetValue(f.Name, out var his) ? f with { Effect = his.Effect, Inbound = his.Inbound, Depth = his.Depth, Counted = his.Counted, Calls = his.Calls }
+                functions[f.Name] = isWhole ? f : functions.TryGetValue(f.Name, out var his) ? f with { Effect = his.Effect, Inbound = his.Inbound, Depth = his.Depth, Counted = his.Counted, Calls = his.Calls }
                     : f with { Effect = functions.GetValueOrDefault(whole.Key)?.Effect ?? f.Effect };
                 foreach (var name in Bodies.Uses(f)) {
                     if (moreTables.TryGetValue(name, out var table)) tables.TryAdd(name, table);
@@ -93,6 +95,13 @@ static partial class Both {
             // The tables and the tests of these are made before the other way begins, since it is one for the whole process.
             Mixes = true;
             var mixed = new Session { Uncoded = true }.Check(p.Sources);
+            if (names.Where(n => !mixed.Modules.ContainsKey(n)).ToArray() is { Length: > 0 } lost) {
+                Mixes = false;
+                good = false;
+                say($"DOES NOT COMPILE with the code of the checker in Puck: {string.Join(", ", lost)}");
+                foreach (var d in mixed.Diagnostics) say(d.ToString()!);
+                continue;
+            }
             var with = names.AsParallel().AsOrdered().Select(n => new Planting.Made(mixed, n)).ToArray();
             var left = new ConcurrentBag<string>();
             Parallel.ForEach(with, w => Mixed(w.Examples, Lowering.Unpassed(w.Examples), mixed.Modules.Values, (f, why) => left.Add($"{w.Examples.Name}.{f}: {why}")));
@@ -183,16 +192,14 @@ static partial class Both {
     /// that its module asks for, with their number, or null without any. A call is only the name there, and no function's code hangs on another one's.
     /// </summary>
     static (string Code, int Versions)? Code(Planting.Made made, string f) {
-        var (m, from) = made.Versions;
-        bool Is(string name) => Whole(name) == f || from.TryGetValue(name, out var source) && source != name && Is(source);
-        var open = made.Pir.Functions.Where(g => g.IsOpen).Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
-        // What is left of an open function under its own name is empty.
-        var all = m.Functions.Where(g => !open.Contains(g.Name) && Is(g.Name)).ToArray();
+        var (m, from, empty) = made.Versions;
+        string Source(string name) => from.TryGetValue(name, out var source) && source != name ? Source(source) : name;
+        var all = m.Functions.Where(g => !empty.Contains(g.Name) && Whole(Source(g.Name)) == f).ToArray();
         if (all.Length == 0) return null;
         return (string.Join('\n', all.SelectMany(g => new[] { Tier.Low, Tier.Upper }, (g, tier) => {
             var code = Emitter.Emit(Selector.Select(m, g, false, Mapped.Platform, tier));
             return $"{g.Name} {Convert.ToHexString(code.Code)} {string.Join(' ', code.Fixups)} {string.Join(' ', code.Constants.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => Convert.ToHexString(c.Value)))}";
-        })), all.Count(g => !g.Name.Contains("'block", StringComparison.Ordinal)));
+        })), all.Count(g => Source(g.Name) == f));
     }
 
     /// <summary>The places in a function and its blocks that read memory.</summary>

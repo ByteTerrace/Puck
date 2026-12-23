@@ -446,10 +446,17 @@ export enum Goes: u8 {
   ended = 9    /// A block ends, and nothing that lies outside of it may lead into its buffers.
   /// From here on stand the places of a call by the function [Flow.by], and [Flow.to] of [Checking.calls_to].
   called = 10
+  returned = 11  /// The statement or the expression [Flow.node] gives it, which [left] says of all of them together.
 }
 
-/// Where addresses go.
-export struct Flow { goes: Goes from: u32 = 0 to: u32 = 0 by: u32 = nowhere }
+/// Where addresses go. The [node] that says so is only known where a view can leave its function.
+export struct Flow { goes: Goes from: u32 = 0 to: u32 = 0 by: u32 = nowhere node: u32 = 0 }
+
+/// That the steps from [step] on were written for the statement [node].
+export struct Site { step: u32 = 0 node: u32 = 0 }
+
+/// That the statement or the expression [node] has the function give the [value].
+export struct Returned { value: u32 = nowhere node: u32 = 0 }
 
 /// What becomes of the view at the place [Tie.from] of a call.
 export enum Ends: u8 {
@@ -479,7 +486,7 @@ export struct Fit {
 
 /// That the step [step] calls the function [at] with the types of the run [with] for those that it leaves open. The one
 /// of the host has no row, and [Pir.nowhere] for that.
-export struct Called { step: u32 at: u32 with: u32 = 0 }
+export struct Called { step: u32 at: u32 with: u32 = 0 node: u32 = 0 }
 
 /// That the variable with the name [name], or a number of it, was [value] at some time.
 export positional struct Named { name: u32 value: u32 }
@@ -572,6 +579,9 @@ export struct Checking {
   named: Lists.List(Named)       /// What its variables were by now.
   calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
+  sites: Lists.List(Site)        /// The statements that its steps were written for, in the order of the steps.
+  returned: Lists.List(Returned)  /// What its statements have it give.
+  flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
@@ -705,6 +715,27 @@ export positional fn unproved(c: &Checking, why: Reasons.Reason, like: Found, at
 /// Whether what stopped the checker is that it could not prove something.
 export positional fn is_unproved(c: &Checking) -> bool {
   return Reasons.proves(c.why)
+}
+
+/// Has the steps that come now be written for the statement [node].
+export positional fn stands(c: &Checking, node: u32) {
+  c.kept.push(&c.sites, Site(step = c.draft.code.steps.count, node = node))
+}
+
+/// The statement that steps are written for now, or 0.
+export positional fn standing(c: &Checking) -> u32 {
+  return (c.sites.get(wrap(c.sites.count - 1)) else Site()).node
+}
+
+/// The statement that the step [at] was written for, or 0.
+export positional fn site(c: &Checking, at: u32) -> u32 {
+  var low: u32 = 0
+  var high = c.sites.count
+  while low < high bound nowhere {
+    let middle = low + (high - low) / 2
+    if (c.sites.get(middle) else Site()).step <= at { low = middle + 1 } else { high = middle }
+  }
+  return (c.sites.get(wrap(low - 1)) else Site()).node
 }
 
 /// Whether the checker goes on.

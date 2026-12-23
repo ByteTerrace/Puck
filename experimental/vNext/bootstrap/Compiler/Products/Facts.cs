@@ -73,15 +73,16 @@ public sealed record FunctionFacts(string File, string Name) {
 public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[] Silent) {
     /// <summary>The facts of <paramref name="programs"/>, from the build cache where it has them.</summary>
     /// <param name="upper">Whether they are of the code for the upper target, and not of that for the baseline target.</param>
+    /// <param name="timed">Whether to price the calls and to count how often they run. Without that a function is told as it stands in an image, and those that every caller has the body of are not there.</param>
     /// <param name="wrong">The mistakes of the first program that has any.</param>
-    internal static Facts? Of(IReadOnlyList<ReferencePages.Program> programs, Shelf shelf, bool upper, out IReadOnlyList<Diagnostic> wrong) {
+    internal static Facts? Of(IReadOnlyList<ReferencePages.Program> programs, Shelf shelf, bool upper, bool timed, out IReadOnlyList<Diagnostic> wrong) {
         var records = Programs.Home() is { } home && Directory.Exists(CallRecords.FolderOf(home)) ? Directory.GetFiles(CallRecords.FolderOf(home), "*.txt").Order(StringComparer.Ordinal).Select(File.ReadAllText).ToList() : [];
         string[] worlds = [.. programs.SelectMany(p => p.Worlds).Distinct().Order(StringComparer.Ordinal)];
         var parts = new List<Facts>();
-        var session = new Session();
+        var session = new Session(shelf);
         wrong = [];
         foreach (var program in programs) {
-            var key = new ByteWriter().U8(upper ? 1 : 0).D(Shelf.Of(program.Sources)).Each(program.Library ? records.Concat(worlds) : [], static (w, t) => w.Text(t));
+            var key = new ByteWriter().U8(upper ? 1 : 0).U8(timed ? 1 : 0).D(Shelf.Of(program.Sources)).Each(program.Library && timed ? records.Concat(worlds) : [], static (w, t) => w.Text(t));
             var name = Digest.Of(key.ToArray());
             if (shelf.Take("facts", name) is { } kept) {
                 parts.Add(JsonSerializer.Deserialize<Facts>(kept)!);
@@ -94,7 +95,10 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
                     wrong = made.All;
                     return null;
                 }
-                parts.Add(new Making(made, upper, program.Library || program.Worlds.Count > 0).Run(program, worlds, shelf));
+                // A module from the build cache has its code made here, for what the back end notes of it.
+                foreach (var m in made.Modules.Values) _ = m.Pir;
+                Parallel.ForEach(made.Worlds.SelectMany(w => w.Made.Values).Concat(made.Modules.Values), m => _ = m.Machines);
+                parts.Add(new Making(made, upper, program.Library || program.Worlds.Count > 0, shelf).Run(program, worlds, timed));
             } finally {
                 Emitter.Keeps.Value = false;
             }
@@ -109,34 +113,61 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
     }
 
     /// <summary>Makes the facts of one program that was compiled with <see cref="Emitter.Keeps"/>.</summary>
-    sealed partial class Making(Compiled made, bool upper, bool ticks) {
+    sealed partial class Making(Compiled made, bool upper, bool ticks, Shelf shelf) {
         readonly Tier tier = upper ? Tier.Upper : Tier.Low;
         readonly Core core = upper ? Zen4.Core : Zen2.Core;
         readonly ConcurrentDictionary<string, FunctionFacts> all = new();
         /// <summary>The modules of the program, each that a world has with the numbers that the world gives it.</summary>
-        readonly Dictionary<string, ModuleProduct> modules = made.Worlds.SelectMany(w => w.Made.Values).Concat(made.Modules.Values).DistinctBy(m => m.Name).ToDictionary(m => m.Name, StringComparer.Ordinal);
+        readonly Dictionary<string, ModuleProduct> modules = ModulesOf(made);
+        static Dictionary<string, ModuleProduct> ModulesOf(Compiled made) => made.Worlds.SelectMany(w => w.Made.Values).Concat(made.Modules.Values).DistinctBy(m => m.Name).ToDictionary(m => m.Name, StringComparer.Ordinal);
 
-        public Facts Run(ReferencePages.Program program, string[] worlds, Shelf shelf) {
+        /// <summary>The modules as they are written, by their names. A product of the build cache would be checked again to say that.</summary>
+        readonly Dictionary<string, Syntax> written = made.Modules.Values.Select(m => m.Source).OfType<Source>().Distinct().AsParallel().SelectMany(s => Front.Parse(s, new Diagnostics()).Root.All(SyntaxKind.Module).ToArray())
+            .DistinctBy(n => Checker.NameOf(n, 1)).Where(n => Checker.NameOf(n, 1) is not null).ToDictionary(n => Checker.NameOf(n, 1)!, StringComparer.Ordinal);
+
+        public Facts Run(ReferencePages.Program program, string[] worlds, bool timed) {
             // The libraries of a world and of the node are told with the library.
-            var own = modules.Values.Where(m => m.Source is { } s && (program.Library || !s.Standard) && m.Symbol is not null);
-            Parallel.ForEach(own.SelectMany(Versions), v => Add(v.Of, v.Name, f => f is not null ? f with { Stands = f.Stands + (v.Code is null ? 0 : 1) } : FactOf(v.Of, v.Name, v.Code ?? Alone(Bodies.Linked(v.Of.Pir!, [v.Name], Pir), v.Name), v.Code is not null)));
-            // What ran, with what was counted: the time of a call, and the code of what stands nowhere.
-            var ran = Often.CodeOf(program, made, worlds, shelf, out var often);
-            Parallel.ForEach(ran.SelectMany(r => new Lazy<MachineCode?>(() => Whole(r)) is var whole ? r.Calls.Select(c => (r.Of, r.Code, Name: c.Key, Calls: c.Value, Whole: whole)) : []), r => {
-                if (r.Calls == 0 || r.Code.Functions.First(f => f.Name == r.Name) is { Stage: not Stage.None } or { Effect: Effect.Gpu }) return;
-                var alone = r.Whole.Value is { } whole && whole.Functions.Any(f => f.Name == r.Name && f.Work is not null) ? whole : Alone(r.Code, r.Name);
-                var spent = r.Calls * Usual(CostOf(alone), r.Name);
-                Add(r.Of, r.Name, f => (f ?? FactOf(r.Of, r.Name, alone, false)) is var was && often.Reads ? was with { JobRuns = was.JobRuns + r.Calls, JobSpent = was.JobSpent + spent } : was with { Runs = was.Runs + r.Calls, Spent = was.Spent + spent });
+            var own = modules.Values.Where(m => m.Source is { } s && (program.Library || !s.Standard));
+            // Several images may hold the same function. It is told as it stands in the one of its own module, and else in the first of them.
+            var found = own.SelectMany(Versions).GroupBy(v => Often.Named(v.Of.Name, v.Name), StringComparer.Ordinal).ToList();
+            Parallel.ForEach(found, g => {
+                var (of, name, code) = g.OrderBy(v => v.Code is null).ThenBy(v => HomeOf(v.Of, v.Name)?.Name != v.Of.Name).ThenBy(v => v.Of.Name, StringComparer.Ordinal).First();
+                all[g.Key] = FactOf(of, name, code ?? Alone(Bodies.Linked(of.Pir!, [name], Pir), name), timed) with { Stands = g.Count(v => v.Code is not null) };
             });
+            var often = new Often();
+            if (timed) {
+                // What ran, with what was counted: the time of a call, and the code of what stands nowhere.
+                var ran = Often.CodeOf(program, made, worlds, shelf, out often).SelectMany(r => new Lazy<MachineCode?>(() => Whole(r)) is var whole ? r.Calls.Select(c => (r.Of, r.Code, Name: c.Key, Calls: c.Value, Whole: whole)) : [])
+                    .Where(r => r.Calls != 0 && r.Code.Functions.First(f => f.Name == r.Name) is { Stage: Stage.None, Effect: not Effect.Gpu }).ToList();
+                var spent = new (MachineCode Code, double Time)[ran.Count];
+                Parallel.For(0, ran.Count, k => {
+                    var r = ran[k];
+                    var alone = r.Whole.Value is { } whole && whole.Functions.Any(f => f.Name == r.Name && f.Work is not null) ? whole : Alone(r.Code, r.Name);
+                    spent[k] = (alone, r.Calls * TimeOf(alone, r.Name, false).Picoseconds);
+                });
+                Parallel.ForEach(Enumerable.Range(0, ran.Count).GroupBy(k => Often.Named(ran[k].Of.Name, ran[k].Name), StringComparer.Ordinal), g => {
+                    var first = ran[g.First()];
+                    var (was, runs, took) = (all.TryGetValue(g.Key, out var known) ? known : FactOf(first.Of, first.Name, spent[g.First()].Code, true), g.Sum(k => ran[k].Calls), g.Sum(k => spent[k].Time));
+                    all[g.Key] = often.Reads ? was with { JobRuns = runs, JobSpent = took } : was with { Runs = runs, Spent = took };
+                });
+                times.Keep();
+            }
             return new([.. all.Values.OrderBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Name, StringComparer.Ordinal)], [.. often.Reads ? [] : often.Worlds], [.. often.Silent]);
         }
 
-        /// <summary>The usual picoseconds of a call. The functions of the node and of the compiler are in no tick, and have loops in calls in loops: for them a tenth more or less is near enough.</summary>
-        ulong Usual(Cost cost, string name) => ticks ? cost.Time(name, false) : cost.Own(name) ?? 0;
-        Cost CostOf(MachineCode code) => Cost.Of(code, core, modules, tier, Cost.Few, watched: ticks ? 32 : 8);
+        /// <summary>
+        /// The picoseconds of a call. The functions of the node and of the compiler are in no tick, and have loops in calls in loops: for them a rough time is enough,
+        /// so they share the times of what they call (<see cref="Cost.Shares"/>), and nobody asks for the longest call.
+        /// </summary>
+        KeptTimes.Time TimeOf(MachineCode code, string name, bool longest) => times.Of(code, name, longest, () => {
+            if (!ticks) return new(shared(code).Own(name, out var isUnknown) ?? 0, isUnknown);
+            var cost = Cost.Of(code, core, modules, tier, Cost.Few);
+            return new(cost.Time(name, longest), cost.IsUnknown);
+        });
+        readonly Func<MachineCode, Cost> shared = Cost.For(upper ? Zen4.Core : Zen2.Core, ModulesOf(made), upper ? Tier.Upper : Tier.Low, Cost.Few, watched: 8, shares: true);
+        readonly KeptTimes times = new(shelf, $"{(upper ? "upper" : "low")} {(ticks ? "tick" : "about")}", ModulesOf(made), upper);
 
         Module? Pir(string module) => made.Modules.GetValueOrDefault(module)?.Pir;
-        void Add(ModuleProduct of, string name, Func<FunctionFacts?, FunctionFacts> tell) => all.AddOrUpdate(Often.Named(of.Name, name), _ => tell(null), (_, was) => tell(was));
 
         /// <summary>The functions of a module that have code: those that stand in its image, with that code, and each version of a generic one for the types that it names.</summary>
         IEnumerable<(ModuleProduct Of, string Name, MachineCode? Code)> Versions(ModuleProduct m) => m.Machines is not { } both ? [] : [
@@ -153,24 +184,23 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
         /// <summary>The module that <paramref name="name"/>, seen from <paramref name="of"/>, is written in.</summary>
         ModuleProduct? HomeOf(ModuleProduct of, string name) => made.Modules.GetValueOrDefault(Often.Named(of.Name, name).Split('.')[0]);
 
-        FunctionFacts FactOf(ModuleProduct of, string name, MachineCode code, bool stands) {
+        FunctionFacts FactOf(ModuleProduct of, string name, MachineCode code, bool timed) {
             var placed = code.Function(name);
             var (work, steps) = (placed.Work!, Instruction.All(code.Text, placed.Offset, placed.Offset + placed.Size));
             var there = HomeOf(of, name);
-            var declared = there?.Symbol?.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Function && n.Declared is { } d && n.TextOf(d) == Reach.Written(Often.Named(of.Name, name).Split('.', 2)[1])) is { Tree: not null } found ? found : (Syntax?)null;
+            var declared = there is not null && written.TryGetValue(there.Name, out var syntax) && syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Function && n.Declared is { } d && n.TextOf(d) == Reach.Written(Often.Named(of.Name, name).Split('.', 2)[1])) is { Tree: not null } found ? found : (Syntax?)null;
             bool Slot(Instruction i) => i.Memory && i.Base == (int)Gpr.Rbp && -i.Disp > work.Slots.From && -i.Disp <= work.Slots.To;
             var slots = steps.Where(Slot).ToList();
             // The names of values, by the order in which they stand.
             var names = new Dictionary<string, string>(StringComparer.Ordinal);
             var text = Name().Replace(Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { work.Of with { Name = "f" } })), n => names.TryGetValue(n.Value, out var had) ? had : names[n.Value] = $"%{names.Count}");
-            var cost = CostOf(code);
-            var (usual, longest) = (Usual(cost, name), ticks ? cost.Time(name, true) : 0);
+            var (usual, longest) = (timed ? TimeOf(code, name, false) : default, timed && ticks ? TimeOf(code, name, true) : default);
             return new(there?.Source?.Path ?? "", Often.Named(of.Name, name)) {
-                Line = declared is { } d ? d.Tree.Source.Position(d.Span.Start).Line : 0, Exported = declared is { Exported: true } || name is "tick" or "begin", Stands = stands ? 1 : 0, Joined = code.Functions.First(f => f.Offset == placed.Offset).Name is var first && first != name ? Often.Named(of.Name, first) : null,
+                Line = declared is { } d ? d.Tree.Source.Position(d.Span.Start).Line : 0, Exported = declared is { Exported: true } || name is "tick" or "begin", Joined = code.Functions.First(f => f.Offset == placed.Offset).Name is var first && first != name ? Often.Named(of.Name, first) : null,
                 Code = $"{Bodies.Hash(text)}", Form = $"{Bodies.Hash(Number().Replace(text, "#"))}",
                 Operations = Rewrite.All(work.Of.Body).Count(i => i is not (Const or Prove) && !i.IsTerminator), Bytes = placed.Size, Instructions = steps.Count, Registers = work.Registers, Stack = placed.Stack,
                 Spills = slots.Count(i => i.Stores), Reloads = slots.Count(i => !i.Stores), Calls = steps.Count(i => i.IsCall), Vector = steps.Where(i => i.Size >= 16).Select(i => i.Size).DefaultIfEmpty().Max(),
-                Branches = steps.Count(i => i.IsConditional), Loops = placed.Loops.Count, Usual = usual, Longest = longest, Assumed = cost.IsUnknown,
+                Branches = steps.Count(i => i.IsConditional), Loops = placed.Loops.Count, Usual = usual.Picoseconds, Longest = longest.Picoseconds, Assumed = usual.IsUnknown || longest.IsUnknown,
                 Checks = [.. Rewrite.All(work.Of.Body).Select(i => (By: i, What: CheckOf(of, name, i))).Where(c => c.What is not null).Select(c => Place(of, name, c.By.Mark, c.What!))],
                 Dear = [.. steps.Where(i => core.Of(i).Latency >= Long).Select(i => Place(of, name, work.Ways.LastOrDefault(w => w.From <= i.At - placed.Offset && i.At - placed.Offset < w.To).By?.Mark ?? default, Listing.Text(i, placed.Offset).Split(' ')[0]))],
             };
@@ -190,7 +220,7 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
         string? CheckOf(ModuleProduct of, string name, Instr i) {
             if (i is Pir.Fault) return "stops";
             if (i is not If x) return null;
-            if (HomeOf(of, i.Mark.In ?? name)?.Symbol?.Syntax is not { } syntax || (i.Mark.In is null ? i.Mark.At : i.Mark.Of) is not (> 0 and var at)) return x.Answers == Answers.Mostly ? "added" : null;
+            if (HomeOf(of, i.Mark.In ?? name) is not { } home || !written.TryGetValue(home.Name, out var syntax) || (i.Mark.In is null ? i.Mark.At : i.Mark.Of) is not (> 0 and var at)) return x.Answers == Answers.Mostly ? "added" : null;
             var s = syntax;
             while (s.Span.Start != at || s.Kind is not (SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign or SyntaxKind.Return or SyntaxKind.Call or SyntaxKind.If or SyntaxKind.While or SyntaxKind.For or SyntaxKind.Match)) {
                 if (s.Nodes.FirstOrDefault(n => n.Span.Start <= at && at < n.Span.End) is not { Tree: not null } inner) return x.Answers == Answers.Mostly ? "added" : null;

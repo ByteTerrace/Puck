@@ -154,7 +154,9 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
   for at in first..max(first, end) {
     if at >= hole and at < after { continue }
     let kind = c.kind(at)
-    if kind == .Assign and Records.lies_with(&c, c.target(at), local) { return true }
+    if kind == .Assign and Records.lies_with(&c, c.target(at), local) and not is_filled(&c, c.target(at)) {
+      return true
+    }
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
     let ends = (kind == .Value or kind == .Call) and Handed.is_end(&c, at)
@@ -170,6 +172,14 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
     }
   }
   return false
+}
+
+// Whether an assignment to [node] writes to what the view of that name shows, so that the name stays what it is.
+positional fn is_filled(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Name { return false }
+  let own = c.locals.get(c.meaning(c.name(c.word(node, 0))).at) else { return false }
+  let is = c.row(own.type).is
+  return not own.changes and is.form == .view and is.marks & (.sized | .writes) == (.sized | .writes)
 }
 
 positional fn is_result(c: &Checking.Checking, local: u32) -> bool { return is_in(&c, c.result, local) }
@@ -419,7 +429,9 @@ positional fn add_other(others: &[u32; most_others], count: u32, value: u32) -> 
 /// Walks through the block [node], whose names end with it.
 export positional fn block(c: &Checking.Checking, node: u32) {
   let meanings = c.meanings.count
+  let around = c.standing()
   run(&c, node, c.first(node), Rest())
+  c.stands(around)
   c.forget(meanings)
 }
 
@@ -432,6 +444,7 @@ export positional fn value(c: &Checking.Checking, node: u32) {
     let _ = c.valued.pop()
     return
   }
+  c.stands(node)
   let found = Expressions.fitted(&c, node, c.gives)
   if c.goes_on() { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
@@ -473,6 +486,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       c.gives_over.count = min(c.gives_over.count, handed)
     }
     let was = now.part
+    c.stands(at)
     if was == .whole and Reports.is_on(&c) { Reports.begin(&c, node, at) }
     let before = (c.locals.get(c.left) else Checking.Local()).value
     now = if was == .whole then statement(&c, at) else second(&c, at, now)
@@ -695,10 +709,12 @@ positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found
   hand_over(&c)
   let from = Records.values(&c, found, false)
   if not c.goes_on() { return }
+  let is_result = to.at == Locals.values_of(&c, c.result).at
   for nth in 0..min(to.count, from.count) {
     let at = wrap(to.at + nth)
     let value = c.args.get(wrap(from.at + nth)) else nowhere
     set(&c, at, value)
+    if is_result { c.kept.push(&c.returned, Checking.Returned(value = value, node = c.standing())) }
     let root = (c.locals.get(at) else Checking.Local()).root
     if root != 0 { c.kept.push(&c.named, Checking.Named(root, value)) }
   }
@@ -1706,6 +1722,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   )
   let way = begin(&c)
   c.test = Checking.Test()
+  let returned = c.returned.count
   c.inside = c.draft.code.values.count
   c.turn = Checking.Turn()
   c.cuts = false
@@ -1734,6 +1751,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   Handed.done(&c, at, went.region, takes, own, answers)
   c.gives = outer.gives
   c.result = outer.result
+  c.returned.count = min(c.returned.count, returned)
   c.leaves = outer.leaves
   c.left = outer.left
   c.inside = outer.inside
