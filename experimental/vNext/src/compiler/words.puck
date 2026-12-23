@@ -256,13 +256,19 @@ positional fn is_bidi(scalar: u32) -> bool {
       or (scalar >= 0x2066 and scalar <= 0x2069)
 }
 
-// Check each run and the ordinary characters on either side within the interpreter's step limit.
+// Check each run and the ordinary characters on either side.
 example {
   for scalar in 0x061B..=0x061D { is_bidi(scalar) == (scalar == 0x061C) }
   for scalar in 0x200D..=0x2010 { is_bidi(scalar) == (scalar == 0x200E or scalar == 0x200F) }
   for scalar in 0x2029..=0x202F { is_bidi(scalar) == (scalar != 0x2029 and scalar != 0x202F) }
   for scalar in 0x2065..=0x206A { is_bidi(scalar) == (scalar != 0x2065 and scalar != 0x206A) }
-  not is_bidi(Utf8.scalar_end - 1)
+}
+
+// Count all twelve controls a page at a time so the interpreter can check a page in one run.
+property(page: u32 in 0..Utf8.scalar_end / 4096) {
+  let first = page * 4096
+  let controls = count(for scalar in first..first + 4096 where is_bidi(scalar))
+  controls == (if page == 0 then 1 else if page == 2 then 11 else 0)
 }
 
 // Whether a scalar past ASCII is a space, or a byte order mark.

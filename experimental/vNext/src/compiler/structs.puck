@@ -52,7 +52,11 @@ export positional fn all(c: &Checking.Checking, is_last: bool) -> bool {
   }
   if waits { return false }
   for one in c.structs.used() {
-    if one.is_exported and one.type != 0 { shown(&c, one.type, one.node) }
+    if one.is_exported and one.type != 0 {
+      // Exporting the declaration exposes its members. Naming it elsewhere exposes only the type arguments.
+      for part in c.members(one.type) { shown(&c, part.type, one.node) }
+      for part in c.variants(one.type) { if part.type != 0 { shown(&c, part.type, one.node) } }
+    }
     let _ = c.is_done(0, false)
   }
   return true
@@ -172,9 +176,12 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   c.forget(meanings)
   let retired = Lineages.retired(&c, own.node, if is_state then .Field else .Member)
+  if not c.goes_on() { return }
   for open in Opens.list(&c, given) {
     if not any(for one in parts { Opens.has(&c, one.type, open) }) {
       TellCalls.unused_member(&c, own.node)
+      // This does not prevent another declaration from naming the type and its arguments.
+      let _ = c.is_done(own.name, false)
     }
   }
   if length(parts) == 0 and not is_state { TellTypes.empty(&c, own.node, false, false) }
@@ -376,8 +383,6 @@ positional fn nested_holds(
   return type == one
       or ((is_there or is_row or is.form == .maybe) and holds(&c, is.of, one))
       or any(for given in types.types(is.given) { holds(&c, given, one) })
-      or any(for part in c.members(type) { holds(&c, part.type, one) })
-      or any(for part in c.variants(type) where part.type != 0 { holds(&c, part.type, one) })
 }
 
 // A single argument could name the address to read. More than one member does not prevent that reading

@@ -39,6 +39,7 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
     var is_param = false
     for nth in 0..length(params) {
       if kind == .Name and params[nth].name == c.name(c.word(part, 0)) and params[nth].type.kind.is_integer() {
+        c.note(part, Checking.Meaning(means = .local))
         is_param = true
         c.kept.push(&c.terms, wrap(u32(nth)) | (if is_taken then Checking.is_less else 0))
         range = Bounds.result(if is_taken then .subtract else .add, range, params[nth].type.limits)
@@ -57,7 +58,11 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
   own.terms.count = sat(c.terms.count - own.terms.at)
   own.plus = plus
   range = Bounds.result(.add, range, Bounds.exactly(plus))
-  if not range.within(Bounds.between(1, most_open)) { TellRecursion.depth(&c, node, range) }
+  if c.goes_on() and not range.within(Bounds.between(1, most_open)) {
+    TellRecursion.depth(&c, node, range)
+    // The parameter and result types are still usable when checking the body.
+    let _ = c.is_done(own.name, false)
+  }
   own.counts = own.terms.count == 0
   own.stated = c.part(node, 0)
   own.depth = clamp(u32(clamp(range.high, 0, most_open)))

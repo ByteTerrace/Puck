@@ -148,6 +148,7 @@ public sealed partial class Checker {
             return leaves is Ty.Record left ? OpenBuilt(s, left, name, want) : UnknownValue;
         }
         if (module.Declarations.TryGetValue(name, out var declaredStruct) && LanesOfStruct(name, declaredStruct) is { } laned) {
+            Noted(callee.Span, "", name, null, Uses.Types);
             return LanedBuilt(s, name, declaredStruct, laned, want);
         }
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
@@ -510,7 +511,7 @@ public sealed partial class Checker {
         var numbers = new List<Expr>();
         for (var c = counting; c is not null; c = c.Outer) {
             if (f.Parameters.Any(p => p.Name == c.Name)) continue;
-            f.Parameters.Add(new Variable(c.Name, new Ty.Plain(PType.U32, new Bounds(c.Turns.Low, c.Turns.High)), VariableKind.Parameter, block.Span, f.Parameters.Count));
+            f.Parameters.Add(new Variable(c.Name, new Ty.Plain(PType.U32, new Bounds(c.Turns.Low, c.Turns.High)), VariableKind.Parameter, c.At, f.Parameters.Count));
             numbers.Add(Constant(Ty.U32, c.Now));
         }
         var outer = (current, where, flow, counting, handing);

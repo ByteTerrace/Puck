@@ -90,6 +90,7 @@ import Places
 import Reasons
 import Raws
 import Records
+import References
 import Repeats
 import Recursion
 import Rounds
@@ -135,8 +136,9 @@ export struct Checked {
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
 /// constants take, or nothing before somebody knows of these. With [tests] each `example`, `property` and `workload` is
-/// checked too, and becomes a function behind all others ([Examples]). [of] is empty, but for the arena that it lies
-/// in, and [tree] and [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
+/// checked too, and becomes a function behind all others ([Examples]). With [notes] it notes what the names in the
+/// source stand for ([References]). [of] is empty, but for the arena that it lies in, and [tree] and [shown] have to
+/// stay for as long as it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
   tree: &Grammar.Tree,
@@ -144,12 +146,14 @@ export fn check(
   shown: [Checking.Shown],
   lent: [u8],
   tests: bool,
+  notes: bool,
   by: &Pages.System,
   signatures: bool,
 ) -> bool {
   let c = &of.checking
   if not c.draft.code.room.arena.open(by = &by, most = most_drafted) { return false }
   c.tree = tree
+  if notes { References.begin(&c) }
   c.types = &types
   c.shown = shown
   c.test = Checking.Test()
@@ -405,13 +409,20 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     function(&c, at, &to)
     // Even a proved stop without words can hide an independent fault in the next statement.
     if c.why != .none and Reasons.proves(c.why) {
+      let beyond = (c.functions.get(at) else one).is_beyond
       c.forget(meanings)
       c.calls.count = calls
       let _ = c.functions.set(index = at, item = one)
       let first = c.retell()
       function(&c, at, &to)
       c.told_at(first)
+      let asks = (c.functions.get(at) else one).claims
       let _ = c.functions.set(index = at, item = one)
+      // Tests still need to know if the function can wait forever. Calls need no proof of a contradictory condition.
+      if let row = &c.functions.items[at] {
+        row.is_beyond = beyond
+        row.claims = asks
+      }
     }
   }
   // Its row takes the place that waits for it.
@@ -977,7 +988,14 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
-  if c.telling { return }
+  if c.telling {
+    // A discarded expression at the end still leaves the function without a return.
+    if gives.count > 0 and not c.dead and not is_value and c.goes_on() and c.count(body) != 0 {
+      let last = c.kind(c.part(body, sat(c.count(body) - 1)))
+      if last == .Call or last == .Value { TellResults.result(&c, own.node) }
+    }
+    return
+  }
   if gives.count > 0 and not c.dead and not is_value { TellResults.result(&c, own.node) }
   if not c.goes_on() { return }
   if own.stage == .fragment { Passes.discard_if_set(&c) }

@@ -24,6 +24,7 @@ import Pir
 import Places
 import Records
 import Sha256
+import TellTypes
 import Texts
 import Types
 
@@ -232,7 +233,7 @@ positional fn room(c: &Checking.Checking, one: Checking.Input) -> u32 {
 // The address of what [node] gives the input [one], if that is handed over as an address and not by its value.
 positional fn lent(c: &Checking.Checking, one: Checking.Input, node: u32) -> u32 {
   let is = c.row(one.type).is
-  if one.is_owner { return address(&c, node, Records.said(&c, one.type)) }
+  if one.is_owner { return owned(&c, one, node) }
   if one.shows != 0 { return shown(&c, one, node) }
   if is.form == .array {
     let marks: Types.Marks = if asks(&c, one) then .sized | .writes else .sized
@@ -241,6 +242,20 @@ positional fn lent(c: &Checking.Checking, one: Checking.Input, node: u32) -> u32
   }
   if not asks(&c, one) { return nowhere }
   return address(&c, node, Records.said(&c, c.entered(Types.Type(form = .reference, of = one.type))))
+}
+
+// The address of the state that `&x` gives, where the test has `let x = stack(Keys.State)`.
+positional fn owned(c: &Checking.Checking, one: Checking.Input, node: u32) -> u32 {
+  let own = Expressions.ungrouped(&c, node)
+  let has_sign = c.kind(own) == .Unary and c.word(own, 0) == "&"
+  let inner = if has_sign then c.part(own, 0) else node
+  let found = Expressions.expression(&c, inner, Checking.Want(several = true))
+  if not c.goes_on() { return nowhere }
+  if found.type != one.type or not has_sign {
+    TellTypes.owner_input(&c, node, one.type, found.type == one.type)
+    return nowhere
+  }
+  return Records.leaf(&c, found, 0).value
 }
 
 // Room for the array of another world, or none, with what [node] gives.
