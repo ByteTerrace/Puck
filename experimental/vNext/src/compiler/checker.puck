@@ -148,6 +148,7 @@ export flags Asked: u32 {
   explained = 8
   waits = 16
   starts = 32
+  witness = 64
 }
 
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
