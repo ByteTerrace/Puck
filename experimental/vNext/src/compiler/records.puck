@@ -17,6 +17,7 @@
 module Records
 import Bounds
 import Checking
+import Counts
 import Evaluator
 import Kinds
 import Lanes
@@ -483,7 +484,7 @@ export positional fn choice(
   let first = values(&c, a, false)
   let second = values(&c, b, false)
   let all = min(first.count, second.count)
-  var eases = true
+  var eases = not Counts.is_drawn(&c, yes) and not Counts.is_drawn(&c, no)
   for nth in 0..all { eases = eases and leaf(&c, a, nth).ease != .asked and leaf(&c, b, nth).ease != .asked }
   let ones = Pir.rows(of = c.args.items, span = first) else c.args.items[0..0]
   let others = Pir.rows(of = c.args.items, span = second) else c.args.items[0..0]
@@ -516,6 +517,7 @@ export positional fn choice(
     }
     let made = Checking.args_of(&c, results, c.args.count)
     let at = c.draft.branch(ask.value, yes, no, made, answers)
+    Counts.join(&c, at)
     c.args.count = min(c.args.count, first.at)
     return given(&c, Checking.Said(type = a.type), made, at)
   }

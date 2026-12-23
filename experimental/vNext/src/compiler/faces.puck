@@ -90,6 +90,18 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
   return f.it.types
 }
 
+/// The types that the type [of] is made of, and what follows from each. It is the last itself.
+export positional fn alone(c: &Checking.Checking, of: u32) -> [Interfaces.Type] {
+  let f = stack(Face)
+  f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  let _ = type(&c, &f, of)
+  f.it.types = f.types.items[0..f.types.count] else []
+  let pen = stack(Pens.Pen)
+  pen.write(&c.kept.arena.source)
+  if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
+  return f.it.types
+}
+
 // ---- What a world gives
 
 positional fn inputs(c: &Checking.Checking, f: &Face) -> [Interfaces.Input] {

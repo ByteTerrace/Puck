@@ -6,12 +6,16 @@
 ///
 /// `Bootstrap.Formats.HostTable` has the same rows.
 module Hosts
+import Addresses
 import Bounds
 import Checking
 import Kinds
 import Pir
 import Places
 import Records
+import Sha256
+import Tables
+import Texts
 import Types
 
 // What [takes] and [gives] say: `p` is an address, `4` a `u32` and `8` a `u64`. [names] are those of the parameters.
@@ -74,6 +78,39 @@ export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
 export positional fn is_named(c: &Checking.Checking, node: u32) -> bool {
   let whole = c.tree.node(node)
   return whole.end == whole.first + 1 and c.word(node, 0) == "Host"
+}
+
+// ---- Its digest
+
+/// By this name a module asks for the digest of the table that it was built for (`spec/abi.md` §5).
+export const digest_name: [u8] = "host_interface_hash"
+
+const line_most: u64 = 80
+
+/// The address of the digest of the table, which goes into the module.
+export positional fn digest(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros((length(entries) + 1) * line_most)
+  line.write("puck.host.v1\0")
+  for k in 0..length(entries) {
+    let own = entries[k]
+    line.write_u64(k)
+    line.write(" ")
+    line.write(own.name)
+    line.write(" fn(")
+    for nth in 0..length(own.takes) {
+      if nth != 0 { line.write(",") }
+      line.write(kind(own.takes[nth]).name())
+    }
+    line.write(")->")
+    line.write(if own.gives == "" then "()" else kind(own.gives[0] else 0).name())
+    line.write("\n")
+  }
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = line.written() else "", out = digest)
+  let name = c.name(digest_name)
+  let _ = Tables.add_bytes(&c, name, digest)
+  return Addresses.of_symbol(&c, name, node)
 }
 
 // ---- The entries

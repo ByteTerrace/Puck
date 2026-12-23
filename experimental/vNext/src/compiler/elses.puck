@@ -11,6 +11,7 @@
 module Elses
 import Bounds
 import Checking
+import Counts
 import Kinds
 import Learned
 import Operators
@@ -92,5 +93,10 @@ export positional fn rejoin(c: &Checking.Checking, was: Around) {
 export positional fn back(c: &Checking.Checking, from: u32) -> Learned.Kept {
   let first = c.checks.get(from) else { return Learned.Kept() }
   c.draft.region = first.was
+  var at = c.checks.count
+  while at > from bound nowhere {
+    at -= 1
+    Counts.rewind(&c, (c.checks.get(at) else first).region)
+  }
   return c.learned.leave(&c.draft, first.mark)
 }

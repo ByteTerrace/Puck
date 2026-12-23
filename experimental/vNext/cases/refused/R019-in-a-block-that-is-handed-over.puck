@@ -1,0 +1,9 @@
+// Who runs the block may run it often, and each time it draws the same number.
+module InABlockThatIsHandedOver
+random sky
+state { v: [u32; 8] }
+fn each(count: u32, do: fn(k: u32)) { for k in 0..count { do(k = k) } }
+tick {
+  // says R019 placeholder
+  each(count = 3, do = (k) { v[k & 7] = random_at(sky, 5) })
+}

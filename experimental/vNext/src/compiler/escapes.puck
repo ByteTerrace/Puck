@@ -371,8 +371,8 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     put(&c, .same, n.elsewhere, code.result(at))
     put(&c, .same, code.read_at(at, 2), code.result(at))
   } else {
-    // An address that is made of none leads anywhere.
-    let is_new = not any(for from in code.reads(at) { is_address(&c, from) })
+    // An address that is made of none leads anywhere, but for `null`.
+    let is_new = op != .constant and not any(for from in code.reads(at) { is_address(&c, from) })
     for to in code.gives(at) {
       if is_new { put(&c, .same, n.elsewhere, to) }
       for from in code.reads(at) { put(&c, .same, from, to) }
