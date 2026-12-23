@@ -389,10 +389,7 @@ export positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
 /// How many numbers [offsets] has for a place of [type]. An array is one, whatever it holds.
 export positional fn numbers(c: &Checking.Checking, type: u32) -> u32 { return nested_numbers(&c, type) else 0 }
 
-positional fn nested_numbers(
-  c: &Checking.Checking,
-  type: u32,
-) -> u32 depth Checking.most_nested bound Views.most {
+positional fn nested_numbers(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
   let form = c.row(type).is.form
   if form == .array or form == .population { return 1 }
   if form != .record { return Records.leaves(&c, type).count }
