@@ -37,6 +37,7 @@ import Pir
 import Places
 import Reals
 import Shading
+import Snapshots
 import Raws
 import Records
 import Operators
@@ -437,6 +438,27 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   if many != count or many == 0 or many > Tables.most {
     c.stop(.as_many_elements_as_the_table_has, value)
     return 0
+  }
+  let lanes = Lanes.count(&c, of.type)
+  if lanes > 1 {
+    if it.is_exported { c.stop(.vector_table, it.node) return 0 }
+    let values: &[u128] = c.kept.zeros(u64(many) * lanes)
+    var at = first
+    for nth in 0..many {
+      let from = c.parts.count
+      let one = fitted(&c, at, of)
+      if not c.goes_on() { return 0 }
+      if not Lanes.is_known(&c, one) { c.stop(.vector_table, at) return 0 }
+      for k in 0..lanes {
+        let bits = Records.bits(Lanes.lane(&c, one, k)) else { c.stop(.vector_table, at) return 0 }
+        if let to = &values[u64(nth) * lanes + k] { to = bits }
+      }
+      Lanes.forget(&c, one)
+      c.parts.count = min(c.parts.count, from)
+      at = c.after(value, at)
+    }
+    let made = Checking.Table(name = it.name, of = of.type, count = many, values = values)
+    return wrap(c.kept.put(&c.tables, made) + 1)
   }
   let values: &[u128] = c.kept.zeros(u64(many) * Records.leaves(&c, of.type).count)
   if is_text {
@@ -1754,7 +1776,22 @@ positional fn native(
       return if c.goes_on() then Shading.corner(&c, index) else Checking.Found()
     }
     snapshot {
-      return never(&c, if Shading.stage(&c) == .none then .in_a_stage else .snapshot_layout, node)
+      if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
+      let when = Snapshots.moment(c.word(node, 0))
+      if c.kind(first) == .Element {
+        let table = table(&c, c.first(first))
+        if table != 0 {
+          return element_of(&c, table, c.part(first, 1), Tables.whole(&c, table), when)
+        }
+      }
+      if c.kind(first) == .Name or c.kind(first) == .Select {
+        let what = c.meant(first)
+        if what.means == .constant and table(&c, first) == 0 {
+          return Snapshots.constant(&c, constant(&c, what.at), when, first)
+        }
+        if what.means == .local { return never(&c, .snapshot_type, first) }
+      }
+      return never(&c, .snapshot_layout, node)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
     wrap { return lost(wrapped(&c, first, .none, true, node)) }
@@ -3346,7 +3383,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if table != 0 {
     // Of an element all is read, but what shows something is read alone.
     let own = Records.member(&c, Tables.whole(&c, table).type.type, name) else Records.Member()
-    if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own) }
+    if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own, .direct) }
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
@@ -3600,7 +3637,13 @@ positional fn nested_strides(
 }
 
 // `rows[i]`: the [part] of an element of the table with the number [table] - 1.
-positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Records.Member) -> Checking.Found {
+positional fn element_of(
+  c: &Checking.Checking,
+  table: u32,
+  node: u32,
+  part: Records.Member,
+  when: Snapshots.Moment,
+) -> Checking.Found {
   let outer = c.cuts
   c.cuts = false
   var nth = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32, exact = true))
@@ -3624,6 +3667,7 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
   }
   nth = Elses.within(&c, nth, ends)
   if not c.goes_on() { return Checking.Found() }
+  if Shading.stage(&c) != .none { return Snapshots.element(&c, table, nth, when, node) }
   var own = Tables.element(&c, table, nth, part)
   // What takes work for its index has a name, by which it is known how long a text is.
   if own.gives == .parts and is_named { own.fresh = true }
@@ -3633,7 +3677,7 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   let table = table(&c, c.part(node, 0))
-  if table != 0 { return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table)) }
+  if table != 0 { return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), .direct) }
   let all = seen(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)

@@ -221,6 +221,9 @@ export enum Reason: u16 {
   in_a_stage = 320
   snapshot_layout = 321
   fragment_only = 322
+  snapshot_type = 323
+  shader_table = 324
+  vector_table = 325
   signed_number = 153
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
@@ -552,6 +555,9 @@ const rows: [Row] = [
   (.in_a_stage, "not proved: a shader stage around this expression", true),
   (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
   (.fragment_only, "not proved: discard in a fragment stage", true),
+  (.snapshot_type, "the type or place of a shader read", false),
+  (.shader_table, "not proved: at most 256 elements in a shader table", true),
+  (.vector_table, "a vector table outside a shader or without constant lanes", false),
   (.signed_number, "not proved: a signed number", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),

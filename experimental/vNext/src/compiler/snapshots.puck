@@ -1,0 +1,141 @@
+/// Constants a shader can read without a state layout. On Vulkan a dynamically indexed constant array can cost
+/// local memory per invocation. Like Checker.Calls.cs (Among), split at the middle and choose between two values.
+module Snapshots
+import Bounds
+import Checking
+import Evaluator
+import Kinds
+import Lanes
+import Operators
+import Pir
+import Records
+
+export enum Moment: u8 { direct = 0 between = 1 now = 2 before = 3 latest = 4 }
+
+/// The four ways of reading a place. Constants do not change between ticks.
+export positional fn moment(name: [u8]) -> Moment {
+  return if name == "latest" then .latest else if name == "shown_now" then .now
+      else if name == "shown_before" then .before else .between
+}
+
+// Round right to the nearest integer, breaking ties towards an even low bit.
+positional fn rounded(n: u64, by: u32 in 0..=52) -> u64 {
+  if by == 0 { return n }
+  let half = 1u64 << (by - 1)
+  let high = n >> by
+  let rest = n & ((1u64 << by) - 1)
+  return if rest > half or (rest == half and high & 1 != 0) then wrap(high + 1) else high
+}
+
+// AsShown converts via binary64 (53 significant bits), then binary32 (24). Each scale is a power of two,
+// so only the significand rounds. An extra bit on rounding carries into the biased exponent.
+positional fn real(kind: Kinds.Kind, bits: u128) -> u128 {
+  let signed = Evaluator.number(kind, bits)
+  let n = wrap(u64(if signed < 0 then sat(0 - signed) else signed))
+  if n == 0 { return 0 }
+  let top: u32 = 63 - min(63, lzcnt(n))
+  let first = sat(top - 52)
+  let wide = rounded(n, clamp(first))
+  let digits = if top < 23 then wrap(n << (23 - top)) else rounded(wide, clamp(sat(top - 23 - first)))
+  let places: u32 = if kind == .unit64 then 62 else 16
+  let exponent = u64(126 + top - places) << 23
+  let sign: u64 = if signed < 0 then 1u64 << 31 else 0
+  let made: u64 = sign | wrap(exponent + digits)
+  return made
+}
+
+// A plain read must already have a shader type. Only latest keeps a 64-bit number without conversion.
+positional fn kind_of(c: &Checking.Checking, stored: Kinds.Kind, when: Moment, node: u32) -> Kinds.Kind {
+  let ordinary = stored == .float32 or stored == .i32 or stored == .u32 or stored == .bool
+  if ordinary { return stored }
+  if when == .latest and stored.bytes() == 8 and (stored.is_integer() or stored.is_fixed()) { return stored }
+  if when != .direct {
+    if stored.is_fixed() { return .float32 }
+    if stored.is_integer() and stored.bytes() < 4 { return if stored.is_signed() then .i32 else .u32 }
+  }
+  c.stop(.snapshot_type, node)
+  return .none
+}
+
+positional fn lane(stored: Kinds.Kind, kind: Kinds.Kind, bits: u128) -> u128 {
+  if stored == kind { return bits }
+  if stored.is_fixed() { return real(stored, bits) }
+  return Bounds.bits(kind, Evaluator.number(stored, bits))
+}
+
+/// Reads a single constant. A reference to state must wait for the layout that also places script clocks.
+export positional fn constant(c: &Checking.Checking, one: Checking.Found, when: Moment, node: u32) -> Checking.Found {
+  if one.gives != .number and not Lanes.is_one(&c, one) { c.stop(.snapshot_type, node) return Checking.Found() }
+  let stored = Lanes.opened(&c, one).kind
+  let kind = kind_of(&c, stored, when, node)
+  if not c.goes_on() or kind == stored { return one }
+  let count = clamp(Lanes.count(&c, one.type), 1, 4)
+  let bits = stack([u128; 4])
+  for k in 0..count {
+    let value = Records.bits(Lanes.lane(&c, one, k)) else { c.stop(.snapshot_type, node) return Checking.Found() }
+    bits[k] = lane(stored, kind, value)
+  }
+  if count == 1 { return Records.known(&c, kind, bits[0]) }
+  Lanes.forget(&c, one)
+  let type = Pir.vector(kind = kind, lanes = u8(count))
+  let step = c.draft.vector_after(c.draft.here(), type, bits[0..count], c.labels.c)
+  return Lanes.closed(&c, c.value(c.draft.code.result(step), c.plain_of(type), step))
+}
+
+// The language permits at most eight comparisons along a path. A full tree has 256 leaves and 255 forks.
+const splits: u32 = 8
+const most: u32 = 1 << splits
+
+struct Choice { index: u32 type: Pir.Type values: [u128] }
+
+positional fn row(of: Choice, at: u32) -> [u128] {
+  let first = u64(at) * of.type.lanes
+  return of.values[first..first + of.type.lanes] else []
+}
+
+positional fn identical(a: [u128], b: [u128]) -> bool {
+  return length(a) == length(b) and all(for k in 0..min(length(a), length(b)) { a[k] == b[k] })
+}
+
+positional fn choose(c: &Checking.Checking, of: Choice, low: u32, high: u32) -> u32 depth 9 bound 511 {
+  let d = &c.draft
+  let first = row(of, low)
+  let same = all(for k in low..max(low, high) { identical(first, row(of, k)) })
+  if same {
+    let step = d.vector_after(d.here(), of.type, first, c.labels.c)
+    return d.code.result(step)
+  }
+  let middle = wrap(low + high) / 2
+  let at = d.constant(d.code.type(of.index).kind, middle, c.labels.c)
+  let left = d.put(Pir.Step(op = .less), [of.index, at], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
+  let a = choose(&c, of, low, middle) else { c.stop(.shader_table, 0) return Pir.nowhere }
+  let b = choose(&c, of, middle, high) else { c.stop(.shader_table, 0) return Pir.nowhere }
+  let range = d.known(a).range.join(d.known(b).range)
+  return d.put(Pir.Step(op = .select), [left, a, b], of.type, range, c.labels.t)
+}
+
+/// Uses the index once. Its bounds have already been checked against the number of rows.
+export positional fn element(
+  c: &Checking.Checking,
+  table: u32,
+  index: Checking.Found,
+  when: Moment,
+  node: u32,
+) -> Checking.Found {
+  let own = c.tables.get(wrap(table - 1)) else { return Checking.Found() }
+  let stored = c.row(own.of).is
+  if own.count > most { c.stop(.shader_table, node) return Checking.Found() }
+  if stored.form != .plain or stored.lanes < 1 or stored.lanes > 4
+      or length(own.values) != u64(own.count) * stored.lanes {
+    c.stop(.snapshot_type, node)
+    return Checking.Found()
+  }
+  let kind = kind_of(&c, stored.kind, when, node)
+  if not c.goes_on() { return Checking.Found() }
+  let type = Pir.vector(kind = kind, lanes = u8(stored.lanes))
+  let values: &[u128] = c.kept.zeros(length(own.values))
+  for k in 0..min(length(values), length(own.values)) { values[k] = lane(stored.kind, kind, own.values[k]) }
+  let of = Choice(index = Operators.held(&c, index).value, type = type, values = values)
+  let made = choose(&c, of, 0, own.count) else { c.stop(.shader_table, node) return Checking.Found() }
+  return Lanes.closed(&c, c.value(made, c.plain_of(type), c.draft.code.maker(made)))
+}

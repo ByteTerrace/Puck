@@ -1,0 +1,8 @@
+module Paint
+const positions: [float32x2] = [(0, 0), (1, 0)]
+pass paint: graphics(screen) {
+  // says R005
+  vertex(i: vertex_index) -> position { (positions[i], 0, 1) }
+  fragment -> color0 { (1, 1, 1, 1) }
+  draw 3
+}

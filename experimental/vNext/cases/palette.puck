@@ -1,0 +1,19 @@
+module palette
+const colours: [float32x3] = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
+const samples: [fixed64] = [0.25, -0.5, 1]
+const shade: u8 = 1
+const alpha: fixed64 = 0.75
+pass triangle: graphics(screen) {
+  vertex(i: vertex_index) -> (position, ink: float32x3) {
+    let p = corner(i)
+    let height = shown(samples[i])
+    ((p, height, 1), colours[i])
+  }
+  fragment(ink: float32x3) -> color0 {
+    let a = shown_now(alpha)
+    let b = shown_before(alpha)
+    let c = latest(shade)
+    (ink, if c == 1 then a else b)
+  }
+  draw 3
+}
