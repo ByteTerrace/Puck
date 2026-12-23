@@ -77,3 +77,29 @@ fn f(own: &State, id: units.Id) {
     own.units.remove(id)
   }
 }
+
+module Visited
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn drop(own: &State, id: units.Id) { own.units.remove(id) }
+fn removed(own: &State) {
+  for (id, u) in &own.units {
+    own.units.remove(id)
+    // says E014
+    u.hp = 1
+  }
+}
+fn dropped(own: &State) {
+  for (id, u) in &own.units {
+    if u.hp == 0 { drop(own = &own, id = id) }
+    // says E014
+    u.hp = 2
+  }
+}
+fn cleared(own: &State) {
+  for u in &own.units {
+    own.units.clear()
+    // says E014
+    u.hp = 3
+  }
+}

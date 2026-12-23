@@ -40,3 +40,10 @@ struct Unit { hp: u32 = 9 }
 state { units: [Unit; ..=8] }
 // says T001
 fn f(own: &State, n: u32) -> bool { return own.units.remove(n) }
+
+module Whole
+state { hits: [u32; ..=8] }
+fn f(own: &State) {
+  // says T048
+  for (id, n) in &own.hits { own.hits.remove(id) }
+}

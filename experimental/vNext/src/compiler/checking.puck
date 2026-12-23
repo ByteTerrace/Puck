@@ -455,6 +455,10 @@ export struct Flow { goes: Goes from: u32 = 0 to: u32 = 0 by: u32 = nowhere node
 /// That the member at the address [value] is the one that [name] names in the population [at], which is of [type].
 export struct Home { value: u32 = nowhere type: u32 = 0 at: Found = Found() name: Found = Found() }
 
+/// That the code took members out of the populations of [type], or added some, or called the function [by], which may
+/// do both.
+export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
+
 /// That the steps from [step] on were written for the statement [node].
 export struct Site { step: u32 = 0 node: u32 = 0 }
 
@@ -583,6 +587,7 @@ export struct Checking {
   calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
   homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
+  stirs: Lists.List(Stir)        /// What it did with populations by now.
   sites: Lists.List(Site)        /// The statements that its steps were written for, in the order of the steps.
   returned: Lists.List(Returned)  /// What its statements have it give.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
@@ -962,7 +967,9 @@ export positional fn speak(c: &Checking) {
 export positional fn target(c: &Checking, node: u32) -> u32 {
   var at = c.part(node, 0)
   // Behind the step there can be an `else`.
-  if c.kind(at) == .Invoke and (c.count(node) == 1 or c.kind(c.part(node, 1)) == .Block) { at = c.part(c.part(c.part(at, 1), 0), 0) }
+  if c.kind(at) == .Invoke and (c.count(node) == 1 or c.kind(c.part(node, 1)) == .Block) {
+    at = c.part(c.part(c.part(at, 1), 0), 0)
+  }
   return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
 }
 
