@@ -679,6 +679,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   var own = want
   own.several = true
   own.exact = want.exact and text != "~"
+  if text == "~" { own.is_alone = false }
   own.type = part_type(&c, own)
   let before = c.draft.here()
   let a = expression(&c, inner, own)
@@ -737,7 +738,9 @@ positional fn part_type(c: &Checking.Checking, want: Checking.Want) -> u32 {
 positional fn beside(c: &Checking.Checking, want: Checking.Want, found: Checking.Found) -> Checking.Want {
   var other = Natives.beside(want, found)
   other.type = part_type(&c, other)
-  return if want.type != 0 and other.type == part_type(&c, want) then want else other
+  if want.type != 0 and other.type == part_type(&c, want) { return want }
+  other.is_beside = other.type != 0
+  return other
 }
 
 positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
@@ -1600,6 +1603,8 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   c.cuts = outer and of.passes
   var own = if want.is_low then proved(want) else want
   own.several = false
+  own.exact = want.exact and not want.is_alone
+  own.is_alone = false
   if not is_clamp(&c, node) { own.type = part_type(&c, own) }
   let found = native(&c, of, node, first, own)
   c.cuts = outer
@@ -1626,7 +1631,7 @@ positional fn native(
 ) -> Checking.Found {
   match of.does {
     convert { return conversion(&c, first, of.kind, .proved, node) }
-    wrap { return lost(wrapped(&c, first, .none, node)) }
+    wrap { return lost(wrapped(&c, first, .none, true, node)) }
     sat { return saturated(&c, first, want, node) }
     extreme {
       let count = c.count(c.part(node, 1))
@@ -1763,7 +1768,7 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
   let place = c.row(want.type).is
   let kind = place.kind
   let is_fixed = kind.is_fixed() and place.low != 0
-  if place.form != .plain or not (kind.is_integer() or is_fixed) {
+  if want.is_beside or place.form != .plain or not (kind.is_integer() or is_fixed) {
     return never(&c, .clamp_to_its_place, node)
   }
   // The type of a whole number is its own, since one of any type goes to the nearest end.
@@ -2009,7 +2014,7 @@ positional fn conversion(
   if not kind.is_integer() and not kind.is_fixed() and not is_real {
     return never(&c, .conversions_of_other_values, node)
   }
-  if c.cuts { return wrapped(&c, inner, kind, node) }
+  if c.cuts { return wrapped(&c, inner, kind, c.is_alone, node) }
   // A choice between numbers without a type is one of the type that they are converted to.
   let is_choice = c.kind(ungrouped(&c, inner)) == .Conditional
   let found = expression(
@@ -2336,15 +2341,16 @@ export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found 
   return found
 }
 
-// The low bits of what [node] gives, as many as [place] has, or the type of the operands where that is none.
-positional fn wrapped(c: &Checking.Checking, node: u32, place: Kinds.Kind, at: u32) -> Checking.Found {
+// The low bits of what [node] gives, as many as [place] has, or the type of the operands where that is none. With
+// [is_alone] no place says the type of the `wrap`.
+positional fn wrapped(c: &Checking.Checking, node: u32, place: Kinds.Kind, is_alone: bool, at: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let region = c.draft.region
   let mark = c.learned.mark()
   let args = c.args.count
   let own = widest(&c, node)
   let outer = c.is_alone
-  c.is_alone = place == .none
+  c.is_alone = is_alone
   let found = low_of(&c, node, own, place, at, region, mark, args)
   c.is_alone = outer
   return found
@@ -2443,13 +2449,10 @@ positional fn nested_low(
   }
   if what == .Invoke and c.kind(c.part(node, 0)) == .Name {
     let to = c.kind_named(node)
-    if to.is_integer() { return cut(&c, wrapped(&c, argument(&c, node, 0), to, node), kind) }
+    if to.is_integer() { return cut(&c, wrapped(&c, argument(&c, node, 0), to, c.is_alone, node), kind) }
   }
   if what == .Conditional { return arms(&c, node, Checking.Want(type = c.plain(kind), kind = kind), kind) }
-  // Without a place that says its type a `wrap` works in that of its operands.
-  let own = if c.is_alone then Checking.Want(type = wraps.type, kind = kind, mode = .wrap, is_low = true)
-      else Checking.Want(exact = true)
-  return cut(&c, cutting(&c, node, own), kind)
+  return cut(&c, cutting(&c, node, Checking.Want(exact = true, is_alone = c.is_alone)), kind)
 }
 
 // The type of the value [node], which stands before a point: its names say it, or else it is tried out.
@@ -4198,7 +4201,7 @@ positional fn is_wrap(c: &Checking.Checking, node: u32) -> bool {
 export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let inner = ungrouped(&c, node)
   if to.kind.is_integer() and is_wrap(&c, inner) {
-    return written(&c, Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, inner), to, node))
+    return written(&c, Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, false, inner), to, node))
   }
   if Records.is_view(&c, to.type) { return lent(&c, node, to, false) }
   if Payloads.is_optional(&c, to.type) { return kept(&c, node, to.type, false) }

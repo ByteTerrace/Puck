@@ -1,0 +1,17 @@
+// edits mend it
+// A `wrap` whose type no place says cuts sums, and not what `max` or `abs` takes.
+module Wrong
+fn greater(a: i32, b: i32) -> bool {
+  // says R001 placeholder
+  return wrap(max(a * b, a)) > 3
+}
+fn converted(a: i32, b: i32) -> bool {
+  // says R001 placeholder
+  return wrap(u8(max(a * b, a))) > 3
+}
+fn lanes(a: i32x2, b: i32x2) -> i32x2 {
+  // says R001 placeholder
+  return wrap(max(a * b, a))
+}
+fn placed(a: i32, b: i32) -> i32 { return wrap(max(a * b, a)) }
+fn cut(a: i32, b: i32) -> bool { return wrap(a * b / 3) > 3 }
