@@ -28,7 +28,7 @@
 ///
 /// A view of a list that has grown since can show memory that is no longer its own. An arena keeps the old memory, with
 /// the elements as they were, until it is next reset or closed. A heap frees it at once, so a view of it is a view of
-/// nothing, and a part of a list cannot be put at its own end.
+/// nothing.
 ///
 /// `false` and `none` mean that the source had no memory, or that the list has reached the 4,294,967,295 bytes that one
 /// view can show ([Views.most]). The list, or what the map holds, is then as it was, though the index of the map may
@@ -107,9 +107,28 @@ fn push_grown(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T
 }
 
 /// Puts all of [items] at the end of [to], in their order. The list takes more memory from [from] if they do not fit.
-/// Returns `false`, and changes nothing, if there is none.
+/// Returns `false`, and changes nothing, if there is none. [items] can be elements of the list: where it has to grow,
+/// it moves to a new block, and the old one is given back last. So for that long there must be room for both. [reserve]
+/// asks for one block that grows in place where it can.
 export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
-  return reserve(of = &to, least = to.count + length(items), from = &from) and to.push_all(items)
+  if to.push_all(items) { return true }
+  let least = to.count + length(items)
+  return moved(to = &to, items = items, capacity = max(least, length(to.memory) * 2, first_capacity), from = &from)
+      or moved(to = &to, items = items, capacity = least, from = &from)
+}
+
+// Does [push_all] in a new block. The source would clear or free the old one before [items] are read from it, so
+// nothing asks it to resize that.
+fn moved(to: &Lists.List(T), items: [T], capacity: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let block = room([T; capacity], &from) else { return false }
+  let own = to
+  to = Lists.List(memory = block)
+  if not to.push_all(own.memory[0..own.count]) or not to.push_all(items) {
+    to = own
+    return false
+  }
+  free_room(block = own.memory, from = &from)
+  return true
 }
 
 example {
@@ -119,6 +138,16 @@ example {
   push_all(to = &text, items = "a text of more than one vector of 32 bytes, ", from = &from)
   push_all(to = &text, items = "and more", from = &from)
   text.used() == "a text of more than one vector of 32 bytes, and more"
+}
+
+// Where there is no room for both blocks, the list stays as it was.
+example {
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 16]))
+  let word = stack(Lists.List(u8))
+  push_all(to = &word, items = "abcdefgh", from = &small.source)
+  not push_all(to = &word, items = word.used(), from = &small.source)
+  word.used() == "abcdefgh"
 }
 
 /// Puts [item] at [index] of [to], and those from there on one place back. The list takes more memory from [from] if it

@@ -3,7 +3,7 @@
 ///     let nodes = stack(Lists.List(memory = stack([Node; 4096])))
 ///     if not nodes.push(node) { return none }
 ///     for one in nodes.used() { ... }
-///     let latest = nodes.get(nodes.count - 1) else { return none }
+///     let latest = nodes.last() else { return none }
 ///
 /// To find, to sort or to reverse elements, call the functions of the modules Views and Sorts on [used]. To count, to
 /// sum or to test every element is a query, and needs no function:
@@ -67,6 +67,16 @@ example {
   list.get(-1) == none and list.get(far + 2) == none
   list.clear()
   list.get(0) == none and list.get(list.count - 1) == none
+}
+
+/// Returns the last element, or `none` if the list is empty.
+export fn last(of: &List(T)) -> T? where T in any { return of.get(i64(of.count) - 1) }
+
+example {
+  let list = stack(List(memory = stack([7u32, 8, 9]), count = 2))
+  list.last() == 8
+  list.clear()
+  list.last() == none
 }
 
 /// Puts [item] at [index] in place of the element there. Returns `false`, and changes nothing, where the list has none.
@@ -359,6 +369,7 @@ property(seed: u32x2, capacity: u32 in 0..=8) {
       count = min(n, most)
     }
     list.used() == want[0..count]
+    (list.last() else nothing) == (want[i64(count) - 1] else nothing)
     length(list.memory) == capacity and list.count == count
     for i in 0..10 {
       let index = i64(i) - 1
