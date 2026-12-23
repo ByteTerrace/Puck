@@ -21,6 +21,7 @@ import TellDeclared
 import TellNames
 import TellTypes
 import Types
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -142,7 +143,7 @@ export positional fn selves(c: &Checking.Checking) {
   let way = stack(Lists.List(u32))
   for k in 0..c.scripts.count {
     let own = c.scripts.get(k) else { break }
-    for nth in 0..length(is_seen) { is_seen[nth] = false }
+    Views.fill(to = is_seen, value = false)
     way.clear()
     c.kept.push(&way, own.function)
     while way.count > 0 and c.goes_on() bound nowhere {

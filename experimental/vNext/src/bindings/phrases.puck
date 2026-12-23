@@ -4,7 +4,6 @@ raw module Phrases
 import Lists
 import Shell
 import Texts
-import Views
 
 /// Puts all of [parts] behind [to].
 export positional fn add(m: &Shell.Shell, to: &Lists.List(u8), parts: [[u8]]) {

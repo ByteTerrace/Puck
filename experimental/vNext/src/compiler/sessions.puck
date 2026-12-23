@@ -309,8 +309,7 @@ positional fn only(s: &Session, source: u32, node: u32) -> u64 {
     at = tree.node(at).next
   }
   if others == 0 { return from.file }
-  let text: &[u8] = s.room.zeros(length(from.text))
-  Views.copy(to = &text, from = from.text)
+  let text = s.room.put_copy(from.text)
   at = 1
   while at < end bound nowhere {
     let one = tree.node(at)
@@ -653,7 +652,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   }
   let m = &g.to
   Merged.keep(&c.room, &m, roots.used(), true)
-  let written = c.room.put_copy(&m.functions)
+  let written = c.room.put_copy(m.functions.used())
   Supplied.run(&c, &s.made, &m)
   // Those that take functions were emptied. The checker hands these over itself, so it gets them as they were, and
   // nothing where a type is open too.

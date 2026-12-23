@@ -241,8 +241,8 @@ positional fn install(
     let _ = Installs.refuse(found = found)
     return false
   }
-  Views.copy(to = r.active, from = active)
-  Views.copy(to = r.manifest, from = manifest)
+  Views.copy(to = r.active, from = active) else { return false }
+  Views.copy(to = r.manifest, from = manifest) else { return false }
   r.sequence = 1
   let made = Installs.replace(r = &r)
   if made == .changed or made == .kept { return true }

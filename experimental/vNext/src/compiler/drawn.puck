@@ -15,6 +15,7 @@ import Records
 import Texts
 import Trials
 import Types
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -499,7 +500,7 @@ positional fn put(frame: &[u8], at: u32, bytes: u32, number: u256) {
 
 /// Writes [from] into [frame], which is cleared first.
 export positional fn write(i: &Inputs, from: &Input, frame: &[u8]) {
-  for k in 0..length(frame) { frame[k] = 0 }
+  Views.fill(to = frame, value = 0)
   for k in 0..i.items.count {
     let one = i.items.used()[k] else { break }
     if not is_there(&i, &from, k) { continue }

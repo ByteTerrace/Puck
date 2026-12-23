@@ -22,7 +22,6 @@ import Records
 import TellNames
 import TellTypes
 import Types
-import Views
 import Writes
 
 const nowhere: u32 = Pir.nowhere

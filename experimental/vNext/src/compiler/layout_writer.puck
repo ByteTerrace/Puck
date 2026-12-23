@@ -136,10 +136,10 @@ positional fn take(s: &Work, count: u64) -> [u8] {
 positional fn take_word(s: &Work) -> u32 { return load(u32, s.take(4)) else 0 }
 
 positional fn put(s: &Work, bytes: [u8]) {
-  let end = wrap(s.used + length(bytes))
   let out = s.out
-  if let part = &out[s.used..end] { Views.copy(to = part, from = bytes) }
-  s.used = end
+  let used = s.used
+  if let part = &out[used..] { Views.copy(to = part, from = bytes) else { } }
+  s.used = wrap(used + length(bytes))
 }
 
 // What the descriptor has from byte [from] to byte [to].

@@ -6,7 +6,6 @@ import Cas
 import Cpu
 import Os
 import Texts
-import Views
 
 /// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`.
 export fn lacks() -> bool {

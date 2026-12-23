@@ -15,6 +15,7 @@ import Shell
 import Sorts
 import Ticked
 import Usage
+import Views
 import Workloads
 import Workspace
 
@@ -495,7 +496,11 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
   }
   let order = &pairs.used()
   let scratch: &[u32] = m.room.zeros(2 * u64(pairs.count))
-  let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(a.name, b.name) })
+  let _ = Sorts.sort_with_scratch(
+    items = &order,
+    scratch = &scratch,
+    less = (a, b) { Views.is_less(a = a.name, b = b.name) },
+  )
   let title: [u8] = if upper then "block (upper target, Zen 4)" else "block (baseline target, Zen 2)"
   var width = length(title)
   for one in pairs.used() { width = max(width, length(one.name)) }
@@ -524,11 +529,6 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
   }
   Shell.say(p.text.used())
   return 0
-}
-
-positional fn is_before(a: [u8], b: [u8]) -> bool {
-  for k in 0..min(length(a), length(b)) { if a[k] != b[k] { return a[k] < b[k] } }
-  return length(a) < length(b)
 }
 
 positional fn write_right(p: &Excerpts.Page, time: CallTimes.Time, width: u32 in 0..=64) {

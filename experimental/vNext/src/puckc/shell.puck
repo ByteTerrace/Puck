@@ -52,9 +52,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
 
 /// [text] in the room of [m].
 export positional fn copied(m: &Shell, text: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(length(text))
-  Views.copy(to = &made, from = text)
-  return made
+  return m.room.put_copy(text)
 }
 
 /// [first] and [second] in one text.
@@ -62,7 +60,7 @@ export positional fn joined(m: &Shell, first: [u8], second: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(sat(length(first) + length(second)))
   let head = &made[0..length(first)] else { return "" }
   Views.copy(to = &head, from = first)
-  let tail = &made[length(first)..] else { return "" }
+  let tail = &made[length(first)..length(first) + length(second)] else { return "" }
   Views.copy(to = &tail, from = second)
   return made
 }
@@ -88,7 +86,7 @@ export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
 // [text] with the NUL that the system wants behind it. A text that is too long becomes an empty one, which names nothing.
 positional fn ended(text: [u8], to: &[u8; 1024]) -> ptr {
   let n = if length(text) > longest then 0 else length(text)
-  for i in 0..n { to[i] = text[i] else { break } }
+  Views.copy(to = to, from = text[0..n]) else { return address(to) }
   to[n] = 0 else { return address(to) }
   return address(to)
 }

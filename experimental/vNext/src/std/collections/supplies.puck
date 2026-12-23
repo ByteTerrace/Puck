@@ -27,6 +27,7 @@ import Arenas
 import Growable
 import Lists
 import Memory
+import Views
 
 /// Where a job gets its memory. A new one gives none before [run].
 export struct Supply {
@@ -90,6 +91,14 @@ export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   return []
 }
 
+/// Returns a copy of [items] in memory of its own, or none of them if there is no memory. As the owner of the supply
+/// asks for that at the end, nobody else has to.
+export positional fn copy(of: &Supply, items: [T]) -> &[T] where T in zeroed {
+  let made: &[T] = of.zeros(length(items))
+  Views.copy_items(to = made, from = items) else { return [] }
+  return made
+}
+
 // In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,
 // which it never does where there is plenty. A run that fails leaves the one around it as it was.
 property(steps: [u8], bytes: u32 in 0..=4096) {
@@ -110,7 +119,7 @@ property(steps: [u8], bytes: u32 in 0..=4096) {
   went_on and outer and not inner and job.has(steps)
 }
 
-struct Job { supply: Supply each: Lists.List(u32) all: Lists.List(u8) more: &[u16] }
+struct Job { supply: Supply each: Lists.List(u32) all: Lists.List(u8) more: &[u16] own: &[u8] }
 
 positional fn fill(j: &Job, steps: [u8]) {
   j.each = Lists.List(memory = [])
@@ -120,10 +129,12 @@ positional fn fill(j: &Job, steps: [u8]) {
     j.supply.push_all(&j.all, [step, 1, step])
   }
   j.more = j.supply.zeros(length(steps))
+  j.own = j.supply.copy(steps)
 }
 
 positional fn has(j: &Job, steps: [u8]) -> bool {
   return length(j.more) == length(steps)
+      and j.own == steps
       and j.each.count == length(steps)
       and j.all.count == 3 * length(steps)
       and all(for i in 0..length(steps) { j.each.get(i) == steps[i] and (j.all.get(3 * i + 2) else 0) == steps[i] })

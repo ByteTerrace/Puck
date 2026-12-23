@@ -8,7 +8,6 @@ import Messages
 import Pens
 import Sessions
 import Shell
-import Views
 import Workspace
 
 /// Says that the plans whose digests lie in the folder `w` of [out] run, so that the next ones take over their states.

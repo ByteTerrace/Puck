@@ -23,6 +23,7 @@ import Kinds
 import Lists
 import Memory
 import Pir
+import Views
 
 const nowhere: u32 = Pir.nowhere
 const tens: [u32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
@@ -110,13 +111,10 @@ export positional fn zeros(from: &Room, count: u64) -> &[T] where T in zeroed {
   return all
 }
 
-/// The rows that [of] has now, in a place of their own.
-export positional fn put_copy(from: &Room, of: &Lists.List(T)) -> [T] where T in zeroed {
-  let made: &[T] = from.zeros(of.count)
-  for k in 0..of.count {
-    let one = of.used()[k] else { break }
-    made[k] = one else { break }
-  }
+/// A copy of [items] in a place of its own, or nothing where there is no room.
+export positional fn put_copy(from: &Room, items: [T]) -> &[T] where T in zeroed {
+  let made: &[T] = from.zeros(length(items))
+  Views.copy_items(to = made, from = items) else { return [] }
   return made
 }
 

@@ -441,7 +441,7 @@ export positional fn restore(h: &History, arena: [u8], tick: u64, program: [u8])
   h.start = tick
   let own = &h.memory[0..h.arena] else { return false }
   if program == "" {
-    if length(arena) != h.arena { return h.refuse(["The save has another size than the state of this plan."]) }
+    if length(arena) != length(own) { return h.refuse(["The save has another size than the state of this plan."]) }
     Views.copy(to = own, from = arena)
     return h.is_state()
   }
@@ -482,7 +482,7 @@ positional fn is_state(h: &History) -> bool {
 // ---- Ticks
 
 positional fn stamp(h: &History, at: u32, bytes: u32) {
-  if let some = &h.times[at..u64(at) + bytes] { for k in 0..length(some) { some[k] = h.now } }
+  if let some = &h.times[at..u64(at) + bytes] { Views.fill(to = some, value = h.now) }
 }
 
 // Notes that [bytes] bytes at [at] came from outside.
@@ -815,8 +815,7 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   let previous = h.plan.previous
   if length(previous) > 0 {
     let was = h.memory[0..h.arena] else { return .broken }
-    let copies: &[u8] = h.scratch.zeros(h.arena)
-    Views.copy(to = copies, from = was)
+    let copies = h.scratch.put_copy(was)
     for one in previous {
       h.put(one.to, copies[one.from..u64(one.from) + one.bytes] else "")
       h.stamp(one.to, one.bytes)
@@ -860,17 +859,15 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
 positional fn keep_point(h: &History) {
   let last = h.points.get(h.points.count - 1) else Point(tick = 0, bytes = "", times = [])
   if h.points.count > 0 and last.tick >= h.now { return }
-  let bytes: &[u8] = h.room.zeros(h.arena)
-  let times: &[u64] = h.room.zeros(h.arena)
-  if let own = h.memory[0..h.arena] { Views.copy(to = bytes, from = own) }
-  for k in 0..length(times) { times[k] = h.times[k] else 0 }
+  let own = h.memory[0..h.arena] else { return }
+  let bytes = h.room.put_copy(own)
+  let times = h.room.put_copy(h.times)
   h.room.push(&h.points, Point(tick = h.now, bytes = bytes, times = times))
 }
 
 positional fn go_back(h: &History, to: Point) {
-  if let own = &h.memory[0..h.arena] { Views.copy(to = own, from = to.bytes) }
-  let times = h.times
-  for k in 0..length(times) { times[k] = to.times[k] else 0 }
+  Views.copy(to = h.memory, from = to.bytes) else { return }
+  Views.copy_items(to = h.times, from = to.times) else { return }
   h.now = to.tick
 }
 

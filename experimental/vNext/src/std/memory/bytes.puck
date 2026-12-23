@@ -1,7 +1,7 @@
 /// These byte operations take unchecked pointers in `raw` code. Prefer [Views] or [Texts] when lengths are available.
 /// Counts are in bytes. A loop that exceeds [most] iterations (2^32 - 1) faults: [copy] goes by 16 bytes and takes up
-/// to 64 GiB, [fill], [equal] and [is_zero] go by eight and take less than 32 GiB, and [compare] and [c_string_length]
-/// go by one and take less than 4 GiB.
+/// to 64 GiB, [fill] and [equal] go by eight and take less than 32 GiB, and [c_string_length] goes by one and takes
+/// less than 4 GiB.
 raw module Bytes
 import Texts
 
@@ -27,7 +27,7 @@ const most_down: u32 = wide + 1
 const before: u32 = 8
 const tried_bytes: u32 = before + longest_tried + most_down
 
-/// Copies [count] bytes from [from] to [to]. If the ranges overlap, the destination must start at or below the source.
+/// Copies [count] bytes from [from] to [to]. The two may overlap if [to] starts at or below [from], as in [Views.copy].
 export fn copy(to: ptr, from: ptr, count: u64) {
   // Read the tail first because an earlier store can overwrite part of it.
   if count >= wide {
@@ -97,58 +97,6 @@ property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
     equal(a = a, b = b, count = n) == (i >= n)
     store(u8, b + i, 0)
   }
-}
-
-/// Returns `true` if all [count] bytes starting at [from] are zero.
-export fn is_zero(from: ptr, count: u64) -> bool {
-  let words = count / word
-  for i in 0..words bound most { if load(u64, from + i * word) != 0 { return false } }
-  for i in words * word..count bound word { if load(u8, from + i) != 0 { return false } }
-  return true
-}
-
-property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
-  let some = stack(longest_tried)
-  is_zero(from = some, count = n)
-  for i in 0..longest_tried {
-    store(u8, some + i, 1 << bit)
-    is_zero(from = some, count = n) == (i >= n)
-    store(u8, some + i, 0)
-  }
-}
-
-/// Compares [a_count] bytes at [a] with [b_count] bytes at [b] in unsigned byte order. Returns `-1`, `0` or `1` for
-/// less, equal or greater. A proper prefix sorts first.
-export fn compare(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
-  for i in 0..min(a_count, b_count) bound most {
-    let x = load(u8, a + i)
-    let y = load(u8, b + i)
-    if x != y { return if x < y then -1 else 1 }
-  }
-  return if a_count == b_count then 0 else if a_count < b_count then -1 else 1
-}
-
-// Later differences favor the opposite order, so only the first differing byte can decide.
-property(n: u32 in 0..=longest_tried) {
-  let full = longest_tried
-  let a = stack(longest_tried)
-  let b = stack(longest_tried)
-  for k in 0..longest_tried {
-    let i = longest_tried - 1 - k
-    store(u8, a + i, 127)
-    store(u8, b + i, 128)
-    compare(a = a, a_count = n, b = b, b_count = full) == (if n < full or i < n then -1 else 0)
-    compare(a = b, a_count = full, b = a, b_count = n) == (if n < full or i < n then 1 else 0)
-    compare(a = b, a_count = n, b = a, b_count = full) == (if i < n then 1 else if n < full then -1 else 0)
-    store(u8, a + i, 255)
-    store(u8, b + i, 0)
-  }
-}
-
-example {
-  compare(a = "ab", a_count = 2, b = "abc", b_count = 3) == -1
-  compare(a = "b", a_count = 1, b = "abc", b_count = 3) == 1
-  compare(a = "ab", a_count = 2, b = "abc", b_count = 2) == 0
 }
 
 /// Returns the byte offset of the first NUL in [text], or [limit] if none occurs in the first [limit] bytes.

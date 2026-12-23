@@ -5,7 +5,6 @@ import Files
 import Lists
 import Shell
 import Sessions
-import Views
 
 /// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
 /// command runs in, or above the program.

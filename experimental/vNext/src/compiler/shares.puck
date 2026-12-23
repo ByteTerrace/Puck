@@ -579,7 +579,7 @@ positional fn taken(
     }
   }
   let meetings = l.meetings.used()
-  let accesses = c.room.put_copy(&l.accesses)
+  let accesses = c.room.put_copy(l.accesses.used())
   let summing: &[bool] = c.room.zeros(c.values.count)
   for v in l.summing.used() { summing[v] = true else { break } }
   if x.leaves and not is_unread(&c, &l, &w, &x, accesses) {

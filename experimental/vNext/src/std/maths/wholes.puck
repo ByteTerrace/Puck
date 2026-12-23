@@ -10,6 +10,7 @@
 module Wholes
 import BigIntegers
 import Integers
+import Views
 
 const word_bits: u32 = BigIntegers.word_bits
 
@@ -205,9 +206,8 @@ export fn keep(pool: &Pool, mark: u32, a: Whole) -> Whole {
   if a.at < mark { return a }
   let from = pool.magnitude(a)
   let to = &pool.words[mark..mark + length(from)] else { return pool.refused() }
-  // The two places can overlap. The new one begins no later than the old one, so each word is read before it is
-  // overwritten.
-  for i in 0..length(from) { to[i] = from[i] }
+  // The two places can overlap. The new one begins no later than the old one.
+  Views.copy_items(to = to, from = from)
   return pool.taken(to, a.size < 0)
 }
 

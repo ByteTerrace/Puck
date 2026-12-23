@@ -235,10 +235,10 @@ positional fn digest(w: &Work, text: [u8]) -> [u8] {
 // ---- What the world says
 
 positional fn join(w: &Work, a: [u8], b: [u8]) -> [u8] {
-  let all: &[u8] = w.supply.zeros(length(a) + length(b))
-  Views.copy(to = all, from = a)
-  if let rest = &all[length(a)..] { Views.copy(to = rest, from = b) }
-  return all
+  let all = stack(Lists.List(u8))
+  w.supply.push_all(&all, a)
+  w.supply.push_all(&all, b)
+  return all.used()
 }
 
 positional fn instances(w: &Work) -> [Worlds.Instance] { return w.world.world.instances.used() }
@@ -273,13 +273,11 @@ positional fn declare(w: &Work) {
   w.sort(items = from.exports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.plan = from.plan
   let all = w.plan.targets
-  let targets: &[Blueprints.Target] = w.supply.zeros(length(all))
-  let _ = Views.copy_items(to = targets, from = all)
+  let targets = w.supply.copy(all)
   w.sort(items = targets, less = (a, b) { Views.is_less(a = a.profile, b = b.profile) })
   w.plan.targets = targets
   let own = w.plan.pools
-  let pools: &[Blueprints.Pool] = w.supply.zeros(length(own))
-  let _ = Views.copy_items(to = pools, from = own)
+  let pools = w.supply.copy(own)
   w.sort(items = pools, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.plan.pools = pools
 }
@@ -877,7 +875,7 @@ positional fn question(
   let image: &[u8] = w.supply.zeros(record.bytes)
   for k in 0..min(length(own), length(members)) {
     let type = f.takes[own[k]] else Blueprints.none
-    if let to = &image[members[k].at..] { Views.copy(to = to, from = w.start(types, type)) }
+    if let to = &image[members[k].at..] { Views.copy(to = to, from = w.start(types, type)) else { break } }
   }
   return d.optional(tag, record, image, begins)
 }
@@ -1351,7 +1349,7 @@ positional fn compose_all(w: &Work, order: &Order) {
   }
   w.code = w.supply.zeros(length(w.sheets))
   let code = w.code
-  for i in 0..length(code) { code[i] = Blueprints.none }
+  Views.fill(to = code, value = Blueprints.none)
   w.declare()
   if w.plan.kind == .node { w.matches() }
   w.permit()

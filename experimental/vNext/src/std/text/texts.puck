@@ -251,7 +251,7 @@ const sealed: [u64] = [8, 1, 0, 2, 2, 2, 2, 2, 2]
 /// [Views.copy] applies.
 export fn write(w: &Writer, text: [u8]) {
   let room = w.reserve(length(text)) else { return }
-  Views.copy(to = room, from = text)
+  Views.copy(to = room, from = text) else { return }
 }
 
 property(used: u32 in 0..=21, n: u32 in 0..=20) {

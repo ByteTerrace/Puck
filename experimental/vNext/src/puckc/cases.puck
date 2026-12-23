@@ -16,7 +16,6 @@ import Shell
 import Said
 import Texts
 import Tried
-import Views
 import Workspace
 
 const says: [u8] = "// says "

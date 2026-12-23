@@ -364,8 +364,8 @@ positional fn make_images(
     b.room.push(
       &others,
       Images.Other(
-        library = Images.copied(&b.room, library),
-        symbol = Images.copied(&b.room, symbol),
+        library = b.room.put_copy(library),
+        symbol = b.room.put_copy(symbol),
         binding = binding,
         ordinal = ordinal,
       ),
@@ -380,7 +380,7 @@ positional fn make_images(
   }
   let taken = stack(Lists.List(Composer.Import))
   for one in imports.used() {
-    let binding = Images.copied(&b.room, one.binding)
+    let binding = b.room.put_copy(one.binding)
     b.room.push(&taken, Composer.Import(kind = one.kind, binding = binding, ordinal = one.ordinal))
   }
   sheet.imports = taken.used()

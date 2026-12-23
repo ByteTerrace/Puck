@@ -8,7 +8,6 @@ import Models
 import Ours
 import Phrases
 import Shell
-import Views
 
 // The columns of the tables 0 to 0x29, by their number. A digit is a number of as many bytes; S, G and B are places in
 // the strings, the GUIDs and the blobs; a small letter is a row of the table of that number, `a` for 0, with `_` for 0x1A

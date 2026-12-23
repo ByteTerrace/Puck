@@ -142,7 +142,7 @@ positional fn read_secret(m: &Shell.Shell, path: [u8], to: &[u8; Keys.secret_byt
     let _ = refuse("`", path, "` is no private key: that has 48 bytes")
     return false
   }
-  for i in 0..Keys.secret_bytes { to[i] = bytes[i] }
+  Views.copy(to = to, from = bytes)
   return true
 }
 

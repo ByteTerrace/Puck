@@ -28,6 +28,7 @@ import TellCalls
 import TellTypes
 import Texts
 import Types
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -113,7 +114,7 @@ positional fn run(c: &Checking.Checking, text: [u8], own: u32, env: u32, node: u
 
 // Notes for each input in [given] the node of the value that the arguments [all] give it, or [nowhere].
 positional fn give(c: &Checking.Checking, all: u32, given: &[u32]) {
-  for k in 0..length(given) { given[k] = nowhere }
+  Views.fill(to = given, value = nowhere)
   if c.count(all) == 0 { TellCalls.played(&c, all, c.inputs.used()) }
   var next: u64 = 0
   for k in 0..c.count(all) {
@@ -296,7 +297,7 @@ export positional fn begins(c: &Checking.Checking) -> bool {
 /// Has the state at [into], which a test makes, begin as the `begin` of the module says.
 export positional fn begun(c: &Checking.Checking, into: Checking.Found, node: u32) {
   let none_given: &[u32] = c.kept.zeros(c.inputs.count)
-  for k in 0..length(none_given) { none_given[k] = nowhere }
+  Views.fill(to = none_given, value = nowhere)
   let env = world(&c, none_given, c.draft.constant(.u64, 1, c.labels.c))
   if c.goes_on() { run(&c, "begin", into.value, env, node) }
 }

@@ -15,7 +15,6 @@ import Priced
 import Rooms
 import Sessions
 import Texts
-import Views
 
 const nowhere: u32 = Pir.nowhere
 

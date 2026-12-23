@@ -526,7 +526,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
     for each in Pir.each(m.openings.used(), one.takes) { s.named[each.name] = true else { break } }
   }
   let written_count = m.functions.count
-  let written = c.room.put_copy(&m.functions)
+  let written = c.room.put_copy(m.functions.used())
   let own = stack(Lists.List(Pir.Function))
   for k in 0..m.functions.count {
     let f = written[k] else { break }

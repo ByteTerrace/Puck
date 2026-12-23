@@ -215,8 +215,10 @@ positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer)
   let cells = tables + rounded(from.tables.count, cell_bytes)
   let slot = cells + cell_bytes * u64(m.cells.count)
   let bytes: &[u8] = room.zeros(slot + 8)
-  if let to = &bytes[0..from.text.count] { Views.copy(to = &to, from = from.text.used()) }
-  if let to = &bytes[tables..tables + from.tables.count] { Views.copy(to = &to, from = from.tables.used()) }
+  let text = from.text.used()
+  let data = from.tables.used()
+  if let to = &bytes[0..length(text)] { Views.copy(to = &to, from = text) }
+  if let to = &bytes[tables..tables + length(data)] { Views.copy(to = &to, from = data) }
   for x in from.fixups.used() {
     var target = slot
     if x.sort == .table {

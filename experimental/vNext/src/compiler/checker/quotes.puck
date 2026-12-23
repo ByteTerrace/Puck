@@ -6,6 +6,7 @@ module Quotes
 import Checking
 import Pir
 import Sha256
+import Views
 
 /// The text [bytes] before there is code.
 export positional fn known(c: &Checking.Checking, bytes: [u8]) -> Checking.Found {
@@ -43,7 +44,7 @@ export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 
 export positional fn name_of(c: &Checking.Checking, begin: [u8], bytes: [u8]) -> u32 {
   let number = digest(bytes)
   let name: &[u8] = c.kept.zeros(length(begin) + 16)
-  for k in 0..min(length(name), length(begin)) { name[k] = begin[k] }
+  Views.copy(to = name, from = begin) else { }
   for k in 0..16 {
     let at = length(begin) + k
     if at < length(name) { name[at] = "0123456789abcdef"[(number >> (60 - 4 * u64(k))) & 15] }

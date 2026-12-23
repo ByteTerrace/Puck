@@ -193,9 +193,7 @@ export positional fn run(
     t.room.arena.reset(mark)
     b.work.arena.reset(0)
     b.work.full = false
-    let shown: &[u8] = s.room.zeros(length(one.shown))
-    Views.copy(to = &shown, from = one.shown)
-    one.shown = shown
+    one.shown = s.room.put_copy(one.shown)
     s.room.push(&to.cases, one)
   }
   b.work.arena.close()
@@ -519,7 +517,7 @@ positional fn ask(
 // Puts what the call that [r] hands over the values of has into [frame], as [i] lists it. Returns `false` where there is
 // nothing to read.
 positional fn gather(r: &Interpreter.Run, i: &Drawn.Inputs, frame: &[u8]) -> bool {
-  for k in 0..length(frame) { frame[k] = 0 }
+  Views.fill(to = frame, value = 0)
   let lanes = stack([u128; 1024])
   let handed = r.handed()
   for k in 0..min(length(handed), 1024) { lanes[k] = handed[k] else { break } }
@@ -552,7 +550,7 @@ positional fn gather(r: &Interpreter.Run, i: &Drawn.Inputs, frame: &[u8]) -> boo
     if bytes == 0 { continue }
     let there = r.bytes(from, bytes) else { return false }
     let to = &frame[leaf.at..] else { return false }
-    Views.copy(to = &to, from = there)
+    Views.copy(to = &to, from = there) else { return false }
   }
   return true
 }

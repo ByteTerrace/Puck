@@ -10,7 +10,6 @@ import Said
 import Telling
 import Texts
 import Types
-import Views
 
 const nowhere: u32 = Pir.nowhere
 

@@ -64,14 +64,12 @@ Boxes.union3                       -        -     -     -             -         
 Boxes.overlap                    8.2       16  11.9  12.8  4bb9a91685e7.0ec0  4bb9a91685e7.0ec0   8.99  12.69  LLVM 22 for znver2
 Boxes.overlap3                     -        -     -     -             -                  -           -      -  as the flat one
 Bytes.append_c_string              -        -     -     -             -                  -           -      -  glibc strlen and memcpy, 32 bytes, names of 4 to 40 bytes; behind: its length is asked byte by byte; paths
-Bytes.is_zero                      -        -     -     -             -                  -           -      -  AVX2, 64 bytes, names of 4 to 40 bytes, the best by 8 bytes whose last overlap; behind: 8 bytes at a time; nothing calls it
 Bytes.copy                         -        -     -     -             -                  -           -      -  glibc memcpy, 64 bytes, names of 4 to 40 bytes
 Bytes.write_decimal                -        -     -     -             -                  -           -      -  two digits for a division, from a table, numbers of 2 to 64 bits; behind: a digit for a division; numbers in messages
 Bytes.equal                        -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes; behind: 8 bytes at a time, then one by one
 Bytes.fill                         -        -     -     -             -                  -           -      -  glibc memset, 64 bytes, names of 4 to 40 bytes; behind: 8 bytes at a time
 Bytes.borrow_c_string              -        -     -     -             -                  -           -      -  glibc strlen, 32 bytes; behind: byte by byte; as Bytes.c_string_length
 Bytes.c_string_length              -        -     -     -             -                  -           -      -  glibc strlen, 32 bytes, names of 4 to 40 bytes; behind: byte by byte, since it may not read past the zero; paths and a driver's names
-Bytes.compare                      -        -     -     -             -                  -           -      -  glibc memcmp, 1024 bytes; level at 32, names of 4 to 40 bytes; behind: byte by byte; a release's names
 Bytes.decode_hex                   -        -     -     -             -                  -           -      -  Mula, pmaddubsw, 64 digits, 32 digits; behind: digit by digit, without a jump; a few names at a start
 Chance.below                     6.3        5   6.1   4.9  f9d583bd38d6.99aa  f9d583bd38d6.99aa   6.00   6.00  Lemire 2019; behind: up to 2 cycles of ours are the probe's own, which keeps n above 0
 Chance.uniform                     -        -  12.6   9.8             -       fd7dc207e0ae.bb00      -   7.75  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once

@@ -117,13 +117,9 @@ export positional fn send(c: &Connection, bytes: [u8]) -> bool {
 // Reads more behind what the buffer has.
 positional fn more(c: &Connection) -> bool {
   if c.at > 0 {
-    // Forwards byte by byte, since the two places overlap.
-    var n: u64 = 0
-    for i in c.at..min(c.filled, length(c.buffer)) {
-      c.buffer[n] = c.buffer[i] else { break }
-      n += 1
-    }
-    c.filled = n
+    let left = c.buffer[c.at..c.filled] else { return false }
+    Views.copy(to = c.buffer, from = left)
+    c.filled = length(left)
     c.at = 0
   }
   let room = &c.buffer[c.filled..] else { return false }

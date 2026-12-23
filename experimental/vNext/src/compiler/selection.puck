@@ -14,6 +14,7 @@ import Edited
 import Evaluator
 import Growable
 import Kinds
+import Lines
 import Lists
 import Machine
 import Operations
@@ -1496,9 +1497,7 @@ positional fn high_part(s: &Work, x: Pair, m: u128) -> Pair {
 positional fn named(s: &Work, sort: Sort, name: [u8], bytes: u32) -> u32 {
   let all = s.symbols.used()
   for k in 0..length(all) { if all[k].sort == sort and all[k].name == name { return wrap(u32(k)) } }
-  let text: &[u8] = s.room.zeros(length(name))
-  Views.copy(to = &text, from = name)
-  return s.room.put(&s.symbols, Symbol(name = text, sort = sort, bytes = bytes))
+  return s.room.put(&s.symbols, Symbol(name = s.room.put_copy(name), sort = sort, bytes = bytes))
 }
 
 positional fn of_symbol(symbol: u32, past: u32) -> Operations.Operand {
@@ -2377,9 +2376,7 @@ positional fn call_pointer(s: &Work, step: Pir.Step) {
 // Hands the turns of a loop to those who run them on several cores.
 positional fn split(s: &Work, m: &Pir.Module, step: Pir.Step) {
   let body = Pir.text(of = &m, symbol = step.symbol)
-  let name: &[u8] = s.room.zeros(6 + length(body))
-  Views.copy(to = &name, from = "split ")
-  if let rest = &name[6..] { Views.copy(to = &rest, from = body) }
+  let name = Lines.joined(&s.room, ["split ", body])
   let l = stack(Conventions.Locator)
   let arguments = s.places_for(&l, [.ptr, .u32, .u32, .u32, .ptr])
   let results = s.places_from(&l, [.u32])
@@ -2870,9 +2867,7 @@ positional fn select_address(s: &Work, m: &Pir.Module, step: Pir.Step) {
     return
   }
   // Whoever gets its address calls it by a convention of the platform.
-  let thunk: &[u8] = s.room.zeros(3 + length(name))
-  Views.copy(to = &thunk, from = "in ")
-  if let rest = &thunk[3..] { Views.copy(to = &rest, from = name) }
+  let thunk = Lines.joined(&s.room, ["in ", name])
   s.set(value, [of_symbol(s.named(.function, thunk, 1), 0)])
 }
 
@@ -3399,7 +3394,7 @@ export positional fn begin(s: &Work) {
 /// so is how `c` functions are called.
 export positional fn choose_shown(s: &Work, m: &Pir.Module, f: Pir.Function) {
   let notes: &[Note] = s.room.zeros(length(s.b.values))
-  for k in 0..length(notes) { notes[k] = Note() }
+  Views.fill(to = notes, value = Note())
   s.notes = notes
   s.owned = s.room.zeros(length(s.b.regions))
   s.list_steps()

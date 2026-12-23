@@ -157,7 +157,7 @@ export positional fn public_key(secret: [u8; secret_bytes], to: &[u8; P384.key_b
     })
     if not is_done or blob.magic != magic_public or blob.each != 48 { return false }
     to[0] = 4
-    for i in 0..96 { to[i + 1] = blob.point[i] }
+    Views.copy(to = to[1..], from = blob.point)
   } else {
     let writes = crypto(name = "EC_POINT_point2oct")
     if writes == null { return false }
