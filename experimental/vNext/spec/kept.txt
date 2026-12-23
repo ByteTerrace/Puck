@@ -11,6 +11,7 @@ Choices.buffer
 Choices.tested
 Claims.known
 Composer.need
+Devices.put
 Edited.claimed
 Edited.known
 Elf.put_needs
@@ -36,6 +37,7 @@ Front.rested
 Grammar.check_tree
 Growable.moved_ring
 Held.join
+Http.parse
 Imports.function
 Imports.kind_of
 Imports.show
@@ -43,6 +45,7 @@ Inliner.list
 Instructions.number
 Interpreter.number_cycles
 Layouts.unfit
+Linux.normalize
 Literals.read_float
 Lives.behind
 Lives.flow
@@ -53,6 +56,7 @@ Pieces.part_of
 Pieces.write
 PirText.function
 PirText.use
+Players.player_of
 Records.nested_place'recursive
 Resources.next_text
 Revisions.at
@@ -65,7 +69,10 @@ Rings.past_end
 Rounds.leads
 Rules.one
 Rules.worked
+Saves.promote_once
+Scheduler.mend
 Schedules.reorder
+Selector.try_stub
 Sha256.compress_sha_ni
 ShaderWords.unique
 Shortcuts.follow
@@ -85,6 +92,7 @@ Statements.put_turns'recursive
 Statements.whole_loop'recursive
 Types.pool
 Types.tagged
+Updates.publish
 Utf8.agrees
 Values.visit
 Words.gap
