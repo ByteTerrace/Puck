@@ -67,16 +67,15 @@ static class Unfit {
     static string Free(string name, IEnumerable<string> taken) => Enumerable.Range(2, 1000).Select(n => $"{name}{n}").First(n => !taken.Contains(n));
 
     /// <summary>Renames the declaration and its recorded local references.</summary>
-    static IEnumerable<Edit> Another(ModuleProduct product, Syntax holder, Syntax item, Func<ModuleProduct, IReadOnlyCollection<Reference>> names) {
+    static IEnumerable<Edit> Another(ModuleProduct product, Syntax holder, Syntax item) {
         var (name, at) = (item.Name()!, item.Token(TokenKind.Name)!.Value.Span);
         var of = holder.Kind == SyntaxKind.State ? "state" : holder.TextOf(holder.Declared!.Value);
         var fresh = Free(name, holder.Nodes.SelectMany(n => n.Kind == item.Kind || n.Kind == SyntaxKind.Retired ? Names(n).Select(x => x.Text).Append(n.Name()!) : []));
-        return names(product).Where(r => r.Module.Length == 0 && r.Name == of && r.Member == name).Select(r => r.At).Prepend(at).Distinct().Select(a => new Edit(a, fresh));
+        return (product.LateNames?.Invoke() ?? product.Symbol!.References).Where(r => r.Module.Length == 0 && r.Name == of && r.Member == name).Select(r => r.At).Prepend(at).Distinct().Select(a => new Edit(a, fresh));
     }
 
     /// <summary>Reports a layout migration error (<c>spec/layout.md §7</c>) at the offending declaration without modifying the running plan.</summary>
-    public static void Tell(Refusal r, Syntax world, Instance[] instances, IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct old, Diagnostics diagnostics, Func<ModuleProduct, IReadOnlyCollection<Reference>>? names = null) {
-        names ??= p => p.Symbol?.References ?? [];
+    public static void Tell(Refusal r, Syntax world, Instance[] instances, IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct old, Diagnostics diagnostics) {
         var trees = new List<Tree>();
         var parsed = new Dictionary<string, Syntax?>(StringComparer.Ordinal);
         Syntax? SyntaxOf(ModuleProduct p) {
@@ -125,7 +124,7 @@ static class Unfit {
             }
             if (r.Code == "LAY08") {
                 if (at.Item is { Kind: SyntaxKind.EnumValue } item && at.Holder.Token(TokenKind.Name) is { } word && at.Holder.TextOf(word) != "flags" && r.Key is { } said) {
-                    diagnostics.Add(r.Code, at.Product.Source!, item.Token(TokenKind.Name)!.Value.Span, r.Text, said.EndsWith('!') ? [Earlier(item, said[..^1] + "()"), .. Another(at.Product, at.Holder, item, names)] : [Holds(item, said)]);
+                    diagnostics.Add(r.Code, at.Product.Source!, item.Token(TokenKind.Name)!.Value.Span, r.Text, said.EndsWith('!') ? [Earlier(item, said[..^1] + "()"), .. Another(at.Product, at.Holder, item)] : [Holds(item, said)]);
                     return;
                 }
                 if (at.Item is { Kind: SyntaxKind.EnumValue or SyntaxKind.Retired } value && r.Key is not null) {
@@ -144,7 +143,7 @@ static class Unfit {
                 return;
             }
             if (at.Item is { } first && r.Key is { } lost && at.Holder.Nodes.Where(x => x.Kind == first.Kind && x != first && x.Name() == lost).Select(x => (Syntax?)x).FirstOrDefault() is { } taken) {
-                diagnostics.Add(r.Code, at.Product.Source!, taken.Token(TokenKind.Name)!.Value.Span, r.Text, [Earlier(first, lost), .. Another(at.Product, at.Holder, taken, names)]);
+                diagnostics.Add(r.Code, at.Product.Source!, taken.Token(TokenKind.Name)!.Value.Span, r.Text, [Earlier(first, lost), .. Another(at.Product, at.Holder, taken)]);
                 return;
             }
             if (at.Held is EnumType { Set: false } had) {

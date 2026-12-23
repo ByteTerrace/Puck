@@ -2409,7 +2409,12 @@ export positional fn script(c: &Checking.Checking, node: u32) {
     if not c.goes_on() { return }
     let yes = finish(&c, way, nothing)
     let other = begin(&c)
-    meet(&c, is_here, nothing, yes, finish(&c, other, nothing), .learnt)
+    let no = finish(&c, other, nothing)
+    // The question stands for the `wait`, by which `puckc why` finds where the script goes on.
+    let around = c.draft.standing()
+    if nth != Scripts.begins { c.draft.stands(stand.node) }
+    meet(&c, is_here, nothing, yes, no, .learnt)
+    c.draft.stands(around)
   }
   for at in block..max(block, c.tree.node(block).next) { if c.kind(at) == .Block { is_reached(&c, at) } }
 }
@@ -2472,7 +2477,8 @@ positional fn take_back(c: &Checking.Checking, home: u32, g: Goes) {
       let keep = c.stays.get(wrap(g.stand.kept.at + nth)) else { break }
       if keep.scoped != at { continue }
       let part = Records.member(&c, g.held.type, c.text(keep.name)) else { break }
-      Locals.bind(&c, name, Records.said(&c, one.type), Records.part(&c, g.held, part), c.kind(one.node) == .Var)
+      let is_var = c.kind(one.node) == .Var
+      Locals.bind(&c, name, Records.said(&c, one.type), Records.part(&c, g.held, part), is_var)
       is_there = true
     }
     if not is_there and one.sort != .end { c.miss(name, .local, .variables_that_a_script_did_not_keep) }
@@ -2483,6 +2489,7 @@ positional fn take_back(c: &Checking.Checking, home: u32, g: Goes) {
 positional fn goes_on(c: &Checking.Checking, node: u32, g: Goes) depth Checking.most_nested bound Views.most {
   let meanings = c.meanings.count
   let around = c.draft.standing()
+  if c.explaining { c.draft.stands(g.stand.node) }
   take_back(&c, node, g)
   let at = holds_wait(&c, node, g)
   let next = c.after(node, at)
@@ -3704,13 +3711,8 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     if not is_visit and not c.is_free(l.name) { TellDeclared.duplicate_name(&c, l.node, c.names.text(l.name)) }
     if not is_visit and c.names.text(l.name) != "_" {
       var shown = counter
-      if c.explaining and how == .code {
-        let yes = c.draft.constant(.bool, 1, c.labels.c)
-        let type = c.draft.code.type(counter)
-        let label = Locals.prefixed_label(&c, "'for'", c.names.text(l.name))
-        shown = c.draft.put(Pir.Step(op = .select), [yes, counter, counter], type, c.draft.known(counter).range, label)
-        c.learned.learn(&c.draft, shown, 0, counter)
-        c.learned.learn(&c.draft, counter, 0, shown)
+      if c.explaining and how == .code and Locals.is_source_name(c.names.text(l.name)) {
+        shown = Locals.noted(&c, counter, counter, Locals.prefixed_label(&c, "'for'", c.names.text(l.name)))
       }
       counts = Locals.declare(&c, l.name, l.type, [shown], false)
       c.mean(l.name, .local, counts)

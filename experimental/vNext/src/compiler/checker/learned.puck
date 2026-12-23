@@ -214,7 +214,8 @@ export positional fn plain(d: &Draft.Draft, value: u32) -> u32 {
     let maker = d.code.maker(at)
     let step = d.code.step(maker)
     let first = d.code.read_at(maker, 0)
-    let same = if step.op == .extract or step.op == .load then Draft.known(&d, at).same else 0
+    let is_same = step.op == .extract or step.op == .load or step.op == .select
+    let same = if is_same then Draft.known(&d, at).same else 0
     if same != 0 {
       at = same - 1
       continue
@@ -257,7 +258,9 @@ positional fn again_worked(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.R
   let step = d.code.step(at)
   let first = d.code.read_at(at, 0)
   var made = Bounds.any
-  if step.op == .prove or keeps(&d, step, Draft.known(&d, first).range, value) {
+  if step.op == .select and known.same != 0 {
+    made = again_worked(&l, &d, known.same - 1) else { return known.range }
+  } else if step.op == .prove or keeps(&d, step, Draft.known(&d, first).range, value) {
     made = again_worked(&l, &d, first) else { return known.range }
   } else if step.operands.count == 2 and step.mode == .proved and is_whole(&d, value) and is_sum(step.op) {
     let a = again_worked(&l, &d, first) else { return known.range }
@@ -906,6 +909,11 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     let kind = d.code.type(at).kind
     let maker = d.code.maker(at)
     let step = d.code.step(maker)
+    // The note of an assignment is the number that it notes.
+    if step.op == .select and same != 0 {
+      at = same - 1
+      continue
+    }
     if now.is_empty() {
       // A remainder below 0 where none can be: what was divided is no number either.
       if step.op != .remainder or not is_below or kind.is_signed() { return }
