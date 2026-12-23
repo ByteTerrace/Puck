@@ -72,11 +72,11 @@ workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = (7 
 
 /// Returns the high 64 bits of `a * b`. If [a] and [b] are fractions in steps of 2^-64, that is their product, rounded
 /// down.
-export fn high_product(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> 64 }
+export fn high_product(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> bits(u64) }
 
 property(a: u64, b: u64) {
   let high = high_product(a = a, b = b)
-  high == u64((u128(a) * b) >> 64)
+  high == u64((u128(a) * b) >> bits(u64))
   high <= min(a, b)
 }
 

@@ -2,6 +2,7 @@
 module Angles
 import Integers
 
+// How far two results may be apart that would be equal without rounding, a choice.
 const tolerance: unit64 = 0.000000000001
 
 // ---- compile-time lookup tables
@@ -9,6 +10,28 @@ const tolerance: unit64 = 0.000000000001
 // Use 80 fractional bits for intermediate arithmetic before rounding to the table's scale.
 const half: i128 = pi_bits / 2
 const fine: i128 = 1 << pi_bits
+
+// The tables have an entry for each step, of a quarter turn or of a slope, and one for the end.
+const steps = 64
+const steps_log2 = tzcnt(steps)
+
+// How many bits the fractions below have after the point. A sum or a product keeps the high word of each 128-bit
+// product, which takes [word] bits off. The rest is shifted off where two numbers meet.
+const word = bits(u64)
+const unit_bits = tzcnt(u64(turn))
+const arc_bits = word - 1             // of [arc], whose values lie in 0..=1
+const slope_bits = word + 1           // of [slope], whose values lie in 0..=1/8
+const full_bits = word - 4            // of [full], which is 2*pi and has a sign
+
+// Steps of a quarter turn as an angle, for which a whole turn is 2^64.
+const quarter_bits = word - 2
+const step_bits = quarter_bits - steps_log2
+
+// The angle left over from the nearest step uses the whole word, and then has these bits in radians. The residual slope
+// has as many.
+const spare_bits = word - step_bits
+const x_bits = spare_bits + full_bits
+const square_bits = 2 * x_bits - word
 
 // Apply the 80-bit scale in two 40-bit steps so the products fit in i128.
 fn times(a: i128, b: i128) -> i128 {
@@ -20,11 +43,11 @@ fn over(a: i128, b: i128 in 1..=8 * fine) -> i128 {
   return wrap((shifted / b) * (1 << half) + ((shifted % b) * (1 << half)) / b)
 }
 
-// Gregory's series for arctan(1/n) in radians. At n = 2 the tail after 40 terms is below 2^-80.
+// Gregory's series for arctan(1/n) in radians. Each term adds at least two bits, as n is at least 2.
 fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
   var power = fine / n
   var sum: i128 = 0
-  for k in 0..40 {
+  for k in 0..pi_bits / 2 {
     let term = power / (2 * k + 1)
     sum = wrap(if k % 2 == 0 then sum + term else sum - term)
     power /= (n * n)
@@ -37,74 +60,104 @@ export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(
 /// Number of fractional bits in [pi].
 export const pi_bits: i128 = 80
 
-const arc: [i64; 65] = [for j in 0..65 {
-    let x = pi * i128(j) / 128
+// The sine for each step of a quarter turn, by its Taylor series. The first term left out is below 2^-80.
+const sine_terms = 14
+const arc: [i64; steps + 1] = [for j in 0..=steps {
+    let x = pi * i128(j) / (2 * steps)
     var term = x
     var sum: i128 = 0
-    for i in 0..14 {
+    for i in 0..sine_terms {
       let n = 2 * i + 2
       wrap(sum += term)
       term = wrap(-times(a = times(a = term, b = x), b = x)) / (n * (n + 1))
     }
-    wrap(i64(min(wrap(sum + (1 << (pi_bits - 64))) >> (pi_bits - 63), (1 << 63) - 1)))
+    wrap(i64(min(wrap(sum + (1 << (pi_bits - arc_bits - 1))) >> (pi_bits - arc_bits), greatest(i64))))
   }]
 
-// Scale 1/3! through 1/7! for their product shifts. The full turn is 2*pi scaled by 2^60.
-const full: i64 = pi >> (pi_bits - 61)
-const third: u64 = (1 << 66) / 6
-const fourth: u64 = (1 << 68) / 24
-const fifth: u64 = (1 << 70) / 120
-const sixth: u64 = (1 << 60) / 720
-const seventh: u64 = (1 << 62) / 5040
+// A full turn in radians, 2*pi.
+const full: i64 = pi >> (pi_bits - full_bits - 1)
 
-const slope: [i64; 65] = [for j in 0..65 {
+// The coefficients of the Taylor series of sine and cosine, 1/3! through 1/7!. The first three have as many bits as fit
+// in a word. The last two are multiplied by the square of the angle and then subtracted from one of these, so they have
+// the bits that lead to it.
+const third_bits = word + 2
+const fourth_bits = word + 4
+const fifth_bits = word + 6
+const sixth_bits = fourth_bits + word - square_bits
+const seventh_bits = fifth_bits + word - square_bits
+const third: u64 = (1 << third_bits) / (2 * 3)
+const fourth: u64 = (1 << fourth_bits) / (2 * 3 * 4)
+const fifth: u64 = (1 << fifth_bits) / (2 * 3 * 4 * 5)
+const sixth: u64 = (1 << sixth_bits) / (2 * 3 * 4 * 5 * 6)
+const seventh: u64 = (1 << seventh_bits) / (2 * 3 * 4 * 5 * 6 * 7)
+
+// The angle in turns for each step of a slope, by Gregory's series. That converges fast only for a small slope, so each
+// begins at the nearest of 0, 1/2 and 1 and adds the angle between the two, whose slope t is at most 1/4. Each term adds
+// at least four bits.
+const slope: [i64; steps + 1] = [for j in 0..=steps {
     let k: i128 = j
-    let low = k <= 16
-    let high = k >= 48
+    let low = k <= steps / 4
+    let high = k >= steps * 3 / 4
     let base = if low then 0 else if high then pi / 4 else arctan_of_one_over(n = 2)
-    let top = if low then k else if high then k - 64 else 2 * k - 64
-    let bottom = if low then 64 else if high then k + 64 else 128 + k
+    let top = if low then k else if high then k - steps else 2 * k - steps
+    let bottom = if low then steps else if high then k + steps else 2 * steps + k
     let t = fine * top / bottom
     var power = t
     var sum: i128 = base
-    for i in 0..20 {
+    for i in 0..pi_bits / 4 {
       let term = power / (2 * i + 1)
       sum = wrap(if i % 2 == 0 then sum + term else sum - term)
       power = times(a = times(a = power, b = t), b = t)
     }
-    wrap(wrap(over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65))
+    wrap(wrap(over(a = sum, b = 2 * pi) + (1 << (pi_bits - slope_bits - 1))) >> (pi_bits - slope_bits))
   }]
 // Approximate arctan(t) by t - t^3/3 + t^5/5 - t^7/7 and multiply by 1/(2*pi) for turns.
-const slope_third: u64 = (1 << 65) / 3
-const slope_fifth: u64 = (1 << 66) / 5
-const slope_seventh: u64 = (1 << 58) / 7
-const radian: u64 = over(a = fine, b = 2 * pi) >> (pi_bits - 64)
+// Again the first two have as many bits as fit, and the last those that lead to the one before.
+const slope_third_bits = word + 1
+const slope_fifth_bits = word + 2
+const slope_seventh_bits = slope_fifth_bits + word - square_bits
+const slope_third: u64 = (1 << slope_third_bits) / 3
+const slope_fifth: u64 = (1 << slope_fifth_bits) / 5
+const slope_seventh: u64 = (1 << slope_seventh_bits) / 7
+const radian: u64 = over(a = fine, b = 2 * pi) >> (pi_bits - word)
 
 // ---- sine and cosine
 
 const turn: i64 = raw(unit64(1))
 
-fn upper_signed(a: i64, b: i64) -> i64 { return mul_wide(a, b) >> 64 }
+fn upper_signed(a: i64, b: i64) -> i64 { return mul_wide(a, b) >> word }
 
 // At 2^-64 turns per step the nearest table angle a leaves a residual x of at most pi/256 radians in magnitude.
 // Use sin(a+x) = sin(a)cos(x) + cos(a)sin(x) and cos(a+x) = cos(a)cos(x) - sin(a)sin(x).
 fn circle(angle: u64) -> unit64x2 {
-  let quarter = angle >> 62
-  let forth = angle & ((1 << 62) - 1)
-  let part = if quarter & 1 == 0 then forth else (1 << 62) - forth
-  let near = (part + (1 << 55)) >> 56
-  // x is in radians with 68 fractional bits; square has 72.
-  let x = upper_signed(a = wrap((part - (near << 56)) << 8), b = full)
+  let quarter = angle >> quarter_bits
+  let forth = angle & ((1 << quarter_bits) - 1)
+  let part = if quarter & 1 == 0 then forth else (1 << quarter_bits) - forth
+  let near = (part + (1u64 << (step_bits - 1))) >> step_bits
+  // The residual x in radians.
+  let x = upper_signed(a = wrap((part - (near << step_bits)) << spare_bits), b = full)
   let square = wrap(u64(upper_signed(a = x, b = x)))
-  let bend = Integers.high_product(a = square, b = wrap(fifth - Integers.high_product(a = square, b = seventh))) >> 12
-  let sine = wrap(x - (upper_signed(a = x, b = wrap(Integers.high_product(a = square, b = third - bend))) >> 10))
-  let lift = Integers.high_product(a = square, b = wrap(fourth - Integers.high_product(a = square, b = sixth))) >> 12
-  // 1 - cos(x).
-  let short = wrap(i64(Integers.high_product(a = square, b = (1 << 63) - lift)))
+  let bend = Integers.high_product(a = square, b = wrap(fifth - Integers.high_product(a = square, b = seventh)))
+      >> (square_bits + fifth_bits - word - third_bits)
+  let sine = wrap(x
+      - (upper_signed(a = x, b = wrap(Integers.high_product(a = square, b = third - bend)))
+          >> (square_bits + third_bits - 2 * word)))
+  let lift = Integers.high_product(a = square, b = wrap(fourth - Integers.high_product(a = square, b = sixth)))
+      >> (square_bits + fourth_bits - 2 * word)
+  // 1 - cos(x), which is square * (1/2 - lift) and has the bits of square.
+  let short = wrap(i64(Integers.high_product(a = square, b = (1 << (word - 1)) - lift)))
   let s = arc[near]
-  let c = arc[64 - near]
-  let up = wrap(u64(s - (upper_signed(a = s, b = short) >> 8) + (upper_signed(a = c, b = sine) >> 4) + 1) >> 1)
-  let across = wrap(u64(c - (upper_signed(a = c, b = short) >> 8) - (upper_signed(a = s, b = sine) >> 4) + 1) >> 1)
+  let c = arc[steps - near]
+  let up = wrap(u64(s
+      - (upper_signed(a = s, b = short) >> (square_bits - word))
+      + (upper_signed(a = c, b = sine) >> (x_bits - word))
+      + 1)
+      >> 1)
+  let across = wrap(u64(c
+      - (upper_signed(a = c, b = short) >> (square_bits - word))
+      - (upper_signed(a = s, b = sine) >> (x_bits - word))
+      + 1)
+      >> 1)
   let y = unit_from_raw(i64(up))
   let z = unit_from_raw(i64(across))
   return (if quarter & 2 == 0 then y else wrap(-y), if (quarter + 1) & 2 == 0 then z else wrap(-z))
@@ -127,7 +180,7 @@ example {
 }
 
 /// Returns the sine and cosine of [turns] (in full turns) in the x and y lanes.
-export fn sincos(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns))) << 2) }
+export fn sincos(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns))) << (word - unit_bits)) }
 
 property(turns: unit64) {
   let (s, c) = sincos(turns = turns)
@@ -148,7 +201,9 @@ example {
 export fn sincos(turns: float32) -> float32x2 { return (sin_turns(turns), cos_turns(turns)) }
 
 /// Returns the sine and cosine of half the fractional part of [turns] (in `0..0.5` turns), retaining the low bit.
-export fn sincos_half(turns: unit64) -> unit64x2 { return circle(angle = (raw(turns) & (turn - 1)) << 1) }
+export fn sincos_half(turns: unit64) -> unit64x2 {
+  return circle(angle = (raw(turns) & (turn - 1)) << (word - unit_bits - 1))
+}
 
 property(turns: unit64) {
   let (s, c) = sincos_half(turns = turns)
@@ -163,6 +218,11 @@ export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract
 
 // ---- vector angle
 
+// The legs have 63 bits here. [lower_half] leaves their high 32, and [dropped] makes room for the sum of two products with
+// a number up to [steps].
+const lower_half = word - 1 - bits(u32)
+const dropped = steps_log2 + 1
+
 // For 0 <= y <= x, estimate the nearest 64th of y/x from the high words. The residual slope
 // (64*y - near*x) / (64*x + near*y) has magnitude below 1/100.
 fn octant(y: u64, x: u64 in 1..=greatest(i64)) -> unit64 {
@@ -172,21 +232,23 @@ fn octant(y: u64, x: u64 in 1..=greatest(i64)) -> unit64 {
   let long: u64 = x << room
   let wide: u64 = y << room
   // Bit 62 of the longer leg is set, so neither divisor is ever 0 and `max` changes nothing.
-  let near = min(((wide >> 31) * 128 / max(long >> 31, 1) + 1) >> 1, 64)
-  // High bits cancel in the numerator. Drop seven low bits per denominator input so the sum fits in u64.
-  let top = wrap(i64((wide << 6) - near * long))
-  let bottom = ((long >> 7) << 6) + near * (wide >> 7)
-  // t has 68 fractional bits; square has 72.
-  let t = wrap(u64((u128(u64(if top < 0 then -top else top)) << 61) / max(bottom, 1)))
+  let near = min(((wide >> lower_half) * (2 * steps) / max(long >> lower_half, 1) + 1) >> 1, steps)
+  // High bits cancel in the numerator.
+  let top = wrap(i64((wide << steps_log2) - near * long))
+  let bottom = ((long >> dropped) << steps_log2) + near * (wide >> dropped)
+  // The quotient t has [x_bits], as the denominator lacks [dropped] of them.
+  let t = wrap(u64((u128(u64(if top < 0 then -top else top)) << (x_bits - dropped)) / max(bottom, 1)))
   let square = Integers.high_product(a = t, b = t)
   let bend = Integers.high_product(
     a = square,
     b = wrap(slope_fifth - Integers.high_product(a = square, b = slope_seventh)),
   )
-      >> 9
-  let less = Integers.high_product(a = t, b = Integers.high_product(a = square, b = slope_third - bend)) >> 9
-  let rest = i64(Integers.high_product(a = wrap(t - less), b = radian) >> 3)
-  return unit_from_raw((slope[near] + (if top < 0 then -rest else rest) + 4) >> 3)
+      >> (square_bits + slope_fifth_bits - word - slope_third_bits)
+  let less = Integers.high_product(a = t, b = Integers.high_product(a = square, b = slope_third - bend))
+      >> (square_bits + slope_third_bits - 2 * word)
+  let rest = i64(Integers.high_product(a = wrap(t - less), b = radian) >> (x_bits - slope_bits))
+  return unit_from_raw((slope[near] + (if top < 0 then -rest else rest) + (1i64 << (slope_bits - unit_bits - 1)))
+      >> (slope_bits - unit_bits))
 }
 
 /// Returns the counterclockwise angle of [v] from positive x in `0..1` turns, or `none` if [v] is `(0, 0)`.
@@ -210,7 +272,8 @@ property(v: fixed64x2 in -100000000000000..=100000000000000) {
 
 example {
   // Each slope of the table.
-  for k in 0..65 { property(v = (64000000000000, fixed64(k) * 1000000000000)) }
+  let one: fixed64 = 1000000000000
+  for k in 0..=steps { property(v = (steps * one, k * one)) }
   // Almost halfway between two slopes, where the residual is largest, for legs that fill 63 bits.
   let far = from_vector(v = (from_raw(0x7FFFFFFF80000000), from_raw(0x7EFFFFFFFFFFFFFF))) else { return }
   abs(far - 0.124375866) < 0.000000001

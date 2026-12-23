@@ -11,6 +11,11 @@ module Wholes
 import BigIntegers
 import Integers
 
+const word_bits = BigIntegers.word_bits
+
+// The words of a pool in most tests, more than any of them needs.
+const tried = 64
+
 /// Holds the words of numbers.
 export struct Pool {
   /// Freed words keep what was last written there.
@@ -159,7 +164,7 @@ export fn common_divisor(pool: &Pool, a: Whole, b: Whole) -> Whole {
   var y = b
   // Euclid's algorithm. Two steps at least halve a number, which gives the bound. Each step frees the number that it no
   // longer needs, so that the room for the work does not grow with the number of steps.
-  while y.size != 0 and not pool.full bound 2 * 64 * BigIntegers.most_words {
+  while y.size != 0 and not pool.full bound 2 * word_bits * BigIntegers.most_words {
     let rest = pool.remainder(x, y)
     x = pool.keep(mark = mark, a = y)
     y = pool.keep(mark = pool.used, a = rest)
@@ -173,9 +178,9 @@ export fn common_divisor(pool: &Pool, a: Whole, b: Whole) -> Whole {
 
 /// Returns 2 to the power of [bits].
 export fn power_of_two(pool: &Pool, bits: u32) -> Whole {
-  let room = pool.next(u64(bits / 64) + 1)
+  let room = pool.next(u64(bits / word_bits) + 1)
   let _ = BigIntegers.set(out = &room, value = 0)
-  room[bits / 64] = 1 << (bits % 64) else { return Whole() }
+  room[bits / word_bits] = 1 << (bits % word_bits) else { return Whole() }
   return pool.taken(room, false)
 }
 
@@ -210,13 +215,13 @@ export fn keep(pool: &Pool, mark: u32, a: Whole) -> Whole {
 positional fn worth(pool: &Pool, a: Whole) -> i256 {
   var all: i256 = 0
   let words = pool.magnitude(a)
-  for i in 0..min(length(words), 4) { wrap(all += i256(words[i]) << (64 * i)) }
+  for i in 0..min(length(words), size(i256) / size(u64)) { wrap(all += i256(words[i]) << (word_bits * i)) }
   return if a.size < 0 then wrap(-all) else all
 }
 
 property(a: i64, b: i64, c: i64) {
   let pool = stack(Pool)
-  pool.words = stack([u64; 64])
+  pool.words = stack([u64; tried])
   let x = pool.number(a)
   let y = pool.number(b)
   let z = pool.number(c)
@@ -237,7 +242,7 @@ property(a: i64, b: i64, c: i64) {
 property(a: i64 in 0.., b: i64 in 0.., c: i64 in 0..) {
   // A common factor of two numbers is a factor of their greatest common divisor, here with products of two words.
   let pool = stack(Pool)
-  pool.words = stack([u64; 64])
+  pool.words = stack([u64; tried])
   let z = pool.number(c)
   let divisor = pool.common_divisor(a = pool.multiply(pool.number(a), z), b = pool.multiply(pool.number(b), z))
   pool.worth(divisor) == mul_wide(Integers.gcd(a = u64(a), b = u64(b)), u64(c))
@@ -258,7 +263,7 @@ example {
 
 example {
   let pool = stack(Pool)
-  pool.words = stack([u64; 64])
+  pool.words = stack([u64; tried])
   let power = pool.power_of_two(130)
   pool.bits(power) == 131
   pool.value(power) == none
@@ -276,8 +281,8 @@ example {
   pool.words = stack([u64; 8])
   let _ = pool.number(least(i64))
   pool.used = 0
-  let power = pool.power_of_two(64)
-  pool.value(pool.divide(power, pool.power_of_two(62))) == 4
+  let power = pool.power_of_two(word_bits)
+  pool.value(pool.divide(power, pool.power_of_two(word_bits - 2))) == 4
   not pool.full
 }
 
@@ -312,11 +317,12 @@ example {
 example {
   // Products, sums and quotients of [BigIntegers.most_words] words fit, and one bit more does not.
   let pool = stack(Pool)
-  pool.words = stack([u64; 2048])
-  let half = pool.power_of_two(8192)
-  let most = pool.multiply(half, pool.power_of_two(8191))
-  pool.bits(most) == BigIntegers.most_words * 64
-  pool.compare(pool.divide(pool.add(most, pool.number(1)), half), pool.power_of_two(8191)) == 0
+  pool.words = stack([u64; 8 * BigIntegers.most_words])
+  let most_bits: u32 = BigIntegers.most_words * word_bits
+  let half = pool.power_of_two(most_bits / 2)
+  let most = pool.multiply(half, pool.power_of_two(most_bits / 2 - 1))
+  pool.bits(most) == most_bits
+  pool.compare(pool.divide(pool.add(most, pool.number(1)), half), pool.power_of_two(most_bits / 2 - 1)) == 0
   pool.compare(pool.common_divisor(a = most, b = half), half) == 0
   not pool.full
   let used = pool.used
@@ -324,6 +330,6 @@ example {
   pool.full = false
   pool.add(most, most) == Whole() and pool.full
   pool.full = false
-  pool.power_of_two(16384) == Whole() and pool.full
+  pool.power_of_two(most_bits) == Whole() and pool.full
   pool.used == used
 }

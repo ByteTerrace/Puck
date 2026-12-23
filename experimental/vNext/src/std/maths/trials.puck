@@ -7,14 +7,14 @@ module Trials
 import Primes
 
 // 2^64 divided by the golden ratio, from the first 64 fractional bits of the square root of 5, the third prime.
-const golden_ratio_64: u64 = (Primes.root_fraction(rank = 2, cube = false) + (1 << 64)) / 2
+const golden_ratio_64: u64 = (Primes.root_fraction(rank = 2, cube = false) + (1 << bits(u64))) / 2
 
 /// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]. It is faster
 /// than [Chance.philox] for one number and good enough to make test cases, but gives no independent streams: every seed
 /// begins somewhere in the same cycle.
 export fn splitmix64(seed: u64, index: u64) -> u64 {
   var z = wrap(seed + (index + 1) * golden_ratio_64)
-  // David Stafford found the multipliers by a search ("Better Bit Mixing", 2011, mix 13).
+  // David Stafford found the shifts and the multipliers by a search ("Better Bit Mixing", 2011, mix 13).
   z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
   z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
   return z ^ (z >> 31)
