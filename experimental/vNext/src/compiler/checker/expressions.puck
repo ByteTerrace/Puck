@@ -3397,6 +3397,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     let a = laned(&c, of, Checking.Want(type = want.type, kind = want.kind, several = true))
     if not c.goes_on() { return a }
     if Lanes.is_one(&c, a) { return turned_lanes(&c, a, is_less, from, inner, node) }
+    if is_untyped(&c, of) { return TellTypes.needs_width(&c, node, of, want.kind) }
     if Numbers.is_bare(a) or not a.kind.is_integer() { return never(&c, .sat_of_other_values, node) }
     let zero = c.number(a.kind, 0, from)
     if not a.kind.is_signed() {
@@ -3664,6 +3665,10 @@ positional fn low_of(
     return if place == .none then number else cut(&c, number, place)
   }
   if not own.kind.is_integer() { return TellTypes.no_cut(&c, at) }
+  // A choice can make a value out of two bare numbers. Its working width is not a written operand width.
+  if c.built_in(at).does == .wrap and is_untyped(&c, node) {
+    return TellTypes.needs_width(&c, at, node, place)
+  }
   if place == .none or place == own.kind { return low(&c, node, own.kind) }
   // In wrap(i128(n)) the author has widened n explicitly, even when n names an earlier wrap.
   // A sum in the same position still needs its low bits worked out in the wider type.
