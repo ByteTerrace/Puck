@@ -1,0 +1,13 @@
+// edits mend it
+module Each
+state { n: u32 = 0 }
+fn each(own: &State, do: fn(i: u32)) {
+  for i in 0..3 {
+    own.n = i
+    do(i = i)
+  }
+}
+tick {
+  // says T036 placeholder
+  each(own = &state, do = (i) { n = i })
+}

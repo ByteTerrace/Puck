@@ -1,0 +1,8 @@
+// edits mend it
+module Main
+import Memory
+fn f(from: &Memory.Source) -> u64 {
+  // says T016 placeholder
+  let all = room(u32, &from) else { return 0 }
+  return length(all)
+}

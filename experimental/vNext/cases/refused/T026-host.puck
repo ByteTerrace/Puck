@@ -1,0 +1,5 @@
+// edits mend it
+raw module Main
+// says T026 placeholder
+struct Row { host: Host }
+fn f(row: Row) -> u32 { return 0 }

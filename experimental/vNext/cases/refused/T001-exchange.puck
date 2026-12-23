@@ -1,0 +1,6 @@
+// edits mend it
+raw module Main
+enum Gate: u32 { open = 0 lost = 1 }
+struct Row { gate: Gate }
+// says T001 placeholder
+fn f(row: &Row) -> u32 { return atomic_exchange(Gate, address(row.gate), .open) }

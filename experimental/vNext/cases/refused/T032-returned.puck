@@ -1,0 +1,9 @@
+// edits mend it
+module Main
+struct Row { n: u32 }
+positional fn found(row: Row) -> u32? { return if row.n > 3 then row.n else none }
+fn f(rows: [Row; 2]) -> u32? {
+  // says T032 placeholder
+  let a = found(rows[1])
+  return a
+}

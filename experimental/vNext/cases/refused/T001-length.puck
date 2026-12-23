@@ -1,0 +1,5 @@
+// edits mend it
+raw module Main
+cell word
+// says T001 placeholder
+fn f() -> u64 { return length(word) }

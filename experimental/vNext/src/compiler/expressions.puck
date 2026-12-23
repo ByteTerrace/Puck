@@ -150,7 +150,6 @@ const later: [Later] = [
   Later(kind = .Fact, what = .where_clauses),
   Later(kind = .Retired, what = .members_with_earlier_names),
   Later(kind = .Input, what = .worlds),
-  Later(kind = .World, what = .worlds),
   Later(kind = .Script, what = .worlds),
   Later(kind = .Random, what = .worlds),
   Later(kind = .Entry, what = .worlds),
@@ -2933,6 +2932,10 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
     if Handed.is_one(&c, type.type) {
       c.kept.push(&c.gives_over, Checking.Give(node = value, type = type.type, nth = nth))
       continue
+    }
+    // A block could read and write fields while the function changes them.
+    if hands and c.plays and c.state != 0 and Leads.led(&c, type.type) == c.state {
+      return never(&c, .call_without_blocks_that_takes_the_state, one)
     }
     // The value before the point is handed over as `&x` where that is what the function takes.
     let is_changed = is_first and Records.may_change(&c, type.type)

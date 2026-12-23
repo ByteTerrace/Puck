@@ -16,8 +16,8 @@ static partial class Both {
         public IReadOnlyDictionary<string, ModuleProduct> All => Made.Modules;
     }
 
-    /// <summary>The reasons of functions that C# makes and that the checker in Puck does not name: the item that they stand for, or their whole file, is not for it yet.</summary>
-    const string OfItem = "never reached: made of an item that stopped", OfFile = "never reached: beside a `world` or `node` in one file, which is not looked at at all";
+    /// <summary>The reason of functions that C# makes and that the checker in Puck does not name: the item that they stand for is not for it yet.</summary>
+    const string OfItem = "never reached: made of an item that stopped";
 
     /// <summary>What <paramref name="asked"/> names as files and directories.</summary>
     static string[] Paths(string home, IReadOnlyList<string> asked) =>
@@ -185,7 +185,7 @@ static partial class Both {
             }
             // Nothing may be left out in silence: what C# makes and Puck neither gives nor says anything of is not taken.
             var told = taken.Keys.Concat(stopped.Select(s => s[0])).ToHashSet(StringComparer.Ordinal);
-            foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, tree.Root.Nodes.Count() > 1 ? OfFile : OfItem, m.Source!.Path));
+            foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, OfItem, m.Source!.Path));
             if (why is null && good) {
                 if (m.Interface.Encode().AsSpan().SequenceEqual(face)) { if (!lays) whole.Add(name); }
                 else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));

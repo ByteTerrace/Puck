@@ -1,0 +1,8 @@
+// edits mend it
+module Main
+enum Kind { one two three }
+struct Row { a: u32 = 0 }
+fn f(row: &Row, kind: Kind) {
+  // says R001 placeholder
+  row.a += match kind { one { 1 } two { 2 } three { 3 } }
+}

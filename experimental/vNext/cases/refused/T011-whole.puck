@@ -1,0 +1,6 @@
+// edits mend it
+module Main
+import Views
+struct Row { all: [u8; 3] = 0 n: u32 = 0 }
+// says T011 placeholder
+fn f(a: &Row, b: &Row) -> bool { return a == b }

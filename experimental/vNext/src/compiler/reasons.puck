@@ -32,6 +32,7 @@ export enum Reason: u16 {
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
   call_where_several_things_can_fail = 254
+  call_without_blocks_that_takes_the_state = 320
   calls_of_a_function_that_nothing_says = 265
   calls_of_other_things = 19
   calls_with_blocks_that_are_counted_while_they_run = 235
@@ -350,6 +351,7 @@ const rows: [Row] = [
     true
   ),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
+  (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
