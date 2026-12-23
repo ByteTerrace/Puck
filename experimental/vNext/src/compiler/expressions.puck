@@ -139,7 +139,7 @@ const later: [Later] = [
   Later(kind = .Pass, what = .shaders),
   Later(kind = .Where, what = .where_clauses),
   Later(kind = .Fact, what = .where_clauses),
-  Later(kind = .State, what = .worlds),
+  Later(kind = .Retired, what = .members_with_earlier_names),
   Later(kind = .Input, what = .worlds),
   Later(kind = .Tick, what = .worlds),
   Later(kind = .Begin, what = .worlds),
@@ -415,6 +415,12 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     c.stop(what.why, node)
     return Checking.Said()
   }
+  if what.means == .state {
+    // A state lies in one place, which a function is handed as `&State`. There are no values of the type.
+    let is_there = not ranged and whole.next == named + 1 and c.kind(wrap(node - 1)) == .ReferenceType
+    if not is_there { c.stop(.state_behind_an_address, node) }
+    return Checking.Said(type = c.state)
+  }
   if what.means == .type and not ranged {
     var type = (c.structs.get(what.at) else Checking.Struct()).type
     if type == 0 { c.stop(.struct_that_does_not_hold_itself, node) }
@@ -459,7 +465,7 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   let inner = if c.kind(node) == .ReferenceType then c.part(node, 0) else node
   let is_sized = c.kind(inner) == .ArrayType
   let is_one = c.kind(inner) != .ViewType and not is_sized
-  let is_part = is_sized and inner == node and (around == .Member or around == .ArrayType)
+  let is_part = is_sized and inner == node and (around == .Member or around == .Field or around == .ArrayType)
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
     return Checking.Said()
@@ -473,6 +479,9 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   }
   var own = Types.Type(form = .view, of = of.type)
   if is_sized {
+    // `[T; ..=n]` has a sign behind the semicolon.
+    let sign = c.tree.tokens.text(wrap(c.tree.node(c.part(inner, 0)).end + 1))
+    if sign == "..=" or sign == ".." { c.stop(.populations, node) }
     own.count = count_of(&c, c.part(inner, 1), Records.most_elements(&c, of.type))
     if is_part {
       own.form = .array
