@@ -125,7 +125,7 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
   let step = Pir.Step(op = .extract, number = nth)
   let value = c.draft.put(step, [one.value], Pir.single(kind = one.kind), c.range(one), c.labels.t)
   var own = c.value(value, c.plain(one.kind), c.draft.code.maker(value))
-  own.is_formula = one.is_formula
+  own.is_formula = one.is_formula and one.plan == 0
   own.ease = if one.ease == .always then .always else .asked
   return own
 }
