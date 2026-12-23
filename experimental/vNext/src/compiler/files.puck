@@ -22,7 +22,7 @@ import Grammar
 import Lists
 import Memory
 import Pages
-import Rooms
+import Supplies
 import Said
 import Views
 import Words
@@ -100,8 +100,8 @@ fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
   // From here on room is taken from the arena of the file.
   let b = &parsed.book
   let tokens = &parsed.tree.tokens
-  let desk = stack(Rooms.Room)
-  let fits = desk.attempt(from = &file.arena.source, work = () {
+  let desk = stack(Supplies.Supply)
+  let fits = desk.run(from = &file.arena.source, work = () {
     file.tree.tokens.source = kept(&desk, source)
     file.tree.tokens.kinds = kept(&desk, tokens.kinds)
     file.tree.tokens.places = kept(&desk, tokens.places)
@@ -121,9 +121,9 @@ fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
   return fits
 }
 
-// Copies [items] into memory of their own from [room].
-positional fn kept(room: &Rooms.Room, items: [T]) -> [T] where T in zeroed {
-  let all: &[T] = room.zeros(length(items))
+// Copies [items] into memory of their own from [supply].
+positional fn kept(supply: &Supplies.Supply, items: [T]) -> [T] where T in zeroed {
+  let all: &[T] = supply.zeros(length(items))
   for i in 0..min(length(all), length(items)) { all[i] = items[i] }
   return all
 }

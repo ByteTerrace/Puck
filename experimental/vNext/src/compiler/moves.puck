@@ -206,7 +206,7 @@ positional fn arrives(drawn: u32, free: u32) -> bool {
       count += 1
     }
   }
-  let fits = n.room.attempt(from = &arena.source, work = () {
+  let fits = n.supply.run(from = &arena.source, work = () {
     make_all(&n, &moves[0..count], Spare(free = free, parked = true, disp = -200), false)
   })
 

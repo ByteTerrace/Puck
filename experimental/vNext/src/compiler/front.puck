@@ -982,7 +982,8 @@ export struct Declared {
 }
 
 /// Checks the declaration number [own] of [homes], which are all of a program, against its modules in [known]
-/// ([Worlds.take]). Returns the address of the [Declared], or null if the system gives no memory.
+/// ([Worlds.take]). Returns the address of the [Declared], or null if the system gives no memory or [known] cannot be
+/// read.
 export fn check_world(homes: [Homed], own: u32, known: [u8], by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Declared))
   if u64(place) == 0 { return null }

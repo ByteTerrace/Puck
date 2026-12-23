@@ -327,7 +327,7 @@ export positional fn turns(r: &Revisions.Revision) {
   r.count_reads()
   let had = r.shapes
   let values = length(had)
-  let shapes: &[Machine.Shape] = r.room.zeros(values + 2 * u64(loops))
+  let shapes: &[Machine.Shape] = r.supply.zeros(values + 2 * u64(loops))
   for k in 0..length(shapes) { shapes[k] = had[k] else Machine.Shape() }
   var free: i32 = i32(values) else { return }
   let all = stack(Lists.List(Operations.Operation))
