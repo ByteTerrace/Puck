@@ -99,7 +99,10 @@ public sealed unsafe class Tree : IDisposable {
                 var (at, text) = (new Span(At(e.Start), At(e.End)), Said(e.Text) ?? "");
                 if (e.Trust > (byte)Trust.Fix) places.Add((at, text)); else fix.Add(new(at, text, (Trust)e.Trust));
             }
-            diagnostics.Add(Codes[m.Code], Source, new(At(m.Start), At(m.End)), new(Said(m.Problem)!) { Note = Said(m.Note), Help = Said(m.Help), Name = Said(m.Name), Places = places }, [.. fix]);
+            var message = new Message(Said(m.Problem)!) { Note = Said(m.Note), Help = Said(m.Help), Name = Said(m.Name), Places = places };
+            var span = new Span(At(m.Start), At(m.End));
+            if (Codes[m.Code] == Puck.Compiler.Words.Unstarted) diagnostics.Remark(Codes[m.Code], Source, span, message);
+            else diagnostics.Add(Codes[m.Code], Source, span, message, [.. fix]);
         }
     }
 

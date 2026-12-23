@@ -12,6 +12,7 @@ import Kinds
 import Operators
 import Pir
 import Records
+import TellTypes
 
 // A hash that is being made: the function that puts a word into it, what it is by now, its seed, and the word that is
 // not in it yet, of which [filled] bytes are there.
@@ -122,7 +123,7 @@ export positional fn of(
   node: u32,
 ) -> Checking.Found {
   let traits = c.row(found.type).traits
-  if traits & .stands == .none or traits & .holds_view != .none { c.stop(.type_without_views, node) }
+  if traits & .stands == .none or traits & .holds_view != .none { TellTypes.hash(&c, node) }
   if not c.goes_on() { return Checking.Found() }
   c.outside("`hash`")
   let begins = step_of(&c, "start", 1, node)

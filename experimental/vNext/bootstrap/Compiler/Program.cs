@@ -108,8 +108,8 @@ public static class Program {
                                                   --upper runs its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
         puckc both --run [--upper] [<Module>|<path>]...
                                                   Run what the checker in Puck makes of these modules, with what the one in C# makes where
-                                                  it takes no function: their tests, the worlds under `worlds` against spec/states.txt, and,
-                                                  if nothing is named, the compiler itself. Say of each function that is other what judged it.
+                                                  it takes no function: their tests, the worlds under `worlds` against spec/states.txt, those
+                                                  of a case against what they hold with the code of C#, and, if nothing is named, the compiler itself. Say of each function that is other what judged it.
         puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
                                                   and name those that end in another state than spec/states.txt says. --keep writes it.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,

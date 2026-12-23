@@ -17,6 +17,7 @@ import Operators
 import Optionals
 import Pir
 import Records
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -36,7 +37,7 @@ export positional fn is_optional(c: &Checking.Checking, type: u32) -> bool {
 export positional fn optional_type(c: &Checking.Checking, of: u32, node: u32) -> u32 {
   if not c.goes_on() { return 0 }
   if c.row(of).traits & .floating != .none { c.stop(.floats, node) }
-  if c.row(of).traits & .kept == .none or is_optional(&c, of) { c.stop(.value_that_can_be_kept, node) }
+  if c.row(of).traits & .kept == .none or is_optional(&c, of) { TellTypes.optional_type(&c, node) }
   return nested(&c, of)
 }
 

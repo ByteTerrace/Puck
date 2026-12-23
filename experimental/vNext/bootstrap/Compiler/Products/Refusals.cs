@@ -72,7 +72,8 @@ static class Refusals {
             }
             var said = Group(words);
             var differences = Cases.Differences([source], said);
-            Cases.Mend([source], said, next => Recheck(next[0], made), differences);
+            // As with check --each, compare remarks too, but only errors need mending.
+            Cases.Mend([source], Errors(said), next => Recheck(next[0], made), differences);
             var right = differences.Count == 0;
             var list = named.Contains(source.Path) || !right && asked.Contains("says");
             cases.Add((source.Path, right, list ? $"{source.Path}\nC#:\n{Report(made.Said)}\nPuck:\n{Report(said)}\n{string.Join('\n', differences)}" : null));
@@ -99,6 +100,7 @@ static class Refusals {
     static string Report(IReadOnlyList<Diagnostic> said) => said.Count == 0 ? "  (nothing)" : string.Join("\n", said);
 
     static Diagnostic[] Group(Diagnostics words) => [.. Diagnostic.Once(words.All.OrderBy(d => d.Span.Start))];
+    static Diagnostic[] Errors(IEnumerable<Diagnostic> said) => [.. said.Where(d => !d.Remark)];
 
     // Ask the Puck world checker directly. The surrounding session also adds messages of its own.
     static void Worlds(Tree tree, IEnumerable<ModuleInterface> shown, Diagnostics words) {
@@ -158,20 +160,20 @@ static class Refusals {
     static (IReadOnlyList<Diagnostic>, string?) Recheck(Source source, Compiled made) {
         var words = new Diagnostics();
         using var tree = Front.Parse(source, words);
-        if (words.Any) return (Group(words), null);
+        if (words.Any) return (Errors(Group(words)), null);
         var left = tree.Root.All(SyntaxKind.Module).ToList();
         var names = left.Select(m => Checker.NameOf(m, 1)!).ToHashSet(StringComparer.Ordinal);
         var shown = made.Modules.Values.Where(m => !names.Contains(m.Name)).ToDictionary(m => m.Name, m => m.Interface, StringComparer.Ordinal);
         string? stopped = null;
         while (left.Count > 0) {
             var at = left.FindIndex(m => Checker.ImportsOf(m).All(i => !names.Contains(i.Name) || shown.ContainsKey(i.Name)));
-            if (at < 0) return (Group(words), stopped ?? "unresolved imports");
+            if (at < 0) return (Errors(Group(words)), stopped ?? "unresolved imports");
             var name = Checker.NameOf(left[at], 1)!;
             left.RemoveAt(at);
             var stops = Stops(source, name, made, words, shown);
             if (stops.Count > 0) stopped ??= stops[0].Why;
         }
         Worlds(tree, shown.Values, words);
-        return (Group(words), stopped);
+        return (Errors(Group(words)), stopped);
     }
 }

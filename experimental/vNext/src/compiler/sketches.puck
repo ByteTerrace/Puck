@@ -12,6 +12,7 @@ import Listings
 import Lists
 import Sha256
 import Tables
+import TellTypes
 import Worlds
 
 /// The descriptor of the state of the module that [c] checked, or nothing if it has none or something stopped.
@@ -66,11 +67,11 @@ export positional fn work_out(c: &Checking.Checking, at: u32) {
   let byte = c.plain(.u8)
   let of = if c.count(all) == 1 then Expressions.type_named(&c, c.part(c.part(all, 0), 0)) else 0
   if not c.goes_on() { return }
-  if of == 0 { c.stop(.layout_of_what_a_seat_gives, value) }
+  if of == 0 { TellTypes.layout(&c, value) }
   let types = Faces.alone(&c, of)
   let last = clamp(length(types), 1, greatest(u32)) - 1
   if cell != byte or count != Sha256.digest_bytes or not Worlds.is_seat(types, last) {
-    c.stop(.layout_of_what_a_seat_gives, value)
+    TellTypes.layout(&c, value)
     return
   }
   let d = stack(Drafts.Draft)

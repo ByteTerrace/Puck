@@ -203,6 +203,7 @@ export positional fn rooted(
 ) -> Checking.Found {
   let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
   if own.kind.is_fixed() { return Fixed.root(&c, own, node) }
+  if Numbers.is_bare(own) { return TellTypes.untyped_root(&c, node) }
   if not own.kind.is_float() { return TellTypes.root(&c, node) }
   return Reals.single(&c, .root, own, node)
 }

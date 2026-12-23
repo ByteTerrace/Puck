@@ -14,6 +14,7 @@ import Payloads
 import Pir
 import TellResults
 import Records
+import TellDeclared
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -36,13 +37,13 @@ export positional fn declared(c: &Checking.Checking, own: Checking.Struct) -> u3
   var retired: u32 = 0
   while part != nowhere and c.goes_on() bound nowhere {
     let is_gone = c.kind(part) == .Retired
-    if is_gone and not is_set { c.stop(.enum_that_keeps_its_variants, part) }
+    if is_gone and not is_set { TellDeclared.retired_enum_variant(&c, part) }
     let one = variant(&c, part, to, counts, count)
     let used = all[0..count] else all
     let left = gone[0..retired] else gone
     if any(for x in used where x.name == one.name or x.number == one.number)
         or any(for x in left where x.number == one.number) {
-      c.stop(.name_and_a_number_of_its_own, part)
+      TellDeclared.duplicate_variant(&c, own.node, part, any(for x in used where x.name == one.name))
     }
     if is_gone { place(&c, &gone, retired, one) } else { place(&c, &all, count, one) }
     if is_gone { wrap(retired += 1) } else { wrap(count += 1) }

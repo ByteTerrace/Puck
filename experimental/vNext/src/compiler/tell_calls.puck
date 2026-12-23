@@ -194,7 +194,13 @@ export positional fn family(c: &Checking.Checking, node: u32, name: u32, type: u
     "",
   )
   b.c = TellTypes.name(&c, type)
-  b.more(at.start, at.end, "\nplaceholder: {c}()")
+  let parent = sat(node - 1)
+  if (c.kind(parent) == .Let or c.kind(parent) == .Var) and c.first(parent) == node {
+    let end = c.tree.tokens.token(sat(c.tree.node(parent).first + 1)).end
+    b.more(end, end, "\nplaceholder: : {c}")
+  } else {
+    b.more(at.start, at.end, "\nplaceholder: {c}()")
+  }
   return Checking.Found()
 }
 

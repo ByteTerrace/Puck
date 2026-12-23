@@ -328,6 +328,7 @@ export struct Constant {
   table: u32 = 0           /// 1 more than the number of its elements in [Checking.tables], if it is a table.
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
+  is_begun: bool = false
 }
 
 /// The numbers at one place in all elements of a table, which are a table of the module.
@@ -571,6 +572,9 @@ export struct Several {
   has_floats: bool = false       /// Whether a second body has those for `float32`.
 }
 
+/// What the call [node] in the value of a constant gave: a value of [type] that is as the run [start] says.
+export struct Answer { node: u32 = nowhere type: u32 = 0 start: u32 = 0 }
+
 /// What the expression [node] gave in front of the lanes that ask for it.
 export struct Steady {
   node: u32 = nowhere
@@ -740,6 +744,7 @@ export struct Checking {
   lanes: u32                     /// How many there are then,
   lane_kind: Kinds.Kind          /// and of which type each is.
   steady: Lists.List(Steady)     /// What was worked out in front of the lanes, since it is no operator of numbers.
+  answers: Lists.List(Answer)    /// What calls in the value of a constant gave that ran before it.
   laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool

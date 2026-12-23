@@ -15,6 +15,8 @@ import Payloads
 import Pir
 import Records
 import TellCalls
+import TellDeclared
+import TellTypes
 import Types
 import Views
 
@@ -71,7 +73,7 @@ positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
   let text = c.word(node, 1)
   let name = c.name(text)
   if not c.is_unsaid(name) or c.meaning(name).means == .kind {
-    c.stop(.name_of_its_own, node)
+    TellDeclared.duplicate_name(&c, node, c.names.text(name))
   }
   if number > 63 { c.stop(.more_than_64_open_types, node) }
   let marks: Types.Marks = if group == "zeroed" then .zeroed else .none
@@ -155,7 +157,9 @@ export positional fn agree(c: &Checking.Checking) {
       let to = c.functions.get(one.of) else { return }
       if to.compares & (1u64 << (one.open & 63)) == 0 { continue }
       if compared(&c, one.by, one.type) { grows = true }
-      if c.row(one.type).traits & .holds_view != .none { c.stop(.type_without_views, one.node) }
+      if c.row(one.type).traits & .holds_view != .none {
+        TellTypes.required(&c, one.node, c.opens.get(wrap(to.opens.at + one.open)) else 0, one.type, false)
+      }
     }
   }
 }
@@ -224,9 +228,9 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   if not c.goes_on() { return false }
   if traits & .stands == .none { c.stop(.type_for_an_open_one, node) }
   if marks & .zeroed != .none and traits & .has_zero == .none {
-    c.stop(.type_of_which_zero_is_a_value, node)
+    TellTypes.required(&c, node, open, type, true)
   }
-  if marks & .compared != .none and traits & .holds_view != .none { c.stop(.type_without_views, node) }
+  if marks & .compared != .none and traits & .holds_view != .none { TellTypes.required(&c, node, open, type, false) }
   return c.goes_on()
 }
 
