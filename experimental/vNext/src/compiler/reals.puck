@@ -93,7 +93,7 @@ export positional fn converted(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() or a.kind == kind { return a }
-  if kind != .float32 or not (a.kind.is_integer() or a.kind.is_fixed()) or a.kind.bytes() > 16 {
+  if kind != .float32 or not (a.kind.is_integer() or a.kind.is_fixed()) {
     c.stop(.conversions_of_other_values, node)
     return a
   }

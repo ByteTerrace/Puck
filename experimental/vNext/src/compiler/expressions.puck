@@ -161,7 +161,7 @@ positional fn nested(
   if kind != .Group and kind != .Instead { want.is_place = false }
   if kind != .Group and kind != .Conditional and not is_clamp(&c, node) { want.type = Lanes.bare(&c, want.type) }
   if c.lane != 0 and not is_by_lanes(&c, node) { return lane_of(&c, node, want) }
-  if kind == .Number { return literal(&c, node) }
+  if kind == .Number { return read_literal(&c, node, want.kind) }
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group {
     if c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
@@ -240,6 +240,26 @@ export positional fn not_yet(kind: Grammar.SyntaxKind) -> Reasons.Reason {
 
 // A number, with a type where one stands behind it.
 positional fn literal(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return read_literal(&c, node, .none)
+}
+
+// The magnitude of the least i256 and the upper half of u256 have no positive i256 representation.
+export positional fn magnitude(digits: [u8]) -> u256? {
+  let hex = length(digits) > 1 and digits[1] == 'x'
+  var n: u256 = 0
+  for byte in if hex then digits[2..] else digits {
+    if byte == '_' { continue }
+    let digit = if byte >= '0' and byte <= '9' then byte - '0'
+        else if hex and byte >= 'a' and byte <= 'f' then byte - 'a' + 10
+        else if hex and byte >= 'A' and byte <= 'F' then byte - 'A' + 10
+        else 16
+    if digit >= 16 { return none }
+    n = n * (if hex then 16 else 10) + digit else { return none }
+  }
+  return n
+}
+
+positional fn read_literal(c: &Checking.Checking, node: u32, want: Kinds.Kind) -> Checking.Found {
   let token = c.tree.node(node).first
   let text = c.tree.tokens.text(token)
   let digits = text[0..number_end(text)]
@@ -253,6 +273,16 @@ positional fn literal(c: &Checking.Checking, node: u32) -> Checking.Found {
     return c.number(.none, number, after)
   }
   let is_hex = length(digits) > 1 and digits[1] == 'x'
+  if length(digits) >= 50 and (is_hex or not any(for b in digits where b == '.')) {
+    let n = magnitude(digits) else { return never(&c, .more_than_256_bits, node) }
+    if n > greatest(i256) {
+      if kind != .u256 and (kind != .none or want != .u256) { return never(&c, .more_than_256_bits, node) }
+      let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
+      return Operators.work(&c, what, c.number(.u256, wrap(i256(~n)), after), Checking.Found())
+    }
+    let read = c.number(.none, wrap(i256(n)), after)
+    return if length(suffix) == 0 then read else Numbers.settled(&c, read, kind, node)
+  }
   var value: i256 = 0
   for byte in if is_hex then digits[2..length(digits)] else digits {
     if byte == '_' { continue }
@@ -265,7 +295,7 @@ positional fn literal(c: &Checking.Checking, node: u32) -> Checking.Found {
       return if own == .none then bare else Numbers.settled(&c, bare, own, node)
     }
     let digit = if byte >= 'a' then byte - 'a' + 10 else if byte >= 'A' then byte - 'A' + 10 else i256(byte) - '0'
-    value = clamp(value, 0, 1i256 << 200) * (if is_hex then 16 else 10) + digit
+    value = sat(sat(value * (if is_hex then 16 else 10)) + digit)
   }
   let whole = c.number(.none, value, after)
   return if length(suffix) == 0 then whole else Numbers.settled(&c, whole, kind, node)
@@ -952,6 +982,9 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if text == "~" { own.is_alone = false }
   own.type = part_type(&c, own)
   let before = c.draft.here()
+  if text == "-" and c.kind(inner) == .Number and length(c.word(inner, 0)) >= 64 {
+    if magnitude(c.word(inner, 0)) == 1u256 << 255 { return c.number(.none, least(i256), before) }
+  }
   let a = if_there(&c, expression(&c, inner, own))
   if Lanes.is_one(&c, a) {
     if text == "-" { return Lanewise.opposite(&c, a, before, want, node) }
