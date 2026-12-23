@@ -34,6 +34,12 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   let f = stack(Face)
   f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
   if c.is_raw { f.it.marks = Interfaces.raw }
+  let inputs: &[Interfaces.Input] = c.kept.zeros(c.inputs.count)
+  for k in 0..length(inputs) {
+    let one = c.inputs.get(u32(k)) else { break }
+    inputs[k] = Interfaces.Input(name = c.names.text(one.name), type = type(&c, &f, one.type))
+  }
+  f.it.inputs = inputs
   let count = count(for one in c.functions.used() where one.is_exported and one.several == nowhere)
   let ticks: u32 = if c.child(c.child(0, .Module), .Tick) == nowhere then 0 else 1
   let functions: &[Interfaces.Function] = c.kept.zeros(sat(count + ticks))
@@ -376,7 +382,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
   if let known = place(&f, of) { return known }
   let row = c.row(of)
   let made = stack(Interfaces.Type)
-  if Structs.is_owned(&c, of) {
+  if Records.is_owned(&c, of) {
     made.form = .owner
     made.name = f.it.module
     return put(&c, &f, made, of)
@@ -426,6 +432,9 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
         else 0
     made.variants = variants(&c, &f, row.is.parts)
     made.retired = variants(&c, &f, row.is.retired)
+  } else if row.is.form == .owner {
+    made.form = .owner
+    made.name = c.text(row.is.name)
   } else if row.is.form == .maybe {
     made.form = .optional
     made.of = type(&c, &f, row.is.of)

@@ -139,6 +139,7 @@ export enum Reason: u16 {
   members_that_begin_with_a_text = 99
   members_with_earlier_names = 100
   module_that_reaches_the_system = 283
+  module_with_a_state = 296
   more_than_128_bits = 101
   more_than_256_bits = 102
   more_than_64_buffers_in_one_function = 266
@@ -159,6 +160,7 @@ export enum Reason: u16 {
   needless_way_out_of_a_loop = 114
   no_room = 115
   nothing_known = 116
+  number_behind_an_input = 298
   number_for_each_variant = 117
   number_of_32_or_64_bits = 118
   number_of_bytes = 119
@@ -208,6 +210,7 @@ export enum Reason: u16 {
   stack_of_other_values = 157
   state_as_the_first_parameter = 285
   state_behind_an_address = 287
+  state_that_the_module_shows = 297
   statements_that_nothing_gets_to = 158
   struct_that_can_be_written = 159
   struct_that_does_not_hold_itself = 160
@@ -446,6 +449,7 @@ const rows: [Row] = [
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_with_earlier_names, "members with earlier names", false),
   (.module_that_reaches_the_system, "not proved: a module that reaches the system", true),
+  (.module_with_a_state, "not proved: a module that shows its state, or a function that takes it", true),
   (.more_than_128_bits, "numbers of more than 128 bits", false),
   (.more_than_256_bits, "numbers of more than 256 bits", false),
   (.more_than_64_buffers_in_one_function, "more than 64 buffers in one function", false),
@@ -466,6 +470,7 @@ const rows: [Row] = [
   (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
   (.no_room, "no room", false),
   (.nothing_known, "what no part of the checker knows yet", false),
+  (.number_behind_an_input, "not proved: a value only behind an input that is a number", true),
   (.number_for_each_variant, "not proved: a number for each variant", true),
   (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
   (.number_of_bytes, "not proved: a number of bytes", true),
@@ -515,6 +520,7 @@ const rows: [Row] = [
   (.stack_of_other_values, "`stack` of other values", false),
   (.state_as_the_first_parameter, "not proved: a `&State` as the first parameter", true),
   (.state_behind_an_address, "not proved: a state behind an address", true),
+  (.state_that_the_module_shows, "not proved: a state that its module shows", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
   (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
