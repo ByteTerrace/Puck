@@ -57,6 +57,8 @@ fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
 /// Pi scaled by 2^[pi_bits], computed with Machin's formula: pi/4 = 4 arctan(1/5) - arctan(1/239).
 export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
 
+// That is 15 more than the finest table keeps, for rounding, and an even number, as [times] halves it. No reason is
+// recorded for just 80.
 /// Number of fractional bits in [pi].
 export const pi_bits: i128 = 80
 

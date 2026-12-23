@@ -15,9 +15,11 @@ const one_raw = 1 << 16
 
 example { raw(unit64(1)) == one_unit and raw(fixed64(1)) == one_raw }
 
-// 1.0 as a logarithm, in steps of 2^-56.
+// The C# engine kept 56 to 62 bits of a fraction in its logarithms. No reason is recorded for the least of these. At most
+// 57 leave room for -64 in an `i64`.
 const log_bits = 56
-const one_log: i64 = 1 << log_bits
+/// 1.0 as a logarithm, in steps of 2^-56.
+export const one_log: i64 = 1 << log_bits
 
 // The factors that [exp2] multiplies are below 1, so they can use all 64 bits for the fraction: 1.0 would be 2^64.
 const factor_bits = bits(u64)
