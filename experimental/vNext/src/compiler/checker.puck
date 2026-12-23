@@ -79,6 +79,7 @@ import Passes
 import Shading
 import SnapshotReads
 import Pir
+import TellResults
 import Populated
 import Plays
 import Places
@@ -94,6 +95,7 @@ import Statements
 import Structs
 import Supplies
 import TellCalls
+import TellNames
 import TellTypes
 import Versions
 import Texts
@@ -156,6 +158,7 @@ export fn check(
     let _ = c.is_done(0, false)
     if goes_on { Faces.write(&c, &of.interface) }
     if tests and of.asks == "" { examine(&c) }
+    TellNames.flush_deferred(&c)
   })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
@@ -489,6 +492,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let text = c.word(node, from + (if is_positional then 2 else 1))
   let name = c.name(text)
   if kind == .Function and (text == "tick" or text == "migrate") { c.stop(.name_of_its_own, node) }
+  if kind == .Function and Versions.second(&c, name, node, is_exported, is_positional) { return }
   if not is_new(&c, node, text) { return }
   if kind == .Struct and Families.is_one(&c, node) {
     Families.declare(&c, name, node, is_exported, is_positional)
@@ -507,7 +511,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
       outside = "",
     )
     if Versions.is_one(&c, node) {
-      Versions.declare(&c, name, node, is_exported, is_positional)
+      Versions.declare(&c, name, node, is_exported, is_positional, nowhere)
     } else {
       c.mean(name, .function, c.kept.put(&c.functions, own))
     }
@@ -543,11 +547,8 @@ positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
 
 // Whether nothing else that the module declares has the name [text], which the item [node] gives.
 positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
-  let what = c.meaning(c.name(text)).means
   let is_so = c.is_unsaid(c.name(text)) and text != Hosts.digest_name
-  // One of two functions of a name can be for shaders.
-  let is_twin = what == .function and c.kind(node) == .Function
-  if not is_so { c.stop(if is_twin then .shaders else .name_of_its_own, node) }
+  if not is_so { c.stop(.name_of_its_own, node) }
   return is_so
 }
 
@@ -629,9 +630,10 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
     let meanings = c.meanings.count
     let functions = c.module.functions.count
     if Workings.open(&c, &w, &job) {
+      let made = c.made.count
       function(&c, count, &to)
       // A table may fail on just one turn. Its parameters disappear when this temporary function is dropped.
-      if job.is_apart and c.why == .fault {
+      if c.why == .fault {
         c.forget(meanings)
         let first = c.retell()
         function(&c, count, &to)
@@ -640,9 +642,15 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
       c.forget(meanings)
       c.functions.count = min(c.functions.count, count)
       c.function = nowhere
-      Workings.run(&c, &w, &job)
+      if c.goes_on() {
+        for k in made..max(made, c.made.count) {
+          if let one = c.made.get(k) { c.kept.push(&c.module.functions, one.row) }
+        }
+      }
+      Workings.run(&c, &w, &job, functions)
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
       c.module.functions.count = min(c.module.functions.count, functions)
+      c.made.count = min(c.made.count, made)
     }
   }
   Workings.close(&c, &job, at)
@@ -888,7 +896,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
   if c.telling { return }
-  if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
+  if gives.count > 0 and not c.dead and not is_value { TellResults.result(&c, own.node) }
   if not c.goes_on() { return }
   if own.stage == .fragment { Passes.discard_if_set(&c) }
   let params = Checking.args_of(&c, 0, end)

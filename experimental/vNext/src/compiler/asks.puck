@@ -13,11 +13,13 @@ import Bounds
 import Checking
 import Handed
 import Leads
+import Operators
 import Optionals
 import Payloads
 import Pir
 import Places
 import Records
+import Scripts
 import TellTypes
 import Types
 
@@ -41,7 +43,9 @@ export positional fn place(c: &Checking.Checking) {
   }
   for k in 0..c.functions.count {
     let own = c.functions.get(k) else { break }
-    if c.kind(own.node) != .Function or asker_of(&c, own.node) == nowhere { continue }
+    let is_script = c.kind(own.node) == .Script
+    if is_script and c.word(own.node, 0) != "export" { continue }
+    if not is_script and (c.kind(own.node) != .Function or asker_of(&c, own.node) == nowhere) { continue }
     var row = waiting(own.node)
     row.answers = k
     c.kept.push(&c.functions, row)
@@ -100,8 +104,8 @@ export positional fn note(c: &Checking.Checking, at: u32) {
     if is_asker(&c, type) {
       let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == 0
       if nth != who or not is_whole { c.stop(.askers_from_0_up, one) }
-    } else if nth != 0 and not crosses(&c, params[nth].type.type) {
-      TellTypes.crossing(&c, one)
+    } else if nth != 0 {
+      given(&c, params[nth].type.type, one)
     }
   }
   let gives = own.gives.type
@@ -111,6 +115,67 @@ export positional fn note(c: &Checking.Checking, at: u32) {
   own.asker = wrap(who + 1)
 }
 
+/// Notes who asks for the script [own], whose parameters are known, or stops if no world can and it is exported.
+export positional fn note_script(c: &Checking.Checking, own: &Checking.Script) {
+  if not c.goes_on() { return }
+  let all = c.child(own.node, .Parameters)
+  let params = c.params_of(own.takes)
+  let who = asker_of(&c, own.node)
+  if who != nowhere and not own.is_exported { c.stop(.function_that_another_world_can_ask_for, own.node) }
+  if not own.is_exported { return }
+  // Its answer tells the others that it has ended.
+  if own.gives.type == 0 { c.stop(.function_that_another_world_can_ask_for, own.node) }
+  for nth in 0..length(params) {
+    let one = c.part(all, wrap(u32(nth)))
+    let type = c.part(one, 0)
+    if is_asker(&c, type) {
+      let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == 0
+      if nth != who or not is_whole { c.stop(.askers_from_0_up, one) }
+    } else {
+      given(&c, params[nth].type.type, one)
+    }
+  }
+  if not c.goes_on() { return }
+  let gives = own.gives.type
+  if not crosses(&c, if Optionals.is_one(&c, gives) then Optionals.inner(&c, gives).type else gives) {
+    TellTypes.crossing(&c, own.node)
+  }
+  own.asker = if who == nowhere then 0 else wrap(who + 1)
+}
+
+// What the script [nth] is for those who ask for it.
+positional fn as_function(c: &Checking.Checking, nth: u32) -> Checking.Function {
+  let own = c.scripts.get(nth) else Checking.Script()
+  return Checking.Function(
+    name = own.name,
+    node = own.node,
+    params = own.takes,
+    gives = own.gives,
+    outside = "",
+    asker = own.asker,
+    waits = true,
+  )
+}
+
+/// Whether [node] names a script that a world can ask for.
+export positional fn is_script(c: &Checking.Checking, node: u32) -> bool {
+  let what = c.meant(node)
+  if what.means == .later { return what.hides == .script }
+  return what.means == .script or (what.means == .field and is_own_script(&c, node))
+}
+
+positional fn is_own_script(c: &Checking.Checking, node: u32) -> bool {
+  let nth = Scripts.numbered(&c, c.word(node, 0))
+  return nth != nowhere and (c.scripts.get(nth) else Checking.Script()).is_exported
+}
+
+// Stops if a question cannot say a value of [type], which the parameter [node] has.
+positional fn given(c: &Checking.Checking, type: u32, node: u32) {
+  if crosses(&c, type) { return }
+  // It says nobody in place of a name.
+  if c.row(type).traits & .kept == .kept { c.stop(.populations, node) } else { TellTypes.crossing(&c, node) }
+}
+
 // What names a member of a population names nobody in another world.
 positional fn crosses(c: &Checking.Checking, type: u32) -> bool {
   return c.row(type).traits & (.kept | .holds_name) == .kept
@@ -118,14 +183,16 @@ positional fn crosses(c: &Checking.Checking, type: u32) -> bool {
 
 // ---- What an input holds
 
-/// The type of an input that asks for the function [at] of the module [home], or of this one if that is empty.
-export positional fn record(c: &Checking.Checking, at: u32, home: [u8], name: [u8]) -> u32 {
-  let to = c.functions.get(at) else { return 0 }
+// The type of an input that asks for the function [to] of the module [home], or of this one if that is empty.
+positional fn record(c: &Checking.Checking, to: Checking.Function, home: [u8], name: [u8]) -> u32 {
   let types = &c.types[0] else { return 0 }
   let params = c.params_of(to.params)
-  let given: &[Types.Part] = c.kept.zeros(length(params) - min(length(params), 2))
+  // The state goes before the rest, and a script lies in it.
+  let first: u64 = if to.waits then 0 else 1
+  let others = first + (if to.asker == 0 then 0 else 1)
+  let given: &[Types.Part] = c.kept.zeros(length(params) - min(length(params), others))
   var next: u64 = 0
-  for nth in 1..max(1, length(params)) {
+  for nth in first..max(first, length(params)) {
     if nth + 1 == to.asker { continue }
     given[next] = Types.Part(name = c.run(c.names.text(params[nth].name)), type = params[nth].type.type) else { break }
     wrap(next += 1)
@@ -167,16 +234,22 @@ export positional fn record(c: &Checking.Checking, at: u32, home: [u8], name: [u
 export positional fn named(c: &Checking.Checking, node: u32) -> u32 {
   let what = c.meant(node)
   if what.means == .later { c.stop(what.why, node) }
-  if what.means != .function or not c.goes_on() { return 0 }
+  if not c.goes_on() { return 0 }
+  if what.means == .field and is_own_script(&c, node) {
+    let nth = Scripts.numbered(&c, c.word(node, 0))
+    if (c.scripts.get(nth) else Checking.Script()).type == 0 { c.stop(.functions_that_stopped, node) }
+    return if c.goes_on() then record(&c, as_function(&c, nth), "", c.word(node, 0)) else 0
+  }
+  if what.means != .function and what.means != .script { return 0 }
   let to = c.functions.get(what.at) else { return 0 }
   if to.is_unsaid { c.stop(.functions_that_stopped, node) }
-  if to.asker == 0 { TellTypes.question(&c, node) }
+  if to.asker == 0 and not to.waits { TellTypes.question(&c, node) }
   if not c.goes_on() { return 0 }
   let text = c.names.text(to.name)
   var point = length(text)
   for k in 0..length(text) { if text[k] == '.' { point = k } }
-  if point == length(text) { return record(&c, what.at, "", text) }
-  return record(&c, what.at, text[0..point], text[point + 1..])
+  if point == length(text) { return record(&c, to, "", text) }
+  return record(&c, to, text[0..point], text[point + 1..])
 }
 
 /// The type of the input [one] if it asks for a function, or 0. The function that asks gets its row.
@@ -218,19 +291,25 @@ export positional fn enter(c: &Checking.Checking, count: u32) {
   for k in 0..count {
     let row = &c.functions.items[k] else { break }
     if not row.is_unwritten or row.answers == nowhere { continue }
-    let to = c.functions.get(row.answers) else { continue }
-    if to.is_unsaid or to.asker == 0 { continue }
+    let script = Scripts.run_by(&c, row.answers)
+    let own = c.functions.get(row.answers) else { continue }
+    let to = if script == nowhere then own else as_function(&c, script)
+    if own.is_unsaid or (to.asker == 0 and script == nowhere) { continue }
+    // Without its field nothing is known of a script.
+    if script != nowhere and (c.scripts.get(script) else Checking.Script()).type == 0 { continue }
     let name = c.names.text(to.name)
     row.name = Handed.joined(&c, name, "'asked", "")
-    row.asks = record(&c, row.answers, "", name)
+    row.asks = record(&c, to, "", name)
     if not c.goes_on() {
       let _ = c.is_done(to.name, false)
       continue
     }
     let params = c.params_of(to.params)
-    let own = (params[0] else Checking.Param()).type
+    let state = c.entered(Types.Type(form = .reference, of = c.state))
+    let first = if script == nowhere then (params[0] else Checking.Param()).type else Records.said(&c, state)
+    if script != nowhere { row.gives = Records.said(&c, c.plain(.bool)) }
     row.params.at = c.params.count
-    c.kept.push(&c.params, Checking.Param(name = c.name("own"), type = own))
+    c.kept.push(&c.params, Checking.Param(name = c.name("own"), type = first))
     c.kept.push(&c.params, Checking.Param(name = c.name("question"), type = Records.said(&c, c.plain(.ptr))))
     c.kept.push(&c.params, Checking.Param(name = c.name("answer"), type = Records.said(&c, c.plain(.ptr))))
     c.kept.push(&c.params, Checking.Param(name = c.name(word), type = Records.said(&c, c.plain(.u32))))
@@ -244,7 +323,14 @@ export positional fn enter(c: &Checking.Checking, count: u32) {
 /// Writes the code of the function [at], whose parameters are the [Checking.Checking.args].
 export positional fn write(c: &Checking.Checking, at: u32) {
   let own = c.functions.get(at) else { return }
-  if own.answers == nowhere { ask(&c, own) } else { answer(&c, own) }
+  let script = if own.answers == nowhere then nowhere else Scripts.run_by(&c, own.answers)
+  if own.answers == nowhere {
+    ask(&c, own)
+  } else if script == nowhere {
+    answer(&c, own)
+  } else {
+    run(&c, own, script)
+  }
 }
 
 positional fn pointed(c: &Checking.Checking, value: u32, bytes: u32, type: u32) -> Checking.Found {
@@ -280,6 +366,57 @@ positional fn ask(c: &Checking.Checking, own: Checking.Function) {
   d.end(0, Pir.Step(op = .leave), [made])
 }
 
+// What the question at the address [asked] says for the parameter [name] of a function that the record [type] asks for.
+positional fn said(c: &Checking.Checking, type: u32, asked: u32, name: u32) -> Checking.Found {
+  let held = Records.member(&c, type, "question") else Records.Member()
+  let some = Payloads.some(&c, held.type.type).type
+  let place = Places.member(&c, pointed(&c, asked, c.row(held.type.type).room, some), c.names.text(name))
+  return Places.read(&c, place, c.draft.here())
+}
+
+// Starts the script [nth] with a question. Without one it writes the answer that there is, and gives whether the script
+// still runs.
+positional fn run(c: &Checking.Checking, own: Checking.Function, nth: u32) {
+  let d = &c.draft
+  let script = c.scripts.get(nth) else { return }
+  let state = pointed(&c, c.args.get(0) else nowhere, 0, c.state)
+  let there = Places.member(&c, state, c.names.text(script.name))
+  let asked = c.args.get(1) else nowhere
+  let is_there = Operators.Made(op = .unequal, range = Bounds.full(.bool))
+  let whole = Operators.Made(op = .convert, kind = .u64, range = Bounds.full(.u64))
+  let number = Operators.work(&c, whole, c.value(asked, c.plain(.ptr), d.here()), Checking.Found())
+  let starts = Operators.work(&c, is_there, number, c.number(.u64, 0, d.here()))
+  let was = d.open()
+  let params = c.params_of(script.takes)
+  // Reading one of them puts what it is made of among the parts, so all are read before the first is one.
+  let first = c.given.count
+  for k in 0..length(params) {
+    let who = c.args.get(3) else nowhere
+    let is_who = k + 1 == script.asker
+    let one = if is_who then c.value(who, params[k].type.type, d.here()) else said(&c, own.asks, asked, params[k].name)
+    c.kept.push(&c.given, one)
+  }
+  let from = c.parts.count
+  for k in first..max(first, c.given.count) { Records.add(&c, c.given.get(k) else Checking.Found()) }
+  c.given.count = min(c.given.count, first)
+  let begins = Scripts.place_of(&c, there, Scripts.begins).type
+  let held = if length(params) == 0 then Checking.Found() else Records.made(&c, begins, from)
+  Scripts.set(&c, there, true, held)
+  let yes = d.constant(.bool, 1, c.labels.c)
+  let begun = d.shut(was)
+  let _ = d.open()
+  let last = Places.member(&c, there, Scripts.answer)
+  Places.write(&c, pointed(&c, c.args.get(2) else nowhere, 0, last.type), Places.read(&c, last, d.here()))
+  let runs = Scripts.is_running(&c, there)
+  let told = d.shut(was)
+  if not c.goes_on() { return }
+  d.end(begun, Pir.Step(op = .yield), [yes])
+  d.end(told, Pir.Step(op = .yield), [runs.value])
+  let made = d.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.r)
+  let _ = d.branch(starts.value, begun, told, [made], .learnt)
+  d.end(0, Pir.Step(op = .leave), [made])
+}
+
 // Calls the function with what the question says, and writes its answer.
 positional fn answer(c: &Checking.Checking, own: Checking.Function) {
   let d = &c.draft
@@ -299,10 +436,7 @@ positional fn answer(c: &Checking.Checking, own: Checking.Function) {
       let _ = Records.values(&c, c.value(who, params[nth].type.type, d.here()), true)
       continue
     }
-    let held = Records.member(&c, own.asks, "question") else Records.Member()
-    let some = Payloads.some(&c, held.type.type).type
-    let place = Places.member(&c, pointed(&c, asked, c.row(held.type.type).room, some), c.names.text(params[nth].name))
-    let _ = Records.values(&c, Places.read(&c, place, d.here()), true)
+    let _ = Records.values(&c, said(&c, own.asks, asked, params[nth].name), true)
   }
   let found = Handed.call(&c, own.answers, from, 0, nowhere, Pir.Span(), own.node)
   if to.gives.type != 0 and c.goes_on() {

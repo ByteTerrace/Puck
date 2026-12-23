@@ -10,6 +10,7 @@ import Checking
 import Expressions
 import Kinds
 import Pir
+import TellResults
 import Rounds
 
 const nowhere: u32 = Pir.nowhere
@@ -81,7 +82,7 @@ export positional fn state_total(c: &Checking.Checking, at: u32, node: u32) {
   let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
   let is_number = (found.gives == .whole or found.gives == .number) and not found.kind.is_fixed()
   if not is_number or not found.range.is_one() or not found.range.within(Bounds.between(1, greatest(u32))) {
-    c.stop(.bound_of_1_to_4294967295, node)
+    TellResults.count(&c, c.first(node), greatest(u32), true)
   }
   own.total = clamp(u32(clamp(found.range.high, 0, greatest(u32))))
 }

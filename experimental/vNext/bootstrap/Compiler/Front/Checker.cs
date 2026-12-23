@@ -134,7 +134,7 @@ public sealed partial class Checker {
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
         input.Nodes.Count > 0 && input.Nodes[0] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && !Language.Contains(name)
-            && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.Function && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
+            && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.Function or SyntaxKind.Script && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
@@ -401,6 +401,13 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Gives the inputs that ask for a function of this module, or for a script of it, their types.</summary>
+    void Ask(bool forScripts) {
+        foreach (var (i, type) in askingOwn.Where(a => scripts.ContainsKey((a.Item2 is { Kind: SyntaxKind.ArrayType, Nodes: [var each, ..] } ? each : a.Item2).Text) == forScripts)) {
+            module.Inputs[i] = new Variable(module.Inputs[i].Name, AsksFor(type) ?? Ty.Unknown, VariableKind.Input, module.Inputs[i].Span, i);
+        }
+    }
+
     void Module() {
         var items = module.Syntax.Nodes;
         // Register names before resolving definitions so forward references work and cycles can be diagnosed.
@@ -428,9 +435,7 @@ public sealed partial class Checker {
         foreach (var i in items) {
             Declaration(i);
         }
-        foreach (var (i, type) in askingOwn) {
-            module.Inputs[i] = new Variable(module.Inputs[i].Name, AsksFor(type) ?? Ty.Unknown, VariableKind.Input, module.Inputs[i].Span, i);
-        }
+        Ask(false);
         foreach (var name in module.Declarations.Keys) {
             if (AnyOf(module.Declarations[name]) is { Count: > 0 } any) {
                 if (OpenStruct(name, module.Declarations[name], any) is Ty.Record open) module.Structs[name] = open;
@@ -470,6 +475,7 @@ public sealed partial class Checker {
             module.Numbers.Add((rate, new UInt128[] { ScriptSymbol.UsualRate }));
         }
         State(items);
+        Ask(true);  // What a script takes and returns is known with the state.
         meanings.Clear();  // A constant call can ask for them before the state and its inputs are read.
         foreach (var g in generics.Values) {
             Checked(g);

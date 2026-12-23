@@ -797,8 +797,7 @@ export positional fn maximum(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T048, "The declared limit is the largest number of members\nhelp: Include it with `..=`.")
 }
 
-export positional fn loop_member(c: &Checking.Checking, node: u32, record: bool) {
-  if record { c.stop(.place_that_can_be_written, node) return }
+export positional fn loop_member(c: &Checking.Checking, node: u32) {
   stop(
     &c,
     node,

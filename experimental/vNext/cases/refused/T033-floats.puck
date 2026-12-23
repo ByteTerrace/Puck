@@ -1,0 +1,15 @@
+/// The second function of a name, which is for the numbers of shaders, takes what the first one takes.
+module OtherNames
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+
+// says T033 placeholder
+fn half(y: float32) -> float32 { return y * 0.5 }
+
+/// The same for one over types that are chosen.
+module OtherNamesOfLanes
+
+fn first(v: TxN) -> T where T in fixed64, unit64, N in 2..=3 { return v.x }
+
+// says T033 placeholder
+fn first(of: float32xN) -> float32 where N in 2..=3 { return of.x }
