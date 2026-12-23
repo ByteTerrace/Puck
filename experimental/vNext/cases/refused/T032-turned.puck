@@ -1,0 +1,46 @@
+/// An `else` in the condition of a loop has something to do only where no turn leaves what makes it needless. Here each
+/// halves a number that begins below the end.
+module Halved
+
+fn last(b: [u8]) -> u64 {
+  var n = length(b)
+  // says T032 suggestion
+  while n > 0 and (b[n - 1] else 0) == 0 bound 64 { n = n / 2 }
+  return n
+}
+
+/// This one is told so.
+module Counted
+
+fn first(b: [u8]) -> u64 {
+  var n: u64 = 0
+  // says T032 suggestion
+  while n < length(b) and (b[n] else 1) == 0 bound 64 { n += 1 }
+  return n
+}
+
+/// The body may not have one for what the condition says.
+module Inside
+
+fn last(b: [u8]) -> u64 {
+  var n = length(b)
+  while n > 0 and b[n - 1] == 0 bound greatest(u32) {
+    n -= 1
+    // says T032 suggestion
+    if (b[n] else 1) == 0 { return n }
+  }
+  return n
+}
+
+/// What makes an `else` of the condition needful does so in the body too.
+module Unknown
+
+fn last(b: [u8]) -> u64 {
+  var n = length(b)
+  while n > 0 and (b[n - 1] else 0) == 0 bound greatest(u32) {
+    n -= 1
+    // says R011 placeholder
+    if b[n] == 1 { return n }
+  }
+  return n
+}

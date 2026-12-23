@@ -1764,7 +1764,8 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
     let type = c.entered(Types.Type(form = .special, name = c.run("unknown")))
     for k in 0..names {
       let word = if assigned then c.word(c.target(node), 0)
-          else if split_names then c.word(all, wrap(2 * k + 1)) else c.word(node, 1)
+          else if split_names then c.word(all, wrap(2 * k + 1))
+          else c.word(node, 1)
       let name = c.name(word)
       let local = Checking.Local(label = name, type = type)
       if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
@@ -3312,7 +3313,10 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   }
   if l.asks != nowhere {
     let from = c.draft.here()
-    Expressions.learn(&c, Operators.held(&c, Expressions.condition(&c, l.asks)), true)
+    let asked = Operators.held(&c, Expressions.condition(&c, l.asks))
+    // Where a pair leaves an `else` in it nothing to do, the turn has to do without what it says: a pair that stands all
+    // the same makes the `else` wrong, and one that falls gives it something to do.
+    if not c.turn.is_sure { Expressions.learn(&c, asked, true) }
     Counts.cut(&c, from)
     if how != .gains and l.is_limited() { Turns.reach(&c, &l, l.limit - 1) }
   } else {

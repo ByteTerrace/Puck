@@ -45,8 +45,11 @@ export positional fn declared(c: &Checking.Checking, own: Checking.Struct) -> u3
     if any(for x in used where x.name == one.name or x.number == one.number)
         or any(for x in left where x.number == one.number) {
       let same_name = any(for x in used where x.name == one.name)
-      if same_name or is_gone or not counts { TellDeclared.duplicate_variant(&c, own.node, part, same_name) }
-      else { TellTypes.duplicate(&c, part) }
+      if same_name or is_gone or not counts {
+        TellDeclared.duplicate_variant(&c, own.node, part, same_name)
+      } else {
+        TellTypes.duplicate(&c, part)
+      }
     }
     if is_gone { place(&c, &gone, retired, one) } else { place(&c, &all, count, one) }
     if is_gone { wrap(retired += 1) } else { wrap(count += 1) }
