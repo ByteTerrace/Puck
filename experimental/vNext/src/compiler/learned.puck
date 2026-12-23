@@ -584,6 +584,15 @@ export positional fn together(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> B
     let fact = l.facts.get(k) else { break }
     all = all.meet(l.of_both(&d, x, y, fact.low)).meet(l.of_both(&d, x, y, fact.high))
   }
+  return all.meet(l.narrowed(&d, a, b))
+}
+
+/// The same by what a condition says of the numbers of such a sum alone: behind `n + k <= 8`, `n + k` is that again.
+export positional fn narrowed(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> Bounds.Range {
+  let x = term(&d, a)
+  let y = term(&d, b)
+  var all = Bounds.any
+  if x.of == nowhere or y.of == nowhere { return all }
   for k in 0..l.changed.count {
     let was = l.changed.get(k) else { break }
     all = all.meet(l.of_both(&d, x, y, was.value))

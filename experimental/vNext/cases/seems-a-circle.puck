@@ -1,0 +1,17 @@
+// A function that calls another one of its own name, of a module that it uses, does not call itself.
+module SeemsACircle
+import Reader
+
+struct Box { n: u32 = 0 }
+fn open(own: &Box, text: [u8]) -> u32 {
+  let r = stack(Reader.Cursor)
+  r.open(text)
+  own.n = wrap(own.n + r.byte())
+  return own.n
+}
+fn twice(own: &Box, text: [u8]) -> u32 { return wrap(own.open(text = text) + own.open(text = text)) }
+
+example {
+  let b = stack(Box(n = 1))
+  twice(own = &b, text = "a") == 98 + 195
+}

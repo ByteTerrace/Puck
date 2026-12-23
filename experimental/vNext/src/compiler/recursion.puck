@@ -89,7 +89,21 @@ export positional fn state_total(c: &Checking.Checking, at: u32, node: u32) {
 /// Holds each cycle of calls among the first [count] functions to what its functions state, and notes that for the
 /// code.
 export positional fn all(c: &Checking.Checking, count: u32) {
-  for k in 0..c.cycles.count { if c.goes_on() { hold(&c, k + 1, count) } }
+  for k in 0..c.cycles.count {
+    if not c.goes_on() { return }
+    leave(&c, k + 1, count)
+    hold(&c, k + 1, count)
+  }
+}
+
+// Takes the functions out of the cycle [cycle] that only seemed to be in it, by the name of what they call. Where the
+// calls are counted, their code has the counts already.
+positional fn leave(c: &Checking.Checking, cycle: u32, count: u32) {
+  if any(for one in c.functions.used() { one.cycle == cycle and (one.counts or one.total != 0) }) { return }
+  for k in 0..count {
+    let own = &c.functions.items[k] else { return }
+    if own.cycle == cycle and not (Rounds.circle(&c, k, count, cycle)[k] else false) { own.cycle = 0 }
+  }
 }
 
 positional fn at(c: &Checking.Checking, number: u32) -> Checking.Function {
