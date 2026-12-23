@@ -17,8 +17,8 @@ const together: u64 = 64
 const light: u64 = 100000
 // The turns of a loop inside a turn if nothing says how many.
 const unsaid: u64 = 100
-const pointer: Pir.Type = Pir.Type(kind = .ptr)
-const word: Pir.Type = Pir.Type(kind = .u32)
+const pointer: Pir.Type = Pir.single(kind = .ptr)
+const word: Pir.Type = Pir.single(kind = .u32)
 
 /// Splits the loops of [m] that are worth it. [m] leaves nothing open, and its functions are not put into each other
 /// yet. The time is always that of the code for all processors, so that both images of a module have the same functions.
