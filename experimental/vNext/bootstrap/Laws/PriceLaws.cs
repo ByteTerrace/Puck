@@ -83,7 +83,7 @@ public static class MeasuredLaws {
                     stale.Add((p[0], p[timed], now));
                     continue;
                 }
-                var model = Said(blocked.Usual / 1000.0 * core.Gigahertz);
+                var model = Said(blocked.Chained!() / 1000.0 * core.Gigahertz);
                 if (p[said] == "-") {
                     wrong.Add($"{core.Name}: {p[0]} has the code and cases that were timed, and not what the model says of it: write {model} in its row");
                     continue;
@@ -99,7 +99,7 @@ public static class MeasuredLaws {
             foreach (var e in held.OrderByDescending(e => Math.Abs(e.Now / e.Measured - 1))) {
                 Console.WriteLine(System.FormattableString.Invariant($"  {e.Name,-28} measured {e.Measured,8:0.0}  model {e.Now,8:0.00}{(e.Now == e.Then ? "" : $", {Said(e.Then)} when it was timed")}  {100 * (e.Now / e.Measured - 1),+6:+0;-0;0}%"));
             }
-            foreach (var (name, was, now) in stale) Console.WriteLine($"  {name,-28} to be timed again: its code and cases were {was} and are {now}, of which the model says {Said(priced[Wrapper(name)].Usual / 1000.0 * core.Gigahertz)}");
+            foreach (var (name, was, now) in stale) Console.WriteLine($"  {name,-28} to be timed again: its code and cases were {was} and are {now}, of which the model says {Said(priced[Wrapper(name)].Chained!() / 1000.0 * core.Gigahertz)}");
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
