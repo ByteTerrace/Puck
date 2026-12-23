@@ -575,6 +575,7 @@ export struct Checking {
   test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
   result: u32                    /// The local for that, or [nowhere].
+  discarded: u32                 /// The flag a fragment sets to discard, or [nowhere].
   deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
   remains: u32                   /// and the address of how many there can still be.
   fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].

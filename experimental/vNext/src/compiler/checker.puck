@@ -760,6 +760,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if c.kept.full or c.draft.is_full() { c.no_room() }
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
+  if own.stage == .fragment { Passes.discard_if_set(&c) }
   let params = Checking.args_of(&c, 0, end)
   let results = Locals.values_of(&c, c.result)
   for nth in 0..gives.count {
@@ -786,6 +787,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.learned.begin()
   c.function = at
   c.gives = own.gives
+  c.discarded = nowhere
   c.result = nowhere
   c.deeper = nowhere
   c.remains = nowhere

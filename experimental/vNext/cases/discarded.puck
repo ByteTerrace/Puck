@@ -1,0 +1,9 @@
+module masked
+pass mask: graphics(screen, blend = add) {
+  vertex(i: vertex_index) -> (position, id: i32) { ((0, 0, 0, 1), i) }
+  fragment(id: i32) -> color0 {
+    if id == 1 { discard }
+    (1, 1, 0, 1)
+  }
+  draw 3
+}

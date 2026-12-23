@@ -108,7 +108,8 @@ positional fn index(c: &Checking.Checking, node: u32, drawing: &Checking.Graphic
   let name = word(&c, c.first(node))
   if name != "vertex_index" and name != "instance_index" { c.stop(.stage_binding, node) }
   let n = if name == "vertex_index" then drawing.vertices else drawing.instances
-  return Records.said(&c, c.entered(Types.Type(form = .plain, kind = .i32, lanes = 1, low = c.limit(0), high = c.limit(sat(n - 1)))))
+  let last = c.limit(i256(n) - 1)
+  return Records.said(&c, c.entered(Types.Type(form = .plain, kind = .i32, lanes = 1, low = c.limit(0), high = last)))
 }
 
 positional fn passed(c: &Checking.Checking, node: u32) -> Checking.Said {
@@ -127,7 +128,8 @@ positional fn outputs(c: &Checking.Checking, node: u32, position: Checking.Said)
   let parts: &[Types.Part] = c.kept.zeros(sat(c.count(node) - 1))
   if let one = &parts[0] { one = Types.Part(name = c.run("position"), type = position.type) }
   var at = first
-  for nth in 1..max(1, length(parts)) {
+  for nth in 0..length(parts) {
+    if nth == 0 { continue }
     let type = passed(&c, at)
     parts[nth] = Types.Part(name = c.run(c.word(at, 0)), type = type.type)
     at = c.after(node, at)
@@ -184,6 +186,16 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
 
 positional fn location(c: &Checking.Checking, nth: u32) -> Pir.Binding {
   return Pir.Binding(name = c.symbol(c.name("location")), number = nth, numbered = true)
+}
+
+/// A fragment can leave through several nested branches. Discard once, with the flag that reaches the end.
+export positional fn discard_if_set(c: &Checking.Checking) {
+  let flag = c.locals.get(c.discarded) else { return }
+  let was = c.draft.open()
+  let _ = c.draft.code.append(Pir.Step(op = .discard), [], [], c.draft.region)
+  let region = c.draft.shut(was)
+  c.draft.end(region, Pir.Step(op = .yield), [])
+  let _ = c.draft.branch(flag.value, region, nowhere, [], .learnt)
 }
 
 /// Gives the function its stage and bindings, in the order its parameters and results were declared.
