@@ -103,6 +103,7 @@ public static class Program {
                                                   those that spec/kept.txt names, and `kept` lists these. Other files, such as cases/refused, are
                                                   programs of their own: it says what the checker in Puck does with those that C# refuses, and
                                                   fails if it takes one. `misses`, `stops`, `refuses` and `beside` list the programs of each sort.
+                                                  `says` lists cases whose messages or repairs differ from their expectations, with both reports.
                                                   A function that is no valid PIR is WRONG, with what is wrong in it, and fails here and with --run.
                                                   --upper runs its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
         puckc both --run [--upper] [<Module>|<path>]...

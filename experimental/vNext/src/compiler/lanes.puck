@@ -13,6 +13,7 @@ import Numbers
 import Operators
 import Pir
 import Planning
+import TellRanges
 
 const nowhere: u32 = Pir.nowhere
 
@@ -320,7 +321,7 @@ positional fn limited(c: &Checking.Checking, found: Checking.Found, to: u32, nod
   let range = c.range(one)
   if range.within(limits) { return found }
   if not c.fails {
-    if not c.tries { c.stop(.value_within_limits, node) }
+    if not c.tries { TellRanges.fit(&c, node, one.kind, range, limits) }
     return found
   }
   for nth in 0..count(&c, to) {

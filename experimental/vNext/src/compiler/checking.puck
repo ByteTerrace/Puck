@@ -19,6 +19,7 @@ import Names
 import Pir
 import Planning
 import Reasons
+import Telling
 import Types
 
 /// In place of any number: there is none.
@@ -274,7 +275,24 @@ export struct Script {
   node: u32 = 0
   function: u32 = nowhere  /// What goes on with it up to its next `wait`, in [Checking.functions].
   type: u32 = 0            /// What the field is, once the state is known.
+  takes: Pir.Span = Pir.Span()  /// What a start gives it, in [Checking.params],
+  gives: Said = Said()          /// and what it returns.
+  scope: Pir.Span = Pir.Span()  /// The names that it declares, in [Checking.scopes].
+  waits: Pir.Span = Pir.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
 }
+
+/// What a name in a script stands for: a variable that says its type or one that does not, what a start gives, the
+/// counter of a loop, where that ends, or the number of a tick.
+export enum Declares { variable unsaid parameter counter end tick }
+
+/// A name that the node [node] of a script declares in [home], before whose end [end] it can be read.
+export struct Scoped { name: u32 = 0 node: u32 = 0 home: u32 = 0 end: u32 = 0 sort: Declares = .unsaid type: u32 = 0 }
+
+/// A `wait` of a script, and what that keeps there, in [Checking.stays].
+export struct Stand { node: u32 = nowhere kept: Pir.Span = Pir.Span() }
+
+/// One of [Checking.scopes] that is kept, and what the member for it is called.
+export struct Keep { scoped: u32 = nowhere name: u32 = 0 }
 
 /// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
@@ -587,6 +605,9 @@ export struct Home { value: u32 = nowhere type: u32 = 0 at: Found = Found() name
 /// do both.
 export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
 
+/// That the function [by] starts or stops the script [script] by the call [node].
+export struct Set { by: u32 = 0 script: u32 = 0 node: u32 = 0 }
+
 /// That the steps from [step] on were written for the statement [node].
 export struct Site { step: u32 = 0 node: u32 = 0 }
 
@@ -661,9 +682,14 @@ export struct Checking {
   ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
   scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
   scripts_stopped: bool          /// Whether there are others, which the checker cannot do yet.
-  /// Whether the function that is checked goes on with a script, and whether that runs to its end from here.
-  is_script: bool
-  is_last: bool
+  is_script: bool                /// Whether the function that is checked goes on with a script,
+  script: u32                    /// and with which one.
+  reached: &[bool]               /// Which nodes of that are statements that something gets to.
+  scopes: Lists.List(Scoped)
+  rests: Lists.List(Stand)
+  stays: Lists.List(Keep)
+  fields: Lists.List(Types.Part)  /// The members of the types that are being made for scripts.
+  sets: Lists.List(Set)          /// Which function starts or stops which script.
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
@@ -714,6 +740,7 @@ export struct Checking {
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
   test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
+  has_claims: bool               /// Whether the result can have a bound given by a parameter.
   result: u32                    /// The local for that, or [nowhere].
   discarded: u32                 /// The flag a fragment sets to discard, or [nowhere].
   deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
@@ -774,6 +801,8 @@ export struct Checking {
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
+  telling: bool                  /// Only while revisiting a failed item.
+  told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
 }
 
 /// The numbers of the names that the checker gives by itself.
@@ -786,6 +815,35 @@ export struct Labels {
 export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
   if c.why != .none { return }
   c.why = why
+  c.where = at
+}
+
+/// Stops for a fault that has a message. Only the second walk writes it, before the evidence goes away.
+export positional fn fault(c: &Checking, at: u32) -> bool {
+  if not c.goes_on() { return false }
+  c.stop(.fault, at)
+  if c.telling { c.told.begin() }
+  return c.telling
+}
+
+/// Withdraws an attempt. The first walk may try more than one type even in a good program.
+export positional fn retry(c: &Checking) {
+  if c.telling and c.why == .fault { c.told.undo() }
+  c.why = .none
+}
+
+/// Repeats just the failed item. The first walk decides acceptance, even if recovery reaches the end.
+export positional fn retell(c: &Checking) -> u32 {
+  let at = c.where
+  c.why = .none
+  c.telling = true
+  c.told.book.source = c.tree.tokens.source
+  return at
+}
+
+export positional fn told_at(c: &Checking, at: u32) {
+  c.telling = false
+  c.why = .fault
   c.where = at
 }
 

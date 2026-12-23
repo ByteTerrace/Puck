@@ -91,6 +91,7 @@ import Scripts
 import Sketches
 import Statements
 import Structs
+import Supplies
 import Versions
 import Texts
 import Types
@@ -143,17 +144,20 @@ export fn check(
   c.played = nowhere
   c.chosen = nowhere
   c.span = Checking.Span()
-  of.asks = module(&c, lent)
-  let _ = c.is_done(0, false)
-  let goes_on = c.stops.count == 0
-  of.layout = Sketches.write(&c)
-  let _ = c.is_done(0, false)
-  if goes_on { Faces.write(&c, &of.interface) }
-  if tests and of.asks == "" { examine(&c) }
+  // The book grows on the first message. Its memory belongs to the module even after the draft is gone.
+  let fits = c.told.book.supply.run(from = &c.kept.arena.source, work = () {
+    of.asks = module(&c, lent)
+    let _ = c.is_done(0, false)
+    let goes_on = c.stops.count == 0
+    of.layout = Sketches.write(&c)
+    let _ = c.is_done(0, false)
+    if goes_on { Faces.write(&c, &of.interface) }
+    if tests and of.asks == "" { examine(&c) }
+  })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
   c.where = first.where
-  if c.kept.full or c.draft.is_full() { c.stop(.no_room, 0) }
+  if not fits or c.kept.full or c.draft.is_full() { c.stop(.no_room, 0) }
   c.draft.code.room.arena.close()
   of.why = Reasons.words(c.why)
   of.at = c.tree.tokens.token(c.tree.node(c.where).first).start
@@ -256,6 +260,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   // What holds for all functions together is only known where all are.
   if c.stops.count == 0 {
     if c.goes_on() { Recursion.all(&c, functions) }
+    Scripts.selves(&c)
     if c.goes_on() { Escapes.all(&c) }
     if c.stops.count == 0 and c.goes_on() { effects(&c, functions) }
   }
@@ -342,6 +347,15 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     unwritten(&c, at, &to)
   } else if not one.is_unsaid {
     function(&c, at, &to)
+    if c.why == .fault {
+      c.forget(meanings)
+      c.calls.count = calls
+      let _ = c.functions.set(index = at, item = one)
+      let first = c.retell()
+      function(&c, at, &to)
+      c.told_at(first)
+      let _ = c.functions.set(index = at, item = one)
+    }
   }
   // Its row takes the place that waits for it.
   if let row = c.module.functions.get(count) { let _ = c.module.functions.set(index = at, item = row) }
@@ -540,6 +554,11 @@ positional fn settled(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [
   if c.meaning(own.name).means != .constant { return }
   constant(&c, at)
   if not c.goes_on() and not c.is_unproved() { work_out(&c, at, &w, lent, &to) }
+  if c.why == .fault {
+    let first = c.retell()
+    constant(&c, at)
+    c.told_at(first)
+  }
   let _ = c.is_done(own.name, true)
 }
 
@@ -655,7 +674,8 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
-  if own.makes == .tick {
+  // What a script takes and gives stands in the state.
+  if own.makes == .tick or (own.makes == .nothing and c.kind(own.node) == .Script) {
     own.params.at = c.params.count
     play(&c, own.node)
     own.params.count = sat(c.params.count - own.params.at)
@@ -772,6 +792,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       or is_played(&c, own))
   let body = if is_value then own.node else if own.makes != .nothing then nowhere else c.child(own.node, .Block)
   Opens.again(&c, own.opens)
+  c.is_script = c.kind(own.node) == .Script and own.makes == .nothing
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
   for param in c.params_of(own.params) {
@@ -802,7 +823,6 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let end = c.args.count
   c.played = nowhere
   c.plays = false
-  c.is_script = c.kind(own.node) == .Script and own.makes == .nothing
   var next_at: u32 = 0
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
@@ -853,6 +873,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
+  if c.telling { return }
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
   if own.stage == .fragment { Passes.discard_if_set(&c) }
@@ -921,6 +942,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.plans.begin()
   c.function = at
   c.gives = own.gives
+  c.has_claims = own.claims.count != 0
   c.discarded = nowhere
   c.result = nowhere
   c.deeper = nowhere
@@ -991,6 +1013,11 @@ positional fn examine(c: &Checking.Checking) {
     }
     c.test.block = c.child(test.node, .Block)
     if c.goes_on() { function(&c, test.function, &to) }
+    if c.why == .fault {
+      let first = c.retell()
+      function(&c, test.function, &to)
+      c.told_at(first)
+    }
     let own = c.functions.get(test.function) else { break }
     if c.goes_on() and Examples.reaches(&c, test.function) { c.stop(.what_no_test_can_do, test.node) }
     if c.goes_on() and is_whole { Escapes.again(&c, test.function) }
