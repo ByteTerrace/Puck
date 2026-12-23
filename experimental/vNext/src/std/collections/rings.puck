@@ -157,7 +157,7 @@ export fn push(to: &Ring(T), item: T) -> bool where T in any {
 /// holds: that element, or `none` if there was a free place. A ring without any places returns [item] itself. So a sum
 /// over the latest elements, as many as the ring has places, goes on with
 ///
-///     sum = sum + item - (ring.push_latest(item) else 0)
+///     wrap(sum += item - (ring.push_latest(item) else 0))
 export fn push_latest(to: &Ring(T), item: T) -> T? where T in any {
   if to.push(item) { return none }
   let own = to
