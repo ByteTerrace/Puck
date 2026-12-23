@@ -75,4 +75,8 @@ example {
   r.byte() == 99
   r.word() == 0
   r.cut
+  r.open(stack([255u8, 0]))
+  r.byte() == 255 and length(r.rest) == 1
+  r.byte() == 0 and not r.cut
+  r.byte() == 0 and r.cut
 }

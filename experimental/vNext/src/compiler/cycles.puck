@@ -176,12 +176,17 @@ example {
   let cycle = stack([u32; 4])
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
-  let count = number(text = text, names = names, calls = calls, cycle = cycle, from = &arena.source) else { return }
+  let count = number(text = text, names = names, calls = calls, cycle = cycle, from = &arena.source) else { return false }
   count == 2
   cycle[0] == 1
   cycle[1] == 1
   cycle[2] == 2
   cycle[3] == 0
+
+  // With only the forward edge there are no cycles, even when the output still holds the old numbers.
+  arena.reset(0)
+  number(text = text, names = names, calls = calls[0..1], cycle = cycle, from = &arena.source) == 0
+  all(for id in cycle { id == 0 })
 
   // A name that stands twice is refused, and so is a source without room.
   arena.reset(0)

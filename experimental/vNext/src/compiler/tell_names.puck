@@ -1467,6 +1467,21 @@ positional fn is_script_struct_name(c: &Checking.Checking, type: u32) -> bool {
   return len >= 7 and text[len - 7..] == "'script"
 }
 
+example {
+  let c = stack(Checking.Checking)
+  let types = stack([Types.Table; 1])
+  c.types = types
+  types[0].runs.items = stack(["", "flash'script", "flash'scripts", "script"])
+  types[0].rows.items = stack([
+    Types.Row(is = Types.Type()),
+    Types.Row(is = Types.Type(form = .record, name = 1)),
+    Types.Row(is = Types.Type(form = .record, name = 2)),
+    Types.Row(is = Types.Type(form = .record, name = 3))
+  ])
+  is_script_struct_name(&c, 1)
+  not is_script_struct_name(&c, 2) and not is_script_struct_name(&c, 3)
+}
+
 /// Tells `N009` when a constant or function directly names a state field or module input.
 export positional fn field_or_input(c: &Checking.Checking, node: u32, what: Checking.Meaning) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
