@@ -31,6 +31,7 @@ export enum Reason: u16 {
   bswap_of_other_values = 17
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
+  call_that_says_which_types_it_means = 418
   call_where_several_things_can_fail = 254
   call_without_blocks_that_takes_the_state = 320
   calls_of_a_function_that_nothing_says = 265
@@ -53,6 +54,7 @@ export enum Reason: u16 {
   compute_result = 384
   condition_behind_the_return_of_a_test = 270
   conditions_of_another_kind = 28
+  constant_that_a_call_can_give = 420
   constant_that_ends_well = 253
   constant_with_its_type = 29
   constant_without_a_loop = 300
@@ -200,6 +202,7 @@ export enum Reason: u16 {
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
   number_that_has_an_opposite = 122
+  number_that_such_a_type_stands_beside = 421
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
   on_gpu = 365
@@ -296,6 +299,7 @@ export enum Reason: u16 {
   type_with_operators = 184
   type_without_views = 185
   types_of_another_kind = 186
+  types_or_lanes_that_a_where_can_list = 419
   types_with_a_name = 187
   use_of_the_open_type = 188
   value = 189
@@ -391,6 +395,7 @@ const rows: [Row] = [
     "not proved: a call by itself where a block changes something",
     true
   ),
+  (.call_that_says_which_types_it_means, "not proved: a call that says which types it means", true),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
@@ -413,6 +418,7 @@ const rows: [Row] = [
   (.compute_result, "not proved: a 32-bit or 64-bit number or vector returned by a kernel", true),
   (.condition_behind_the_return_of_a_test, "not proved: a condition behind the `return` of a test", true),
   (.conditions_of_another_kind, "conditions of another kind", false),
+  (.constant_that_a_call_can_give, "not proved: a constant that a call can give", true),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
   (.constant_without_a_loop, "not proved: a constant without a loop or a `match` in it", true),
@@ -568,6 +574,7 @@ const rows: [Row] = [
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_a_type, "not proved: a number that has a type", true),
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
+  (.number_that_such_a_type_stands_beside, "not proved: a number that such a type stands beside", true),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
   (.on_gpu, "not proved: code a shader can run", true),
@@ -668,6 +675,7 @@ const rows: [Row] = [
   (.type_with_operators, "not proved: a type with operators", true),
   (.type_without_views, "not proved: a type without views", true),
   (.types_of_another_kind, "types of another kind", false),
+  (.types_or_lanes_that_a_where_can_list, "not proved: types or lanes that a `where` can list", true),
   (.types_with_a_name, "types with a name", false),
   (.use_of_the_open_type, "not proved: a parameter or a result of the open type", true),
   (.value, "not proved: a value", true),

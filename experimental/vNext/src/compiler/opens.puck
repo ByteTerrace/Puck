@@ -64,7 +64,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) -> Pir.Span {
 positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
   let group = if c.count(node) == 1 then c.word(c.part(node, 0), 0) else ""
   if group != "any" and group != "zeroed" {
-    c.stop(.chosen_types, node)
+    c.stop(.types_or_lanes_that_a_where_can_list, node)
     return
   }
   let text = c.word(node, 1)

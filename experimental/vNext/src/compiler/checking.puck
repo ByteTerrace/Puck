@@ -1053,6 +1053,11 @@ export positional fn is_unsaid(c: &Checking, name: u32) -> bool {
 positional fn spoken(c: &Checking, node: u32) -> Meaning {
   let own = if c.kind(node) == .Invoke then c.part(node, 0) else node
   let kind = c.kind(own)
+  // `wide(T)(x)` converts to the type that its first call is.
+  if kind == .Invoke {
+    let to = c.number_named(own)
+    return if to == .none then Meaning() else Meaning(means = .kind, at = Kinds.number(to))
+  }
   if kind != .Name and kind != .NamedType { return Meaning() }
   var what = c.called(c.name(c.word(own, 0)))
   // Over a loop only the language has a name, whatever the module calls so.
@@ -1080,6 +1085,28 @@ export positional fn kind_named(c: &Checking, node: u32) -> Kinds.Kind {
   let what = c.spoken(node)
   if what.means != .kind { return .none }
   return Kinds.nth(what.at) else .none
+}
+
+/// Whether [node] looks like `wide(T)`, a type beside another one, where an expression stands.
+export positional fn is_beside(c: &Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name { return false }
+  let all = c.part(node, 1)
+  return Kinds.is_beside(text = c.word(node, 0)) and c.count(all) == 1 and c.tree.own_token(c.part(all, 0)) == none
+}
+
+/// The kind of the type that [node] is where an expression stands: `u32`, `T` or `wide(T)`. For any other it is `none`.
+export positional fn number_named(c: &Checking, node: u32) -> Kinds.Kind {
+  return nested_number(&c, node) else .none
+}
+
+positional fn nested_number(c: &Checking, node: u32) -> Kinds.Kind? depth most_nested bound most_nested {
+  if c.kind(node) == .Name {
+    let what = c.called(c.name(c.word(node, 0)))
+    return if what.means == .kind then Kinds.nth(what.at) else none
+  }
+  if not c.is_beside(node) { return none }
+  let of = nested_number(&c, c.part(c.part(c.part(node, 1), 0), 0)) else { return none }
+  return Kinds.beside(text = c.word(node, 0), of = of)
 }
 
 /// Has the names of the language stand for what it has by them.
