@@ -7,15 +7,23 @@ import Defaults
 import Drafts
 import Faces
 import LayoutWriter
+import Lists
 
 /// The descriptor of the state of the module that [c] checked, or nothing if it has none or something stopped.
 export positional fn write(c: &Checking.Checking) -> [u8] {
   if c.state == 0 or not c.goes_on() { return "" }
-  let types = Faces.state(&c)
+  let rows = stack(Lists.List(u32))
+  let types = Faces.state(&c, &rows)
   let image = Defaults.image(&c)
   if not c.goes_on() { return "" }
   let d = stack(Drafts.Draft)
   d.begin(&c.kept.arena.source)
+  let starts: &[[u8]] = c.kept.zeros(length(types))
+  for k in 0..length(starts) {
+    let is = c.row(rows.get(k) else 0).is
+    if is.form == .population { starts[k] = Defaults.begun(&c, is.of) }
+  }
+  d.starts = starts
   let _ = d.type(types, clamp(length(types), 1, greatest(u32)) - 1)
   if d.pen.short { c.no_room() }
   if not d.is_whole() { c.stop(.states_of_other_types, 0) }
