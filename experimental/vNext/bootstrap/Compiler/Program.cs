@@ -107,7 +107,9 @@ public static class Program {
                                                   `says` lists cases whose messages or repairs differ from their expectations, with both reports.
                                                   A function that is no valid PIR is WRONG, with what is wrong in it, and fails here and with --run.
                                                   --upper runs its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
-        puckc both --run [--upper] [<Module>|<path>]...
+        puckc both --write <folder> [<path>]...   Save the C# checker’s answers for these sources.
+        puckc both --against <folder> [<path>]... Compare with saved answers. A changed source stops the comparison.
+        puckc both --run [--upper] [--against <folder>] [<Module>|<path>]...
                                                   Run what the checker in Puck makes of these modules, with what the one in C# makes where
                                                   it takes no function: their tests, the worlds under `worlds` against spec/states.txt, those
                                                   of a case against what they hold with the code of C#, and, if nothing is named, the compiler itself. Say of each function that is other what judged it.
@@ -238,6 +240,7 @@ public static class Program {
         var runs = Times.Runs;
         var each = false;
         var say = false;
+        string? write = null;
         var most = 24;
         string? by = null;
         var timed = true;
@@ -299,6 +302,12 @@ public static class Program {
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
                 case "--run" when args[0] == "both": say = true; break;
+                case "--write" or "--against" when args[0] == "both":
+                    if (write is not null || against is not null || i + 1 == args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        throw new IOException("Give one comparison folder after --write or --against.");
+                    if (args[i] == "--write") write = Path.GetFullPath(args[++i]);
+                    else against = Path.GetFullPath(args[++i]);
+                    break;
                 case "--upper" when args[0] is "both" or "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
@@ -421,9 +430,13 @@ public static class Program {
         }
         if (args is ["both", ..]) {
             if (Programs.Home() is not { } at) throw new IOException("both must be run inside a Puck vNext checkout");
+            if (write is not null) {
+                if (say) throw new IOException("Use --run with --against after writing the comparison.");
+                return Both.Write(at, write, paths, Shelf.Of(output), Console.WriteLine) ? 0 : 1;
+            }
+            var reference = Both.From(at, against, Shelf.Of(output));
             if (Front.From is not null) {
                 if (upper) Console.WriteLine("this runs the checker's code for the upper target (Zen 4)");
-                var reference = Both.From(Shelf.Of(output));
                 return (say ? Both.Run(at, paths, reference, Console.WriteLine) : Both.Say(at, paths, reference, Console.WriteLine)) ? 0 : 1;
             }
             if (upper && !X64.Tier.UpperRuns) {
@@ -441,7 +454,7 @@ public static class Program {
                     Console.Error.WriteLine($"puckc: there is no checker to run: {e.Message}");
                     return 1;
                 }
-                if (!Both.Ready(at, paths, kept, Console.WriteLine)) return 1;
+                if (against is null && !Both.Ready(at, paths, kept, Console.WriteLine)) return 1;
                 var start = MachineTrials.Itself(typeof(Program).Assembly.Location, args);
                 start.CreateNoWindow = false;
                 start.Environment[OnTrial] = trial;

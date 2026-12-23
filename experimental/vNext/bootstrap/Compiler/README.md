@@ -14,6 +14,26 @@ Add new front-end exports to the seed before [C#](Front/Front.cs) calls them.
 functions where the Puck checker supplies no compatible replacement. A
 passing run alone cannot establish which checker supplied a function.
 
+Keep a build that still has the C# checker. Use it to write the answers
+for the sources you are about to compare. Writing uses that build's parser
+and does not run the checker in those sources. For example, run
+
+```
+puckc both --write out/original cases/arms.puck
+puckc both --against out/original cases/arms.puck
+puckc both --run --against out/original cases/arms.puck
+```
+
+Use the current build for the last two commands. With no paths the commands
+cover the compiler and its imports. Give each collection its own folder.
+If a source or import changes, write the answers again. `sources.txt`
+lists the source digests, declarations and refusals for each program.
+Each module has a product with its interface and state layout, unoptimized
+PIR with statement locations, and an interface for the signatures the
+test runner needs. Test bodies can require extra versions of a function
+and have their own PIR. Times go to standard error so the comparison on
+standard output can be checked as text.
+
 On refused programs, [`puckc both cases/refused says`](Products/Refusals.cs)
 compares the messages and edits from Puck with the cases. The scanner,
 parser, world declarations and checker use [Said.Book](../../src/compiler/said.puck).

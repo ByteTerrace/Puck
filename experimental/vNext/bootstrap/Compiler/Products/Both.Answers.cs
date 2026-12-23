@@ -27,6 +27,7 @@ static partial class Both {
     }
 
     internal static Answers From(Shelf shelf) => new Current(shelf);
+    internal static Answers From(string home, string? folder, Shelf shelf) => folder is null ? From(shelf) : new Saved(home, folder);
 
     /// <summary>The only questions about the reference checker. Each standalone file has its own module namespace.</summary>
     internal abstract class Answers {
