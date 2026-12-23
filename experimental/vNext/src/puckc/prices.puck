@@ -40,7 +40,8 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   if is_upper and not weaves {
-    return Workspace.refuse(first = "--upper requires --weave or ask --code (puckc prices targets Zen 2).", second = "", third = "")
+    let _ = Workspace.refuse(first = "--upper requires --weave or ask --code (puckc prices targets Zen 2).", second = "", third = "")
+    return 2
   }
   if (named.count > 0 and not weaves) or (keeps and weaves) { return Usage.tell("prices") }
   let home = Workspace.home(&m)

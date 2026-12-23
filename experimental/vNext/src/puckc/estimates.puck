@@ -237,10 +237,92 @@ positional fn ask_worlds(
   b.close()
 }
 
+// The instructions of a longer function are not shown in the reference: with the statements that they were made of they
+// would be longer than a screen.
+const screen: u32 = 40
+
 /// Puts the machine code of that function, folded in a page of the reference, behind [p]. It has nothing for one that
 /// calls others.
-// STAND-IN: cost
-export positional fn folded(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) { }
+export positional fn folded(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) {
+  let symbol = Codes.function(&s, part, name) else { return }
+  let b = stack(Priced.Bench)
+  let roots = stack([u32; 1])
+  roots[0] = symbol
+  if b.open(&s.by, false) and b.make(&s.by, &s.merge.to, roots, false) { say_folded(&p, &s, &b, part, symbol) }
+  b.close()
+}
+
+positional fn say_folded(p: &Excerpts.Page, s: &Sessions.Session, b: &Priced.Bench, part: u32, symbol: u32) {
+  let place = b.place(symbol) else { return }
+  let placed = b.linked.functions.get(place) else { return }
+  let steps = stack(Lists.List(Instructions.Step))
+  steps_of(&s, &b, placed, &steps)
+  if steps.count > screen or any(for i in steps.used() { i.is_call() }) { return }
+  let function = Pir.text(of = &s.merge.to, symbol = symbol)
+  let bytes = length(placed.piece.bytes)
+  let time = b.counted(symbol, false, 0)
+  let core = &b.core
+  p.write("<details>\n<summary>Machine code on Zen 2")
+  let own = plain(function)
+  if length(own) < length(function) {
+    p.write(", for `")
+    p.write(function[length(own) + 1..])
+    p.write("`")
+  }
+  p.write(": ")
+  p.write_number(steps.count)
+  p.write(if steps.count == 1 then " instruction, " else " instructions, ")
+  p.write_number(bytes)
+  p.write(if bytes == 1 then " byte, " else " bytes, ")
+  write_ratio(&p, u128(time) * core.cycles, core.picoseconds, 1)
+  p.write(" cycles</summary>\n\n```asm\n")
+  let spent = stack(Lists.List(Priced.Spent))
+  b.spent(&s, symbol, &spent)
+  let from = s.sources.get((s.parts.get(Codes.home_of(&s, part, function)) else Sessions.Part()).source) else Sessions.Source()
+  let constants = stack(Lists.List(Codes.Constant))
+  Codes.constants(&s, part, own, &constants)
+  var now = nowhere
+  for i in steps.used() {
+    let byte = statement_at(&s, placed, i.at)
+    if byte != nowhere and byte != now {
+      p.write(if now == nowhere then "; " else "\n; ")
+      now = byte
+      write_statement(&p, from.text, byte)
+      var cycles: u64 = 0
+      for x in spent.used() { if x.byte == byte { cycles = x.cycles } }
+      if cycles >= 13 {
+        p.write("  (")
+        write_cycles(&p, cycles)
+        p.write(" cycles)")
+      }
+      p.write("\n")
+    }
+    Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s, i), constants.used())
+  }
+  p.write("```\n\n</details>\n")
+}
+
+// The instructions of the function at [placed].
+positional fn steps_of(s: &Sessions.Session, b: &Priced.Bench, placed: Linker.Placed, to: &Lists.List(Instructions.Step)) {
+  let code = b.linked.text.used()
+  let end = u64(placed.offset) + length(placed.piece.bytes)
+  var at = placed.offset
+  while at < end bound nowhere {
+    let step = Instructions.read(code, at) else { return }
+    s.room.push(&to, step)
+    at = step.next
+  }
+}
+
+// The byte of the statement that begins with the instruction at [at], or [nowhere] if none does.
+positional fn statement_at(s: &Sessions.Session, placed: Linker.Placed, at: u32) -> u32 {
+  for one in placed.piece.told {
+    if one.mark != .begin or u64(one.at) + placed.offset != at { continue }
+    let byte = Priced.byte_of(&s, wrap(u32(one.number)), true)
+    if byte != 0 { return byte }
+  }
+  return nowhere
+}
 
 /// `puckc ask <Module.function> --code [--upper]`: the machine code of a function beside its source.
 export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) -> u32 {
@@ -253,7 +335,6 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   Workspace.open_library(&m, &library)
   let paths = stack(Lists.List(Shell.Path))
   m.room.push_all(&paths, words[1..] else [])
-  let of_library = paths.count == 0
   for one in library.volumes.used() { if one.name == module { m.room.push(&paths, Shell.Path(text = one.path)) } }
   if module == "" or paths.count == 0 {
     return Workspace.refuse(first = "no module found in `", second = asked, third = "`. Specify `Module.function`, for example `Bits.spread2` or `Integers.align_up'u64`, and the paths of a program for a function of its own.")
@@ -290,7 +371,6 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   if not b.open(&m.system, upper) or not b.make(&m.system, &s.merge.to, roots, false) {
     return Workspace.refuse(first = b.trouble(), second = "", third = "")
   }
-  let _ = of_library
   say_listing(&p, &s, &b, &pools, with, part, module, function, again)
   Shell.say(p.text.used())
   b.close()
@@ -312,18 +392,12 @@ positional fn say_listing(
   let place = b.place(symbol) else { return }
   let placed = b.linked.functions.get(place) else { return }
   let bytes = length(placed.piece.bytes)
-  let code = b.linked.text.used()
   let price = b.price(symbol)
   let is_unknown = b.cost.is_unknown
   let spent = stack(Lists.List(Priced.Spent))
   b.spent(&s, symbol, &spent)
   let steps = stack(Lists.List(Instructions.Step))
-  var at = placed.offset
-  while at < u64(placed.offset) + bytes bound nowhere {
-    let step = Instructions.read(code, at) else { break }
-    s.room.push(&steps, step)
-    at = step.next
-  }
+  steps_of(&s, &b, placed, &steps)
   p.write(module)
   p.write(".")
   p.write(function)
@@ -375,13 +449,7 @@ positional fn say_listing(
   }
   var now = nowhere
   for i in steps.used() {
-    var byte = nowhere
-    for one in placed.piece.told {
-      if one.mark == .begin and u64(one.at) + placed.offset == i.at {
-        let there = Priced.byte_of(&s, wrap(u32(one.number)), true)
-        if there != 0 { byte = there }
-      }
-    }
+    let byte = statement_at(&s, placed, i.at)
     if byte == nowhere and now == nowhere {
       now = 0
       p.write("\nentry\n")

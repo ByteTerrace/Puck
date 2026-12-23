@@ -68,6 +68,7 @@ export struct Counts {
   turn: u32
   keeps: bool                      /// Whether [histories] is wanted. Set it before [count_all].
   histories: Lists.List(u64)       /// The address of the [Replays.History] of each world that played.
+  until: u64 = ticks               /// How many ticks the worlds play.
 }
 
 /// The number of rows that the word behind `--most` asks for, or `none`.
@@ -163,8 +164,8 @@ positional fn play(
   Sha256.hash(data = plan.family, out = seed)
   identity.nonce = seed[0..16]
   h.counts = true
-  if not h.open(&s, at, &plan, build.layouts(&plan), &identity, ticks, &m.system) { return h.trouble }
-  let went = h.play_to(ticks)
+  if not h.open(&s, at, &plan, build.layouts(&plan), &identity, c.until, &m.system) { return h.trouble }
+  let went = h.play_to(c.until)
   if went == .on { return "" }
   return if went == .failed then h.fault else h.trouble
 }
@@ -222,7 +223,7 @@ positional fn add_code(c: &Counts, t: &Symbols.Table, s: &Sessions.Session, page
     let item = item_of(&t, own_page, Symbols.written(short))
     if let one = &nodes_of(&c, &t, page.source)[item] {
       one.is_function = true
-      one.calls = sat(one.calls + scaled(calls, ticks))
+      one.calls = sat(one.calls + scaled(calls, c.until))
     }
     let b = stack(Pir.Body)
     if calls == 0 or not Pir.show(of = &m, function = f, to = &b) { continue }
@@ -242,9 +243,9 @@ positional fn add_code(c: &Counts, t: &Symbols.Table, s: &Sessions.Session, page
         if let one = &nodes[origin.mark] {
           // The first step of a statement stands in its region. The others may stand in a branch of it.
           one.is_there = true
-          if one.turn != c.turn { one.runs = sat(one.runs + scaled(often, ticks)) }
+          if one.turn != c.turn { one.runs = sat(one.runs + scaled(often, c.until)) }
           one.turn = c.turn
-          if step.op == .loop { one.turns = sat(one.turns + scaled(seen.part, ticks)) }
+          if step.op == .loop { one.turns = sat(one.turns + scaled(seen.part, c.until)) }
         }
       }
       if step.op == .branch {
@@ -260,7 +261,7 @@ positional fn add_code(c: &Counts, t: &Symbols.Table, s: &Sessions.Session, page
           c.room.push(&whole, '.')
         }
         c.room.push_all(&whole, Symbols.written(called))
-        if let one = &nodes[origin.mark] { add_call(&c, &one, whole.used(), scaled(often, ticks)) }
+        if let one = &nodes[origin.mark] { add_call(&c, &one, whole.used(), scaled(often, c.until)) }
       }
     }
   }
