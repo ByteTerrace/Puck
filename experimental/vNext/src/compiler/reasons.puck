@@ -744,7 +744,7 @@ const rows: [Row] = [
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
     true
-  ),
+  )
 ]
 
 /// The words of [why], or nothing for `none`.
