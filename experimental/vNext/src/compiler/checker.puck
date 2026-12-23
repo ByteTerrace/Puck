@@ -127,6 +127,8 @@ export struct Checked {
   waits: Lists.List(u8)
   /// Script start/stop edges (`from\tscript\n`, empty `from` for tests), written only when requested.
   starts: Lists.List(u8)
+  /// Graphics and compute pass metadata, written only when requested.
+  passes: Lists.List(u8)
   /// The descriptor of its state, or nothing if it has none or something in it stopped.
   layout: [u8]
   /// What stopped the checker. What begins with `not proved` is wrong in the module, or not seen by the checker, and
@@ -147,12 +149,13 @@ export flags Asked: u32 {
   explained = 8
   waits = 16
   starts = 32
+  passes = 64
 }
 
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
 /// constants take, or nothing before somebody knows of these. [asked] chooses optional outputs (`tests`, `signatures`,
-/// `names`, `explained`, `waits`, `starts`). [of] is empty, but for the arena that it lies in, and [tree] and [shown]
+/// `names`, `explained`, `waits`, `starts`, `passes`). [of] is empty, but for the arena that it lies in, and [tree] and [shown]
 /// have to stay for as long as it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
@@ -188,6 +191,7 @@ export fn check(
     if asked & .signatures != .none and goes_on and of.asks == "" { Faces.write_private(&c, &of.signatures) }
     if asked & .waits != .none and goes_on and of.asks == "" { write_waits(&c, &of.waits) }
     if asked & .starts != .none and goes_on and of.asks == "" { write_starts(&c, &of.starts) }
+    if asked & .passes != .none and goes_on and of.asks == "" { write_passes(&c, &of.passes) }
     TellNames.flush_deferred(&c)
   })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
@@ -237,6 +241,81 @@ positional fn write_starts(c: &Checking.Checking, to: &Lists.List(u8)) {
     }
     w.write("\t")
     w.write(c.names.text(script.name))
+    w.write("\n")
+  }
+  let out = w.written() else ""
+  if length(out) > 0 { c.kept.push_all(&to, out) }
+}
+
+// Writes graphics and compute pass metadata (`name\tvertex\tfragment\tclear\tdepth\tblend\tvertices\tinstances\tsize\tfields\n`).
+positional fn write_passes(c: &Checking.Checking, to: &Lists.List(u8)) {
+  if c.graphics.count == 0 { return }
+  var total_fields: u64 = 0
+  for drawing in c.graphics.used() { sat(total_fields += length(drawing.fields)) }
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(sat(128 + sat(256 * u64(c.graphics.count)) + sat(64 * total_fields)))
+  for drawing in c.graphics.used() {
+    let name = c.word(drawing.node, 1)
+    let is_compute = drawing.kernel != nowhere
+    w.write(name)
+    w.write("\t")
+    if is_compute {
+      w.write(c.names.text((c.functions.get(drawing.kernel) else Checking.Function(outside = "")).name))
+    } else {
+      w.write(name)
+      w.write("'vertex")
+    }
+    w.write("\t")
+    if not is_compute {
+      w.write(name)
+      w.write("'fragment")
+    }
+    w.write("\t")
+    if drawing.clear != 0 {
+      let bytes = c.text(drawing.clear)
+      for k in 0..4 {
+        if k > 0 { w.write(",") }
+        let at = u64(k) * 16
+        if let part = bytes[at..at + 4] { w.write_u64(load(u32, part)) } else { w.write_u64(0) }
+      }
+    }
+    w.write("\t")
+    w.write(if drawing.depth then "1" else "0")
+    w.write("\t")
+    w.write_u64(u8(drawing.blend))
+    w.write("\t")
+    w.write_u64(if is_compute then drawing.elements else drawing.vertices)
+    w.write("\t")
+    w.write_u64(if is_compute then drawing.words else drawing.instances)
+    w.write("\t")
+    var size: u32 = 0
+    for one in drawing.fields {
+      if one.read { size = sat(one.offset + c.row(one.type).bytes) }
+    }
+    w.write_u64(size)
+    w.write("\t")
+    var wrote_field = false
+    for one in drawing.fields {
+      if not one.read { continue }
+      if wrote_field { w.write(",") }
+      wrote_field = true
+      if one.owner == 0 {
+        w.write("-1")
+      } else {
+        var input_nth: u32 = 0
+        for k in 0..sat(one.owner - 1) {
+          let inp = c.inputs.get(k) else { break }
+          if not inp.is_number { wrap(input_nth += 1) }
+        }
+        w.write_u64(input_nth)
+      }
+      w.write(":")
+      w.write_u64(one.nth)
+      w.write(":")
+      w.write_u64(one.offset)
+      w.write(":")
+      w.write_u64(c.row(one.type).bytes)
+    }
     w.write("\n")
   }
   let out = w.written() else ""

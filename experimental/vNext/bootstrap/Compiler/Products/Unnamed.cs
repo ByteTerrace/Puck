@@ -138,10 +138,13 @@ sealed class Unnamed {
     }
 
     /// <summary>What the passes of a module say beside their shaders.</summary>
-    IEnumerable<string> Passes(ModuleProduct p) => !p.Pir!.Functions.Any(f => f.Stage != Stage.None) ? [] : p.Symbol!.Passes.Select(x => {
-        var (fields, size) = x.Shown(p.Symbol.State);
-        return $"{string.Join(",", x.Clear ?? [])} {x.Clear is null} {x.Depth} {x.Blend} {x.Placed} {x.Sized} {x.FirstWord} {x.Words} {x.Elements} {x.Draw} {x.Instances} {string.Join(",", fields)} {size} "
-            + string.Join(" ", x.Stages.Select(s => p.Pir.Functions.ToList().FindIndex(f => f.Name == s.Name)));
+    IEnumerable<string> Passes(ModuleProduct p) => !p.Pir!.Functions.Any(f => f.Stage != Stage.None) ? [] : p.Passes.Select(x => {
+        var kernel = p.Pir.Functions.ToList().FindIndex(f => f.Name == $"{x.Name}{Function.Made}kernel");
+        int[] stages = kernel >= 0
+            ? [kernel]
+            : [p.Pir.Functions.ToList().FindIndex(f => f.Name == $"{x.Name}{Function.Made}vertex"),
+               p.Pir.Functions.ToList().FindIndex(f => f.Name == $"{x.Name}{Function.Made}fragment")];
+        return $"{string.Join(",", x.Clear ?? [])} {x.Clear is null} {x.Depth} {x.Blend} {kernel >= 0} {x.Vertices} {x.Instances} {string.Join(",", x.Fields)} {x.Size} {string.Join(" ", stages)}";
     });
 
     /// <summary>The first name that a save would lose if the layout <paramref name="now"/> read it, or null: what is there has its key, or tells it as an old one.</summary>
