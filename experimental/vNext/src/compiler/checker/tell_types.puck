@@ -857,6 +857,26 @@ export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Found 
   return wrong(&c, node, .T026, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0")
 }
 
+/// An optional that holds no struct: no reference shows a single number.
+export positional fn held_number(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T026,
+    "This optional holds no struct, so `&` cannot show what it holds\nhelp: Read the value, and assign the optional whole.\nplaceholder: 0",
+  )
+}
+
+/// An enum with values in it: which of them a reference shows only a `match` knows.
+export positional fn held_variant(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T026,
+    "Which variant lies here is not known, so `&` cannot show what it holds\nhelp: Ask with `match {}`, whose arms get a reference to it.\nplaceholder: 0",
+  )
+}
+
 export positional fn host(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T026, "`Host` is available as a parameter and cannot be stored here\nplaceholder: u32")
 }
@@ -1505,6 +1525,30 @@ export positional fn float_argument(c: &Checking.Checking, value: u32) {
     .T039,
     "This argument could be fixed-point or floating-point\nhelp: Give it a type to choose which function to call.\nplaceholder: float32({})",
   )
+}
+
+/// A table of [count] elements whose value [node] is one value and no list. [size] is where the table says how many it
+/// has, or nothing. A table of rows needs more than brackets around it.
+export positional fn no_list(c: &Checking.Checking, node: u32, size: u32, count: u32, has_rows: bool) {
+  if not c.final_fault(node) { return }
+  let b = &c.told.book
+  if size != Pir.nowhere and count != 1 and not has_rows {
+    let at = Telling.span(&c.tree, size)
+    b.number = count
+    // [elements] says the same behind the brackets, so they bring no new fault.
+    let words = "This table needs {number} {a}, but the list supplies {b}\nplaceholder: 1"
+    b.tell(.T016, at.start, at.end, words, "elements", "1")
+  }
+  let at = Telling.span(&c.tree, node)
+  if has_rows {
+    b.tell(.T016, at.start, at.end, "A table of rows needs a list of them in square brackets", "", "")
+    return
+  }
+  let is_group = c.kind(node) == .Group
+  let edge: u32 = if is_group then 1 else 0
+  b.tell(.T016, at.start, at.end, "A table needs square brackets around its elements", "", "")
+  b.more(at.start, sat(at.start + edge), "\nfix: [")
+  b.more(sat(at.end - edge), at.end, "\nfix: ]")
 }
 
 export positional fn brackets(c: &Checking.Checking, node: u32) {

@@ -697,8 +697,15 @@ export enum Goes: u8 {
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
 export struct Flow { goes: Goes from: u32 = 0 to: u32 = 0 by: u32 = nowhere node: u32 = 0 }
 
-/// That the member at the address [value] is the one that [name] names in the population [at], which is of [type].
-export struct Home { value: u32 = nowhere type: u32 = 0 at: Found = Found() name: Found = Found() }
+/// That the member at the address [value] is the one that [name] names in the population [at], which is of [type]. If
+/// it [is_inside], the address leads to what an optional or an enum of [type] holds instead ([Insides]).
+export struct Home {
+  value: u32 = nowhere
+  type: u32 = 0
+  at: Found = Found()
+  name: Found = Found()
+  is_inside: bool = false
+}
 
 /// That the code took members out of the populations of [type], or added some, or called the function [by], which may
 /// do both.

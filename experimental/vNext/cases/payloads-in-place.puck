@@ -1,0 +1,155 @@
+// References to what an optional or an enum holds, which nothing between the question and the use can change.
+module PayloadsInPlace
+struct Pay { sum: u32 = 0 }
+struct Unit { hp: u32 = 0 pay: Pay? = none }
+struct Spot { x: u32 = 0 }
+enum Goal { idle at(Spot) near(Spot) far(u32) }
+struct Seat { goal: Goal = .idle unit: Unit? = none n: u32 = 0 }
+
+// What is written cannot hold an optional.
+fn plain(v: &[Unit?; 2], w: &[u32; 2]) -> u32 {
+  if let u = &v[0] {
+    w[0] = 3
+    u.hp = w[0]
+    w[1] = u.hp
+    return w[1]
+  }
+  return 9
+}
+
+// Neither does the call reach one, and it is handed the reference itself.
+fn set(u: &Unit, w: &[u32; 2]) {
+  u.hp = 2
+  w[0] = 1
+}
+fn called(v: &[Unit?; 2], w: &[u32; 2]) -> u32 {
+  let u = &v[0] else { return 9 }
+  set(u = &u, w = &w)
+  u.hp = wrap(u.hp + w[0])
+  return u.hp
+}
+
+// The turns write only through it and beside it.
+fn turns(v: &[Unit?; 2], w: &[u32; 2]) -> u32 {
+  if let u = &v[0] {
+    for i in 0..4 {
+      if i == 3 { break }
+      w[i & 1] = i
+      u.hp = wrap(u.hp + i)
+    }
+    while u.hp > 5 bound 9 { u.hp -= 1 }
+    return u.hp
+  }
+  return 9
+}
+
+// Each turn asks anew.
+fn anew(v: &[Unit?; 2]) -> u32 {
+  var sum: u32 = 0
+  for i in 0..2 {
+    if let u = &v[i] {
+      u.hp = i + 5
+      sum = wrap(sum + u.hp)
+    }
+    v[i] = none
+  }
+  return sum
+}
+
+// The branch that writes does not come back.
+fn leaves(v: &[Unit?; 2], x: bool) -> u32 {
+  if let u = &v[0] {
+    if x {
+      v[0] = none
+      return 1
+    }
+    u.hp = 7
+    return u.hp
+  }
+  return 9
+}
+
+// The inner reference ends with its optional, and the outer one goes on.
+fn nested(v: &[Unit?; 2]) -> u32 {
+  if let u = &v[0] {
+    if let p = &u.pay {
+      p.sum = 1
+      u.hp = 2
+      p.sum = wrap(p.sum + u.hp)
+    }
+    let sum = (u.pay else Pay()).sum
+    u.pay = none
+    u.hp = 4
+    return sum
+  }
+  return 9
+}
+
+fn variants(s: &Seat) -> u32 {
+  match &s.goal {
+    at(p) {
+      p.x = 5
+      s.n = p.x
+      return p.x
+    }
+    near(p) { p.x = 7 }
+    far(n) { return n }
+    idle { s.goal = .near(Spot(x = 3)) }
+  }
+  return 0
+}
+
+// The block writes through the reference alone.
+fn run(do: fn(i: u32)) { for i in 0..3 { do(i = i) } }
+fn blocks(v: &[Unit?; 2]) -> u32 {
+  if let u = &v[0] {
+    run(do = (i) { u.hp = i })
+    return u.hp
+  }
+  return 9
+}
+
+// A copy of what it held is a value of its own.
+fn copied(v: &[Unit?; 2]) -> u32 {
+  if let u = v[0] {
+    v[0] = none
+    return u.hp
+  }
+  return 9
+}
+
+example {
+  let v = stack([Unit?; 2])
+  let w = stack([u32; 2])
+  plain(v = &v, w = &w) == 9
+  v[0] = Unit(hp = 1)
+  plain(v = &v, w = &w) == 3
+  called(v = &v, w = &w) == 3
+  turns(v = &v, w = &w) == 5
+  blocks(v = &v) == 2
+  leaves(v = &v, x = false) == 7
+  copied(v = &v) == 7
+  copied(v = &v) == 9
+  v[0] = Unit(pay = Pay(sum = 9))
+  nested(v = &v) == 3
+  (v[0] else Unit()).hp == 4
+  leaves(v = &v, x = true) == 1
+  leaves(v = &v, x = true) == 9
+  v[0] = Unit()
+  v[1] = Unit()
+  anew(v = &v) == 11
+  anew(v = &v) == 0
+}
+
+example {
+  let s = stack(Seat())
+  variants(s = &s) == 0
+  s.goal == .near(Spot(x = 3))
+  variants(s = &s) == 0
+  s.goal == .near(Spot(x = 7))
+  s.goal = .at(Spot())
+  variants(s = &s) == 5
+  s.goal == .at(Spot(x = 5))
+  s.goal = .far(8)
+  variants(s = &s) == 8
+}

@@ -186,6 +186,7 @@ export enum Reason: u16 {
   worlds = 229
   wrap_of_numbers_without_a_type = 232
   wrap_or_sat_of_whole_numbers = 231
+  write_that_a_turn_did_not_say = 3
   versions_that_a_call_can_tell_apart = 439
 }
 
@@ -379,6 +380,7 @@ const rows: [Row] = [
   (.words_of_256_bits, "a number of 256 bits before its words", false),
   (.worked_out_constants, "constants that have to be worked out", false),
   (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
+  (.write_that_a_turn_did_not_say, "a write in a loop or a block to what a reference leads into", false),
   (.worlds, "worlds", false),
   (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false),
   (

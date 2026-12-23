@@ -114,6 +114,9 @@ export struct Held {
   /// Whether this says of no place what it holds, but that the member of a population at the address [value] lives. No
   /// write changes that, only [end_life].
   lives: bool = false
+  /// Whether the address [value] leads into an optional or an enum instead. Then each write ends that life, unless
+  /// whoever writes has said that it cannot reach there ([Learned.is_told]).
+  is_inside: bool = false
 }
 
 export struct Learned {
@@ -142,6 +145,10 @@ export struct Learned {
   names: u32                    /// How many names were given, each of which stands for one place or variable.
   changes: u32                  /// How often something new was known.
   turn: u32                     /// How many questions there were.
+  is_told: bool                 /// Whether what is written now has ended the lives in optionals and enums that it can.
+  outer: u32                    /// The first value that belongs to the turn or the block around this place.
+  /// Whether the life of a value from before that turn or block ended in it, where all such had to end in front of it.
+  is_surprised: bool
 }
 
 /// Forgets everything, for the next function.
@@ -1242,6 +1249,24 @@ export positional fn begin_life(l: &Learned, d: &Draft.Draft, value: u32) {
   d.code.room.push(&l.memory, Held(value = value, name = l.new_name(), lives = true))
 }
 
+/// Knows that the address [value] leads to what an optional or an enum holds right now.
+export positional fn begin_inside(l: &Learned, d: &Draft.Draft, value: u32) {
+  d.code.room.push(&l.memory, Held(value = value, name = l.new_name(), lives = true, is_inside = true))
+}
+
+/// Knows that no more, since something may have been written there.
+export positional fn end_inside(l: &Learned, d: &Draft.Draft, value: u32) {
+  if not l.is_alive(value) { return }
+  if value < l.outer { l.is_surprised = true }
+  l.end_life(&d, value)
+}
+
+// Whether the life that [one] says goes on when something is written.
+positional fn lives_on(l: &Learned, one: Held) -> bool {
+  if one.lives and one.is_inside and not l.is_told and one.value < l.outer { l.is_surprised = true }
+  return one.lives and (l.is_told or not one.is_inside)
+}
+
 /// Whether the member of a population at the address [value] is known to live.
 export positional fn is_alive(l: &Learned, value: u32) -> bool {
   return any(for one in l.seen() { one.lives and one.value == value })
@@ -1304,7 +1329,8 @@ export positional fn wrote(l: &Learned, d: &Draft.Draft, spot: Spot, bytes: u32)
   for k in from..end {
     let one = l.memory.get(k) else { break }
     let is_alone = one.is_alone and (spot.root != l.state or one.spot.root != l.state)
-    let is_left = is_alone or one.lives or l.are_apart(&d, one.spot, one.bytes, spot, bytes)
+    let is_apart = not one.lives and l.are_apart(&d, one.spot, one.bytes, spot, bytes)
+    let is_left = is_alone or is_apart or l.lives_on(one)
     if one.name != 0 and is_left { d.code.room.push(&l.memory, one) }
   }
 }
@@ -1316,7 +1342,7 @@ export positional fn wrote_all(l: &Learned, d: &Draft.Draft) {
   d.code.room.push(&l.memory, Held())
   for k in from..end {
     let one = l.memory.get(k) else { break }
-    let is_left = one.lives or (one.is_alone and one.spot.root != l.state)
+    let is_left = l.lives_on(one) or (one.is_alone and one.spot.root != l.state)
     if one.name != 0 and is_left { d.code.room.push(&l.memory, one) }
   }
 }
