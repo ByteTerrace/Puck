@@ -652,7 +652,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
   if own.makes == .tick {
     own.params.at = c.params.count
-    play(&c, own.node)
+    play(&c, own.node, true)
     own.params.count = sat(c.params.count - own.params.at)
     return
   }
@@ -665,7 +665,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   Versions.again(&c, at)
   own.opens = Opens.declare(&c, own.node)
   own.params.at = c.params.count
-  if is_played(&c, own) { play(&c, own.node) }
+  if is_played(&c, own) { play(&c, own.node, c.kind(own.node) == .Tick) }
   var part = c.first(own.node)
   while part != nowhere and c.goes_on() bound nowhere {
     let kind = c.kind(part)
@@ -732,15 +732,15 @@ positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
   return not own.is_test and is_written and (own.makes == .nothing or own.makes == .tick)
 }
 
-// What the `tick` or `begin` [node] takes: the state, and what the world has besides. The source names neither.
-positional fn play(c: &Checking.Checking, node: u32) {
+// What the `tick` or `begin` [node], or a script, takes: the state, and what the world has besides. The source names
+// neither. Scripts go on in the tick, which hands over what the passes show too.
+positional fn play(c: &Checking.Checking, node: u32, is_tick: bool) {
   let what = c.meaning(c.name("State"))
   if what.means == .later { c.stop(what.why, node) }
   if c.kind(node) != .Begin {
-    // Scripts go on in it, and it hands over what the passes show.
     if c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
-    if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.snapshot_layout, node) }
   }
+  if is_tick and c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.snapshot_layout, node) }
   let bare = Records.said(&c, c.plain(.ptr))
   let lent = Types.Type(form = .reference, of = c.state)
   let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
@@ -771,7 +771,13 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Opens.again(&c, own.opens)
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
-  for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  for param in c.params_of(own.params) {
+    if own.stage == .compute {
+      c.kept.push(&c.args, d.value(Pir.vector(kind = .u32, lanes = 3), Bounds.any, param.name))
+    } else {
+      let _ = Records.fresh(&c, param.type, param.name, true)
+    }
+  }
   if own.is_test {
     c.test.report = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.name("example.report"))
     c.kept.push(&c.args, c.test.report)
@@ -785,6 +791,10 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Rounds.begin(&c)
   c.ticks = nowhere
   if own.is_test { Plays.begin(&c, own.node) }
+  if own.stage != .none {
+    let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
+    if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
+  }
   let end = c.args.count
   c.played = nowhere
   c.plays = false
@@ -812,7 +822,12 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       c.stop(.name_of_its_own, own.node)
       return
     }
-    c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
+    if own.stage == .compute {
+      let id = Shading.element_index(&c, values[0] else nowhere, param.type.limits)
+      c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, [id], false))
+    } else {
+      c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
+    }
     next_at = next
   }
   Claims.begin(&c)

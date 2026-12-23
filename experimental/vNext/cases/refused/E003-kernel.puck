@@ -1,0 +1,5 @@
+module Ink
+pass ink: compute(3) {
+  // says E003 placeholder
+  kernel(i: element_index) -> u32 { ink[i] }
+}

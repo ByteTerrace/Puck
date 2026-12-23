@@ -983,7 +983,13 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   } else {
     if not changes and Expressions.is_sum(&c, last) and defers(&c, last, name) { return }
     if not c.goes_on() { return }
-    found = Expressions.valued(&c, last, Expressions.settling(&c, last))
+    found = Expressions.valued(&c, last, Expressions.binding(&c, last))
+    if found.gives == .sampled {
+      if changes { c.stop(.snapshot_member, last) return }
+      hand_over(&c)
+      if name != c.name("_") { c.mean(name, .sampled, found.value) }
+      return
+    }
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
   if c.goes_on() and found.gives == .nothing { c.stop(.value, node) }
@@ -1949,7 +1955,11 @@ positional fn wait(c: &Checking.Checking, node: u32) {
 positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
   let says = c.part(node, 0)
   if not Scripts.counts_seconds(&c, node) {
-    let ticks = Expressions.fitted(&c, says, Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32)))
+    let ticks = Expressions.fitted(
+      &c,
+      says,
+      Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32)),
+    )
     if c.goes_on() and c.range(ticks).low < 1 { c.stop(.wait_of_at_least_one_tick, says) }
     return Operators.held(&c, Operators.turn(&c, ticks, .u64))
   }
