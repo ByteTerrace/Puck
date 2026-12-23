@@ -1,0 +1,19 @@
+// What a test makes of another module's state begins as that module says, also where a field cannot be zero.
+module Targets
+
+export state { most: u32 in 128..=208 = 130 won: u32 = 7 }
+
+export fn left(own: &State) -> u32 { return own.most - min(own.won, 100) }
+
+module Watchers
+
+input goal: Targets
+state { seen: u32 = 0 }
+tick { seen = goal.left() }
+
+example {
+  let goal = stack(Targets.State)
+  let own = stack(State)
+  tick(own = &own, goal = &goal)
+  own.seen == 123 and goal.most == 130
+}

@@ -853,6 +853,28 @@ export positional fn owner_first(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// What the test gives an input that is the state of a module, of the type [type], is not `&x`. With [yes] only the
+/// sign is missing.
+export positional fn owner_input(c: &Checking.Checking, node: u32, type: u32, yes: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let home = c.text(c.row(type).is.name)
+  if yes {
+    b.tell(.T036, at.start, at.end, "This input needs `&{a}`, but `{}` has no `&`", home, "")
+    b.more(at.start, at.start, "\nplaceholder: &")
+    return
+  }
+  b.tell(
+    .T036,
+    at.start,
+    at.end,
+    "This input needs `&{a}`\nhelp: Declare a local as `stack({a}.State)`, and pass it with `&`.\nplaceholder: 0",
+    home,
+    "",
+  )
+}
+
 export positional fn view_result(c: &Checking.Checking, node: u32) {
   stop(
     &c,
