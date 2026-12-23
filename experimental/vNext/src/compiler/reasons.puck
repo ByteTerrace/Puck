@@ -81,6 +81,7 @@ export enum Reason: u16 {
   far_places = 57
   far_steps = 58
   far_steps_back = 59
+  field_that_every_machine_has_alike = 290
   fixed_point_number = 60
   floats = 61
   floats_and_addresses = 62
@@ -147,6 +148,7 @@ export enum Reason: u16 {
   name_for_each_member = 108
   name_for_each_value_that_a_block_is_given = 246
   name_for_each_workload = 273
+  name_of_at_most_64_bytes = 289
   name_of_its_own = 109
   name_that_can_be_assigned_to = 110
   name_that_the_module_shows = 111
@@ -181,6 +183,7 @@ export enum Reason: u16 {
   part_that_begins_before_it_ends = 138
   parts_up_to_an_element = 139
   place_that_can_be_written = 140
+  populations = 292
   property_before_the_example_that_asks_it = 274
   raw_module_around_an_address = 141
   raw_modules = 142
@@ -189,6 +192,7 @@ export enum Reason: u16 {
   result = 145
   result_at_each_end = 146
   result_that_nobody_takes = 147
+  result_without_views = 286
   roots_of_fixed_point_numbers = 269
   rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
@@ -200,6 +204,8 @@ export enum Reason: u16 {
   something_that_lies_in_memory = 155
   stack_of_begun_values = 156
   stack_of_other_values = 157
+  state_as_the_first_parameter = 285
+  state_behind_an_address = 287
   statements_that_nothing_gets_to = 158
   struct_that_can_be_written = 159
   struct_that_does_not_hold_itself = 160
@@ -240,6 +246,7 @@ export enum Reason: u16 {
   value_for_the_variant_to_hold = 192
   value_of_some_arm = 193
   value_of_the_type_of_its_place = 194
+  value_that_a_field_begins_with = 291
   value_that_can_be_kept = 195
   value_that_fits_its_place = 196
   value_that_has_a_number = 197
@@ -277,6 +284,7 @@ export enum Reason: u16 {
   what_a_struct_says_of_its_members = 264
   what_a_table_holds = 224
   what_no_test_can_do = 276
+  what_scripts_go_on_in = 288
   where_clauses = 225
   where_of_other_sums = 256
   whole_number_as_an_index = 226
@@ -378,6 +386,7 @@ const rows: [Row] = [
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
   (.far_steps_back, "steps back by numbers that an `i64` may not hold", false),
+  (.field_that_every_machine_has_alike, "not proved: a field that every machine has alike", true),
   (.fixed_point_number, "not proved: a fixed-point number", true),
   (.floats, "floating-point numbers", false),
   (.floats_and_addresses, "floating-point numbers and addresses", false),
@@ -444,6 +453,7 @@ const rows: [Row] = [
   (.name_for_each_member, "not proved: a name for each member", true),
   (.name_for_each_value_that_a_block_is_given, "not proved: a name for each value that a block is given", true),
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
+  (.name_of_at_most_64_bytes, "not proved: a name of at most 64 bytes", true),
   (.name_of_its_own, "not proved: a name of its own", true),
   (.name_that_can_be_assigned_to, "not proved: a name that can be assigned to", true),
   (.name_that_the_module_shows, "not proved: a name that the module shows", true),
@@ -478,6 +488,7 @@ const rows: [Row] = [
   (.part_that_begins_before_it_ends, "not proved: a part that begins before it ends", true),
   (.parts_up_to_an_element, "parts up to an element", false),
   (.place_that_can_be_written, "not proved: a place that can be written", true),
+  (.populations, "populations", false),
   (.property_before_the_example_that_asks_it, "not proved: a `property` before the `example` that asks it", true),
   (.raw_module_around_an_address, "not proved: a raw module around an address", true),
   (.raw_modules, "raw modules", false),
@@ -486,6 +497,7 @@ const rows: [Row] = [
   (.result, "not proved: a result", true),
   (.result_at_each_end, "not proved: a result at each end", true),
   (.result_that_nobody_takes, "a result that nobody takes", false),
+  (.result_without_views, "not proved: a result without views", true),
   (.roots_of_fixed_point_numbers, "roots of fixed-point numbers", false),
   (.rounded_number_that_fits, "not proved: a number that fits the type it is rounded in", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
@@ -497,6 +509,8 @@ const rows: [Row] = [
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
   (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
   (.stack_of_other_values, "`stack` of other values", false),
+  (.state_as_the_first_parameter, "not proved: a `&State` as the first parameter", true),
+  (.state_behind_an_address, "not proved: a state behind an address", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
   (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
@@ -537,6 +551,7 @@ const rows: [Row] = [
   (.value_for_the_variant_to_hold, "not proved: a value for the variant to hold", true),
   (.value_of_some_arm, "not proved: a value of some arm", true),
   (.value_of_the_type_of_its_place, "not proved: a value of the type of its place", true),
+  (.value_that_a_field_begins_with, "not proved: a value that a field begins with", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
   (.value_that_fits_its_place, "not proved: a value that fits its place", true),
   (.value_that_has_a_number, "not proved: a value that has a number", true),
@@ -574,6 +589,7 @@ const rows: [Row] = [
   (.what_a_struct_says_of_its_members, "not proved: what a struct says of its members", true),
   (.what_a_table_holds, "what a table holds", false),
   (.what_no_test_can_do, "what no test can do", false),
+  (.what_scripts_go_on_in, "what scripts go on in", false),
   (.where_clauses, "`where`", false),
   (.where_of_other_sums, "`where` of other sums", false),
   (.whole_number_as_an_index, "not proved: a whole number as an index", true),

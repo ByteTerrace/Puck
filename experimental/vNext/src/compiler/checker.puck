@@ -372,6 +372,10 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     }
     return
   }
+  if kind == .State {
+    declare_state(&c, node)
+    return
+  }
   if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
     if let text = unknown(&c, node) { let _ = c.is_done(c.name(text), true) }
@@ -403,6 +407,23 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     } else {
       c.mean(name, .function, c.kept.put(&c.functions, own))
     }
+  }
+}
+
+// Notes the type `State` that the block [node] is, and the names of its fields.
+positional fn declare_state(c: &Checking.Checking, node: u32) {
+  if not is_new(&c, node, "State") { return }
+  let own = Checking.Struct(name = c.name("State"), node = node, is_exported = c.word(node, 0) == "export")
+  c.mean(own.name, .state, c.kept.put(&c.structs, own))
+  var nth: u32 = 0
+  var one = c.first(node)
+  while one != nowhere bound nowhere {
+    if c.kind(one) == .Field {
+      let text = c.word(one, 0)
+      if is_new(&c, one, text) { c.mean(c.name(text), .field, nth) }
+      wrap(nth += 1)
+    }
+    one = c.after(node, one)
   }
 }
 
@@ -565,6 +586,11 @@ positional fn signature(c: &Checking.Checking, at: u32) {
         c.kept.push(&c.params, param)
         Records.shades(&c, at, param.type.type)
         if own.is_exported { Structs.shown(&c, param.type.type, one) }
+        // Another module has the state behind an input, which goes first.
+        let is_first = c.params.count == wrap(own.params.at + 1)
+        if own.is_exported and not is_first and Structs.is_owned(&c, param.type.type) {
+          c.stop(.state_as_the_first_parameter, one)
+        }
         one = c.after(part, one)
       }
     } else if kind == .Depth {
@@ -580,6 +606,11 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       if not Clauses.ended(&c, &own, part) { own.gives = Expressions.given(&c, part) }
       Records.shades(&c, at, own.gives.type)
       if own.is_exported { Structs.shown(&c, own.gives.type, part) }
+      // The state can change while somebody else has the view.
+      let takes_state = any(for param in c.params_of(own.params) { Structs.is_owned(&c, param.type.type) })
+      if own.is_exported and takes_state and Structs.gives_view(&c, own.gives.type) {
+        c.stop(.result_without_views, part)
+      }
     }
     part = c.after(own.node, part)
   }
