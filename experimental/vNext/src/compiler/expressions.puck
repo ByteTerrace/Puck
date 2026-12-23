@@ -2748,7 +2748,7 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   if not c.goes_on() { return Checking.Found() }
   if q.into.gives == .nothing {
     if not one.kind.is_integer() and not one.kind.is_fixed() {
-      return never(&c, .sum_min_and_max_of_other_values, block)
+      return TellTypes.no_sum(&c, block, one)
     }
     Queries.begin(&c, &q, one.kind)
   }

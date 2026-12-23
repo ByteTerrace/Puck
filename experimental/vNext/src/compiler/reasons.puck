@@ -132,7 +132,6 @@ export enum Reason: u16 {
   populations = 292
   populations_without_their_module = 326
   property_before_the_example_that_asks_it = 274
-  queries_that_change_what_they_go_over = 440
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
   result = 145
@@ -154,7 +153,6 @@ export enum Reason: u16 {
   states_of_other_modules_in_tests = 313
   states_of_other_types = 389
   structs_where_numbers_stand = 163
-  sum_min_and_max_of_other_values = 166
   table_of_single_numbers = 167
   test_that_calls_it = 400
   type_for_a_sum_with_else = 171
@@ -204,7 +202,6 @@ export enum Reason: u16 {
 positional struct Row { why: Reason words: [u8] proves: bool }
 
 const rows: [Row] = [
-  (.queries_that_change_what_they_go_over, "queries that change the population that they go over", false),
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.none, "", false),
   (.abs_in_a_wider_type, "`abs` in a wider type", false),
@@ -356,7 +353,6 @@ const rows: [Row] = [
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.states_of_other_types, "states of other types", false),
   (.structs_where_numbers_stand, "structs where numbers stand", false),
-  (.sum_min_and_max_of_other_values, "`sum`, `min` and `max` of other values", false),
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),

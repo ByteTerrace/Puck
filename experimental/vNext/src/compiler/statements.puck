@@ -2880,8 +2880,8 @@ positional fn meet_one(c: &Checking.Checking, l: &Turns.Loop, name: Checking.Fou
   let id = c.name(Peopled.told(&c, l.node))
   let each = c.name(Peopled.each(&c, l.node))
   if not c.is_free(id) { TellDeclared.duplicate_name(&c, l.node, c.names.text(id)) }
-  if not c.is_free(each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(each)) }
   Locals.bind(&c, id, Records.said(&c, name.type), name, false)
+  if not c.is_free(each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(each)) }
   Locals.bind(&c, each, Records.said(&c, one.type), one, false)
   block(&c, l.body)
 }

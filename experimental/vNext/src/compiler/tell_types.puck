@@ -1808,6 +1808,20 @@ export positional fn no_number(c: &Checking.Checking, node: u32, value: Checking
   )
 }
 
+export positional fn no_sum(c: &Checking.Checking, block: u32, value: Checking.Found) -> Checking.Found {
+  if not start(&c, block) { return Checking.Found() }
+  let at = Telling.span(&c.tree, block)
+  c.told.book.tell(
+    .T006,
+    at.start,
+    at.end,
+    "This query needs numbers, but its values are `{a}`\nhelp: Give it a number for each step.\nplaceholder: { 0 }",
+    actual(&c, value),
+    "",
+  )
+  return Checking.Found()
+}
+
 export positional fn no_order(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
