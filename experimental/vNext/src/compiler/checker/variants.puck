@@ -100,7 +100,7 @@ positional fn holding(c: &Checking.Checking, node: u32, own: Types.Part) -> Type
   if c.kind(first) == .Number { TellTypes.unnumbered(&c, node, first) return own }
   let type = Expressions.said(&c, first)
   if not c.goes_on() { return own }
-  if c.row(type.type).traits & .kept == .none { c.stop(.value_that_can_be_kept, node) }
+  if c.row(type.type).traits & .kept == .none { TellTypes.unheld(&c, first, type.type) return own }
   var made = own
   made.type = type.type
   made = Payloads.begins(&c, made)

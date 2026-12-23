@@ -1,0 +1,12 @@
+// What cannot be kept as a value that may be missing.
+raw module Kept
+struct Name { text: [u8] }
+struct Spot { x: float32 }
+// says T032 "A struct with a view"
+fn a(of: Name?) -> bool { return true }
+// says T032 "A floating-point number"
+fn b(of: float32?) -> bool { return true }
+// says T032 "A struct with floating-point numbers"
+struct Held { at: Spot? = none }
+// says T032 "A pointer"
+fn c(of: ptr?) -> bool { return true }

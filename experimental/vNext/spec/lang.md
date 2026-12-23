@@ -857,8 +857,8 @@ An unnumbered enum has 1 to 256 variants, as in `enum At { shelf deck(u8 in 0..4
 Use `At.shelf` without a type context and `.shelf` with one (`T037`).
 Initialize state explicitly, as in
 `rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
-Variants have no order. A payload holds numbers, vectors, booleans, enums
-or array-free structs. A `match` covers all variants without `else` and
+Variants have no order. A payload holds whole or fixed-point numbers, their vectors, booleans, enums
+or structs of these. A `match` covers all variants without `else` and
 can bind a payload with `deck(d)`.
 
 During [migration](layout.md#7-zeroing-and-what-migrations-derive),
@@ -890,7 +890,7 @@ with its backing integer. It supports `| & ^ ~` within the type.
   use module storage. Only `[]` can stand for a writable view. Shaders
   reject lists (`T011`).
 
-Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors, enums, and flag sets.
+Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors and flag sets. Read an enum as its number, as in `Exit(load(u32, v))`.
 
 ### Room from a source
 
@@ -928,8 +928,8 @@ construct a [Memory.Source](../src/std/memory/memory.puck).
 
 Handle unproved accesses, range checks, `view_from_pointer` and `T?` calls
 with `if let` or `else`. On a binding or assignment the `else` block must
-`return`, `break` or `continue`. A standalone call can continue after failure,
-as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
+`return`, `break` or `continue`. A standalone call without a result can continue
+after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
 `room` without `else`. Reads inside `e` still need proof.
 
 Conditions, returns and right operands of `and`, `or` and `then` require
@@ -938,8 +938,8 @@ a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops). Vector
 lanes still need proof except inside `sum`.
 
-`T?` holds a scalar, vector, read-only view, enum or array-free struct. A function can also give `&[T]?`, which its caller opens at once. It defaults to
-`none`. Compare directly with `none` or compare a call with a value, as in
+`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`. A function
+can also give a view or a floating-point number that may be missing, as in `-> [T]?`, which its caller opens at once. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Unwrap before `match` (`T032`).
 
 ### Proofs and lifetimes

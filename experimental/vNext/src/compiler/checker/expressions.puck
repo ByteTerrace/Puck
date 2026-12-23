@@ -3197,7 +3197,7 @@ positional fn spans(c: &Checking.Checking, q: &Queries.Query, last: u32) {
   let trips = if x.is_empty() or y.is_empty() then 0 else sat(sat(y.high - x.low) + q.extra)
   // A loop that takes no turn asks whether there is one, as one does that may take none.
   if trips > Queries.most_turns {
-    c.stop(.limit_for_the_turns_of_a_loop, q.node)
+    TellEffects.too_many(&c, high, false)
     return
   }
   q.is_indexed = first.gives == .number and end.gives == .number and trips > 0

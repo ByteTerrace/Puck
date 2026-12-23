@@ -30,6 +30,13 @@ export positional fn state(c: &Checking.Checking, node: u32) {
 export positional fn simulation(c: &Checking.Checking, index: u32) {
   let own = c.functions.get(index) else { return }
   if not c.final_fault(own.node) { return }
+  for part in own.node..max(own.node, c.tree.node(own.node).next) {
+    if c.kind(part) != .While or c.word(c.part(part, 1), 0) != "unbounded" { continue }
+    let at = Telling.span(&c.tree, c.part(part, 1))
+    let words = "The simulation runs no loop without a bound\nhelp: Name the most turns that the loop can take.\nplaceholder: bound 64"
+    c.told.book.tell(.E002, at.start, at.end, words, "", "")
+    return
+  }
   let at = Telling.span(&c.tree, own.node)
   c.told.book.tell(
     if u8(own.effect) & ~u8(Pir.Effect.present) != 0 then .E002 else .E001,
@@ -400,11 +407,50 @@ export positional fn wait_here(c: &Checking.Checking, node: u32, script: bool) {
   )
 }
 
-export positional fn too_many(c: &Checking.Checking, end: u32) {
+/// Tells `R009` for the end [end] of the range of a loop, which can have a bound if it [is_statement].
+export positional fn too_many(c: &Checking.Checking, end: u32, is_statement: bool) {
   if not c.fault(end) { return }
   let at = Telling.span(&c.tree, end)
-  let words = "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else`.\nplaceholder: 1"
-  c.told.book.tell(.R009, at.start, at.end, words, "", "")
+  let say = if is_statement
+      then "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else`.\nplaceholder: 1"
+      else "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own.\nplaceholder: 1"
+  c.told.book.tell(.R009, at.start, at.end, say, "", "")
+}
+
+/// Tells `R009` for the bound [said] of a loop that takes [turns], or 0 where it is no number that bounds a loop.
+export positional fn most_turns(c: &Checking.Checking, said: u32, turns: i256) {
+  if not c.fault(said) { return }
+  let at = Telling.span(&c.tree, said)
+  let b = &c.told.book
+  if turns > 0 {
+    b.number = u32(clamp(turns, 1, greatest(u32)))
+    b.tell(
+      .R009,
+      at.start,
+      at.end,
+      "This loop takes {number} turns, more than its bound\nhelp: Raise the bound, or leave it out.",
+      "",
+      "",
+    )
+    b.more(at.start, at.end, "\nplaceholder: {number}")
+  } else {
+    let words = "A bound is a constant from 1 through 4294967295\nhelp: Name the most turns that the loop can take.\nplaceholder: 64"
+    b.tell(.R009, at.start, at.end, words, "", "")
+  }
+}
+
+/// Tells `R009` for the `unbounded` [said] of a loop that waits in each turn.
+export positional fn needless_word(c: &Checking.Checking, said: u32) {
+  if not c.fault(said) { return }
+  let at = Telling.span(&c.tree, said)
+  c.told.book.tell(
+    .R009,
+    at.start,
+    at.end,
+    "A loop of a script is without a bound where it waits in each turn\nfix: ",
+    "",
+    "",
+  )
 }
 
 export positional fn turns(c: &Checking.Checking, node: u32, body: u32) {

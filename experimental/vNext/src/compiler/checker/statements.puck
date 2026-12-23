@@ -157,6 +157,20 @@ positional fn may_leave(c: &Checking.Checking, node: u32) -> bool {
   return false
 }
 
+// Whether each path through [node] leaves it before its end.
+positional fn leaves(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound Views.most {
+  let kind = c.kind(node)
+  if kind == .Return or kind == .Break or kind == .Continue { return true }
+  if kind != .Block and kind != .Match and (kind != .If or c.part(node, 2) == nowhere) { return false }
+  var at = if kind == .Block then c.first(node) else c.after(node, c.first(node))
+  while at != nowhere bound nowhere {
+    let one = leaves(&c, if kind == .Match then c.child(at, .Block) else at) else { return false }
+    if one == (kind == .Block) { return one }
+    at = c.after(node, at)
+  }
+  return kind != .Block
+}
+
 /// Whether the body [node] of a function needs the local `left`.
 export positional fn needs_left(c: &Checking.Checking, node: u32) -> bool {
   // Behind its last line a test says that it holds.
@@ -1474,7 +1488,7 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   c.fails = true
   let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
   c.fails = fails
-  if found.gives != .nothing { TellTypes.unused(&c, node, found) }
+  if found.gives != .nothing { TellTypes.unasked(&c, node, other, found) }
   if c.checks.count > wrap(from + 1) { c.stop(.call_where_several_things_can_fail, node) }
   if not c.goes_on() { return }
   let check = c.checks.get(from) else {
@@ -1770,10 +1784,11 @@ positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.F
 // The arms of [node] from [part] on, each asked for if none before it was. The last one needs no question.
 positional fn tried(c: &Checking.Checking, node: u32, part: u32, of: Checking.Found, one: Checking.Found) {
   let next = c.after(node, part)
-  // A lone arm has no test. Give it a region of its own if it can leave, so that what follows
+  // A lone arm has no test. Give it a region of its own if only some paths leave it, so that what follows
   // the match still has a place outside the arm, as it does with two or more arms.
   let alone = c.count(node) == 2
-  if next == nowhere and (not alone or not may_leave(&c, part)) {
+  let is_whole = leaves(&c, c.child(part, .Block)) else false
+  if next == nowhere and (not alone or is_whole or not may_leave(&c, part)) {
     arm(&c, node, part, of)
     return
   }
@@ -2932,7 +2947,7 @@ positional fn is_bounded(c: &Checking.Checking, node: u32) -> bool {
   if past(&c, node) != nowhere { c.stop(.loop_with_a_wait_without_an_else, node) }
   if c.kind(node) == .While {
     let said = c.part(node, 1)
-    if c.word(said, 0) == "unbounded" and c.kind(said) != .Missing { c.stop(.limit_for_the_turns_of_a_loop, node) }
+    if c.word(said, 0) == "unbounded" and c.kind(said) != .Missing { TellEffects.needless_word(&c, said) }
     if c.kind(said) == .Missing and passes(&c, body(&c, node)) { TellEffects.turns(&c, node, body(&c, node)) }
   }
   return c.goes_on()
@@ -3059,7 +3074,7 @@ positional fn next_turns(
   let limited = if is_limited then Expressions.expression(&c, said, Checking.Want()) else Checking.Found()
   let stops = not passes(&c, body(&c, node))
   let most = if stops then 1 else if is_limited then limited.range.low else Turns.most_turns
-  if trips > most and not stops and not is_limited { TellEffects.too_many(&c, last) }
+  if trips > most and not stops and not is_limited { TellEffects.too_many(&c, last, true) }
   if c.goes_on() and trips > 0 {
     let whole = stack(Turns.Loop(node = node, body = body(&c, node), limit = 1, turns = 1))
     whole.limit = clamp(min(trips, most), 1, Turns.most_turns)
@@ -3286,7 +3301,8 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     let _ = TellTypes.mismatch(&c, high, end, first.type)
     return Rest()
   }
-  if first.kind != end.kind or not first.kind.is_integer() or (is_limited and not limited.range.is_one()) {
+  if is_limited and not limited.range.is_one() { TellEffects.most_turns(&c, said, 0) return Rest() }
+  if first.kind != end.kind or not first.kind.is_integer() {
     c.stop(.loop_that_counts_in_one_type, node)
     return Rest()
   }
@@ -3303,9 +3319,9 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let is_known = first.gives == .number and end.gives == .number
   // One that waits in each turn takes one in this tick, and the others later.
   let is_too_long = trips > limit and is_known and not stops and past(&c, node) == nowhere
-  if trips > Turns.most_turns and not is_limited and not stops { TellEffects.too_many(&c, high) return Rest() }
+  if trips > Turns.most_turns and not is_limited and not stops { TellEffects.too_many(&c, high, true) return Rest() }
   if limit > Turns.most_turns or limit < 1 or is_too_long {
-    c.stop(.limit_for_the_turns_of_a_loop, node)
+    TellEffects.most_turns(&c, said, if is_too_long and limit > 0 then trips else 0)
     return Rest()
   }
   var own = Turns.Loop(
@@ -3556,7 +3572,7 @@ positional fn limited(c: &Checking.Checking, node: u32, had: i256) -> Rest {
   if not c.goes_on() { return Rest() }
   let limit = found.range.low
   if not found.range.is_one() or limit < 1 or limit > Turns.most_turns {
-    c.stop(.limit_for_the_turns_of_a_loop, node)
+    TellEffects.most_turns(&c, c.part(node, 1), 0)
     return Rest()
   }
   let own = stack(Turns.Loop(node = node, body = body(&c, node), limit = limit, turns = limit))

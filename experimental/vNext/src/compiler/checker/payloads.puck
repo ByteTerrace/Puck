@@ -36,8 +36,7 @@ export positional fn is_optional(c: &Checking.Checking, type: u32) -> bool {
 /// The type of an optional value of [of] that something keeps. [node] says it.
 export positional fn optional_type(c: &Checking.Checking, of: u32, node: u32) -> u32 {
   if not c.goes_on() { return 0 }
-  if c.row(of).traits & .floating != .none { c.stop(.floats, node) }
-  if c.row(of).traits & .kept == .none or is_optional(&c, of) { TellTypes.optional_type(&c, node) }
+  if c.row(of).traits & .kept == .none or is_optional(&c, of) { TellTypes.optional_type(&c, node, of) }
   return nested(&c, of)
 }
 
