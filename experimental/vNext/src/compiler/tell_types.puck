@@ -80,6 +80,10 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
   let b = &c.told.book
   let want = c.row(to).is
   let given = actual(&c, found)
+  if want.form == .population and c.kind(enclosing(&c, node)) == .Var {
+    b.tell(.T048, at.start, at.end, "A population starts without members", "", "")
+    return Checking.Found()
+  }
   let need = name(&c, to)
   if given == need {
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
@@ -273,7 +277,19 @@ export positional fn reference(c: &Checking.Checking, node: u32, found: Checking
       "",
     )
   } else {
-    b.tell(.T001, at.start, at.end, "This argument needs `{a}`, but `{}` gives `{b}`", need, actual(&c, found))
+    let is = c.row(found.type).is
+    if c.word(node, 0) == "&" and (found.gives != .place or is.form == .plain or is.form == .owner) {
+      b.tell(
+        .T026,
+        at.start,
+        at.end,
+        "This expression cannot lend a reference to a writable struct of type `{a}`",
+        need,
+        "",
+      )
+    } else {
+      b.tell(.T001, at.start, at.end, "This argument needs `{a}`, but `{}` gives `{b}`", need, actual(&c, found))
+    }
     b.c = name(&c, c.row(to).is.of)
     b.more(at.start, at.end, "\nplaceholder: stack({c})")
   }
@@ -359,4 +375,517 @@ export positional fn single(
   }
   c.stop(.structs_where_numbers_stand, node)
   return Checking.Found()
+}
+
+/// A length belongs to a field or a parameter. A local holding the address of a buffer gets it from the buffer.
+export positional fn stored(c: &Checking.Checking, node: u32, inner: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let parent = sat(node - 1)
+  let b = &c.told.book
+  if c.kind(inner) != .ArrayType {
+    let value = if c.kind(parent) == .Field then "u32" else source(&c, inner)
+    b.tell(
+      .T026,
+      at.start,
+      at.end,
+      "Only a parameter can declare a reference to a struct\nhelp: Keep the struct itself here or let a local take its type from the value.\nplaceholder: {a}",
+      value,
+      "",
+    )
+  } else if inner != node {
+    b.tell(
+      .T026,
+      at.start,
+      at.end,
+      "This place cannot keep a fixed-length view\nhelp: Store a view without a length.\nplaceholder: &[{a}]",
+      source(&c, c.first(inner)),
+      "",
+    )
+  } else if c.kind(parent) == .Var or c.kind(parent) == .Let {
+    let value = c.part(parent, 1)
+    let local = Telling.span(&c.tree, parent)
+    let stack_buffer = c.kind(value) == .Invoke and c.word(value, 0) == "stack"
+    b.tell(
+      .T011,
+      at.start,
+      at.end,
+      "A local holds a view of the buffer\nhelp: Let the buffer supply the type.",
+      c.word(parent, 1),
+      source(&c, c.first(inner)),
+    )
+    if stack_buffer {
+      b.more(local.start, at.end, "\nfix: let {a}")
+    } else {
+      b.more(at.start, at.end, "\nplaceholder: [{b}]")
+    }
+  } else {
+    b.tell(
+      .T011,
+      at.start,
+      at.end,
+      "This place cannot hold an array by value\nhelp: Pass a view of its elements instead.\nplaceholder: [{a}]",
+      source(&c, c.first(inner)),
+      "",
+    )
+  }
+}
+
+export positional fn steady(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let keyword = c.tree.tokens.token(c.tree.node(node).first)
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let is = c.row(type).is
+  b.tell(.T026, at.start, at.end, "A binding of type `{a}` must keep the same place", name(&c, type), "")
+  if is.form == .view {
+    b.c = name(&c, is.of)
+    let own = c.tree.tokens.token(sat(c.tree.node(node).first + 1))
+    b.more(own.end, own.end, if is.marks & .writes != .none then "\nsuggestion: : &[{c}]" else "\nsuggestion: : [{c}]")
+  } else {
+    b.more(keyword.start, keyword.end, "\nsuggestion: let")
+  }
+}
+
+export positional fn compare(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let code: Said.Code = if c.row(type).is.form == .open then .T049 else .T011
+  c.told.book.tell(
+    code,
+    at.start,
+    at.end,
+    "These values of `{a}` cannot be compared as a whole\nhelp: Compare the members that matter here.\nplaceholder: false",
+    name(&c, type),
+    "",
+  )
+}
+
+export positional fn required(c: &Checking.Checking, node: u32, open: u32, type: u32, zero: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let parameter = c.text(c.row(open).is.name)
+  if zero {
+    b.tell(
+      .T011,
+      at.start,
+      at.end,
+      "For `{a}`, all-zero bytes are a value, but they are not a value of `{b}`\nhelp: Use a type that permits a zero start.\nplaceholder: false",
+      parameter,
+      name(&c, type),
+    )
+  } else {
+    b.tell(
+      .T011,
+      at.start,
+      at.end,
+      "This call compares values of `{a}`, but `{b}` holds a view\nhelp: Compare the elements of the view instead.",
+      parameter,
+      name(&c, type),
+    )
+    let parent = enclosing(&c, node)
+    let context = Telling.span(&c.tree, parent)
+    if c.kind(parent) == .Instead {
+      b.c = source(&c, c.part(parent, 1))
+      b.more(context.start, context.end, "\nplaceholder: {c}")
+    } else if c.kind(parent) == .Binary {
+      b.more(context.start, context.end, "\nplaceholder: false")
+    } else {
+      b.more(at.start, at.end, "\nplaceholder: false")
+    }
+  }
+}
+
+export positional fn each(c: &Checking.Checking, node: u32, over: u32, changes: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(.T048, at.start, at.end, "A loop over these elements takes one name and reads each value", "", "")
+  if changes { b.more(c.start(over), c.start(c.first(over)), "\nplaceholder: ") }
+  if c.word(node, 1) == "(" {
+    let first = c.tree.node(node).first
+    let from = c.tree.tokens.token(sat(first + 1))
+    let last = c.tree.tokens.token(sat(first + 5))
+    b.c = c.word(node, 4)
+    b.more(from.start, last.end, "\nplaceholder: {c}")
+  }
+}
+
+export positional fn copied(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T011,
+    at.start,
+    at.end,
+    "A value of `{a}` stays in memory\nhelp: Refer to its place or read a member.",
+    name(&c, type),
+    "",
+  )
+  if c.row(type).is.form == .array {
+    b.more(at.start, at.end, "\nplaceholder: {}[..]")
+  } else {
+    b.more(at.start, at.end, "\nplaceholder: &{}")
+  }
+  return Checking.Found()
+}
+
+export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let parent = enclosing(&c, node)
+  if c.kind(parent) == .Let or c.kind(parent) == .Var {
+    if not start(&c, node) { return Checking.Found() }
+    let at = Telling.span(&c.tree, node)
+    let b = &c.told.book
+    b.number = c.count(node)
+    b.tell(
+      .T011,
+      at.start,
+      at.end,
+      "This list needs an element type and a place to keep the elements\nhelp: Use `stack` for a local buffer or `const` for a table.\nplaceholder: stack([u32; {number}])",
+      "",
+      "",
+    )
+    return Checking.Found()
+  }
+  if c.kind(parent) == .Assign {
+    return wrong(
+      &c,
+      parent,
+      .T011,
+      "An array literal cannot replace this buffer\nhelp: Write its elements or pass a view of another buffer.\nplaceholder: ",
+    )
+  }
+  c.stop(.lists, node)
+  return Checking.Found()
+}
+
+export positional fn for_script(c: &Checking.Checking, node: u32) {
+  let params = c.child(node, .Parameters)
+  let first = c.first(params)
+  let per_member = first != Pir.nowhere and c.kind(c.first(first)) == .ReferenceType
+  let block = c.child(node, .Block)
+  let gives = params != Pir.nowhere and c.after(node, params) != block
+  if c.word(node, 0) != "export" or (gives and not per_member) {
+    c.stop(.what_scripts_go_on_in, node)
+    return
+  }
+  if not start(&c, node) { return }
+  let at = c.tree.tokens.token(c.tree.node(node).first)
+  let b = &c.told.book
+  b.tell(
+    .T036,
+    at.start,
+    at.end,
+    if per_member then "A script on a member cannot be exported" else "An exported script must return an answer",
+    "",
+    "",
+  )
+  b.more(at.start, at.end, "\nplaceholder: ")
+}
+
+export positional fn hash(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T011, "`hash` needs a type with no views\nhelp: To hash text, use `Hashes.of_text`.\nplaceholder: 0")
+}
+
+export positional fn parameter(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T011,
+    "This parameter contains an array and cannot be passed by value\nhelp: Pass a reference to its struct.\nplaceholder: &{}",
+  )
+}
+
+export positional fn script_value(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T011,
+    "A script has no value of its own\nhelp: Ask whether the script is running.\nplaceholder: {}.running",
+  )
+}
+
+export positional fn script_kept(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T011,
+    "A script cannot keep this type across a wait\nhelp: Pass a number or another value the state can hold.\nplaceholder: u32",
+  )
+}
+
+export positional fn mutable_list(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T011,
+    "A writable view needs room to store changes, and a list provides none\nhelp: Pass a writable buffer.\nplaceholder: []",
+  )
+}
+
+export positional fn comprehension(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T011,
+    "A list built with `for` must be a constant table\nhelp: Give the table a name with `const` and pass its name.\nplaceholder: []",
+  )
+}
+
+export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T026, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0")
+}
+
+export positional fn host(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T026, "`Host` is available as a parameter and cannot be stored here\nplaceholder: u32")
+}
+
+export positional fn peopled(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T048,
+    "A value that contains a population is not copied whole\nhelp: Work with its members where they are stored.",
+  )
+}
+
+export positional fn empty_population(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T048, "A population starts without members\nhelp: Use `add` to create a member.")
+}
+
+export positional fn population_parameter(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T048,
+    "This place cannot declare a new population\nhelp: Name an existing population for a parameter.\nplaceholder: u32",
+  )
+}
+
+export positional fn local_population(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T048,
+    "The member type holds a population, so its population cannot be a local\nhelp: Declare it in the state instead.\nplaceholder: ",
+  )
+}
+
+export positional fn owner_first(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T036,
+    "A parameter of type `&State` must come first\nhelp: Move it before the other parameters and adjust the calls.\nplaceholder: ",
+  )
+}
+
+export positional fn view_result(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T036,
+    "An exported function that takes state cannot return a view into it\nhelp: Return a value that stays valid when the state changes.\nplaceholder: u32",
+  )
+}
+
+export positional fn asker(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T036,
+    "A function with `asker` must be exported and take `&State` first\nhelp: Use a named function without open types or a `where` condition.\nplaceholder: ",
+  )
+}
+
+export positional fn question(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T036, "This function takes no `asker` parameter, so other worlds cannot ask for it\nplaceholder: ")
+}
+
+export positional fn crossing(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T036,
+    "This type cannot cross between worlds\nhelp: Pass a value with no views or references.\nplaceholder: u32",
+  )
+}
+
+export positional fn members(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T036,
+    "This block adds or removes members of a population passed to the same call\nhelp: Make these changes after the call returns.",
+  )
+}
+
+export positional fn state_block(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T036,
+    "A call cannot pass both the state and a block that could use it\nhelp: Split the work into separate calls.\nplaceholder: ",
+  )
+}
+
+export positional fn alone(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T036,
+    "A call whose block changes a value must stand alone\nhelp: Save the result in a `let` before using it here.\nplaceholder: 0",
+  )
+}
+
+export positional fn owner(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T036, "Call this function on the input that owns the state\nplaceholder: 0")
+}
+
+export positional fn input_owner(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T036, "An owner input needs a module that exports its state or an operation on it\nplaceholder: ")
+}
+
+export positional fn only_struct(c: &Checking.Checking, node: u32, inner: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T026,
+    at.start,
+    at.end,
+    "A reference needs a struct, but `{a}` is not a struct\nhelp: Pass the value directly.\nplaceholder: {a}",
+    source(&c, inner),
+    "",
+  )
+}
+
+/// A lookup without a check may miss. A member lost after a successful lookup is a separate flow error.
+export positional fn may_be_gone(c: &Checking.Checking, node: u32, shown: bool) -> Checking.Found {
+  if shown {
+    return wrong(
+      &c,
+      node,
+      .T048,
+      "This population member may be gone\nhelp: Read it in an `if let` and handle the missing member.\nplaceholder: 0",
+    )
+  }
+  return wrong(
+    &c,
+    node,
+    .T048,
+    "The member `{}` may be gone\nhelp: Check the lookup with `if let` or give it an `else` branch.",
+  )
+}
+
+export positional fn added(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T001,
+    at.start,
+    at.end,
+    "`add` needs `{a}` here\nhelp: Give a member of this population's type.",
+    name(&c, type),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn maximum(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T048, "The declared limit is the largest number of members\nhelp: Include it with `..=`.")
+}
+
+export positional fn loop_member(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T048,
+    "These members have no fields for the loop to change\nhelp: Leave out `&` and read each member.",
+  )
+}
+
+export positional fn receiver(c: &Checking.Checking, node: u32, own: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, c.first(c.first(node)))
+  c.told.book.tell(
+    .T036,
+    at.start,
+    at.end,
+    "This function does not take the state of the owner input\nhelp: Call it through its module.\nsuggestion: {a}",
+    c.text(c.row(own).is.name),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn private(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T029,
+    at.start,
+    at.end,
+    "Callers outside this module cannot name `{a}`\nhelp: Export the type or keep this declaration in the module.",
+    name(&c, type),
+    "",
+  )
+  var parent = node
+  while parent != Pir.nowhere bound Views.most {
+    let one = c.tree.node(parent)
+    if one.next > node and c.word(parent, 0) == "export" {
+      let keyword = c.tree.tokens.token(one.first)
+      b.more(keyword.start, keyword.end, "\nplaceholder: ")
+      return
+    }
+    wrap(parent -= 1)
+  }
+}
+
+// Nodes are in preorder. An earlier sibling ends before this node, the parent ends after it.
+positional fn enclosing(c: &Checking.Checking, node: u32) -> u32 {
+  var at = node
+  while at > 0 bound Views.most {
+    at -= 1
+    if c.tree.node(at).next > node { return at }
+  }
+  return Pir.nowhere
+}
+
+export positional fn state(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T036,
+    "Pass the state directly to a function that takes `&State`\nhelp: Keep that call on a line of its own, or save its result in a `let`.\nplaceholder: 0",
+  )
+}
+
+export positional fn input_value(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T011,
+    "A question stays with its input\nhelp: Read its answer or ask it directly.\nplaceholder: 0",
+  )
+}
+
+export positional fn length_needed(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T016,
+    "The element type alone does not say how much space `stack` needs\nhelp: Include a length.\nplaceholder: [u8; 1]",
+  )
+}
+
+export positional fn empty_list(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T011,
+    "An empty list gives `stack` no element type\nhelp: Write the element type and length.\nplaceholder: [u8; 1]",
+  )
 }

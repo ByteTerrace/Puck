@@ -80,7 +80,11 @@ positional fn kind_of(c: &Checking.Checking, stored: Kinds.Kind, when: Checking.
   if when == .latest and stored.bytes() == 8 and (stored.is_integer() or stored.is_fixed()) { return stored }
   if stored.is_fixed() { return .float32 }
   if stored.is_integer() and stored.bytes() < 4 { return if stored.is_signed() then .i32 else .u32 }
-  if stored.is_integer() and stored.bytes() > 4 { let _ = TellEffects.read(&c, node, .wide) } else { c.stop(.snapshot_type, node) }
+  if stored.is_integer() and stored.bytes() > 4 {
+    let _ = TellEffects.read(&c, node, .wide)
+  } else {
+    c.stop(.snapshot_type, node)
+  }
   return .none
 }
 
@@ -281,7 +285,10 @@ export positional fn element(
 
 /// Only a difference of two matching fixed64 fields may be taken before conversion.
 export positional fn apart(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
-  if a.gives != .sampled or b.gives != .sampled { let _ = TellEffects.read(&c, node, .different) return Checking.Found() }
+  if a.gives != .sampled or b.gives != .sampled {
+    let _ = TellEffects.read(&c, node, .different)
+    return Checking.Found()
+  }
   var one = c.samples.get(a.value) else { c.no_room() return Checking.Found() }
   var other = c.samples.get(b.value) else { c.no_room() return Checking.Found() }
   let left = c.row(one.type).is

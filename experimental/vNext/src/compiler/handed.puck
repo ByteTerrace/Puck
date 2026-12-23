@@ -29,6 +29,7 @@ import Pir
 import Places
 import Records
 import Rounds
+import TellTypes
 import Texts
 import Types
 import Views
@@ -83,7 +84,7 @@ export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Pir.S
     are_named = are_named or not Counts.is_one(&c, k)
   }
   let all = Pir.Span(at = first, count = sat(c.touched.count - first))
-  if are_named and c.alone != node { c.stop(.call_by_itself_where_a_block_changes_something, node) }
+  if are_named and c.alone != node { TellTypes.alone(&c, node) }
   return all
 }
 

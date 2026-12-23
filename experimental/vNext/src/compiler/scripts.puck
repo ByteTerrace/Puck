@@ -16,7 +16,9 @@ import Pir
 import TellEffects
 import Places
 import Records
+import TellDeclared
 import TellNames
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -51,7 +53,7 @@ export const clock_name: [u8] = "_clock"
 
 /// Notes the script [node], which has the name [name].
 export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
-  if not is_own(&c, node) and c.goes_on() { c.stop(.what_scripts_go_on_in, node) }
+  if not is_own(&c, node) and c.goes_on() { TellTypes.for_script(&c, node) }
   if not c.goes_on() {
     c.scripts_stopped = true
     let _ = c.is_done(name, true)
@@ -89,7 +91,7 @@ export positional fn place(c: &Checking.Checking) {
     if c.is_unsaid(own.name) {
       c.mean(own.name, .state, c.kept.put(&c.structs, own))
     } else {
-      c.stop(.name_of_its_own, own.node)
+      TellDeclared.duplicate_name(&c, own.node, "State")
       let _ = c.is_done(0, false)
       return
     }

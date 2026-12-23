@@ -15,6 +15,7 @@ import Payloads
 import Pir
 import Populated
 import Records
+import TellDeclared
 import Texts
 import Types
 import Views
@@ -65,13 +66,13 @@ positional fn named(c: &Checking.Checking, node: u32) -> [u8] {
 
 positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
   if own.node == nowhere {
-    c.stop(.function_or_constant_before_its_tests, node)
+    TellDeclared.missing_test_owner(&c, node)
     return
   }
   let kind = c.kind(own.node)
   let is_played = kind == .Tick or kind == .Begin
   if kind != .Function and kind != .Constant and kind != .Script and not is_played {
-    c.stop(.function_or_constant_before_its_tests, node)
+    TellDeclared.missing_test_owner(&c, node)
   }
   if not c.goes_on() { return }
   let what = if is_played or kind == .Script then Checking.Meaning() else c.called(own.name)
@@ -80,7 +81,7 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
     workload(&c, &own, node, what)
     return
   }
-  if own.workloads > 0 { c.stop(.workload_behind_all_other_tests, node) }
+  if own.workloads > 0 { TellDeclared.test_after_workload(&c, node) }
   if what.means == .later { c.stop(what.why, node) }
   if word == "example" {
     own.examples = min(own.examples, nowhere - 1) + 1
@@ -112,7 +113,7 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
 }
 
 positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Checking.Meaning) {
-  if c.kind(own.node) != .Function { c.stop(.function_or_constant_before_its_tests, node) }
+  if c.kind(own.node) != .Function { TellDeclared.missing_test_owner(&c, node) }
   if what.means == .later { c.stop(what.why, node) }
   if own.workloads == 0 { own.first_workload = c.tests.count }
   own.workloads = min(own.workloads, nowhere - 1) + 1
@@ -176,10 +177,13 @@ export positional fn complete(c: &Checking.Checking, test: Checking.Test) {
   let own = &c.functions.items[test.function] else { return }
   own.gives = Records.said(&c, c.plain(.u32))
   if test.sort == .property { Populated.change(&c, test.function) }
+  let params_node = c.child(test.node, .Parameters)
+  var pnode = if params_node != nowhere then c.first(params_node) else nowhere
   for param in c.params_of(own.params) {
     let type = param.type.type
     let is_right = if test.sort == .workload then is_number(&c, type) else is_drawn(&c, type, false)
-    if not is_right { c.stop(.type_that_can_be_drawn, test.node) }
+    if not is_right { TellDeclared.undrawable_param(&c, test, param, pnode) }
+    if params_node != nowhere and pnode != nowhere { pnode = c.after(params_node, pnode) }
   }
 }
 
