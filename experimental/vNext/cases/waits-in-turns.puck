@@ -1,0 +1,29 @@
+/// A loop between two waits adds to a field in one tick, and how far it gets is known. Of a loop that waits itself only
+/// a limit of its own says so, since a tick may set the field between two turns.
+module WaitsInTurns
+
+state { safe: u32 in 0..=8 = 0 slow: u32 in 0..=8 = 0 rounds: u32 = 0 }
+script climb() {
+  while true {
+    safe = 0
+    for i: u32 in 0..8 { safe += 1 }
+    wait 1 tick
+    for j: u32 in 0..8 {
+      slow = min(slow + 1, 8)
+      wait 1 tick
+    }
+    wrap(rounds += 1)
+  }
+}
+tick {
+  if safe == 8 and rounds % 2 == 1 { safe = 5 }
+  if slow == 8 { slow = 0 }
+  if not climb.running { climb() }
+}
+
+example {
+  let own = stack(State)
+  for i in 0..100 { tick(own = &own) }
+  own.rounds == 11
+  own.safe == 8
+}

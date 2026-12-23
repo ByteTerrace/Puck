@@ -1,0 +1,16 @@
+// Some turns follow each other in one tick, but behind the `wait` of another the tick has set the field
+module Climbing
+state { safe: u32 in 0..=8 = 0 tired: bool = false }
+script climb() {
+  safe = 0
+  for i: u32 in 0..8 {
+    // says R015 placeholder
+    safe += 1
+    if tired { wait 1 tick }
+  }
+}
+tick {
+  safe = 5
+  tired = not tired
+  if not climb.running { climb() }
+}
