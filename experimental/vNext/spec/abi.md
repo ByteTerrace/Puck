@@ -128,9 +128,9 @@ optional presence flag last. Foreign signatures start with the convention
 and one space. Variadic lists end in `...` (`sysv fn(ptr,...)->i32`).
 
 For Puck alone, append ` = <arguments> ; <results> ; <preserved registers>`
-using [§1 locations](vectors/abi/locate.txt) separated by single spaces,
+using [§1 locations](#1-the-puck-abi) separated by single spaces,
 `-` for an empty list. Hash the resulting text as
-[`SHA-256(tag("puck.sig.v2") ‖ ASCII text)`](vectors/abi/signatures.txt).
+`SHA-256(tag("puck.sig.v2") ‖ ASCII text)`.
 A mismatch [prevents linking](image.md#6-what-the-stub-refuses) (`PKM23`).
 
 ## 5. The HostTable, v1

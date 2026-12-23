@@ -5,7 +5,6 @@
     <Project Path="bootstrap/Compiler/Compiler.csproj" />
     <Project Path="bootstrap/Crypto/Crypto.csproj" />
     <Project Path="bootstrap/Formats/Formats.csproj" />
-    <Project Path="bootstrap/Laws/Laws.csproj" />
     <Project Path="bootstrap/Pir/Pir.csproj" />
     <Project Path="bootstrap/Vulkan/Vulkan.csproj" />
   </Folder>
