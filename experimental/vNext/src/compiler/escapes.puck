@@ -265,7 +265,14 @@ export positional fn note(c: &Checking.Checking) {
     }
     nth = sat(nth + count)
   }
+  c.flows_at = 0
   steps(&c, &n, 0)
+  for one in c.returned.used() {
+    c.flows_at = one.node
+    put(&c, .returned, one.value, 0)
+  }
+  c.flows_at = 0
+  c.returned.count = 0
   for one in c.named.used() {
     if is_address(&c, one.value) {
       put(&c, .same, one.value, sat(first + one.name))
@@ -295,12 +302,12 @@ positional fn put(c: &Checking.Checking, goes: Checking.Goes, from: u32, to: u32
   if from == nowhere or to == nowhere or (from < count and not is_address(&c, from)) { return }
   let leads = goes == .same or goes == .read or goes == .stored or goes == .passed
   if leads and to < count and not is_address(&c, to) { return }
-  c.kept.push(&c.flows, Checking.Flow(goes = goes, from = from, to = to))
+  c.kept.push(&c.flows, Checking.Flow(goes = goes, from = from, to = to, node = c.flows_at))
 }
 
 // Notes what [from] does with [to] and the block with the buffers [by].
 positional fn put_inside(c: &Checking.Checking, goes: Checking.Goes, from: u32, to: u32, by: u32) {
-  c.kept.push(&c.flows, Checking.Flow(goes = goes, from = from, to = to, by = by))
+  c.kept.push(&c.flows, Checking.Flow(goes = goes, from = from, to = to, by = by, node = c.flows_at))
 }
 
 // Notes what the steps in [region] do with addresses, but for the one that ends a block.
@@ -329,7 +336,9 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
   } else if op == .load {
     put(&c, .read, code.read_at(at, 0), code.result(at))
   } else if op == .store {
+    c.flows_at = c.site(at)
     put(&c, .stored, code.read_at(at, 0), code.read_at(at, 1))
+    c.flows_at = 0
   } else if op == .leave {
     for value in code.reads(at) { put(&c, .left, value, 0) }
   } else if op == .branch {
@@ -347,10 +356,14 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
       put(&c, .same, one.next, one.give)
     }
   } else if op == .call {
+    c.flows_at = c.site(at)
     call(&c, &n, at)
+    c.flows_at = 0
   } else if op == .call_pointer {
     if any(for one in c.calling.used() { one.step == at }) {
+      c.flows_at = c.site(at)
       call(&c, &n, at)
+      c.flows_at = 0
       return
     }
     // [Grants.room] calls the function of a source, which gives memory from outside. That begins with what lay in the
@@ -385,6 +398,7 @@ positional fn call(c: &Checking.Checking, n: &Notes, at: u32) {
       for value in code.gives(at) { put(&c, .same, n.elsewhere, value) }
       return
     }
+    if one.node != 0 { c.flows_at = one.node }
     let to = c.functions.get(one.at) else { return }
     let types = stack(Lists.List(u32))
     for param in c.params_of(to.params) {
@@ -536,7 +550,10 @@ positional fn reach(
   let to = n.next
   n.next = sat(n.next + 1)
   if ties.count > 0 {
-    c.kept.push(&c.flows, Checking.Flow(goes = .called, from = first, to = c.calls_to.count, by = by))
+    c.kept.push(
+      &c.flows,
+      Checking.Flow(goes = .called, from = first, to = c.calls_to.count, by = by, node = c.flows_at),
+    )
     c.kept.push(&c.calls_to, ties)
   }
   let can_take = any(for type in types { takes(&c, type) })
@@ -629,12 +646,14 @@ positional fn close(c: &Checking.Checking, n: &Notes, at: u32) {
   let is_empty = (c.insides.get(own) else 0) == 0
   let code = &c.draft.code
   let last = code.reads(code.ends(one.region).last)
+  c.flows_at = c.site(one.call)
   for k in 0..length(last) {
     if last[k] < code.values.count and not is_address(&c, last[k]) { continue }
     if k < one.answers { put_inside(&c, .passed, last[k], sat(n.answers + at), own) }
     if not is_empty { put_inside(&c, .within, last[k], 0, own) }
   }
   if not is_empty { put_inside(&c, .ended, 0, 0, own) }
+  c.flows_at = 0
 }
 
 // Whether the block [one] stands in the one with the number [at], or in one in that.
@@ -667,7 +686,13 @@ export positional fn all(c: &Checking.Checking) {
     }
     turn = min(turn, nowhere - 1) + 1
   }
-  for k in 0..c.functions.count { if c.goes_on() { let _ = follow(&c, k, turn, true) } }
+  if not c.goes_on() { return }
+  for k in 0..c.functions.count {
+    let _ = follow(&c, k, turn, true)
+    // Each function has a mistake of its own.
+    let own = c.functions.get(k) else { break }
+    if not c.goes_on() { let _ = c.is_done(own.name, false) }
+  }
 }
 
 /// The same for the function [at] alone, which nobody calls, when all others are done.
@@ -732,6 +757,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
           if from.own != 0 { leaks = true }
           if join(&l, l.lends, from) { grows = true }
         }
+        returned { }
         passed {
           let inside = c.insides.get(one.by) else 0
           let what = Checking.Origin(own = from.own & ~inside, lent = from.lent, out = from.out)
@@ -747,9 +773,31 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
       }
     }
   }
-  if last and leaks { c.stop(.view_that_stays_inside, own.node) }
+  if last and leaks {
+    let place = way_out(&c, &l, rows)
+    c.stop(.view_that_stays_inside, if place == 0 then own.node else place)
+  }
   if l.moved { own.moved = turn }
   return l.moved
+}
+
+// The first node that lets a view out, or 0 if none is known.
+positional fn way_out(c: &Checking.Checking, l: &Lead, rows: [Checking.Flow]) -> u32 {
+  var found: u32 = 0
+  for one in rows {
+    if one.node != 0 and (found == 0 or one.node < found) and lets_out(&c, &l, one) { found = one.node }
+  }
+  return found
+}
+
+// Whether [one] lets a view of a buffer out, when all that the function does is known.
+positional fn lets_out(c: &Checking.Checking, l: &Lead, one: Checking.Flow) -> bool {
+  let from = l.all[sat(l.first + one.from)] else { return false }
+  if one.goes == .returned { return from.own != 0 }
+  if one.goes == .stored { return from.own != 0 and outlives(l.all[sat(l.first + one.to)] else Checking.Origin()) }
+  if one.goes == .within { return from.own & (c.insides.get(one.by) else 0) != 0 }
+  if one.goes == .ended { return is_seen(&l, c.insides.get(one.by) else 0) }
+  return one.goes == .called and called(&c, &l, one).leaks
 }
 
 positional fn value(l: &Lead, at: u32) -> u32 { return sat(l.first + at) }

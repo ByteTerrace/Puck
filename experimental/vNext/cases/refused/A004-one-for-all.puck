@@ -1,0 +1,9 @@
+// edits mend it
+module Main
+struct Pair { a: u32 = 0 b: u32 = 0 }
+// says A004 placeholder
+struct Row { pairs: [Pair; 2] = Pair(a = 1) n: u32 }
+fn f() -> u32 {
+  let row = stack(Row)
+  return row.pairs[1].b
+}

@@ -1,0 +1,18 @@
+// One number says who asks, and the first of them is 0.
+module Bare
+export state { n: u32 = 0 }
+// says T035 placeholder
+export fn cast(own: &State, who: asker) -> u32 { return 1 }
+tick { }
+
+module Late
+export state { n: u32 = 0 }
+// says T035 placeholder
+export fn cast(own: &State, who: asker in 1..4) -> u32 { return 1 }
+tick { }
+
+module Twice
+export state { n: u32 = 0 }
+// says T035 placeholder
+export fn cast(own: &State, who: asker in 0..4, more: asker in 0..4) -> u32 { return 1 }
+tick { }

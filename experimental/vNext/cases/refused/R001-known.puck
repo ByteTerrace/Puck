@@ -1,0 +1,7 @@
+// edits mend it
+module Main
+fn f(x: u256) -> i256 {
+  // says R001 placeholder
+  if x == (1u256 << 255) + 9 { return x }
+  return 0
+}

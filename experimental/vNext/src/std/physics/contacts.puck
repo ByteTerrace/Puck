@@ -14,23 +14,48 @@ import Vectors
 import Integers
 
 // Cores reach up to 512 m from their origin (under sqrt(3) * 512 < 1024 m after rotation) and placements are at most
-// 1024 m apart per lane, so Minkowski difference points fit within 4096 m (2^28 raw steps) and edges within 2^29.
-const reach = 512
+// 1024 m apart per lane, a choice. So Minkowski difference points fit within 4096 m (2^28 raw steps) and edges within
+// 2^29.
+const reach = Supports.reach
+const turned_most = 2 * reach
 const apart_most = 1024
-const point = 1 << 28
-const edge = 2 * point
-const across = 1 << 59  // a cross product of edges
-const cut = 1 << 40  // truncated direction bound
+const point_most = 4096
+const edge_most = 2 * point_most
+// The bits after the point of a `fixed64` and of a `unit64`.
+const raw_bits = 16
+const unit_bits = 62
+// The same in raw steps.
+const point = point_most << raw_bits
+const edge = edge_most << raw_bits
+const edge_bits: i64 = tzcnt(edge)
+const across = 2 * edge * edge  // a cross product of edges
+const deepest = 8 * point  // farther from the origin than any plane through a point
+// Directions keep this many bits, so that the products of [on_face] fit in an `i128`.
+const cut_bits = 40
+const cut = 1 << cut_bits
+// How many bits finer than a raw step the length of a direction is taken. A choice.
+const length_bits = 20
 // Carry the nearest point 16 bits finer than a raw step to preserve direction accuracy for very small gaps.
-const fine_point = 1 << 44
+const finer = 16
+const half_fine = 1 << (finer - 1)
+const fine_point = point << finer
 const fine_edge = 2 * fine_point
-// Stop GJK or EPA once the upper and lower distance bounds agree within this many raw steps.
+const most_square = 3 * fine_point * fine_point
+// The most that [over] divides, with room to spare in an `i128`.
+const most_divided = 1 << 124
+// The most that [weights] gives. In a face the shares keep [share_bits] of it, a choice.
+const most_share = 3 * across * across
+const share_bits = 60
+// Stop GJK or EPA once the upper and lower distance bounds agree within this many raw steps, a choice.
 const tolerance = 2
-// Maximum iterations for GJK/EPA and polytope capacity limits for EPA.
+// Maximum iterations for GJK/EPA and polytope capacity limits for EPA. Both are choices.
 const most_steps = 64
 const most_points = 64
-const most_faces = 128
-const most_edges = 192
+// A polytope with `n` corners has at most `2 * n - 4` triangles and `3 * n - 6` edges.
+const most_faces = 2 * most_points
+const most_edges = 3 * most_points
+// The corners of a tetrahedron as bits.
+const every_corner = (1 << 4) - 1
 
 // The corners of each side of a tetrahedron. Side `f` lies opposite corner `3 - f`.
 const sides: [u32x3 in 0..4; 4] = [(0, 1, 2), (0, 3, 1), (0, 2, 3), (1, 3, 2)]
@@ -64,15 +89,16 @@ struct Vertex { w: i64x3 in -point..=point a: i64x3 in -point..=point }
 
 // Closest point on a simplex feature (in fine steps), its first-core point, squared length, and vertex bitmask.
 struct Near {
-  at: i64x3 in -fine_point..=fine_point a: i64x3 in -point..=point size: i128 in 0..=3 << 88 mask: u32 in 0..=15
+  at: i64x3 in -fine_point..=fine_point a: i64x3 in -point..=point size: i128 in 0..=most_square
+  mask: u32 in 0..=every_corner
 }
 
 // EPA polytope face with its vertex indices, outward normal, and distance from the origin in raw steps.
-struct Face { at: u32x3 in 0..most_points n: i64x3 in -across..=across far: i64 in -(1 << 31)..=1 << 31 }
+struct Face { at: u32x3 in 0..most_points n: i64x3 in -across..=across far: i64 in -deepest..=deepest }
 
 // EPA core-overlap result: penetration depth, outward normal, first-core witness point, and support count.
 struct Deep {
-  depth: fixed64 in 0..=8192
+  depth: fixed64 in 0..=edge_most
   way: i64x3 in -across..=across
   a: i64x3 in -point..=point
   steps: u32 in 0..=most_points + 3
@@ -90,7 +116,7 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
   var count: u32 in 1..=4 = 1
   var steps: u32 in 0..=most_steps + 1 = 1
   simplex[0] = a.sample(b = b, offset = offset, toward = if offset == 0 then (1, 0, 0) else -raw(offset))
-  var v: i64x3 in -fine_point..=fine_point = simplex[0].w << 16
+  var v: i64x3 in -fine_point..=fine_point = simplex[0].w << finer
   var on: i64x3 in -point..=point = simplex[0].a
   var meets = false
   for _ in 0..most_steps {
@@ -101,7 +127,7 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
     // The support plane through `w` perpendicular to `v` bounds the gap below by `(v . w) / |v|`, and `|v|` bounds it above.
     let size = square(v)
     let along: i128 = sum(v * w.w)
-    if size - (along << 16) <= (tolerance << 16) * (i128(isqrt(u128(size))) + 1) { break }
+    if size - (along << finer) <= (tolerance << finer) * (i128(isqrt(u128(size))) + 1) { break }
     if count == 4 or any(for p in simplex[0..count] { p.w == w.w }) { break }
     simplex[count] = w
     count += 1
@@ -123,10 +149,10 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
   let deep = if meets then a.depth(b = b, offset = offset, simplex = simplex, count = count, on = on)
       else Deep(depth = 0, way = -v, a = on, steps = 0)
   let normal = unit_of(deep.way)
-  let core_gap = if meets then -deep.depth else from_raw(i64((isqrt(u128(square(v))) + (1 << 15)) >> 16))
+  let core_gap = if meets then -deep.depth else from_raw(i64((isqrt(u128(square(v))) + half_fine) >> finer))
   // Both points are from the middle of [a] here. A point in the world may saturate, and the other must not go with it.
   let at_a = from_raw(deep.a)
-  let at_b = at_a - (if meets then normal * deep.depth else from_raw((v + (1 << 15)) >> 16))
+  let at_b = at_a - (if meets then normal * deep.depth else from_raw((v + half_fine) >> finer))
   return Gap(
     signed_distance = core_gap - a.radius - b.radius,
     normal = normal,
@@ -144,9 +170,9 @@ property(first: Drawn, second: Drawn, look: fixed64x3 in -1..=1, grid: bool) {
   // Separation distance (negative when overlapping) is the maximum over all unit axes. Check that `g.normal` achieves
   // it and neither a nearby axis nor a random axis exceeds it by more than 16 raw steps, or by more than 1 cm
   // where the steps may have run out.
-  let slack = if g.support_evaluations <= most_steps then from_raw(16) else 0.01
+  let slack = if g.support_evaluations <= most_steps then allowed else 0.01
   a.parted(b = b, way = g.normal) >= g.signed_distance - slack  // Moving `b` by the depth along the normal separates them.
-  let n: fixed64x3 = from_raw(raw(g.normal) >> 46)
+  let n: fixed64x3 = from_raw(raw(g.normal) >> (unit_bits - raw_bits))
   let near = Vectors.unit(v = n + look / 16) else { return true }
   a.parted(b = b, way = near) <= g.signed_distance + slack
   let drawn = Vectors.unit(v = look) else { return true }
@@ -186,10 +212,10 @@ example {
     let on = solid(core = .point, radius = 1, at = at)
     let there = cube.gap(on) else { return }
     there.signed_distance == -1 and there.point_on_a == at
-    cube.parted(b = on, way = there.normal) >= -1 - from_raw(16)
+    cube.parted(b = on, way = there.normal) >= -1 - allowed
     let back = on.gap(cube) else { return }
     back.signed_distance == -1 and back.point_on_b == at
-    on.parted(b = cube, way = back.normal) >= -1 - from_raw(16)
+    on.parted(b = cube, way = back.normal) >= -1 - allowed
   }
   // A ball centered on the rim of a disc without height: along the disc's axis its radius is far enough.
   let disc = Supports.Core.cylinder(Supports.Cylinder(radius = 0.5, half_height = 0))
@@ -201,7 +227,7 @@ example {
   let tilt = Rotations.from_axis_angle(axis = (from_raw(-1), 0, 0), turns = -0.0251731962205596043) else { return }
   pin.place.rotation = tilt
   let inside = solid(core = drum, radius = 0, at = (0, -3, -1)).gap(pin) else { return }
-  inside.signed_distance >= -0.125 - from_raw(16)
+  inside.signed_distance >= -0.125 - allowed
 }
 
 example {
@@ -268,7 +294,7 @@ fn depth(
   var face_count: u32 in 1..=most_faces = 4
   // Directed edges, each from its first vertex to its second.
   let edges = stack([u32x2 in 0..most_points; most_edges])
-  var least: i64 in -(1 << 31)..=1 << 31 = 1 << 31
+  var least: i64 in -deepest..=deepest = deepest
   var kept = faces[0]
   for _ in 0..most_points {
     var best = faces[0]
@@ -314,7 +340,7 @@ fn depth(
     face_count = max(total, 1)
   }
   return Deep(
-    depth = from_raw(clamp(least, 0, 8192 << 16)),
+    depth = from_raw(clamp(least, 0, edge)),
     way = kept.n,
     a = foot(p = points, faces = faces[0..face_count], kept = kept, depth = least),
     steps = steps,
@@ -329,54 +355,56 @@ fn sample(
   toward: i64x3 in -across..=across,
 ) -> Vertex {
   let d = scaled(toward)
-  let on_a: fixed64x3 in -1024..=1024 = a.placed(d)
+  let on_a: fixed64x3 in -turned_most..=turned_most = a.placed(d)
   let on_b = b.placed(-d) + offset
   return Vertex(w = raw(on_a - on_b), a = raw(on_a))
 }
 
 // Support point of [solid.core] along world-space [toward], transformed into local space and back.
-fn placed(solid: Solid, toward: fixed64x3 in -8192..=8192) -> fixed64x3 in -1024..=1024 {
+fn placed(solid: Solid, toward: fixed64x3 in -edge_most..=edge_most) -> fixed64x3 in -turned_most..=turned_most {
   // Rotation preserves length, keeping `local` within 8192 * sqrt(3) m and `out` within 512 * sqrt(3) m.
-  let local: fixed64x3 in -16384..=16384 = Rotations.rotate_vector(
+  let local: fixed64x3 in -Supports.way..=Supports.way = Rotations.rotate_vector(
     q = Rotations.inverse(q = solid.place.rotation),
     v = toward,
   ) else {
     return (0, 0, 0)
   }
   let s = solid.core.support(local)
-  let out: fixed64x3 in -1024..=1024 = Rotations.rotate_vector(q = solid.place.rotation, v = s) else {
+  let out: fixed64x3 in -turned_most..=turned_most = Rotations.rotate_vector(q = solid.place.rotation, v = s) else {
     return (0, 0, 0)
   }
   return out
 }
 
 // Scales [v] by a power of two so its largest lane magnitude has 29 bits (4096..8192 m).
-positional fn scaled(v: i64x3 in -across..=across) -> fixed64x3 in -8192..=8192 {
+positional fn scaled(v: i64x3 in -across..=across) -> fixed64x3 in -edge_most..=edge_most {
   let size = width(v)
   if size == 0 { return (1, 0, 0) }
-  let out: i64x3 in -edge..=edge = if size < 29 then v << (29 - size) else v >> (size - 29) else { return (1, 0, 0) }
+  let out: i64x3 in -edge..=edge = if size < edge_bits then v << (edge_bits - size) else v >> (size - edge_bits) else {
+    return (1, 0, 0)
+  }
   return from_raw(out)
 }
 
 // Right-shifts [v] so its largest lane magnitude fits in 40 bits, preserving direction within 2^-38.
 positional fn small(v: i64x3 in -across..=across) -> i64x3 in -cut..=cut {
-  let out: i64x3 in -cut..=cut = v >> max(width(v) - 40, 0) else { return (0, 0, 0) }
+  let out: i64x3 in -cut..=cut = v >> max(width(v) - cut_bits, 0) else { return (0, 0, 0) }
   return out
 }
 
 // The bits of the largest lane magnitude of [v].
-positional fn width(v: i64x3 in -across..=across) -> i64 in 0..=64 {
+positional fn width(v: i64x3 in -across..=across) -> i64 in 0..=bits(u64) {
   return Bits.bit_length(x = u64(max(abs(v.x), abs(v.y), abs(v.z))))
 }
 
 // Signed projection of [w] onto unit direction [n], rounded to raw steps.
-fn beyond(n: i64x3 in -across..=across, w: i64x3 in -point..=point) -> i64 in -(1 << 31)..=1 << 31 {
+fn beyond(n: i64x3 in -across..=across, w: i64x3 in -point..=point) -> i64 in -deepest..=deepest {
   let m = small(n)
-  let length = isqrt(u128(square(m)) << 40)
+  let length = isqrt(u128(square(m)) << (2 * length_bits))
   if length == 0 { return 0 }
   let far: i128 = sum(m * w)
   // Projection magnitude cannot exceed |w| (< 2^29 raw steps).
-  return Integers.nearest_divide(a = far << 20, b = i128(length)) else 0
+  return Integers.nearest_divide(a = far << length_bits, b = i128(length)) else 0
 }
 
 // Inserts directed edge `(a, b)`, or removes `(b, a)` if present so shared interior edges cancel out.
@@ -408,10 +436,10 @@ fn face(points: &[Vertex; most_points], at: u32x3 in 0..most_points, inner: i64x
 
 // Finds the simplex point closest to the origin among vertices and edges/triangles whose foot lies strictly inside; ties keep the first.
 fn closest(simplex: &[Vertex; 4], count: u32 in 1..=4) -> Near {
-  var best = near(at = simplex[0].w << 16, a = simplex[0].a, mask = 1)
+  var best = near(at = simplex[0].w << finer, a = simplex[0].a, mask = 1)
   for i in 0..count {
     let p = simplex[i]
-    best = best.nearer(near(at = p.w << 16, a = p.a, mask = 1 << i))
+    best = best.nearer(near(at = p.w << finer, a = p.a, mask = 1 << i))
     for j in i + 1..count {
       let q = simplex[j]
       best = best.nearer(p.on_edge(q = q, mask = (1 << i) | (1 << j)))
@@ -423,7 +451,7 @@ fn closest(simplex: &[Vertex; 4], count: u32 in 1..=4) -> Near {
   return best
 }
 
-fn near(at: i64x3 in -fine_point..=fine_point, a: i64x3 in -point..=point, mask: u32 in 0..=15) -> Near {
+fn near(at: i64x3 in -fine_point..=fine_point, a: i64x3 in -point..=point, mask: u32 in 0..=every_corner) -> Near {
   return Near(at = at, a = a, size = square(at), mask = mask)
 }
 fn nearer(best: Near, next: Near?) -> Near {
@@ -432,12 +460,12 @@ fn nearer(best: Near, next: Near?) -> Near {
 }
 
 // Closest point strictly inside edge `(p, q)`, or `none` if the projection falls at or past an endpoint.
-fn on_edge(p: Vertex, q: Vertex, mask: u32 in 0..=15) -> Near? {
+fn on_edge(p: Vertex, q: Vertex, mask: u32 in 0..=every_corner) -> Near? {
   let e = q.w - p.w
   let length = square(e)
   let t: i128 = -sum(p.w * e)
   if t <= 0 or t >= length { return none }
-  let at: i64x3 in -fine_point..=fine_point = (p.w << 16) + over(v = (i128(e) * t) << 16, by = length) else {
+  let at: i64x3 in -fine_point..=fine_point = (p.w << finer) + over(v = (i128(e) * t) << finer, by = length) else {
     return none
   }
   let on: i64x3 in -point..=point = p.a + over(v = i128(q.a - p.a) * t, by = length) else { return none }
@@ -445,7 +473,7 @@ fn on_edge(p: Vertex, q: Vertex, mask: u32 in 0..=15) -> Near? {
 }
 
 // Closest point when the origin's projection lies strictly inside triangle `(p, q, r)`, or `none`.
-fn on_face(p: Vertex, q: Vertex, r: Vertex, mask: u32 in 0..=15) -> Near? {
+fn on_face(p: Vertex, q: Vertex, r: Vertex, mask: u32 in 0..=every_corner) -> Near? {
   let n = cross(q.w - p.w, r.w - p.w)
   let shares = weights(n = n, p = p.w, q = q.w, r = r.w)
   if any(shares <= 0) { return none }
@@ -454,7 +482,7 @@ fn on_face(p: Vertex, q: Vertex, r: Vertex, mask: u32 in 0..=15) -> Near? {
   let length = square(m)
   if length == 0 { return none }
   let lift: i128 = sum(m * p.w)
-  let at: i64x3 in -fine_point..=fine_point = over(v = (i128(m) * lift) << 16, by = length) else { return none }
+  let at: i64x3 in -fine_point..=fine_point = over(v = (i128(m) * lift) << finer, by = length) else { return none }
   return near(at = at, a = blend(p = p.a, q = q.a, r = r.a, shares = shares), mask = mask)
 }
 
@@ -465,7 +493,7 @@ fn foot(
   p: &[Vertex; most_points],
   faces: [Face],
   kept: Face,
-  depth: i64 in -(1 << 31)..=1 << 31,
+  depth: i64 in -deepest..=deepest,
 ) -> i64x3 in -point..=point {
   if depth - kept.far <= tolerance {
     if let a = through(p = p, f = kept, way = kept.n) { return a }
@@ -494,17 +522,17 @@ fn weights(
   p: i64x3 in -point..=point,
   q: i64x3 in -point..=point,
   r: i64x3 in -point..=point,
-) -> i128x3 in -(3 << 118)..=3 << 118 { return (sum(n * cross(q, r)), sum(n * cross(r, p)), sum(n * cross(p, q))) }
+) -> i128x3 in -most_share..=most_share { return (sum(n * cross(q, r)), sum(n * cross(r, p)), sum(n * cross(p, q))) }
 
-// Blend of [p], [q] and [r] by [shares], each truncated to 60 bits; returns [p] if all are zero.
+// Blend of [p], [q] and [r] by [shares], each truncated to [share_bits]; returns [p] if all are zero.
 fn blend(
   p: i64x3 in -point..=point,
   q: i64x3 in -point..=point,
   r: i64x3 in -point..=point,
-  shares: i128x3 in 0..=1 << 120,
+  shares: i128x3 in 0..=most_share,
 ) -> i64x3 in -point..=point {
   let size = Bits.bit_length(x = u128(max(shares.x, shares.y, shares.z)))
-  let part: i128x3 in 0..=1 << 60 = shares >> i128(sat(size - 60)) else { return p }
+  let part: i128x3 in 0..=1 << share_bits = shares >> i128(sat(size - share_bits)) else { return p }
   let total = sum(part)
   if total == 0 { return p }
   let out: i64x3 in -point..=point = over(v = part.x * i128(p) + part.y * i128(q) + part.z * i128(r), by = total) else {
@@ -514,7 +542,7 @@ fn blend(
 }
 
 // Each lane of [v] divided by [by], rounded to the nearest, or `none` if one lies past a fine edge.
-fn over(v: i128x3 in -(1 << 124)..=1 << 124, by: i128 in 1..) -> i64x3 in -fine_edge..=fine_edge? {
+fn over(v: i128x3 in -most_divided..=most_divided, by: i128 in 1..) -> i64x3 in -fine_edge..=fine_edge? {
   let out: i128x3 in -fine_edge..=fine_edge = (
     Integers.nearest_divide(a = v.x, b = by),
     Integers.nearest_divide(a = v.y, b = by),
@@ -536,13 +564,16 @@ positional fn cross(p: i64x3 in -edge..=edge, q: i64x3 in -edge..=edge) -> i64x3
   return (p.y * q.z - p.z * q.y, p.z * q.x - p.x * q.z, p.x * q.y - p.y * q.x)
 }
 
-positional fn square(v: i64x3 in -fine_point..=fine_point) -> i128 in 0..=3 << 88 { return sum(v * v) }
+positional fn square(v: i64x3 in -fine_point..=fine_point) -> i128 in 0..=most_square { return sum(v * v) }
 
 // Normalizes [v] after 40-bit truncation, defaulting to `(0, 1, 0)` when zero.
 positional fn unit_of(v: i64x3 in -across..=across) -> unit64x3 {
   let short: fixed64x3 = from_raw(small(v))
   return Vectors.unit(v = short) else (0, 1, 0)
 }
+
+// How far a result may be off in the tests, if the steps did not run out.
+const allowed: fixed64 = from_raw(16)
 
 // What a test draws a solid from. No turn leaves it upright.
 enum Kind { point box rod cylinder superellipsoid }
@@ -589,14 +620,16 @@ fn holds(s: Solid, at: fixed64x3, look: unit64x3, slack: fixed64) -> bool {
 
 // Projection of [p] onto unit axis [way], rounded down.
 fn along(p: fixed64x3, way: unit64x3) -> fixed64 {
-  let q: fixed64x3 in -2048..=2048 = p else { return 0 }
+  let q: fixed64x3 in -turned_most - apart_most..=turned_most + apart_most = p else { return 0 }
   let far: i128 = sum(raw(way) * raw(q))
-  return from_raw(i64(far >> 62))
+  return from_raw(i64(far >> unit_bits))
 }
 
 // Maximum projection of solid [s] (including its radius) along unit axis [way].
 fn reaches(s: Solid, way: unit64x3) -> fixed64 {
-  let p: fixed64x3 in -2048..=2048 = s.placed(from_raw(raw(way) >> 34)) + s.place.position else {
+  let p: fixed64x3 in -turned_most - apart_most..=turned_most + apart_most = s.placed(from_raw(raw(way)
+      >> (unit_bits - edge_bits + 1)))
+      + s.place.position else {
     return 0
   }
   return along(p = p, way = way) + s.radius

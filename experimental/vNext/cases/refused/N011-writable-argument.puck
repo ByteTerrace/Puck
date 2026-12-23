@@ -1,0 +1,6 @@
+// edits mend it
+module Main
+struct Shows { to: &[u8] }
+positional fn fill(to: &[u8]) { if length(to) > 0 { to[0] = 1 } }
+// says N011 placeholder
+fn f(rows: [Shows]) { if length(rows) > 0 { fill(rows[0].to) } }

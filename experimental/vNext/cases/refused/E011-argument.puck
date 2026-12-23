@@ -1,0 +1,9 @@
+// edits mend it
+module Main
+struct Box { shown: [u8] = "" }
+fn put(box: &Box, shown: [u8]) { box.shown = shown }
+fn f(box: &Box) {
+  let own = stack([u8; 8])
+  // says E011 placeholder
+  put(box = &box, shown = own)
+}

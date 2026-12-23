@@ -31,12 +31,12 @@ export fn take(r: &Cursor, count: u64) -> [u8] {
 export fn skip(r: &Cursor, count: u64) { let _ = r.take(count) }
 
 /// Reads the next unsigned byte (`u8`) widened to `u32`, or `0` if truncated.
-export fn byte(r: &Cursor) -> u32 in 0..=255 {
+export fn byte(r: &Cursor) -> u32 in 0..=greatest(u8) {
   return load(u8, r.take(size(u8))) else 0
 }
 
 /// Reads the next little-endian `u16` widened to `u32`, or `0` if truncated.
-export fn half(r: &Cursor) -> u32 in 0..=65535 {
+export fn half(r: &Cursor) -> u32 in 0..=greatest(u16) {
   return load(u16, r.take(size(u16))) else 0
 }
 

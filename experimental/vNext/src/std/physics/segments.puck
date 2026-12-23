@@ -11,10 +11,17 @@ import Integers
 export struct ClosestPoints { point: fixed64x3 separation: fixed64x3 }
 
 // Box half-extents and segment start lie within 2^20 m; segment offset lies within 2^21 m per lane.
+// The reach is a choice.
 const reach = 1 << 20
-const stride = 1 << 21
+const stride = 2 * reach
+const raw_step: fixed64 = from_raw(1)
+const one_raw: i64 = raw(fixed64(1))
 const most: i64 = raw(fixed64(reach))
 const longest: i64 = raw(fixed64(stride))
+// The most that [outside] gives.
+const most_outside: i128 = 2 * i128(longest) * i128(longest)
+// The most that [over] divides, with room to spare in an `i128`.
+const most_divided = 1 << 124
 
 // Box half-extent and segment in raw steps.
 struct Line { half: i64x3 in 0..=most from: i64x3 in -most..=most by: i64x3 in -longest..=longest }
@@ -25,7 +32,7 @@ struct Share { p: i64 in 0..=longest q: i64 in 1..=longest }
 fn past(a: Share, b: Share) -> bool { return a.p * b.q > b.p * a.q }
 
 // Signed distance from the slab of each axis scaled by [s.q] at parameter [s]: negative below, positive above, 0 inside.
-fn outside(line: Line, s: Share) -> i128x3 in -(1 << 75)..=1 << 75 {
+fn outside(line: Line, s: Share) -> i128x3 in -most_outside..=most_outside {
   let at = i128(line.from) * i128(s.q) + i128(line.by) * i128(s.p)
   let high = i128(line.half) * i128(s.q)
   return at - clamp(at, -high, high)
@@ -92,7 +99,7 @@ property(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -
   on_segment(point = n.point, from = from, by = by, slack = 0.0001)
   // By convexity, `by . separation` is zero at an interior minimum or points outward at endpoints.
   let leads = sum(by * n.separation)
-  let slack = sum(abs(by)) / 65536 + 0.00002
+  let slack = sum(abs(by)) * raw_step + 0.00002
   leads <= slack or n.point == from
   leads >= -slack or n.point == from + by
   // Verify reflection and axis-permutation symmetry.
@@ -147,7 +154,7 @@ fn beside_box(half: fixed64x3 in 0..=reach, on: fixed64x3) -> ClosestPoints {
 }
 
 // Each lane of [v] raw steps divided by [by], rounded once.
-fn over(v: i128x3 in -(1 << 124)..=1 << 124, by: i128 in 1..) -> fixed64x3 {
+fn over(v: i128x3 in -most_divided..=most_divided, by: i128 in 1..) -> fixed64x3 {
   let out = (
     Integers.nearest_divide(a = v.x, b = by),
     Integers.nearest_divide(a = v.y, b = by),
@@ -174,12 +181,15 @@ positional fn turned(n: ClosestPoints) -> ClosestPoints {
 // ---- segment and segment
 
 // Both segments must lie within 128 m of the origin with length <= 128 m per lane; use a local frame.
-const about = 128
+/// How far from the origin the ends of a segment may lie along each axis in [closest_points] and [closest_to_cylinder],
+/// in meters, and how far apart.
+export const about = 128
 const about_raw: i64 = raw(fixed64(about))
 const beyond_raw = 2 * about_raw  // maximum endpoint coordinate in raw steps
+const longest_squared: i128 = 3 * about_raw * about_raw
 
 // Rational parameters `s / d` on the first segment and `t / d` on the second, both in [0, 1].
-const most_share = 1 << 97
+const most_share: i128 = 2 * longest_squared * longest_squared
 struct Shares { s: i128 in 0..=most_share d: i128 in 1..=most_share t: i128 in 0..=most_share }
 
 // Computes exact rational closest-point parameters from directions [u], [v] and offset `r = a - b` (Ericson's method,
@@ -308,6 +318,13 @@ struct Pillar {
 // One axis of that segment.
 struct Lane { from: i64 in -about_raw..=about_raw by: i64 in -about_raw..=about_raw }
 
+// The bounds of [slope_at] and of what it hands to [beyond_root]: a lane of the point, the square of its distance from the
+// axis, half the change of that and of the height above the cap, and a radius times the former.
+const most_lane: i128 = 2 * about_raw * beyond_raw
+const most_across: i128 = 2 * most_lane * most_lane
+const most_change: i128 = 4 * most_lane * about_raw
+const most_rim: i128 = beyond_raw * about_raw * (2 * most_lane * about_raw)
+
 // How the squared distance changes at a point of the segment. Where it neither falls nor rises it was [level] before,
 // or [turns] there.
 enum Slope { falls level turns rises }
@@ -346,6 +363,9 @@ fn rounds_by(c: Pillar, on: Lane, k: i64 in -beyond_raw..=beyond_raw) -> bool {
   return if slope == .turns then k % 2 == 0 else (slope != .falls) == (on.by > 0)
 }
 
+// How often [lane_near] can halve the widest interval, and once more as it rounds.
+const most_halvings = tzcnt(u64(2 * beyond_raw)) + 1
+
 // Past the cylinder rim the nearest share is a quartic root with no closed form; half-step search rounds once.
 // Binary-searches `[low, high]` for the smallest `k` satisfying [rounds_by] (the lane rounded once).
 fn lane_near(
@@ -356,7 +376,7 @@ fn lane_near(
 ) -> i64 in -beyond_raw..=beyond_raw {
   var least: i64 in -beyond_raw..=beyond_raw = low
   var last: i64 in -beyond_raw..=beyond_raw = high
-  while least < last bound 26 {
+  while least < last bound most_halvings {
     let middle = (least + last) >> 1
     if c.rounds_by(on = on, k = middle) { last = middle } else { least = min(middle + 1, last) }
   }
@@ -510,9 +530,9 @@ fn beside_cylinder(
 
 // Exact sign of `sqrt(s) * a - b` for `s > 0`, by squares below 2^243 where the signs of [a] and [b] do not settle it.
 fn beyond_root(
-  s: i128 in 0..=1 << 97,
-  a: i128 in -(1 << 73)..=1 << 73,
-  b: i128 in -(1 << 119)..=1 << 119,
+  s: i128 in 0..=most_across,
+  a: i128 in -most_change..=most_change,
+  b: i128 in -most_rim..=most_rim,
 ) -> i32 in -1..=1 {
   if a <= 0 and b >= 0 { return if a == b then 0 else -1 }
   if a >= 0 and b <= 0 { return 1 }
@@ -541,23 +561,25 @@ property(
 // ---- a segment within a box
 
 // Separating axis candidate with penetration depth `n / sqrt(s)` raw steps, `s = |way|^2`.
-struct Way { way: i64x3 in -about_raw..=about_raw n: u128 in 0..=1 << 48 s: u128 in 1..=1 << 48 }
+struct Way { way: i64x3 in -about_raw..=about_raw n: u128 in 0..=most_product s: u128 in 1..=most_product }
+// More than the sum of three products of lanes.
+const most_product: u128 = 4 * u128(about_raw) * u128(about_raw)
 
 // Exact comparison `u.n^2 * v.s > v.n^2 * u.s` (up to 2^144) without square roots or rounding.
 fn deeper(u: Way, v: Way) -> bool { return u.n * u.n * v.s > v.n * v.n * u.s }
 
 // Rounds `n / sqrt(s)` once. No exact half-step can occur: when `sqrt(s)` is an integer, `sqrt(s) / gcd` is either 1
 // or the odd hypotenuse of a primitive Pythagorean triple, so `n / sqrt(s)` has an odd denominator.
-fn over_root(n: u128 in 0..=1 << 48, s: u128 in 1..=1 << 48) -> fixed64 {
+fn over_root(n: u128 in 0..=most_product, s: u128 in 1..=most_product) -> fixed64 {
   if s == 1 { return from_raw(i64(n)) }  // a face axis
   let twice = min(isqrt(4 * n * n / s), 2 * n)
   return from_raw(i64((twice + 1) / 2))
 }
 
 // A lane of a unit normal: `a / sqrt(s)`, rounded once.
-fn unit_lane(a: i64 in -about_raw..=about_raw, s: u128 in 1..=1 << 48) -> fixed64 {
+fn unit_lane(a: i64 in -about_raw..=about_raw, s: u128 in 1..=most_product) -> fixed64 {
   if a == 0 { return 0 }
-  let size = over_root(n = u128(abs(a)) * 65536, s = s)
+  let size = over_root(n = u128(abs(a)) * u128(one_raw), s = s)
   return if a < 0 then -size else size
 }
 

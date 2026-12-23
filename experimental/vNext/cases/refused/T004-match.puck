@@ -1,0 +1,8 @@
+// edits mend it
+module Main
+enum Kind { one two }
+fn f(kind: Kind, n: u64) -> u64 {
+  // says T004 placeholder
+  let (a, b) = match kind { one { n } two { 1 } }
+  return a ^ b
+}

@@ -383,7 +383,7 @@ fn tell_close(s: &Block) {
   s.close_untold = not s.put(kind = .window, code = u16(Devices.Told.close), device = 0, value = 0)
 }
 
-positional fn tell_character(s: &Block, scalar: u32 in 0..0x110000) {
+positional fn tell_character(s: &Block, scalar: u32 in 0..Utf8.scalar_end) {
   let one = Utf8.encode(scalar = scalar)
   s.tell(kind = .text, code = one.length, value = wrap(i32(one.bytes)))
 }
@@ -391,12 +391,12 @@ positional fn tell_character(s: &Block, scalar: u32 in 0..0x110000) {
 // The halves of a pair may arrive in separate messages or pumps. A half alone is told as U+FFFD.
 fn character(s: &Block, unit: u16) {
   let high = s.high
-  let second = unit >= 0xDC00 and unit < 0xE000
-  s.high = if unit >= 0xD800 and unit < 0xDC00 then unit else 0
-  if high != 0 and not second { s.tell_character(0xFFFD) }
+  let second = unit >= Utf16.seconds and unit < Utf16.seconds_end
+  s.high = if unit >= Utf16.firsts and unit < Utf16.seconds then unit else 0
+  if high != 0 and not second { s.tell_character(Utf8.replacement) }
   if s.high != 0 { return }
-  let pair = 0x10000 + ((u32(high) & 0x3FF) << 10) + (unit & 0x3FF)
-  s.tell_character(if not second then unit else if high != 0 then pair else 0xFFFD)
+  let pair = Utf16.joined(high = high, low = unit)
+  s.tell_character(if not second then unit else if high != 0 then pair else Utf8.replacement)
 }
 
 // Deduplicates key repeats so each key emits one down and one up event.

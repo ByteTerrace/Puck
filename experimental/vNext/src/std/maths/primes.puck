@@ -13,6 +13,12 @@ const quotients: [u64; many] = [for i in 0..many { greatest(u64) / small[i] }]
 // An odd n > 1 below 61^2 is prime if none of the tabulated primes divides it.
 const first_left: u64 = 61
 
+// The greatest prime below 2^64.
+const greatest_prime: u64 = greatest(u64) - 58
+
+// The tests try numbers of so many bits by division. The least divisor of one that is not prime has at most half as many.
+const tried_bits = 16
+
 // Returns the smallest odd prime <= 59 dividing n, or none.
 fn small_divisor(n: u64) -> u64? {
   for i in 0..many {
@@ -27,7 +33,7 @@ fn small_divisor(n: u64) -> u64? {
 fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
   let whole = mul_wide(a, b)
   let over = Integers.high_product(a = wrap(u64(whole) * inverse), b = n)
-  let high = u64(whole >> 64)
+  let high = u64(whole >> bits(u64))
   let less = wrap(high - over)
   return if high >= over then less else wrap(less + n)
 }
@@ -38,7 +44,9 @@ fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
 // seven for all u64 (2011, miller-rabin.appspot.com). Feitsma listed every composite below 2^64 that passes Fermat's
 // test to base 2. 31,894,014 of them pass this one too: is_prime refuses every one, and without any one of the other
 // six bases it would let 119 to 321 through.
-const bases: [u64; 10] = [2, 7, 61, 2, 325, 9375, 28178, 450775, 9780504, 1795265022]
+const few_bases = 3
+const all_bases = 7
+const bases: [u64; few_bases + all_bases] = [2, 7, 61, 2, 325, 9375, 28178, 450775, 9780504, 1795265022]
 const three_suffice: u64 = 4759123141
 
 // For odd n above every base used, raise [base] to the odd part of n - 1. A prime gives 1 or -1 there, or -1 at one of
@@ -51,12 +59,12 @@ fn passes(n: u64 in 2.., base: u64, inverse: u64, one: u64, scale: u64) -> bool 
   let twos = tzcnt(power)
   // The highest bit of the exponent is the first factor.
   var x = b
-  for i in lzcnt(power) + 1..64 - twos bound 64 {
+  for i in lzcnt(power) + 1..bits(u64) - twos bound bits(u64) {
     x = times(a = x, b = x, n = n, inverse = inverse)
-    if (power >> (63 - i)) & 1 == 1 { x = times(a = x, b = b, n = n, inverse = inverse) }
+    if (power >> (bits(u64) - 1 - i)) & 1 == 1 { x = times(a = x, b = b, n = n, inverse = inverse) }
   }
   if x == one or x == minus_one { return true }
-  for _ in 1..twos bound 64 {
+  for _ in 1..twos bound bits(u64) {
     x = times(a = x, b = x, n = n, inverse = inverse)
     if x == minus_one { return true }
   }
@@ -72,36 +80,37 @@ export fn is_prime(n: u64) -> bool {
   let one = wrap(0 - n) % n
   let scale = u64(mul_wide(one, one) % n)
   let few = n < three_suffice
-  for i in (if few then 0 else 3)..(if few then 3 else 10) bound 7 {
+  for i in (if few then 0 else few_bases)..(if few then few_bases else few_bases + all_bases) bound all_bases {
     if not passes(n = n, base = bases[i], inverse = inverse, one = one, scale = scale) { return false }
   }
   return true
 }
 
-property(n: u32 in 0..1 << 16) { is_prime(n = u64(n)) == by_trial(n = n) }
+property(n: u32 in 0..1 << tried_bits) { is_prime(n = u64(n)) == by_trial(n = n) }
 
 example {
   not is_prime(n = 0) and not is_prime(n = 1)
   is_prime(n = 2) and is_prime(n = 59) and is_prime(n = 61)
-  not is_prime(n = 3721)
+  not is_prime(n = first_left * first_left)
   // Smallest composite strong pseudoprime to bases 2, 3, 5, and 7.
   not is_prime(n = 3215031751)
   // The least composite that passes for the first three bases, 48781 * 97561.
-  not is_prime(n = 4759123141)
-  is_prime(n = 18446744073709551557)
+  not is_prime(n = three_suffice)
+  is_prime(n = greatest_prime)
 }
 
 // Trial division, to test [is_prime] against.
-fn by_trial(n: u32 in 0..1 << 16) -> bool {
-  for d in 2..256 {
+fn by_trial(n: u32 in 0..1 << tried_bits) -> bool {
+  for d in 2..1 << (tried_bits / 2) {
     if u32(d * d) > n { break }
     if n % d == 0 { return false }
   }
   return n > 1
 }
 
-// Largest gap between consecutive primes below 2^64 (Nyman, 2014).
+// The largest gap between two primes in a row below 2^64, and the prime where it begins (Nyman, 2014).
 const widest: u32 = 1550
+const widest_start: u64 = 18361375334787046697
 
 /// Returns the smallest prime strictly greater than [n], or `none` if none fits in `u64`.
 export fn next_prime(n: u64) -> u64? {
@@ -117,16 +126,14 @@ export fn next_prime(n: u64) -> u64? {
 }
 
 property(n: u64) {
-  // Largest prime fitting in u64.
-  let p = next_prime(n = n) else { return n >= 18446744073709551557 }
+  let p = next_prime(n = n) else { return n >= greatest_prime }
   p > n and is_prime(n = p)
   for skipped in n + 1..p bound widest { not is_prime(n = skipped) }
 }
 
 example {
   next_prime(n = 0) == 2 and next_prime(n = 2) == 3
-  // Start of the widest prime gap below 2^64.
-  next_prime(n = 18361375334787046697) == 18361375334787048247
+  next_prime(n = widest_start) == widest_start + widest
 }
 
 /// Returns the largest prime strictly less than [n], or `none` if [n] is at most 2.
@@ -149,22 +156,26 @@ property(n: u64) {
 
 example {
   previous_prime(n = 2) == none and previous_prime(n = 3) == 2
-  previous_prime(n = 18361375334787048247) == 18361375334787046697
+  previous_prime(n = widest_start + widest) == widest_start
 }
 
+// How many primes [nth] knows, a choice, and the last of them.
+const ranks: u32 = 1024
+const last_prime: u32 = 8161
+
 /// Returns the 0-based [index]-th prime (`0` -> `2`, `1` -> `3`, ..., `1023` -> `8161`).
-export fn nth(index: u32 in 0..1024) -> u32 in 2..8192 {
+export fn nth(index: u32 in 0..ranks) -> u32 in 2..=last_prime {
   if index == 0 { return 2 }
-  var left: u32 in 1..1024 = index
-  for i in 1..4096 {
+  var left: u32 in 1..ranks = index
+  for i in 1..=last_prime / 2 {
     let n = 2 * i + 1
     if is_prime(n = n) {
       if left == 1 { return n }
       left -= 1
     }
   }
-  // The greatest index gives 8161, so the loop always returns.
-  return 8161
+  // The greatest index gives [last_prime], so the loop always returns.
+  return last_prime
 }
 
 example {
@@ -172,16 +183,18 @@ example {
   nth(index = 1023) == 8161
 }
 
+// The bits of a root in steps of 2^-64. It is below 128, so 7 bits before the point suffice.
+const root_bits = bits(u64) + 7
+
 /// Returns the first 64 bits after the point of the square root, or of the cube root, of `nth(rank)`. The SHA-2 hash
 /// functions take their constants from these numbers.
-export fn root_fraction(rank: u32 in 0..1024, cube: bool) -> u64 {
+export fn root_fraction(rank: u32 in 0..ranks, cube: bool) -> u64 {
   let prime = nth(index = rank)
-  // The root in steps of 2^-64, found from its highest bit down. It is below 128, so 7 bits before the point suffice.
-  // No root of a prime is a whole number of these steps.
-  let goal: u256 = u256(prime) << (if cube then 192 else 128)
-  var root: u128 in 0..1 << 71 = 0
-  for i in 0..71 {
-    let next = root | (1 << u128(70 - i))
+  // The root is found from its highest bit down. No root of a prime is a whole number of steps.
+  let goal: u256 = u256(prime) << ((if cube then 3 else 2) * bits(u64))
+  var root: u128 in 0..1 << root_bits = 0
+  for i in 0..root_bits {
+    let next = root | (1 << u128(root_bits - 1 - i))
     let raised: u256 = if cube then next * next * next else next * next
     if raised < goal { root = next }
   }
@@ -206,11 +219,14 @@ fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
   return if square >= left then (square - left) else wrap(square + c)
 }
 
+// The bits of the cube root of a `u64`, a third of 64 rounded up.
+const cube_bits: u64 = (bits(u64) + 2) / 3
+
 // Returns ceil(n^(1/3)) by finding floor(n^(1/3)) bit by bit and adding 1 if needed.
-fn cube_up(n: u64) -> u64 in 0..=1 << 22 {
-  var floor: u64 in 0..1 << 22 = 0
-  for bit in u64(0)..22 {
-    let more = floor | (1 << (21 - bit))
+fn cube_up(n: u64) -> u64 in 0..=1 << cube_bits {
+  var floor: u64 in 0..1 << cube_bits = 0
+  for bit in 0..cube_bits {
+    let more = floor | (1 << (cube_bits - 1 - bit))
     if more * more * more <= n { floor = more }
   }
   return if floor * floor * floor == n then floor else floor + 1
@@ -229,17 +245,18 @@ property(n: u64) {
 // about n^(1/3) steps.
 fn lehman(n: u64 in 2..) -> u64 in 2.. {
   let cube = cube_up(n = n)
-  for i in 1..=cube / 2 bound 1 << 21 {
+  for i in 1..=cube / 2 bound 1 << (cube_bits - 1) {
     let d = 2 * i + 1
     if n % d == 0 { return d }
   }
   // Above n^(1/6), as root^6 > cube^3 >= n.
   let root = isqrt(cube) + 1
-  for k in 1..=cube bound 1 << 22 {
+  for k in 1..=cube bound 1 << cube_bits {
     let four = 4 * u128(k) * n
     let s = isqrt(four)
     // At least n^(1/6) / (4 * sqrt(k)), so a reaches its end above sqrt(4 * k * n) < s + 1.
     let reach = root / (4 * isqrt(k)) + 1
+    // At most 408 turns: [cube_up] is at most 2642246, and for it and a k of 1 the root is 1626.
     for a in s..=s + reach bound 512 {
       // Only a == s can satisfy a^2 < four.
       let square: u128 = a * a - four else { continue }
@@ -270,18 +287,23 @@ example {
 // Whether [d] is a divisor above 1 of [n], and [n] itself only if that is prime.
 fn splits(n: u64, d: u64) -> bool { return d > 1 and n % d == 0 and (d == n) == is_prime(n = n) }
 
-// Pollard's rho (1975) with Brent's cycle detection (1980). Batches 128 differences per GCD to detect cycles modulo a
-// factor. Falls back to lehman if all eight polynomial constants c in 1..9 fail to isolate a nontrivial factor.
+// How many differences share one GCD, and with how many polynomials x^2 + c to try before [lehman]. Both are choices.
+const batch = 128
+const polynomials = 8
+// The steps for each polynomial: four times 2^16, the square root of 2^32, below which the least factor lies.
+const most_steps = 4 << (bits(u32) / 2)
+
+// Pollard's rho (1975) with Brent's cycle detection (1980). Collects the differences of a [batch] for one GCD to detect
+// cycles modulo a factor. Falls back to lehman if no polynomial isolates a nontrivial factor.
 fn divisor(n: u64 in 2..) -> u64 in 2.. {
   let inverse = Integers.inverse_mod_power_of_two(n = n)
   let one = wrap(0 - n) % n
-  for c in 1..9 {
+  for c in 1..=polynomials {
     var (waits, runs, kept) = (2, 2, u64(2))
-    // The least factor is below 2^32. Budget 2^18 steps per c, four times the 2^16 square-root scale.
-    for i in 0..2048 {
+    for i in 0..most_steps / batch {
       kept = runs
       var all = one
-      for k in 0..128 {
+      for k in 0..batch {
         runs = next(x = runs, c = c, n = n, inverse = inverse)
         all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
       }
@@ -289,7 +311,7 @@ fn divisor(n: u64 in 2..) -> u64 in 2.. {
       if popcount(i + 1) == 1 { waits = runs }
     }
     // Replay the saved batch one step at a time to isolate a factor.
-    for k in 0..128 {
+    for k in 0..batch {
       kept = next(x = kept, c = c, n = n, inverse = inverse)
       let found = Integers.gcd(a = apart(a = waits, b = kept), b = n)
       if found > 1 {
@@ -322,7 +344,7 @@ export fn prime_factor(n: u64) -> u64? {
 property(n: u64) {
   let d = prime_factor(n = n) else { return n < 2 }
   d >= 2 and is_prime(n = d) and n % d == 0
-  for less in u64(2)..min(d, 61) { n % less != 0 }
+  for less in u64(2)..min(d, first_left) { n % less != 0 }
 }
 
 example {

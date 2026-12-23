@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+positional fn found(n: u32) -> u32? { return if n > 3 then n else none }
+// says R001 placeholder
+fn f(n: u32, here: bool) -> u16 { return if here then 4 else (found(n) else 70000) }

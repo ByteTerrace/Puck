@@ -111,17 +111,19 @@ export fn isa_level_from_cpuid(ebx: u32, ecx: u32, saved: u64) -> u32 in 1..=2 {
 
 example {
   let all = ~0u32
-  isa_level_from_cpuid(ebx = all, ecx = all, saved = 0xE7) == 2
-  isa_level_from_cpuid(ebx = all, ecx = ~(1u32 << 6), saved = 0xE7) == 1
+  let without_vbmi2 = ~(1u32 << 6)
+  isa_level_from_cpuid(ebx = all, ecx = all, saved = avx512_states) == 2
+  isa_level_from_cpuid(ebx = all, ecx = without_vbmi2, saved = avx512_states) == 1
   isa_level_from_cpuid(ebx = all, ecx = all, saved = avx_states) == 1
   Words(one_ecx = ~(1u32 << 27)).first_missing(1) == "OSXSAVE"
 }
 
-// A u64: 0 before the first question, then bit 0 set, bit 1 set for ISA 2, and the [Features] from bit 2. One store
+// A u64: 0 before the first question, then bit 0 set, bit 1 set for ISA 2, and the [Features] behind them. One store
 // publishes all of it. The answer is kept because a virtual machine leaves to its host at each CPUID.
 cell known
 const asked: u64 = 1
 const upper: u64 = 2
+const features_at: u32 = 2
 
 // Returns what [known] holds, and asks the processor if nobody has.
 fn answers() -> u64 {
@@ -132,7 +134,7 @@ fn answers() -> u64 {
   // [missing_baseline_feature] found OSXSAVE, which makes XGETBV valid.
   let isa = isa_level_from_cpuid(ebx = words.seven_ebx, ecx = words.seven_ecx, saved = xcr0())
   let found: Features = if words.seven_ebx & sha_bit != 0 then .sha else .none
-  let all = (u64(found) << 2) | (if isa == 2 then upper else 0) | asked
+  let all = (u64(found) << features_at) | (if isa == 2 then upper else 0) | asked
   // Another thread may have called [limit_isa] since the load. Its choice stands.
   let before = atomic_compare_exchange(u64, at = at, expected = 0, value = all)
   return if before == 0 then all else before
@@ -140,7 +142,7 @@ fn answers() -> u64 {
 
 /// Returns the optional extensions that this processor has. Call it only after [missing_baseline_feature] has returned
 /// an empty text.
-export fn features() -> Features { return Features(answers() >> 2) }
+export fn features() -> Features { return Features(answers() >> features_at) }
 
 /// Returns the instruction set whose code runs here: 2 on a processor and system with all that ISA 2 needs
 /// (`spec/abi.md` §1) unless [limit_isa] said otherwise, else 1. Call it only after [missing_baseline_feature] has

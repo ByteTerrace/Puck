@@ -1,0 +1,4 @@
+// edits mend it
+module Main
+// says T032 suggestion
+fn f(v: [u32], k: u32) -> u32 { return (v[k] else 5) & 3 else 0 }

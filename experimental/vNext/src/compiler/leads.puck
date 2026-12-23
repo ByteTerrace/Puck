@@ -8,6 +8,7 @@ import Checking
 import Imports
 import Pir
 import Records
+import Texts
 import Types
 import Views
 
@@ -22,9 +23,9 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   let what = if kind == .Name or kind == .Select then c.meant(node) else Checking.Meaning()
   if what.means == .local { return (c.locals.get(what.at) else Checking.Local()).type }
   if what.means == .constant { return (c.constants.get(what.at) else Checking.Constant()).type.type }
-  if what.means == .field and c.played != nowhere {
-    return (c.members(c.state)[what.at] else Types.Part()).type
-  }
+  let lying = c.lying(what)
+  if lying != 0 { return lying }
+  if what.means == .input and c.plays { return (c.inputs.get(what.at) else Checking.Input()).shows }
   if what.means != .nothing { return 0 }
   if kind == .Select {
     let run = c.run(Records.selected(&c, node))
@@ -116,9 +117,22 @@ export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meanin
   return if leads(&c, type) then of(&c, type, Records.selected(&c, callee)) else Checking.Meaning()
 }
 
+/// The name of the function by which an input with the record [type] asks another world, such as `Tide_cast'ask`.
+export positional fn asking(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(c.text(is.home)) + length(c.text(is.name)) + 5)
+  line.write(c.text(is.home))
+  line.write("_")
+  line.write(c.text(is.name))
+  line.write("'ask")
+  return c.name(line.written() else "")
+}
+
 /// The function [name] of the module that declares [type], or whose state it is.
 export positional fn of(c: &Checking.Checking, type: u32, name: [u8]) -> Checking.Meaning {
   let is = c.row(type).is
+  if is.marks & .asks != .none { return if name == "ask" then c.called(asking(&c, type)) else Checking.Meaning() }
   let home = c.text(if is.form == .owner then is.name else is.home)
   return c.called(if home == "" then c.name(name) else Imports.under(&c, home, name))
 }

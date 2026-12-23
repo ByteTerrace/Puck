@@ -1,0 +1,27 @@
+// Nobody but the world writes an input.
+module Number
+input speed: u32 = 3
+// says N011 placeholder
+tick { speed = 4 }
+
+module Seat
+export struct Pad { n: u32 = 0 }
+input pad: Pad
+// says N011 placeholder
+tick { pad.n = 3 }
+
+module Places
+export struct Pad { n: u32 = 0 }
+input pads: [Pad?; 2]
+// says N011 placeholder
+tick { pads[0] = none }
+
+module Array
+input sea: [fixed64; 4]?
+// says N011 placeholder
+tick { if let heights = sea { heights[1] = 2 } }
+
+module None
+input sea: [fixed64; 4]?
+// says N011 placeholder
+tick { sea = none }

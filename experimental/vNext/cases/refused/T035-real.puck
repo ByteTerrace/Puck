@@ -1,0 +1,4 @@
+// edits mend it
+module Main
+// says T035 suggestion
+fn f(x: float32 in 0..1) -> float32 { return x }

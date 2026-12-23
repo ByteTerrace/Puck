@@ -40,40 +40,14 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
   see(&c, name)
 }
 
-/// Has the name of the module whose state the input [node] is stand for it, as an `import` does.
-export positional fn owner(c: &Checking.Checking, node: u32) {
-  let type = c.part(node, 0)
-  let whole = c.tree.node(type)
-  let name = c.name(c.word(type, 0))
-  let what = c.meaning(name)
-  // Besides these there are numbers, seats, and what other worlds show and are asked.
-  let is_shown = any(for one in c.shown { one.module == c.names.text(name) })
-  let is_owner = c.kind(type) == .NamedType
-      and whole.end == whole.first + 1
-      and (what.means == .nothing or what.means == .module)
-  if not is_owner or not is_shown { c.stop(.worlds, node) }
-  if c.count(node) > 1 { c.stop(.number_behind_an_input, node) }
-  if not c.goes_on() { return }
-  // The input imports the module by itself.
-  let own = c.child(0, .Module)
-  var one = c.first(own)
-  while one != Pir.nowhere bound greatest(u32) {
-    if c.kind(one) == .Import and c.name(c.word(one, 1)) == name { c.stop(.name_of_its_own, one) }
-    one = c.after(own, one)
-  }
-  if what.means == .nothing { c.mean(name, .module, 0) }
+/// Has [name] stand for the module of that name, whose state an input is, as an `import` does.
+export positional fn bring(c: &Checking.Checking, name: u32) {
+  if c.meaning(name).means == .nothing { c.mean(name, .module, 0) }
   see(&c, name)
 }
 
-/// The type of the input [node], whose module was read since.
-export positional fn owned(c: &Checking.Checking, node: u32) -> u32 {
-  let name = c.name(c.word(c.part(node, 0), 0))
-  if not any(for one in c.owners.used() { one == name }) { c.stop(.module_with_a_state, node) }
-  return owner_of(&c, c.names.text(name))
-}
-
-// The type of the state of the module [name], where it lies.
-positional fn owner_of(c: &Checking.Checking, name: [u8]) -> u32 {
+/// The type of the state of the module [name], where it lies.
+export positional fn owner_of(c: &Checking.Checking, name: [u8]) -> u32 {
   return c.entered(Types.Type(form = .owner, name = c.run(name)))
 }
 
@@ -395,6 +369,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
     is_positional = it.positional,
     effect = effect,
     outside = it.outside,
+    asker = it.asker,
   )
   for k in 0..length(it.takes) {
     let type = (types[it.takes[k]] else Known()).type

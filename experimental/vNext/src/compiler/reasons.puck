@@ -17,6 +17,7 @@ export enum Reason: u16 {
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
+  askers_from_0_up = 314
   at_most_4294967295_calls = 10
   behaviours = 11
   bit_counts_of_other_types = 12
@@ -32,6 +33,7 @@ export enum Reason: u16 {
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
   call_where_several_things_can_fail = 254
+  call_without_blocks_that_takes_the_state = 320
   calls_of_a_function_that_nothing_says = 265
   calls_of_other_things = 19
   calls_with_blocks_that_are_counted_while_they_run = 235
@@ -85,6 +87,7 @@ export enum Reason: u16 {
   far_places = 57
   far_steps = 58
   far_steps_back = 59
+  field_or_input_in_tick = 312
   field_that_every_machine_has_alike = 290
   fixed_point_number = 60
   floats = 61
@@ -97,10 +100,12 @@ export enum Reason: u16 {
   function_of_the_value = 65
   function_of_this_module = 66
   function_or_constant_before_its_tests = 271
+  function_that_another_world_can_ask_for = 315
   function_that_gives_a_value = 241
   function_that_puck_can_call = 281
   function_that_the_module_shows = 67
   functions_behind_other_values = 68
+  functions_that_stopped = 316
   functions_that_take_what_stays_in_memory = 242
   handed_functions = 69
   handing_over_functions_that_leave_types_open = 243
@@ -223,6 +228,7 @@ export enum Reason: u16 {
   state_behind_an_address = 287
   state_that_the_module_shows = 297
   statements_that_nothing_gets_to = 158
+  states_of_other_modules_in_tests = 313
   struct_that_can_be_written = 159
   struct_that_does_not_hold_itself = 160
   struct_with_two_members = 161
@@ -245,6 +251,7 @@ export enum Reason: u16 {
   type_of_which_zero_is_a_value = 178
   type_or_thing_in_memory = 179
   type_that_all_bits_are_a_value_of = 180
+  type_that_an_input_can_have = 299
   type_that_can_be_drawn = 275
   type_that_foreign_code_knows = 284
   type_that_others_can_name = 181
@@ -264,6 +271,7 @@ export enum Reason: u16 {
   value_of_the_type_of_its_place = 194
   value_that_a_field_begins_with = 291
   value_that_can_be_kept = 195
+  value_that_crosses_between_worlds = 317
   value_that_fits_its_place = 196
   value_that_has_a_number = 197
   value_that_is_not_none = 198
@@ -332,6 +340,7 @@ const rows: [Row] = [
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
+  (.askers_from_0_up, "not proved: one parameter for the number of who asks, from 0 up", true),
   (.at_most_4294967295_calls, "not proved: at most 4,294,967,295 calls", true),
   (.behaviours, "behaviours", false),
   (.bit_counts_of_other_types, "bit counts of other types", false),
@@ -351,6 +360,7 @@ const rows: [Row] = [
     true
   ),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
+  (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
@@ -408,6 +418,7 @@ const rows: [Row] = [
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
   (.far_steps_back, "steps back by numbers that an `i64` may not hold", false),
+  (.field_or_input_in_tick, "not proved: a field or an input that `tick` or `begin` names", true),
   (.field_that_every_machine_has_alike, "not proved: a field that every machine has alike", true),
   (.fixed_point_number, "not proved: a fixed-point number", true),
   (.floats, "floating-point numbers", false),
@@ -420,10 +431,12 @@ const rows: [Row] = [
   (.function_of_the_value, "not proved: a function that takes the value before the point", true),
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_or_constant_before_its_tests, "not proved: a function or a constant before its tests", true),
+  (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
   (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
   (.function_that_the_module_shows, "not proved: a function that the module shows", true),
   (.functions_behind_other_values, "functions behind other values", false),
+  (.functions_that_stopped, "functions that the checker did not get through", false),
   (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
   (.handed_functions, "functions that are handed over", false),
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
@@ -546,6 +559,7 @@ const rows: [Row] = [
   (.state_behind_an_address, "not proved: a state behind an address", true),
   (.state_that_the_module_shows, "not proved: a state that its module shows", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
+  (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
   (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
   (.struct_with_two_members, "not proved: a struct with two members", true),
@@ -568,6 +582,7 @@ const rows: [Row] = [
   (.type_of_which_zero_is_a_value, "not proved: a type of which zero is a value", true),
   (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
   (.type_that_all_bits_are_a_value_of, "not proved: a type that all bits are a value of", true),
+  (.type_that_an_input_can_have, "not proved: a type that an input can have", true),
   (.type_that_can_be_drawn, "not proved: a type whose values can be drawn", true),
   (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
   (.type_that_others_can_name, "not proved: a type that others can name", true),
@@ -587,6 +602,7 @@ const rows: [Row] = [
   (.value_of_the_type_of_its_place, "not proved: a value of the type of its place", true),
   (.value_that_a_field_begins_with, "not proved: a value that a field begins with", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
+  (.value_that_crosses_between_worlds, "not proved: a value that can cross between worlds", true),
   (.value_that_fits_its_place, "not proved: a value that fits its place", true),
   (.value_that_has_a_number, "not proved: a value that has a number", true),
   (.value_that_is_not_none, "not proved: a value that is not none", true),

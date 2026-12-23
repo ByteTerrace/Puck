@@ -1,0 +1,7 @@
+// edits mend it
+module Main
+fn f(v: [u8; 4]) {
+  let other = stack([u8; 4])
+  // says N011 placeholder
+  v = other
+}

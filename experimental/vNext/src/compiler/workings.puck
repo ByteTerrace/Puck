@@ -236,7 +236,8 @@ export positional fn plan(c: &Checking.Checking, w: &Work, at: u32, to: &Job) {
       c.stop(.as_many_elements_as_the_table_has, value)
     }
     if c.goes_on() and not Tables.can_be(&c, to.type.type) {
-      c.stop(.elements_that_a_constant_can_hold, it.node)
+      let is_array = c.row(to.type.type).is.form == .array
+      c.stop(if is_array then .tables_of_tables else .elements_that_a_constant_can_hold, it.node)
     }
   }
   if not c.goes_on() { return }

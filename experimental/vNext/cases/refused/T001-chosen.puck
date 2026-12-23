@@ -1,0 +1,6 @@
+// edits mend it
+module Main
+enum Kind { one two }
+positional fn any_of(a: T, b: T) -> T where T in u32, u64 { return a ^ b }
+// says T001 placeholder
+fn f(kind: Kind, n: u32) -> u32 { return any_of(n, match kind { one { 1 } two { 2 } }) }

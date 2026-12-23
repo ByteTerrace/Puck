@@ -49,6 +49,8 @@ static partial class FactsTable {
         new("exported", 8, "1 for an export", f => f.Exported ? 1 : 0),
         new("assumed", 7, $"1 where a loop has no known number of turns, so that {Cost.Few} are taken", f => f.Assumed ? 1 : 0),
     ];
+    /// <summary>The columns that need a price or a count of runs, which <c>--sizes</c> leaves out.</summary>
+    static readonly string[] Timed = ["tick", "runs", "job", "jobruns", "call", "longest", "assumed"];
     /// <summary>The columns whose places in the sources are listed below a row when the question names them.</summary>
     static readonly string[] Spotted = ["checks", "dear"];
 
@@ -58,24 +60,30 @@ static partial class FactsTable {
     static string Words(string wrong) => $"{wrong} A condition is made of these words with `>`, `<`, `>=`, `<=`, `=` and `!=`, `and`, `or`, `not` and brackets; a word alone means more than 0, and a name such as `Lists` or `Lists.push` narrows to it.\n"
         + string.Join('\n', Columns.Select(c => $"  {c.Name,-13} {c.Said}"));
 
-    public static int Say(IReadOnlyList<IReadOnlyList<string>> programs, bool library, string condition, string? by, bool upper, int most, Shelf shelf, Action<string> say, Action<string> refuse, Func<IReadOnlyList<Diagnostic>, int> report) {
+    public static int Say(IReadOnlyList<IReadOnlyList<string>> programs, bool library, string condition, string? by, bool upper, bool timed, int most, Shelf shelf, Action<string> say, Action<string> refuse, Func<IReadOnlyList<Diagnostic>, int> report) {
         var asked = new Condition(condition);
         if (asked.Wrong is { } wrong || by is not null && Named(by) is null && (wrong = $"`{by}` is no column.") is not null) {
             refuse(Words(wrong));
             return 2;
         }
+        if (!timed && asked.Names.Append(by is null ? "bytes" : Named(by)!.Name).FirstOrDefault(Timed.Contains) is { } time) {
+            refuse($"`{time}` is a time or a count of runs, and --sizes asks for none.");
+            return 2;
+        }
         var opened = ReferencePages.Opened(programs, library);
-        if (Facts.Of(opened, shelf, upper, out var mistakes) is not { } facts) return report(mistakes);
+        if (Facts.Of(opened, shelf, upper, timed, out var mistakes) is not { } facts) return report(mistakes);
         var all = facts.All;
-        var column = by is not null ? Named(by)! : Columns[all.Any(f => f.Runs > 0) || all.All(f => f.JobRuns == 0) ? 0 : 2];
+        var column = by is not null ? Named(by)! : !timed ? Named("bytes")! : Columns[all.Any(f => f.Runs > 0) || all.All(f => f.JobRuns == 0) ? 0 : 2];
         var found = all.Where(asked.Holds).OrderByDescending(column.Of).ThenByDescending(f => f.Spent).ThenByDescending(f => f.JobSpent).ThenByDescending(f => f.Bytes).ThenBy(f => f.Name, StringComparer.Ordinal).ToList();
         say($"{N(found.Count)} of {N(all.Length)} functions{(condition.Length > 0 ? $" have {condition}" : "")}, for the {(upper ? "upper target (Zen 4)" : "baseline target (Zen 2, the Steam Deck)")}: {N(found.Where(f => f.Joined is null).Sum(f => (long)f.Bytes))} bytes in all.");
         if (facts.Worlds.Length > 0) say($"Times are the price model's. How often a branch holds and a loop turns was counted: {N(facts.Worlds.Length)} {(facts.Worlds.Length == 1 ? "world" : "worlds")} played {Often.Ticks} ticks{(library ? ", and what the node called of the library while it ran them is from the call records" : "")}. A time holds that of what the function calls, so rows do not add up.");
+        if (!timed) say("Functions that every caller has the body of are left out: only a run shows how these are called.");
         foreach (var why in facts.Silent) say($"Did not play: {why}");
         if (found.Count == 0) return 0;
         // The numbers of ticks or of the job, whichever the question is about.
         var job = column.Name is "job" or "jobruns" || asked.Names.Any(n => n is "job" or "jobruns");
         string[] shown = [.. (job ? ["job", "jobruns"] : new[] { "tick", "runs" }), "call", "longest", "bytes", "operations", "registers", "stack", "spills", "reloads", "calls", "vector", "branches", "checks", "dear"];
+        if (!timed) shown = [.. shown.Except(Timed)];
         var columns = shown.Concat(asked.Names).Append(column.Name).Distinct().Where(n => n is not ("leaf" or "exported")).Select(n => Named(n)!)
             // A column of nothing says nothing, unless the question was about it.
             .Where(c => c == column || asked.Names.Contains(c.Name) || found.Take(most).Any(f => c.Of(f) != 0)).ToList();
