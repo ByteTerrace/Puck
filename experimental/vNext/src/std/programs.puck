@@ -342,6 +342,23 @@ export fn run(
   return true
 }
 
+example {
+  // Widen the same two bytes once with a sign and once without. Leave a byte between the results.
+  let program = stack([
+    2u8, 0, 0, 0,
+    2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 2, 0, 0,
+    3, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0, 1, 2, 0, 0
+  ])
+  let before = stack([9u8, 128, 127])
+  let after = stack([u8; 9])
+  after[4] = 43
+  let told = stack(Texts.Writer)
+  reads(program = program, arena = 3)
+  run(program = program, before = before, after = after, told = &told, rest = (act, block, from) { false })
+  after == stack([128u8, 255, 127, 0, 43, 128, 0, 127, 0])
+  told.used == 0
+}
+
 // Returns true if a turn is for a slot of a pool that nobody has.
 fn vacant(before: [u8], living: u32, place: u32) -> bool {
   if living == every { return false }

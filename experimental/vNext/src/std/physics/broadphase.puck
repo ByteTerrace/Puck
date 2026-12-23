@@ -365,10 +365,15 @@ example {
   // Truncating `out` to length 1 sets `output_full`.
   let short = grid.pairs(budget = 8, out = out[0..1]) else { return }
   short.output_full and short.count == 1
+  let empty = grid.pairs(budget = 0, out = out) else { return false }
+  empty.count == 0 and empty.candidate_limit_reached and not empty.output_full
   // Box ending at x = 2 overlaps sphere 1 and touches sphere 2's minimum-x face, returned in sweep order.
   let met = stack([u32; 4])
   grid.query(box = Boxes.around(center = (1.75, 0, 0), half = (0.25, 0.25, 0.25)), out = met) == 2
   met[0] == 1 and met[1] == 2
+  met[0] = 7
+  grid.query(box = Boxes.around(center = (1.75, 0, 0), half = (0.25, 0.25, 0.25)), out = met[0..1]) == none
+  met[0] == 1
   // Rebuilding with a duplicate slot in `sweep` fails.
   sweep[1] = sweep[0]
   not grid.build(least = 0, again = true, room = all.room, room_ids = all.room_ids)
