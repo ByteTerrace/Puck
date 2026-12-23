@@ -25,3 +25,5 @@ Which of two neighbours to take:
   turn in a state and a [ring](collections/rings.puck) for the same outside it, a [map](collections/maps.puck) for
   what is found by a key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck)
   finds by a key what already lies in numbered places, such as texts.
+- [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
+  [BitGrids](collections/bitgrids.puck) has faster tables for the lines from one cell on 8x8 cells.
