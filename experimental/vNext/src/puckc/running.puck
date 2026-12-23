@@ -688,8 +688,13 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
     m.room.push_all(&told, Builds.hex(&m.room, c.state))
     m.room.push_all(&told, ", holds ")
     m.room.push_all(&told, Builds.hex(&m.room, Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
-    m.room.push(&told, '\n')
     Shell.say(told.used()[from..] else "")
+    m.room.push(&told, '\n')
+    let simulation = stack([u8; 32])
+    Holdings.computes(running.text, simulation)
+    let is_true = Holdings.fingerprint(&m, id, c.tick, simulation, arena) == c.state
+    Shell.say(if is_true then ", as its checkpoint says\n" else ", and its checkpoint says otherwise\n")
+    if not is_true { is_good = false }
     s.close()
   }
   let _ = m.write(m.joined(p.root, "/state.txt"), whole.used(), false)

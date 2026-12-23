@@ -417,7 +417,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
       let is_one = any(for at in files {
         Alterations.is_edited(&w.edits, at) and (t.sources.get(at) else Symbols.Source()).path == path
       })
-      if is_one { let _ = made[0].test(k, &told) }
+      if is_one { let _ = made[0].test(k, true, &told) }
     }
     if not Symbols.is_wrong(&made[0]) { continue }
     let _ = Messages.say(&m, &made[0])

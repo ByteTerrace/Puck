@@ -49,7 +49,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if not s.check() or not t.check() { return no_memory() }
   let told = stack(Tried.Told)
-  for k in 0..s.parts.count { if asks(&s, k) and not s.test(k, &told) { return no_memory() } }
+  for k in 0..s.parts.count { if asks(&s, k) and not s.test(k, true, &told) { return no_memory() } }
   for one in s.messages.used() {
     if one.remark { continue }
     let path = (s.sources.get(one.source) else Sessions.Source()).path
