@@ -51,6 +51,14 @@ positional fn write(c: &Checking.Checking, w: &Texts.Writer, type: u32) depth Ch
     if is.form == .array or is.marks & .sized != .none { w.write("; ") w.write_u64(is.count) }
     if list { w.write("]") }
     if is.form == .maybe { w.write("?") }
+  } else if is.form == .record and c.text(is.name) == Checking.tuple_name {
+    w.write("(")
+    let parts = c.members_of(is.parts)
+    for k in 0..length(parts) {
+      if k != 0 { w.write(", ") }
+      write(&c, &w, parts[k].type) else { w.write("...") }
+    }
+    w.write(")")
   } else if is.name != 0 {
     if c.text(is.home) != "" { w.write(c.text(is.home)) w.write(".") }
     w.write(c.text(is.name))
@@ -1034,6 +1042,17 @@ export positional fn receiver(c: &Checking.Checking, node: u32, own: u32) -> Che
     "",
   )
   return Checking.Found()
+}
+
+// Comparing vectors already gives one truth value. Keep the comparison grouped inside a larger expression.
+export positional fn shorter(c: &Checking.Checking, node: u32, comparison: u32, every: bool) {
+  if c.tries { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let words = if every then "`==` already compares every lane\nhelp: Leave out `all`.\nfix: ({a})"
+      else "`!=` holds if any lane differs\nhelp: Leave out `any`.\nfix: ({a})"
+  b.tell(.T043, at.start, at.end, words, source(&c, comparison), "")
 }
 
 export positional fn lent(c: &Checking.Checking, node: u32) {

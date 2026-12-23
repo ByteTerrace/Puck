@@ -6,5 +6,5 @@ state {
 } where vault + escrow + purse == 10000
 tick {
   if vault >= 3 { vault = vault - 3 }
-// says R021 placeholder
+  // says R021 placeholder
 }

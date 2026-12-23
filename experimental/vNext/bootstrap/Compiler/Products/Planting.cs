@@ -124,19 +124,18 @@ static partial class Planting {
     /// <summary>A module with its blocks as code, and what each of its functions hashes to with all it calls.</summary>
     internal sealed class Made {
         public Compiled All { get; }
-        public ModuleSymbol Examples { get; }
-        public ModuleInterface Face { get; }
-        public ModuleInterface Internals { get; }
+        readonly ModuleProduct product;
+        public ModuleInterface Face => product.Interface;
+        public ModuleInterface Internals => product.Internals!;
         public Module Pir { get; }
         public Dictionary<string, Digest> Bodies { get; }
         /// <summary>The names of the functions that are there for the blocks alone: private ones without a block of their own, which only blocks reach.</summary>
         public HashSet<string> Helpers { get; }
 
-        public Made(Compiled all, string name) {
-            var product = all.Modules[name];
-            (All, Examples, Face) = (all, product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!, product.Interface);
-            Internals = Builder.PrivateFaceOf(Examples);
-            Pir = Lowering.Lower(Examples, others: all.Modules.Values);
+        public Made(Compiled all, string name, Module? original = null) {
+            All = all;
+            product = all.Modules[name];
+            Pir = original ?? Lowering.Lower(product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!, others: all.Modules.Values);
             versions = new(() => {
                 var from = new Dictionary<string, string>(StringComparer.Ordinal);
                 var empty = Pir.Functions.Where(f => f.IsOpen).Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
@@ -156,10 +155,16 @@ static partial class Planting {
         }
 
         public bool IsExported(string name) => Face.Exports.Any(e => e.Name == name) || Face.Generics.Any(g => g.Versions.Any(v => v.As.Name == name));
-        public InterfaceExport? Signature(string name) => Face.Exports.FirstOrDefault(e => e.Name == name)
-            ?? Face.Generics.SelectMany(g => g.Versions).Select(v => v.As).FirstOrDefault(e => e.Name == name)
-            ?? Internals.Exports.FirstOrDefault(e => e.Name == name);
-        internal IReadOnlyList<string> ParamNames(InterfaceExport f) => f.Names ?? [.. Examples.Functions.First(x => x.Name == f.Name).Parameters.Select(p => p.Name)];
+        public InterfaceExport? Signature(string name) => product.Signature(name);
+
+        internal IReadOnlyList<string> ParamNames(InterfaceExport f) {
+            if (f.Names is { } names) return names;
+            // A positional export omits the names from its public interface. Its properties still refer to them.
+            using var tree = Front.Parse(product.Source!, new Diagnostics());
+            var module = tree.Root.All(SyntaxKind.Module).First(m => m.Name(1) == product.Name);
+            var syntax = module.All(SyntaxKind.Function).First(n => n.Titled == Written(f.Name));
+            return [.. syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Select(p => p.Name()!) ?? []];
+        }
 
         /// <summary>Whether <paramref name="with"/> has other code than this in a function that is not there for the blocks alone.</summary>
         public bool Differs(Made with) {

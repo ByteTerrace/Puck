@@ -995,7 +995,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
       .N001,
       at.start,
       at.end,
-      "Cannot find `{a}` in this scope\nnote: `{a}` is a variant of `{b}`.\nhelp: Write `.{a}`.\nsuggestion: .{a}",
+      "Cannot find `{a}` in this scope\nname: {a}\nnote: `{a}` is a variant of `{b}`.\nhelp: Write `.{a}`.\nsuggestion: .{a}",
       text,
       choice,
     )
@@ -1007,7 +1007,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
       .N001,
       at.start,
       at.end,
-      "Cannot find `{a}` in this scope\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
       text,
       near,
     )
@@ -1016,7 +1016,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
       .N001,
       at.start,
       at.end,
-      "Cannot find `{a}` in this scope\nhelp: Check the spelling and where the name is declared.\nplaceholder: 0",
+      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Check the spelling and where the name is declared.\nplaceholder: 0",
       text,
       "",
     )

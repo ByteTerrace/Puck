@@ -144,7 +144,7 @@ public static partial class LocalPlayer {
         var making = Task.Run(() => players.Node(headless));
         var linking = Task.Run(players.Launcher);
         var launcher = Path.Combine(root, Windows ? "puck.exe" : "puck");
-        var initial = session.Compile([.. snapshot.Values], true);
+        var initial = Both.Playback(home, [.. snapshot.Values]) ?? session.Compile([.. snapshot.Values], true);
         foreach (var d in initial.All.Concat(session.Unsaid(initial))) Console.Error.WriteLine(d);
         if (initial.All.Count != 0) return 1;
         WorldProduct[] worlds = [.. families.Select(f => initial.Worlds.Single(w => w.World == f))];

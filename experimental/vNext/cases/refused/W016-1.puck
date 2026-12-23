@@ -11,7 +11,7 @@ world dungeon by party {
   rate 60
   Dungeon()
   export clear = Dungeon.clear
-  export leave = Dungeon.leave // says W016
-  export close = Dungeon.close // says W016
+  export leave = Dungeon.leave  // says W016
+  export close = Dungeon.close  // says W016
   budget { cpu 8 KiB, gpu 1 MiB }
 }
