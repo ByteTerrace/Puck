@@ -123,7 +123,7 @@ export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spa
 }
 
 /// Has [list] go on in memory of this supply. Its elements may lie elsewhere now, such as on the stack or in an arena
-/// that is reset soon, from where a list cannot grow. If there is no memory it is empty.
+/// that is reset soon. If there is no memory it is empty.
 export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroed {
   let given = list.used()
   list = Lists.List(memory = [])

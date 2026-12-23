@@ -27,7 +27,6 @@ import Pages
 import Pens
 import Pir
 import PirText
-import Rooms
 import Said
 import Sha256
 import Sorts
@@ -146,11 +145,18 @@ export struct Session {
 export fn open(s: &Session, by: &Pages.System) -> bool {
   s.by = by
   s.types = u64(Types.open(by = &s.by))
-  return s.types != 0
-      and Rooms.open(arena = &s.arena, supply = &s.room, by = &s.by, most = 1 << 36)
-      and Rooms.open(arena = &s.code.arena, supply = &s.code.room, by = &s.by, most = 1 << 36)
-      and Rooms.open(arena = &s.merge.arena, supply = &s.merge.room, by = &s.by, most = 1 << 36)
-      and Rooms.open(arena = &s.trial_arena, supply = &s.trial, by = &s.by, most = 1 << 36)
+  if s.types == 0
+      or not s.arena.open(by = &s.by, most = 1 << 36)
+      or not s.code.arena.open(by = &s.by, most = 1 << 36)
+      or not s.merge.arena.open(by = &s.by, most = 1 << 36)
+      or not s.trial_arena.open(by = &s.by, most = 1 << 36) {
+    return false
+  }
+  s.room.open(&s.arena.source)
+  s.code.room.open(&s.code.arena.source)
+  s.merge.room.open(&s.merge.arena.source)
+  s.trial.open(&s.trial_arena.source)
+  return true
 }
 
 positional fn close_at(at: u64) {

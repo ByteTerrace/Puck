@@ -24,7 +24,6 @@ import Merged
 import Pages
 import Pir
 import Programs
-import Rooms
 import Selection
 import Sha256
 import Supplied
@@ -57,9 +56,12 @@ export struct Work {
 export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
   w.by = by
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
-  return Rooms.open(arena = &w.merge.arena, supply = &w.merge.room, by = &by, most = 1 << 36)
-      and Rooms.open(arena = &w.code.arena, supply = &w.code.room, by = &by, most = 1 << 36)
-      and w.linker.open(target = Backend.Target(executable = false, platform = platform, upper = false), by = &by)
+  if not w.merge.arena.open(by = &by, most = 1 << 36) or not w.code.arena.open(by = &by, most = 1 << 36) {
+    return false
+  }
+  w.merge.room.open(&w.merge.arena.source)
+  w.code.room.open(&w.code.arena.source)
+  return w.linker.open(target = Backend.Target(executable = false, platform = platform, upper = false), by = &by)
 }
 
 /// Gives back what [open] took.

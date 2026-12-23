@@ -14,7 +14,6 @@ import Pages
 import Pir
 import Priced
 import Replays
-import Rooms
 import Sessions
 import Shell
 import Slices
@@ -51,10 +50,11 @@ export positional fn collect(
   m: &Shell.Shell,
   has_paths: bool,
 ) -> bool {
-  if not Rooms.open(arena = &g.arena, supply = &g.room, by = &m.system, most = 1 << 36) {
+  if not g.arena.open(by = &m.system, most = 1 << 36) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
+  g.room.open(&g.arena.source)
   g.index = g.room.zeros(places)
   let t = &a.table
   for k in 0..t.programs.count {

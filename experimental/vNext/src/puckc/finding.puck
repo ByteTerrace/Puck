@@ -13,7 +13,6 @@ import Lists
 import Located
 import Often
 import Pir
-import Rooms
 import Rules
 import Sessions
 import Shell
@@ -96,7 +95,8 @@ positional fn look(
   to: &Lists.List(Spot),
 ) -> bool {
   let code = stack(Edited.Code)
-  if not Rooms.open(arena = &code.arena, supply = &code.room, by = &m.system, most = 1 << 36) { return false }
+  if not code.arena.open(by = &m.system, most = 1 << 36) { return false }
+  code.room.open(&code.arena.source)
   let written = stack(Edited.Written)
   let all_standard = not any(for x in a.table.sources.used() { not x.standard })
   let r = &a.table.room

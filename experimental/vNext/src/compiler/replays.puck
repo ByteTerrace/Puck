@@ -26,7 +26,6 @@ import Origins
 import Pages
 import Pir
 import Readers
-import Rooms
 import Sessions
 import Slices
 import Supplies
@@ -132,13 +131,17 @@ export positional fn open(
   until: u64,
   by: &Pages.System,
 ) -> bool {
-  if not Rooms.open(arena = &h.arena, supply = &h.room, by = &by, most = 1 << 36)
-      or not Rooms.open(arena = &h.scratch_arena, supply = &h.scratch, by = &by, most = 1 << 34)
-      or not Rooms.open(arena = &h.slice.arena, supply = &h.slice.room, by = &by, most = 1 << 38)
-      or not Rooms.open(arena = &h.other.arena, supply = &h.other.room, by = &by, most = 1 << 38) {
+  if not h.arena.open(by = &by, most = 1 << 36)
+      or not h.scratch_arena.open(by = &by, most = 1 << 34)
+      or not h.slice.arena.open(by = &by, most = 1 << 38)
+      or not h.other.arena.open(by = &by, most = 1 << 38) {
     h.trouble = "the system gives no memory"
     return false
   }
+  h.room.open(&h.arena.source)
+  h.scratch.open(&h.scratch_arena.source)
+  h.slice.room.open(&h.slice.arena.source)
+  h.other.room.open(&h.other.arena.source)
   h.plan = plan
   h.layouts = layouts
   h.arena_bytes = plan.arena
@@ -347,8 +350,10 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
   if given != "" { from = s.version(part, given) }
   if from == 0 { return nowhere }
   let c = &h.codes[h.count] else { return nowhere }
-  if not Rooms.open(arena = &c.merge.arena, supply = &c.merge.room, by = &by, most = 1 << 36) { return nowhere }
-  if not Rooms.open(arena = &c.code.arena, supply = &c.code.room, by = &by, most = 1 << 36) { return nowhere }
+  if not c.merge.arena.open(by = &by, most = 1 << 36) { return nowhere }
+  c.merge.room.open(&c.merge.arena.source)
+  if not c.code.arena.open(by = &by, most = 1 << 36) { return nowhere }
+  c.code.room.open(&c.code.arena.source)
   c.part = part
   c.given = given
   c.merge.marks = true

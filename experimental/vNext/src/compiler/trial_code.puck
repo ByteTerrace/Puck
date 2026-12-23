@@ -21,7 +21,6 @@ import Merged
 import Pages
 import Pir
 import Programs
-import Rooms
 import Selection
 import Spans
 import Texts
@@ -102,10 +101,14 @@ export positional fn clear(c: &Code) {
 export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   c.host = host
   let platform = if host.windows then Pir.Convention.win64 else Pir.Convention.sysv
-  if not Rooms.open(arena = &c.merge.arena, supply = &c.merge.room, by = &by, most = 1 << 36) { return false }
+  if not c.merge.arena.open(by = &by, most = 1 << 36) { return false }
+  c.merge.room.open(&c.merge.arena.source)
   c.ended.text = c.merge.room.zeros(240)
-  return Rooms.open(arena = &c.code.arena, supply = &c.code.room, by = &by, most = 1 << 36)
-      and c.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
+  if not c.code.arena.open(by = &by, most = 1 << 36) {
+    return false
+  }
+  c.code.room.open(&c.code.arena.source)
+  return c.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
 }
 
 /// Gives back what [open] and [make] took.

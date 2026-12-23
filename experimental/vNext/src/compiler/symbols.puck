@@ -23,7 +23,6 @@ import Lists
 import Pages
 import Pir
 import References
-import Rooms
 import Sessions
 import Sorts
 import Spans
@@ -102,7 +101,11 @@ export struct Name {
 /// Opens [t] with memory from [by]. Returns `false` if the system gives none.
 export fn open(t: &Table, by: &Pages.System) -> bool {
   t.by = by
-  return Rooms.open(arena = &t.arena, supply = &t.room, by = &t.by, most = 1 << 36)
+  if not t.arena.open(by = &t.by, most = 1 << 36) {
+    return false
+  }
+  t.room.open(&t.arena.source)
+  return true
 }
 
 /// Gives back all memory of [t] and of the programs that it checked.

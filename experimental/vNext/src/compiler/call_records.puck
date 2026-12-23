@@ -12,7 +12,6 @@ import Lists
 import Pages
 import Pir
 import Priced
-import Rooms
 import Sessions
 import Spans
 import Supplies
@@ -55,7 +54,11 @@ export struct Pools {
 
 /// Opens [p], which has no records yet. Returns `false` if the system gives no memory.
 export positional fn open(p: &Pools, by: &Pages.System) -> bool {
-  return Rooms.open(arena = &p.arena, supply = &p.room, by = &by, most = 1 << 32)
+  if not p.arena.open(by = &by, most = 1 << 32) {
+    return false
+  }
+  p.room.open(&p.arena.source)
+  return true
 }
 
 /// Gives back what [open] took.

@@ -19,7 +19,6 @@ import Mistakes
 import Pages
 import Pir
 import Records
-import Rooms
 import Sessions
 import Spans
 import Supplies
@@ -164,10 +163,11 @@ export positional fn run(
   let _ = s.linked(at, &c.module, false, "")
   let m = &s.merge.to
   let b = stack(Bench)
-  if not Rooms.open(arena = &b.arena, supply = &b.room, by = &by, most = 1 << 36)
-      or not Rooms.open(arena = &b.work_arena, supply = &b.work, by = &by, most = 1 << 36) {
+  if not b.arena.open(by = &by, most = 1 << 36) or not b.work_arena.open(by = &by, most = 1 << 36) {
     return false
   }
+  b.room.open(&b.arena.source)
+  b.work.open(&b.work_arena.source)
   if not open_side(&b.home, &b.room, &m)
       or not open_trial(&b.asks, &b.room, &m)
       or not open_trial(&b.sentence, &b.room, &m) {

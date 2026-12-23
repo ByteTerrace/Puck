@@ -18,7 +18,6 @@ import Lists
 import Messages
 import Os
 import Resources
-import Rooms
 import Root
 import Sessions
 import Sha256
@@ -621,9 +620,10 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
   let kept_arena = stack(Arenas.Arena)
   let kept = stack(Supplies.Supply)
-  if not Rooms.open(arena = &kept_arena, supply = &kept, by = &m.system, most = 1 << 36) {
+  if not kept_arena.open(by = &m.system, most = 1 << 36) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
+  kept.open(&kept_arena.source)
   let known = stack(Lists.List(Builds.World))
   kept.push_all(&known, worlds.used())
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {

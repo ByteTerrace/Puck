@@ -24,7 +24,6 @@ import Merged
 import Pages
 import Pir
 import Programs
-import Rooms
 import Selection
 import Sessions
 import Spans
@@ -58,7 +57,8 @@ export positional fn open(b: &Bench, by: &Pages.System, upper: bool) -> bool {
   b.upper = upper
   b.core = if upper then Cores.high else Cores.low
   let target = Backend.Target(executable = false, platform = .win64, upper = upper)
-  if not Rooms.open(arena = &b.code.arena, supply = &b.code.room, by = &by, most = 1 << 36) { return false }
+  if not b.code.arena.open(by = &by, most = 1 << 36) { return false }
+  b.code.room.open(&b.code.arena.source)
   b.why = b.code.room.zeros(1024)
   return b.linker.open(target = target, by = &by)
 }

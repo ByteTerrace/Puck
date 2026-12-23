@@ -25,7 +25,6 @@ import Operations
 import Pages
 import Pipelines
 import Pir
-import Rooms
 import Spans
 import Supplies
 
@@ -228,8 +227,10 @@ export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Cor
   c.text = linked.text.used()
   c.placed = linked.functions.used()
   c.placed_at = linked.placed_at.used()
-  if not Rooms.open(arena = &c.arena, supply = &c.room, by = &by, most = 1 << 36) { return false }
-  if not Rooms.open(arena = &c.work_arena, supply = &c.work, by = &by, most = 1 << 36) { return false }
+  if not c.arena.open(by = &by, most = 1 << 36) { return false }
+  c.room.open(&c.arena.source)
+  if not c.work_arena.open(by = &by, most = 1 << 36) { return false }
+  c.work.open(&c.work_arena.source)
   c.states = room([Pipelines.State; most_states], &c.room.from) else { return false }
   c.begins = c.room.zeros(length(c.text) + 1)
   c.graph_of = c.room.zeros(length(c.placed))

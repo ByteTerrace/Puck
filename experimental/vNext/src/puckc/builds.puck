@@ -21,7 +21,6 @@ import Lists
 import Merged
 import Pens
 import Pir
-import Rooms
 import Said
 import Sessions
 import Shaders
@@ -68,7 +67,8 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
   b.shell = address(m)
   b.out = out
   b.folder = folder
-  if not Rooms.open(arena = &b.arena, supply = &b.room, by = &m.system, most = 1 << 36) { return false }
+  if not b.arena.open(by = &m.system, most = 1 << 36) { return false }
+  b.room.open(&b.arena.source)
   b.own = Images.digest(&b.room, m.read(m.own_path()) else "")
   return true
 }

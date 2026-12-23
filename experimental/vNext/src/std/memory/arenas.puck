@@ -169,13 +169,18 @@ export fn take(of: &Arena, bytes: u64) -> ptr {
 /// The first min([had], [bytes]) bytes keep their values and any new bytes are zero. A block ending at the mark grows
 /// or shrinks in place. Earlier blocks move only to grow. Their old space remains in use until [reset]. A new size of
 /// zero frees the block but reclaims space only at the mark. `room` uses this operation to resize views.
+///
+/// A block from elsewhere, such as a `stack` array or another arena, moves here when it grows. Its owner keeps the old
+/// bytes, which stay as they are. An arena can do that because it never frees a block that it leaves. Bytes above the
+/// mark belong to nobody since the last [reset], so a block there is refused.
 export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   if at == null or had == 0 { return of.take(bytes) }
   let start = wrap(u64(at) - u64(of.base))
   let used = of.used
-  // A block must lie below the mark. In a closed arena none does.
-  if bytes > Pages.most or start > used or had > used - start { return null }
-  if had == used - start {
+  let is_foreign = start >= of.most
+  // A closed arena takes in nothing, and an own block must lie below the mark.
+  if of.base == null or bytes > Pages.most or (not is_foreign and (start > used or had > used - start)) { return null }
+  if not is_foreign and had == used - start {
     // Clear the discarded tail before moving the mark so the next allocation sees zeros.
     if bytes < had { Bytes.fill(to = at + bytes, value = 0, count = had - bytes) }
     return if of.move_mark(start + bytes) then at else null
@@ -284,9 +289,9 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
     }
     peak = max(peak, used)
     arena.mark() == used and arena.in_use() == used and arena.peak == peak
-    // A nonempty allocation cannot start at or above the mark.
-    arena.resize(at = base + used, had = 1, bytes = 1) == null
-    arena.resize(at = base + used + 16, had = 1, bytes = 1) == null
+    // A nonempty allocation cannot start at or above the mark. Behind the last byte begins the memory of others.
+    used >= most or arena.resize(at = base + used, had = 1, bytes = 1) == null
+    used + 16 >= most or arena.resize(at = base + used + 16, had = 1, bytes = 1) == null
   }
   arena.close()
   not arena.is_open() and arena.take(16) == null and arena.take(0) == null
@@ -321,6 +326,30 @@ example {
   let again = room([u8; 1], &arena.source) else { return }
   again[0] == 0
   arena.peak == 104
+}
+
+// A block from the stack or from another arena moves here when it grows, and stays as it is where it was.
+example {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 64]))
+  let other = stack(Arena)
+  other.over(stack([u8; 64]))
+  let theirs = room([u8; 4], &other.source) else { return }
+  for i in 0..4 { theirs[i] = u8(i) + 1 }
+  // As long as it does not grow it stays, and costs nothing here.
+  arena.resize(at = address(theirs), had = 4, bytes = 2) == address(theirs) and arena.in_use() == 0
+  let mine = room([u8; 8], &arena.source, theirs) else { return }
+  address(mine) == arena.base and arena.in_use() == 8
+  for i in 0..8 { mine[i] == (if i < 4 then i + 1 else 0) }
+  for i in 0..4 { theirs[i] == i + 1 }
+  other.in_use() == 4
+  // It is a block like any other from now on.
+  let more = room([u8; 16], &arena.source, mine) else { return }
+  address(more) == address(mine)
+  // Without memory for it nothing moves, and what a reset took back is not taken for a block of others.
+  if let _ = room([u8; 65], &arena.source, theirs) { return false }
+  arena.reset(0)
+  arena.resize(at = address(more), had = 16, bytes = 32) == null
 }
 
 // A reset keeps pages for speed, and with [Pages.System.strict] only the one that the mark lies in. This system gives and

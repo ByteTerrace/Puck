@@ -17,7 +17,6 @@ import Operations
 import Pages
 import Pir
 import Revisions
-import Rooms
 import Routines
 import Rules
 import Selection
@@ -109,9 +108,11 @@ export struct Linker {
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
 export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
   l.target = target
-  return Rooms.open(arena = &l.arena, supply = &l.room, by = &by, most = 1 << 36)
-      and l.bench.open(by = &by)
-      and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none
+  if not l.arena.open(by = &by, most = 1 << 36) {
+    return false
+  }
+  l.room.open(&l.arena.source)
+  return l.bench.open(by = &by) and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none
 }
 
 /// Gives back what [open] took.

@@ -13,11 +13,11 @@
 /// lists. An index has at least 16 slots, which double when three quarters of them hold a number, and move into the new
 /// memory.
 ///
-/// What grows here must have started empty, or in memory of the same source. A list, ring, map, set or index over other
-/// memory, such as a `stack` array, cannot grow: an arena refuses to resize a block that is not its own, and a heap
-/// reads what lies up to 4 MiB below it as the header of the block, and ends the program where that is none. To start
-/// on the stack and go on in a heap, take a [Buffers.Buffer] over the array as the source, and let the list start
-/// empty.
+/// A list, ring, map, set or index over other memory, such as a `stack` array, goes on in an arena like one that began
+/// there: it moves when it grows. In a heap it must have started empty, or in memory of that heap, which would free the
+/// old block: it reads what lies up to 4 MiB below it as the header of the block, and ends the program where that is
+/// none. To start on the stack and go on in a heap, take a [Buffers.Buffer] over the array as the source, and let the
+/// list start empty.
 ///
 ///     let buffer = stack(Buffers.Buffer)
 ///     buffer.over(room = stack([u8; 1024]), next = &heap.source)
