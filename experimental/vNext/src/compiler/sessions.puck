@@ -534,6 +534,14 @@ positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
   return all.used()
 }
 
+/// Checks the module at [at] once more, with its blocks of `example`, `test` and `property`. Their calls would keep its
+/// code from others, so what others take has none of them. Returns the address of the [Checker.Checked], or null.
+export positional fn examined(s: &Session, at: u32) -> u64 {
+  let place = s.ask(at, s.asked | .tests)
+  if place != 0 { s.room.push(&s.extra, place) }
+  return place
+}
+
 // Checks the module at [at]. Returns where the answer lies, or null if the system gives no memory.
 positional fn ask(s: &Session, at: u32, asked: Checker.Asked) -> u64 {
   let one = s.parts.get(at) else { return 0 }
@@ -1409,6 +1417,57 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
     s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")
   }
   return not s.trial.full
+}
+
+/// A module that was checked with another text, by [checked_as]. [made] is the address of its [Checker.Checked].
+export struct Again { made: u64 = 0 file: u64 = 0 own: u64 = 0 }
+
+/// Checks the module at [at] of [Session.parts] as it is with [text] in the place of its source, with its blocks of
+/// tests. What it imports is checked, and nothing of [s] changes. Returns `none` where something is wrong with it, and
+/// else what the caller gives to [let_go].
+export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
+  let was = s.parts.get(at) else { return none }
+  let from = s.sources.get(was.source) else { return none }
+  let file = u64(Files.read(source = text, asked = .tree, by = &s.by))
+  if file == 0 { return none }
+  let again = stack(Again)
+  again.file = file
+  if length(file_at(file)[0].mistakes) == 0 {
+    let mark = s.room.arena.mark()
+    if let one = &s.sources.items[was.source] {
+      one.text = text
+      one.file = file
+    }
+    var node = was.node
+    let tree = &file_at(file)[0].tree
+    for k in 1..tree.node(0).next { if sort_of(&tree, k) != none and named(&tree, k, 1) == was.name { node = k } }
+    let own = s.only(was.source, node)
+    if own != file { again.own = own }
+    if let one = &s.parts.items[at] {
+      one.file = own
+      one.node = node
+    }
+    again.made = s.ask(at, .tests)
+    let _ = s.parts.set(index = at, item = was)
+    let _ = s.sources.set(index = was.source, item = from)
+    s.room.arena.reset(mark)
+  }
+  if again.made != 0 {
+    let made = &checked_at(again.made)[0]
+    let is_wrong = any(for x in made.checking.told.book.mistakes.used() {
+      x.code != .E018 and x.code != .T043 and x.code != .X005
+    })
+    if not is_wrong and made.why == "" and made.checking.stops.count == 0 { return again }
+  }
+  let_go(again)
+  return none
+}
+
+/// Gives back the memory of [again].
+export positional fn let_go(again: Again) {
+  close_at(again.made)
+  close_at(again.own)
+  close_at(again.file)
 }
 
 /// Puts [own], the code of the module at [at], and that of all that it calls into [Session.merge], and closes what they

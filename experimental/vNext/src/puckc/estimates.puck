@@ -1,0 +1,26 @@
+/// What `ask` and `reference` take of the price model.
+raw module Estimates
+import Excerpts
+import Sessions
+import Shell
+import Workspace
+
+/// Puts how long a call of the function [name] of the module at [part] of [Sessions.Session.parts] takes behind [p],
+/// such as `12 ns, longest 40 ns`. Returns `false` where nobody knows.
+// STAND-IN: cost
+export positional fn time(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) -> bool { return false }
+
+/// Puts the lines of that function that take most of the time behind [p], five at most.
+// STAND-IN: cost
+export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) { }
+
+/// Puts the machine code of that function, folded in a page of the reference, behind [p]. It has nothing for one that
+/// calls others.
+// STAND-IN: cost
+export positional fn folded(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) { }
+
+/// `puckc ask <Module.function> --code [--upper]`: the machine code of a function beside its source.
+// STAND-IN: cost
+export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) -> u32 {
+  return Workspace.refuse(first = "the listing of machine code is not there yet", second = "", third = "")
+}

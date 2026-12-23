@@ -197,9 +197,9 @@ positional fn is_number(c: &Checking.Checking, type: u32) -> bool {
   return is.form == .plain and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .bool)
 }
 
-// Whether a value of [type] can be drawn: numbers, `bool`, enums, what is made of them, and views that are only read. Of
-// what [lies] in memory nothing is a view.
-positional fn is_drawn(
+/// Whether a value of [type] can be drawn: numbers, `bool`, enums, what is made of them, and views that are only read.
+/// Of what [lies] in memory nothing is a view.
+export positional fn is_drawn(
   c: &Checking.Checking,
   type: u32,
   lies: bool,

@@ -1,10 +1,10 @@
-/// What the values of one tick come from. The tick runs in the interpreter step by step, and each value gets a
-/// [Cause]: what an author would be told of it, and the causes of what it was made of (a dynamic dependence graph,
-/// Agrawal and Horgan, PLDI 1990). A cause is of an occurrence and not of a step, for a loop can give one name another
-/// parent in each turn.
+/// What the values of one tick come from. The tick runs in the interpreter step by step, and each value gets a [Cause]:
+/// what an author would be told of it, and the causes of what it was made of (a dynamic dependence graph, Agrawal and
+/// Horgan, PLDI 1990). A cause is of an occurrence and not of a step, for a loop can give one name another parent in
+/// each turn.
 ///
-/// The code comes from the checker with marks for this ([Checker.Asked.explained]): a `select` labelled `'why'name`
-/// for what is assigned or returned, `'for'name` for a counter, and `'until` and `'here` for the tests of scripts.
+/// The code comes from the checker with marks for this ([Checker.Asked.explained]): a `select` labelled `'why'name` for
+/// what is assigned or returned, `'for'name` for a counter, and `'until` and `'here` for the tests of scripts.
 module Slices
 import Edited
 import Grammar
@@ -102,7 +102,9 @@ export struct Count { turns: u32 test: u64 next: u32 yes: u64 no: u64 }
 export struct Series { by: u64 count: u64 before: u32 within: u32 last: u32 next: u32 counted: u32 }
 
 // A loop that runs. [around] is the one around it, and [depth] how many those are.
-export struct Turns { by: u64 frame: u32 around: u32 depth: u32 carried: Pir.Span turn: u64 counter: [u8] counts: u32 start: u32 }
+export struct Turns {
+  by: u64 frame: u32 around: u32 depth: u32 carried: Pir.Span turn: u64 counter: [u8] counts: u32 start: u32
+}
 
 export struct Frame {
   id: u32
@@ -163,7 +165,15 @@ export struct Slice {
 export struct Text { text: [u8] = "" }
 
 /// Begins the slice of [tick] over [memory] bytes, of which [times] are the arena.
-export positional fn begin(s: &Slice, units: &[Unit], map: &Located.Map, times: [u64], memory: u64, tick: u64, start: u64) {
+export positional fn begin(
+  s: &Slice,
+  units: &[Unit],
+  map: &Located.Map,
+  times: [u64],
+  memory: u64,
+  tick: u64,
+  start: u64,
+) {
   s.room.arena.reset(0)
   s.room.full = false
   s.is_on = true
@@ -381,7 +391,9 @@ positional fn mark_of(s: &Slice, c: &Code, step: Pir.Step) -> Mark {
   return Mark(unit = origin.module, at = Located.start_of(&unit.tree, origin.mark))
 }
 
-positional fn top(s: &Slice) -> &[Frame] { return s.frames.items[sat(s.frames.count - 1)..s.frames.count] else s.frames.items[0..0] }
+positional fn top(s: &Slice) -> &[Frame] {
+  return s.frames.items[sat(s.frames.count - 1)..s.frames.count] else s.frames.items[0..0]
+}
 
 positional fn frame(s: &Slice) -> Frame {
   let none_there = stack(Frame)
@@ -465,7 +477,9 @@ positional fn list_leaves(
   let of = types[at] else { return }
   let plain = Leaf(label = label, wide = .none, word = 0, is_presence = false)
   if Interfaces.is_record(of.form) {
-    for one in of.members { list_leaves(&r, types, one.type, if label == "" then one.name else Lines.joined(&r, [label, ".", one.name]), &to) }
+    for one in of.members {
+      list_leaves(&r, types, one.type, if label == "" then one.name else Lines.joined(&r, [label, ".", one.name]), &to)
+    }
     return
   }
   if of.form == .optional {
@@ -586,7 +600,8 @@ positional fn turn(s: &Slice) -> [u8] {
     if one.frame != id { break }
     at = one.around
     if s.is_counter(one.start) { continue }
-    let said = if one.counter != "" then one.counter else Lines.joined(&s.room, ["iteration ", Lines.number(&s.room, one.turn)])
+    let said = if one.counter != "" then one.counter
+        else Lines.joined(&s.room, ["iteration ", Lines.number(&s.room, one.turn)])
     text = Lines.joined(&s.room, [", ", said, text])
   }
   return text
@@ -759,7 +774,10 @@ positional fn load_one(s: &Slice, c: &Code, kind: Kinds.Kind, at: u64, bits: u12
       // The words of a number that a line reads have one cause.
       for back in 1..9 {
         let one = &s.causes.items[wrap(s.causes.count - back)] else { break }
-        if one.is_read and one.kind == made.kind and wrap(one.read - one.past) == start and one.bits == made.bits
+        if one.is_read
+            and one.kind == made.kind
+            and wrap(one.read - one.past) == start
+            and one.bits == made.bits
             and (s.linked(one.parents)[0] else 0) == from {
           return wrap(s.causes.count - back)
         }
@@ -810,7 +828,12 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let stored = s.cause_of(from)
   if not s.is_arena(address) {
     // Nothing tells of a buffer by itself: what is written there is told where it is read.
-    let made = s.note(&c, step, Lines.joined(&r, ["= ", s.shown_value(&c, from), s.turn()]), [stored, s.guard, s.cause_of(to)])
+    let made = s.note(
+      &c,
+      step,
+      Lines.joined(&r, ["= ", s.shown_value(&c, from), s.turn()]),
+      [stored, s.guard, s.cause_of(to)],
+    )
     s.set_writer(address, bytes, made)
     return
   }
@@ -860,11 +883,13 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let rest = now[2..] else ""
   made.site = own
   let old_wide = if name.wide != .none then s.whole(&c, start, 32, 0) else 0
-  made.text = if name.kept
-      then Lines.joined(&r, [where_, "  ", name.text, " position and locals (", rest])
+  made.text = if name.kept then Lines.joined(&r, [where_, "  ", name.text, " position and locals (", rest])
       else if name.wide != .none
       then wide_text(&r, where_, name.text, name.wide, s.whole(&c, start, name.past, first), old_wide, now)
-      else Lines.joined(&r, [where_, "  ", name.text, " = ", s.shown_value(&c, from), " (was ", shown(&r, type, was[0..count]), now])
+      else Lines.joined(
+        &r,
+        [where_, "  ", name.text, " = ", s.shown_value(&c, from), " (was ", shown(&r, type, was[0..count]), now],
+      )
   made.series = group.series
   made.ordinal = group.ordinal
   var caller: u32 = 0
@@ -887,7 +912,8 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   if m.is_there and offset == Located.word_of(&m) {
     let bit = Located.bit_of(&m)
     let area = &s.map.areas.items[s.removed_in] else { return }
-    if wrap(u64(was[0])) & bit != 0 and wrap(u64(first)) & bit == 0
+    if wrap(u64(was[0])) & bit != 0
+        and wrap(u64(first)) & bit == 0
         and Located.given(&area, &m, c.run.memory) == m.generation {
       s.removal = own_cause
     }
@@ -895,7 +921,14 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   if name.wide != .none {
     s.room.push(
       &s.wides,
-      Wide(at = start, site = own, turn = turn, was = old_wide, words = 1u32 << ((name.past / 8) & 31), cause = own_cause),
+      Wide(
+        at = start,
+        site = own,
+        turn = turn,
+        was = old_wide,
+        words = 1u32 << ((name.past / 8) & 31),
+        cause = own_cause,
+      ),
     )
   }
   s.set_writer(address, bytes, own_cause)
@@ -910,7 +943,10 @@ positional fn wide_text(
   was: u256,
   now: [u8],
 ) -> [u8] {
-  return Lines.joined(&r, [where_, "  ", name, " = ", Lines.value(&r, kind, number), " (was ", Lines.value(&r, kind, was), now])
+  return Lines.joined(
+    &r,
+    [where_, "  ", name, " = ", Lines.value(&r, kind, number), " (was ", Lines.value(&r, kind, was), now],
+  )
 }
 
 // How often the condition around a write held, over the loop that has all writes of the [series]. A turn that skips
@@ -920,7 +956,9 @@ positional fn count_condition(s: &Slice, c: &Code, series: u32, address: u32) {
   let test = s.cause(s.guard).test
   var counted: u32 = 0
   let params = (c.run.body.regions[0] else Pir.Region()).params
-  if test != 0 and address - params.at < params.count and address >= params.at
+  if test != 0
+      and address - params.at < params.count
+      and address >= params.at
       and s.turns_at(one.within).frame == s.frame().id {
     counted = s.count_of(one.within, test)
   }
@@ -992,13 +1030,10 @@ positional fn facts(s: &Slice, c: &Code, callee: Way, step: Pir.Step) -> u32 {
         let lane = "xyzw"[sat(term.lane - 1)..term.lane] else ""
         if is_length { name = Lines.joined(&r, ["length(", name, ")"]) }
         let said = if term.lane == 0 then Lines.joined(&r, [name, " = ", s.shown_value(&c, value)])
-            else Lines.joined(&r, [
-              name,
-              ".",
-              lane,
-              " = ",
-              shown(&r, Pir.lane(of = type), [c.lane_at(value, term.lane - 1)])
-            ])
+            else Lines.joined(
+              &r,
+              [name, ".", lane, " = ", shown(&r, Pir.lane(of = type), [c.lane_at(value, term.lane - 1)])],
+            )
         if holds(inputs.used(), said) { continue }
         if inputs.count > 0 { r.push_all(&inputs, ", ") }
         r.push_all(&inputs, said)
@@ -1008,15 +1043,10 @@ positional fn facts(s: &Slice, c: &Code, callee: Way, step: Pir.Step) -> u32 {
     let made = stack(Cause)
     let unit = &s.units[callee.unit] else { continue }
     let line = fact_line(&unit, callee.local, fact.said)
-    made.text = Lines.joined(&r, [
-      name_of(unit.path),
-      ":",
-      Lines.number(&r, line),
-      "  where ",
-      fact.said,
-      "  ",
-      inputs.used()
-    ])
+    made.text = Lines.joined(
+      &r,
+      [name_of(unit.path), ":", Lines.number(&r, line), "  where ", fact.said, "  ", inputs.used()],
+    )
     r.push(&given, s.add(made))
   }
   return s.join(given.used())
@@ -1050,7 +1080,9 @@ positional fn fact_line(unit: &Unit, name: [u8], said: [u8]) -> u32 {
 export positional fn run(s: &Slice, c: &Code, area: u32, from: &Memory.Source) -> Interpreter.Stop {
   // Only the arena goes from one instance to the next.
   Edited.empty(&s.stacked, true)
-  if let rest = &s.writes[length(s.times)..] { for k in 0..length(rest) { if not s.cause(rest[k]).is_peer { rest[k] = 0 } } }
+  if let rest = &s.writes[length(s.times)..] {
+    for k in 0..length(rest) { if not s.cause(rest[k]).is_peer { rest[k] = 0 } }
+  }
   s.area = area
   s.guard = 0
   Edited.empty(&s.frames, true)
@@ -1091,7 +1123,9 @@ positional fn open_frame(s: &Slice, c: &Code, invoked: Site) {
   s.room.push(&s.frames, made)
 }
 
-positional fn params_of(c: &Code, region: u32) -> Pir.Span { return (c.run.body.regions[region] else Pir.Region()).params }
+positional fn params_of(c: &Code, region: u32) -> Pir.Span {
+  return (c.run.body.regions[region] else Pir.Region()).params
+}
 
 // Gives the values from [first] on the causes that [Slice.given] has.
 positional fn bind(s: &Slice, first: u32, count: u32) {
@@ -1466,13 +1500,16 @@ positional fn start_script(s: &Slice, c: &Code, script: u32, held: Located.Held,
   let unit = &s.units[area.part] else { return }
   let is_until = (unit.text[wait..u64(wait) + 5] else "") == "until"
   let due: u64 = wrap(u64(Located.read(c.run.memory, at, 8)))
-  made.text = Lines.joined(&r, [
-    told(&r, s.units, &made.site),
-    if prior > 0 then "  since tick " else "  already waiting at the save at tick ",
-    Lines.number(&r, if prior > 0 then prior else s.start),
-    if is_until then ", checked at tick " else ", due at tick ",
-    Lines.number(&r, if is_until then s.tick else due)
-  ])
+  made.text = Lines.joined(
+    &r,
+    [
+      told(&r, s.units, &made.site),
+      if prior > 0 then "  since tick " else "  already waiting at the save at tick ",
+      Lines.number(&r, if prior > 0 then prior else s.start),
+      if is_until then ", checked at tick " else ", due at tick ",
+      Lines.number(&r, if is_until then s.tick else due)
+    ],
+  )
   if prior > 0 {
     made.tick = prior
     made.at = at
@@ -1513,13 +1550,16 @@ positional fn returned(s: &Slice, c: &Code) {
           number = number | (u256(c.lane_at(wrap(to + w), 0)) << (64 * w))
           why[w + 1] = s.links.get(wrap(outputs.at + k + w)) else 0
         }
-        let text = Lines.joined(&r, [
-          callee.name,
-          " returned ",
-          leaf.label,
-          if leaf.label == "" then "" else " = ",
-          Lines.value(&r, leaf.wide, number)
-        ])
+        let text = Lines.joined(
+          &r,
+          [
+            callee.name,
+            " returned ",
+            leaf.label,
+            if leaf.label == "" then "" else " = ",
+            Lines.value(&r, leaf.wide, number)
+          ],
+        )
         let made = s.note(&c, step, text, why)
         for w in 0..wide_words { s.set(wrap(to + w), made) }
         continue

@@ -200,6 +200,110 @@ const lines: [Line] = [
     "                                          the compiler hash from, and compare: a hash may decide how long something takes and"
   ),
   ("hashes", true, "                                          nothing else."),
+  ("ask", false, "puckc ask <name> [<path>... [--and <path>...]...]"),
+  (
+    "ask",
+    false,
+    "                                          Look up a name such as Bytes.copy or copy, its docs, calls, uses and links."
+  ),
+  (
+    "ask",
+    false,
+    "                                          Use a module name such as Chance to list its exports in source order."
+  ),
+  ("ask", false, "puckc ask <Module.function> --code [--upper] [<path>...]"),
+  (
+    "ask",
+    false,
+    "                                          Print a function's machine code as compiled for the baseline target (Zen 2), each"
+  ),
+  (
+    "ask",
+    false,
+    "                                          instruction with its Steam Deck latency and uops under its source line, the constant"
+  ),
+  (
+    "ask",
+    false,
+    "                                          that a number in it is, and recorded world call rates. Without a path the function is"
+  ),
+  (
+    "ask",
+    false,
+    "                                          one of the standard library. --upper compiles for the upper target (Zen 4) and"
+  ),
+  ("ask", false, "                                          estimates timing on Zen 4."),
+  ("rename", false, "puckc rename <name> <new> [<path>... [--and <path>...]...]"),
+  (
+    "rename",
+    false,
+    "                                          Rename a declaration, parameter (Bytes.copy.count) or local"
+  ),
+  (
+    "rename",
+    false,
+    "                                          (File.puck:12:7) in code and in the links of comments. A module"
+  ),
+  (
+    "rename",
+    false,
+    "                                          rename can rename its file. `rename all @file` reads a name and its"
+  ),
+  (
+    "rename",
+    false,
+    "                                          new one from each line. Nothing is written if more than names would change."
+  ),
+  ("change", false, "puckc change <function> <parameters> [<path>... [--and <path>...]...]"),
+  (
+    "change",
+    false,
+    "                                          Update the parameter list and calls in place, even if errors remain."
+  ),
+  (
+    "change",
+    false,
+    "                                          Quote the whole list, e.g. \"(to: &[u8], count: u64 = 4)\". Give each"
+  ),
+  (
+    "change",
+    false,
+    "                                          new parameter a value for calls. Omitted parameters are removed."
+  ),
+  ("move", false, "puckc move <Module.name>... <Module> [<path>... [--and <path>...]...]"),
+  (
+    "move",
+    false,
+    "                                          Move declarations from one module with leading comments, examples"
+  ),
+  (
+    "move",
+    false,
+    "                                          and exclusive helpers. Update imports and uses in place if checks pass."
+  ),
+  ("plant", false, "puckc plant <path>... [--only <function>] [--all]"),
+  (
+    "plant",
+    false,
+    "                                          Plant simple mistakes in the functions that `property` and `example` reach, one at a time,"
+  ),
+  (
+    "plant",
+    false,
+    "                                          and tell which ones no block notices, each with an input that shows it. Exits with 1 if there"
+  ),
+  (
+    "plant",
+    false,
+    "                                          are any. --all adds those for which no input that shows a difference was found."
+  ),
+  ("reference", false, "puckc reference [<path>... [--and <path>...]...] [--out <dir>]"),
+  (
+    "reference",
+    false,
+    "                                          Write Markdown pages for modules and interfaces under <dir>, mirroring"
+  ),
+  ("reference", false, "                                          source directories. Start at index.md."),
   (
     "",
     false,
@@ -221,7 +325,62 @@ const lines: [Line] = [
     true,
     "puckc seed                                Write bootstrap/seed: the compiler as a program for Windows and Linux, once"
   ),
-  ("seed", true, "                                          that has made itself again.")
+  ("seed", true, "                                          that has made itself again."),
+  ("uses", true, "puckc uses [functions|constants|tables] [<path>...] [--most n]"),
+  (
+    "uses",
+    true,
+    "                                          Rank what the code names by how often all uses of one thing run in a tick, with the places"
+  ),
+  (
+    "uses",
+    true,
+    "                                          that use it. Each world plays 120 ticks for it. A second list ranks them by one job of the"
+  ),
+  (
+    "uses",
+    true,
+    "                                          compiler. Without a path, the checkout's programs and worlds."
+  ),
+  ("uses", true, "puckc uses numbers [--upper] [<path>...] [--most n]"),
+  (
+    "uses",
+    true,
+    "                                          Rank the whole numbers as they are written, with each spelling: `64`, `0x40` and `1 << 6` are one"
+  ),
+  (
+    "uses",
+    true,
+    "                                          number written three ways. Beside them stands how often the code holds each, and where a form of"
+  ),
+  (
+    "uses",
+    true,
+    "                                          the machine code is longer than its number needs; --upper counts that code for the upper target (Zen 4)."
+  ),
+  ("uses", true, "puckc uses pieces [<path>...] [--most n]"),
+  (
+    "uses",
+    true,
+    "                                          Rank small pieces of the intermediate code, two to six operations without names, by the cycles"
+  ),
+  (
+    "uses",
+    true,
+    "                                          that the price model gives all places of one in a tick, on Zen 2; Zen 4 stands beside it."
+  ),
+  ("find", true, "puckc find \"<expression>\" [--upper] [<path>...] [--most n]"),
+  (
+    "find",
+    true,
+    "                                          List each place whose code is that expression, such as \"max(x, y) - min(x, y)\", with how often"
+  ),
+  (
+    "find",
+    true,
+    "                                          it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The"
+  ),
+  ("find", true, "                                          letters a to k are constants, the others any values.")
 ]
 
 /// Says what all commands take, or with [work] those for work on the compiler.

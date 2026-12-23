@@ -1,0 +1,322 @@
+/// Simple mistakes that an author could make in a function or a constant: a comparison that is off by one or turned, a
+/// sum in the place of a difference, a number one off, and their like. [Planted] tries whether a test notices them. To
+/// plant such mistakes is known as mutation testing (DeMillo, Lipton and Sayward, 1978).
+module Mistakes
+import Edited
+import Grammar
+import Lists
+import Pir
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// One edit of a source, with what it puts in the place of the bytes [start]..[end]. Those that share a [place] of an
+/// item are tried there one after the other.
+export struct Mistake {
+  item: u32 = 0    /// The function or the constant that it is in, a node.
+  place: u32 = 0
+  start: u32 = 0
+  end: u32 = 0
+  now: [u8] = ""
+  said: [u8] = ""  /// What it is, for a sentence such as `nobody notices ...`.
+}
+
+const before_names: [[u8]] = [
+  "export",
+  "positional",
+  "raw",
+  "fn",
+  "const",
+  "script",
+  "struct",
+  "enum",
+  "flags",
+  "foreign",
+]
+
+/// The name that [item], an item of a module, declares.
+export positional fn name_of(tree: &Grammar.Tree, item: u32) -> [u8] {
+  for nth in 0..5 {
+    let token = tree.own_token_of(id = item, kind = .Name, nth = nth) else { return "" }
+    let word = tree.tokens.text(token)
+    if not any(for one in before_names { one == word }) { return word }
+  }
+  return ""
+}
+
+/// The text of [node].
+export positional fn text_of(tree: &Grammar.Tree, node: u32) -> [u8] {
+  let one = tree.node(node)
+  if one.end <= one.first { return "" }
+  let start = tree.tokens.token(one.first).start
+  return tree.tokens.source[start..tree.tokens.token(one.end - 1).end] else ""
+}
+
+/// The first part of [node] that is a [kind], or [Pir.nowhere].
+export positional fn child(tree: &Grammar.Tree, node: u32, kind: Grammar.SyntaxKind) -> u32 {
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  while at < end bound nowhere {
+    if tree.kind(at) == kind { return at }
+    at = tree.node(at).next
+  }
+  return nowhere
+}
+
+/// Whether [item] is the overload of a function that takes `float32`, which only shaders call.
+export positional fn shades(tree: &Grammar.Tree, item: u32) -> bool {
+  let takes = child(&tree, item, .Parameters)
+  if takes == nowhere { return false }
+  return any(for at in takes..max(takes, tree.node(takes).next) {
+    tree.kind(at) == .NamedType and (tree.tokens.text(tree.node(at).first)[0..7] else "") == "float32"
+  })
+}
+
+// What stands for a sign or a word: a comparison moved by one and turned, a sum for a difference, and their like.
+positional struct Turned { sign: [u8] first: [u8] second: [u8] }
+const turns: [Turned] = [
+  ("<", "<=", ">="),
+  ("<=", "<", ">"),
+  (">", ">=", "<="),
+  (">=", ">", "<"),
+  ("==", "!=", ""),
+  ("!=", "==", ""),
+  ("+", "-", ""),
+  ("-", "+", ""),
+  ("*", "+", ""),
+  ("/", "*", ""),
+  ("%", "/", ""),
+  ("<<", ">>", ""),
+  (">>", "<<", ""),
+  ("&", "|", ""),
+  ("|", "&", ""),
+  ("^", "|", ""),
+  ("and", "or", ""),
+  ("or", "and", "")
+]
+const functions: [Turned] = [
+  ("min", "max", ""),
+  ("max", "min", ""),
+  ("floor", "round", ""),
+  ("round", "floor", ""),
+  ("all", "any", ""),
+  ("any", "all", "")
+]
+
+positional fn turned(sign: [u8]) -> Turned {
+  for one in turns { if one.sign == sign { return one } }
+  return ("", "", "")
+}
+
+positional fn other(name: [u8]) -> [u8] {
+  for one in functions { if one.sign == name { return one.first } }
+  return ""
+}
+
+struct Listing { item: u32 places: u32 }
+
+positional fn put(
+  room: &Edited.Room,
+  l: &Listing,
+  to: &Lists.List(Mistake),
+  start: u32,
+  end: u32,
+  now: [u8],
+  said: [u8],
+) {
+  room.push(&to, Mistake(item = l.item, place = l.places, start = start, end = end, now = now, said = said))
+}
+
+positional fn joined(room: &Edited.Room, a: [u8], b: [u8], c: [u8], d: [u8], e: [u8]) -> [u8] {
+  let w = stack(Texts.Writer)
+  w.to = room.zeros(sat(sat(sat(length(a) + length(b)) + sat(length(c) + length(d))) + length(e)))
+  w.write(a)
+  w.write(b)
+  w.write(c)
+  w.write(d)
+  w.write(e)
+  return w.written() else ""
+}
+
+positional fn put_instead(
+  room: &Edited.Room,
+  l: &Listing,
+  to: &Lists.List(Mistake),
+  tree: &Grammar.Tree,
+  token: u32,
+  now: [u8],
+) {
+  if now == "" { return }
+  let at = tree.tokens.token(token)
+  put(&room, &l, &to, at.start, at.end, now, joined(&room, "`", now, "` for `", tree.tokens.text(token), "`"))
+}
+
+// Puts numbers one off: a whole number by one, a decimal in its last place.
+positional fn put_near(room: &Edited.Room, l: &Listing, to: &Lists.List(Mistake), tree: &Grammar.Tree, token: u32) {
+  let text = tree.tokens.text(token)
+  let whole: u32 = first_position(for c in text where not Texts.is_digit(c = c)) else wrap(u32(length(text)))
+  let front = text[0..whole] else text
+  let behind = text[whole..] else ""
+  let sign = behind[0] else 'a'
+  if sign >= 'a' and sign <= 'z' {
+    let number = Texts.parse_u64(text = front) else { return }
+    if number < greatest(u64) { put_instead(&room, &l, &to, &tree, token, numbered(&room, "", number + 1, 1, behind)) }
+    if number > 0 { put_instead(&room, &l, &to, &tree, token, numbered(&room, "", number - 1, 1, behind)) }
+    return
+  }
+  if sign != '.' { return }
+  let rest = behind[1..] else ""
+  let places: u32 = first_position(for c in rest where not Texts.is_digit(c = c)) else wrap(u32(length(rest)))
+  let digits = rest[0..places] else rest
+  if places == 0 or places > 19 { return }
+  var number: u64 = 0
+  for c in digits { number = sat(sat(number * 10) + sat(c - '0')) }
+  let is_last = all(for c in digits { c == '9' })
+  let next: u64 = if is_last then sat(number - 1) else sat(number + 1)
+  let head = text[0..sat(whole + 1)] else ""
+  put_instead(&room, &l, &to, &tree, token, numbered(&room, head, next, places, rest[places..] else ""))
+}
+
+// [number] with at least [places] digits between [front] and [end].
+positional fn numbered(room: &Edited.Room, front: [u8], number: u64, places: u32, end: [u8]) -> [u8] {
+  let digits = stack(Texts.Writer)
+  digits.to = stack([u8; 24])
+  digits.write_u64(number)
+  let own = digits.written() else ""
+  let zeros = "00000000000000000000"
+  return joined(&room, front, zeros[0..sat(places - length(own))] else "", own, end, "")
+}
+
+// The part of the loop [node] that is its limit, which says how often it may turn: one more or less changes nothing.
+positional fn limit_of(tree: &Grammar.Tree, node: u32) -> u32 {
+  var word = nowhere
+  for nth in 0..64 {
+    let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { break }
+    if tree.tokens.text(token) == "bound" { word = token }
+  }
+  if word == nowhere { return nowhere }
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  while at < end bound nowhere {
+    if tree.kind(at) != .Block and tree.node(at).first > word { return at }
+    at = tree.node(at).next
+  }
+  return nowhere
+}
+
+positional fn is_passed(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .NamedType
+      or kind == .RangedType
+      or kind == .ArrayType
+      or kind == .ViewType
+      or kind == .ReferenceType
+      or kind == .MaybeType
+      or kind == .Text
+}
+
+/// Puts the mistakes for [item], a function or a constant, behind [to]: those in its body or its value, but none in
+/// types, in the limits of loops and in texts. What they show lies in [room].
+export positional fn list(room: &Edited.Room, tree: &Grammar.Tree, item: u32, to: &Lists.List(Mistake)) {
+  var from = nowhere
+  if tree.kind(item) == .Constant {
+    // The value is the last part.
+    var at = wrap(item + 1)
+    while at < tree.node(item).next bound nowhere {
+      from = at
+      at = tree.node(at).next
+    }
+  } else {
+    from = child(&tree, item, .Block)
+  }
+  if from == nowhere { return }
+  let l = stack(Listing(item = item, places = 0))
+  let limits = stack(Lists.List(u32))
+  let end = tree.node(from).next
+  var at = from
+  while at < end bound nowhere {
+    let kind = tree.kind(at)
+    if is_passed(kind) or any(for one in limits.used() { one == at }) {
+      at = tree.node(at).next
+      continue
+    }
+    if kind == .While or kind == .For { room.push(&limits, limit_of(&tree, at)) }
+    let was = to.count
+    plant(&room, &l, &to, &tree, at, kind)
+    if to.count > was { wrap(l.places += 1) }
+    at = wrap(at + 1)
+  }
+}
+
+positional fn plant(
+  room: &Edited.Room,
+  l: &Listing,
+  to: &Lists.List(Mistake),
+  tree: &Grammar.Tree,
+  at: u32,
+  kind: Grammar.SyntaxKind,
+) {
+  let own = tree.own_token(at) else nowhere
+  let first = wrap(at + 1)
+  let row = tree.node(at)
+  let start = tree.tokens.token(row.first).start
+  let end = tree.tokens.token(sat(row.end - 1)).end
+  if (kind == .If or kind == .Conditional) and first < row.next {
+    let asked = tree.kind(first)
+    if asked == .Let or asked == .Error { return }
+    let sign = tree.own_token(first) else nowhere
+    if asked == .Binary and turned(tree.tokens.text(sign)).sign != "" { return }
+    let condition = tree.node(first)
+    let from = tree.tokens.token(condition.first).start
+    let behind = tree.tokens.token(sat(condition.end - 1)).end
+    let now = joined(&room, "not (", text_of(&tree, first), ")", "", "")
+    put(&room, &l, &to, from, behind, now, "the branch taken the other way")
+    return
+  }
+  if own == nowhere and kind != .Invoke { return }
+  let word = tree.tokens.text(own)
+  if kind == .Binary {
+    let others = turned(word)
+    put_instead(&room, &l, &to, &tree, own, others.first)
+    put_instead(&room, &l, &to, &tree, own, others.second)
+  } else if kind == .Unary and (word == "-" or word == "not") {
+    let now = joined(&room, "(", text_of(&tree, first), ")", "", "")
+    put(&room, &l, &to, start, end, now, joined(&room, "no `", word, "`", "", ""))
+  } else if kind == .Number {
+    put_near(&room, &l, &to, &tree, own)
+  } else if kind == .Name and (word == "true" or word == "false") {
+    put_instead(&room, &l, &to, &tree, own, if word == "true" then "false" else "true")
+  } else if kind == .Invoke and tree.kind(first) == .Name {
+    let callee = tree.node(first).first
+    put_instead(&room, &l, &to, &tree, callee, other(tree.tokens.text(callee)))
+  }
+}
+
+// Whether something in the item [item] calls or reads what is called [name].
+positional fn names(tree: &Grammar.Tree, item: u32, name: [u8]) -> bool {
+  let end = tree.node(item).next
+  return any(for at in item..max(item, end) {
+    (tree.kind(at) == .Name or tree.kind(at) == .Select) and tree.tokens.text(sat(tree.node(at).end - 1)) == name
+  })
+}
+
+/// By node, the functions that the constants of [tree] name, and those that these name.
+export positional fn of_constants(room: &Edited.Room, tree: &Grammar.Tree) -> &[bool] {
+  let made: &[bool] = room.zeros(length(tree.nodes))
+  let items = stack(Lists.List(u32))
+  let open = stack(Lists.List(u32))
+  for at in 0..sat(u32(length(tree.nodes))) {
+    if tree.kind(at) == .Function { room.push(&items, at) }
+    if tree.kind(at) == .Constant { room.push(&open, at) }
+  }
+  while open.count > 0 bound nowhere {
+    let from = open.pop() else { break }
+    for item in items.used() {
+      let was = made[item] else true
+      if was or not names(&tree, from, name_of(&tree, item)) { continue }
+      made[item] = true else { break }
+      room.push(&open, item)
+    }
+  }
+  return made
+}

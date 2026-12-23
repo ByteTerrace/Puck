@@ -1,0 +1,339 @@
+/// Edits of the sources that a [Symbols.Table] holds, and what they change beside names:
+///
+///     let _ = Alterations.put(&t, &edits, source, start, end, "text")
+///     let now = Alterations.applied(&t, &edits, source)
+///     let other = Alterations.changed(&t, &after, &names)
+///
+/// The module is raw because checked modules are reached by their addresses.
+raw module Alterations
+import Edited
+import Grammar
+import Lists
+import Meanings
+import Merged
+import Pir
+import Sessions
+import Symbols
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// The bytes [start] to [end] of a source become [text]. [gone] is one that a larger edit took in.
+export struct Edit { source: u32 = 0 start: u32 = 0 end: u32 = 0 text: [u8] = "" gone: bool = false }
+
+/// The edits that wait. Their memory is that of the table.
+export struct Edits { list: Lists.List(Edit) }
+
+/// Has the bytes [start] to [end] of [source] become [text], once. Returns whether that is new.
+export positional fn put(t: &Symbols.Table, e: &Edits, source: u32, start: u32, end: u32, text: [u8]) -> bool {
+  for one in e.list.used() {
+    if one.source == source and one.start == start and one.end == end and not one.gone and one.text == text {
+      return false
+    }
+  }
+  t.room.push(&e.list, Edit(source = source, start = start, end = end, text = text))
+  return true
+}
+
+/// Whether something of [source] is edited.
+export positional fn is_edited(e: &Edits, source: u32) -> bool {
+  return any(for one in e.list.used() { one.source == source and not one.gone })
+}
+
+positional fn is_before(a: Edit, b: Edit) -> bool {
+  if a.start != b.start { return a.start < b.start }
+  return if a.end != b.end then a.end < b.end else Views.is_less(a = a.text, b = b.text)
+}
+
+/// The bytes [start] to [end] of [source] with the edits that lie in them, which are then no longer waiting.
+export positional fn slice(t: &Symbols.Table, e: &Edits, source: u32, start: u32, end: u32) -> [u8] {
+  let own = stack(Lists.List(Edit))
+  for k in 0..e.list.count {
+    let one = &e.list.items[k] else { break }
+    if one.source != source or one.gone or one.start < start or one.end > end { continue }
+    one.gone = true
+    t.room.push(&own, e.list.get(k) else Edit())
+  }
+  return with_all(&t, source, start, end, &own)
+}
+
+/// The text of [source] as it is with its edits.
+export positional fn applied(t: &Symbols.Table, e: &Edits, source: u32) -> [u8] {
+  let own = stack(Lists.List(Edit))
+  for one in e.list.used() { if one.source == source and not one.gone { t.room.push(&own, one) } }
+  let text = (t.sources.get(source) else Symbols.Source()).text
+  return with_all(&t, source, 0, sat(u32(length(text))), &own)
+}
+
+positional fn with_all(t: &Symbols.Table, source: u32, start: u32, end: u32, own: &Lists.List(Edit)) -> [u8] {
+  let text = (t.sources.get(source) else Symbols.Source()).text
+  if own.count == 0 { return text[start..end] else "" }
+  let all = own.used()
+  for i in 1..length(all) {
+    var j = i
+    while j > 0 bound greatest(u32) {
+      let one = all[j]
+      let before = all[j - 1]
+      if not is_before(one, before) { break }
+      all[j] = before
+      all[j - 1] = one
+      j -= 1
+    }
+  }
+  let made = stack(Lists.List(u8))
+  var at = start
+  for one in all {
+    if one.start < at { continue }
+    t.room.push_all(&made, text[at..one.start] else "")
+    t.room.push_all(&made, one.text)
+    at = one.end
+  }
+  t.room.push_all(&made, text[at..end] else "")
+  return made.used()
+}
+
+// ---- Trees
+
+/// The text of [node].
+export positional fn text_of(tree: &Grammar.Tree, node: u32) -> [u8] {
+  let span = Symbols.span_of(&tree, node)
+  return tree.tokens.source[span.start..span.end] else ""
+}
+
+/// The first part of [node] that has the kind [kind], or [nowhere].
+export positional fn child(tree: &Grammar.Tree, node: u32, kind: Grammar.SyntaxKind) -> u32 {
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  while at < end bound nowhere {
+    if tree.kind(at) == kind { return at }
+    at = tree.node(at).next
+  }
+  return nowhere
+}
+
+/// The last part of [node], or [nowhere].
+export positional fn last_child(tree: &Grammar.Tree, node: u32) -> u32 {
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  var last = nowhere
+  while at < end bound nowhere {
+    last = at
+    at = tree.node(at).next
+  }
+  return last
+}
+
+/// The [nth] part of [node] that has the kind [kind], or [nowhere].
+export positional fn nth_child(tree: &Grammar.Tree, node: u32, kind: Grammar.SyntaxKind, nth: u32) -> u32 {
+  if node == nowhere { return nowhere }
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  var left = nth
+  while at < end bound nowhere {
+    if tree.kind(at) == kind {
+      if left == 0 { return at }
+      left -= 1
+    }
+    at = tree.node(at).next
+  }
+  return nowhere
+}
+
+/// The call in [page] whose function ends at the byte [end], or [nowhere].
+export positional fn call_at(tree: &Grammar.Tree, page: u32, end: u32) -> u32 {
+  for at in page..max(page, tree.node(page).next) {
+    if tree.kind(at) == .Invoke and Symbols.span_of(&tree, wrap(at + 1)).end == end { return at }
+  }
+  return nowhere
+}
+
+/// The value of the argument or the parameter's type [node]: its last part.
+export positional fn value_of(tree: &Grammar.Tree, node: u32) -> u32 {
+  let last = last_child(&tree, node)
+  return if last == nowhere then node else last
+}
+
+// ---- What changed
+
+/// A name that became another.
+export struct Renamed { was: [u8] = "" now: [u8] = "" }
+export struct Text { text: [u8] = "" }
+
+/// What is to be another: the names in [renamed], and where [moved] lives, which went from the module [from] to [to].
+export struct Names { renamed: [Renamed] has_members: bool from: [u8] to: [u8] moved: [Text] }
+
+struct Side {
+  name: [u8]
+  module: &[Pir.Module]
+  known: Meanings.Known
+  rows: &[u32]
+  externals: &[u32]
+}
+
+positional fn open_side(room: &Edited.Room, page: Symbols.Page, to: &Side) {
+  to.name = page.name
+  let m = &Sessions.checked_at(page.made)[0].checking.module
+  to.module = view_from_pointer(&[Pir.Module], address(m), 1)
+  Meanings.read(&m, &room, &to.known)
+  to.rows = Merged.by_symbol(&room, &m)
+  to.externals = room.zeros(u64(m.symbols.count) + 1)
+  for k in 0..m.externals.count {
+    let one = m.externals.get(k) else { break }
+    to.externals[one.name] = k + 1 else { continue }
+  }
+}
+
+positional fn is_letter(c: u8) -> bool {
+  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+}
+
+positional fn word_at(text: [u8], at: u64) -> [u8] {
+  var end = at
+  while end < length(text) bound greatest(u32) {
+    if not is_letter(text[end]) { break }
+    end += 1
+  }
+  return text[at..end] else ""
+}
+
+positional fn is_one_now(names: &Names, a: [u8], b: [u8]) -> bool {
+  return a == b or any(for one in names.renamed { one.was == a and one.now == b })
+}
+
+// The same for a whole word, which the checker can have made of the names of a module and of what it exports.
+positional fn is_word_now(names: &Names, a: [u8], b: [u8]) -> bool {
+  if is_one_now(&names, a, b) { return true }
+  for i in 0..length(a) {
+    if a[i] != '_' { continue }
+    for j in 0..length(b) {
+      if b[j] == '_' and is_one_now(&names, a[0..i], b[0..j]) and is_one_now(&names, a[i + 1..], b[j + 1..]) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// Whether [b] is what the name [a] has become, word by word. Numbers that the checker gave count what stands before.
+positional fn is_now(names: &Names, a: [u8], b: [u8]) -> bool {
+  var i: u64 = 0
+  var j: u64 = 0
+  while i < length(a) and j < length(b) bound greatest(u32) {
+    let x = word_at(a, i)
+    let y = word_at(b, j)
+    if x == "" or y == "" {
+      if a[i] != b[j] { return false }
+      i += 1
+      j += 1
+      continue
+    }
+    let is_number = (x[0] else 'a') <= '9' and (y[0] else 'a') <= '9' and names.from != ""
+    if not is_number and not is_word_now(&names, x, y) { return false }
+    i = sat(i + length(x))
+    j = sat(j + length(y))
+  }
+  return i >= length(a) and j >= length(b)
+}
+
+// The name in the source, from one that the checker made of it.
+positional fn base(name: [u8]) -> [u8] { return Symbols.written(name) }
+
+// The module that [name] of [module] is in now, if it moved.
+positional fn home(names: &Names, module: [u8], name: [u8]) -> [u8] {
+  let own = base(name)
+  return if module == names.from and any(for one in names.moved { one.text == own }) then names.to else module
+}
+
+positional fn is_same_symbol(names: &Names, a: &Side, x: u32, b: &Side, y: u32) -> bool {
+  let m = &a.module[0] else { return false }
+  let n = &b.module[0] else { return false }
+  let p = (m.externals.get(wrap((a.externals[x] else 0) - 1)) else Pir.External())
+  let q = (n.externals.get(wrap((b.externals[y] else 0) - 1)) else Pir.External())
+  let is_function = p.name != 0 or (a.rows[x] else 0) != 0
+  if is_function != (q.name != 0 or (b.rows[y] else 0) != 0) { return false }
+  if not is_function {
+    let one = Meanings.of_thing(&m, x) else 0
+    let other = Meanings.of_thing(&n, y) else 0
+    return one == other
+  }
+  let library = if p.name != 0 then Pir.text(of = &m, symbol = p.library) else a.name
+  let symbol = Pir.text(of = &m, symbol = if p.name != 0 then p.symbol else x)
+  let beside = if q.name != 0 then Pir.text(of = &n, symbol = q.library) else b.name
+  let after = Pir.text(of = &n, symbol = if q.name != 0 then q.symbol else y)
+  return is_now(&names, home(&names, library, symbol), beside) and is_now(&names, symbol, after)
+}
+
+positional fn is_same(names: &Names, a: &Side, i: u32, b: &Side, j: u32) -> bool {
+  if (a.known.own[i] else 0) != (b.known.own[j] else 1) { return false }
+  let first = Pir.each(a.known.met.items, a.known.spans[i] else Pir.Span())
+  let second = Pir.each(b.known.met.items, b.known.spans[j] else Pir.Span())
+  if length(first) != length(second) { return false }
+  for k in 0..length(first) {
+    let other = second[k] else { return false }
+    if not is_same_symbol(&names, &a, first[k], &b, other) { return false }
+  }
+  return true
+}
+
+positional fn name_of(s: &Side, at: u32) -> [u8] {
+  let m = &s.module[0] else { return "" }
+  return Pir.text(of = &m, symbol = (m.functions.get(at) else Pir.Function()).name)
+}
+
+positional fn functions(s: &Side) -> u32 {
+  let m = &s.module[0] else { return 0 }
+  return m.functions.count
+}
+
+/// The name of a function that does something else in [now] than in [was], or of a module whose state does, though only
+/// [names] should differ. Returns nothing if all is the same. Both hold the same sources in the same order, and what
+/// neither checked is not compared. Not seen here are the words of a stop and the settings of a pass.
+export positional fn changed(was: &Symbols.Table, now: &Symbols.Table, names: &Names) -> [u8] {
+  let room = &now.room
+  let sides: &[Side] = room.zeros(2 * u64(was.pages.count))
+  let count = was.pages.count
+  for k in 0..count {
+    let a = was.pages.get(k) else { break }
+    let b = now.pages.get(k) else { return a.name }
+    if a.made == 0 or b.made == 0 { continue }
+    let before = Sessions.checked_at(a.made)[0].layout
+    let after = Sessions.checked_at(b.made)[0].layout
+    if before != after and not names.has_members { return told(&room, a.name, "state") }
+    if let to = &sides[2 * u64(k)] { open_side(&room, a, &to) }
+    if let to = &sides[2 * u64(k) + 1] { open_side(&room, b, &to) }
+  }
+  for k in 0..count {
+    let a = &sides[2 * u64(k)] else { break }
+    let b = &sides[2 * u64(k) + 1] else { break }
+    if a.name == "" { continue }
+    let is_part = names.from != "" and (a.name == names.from or a.name == names.to)
+    if not is_part {
+      if functions(&a) != functions(&b) { return a.name }
+      for i in 0..functions(&a) { if not is_same(&names, &a, i, &b, i) { return told(&room, a.name, name_of(&a, i)) } }
+      continue
+    }
+    // A function that moved stands in another order, so each looks for the one with its name.
+    for i in 0..functions(&a) {
+      let name = name_of(&a, i)
+      let into = home(&names, a.name, name)
+      var is_there = false
+      for other in 0..count {
+        let to = &sides[2 * u64(other) + 1] else { break }
+        if to.name != into { continue }
+        for j in 0..functions(&to) {
+          if not is_there and is_now(&names, name, name_of(&to, j)) { is_there = is_same(&names, &a, i, &to, j) }
+        }
+      }
+      if not is_there { return told(&room, a.name, name) }
+    }
+  }
+  return ""
+}
+
+positional fn told(room: &Edited.Room, module: [u8], name: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  room.push_all(&made, module)
+  room.push(&made, '.')
+  room.push_all(&made, base(name))
+  return made.used()
+}

@@ -1,0 +1,249 @@
+/// What `ask`, `reference`, `uses` and `find` share: the programs that were read, what their modules say of functions
+/// and constants, and the text of the answer.
+raw module Answers
+import Checkout
+import Documents
+import Excerpts
+import Grammar
+import Interfaces
+import Kinds
+import Lists
+import Literals
+import Pens
+import Pir
+import Sessions
+import Shell
+import Symbols
+import Texts
+import Views
+import Workspace
+
+const nowhere: u32 = Pir.nowhere
+
+/// What the module of a page shows, and what it has for itself: private functions, private constants of one number and
+/// its state.
+export struct Faced { page: u32 face: Interfaces.Interface within: Interfaces.Interface }
+
+/// Where the lines of a source begin.
+export struct Lines { source: u32 = 0 starts: [u32] }
+
+/// It is large and stays where it is while it is open.
+export struct Answer {
+  table: Symbols.Table
+  library: Workspace.Library
+  text: Excerpts.Page
+  faces: Lists.List(Faced)
+  lines: Lists.List(Lines)
+}
+
+/// Opens [a] and reads the programs that [words] name, or all of the checkout. Returns `false` once it said why not.
+export positional fn open(a: &Answer, m: &Shell.Shell, words: [Shell.Path]) -> bool {
+  Workspace.open_library(&m, &a.library)
+  if not Checkout.open(&m, &a.library, &a.table, words) { return false }
+  if a.text.room.arena.open(by = &m.system, most = 1 << 32) { return true }
+  let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  return false
+}
+
+/// Says what the text has, and empties it.
+export positional fn flush(a: &Answer) {
+  Shell.say(a.text.text.used())
+  a.text.text.count = 0
+}
+
+/// Puts [text] behind the answer.
+export positional fn say(a: &Answer, text: [u8]) { a.text.write(text) }
+
+/// Puts [first], [number] and [second] behind the answer.
+export positional fn say_count(a: &Answer, first: [u8], number: u64, second: [u8]) {
+  a.text.write(first)
+  a.text.write_number(number)
+  a.text.write(second)
+}
+
+/// Puts [text] behind the answer, with [front] before each line but the first.
+export positional fn say_lines(a: &Answer, text: [u8], front: [u8]) {
+  var end = length(text)
+  while end > 0 bound greatest(u32) {
+    let c = text[end - 1]
+    if c != '\n' and c != ' ' and c != '\r' { break }
+    end -= 1
+  }
+  var from: u64 = 0
+  for k in 0..end {
+    if text[k] != '\n' { continue }
+    a.say(text[from..k + 1] else "")
+    a.say(front)
+    from = k + 1
+  }
+  a.say(text[from..end])
+}
+
+/// The line of the byte [at] in the source [source], from 1.
+export positional fn line(a: &Answer, source: u32, at: u32) -> u32 {
+  var starts: [u32] = []
+  for one in a.lines.used() { if one.source == source { starts = one.starts } }
+  if length(starts) == 0 {
+    let text = (a.table.sources.get(source) else Symbols.Source()).text
+    let all = stack(Lists.List(u32))
+    a.table.room.push(&all, 0)
+    for k in 0..length(text) { if text[k] == '\n' { a.table.room.push(&all, sat(k + 1)) } }
+    starts = all.used()
+    a.table.room.push(&a.lines, Lines(source = source, starts = starts))
+  }
+  var low: u32 = 0
+  var high = u32(length(starts))
+  while high > low + 1 bound 40 {
+    let middle = low + (high - low) / 2
+    if starts[middle] <= at { low = middle } else { high = middle }
+  }
+  return low + 1
+}
+
+positional fn page(a: &Answer, at: u32) -> Symbols.Page { return a.table.pages.get(at) else Symbols.Page() }
+
+positional fn source(a: &Answer, at: u32) -> Symbols.Source {
+  return a.table.sources.get(page(&a, at).source) else Symbols.Source()
+}
+
+/// Puts the file and the line of the byte [at] of the page [of] behind the answer.
+export positional fn say_where(a: &Answer, of: u32, at: u32) {
+  a.say(source(&a, of).path)
+  a.say_count(":", a.line(page(&a, of).source, at), "")
+}
+
+/// The bytes of the node [node] of the page [of].
+export positional fn span(a: &Answer, of: u32, node: u32) -> Grammar.Span {
+  return Symbols.span_of(&a.table.tree(page(&a, of).source)[0].tree, node)
+}
+
+/// The text of the bytes from [start] to [end] of the page [of].
+export positional fn slice(a: &Answer, of: u32, start: u32, end: u32) -> [u8] {
+  return source(&a, of).text[start..end] else ""
+}
+
+/// What the comment of the node [node] of the page [of] says.
+export positional fn said(a: &Answer, of: u32, node: u32) -> [u8] {
+  return Documents.said(&a.table.room, &a.table.tree(page(&a, of).source)[0].tree, node)
+}
+
+/// How [node], an item of the page [of], is declared: its text without `export` and without its block. [values] says
+/// how many values a constant may have to be shown with them.
+export positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [u8] {
+  let tree = &a.table.tree(page(&a, of).source)[0].tree
+  var whole = Symbols.span_of(&tree, node)
+  if Symbols.is_exported(&tree, node) { whole.start = tree.tokens.token(tree.node(node).first + 1 else 0).start }
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  var last = nowhere
+  while at < end bound nowhere {
+    if tree.kind(at) == .Block { whole.end = Symbols.span_of(&tree, at).start }
+    last = at
+    at = tree.node(at).next
+  }
+  var head = a.slice(of, whole.start, whole.end)
+  if tree.kind(node) == .Constant and last != nowhere {
+    var count: u32 = 0
+    if tree.kind(last) == .List {
+      at = wrap(last + 1)
+      while at < tree.node(last).next bound nowhere {
+        sat(count += 1)
+        at = tree.node(at).next
+      }
+    }
+    let breaks = count(for c in head where c == '\n')
+    if count > values or breaks > 16 {
+      if let sign = first_position(for c in head where c == '=') { head = head[0..sign] }
+    }
+  }
+  var n = length(head)
+  while n > 0 bound greatest(u32) {
+    let c = head[n - 1]
+    if c != ' ' and c != '\n' and c != '\r' { break }
+    n -= 1
+  }
+  return head[0..n]
+}
+
+// ---- What a check knows
+
+/// What the module of the page [of] shows and has, if a program with it was checked.
+export positional fn faced(a: &Answer, of: u32) -> &[Faced] {
+  for k in 0..a.faces.count {
+    let is_it = (a.faces.items[k].page else nowhere) == of
+    if is_it { return &a.faces.items[k..k + 1] else [] }
+  }
+  let made = page(&a, of).made
+  if made == 0 { return [] }
+  let one = stack(Faced)
+  one.page = of
+  let checked = &Sessions.checked_at(made)[0]
+  if not read_face(&a, page(&a, of).name, checked.interface.used(), &one.face) { return [] }
+  if checked.signatures.count > 0 { let _ = read_face(&a, page(&a, of).name, checked.signatures.used(), &one.within) }
+  a.table.room.push(&a.faces, one)
+  return &a.faces.items[a.faces.count - 1..a.faces.count] else []
+}
+
+positional fn read_face(a: &Answer, name: [u8], bytes: [u8], to: &Interfaces.Interface) -> bool {
+  let p = stack(Pens.Pen)
+  p.read(bytes, &a.table.room.arena.source)
+  if not Interfaces.pass(&p, &to) { return false }
+  // The types of the module get its name, as others write them.
+  let types = &to.types
+  for k in 0..length(types) {
+    let form = types[k].form
+    if (Interfaces.is_record(form) or form == .named or form == .member) and types[k].home == "" {
+      types[k].home = name
+    }
+  }
+  return true
+}
+
+/// The effect of the function [name] of the page [of], also of `tick` and `begin`, or `none` for one that is not there.
+export positional fn effect(a: &Answer, of: u32, name: [u8]) -> u32? {
+  let made = page(&a, of).made
+  if made == 0 { return none }
+  let m = &Sessions.checked_at(made)[0].checking.module
+  let symbol = Pir.find(of = &m, name = name) else { return none }
+  let f = Pir.function(of = &m, symbol = symbol) else { return none }
+  return u32(u8(f.effect))
+}
+
+const floats: u32 = 2
+const node_bits: u32 = 7
+
+/// Whether a function with this effect is code of the node.
+export positional fn is_node(effect: u32) -> bool { return effect & node_bits == node_bits }
+/// Whether it has floating-point numbers.
+export positional fn has_floats(effect: u32) -> bool { return effect & floats != 0 }
+/// Whether only shaders can run it.
+export positional fn is_shader(effect: u32) -> bool { return effect & 10 == 10 }
+
+/// What a function with this effect is, in words.
+export positional fn does(effect: u32) -> [u8] {
+  if is_node(effect) { return "is node code (cannot be called from ticks or shaders)" }
+  if has_floats(effect) { return "has a floating-point effect (cannot be called from ticks)" }
+  return if effect & 1 != 0 then "has a simulation effect (callable from ticks)" else "is pure (callable from ticks)"
+}
+
+/// What the constant [name] of the page [of] is worth, if it is one number, or nothing.
+export positional fn worth(a: &Answer, of: u32, name: [u8]) -> [u8] {
+  let all = a.faced(of)
+  if length(all) == 0 { return "" }
+  let one = &all[0]
+  for face in stack([one.face, one.within]) {
+    let constants = face.constants
+    for c in constants {
+      if c.name != name or length(c.lanes) != 1 { continue }
+      let type = face.types[c.type] else { return "" }
+      let is_number = type.form == .number or type.form == .ranged
+      if not is_number { return "" }
+      let lane = c.lanes[0]
+      let w = stack(Texts.Writer)
+      w.to = a.table.room.zeros(64)
+      Literals.write(w = &w, bits = (u128(lane.high) << 64) | lane.low, kind = Kinds.Kind(type.kind) else .none)
+      return w.written() else ""
+    }
+  }
+  return ""
+}

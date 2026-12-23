@@ -1,0 +1,295 @@
+/// `puckc plant`: plants simple mistakes in functions and tells which of them no `property` and no `example` notices.
+raw module Planting
+import Excerpts
+import Grammar
+import Lists
+import Messages
+import Mistakes
+import Planted
+import Sessions
+import Shell
+import Texts
+import Tried
+import Usage
+import Workspace
+
+// The most places of one function that are told one by one. Past them it is the function that nobody asks about.
+const most_told: u32 = 3
+
+struct Options { only: [u8] = "" all: bool = false }
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  let options = stack(Options)
+  var is_name = false
+  for one in words {
+    if is_name {
+      options.only = one.text
+      is_name = false
+    } else if one.text == "--only" {
+      is_name = true
+    } else if one.text == "--all" {
+      options.all = true
+    } else if (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "plant", option = one.text)
+    } else {
+      m.room.push(&paths, one)
+    }
+  }
+  if paths.count == 0 or is_name { return Usage.tell("plant") }
+  let begun = Shell.now()
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  let s = stack(Sessions.Session)
+  let t = stack(Sessions.Session)
+  if not s.open(by = &m.system) or not t.open(by = &m.system) { return no_memory() }
+  if not Workspace.give(&m, &library, &s, paths.used()) or not Workspace.give(&m, &library, &t, paths.used()) {
+    return 2
+  }
+  if not s.check() or not t.check() { return no_memory() }
+  let told = stack(Tried.Told)
+  for k in 0..s.parts.count { if asks(&s, k) and not s.test(k, &told) { return no_memory() } }
+  for one in s.messages.used() {
+    if one.remark { continue }
+    let path = (s.sources.get(one.source) else Sessions.Source()).path
+    let _ = Messages.say(&m, &s)
+    let why = " does not pass `puckc check`, so no mistake can be told from those it has"
+    return Workspace.refuse(first = "", second = path, third = why)
+  }
+  if s.stops.count > 0 {
+    return Workspace.refuse(
+      first = "the checker stops, so no mistake can be told: ",
+      second = s.stops.used(),
+      third = "",
+    )
+  }
+  var found: u32 = 0
+  var silent: u32 = 0
+  var files: u32 = 0
+  let quiet = stack(Lists.List(Shell.Path))
+  for source in 0..s.sources.count {
+    let from = s.sources.get(source) else { break }
+    if not from.named { continue }
+    sat(files += 1)
+    var is_asked = false
+    for k in 0..s.parts.count {
+      let part = s.parts.get(k) else { break }
+      if part.source != source or not has_blocks(&s, k) { continue }
+      is_asked = true
+      let of = stack(Planted.Told)
+      if not Planted.run(&s, &t, k, options.only, &m.system, &of) { return no_memory() }
+      let p = stack(Excerpts.Page)
+      if not p.room.arena.open(by = &m.system, most = 1 << 32) { return no_memory() }
+      sat(found += say(&s, &p, part, from, options.all, &of, begun))
+      Shell.say(p.text.used())
+      p.room.arena.close()
+    }
+    if not is_asked {
+      sat(silent += 1)
+      m.room.push(&quiet, Shell.Path(text = from.path))
+    }
+  }
+  if silent == files {
+    if files != 1 {
+      return Workspace.refuse(first = "none of these has a `property` or an `example`", second = "", third = "")
+    }
+    let path = (quiet.get(0) else Shell.Path()).text
+    return Workspace.refuse(first = "", second = path, third = " has no `property` and no `example`")
+  }
+  if silent > 0 {
+    for k in 0..quiet.count {
+      Shell.say(if k == 0 then "No `property` and no `example` in " else ", ")
+      Shell.say((quiet.get(k) else Shell.Path()).text)
+    }
+    Shell.say("\n")
+  }
+  return if found == 0 then 0 else 1
+}
+
+fn no_memory() -> u32 {
+  return Workspace.refuse(first = "the system gives no memory for this", second = "", third = "")
+}
+
+// Whether the module at [at] is one that the caller named.
+positional fn asks(s: &Sessions.Session, at: u32) -> bool {
+  let part = s.parts.get(at) else { return false }
+  return part.sort == .module and (s.sources.get(part.source) else Sessions.Source()).named
+}
+
+positional fn has_blocks(s: &Sessions.Session, at: u32) -> bool {
+  let part = s.parts.get(at) else { return false }
+  if part.tested == 0 { return false }
+  let c = &Sessions.checked_at(part.tested)[0].checking
+  return any(for one in c.tests.used() { one.sort == .example or one.sort == .property })
+}
+
+positional fn write_place(p: &Excerpts.Page, from: Sessions.Source, at: u32) {
+  let place = Excerpts.position(from.text, at)
+  p.write(from.path)
+  p.write(":")
+  p.write_number(place.line)
+  p.write(":")
+  p.write_number(place.column)
+  p.write(": ")
+}
+
+positional fn write_count(p: &Excerpts.Page, number: u64, one: [u8], many: [u8]) {
+  p.write_number(number)
+  p.write(if number == 1 then one else many)
+}
+
+positional fn write_more(p: &Excerpts.Page, number: u64, one: [u8], many: [u8]) {
+  if number == 0 { return }
+  p.write(", ")
+  write_count(&p, number, one, many)
+}
+
+// Whether the case at [at] is not noticed, and the first of its place that is not.
+positional fn is_told(all: [Planted.Case], at: u32) -> bool {
+  let one = all[at] else { return false }
+  if one.how != .unnoticed { return false }
+  return not any(for k in 0..at { is_beside(all, k, one) })
+}
+
+positional fn is_beside(all: [Planted.Case], k: u32, one: Planted.Case) -> bool {
+  let other = all[k] else { return false }
+  return other.how == .unnoticed and other.mistake.item == one.mistake.item and other.mistake.place == one.mistake.place
+}
+
+// Says what came of the module [part]. Returns how many places nobody notices a mistake in.
+positional fn say(
+  s: &Sessions.Session,
+  p: &Excerpts.Page,
+  part: Sessions.Part,
+  from: Sessions.Source,
+  all: bool,
+  of: &Planted.Told,
+  begun: u64,
+) -> u32 {
+  let c = &Sessions.checked_at(part.tested)[0].checking
+  let tree = &c.tree
+  let cases = of.cases.used()
+  var found: u32 = 0
+  var item: u32 = 0
+  var more: u32 = 0
+  for k in 0..of.cases.count {
+    if not is_told(cases, k) { continue }
+    let one = of.cases.get(k) else { break }
+    let name = Mistakes.name_of(&tree, one.mistake.item)
+    if one.mistake.item != item {
+      write_rest(&p, &tree, item, more)
+      item = one.mistake.item
+      more = 0
+    }
+    sat(more += 1)
+    sat(found += 1)
+    if not all and more > most_told { continue }
+    write_place(&p, from, one.mistake.start)
+    p.write("nobody notices ")
+    p.write(one.mistake.said)
+    p.write(" in `")
+    p.write(name)
+    p.write("`")
+    p.show_span(from.text, one.mistake.start, one.mistake.end)
+    p.write("\n  shown by: ")
+    p.write(one.shown)
+    p.write("\n")
+  }
+  if not all { write_rest(&p, &tree, item, more) }
+  if all {
+    for one in cases {
+      if one.how != .undecided and one.how != .passed { continue }
+      write_place(&p, from, one.mistake.start)
+      p.write(one.mistake.said)
+      p.write(" in `")
+      p.write(Mistakes.name_of(&tree, one.mistake.item))
+      p.write("` ")
+      if one.how == .passed {
+        p.write("shows only for inputs that each `property` passes over, such as ")
+        p.write(one.shown)
+      } else if one.hidden {
+        p.write("is not noticed, and no input can be drawn to show it")
+      } else {
+        p.write("shows no difference on any input tried")
+      }
+      p.write("\n")
+    }
+  }
+  write_unreached(&p, &tree, cases)
+  p.write("planted ")
+  write_count(&p, of.cases.count, " mistake in ", " mistakes in ")
+  write_count(&p, of.functions, " function", " functions")
+  if of.constants > 0 {
+    p.write(" and ")
+    write_count(&p, of.constants, " constant", " constants")
+  }
+  p.write(" of ")
+  p.write(part.name)
+  p.write(": ")
+  p.write_number(count_of(cases, .noticed))
+  p.write(" noticed, ")
+  p.write_number(count_of(cases, .unnoticed))
+  p.write(" not")
+  write_more(&p, count_of(cases, .refused), " refused by the checker", " refused by the checker")
+  write_more(&p, count_of(cases, .same), " leaves the code as it was", " leave the code as it was")
+  write_more(
+    &p,
+    count_of(cases, .passed),
+    " shows only for inputs that each `property` passes over",
+    " show only for inputs that each `property` passes over",
+  )
+  let hidden = count(for one in cases where one.how == .undecided and one.hidden)
+  write_more(
+    &p,
+    sat(count_of(cases, .undecided) - hidden),
+    " shows no difference on any input tried",
+    " show no difference on any input tried",
+  )
+  write_more(&p, hidden, " is not noticed and cannot be shown", " are not noticed and cannot be shown")
+  write_more(&p, count_of(cases, .unreached), " is not reached", " are not reached")
+  p.write(" (")
+  let tenths = sat(Shell.now() - begun) / 100000000
+  p.write_number(tenths / 10)
+  p.write(".")
+  p.write_number(tenths % 10)
+  p.write(" s)\n")
+  return found
+}
+
+positional fn count_of(all: [Planted.Case], how: Planted.End) -> u64 {
+  return count(for one in all where one.how == how)
+}
+
+positional fn write_rest(p: &Excerpts.Page, tree: &Grammar.Tree, item: u32, more: u32) {
+  if item == 0 or more <= most_told { return }
+  p.write("  and ")
+  p.write_number(more - most_told)
+  p.write(" more places in `")
+  p.write(Mistakes.name_of(&tree, item))
+  p.write("`, which --all tells\n")
+}
+
+// Says which functions no block reaches. What a constant asks is reached with it, even if no mistake there changes the
+// constant.
+positional fn write_unreached(p: &Excerpts.Page, tree: &Grammar.Tree, cases: [Planted.Case]) {
+  let named = Mistakes.of_constants(&p.room, &tree)
+  var item: u32 = 0
+  var is_first = true
+  for one in cases {
+    let own = one.mistake.item
+    if own == item or one.how == .refused { continue }
+    item = own
+    if tree.kind(item) != .Function or (named[item] else false) { continue }
+    if any(for other in cases where other.mistake.item == own {
+      other.how != .refused and other.how != .unreached
+    }) {
+      continue
+    }
+    p.write(if is_first then "no `property` and no `example` reaches `" else ", `")
+    is_first = false
+    p.write(Mistakes.name_of(&tree, own))
+    p.write("`")
+  }
+  if not is_first { p.write("\n") }
+}
