@@ -1,0 +1,308 @@
+/// `puckc facts`: the functions as machine code, one row each, those for which a condition holds, ranked by one of
+/// their numbers. Without a word it is what they cost in a tick.
+raw module Ranked
+import Answers
+import Checkout
+import Columns
+import Conditions
+import Edited
+import Gathered
+import Lists
+import Measured
+import Often
+import Shell
+import Sorts
+import Symbols
+import Usage
+import Views
+import Workspace
+
+const nowhere: u32 = greatest(u32)
+// The columns that stand in every table, unless nothing is in them.
+const shown: [Conditions.What] = [
+  .tick, .runs, .call, .longest, .bytes, .operations, .registers, .stack, .spills, .reloads, .calls, .vector, .branches,
+  .checks, .dear,
+]
+// The most twins that are named, and the most bytes of a source line.
+const most_twins: u32 = 8
+const most_text: u64 = 90
+const margin: [u8] = "             "
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn facts(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  let g = stack(Gathered.Facts)
+  g.timed = true
+  var condition: [u8] = ""
+  var by: [u8] = ""
+  var most: u32 = 24
+  var at: u64 = 0
+  while at < length(words) bound 65536 {
+    let one = words[at]
+    at += 1
+    let next = (words[at] else Shell.Path()).text
+    if one.text == "--upper" {
+      g.upper = true
+    } else if one.text == "--sizes" {
+      g.timed = false
+    } else if one.text == "--most" {
+      most = Often.rows_of(next) else { return Usage.tell("facts") }
+      at += 1
+    } else if one.text == "--by" {
+      if next == "" { return Usage.tell("facts") }
+      by = next
+      at += 1
+    } else if (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "facts", option = one.text)
+    } else if Shell.is_file(one.text) or Shell.is_folder(one.text) {
+      m.room.push(&paths, one)
+    } else if condition != "" {
+      let _ = Workspace.refuse(first = "facts takes paths and one condition in quotes.", second = "", third = "")
+      return 2
+    } else {
+      condition = one.text
+    }
+  }
+  let parts = stack(Lists.List(Conditions.Part))
+  let wrong = Conditions.read(&m.room, condition, &parts)
+  if wrong != "" { return tell_words(&m, wrong) }
+  var column: u32 = if g.timed then u8(Conditions.What.tick) else u8(Conditions.What.bytes)
+  if by != "" {
+    column = Conditions.column_of(by) else { return tell_words(&m, m.joined(m.joined("`", by), "` is no column.")) }
+  }
+  for k in 0..length(Conditions.columns) {
+    let one = Conditions.columns[k]
+    if g.timed or not one.is_timed or (k != column and not Conditions.names(parts.used(), k)) { continue }
+    let last = "` is a time or a count of runs, and --sizes asks for none."
+    let _ = Workspace.refuse(first = "`", second = one.name, third = last)
+    return 2
+  }
+  let a = stack(Answers.Answer)
+  if not a.open(&m, paths.used()) { return 1 }
+  let c = stack(Often.Counts)
+  c.keeps = true
+  if g.timed {
+    if not Often.count_all(&c, &m, &a.table) { return 1 }
+  } else {
+    for k in 0..a.table.programs.count { if not Checkout.check(&m, &a.table, k, [], false) { return 1 } }
+  }
+  if not Gathered.collect(&g, &a, &c, &m, paths.count > 0) { return 1 }
+  tell(&a, &c, &g, parts.used(), condition, column, paths.count > 0, most)
+  a.flush()
+  return 0
+}
+
+// Says what is [wrong] with a question, with the words that it can have.
+positional fn tell_words(m: &Shell.Shell, wrong: [u8]) -> u32 {
+  let all = stack(Lists.List(u8))
+  let r = &m.room
+  r.push_all(&all, wrong)
+  r.push_all(&all, " A condition is made of these words with `>`, `<`, `>=`, `<=`, `=` and `!=`, `and`, `or`, `not` and ")
+  r.push_all(&all, "brackets; a word alone means more than 0, and a name such as `Lists` or `Lists.push` narrows to it.")
+  for one in Conditions.columns {
+    r.push_all(&all, "\n")
+    Columns.left(&r, &all, one.name, 13)
+    r.push(&all, ' ')
+    r.push_all(&all, one.said)
+  }
+  let _ = Workspace.refuse(first = all.used(), second = "", third = "")
+  return 2
+}
+
+// Whether [x] stands before [y] in a table that is ranked by [column].
+positional fn is_before(x: &Measured.Fact, y: &Measured.Fact, column: u32) -> bool {
+  let first = Conditions.value(&x, column)
+  let second = Conditions.value(&y, column)
+  if first != second { return first > second }
+  if x.spent != y.spent { return x.spent > y.spent }
+  if x.bytes != y.bytes { return x.bytes > y.bytes }
+  return Views.is_less(a = x.name, b = y.name)
+}
+
+positional fn tell(
+  a: &Answers.Answer,
+  c: &Often.Counts,
+  g: &Gathered.Facts,
+  parts: [Conditions.Part],
+  condition: [u8],
+  column: u32,
+  has_paths: bool,
+  most: u32,
+) {
+  let r = &g.room
+  let all = &g.all.items[0..g.all.count] else { return }
+  let found: &[u32] = r.zeros(length(all))
+  let scratch: &[u32] = r.zeros(2 * length(all))
+  var count: u64 = 0
+  var bytes: u64 = 0
+  for k in 0..length(all) {
+    let one = &all[k]
+    if not Conditions.holds(parts, &one) { continue }
+    found[count] = wrap(u32(k)) else { break }
+    wrap(count += 1)
+    if one.joined == "" { bytes = sat(bytes + one.bytes) }
+  }
+  let rows = &found[0..count] else { return }
+  let none_there = stack(Measured.Fact)
+  let _ = Sorts.sort_with_scratch(items = &rows, scratch = &scratch, less = (x, y) {
+    is_before(&all[x] else &none_there, &all[y] else &none_there, column)
+  })
+  a.say(Columns.grouped(&r, count))
+  a.say(" of ")
+  a.say(Columns.grouped(&r, length(all)))
+  a.say(" functions")
+  if condition != "" {
+    a.say(" have ")
+    a.say(condition)
+  }
+  a.say(if g.upper then ", for the upper target (Zen 4): " else ", for the baseline target (Zen 2, the Steam Deck): ")
+  a.say(Columns.grouped(&r, bytes))
+  a.say(" bytes in all.\n")
+  if c.worlds.count > 0 {
+    a.say("Times are the price model's. How often a branch holds and a loop turns was counted: ")
+    a.say_count("", c.worlds.count, if c.worlds.count == 1 then " world" else " worlds")
+    a.say_count(" played ", Often.ticks, " ticks")
+    if not has_paths { a.say(", and what the node called of the library while it ran them is from the call records") }
+    a.say(". A time holds that of what the function calls, so rows do not add up.\n")
+  }
+  if not g.timed {
+    a.say("Functions that every caller has the body of are left out: only a run shows how these are called.\n")
+  }
+  for one in c.silent.used() {
+    a.say("Did not play: ")
+    a.say(one)
+    a.say("\n")
+  }
+  for one in g.failed.used() {
+    a.say("No code of ")
+    a.say(one)
+    a.say("\n")
+  }
+  let first = rows[0..min(length(rows), most)]
+  if length(first) == 0 { return }
+  let widths = stack([u32; length(Conditions.columns)])
+  a.say("\n")
+  for k in 0..length(Conditions.columns) {
+    let is_asked = k == column or Conditions.names(parts, k)
+    let what = Conditions.What(wrap(u8(k)))
+    if what == .leaf or what == .exported { continue }
+    if not is_asked and not any(for x in shown { x == what }) { continue }
+    // A column of nothing says nothing, unless the question was about it.
+    var width: u64 = 0
+    for x in first { width = max(width, length(Conditions.text_of(&r, &all[x] else &none_there, k))) }
+    if width == 0 and not is_asked { continue }
+    widths[k] = sat(u32(max(width, (Conditions.columns[k]).width)))
+  }
+  let line = stack(Lists.List(u8))
+  for k in 0..length(widths) { if widths[k] != 0 { Columns.right(&r, &line, Conditions.columns[k].head, widths[k]) } }
+  r.push_all(&line, "  function\n")
+  a.say(line.used()[1..] else "")
+  for x in first {
+    let one = &all[x] else { continue }
+    line.count = 0
+    for k in 0..length(widths) {
+      if widths[k] != 0 { Columns.right(&r, &line, Conditions.text_of(&r, &one, k), widths[k]) }
+    }
+    a.say(line.used()[1..] else "")
+    a.say("  ")
+    a.say(one.name)
+    if one.calls == 0 { a.say(", a leaf") }
+    if one.images == 0 { a.say(", in its callers") }
+    if one.joined != "" {
+      a.say(", the code of ")
+      a.say(one.joined)
+    }
+    a.say("  ")
+    a.say(one.path)
+    if one.byte != nowhere { a.say_count(":", line_of(one.text, one.byte), "") }
+    a.say("\n")
+    tell_twins(&a, parts, column, .same, "same     ", one.same.used())
+    tell_twins(&a, parts, column, .alike, "alike    ", one.alike.used())
+    tell_spots(&a, parts, column, .checks, one.checks.used())
+    tell_spots(&a, parts, column, .dear, one.dear.used())
+  }
+}
+
+positional fn is_named(parts: [Conditions.Part], column: u32, what: Conditions.What) -> bool {
+  return column == u8(what) or Conditions.names(parts, u8(what))
+}
+
+positional fn tell_twins(
+  a: &Answers.Answer,
+  parts: [Conditions.Part],
+  column: u32,
+  what: Conditions.What,
+  title: [u8],
+  names: [[u8]],
+) {
+  if length(names) == 0 or not is_named(parts, column, what) { return }
+  a.say(margin)
+  a.say(title)
+  for k in 0..min(length(names), most_twins) {
+    if k > 0 { a.say(", ") }
+    a.say(names[k])
+  }
+  if length(names) > most_twins { a.say_count(" and ", length(names) - most_twins, " more") }
+  a.say("\n")
+}
+
+// The number of the line at [byte] of [text], from 1.
+positional fn line_of(text: [u8], byte: u32) -> u64 {
+  let before = text[0..byte] else ""
+  return wrap(count(for x in before where x == '\n') + 1)
+}
+
+// The line at [byte] of [text] without the blanks around it.
+positional fn text_at(text: [u8], byte: u32) -> [u8] {
+  var from: u64 = min(byte, length(text))
+  while from > 0 and (text[from - 1] else '\n') != '\n' bound nowhere { from -= 1 }
+  while (text[from] else 'x') == ' ' bound nowhere { from += 1 }
+  var end = from
+  while (text[end] else '\n') != '\n' bound nowhere { end += 1 }
+  return text[from..end] else ""
+}
+
+positional fn tell_spots(
+  a: &Answers.Answer,
+  parts: [Conditions.Part],
+  column: u32,
+  what: Conditions.What,
+  spots: [Measured.Spot],
+) {
+  if not is_named(parts, column, what) { return }
+  for k in 0..length(spots) {
+    let one = spots[k]
+    // The same thing on the same line is told once.
+    let line = line_of(one.text, one.byte)
+    var times: u64 = 0
+    var is_first = true
+    for n in 0..length(spots) {
+      let other = spots[n]
+      if other.what != one.what or other.path != one.path or line_of(other.text, other.byte) != line { continue }
+      if n < k { is_first = false }
+      wrap(times += 1)
+    }
+    if not is_first { continue }
+    a.say(margin)
+    if times > 1 { a.say_count("", times, " × ") }
+    let all = stack(Lists.List(u8))
+    let r = &a.table.room
+    Columns.left(&r, &all, one.what, 8)
+    a.say(all.used()[2..] else "")
+    a.say(" ")
+    if one.path == "" {
+      a.say("by the compiler\n")
+      continue
+    }
+    a.say(one.path)
+    a.say_count(":", line, "  ")
+    let text = text_at(one.text, one.byte)
+    if length(text) > most_text {
+      a.say(text[0..most_text - 3])
+      a.say("...")
+    } else {
+      a.say(text)
+    }
+    a.say("\n")
+  }
+}
