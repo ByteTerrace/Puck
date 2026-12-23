@@ -152,7 +152,8 @@ positional fn if_there(c: &Checking.Checking, found: Checking.Found) -> Checking
 // Notes for the function that is checked if no shader has some number of [type].
 positional fn shades(c: &Checking.Checking, type: u32) {
   let own = c.functions.get(c.function) else { return }
-  let reaches = own.effect != .node and c.row(type).traits & .addressed != .none
+  // Even a function already excluded from shaders can acquire a floating-point effect.
+  let reaches = own.effect != .node and c.row(type).traits & (.addressed | .floating) != .none
   if own.outside == "" or reaches { Records.shades(&c, c.function, type) }
 }
 

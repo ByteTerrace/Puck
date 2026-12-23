@@ -457,8 +457,7 @@ positional fn take_choice(
     let maker = code.maker(own)
     if code.step(maker).op == .constant {
       if fresh & (1u32 << nth) != 0 { clear(&c, maker) }
-    } else if (one.op == .select and code.step(maker).op != .nothing)
-        or (one.op == .lanes and code.step(maker).op == .vector) {
+    } else if one.op == .select and code.step(maker).op != .nothing {
       let is_out = take_choice(&c, own, part) else false
       if not is_out { return false }
     } else if one.op != .read or one.value != own {
