@@ -1,0 +1,180 @@
+/// Where a convention of calls has each argument and result (`spec/abi.md` §2), and the text that names a signature
+/// (§4). The code of a function, the thunks between conventions and the hashes of images all go by this one table.
+module Conventions
+import Kinds
+import Operations
+import Pir
+import Texts
+
+// General registers by their numbers, in the order in which values take them.
+const puck_takes: [u8; 6] = [7, 6, 2, 1, 8, 9]
+const puck_gives: [u8; 7] = [0, 2, 1, 6, 7, 8, 9]
+const win64_takes: [u8; 4] = [1, 2, 8, 9]
+const most_vectors: u32 = 8
+
+const registers: [[u8]] = [
+  "rax",
+  "rcx",
+  "rdx",
+  "rbx",
+  "rsp",
+  "rbp",
+  "rsi",
+  "rdi",
+  "r8",
+  "r9",
+  "r10",
+  "r11",
+  "r12",
+  "r13",
+  "r14",
+  "r15",
+]
+
+/// The registers that a function of this language gives back as it found them, as text.
+export const preserved: [u8] = "rbx rbp r12 r13 r14 r15"
+
+/// Gives one value after another its place. It begins with zeros, takes all arguments of a call and, after
+/// [begin_results], all results, whose places on the stack lie behind those of the arguments.
+export struct Locator {
+  general: u32         // How many general registers are taken, or for Windows how many arguments there were.
+  vectors: u32         // How many vector registers.
+  stacked: u32         /// How many slots of 8 bytes on the stack.
+}
+
+/// The place of the next argument, which is of [kind].
+export positional fn take(l: &Locator, convention: Pir.Convention, kind: Kinds.Kind) -> Operations.Place {
+  if convention != .win64 { return l.next(kind, puck_takes) }
+  // Here each argument has a register of either sort, or a slot behind the four that the callee may fill with them.
+  let at = l.general
+  wrap(l.general += 1)
+  let general = win64_takes[at] else {
+    l.stacked = l.general
+    return Operations.Place(number = at, in_register = false)
+  }
+  return Operations.Place(number = if kind == .float32 then wrap(16 + at) else u32(general), in_register = true)
+}
+
+/// Has [give] begin with the first result.
+export positional fn begin_results(l: &Locator) {
+  l.general = 0
+  l.vectors = 0
+}
+
+/// The place of the next result, which is of [kind].
+export positional fn give(l: &Locator, kind: Kinds.Kind) -> Operations.Place { return l.next(kind, puck_gives) }
+
+positional fn next(l: &Locator, kind: Kinds.Kind, list: [u8]) -> Operations.Place {
+  if kind == .float32 {
+    if l.vectors < most_vectors {
+      l.vectors += 1
+      return Operations.Place(number = wrap(15 + l.vectors), in_register = true)
+    }
+  } else if let register = list[l.general] {
+    wrap(l.general += 1)
+    return Operations.Place(number = register, in_register = true)
+  }
+  wrap(l.stacked += 1)
+  return Operations.Place(number = wrap(l.stacked - 1), in_register = false)
+}
+
+/// What a function takes and gives, one kind for each word.
+export struct Signature {
+  convention: Pir.Convention = .puck
+  takes: [Kinds.Kind] = []
+  gives: [Kinds.Kind] = []
+  variadic: bool = false
+}
+
+/// Writes the text of [s], such as `c fn(ptr,u32)->u32`. [as_convention] stands in place of its own.
+export fn write(w: &Texts.Writer, s: &Signature, as_convention: Pir.Convention) {
+  if as_convention == .win64 { w.write("win64 ") }
+  if as_convention == .sysv { w.write("sysv ") }
+  if as_convention == .c { w.write("c ") }
+  let takes = s.takes
+  let gives = s.gives
+  w.write("fn(")
+  for k in 0..length(takes) {
+    if k > 0 { w.write(",") }
+    w.write(Kinds.name(of = takes[k]))
+  }
+  if s.variadic { w.write(if length(s.takes) > 0 then ",..." else "...") }
+  w.write(")->")
+  if length(s.gives) == 0 { w.write("()") }
+  for k in 0..length(gives) {
+    if k > 0 { w.write(",") }
+    w.write(Kinds.name(of = gives[k]))
+  }
+}
+
+/// Writes what the hash of a signature is of: its text, and for a function of this language where its values lie and
+/// what it preserves, so that images by other rules refuse each other.
+export fn write_hashed(w: &Texts.Writer, s: &Signature) {
+  write(w = &w, s = &s, as_convention = s.convention)
+  if s.convention != .puck { return }
+  let l = stack(Locator)
+  let takes = s.takes
+  let gives = s.gives
+  w.write(" = ")
+  if length(s.takes) == 0 { w.write("-") }
+  for k in 0..length(takes) {
+    if k > 0 { w.write(" ") }
+    write_place(&w, l.take(.puck, takes[k]))
+  }
+  w.write(" ; ")
+  l.begin_results()
+  if length(s.gives) == 0 { w.write("-") }
+  for k in 0..length(gives) {
+    if k > 0 { w.write(" ") }
+    write_place(&w, l.give(gives[k]))
+  }
+  w.write(" ; ")
+  w.write(preserved)
+}
+
+// Writes a register, or the slot as the callee finds it, with the return address below.
+positional fn write_place(w: &Texts.Writer, place: Operations.Place) {
+  if not place.in_register {
+    w.write("[rsp+")
+    w.write_u64(8 * (u64(place.number) + 1))
+    w.write("]")
+  } else if let general = registers[place.number] {
+    w.write(general)
+  } else {
+    w.write("xmm")
+    w.write_u64(sat(place.number - 16))
+  }
+}
+
+/// How many vector registers the arguments of a call with [takes] have, which a function for Linux with any number of
+/// arguments is told.
+export fn vector_registers(takes: [Kinds.Kind]) -> u32 in 0..=most_vectors {
+  var count: u32 in 0..=most_vectors = 0
+  for kind in takes { if kind == .float32 and count < most_vectors { count += 1 } }
+  return count
+}
+
+fn is_written(s: &Signature, hashed: bool, text: [u8]) -> bool {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 256])
+  if hashed { write_hashed(w = &w, s = &s) } else { write(w = &w, s = &s, as_convention = s.convention) }
+  return (w.written() else "") == text
+}
+
+example {
+  is_written(
+    s = stack(Signature(convention = .c, takes = [.ptr, .u32], gives = [.u32])),
+    hashed = false,
+    text = "c fn(ptr,u32)->u32",
+  )
+  is_written(
+    s = stack(Signature(convention = .sysv, takes = [.ptr], variadic = true)),
+    hashed = true,
+    text = "sysv fn(ptr,...)->()",
+  )
+  is_written(
+    s = stack(Signature(takes = [.u64, .float32, .u64, .u64, .u64, .u64, .u64, .u64], gives = [.u32, .bool])),
+    hashed = true,
+    text = "fn(u64,float32,u64,u64,u64,u64,u64,u64)->u32,bool = rdi xmm0 rsi rdx rcx r8 r9 [rsp+8] ; rax rdx ; rbx rbp r12 r13 r14 r15",
+  )
+}

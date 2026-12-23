@@ -1,0 +1,205 @@
+/// The code between functions of this language and those of a platform, which keep to other conventions of calls
+/// ([Conventions]). An outbound thunk is made for a signature and calls the address in r11. An inbound one is made for
+/// a function, and whoever does not know this language calls that through it.
+///
+/// None of it has AVX, so that it can run before a program knows its processor.
+module Thunks
+import Arenas
+import Assembler
+import Conventions
+import Emitter
+import Instructions
+import Kinds
+import Lists
+import Memory
+import Moves
+import Notes
+import Operations
+import Pir
+
+const rax: u8 = 0
+const rcx: u8 = 1
+const rsp: u8 = 4
+const rbp: u8 = 5
+const rdi: u8 = 7
+const r11: u8 = 11
+const most: u32 in 0..=4096 = 4096
+
+// The rounding and the masks that code of this language runs with (MXCSR).
+const control: u64 = 0x1F80
+
+positional fn aligned(bytes: u32) -> u32 { return wrap((bytes + 15) & ~15u32) }
+
+positional fn spot(place: Operations.Place, inside: bool) -> Notes.Spot {
+  if place.in_register { return Notes.register(u8(place.number & 31)) }
+  let at = 8 * i32(min(place.number, 1 << 20))
+  return Notes.slot(if inside then rbp else rsp, if inside then 16 + at else at, 1)
+}
+
+// Gives the slots of [places] on the stack that a call takes.
+positional fn stacked(places: [Operations.Place]) -> u32 in 0..=most {
+  var count: u32 = 0
+  for p in places { if not p.in_register { count = max(count, sat(p.number + 1)) } }
+  return min(count, most)
+}
+
+positional fn locate(convention: Pir.Convention, takes: [Kinds.Kind], to: &[Operations.Place]) {
+  let l = stack(Conventions.Locator)
+  for k in 0..min(length(takes), length(to)) { to[k] = l.take(convention, takes[k]) }
+}
+
+// Moves the arguments of the function under way to where those of the next one lie.
+positional fn hand_on(
+  e: &Emitter.Walk,
+  takes: [Kinds.Kind],
+  from: [Operations.Place],
+  to: [Operations.Place],
+  source: &Memory.Source,
+) {
+  let moves = room([Moves.Move; length(takes)], &source) else {
+    e.w.notes.supply.mark_short()
+    return
+  }
+  for k in 0..length(moves) {
+    let a = from[k] else { break }
+    let b = to[k] else { break }
+    moves[k] = Moves.Move(to = spot(b, false), from = spot(a, true))
+  }
+  Moves.make_all(&e.w.notes, &moves, Moves.Spare(free = 0, parked = false, disp = 0), true)
+}
+
+// Fills the 8 bytes of a register from the bytes of [kind] in it.
+positional fn extend(e: &Emitter.Walk, register: u8, kind: Kinds.Kind) {
+  let bytes = kind.bytes()
+  if bytes >= 8 { return }
+  let sort = kind.sort()
+  let signed = sort == .signed or sort == .fixed or sort == .normal
+  e.w.notes.extend(register, Notes.register(register), wrap(u8(bytes)), signed)
+}
+
+positional fn load_control(e: &Emitter.Walk, row: [u8], disp: i32) {
+  let named = Instructions.find(name = row) else { return }
+  e.w.notes.add(Assembler.Note(disp = disp, row = named.row, size = 4, a = Assembler.memory, count = 1, base = rsp))
+}
+
+/// Makes the thunk from this language to functions with the signature [s]. The caller passes the address of the
+/// function in r11.
+export fn make_outbound(s: &Conventions.Signature, made: &Emitter.Made, from: &Memory.Source) {
+  made.code.fault = .room
+  let takes = s.takes
+  let own = room([Operations.Place; length(takes)], &from) else { return }
+  let theirs = room([Operations.Place; length(takes)], &from) else { return }
+  locate(.puck, takes, &own)
+  locate(s.convention, takes, &theirs)
+  // Windows has room for the first four arguments below the others.
+  let slots = stacked(theirs)
+  let bytes = aligned(8 * (if s.convention == .win64 then max(slots, 4) else slots))
+  let e = stack(Emitter.Walk)
+  made.code.fault = .room
+  let fits = e.w.notes.supply.run(from = &from, work = () {
+    e.begin(true, 0, bytes)
+
+    let n = &e.w.notes
+    hand_on(&e, takes, own, theirs, &from)
+    if s.variadic and s.convention != .win64 { n.load(rax, Conventions.vector_registers(takes = takes)) }
+    n.call_register(r11)
+    let gives = s.gives
+    if let result = gives[0] { if result != .float32 { extend(&e, rax, result) } }
+    e.leave()
+    e.end(&made, &from)
+  })
+  if not fits { made.code.fault = .room }
+}
+
+/// Makes the thunk that functions with the convention of [s] call for the function [called], which takes and gives what
+/// [s] says. It keeps what only their convention preserves, and sets how floating point numbers are rounded.
+export fn make_inbound(s: &Conventions.Signature, called: u32, made: &Emitter.Made, from: &Memory.Source) {
+  made.code.fault = .room
+  let takes = s.takes
+  let own = room([Operations.Place; length(takes)], &from) else { return }
+  let theirs = room([Operations.Place; length(takes)], &from) else { return }
+  locate(.puck, takes, &own)
+  locate(s.convention, takes, &theirs)
+  let windows = s.convention == .win64
+  let outgoing = aligned(8 * stacked(own))
+  // Windows preserves rsi, rdi and xmm6 to xmm15.
+  let saved: u32 = if windows then (1 << 6) | (1 << 7) else 0
+  let bytes = outgoing + (if windows then 176 else 16)
+  let e = stack(Emitter.Walk)
+  made.code.fault = .room
+  let fits = e.w.notes.supply.run(from = &from, work = () {
+    e.begin(true, saved, bytes)
+
+    let n = &e.w.notes
+    if windows { for k: u8 in 0..10 { e.save_vector(6 + k, outgoing + 16 * u32(k)) } }
+    let control_at = i32(bytes) - 16
+    load_control(&e, "stmxcsr", control_at)
+    n.move(Notes.slot(rsp, control_at + 8, 1), Notes.Spot(number = control, at = .number), r11, false)
+    load_control(&e, "ldmxcsr", control_at + 8)
+    hand_on(&e, takes, theirs, own, &from)
+    for k in 0..length(takes) {
+      let place = own[k] else { break }
+      if takes[k] == .float32 { continue }
+      if place.in_register {
+        extend(&e, u8(place.number & 15), takes[k])
+      } else if takes[k].bytes() < 8 {
+        n.move(Notes.register(rax), spot(place, false), 0, false)
+        extend(&e, rax, takes[k])
+        n.move(spot(place, false), Notes.register(rax), 0, false)
+      }
+    }
+    n.call(called)
+    load_control(&e, "ldmxcsr", control_at)
+    if windows {
+      for k: u8 in 0..10 { n.move(Notes.register(22 + k), Notes.slot(rsp, i32(outgoing) + 16 * i32(k), 2), 0, false) }
+    }
+    e.leave()
+    e.end(&made, &from)
+  })
+  if not fits { made.code.fault = .room }
+}
+
+/// Makes the function with which a program starts. It gives [entry] the address that the system starts it with (the
+/// process environment block of Windows, the stack of Linux), and what that returns to the function in the slot [exit].
+export fn make_start(windows: bool, entry: u32, exit: u32, made: &Emitter.Made, from: &Memory.Source) {
+  let e = stack(Emitter.Walk)
+  let bytes: u32 = if windows then 32 else 0
+  made.code.fault = .room
+  let fits = e.w.notes.supply.run(from = &from, work = () {
+    e.begin(windows, 0, bytes)
+
+    let n = &e.w.notes
+    if not windows {
+      // The frames of the program end here.
+      n.move(Notes.register(rbp), Notes.Spot(at = .number), 0, true)
+    }
+    n.move(Notes.register(rdi), Notes.register(if windows then rcx else rsp), 0, false)
+    n.call(entry)
+    n.extend(if windows then rcx else rdi, Notes.register(rax), 4, false)
+    n.call_at(exit)
+    if let stop = Instructions.find(name = "int3") { n.put(stop.row, 4, 0, 0, 0) }
+    e.end(&made, &from)
+  })
+  if not fits { made.code.fault = .room }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let s = stack(Conventions.Signature(
+    convention = .win64,
+    takes = [.ptr, .u32, .float32, .i16, .u8, .u64, .bool, .i32],
+    gives = [.u32],
+  ))
+  let made = stack(Emitter.Made)
+  make_outbound(s = &s, made = &made, from = &arena.source)
+  made.code.fault == .none
+  made.code.frame == 16 + 64
+  make_inbound(s = &s, called = 0, made = &made, from = &arena.source)
+  made.code.fault == .none
+  length(made.code.unwind) != 0
+  made.code.fixups.count == 1
+  make_start(windows = true, entry = 1, exit = 2, made = &made, from = &arena.source)
+  made.code.fault == .none
+  made.code.fixups.count == 2
+}

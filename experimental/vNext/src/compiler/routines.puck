@@ -1,0 +1,436 @@
+/// The functions that every program can call without naming one: what takes more instructions than belong at each place
+/// that needs it. They are instructions written by hand ([Assembly]). Their names have a space, which no name of a
+/// source has.
+///
+/// A number of 128 bits is given and returned with its low word first, as [Conventions] says. The quotient of two is in
+/// rax and rdx, and the rest in r8 and r9.
+module Routines
+import Arenas
+import Assembly
+import Emitter
+import Memory
+
+// The product of rsi:rdi and rcx:rdx, or the most that 128 bits hold. It is too large if both high words count, if what
+// they make across does not fit the high word, or if the sum passes the top.
+const multiply_unsigned: [[u8]] = [
+  "mov r8, rcx",
+  "mov rcx, rdx",
+  "mov rdx, rdi",
+  "mulx r10, r9, rcx",
+  "mov rdx, rsi",
+  "mulx r11, rcx, rcx",
+  "mov rdx, rdi",
+  "mulx rax, rdi, r8",
+  "xor edx, edx",
+  "test rsi, rsi",
+  "setne dl",
+  "xor esi, esi",
+  "test r8, r8",
+  "setne sil",
+  "and rdx, rsi",
+  "or rcx, rdi",
+  "or r11, rax",
+  "xor esi, esi",
+  "test r11, r11",
+  "setne sil",
+  "mov r8, r10",
+  "add r8, rcx",
+  "setb al",
+  "or dl, sil",
+  "or dl, al",
+  "mov rax, r9",
+  "mov rcx, -1",
+  "test dl, dl",
+  "mov rdx, r8",
+  "cmovne rax, rcx",
+  "cmovne rdx, rcx",
+  "ret",
+]
+
+// The same with signs: the product of the sizes, which the greatest number of that sign holds back. rbx gets the sign.
+const signed_sizes: [[u8]] = [
+  "mov rbx, rsi",
+  "xor rbx, rcx",
+  "sar rbx, 63",
+  "mov r8, rsi",
+  "sar r8, 63",
+  "xor rdi, r8",
+  "xor rsi, r8",
+  "sub rdi, r8",
+  "sbb rsi, r8",
+  "mov r9, rcx",
+  "sar r9, 63",
+  "xor rdx, r9",
+  "xor rcx, r9",
+  "sub rdx, r9",
+  "sbb rcx, r9",
+]
+const signed_end: [[u8]] = [
+  // The greatest is 2^127 - 1, and one more below zero.
+  "mov rdi, -1",
+  "mov rsi, 0x7fffffffffffffff",
+  "sub rdi, rbx",
+  "sbb rsi, rbx",
+  "cmp rdi, rax",
+  "mov rcx, rsi",
+  "sbb rcx, rdx",
+  "cmovb rax, rdi",
+  "cmovb rdx, rsi",
+  "xor rax, rbx",
+  "xor rdx, rbx",
+  "sub rax, rbx",
+  "sbb rdx, rbx",
+]
+
+// rsi:rdi as a floating point number in xmm0. One rounding: the top 39 bits or more as a word, its last bit standing for
+// every bit below, then a power of two.
+const float_unsigned: [[u8]] = [
+  "xorps xmm0, xmm0",
+  "test rsi, rsi",
+  "jne wide",
+  "mov rcx, rdi",
+  "mov eax, 0x3f800000",
+  "jmp last",
+  "wide:",
+  "cmp rsi, 0x2000000",
+  "jae high",
+  "mov rcx, rdi",
+  "shr rcx, 25",
+  "shl rsi, 39",
+  "or rcx, rsi",
+  "xor edx, edx",
+  "test edi, 0x1ffffff",
+  "setne dl",
+  "or rcx, rdx",
+  "mov eax, 0x4c000000",
+  "jmp last",
+  "high:",
+  "xor ecx, ecx",
+  "test rdi, rdi",
+  "setne cl",
+  "or rcx, rsi",
+  "mov eax, 0x5f800000",
+  "last:",
+  "movd xmm1, eax",
+  "test rcx, rcx",
+  "js half",
+  "cvtsi2ss xmm0, rcx",
+  "mulss xmm0, xmm1",
+  "ret",
+  "half:",
+  // The conversion takes a sign, so that a word with its top bit goes through half of itself.
+  "mov rsi, rcx",
+  "and esi, 1",
+  "shr rcx, 1",
+  "or rcx, rsi",
+  "cvtsi2ss xmm0, rcx",
+  "addss xmm0, xmm0",
+  "mulss xmm0, xmm1",
+  "ret",
+]
+const float_size: [[u8]] = [
+  "mov rbx, rsi",
+  "sar rbx, 63",
+  "xor rdi, rbx",
+  "xor rsi, rbx",
+  "sub rdi, rbx",
+  "sbb rsi, rbx",
+]
+const float_sign: [[u8]] = [
+  "movd ecx, xmm0",
+  "and ebx, 0x80000000",
+  "xor ecx, ebx",
+  "movd xmm0, ecx",
+]
+
+// rsi:rdi divided by rcx:rdx, which is not zero, without signs. A divisor of one word takes one or two divisions of the
+// processor. A wider one takes one and an estimate that is right or one too small (Warren, Hacker's Delight, 2nd ed.,
+// §9-5).
+const divide: [[u8]] = [
+  "mov r8, rdx",
+  "test rcx, rcx",
+  "jne two",
+  "cmp rsi, r8",
+  "jae more",
+  // The quotient fits a word.
+  "mov rax, rdi",
+  "mov rdx, rsi",
+  "div r8",
+  "mov r8, rdx",
+  "xor r9d, r9d",
+  "xor edx, edx",
+  "ret",
+  "more:",
+  "mov rax, rsi",
+  "xor edx, edx",
+  "div r8",
+  "mov r10, rax",
+  "mov rax, rdi",
+  "div r8",
+  "mov r8, rdx",
+  "xor r9d, r9d",
+  "mov rdx, r10",
+  "ret",
+  "two:",
+  // The divisor moves up by n until its top bit is set, and r9 gets the upper word of that.
+  "lzcnt r10, rcx",
+  "mov r11, r10",
+  "not r11",
+  "mov rax, r8",
+  "shr rax, 1",
+  "shrx rax, rax, r11",
+  "shlx r9, rcx, r10",
+  "or r9, rax",
+  // Half of the dividend, so that the quotient fits a word.
+  "mov rax, rdi",
+  "mov rdx, rsi",
+  "shrd rax, rdx, 1",
+  "shr rdx, 1",
+  "div r9",
+  "shrx rax, rax, r11",
+  // One less, but not below zero, is never too much.
+  "cmp rax, 1",
+  "adc rax, -1",
+  "mov r10, rax",
+  "mul r8",
+  "mov r9, r10",
+  "imul r9, rcx",
+  "add rdx, r9",
+  "sub rdi, rax",
+  "sbb rsi, rdx",
+  "mov rax, rdi",
+  "mov rdx, rsi",
+  "sub rax, r8",
+  "sbb rdx, rcx",
+  "cmovae rdi, rax",
+  "cmovae rsi, rdx",
+  // And one more if the divisor still went into the rest.
+  "sbb r10, -1",
+  "mov rax, r10",
+  "mov r8, rdi",
+  "mov r9, rsi",
+  "xor edx, edx",
+  "ret",
+]
+
+// The direction of a vector of two to four lanes in `fixed64`, which lie in rdi, rsi, r8 and r9 and return there. All
+// lanes share one reciprocal of the length. The error is below 2^-34 of a step, and what is within 2^-29 of the middle
+// between two steps is decided by whole numbers.
+//
+// N, the sum of the squares, goes to r13:r12.
+const add_square: [[u8]] = ["mov rax, x", "imul rax", "add r12, rax", "adc r13, rdx"]
+
+const reciprocal: [[u8]] = [
+  "mov rax, r12",
+  "or rax, r13",
+  "je done",
+  // N moves up by 2k until it is at least 2^126, and r14 keeps k for the lanes.
+  "xor r14d, r14d",
+  "xor eax, eax",
+  "mov edx, 32",
+  "test r13, r13",
+  "cmove r13, r12",
+  "cmove r12, rax",
+  "cmove r14, rdx",
+  "lzcnt rcx, r13",
+  "and ecx, -2",
+  "mov rax, rcx",
+  "xor rax, 63",
+  "shlx r13, r13, rcx",
+  "shrx rax, r12, rax",
+  "shr rax, 1",
+  "shlx r12, r12, rcx",
+  "or r13, rax",
+  "shr rcx, 1",
+  "add r14, rcx",
+  // R in r15 is 2^126 / sqrt(N) from below. The scale is 2^93.5, less about 2^-50 of itself, also where the conversion
+  // ends. Cutting N / 2^65 off loses less than 2^-61, and the conversion, the root and the division each round within
+  // 2^-53, so that R stays below 2^63 and falls short by e < 2^-49 of itself. One step of Newton leaves e²(3 - e)/2,
+  // which is less than 2^-97, or 2^-35 of a step of the result.
+  "mov rax, r13",
+  "shr rax, 1",
+  "mov rdx, 0x45c6a09e667f3bc7",
+  "xorps xmm15, xmm15",
+  "cvtsi2sd xmm15, rax",
+  "sqrtsd xmm15, xmm15",
+  "movq xmm14, rdx",
+  "divsd xmm14, xmm15",
+  "cvttsd2si r15, xmm14",
+  // The top two words of N R², less than three units too small there.
+  "mov rdx, r15",
+  "mulx rcx, rbx, rdx",
+  "mov rdx, rcx",
+  "mulx r10, r11, r13",
+  "mulx rdx, rax, r12",
+  "add r11, rdx",
+  "adc r10, 0",
+  "mov rdx, rbx",
+  "mulx rdx, rax, r13",
+  "add r11, rdx",
+  "adc r10, 0",
+  // The correction R (1 - N R² / 2^252) / 2 goes to rbx, in units of 2^-47.
+  "mov rax, 0x1000000000000000",
+  "neg r11",
+  "sbb rax, r10",
+  "shrd r11, rax, 14",
+  "mov rdx, r15",
+  "mulx rbx, rax, r11",
+]
+
+const one_lane: [[u8]] = [
+  "mov r10, x",
+  "sar r10, 63",
+  "xor x, r10",
+  "sub x, r10",
+  "shlx x, x, r14",
+  "mov rdx, x",
+  "mulx r11, rcx, r15",
+  "mulx rdx, rax, rbx",
+  "mov rax, rdx",
+  "shl rdx, 17",
+  "shr rax, 47",
+  "add rcx, rdx",
+  "adc r11, rax",
+  "mov rax, 0x8000000000000000",
+  "add rcx, rax",
+  "adc r11, 0",
+  // Adding the half, what comes near a middle leaves a small number with a sign. That happens once in 2^28 times.
+  "mov rax, rcx",
+  "sar rax, 32",
+  "add rax, 8",
+  "cmp rax, 16",
+]
+
+const near_middle: [[u8]] = [
+  // Between q - 1 and q it is q exactly if x² > N (2q - 1)² / 2^126, rounded down. The next lane needs what these three
+  // registers hold.
+  "movq xmm0, r14",
+  "movq xmm1, r15",
+  "movq xmm2, rbx",
+  "shr rcx, 63",
+  "add r11, rcx",
+  "lea rdx, [r11 + r11 - 1]",
+  "mulx rdx, rbx, rdx",
+  // The top three words of the product.
+  "mulx r15, r14, r13",
+  "mulx rdx, rax, r12",
+  "mov rcx, rax",
+  "add r14, rdx",
+  "adc r15, 0",
+  "mov rdx, rbx",
+  "mulx rbx, rax, r12",
+  "add rcx, rbx",
+  "adc r14, 0",
+  "adc r15, 0",
+  "mulx rdx, rax, r13",
+  "add rcx, rax",
+  "adc r14, rdx",
+  "adc r15, 0",
+  "shld r15, r14, 2",
+  "shld r14, rcx, 2",
+  "mov rdx, x",
+  "mulx rdx, rax, x",
+  "cmp r14, rax",
+  "sbb r15, rdx",
+  "adc r11, -1",
+  "movq r14, xmm0",
+  "movq r15, xmm1",
+  "movq rbx, xmm2",
+]
+
+const give_sign: [[u8]] = ["mov x, r11", "xor x, r10", "sub x, r10"]
+
+const lanes: [u8; 4] = [7, 6, 8, 9]
+const rbx: u32 = 1 << 3
+const upper: u32 = 0xF000            // r12 to r15
+
+/// The name of the routine that [name] calls, or nothing.
+export fn called_by(name: [u8]) -> [u8] {
+  if name == "wide mul_sat_i128" { return "wide mul_sat_u128" }
+  return if name == "wide float32_i128" then "wide float32_u128" else ""
+}
+
+const names: [[u8]] = [
+  "wide divide",
+  "wide mul_sat_u128",
+  "wide mul_sat_i128",
+  "wide float32_u128",
+  "wide float32_i128",
+  "wide direction2",
+  "wide direction3",
+  "wide direction4",
+]
+
+/// Whether [name] is a routine.
+export fn is_one(name: [u8]) -> bool { return length(name) > 5 and name[0..5] == "wide " }
+
+/// Makes the code of the routine [name]. [called] is the symbol of the one that it calls ([called_by]).
+export fn make(name: [u8], called: u32, made: &Emitter.Made, from: &Memory.Source) {
+  let k = stack(Assembly.Labels)
+  let e = stack(Emitter.Walk)
+  let lanes_given: u32 = if name == "wide direction2" then 2
+      else if name == "wide direction3" then 3
+      else if name == "wide direction4" then 4
+      else 0
+  let calls = length(called_by(name = name)) != 0
+  let framed = calls or lanes_given != 0
+  made.code.fault = .room
+  let fits = e.w.notes.supply.run(from = &from, work = () {
+    e.begin(framed, if calls then rbx else if framed then rbx | upper else 0, if calls then 8 else 0)
+    if name == "wide divide" { for t in divide { put(&k, &e, t, 0) } }
+    if name == "wide mul_sat_u128" { for t in multiply_unsigned { put(&k, &e, t, 0) } }
+    if name == "wide float32_u128" { for t in float_unsigned { put(&k, &e, t, 0) } }
+    if calls {
+      let floats = name == "wide float32_i128"
+      if floats { for t in float_size { put(&k, &e, t, 0) } } else { for t in signed_sizes { put(&k, &e, t, 0) } }
+      e.w.notes.call(called)
+      if floats { for t in float_sign { put(&k, &e, t, 0) } } else { for t in signed_end { put(&k, &e, t, 0) } }
+      e.leave()
+    }
+    if lanes_given != 0 { direct(&k, &e, lanes_given) }
+    e.end(&made, &from)
+  })
+  if not fits { made.code.fault = .room }
+}
+
+// Writes the direction of so many lanes.
+positional fn direct(k: &Assembly.Labels, e: &Emitter.Walk, count: u32) {
+  put(&k, &e, "xor r12d, r12d", 0)
+  put(&k, &e, "xor r13d, r13d", 0)
+  for l in 0..count { for t in add_square { put(&k, &e, t, lanes[l] else 0) } }
+  if count == 4 { put(&k, &e, "jb over", 0) }
+  for t in reciprocal { put(&k, &e, t, 0) }
+  for l in 0..count {
+    let lane = lanes[l] else 0
+    let own = stack(Assembly.Labels)
+    for t in one_lane { put(&own, &e, t, lane) }
+    put(&own, &e, "jae apart", 0)
+    for t in near_middle { put(&own, &e, t, lane) }
+    put(&own, &e, "apart:", 0)
+    for t in give_sign { put(&own, &e, t, lane) }
+  }
+  put(&k, &e, "done:", 0)
+  e.leave()
+  if count == 4 {
+    // Only the squares of four times the least number add up to 2^128. Each lane of the direction is -1/2 then.
+    put(&k, &e, "over:", 0)
+    for l in lanes { put(&k, &e, "mov x, 0xe000000000000000", l) }
+    put(&k, &e, "jmp done", 0)
+  }
+}
+
+// Writes one line, or has the code say that it is wrong.
+positional fn put(k: &Assembly.Labels, e: &Emitter.Walk, text: [u8], lane: u8) {
+  if not k.write(&e.w.notes, text, lane) { e.w.short = 1 }
+}
+
+example {
+  // Every line is an instruction, and every jump leads somewhere.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  all(for name in names {
+    let made = stack(Emitter.Made)
+    make(name = name, called = 0, made = &made, from = &arena.source)
+    made.code.fault == .none and made.code.step == 0
+  })
+}

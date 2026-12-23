@@ -84,9 +84,10 @@ export struct Made {
 }
 
 // What it takes to unwind a push or a longer step of the stack: its code, and the words behind that.
-struct Unwound { note: u32 code: u8 more: u32 words: u8 }
+export struct Unwound { note: u32 code: u8 more: u32 words: u8 }
 
-struct Walk {
+/// A function while its instructions are written.
+export struct Walk {
   w: Writer.Work
   operations: [Operations.Operation]
   goes: &[u32]         // By operation where its jump goes in the end,
@@ -344,6 +345,31 @@ positional fn with_number(member: u8, a: u8, number: i64) -> Assembler.Note {
   return Assembler.Note(number = number, row = add, member = member, size = 8, a = a, count = 1, numbered = true)
 }
 
+/// Begins a function that is written by hand: a frame, if [framed], with the registers of the mask [saved] and [bytes]
+/// below them. That and all else up to [end] is one run of the supply of its notes. Before it, [k] is all zeros.
+export positional fn begin(k: &Walk, framed: bool, saved: u32, bytes: u32) {
+  k.framed = framed
+  k.w.choice.saved = saved
+  k.w.saved = popcount(saved)
+  k.w.frame = wrap(i32(min(bytes, 1 << 30)))
+  k.enter()
+}
+
+/// Makes the code of what was written by hand, which ended with [leave].
+export positional fn end(k: &Walk, made: &Made, from: &Memory.Source) {
+  made.code.frame = if k.framed then 16 + 8 * u64(popcount(k.w.choice.saved)) + max(k.w.frame, 0) else 8
+  finish(&k, &made.code, &from)
+}
+
+/// Stores the vector register [register] at [disp] from the stack pointer, right behind the frame that [begin] makes,
+/// and has Windows find it there when it unwinds (UWOP_SAVE_XMM128).
+export positional fn save_vector(k: &Walk, register: u8 in 0..16, disp: u32) {
+  let n = &k.w.notes
+  n.move(Notes.slot(rsp, wrap(i32(disp)), 2), Notes.register(16 + register), 0, false)
+  k.unwinds(8 | (register << 4), disp / 16, 1)
+  k.prologue = n.here()
+}
+
 // Begins the function. Each page of a frame is touched in its order, so that none skips the one that guards the stack.
 positional fn enter(k: &Walk) {
   let n = &k.w.notes
@@ -392,7 +418,8 @@ positional fn enter(k: &Walk) {
   k.prologue = n.here()
 }
 
-positional fn leave(k: &Walk) {
+/// Ends the function here: it gives its frame back and returns.
+export positional fn leave(k: &Walk) {
   let n = &k.w.notes
   if n.vexed { n.put(zeroupper, 4, 0, 0, 0) }
   if k.framed {

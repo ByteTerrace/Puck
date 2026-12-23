@@ -1,0 +1,161 @@
+/// Writes notes ([Notes]) for instructions that somebody wrote as text, one to a line, the way [Listing] prints them:
+///
+///     mov rax, rdi
+///     jae more
+///     lea rdx, [r11 + r11 - 1]
+///
+/// A line with one word and a colon is a label. `mov` with a number takes the shortest way to put it in the register.
+module Assembly
+import Assembler
+import Instructions
+import Lists
+import Notes
+
+/// A label by its name.
+export struct Named { name: [u8] label: u32 }
+
+/// The labels of a function, which stay from one text to the next.
+export struct Labels { all: Lists.List(Named) }
+
+// General registers by their numbers, with 8, 4 and 1 bytes.
+const names = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15 "
+const middle = "eax ecx edx ebx esp ebp esi edi r8d r9d r10d r11d r12d r13d r14d r15d "
+const low = "al cl dl bl spl bpl sil dil r8b r9b r10b r11b r12b r13b r14b r15b "
+
+struct Register { number: u8 size: u8 }
+
+// The register with this name, in which [lane] stands for `x`.
+positional fn register(word: [u8], lane: u8) -> Register? {
+  if word == "x" { return Register(number = lane, size = 8) }
+  if length(word) > 3 and word[0..3] == "xmm" {
+    let number = whole(word[3..]) else { return none }
+    return Register(number = 16 | u8(number & 15), size = 0)
+  }
+  for r: u8 in 0..16 {
+    if Instructions.word(names, r) == word { return Register(number = r, size = 8) }
+    if Instructions.word(middle, r) == word { return Register(number = r, size = 4) }
+    if Instructions.word(low, r) == word { return Register(number = r, size = 1) }
+  }
+  return none
+}
+
+// A number as it is written: with a sign or not, by tens or by sixteens behind `0x`.
+positional fn whole(word: [u8]) -> i64? {
+  let negative = length(word) > 0 and word[0] == '-'
+  let digits = if negative then word[1..] else word
+  let sixteens = length(digits) > 2 and digits[0..2] == "0x"
+  var all: u64 = 0
+  if length(digits) == 0 { return none }
+  for c in if sixteens then digits[2..] else digits {
+    let digit: u64 = if c >= '0' and c <= '9' then c - '0'
+        else if sixteens and c >= 'a' and c <= 'f' then c - 'a' + 10
+        else 16
+    if digit == 16 { return none }
+    all = wrap(all * (if sixteens then 16 else 10) + digit)
+  }
+  return wrap(i64(if negative then wrap(0 - all) else all))
+}
+
+struct Line { text: [u8] at: u64 }
+
+// The next word of the line, or one of the signs that stand alone.
+positional fn next(l: &Line) -> [u8] {
+  let text = l.text
+  var at = l.at
+  while at < length(text) and (text[at] == ' ' or text[at] == ',') bound 256 { at += 1 }
+  let from = at
+  while at < length(text) and text[at] != ' ' and text[at] != ',' and text[at] != ']' and text[at] != '[' bound 256 {
+    at += 1
+  }
+  if at == from and at < length(text) { at += 1 }
+  l.at = at
+  return text[from..at] else ""
+}
+
+// The address behind a `[` of the line.
+positional fn memory(l: &Line, note: Assembler.Note) -> Assembler.Note? {
+  var n = note
+  var based = false
+  var negative = false
+  for _ in 0..16 {
+    let word = l.next()
+    if word == "]" { return if based then n else none }
+    if word == "" { return none }
+    if word == "+" { continue }
+    if word == "-" {
+      negative = true
+      continue
+    }
+    if let own = register(word, 0) {
+      if based { n.index = own.number } else { n.base = own.number }
+      based = true
+      continue
+    }
+    let number = whole(word) else { return none }
+    n.disp = wrap(i32(if negative then wrap(0 - number) else number))
+  }
+  return none
+}
+
+positional fn label(k: &Labels, w: &Notes.Notes, name: [u8]) -> u32 {
+  for one in k.all.used() { if one.name == name { return one.label } }
+  let made = w.new_label()
+  w.supply.push(&k.all, Named(name = name, label = made))
+  return made
+}
+
+/// Notes the instruction or the label of [text], where the register [lane] stands for `x`. Returns whether it is one.
+export positional fn write(k: &Labels, w: &Notes.Notes, text: [u8], lane: u8) -> bool {
+  let l = stack(Line)
+  l.text = text
+  let first = l.next()
+  if length(first) > 1 and first[length(first) - 1] == ':' {
+    let name = first[0..length(first) - 1]
+    let own = k.label(&w, name)
+    w.bind(own, 0)
+    return true
+  }
+  let named = Instructions.find(name = first) else { return false }
+  if (first[0] else ' ') == 'j' {
+    let to = k.label(&w, l.next())
+    w.add(Assembler.Note(label = to, what = .jump, row = named.row, member = named.member))
+    return true
+  }
+  var n = Assembler.Note(row = named.row, member = named.member)
+  var size: u8 = 0
+  let all = stack([0u8, 0, 0, 0])
+  var count: u8 in 0..=4 = 0
+  for _ in 0..4 {
+    let word = l.next()
+    if word == "" { break }
+    if word == "[" {
+      n = l.memory(n) else { return false }
+      if count < 4 { all[count] = Assembler.memory }
+      count = min(count + 1, 4)
+    } else if let own = register(word, lane) {
+      if count < 4 { all[count] = own.number }
+      count = min(count + 1, 4)
+      if size == 0 { size = own.size }
+    } else {
+      n.number = whole(word) else { return false }
+      n.numbered = true
+    }
+  }
+  if first == "mov" and n.numbered and all[0] < 16 {
+    w.load(all[0], wrap(n.number))
+    return true
+  }
+  n.a = all[0]
+  n.b = all[1]
+  n.c = all[2]
+  n.count = min(count, 3)
+  n.size = if size != 0 then size else if count == 0 then 4 else 16
+  w.add(n)
+  return Assembler.fits(n)
+}
+
+example {
+  (whole("-0x10") else 0) == -16
+  (whole("4194304") else 0) == 4194304
+  whole("rax") == none
+}

@@ -1,0 +1,3412 @@
+/// Chooses the operations of the processor ([Operations]) for the code of a function ([Pir]), after all passes over
+/// that.
+///
+/// Every number is held in 64 bits, a number of 128 bits in two registers with the low word first, and most vectors
+/// lane by lane. Those of four `u32` or four `u64`, and those that fill 32 bytes, lie in vector registers. A comparison
+/// that only branches and choices read stays with these, and an address that only memory operations read with those.
+///
+/// Regions become labels and jumps. What an `if` or a loop hands on gets registers of its own, which moves fill on each
+/// way (Sreedhar et al., Translating Out of Static Single Assignment Form, 1999). Where the last `if` of a loop decides
+/// whether that goes on, each way gets its own copy of what follows it.
+module Selection
+import Conventions
+import Edited
+import Evaluator
+import Growable
+import Kinds
+import Lists
+import Machine
+import Operations
+import Pir
+import Ranges
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+const most_calls: u32 = greatest(u32)
+// How deep regions may stand in each other.
+const deepest: u32 = 1024
+const word_most: i256 = (1i256 << 64) - 1
+const signed_most: i256 = (1i256 << 63) - 1
+
+/// What a name outside of a function stands for.
+export enum Sort: u8 {
+  function = 0
+  table = 1            /// Bytes that nothing writes.
+  import = 2           /// A slot that whoever starts the image or the program fills.
+  cell = 3             /// Bytes that all threads share.
+}
+
+/// A name that operations speak of by number, and the bytes that can be read there.
+export struct Symbol { name: [u8] sort: Sort bytes: u32 }
+
+/// The bytes of a vector constant, which the table [symbol] holds.
+export struct Pooled { symbol: u32 bytes: [u8] }
+
+/// What a symbol of a module is, and its row among those.
+export enum What: u8 { nothing = 0 function = 1 external = 2 table = 3 cell = 4 }
+export struct Entry { what: What = .nothing row: u32 = 0 }
+
+/// Why there are no operations.
+export enum Fault: u32 {
+  none = 0
+  room = 1             /// The source had no room.
+  shader = 2           /// A step that only shaders run.
+  kind = 3             /// A kind that no processor here works on.
+  frame = 4            /// A buffer that does not fit a frame.
+}
+
+export struct Note {
+  lanes: Pir.Span = Pir.Span()
+  uses: u32 = 0
+  reached: u32 = 0         // How many of them take it as an address,
+  shuffled: u32 = 0        // or as a lane that a shuffle takes from the vector.
+  held: u32 = nowhere      // The condition that stays with who reads it.
+  root: u32 = nowhere      // The value whose rounded square root it is.
+  cut: u32 = nowhere       // The shift that the narrowing of its result does.
+  low: u32 = nowhere       // The step of which only the low bits are read.
+  tested: u32 = nowhere    // The vector whose lanes it compares with zero.
+  address: u32 = 0         // In [Work.addresses], from 1.
+  turn: u32 = 0            // For which question [now] holds.
+  now: u128 = 0
+  ranged: bool = false
+  range: Ranges.Range = Ranges.Range()
+  chosen: u32 = 0          // How many choices in a row read it.
+  condition: bool = false
+  loose: bool = false      // A vector that stays in its lanes.
+  unmade: bool = false     // Nothing makes it: its reader does its work.
+}
+
+// What is known of a register: the word that its sign fills, and what it is but for a sign, for the same high word.
+export struct Known {
+  sign: Operations.Operand = Operations.Operand(value = -1)
+  signed: bool = false
+  turned: bool = false
+  high: Operations.Operand = Operations.Operand(value = -1)
+  low_size: Operations.Operand = Operations.Operand(value = -1)
+  high_size: Operations.Operand = Operations.Operand(value = -1)
+  processor: bool = false  // Whether it holds what CPUID gave.
+}
+
+export struct Address {
+  from: Operations.Operand = Operations.Operand(value = -1)
+  index: Operations.Operand = Operations.Operand(value = -1)
+  indexed: bool = false
+  scale: u8 = 1
+  past: i64 = 0
+  lookup: bool = false
+}
+
+// The two words of a number of 128 bits.
+struct Pair {
+  low: Operations.Operand = Operations.Operand(value = -1)
+  high: Operations.Operand = Operations.Operand(value = -1)
+}
+
+struct Quotient { quotient: Pair rest: Pair }
+export struct Division { kind: Kinds.Kind x: Pir.Span y: Pir.Span quotient: Pir.Span rest: Pir.Span }
+export struct Spread { kind: Kinds.Kind scalar: Operations.Operand whole: Operations.Operand }
+export struct Later { label: u32 region: u32 }
+export struct Early { marker: u32 operation: Operations.Operation }
+
+// The last `if` of a region and one of its arms, where what follows the `if` runs behind each arm for itself.
+export struct Way { region: u32 at: u32 arm: u32 parent: u32 }
+
+// What is left to do behind a loop: the way out with what it hands on, or an arm that ends the loop.
+struct Leaving { label: u32 given: Pir.Span arm: u32 = 0 goes_on: u32 = nowhere way: u32 = 0 seldom: bool = false }
+struct Turn { at: u32 given: u32 }
+
+// A loop that is being chosen for.
+struct Round {
+  once: bool
+  ends: bool
+  head: u32
+  turn: u32
+  end: u32
+  asks: u32                // What the end of its body asks, or [nowhere].
+  results: Lists.List(Operations.Operand)
+  given: Lists.List(Operations.Operand)
+  leaving: Lists.List(Leaving)
+  turns: Lists.List(Turn)
+}
+
+enum Truth: u8 { unknown = 0 no = 1 yes = 2 }
+
+struct Tally { count: u32 decided: bool stays: bool }
+
+struct Compared {
+  a: Operations.Operand = Operations.Operand(value = -1)
+  b: Operations.Operand = Operations.Operand(value = -1)
+  c: Operations.Operand = Operations.Operand(value = -1)
+  d: Operations.Operand = Operations.Operand(value = -1)
+  wide: bool = false
+  op: Pir.Op = .equal
+  kind: Kinds.Kind = .bool
+}
+
+struct Shuffled { vector: Operations.Vector number: i32 a: u32 b: u32 }
+
+/// The function that is being chosen for, and what was chosen.
+export struct Work {
+  room: Edited.Room
+  executable: bool         /// Whether `c` functions are called as the platform does, not through slots of the image.
+  platform: Pir.Convention
+  names: [Entry]           /// What each symbol of the module is ([index]).
+  operations: Lists.List(Operations.Operation)
+  operands: Lists.List(Operations.Operand)
+  shapes: Lists.List(Machine.Shape)
+  calls: Lists.List(Operations.Call)
+  places: Lists.List(Operations.Place)
+  buffers: Lists.List(u32)
+  symbols: Lists.List(Symbol)
+  pooled: Lists.List(Pooled)
+  labels: u32
+  outgoing: u32
+  framed: bool
+  fault: Fault
+  b: Pir.Body
+  notes: &[Note]
+  own: Lists.List(u32)     // The steps of each region, without those within,
+  owned: &[Pir.Span]       // and where they stand there.
+  lanes: Lists.List(Operations.Operand)
+  known: Lists.List(Known)
+  addresses: Lists.List(Address)
+  divided: Lists.List(Division)
+  spread: Lists.List(Spread)
+  constants: Lists.List(Spread)  // Those that stand before the outermost loop.
+  later: Lists.List(Later)
+  early: Lists.List(Early)
+  ways: Lists.List(Way)
+  statement: u32
+  last: u32                // The value that the last operation made alone,
+  last_count: u32          // when there were so many.
+  question: u32
+  preheader: u32           // The operation before the outermost loop, and 1, or 0.
+}
+
+/// What each symbol of [m] is.
+export positional fn index(room: &Edited.Room, m: &Pir.Module) -> [Entry] {
+  let all: &[Entry] = room.zeros(m.symbols.count)
+  for i in 0..m.functions.count {
+    let row = m.functions.get(i) else { break }
+    if let entry = &all[row.name] { entry = Entry(what = .function, row = i) }
+  }
+  for i in 0..m.externals.count {
+    let row = m.externals.get(i) else { break }
+    if let entry = &all[row.name] { entry = Entry(what = .external, row = i) }
+  }
+  for i in 0..m.tables.count {
+    let row = m.tables.get(i) else { break }
+    if let entry = &all[row.name] { entry = Entry(what = .table, row = i) }
+  }
+  for i in 0..m.cells.count {
+    let name = m.cells.get(i) else { break }
+    if let entry = &all[name] { entry = Entry(what = .cell, row = i) }
+  }
+  return all
+}
+
+/// Shows what was chosen as the function that `Emitter` takes. Its operands are those of [s].
+export fn show(s: &Work, ordered: bool, to: &Operations.Function) {
+  to.operations = s.operations.used()
+  to.operands = s.operands.used()
+  to.shapes = s.shapes.used()
+  to.calls = s.calls.used()
+  to.places = s.places.used()
+  to.buffers = s.buffers.used()
+  to.labels = s.labels
+  to.outgoing = s.outgoing
+  to.framed = s.framed
+  to.ordered = ordered
+}
+
+// ---- Operands and operations
+
+const no_operand: Operations.Operand = Operations.Operand(value = -1)
+
+positional fn number(n: u64) -> Operations.Operand {
+  return Operations.Operand(value = Operations.constant, number = n)
+}
+
+positional fn signed_number(n: i256) -> Operations.Operand { return number(wrap(u64(n))) }
+
+positional fn is_number(o: Operations.Operand) -> bool { return o.value == Operations.constant }
+
+positional fn is_zero(o: Operations.Operand) -> bool { return o == no_operand }
+
+positional fn is_zero_pair(x: Pair) -> bool { return is_zero(x.low) and is_zero(x.high) }
+
+positional fn pair_of(bits: u128) -> Pair {
+  return Pair(low = number(wrap(u64(bits))), high = number(wrap(u64(bits >> 64))))
+}
+
+positional fn pair_of_number(n: i256) -> Pair { return pair_of(wrap(u128(n))) }
+
+positional fn shape(s: &Work, slots: u8, vector: bool) -> Operations.Operand {
+  let at = s.shapes.count
+  s.room.push(&s.shapes, Machine.Shape(slots = slots, vector = vector))
+  s.room.push(&s.known, Known())
+  return Operations.Operand(value = wrap(i32(at)))
+}
+
+positional fn new(s: &Work, kind: Kinds.Kind) -> Operations.Operand { return s.shape(1, kind == .float32) }
+
+// The kind that operations on vectors of [type] go by: `u32` for four lanes of it, so the eight that fill 32 bytes go by
+// `i32`, which no other vector here has.
+positional fn held(type: Pir.Type) -> Kinds.Kind {
+  return if type.kind == .u32 and type.lanes == 8 then .i32 else type.kind
+}
+
+positional fn fills(held: Kinds.Kind) -> bool { return held != .u32 }
+
+positional fn new_vector(s: &Work, held: Kinds.Kind) -> Operations.Operand {
+  return s.shape(if fills(held) then 4 else 2, true)
+}
+
+positional fn add(s: &Work, row: Operations.Operation, defines: [Operations.Operand], uses: [Operations.Operand]) {
+  var one = row
+  one.first = s.operands.count
+  one.defines = wrap(u32(length(defines)))
+  one.uses = wrap(u32(length(uses)))
+  one.at = s.statement
+  s.room.push_all(&s.operands, defines)
+  s.room.push_all(&s.operands, uses)
+  s.room.push(&s.operations, one)
+}
+
+positional fn label(s: &Work) -> u32 {
+  wrap(s.labels += 1)
+  return wrap(s.labels - 1)
+}
+
+positional fn mark(s: &Work, label: u32, seldom: bool) {
+  s.add(Operations.Operation(number = wrap(i32(label)), traits = if seldom then .seldom else .none), [], [])
+}
+
+positional fn jump(s: &Work, label: u32) {
+  s.add(Operations.Operation(number = wrap(i32(label)), code = .jump), [], [])
+}
+
+positional fn moves(s: &Work, to: [Operations.Operand], from: [Operations.Operand]) {
+  let left = stack(Lists.List(Operations.Operand))
+  let right = stack(Lists.List(Operations.Operand))
+  for k in 0..length(to) {
+    let one = from[k] else { break }
+    if to[k] == one { continue }
+    s.room.push(&left, to[k])
+    s.room.push(&right, one)
+  }
+  if left.count != 0 { s.add(Operations.Operation(code = .moves), left.used(), right.used()) }
+}
+
+// ---- Values
+
+positional fn type_of(s: &Work, value: u32) -> Pir.Type { return (s.b.values[value] else Pir.Value()).type }
+
+positional fn kind_of(s: &Work, value: u32) -> Kinds.Kind { return s.type_of(value).kind }
+
+positional fn note(s: &Work, value: u32) -> Note { return s.notes[value] else Note() }
+
+positional fn step_of(s: &Work, at: u32) -> Pir.Step { return s.b.steps[at] else Pir.Step() }
+
+// The step that makes [value], or one that does nothing.
+positional fn maker(s: &Work, value: u32) -> Pir.Step {
+  let row = s.b.values[value] else { return Pir.Step() }
+  return s.b.steps[row.step] else Pir.Step()
+}
+
+positional fn read_at(s: &Work, step: Pir.Step, nth: u32) -> u32 {
+  if nth >= step.operands.count { return nowhere }
+  return s.b.operands[u64(step.operands.at) + nth] else nowhere
+}
+
+// The values that [step] reads.
+positional fn reads(s: &Work, step: Pir.Step) -> [u32] { return Pir.reads(of = &s.b, step = step) }
+
+positional fn result(step: Pir.Step) -> u32 { return if step.results.count == 0 then nowhere else step.results.at }
+
+positional fn is_wide(kind: Kinds.Kind) -> bool { return kind == .u128 or kind == .i128 }
+
+positional fn parts(kind: Kinds.Kind) -> u32 in 1..=2 { return if is_wide(kind) then 2 else 1 }
+
+positional fn part(kind: Kinds.Kind) -> Kinds.Kind { return if is_wide(kind) then .u64 else kind }
+
+positional fn has_sign(kind: Kinds.Kind) -> bool {
+  let sort = kind.sort()
+  return sort == .signed or sort == .fixed or sort == .normal
+}
+
+// Whether a vector of [type] has 32 bytes.
+positional fn is_whole(type: Pir.Type) -> bool {
+  let bytes = type.kind.bytes()
+  return type.kind.sort() == .unsigned and bytes <= 8 and bytes * type.lanes == 32
+}
+
+// Whether a value of [type] lies in one vector register.
+positional fn is_packed(type: Pir.Type) -> bool {
+  return is_whole(type) or (type.lanes == 4 and (type.kind == .u32 or type.kind == .u64))
+}
+
+// Between which numbers the lanes of [type] lie.
+positional fn range_of_type(type: Pir.Type) -> Ranges.Range {
+  let kind = type.kind
+  if kind == .bool { return Ranges.Range(high = 1) }
+  if kind == .ptr { return Ranges.Range(high = word_most) }
+  if kind == .snorm16 { return Ranges.Range(low = -32768, high = 32767) }
+  if kind.is_fixed() {
+    let half = 1i256 << (8 * clamp(kind.bytes(), 1, 8) - 1)
+    return Ranges.Range(low = if kind == .unit64 then -half else 1 - half, high = half - 1)
+  }
+  return Ranges.full(Pir.single(kind = kind)) else Ranges.Range(low = least(i256), high = greatest(i256))
+}
+
+// The number that [value] is, if it is a constant of one lane without a floating point.
+positional fn constant(s: &Work, value: u32) -> i256? {
+  let step = s.maker(value)
+  let type = s.type_of(value)
+  if step.op != .constant or type.lanes != 1 or type.kind.is_float() { return none }
+  let bits = s.b.numbers[step.extra.at] else { return none }
+  return Evaluator.number(type.kind, bits)
+}
+
+positional fn is_constant(s: &Work, value: u32, number: i256) -> bool {
+  let own = s.constant(value) else { return false }
+  return own == number
+}
+
+// The range of [value] by what is said of it alone.
+positional fn range_of(s: &Work, value: u32) -> Ranges.Range {
+  let step = s.maker(value)
+  let type = s.type_of(value)
+  if step.op == .constant and not type.kind.is_float() {
+    var found = Ranges.Range(low = 1)
+    for k in 0..step.extra.count {
+      let bits = s.b.numbers[u64(step.extra.at) + k] else { break }
+      found = found.join(Ranges.exactly(Evaluator.number(type.kind, bits)))
+    }
+    return found
+  }
+  let note = s.note(value)
+  return if note.ranged then note.range else range_of_type(type)
+}
+
+// `r` if all of it lies in [all], or else [all].
+positional fn exact(r: Ranges.Range, all: Ranges.Range) -> Ranges.Range { return if r.within(all) then r else all }
+
+// Between which numbers [value] lies, or all its lanes, by [left] steps before it.
+positional fn bound_of(s: &Work, value: u32, left: u32 in 0..=8) -> Ranges.Range depth 9 bound 1048576 {
+  let step = s.maker(value)
+  let op = step.op
+  let type = s.type_of(value)
+  let all = range_of_type(type)
+  if left == 0 or op == .constant { return s.range_of(value) }
+  let less = left - 1
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  let c = s.read_at(step, 2)
+  if op == .prove {
+    let low = s.b.numbers[step.extra.at] else { return all }
+    let high = s.b.numbers[u64(step.extra.at) + 1] else { return all }
+    let said = Ranges.Range(
+      low = Evaluator.number(type.kind, low),
+      high = Evaluator.number(type.kind, high),
+      nonzero = step.traits & .nonzero == .nonzero,
+    )
+    return s.bound_of(a, less).meet(said)
+  }
+  if op == .multiply_wide { return exact(Ranges.result(.multiply, s.bound_of(a, less), s.bound_of(b, less)), all) }
+  if op.is_binary() {
+    if not type.kind.is_integer() { return all }
+    let made = Ranges.result(op, s.bound_of(a, less), s.bound_of(b, less))
+    return if step.mode == .saturate then made.saturate(all) else exact(made, all)
+  }
+  if op == .select { return s.bound_of(b, less).join(s.bound_of(c, less)) }
+  if op == .clamp {
+    if not type.kind.is_integer() and not type.kind.is_fixed() { return all }
+    let raised = Ranges.result(.greatest, s.bound_of(a, less), s.bound_of(b, less))
+    return Ranges.result(.least, raised, s.bound_of(c, less))
+  }
+  if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
+    return Ranges.Range(high = 8 * s.kind_of(a).bytes())
+  }
+  if op == .root and s.kind_of(a) == .u128 { return Ranges.Range(high = signed_most) }
+  if op == .absolute and not type.kind.is_float() {
+    let r = s.bound_of(a, less)
+    return if r.low >= 0 then r else Ranges.Range(high = size_of(r)).meet(all)
+  }
+  if op == .vector {
+    var found = Ranges.Range(low = 1)
+    for v in s.reads(step) { found = found.join(s.bound_of(v, less)) }
+    return found
+  }
+  if op == .extract {
+    let before = s.maker(a)
+    if before.op == .vector and before.operands.count == s.type_of(a).lanes {
+      return s.bound_of(s.read_at(before, wrap(u32(step.number))), less)
+    }
+    return s.bound_of(a, less)
+  }
+  if op == .insert { return s.bound_of(a, less).join(s.bound_of(b, less)) }
+  if op == .convert or op == .wrap or op == .narrow {
+    if not s.kind_of(a).is_integer() or not type.kind.is_integer() { return all }
+    let r = s.bound_of(a, less)
+    return if op == .narrow then r.saturate(all) else exact(r, all)
+  }
+  if op == .raw and not s.kind_of(a).is_float() { return exact(s.bound_of(a, less), all) }
+  return all
+}
+
+positional fn limits(s: &Work, value: u32) -> Ranges.Range { return s.bound_of(value, 8) }
+
+// The greatest distance from zero in [r].
+positional fn size_of(r: Ranges.Range) -> i256 { return max(sat(abs(r.low)), sat(abs(r.high))) }
+
+positional fn is_signed_word(r: Ranges.Range) -> bool {
+  return r.within(Ranges.Range(low = -signed_most - 1, high = signed_most))
+}
+
+positional fn is_unsigned_word(r: Ranges.Range) -> bool { return r.within(Ranges.Range(high = word_most)) }
+
+// How many operands stand for [value], and the one for lane `k`, or for all lanes where there is one.
+positional fn count_of(s: &Work, value: u32) -> u32 { return s.note(value).lanes.count }
+
+positional fn lane(s: &Work, value: u32, k: u32) -> Operations.Operand {
+  let span = s.note(value).lanes
+  return s.lanes.get(wrap(span.at + (if span.count == 1 then 0 else k))) else no_operand
+}
+
+positional fn one(s: &Work, value: u32) -> Operations.Operand { return s.lane(value, 0) }
+
+// The two words of lane [k].
+positional fn pair(s: &Work, value: u32, k: u32) -> Pair {
+  let first = if s.count_of(value) == 2 then 0u32 else wrap(2 * k)
+  return Pair(low = s.lane(value, first), high = s.lane(value, wrap(first + 1)))
+}
+
+positional fn set(s: &Work, value: u32, lanes: [Operations.Operand]) {
+  s.set_span(value, s.room.put_all(&s.lanes, lanes))
+}
+
+positional fn set_span(s: &Work, value: u32, span: Pir.Span) {
+  let note = &s.notes[value] else { return }
+  note.lanes = span
+}
+
+positional fn set_pair(s: &Work, value: u32, pair: Pair) { s.set(value, [pair.low, pair.high]) }
+
+// Gives [value] registers of its own: one for each lane, two for one of 128 bits, or one vector register.
+positional fn define(s: &Work, value: u32) {
+  let type = s.type_of(value)
+  if is_packed(type) {
+    let made = s.new_vector(held(type))
+    s.set(value, [made])
+    return
+  }
+  let at = s.lanes.count
+  for _ in 0..type.lanes * parts(type.kind) {
+    let made = s.new(part(type.kind))
+    s.room.push(&s.lanes, made)
+  }
+  s.set_span(value, Pir.Span(at = at, count = wrap(s.lanes.count - at)))
+}
+
+// Puts the operands of [value] behind [to].
+positional fn list_lanes(s: &Work, value: u32, to: &Lists.List(Operations.Operand)) {
+  for k in 0..s.count_of(value) { s.room.push(&to, s.lane(value, k)) }
+}
+
+// The same with a register for each lane of a vector, as calls take it.
+positional fn list_scalars(s: &Work, value: u32, to: &Lists.List(Operations.Operand)) {
+  let type = s.type_of(value)
+  if not is_packed(type) or s.note(value).loose {
+    s.list_lanes(value, &to)
+    return
+  }
+  for k in 0..4 {
+    let made = s.lane_of(type.kind, s.one(value), k)
+    s.room.push(&to, made)
+  }
+}
+
+// ---- Before the choice
+
+positional fn list_steps(s: &Work) {
+  let regions = s.b.regions
+  for r in 0..length(regions) {
+    let region = regions[r]
+    let at = s.own.count
+    var k = region.first
+    while k < region.end bound nowhere {
+      s.room.push(&s.own, k)
+      k = max(Pir.after(of = &s.b, at = k), sat(k + 1))
+    }
+    if let span = &s.owned[r] { span = Pir.Span(at = at, count = wrap(s.own.count - at)) }
+  }
+}
+
+positional fn steps_in(s: &Work, region: u32) -> [u32] {
+  let span = s.owned[region] else { return [] }
+  return Pir.rows(of = s.own.items, span = span) else []
+}
+
+// The step that ends [region].
+positional fn end_of(s: &Work, region: u32) -> Pir.Step {
+  let all = s.steps_in(region)
+  let at = all[length(all) - 1] else { return Pir.Step() }
+  return s.step_of(at)
+}
+
+positional fn count_uses(s: &Work) {
+  let b = s.b
+  for step in b.steps {
+    for v in s.reads(step) { if let note = &s.notes[v] { wrap(note.uses += 1) } }
+    let at = if step.op == .store then s.read_at(step, 1)
+        else if step.op == .load or step.op.within(.exchange, .offset) then s.read_at(step, 0)
+        else nowhere
+    if let note = &s.notes[at] { wrap(note.reached += 1) }
+  }
+}
+
+// What the last operand of the step that ends a loop asks, or [nowhere] if it always goes on.
+positional fn goes_on(s: &Work, step: Pir.Step) -> u32 {
+  if step.traits & .optional != .optional { return nowhere }
+  return s.read_at(step, wrap(step.operands.count - 1))
+}
+
+// Finds the conditions that only branches and choices read, and steps that their reader does better.
+positional fn find_conditions(s: &Work) {
+  let jumps = stack(Lists.List(u32))
+  let b = s.b
+  var chosen = nowhere
+  for step in b.steps {
+    let value = result(step)
+    let type = s.type_of(value)
+    let kind = type.kind
+    let a = s.read_at(step, 0)
+    let once = s.note(value).uses == 1
+    let op = step.op
+    if op != .select and op != .constant { chosen = nowhere }
+    if op == .root and s.kind_of(a) == .u128 {
+      if once { if let note = &s.notes[value] { note.root = a } }
+    } else if op == .raw and (kind == .fixed64 or kind == .unit64) and s.note(a).root != nowhere {
+      let root = s.note(a).root
+      if once { if let note = &s.notes[value] { note.root = root } }
+    } else if op == .wrap and type.lanes == 1 and (kind == .u32 or kind == .u64 or kind == .i64) {
+      let low = s.word_of(a)
+      if low != nowhere and kind.bytes() < s.kind_of(a).bytes() {
+        if let note = &s.notes[a] { note.low = low }
+        if let note = &s.notes[result(s.step_of(low))] { note.low = low }
+      }
+    } else if op == .narrow and kind == .i64 and type.lanes == 1 {
+      let shift = s.maker(a)
+      let by = s.constant(s.read_at(shift, 1)) else 0
+      if shift.op == .shift_right
+          and s.type_of(a) == Pir.single(kind = .i128)
+          and s.note(a).uses == 1
+          and by > 1
+          and by < 64 {
+        if let note = &s.notes[a] { note.cut = (b.values[a] else Pir.Value()).step }
+      }
+    } else if op == .branch {
+      s.room.push(&jumps, a)
+    } else if op == .select and not is_packed(type) and not s.is_bit(step) {
+      let asked = s.maker(a)
+      let compares = s.kind_of(s.read_at(asked, 0))
+      if asked.op.is_comparison() and compares != .float32 {
+        // One of two words is only repeated where choices beside each other share the flags. Repeating one of a word
+        // costs about as much as testing a truth value.
+        if let note = &s.notes[a] {
+          let apart = is_wide(compares) and note.chosen != 0 and chosen != a
+          note.chosen = if apart or note.chosen == nowhere then nowhere else wrap(note.chosen + 1)
+          if note.chosen == note.uses { note.condition = true }
+        }
+        chosen = a
+      }
+    } else if op == .loop {
+      let asks = s.goes_on(s.end_of(step.region))
+      if asks != nowhere {
+        s.room.push(&jumps, asks)
+        s.find_answers(step.region, asks, 0, asks, &jumps)
+      }
+    }
+  }
+  while jumps.count != 0 bound nowhere {
+    let value = jumps.pop() else { break }
+    let note = &s.notes[value] else { continue }
+    let step = s.maker(value)
+    let joins = s.type_of(value) == Pir.single(kind = .bool)
+        and (step.op == .bits_and or step.op == .bits_or or step.op == .complement)
+    if note.uses != 1 or note.condition or not (joins or step.op.is_comparison()) { continue }
+    note.condition = true
+    if joins { for v in s.reads(step) { s.room.push(&jumps, v) } }
+  }
+}
+
+// The step that works out [value] of 64 or 128 bits and can do so in fewer, or [nowhere]. It looks through a proof,
+// since a wide number that is proved to fit would still be made wide.
+positional fn word_of(s: &Work, value: u32) -> u32 {
+  var at = (s.b.values[value] else Pir.Value(step = nowhere)).step
+  var step = s.step_of(at)
+  let type = s.type_of(value)
+  if s.note(value).uses != 1 or type.lanes != 1 { return nowhere }
+  if step.op == .prove and is_wide(type.kind) {
+    let before = s.read_at(step, 0)
+    if s.note(before).uses != 1 { return nowhere }
+    at = (s.b.values[before] else Pir.Value(step = nowhere)).step
+    step = s.step_of(at)
+  }
+  let kind = type.kind
+  let known = kind == .u64 or kind == .i64 or is_wide(kind)
+  let works = step.op == .add or step.op == .subtract or step.op == .multiply or step.op.within(.bits_and, .bits_xor)
+  return if known and works and step.mode != .saturate then at else nowhere
+}
+
+// Whether a choice gives 1 for true and 0 for false in one register, as the condition already is.
+positional fn is_bit(s: &Work, step: Pir.Step) -> bool {
+  let type = s.type_of(result(step))
+  return type.kind.is_integer()
+      and type.lanes == 1
+      and not is_wide(type.kind)
+      and s.is_constant(s.read_at(step, 1), 1)
+      and s.is_constant(s.read_at(step, 2), 0)
+}
+
+// ---- Where a loop goes on
+
+// The last `if` with two arms of [region], if at most five expressions follow it: its place among the steps there.
+positional fn last_if(s: &Work, region: u32) -> u32 {
+  let all = s.steps_in(region)
+  for back in 2..8 {
+    let place = u32(length(all)) else { return nowhere }
+    if back > place { break }
+    let at = all[place - back] else { break }
+    let step = s.step_of(at)
+    if step.op == .branch and step.other != 0 { return place - back }
+    if not Edited.is_expression(step.op) { break }
+  }
+  return nowhere
+}
+
+positional fn new_way(s: &Work, region: u32, at: u32, arm: u32, parent: u32) -> u32 {
+  return wrap(s.room.put(&s.ways, Way(region = region, at = at, arm = arm, parent = parent)) + 1)
+}
+
+positional fn way_at(s: &Work, way: u32) -> Way {
+  return s.ways.get(wrap(way - 1)) else Way(region = 0, at = 0, arm = 0, parent = 0)
+}
+
+// The `if` of [way].
+positional fn if_of(s: &Work, way: Way) -> Pir.Step {
+  let at = s.steps_in(way.region)[way.at] else { return Pir.Step() }
+  return s.step_of(at)
+}
+
+positional fn known_now(s: &Work, value: u32) -> u128? {
+  let step = s.maker(value)
+  if step.op == .constant and s.type_of(value).lanes == 1 {
+    let bits = s.b.numbers[step.extra.at] else { return none }
+    return bits
+  }
+  let note = s.note(value)
+  return if note.turn == s.question then note.now else none
+}
+
+positional fn learn_now(s: &Work, value: u32, bits: u128) {
+  let note = &s.notes[value] else { return }
+  note.turn = s.question
+  note.now = bits
+}
+
+// Works out the step [step] for the operands that are known, if all are and it gives one number.
+positional fn work_out(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let type = s.type_of(value)
+  if step.results.count != 1 or type.lanes != 1 or step.operands.count == 0 or step.operands.count > 3 { return }
+  if not Evaluator.is_known(type.kind) or step.op == .lookup or step.op == .address or step.op == .index { return }
+  let known = stack([
+    Evaluator.Known(type = type, lanes = []),
+    Evaluator.Known(type = type, lanes = []),
+    Evaluator.Known(type = type, lanes = [])
+  ])
+  let bits = stack([u128; 3])
+  for k in 0..3 {
+    let operand = s.read_at(step, if k < step.operands.count then k else 0)
+    if s.type_of(operand).lanes != 1 { return }
+    bits[k] = s.known_now(operand) else { return }
+    known[k].type = s.type_of(operand)
+    known[k].lanes = bits[k..k + 1]
+  }
+  let proved = Pir.rows(of = s.b.numbers, span = step.extra) else []
+  let to = stack([u128; Evaluator.most_lanes])
+  let count = Evaluator.evaluate(
+    step = step,
+    type = type,
+    a = &known[0],
+    b = &known[1],
+    c = &known[2],
+    proved = proved,
+    to = &to,
+  )
+  if count == 1 { s.learn_now(value, to[0]) }
+}
+
+// Whether the loop goes on behind the arm of [way], by constants alone: [asks] is what its end asks.
+positional fn outcome(s: &Work, way: u32, asks: u32) -> Truth {
+  if asks == nowhere { return .unknown }
+  wrap(s.question += 1)
+  var at = way
+  while at != 0 bound deepest else { return .unknown } {
+    let w = s.way_at(at)
+    let step = s.if_of(w)
+    let last = s.end_of(w.arm)
+    for k in 0..step.results.count {
+      let bits = s.known_now(s.read_at(last, k)) else { continue }
+      s.learn_now(wrap(step.results.at + k), bits)
+    }
+    let all = s.steps_in(w.region)
+    for k in u64(w.at) + 1..length(all) { s.work_out(s.step_of(all[k])) }
+    at = w.parent
+  }
+  let bits = s.known_now(asks) else { return .unknown }
+  return if bits != 0 then .yes else .no
+}
+
+// Counts the ways from the start of [region] to the end of the loop's body, and what each asks there.
+positional fn outcomes(s: &Work, region: u32, way: u32, asks: u32, to: &Tally) depth deepest bound most_calls {
+  if to.count > 8 { return }
+  let at = s.last_if(region)
+  if at == nowhere {
+    let truth = s.outcome(way, asks)
+    to.count = sat(to.count + 1)
+    if truth != .unknown { to.decided = true }
+    if truth != .no { to.stays = true }
+    return
+  }
+  let step = s.step_of(s.steps_in(region)[at] else 0)
+  s.outcomes(step.region, s.new_way(region, at, step.region, way), asks, &to)
+  s.outcomes(step.other, s.new_way(region, at, step.other, way), asks, &to)
+}
+
+// Where among the steps of [region] an `if` stands behind which each way ends the turn for itself, or [nowhere]: there
+// are at most 8 ways, and for one of them it is known whether the loop goes on, or the `if` says so.
+positional fn splits(s: &Work, region: u32, goes_on: u32, way: u32, asks: u32) -> u32 {
+  if goes_on == nowhere { return nowhere }
+  let at = s.last_if(region)
+  if at == nowhere { return nowhere }
+  let all = stack(Tally)
+  s.outcomes(region, way, asks, &all)
+  let given = s.step_of(s.steps_in(region)[at] else 0).results
+  let says = goes_on >= given.at and u64(goes_on) < u64(given.at) + given.count
+  return if all.count <= 8 and (all.decided or says) then at else nowhere
+}
+
+// What [arm] of the `if` [step] hands on for [goes_on], or [nowhere].
+positional fn answer(s: &Work, step: Pir.Step, arm: u32, goes_on: u32) -> u32 {
+  if goes_on < step.results.at or u64(goes_on) >= u64(step.results.at) + step.results.count { return nowhere }
+  return s.read_at(s.end_of(arm), wrap(goes_on - step.results.at))
+}
+
+// Has the conditions stay with their branch that arms hand on for whether a loop goes on.
+positional fn find_answers(
+  s: &Work,
+  region: u32,
+  goes_on: u32,
+  way: u32,
+  asks: u32,
+  jumps: &Lists.List(u32),
+) depth deepest bound most_calls {
+  let at = s.splits(region, goes_on, way, asks)
+  if at == nowhere or s.note(goes_on).uses != 1 { return }
+  let step = s.step_of(s.steps_in(region)[at] else 0)
+  for k in 0..2 {
+    let arm = if k == 0 then step.region else step.other
+    let value = s.answer(step, arm, goes_on)
+    if value == nowhere { continue }
+    s.room.push(&jumps, value)
+    s.find_answers(arm, value, s.new_way(region, at, arm, way), asks, &jumps)
+  }
+}
+
+// ---- Vectors, before the choice
+
+// The vector that [value] is one lane of, for one that lies in a register, or [nowhere].
+positional fn taken_from(s: &Work, value: u32) -> u32 {
+  let step = s.maker(value)
+  let vector = s.read_at(step, 0)
+  return if step.op == .extract and is_packed(s.type_of(vector)) and not s.note(vector).loose then vector else nowhere
+}
+
+positional fn taken_lane(s: &Work, value: u32) -> u32 { return wrap(u32(s.maker(value).number)) }
+
+// Vectors that are only taken apart or returned stay in their lanes.
+positional fn find_loose(s: &Work) {
+  let b = s.b
+  let fixed: &[bool] = s.room.zeros(length(b.values))
+  for step in b.steps {
+    if step.op == .extract or step.op == .leave { continue }
+    for v in s.reads(step) { if v < length(fixed) { fixed[v] = true } }
+  }
+  for v in 0..length(b.values) {
+    let value: u32 = v else { break }
+    if not is_packed(b.values[v].type) or (fixed[v] else true) { continue }
+    let step = s.maker(value)
+    let made = step.op == .vector and all(for p in s.reads(step) { s.type_of(p).lanes == 1 })
+    let given = b.values[v].step == nowhere and b.values[v].region == 0
+    if made or given { if let note = &s.notes[v] { note.loose = true } }
+  }
+}
+
+// The one instruction that makes a vector whose lanes are the operands of `step`, or `none`.
+positional fn shuffle_of(s: &Work, step: Pir.Step) -> Shuffled? {
+  let type = s.type_of(result(step))
+  if step.operands.count != 4 or not is_packed(type) { return none }
+  let from = stack([nowhere, nowhere, nowhere, nowhere])
+  let lanes = stack([0u32, 0, 0, 0])
+  var number: u32 = 0
+  for k in 0..4 {
+    let value = s.read_at(step, k)
+    from[k] = s.taken_from(value)
+    lanes[k] = min(s.taken_lane(value), 3)
+    if from[k] == nowhere or s.type_of(from[k]) != type { return none }
+    number = number | (lanes[k] << (2 * k))
+  }
+  let a = from[0]
+  let b = from[3]
+  if from[1] == a and from[2] == a and b == a {
+    return Shuffled(vector = .shuffle, number = wrap(i32(number)), a = a, b = nowhere)
+  }
+  if type.kind == .u64 { return none }
+  if from[1] == a and from[2] == b { return Shuffled(vector = .halves, number = wrap(i32(number)), a = a, b = b) }
+  let first = lanes[0]
+  for k in 0..4 {
+    let at = wrap(first + k)
+    if from[k] != (if at < 4 then a else b) or lanes[k] != at % 4 { return none }
+  }
+  return Shuffled(vector = .align, number = wrap(i32(4 * first)), a = a, b = b)
+}
+
+// A mask or a shift down of [value] by one number for all lanes.
+positional fn narrows(s: &Work, value: u32) -> bool {
+  let step = s.maker(value)
+  return (step.op == .bits_and or step.op == .shift_right) and s.type_of(s.read_at(step, 1)).lanes == 1
+}
+
+// The value whose lanes have [value] in their low 32 bits, if its lanes are less than 2 to the 32, or [nowhere].
+positional fn low_half(s: &Work, value: u32) -> u32 {
+  var now = value
+  var found = nowhere
+  for _ in 0..64 {
+    let step = s.maker(now)
+    if step.op == .constant {
+      let is = s.range_of(now)
+      return if is.low >= 0 and is.high <= greatest(u32) then now else found
+    }
+    if not s.narrows(now) { return found }
+    let by = s.constant(s.read_at(step, 1)) else { return found }
+    if step.op == .shift_right { return if by >= 32 then now else found }
+    if by < greatest(u32) { return now }
+    if by != greatest(u32) { return found }
+    now = s.read_at(step, 0)
+    found = now
+  }
+  return found
+}
+
+// Whether [step] multiplies four `u64` below 2 to the 32, for which there is one instruction.
+positional fn is_halves(s: &Work, step: Pir.Step) -> bool {
+  return step.op == .multiply
+      and s.type_of(result(step)) == Pir.vector(kind = .u64, lanes = 4)
+      and step.mode != .saturate
+      and s.low_half(s.read_at(step, 0)) != nowhere
+      and s.low_half(s.read_at(step, 1)) != nowhere
+}
+
+positional fn find_shuffles(s: &Work) {
+  let b = s.b
+  s.find_loose()
+  for step in b.steps {
+    let value = result(step)
+    if step.op != .vector or not is_packed(s.type_of(value)) or s.note(value).loose { continue }
+    if s.shuffle_of(step) == none { continue }
+    for v in s.reads(step) { if let note = &s.notes[v] { wrap(note.shuffled += 1) } }
+  }
+  for step in b.steps {
+    if (step.op == .equal or step.op == .unequal) and s.is_constant(s.read_at(step, 1), 0) { s.find_test(step) }
+  }
+  for step in b.steps {
+    if not s.is_halves(step) { continue }
+    for v in s.reads(step) {
+      let low = s.low_half(v)
+      if low == v { continue }
+      if let note = &s.notes[low] { wrap(note.uses += 1) }
+      var at = v
+      while at != low bound 64 else { break } {
+        let note = &s.notes[at] else { break }
+        wrap(note.uses -= 1)
+        if note.uses != 0 { break }
+        note.unmade = true
+        at = s.read_at(s.maker(at), 0)
+      }
+    }
+  }
+}
+
+// Notes that [step] asks whether all lanes of one vector are zero, if it does.
+positional fn find_test(s: &Work, step: Pir.Step) {
+  let open = stack(Lists.List(u32))
+  let joins = stack(Lists.List(u32))
+  let lanes = stack(Lists.List(u32))
+  s.room.push(&open, s.read_at(step, 0))
+  while open.count != 0 bound 16 else { return } {
+    let value = open.pop() else { break }
+    let from = s.maker(value)
+    if s.note(value).uses == 1 and from.op == .bits_or and s.type_of(value).lanes == 1 {
+      s.room.push(&joins, value)
+      s.room.push(&open, s.read_at(from, 0))
+      s.room.push(&open, s.read_at(from, 1))
+    } else {
+      s.room.push(&lanes, value)
+    }
+  }
+  if lanes.count != 4 { return }
+  let vector = s.taken_from(lanes.get(0) else nowhere)
+  var seen: u32 = 0
+  for v in lanes.used() {
+    if vector == nowhere or s.taken_from(v) != vector { return }
+    seen = seen | (1u32 << min(s.taken_lane(v), 4))
+  }
+  if seen != 15 { return }
+  if let note = &s.notes[result(step)] { note.tested = vector }
+  for v in joins.used() { if let note = &s.notes[v] { note.unmade = true } }
+  for v in lanes.used() { if let note = &s.notes[v] { wrap(note.shuffled += 1) } }
+}
+
+// ---- Words and pairs
+
+// One operation on 64 bits, or less where that gives a constant or an operand.
+positional fn word(
+  s: &Work,
+  op: Pir.Op,
+  kind: Kinds.Kind,
+  x: Operations.Operand,
+  y: Operations.Operand,
+) -> Operations.Operand {
+  if is_zero(x) and (op == .bits_or or op == .bits_xor) { return y }
+  if is_zero(y) and (op == .bits_or or op == .bits_xor or op == .shift_left or op == .shift_right) { return x }
+  if y == number(greatest(u64)) and op == .bits_and { return x }
+  if is_zero(y) and op == .bits_and { return y }
+  if is_number(x) and is_number(y) and (op == .shift_left or op == .shift_right) {
+    let by = u32(y.number & 63)
+    if op == .shift_left { return number(wrap(x.number << by)) }
+    let down: i64 = wrap(i64(x.number))
+    return number(if kind == .i64 then wrap(u64(down >> by)) else x.number >> by)
+  }
+  let to = s.new(kind)
+  s.add(Operations.Operation(code = .arithmetic, kind = kind, op = op), [to], [x, y])
+  return to
+}
+
+positional fn unary(s: &Work, op: Pir.Op, kind: Kinds.Kind, x: Operations.Operand) -> Operations.Operand {
+  let to = s.new(kind)
+  s.add(Operations.Operation(code = .unary, kind = kind, op = op), [to], [x])
+  return to
+}
+
+// The word that the sign of [high] fills.
+positional fn sign(s: &Work, high: Operations.Operand) -> Operations.Operand {
+  return s.word(.shift_right, .i64, high, number(63))
+}
+
+positional fn extended(s: &Work, low: Operations.Operand) -> Pair { return s.alike(low, s.sign(low)) }
+
+positional fn known_of(s: &Work, o: Operations.Operand) -> Known {
+  return s.known.get(if o.value >= 0 then u32(o.value) else nowhere) else Known()
+}
+
+// Notes that [sign] is the sign of [low] in every bit.
+positional fn alike(s: &Work, low: Operations.Operand, sign: Operations.Operand) -> Pair {
+  if low.value >= 0 {
+    var known = s.known_of(low)
+    known.sign = sign
+    known.signed = true
+    let _ = s.known.set(index = u32(low.value), item = known)
+  }
+  return Pair(low = low, high = sign)
+}
+
+positional fn is_extended(s: &Work, x: Pair) -> bool {
+  let known = s.known_of(x.low)
+  return x.low.value >= 0 and known.signed and known.sign == x.high
+}
+
+positional fn is_word(s: &Work, x: Pair) -> bool {
+  if s.is_extended(x) { return true }
+  let low: i64 = wrap(i64(x.low.number))
+  return is_number(x.low) and is_number(x.high) and x.high.number == wrap(u64(low >> 63))
+}
+
+// Notes that [x] is [size] or its negative.
+positional fn turned_pair(s: &Work, x: Pair, size: Pair) -> Pair {
+  if x.low.value >= 0 {
+    var known = s.known_of(x.low)
+    known.turned = true
+    known.high = x.high
+    known.low_size = size.low
+    known.high_size = size.high
+    let _ = s.known.set(index = u32(x.low.value), item = known)
+  }
+  return x
+}
+
+positional fn both(s: &Work, op: Pir.Op, mode: Pir.Mode, kind: Kinds.Kind, uses: [Operations.Operand]) -> Pair {
+  let low = s.new(.u64)
+  let high = s.new(.u64)
+  s.add(Operations.Operation(code = .arithmetic, kind = kind, op = op, mode = mode), [low, high], uses)
+  return Pair(low = low, high = high)
+}
+
+positional fn product(s: &Work, kind: Kinds.Kind, x: Operations.Operand, y: Operations.Operand) -> Pair {
+  let low = s.new(.u64)
+  let high = s.new(.u64)
+  s.add(Operations.Operation(code = .multiply_wide, kind = kind), [low, high], [x, y])
+  return Pair(low = low, high = high)
+}
+
+positional fn place(register: u32) -> Operations.Place {
+  return Operations.Place(number = register, in_register = true)
+}
+
+// Calls the hand-written function [name], which gives its results in [gives]. Returns the first of the registers that
+// take these, one after another.
+positional fn routine(s: &Work, name: [u8], args: [Operations.Operand], gives: [Operations.Place]) -> u32 {
+  let first = s.shapes.count
+  let to = stack(Lists.List(Operations.Operand))
+  for one in gives { s.room.push(&to, s.new(if one.number >= 16 then .float32 else .u64)) }
+  let l = stack(Conventions.Locator)
+  let at = s.places.count
+  for _ in 0..length(args) { s.room.push(&s.places, l.take(.puck, .u64)) }
+  let taken = Pir.Span(at = at, count = wrap(s.places.count - at))
+  let target = s.named(.function, name, 1)
+  s.call(
+    to.used(),
+    args,
+    Operations.Call(arguments = taken, results = s.room.put_all(&s.places, gives), target = target),
+  )
+  return first
+}
+
+positional fn call(s: &Work, defines: [Operations.Operand], uses: [Operations.Operand], call: Operations.Call) {
+  s.framed = true
+  let number = s.room.put(&s.calls, call)
+  s.add(Operations.Operation(call = number, code = .call), defines, uses)
+}
+
+positional fn register(at: u32) -> Operations.Operand { return Operations.Operand(value = wrap(i32(at))) }
+
+positional fn arithmetic(s: &Work, op: Pir.Op, mode: Pir.Mode, kind: Kinds.Kind, x: Pair, y: Pair) -> Pair {
+  let signed = has_sign(kind)
+  if op.within(.bits_and, .bits_xor) {
+    return Pair(low = s.word(op, .u64, x.low, y.low), high = s.word(op, .u64, x.high, y.high))
+  }
+  if op == .multiply {
+    if is_zero(x.high) and is_zero(y.high) and not (signed and mode == .saturate) {
+      return s.product(.u64, x.low, y.low)
+    }
+    // Two signed words have the product of one signed multiplication, which always fits.
+    if s.is_word(x) and s.is_word(y) and not (mode == .saturate and not signed) {
+      return s.product(.i64, x.low, y.low)
+    }
+    if mode == .saturate {
+      let first = s.routine(
+        if signed then "wide mul_sat_i128" else "wide mul_sat_u128",
+        [x.low, x.high, y.low, y.high],
+        [place(0), place(2)],
+      )
+      return Pair(low = register(first), high = register(wrap(first + 1)))
+    }
+    if is_zero(x.high) or is_zero(y.high) {
+      // One factor has a single word: x * y = x0 * y0 + (x1 * y0 << 64).
+      let a = if is_zero(x.high) then y else x
+      let b = if is_zero(x.high) then x else y
+      let low = s.product(.u64, a.low, b.low)
+      return Pair(low = low.low, high = s.word(.add, .u64, low.high, s.word(.multiply, .u64, a.high, b.low)))
+    }
+  }
+  if op == .greatest and signed and is_zero_pair(y) {
+    // The sign chooses zero or both words.
+    let low = s.new(.u64)
+    let high = s.new(.u64)
+    let row = Operations.Operation(code = .select, kind = .u64, from = .i64, op = .less)
+    s.add(row, [low], [x.high, no_operand, no_operand, x.low])
+    s.add(row, [high], [x.high, no_operand, no_operand, x.high])
+    return Pair(low = low, high = high)
+  }
+  if op == .shift_left or op == .shift_right {
+    if is_number(y.low) { return s.shifted(op, kind, x, u32(y.low.number & 127)) }
+    return s.both(op, .proved, kind, [x.low, x.high, y.low])
+  }
+  return s.both(op, mode, kind, [x.low, x.high, y.low, y.high])
+}
+
+// Shifts by a number that is known. From 64 on only one word counts.
+positional fn shifted(s: &Work, op: Pir.Op, kind: Kinds.Kind, x: Pair, n: u32 in 0..=127) -> Pair {
+  if n == 0 { return x }
+  let signed = has_sign(kind)
+  let filled = s.is_extended(x)
+  if n < 64 {
+    let up = number(64 - n)
+    let by = number(n)
+    // `shld` and `shrd` keep the unit for shifts busy for 3 cycles on Zen 2.
+    if op == .shift_left {
+      let crossed = s.word(.shift_right, if filled then .i64 else .u64, x.low, up)
+      let low = s.word(.shift_left, .u64, x.low, by)
+      return Pair(
+        low = low,
+        high = if filled then crossed else s.word(.bits_or, .u64, s.word(.shift_left, .u64, x.high, by), crossed),
+      )
+    }
+    if filled and signed { return s.alike(s.word(.shift_right, .i64, x.low, by), x.high) }
+    let low = s.word(.shift_right, .u64, x.low, by)
+    let joined = s.word(.bits_or, .u64, low, s.word(.shift_left, .u64, x.high, up))
+    return Pair(low = joined, high = s.word(.shift_right, if signed then .i64 else .u64, x.high, by))
+  }
+  let by = number(n - 64)
+  if op == .shift_left { return Pair(low = no_operand, high = s.word(.shift_left, .u64, x.low, by)) }
+  let low = s.word(.shift_right, if signed then .i64 else .u64, x.high, by)
+  return if signed then s.alike(low, s.sign(x.high)) else Pair(low = low, high = no_operand)
+}
+
+positional fn unary_pair(s: &Work, op: Pir.Op, x: Pair) -> Pair {
+  if op == .complement {
+    return Pair(low = s.unary(.complement, .u64, x.low), high = s.unary(.complement, .u64, x.high))
+  }
+  if op == .negate { return s.both(.subtract, .wrap, .i128, [no_operand, no_operand, x.low, x.high]) }
+  // The size of a number with the sign mask s is (x ^ s) - s.
+  let known = s.known_of(x.low)
+  if x.low.value >= 0 and known.turned and known.high == x.high {
+    return Pair(low = known.low_size, high = known.high_size)
+  }
+  if s.is_extended(x) {
+    return Pair(low = s.word(.subtract, .u64, s.word(.bits_xor, .u64, x.low, x.high), x.high), high = no_operand)
+  }
+  let sign = s.sign(x.high)
+  let low = s.word(.bits_xor, .u64, x.low, sign)
+  return s.both(.subtract, .wrap, .i128, [low, s.word(.bits_xor, .u64, x.high, sign), sign, sign])
+}
+
+positional fn converted(
+  s: &Work,
+  op: Pir.Op,
+  from: Kinds.Kind,
+  to: Kinds.Kind,
+  x: Operations.Operand,
+) -> Operations.Operand {
+  let made = s.new(to)
+  s.add(Operations.Operation(code = .convert, kind = to, from = from, op = op), [made], [x])
+  return made
+}
+
+// Holds [x], which lies in [of], between the ends of [to].
+positional fn held_pair(s: &Work, from: Kinds.Kind, to: Kinds.Kind, x: Pair, of: Ranges.Range) -> Operations.Operand {
+  let ends = range_of_type(Pir.single(kind = to))
+  if from == .i128 and to == .i64 and not of.within(ends) {
+    let made = s.new(to)
+    s.add(Operations.Operation(code = .convert, kind = to, from = from, op = .narrow), [made], [x.low, x.high])
+    return made
+  }
+  var now = x
+  if of.low < ends.low { now = s.arithmetic(.greatest, .proved, from, now, pair_of_number(ends.low)) }
+  if of.high > ends.high { now = s.arithmetic(.least, .proved, from, now, pair_of_number(ends.high)) }
+  return now.low
+}
+
+// Converts to or from a number of 128 bits. A result of one word is the low one.
+positional fn convert_pair(s: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, x: Pair, of: Ranges.Range) -> Pair {
+  if not is_wide(from) {
+    if from.is_fixed() { return s.extended(s.converted(op, from, .i64, x.low)) }
+    if not has_sign(from) { return Pair(low = x.low, high = no_operand) }
+    if op == .narrow and to == .u128 {
+      return Pair(low = s.word(.greatest, .i64, x.low, no_operand), high = no_operand)
+    }
+    return s.extended(x.low)
+  }
+  if is_wide(to) {
+    if op == .wrap { return x }
+    if to == .u128 { return s.arithmetic(.greatest, .proved, .i128, x, Pair()) }
+    return s.arithmetic(.least, .proved, .u128, x, pair_of(greatest(u128) >> 1))
+  }
+  if to.is_fixed() { return Pair(low = s.converted(op, .i64, to, s.held_pair(from, .i64, x, of))) }
+  if to == .float32 {
+    let name = if from == .i128 then "wide float32_i128" else "wide float32_u128"
+    return Pair(low = register(s.routine(name, [x.low, x.high], [place(16)])))
+  }
+  if op == .narrow { return Pair(low = s.held_pair(from, to, x, of)) }
+  return Pair(low = if to.bytes() == 8 then x.low else s.converted(.wrap, .u64, to, x.low))
+}
+
+// ---- Quotients
+
+positional fn same_lanes(s: &Work, a: Pir.Span, b: Pir.Span) -> bool {
+  if a.count != b.count { return false }
+  for k in 0..a.count {
+    if (s.lanes.get(wrap(a.at + k)) else no_operand) != (s.lanes.get(wrap(b.at + k)) else no_operand) { return false }
+  }
+  return true
+}
+
+// Divides, and gives what `step` asks for of quotient and rest. A division of the same numbers before it does for both.
+positional fn divide(s: &Work, step: Pir.Step) -> Pir.Span {
+  let value = result(step)
+  let type = s.type_of(value)
+  let kind = type.kind
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  let of = s.note(a).lanes
+  let by = s.note(b).lanes
+  for back in 1..=s.divided.count {
+    let d = s.divided.get(s.divided.count - back) else { break }
+    if d.kind == kind and s.same_lanes(d.x, of) and s.same_lanes(d.y, by) {
+      return if step.op == .divide then d.quotient else d.rest
+    }
+  }
+  let x = stack(Lists.List(Operations.Operand))
+  let y = stack(Lists.List(Operations.Operand))
+  let quotients = stack(Lists.List(Operations.Operand))
+  let rests = stack(Lists.List(Operations.Operand))
+  s.list_scalars(a, &x)
+  s.list_scalars(b, &y)
+  let wide = is_wide(kind)
+  let each: u32 = if wide then 2 else 1
+  for k in 0..type.lanes {
+    let i = if x.count == each then 0u32 else each * k
+    let j = if y.count == each then 0u32 else each * k
+    let p = Pair(low = x.get(i) else no_operand, high = x.get(wrap(i + 1)) else no_operand)
+    let q = Pair(low = y.get(j) else no_operand, high = y.get(wrap(j + 1)) else no_operand)
+    let made = if wide then s.wide_quotient(kind, p, q, s.limits(a), s.limits(b))
+        else s.quotient(kind, p.low, q.low, s.limits(a), s.limits(b))
+    s.room.push(&quotients, made.quotient.low)
+    s.room.push(&rests, made.rest.low)
+    if wide {
+      s.room.push(&quotients, made.quotient.high)
+      s.room.push(&rests, made.rest.high)
+    }
+  }
+  let quotient = s.room.put_all(&s.lanes, quotients.used())
+  let rest = s.room.put_all(&s.lanes, rests.used())
+  s.room.push(&s.divided, Division(kind = kind, x = of, y = by, quotient = quotient, rest = rest))
+  return if step.op == .divide then quotient else rest
+}
+
+positional fn without_sign(kind: Kinds.Kind) -> Kinds.Kind {
+  if kind == .i8 { return .u8 }
+  if kind == .i16 { return .u16 }
+  if kind == .i32 { return .u32 }
+  return if kind == .i64 then .u64 else kind
+}
+
+positional fn quotient(
+  s: &Work,
+  own: Kinds.Kind,
+  x: Operations.Operand,
+  divisor: Operations.Operand,
+  of: Ranges.Range,
+  by: Ranges.Range,
+) -> Quotient {
+  // Of two numbers that are never negative the division without signs is the same, and shorter.
+  let kind = if of.low >= 0 and by.low > 0 then without_sign(own) else own
+  let y = if not is_number(divisor) and by.low == by.high then signed_number(by.low) else divisor
+  // A constant zero is only divided by where nothing goes, and the processor stops there.
+  if is_number(y) and y.number != 0 {
+    let q = s.new(kind)
+    s.add(Operations.Operation(code = .arithmetic, kind = kind, op = .divide), [q], [x, y])
+    let rest = s.word(.subtract, kind, x, s.word(.multiply, kind, q, y))
+    return Quotient(quotient = Pair(low = q), rest = Pair(low = rest))
+  }
+  let q = s.new(kind)
+  let rest = s.new(kind)
+  if x == number(1) and by.low > 0 {
+    // 1 / y is 1 for a y of 1 and leaves 1 for all others.
+    s.add(Operations.Operation(code = .compare, kind = kind, op = .equal), [q], [y, x])
+    s.add(Operations.Operation(code = .compare, kind = kind, op = .unequal), [rest], [y, x])
+  } else {
+    s.add(Operations.Operation(code = .divide, kind = kind), [q, rest], [x, y])
+  }
+  return Quotient(quotient = Pair(low = q), rest = Pair(low = rest))
+}
+
+positional fn wide_quotient(
+  s: &Work,
+  kind: Kinds.Kind,
+  x: Pair,
+  y: Pair,
+  of: Ranges.Range,
+  by: Ranges.Range,
+) -> Quotient {
+  let signed = has_sign(kind)
+  if signed
+      and is_signed_word(of)
+      and is_signed_word(by)
+      and (of.low > -signed_most - 1 or by.low > -1 or by.high < -1) {
+    let one = s.quotient(.i64, x.low, y.low, of, by)
+    let q = one.quotient.low
+    let r = one.rest.low
+    let positive = Ranges.result(.divide, of, by).low >= 0
+    return Quotient(
+      quotient = if positive then Pair(low = q) else s.extended(q),
+      rest = if of.low >= 0 then Pair(low = r) else s.extended(r),
+    )
+  }
+  let most = size_of(of)
+  let size = s.size_pair(x, of)
+  let turned = if of.low >= 0 then no_operand else s.sign(x.high)
+  if by.low == by.high and by.low != 0 {
+    let c = sat(abs(by.low))
+    let plain = s.by_constant(size, most, c)
+    let sign = if by.low < 0 then s.word(.bits_xor, .u64, number(greatest(u64)), turned) else turned
+    let q = s.turned(plain, sign, most / max(c, 1), false)
+    if c <= (if signed then signed_most else word_most) {
+      // What is left fits a word, so that the low words are enough.
+      let low = s.word(.subtract, .u64, x.low, s.word(.multiply, .u64, q.low, signed_number(by.low)))
+      return Quotient(quotient = q, rest = if of.low >= 0 then Pair(low = low) else s.extended(low))
+    }
+    let whole = s.arithmetic(.multiply, .wrap, kind, q, pair_of_number(by.low))
+    return Quotient(quotient = q, rest = s.arithmetic(.subtract, .wrap, kind, x, whole))
+  }
+  let d = s.size_pair(y, by)
+  let other = if by.low >= 0 then no_operand else s.sign(y.high)
+  let least = if by.low > 0 then by.low else if by.high < 0 then sat(0 - by.high) else 1
+  var q = Pair()
+  var r = Pair()
+  if size_of(by) > word_most {
+    let first = s.routine("wide divide", [size.low, size.high, d.low, d.high], [place(0), place(2), place(8), place(9)])
+    q = Pair(low = register(first), high = register(wrap(first + 1)))
+    r = Pair(low = register(wrap(first + 2)), high = register(wrap(first + 3)))
+  } else if most <= word_most {
+    let one = s.quotient(.u64, size.low, d.low, Ranges.Range(high = word_most), Ranges.Range(high = word_most))
+    q = one.quotient
+    r = one.rest
+  } else {
+    let fits = most / max(least, 1) <= word_most
+    let low = s.new(.u64)
+    let rest = s.new(.u64)
+    let high = s.new(.u64)
+    let row = Operations.Operation(code = .divide, kind = .u64, mode = if fits then .proved else .wrap)
+    s.add(row, [low, rest, high], [size.low, size.high, d.low])
+    q = Pair(low = low, high = if fits then no_operand else high)
+    r = Pair(low = rest)
+  }
+  let sign = s.word(.bits_xor, .u64, turned, other)
+  let quotient = s.turned(q, sign, most / max(least, 1), false)
+  return Quotient(quotient = quotient, rest = s.turned(r, turned, min(most, sat(size_of(by) - 1)), false))
+}
+
+// [x] without its sign.
+positional fn size_pair(s: &Work, x: Pair, of: Ranges.Range) -> Pair {
+  if of.low >= 0 { return if of.high <= word_most then Pair(low = x.low) else x }
+  return s.turned(x, s.sign(x.high), size_of(of), true)
+}
+
+// Turns the sign of [x], which is at most [most], where [sign] is all ones: (x ^ sign) - sign. That takes the sign away
+// where [sizes] says so, and puts it on otherwise.
+positional fn turned(s: &Work, x: Pair, sign: Operations.Operand, most: i256, sizes: bool) -> Pair {
+  if is_zero(sign) { return x }
+  let low = s.word(.bits_xor, .u64, x.low, sign)
+  if most <= (if sizes then word_most else signed_most) {
+    let one = s.word(.subtract, .u64, low, sign)
+    return if sizes then Pair(low = one) else s.turned_pair(s.extended(one), x)
+  }
+  let flipped = Pair(low = low, high = s.word(.bits_xor, .u64, x.high, sign))
+  let made = s.arithmetic(.subtract, .wrap, .i128, flipped, Pair(low = sign, high = sign))
+  return if sizes then made else s.turned_pair(made, x)
+}
+
+positional fn is_power(c: u256) -> bool { return c != 0 and c & (c - 1) == 0 }
+
+positional fn width_of(c: u256) -> u32 in 0..=256 { return 256 - lzcnt(c) }
+
+// `2^bits / c`, rounded up, for a [c] that is no power of two.
+positional fn inverse(bits: u32 in 128..=256, c: u256) -> u256 {
+  return wrap((greatest(u256) >> min(256 - bits, 255)) / max(c, 1) + 1)
+}
+
+// `x`, which is at most `most`, divided by [divisor], rounded down. With `m` as `2^(128 + n) / c` rounded up, the high
+// part of `x * m` is that if `(m * c - 2^(128 + n)) * most < 2^(128 + n)` (Granlund and Montgomery, Division by
+// Invariant Integers using Multiplication, 1994).
+positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256) -> Pair {
+  var x = given
+  var most: u256 = max(given_most, 0)
+  var c: u256 = max(divisor, 1)
+  for _ in 0..256 {
+    if c > most { return Pair() }
+    if is_power(c) { return s.right(x, sat(width_of(c) - 1)) }
+    if most <= greatest(u64) { return Pair(low = s.word(.divide, .u64, x.low, number(wrap(u64(c))))) }
+    for n in 0..128 {
+      let m = inverse(128 + n, c)
+      if m >> 128 != 0 { break }
+      let scale = 1u256 << (128 + n)
+      // What the multiplier is too much, times c: less than c, and so is its product with `most` below 2^256.
+      let over = wrap(wrap(m * c) - scale)
+      if over < 1u256 << 128 and wrap(over * most) < scale { return s.right(s.high_part(x, wrap(u128(m))), n) }
+    }
+    if c & 1 == 1 { break }
+    x = s.right(x, 1)
+    most = most >> 1
+    c = c >> 1
+  }
+  // The multiplier has 129 bits. Its top one stands for `x`, and the mean `(x - p) / 2 + p` has no carry to lose.
+  let bits = min(width_of(c), 128)
+  let p = s.high_part(x, wrap(u128(wrap(inverse(128 + bits, c) - (1u256 << 128)))))
+  let half = s.right(s.arithmetic(.subtract, .wrap, .u128, x, p), 1)
+  return s.right(s.arithmetic(.add, .wrap, .u128, half, p), sat(bits - 1))
+}
+
+positional fn right(s: &Work, x: Pair, n: u32) -> Pair {
+  if is_zero(x.high) {
+    return Pair(low = if n < 64 then s.word(.shift_right, .u64, x.low, number(n)) else no_operand)
+  }
+  return s.arithmetic(.shift_right, .proved, .u128, x, Pair(low = number(n)))
+}
+
+positional fn plus(s: &Work, x: Pair, y: Operations.Operand) -> Pair {
+  return s.arithmetic(.add, .wrap, .u128, x, Pair(low = y))
+}
+
+// The upper 128 bits of `x * m`.
+positional fn high_part(s: &Work, x: Pair, m: u128) -> Pair {
+  let by = pair_of(m)
+  let first = s.arithmetic(.multiply, .proved, .u128, Pair(low = x.low), Pair(low = by.high))
+  let lowest = s.arithmetic(.multiply, .proved, .u128, Pair(low = x.low), Pair(low = by.low))
+  let one = s.plus(first, lowest.high)
+  let two = s.plus(s.arithmetic(.multiply, .proved, .u128, Pair(low = x.high), Pair(low = by.low)), one.low)
+  let top = s.arithmetic(.multiply, .proved, .u128, Pair(low = x.high), Pair(low = by.high))
+  return s.plus(s.plus(top, one.high), two.high)
+}
+
+// ---- Symbols and addresses
+
+// The number of the symbol [name] of [sort], where [bytes] can be read.
+positional fn named(s: &Work, sort: Sort, name: [u8], bytes: u32) -> u32 {
+  let all = s.symbols.used()
+  for k in 0..length(all) { if all[k].sort == sort and all[k].name == name { return wrap(u32(k)) } }
+  let text: &[u8] = s.room.zeros(length(name))
+  Views.copy(to = &text, from = name)
+  return s.room.put(&s.symbols, Symbol(name = text, sort = sort, bytes = bytes))
+}
+
+positional fn of_symbol(symbol: u32, past: u32) -> Operations.Operand {
+  return Operations.Operand(value = Operations.symbol, number = (u64(symbol) << 32) | past)
+}
+
+positional fn moved_to(o: Operations.Operand, past: i64) -> Operations.Operand {
+  let low: u32 = wrap(u32(past))
+  return Operations.Operand(value = o.value, number = (o.number & ~0xFFFFFFFFu64) | low)
+}
+
+// [from] and [by] bytes, if that needs no register: within 1 MiB of a buffer or inside of a symbol.
+positional fn near(s: &Work, from: Operations.Operand, by: i64) -> Operations.Operand? {
+  let past = sat(from.past() + by)
+  if from.value == Operations.buffer {
+    return if past >= -(1 << 20) and past <= 1 << 20 then moved_to(from, past) else none
+  }
+  if from.value != Operations.symbol { return none }
+  let bytes = (s.symbols.get(from.named()) else Symbol(name = "", sort = .function, bytes = 0)).bytes
+  return if past >= 0 and past < bytes then moved_to(from, past) else none
+}
+
+positional fn address_at(s: &Work, value: u32) -> Address {
+  let note = s.note(value)
+  if note.address != 0 { return s.addresses.get(note.address - 1) else Address() }
+  return Address(from = s.one(value))
+}
+
+// Has [value] be the address [p]: in the operations that reach memory there, if no others read it, or in a register.
+positional fn reach(s: &Work, value: u32, p: Address) {
+  // The other way through the end of a loop may have left one.
+  if let note = &s.notes[value] { note.address = 0 }
+  if not p.indexed {
+    if let near = s.near(p.from, p.past) {
+      s.set(value, [near])
+      return
+    }
+  }
+  if s.note(value).uses == s.note(value).reached {
+    let at = s.room.put(&s.addresses, p)
+    if let note = &s.notes[value] { note.address = wrap(at + 1) }
+    return
+  }
+  s.define(value)
+  s.memory(Operations.Operation(code = .address), [s.one(value)], p, 0, [])
+}
+
+const least_disp: i64 = -(1 << 31)
+const most_disp: i64 = (1 << 31) - 1
+
+// Adds an operation whose first operand is the memory at an address and [more] bytes, with [others] between that and the
+// registers of its address.
+positional fn memory(
+  s: &Work,
+  row: Operations.Operation,
+  defines: [Operations.Operand],
+  given: Address,
+  more: i64,
+  others: [Operations.Operand],
+) {
+  var p = given
+  var past: i64 = sat(given.past + more)
+  if p.indexed and is_number(p.index) {
+    let index: i64 = wrap(i64(p.index.number))
+    let whole = i128(index) * p.scale + past
+    if whole >= least_disp and whole <= most_disp and index >= least_disp and index <= most_disp {
+      p.indexed = false
+      past = whole
+    }
+  }
+  let far = (p.from.value == Operations.symbol and not p.indexed)
+      or (p.from.value == Operations.buffer and (past < -(1 << 30) or past > 1 << 30))
+  if far and s.near(p.from, past) == none {
+    // In a register the offset does not overflow, and no two distances meet in one place.
+    let at = s.new(.ptr)
+    s.add(Operations.Operation(code = .address), [at], [memory_operand(1, 255, 1, 0, false), p.from])
+    p.from = at
+  }
+  if let near = s.near(p.from, past) {
+    p.from = near
+    past = 0
+  } else if past < least_disp or past > most_disp {
+    // The later words of a value can lie past what an offset holds.
+    let last = clamp(past, least_disp, most_disp)
+    let at = s.new(.ptr)
+    let uses = stack([
+      memory_operand(1, if p.indexed then 2 else 255, p.scale, wrap(i32(past - last)), p.lookup),
+      p.from,
+      p.index
+    ])
+    s.add(Operations.Operation(code = .address), [at], uses[0..if p.indexed then 3 else 2])
+    p = Address(from = at)
+    past = last
+  }
+  let from: u8 = wrap(u8(1 + length(others)))
+  let uses = stack(Lists.List(Operations.Operand))
+  s.room.push(
+    &uses,
+    memory_operand(from, if p.indexed then wrap(from + 1) else 255, p.scale, wrap(i32(past)), p.lookup),
+  )
+  s.room.push_all(&uses, others)
+  s.room.push(&uses, p.from)
+  if p.indexed { s.room.push(&uses, p.index) }
+  s.add(row, defines, uses.used())
+}
+
+positional fn memory_operand(from: u8, index: u8, scale: u8, past: i32, lookup: bool) -> Operations.Operand {
+  let low: u32 = wrap(u32(past))
+  return Operations.Operand(
+    value = if lookup then Operations.lookup else Operations.memory,
+    number = low | (u64(scale) << 32) | (u64(from) << 40) | (u64(index) << 48),
+  )
+}
+
+// ---- Vectors
+
+positional fn pack(
+  s: &Work,
+  kind: Kinds.Kind,
+  vector: Operations.Vector,
+  number: i32,
+  uses: [Operations.Operand],
+) -> Operations.Operand {
+  let to = s.new_vector(kind)
+  s.add(Operations.Operation(number = number, code = .packed, kind = kind, vector = vector), [to], uses)
+  return to
+}
+
+positional fn lane_of(s: &Work, kind: Kinds.Kind, vector: Operations.Operand, lane: u32) -> Operations.Operand {
+  let to = s.new(kind)
+  // What CPUID gave is read before it is known whether the processor has SSE4.1.
+  let early = lane != 0 and s.known_of(vector).processor
+  let row = Operations.Operation(
+    number = wrap(i32(lane)),
+    code = .packed,
+    kind = kind,
+    vector = if early then .processor_lane else .lane,
+  )
+  s.add(row, [to], [vector])
+  return to
+}
+
+// [value] as a vector of [lanes] lanes that go by [kind].
+positional fn whole(s: &Work, value: u32, kind: Kinds.Kind, lanes: u8) -> Operations.Operand {
+  if is_packed(s.type_of(value)) { return s.one(value) }
+  let scalar = s.one(value)
+  if is_number(scalar) {
+    let all = stack([u64; 32])
+    for k in 0..32 { all[k] = scalar.number }
+    return s.vector_constant(kind, all[0..min(lanes, 32)])
+  }
+  for back in 1..=s.spread.count {
+    let one = s.spread.get(s.spread.count - back) else { break }
+    if one.kind == kind and one.scalar == scalar { return one.whole }
+  }
+  let made = s.pack(kind, .broadcast, 0, [scalar])
+  s.room.push(&s.spread, Spread(kind = kind, scalar = scalar, whole = made))
+  return made
+}
+
+const digits: [u8] = "0123456789abcdef"
+
+// A vector of the constant [lanes]. One that is not zero lies in memory, and is read once, in a loop before the outermost
+// one.
+positional fn vector_constant(s: &Work, kind: Kinds.Kind, lanes: [u64]) -> Operations.Operand {
+  let bytes = clamp(kind.bytes(), 1, 8)
+  let mask: u64 = greatest(u64) >> (64 - 8 * bytes)
+  if all(for l in lanes { l & mask == 0 }) { return s.pack(kind, .constant, 0, []) }
+  // The type and the lanes, which are the name of no table.
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 700])
+  w.write(Kinds.name(of = kind))
+  w.write("x")
+  w.write_u64(length(lanes))
+  w.write("(")
+  let data: &[u8] = s.room.zeros(length(lanes) * bytes)
+  for k in 0..length(lanes) {
+    if k > 0 { w.write(", ") }
+    w.write("0x")
+    for d: u32 in 0..2 * bytes {
+      let digit = (lanes[k] >> (4 * min(sat(2 * bytes - 1 - d), 15))) & 15
+      w.write(digits[digit..digit + 1])
+    }
+    for d: u32 in 0..bytes {
+      let place = k * bytes + d
+      if place < length(data) { data[place] = u8((lanes[k] >> (8 * d)) & 0xFF) }
+    }
+  }
+  w.write(")")
+  let before = s.symbols.count
+  let symbol = s.named(.table, w.written() else "", wrap(u32(length(data))))
+  if symbol == before { s.room.push(&s.pooled, Pooled(symbol = symbol, bytes = data)) }
+  let from = of_symbol(symbol, 0)
+  let known = if s.preheader != 0 then s.constants.used() else s.spread.used()
+  for back in 1..=length(known) {
+    let one = known[length(known) - back]
+    if one.scalar == from and (s.preheader != 0 or one.kind == kind) { return one.whole }
+  }
+  let made = s.new_vector(kind)
+  let row = Operations.Operation(code = .packed, kind = kind, vector = .constant)
+  s.memory(row, [made], Address(from = from, lookup = true), 0, [])
+  let spread = Spread(kind = kind, scalar = from, whole = made)
+  if s.preheader == 0 {
+    s.room.push(&s.spread, spread)
+    return made
+  }
+  s.room.push(&s.constants, spread)
+  let moved = s.operations.pop() else { return made }
+  s.room.push(&s.early, Early(marker = sat(s.preheader - 1), operation = moved))
+  return made
+}
+
+// The form of [op] for vectors, for lanes that go by [kind].
+positional fn vector_form(kind: Kinds.Kind, op: Pir.Op, mode: Pir.Mode) -> Operations.Vector? {
+  if op == .add { return if mode == .saturate then .add_held else .add }
+  if op == .subtract { return if mode == .saturate then .subtract_held else .subtract }
+  if op == .multiply { return if kind == .u64 or kind == .u8 or mode == .saturate then none else .multiply }
+  if op == .bits_and { return .bits_and }
+  if op == .bits_or { return .bits_or }
+  if op == .bits_xor { return .bits_xor }
+  if op == .least { return .least }
+  if op == .greatest { return .greatest }
+  if op == .shift_left { return .shift_left }
+  if op == .shift_right { return .shift_right }
+  return none
+}
+
+// Works out four lanes of [value] with [row], each for its lane of [x] and [y], and packs them.
+positional fn by_lane(
+  s: &Work,
+  value: u32,
+  row: Operations.Operation,
+  x: [Operations.Operand],
+  y: [Operations.Operand],
+) {
+  let made = stack(Lists.List(Operations.Operand))
+  for k in 0..4 {
+    let to = s.new(row.kind)
+    let a = x[if length(x) == 1 then 0 else k] else no_operand
+    let b = y[if length(y) == 1 then 0 else k] else no_operand
+    if length(y) == 0 { s.add(row, [to], [a]) } else { s.add(row, [to], [a, b]) }
+    s.room.push(&made, to)
+  }
+  let to = s.pack(s.kind_of(value), .build, 0, made.used())
+  s.set(value, [to])
+}
+
+positional fn scalars(s: &Work, value: u32) -> [Operations.Operand] {
+  let all = stack(Lists.List(Operations.Operand))
+  s.list_scalars(value, &all)
+  return all.used()
+}
+
+// Chooses for a step that works on vectors in one register each. Returns `false` for any other.
+positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
+  let op = step.op
+  let value = result(step)
+  let type = s.type_of(value)
+  let kind = held(type)
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  let c = s.read_at(step, 2)
+  let from = s.type_of(a)
+  let packed = value != nowhere and is_packed(type)
+  if op.is_binary() {
+    if s.note(value).unmade { return true }
+    if not packed { return false }
+    let shift = op == .shift_left or op == .shift_right
+    let steady = s.type_of(b).lanes == 1 and is_number(s.one(b))
+    if s.is_halves(step) {
+      let left = s.whole(s.low_half(a), .u64, 4)
+      s.set(value, [s.pack(.u64, .multiply, 0, [left, s.whole(s.low_half(b), .u64, 4)])])
+      return true
+    }
+    let form: Operations.Vector? = vector_form(kind, op, step.mode)
+    // Four lanes hold no sum to the ends of their type.
+    let held_sum = step.mode == .saturate and (kind == .u32 or kind == .u64)
+    let works = form != none and not held_sum and (steady or not shift)
+    let vector = form else .constant
+    if works {
+      let left = s.whole(a, kind, type.lanes)
+      if shift {
+        s.set(value, [s.pack(kind, vector, wrap(i32(s.one(b).number)), [left])])
+      } else {
+        s.set(value, [s.pack(kind, vector, 0, [left, s.whole(b, kind, type.lanes)])])
+      }
+      return true
+    }
+    if op == .divide or op == .remainder {
+      let lanes = Pir.rows(of = s.lanes.items, span = s.divide(step)) else []
+      s.set(value, [s.pack(kind, .build, 0, lanes)])
+      return true
+    }
+    s.by_lane(
+      value,
+      Operations.Operation(code = .arithmetic, kind = type.kind, op = op, mode = step.mode),
+      s.scalars(a),
+      s.scalars(b),
+    )
+    return true
+  }
+  if op == .constant {
+    if not packed { return false }
+    let all = stack([u64; 32])
+    let count = min(step.extra.count, 32)
+    for k in 0..count { all[k] = wrap(u64(s.b.numbers[u64(step.extra.at) + k] else 0)) }
+    s.set(value, [s.vector_constant(kind, all[0..count])])
+    return true
+  }
+  if op == .lanes_equal {
+    s.set(value, [s.pack(held(from), .matches, 0, [s.one(a), s.one(b)])])
+    return true
+  }
+  if op == .lanes_blend {
+    s.set(value, [s.pack(kind, .blend, 0, [s.one(a), s.one(b), s.one(c)])])
+    return true
+  }
+  if op == .lanes_sum or op == .lanes_bits or op == .lanes_least {
+    let to = if op == .lanes_sum then s.new_vector(.u64) else s.new(type.kind)
+    let how: Operations.Vector = if op == .lanes_sum then .sums else if op == .lanes_bits then .bits else .least_lane
+    s.add(Operations.Operation(code = .packed, kind = held(from), vector = how), [to], [s.one(a)])
+    s.set(value, [to])
+    return true
+  }
+  if op == .table {
+    let first = s.whole(a, kind, type.lanes)
+    let second = s.whole(b, kind, type.lanes)
+    s.set(value, [s.pack(kind, .table, wrap(i32(step.number)), [first, second, s.whole(c, kind, type.lanes)])])
+    return true
+  }
+  if op.within(.negate, .direction) and op != .direction and is_packed(from) {
+    if op == .complement {
+      s.set(value, [s.pack(held(from), .complement, 0, [s.one(a)])])
+    } else if from.kind == .u64 {
+      s.by_lane(value, Operations.Operation(code = .unary, kind = .u64, op = op), s.scalars(a), [])
+    } else if op == .swap_bytes {
+      let order = s.vector_constant(.u32, [0x00010203, 0x04050607, 0x08090A0B, 0x0C0D0E0F])
+      s.set(value, [s.pack(.u32, .swap_bytes, 0, [s.one(a), order])])
+    } else {
+      s.by_lane(value, Operations.Operation(code = .unary, kind = from.kind, op = op), s.scalars(a), [])
+    }
+    return true
+  }
+  if op == .select and packed {
+    s.set(value, [s.pack(kind, .select, 0, [s.one(a), s.one(b), s.one(c)])])
+    return true
+  }
+  if op == .clamp and packed {
+    if kind == .u64 {
+      s.by_lane(
+        value,
+        Operations.Operation(code = .arithmetic, kind = .u64, op = .greatest),
+        s.scalars(a),
+        s.scalars(b),
+      )
+      let raised = s.scalars(value)
+      s.by_lane(value, Operations.Operation(code = .arithmetic, kind = .u64, op = .least), raised, s.scalars(c))
+    } else {
+      let raised = s.pack(kind, .greatest, 0, [s.whole(a, kind, type.lanes), s.whole(b, kind, type.lanes)])
+      s.set(value, [s.pack(kind, .least, 0, [raised, s.whole(c, kind, type.lanes)])])
+    }
+    return true
+  }
+  if op.within(.convert, .raw) and (packed or is_packed(from)) {
+    s.convert_lanes(step, packed)
+    return true
+  }
+  if op == .vector and packed and not s.note(value).loose {
+    if let how = s.shuffle_of(step) {
+      if how.vector == .shuffle and how.number == 0xE4 {
+        s.set(value, [s.one(how.a)])
+      } else if how.b == nowhere {
+        s.set(value, [s.pack(kind, how.vector, how.number, [s.one(how.a)])])
+      } else {
+        s.set(value, [s.pack(kind, how.vector, how.number, [s.one(how.a), s.one(how.b)])])
+      }
+      return true
+    }
+    let lanes = stack(Lists.List(Operations.Operand))
+    for v in s.reads(step) { s.list_scalars(v, &lanes) }
+    s.set(value, [s.pack(kind, .build, 0, lanes.used())])
+    return true
+  }
+  if op == .extract and is_packed(from) and not s.note(a).loose {
+    let note = s.note(value)
+    if note.shuffled < note.uses { s.set(value, [s.lane_of(from.kind, s.one(a), wrap(u32(step.number)))]) }
+    return true
+  }
+  if op == .insert and is_packed(from) {
+    if from.kind == .u64 {
+      let lanes = stack(Lists.List(Operations.Operand))
+      s.list_scalars(a, &lanes)
+      let _ = lanes.set(index = wrap(u32(step.number)), item = s.one(b))
+      s.set(value, [s.pack(.u64, .build, 0, lanes.used())])
+    } else {
+      s.set(value, [s.pack(.u32, .insert, wrap(i32(step.number)), [s.one(a), s.one(b)])])
+    }
+    return true
+  }
+  if op == .load and packed {
+    s.define(value)
+    let row = Operations.Operation(code = .packed, kind = kind, vector = .load)
+    s.memory(row, [s.one(value)], s.address_at(a), step.number, [])
+    return true
+  }
+  if op == .store and is_packed(from) {
+    let row = Operations.Operation(code = .packed, kind = held(from), vector = .store)
+    s.memory(row, [], s.address_at(b), step.number, [s.one(a)])
+    return true
+  }
+  if op.within(.sha_rounds, .sha_second) {
+    let how: Operations.Vector = if op == .sha_rounds then .sha_rounds
+        else if op == .sha_first then .sha_first
+        else .sha_second
+    let all = stack([s.one(a), s.one(b), s.one(c)])
+    s.set(value, [s.pack(.u32, how, 0, all[0..min(step.operands.count, 3)])])
+    return true
+  }
+  if op == .processor {
+    let made = s.pack(.u32, .processor, 0, [s.one(a), s.one(b)])
+    if let known = &s.known.items[wrap(u32(made.value))] { known.processor = true }
+    s.set(value, [made])
+    return true
+  }
+  return false
+}
+
+// Converts four lanes, of which one side lies in one register.
+positional fn convert_lanes(s: &Work, step: Pir.Step, packed: bool) {
+  let value = result(step)
+  let to = s.kind_of(value)
+  let a = s.read_at(step, 0)
+  let from = s.kind_of(a)
+  let x = s.scalars(a)
+  let lanes = stack(Lists.List(Operations.Operand))
+  // Every whole number is held in 64 bits, and a vector takes the low bits of each lane.
+  let same = (step.op == .convert and from.is_integer() and to.is_integer())
+      or (packed
+          and to == .u32
+          and (step.op == .wrap or step.op == .raw)
+          and from.is_integer()
+          and not is_wide(from)
+          and from.bytes() >= 4)
+  for k in 0..4 {
+    let one = x[k] else no_operand
+    if is_wide(from) or is_wide(to) {
+      let given = if is_wide(from) then s.pair(a, k) else Pair(low = one)
+      let made = s.convert_pair(step.op, from, to, given, Ranges.Range(low = least(i256), high = greatest(i256)))
+      s.room.push(&lanes, made.low)
+      if is_wide(to) { s.room.push(&lanes, made.high) }
+    } else if same {
+      s.room.push(&lanes, one)
+    } else {
+      s.room.push(&lanes, s.converted(step.op, from, to, one))
+    }
+  }
+  if packed { s.set(value, [s.pack(to, .build, 0, lanes.used())]) } else { s.set(value, lanes.used()) }
+}
+
+// ---- Conditions
+
+// The comparison that holds for operands the other way round.
+positional fn mirrored(op: Pir.Op) -> Pir.Op {
+  if op == .less { return .greater }
+  if op == .at_most { return .at_least }
+  if op == .greater { return .less }
+  return if op == .at_least then .at_most else op
+}
+
+// The one that holds where this one does not.
+positional fn inverse_of(op: Pir.Op) -> Pir.Op {
+  if op == .equal { return .unequal }
+  if op == .unequal { return .equal }
+  if op == .less { return .at_least }
+  if op == .at_most { return .greater }
+  return if op == .greater then .at_most else .less
+}
+
+// The kind to compare two values by: without a sign if neither has one, which only asks for the carry.
+positional fn plain_kind(s: &Work, a: u32, b: u32) -> Kinds.Kind {
+  let kind = s.kind_of(a)
+  if is_wide(kind) or kind == .float32 or not has_sign(kind) { return kind }
+  if s.limits(a).low < 0 or s.limits(b).low < 0 { return kind }
+  let bytes = kind.bytes()
+  return if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
+}
+
+// What the comparison [step] compares, with a constant last, and one of two words by one if that is enough.
+positional fn compared(s: &Work, step: Pir.Step) -> Compared {
+  let tested = s.note(result(step)).tested
+  if tested != nowhere { return Compared(a = s.one(tested), b = no_operand, op = step.op, kind = s.kind_of(tested)) }
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  let kind = s.kind_of(a)
+  if not is_wide(kind) {
+    let x = s.one(a)
+    let y = s.one(b)
+    if is_number(x) and kind != .float32 { return Compared(a = y, b = x, op = mirrored(step.op), kind = kind) }
+    return Compared(a = x, b = y, op = step.op, kind = kind)
+  }
+  var x = s.pair(a, 0)
+  var y = s.pair(b, 0)
+  let p = s.limits(a)
+  let q = s.limits(b)
+  let plain = is_unsigned_word(p) and is_unsigned_word(q)
+  if plain or (is_signed_word(p) and is_signed_word(q)) {
+    let by: Kinds.Kind = if plain then .u64 else .i64
+    if is_number(x.low) { return Compared(a = y.low, b = x.low, op = mirrored(step.op), kind = by) }
+    return Compared(a = x.low, b = y.low, op = step.op, kind = by)
+  }
+  var op = step.op
+  if is_number(x.low) and is_number(x.high) {
+    let was = x
+    x = y
+    y = was
+    op = mirrored(op)
+  }
+  if op != .equal and op != .unequal and is_number(y.low) and is_number(y.high) {
+    let last = if has_sign(kind) then greatest(u64) >> 1 else greatest(u64)
+    if (op == .greater or op == .at_most) and not (y.low.number == greatest(u64) and y.high.number == last) {
+      y = pair_of(wrap(((u128(y.high.number) << 64) | y.low.number) + 1))
+      op = if op == .greater then .at_least else .less
+    }
+    if y.low.number == 0 and (op == .less or op == .at_least) {
+      return Compared(a = x.high, b = y.high, op = op, kind = if has_sign(kind) then .i64 else .u64)
+    }
+  }
+  return Compared(a = x.low, b = x.high, c = y.low, d = y.high, wide = true, op = op, kind = kind)
+}
+
+positional fn part_of(share: u32, when: bool) -> u32 {
+  if share == Operations.unknown or when { return share }
+  return sat(Operations.always - share)
+}
+
+// Goes to [label] where [condition] is [when]. [share] is how often it holds. Data decides where [guessed].
+positional fn branch(
+  s: &Work,
+  condition: u32,
+  when: bool,
+  label: u32,
+  guessed: bool,
+  share: u32,
+) depth deepest bound most_calls {
+  let held = s.note(condition).held
+  let step = s.step_of(held)
+  let traits: Operations.Trait = if guessed then .guessed else .none
+  if held == nowhere {
+    let row = Operations.Operation(
+      number = wrap(i32(label)),
+      share = part_of(share, when),
+      traits = traits,
+      code = .jump_unless,
+      kind = .bool,
+      op = if when then .equal else .unequal,
+    )
+    s.add(row, [], [s.one(condition), no_operand])
+    return
+  }
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  if step.op == .complement {
+    s.branch(a, not when, label, guessed, part_of(share, false))
+    return
+  }
+  if step.op == .bits_and or step.op == .bits_or {
+    let taken = part_of(share, when)
+    if (step.op == .bits_or) == when {
+      // Where it is never gone, neither operand has it go.
+      let each = if taken == 0 then (if when then 0u32 else Operations.always) else Operations.unknown
+      s.branch(a, when, label, false, each)
+      s.branch(b, when, label, guessed, each)
+      return
+    }
+    let past = s.label()
+    let each = if taken == Operations.always then (if when then Operations.always else 0u32) else Operations.unknown
+    s.branch(a, not when, past, false, each)
+    s.branch(b, when, label, guessed, each)
+    s.mark(past, false)
+    return
+  }
+  if when and s.kind_of(a) == .float32 {
+    // With no number on one side neither of two opposite comparisons holds. So the one that was written stays.
+    let past = s.label()
+    s.branch(condition, false, past, guessed, Operations.unknown)
+    s.jump(label)
+    s.mark(past, false)
+    return
+  }
+  let asked = s.compared(step)
+  let row = Operations.Operation(
+    number = wrap(i32(label)),
+    share = part_of(share, when),
+    traits = traits,
+    code = .jump_unless,
+    kind = asked.kind,
+    op = if when then inverse_of(asked.op) else asked.op,
+  )
+  if asked.wide { s.add(row, [], [asked.a, asked.b, asked.c, asked.d]) } else { s.add(row, [], [asked.a, asked.b]) }
+}
+
+// Whether [condition] holds, if constants decide it.
+positional fn decided(s: &Work, condition: u32) -> Truth depth deepest bound most_calls {
+  let held = s.note(condition).held
+  if held == nowhere {
+    let bit = s.one(condition)
+    return if not is_number(bit) then .unknown else if bit.number != 0 then .yes else .no
+  }
+  let step = s.step_of(held)
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  if step.op == .complement {
+    let truth = s.decided(a)
+    return if truth == .unknown then .unknown else if truth == .yes then .no else .yes
+  }
+  if step.op == .bits_and or step.op == .bits_or {
+    let first = s.decided(a)
+    let second = s.decided(b)
+    let decisive: Truth = if step.op == .bits_or then .yes else .no
+    if first == decisive or second == decisive { return decisive }
+    return if first == .unknown or second == .unknown then .unknown else first
+  }
+  let x = s.one(a)
+  let y = s.one(b)
+  let kind = s.kind_of(a)
+  if s.note(condition).tested != nowhere or kind == .float32 or is_wide(kind) or not is_number(x) or not is_number(y) {
+    return .unknown
+  }
+  let p: i64 = wrap(i64(x.number))
+  let q: i64 = wrap(i64(y.number))
+  let less = if has_sign(kind) then p < q else x.number < y.number
+  let same = x.number == y.number
+  let truth = if step.op == .equal then same
+      else if step.op == .unequal then not same
+      else if step.op == .less then less
+      else if step.op == .at_most then less or same
+      else if step.op == .greater then not (less or same)
+      else not less
+  return if truth then .yes else .no
+}
+
+// For a positive r the rounded root of n is less than r exactly if n is less than (r - 1/2)^2, which is n <= r(r - 1).
+// Holding the root to the most that its type has keeps that true.
+positional fn root_comparison(s: &Work, step: Pir.Step) -> bool {
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  let first = s.note(a).root != nowhere
+  let n = if first then s.note(a).root else s.note(b).root
+  if n == nowhere { return false }
+  let op = if first then step.op else mirrored(step.op)
+  let radius = if first then b else a
+  if op != .less and op != .at_least { return false }
+  let below = op == .less
+  let r = s.one(radius)
+  var edge = Pair()
+  if is_number(r) {
+    if wrap(i64(r.number)) <= 0 {
+      s.set(result(step), [number(if below then 0 else 1)])
+      return true
+    }
+    edge = pair_of(mul_wide(r.number, wrap(r.number - 1)))
+  } else {
+    edge = s.product(.u64, r, s.word(.subtract, .i64, r, number(1)))
+  }
+  let of = s.pair(n, 0)
+  let test = s.new(.bool)
+  let row = Operations.Operation(code = .compare, kind = .u128, op = if below then .at_most else .greater)
+  s.add(row, [test], [of.low, of.high, edge.low, edge.high])
+  if s.range_of(radius).low > 0 {
+    s.set(result(step), [test])
+    return true
+  }
+  let sign = s.new(.bool)
+  s.add(
+    Operations.Operation(code = .compare, kind = .i64, op = if below then .greater else .at_most),
+    [sign],
+    [r, no_operand],
+  )
+  s.set(result(step), [s.word(if below then .bits_and else .bits_or, .bool, test, sign)])
+  return true
+}
+
+// ---- Calls
+
+// The kind that stands for a lane in a call ([Pir.Type] has the kinds that no call takes too).
+positional fn call_kind(s: &Work, kind: Kinds.Kind) -> Kinds.Kind {
+  if is_wide(kind) { return .u64 }
+  if kind == .fixed64 or kind == .unit64 { return .i64 }
+  if kind == .fixed32 { return .i32 }
+  if kind == .snorm16 { return .i16 }
+  if kind == .float16 or kind == .open or kind == .none { s.fault = .kind }
+  return kind
+}
+
+positional fn list_kinds(s: &Work, type: Pir.Type, to: &Lists.List(Kinds.Kind)) {
+  let kind = s.call_kind(type.kind)
+  for _ in 0..type.lanes * parts(type.kind) { s.room.push(&to, kind) }
+}
+
+// Gives registers to values that come from outside, a vector lane by lane, and returns a list of these.
+positional fn arrive(s: &Work, first: u32, count: u32, to: &Lists.List(Operations.Operand)) {
+  for k in 0..count {
+    let value = wrap(first + k)
+    let type = s.type_of(value)
+    if not is_packed(type) {
+      s.define(value)
+      s.list_lanes(value, &to)
+      continue
+    }
+    let at = s.lanes.count
+    for _ in 0..4 {
+      let made = s.new(type.kind)
+      s.room.push(&s.lanes, made)
+      s.room.push(&to, made)
+    }
+    s.set_span(value, Pir.Span(at = at, count = 4))
+  }
+}
+
+// Packs the vectors among them.
+positional fn arrived(s: &Work, first: u32, count: u32) {
+  for k in 0..count {
+    let value = wrap(first + k)
+    let type = s.type_of(value)
+    if not is_packed(type) or s.note(value).loose { continue }
+    let lanes = Pir.rows(of = s.lanes.items, span = s.note(value).lanes) else []
+    s.set(value, [s.pack(type.kind, .build, 0, lanes)])
+  }
+}
+
+positional fn parameters(s: &Work) {
+  let entry = s.b.regions[0] else { return }
+  let to = stack(Lists.List(Operations.Operand))
+  let kinds = stack(Lists.List(Kinds.Kind))
+  for k in 0..entry.params.count { s.list_kinds(s.type_of(wrap(entry.params.at + k)), &kinds) }
+  s.arrive(entry.params.at, entry.params.count, &to)
+  if to.count != 0 {
+    let l = stack(Conventions.Locator)
+    let span = s.places_for(&l, kinds.used())
+    let call = s.room.put(&s.calls, Operations.Call(arguments = span))
+    if l.stacked != 0 { s.framed = true }
+    s.add(Operations.Operation(call = call, code = .parameters), to.used(), [])
+  }
+  s.arrived(entry.params.at, entry.params.count)
+}
+
+positional fn places_for(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Pir.Span {
+  let at = s.places.count
+  for kind in kinds { s.room.push(&s.places, l.take(.puck, kind)) }
+  return Pir.Span(at = at, count = wrap(s.places.count - at))
+}
+
+positional fn places_from(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Pir.Span {
+  l.begin_results()
+  let at = s.places.count
+  for kind in kinds { s.room.push(&s.places, l.give(kind)) }
+  return Pir.Span(at = at, count = wrap(s.places.count - at))
+}
+
+positional fn leave(s: &Work, step: Pir.Step) {
+  let entry = s.b.regions[0] else { return }
+  let takes = stack(Lists.List(Kinds.Kind))
+  let gives = stack(Lists.List(Kinds.Kind))
+  let uses = stack(Lists.List(Operations.Operand))
+  for k in 0..entry.params.count { s.list_kinds(s.type_of(wrap(entry.params.at + k)), &takes) }
+  for v in s.reads(step) {
+    s.list_kinds(s.type_of(v), &gives)
+    s.list_scalars(v, &uses)
+  }
+  let l = stack(Conventions.Locator)
+  for kind in takes.used() { let _ = l.take(.puck, kind) }
+  let before = l.stacked
+  let span = s.places_from(&l, gives.used())
+  if l.stacked != before { s.framed = true }
+  let call = s.room.put(&s.calls, Operations.Call(results = span))
+  s.add(Operations.Operation(call = call, code = .leave), [], uses.used())
+}
+
+// Writes the signature of a call by the kinds of its values, behind [prefix].
+positional fn signature(
+  s: &Work,
+  prefix: [u8],
+  convention: Pir.Convention,
+  takes: [Kinds.Kind],
+  gives: [Kinds.Kind],
+  variadic: bool,
+  w: &Texts.Writer,
+) {
+  let own = stack(Conventions.Signature(
+    convention = convention,
+    takes = takes,
+    gives = gives[0..min(length(gives), 1)],
+    variadic = variadic,
+  ))
+  w.to = s.room.zeros(64 + 9 * length(takes))
+  w.write(prefix)
+  Conventions.write(w = &w, s = &own, as_convention = convention)
+}
+
+// Calls with the operands of [step] from [from] on. [pointer] is what to call, if [target] says nothing.
+positional fn call_through(s: &Work, step: Pir.Step, from: u32, target: u32, through: bool, thunk: u32, pointer: u32) {
+  let takes = stack(Lists.List(Kinds.Kind))
+  let gives = stack(Lists.List(Kinds.Kind))
+  let uses = stack(Lists.List(Operations.Operand))
+  let to = stack(Lists.List(Operations.Operand))
+  for k in from..step.operands.count {
+    let value = s.read_at(step, k)
+    s.list_kinds(s.type_of(value), &takes)
+    s.list_scalars(value, &uses)
+  }
+  if pointer != nowhere { s.room.push(&uses, s.one(pointer)) }
+  for k in 0..step.results.count { s.list_kinds(s.type_of(wrap(step.results.at + k)), &gives) }
+  let l = stack(Conventions.Locator)
+  let arguments = s.places_for(&l, takes.used())
+  let results = s.places_from(&l, gives.used())
+  s.outgoing = max(s.outgoing, l.stacked)
+  s.arrive(step.results.at, step.results.count, &to)
+  let call = Operations.Call(
+    arguments = arguments,
+    results = results,
+    target = target,
+    thunk = thunk,
+    through = through,
+  )
+  s.call(to.used(), uses.used(), call)
+  s.arrived(step.results.at, step.results.count)
+}
+
+// The thunk from this language to functions of [convention] with these values.
+positional fn outbound(s: &Work, step: Pir.Step, from: u32, convention: Pir.Convention, variadic: bool) -> u32 {
+  let takes = stack(Lists.List(Kinds.Kind))
+  let gives = stack(Lists.List(Kinds.Kind))
+  for k in from..step.operands.count { s.list_kinds(s.type_of(s.read_at(step, k)), &takes) }
+  for k in 0..step.results.count { s.list_kinds(s.type_of(wrap(step.results.at + k)), &gives) }
+  let w = stack(Texts.Writer)
+  let own = if convention == .c and s.executable then s.platform else convention
+  let slot = convention == .c and not s.executable
+  s.signature(if slot then "" else "out ", own, takes.used(), gives.used(), variadic, &w)
+  return s.named(if slot then .import else .function, w.written() else "", 1)
+}
+
+positional fn call_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
+  let entry = s.names[step.symbol] else Entry()
+  let name = Pir.text(of = &m, symbol = step.symbol)
+  if entry.what != .external {
+    s.call_through(step, 0, s.named(.function, name, 1), false, nowhere, nowhere)
+    return
+  }
+  let e = m.externals.get(entry.row) else Pir.External()
+  if e.convention == .puck {
+    let target = s.named(if s.executable then .function else .import, name, 1)
+    s.call_through(step, 0, target, not s.executable, nowhere, nowhere)
+    return
+  }
+  // An import has the convention of a platform, whatever the image does.
+  let own = if e.convention == .c then s.platform else e.convention
+  let thunk = s.outbound(step, 0, own, e.variadic)
+  s.call_through(step, 0, s.named(.import, name, 1), true, thunk, nowhere)
+}
+
+positional fn call_pointer(s: &Work, step: Pir.Step) {
+  let pointer = s.read_at(step, 0)
+  let variadic = step.traits & .variadic == .variadic
+  if step.convention == .puck {
+    s.call_through(step, 1, nowhere, false, nowhere, pointer)
+    return
+  }
+  let thunk = s.outbound(step, 1, step.convention, variadic)
+  if step.convention == .c and not s.executable {
+    s.call_through(step, 1, thunk, true, nowhere, pointer)
+    return
+  }
+  s.call_through(step, 1, nowhere, false, thunk, pointer)
+}
+
+// Hands the turns of a loop to those who run them on several cores.
+positional fn split(s: &Work, m: &Pir.Module, step: Pir.Step) {
+  let body = Pir.text(of = &m, symbol = step.symbol)
+  let name: &[u8] = s.room.zeros(6 + length(body))
+  Views.copy(to = &name, from = "split ")
+  if let rest = &name[6..] { Views.copy(to = &rest, from = body) }
+  let l = stack(Conventions.Locator)
+  let arguments = s.places_for(&l, [.ptr, .u32, .u32, .u32, .ptr])
+  let results = s.places_from(&l, [.u32])
+  s.define(result(step))
+  let uses = stack([
+    s.one(s.read_at(step, 0)),
+    no_operand,
+    s.one(s.read_at(step, 1)),
+    number(wrap(u64(step.number))),
+    of_symbol(s.named(.function, body, 1), 0)
+  ])
+  let call = Operations.Call(
+    arguments = arguments,
+    results = results,
+    target = s.named(.import, name, 1),
+    through = true,
+  )
+  s.call([s.one(result(step))], uses, call)
+}
+
+// ---- Steps
+
+positional fn fits(s: &Work, step: Pir.Step) -> Operations.Fits {
+  let op = step.op
+  let kind = s.kind_of(result(step))
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  if not kind.is_fixed() { return .nothing }
+  if op == .divide { return if s.limits(b).low >= 0 then .positive else .nothing }
+  if op != .add and op != .subtract and op != .multiply { return .nothing }
+  let raw = Ranges.result(op, s.range_of(a), s.range_of(b))
+  let ends = range_of_type(Pir.single(kind = kind))
+  if op != .multiply { return if raw.low >= ends.low and raw.high <= ends.high then .result else .nothing }
+  // The greatest number is odd, so exactly half a step past it already rounds out of range.
+  let bits = Kinds.fraction(of = if s.kind_of(a) != s.kind_of(b) then .unit64 else kind)
+  let scale = 1i256 << bits
+  let fits = kind == .fixed64 and bits == 16 and raw.low >= -signed_most - 1 and raw.high <= signed_most - scale / 2
+  if fits { return .product }
+  let high = sat(sat(ends.high * scale) + sat(scale / 2 - 1))
+  let low = sat(sat(ends.low * scale) - sat(scale / 2 - (if ends.low % 2 == 0 then 0 else 1)))
+  return if raw.low >= low and raw.high <= high then .result else .nothing
+}
+
+positional fn small_root(n: i256) -> i256 {
+  var found: u64 = 0
+  for k in 0..16 {
+    let more = found | (1u64 << (15 - k))
+    if i256(more) * more <= n { found = more }
+  }
+  return found
+}
+
+positional fn select_constant(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let kind = s.kind_of(value)
+  let at = s.lanes.count
+  for k in 0..step.extra.count {
+    let bits = s.b.numbers[u64(step.extra.at) + k] else 0
+    if is_wide(kind) {
+      let pair = pair_of(bits)
+      s.room.push(&s.lanes, pair.low)
+      s.room.push(&s.lanes, pair.high)
+    } else {
+      s.room.push(
+        &s.lanes,
+        if kind.is_float() then number(wrap(u64(bits))) else signed_number(Evaluator.number(kind, bits)),
+      )
+    }
+  }
+  s.set_span(value, Pir.Span(at = at, count = wrap(s.lanes.count - at)))
+}
+
+// One operand of a step of which only the low bits are read.
+positional fn low_operand(s: &Work, value: u32, kind: Kinds.Kind) -> Operations.Operand {
+  let low = s.pair(value, 0).low
+  return if is_number(low) and kind == .u32 then number(low.number & 0xFFFFFFFF) else low
+}
+
+positional fn select_binary(s: &Work, step: Pir.Step) {
+  let op = step.op
+  let value = result(step)
+  let type = s.type_of(value)
+  let kind = type.kind
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  if (op == .divide or op == .remainder) and kind.is_integer() {
+    s.set_span(value, s.divide(step))
+    return
+  }
+  if is_wide(kind) {
+    if type.lanes == 1
+        and (op == .least or op == .greatest)
+        and is_unsigned_word(s.limits(a))
+        and is_unsigned_word(s.limits(b)) {
+      s.set(value, [s.word(op, .u64, s.one(a), s.one(b)), no_operand])
+      return
+    }
+    if type.lanes == 1 and kind == .i128 and (op == .add or op == .subtract) and is_signed_word(s.limits(value)) {
+      s.set_pair(value, s.extended(s.word(op, .i64, s.one(a), s.one(b))))
+      return
+    }
+    let note = s.note(value)
+    // The conversion that reads it does its work.
+    if note.cut != nowhere or note.low != nowhere { return }
+    let lanes = stack(Lists.List(Operations.Operand))
+    for k in 0..type.lanes {
+      let made = s.arithmetic(op, step.mode, kind, s.pair(a, k), s.pair(b, k))
+      s.room.push(&lanes, made.low)
+      s.room.push(&lanes, made.high)
+    }
+    s.set(value, lanes.used())
+    return
+  }
+  if s.note(value).low != nowhere { return }
+  s.define(value)
+  let mixed = kind == .fixed64 and s.kind_of(a) != s.kind_of(b) and (s.kind_of(a) == .unit64 or s.kind_of(b) == .unit64)
+  let row = Operations.Operation(
+    code = .arithmetic,
+    kind = if op == .least or op == .greatest then s.plain_kind(a, b) else kind,
+    from = if mixed then .unit64 else kind,
+    op = op,
+    mode = step.mode,
+    fits = s.fits(step),
+  )
+  for k in 0..type.lanes { s.add(row, [s.lane(value, k)], [s.lane(a, k), s.lane(b, k)]) }
+}
+
+positional fn select_unary(s: &Work, step: Pir.Step) {
+  let op = step.op
+  let value = result(step)
+  let type = s.type_of(value)
+  let a = s.read_at(step, 0)
+  let from = s.type_of(a)
+  if op == .direction {
+    let lanes = clamp(from.lanes, 2, 4)
+    let places = stack([place(7), place(6), place(8), place(9)])
+    let uses = stack(Lists.List(Operations.Operand))
+    s.list_lanes(a, &uses)
+    let first = s.routine_at(directions[lanes - 2], uses.used(), places[0..lanes], places[0..lanes])
+    let at = s.lanes.count
+    for k in 0..lanes { s.room.push(&s.lanes, register(wrap(first + k))) }
+    s.set_span(value, Pir.Span(at = at, count = lanes))
+    return
+  }
+  if op == .whole_root and from == Pir.single(kind = .u64) {
+    let high = s.limits(a).high
+    if high >= 0 and high <= greatest(u32) {
+      // Roots of less than 64 bits are done in 64 too. What is known of them saves a correction and an extension.
+      if let note = &s.notes[value] {
+        note.ranged = true
+        note.range = Ranges.Range(high = small_root(high))
+      }
+      s.define(value)
+      let row = Operations.Operation(
+        code = .unary,
+        kind = .u64,
+        from = if high <= greatest(u16) then .u16 else .u32,
+        op = op,
+      )
+      s.add(row, [s.one(value)], [s.one(a)])
+      return
+    }
+  }
+  if op == .root and from.kind == .u128 {
+    s.define(value)
+    let row = Operations.Operation(code = .unary, kind = .i64, from = .u128, op = op)
+    if s.range_of(a).high <= signed_most {
+      s.add(row, [s.one(value)], [s.one(a)])
+      return
+    }
+    let of = s.pair(a, 0)
+    s.add(row, [s.one(value)], [of.low, of.high])
+    return
+  }
+  if is_wide(type.kind) {
+    let lanes = stack(Lists.List(Operations.Operand))
+    for k in 0..type.lanes {
+      let made = s.unary_pair(op, s.pair(a, k))
+      s.room.push(&lanes, made.low)
+      s.room.push(&lanes, made.high)
+    }
+    s.set(value, lanes.used())
+    return
+  }
+  if op == .swap_bytes
+      and from.kind != .u16
+      and from.lanes == 1
+      and s.note(a).uses == 1
+      and s.last == a
+      and s.last_count == s.operations.count {
+    // Behind a load it is part of that.
+    if let load = &s.operations.items[wrap(s.operations.count - 1)] {
+      if load.code == .load {
+        s.define(value)
+        load.traits = load.traits | .swapped
+        if let to = &s.operands.items[load.first] { to = s.one(value) }
+        return
+      }
+    }
+  }
+  s.define(value)
+  for k in 0..type.lanes {
+    s.add(Operations.Operation(code = .unary, kind = type.kind, op = op), [s.lane(value, k)], [s.lane(a, k)])
+  }
+  s.last = value
+  s.last_count = if type.lanes == 1 then s.operations.count else nowhere
+}
+
+// The routines for the direction of two, three and four lanes.
+const directions: [[u8]] = ["wide direction2", "wide direction3", "wide direction4"]
+
+// [routine] with places for the operands too.
+positional fn routine_at(
+  s: &Work,
+  name: [u8],
+  args: [Operations.Operand],
+  takes: [Operations.Place],
+  gives: [Operations.Place],
+) -> u32 {
+  let first = s.shapes.count
+  let to = stack(Lists.List(Operations.Operand))
+  for _ in gives { s.room.push(&to, s.new(.u64)) }
+  let taken = s.room.put_all(&s.places, takes)
+  let given = s.room.put_all(&s.places, gives)
+  s.call(to.used(), args, Operations.Call(arguments = taken, results = given, target = s.named(.function, name, 1)))
+  return first
+}
+
+positional fn select_choice(s: &Work, step: Pir.Step) {
+  let value = result(step)
+
+  let condition = s.read_at(step, 0)
+  let a = s.read_at(step, 1)
+  let b = s.read_at(step, 2)
+  if s.is_bit(step) {
+    s.set_span(value, s.note(condition).lanes)
+    return
+  }
+  s.define(value)
+  let held = s.note(condition).held
+  var asked = Compared(a = s.one(condition), b = no_operand, op = .unequal, kind = .bool)
+  if held != nowhere {
+    let compares = s.step_of(held)
+    let first = s.read_at(compares, 0)
+    asked = s.compared(compares)
+    if asked.kind == s.kind_of(first) and not is_wide(asked.kind) and s.note(condition).tested == nowhere {
+      asked.kind = s.plain_kind(first, s.read_at(compares, 1))
+    }
+  }
+  let row = Operations.Operation(code = .select, kind = part(s.kind_of(value)), from = asked.kind, op = asked.op)
+  for k in 0..s.count_of(value) {
+    let to = s.lane(value, k)
+    let x = s.lane(a, k)
+    let y = s.lane(b, k)
+    if asked.wide {
+      s.add(row, [to], [asked.a, asked.b, asked.c, asked.d, x, y])
+    } else {
+      s.add(row, [to], [asked.a, asked.b, x, y])
+    }
+  }
+}
+
+positional fn select_clamp(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let type = s.type_of(value)
+  let x = s.read_at(step, 0)
+  let low = s.read_at(step, 1)
+  let high = s.read_at(step, 2)
+  if is_wide(type.kind) {
+    let lanes = stack(Lists.List(Operations.Operand))
+    for k in 0..type.lanes {
+      let raised = s.arithmetic(.greatest, .proved, type.kind, s.pair(x, k), s.pair(low, k))
+      let made = s.arithmetic(.least, .proved, type.kind, raised, s.pair(high, k))
+      s.room.push(&lanes, made.low)
+      s.room.push(&lanes, made.high)
+    }
+    s.set(value, lanes.used())
+    return
+  }
+  s.define(value)
+  let up = s.plain_kind(x, low)
+  let down = s.plain_kind(low, high)
+  for k in 0..type.lanes {
+    let raised = s.new(type.kind)
+    s.add(Operations.Operation(code = .arithmetic, kind = up, op = .greatest), [raised], [s.lane(x, k), s.lane(low, k)])
+    s.add(
+      Operations.Operation(code = .arithmetic, kind = down, op = .least),
+      [s.lane(value, k)],
+      [raised, s.lane(high, k)],
+    )
+  }
+}
+
+positional fn select_conversion(s: &Work, step: Pir.Step) {
+  let op = step.op
+  let value = result(step)
+  let type = s.type_of(value)
+  let to = type.kind
+  let a = s.read_at(step, 0)
+  let from = s.kind_of(a)
+  let low = s.note(a).low
+  if low != nowhere {
+    let works = s.step_of(low)
+    s.define(value)
+    let x = s.low_operand(s.read_at(works, 0), to)
+    let y = s.low_operand(s.read_at(works, 1), to)
+    s.add(Operations.Operation(code = .arithmetic, kind = to, op = works.op, mode = .wrap), [s.one(value)], [x, y])
+    return
+  }
+  let cut = s.note(a).cut
+  if cut != nowhere {
+    let shift = s.step_of(cut)
+    let x = s.pair(s.read_at(shift, 0), 0)
+    let by = s.one(s.read_at(shift, 1))
+    if is_signed_word(s.limits(a)) {
+      s.set(value, [s.arithmetic(.shift_right, .proved, .i128, x, Pair(low = by)).low])
+      return
+    }
+    s.define(value)
+    let row = Operations.Operation(code = .convert, kind = .i64, from = .i128, op = op)
+    s.add(row, [s.one(value)], [x.low, x.high, by])
+    return
+  }
+  if is_wide(from) or is_wide(to) {
+    let known = if is_wide(from) and not is_wide(to) then s.limits(a)
+        else Ranges.Range(low = least(i256), high = greatest(i256))
+    let lanes = stack(Lists.List(Operations.Operand))
+    for k in 0..type.lanes {
+      let given = if is_wide(from) then s.pair(a, k) else Pair(low = s.lane(a, k))
+      let made = s.convert_pair(op, from, to, given, known)
+      s.room.push(&lanes, made.low)
+      if is_wide(to) { s.room.push(&lanes, made.high) }
+    }
+    s.set(value, lanes.used())
+    return
+  }
+  // Every whole number is held in 64 bits, so that one which only gets wider is there already.
+  let whole = from.is_integer() and to.is_integer()
+  let same = if op == .raw then from != .float32 and (to != .fixed64 or s.limits(a).low > -signed_most - 1)
+      else if op == .convert
+      then whole
+          or (from == .fixed32 and to == .fixed64)
+          or (from == .ptr and to == .u64)
+          or (from == .u64 and to == .ptr)
+      else op == .wrap and whole and type.lanes == 1 and (to.bytes() == 8 or s.range_of(a).within(range_of_type(type)))
+  if same {
+    s.set_span(value, s.note(a).lanes)
+    return
+  }
+  s.define(value)
+  let half = 1i256 << (Kinds.fraction(of = from) - 1)
+  let exact = (from == .fixed64 and to == .unit64 and s.range_of(a).within(Ranges.Range(low = -131072, high = 131071)))
+      or (op == .round and from.is_fixed() and s.limits(a).high <= signed_most - half)
+  let row = Operations.Operation(
+    code = .convert,
+    kind = to,
+    from = from,
+    op = op,
+    fits = if exact then .result else .nothing,
+  )
+  for k in 0..type.lanes { s.add(row, [s.lane(value, k)], [s.lane(a, k)]) }
+}
+
+positional fn select_memory(s: &Work, step: Pir.Step) {
+  let op = step.op
+  let value = result(step)
+  if op == .load {
+    let p = s.address_at(s.read_at(step, 0))
+    let kind = part(s.kind_of(value))
+    s.define(value)
+    for k in 0..s.count_of(value) {
+      s.memory(
+        Operations.Operation(code = .load, kind = kind),
+        [s.lane(value, k)],
+        p,
+        sat(step.number + i64(k) * kind.bytes()),
+        [],
+      )
+    }
+    s.last = value
+    s.last_count = if s.count_of(value) == 1 then s.operations.count else nowhere
+    return
+  }
+  if op != .store {
+    let p = s.address_at(s.read_at(step, 0))
+    s.define(value)
+    let row = Operations.Operation(code = .atomic, kind = s.kind_of(value), op = op)
+    let first = s.one(s.read_at(step, 1))
+    if op != .exchange_if {
+      s.memory(row, [s.one(value)], p, step.number, [first])
+      return
+    }
+    s.memory(row, [s.one(value)], p, step.number, [first, s.one(s.read_at(step, 2))])
+    return
+  }
+  let stored = s.read_at(step, 0)
+  let p = s.address_at(s.read_at(step, 1))
+  let kind = part(s.kind_of(stored))
+  if (kind == .u32 or kind == .u64)
+      and s.note(stored).uses == 1
+      and s.last == stored
+      and s.last_count == s.operations.count {
+    let before = s.operations.get(wrap(s.operations.count - 1)) else Operations.Operation()
+    if before.code == .unary and before.op == .swap_bytes {
+      let _ = s.operations.pop()
+      let from = s.operands.get(wrap(before.first + 1)) else no_operand
+      s.memory(Operations.Operation(traits = .swapped, code = .store, kind = kind), [], p, step.number, [from])
+      return
+    }
+  }
+  for k in 0..s.count_of(stored) {
+    s.memory(
+      Operations.Operation(code = .store, kind = kind),
+      [],
+      p,
+      sat(step.number + i64(k) * kind.bytes()),
+      [s.lane(stored, k)],
+    )
+  }
+}
+
+positional fn select_address(s: &Work, m: &Pir.Module, step: Pir.Step) {
+  let op = step.op
+  let value = result(step)
+  if op == .offset {
+    var p = s.address_at(s.read_at(step, 0))
+    let past = sat(p.past + step.number)
+    if past < least_disp or past > most_disp {
+      let at = s.new(.ptr)
+      s.memory(Operations.Operation(code = .address), [at], p, 0, [])
+      s.reach(value, Address(from = at, past = step.number))
+      return
+    }
+    p.past = past
+    s.reach(value, p)
+    return
+  }
+  if op == .index {
+    let from = s.one(s.read_at(step, 0))
+    let count = s.one(s.read_at(step, 1))
+    let each = step.number
+    if each == 1 or each == 2 or each == 4 or each == 8 {
+      s.reach(value, Address(from = from, index = count, indexed = true, scale = wrap(u8(each))))
+      return
+    }
+    let bytes = s.word(.multiply, .u64, count, number(wrap(u64(each))))
+    s.reach(value, Address(from = from, index = bytes, indexed = true))
+    return
+  }
+  let name = Pir.text(of = &m, symbol = step.symbol)
+  let entry = s.names[step.symbol] else Entry()
+  if op == .lookup {
+    let table = m.tables.get(entry.row) else Pir.Table()
+    let bytes = sat(u32(u64(table.count) * table.type.lanes * table.type.kind.bytes()))
+    let from = of_symbol(s.named(.table, name, bytes), 0)
+    let kind = part(s.kind_of(value))
+    s.define(value)
+    var at = s.one(s.read_at(step, 0))
+    // An address counts by 8 bytes at most.
+    if s.count_of(value) == 2 and is_wide(s.kind_of(value)) { at = s.word(.shift_left, .u64, at, number(1)) }
+    let p = Address(from = from, index = at, indexed = true, scale = wrap(u8(kind.bytes())), lookup = true)
+    for k in 0..s.count_of(value) {
+      s.memory(Operations.Operation(code = .load, kind = kind), [s.lane(value, k)], p, 8 * k, [])
+    }
+    return
+  }
+  if entry.what == .cell {
+    let symbol = s.named(.cell, name, 64)
+    if s.executable {
+      s.set(value, [of_symbol(symbol, 0)])
+      return
+    }
+    // An image has the address of a cell in a slot of its own.
+    s.define(value)
+    let slot = Operations.Operand(value = Operations.outside, number = u64(symbol) << 32)
+    s.add(Operations.Operation(code = .address_of), [s.one(value)], [slot])
+    return
+  }
+  if entry.what == .table {
+    let table = m.tables.get(entry.row) else Pir.Table()
+    let bytes = sat(u32(u64(table.count) * table.type.lanes * table.type.kind.bytes()))
+    s.set(value, [of_symbol(s.named(.table, name, bytes), 0)])
+    return
+  }
+  let f = m.functions.get(entry.row) else Pir.Function()
+  if entry.what != .function or f.inbound == .puck {
+    s.set(value, [of_symbol(s.named(.function, name, 1), 0)])
+    return
+  }
+  // Whoever gets its address calls it by a convention of the platform.
+  let thunk: &[u8] = s.room.zeros(3 + length(name))
+  Views.copy(to = &thunk, from = "in ")
+  if let rest = &thunk[3..] { Views.copy(to = &rest, from = name) }
+  s.set(value, [of_symbol(s.named(.function, thunk, 1), 0)])
+}
+
+positional fn before(s: &Work, from: u32, size: u32, to: u32) -> Operations.Operand {
+  let end = s.new(.u64)
+  let ends = s.new(.bool)
+  s.add(
+    Operations.Operation(code = .arithmetic, kind = .u64, op = .add, mode = .wrap),
+    [end],
+    [s.one(from), s.one(size)],
+  )
+  s.add(Operations.Operation(code = .compare, kind = .u64, op = .at_most), [ends], [end, s.one(to)])
+  return ends
+}
+
+positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound most_calls {
+  let step = s.step_of(at)
+  let op = step.op
+  let value = result(step)
+  let type = s.type_of(value)
+  if step.mark != 0 { s.statement = step.mark }
+  if op.is_comparison() and s.root_comparison(step) { return }
+  let note = s.note(value)
+  if note.condition and value != nowhere {
+    if let own = &s.notes[value] { own.held = at }
+    return
+  }
+  if s.select_packed(step) { return }
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  if op == .constant {
+    s.select_constant(step)
+    return
+  }
+  if op == .prove {
+    if note.low != nowhere { return }
+    let low = s.b.numbers[step.extra.at] else 0
+    let high = s.b.numbers[u64(step.extra.at) + 1] else 0
+    if let own = &s.notes[value] {
+      own.ranged = true
+      own.range = Ranges.Range(low = Evaluator.number(type.kind, low), high = Evaluator.number(type.kind, high))
+    }
+    s.set_span(value, s.note(a).lanes)
+    return
+  }
+  if op.is_binary() {
+    s.select_binary(step)
+    return
+  }
+  if op.within(.negate, .direction) {
+    s.select_unary(step)
+    return
+  }
+  if op.is_comparison() {
+    let asked = s.compared(step)
+    s.define(value)
+    let row = Operations.Operation(code = .compare, kind = asked.kind, op = asked.op)
+    let to = s.one(value)
+    if asked.wide {
+      s.add(row, [to], [asked.a, asked.b, asked.c, asked.d])
+      return
+    }
+    s.add(row, [to], [asked.a, asked.b])
+    return
+  }
+  if op == .select {
+    s.select_choice(step)
+    return
+  }
+  if op == .clamp {
+    s.select_clamp(step)
+    return
+  }
+  if op.within(.convert, .raw) {
+    s.select_conversion(step)
+    return
+  }
+  if op == .vector {
+    let lanes = stack(Lists.List(Operations.Operand))
+    for v in s.reads(step) { s.list_lanes(v, &lanes) }
+    s.set(value, lanes.used())
+    return
+  }
+  if op == .extract {
+    let each = parts(type.kind) * type.lanes
+    let span = s.note(a).lanes
+    s.set_span(value, Pir.Span(at = wrap(u32(span.at + step.number * parts(type.kind))), count = each))
+    return
+  }
+  if op == .insert {
+    let lanes = stack(Lists.List(Operations.Operand))
+    s.list_lanes(a, &lanes)
+    let first: u32 = wrap(u32(step.number * parts(type.kind)))
+    for k in 0..s.count_of(b) { let _ = lanes.set(index = wrap(first + k), item = s.lane(b, k)) }
+    s.set(value, lanes.used())
+    return
+  }
+  if op == .load or op.within(.store, .exchange_if) {
+    s.select_memory(step)
+    return
+  }
+  if op == .offset or op == .index or op == .lookup or op == .address {
+    s.select_address(&m, step)
+    return
+  }
+  if op == .multiply_wide or op == .multiply_carryless {
+    s.define(value)
+    let code: Operations.Code = if op == .multiply_wide then .multiply_wide else .multiply_carryless
+    s.add(
+      Operations.Operation(code = code, kind = s.kind_of(a)),
+      [s.lane(value, 0), s.lane(value, 1)],
+      [s.one(a), s.one(b)],
+    )
+    return
+  }
+  if op == .add_carry or op == .subtract_borrow {
+    let out = wrap(value + 1)
+    s.define(value)
+    s.define(out)
+    let row = Operations.Operation(code = .carry, kind = .u64, op = if op == .add_carry then .add else .subtract)
+    s.add(row, [s.one(value), s.one(out)], [s.one(a), s.one(b), s.one(s.read_at(step, 2))])
+    return
+  }
+  if op == .deposit or op == .gather {
+    s.define(value)
+    let row = Operations.Operation(code = if op == .deposit then .deposit else .extract, kind = type.kind)
+    s.add(row, [s.one(value)], [s.one(a), s.one(b)])
+    return
+  }
+  if op == .checksum {
+    s.define(value)
+    s.add(Operations.Operation(code = .checksum, kind = .u64), [s.one(value)], [s.one(a), s.one(b)])
+    return
+  }
+  if op == .enabled_state {
+    s.define(value)
+    s.add(Operations.Operation(code = .enabled_state, kind = .u64), [s.one(value)], [])
+    return
+  }
+  if op == .disjoint {
+    // One stretch ends before the other begins, or the other way round. The addresses are plain numbers here.
+    let c = s.read_at(step, 2)
+    let first = s.before(a, b, c)
+    let second = s.before(c, s.read_at(step, 3), a)
+    s.define(value)
+    s.add(Operations.Operation(code = .arithmetic, kind = .bool, op = .bits_or), [s.one(value)], [first, second])
+    return
+  }
+  if op == .fault {
+    s.memory(Operations.Operation(code = .fault), [], s.address_at(a), 0, [])
+    return
+  }
+  if op == .stack {
+    let bytes = (clamp(step.number, 0, 1 << 32) + 15) / 16 * 16
+    if bytes > (1 << 31) - 17 { s.fault = .frame }
+    let number = s.room.put(&s.buffers, wrap(u32(bytes)))
+    let row = Operations.Operation(number = wrap(i32(number)), code = .buffer)
+    if step.operands.count == 0 { s.add(row, [], []) } else { s.add(row, [], [s.one(a)]) }
+    s.set(value, [Operations.Operand(value = Operations.buffer, number = u64(number) << 32)])
+    return
+  }
+  if op == .call {
+    s.call_step(&m, step)
+    return
+  }
+  if op == .call_pointer {
+    s.call_pointer(step)
+    return
+  }
+  if op == .split {
+    s.split(&m, step)
+    return
+  }
+  if op == .branch {
+    s.choice(&m, step)
+    return
+  }
+  if op == .loop {
+    s.loop_step(&m, step)
+    return
+  }
+  s.fault = .shader
+}
+
+// Forgets what was made only for the code of a region that ends here.
+positional fn forget(s: &Work, divided: u32, spread: u32) {
+  s.divided.count = min(s.divided.count, divided)
+  s.spread.count = min(s.spread.count, spread)
+}
+
+positional fn region(s: &Work, m: &Pir.Module, region: u32) {
+  let divided = s.divided.count
+  let spread = s.spread.count
+  for at in s.steps_in(region) {
+    let op = s.step_of(at).op
+    if op == .leave { s.leave(s.step_of(at)) } else if not op.within(.yield, .next) { s.instruction(&m, at) }
+  }
+  s.forget(divided, spread)
+}
+
+// How often the operand of a branch held, by what a `workload` measured.
+positional fn share_of(step: Pir.Step) -> u32 {
+  let mean = raw(step.mean)
+  if mean <= 0 { return Operations.unknown }
+  return u32(clamp(mean - 65536, 0, 65536) << 15)
+}
+
+// An arm of an `if` that hands on [results].
+positional fn arm(s: &Work, m: &Pir.Module, region: u32, results: [Operations.Operand]) {
+  s.region(&m, region)
+  let given = stack(Lists.List(Operations.Operand))
+  for v in Pir.reads(of = &s.b, step = s.end_of(region)) { s.list_lanes(v, &given) }
+  s.moves(results, given.used())
+}
+
+positional fn choice(s: &Work, m: &Pir.Module, step: Pir.Step) {
+  let condition = s.read_at(step, 0)
+  if step.results.count == 0
+      and step.other == 0
+      and any(for at in s.steps_in(step.region) { s.step_of(at).op == .fault }) {
+    // What ends the program stands behind all the rest, so that nothing jumps over it.
+    let label = s.label()
+    s.branch(condition, true, label, false, Operations.unknown)
+    s.room.push(&s.later, Later(label = label, region = step.region))
+    return
+  }
+  let otherwise = s.label()
+  let end = s.label()
+  s.branch(condition, false, otherwise, step.answers == .guessed, share_of(step))
+  let results = stack(Lists.List(Operations.Operand))
+  for k in 0..step.results.count {
+    s.define(wrap(step.results.at + k))
+    s.list_lanes(wrap(step.results.at + k), &results)
+  }
+  s.arm(&m, step.region, results.used())
+  if step.other == 0 {
+    s.mark(otherwise, false)
+    return
+  }
+  s.jump(end)
+  s.mark(otherwise, step.answers == .mostly)
+  s.arm(&m, step.other, results.used())
+  s.mark(end, false)
+}
+
+// The value that counts the turns of a loop by a fixed step of its own: after the last turn, and only then, it
+// is a number that is known, since it does not wrap (linear function test replacement, Cocke and Kennedy, 1977).
+struct Counts { value: u32 last: i64 }
+
+positional fn counted(s: &Work, step: Pir.Step) -> Counts {
+  let body = s.b.regions[step.region] else { return Counts(value = nowhere, last = 0) }
+  let next = s.end_of(step.region)
+  let first: u32 = if step.traits & .indexed == .indexed then 1 else 0
+  for k in 0..step.operands.count {
+    let param = wrap(body.params.at + first + k)
+    let type = s.type_of(param)
+    let bytes = type.kind.bytes()
+    if type.lanes != 1 or not type.kind.is_integer() or (bytes != 4 and bytes != 8) { continue }
+    let from = s.constant(s.read_at(step, k)) else { continue }
+    let value = s.read_at(next, k)
+    let makes = s.maker(value)
+    if (s.b.values[value] else Pir.Value(region = nowhere)).region != step.region { continue }
+    if makes.op != .add or makes.mode != .proved or s.read_at(makes, 0) != param { continue }
+    let by = s.constant(s.read_at(makes, 1)) else { continue }
+    let last = sat(from + sat(by * step.number))
+    if by == 0 or last < -greatest(i32) or last > greatest(i32) { continue }
+    return Counts(value = param, last = i64(clamp(last, -greatest(i32), greatest(i32))))
+  }
+  return Counts(value = nowhere, last = 0)
+}
+
+// Runs the body first and asks behind it. A counter that nothing else reads counts down to zero.
+positional fn loop_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
+  let body = s.b.regions[step.region] else { return }
+  let turns: u64 = max(step.number, 0)
+  let indexed = step.traits & .indexed == .indexed
+  let counts = indexed and s.note(body.params.at).uses > 0
+  let counter = s.new(.u64)
+  let carried = stack(Lists.List(Operations.Operand))
+  for k in 0..body.params.count {
+    let param = wrap(body.params.at + k)
+    if indexed and k == 0 {
+      s.set(param, [counter])
+    } else {
+      s.define(param)
+      s.list_lanes(param, &carried)
+    }
+  }
+  let round = stack(Round)
+  round.once = turns == 1
+  let outermost = s.preheader == 0 and not round.once
+  if outermost {
+    s.constants.count = 0
+    s.add(Operations.Operation(code = .moves), [], [])
+    s.preheader = s.operations.count
+  }
+  let starts = stack(Lists.List(Operations.Operand))
+  for v in s.reads(step) { s.list_lanes(v, &starts) }
+  let limited = step.traits & .ends == .ends
+  round.ends = limited and not counts
+  let by = if counts or round.once or round.ends then Counts(value = nowhere, last = 0) else s.counted(step)
+  let own = counts or (not round.once and not round.ends and by.value == nowhere)
+  let to = stack(Lists.List(Operations.Operand))
+  let from = stack(Lists.List(Operations.Operand))
+  if own {
+    s.room.push(&to, counter)
+    s.room.push(&from, number(if counts then 0 else turns))
+  }
+  s.room.push_all(&to, carried.used())
+  s.room.push_all(&from, starts.used())
+  s.moves(to.used(), from.used())
+  round.head = s.label()
+  round.turn = s.label()
+  round.end = s.label()
+  for k in 0..step.results.count {
+    s.define(wrap(step.results.at + k))
+    s.list_lanes(wrap(step.results.at + k), &round.results)
+  }
+  if not round.once {
+    var nests = false
+    for k in body.first..body.end { if s.step_of(k).op == .loop { nests = true } }
+    let row = Operations.Operation(
+      turns = if turns == 0 then greatest(u64) else turns,
+      number = wrap(i32(round.head)),
+      traits = if nests then .none else .loops,
+    )
+    s.add(row, [], [])
+  }
+  round.asks = s.goes_on(s.end_of(step.region))
+  s.ending(&m, &round, step.region, round.asks, 0)
+  // A value that starts as a constant and stays that needs no moves, and the way out takes the constant.
+  let moving: &[bool] = s.room.zeros(carried.count)
+  for k in 0..length(moving) {
+    let start = starts.get(wrap(u32(k))) else no_operand
+    moving[k] = not is_number(start)
+        or any(for t in round.turns.used() { (round.given.get(wrap(u32(t.given + k))) else no_operand) != start })
+  }
+  for t in round.turns.used() {
+    let left = stack(Lists.List(Operations.Operand))
+    let right = stack(Lists.List(Operations.Operand))
+    for k in 0..carried.count {
+      let next = round.given.get(wrap(t.given + k)) else no_operand
+      let param = carried.get(k) else no_operand
+      if not (moving[k] else false) or next == param { continue }
+      s.room.push(&left, param)
+      s.room.push(&right, next)
+    }
+    let first = s.operands.count
+    s.room.push_all(&s.operands, left.used())
+    s.room.push_all(&s.operands, right.used())
+    if let row = &s.operations.items[t.at] {
+      row.first = first
+      row.defines = left.count
+      row.uses = right.count
+    }
+  }
+  if not round.once and not round.ends {
+    s.mark(round.turn, false)
+    if by.value != nowhere {
+      let kind = s.kind_of(by.value)
+      let row = Operations.Operation(number = wrap(i32(round.head)), code = .jump_unless, kind = kind, op = .equal)
+      s.add(row, [], [s.one(by.value), number(wrap(u64(by.last)))])
+    } else if limited {
+      // Only the condition ends this loop. Its limit may be more than a counter of 32 bits can be compared with.
+      let row = Operations.Operation(code = .arithmetic, kind = .u32, op = .add, mode = .wrap)
+      s.add(row, [counter], [counter, number(1)])
+      s.jump(round.head)
+    } else {
+      let row = Operations.Operation(number = wrap(i32(round.head)), code = .turn)
+      if counts { s.add(row, [counter], [counter, number(turns)]) } else { s.add(row, [counter], [counter]) }
+    }
+    let last = stack(Lists.List(Operations.Operand))
+    for k in 0..carried.count {
+      let moves = moving[k] else false
+      s.room.push(&last, if moves then (carried.get(k) else no_operand) else (starts.get(k) else no_operand))
+    }
+    s.moves(round.results.used(), last.used())
+    if round.leaving.count != 0 { s.jump(round.end) }
+  }
+  var done: u32 = 0
+  while done < round.leaving.count bound nowhere {
+    let way = round.leaving.get(done) else { break }
+    wrap(done += 1)
+    if way.arm != 0 {
+      s.mark(way.label, way.seldom)
+      s.ending(&m, &round, way.arm, way.goes_on, way.way)
+      continue
+    }
+    s.mark(way.label, false)
+    s.moves(round.results.used(), Pir.rows(of = s.lanes.items, span = way.given) else [])
+    s.jump(round.end)
+  }
+  s.mark(round.end, false)
+  if outermost { s.preheader = 0 }
+}
+
+// Chooses for [region], with which a turn of the loop ends. [goes_on] says there whether another one follows, and [way]
+// is how it got there.
+positional fn ending(
+  s: &Work,
+  m: &Pir.Module,
+  round: &Round,
+  region: u32,
+  goes_on: u32,
+  way: u32,
+) depth deepest bound most_calls {
+  let divided = s.divided.count
+  let spread = s.spread.count
+  let all = s.steps_in(region)
+  let at = s.splits(region, goes_on, way, round.asks)
+  if at == nowhere {
+    for k in 0..length(all) { if k + 1 < length(all) { s.instruction(&m, all[k]) } }
+    s.end_turn(&m, &round, way, s.end_of(region))
+    s.forget(divided, spread)
+    return
+  }
+  for k in 0..length(all) { if k < at { s.instruction(&m, all[k]) } }
+  let step = s.step_of(all[at] else 0)
+  let then_way = s.new_way(region, at, step.region, way)
+  let else_way = s.new_way(region, at, step.other, way)
+  let away = s.label()
+  // The arm that goes on comes first.
+  let turned = s.leaves(step.region, then_way, round.asks) and not s.leaves(step.other, else_way, round.asks)
+  s.branch(s.read_at(step, 0), turned, away, step.answers == .guessed, share_of(step))
+  let first = if turned then step.other else step.region
+  let second = if turned then step.region else step.other
+  let second_way = if turned then then_way else else_way
+  let first_answer = s.answer(step, first, goes_on)
+  let second_answer = s.answer(step, second, goes_on)
+  s.ending(
+    &m,
+    &round,
+    first,
+    if first_answer == nowhere then goes_on else first_answer,
+    if turned then else_way else then_way,
+  )
+  let other = Leaving(
+    label = away,
+    given = Pir.Span(),
+    arm = second,
+    goes_on = if second_answer == nowhere then goes_on else second_answer,
+    way = second_way,
+    seldom = not turned and step.answers == .mostly,
+  )
+  if s.leaves(second, second_way, round.asks) {
+    s.room.push(&round.leaving, other)
+  } else {
+    s.mark(away, other.seldom)
+    s.ending(&m, &round, second, other.goes_on, second_way)
+  }
+  s.forget(divided, spread)
+}
+
+// Whether every way through [arm] ends the loop.
+positional fn leaves(s: &Work, arm: u32, way: u32, asks: u32) -> bool {
+  let all = stack(Tally)
+  s.outcomes(arm, way, asks, &all)
+  return not all.stays
+}
+
+// Does what follows the ifs of [way], and then ends the turn. [last] is the step that ends the innermost arm.
+positional fn end_turn(s: &Work, m: &Pir.Module, round: &Round, way: u32, last: Pir.Step) {
+  var ends = last
+  var at = way
+  while at != 0 bound deepest {
+    let w = s.way_at(at)
+    let step = s.if_of(w)
+    for k in 0..step.results.count {
+      let from = s.note(s.read_at(ends, k))
+      // A condition that stays with its branch goes on under the new name.
+      if let to = &s.notes[wrap(step.results.at + k)] {
+        to.held = from.held
+        to.lanes = from.lanes
+      }
+    }
+    let all = s.steps_in(w.region)
+    for k in u64(w.at) + 1..length(all) { if k + 1 < length(all) { s.instruction(&m, all[k]) } }
+    ends = s.end_of(w.region)
+    at = w.parent
+  }
+  let asks = s.goes_on(ends)
+  let given = stack(Lists.List(Operations.Operand))
+  let count = if asks == nowhere then ends.operands.count else sat(ends.operands.count - 1)
+  for k in 0..count { s.list_lanes(s.read_at(ends, k), &given) }
+  let truth: Truth = if round.once then .no else if asks == nowhere then .yes else s.decided(asks)
+  if truth == .no {
+    s.moves(round.results.used(), given.used())
+    s.jump(round.end)
+    return
+  }
+  if truth == .unknown {
+    let exit = if round.results.count == 0 then round.end else s.label()
+    s.branch(asks, false, exit, false, Operations.unknown)
+    if exit != round.end {
+      s.room.push(&round.leaving, Leaving(label = exit, given = s.room.put_all(&s.lanes, given.used())))
+    }
+  }
+  s.room.push(&round.turns, Turn(at = s.operations.count, given = round.given.count))
+  s.room.push_all(&round.given, given.used())
+  s.add(Operations.Operation(code = .moves), [], [])
+  s.jump(if round.ends then round.head else round.turn)
+}
+
+/// Chooses the operations for the function [f] of [m]. Before that, [s] is all zeros but for its room, its [Work.names]
+/// and how `c` functions are called.
+export positional fn choose(s: &Work, m: &Pir.Module, f: Pir.Function) {
+  if not Pir.show(of = &m, function = f, to = &s.b) {
+    s.fault = .room
+    return
+  }
+  let notes: &[Note] = s.room.zeros(length(s.b.values))
+  for k in 0..length(notes) { notes[k] = Note() }
+  s.notes = notes
+  s.owned = s.room.zeros(length(s.b.regions))
+  s.list_steps()
+  s.count_uses()
+  s.find_conditions()
+  s.find_shuffles()
+  s.parameters()
+  s.region(&m, 0)
+  var done: u32 = 0
+  while done < s.later.count bound nowhere {
+    let one = s.later.get(done) else { break }
+    wrap(done += 1)
+    s.mark(one.label, false)
+    s.region(&m, one.region)
+  }
+  // The constants of each outermost loop take the place that was left for them.
+  let all = stack(Lists.List(Operations.Operation))
+  var next: u32 = 0
+  for k in 0..s.operations.count {
+    let row = s.operations.get(k) else { break }
+    let empty = row.code == .moves and row.defines == 0
+    if not empty { s.room.push(&all, row) }
+    while next < s.early.count bound nowhere {
+      let one = s.early.get(next) else { break }
+      if one.marker != k { break }
+      s.room.push(&all, one.operation)
+      wrap(next += 1)
+    }
+  }
+  s.operations = all
+  for k in 0..all.count { if let row = &s.operations.items[k] { row.origin = k } }
+  if s.room.full { s.fault = .room }
+}
