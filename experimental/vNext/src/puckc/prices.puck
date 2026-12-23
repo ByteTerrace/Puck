@@ -1,5 +1,5 @@
-/// `puckc prices`: what calls of the standard library and ticks of worlds take by the price model, beside what they took
-/// when `spec/prices.txt` was written last.
+/// `puckc prices`: what calls of the standard library and ticks of worlds take by the price model, beside what they
+/// took when `spec/prices.txt` was written last.
 raw module Prices
 import Boards
 import CallRecords
@@ -40,13 +40,21 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   if is_upper and not weaves {
-    let _ = Workspace.refuse(first = "--upper requires --weave or ask --code (puckc prices targets Zen 2).", second = "", third = "")
+    let _ = Workspace.refuse(
+      first = "--upper requires --weave or ask --code (puckc prices targets Zen 2).",
+      second = "",
+      third = "",
+    )
     return 2
   }
   if (named.count > 0 and not weaves) or (keeps and weaves) { return Usage.tell("prices") }
   let home = Workspace.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "prices needs the checkout, whose standard library it prices", second = "", third = "")
+    return Workspace.refuse(
+      first = "prices needs the checkout, whose standard library it prices",
+      second = "",
+      third = "",
+    )
   }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
@@ -92,7 +100,7 @@ positional fn say(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, home
   var carried: u32 = 0
   for one in silent.used() {
     let at = Boards.find(stored.used(), one.name) else { continue }
-    let had = stored.items[at] else { continue }
+    let had = stored.used()[at] else { continue }
     m.room.push(&lines, had)
     sat(carried += 1)
   }
@@ -149,7 +157,7 @@ positional fn say_changes(m: &Shell.Shell, p: &Excerpts.Page, now: [Boards.Line]
       m.room.push(&changes, Change(line = sat(u32(k)), by = by, is_longest = true))
     }
   }
-  let order = &changes.items[0..changes.count] else { return }
+  let order = &changes.used()[0..changes.count] else { return }
   let scratch: &[u32] = m.room.zeros(2 * u64(changes.count))
   let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) {
     if a.is_longest != b.is_longest then b.is_longest else a.by > b.by
@@ -210,7 +218,13 @@ positional fn text_of(m: &Shell.Shell, parts: [[u8]]) -> [u8] {
 }
 
 // Prices one function of [from], a module that stays as it is.
-positional fn price_alone(s: &Sessions.Session, from: &Pir.Module, symbol: u32, counted: bool, to: &Boards.Line) -> [u8] {
+positional fn price_alone(
+  s: &Sessions.Session,
+  from: &Pir.Module,
+  symbol: u32,
+  counted: bool,
+  to: &Boards.Line,
+) -> [u8] {
   let own = stack(Pir.Module)
   own = from
   let roots = stack([u32; 1])
@@ -235,7 +249,14 @@ positional fn price_alone(s: &Sessions.Session, from: &Pir.Module, symbol: u32, 
 }
 
 // Puts the lines of the module at [at] behind those of [to]. Returns why it has none, or nothing.
-positional fn price_module(m: &Shell.Shell, s: &Sessions.Session, pools: &CallRecords.Pools, to: &Lists.List(Boards.Line), at: u32, name: [u8]) -> [u8] {
+positional fn price_module(
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  pools: &CallRecords.Pools,
+  to: &Lists.List(Boards.Line),
+  at: u32,
+  name: [u8],
+) -> [u8] {
   let mark = to.count
   let rows = stack(Lists.List(Priced.Row))
   if not Priced.list(&s, at, &rows) { return text_of(&m, ["The module `", name, "` cannot be priced.\n"]) }
@@ -276,7 +297,7 @@ positional fn price_module(m: &Shell.Shell, s: &Sessions.Session, pools: &CallRe
 // The longest time of the line [name] among those from [mark] to [end].
 positional fn longest_of(to: &Lists.List(Boards.Line), name: [u8], mark: u32, end: u32) -> CallTimes.Time {
   for k in mark..max(mark, end) {
-    let one = to.items[k] else { break }
+    let one = to.used()[k] else { break }
     if one.name == name { return one.longest }
   }
   return CallTimes.Time()
@@ -294,7 +315,9 @@ positional fn price_worlds(
   mark: u32,
   end: u32,
 ) {
-  let is_called = any(for row in rows { row.symbol != 0 and pools.find(CallRecords.full(&m.room, module, row.name)) != none })
+  let is_called = any(for row in rows {
+    row.symbol != 0 and pools.find(CallRecords.full(&m.room, module, row.name)) != none
+  })
   if not is_called { return }
   pools.apply(&s, module)
   let p = stack(Excerpts.Page)
@@ -302,7 +325,7 @@ positional fn price_worlds(
   for row in rows {
     if row.symbol == 0 { continue }
     let at = pools.find(CallRecords.full(&m.room, module, row.name)) else { continue }
-    let pool = &pools.pools.items[at] else { break }
+    let pool = &pools.pools.used()[at] else { break }
     if pool.calls == 0 or pool.ticks == 0 { continue }
     let line = stack(Boards.Line)
     line.name = text_of(&m, [row.line, " by the worlds"])
@@ -352,14 +375,14 @@ positional fn write_written(
     parts_of(&m, tuple.values, &values)
     let own = stack(Lists.List(u8))
     for n in 0..names.count {
-      let name = names.items[n] else { break }
+      let name = names.used()[n] else { break }
       if not any(for x in written.used() { x == name }) { continue }
       if own.count > 0 { m.room.push_all(&own, ", ") }
-      m.room.push_all(&own, values.items[n] else "0")
+      m.room.push_all(&own, values.used()[n] else "0")
     }
     var is_there = false
     for k in 0..met.count {
-      let had = &met.items[k] else { break }
+      let had = &met.used()[k] else { break }
       if had.values != own.used() { continue }
       had.count = sat(had.count + tuple.count)
       is_there = true
@@ -412,7 +435,12 @@ positional fn price_workloads(
   Workloads.run(&s, at, &s.by, false, false, "", &blocks)
   for one in blocks.used() {
     if one.refused != "" {
-      return text_of(&m, ["X010 the `workload` block of `", module, ".", one.function, "` rejected too many inputs: ", one.refused, "\n"])
+      return text_of(
+        &m,
+        [
+          "X010 the `workload` block of `", module, ".", one.function, "` rejected too many inputs: ", one.refused, "\n"
+        ],
+      )
     }
     let line = stack(Boards.Line)
     line.name = text_of(&m, [module, ".", one.function, " usual", if one.name == "" then "" else " ", one.name])
@@ -455,7 +483,7 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
       }
     }
   }
-  let order = &pairs.items[0..pairs.count] else { return 1 }
+  let order = &pairs.used()
   let scratch: &[u32] = m.room.zeros(2 * u64(pairs.count))
   let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(a.name, b.name) })
   let title: [u8] = if upper then "block (upper target, Zen 4)" else "block (baseline target, Zen 2)"
@@ -505,7 +533,7 @@ positional fn align(p: &Excerpts.Page, from: u32, width: u32 in 0..=64) {
   if count >= width { return }
   let kept = stack([u8; 64])
   for k in 0..count { kept[k] = p.text.get(wrap(from + k)) else ' ' else { break } }
-  p.text.count = from
+  p.text.truncate(from)
   for _ in count..width { p.write(" ") }
   p.write(kept[0..count])
 }

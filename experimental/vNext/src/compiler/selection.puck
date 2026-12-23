@@ -1393,7 +1393,12 @@ positional fn wide_quotient(
     let low = s.new(.u64)
     let rest = s.new(.u64)
     let high = s.new(.u64)
-    let row = Operations.Operation(bits = s.quotient_bits, code = .divide, kind = .u64, mode = if fits then .proved else .wrap)
+    let row = Operations.Operation(
+      bits = s.quotient_bits,
+      code = .divide,
+      kind = .u64,
+      mode = if fits then .proved else .wrap,
+    )
     s.add(row, [low, rest, high], [size.low, size.high, d.low])
     q = Pair(low = low, high = if fits then no_operand else high)
     r = Pair(low = rest)

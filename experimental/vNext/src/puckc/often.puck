@@ -270,7 +270,7 @@ positional fn add_code(c: &Counts, t: &Symbols.Table, s: &Sessions.Session, page
 positional fn add_call(c: &Counts, at: &Counted, callee: [u8], runs: u64) {
   var next = at.first
   while next != 0 bound nowhere {
-    let one = &c.called.items[next - 1] else { break }
+    let one = &c.called.used()[next - 1] else { break }
     if one.callee == callee {
       one.runs = sat(one.runs + runs)
       return
@@ -328,7 +328,7 @@ positional fn number_before(line: [u8], word: [u8]) -> u64 {
 
 positional fn add_outside(c: &Counts, name: [u8], runs: u64) {
   for k in 0..c.outside.count {
-    let one = &c.outside.items[k] else { break }
+    let one = &c.outside.used()[k] else { break }
     if one.name == name {
       one.runs = sat(one.runs + runs)
       return

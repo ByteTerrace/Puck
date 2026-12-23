@@ -70,7 +70,7 @@ export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, n
       var is_there = false
       for k in 0..rows.count {
         if (rows.get(k) else Excerpts.Position(line = 0, column = 0)).line != line { continue }
-        let had = &times.items[k] else { break }
+        let had = &times.used()[k] else { break }
         had.cycles = sat(had.cycles + x.cycles)
         had.byte = min(had.byte, byte)
         is_there = true
@@ -89,7 +89,7 @@ export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, n
           best = k
         }
       }
-      let row = &times.items[best] else { break }
+      let row = &times.used()[best] else { break }
       let share = wrap(u64((u128(most) * 200 + whole) / max(u128(whole) * 2, 1)))
       p.write(if share < 10 then "       " else if share < 100 then "      " else "     ")
       p.write_number(share)
@@ -170,12 +170,14 @@ positional fn name_in(b: &Priced.Bench, s: &Sessions.Session, i: Instructions.St
   }
   if not i.is_call() { return "" }
   let to = i.target()
-  for one in b.linked.functions.used() { if i64(one.offset) == to { return Pir.text(of = &m, symbol = one.piece.name) } }
+  for one in b.linked.functions.used() {
+    if i64(one.offset) == to { return Pir.text(of = &m, symbol = one.piece.name) }
+  }
   return ""
 }
 
 positional fn note_places(p: &Excerpts.Page, pools: &CallRecords.Pools, pool: u32, bottom: u32, byte: u32, all: [u32]) {
-  let own = &pools.pools.items[pool] else { return }
+  let own = &pools.pools.used()[pool] else { return }
   for one in own.places.used() {
     // The statement of the function that has the place.
     let at = sat(one.at + bottom)
@@ -187,7 +189,7 @@ positional fn note_places(p: &Excerpts.Page, pools: &CallRecords.Pools, pool: u3
     }
     if best == 0 { best = first }
     if best != byte { continue }
-    for c in Pir.each(pools.counts.items, one.each) {
+    for c in Pir.each(pools.counts.used(), one.each) {
       p.write("; ")
       if one.what == .ask {
         p.write("evaluated ")
@@ -222,7 +224,7 @@ positional fn ask_worlds(
 ) {
   let full = CallRecords.full(&s.room, module, function)
   let pool = pools.find(full) else { return }
-  let own = &pools.pools.items[pool] else { return }
+  let own = &pools.pools.used()[pool] else { return }
   if own.ticks == 0 { return }
   let symbol = Codes.function(&s, part, function) else { return }
   let f = Pir.function(of = &s.merge.to, symbol = symbol) else { return }
@@ -278,7 +280,8 @@ positional fn say_folded(p: &Excerpts.Page, s: &Sessions.Session, b: &Priced.Ben
   p.write(" cycles</summary>\n\n```asm\n")
   let spent = stack(Lists.List(Priced.Spent))
   b.spent(&s, symbol, &spent)
-  let from = s.sources.get((s.parts.get(Codes.home_of(&s, part, function)) else Sessions.Part()).source) else Sessions.Source()
+  let from = s.sources.get((s.parts.get(Codes.home_of(&s, part, function)) else Sessions.Part()).source)
+      else Sessions.Source()
   let constants = stack(Lists.List(Codes.Constant))
   Codes.constants(&s, part, own, &constants)
   var now = nowhere
@@ -303,7 +306,12 @@ positional fn say_folded(p: &Excerpts.Page, s: &Sessions.Session, b: &Priced.Ben
 }
 
 // The instructions of the function at [placed].
-positional fn steps_of(s: &Sessions.Session, b: &Priced.Bench, placed: Linker.Placed, to: &Lists.List(Instructions.Step)) {
+positional fn steps_of(
+  s: &Sessions.Session,
+  b: &Priced.Bench,
+  placed: Linker.Placed,
+  to: &Lists.List(Instructions.Step),
+) {
   let code = b.linked.text.used()
   let end = u64(placed.offset) + length(placed.piece.bytes)
   var at = placed.offset
@@ -337,7 +345,11 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   m.room.push_all(&paths, words[1..] else [])
   for one in library.volumes.used() { if one.name == module { m.room.push(&paths, Shell.Path(text = one.path)) } }
   if module == "" or paths.count == 0 {
-    return Workspace.refuse(first = "no module found in `", second = asked, third = "`. Specify `Module.function`, for example `Bits.spread2` or `Integers.align_up'u64`, and the paths of a program for a function of its own.")
+    return Workspace.refuse(
+      first = "no module found in `",
+      second = asked,
+      third = "`. Specify `Module.function`, for example `Bits.spread2` or `Integers.align_up'u64`, and the paths of a program for a function of its own.",
+    )
   }
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
@@ -353,7 +365,11 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
     return Workspace.refuse(first = "no module found in `", second = asked, third = "`")
   }
   let symbol = Codes.function(&s, part, name) else {
-    return Workspace.refuse(first = "there is no machine code of `", second = asked, third = "`: `puckc ask` with its module lists what that has")
+    return Workspace.refuse(
+      first = "there is no machine code of `",
+      second = asked,
+      third = "`: `puckc ask` with its module lists what that has",
+    )
   }
   let function = Pir.text(of = &s.merge.to, symbol = symbol)
   let p = stack(Excerpts.Page)
@@ -414,7 +430,7 @@ positional fn say_listing(
   p.write("\n")
   let nobody = stack(CallRecords.Pool)
   let calls = with.pool != nowhere
-  let pool = &pools.pools.items[with.pool] else &nobody
+  let pool = &pools.pools.used()[with.pool] else &nobody
   if calls {
     p.write("Worlds call `")
     p.write(pool.name)

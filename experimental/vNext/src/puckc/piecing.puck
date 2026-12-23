@@ -122,7 +122,7 @@ positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Repl
     }
     for n in 0..f.steps.count {
       let at = wrap(f.steps.at + n)
-      let step = &m.steps.items[at] else { break }
+      let step = &m.steps.used()[at] else { break }
       if step.op != .branch and step.op != .loop { continue }
       let seen = code.run.seen[at] else Interpreter.Seen()
       var share: fixed64 = 0
@@ -138,7 +138,7 @@ positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Repl
     return
   }
   let names = Selection.index(&r, &m)
-  let terms = &l.terms.items[0..l.terms.count] else { return }
+  let terms = &l.terms.used()[0..l.terms.count] else { return }
   let first = w.bodies.count
   let first_node = w.nodes.count
   w.edges.count = 0
@@ -174,7 +174,7 @@ positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Repl
   let count = u64(wrap(w.bodies.count - first))
   let begins: &[u64] = r.zeros(m.functions.count)
   for k in 0..length(begins) {
-    let name = (m.functions.items[k] else Pir.Function()).name
+    let name = (m.functions.used()[k] else Pir.Function()).name
     for n in 0..roots.count {
       let is_it = (roots.get(n) else 0) == name
       if is_it { begins[k] = sat((calls.get(n) else 0) * Often.unit) / Often.ticks }
@@ -195,7 +195,7 @@ positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Repl
     if is_same { break }
   }
   for k in first_node..w.nodes.count {
-    let node = &w.nodes.items[k] else { break }
+    let node = &w.nodes.used()[k] else { break }
     node.runs = sat(u64(u128(node.runs) * (now[node.place - first] else 0) / one))
   }
 }
@@ -212,14 +212,7 @@ positional fn fill(of: &[T], b: &Pir.Body, region: u32, with: T) where T in any 
 }
 
 // Adds the operations of a function to the list, each with how often it runs in one call.
-positional fn flatten(
-  w: &Work,
-  a: &Answers.Answer,
-  b: &Pir.Body,
-  number: u32,
-  names: [Selection.Entry],
-  first: u32,
-) {
+positional fn flatten(w: &Work, a: &Answers.Answer, b: &Pir.Body, number: u32, names: [Selection.Entry], first: u32) {
   let r = &a.table.room
   let steps = b.steps
   let runs: &[u64] = r.zeros(length(steps))
@@ -232,7 +225,9 @@ positional fn flatten(
     let step = steps[k]
     let often = runs[k] else { break }
     if step.op == .branch {
-      let held = if step.mean != 0 then scaled(often, step.mean) else if step.answers == .mostly then often else often / 2
+      let held = if step.mean != 0 then scaled(often, step.mean)
+          else if step.answers == .mostly then often
+          else often / 2
       fill(&runs, &b, step.region, held)
       fill(&runs, &b, step.other, sat(often - held))
     } else if step.op == .loop {
@@ -265,7 +260,7 @@ positional fn flatten(
     for v in reads {
       let there = made_of(&w, &made, v)
       r.push(&w.operands, there)
-      if there < Pieces.outside { if let maker = &w.nodes.items[there / 4] { maker.uses = wrap(maker.uses + 1) } }
+      if there < Pieces.outside { if let maker = &w.nodes.used()[there / 4] { maker.uses = wrap(maker.uses + 1) } }
     }
     let at = w.nodes.count
     for n in 0..min(step.results.count, 4) {
@@ -340,7 +335,15 @@ positional fn steps_of(w: &Work, r: &Edited.Room, members: [u32], use: Uses.Use)
 }
 
 // What the places of [row] whose operations are in no other piece yet run together, and whether to take them now.
-positional fn free(w: &Work, uses: [Uses.Use], next: [u32], members: [u32], row: &Row, taken: &[bool], takes: bool) -> u64 {
+positional fn free(
+  w: &Work,
+  uses: [Uses.Use],
+  next: [u32],
+  members: [u32],
+  row: &Row,
+  taken: &[bool],
+  takes: bool,
+) -> u64 {
   var runs: u64 = 0
   var places: u32 = 0
   var at = row.first
@@ -387,7 +390,7 @@ positional fn rank(
       row.most = k
       place[thing] = wrap(r.put(&all, row) + 1) else { continue }
     } else {
-      let row = &all.items[known - 1] else { continue }
+      let row = &all.used()[known - 1] else { continue }
       row.runs = sat(row.runs + use.runs)
       if use.runs > (uses[row.most] else unused).runs { row.most = k }
       let before = last[thing] else { continue }
@@ -395,7 +398,7 @@ positional fn rank(
     }
     last[thing] = k else { continue }
   }
-  let rows = &all.items[0..all.count] else { return }
+  let rows = &all.used()[0..all.count] else { return }
   let scratch: &[u32] = r.zeros(2 * length(rows) + 2)
   let _ = Sorts.sort_with_scratch(items = &rows, scratch = &scratch, less = (x, y) {
     u128(x.runs) * (uses[x.most] else unused).length > u128(y.runs) * (uses[y.most] else unused).length
@@ -407,7 +410,7 @@ positional fn rank(
     if row.runs == 0 { break }
     let use = uses[row.most] else { break }
     let owner = w.owners.get(members[use.text] else nowhere) else { continue }
-    let body = &w.bodies.items[owner.body] else { continue }
+    let body = &w.bodies.used()[owner.body] else { continue }
     let steps = steps_of(&w, &r, members, use)
     if let price = Alone.price(&body, steps, false, &m.system, &r, &none_listed, false) {
       row.deck = price.cycles
@@ -484,7 +487,7 @@ positional fn rank(
 positional struct Head { text: [u8] columns: u32 }
 
 const heads: [Head] = [
-  ("cycles a tick", 13), ("so far", 7), ("runs a tick", 12), ("places", 7), ("Zen 2", 6), ("Zen 4", 6), ("bytes", 6),
+  ("cycles a tick", 13), ("so far", 7), ("runs a tick", 12), ("places", 7), ("Zen 2", 6), ("Zen 4", 6), ("bytes", 6)
 ]
 
 positional fn say_rows(
@@ -521,7 +524,7 @@ positional fn say_rows(
     Columns.right(&r, &line, Columns.grouped(&r, x.bytes), 6)
     let use = uses[x.most] else { break }
     let owner = w.owners.get(members[use.text] else nowhere) else { break }
-    let body = &w.bodies.items[owner.body] else { break }
+    let body = &w.bodies.used()[owner.body] else { break }
     let text = stack(Lists.List(u8))
     Alone.write(&r, &body, steps_of(&w, &r, members, use), &text)
     Columns.left(&r, &line, text.used(), 64)
@@ -543,11 +546,11 @@ positional fn say_where(a: &Answers.Answer, w: &Work, uses: [Uses.Use], next: [u
     let use = uses[at] else { break }
     at = next[at] else nowhere
     if use.runs == 0 { continue }
-    let place = wrap(u32(use.way))
+    let place: u32 = wrap(use.way)
     let name = (w.places.get(place) else Place()).name
     var is_new = true
     for k in 0..all.count {
-      let had = &all.items[k] else { break }
+      let had = &all.used()[k] else { break }
       if (w.places.get(had.place) else Place()).name != name { continue }
       had.runs = sat(had.runs + use.runs)
       is_new = false
@@ -555,7 +558,7 @@ positional fn say_where(a: &Answers.Answer, w: &Work, uses: [Uses.Use], next: [u
     }
     if is_new { r.push(&all, Where(place = place, runs = use.runs)) }
   }
-  let sorted = &all.items[0..all.count] else { return }
+  let sorted = &all.used()[0..all.count] else { return }
   let scratch: &[u32] = r.zeros(2 * length(sorted) + 2)
   let _ = Sorts.sort_with_scratch(items = &sorted, scratch = &scratch, less = (x, y) { x.runs > y.runs })
   for k in 0..min(length(sorted), 3) {

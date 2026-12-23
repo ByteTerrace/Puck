@@ -15,7 +15,7 @@ import Slices
 import Workloads
 import Workspace
 
-/// The ticks that each world plays: ten seconds of those with sixty in one.
+// The ticks that each world plays: ten seconds of those with sixty in one.
 const ticks: u64 = 600
 
 /// Puts a line for each world behind [to], and behind [silent] those that cannot be played, with why. [stored] are the
@@ -39,10 +39,10 @@ export positional fn run(
   c.until = ticks
   if a.open(&m, words.used()) and Often.count_all(&c, &m, &a.table) {
     for k in 0..c.histories.count {
-      let at = c.histories.items[k] else { break }
+      let at = c.histories.used()[k] else { break }
       let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
       let line = stack(Boards.Line)
-      line.name = m.joined("world ", c.worlds.items[k] else "")
+      line.name = m.joined("world ", c.worlds.used()[k] else "")
       let shared = stack(Boards.Line)
       shared.name = m.joined(line.name, " on 4 cores")
       if price(&m.system, &h, 0, &line) { m.room.push(&to, line) }

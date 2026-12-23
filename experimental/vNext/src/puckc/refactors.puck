@@ -347,7 +347,7 @@ export positional fn check(w: &Work, m: &Shell.Shell, words: [Shell.Path], also:
   for p in 0..t.programs.count {
     let marks = marks_of(&w, p)
     if not any(for one in marks { one }) or is_within(&w, p) { continue }
-    if not Checkout.check(&m, &t, p, marks) { return false }
+    if not Checkout.check(&m, &t, p, marks, false) { return false }
   }
   t.settle(links = true)
   return true

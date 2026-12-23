@@ -113,10 +113,12 @@ positional fn formula(s: &Sessions.Session, c: &Checking.Checking, name: [u8]) -
         continue
       }
       if byte == ' ' or byte == '\n' or byte == '\r' {
-        if made.count > 0 and (made.items[made.count - 1] else ' ') != ' ' { s.room.push(&made, ' ') }
+        if made.count > 0 and (made.used()[made.count - 1] else ' ') != ' ' { s.room.push(&made, ' ') }
         continue
       }
-      if (byte >= 'a' and byte <= 'z' and byte != 'x') or byte == '*' or byte == '<' or byte == '+' { has_letter = true }
+      if (byte >= 'a' and byte <= 'z' and byte != 'x') or byte == '*' or byte == '<' or byte == '+' {
+        has_letter = true
+      }
       s.room.push(&made, byte)
     }
     if made.count > most_formula or not has_letter { return "" }
@@ -132,7 +134,7 @@ export positional fn constants(s: &Sessions.Session, part: u32, name: [u8], to: 
   s.room.push(&open, Visit(part = part, name = name))
   var next: u32 = 0
   while next < open.count bound 4096 {
-    let now = open.items[next] else { break }
+    let now = open.used()[next] else { break }
     next += 1
     let one = s.parts.get(now.part) else { break }
     if one.made == 0 { continue }

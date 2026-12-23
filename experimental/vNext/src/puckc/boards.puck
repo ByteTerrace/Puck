@@ -58,19 +58,22 @@ export positional fn read(r: &Edited.Room, text: [u8], to: &Lists.List(Line)) {
     let behind = trimmed(rest[usual..] else "")
     let longest = field(behind)
     let one = CallTimes.read(rest[0..usual] else "")
-    r.push(&to, Line(
-      name = line[0..end] else "",
-      usual = one,
-      longest = if behind == "" then one else CallTimes.read(behind[0..longest] else ""),
-      said = trimmed(behind[longest..] else ""),
-    ))
+    r.push(
+      &to,
+      Line(
+        name = line[0..end] else "",
+        usual = one,
+        longest = if behind == "" then one else CallTimes.read(behind[0..longest] else ""),
+        said = trimmed(behind[longest..] else ""),
+      ),
+    )
   }
 }
 
 /// Puts [lines] into the order of their names.
 export positional fn sort(r: &Edited.Room, lines: &Lists.List(Line)) {
   let scratch: &[u32] = r.zeros(2 * u64(lines.count))
-  let all = &lines.items[0..lines.count] else { return }
+  let all = &lines.used()[0..lines.count] else { return }
   let _ = Sorts.sort_with_scratch(items = &all, scratch = &scratch, less = (a, b) {
     Views.is_less(a = a.name, b = b.name)
   })

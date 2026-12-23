@@ -1,8 +1,8 @@
 /// `puckc find`: every place in the sources whose code is an expression of the form that rules are written in
 /// ([Rules]), with how often it runs, what it costs and the machine code that it becomes.
 ///
-/// The code is what the checker makes of each function, before any call is inlined or any rule applied, so each place is
-/// one of the source. Places with the same operations on the same types are one form.
+/// The code is what the checker makes of each function, before any call is inlined or any rule applied, so each place
+/// is one of the source. Places with the same operations on the same types are one form.
 raw module Finding
 import Alone
 import Answers
@@ -101,7 +101,7 @@ positional fn look(
   let all_standard = not any(for x in a.table.sources.used() { not x.standard })
   let r = &a.table.room
   let given = stack(Values.Given)
-  given.rules = &terms.items[0..terms.count] else { return false }
+  given.rules = &terms.used()[0..terms.count] else { return false }
   given.asks = true
   for k in 0..a.table.pages.count {
     let own = page(&a, k)
@@ -134,7 +134,7 @@ positional fn look(
       var next: u32 = 0
       while next < found.count bound nowhere {
         let count = found.get(next) else 0
-        let some = found.items[next + 1..u64(next) + 1 + count] else { break }
+        let some = found.used()[next + 1..u64(next) + 1 + count] else { break }
         next = wrap(next + 1 + count)
         if count == 0 { continue }
         let form = stack(Lists.List(u8))
@@ -223,12 +223,12 @@ positional fn tell(
   most: u32,
 ) {
   let r = &a.table.room
-  let spots = &found.items[0..found.count] else { return }
+  let spots = &found.used()[0..found.count] else { return }
   let scratch: &[u32] = r.zeros(2 * length(spots) + 2)
   let _ = Sorts.sort_with_scratch(items = &spots, scratch = &scratch, less = (x, y) { stands_before(x, y) })
   let all = stack(Lists.List(Form))
   list_forms(&a, &m, &spots, upper, &all)
-  let forms = &all.items[0..all.count] else { return }
+  let forms = &all.used()[0..all.count] else { return }
   let _ = Sorts.sort_with_scratch(items = &forms, scratch = &scratch, less = (x, y) {
     weight(x) > weight(y) or (weight(x) == weight(y) and x.places > y.places)
   })
@@ -303,12 +303,15 @@ positional fn say_spot(a: &Answers.Answer, spot: Spot) {
   a.say(own.name)
   a.say(".")
   let module = &Sessions.checked_at(own.made)[0].checking.module
-  a.say(Symbols.written(Pir.text(of = &module, symbol = (module.functions.get(spot.function) else Pir.Function()).name)))
+  a.say(Symbols.written(Pir.text(
+    of = &module,
+    symbol = (module.functions.get(spot.function) else Pir.Function()).name,
+  )))
   if spot.times > 1 { a.say_count(" (", spot.times, " times)") }
   a.say("  ")
   let text = a.table.text_of(spot.page)
   let rest = text[spot.at..] else ""
-  let end = Views.find_index(items = rest, predicate = (x) { x == '\n' }) else length(rest)
+  let end = first_position(for x in rest where x == '\n') else length(rest)
   let whole = rest[0..end] else ""
   if length(whole) > 90 {
     a.say(whole[0..87])
