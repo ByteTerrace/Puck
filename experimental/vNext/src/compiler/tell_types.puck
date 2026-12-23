@@ -1278,6 +1278,15 @@ export positional fn unused(c: &Checking.Checking, node: u32, found: Checking.Fo
   }
 }
 
+export positional fn no_stand(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T046,
+    "`{}` does not take all that this call gives it, or gives something else\nhelp: Hand over a block that calls it with what it needs.\nplaceholder: () { }",
+  )
+}
+
 export positional fn no_operation(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(
     &c,

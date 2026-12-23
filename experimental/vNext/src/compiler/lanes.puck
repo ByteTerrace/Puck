@@ -193,7 +193,17 @@ export positional fn with(
   let one = opened(&c, found)
   let two = Operators.held(&c, by)
   let step = Pir.Step(op = .insert, number = nth)
-  let value = c.draft.put(step, [one.value, two.value], c.draft.code.type(one.value), range, label)
+  let type = c.draft.code.type(one.value)
+  let value = c.draft.put(step, [one.value, two.value], type, range, label)
+  // The other lanes stay the numbers that they were, with all that is known of those.
+  let maker = c.draft.code.maker(one.value)
+  let is_made = c.draft.code.step(maker).op == .vector
+  for k in 0..type.lanes {
+    let same = if k == nth
+        then two.value
+        else if is_made then c.draft.code.read_at(maker, k) else (c.draft.lane(one.value, k) else nowhere)
+    if same != nowhere { c.draft.keep_lane(value, k, same) }
+  }
   var own = c.value(value, one.type, c.draft.code.maker(value))
   own.ease = .asked
   return closed(&c, own)

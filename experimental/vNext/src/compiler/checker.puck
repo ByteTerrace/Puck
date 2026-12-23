@@ -672,7 +672,15 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
     }
     done.calls = Pir.Span()
   }
+  // Its names and shapes stay: their indexes are written in place, and would know numbers that are gone.
+  let now = c.module
   c.module = module
+  c.module.text = now.text
+  c.module.symbols = now.symbols
+  c.module.symbol_index = now.symbol_index
+  c.module.shapes = now.shapes
+  c.module.shape_index = now.shape_index
+  c.module.parts = now.parts
   // The functions of others and the tables that only these versions use went with them.
   for k in 0..c.functions.count { if let one = &c.functions.items[k] { one.is_used = used[k] else false } }
   for k in 0..c.tables.count { if let one = &c.tables.items[k] { one.is_laid = laid[k] else false } }
@@ -1428,13 +1436,14 @@ positional fn examine(c: &Checking.Checking) {
     c.test = Checking.Test()
     c.forget(meanings)
     if c.is_done(own.name, false) {
-      for k in made..max(made, c.made.count) {
-        let one = c.made.get(k) else { break }
-        c.kept.push(&c.module.functions, one.row)
+      take_made(&c, made)
+      let end = c.module.functions.count
+      if is_whole {
+        ask_more(&c, test.function, &to)
+        let _ = add(&c, test.function, 0, c.functions.count)
       }
-      if is_whole { let _ = add(&c, test.function, 0, c.functions.count) }
       let effect = (c.functions.get(test.function) else own).effect
-      for k in count..max(count, c.module.functions.count) {
+      for k in count..max(count, end) {
         if let row = &c.module.functions.items[k] { row.effect = effect }
       }
     } else {
@@ -1444,6 +1453,82 @@ positional fn examine(c: &Checking.Checking) {
     }
     c.made.count = min(c.made.count, made)
   }
+}
+
+// Puts the functions that were made from [first] on for the one before them behind that.
+positional fn take_made(c: &Checking.Checking, first: u32) {
+  for k in first..max(first, c.made.count) {
+    let one = c.made.get(k) else { break }
+    c.kept.push(&c.module.functions, one.row)
+  }
+  c.made.count = min(c.made.count, first)
+}
+
+// Has the module have the versions that the function [at] calls.
+positional fn ask_versions(c: &Checking.Checking, at: u32) {
+  let own = c.functions.get(at) else { return }
+  for called in c.calls_of(own.calls) {
+    if called < c.own_functions and (c.functions.get(called) else own).several != nowhere { is_asked(&c, called) }
+  }
+}
+
+// Writes the versions that the test [at] is the first to call, and those that they call. [others] found no mistake in
+// them, and has thrown their code away.
+positional fn ask_more(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let test = c.functions.get(at) else { return }
+  let first = c.order.count
+  let rows = c.module.functions.count
+  ask_versions(&c, at)
+  if c.order.count == first { return }
+  let sets = c.sets.count
+  // Where the rows of each begin, by its number.
+  let begins: &[u32] = c.kept.zeros(c.own_functions)
+  var next = first
+  while next < c.order.count and c.goes_on() bound nowhere {
+    let k = c.order.get(next) else { break }
+    wrap(next += 1)
+    let own = c.functions.get(k) else { break }
+    let made = c.made.count
+    let meanings = c.meanings.count
+    if k < length(begins) { begins[k] = c.module.functions.count }
+    if own.is_unwritten { unwritten(&c, k, &to) } else { function(&c, k, &to) }
+    if c.goes_on() and Rounds.is_counted(Rounds.of(&c, k)) { enter(&c, k, &to) }
+    c.forget(meanings)
+    take_made(&c, made)
+    ask_versions(&c, k)
+  }
+  c.sets.count = min(c.sets.count, sets)
+  // What they do is known behind all that they call. Those of a circle would wait for each other.
+  let is_known: &[bool] = c.kept.zeros(c.own_functions)
+  var left = sat(c.order.count - first)
+  while left > 0 and c.goes_on() bound nowhere {
+    let before = left
+    for nth in first..c.order.count {
+      let k = c.order.get(nth) else { break }
+      let own = c.functions.get(k) else { break }
+      let is_done = is_known[k] else true
+      if is_done { continue }
+      let waits = any(for called in c.calls_of(own.calls) {
+        any(for other in first..c.order.count { c.order.get(other) == called }) and not (is_known[called] else true)
+      })
+      if waits { continue }
+      let _ = add(&c, k, 0, c.functions.count)
+      if k < length(is_known) { is_known[k] = true }
+      left = sat(left - 1)
+    }
+    if left == before { c.stop(.chosen_types, test.node) }
+  }
+  for nth in first..c.order.count {
+    let k = c.order.get(nth) else { break }
+    let begin = begins[k] else { break }
+    let other = c.order.get(wrap(nth + 1)) else nowhere
+    let end = begins[other] else c.module.functions.count
+    let effect = (c.functions.get(k) else Checking.Function(outside = "")).effect
+    for row in begin..max(begin, end) {
+      if let own = &c.module.functions.items[row] { own.effect = effect }
+    }
+  }
+  if not c.is_done(test.name, false) { c.module.functions.count = min(c.module.functions.count, rows) }
 }
 
 // Puts the code that [to] and the draft hold behind that of the functions before, as that of the function [name], which
