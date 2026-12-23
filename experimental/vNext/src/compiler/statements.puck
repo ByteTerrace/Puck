@@ -1072,7 +1072,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   let whole = c.locals.get(to.locals.at) else { return }
   if not c.goes_on() { return }
   let was = Lanes.closed(&c, c.value(whole.value, whole.type, c.draft.here()))
-  keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.label))
+  keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.limits, whole.label))
 }
 
 // Stops the checker if the member [node], which is written alone, is one that its struct says something of.
@@ -1592,9 +1592,10 @@ positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   if c.kind(node) != .Match and c.kind(node) != .Block { return Expressions.fitted(&c, node, to) }
   let found = Matches.given(&c)
   if to.kind != .none { return Numbers.placed(&c, found, to, node) }
-  let is_right = if Records.is_view(&c, to.type) then Borrows.is_shown_as(&c, found.type, to.type)
-      else found.gives == .parts and Records.stands_for(&c, found.type, to.type)
-  if c.goes_on() and not is_right { c.stop(.value_of_the_type_of_its_place, node) }
+  if not Records.is_view(&c, to.type) { return Records.placed(&c, found, to.type, node) }
+  if c.goes_on() and not Borrows.is_shown_as(&c, found.type, to.type) {
+    c.stop(.value_of_the_type_of_its_place, node)
+  }
   var own = found
   own.type = to.type
   return own

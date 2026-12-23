@@ -49,6 +49,23 @@ positional fn addressed(c: &Checking.Checking, a: Checking.Found) -> Checking.Fo
   return c.value(value, a.type, c.draft.put_after(a.after, row, c.draft.code.no_values(), [value]))
 }
 
+/// Whether [a] is a number, or a vector of numbers, that only a constant gives.
+export positional fn is_known(c: &Checking.Checking, a: Checking.Found) -> bool {
+  return a.gives == .number
+      or (a.gives == .value and a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant)
+}
+
+/// Has the vector of numbers [a] stand nowhere, since what is made of it is known without it.
+export positional fn forget(c: &Checking.Checking, a: Checking.Found) {
+  if a.gives == .value and is_known(&c, a) { c.draft.forget(a.value) }
+}
+
+/// The type of [kind] that has as many lanes as the value [a].
+export positional fn as_many(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> u32 {
+  if a.gives != .value { return c.plain(kind) }
+  return c.plain_of(Pir.vector(kind = kind, lanes = c.draft.code.type(a.value).lanes))
+}
+
 // What an operator is worth, of [a] and [b] on what its operands are.
 positional fn worth(of: Made, a: Checking.Ease, b: Checking.Ease) -> Checking.Ease {
   if a == .always and b == .always { return of.ease }
@@ -66,7 +83,7 @@ export positional fn put(
 ) -> Checking.Found {
   let step = Steps.all[wrap(u8(made.op) - 1)] else { return a }
   let one = c.draft.code.type(reads[0] else 0)
-  let type = if step.gives == .said then Pir.single(kind = made.kind)
+  let type = if step.gives == .said then Pir.vector(kind = made.kind, lanes = one.lanes)
       else Steps.given(step.gives, one, c.draft.code.type(reads[1] else 0))
   let first = if (reads[0] else nowhere) == a.value or length(reads) > 2 then a
       else c.value(reads[0] else nowhere, 0, nowhere)
@@ -269,11 +286,14 @@ export positional fn convert(
   var from = x.value
   var after = x.after
   let own = c.range(x)
-  if op == .wrap and a.kind.bytes() <= 16 and own.within(Bounds.full(kind)) {
+  // What a processor asks of a number that gets narrower it does not ask of lanes.
+  let is_one = c.draft.code.type(x.value).lanes == 1
+  if op == .wrap and is_one and a.kind.bytes() <= 16 and own.within(Bounds.full(kind)) {
     from = proved(&c, x, false, x.after)
     if from != x.value { after = c.draft.code.maker(from) }
   }
-  let value = c.draft.value(Pir.single(kind = kind), range, c.labels.t)
+  let type = Pir.vector(kind = kind, lanes = c.draft.code.type(x.value).lanes)
+  let value = c.draft.value(type, range, c.labels.t)
   c.asked = true
   let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
   if a.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }
@@ -281,7 +301,7 @@ export positional fn convert(
     known.ends = (x.after, nowhere)
     known.fresh = if x.fresh then 1 else 0
   }
-  var found = c.value(value, c.plain(kind), at)
+  var found = c.value(value, c.plain_of(type), at)
   found.fresh = true
   let early = op != .narrow and a.kind.is_integer() and kind.is_integer()
   found.ease = if early or a.ease == .always then a.ease else .asked

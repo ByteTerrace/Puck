@@ -378,6 +378,9 @@ export struct Several {
   is_exported: bool = false
 }
 
+/// What the expression [node] gave in front of the lanes that ask for it.
+export struct Steady { node: u32 = nowhere found: Found = Found() }
+
 /// What a function is for one type and number of lanes, which is 0 if that is not open.
 export struct Version {
   kind: Kinds.Kind = .none
@@ -483,6 +486,13 @@ export struct Checking {
   severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
   versions: Lists.List(Version)
+  /// Which lane is asked for of each vector where what a vector gives is worked out lane by lane, from 1 on, or 0.
+  lane: u32
+  lanes: u32                     /// How many there are then,
+  lane_kind: Kinds.Kind          /// and of which type each is.
+  steady: Lists.List(Steady)     /// What was worked out in front of the lanes, since it is no operator of numbers.
+  /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
+  spreads: bool
   tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
@@ -957,6 +967,12 @@ export positional fn limit_of(c: &Checking, run: u32) -> i256 {
   let bytes = c.text(run)
   for k in 0..min(length(bytes), 32) { bits = bits | (u256(bytes[k]) << (8 * k)) }
   return wrap(i256(bits))
+}
+
+/// Where a number of the type [type] lies, or each lane of a vector.
+export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
+  let is = c.row(type).is
+  return if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
 }
 
 /// Where [found] lies, by all that is known here.

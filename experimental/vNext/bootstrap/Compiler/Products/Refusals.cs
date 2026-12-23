@@ -37,12 +37,12 @@ static class Refusals {
     /// with the names of their own modules, and whether Puck takes none of the others. <paramref name="named"/> are files to tell all of, and <paramref name="asked"/> has reasons
     /// or `refuses`, `stops`, `misses`, `takes` or `beside`, to list the places of.
     /// </summary>
-    public static (List<(IReadOnlyDictionary<string, ModuleProduct> All, string[] Own)> Taken, bool Good) Say(string home, IReadOnlyList<string> files, IReadOnlyCollection<string> named, IReadOnlyList<string> asked, Action<string> say) {
+    public static (List<(Source[] Sources, Compiled Made, string[] Own)> Taken, bool Good) Say(string home, IReadOnlyList<string> files, IReadOnlyCollection<string> named, IReadOnlyList<string> asked, Action<string> say) {
         var programs = files.Select(f => Files.Find([f]).Select(x => Files.Read(home, x)).ToArray()).ToArray();
         // What they share is checked once.
         var shared = new Session { Uncoded = true };
         shared.Check([.. programs.SelectMany(p => p).Where(s => s.Standard).Distinct()]);
-        var taken = new ConcurrentBag<(IReadOnlyDictionary<string, ModuleProduct>, string[])>();
+        var taken = new ConcurrentBag<(Source[], Compiled, string[])>();
         var mistakes = new ConcurrentBag<Mistake>();
         Parallel.For(0, programs.Length, i => {
             var source = programs[i].First(s => s.Path == Path.GetRelativePath(home, files[i]).Replace('\\', '/'));
@@ -53,7 +53,7 @@ static class Refusals {
             // Some mistakes only show where code is made.
             if (made.All.Count == 0 && Cases.Speaks(source)) made = new Session().Check(programs[i]);
             using var tree = Front.Parse(source, new Diagnostics());
-            if (made.All.Count == 0) taken.Add((made.Modules, [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]));
+            if (made.All.Count == 0) taken.Add((programs[i], made, [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]));
             else foreach (var m in Judged(source, made, heard)) mistakes.Add(m);
         });
         // A program is as bad as the worst that happens to one of its mistakes, and beside this if there is none that a checker of modules finds.
