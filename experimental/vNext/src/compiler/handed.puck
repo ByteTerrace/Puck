@@ -566,8 +566,8 @@ export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Writ
   }
 }
 
-/// A block runs with its enclosing function's effect and reads the same push block, even when a different stage
-/// of the pass was the first to ask for the frame (Lower/Behaviour.cs, Beside).
+/// A block runs with its enclosing function's effect and reads the same push block, even when a different stage of the
+/// pass was the first to ask for the frame (Lower/Behaviour.cs, Beside).
 export positional fn place(c: &Checking.Checking) {
   let m = &c.module
   let was = m.functions.used()
