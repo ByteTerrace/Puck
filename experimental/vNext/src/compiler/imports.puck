@@ -283,19 +283,19 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
   if says.count != length(it.facts) { return Known(why = .where_of_other_sums) }
   if says.count != 0 { c.is_tied = true }
   let types = &c.types[0] else { return Known() }
-  let made = Known(
+  let begins = Tied.marks(&c, Claims.of(&c, says), parts)
+  return Known(
     type = c.entered(Types.Type(
       form = .record,
       facts = Tied.pack(&c, says),
       given = if length(given) == 0 then 0 else types.enter_types(given),
-      marks = if it.marks & Interfaces.by_order != 0 then .positional else .none,
+      marks = begins | (if it.marks & Interfaces.by_order != 0 then .positional else .none),
       name = c.run(it.name),
       home = c.run(it.home),
       parts = types.enter_parts(parts),
       retired = Lineages.listed(&c, it.gone),
     )),
   )
-  return if Tied.begins_right(&c, made.type) then made else Known(why = .where_clauses)
 }
 
 // An optional value that something keeps, which is an enum of `none` and `some`.

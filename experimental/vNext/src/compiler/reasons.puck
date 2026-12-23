@@ -144,6 +144,7 @@ export enum Reason: u16 {
   members_in_their_order = 96
   members_of_constants = 97
   members_of_other_values = 98
+  members_that_begin_as_their_struct_says = 435
   members_that_begin_with_a_text = 99
   members_that_stay_in_memory = 325
   members_that_stay_while_a_block_runs = 387
@@ -485,6 +486,7 @@ const rows: [Row] = [
   (.members_in_their_order, "not proved: members in their order", true),
   (.members_of_constants, "members of constants", false),
   (.members_of_other_values, "members of other values", false),
+  (.members_that_begin_as_their_struct_says, "not proved: members that begin as their struct says", true),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_that_stay_in_memory, "members that stay in memory", false),
   (.members_that_stay_while_a_block_runs, "not proved: members that stay while a block runs", true),

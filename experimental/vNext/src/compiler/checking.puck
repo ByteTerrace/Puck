@@ -125,7 +125,12 @@ export struct Found {
   offset: u32 = 0
   over: Pir.Distance = Pir.Distance()  /// In place of [offset], if that hangs on an open type.
   writes: bool = false   /// Whether it can be written.
+  /// The row in [Checking.besides] behind the one that says of which struct it is a member, or 0.
+  beside: u32 = 0
 }
+
+/// A member of a struct of [type] that says something of it: it lies [offset] bytes behind where the struct begins.
+export struct Beside { type: u32 offset: u32 }
 
 /// What a place asks of the expression that stands in it.
 export struct Want {
@@ -763,6 +768,7 @@ export struct Checking {
   args: Lists.List(u32)          /// What the calls around this place were given by now.
   named: Lists.List(Named)       /// What its variables were by now.
   calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
+  besides: Lists.List(Beside)    /// The members of such structs that it named where they lie.
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
   homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
   stirs: Lists.List(Stir)        /// What it did with populations by now.

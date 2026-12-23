@@ -3,6 +3,7 @@
 /// known before it, in whatever order the source has them. What a value of such a type is stands in [Records].
 module Structs
 import Checking
+import Claims
 import Clauses
 import Defaults
 import Edited
@@ -147,12 +148,14 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if length(parts) == 0 and not is_state { c.stop(.structs_without_members, own.node) }
   // `Pair(p)` would be a `Pair` at the address `p`.
   if length(parts) == 1 and own.is_positional { c.stop(.struct_with_two_members, own.node) }
-  let facts = if says == 0 then 0 else Tied.pack(&c, Clauses.beside(&c, own.node, parts))
+  let claims = if says == 0 then Pir.Span() else Clauses.beside(&c, own.node, parts)
+  let facts = Tied.pack(&c, claims)
+  let begins = Tied.marks(&c, Claims.of(&c, claims), parts)
   if says != 0 { c.is_tied = true }
   let types = &c.types[0] else { return }
   let type = c.entered(Types.Type(
     form = .record,
-    marks = if own.is_positional then .positional else .none,
+    marks = begins | (if own.is_positional then .positional else .none),
     name = c.run(c.names.text(own.name)),
     home = c.run(""),
     parts = types.enter_parts(parts),
@@ -160,8 +163,9 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     given = if opens.count == 0 then 0 else given,
     facts = facts,
   ))
-  if c.goes_on() and facts != 0 and not Tied.begins_right(&c, type) {
-    c.stop(.where_clauses, own.node)
+  // Where a member has to be given, it is asked where one is made.
+  if c.goes_on() and begins & .fails != .none and c.row(type).traits & .begins != .none {
+    c.stop(.members_that_begin_as_their_struct_says, c.child(own.node, .Fact))
     return
   }
   if is_state { c.state = type }

@@ -151,7 +151,7 @@ positional fn nested(
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
     let from = c.draft.here()
     let found = Peopled.shown(&c, if kind == .Select then selected(&c, node, want) else located(&c, node))
-    return Places.read(&c, found, from)
+    return read(&c, found, from)
   }
   if kind == .Dotted { return Enums.named(&c, want.type, c.word(node, 1), node) }
   if kind == .Unary { return unary(&c, node, want) }
@@ -160,7 +160,7 @@ positional fn nested(
   if kind == .Invoke {
     let from = c.draft.here()
     let there = at_address(&c, node)
-    if there.gives == .place { return Places.read(&c, there, from) }
+    if there.gives == .place { return read(&c, there, from) }
     return invoke(&c, node, want)
   }
   if kind == .Instead { return instead(&c, node, want) }
@@ -2048,7 +2048,7 @@ positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     let from = c.draft.here()
     var there = if kind == .Select then selected(&c, node, own) else located(&c, node)
     if there.gives == .place and Lanes.count(&c, there.type) > 1 { there = Places.lane(&c, there, nth) }
-    found = Places.read(&c, there, from)
+    found = read(&c, there, from)
   } else {
     found = expression(&c, node, own)
   }
@@ -2762,7 +2762,7 @@ positional fn bytes_at(c: &Checking.Checking, node: u32) -> Places.Seen {
   let from = c.draft.here()
   var found = located(&c, node)
   let is = c.row(found.type).is
-  if found.gives == .place and is.form == .plain and is.kind == .ptr { found = Places.read(&c, found, from) }
+  if found.gives == .place and is.form == .plain and is.kind == .ptr { found = read(&c, found, from) }
   if c.goes_on() and Addresses.is_one(&c, found) { return Places.Seen(at = found) }
   return seen_in(&c, found, from, node)
 }
@@ -3649,7 +3649,9 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   }
   let mark = c.draft.here()
   let steps = c.draft.code.steps.count
+  let spreads = c.spreads
   c.cuts = false
+  c.spreads = false
   if is_apart {
     for _ in 0..to.params.count { c.kept.push(&c.given, Checking.Found()) }
     for idx in 0..to.params.count {
@@ -3759,6 +3761,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   }
   if Peopled.is_risky(&c, at, from) { return TellFlow.gone(&c, node) }
   c.cuts = outer
+  c.spreads = spreads
   if own.cycle != 0 and own.cycle == to.cycle and (hands or c.inside != 0) {
     return never(&c, .calls_with_blocks_that_are_counted_while_they_run, node)
   }
@@ -3829,6 +3832,7 @@ positional fn sampled(c: &Checking.Checking, at: u32, x: u32, with: u32, node: u
       is_said = true,
       effect = .node,
       outside = "",
+      claims = Claims.asked_of(&c, to.claims, copy.drawn),
     ),
   )
   c.kept.push(&c.tests, copy)
@@ -4138,6 +4142,13 @@ positional fn snapshot(
   return never(&c, .snapshot_layout, node)
 }
 
+// What lies at [place], as [Places.read] has it, beside the other members of a struct that says something of them.
+positional fn read(c: &Checking.Checking, place: Checking.Found, from: u32) -> Checking.Found {
+  let found = Places.read(&c, place, from)
+  if place.gives == .place and place.beside != 0 { Tied.meet(&c, place) }
+  return found
+}
+
 // A member of what stands before the point, or a variant of the enum that is named there.
 positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let base = c.part(node, 0)
@@ -4170,7 +4181,11 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   if found.gives == .place and Scripts.is_one(&c, found.type) { return Scripts.asked(&c, found, name, node) }
   if found.gives == .place {
-    let own = Places.member(&c, found, name)
+    var own = Places.member(&c, found, name)
+    if own.gives == .place and Tied.names(&c, found.type, name) {
+      let one = Checking.Beside(type = found.type, offset = sat(own.offset - found.offset))
+      own.beside = wrap(c.kept.put(&c.besides, one) + 1)
+    }
     return if own.gives == .nothing then never(&c, .member_that_there_is, node) else unscripted(&c, own, want, node)
   }
   if found.gives != .parts or not c.goes_on() { return never(&c, .members_of_other_values, node) }
@@ -4268,7 +4283,7 @@ export positional fn seen(c: &Checking.Checking, node: u32) -> Places.Seen {
 // The same for [there], which [node] gave, whose code stands behind the mark [from].
 positional fn seen_in(c: &Checking.Checking, there: Checking.Found, from: u32, node: u32) -> Places.Seen {
   var found = there
-  if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
+  if found.gives == .place and c.row(found.type).is.form == .view { found = read(&c, found, from) }
   if not c.goes_on() { return Places.Seen() }
   var own = Places.seen(&c, standing(&c, found))
   own.is_kept = found.gives == .parts and not Records.is_eager(&c, found)
@@ -5403,7 +5418,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     c.kept.push(&c.parts, Places.address(&c, found))
     return Records.made(&c, to.type, parts)
   }
-  if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
+  if found.gives == .place and c.row(found.type).is.form == .view { found = read(&c, found, from) }
   if found.type == to.type and found.gives == .parts {
     // It is made of one that can be written, behind its `else`.
     if c.kind(own) == .Instead and found.writes { found.fresh = true }

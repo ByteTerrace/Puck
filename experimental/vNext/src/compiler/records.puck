@@ -648,10 +648,9 @@ export positional fn begun(c: &Checking.Checking, of: Types.Part) -> Checking.Fo
   return started(&c, of.type, of.start)
 }
 
-/// What a value of [type] begins with where nothing says it, also if it has to be said.
-export positional fn starts(c: &Checking.Checking, type: u32) -> Checking.Found { return started(&c, type, 0) }
-
-positional fn started(c: &Checking.Checking, type: u32, run: u32) -> Checking.Found {
+/// What a value of [type] begins with that is as the run [run] says, as [Types.Part.start] has it. Where that is 0 it
+/// is as its type says, also if it has to be said.
+export positional fn started(c: &Checking.Checking, type: u32, run: u32) -> Checking.Found {
   let from = c.parts.count
   start(&c, type, run) else { c.stop(.deep_types, 0) }
   if said(&c, type).kind == .none { return made(&c, type, from) }
