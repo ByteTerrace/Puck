@@ -160,6 +160,8 @@ static partial class Both {
         var privates = new ConcurrentBag<bool>();
         // Of each whole module, whether script wait positions agree.
         var waitChecks = new ConcurrentBag<bool>();
+        // Of each whole module, whether script start/stop edges agree.
+        var startChecks = new ConcurrentBag<bool>();
         // Of each function with explanation marks, if requested, whether explained PIR matches C#.
         var explainedRows = new ConcurrentBag<(string Module, string Function, string? Diff)>();
         var answers = new ConcurrentBag<string>();
@@ -175,8 +177,8 @@ static partial class Both {
             using var tree = Only(m.Source!, name);
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var checkedAll = Front.CheckedAll(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, interfaces: one.Made.Interfaces.Values, signatures: true, waits: true);
-            var (text, face, why, where, stops, layout, marks, signatures, scriptWaits) = (checkedAll.Pir, checkedAll.Interface, checkedAll.Why, checkedAll.At, checkedAll.Stops, checkedAll.Layout, checkedAll.Marks, checkedAll.Signatures, checkedAll.Waits);
+            var checkedAll = Front.CheckedAll(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, interfaces: one.Made.Interfaces.Values, signatures: true, waits: true, starts: true);
+            var (text, face, why, where, stops, layout, marks, signatures, scriptWaits, scriptStarts) = (checkedAll.Pir, checkedAll.Interface, checkedAll.Why, checkedAll.At, checkedAll.Stops, checkedAll.Layout, checkedAll.Marks, checkedAll.Signatures, checkedAll.Waits, checkedAll.Starts);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{Convert.ToHexString(signatures)}\n{stops}\n{why}")}");
             var (theirs, beside) = (Theirs(m, shelf), ForTests(m, shelf));
@@ -248,6 +250,11 @@ static partial class Both {
                 var sameWaits = SameWaits(expectedWaits, scriptWaits);
                 waitChecks.Add(sameWaits);
                 if (!sameWaits) rows.Add(new(name, "", Sort.Other, $"the script waits differ (C# {expectedWaits.Length}, Puck {scriptWaits.Length})", m.Source!.Path));
+                var expectedStarts = Reach.StartsOf(m.Examples ?? m.LateExamples?.Invoke() ?? m.Symbol!);
+                (string From, string[] To)[] gotStarts = [.. scriptStarts.Select(s => (s.From.Length == 0 ? "" : $"{name}.{s.From}", To: s.To.Select(t => $"{name}.{t}").ToArray()))];
+                var sameStarts = SameStarts(expectedStarts, gotStarts);
+                startChecks.Add(sameStarts);
+                if (!sameStarts) rows.Add(new(name, "", Sort.Other, $"the script starts differ (C# {FormatStarts(expectedStarts)}, Puck {FormatStarts(gotStarts)})", m.Source!.Path));
                 if (asked.Contains("explained")) {
                     var exp = Front.CheckedAll(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: false, interfaces: one.Made.Interfaces.Values, explained: true, waits: true);
                     if (exp.Why is null && exp.Stops.Length == 0) {
@@ -316,6 +323,7 @@ static partial class Both {
         if (!lays.IsEmpty) say($"it lays out {lays.Count(isLaid => isLaid)} of {lays.Count} states as C# does");
         if (!privates.IsEmpty) say($"it agrees on private and test signatures of {privates.Count(ok => ok)} of {privates.Count} modules");
         if (!waitChecks.IsEmpty) say($"it agrees on script waits of {waitChecks.Count(ok => ok)} of {waitChecks.Count} modules");
+        if (!startChecks.IsEmpty) say($"it agrees on script starts of {startChecks.Count(ok => ok)} of {startChecks.Count} modules");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
@@ -491,6 +499,13 @@ static partial class Both {
 
     static bool SameWaits(Front.ScriptWait[] a, Front.ScriptWait[] b) =>
         a.Length == b.Length && a.Zip(b).All(p => p.First.Name == p.Second.Name && p.First.NodeAt == p.Second.NodeAt && p.First.Waits.SequenceEqual(p.Second.Waits));
+
+    static bool SameStarts((string From, string[] To)[] a, (string From, string[] To)[] b) =>
+        FormatStarts(a) == FormatStarts(b);
+
+    static string FormatStarts((string From, string[] To)[] edges) =>
+        string.Join("; ", edges.GroupBy(e => e.From, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => $"{g.Key}->[{string.Join(",", g.SelectMany(x => x.To).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))}]"));
 
     static string? Differs(string wanted, string got) {
         if (wanted == got) return null;

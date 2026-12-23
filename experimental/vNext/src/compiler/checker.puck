@@ -122,6 +122,8 @@ export struct Checked {
   signatures: Lists.List(u8)
   /// Script node and wait offsets (`name\tnode\tw0,w1,...\n`), written only when requested.
   waits: Lists.List(u8)
+  /// Script start/stop edges (`from\tscript\n`, empty `from` for tests), written only when requested.
+  starts: Lists.List(u8)
   /// The descriptor of its state, or nothing if it has none or something in it stopped.
   layout: [u8]
   /// What stopped the checker. What begins with `not proved` is wrong in the module, or not seen by the checker, and
@@ -149,6 +151,7 @@ export fn check(
   signatures: bool,
   explained: bool,
   waits: bool,
+  starts: bool,
 ) -> bool {
   let c = &of.checking
   if not c.draft.code.room.arena.open(by = &by, most = most_drafted) { return false }
@@ -173,6 +176,7 @@ export fn check(
     if tests and of.asks == "" { examine(&c) }
     if signatures and goes_on and of.asks == "" { Faces.write_private(&c, &of.signatures) }
     if waits and goes_on and of.asks == "" { write_waits(&c, &of.waits) }
+    if starts and goes_on and of.asks == "" { write_starts(&c, &of.starts) }
     TellNames.flush_deferred(&c)
   })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
@@ -200,6 +204,28 @@ positional fn write_waits(c: &Checking.Checking, to: &Lists.List(u8)) {
       if k > 0 { w.write(",") }
       w.write_u64(c.tree.tokens.token(c.tree.node(stand.node).first).start)
     }
+    w.write("\n")
+  }
+  let out = w.written() else ""
+  if length(out) > 0 { c.kept.push_all(&to, out) }
+}
+
+// Writes each script start/stop edge (`from\tscript\n`, empty `from` for tests) for `Reach`.
+positional fn write_starts(c: &Checking.Checking, to: &Lists.List(u8)) {
+  if c.sets.count == 0 { return }
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(64 + 64 * u64(c.sets.count))
+  for one in c.sets.used() {
+    let by = c.functions.get(one.by) else { continue }
+    let script = c.scripts.get(one.script) else { continue }
+    if not by.is_test {
+      let text = c.names.text(by.name)
+      var end = length(text)
+      for i in 0..length(text) { if text[i] == 39 { end = i break } }
+      w.write(text[0..end])
+    }
+    w.write("\t")
+    w.write(c.names.text(script.name))
     w.write("\n")
   }
   let out = w.written() else ""
@@ -1134,6 +1160,7 @@ positional fn examine(c: &Checking.Checking) {
     let count = c.module.functions.count
     let calls = c.calls.count
     let made = c.made.count
+    let sets = c.sets.count
     Examples.begin(&c, test)
     if test.sort != .copy {
       signature(&c, test.function)
@@ -1166,6 +1193,7 @@ positional fn examine(c: &Checking.Checking) {
     } else {
       c.module.functions.count = min(c.module.functions.count, count)
       c.calls.count = min(c.calls.count, calls)
+      c.sets.count = min(c.sets.count, sets)
     }
     c.made.count = min(c.made.count, made)
   }
