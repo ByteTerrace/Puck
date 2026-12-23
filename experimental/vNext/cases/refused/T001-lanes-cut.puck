@@ -1,0 +1,18 @@
+// A `wrap` cuts each lane, and changes neither their number nor the type that they are cut to.
+module Lanes
+fn cut(v: i32x2) -> u32x3 {
+  // says T001 placeholder
+  return wrap(u32(v))
+}
+
+module Single
+fn cut(v: i32x2) -> u32 {
+  // says T001 placeholder
+  return wrap(u32(v))
+}
+
+module Longer
+fn cut(v: i64x2) -> i64x2 {
+  // says T001 placeholder
+  return wrap(i32(v))
+}
