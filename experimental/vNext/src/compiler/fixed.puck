@@ -425,7 +425,7 @@ positional fn give_up(c: &Checking.Checking, a: Checking.Found, plan: u32) {
   // A min or max that can only choose one operand borrows its plan. The step is still an
   // end of a formula, not a second copy of the branch that gave that operand.
   if c.plans.node(plan).op != .select or c.draft.code.step(c.draft.code.maker(a.value)).op == .nothing {
-    take_out(&c, a.value)
+    take_out(&c, a.value, plan)
     return
   }
   let is_out = take_choice(&c, a.value, plan) else false
@@ -460,7 +460,7 @@ positional fn take_choice(
       let is_out = take_choice(&c, own, part) else false
       if not is_out { return false }
     } else if one.op != .read or one.value != own {
-      take_out(&c, own)
+      take_out(&c, own, part)
     }
     if step.op == .select { continue }
     // The larger formula ends the way by itself.
@@ -483,7 +483,7 @@ positional fn take_choice(
 }
 
 // Takes out the step that gives [value], or those of its lanes, if these ended by themselves.
-positional fn take_out(c: &Checking.Checking, value: u32) {
+positional fn take_out(c: &Checking.Checking, value: u32, plan: u32) {
   let code = &c.draft.code
   let at = code.maker(value)
   if code.step(at).op != .vector {
@@ -491,8 +491,19 @@ positional fn take_out(c: &Checking.Checking, value: u32) {
     return
   }
   let fresh = c.draft.known(value).fresh
+  let lanes = c.plans.node(plan)
   for nth in 0..code.step(at).operands.count {
-    if fresh & (1u32 << min(nth, 31)) != 0 { take_one(&c, code.read_at(at, nth)) }
+    if fresh & (1u32 << min(nth, 31)) == 0 { continue }
+    let one = code.read_at(at, nth)
+    let part = if lanes.op == .lanes and nth < lanes.count then Planning.part(lanes, nth) else 0
+    let op = code.step(code.maker(one)).op
+    // A lane can itself choose. Keep the regions which define the condition of a nested choice.
+    if (op == .select or op == .branch) and c.plans.node(part).op == .select {
+      let removed = take_choice(&c, one, part) else false
+      if not removed { c.stop(.deep_expressions, 0) }
+    } else {
+      take_one(&c, one)
+    }
   }
   clear(&c, at)
 }

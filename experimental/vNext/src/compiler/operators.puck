@@ -350,7 +350,8 @@ export positional fn proved(c: &Checking.Checking, a: Checking.Found, always: bo
   // or shift must still have a valid operand even if the step is hoisted.
   if range.is_empty() {
     let type = c.draft.code.type(a.value)
-    return c.draft.code.result(c.draft.typed_after(after, type, 1, c.labels.c))
+    let here = if after == nowhere then c.draft.here() else after
+    return c.draft.code.result(c.draft.typed_after(here, type, 1, c.labels.c))
   }
   return c.draft.prove(a.value, range, always, after)
 }
