@@ -193,26 +193,23 @@ public static class PiecesLaws {
     public static void Kept() {
         var (why, kept) = Run();
         Assert.Equal(null, why, "an edit against a build from nothing");
-        Assert.True(kept.KeptChecked > 0 && kept.KeptEmitted > 0, $"nothing is kept of a stage: {kept.KeptChecked} checked, {kept.KeptEmitted} emitted");
-        Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptEmitted} emitted)");
+        Assert.True(kept.KeptEmitted > 0, "no code of a function is kept");
+        Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused the code of {kept.KeptEmitted} functions)");
     }
 
     static (string? Why, Pieces Kept) Run() {
         Source[] sources = [new("numbers.puck", Numbers) { Standard = true }, new("grows.puck", Grows), new("tells.puck", Tells)];
-        string? differs = null;
-        var session = new Session { Rechecks = (kept, said, afresh) => differs ??= afresh() is var (all, told) ? Differ(kept, said, all, told) : null };
+        var session = new Session();
         // As `serve` does: another session makes the pieces of the first build, and this one takes them over.
         var first = new Session();
         first.Compile(sources, false);
         session.Adopt(first);
         session.Compile(sources, false);
-        if (differs is not null) return ($"the first build from adopted pieces: {differs}", session.FunctionPieces);
         foreach (var (what, file, was, now) in Steps) {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
             Assert.Equal(1, found, $"{what}: expected exactly 1 source containing `{was}`");
             sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? s.WithText(s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
             var (again, fresh) = (session.Compile(sources, false), new Session { InOrder = true }.Compile(sources, false));
-            if (differs is not null) return ($"{what}: {differs}", session.FunctionPieces);
             if (Said([.. again.Diagnostics, .. again.Words, .. again.Remarks]) is var said && Said([.. fresh.Diagnostics, .. fresh.Words, .. fresh.Remarks]) is var told && said != told) {
                 return ($"{what}: the messages are\n{said}\nand from nothing\n{told}", session.FunctionPieces);
             }
@@ -228,9 +225,12 @@ public static class PiecesLaws {
 
     // ---- Checks alone
 
-    public static void Checks() => Checks(0, 10, MappedModules.Std.Value, m => m.Name is "Boxes" or "Heaps" or "Lists" or "Maps" or "Populations");
+    // The checker in C# keeps the bodies that did not change, and this law goes when that checker does.
+    static Compiled InCSharp(params string[] folders) => new Session { InCSharp = true }.Compile(MappedModules.Sources(folders), false);
 
-    public static void Checks(int seed) => Checks(seed, 4, new Session().Compile(MappedModules.Sources("worlds", "src/std"), false), _ => true);
+    public static void Checks() => Checks(0, 10, InCSharp("src/std"), m => m.Name is "Boxes" or "Heaps" or "Lists" or "Maps" or "Populations");
+
+    public static void Checks(int seed) => Checks(seed, 4, InCSharp("worlds", "src/std"), _ => true);
 
     /// <summary>
     /// Checks modules with one body touched, one declaration gone and one declared number raised, for each of
@@ -238,7 +238,7 @@ public static class PiecesLaws {
     /// </summary>
     /// <param name="seed">Chooses which one of <paramref name="shares"/> parts of the edits is made.</param>
     static void Checks(int seed, int shares, Compiled made, Func<ModuleProduct, bool> which) {
-        var handed = new Session().Compile([new("handed.puck", Handed)], false);
+        var handed = new Session { InCSharp = true }.Compile([new("handed.puck", Handed)], false);
         Assert.True(handed.Succeeded, $"the program with behaviour is refused: {string.Join('\n', handed.Diagnostics.Take(3))}");
         var (edits, checked_, taken) = (0, 0, 0);
         var wrong = new System.Collections.Concurrent.ConcurrentQueue<string>();

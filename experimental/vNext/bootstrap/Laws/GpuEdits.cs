@@ -34,8 +34,7 @@ public static unsafe class GpuEdits {
         s.Serve(Shader(pass.Vertex));
         var fragment = Shader(pass.Fragment);
         var (schema, region, area) = (s.Room(World.Plan.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
-        var type = GpuStandIn.Compiled.Modules["Frames"].Symbol!.Structs["Area"];
-        var layout = new LayoutDescriptor(LayoutRule.State, (StructType)type.InMemory());
+        var layout = new LayoutDescriptor(LayoutRule.State, Structs.Of(GpuStandIn.Compiled.Modules["Frames"], "Area"));
         var (drawing, prepared) = (layout.Locate("drawing_number"), layout.Locate("drawing_made"));
         Assert.Equal(8, Measure.Of(drawing.Type, LayoutRule.State).Size, "drawing_number field size in bytes");
         *(ulong*)(area + layout.Locate("os").Offset) = (1280UL << 32) | 720;

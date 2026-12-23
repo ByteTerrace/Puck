@@ -22,6 +22,8 @@ sealed class StepWitness {
     enum Rounding { Nearest, Floor, Root }
 
     public long Held { get; private set; }
+    /// <summary>How often each rule gave a range to a value that could have left it, and how many of those values were its least and its greatest.</summary>
+    public Dictionary<string, (long Tried, long Low, long High)> Rules { get; } = new(StringComparer.Ordinal);
     readonly record struct Limits(BigInteger Low, BigInteger High, bool Nonzero, bool Ends);
     sealed record Part(Form Op, int Lanes, Exact Unit, Limits Range, Part[] Parts, int Input);
     sealed record Formula(Op Compare, Rounding How, Mode Mode, Part Of, Part? By, Part? Other);
@@ -130,6 +132,11 @@ sealed class StepWitness {
 
         void Check(StepWitness w, Limits range, BigInteger n, Form? part = null) {
             w.Held++;
+            if (range.Low != range.High) {
+                var rule = $"{(kind.IsFixed ? $"{kind} " : "")}{part?.ToString() ?? op.ToString()}{(part is null && mode != Mode.Proved ? $" ({mode})" : "")}".ToLowerInvariant();
+                var (tried, low, high) = w.Rules.GetValueOrDefault(rule);
+                w.Rules[rule] = (tried + 1, low + (n == range.Low ? 1 : 0), high + (n == range.High ? 1 : 0));
+            }
             if (n < range.Low || n > range.High && !(kind == Kind.U256 && !range.Ends && range.High == (BigInteger.One << 255) - 1) || range.Nonzero && n.IsZero) {
                 throw new RangeWitness.Underclaim($"step of node {site}, {part?.ToString() ?? op.ToString()} of {kind} is {n}, outside {range.Low}..={range.High}{(range.Nonzero ? " without zero" : "")}");
             }

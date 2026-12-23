@@ -78,10 +78,10 @@ static class CheckedLaws {
         foreach (var text in Narrow) {
             var source = new Source("narrow.puck", $"module Narrow\n{text}\n");
             using var tree = Front.Parse(source, new Diagnostics());
-            Assert.True(new Session { Uncoded = true }.Check([source]).Diagnostics.Any(d => d.Code == "T050"), $"C# did not report T050 for {text}");
+            Assert.True(new Session { Uncoded = true }.Check([source]).Diagnostics.Any(d => d.Code == "T050"), $"T050 is missing for {text}");
             var why = Front.Checked(tree, []).Why;
             Assert.True(why?.StartsWith("not proved", StringComparison.Ordinal) == true, $"Puck gave {why ?? "no refusal"} for {text}");
         }
-        Console.WriteLine($"front/checked: the checkers agree on the interfaces of {sources.Count} modules and refuse {Narrow.Length} losses of width");
+        Console.WriteLine($"front/checked: {sources.Count} modules have the same interface alone as in their program, and the checker refuses {Narrow.Length} losses of width");
     }
 }

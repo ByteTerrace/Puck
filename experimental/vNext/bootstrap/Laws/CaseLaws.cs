@@ -13,7 +13,7 @@ static partial class CaseLaws {
         "match-numbers", "near-held-values", "obstacle-1", "open-type-with-array", "reference-to-local",
     ];
 
-    /// <summary>A law of this process would ask the checker in C#, so a command does the work.</summary>
+    /// <summary>The command does the work, as for an author.</summary>
     public static void Hold() {
         var start = new ProcessStartInfo(Compiler.MachineTrials.Host, [typeof(Compiler.Session).Assembly.Location, "check", "--each", "cases", "spec", "design", "README.md"]) {
             WorkingDirectory = Paths.Root, RedirectStandardOutput = true, RedirectStandardError = true, Environment = { [Compiler.Standby.Alone] = "1" },

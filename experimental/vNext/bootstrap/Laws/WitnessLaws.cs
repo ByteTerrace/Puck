@@ -6,8 +6,7 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// front/ranges-hold draws one program and one set of inputs for both checkers. <see cref="RangeWitness"/> holds the
-/// C# tree to its ranges. <see cref="StepWitness"/> checks the claims attached to PIR by the checker in Puck.
+/// front/ranges-hold draws arguments for functions and runs what the checker in Puck gave of them, where <see cref="StepWitness"/> holds each number to what the checker claims of it.
 /// </summary>
 /// <remarks>
 /// Programs: the generators of front/formulas (also past 192 bits), front/wide-integers and <see cref="RangeLaws"/>, loops that count, and every function, example,
@@ -16,48 +15,21 @@ namespace Puck.Laws;
 static class WitnessLaws {
     /// <summary>What was run: calls, values held to a claim, functions, and functions of std that the witness does not run.</summary>
     sealed class Tally {
-        public long Calls, Held, Functions, PuckCalls, PuckHeld, PuckFunctions, Undrawn;
+        public long Calls, Held, Functions, Undrawn, Stopped;
         public readonly List<string> Left = [];
-        public readonly List<string> Missing = [];
-        public void Leave(ModuleSymbol module, FunctionSymbol f, string why) {
-            if (module.Source.Standard) Left.Add($"{module.Name}.{f.Name} ({why})");
+        public void Leave(ModuleProduct module, InterfaceExport f, string why) {
+            if (module.Source!.Standard) Left.Add($"{module.Name}.{f.Name} ({why})");
         }
         public void Add(Tally o) {
-            (Calls, Held, Functions) = (Calls + o.Calls, Held + o.Held, Functions + o.Functions);
+            (Calls, Held, Functions, Undrawn, Stopped) = (Calls + o.Calls, Held + o.Held, Functions + o.Functions, Undrawn + o.Undrawn, Stopped + o.Stopped);
             Left.AddRange(o.Left);
-            (PuckCalls, PuckHeld, PuckFunctions) = (PuckCalls + o.PuckCalls, PuckHeld + o.PuckHeld, PuckFunctions + o.PuckFunctions);
-            Missing.AddRange(o.Missing);
-            Undrawn += o.Undrawn;
         }
     }
 
     // ---- arguments
 
     /// <summary>The whole numbers written in <paramref name="f"/>, in raw steps for a fixed-point one.</summary>
-    static BigInteger[] Written(FunctionSymbol f) {
-        var found = new HashSet<BigInteger>();
-        void In(Expr e) {
-            if (e is Literal && e.Type.Held is { IsFloat: false }) found.UnionWith([e.Range.Low, e.Range.High]);
-            foreach (var part in Escapes.Children(e)) In(part);
-            if (e is Sequence q) Over(q.First);
-            if (e is Handed h) Over(h.Body);
-        }
-        void Over(IEnumerable<Compiler.Statement> list) {
-            foreach (var s in list) {
-                switch (s) {
-                    case Compiler.Store x: In(x.Value); break;
-                    case Branch x: In(x.Condition); Over(x.Then); Over(x.Else); break;
-                    case Count x: In(x.First); In(x.Last); Over(x.Body); break;
-                    case Repeat x: In(x.Condition); Over(x.Body); break;
-                    case Leave { Value: { } value }: In(value); break;
-                    case Do x: In(x.Call); break;
-                    case MemoryWrite x: In(x.Value); break;
-                }
-            }
-        }
-        Over(f.Body);
-        return [.. found];
-    }
+    static BigInteger[] Written(Function f) => [.. Rewrite.All(f.Body).OfType<Const>().Where(c => !c.Result.Type.IsFloat && !c.Result.Type.IsWide).SelectMany(c => c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l))).Distinct()];
 
     /// <summary>Whether arguments of this type can be drawn: numbers and whatever is made of them, in memory too. No floating point, and no plain address.</summary>
     static bool Drawable(Ty t) => t switch {
@@ -121,7 +93,7 @@ static class WitnessLaws {
             var stride = new Ty.View(t, false).Stride;
             var bytes = new byte[Math.Max(1, stride * count)];
             for (var i = 0; i < count; i++) {
-                if (t is Ty.Record { Facts.Count: > 0 }) witness.Lay(bytes, i * stride, t, [.. Leaves(t)]);
+                if (t is Ty.Record { Facts.Count: > 0 }) RangeWitness.Lay(bytes, i * stride, t, [.. Leaves(t)]);
                 else Fill(bytes.AsSpan(i * stride), t);
             }
             return witness.Place(bytes);
@@ -166,77 +138,70 @@ static class WitnessLaws {
 
     // ---- running
 
-    /// <summary>Calls <paramref name="f"/> <paramref name="runs"/> times, each to at most <paramref name="most"/> expressions, and holds what it computes to its claims. <paramref name="which"/> names the program in a failure.</summary>
-    static void Ask(Tally tally, WitnessPrograms programs, Func<string, ModuleSymbol?> modules, ModuleSymbol module, FunctionSymbol f, int runs, int most, int seed, string which, Func<string> text) {
+    /// <summary>
+    /// Calls <paramref name="f"/> <paramref name="runs"/> times, each for at most <paramref name="most"/> walks of its code, and holds what it computes to its claims.
+    /// <paramref name="which"/> names the program in a failure.
+    /// </summary>
+    static void Ask(Tally tally, WitnessPrograms programs, ModuleProduct module, InterfaceExport f, int runs, int most, int seed, string which, Func<string> text) {
         // The last parameter of an example, a `property` or a `workload` is the address of its report.
-        var made = new[] { FunctionSymbol.Example, FunctionSymbol.Every, FunctionSymbol.Usual }.Any(k => f.Name.LastIndexOf(Function.Made, StringComparison.Ordinal) is >= 0 and var last && f.Name.AsSpan(last).StartsWith(k));
+        var made = Trials.IsTestBlock(f.Name) || Usuals.IsBlock(f.Name);
         var rng = new Random(seed);
-        // Each type is as good as another for one that the function leaves open: with a room of its own it moves all that lies behind it.
-        Seq<Ty>? with = f.Any.Count == 0 ? null : [.. f.Any.Select(_ => Stand[rng.Next(Stand.Length)])];
-        List<Ty> takes = [.. (made ? f.Parameters.SkipLast(1) : f.Parameters).Select(p => with is null ? p.Type : p.Type.Closed(with))];
-        if (takes.FirstOrDefault(t => !Drawable(t)) is { } odd) {
-            tally.Leave(module, f, $"an argument of type `{odd}`");
+        var (witness, steps) = (new RangeWitness(), new StepWitness());
+        (Module Code, string Name) entry;
+        Seq<Ty>? with;
+        BigInteger[] written;
+        List<Ty> takes;
+        try {
+            var code = programs.Function(module.Name, f.Name);
+            // Each type is as good as another for one that the function leaves open: with a room of its own it moves all that lies behind it.
+            with = code.Types == 0 ? null : [.. Enumerable.Range(0, code.Types).Select(_ => Stand[rng.Next(Stand.Length)])];
+            takes = [.. (made ? f.Parameters.SkipLast(1) : f.Parameters).Select(t => with is null ? t : t.Closed(with))];
+            if (takes.FirstOrDefault(t => !Drawable(t)) is { } odd) throw new RangeWitness.Uncovered($"an argument of type `{odd}`");
+            if (code.Takes.Any(t => t is not AnyType)) throw new RangeWitness.Uncovered("behaviour");
+            if (with is null && takes.Sum(t => t.Leaves.Count()) + (made ? 1 : 0) != code.Params.Count) throw new RangeWitness.Uncovered("more than its arguments, such as the state");
+            written = Written(code);
+            entry = programs.Entry(module.Name, f.Name, with is null ? [] : [.. with.Select(t => t.Shape)]);
+        } catch (RangeWitness.Uncovered e) {
+            tally.Leave(module, f, e.Message);
             return;
         }
-        var facts = with is null ? f.Facts : Ty.Closed(f.Facts, [.. f.Parameters.Select(p => p.Type)], f.Result, with);
-        var written = Written(f);
-        var witness = new RangeWitness(modules);
-        var steps = new StepWitness();
-        var entry = new Lazy<(Module Code, string Name)>(() => programs.Entry(module.Name, f.Name, with is null ? [] : [.. with.Select(t => t.Shape)]));
-        string? missing = null;
-        var calls = 0;
-        void Count() {
-            tally.Held += witness.Held;
-            tally.PuckCalls += calls;
-            tally.PuckHeld += steps.Held;
-            if (missing is not null) tally.Missing.Add($"{which}, {module.Name}.{f.Name} after {calls} calls: {missing}");
-        }
+        var facts = with is null ? f.Facts : Ty.Closed(f.Facts, f.Parameters, f.Result, with);
         for (var run = 0; run < (takes.Count == 0 ? 1 : runs); run++) {
             witness.Clear();
-            witness.Steps = most;
-            var args = new List<BigInteger[]>();
+            BigInteger[][][] all = [];
             try {
                 var drawer = new Drawer(rng, written, witness) { Stance = run < 2 ? run : rng.Next(4) + 2 };
-                BigInteger[][][] all = [.. takes.Select(t => drawer.Leaves(t).ToArray())];
+                all = [.. takes.Select(t => drawer.Leaves(t).ToArray())];
                 // Only arguments that satisfy the function's facts can be handed to it.
                 for (var tries = 0; tries < 200 && !facts.All(x => x.OfResult || x.Names.Aggregate(x.Plus, (sum, name) => sum + name.Times * all[name.Of][name.Leaf][Math.Max(0, name.Lane)]) <= 0); tries++) {
                     if (tries == 199) throw new RangeWitness.Stopped("no arguments satisfy its facts");
                     all = [.. takes.Select(t => new Drawer(rng, written, witness) { Stance = rng.Next(4) + 2 }.Leaves(t).ToArray())];
                 }
-                args.AddRange(all.SelectMany(a => a));
-                if (made) all = [.. all, [[witness.Place(new byte[ExampleReport.Size])]]];
-                var buffers = witness.Copy();
-                var stopped = false;
-                try {
-                    witness.Call(module, f, all, with);
-                } catch (RangeWitness.Stopped) {
-                    stopped = true;
-                }
-                if (missing is null) {
-                    try {
-                        programs.Run(entry.Value, steps, [.. all.SelectMany(a => a)], buffers, stopped ? most : null);
-                        calls++;
-                    } catch (RangeWitness.Uncovered e) {
-                        missing = e.Message;
-                    }
-                }
             } catch (RangeWitness.Stopped) {
-                // Drawing itself failed to satisfy a precondition. Neither run can start.
                 tally.Undrawn++;
                 continue;
+            }
+            if (made) all = [.. all, [[witness.Place(new byte[ExampleReport.Size])]]];
+            try {
+                programs.Run(entry, steps, [.. all.SelectMany(a => a)], witness.Copy(), most);
+            } catch (RangeWitness.Stopped) {
+                tally.Stopped++;
             } catch (RangeWitness.Uncovered e) {
                 tally.Leave(module, f, e.Message);
-                Count();
+                tally.Held += steps.Held;
                 return;
             } catch (Exception e) when (e is RangeWitness.Underclaim or Refusal or ArithmeticException or InvalidOperationException) {
-                throw new RangeWitness.Underclaim($"{which}, {module.Name}.{f.Name}({string.Join(", ", args.Select(a => string.Join(" ", a)))}): {e.Message}\n{text()}");
+                throw new RangeWitness.Underclaim($"{which}, {module.Name}.{f.Name}({string.Join(", ", all.SelectMany(a => a).Select(a => string.Join(" ", a)))}): {e.Message}\n{text()}");
             }
             tally.Calls++;
         }
-        Count();
+        tally.Held += steps.Held;
         tally.Functions++;
-        if (missing is null) tally.PuckFunctions++;
     }
+
+    /// <summary>All that a module has with arguments of its own: exported, each version of a generic function, private, and blocks of tests.</summary>
+    static IEnumerable<InterfaceExport> Functions(ModuleProduct m) => m.Interface.Exports.Concat(m.Interface.Generics.SelectMany(g => g.Versions.Select(v => v.As))).Concat(m.Internals?.Exports ?? [])
+        .Where(f => f.Name is not ("tick" or "begin" or "migrate")).DistinctBy(f => f.Name);
 
     /// <summary>What stands for a type left open: a byte, and structs with room of their own before and behind.</summary>
     static readonly Ty[] Stand = [
@@ -258,15 +223,15 @@ static class WitnessLaws {
         Assert.True(lines.Length == 1 || lines.Skip(1).Any(l => l != ""), $"{which}: the checker refuses every drawn line, so nothing is asked: {made.Diagnostics.FirstOrDefault()}");
         var tally = new Tally();
         var programs = new WitnessPrograms(made);
-        foreach (var module in made.Modules.Values.Select(m => m.Symbol!)) {
-            foreach (var (f, n) in module.Functions.Select((f, n) => (f, n))) {
-                Ask(tally, programs, name => made.Modules.GetValueOrDefault(name)?.Symbol, module, f, runs, Generated, seed * 31 + n, which, () => lines.Length == 1 ? lines[0] : lines[made.Modules.Values.First().Source!.Position(f.Syntax.Span.Start).Line - 1]);
+        foreach (var module in made.Modules.Values) {
+            foreach (var (f, n) in Functions(module).Select((f, n) => (f, n))) {
+                Ask(tally, programs, module, f, runs, Generated, seed * 31 + n, which, () => lines.Length == 1 ? lines[0] : lines.FirstOrDefault(l => l.Contains($"fn {f.Name.Split(Function.Made)[0]}(", StringComparison.Ordinal)) ?? string.Join('\n', lines));
             }
         }
         return tally;
     }
 
-    /// <summary>The most expressions that a call of a generated function runs: a loop turns until then.</summary>
+    /// <summary>The most walks of its code that a call of a generated function takes: a loop turns until then.</summary>
     const int Generated = 5_000;
 
     /// <summary>The generated modules by kind: their lines from a seed, and how often each function is asked.</summary>
@@ -340,15 +305,14 @@ static class WitnessLaws {
         // The laws compile the node once for all of them, and std with it.
         var made = MappedModules.Node.Value;
         Assert.True(made.Succeeded, $"the node is refused: {string.Join('\n', made.Diagnostics.Take(3))}");
-        ModuleSymbol? Home(string name) => made.Modules.GetValueOrDefault(name)?.Symbol;
         var programs = new WitnessPrograms(made);
-        var all = made.Modules.Values.SelectMany(m => new[] { m.Symbol!, m.Examples }.OfType<ModuleSymbol>().SelectMany(s => s.Functions.Select(f => (Module: s, Of: f))))
+        var all = made.Modules.Values.SelectMany(m => Functions(m).Select(f => (Module: m, Of: f)))
             // The copy of a call in a `workload` runs with that, which alone knows the facts of what it passes.
-            .Where(x => !x.Of.Name.EndsWith(FunctionSymbol.Copy, StringComparison.Ordinal)).DistinctBy(x => (x.Module.Name, x.Of.Name)).Select((x, n) => (x.Module, x.Of, Seed: seed * 31 + n)).ToList();
+            .Where(x => !x.Of.Name.EndsWith(FunctionSymbol.Copy, StringComparison.Ordinal)).Select((x, n) => (x.Module, x.Of, Seed: seed * 31 + n)).ToList();
         var tally = new Tally();
         Each(all.Count, n => {
             var (own, x) = (new Tally(), all[n]);
-            Ask(own, programs, Home, x.Module, x.Of, runs, most, x.Seed, $"seed {seed}, node and std", () => x.Module.Name);
+            Ask(own, programs, x.Module, x.Of, runs, most, x.Seed, $"seed {seed}, node and std", () => x.Module.Name);
             lock (tally) tally.Add(own);
         });
         return tally;
@@ -628,10 +592,8 @@ static class WitnessLaws {
         var said = new List<string>();
         void Say(string name, Tally t) {
             Assert.True(t.Functions > 3 * t.Left.Count, $"seed {seed}, {name}: only {t.Functions} functions ran, and {t.Left.Count} did not: {string.Join(", ", t.Left.Take(20))}");
-            Assert.True(t.PuckHeld > 0, $"seed {seed}, {name}: no claim of the checker in Puck was tested. {t.Missing.FirstOrDefault()}");
-            var undrawn = t.Undrawn == 0 ? "" : $" ({t.Undrawn} draws gave neither checker a call)";
-            said.Add($"{name}: C# {t.Functions} functions, {t.Calls} calls, {t.Held} values; Puck {t.PuckFunctions} functions, {t.PuckCalls} calls, {t.PuckHeld} values{undrawn}{(t.Left.Count == 0 ? "" : $" ({t.Left.Count} of std not run)")}");
-            foreach (var line in t.Missing.Order(StringComparer.Ordinal)) Console.WriteLine($"front/ranges-hold: Puck stopped at {line}");
+            Assert.True(t.Held > 0, $"seed {seed}, {name}: no claim of the checker was tested. {t.Left.FirstOrDefault()}");
+            said.Add($"{name}: {t.Functions} functions, {t.Calls} calls, {t.Held} values ({t.Undrawn} draws without a call, {t.Stopped} stopped{(t.Left.Count == 0 ? "" : $", {t.Left.Count} of std not run")})");
         }
         foreach (var (kind, k) in Drawn.Select((d, k) => (d, k))) {
             var tally = new Tally();

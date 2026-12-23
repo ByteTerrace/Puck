@@ -286,6 +286,18 @@ public static class MappedModules {
         [.. Files.Find(directories.Select(d => Path.Combine(Paths.Root, d))).Select(f => Files.Read(Paths.Root, f))];
 }
 
+/// <summary>The structs of a module, also the private ones, as the checker hands them over.</summary>
+static class Structs {
+    public static StructType Of(ModuleProduct module, string name) =>
+        (StructType)(module.Interface.Type(name) ?? module.Internals?.Type(name) ?? throw new LawFailure($"no signature of `{module.Name}` says what `{name}` is")).InMemory();
+
+    public static (int Size, IReadOnlyDictionary<string, int> Offsets) Placement(ModuleProduct module, string name) {
+        var type = Of(module, name);
+        var (size, _, offsets) = Measure.Struct(type, LayoutRule.State);
+        return (size, type.Fields.Select((f, i) => (f.Name, offsets[i])).ToDictionary(x => x.Name, x => x.Item2, StringComparer.Ordinal));
+    }
+}
+
 public static class Slice {
     // Replay identity for worlds/slice (spec/input.md §1): test root federation, no maker, family 'slice', zero nonce.
     public static Identity Of { get; } = new(Digest.Of(Convert.FromHexString(Releases.Root)), default, "slice", new string('0', 32));

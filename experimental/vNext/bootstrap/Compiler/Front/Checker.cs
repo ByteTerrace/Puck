@@ -97,7 +97,6 @@ public sealed partial class Checker {
     /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
     /// <param name="beyond">Finds the interface of a module that is not imported, for a call through a value of its types.</param>
     public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, DeclaredInterface>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, Func<string, ModuleInterface?>? beyond = null) {
-        if (Session.ByPuck) throw new InvalidOperationException($"the checker in C# is asked for `{syntax.Name(1)}` in a command of the checker in Puck");
         var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below, beyond), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
         c.Module();
         if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {

@@ -171,14 +171,13 @@ public static class Program {
             return MachineTrials.Serve();
         }
         if (args is [Standby.Verb, var original, var at, .. var checkedThere]) {
-            Session.ByPuck = true;
             return Standby.Stay(original, at, checkedThere);
         }
         // Of what the system refuses a command says so. An exception that nobody takes would end in an abort, and the system would write a dump of a gigabyte.
         try {
             // Before any thread reads a source, since what `Ahead` begins reads some.
             if (Trial(args) is { } trial) Front.From = trial;
-            Session.ByPuck = args is [var command, ..] && !ByCSharp.Contains(command) && Environment.GetEnvironmentVariable(InCSharp) is null;
+            Session.ByPuck = !(args is [var command, ..] && ByCSharp.Contains(command)) && Environment.GetEnvironmentVariable(InCSharp) is null;
             if (Environment.GetEnvironmentVariable(Both.MixesBy) is { Length: > 0 } mixes) Both.Mix(mixes);
             if (Environment.GetEnvironmentVariable(Both.MarksIn) is { Length: > 0 } marks) Both.Mark(marks);
             var directory = Environment.CurrentDirectory;
@@ -198,8 +197,8 @@ public static class Program {
     /// <summary>What names the file with the seed on trial to a process that `puckc both` starts, and to those that this one starts.</summary>
     internal const string OnTrial = "PUCK_BOTH";
 
-    /// <summary>The commands that still have the checker in C#: the one that compares it with the checker in Puck, and those that make the seed. All others have the checker in Puck (<see cref="Session.ByPuck"/>).</summary>
-    internal static readonly string[] ByCSharp = ["both", "seed", "hashes"];
+    /// <summary>The commands with the checker in C#: only the one that compares it with the checker in Puck. All others, also those that make the seed, have the checker in Puck (<see cref="Session.ByPuck"/>).</summary>
+    internal static readonly string[] ByCSharp = ["both"];
 
     /// <summary>Has a command take the checker in C#. `puckc both` sets it for what it plays to compare.</summary>
     internal const string InCSharp = "PUCK_CSHARP";

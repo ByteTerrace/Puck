@@ -67,7 +67,7 @@ public static class MeasuredLaws {
         var made = new Session().Compile(sources, true);
         Assert.True(made.All.Count == 0, $"spec/best.puck does not compile:\n{string.Join("\n", made.All.Take(5))}");
         var best = made.Modules["Best"];
-        var codes = best.Symbol!.Functions.Where(f => f.Exported).AsParallel().ToDictionary(f => f.Name, f => CodeListing.Identity(made.Modules, best, f.Name, Compiler.X64.Tier.Low), StringComparer.Ordinal);
+        var codes = best.Interface.Exports.AsParallel().ToDictionary(f => f.Name, f => CodeListing.Identity(made.Modules, best, f.Name, Compiler.X64.Tier.Low), StringComparer.Ordinal);
         var wrong = new List<string>();
         foreach (var (core, column, timed, said) in Cores) {
             var priced = Usuals.Price(made.Modules, best, core, Compiler.X64.Tier.Low).ToDictionary(p => p.Function, StringComparer.Ordinal);

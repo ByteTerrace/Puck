@@ -6,8 +6,9 @@ Behind it stands [ShaderMath](../../src/compiler/shader_math.puck) as PIR text: 
 shaders have no instruction for, found by the word of the step and the kinds.
 Change [`Mark`](../Compiler/Front/Front.cs) with the format.
 
-`puckc seed` replaces the seed only when
-the new code reads the same sources and reproduces itself byte for byte.
+The checker in the seed checks the sources of the next one. `puckc seed` replaces
+the seed only when the new code reads and checks the same sources and reproduces
+itself byte for byte.
 
 If the seed is already right, `puckc seed` also has the compiler's own code for
 the upper target make it, in another process and without the build cache. That runs

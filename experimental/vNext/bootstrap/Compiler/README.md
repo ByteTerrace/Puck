@@ -9,9 +9,10 @@ The [seed](../seed/README.md) lets the compiler read its own [sources](../../src
 The checker in Puck decides in every command what compiles. If it stops with
 neither code nor a message, the command ends with `CHK01` and the place.
 That is a fault of puckc, not of the program.
-`Program.ByCSharp` lists the commands that use the C# checker: `puckc both`,
-and the two that make the seed. A law that calls the compiler in its own
-process uses it too. Keep the language frozen until it is deleted.
+Only `puckc both` uses the C# checker (`Program.ByCSharp`), and the law
+front/one-declaration, which is about what that checker keeps. The checker in
+Puck makes the seed that holds it, and the other laws take their modules from
+it. Keep the language frozen until the C# checker is deleted.
 Add new front-end exports to the seed before [C#](Front/Front.cs) calls them.
 
 [`puckc both`](Products/Both.cs) compares the two checkers' output.
@@ -22,7 +23,7 @@ passing run alone cannot establish which checker supplied a function.
 The laws use the checker named by `PUCK_BOTH` when set, otherwise the embedded seed.
 The [formula law](../Laws/FormulaLaws.cs) uses `Front.check` for machine code and
 requests `Asked.Witness` for a separate run of the original operands and bounds.
-It shares the [exact arithmetic](../Laws/StepWitness.cs) of `front/ranges-hold`.
+It shares the [exact arithmetic](../Laws/StepWitness.cs) of `front/ranges-hold` and `front/proofs-hold`.
 The checker records claims before it splits wide numbers, on the paths where they hold.
 A stopped check cannot supply code from C# to make the law pass.
 

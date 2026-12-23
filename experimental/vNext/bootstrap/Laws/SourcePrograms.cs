@@ -444,7 +444,7 @@ public static class SourcePrograms {
 
     // Enumerate scalar leaves of Fields and the Room arrays, with variant values for enums. Skip state arrays.
     static IEnumerable<(int At, PType Type, Names? Names)> Leaves(ModuleProduct product, ModuleProduct kit, Dictionary<string, Names> named, bool ticks) {
-        var (pair, duo) = (product.Symbol!.Placement("Pair"), kit.Symbol!.Placement("Duo"));
+        var (pair, duo) = (Structs.Placement(product, "Pair"), Structs.Placement(kit, "Duo"));
         IEnumerable<(int, PType, Names?)> Of(int at, string type) => named.TryGetValue(type, out var of) ? Of(at, of.Whole).Select(l => (l.Item1, l.Item2, type == "Mask" ? null : of)) : type switch {
             "Duo" => Of(at + duo.Offsets["hue"], "Hue").Concat(Of(at + duo.Offsets["n"], "i32")).Concat(Of(at + duo.Offsets["mask"], "Mask")),
             "bool" => [(at, PType.Bool, null)],
@@ -453,9 +453,9 @@ public static class SourcePrograms {
             "Pair" => [(at + pair.Offsets["n"], PType.I32, null), (at + pair.Offsets["f"], PType.Fixed64, null), (at + pair.Offsets["w"], PType.Of(Kind.U64), null)],
             _ => [(at, PType.Of(Kinds.Named(type)!.Value), null)],
         };
-        var leaves = Fields.SelectMany(f => Of(ticks ? product.State.Locate(f.Name).Offset : product.Symbol.Placement("Room").Offsets[f.Name], f.Type));
+        var leaves = Fields.SelectMany(f => Of(ticks ? product.State.Locate(f.Name).Offset : Structs.Placement(product, "Room").Offsets[f.Name], f.Type));
         if (ticks) return leaves;
-        IEnumerable<(int, PType, Names?)> Array(string name, string type, int size, int count) => Enumerable.Range(0, count).SelectMany(i => Of(product.Symbol.Placement("Room").Offsets[name] + (size * i), type));
+        IEnumerable<(int, PType, Names?)> Array(string name, string type, int size, int count) => Enumerable.Range(0, count).SelectMany(i => Of(Structs.Placement(product, "Room").Offsets[name] + (size * i), type));
         return leaves.Concat(Array("seats", "i64", 8, 5)).Concat(Array("pairs", "Pair", pair.Size, 3)).Concat(Array("duos", "Duo", duo.Size, 2)).Concat(Array("phases", "Phase", Of(0, "Phase").Single().Item2.Width / 8, 3));
     }
 
@@ -531,7 +531,7 @@ public static class SourcePrograms {
         asDrawn(changed);
         Assert.True(c.Succeeded, $"program {p} of seed {seed} did not compile after edits:\n{string.Join("\n", c.Diagnostics)}\n{text}");
         var (product, kit) = (c.Modules["Fuzz"], c.Modules["Kit"]);
-        var entry = walks ? "run" : product.Symbol!.Tick is null ? "work" : "tick";
+        var entry = walks ? "run" : product.Pir!.Functions.Any(f => f.Name == "tick") ? "tick" : "work";
         if (entry == "tick") Assert.True(text.Contains("0..length(marks)", StringComparison.Ordinal), "edits removed or altered the 0..length(marks) array loop");
         var linked = Compiler.X64.Linker.Merge([product.Pir!, kit.Pir!]);
         using var native = Native.Load(linked, [entry]);
@@ -546,17 +546,12 @@ public static class SourcePrograms {
         using var unfolded = Native.Load(Compiler.Inliner.Run(plain, [entry]), [entry]);
         // The folded one runs the code made for this processor, and all others the code that every processor runs.
         using var folded = Native.Load(Compiler.Inliner.Run(worked, [entry]), [entry], tier: Compiler.X64.Tier.UpperRuns ? Compiler.X64.Tier.Upper : Compiler.X64.Tier.Low);
-        // Add runtime checks for inferred integer and fixed-point ranges (Lowering.Believed).
-        var (own, others) = (Lowering.Believed(product.Symbol!), Lowering.Believed(kit.Symbol!));
-        var believed = Compiler.X64.Linker.Merge([own.Module, others.Module]);
-        static IEnumerable<Prove> Facts(Module m) => m.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Prove>();
-        // Linker preserves instruction order, so zipping maps each linked Prove back to its source expression.
-        var beliefs = Facts(own.Module).Concat(Facts(others.Module)).Zip(Facts(believed), (was, now) => (now, Of: own.Beliefs.GetValueOrDefault(was) ?? others.Beliefs.GetValueOrDefault(was)))
-            .Where(x => x.Of is not null).ToDictionary(x => x.now, x => x.Of!, (IEqualityComparer<Prove>)ReferenceEqualityComparer.Instance);
-        Assert.Equal(own.Beliefs.Count + others.Beliefs.Count, beliefs.Count, "linked range checks mapped to expressions");
+        // The code as the checker gave it, with a call at each claim (WitnessPrograms).
+        var (programs, held) = (new WitnessPrograms(c), new StepWitness());
+        var watched = programs.Entry("Fuzz", entry, []);
         var leaves = Leaves(product, kit, generator.Named, entry != "work").ToList();
-        var bytes = entry != "work" ? (product.State.Size + 15) / 16 * 16 : product.Symbol!.Placement("Room").Size;
-        var odd = entry != "work" ? product.State.Locate("odd").Offset : product.Symbol!.Placement("Room").Offsets["odd"];
+        var bytes = entry != "work" ? (product.State.Size + 15) / 16 * 16 : Structs.Placement(product, "Room").Size;
+        var odd = entry != "work" ? product.State.Locate("odd").Offset : Structs.Placement(product, "Room").Offsets["odd"];
         var rng = new Random(p);
         List<BigInteger> said = [.. System.Text.RegularExpressions.Regex.Matches(text, "(?<![\\w.])-?\\d+(?![\\w.])").Select(m => BigInteger.Parse(m.Value))];
         for (var run = 0; run < 6; run++) {
@@ -569,21 +564,14 @@ public static class SourcePrograms {
                 for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(value >> (8 * i) & byte.MaxValue);
             }
             // tick takes (self, env), with env zero here. work takes a Room pointer and run takes a state pointer.
-            BigInteger Meaning(Module pir, byte[] over, Action<Interpreter>? after = null) {
-                using var run = new Interpreter(pir, over) { Claiming = after is not null };
-                var results = run.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]);
-                after?.Invoke(run);
-                return results is [var result] ? result[0] : 0;
-            }
+            BigInteger Meaning(Module pir, byte[] over) => new Interpreter(pir, over).Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
             long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);
             var (machine, other, third, again) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
             var (without, with, start) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
             try {
-Meaning(believed, again, by => {
-                    foreach (var (f, met) in by.Claims) if (beliefs.TryGetValue(f, out var e)) tried.Add(e, met);
-                });
-            } catch (Refusal r) {
-                throw new LawFailure($"program {p} of seed {seed}, run {run}: the checker believed a range that the value leaves: {r.Message}\n{text}");
+                programs.Over(watched, held, again).Call(watched.Name, entry == "tick" ? [[0], [0]] : [[0]]);
+            } catch (Exception e) when (e is Refusal or RangeWitness.Underclaim or RangeWitness.Uncovered) {
+                throw new LawFailure($"program {p} of seed {seed}, run {run}: the checker believed a range that the value leaves: {e.Message}\n{text}");
             }
             BigInteger gives = 0;
             foreach (var (pir, state) in new[] { (inlined, other), (linked, memory) }) {
@@ -614,6 +602,7 @@ Meaning(believed, again, by => {
             Assert.Bytes(memory, other, $"program {p} of seed {seed}, run {run}: the state with calls inlined against without, in the interpreter\n{text}");
             Assert.Bytes(memory, third, $"program {p} of seed {seed}, run {run}: the inlined code's state against the interpreter's\n{text}");
         }
+        tried.Add(held);
         return tried;
     }
 }

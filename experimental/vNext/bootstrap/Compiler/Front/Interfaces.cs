@@ -12,7 +12,6 @@ public sealed record DeclaredInterface(string Name, bool Platform, ModuleInterfa
 
 public static class InterfaceChecker {
     public static DeclaredInterface? Check(Syntax s, Diagnostics d) {
-        if (Session.ByPuck) throw new InvalidOperationException($"the checker in C# is asked for `{s.Name(1)}` in a command of the checker in Puck");
         var source = s.Tree.Source;
         if (s.Token(TokenKind.Name, 1) is not { } nameToken) {
             return null;

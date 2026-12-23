@@ -28,14 +28,16 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     /// <summary>Caches each function's checked body, post-inlining body, and machine code across builds in this session (<see cref="Compiler.Pieces"/>).</summary>
     public Pieces FunctionPieces { get; } = pieces ?? new();
-    /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
+    /// <summary>For <c>puckc both</c>: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
     /// <summary>
-    /// Whether modules come from the checker in Puck, as in every command but those in <see cref="Program.ByCSharp"/>. It is set before anything is compiled. Where that
-    /// checker stops, the command ends with the place (<see cref="FromPuck.Lacking"/>). A session in a process without a command, as of a law, takes them from the checker in C#.
+    /// Whether modules come from the checker in Puck, as in every command but those in <see cref="Program.ByCSharp"/> and in the laws. It is set before anything is compiled. Where that
+    /// checker stops, the command ends with the place (<see cref="FromPuck.Lacking"/>).
     /// </summary>
     /// <remarks>Nothing of a module is kept from one command to the next then, and an edit of a module checks again all that reach it.</remarks>
-    internal static bool ByPuck { get; set; }
+    internal static bool ByPuck { get; set; } = true;
+    /// <summary>Whether this session takes its modules from the checker in C#, for <c>puckc both</c> and the law of what that checker keeps.</summary>
+    internal bool InCSharp { get; init; } = !ByPuck;
     /// <summary>What the checker in Puck did not take in this compile.</summary>
     readonly List<string> untaken = [];
 
@@ -198,7 +200,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
         var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
         foreach (var (name, syntax) in interfaces) {
-            if (stages.Run("check", () => ByPuck ? FromPuck.Declared(syntax, errors) : InterfaceChecker.Check(syntax, errors)) is { } i) {
+            if (stages.Run("check", () => InCSharp ? InterfaceChecker.Check(syntax, errors) : FromPuck.Declared(syntax, errors)) is { } i) {
                 declared.Add(name, i);
             }
         }
@@ -354,7 +356,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 string[] failed = [.. modules.Keys.Where(m => known[m] is null), .. interfaces.Keys.Where(k => !declared.ContainsKey(k))];
                 foreach (var n in tree.Root.Nodes) {
                     if (n.Kind == SyntaxKind.Interface) {
-                        _ = ByPuck ? FromPuck.Declared(n, d) : InterfaceChecker.Check(n, d);
+                        _ = InCSharp ? InterfaceChecker.Check(n, d) : FromPuck.Declared(n, d);
                     } else if (n.Kind is SyntaxKind.World or SyntaxKind.Node) {
                         new Surroundings(known, worlds.Values).Check(n, d).Read.Dispose();
                     } else if (n.Kind == SyntaxKind.Module && n.Token(TokenKind.Name, 1) is { } named) {
@@ -502,7 +504,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         if (settled) {
             from.Add(("migrated", Digest.Zero));
         }
-        if (ByPuck) return Taken();
+        if (!InCSharp) return Taken();
         versions[name] = Version;
         var key = Builder.Key(default, text, from);
         if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Asked)) {
@@ -605,7 +607,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 face.Generics.FirstOrDefault() is { } several ? (several.Name, "generic function")
                     : face.Exports.FirstOrDefault(e => e.Parameters.Any(t => t is Ty.Behaviour || t.IsOpen)) is { } open ? (open.Name, open.Parameters.Any(t => t is Ty.Behaviour) ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
                 () => made.Passes),
-                Face, stages, implemented, below, before, shelf, given: numbers, pieces: FunctionPieces, beside: beside, coded: !Uncoded);
+                Face, stages, implemented, below, before, shelf, given: numbers, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with { ByPuck = true };
         }
 
         // Makes the product of a module with the numbers supplied by a world instance.

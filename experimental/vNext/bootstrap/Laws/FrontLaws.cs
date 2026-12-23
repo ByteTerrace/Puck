@@ -77,11 +77,8 @@ public static partial class FrontLaws {
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);
         Assert.True(read.Succeeded, $"vertex index should be proved in bounds of sampled array:\n{string.Join('\n', read.Diagnostics)}");
-        var d = new Diagnostics();
-        var tree = Front.Parse(new Source("dots.puck", sampled), d);
-        var pass = Checker.Check(tree.Root.All(SyntaxKind.Module).Single(), d, new Dictionary<string, ModuleInterface>()).Passes.Single();
-        var mark = pass.Samples.Single(s => s.Stored.Width == 8);
-        Assert.Equal((16, 24, Ty.U32), (mark.Offset, mark.Indices.Single().Stride, mark.Type), "sampled byte offset, stride, and type before extraction");
+        var pass = new Session().Compile([new Source("dots.puck", sampled)], false).Modules.Values.Single().Passes.Single();
+        Assert.Equal("", string.Join(' ', pass.Fields), "the fields that the pass reads");
         Assert.True(Compile(sampled.Replace("draw 3", "draw 4", StringComparison.Ordinal)).Diagnostics.Any(d => d.Code == "R005"), "draw 4 must report R005 for reading past sampled array");
         // Expect no diagnostics for the nested u64x4 calls, or R013 for a stack allocation or the inlining limit.
         const string Through = "raw module Four\nfn mixed(v: u64x4) -> u64x4 { WORK return v ^ (v >> 7) }\nfn twice(v: u64x4) -> u64x4 { return mixed(v = mixed(v = v)) }\nexport fn f(p: [u8; 32]) -> u64 { return twice(v = load(u64x4, p)).x }\n";

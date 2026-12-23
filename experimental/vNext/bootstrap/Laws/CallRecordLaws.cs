@@ -72,7 +72,7 @@ public static class CallRecordLaws {
                     continue;
                 }
                 // Each caller has a version of its own, with its block and the block's values in it: no record says what one like this is given.
-                if (m.Symbol!.Functions.FirstOrDefault(f => f.Name == b.Function) is { } takes && takes.Parameters.Any(p => p.Type is Ty.Behaviour)) {
+                if (m.Signature(b.Function) is { } takes && takes.Parameters.Any(t => t is Ty.Behaviour)) {
                     Console.WriteLine("  it takes behaviour, not recorded: held by reading");
                     continue;
                 }

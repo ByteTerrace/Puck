@@ -70,10 +70,8 @@ sealed class WitnessPrograms {
 
     /// <summary>Closes an open entry on exactly the shapes drawn for it. Calls inside it carry their own shapes.</summary>
     public (Module Code, string Name) Entry(string home, string name, Seq<Pir.Shape> types) {
+        _ = Function(home, name);
         var own = modules[home].Value;
-        if (!own.Code.Functions.Any(f => f.Name == name)) {
-            throw new RangeWitness.Uncovered($"the checker in Puck stopped: {own.Stops.Split('\n').FirstOrDefault(l => l.StartsWith(name + "\t", StringComparison.Ordinal)) ?? own.Stops}");
-        }
         var root = Bodies.Ordered(own.Code, [name]);
         var all = new Dictionary<string, Module>(StringComparer.Ordinal) { [home] = root };
         void Import(Module m) {
@@ -112,16 +110,26 @@ sealed class WitnessPrograms {
         return new Pir.Interpreter(code, memory) { Mapped = map, Supplied = Supply };
     }
 
-    public void Run((Module Code, string Name) entry, StepWitness w, BigInteger[][] args, (byte[] Memory, Func<ulong, int, int> Map) buffers, int? stopped) {
+    /// <summary>What <see cref="Entry"/> gave, over a memory whose addresses begin at 0.</summary>
+    public Pir.Interpreter Over((Module Code, string Name) entry, StepWitness w, byte[] memory) => Watch(entry.Code, w, memory, null);
+
+    /// <summary>The code of a function as the checker in Puck gave it.</summary>
+    public Function Function(string home, string name) => modules[home].Value is var own && own.Code.Functions.FirstOrDefault(f => f.Name == name) is { } found ? found
+        : throw new RangeWitness.Uncovered($"the checker in Puck stopped: {own.Stops.Split('\n').FirstOrDefault(l => l.StartsWith(name + "\t", StringComparison.Ordinal)) ?? own.Stops}");
+
+    /// <summary>Runs one call, for as long as <paramref name="most"/> walks of the whole program take. A fault and a limit that is reached end it as <see cref="RangeWitness.Stopped"/>.</summary>
+    public void Run((Module Code, string Name) entry, StepWitness w, BigInteger[][] args, (byte[] Memory, Func<ulong, int, int> Map) buffers, int most) {
         var (code, name) = entry;
         var interpreter = Watch(code, w, buffers.Memory, buffers.Map);
-        // Only a draw that the tree could not finish may stop at a budget. Even a single operator of a
-        // wide formula can take many steps. Allow a walk of the whole body for each source expression.
-        if (stopped is { } most) interpreter.Steps = (long)most * code.Functions.Sum(f => Rewrite.All(f.Body).Count());
+        interpreter.Steps = (long)most * code.Functions.Sum(f => Rewrite.All(f.Body).Count());
         try {
             interpreter.Call(name, args);
-        } catch (InvalidOperationException) when (interpreter.Steps < 0 && stopped is not null) {
-        } catch (Refusal e) when (stopped is not null && e.Code == "fault") {
+        } catch (InvalidOperationException) when (interpreter.Steps < 0) {
+            throw new RangeWitness.Stopped("steps");
+        } catch (Refusal e) when (e.Code == "fault") {
+            throw new RangeWitness.Stopped("a fault");
+        } catch (NotSupportedException e) {
+            throw new RangeWitness.Uncovered(e.Message);
         }
     }
 }
