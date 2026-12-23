@@ -109,6 +109,18 @@ positional fn find_decl(c: &Checking.Checking, name: [u8], before: u32) -> Decl 
   return found
 }
 
+/// The place copied by a loop or a local binding when a later call needs its address.
+export positional fn copied_from(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Name or c.meant(node).means != .local { return nowhere }
+  let decl = find_decl(&c, c.word(node, 0), node).node
+  if decl == nowhere { return nowhere }
+  if c.kind(decl) == .For and c.row(over_type(&c, c.first(decl))).is.form == .population { return c.first(decl) }
+  if c.kind(decl) != .Let or c.count(decl) != 1 { return nowhere }
+  let rhs = c.first(decl)
+  if c.kind(rhs) != .Element or c.row(over_type(&c, c.first(rhs))).is.form != .array { return nowhere }
+  return rhs
+}
+
 positional fn field_type(c: &Checking.Checking, name: [u8]) -> u32 {
   if c.state == 0 { return 0 }
   for one in c.members(c.state) { if c.text(one.name) == name { return one.type } }

@@ -462,6 +462,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     if is_new(&c, node, c.word(node, 1)) { Passes.declare(&c, node) }
     return
   }
+  if kind == .Entry {
+    if not c.is_raw or c.child(c.child(0, .Module), .Entry) != node { c.stop(.worlds, node) return }
+    let _ = c.kept.put(&c.functions, Checking.Function(name = c.name("entry"), node = node, effect = .node, outside = ""))
+    return
+  }
   if kind == .Tick or kind == .Begin {
     let text = c.word(node, 0)
     if not is_new(&c, node, text) { return }
@@ -770,6 +775,12 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     own.counts = true
   }
   if c.kind(own.node) == .Function { Asks.note(&c, at) }
+  if c.kind(own.node) == .Entry and c.goes_on() {
+    let first = c.params.get(own.params.at) else Checking.Param()
+    if own.params.count != 1 or first.type.kind != .ptr or own.gives.kind != .u32 {
+      TellTypes.entry(&c, own.node)
+    }
+  }
   // Whoever calls it makes code of it, and a raw module shows none.
   if own.opens.count > 0 and own.is_exported and c.is_raw { TellCalls.raw(&c, own.node) }
   for k in 0..own.opens.count {
@@ -819,6 +830,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Versions.again(&c, at)
   let is_value = not (own.stage != .none
       or c.kind(own.node) == .Function
+      or c.kind(own.node) == .Entry
       or c.kind(own.node) == .ForeignFunction
       or c.kind(own.node) == .Example
       or own.makes != .nothing

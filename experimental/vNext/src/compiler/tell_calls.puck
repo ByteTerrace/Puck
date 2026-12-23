@@ -96,6 +96,12 @@ export positional fn count(c: &Checking.Checking, node: u32, name: u32, type: u3
   b.more(at.start, at.end, "\nplaceholder: {c}")
 }
 
+export positional fn no_lanes(c: &Checking.Checking, node: u32) {
+  if not TellTypes.start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(.T040, at.start, at.end, "`{a}` has no lane parameter\nplaceholder: {a}", c.word(node, 0), "")
+}
+
 export positional fn unused_member(c: &Checking.Checking, node: u32) {
   TellTypes.stop(
     &c,
@@ -159,21 +165,25 @@ export positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives
   let b = &c.told.book
   let t = c.text(c.row(open).is.name)
   let is = c.row(gives).is
+  let parent = TellTypes.enclosing(&c, node)
   if is.form == .maybe {
     b.tell(
       .T041,
       at.start,
       at.end,
-      "Only the result says `{a}`, and this place gives it no type\nhelp: Give the result a type, for example `let x: u32? = ...`.\nplaceholder: u32(0)",
+      "Only the result says `{a}`, and this place gives it no type\nhelp: Give the result a type, for example `let x: u32? = ...`.",
       t,
       "",
     )
+    let compares = c.kind(parent) == .Binary and (c.own(parent) == "==" or c.own(parent) == "!=")
+    let whole = Telling.span(&c.tree, if compares then parent else node)
+    b.more(whole.start, whole.end, if compares then "\nplaceholder: false" else "\nplaceholder: u32(0)")
   } else {
     b.tell(
       .T041,
       at.start,
       at.end,
-      "Only the result says `{a}`, and this place gives it no type\nhelp: Give the result a type, for example `let x: [u32] = ...`.\nplaceholder: []",
+      "Only the result says `{a}`, and this place gives it no type\nhelp: Give the result a type, for example `let x: [u32] = ...`.\nplaceholder: stack([u32; 1])",
       t,
       "",
     )
@@ -336,7 +346,7 @@ export positional fn names(
     if arg == Pir.nowhere or c.tree.own_token(arg) != none { continue }
     let from = c.start(arg)
     b.c = c.names.text(p.name)
-    b.more(from, from, if unsure then "\nsuggestion: {c} = " else "\nfix: {c} = ")
+    b.more(from, from, if unsure or c.told.deferred_owner != 0 then "\nsuggestion: {c} = " else "\nfix: {c} = ")
   }
   return Checking.Found()
 }
@@ -419,13 +429,30 @@ export positional fn arguments(
   return Checking.Found()
 }
 
+export positional fn positional_only(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let args = c.part(node, 1)
+  for k in 0..c.count(args) {
+    let arg = c.part(args, k)
+    if c.tree.own_token(arg) == none { continue }
+    let b = &c.told.book
+    let at = Telling.span(&c.tree, arg)
+    b.tell(.T033, at.start, at.end, "`{a}` takes arguments without names", c.word(node, 0), "")
+    b.more(at.start, c.start(c.first(arg)), "\nsuggestion: ")
+  }
+  return Checking.Found()
+}
+
 export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
   let args = c.part(node, 1)
   let at = Telling.span(&c.tree, args)
   let b = &c.told.book
   let name = TellTypes.source(&c, c.first(node))
-  if need == 0 {
+  if name == "atomic_compare_exchange" and c.kind(wrap(node - 1)) == .Call {
+    let whole = Telling.span(&c.tree, node)
+    b.tell(.T018, whole.start, whole.end, "`{a}` needs the type, address, expected value and new value\nplaceholder: ", name, "")
+  } else if need == 0 {
     b.tell(.T018, at.start, at.end, "`{a}` takes no arguments\nplaceholder: ()", name, "")
   } else {
     b.number = c.count(args)
