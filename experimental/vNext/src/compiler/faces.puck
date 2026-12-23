@@ -34,8 +34,10 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
   if c.is_raw { f.it.marks = Interfaces.raw }
   let count = count(for one in c.functions.used() where one.is_exported and one.several == nowhere)
-  let functions: &[Interfaces.Function] = c.kept.zeros(count)
-  var at: u32 = 0
+  let ticks: u32 = if c.child(c.child(0, .Module), .Tick) == nowhere then 0 else 1
+  let functions: &[Interfaces.Function] = c.kept.zeros(sat(count + ticks))
+  if ticks > 0 { if let first = &functions[0] { ticking(&c, &f, &first) } }
+  var at = ticks
   for k in 0..c.functions.count {
     let one = c.functions.get(k) else { break }
     if not one.is_exported or one.several != nowhere { continue }
@@ -79,6 +81,21 @@ positional fn generics(c: &Checking.Checking, f: &Face) {
     wrap(at += 1)
   }
   f.it.generics = all
+}
+
+// The `tick`, which a world hands two addresses. What lies there is not said.
+positional fn ticking(c: &Checking.Checking, f: &Face, to: &Interfaces.Function) {
+  let bare = Checking.Param(type = Records.said(&c, c.plain(.ptr)))
+  let params = stack([Checking.Param; 2])
+  let takes: &[u32] = c.kept.zeros(2)
+  for k in 0..2 { params[k] = bare }
+  for k in 0..length(takes) { takes[k] = type(&c, &f, bare.type.type) }
+  to.name = "tick"
+  to.signature = signature(&c, Checking.Function(outside = ""), params)
+  to.takes = takes
+  to.gives = type(&c, &f, 0)
+  to.effect = u8(Pir.Effect.sim)
+  to.keeping = Interfaces.keeps_all
 }
 
 positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces.Function) {

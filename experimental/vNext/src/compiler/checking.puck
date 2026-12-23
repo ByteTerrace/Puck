@@ -471,6 +471,8 @@ export struct Checking {
   now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
   structs: Lists.List(Struct)
   state: u32                     /// The type of the module's own state, or 0.
+  /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
+  played: u32
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
@@ -806,8 +808,12 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
   let is_called = means == .function or means == .several or means == .foreign
-  // No function reads a field of the state by its name.
-  return is_called or means == .field or means == .nothing or means == .built_in or means == .kind
+  // Only `tick` and `begin` read a field of the state by its name.
+  return is_called
+      or (means == .field and c.played == nowhere)
+      or means == .nothing
+      or means == .built_in
+      or means == .kind
 }
 
 /// What [name] stands for before a `(`, where no variable, constant or field can stand.
