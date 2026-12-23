@@ -129,7 +129,9 @@ positional fn put(w: &Work, text: [u8]) {
   m.room.push_all(&w.headers, text)
 }
 
-positional fn put_number(w: &Work, number: u64) { Papers.put_number(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], &w.headers, number) }
+positional fn put_number(w: &Work, number: u64) {
+  Papers.put_number(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], &w.headers, number)
+}
 
 positional fn put_tag(w: &Work, name: [u8; 32]) {
   w.put("ETag: ")
@@ -397,7 +399,9 @@ positional fn range_of(text: [u8]) -> Range? {
   if not r.consume_prefix("bytes=") { return none }
   let first = r.read_until('-') else { return none }
   if length(first) == 0 or length(first) > 18 or length(r.rest) > 18 { return none }
-  if any(for c in first { not Texts.is_digit(c = c) }) or any(for c in r.rest { not Texts.is_digit(c = c) }) { return none }
+  if any(for c in first { not Texts.is_digit(c = c) }) or any(for c in r.rest { not Texts.is_digit(c = c) }) {
+    return none
+  }
   let from = number_of(first)
   let to = if length(r.rest) == 0 then greatest(u64) else number_of(r.rest)
   if to < from { return none }
@@ -569,12 +573,7 @@ positional fn certificate_of(m: &Shell.Shell, signer: [u8; 32]) -> [u8] {
 }
 
 // Checks what the key of [certificate] signed for [channel].
-fn check(
-  certificate: [u8],
-  channel: [u8],
-  signed: [u8],
-  signature: [u8; P384.signature_bytes],
-) -> Release.Refusal {
+fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.signature_bytes]) -> Release.Refusal {
   let c = stack(Release.Certificate)
   let parsed = Release.certificate(text = certificate, c = &c)
   if parsed != .none { return parsed }

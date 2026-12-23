@@ -120,7 +120,8 @@ export positional fn report(text: [u8], is_body: bool, to: &Report) -> [u8] {
   let r = stack(Texts.Cursor)
   r.rest = text
   let hash = stack([u8; 32])
-  if not r.consume_prefix("puck-report 1\n") or not is_hash(line(&r, "world "), hash)
+  if not r.consume_prefix("puck-report 1\n")
+      or not is_hash(line(&r, "world "), hash)
       or not is_hash(line(&r, "node "), to.node) {
     return bad
   }
@@ -143,7 +144,9 @@ export positional fn report(text: [u8], is_body: bool, to: &Report) -> [u8] {
   last.rest = line(&r, "signature ")
   let own = last.read_until(' ') else { return bad }
   let digits = last.rest
-  if length(r.rest) > 0 or own != scheme or length(digits) != 2 * P384.signature_bytes
+  if length(r.rest) > 0
+      or own != scheme
+      or length(digits) != 2 * P384.signature_bytes
       or not Bytes.decode_hex(to = address(to.signature), from = address(digits), count = P384.signature_bytes)
       or P384.signature_form(signature = to.signature) != .valid {
     return "INP17 the signature of the report is none of `ecdsa-p384-sha384`"

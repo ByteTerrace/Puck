@@ -190,7 +190,12 @@ export positional fn read_head(c: &Connection, m: &Shell.Shell, to: &Head) -> Fa
 }
 
 positional fn is_method(word: [u8]) -> bool {
-  return word == "GET" or word == "HEAD" or word == "PUT" or word == "POST" or word == "DELETE" or word == "OPTIONS"
+  return word == "GET"
+      or word == "HEAD"
+      or word == "PUT"
+      or word == "POST"
+      or word == "DELETE"
+      or word == "OPTIONS"
       or word == "PATCH"
 }
 

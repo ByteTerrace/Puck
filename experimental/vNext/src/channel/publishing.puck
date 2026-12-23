@@ -1,6 +1,6 @@
 /// Publishes a release to a channel: it uploads the objects that the server lacks, signs a manifest that follows the
-/// head, and puts it in the place of that head (`spec/release.md`, `spec/channel.md`). If another release came first, it
-/// starts over from that one. The module is raw because [Signing] and the connection are.
+/// head, and puts it in the place of that head (`spec/release.md`, `spec/channel.md`). If another release came first,
+/// it starts over from that one. The module is raw because [Signing] and the connection are.
 raw module Publishing
 import Connections
 import Keys
@@ -35,15 +35,7 @@ export struct Publisher {
 struct Answer { status: u64 tag: [u8] body: [u8] }
 
 // Asks the server once, over the connection that is open or a new one. Returns false once it said why it got no answer.
-fn ask(
-  p: &Publisher,
-  m: &Shell.Shell,
-  method: [u8],
-  target: [u8],
-  headers: [u8],
-  body: [u8],
-  to: &Answer,
-) -> bool {
+fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8], body: [u8], to: &Answer) -> bool {
   let text = stack(Lists.List(u8))
   m.room.push_all(&text, method)
   m.room.push_all(&text, " ")
@@ -150,7 +142,9 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
         else m.joined("If-Match: \"", m.joined(Papers.hex(&m, parent_name), "\"\r\n"))
     let headers = m.joined("Content-Type: text/plain; charset=us-ascii\r\n", condition)
     let swap = stack(Answer)
-    if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) { return false }
+    if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
+      return false
+    }
     let name = stack([u8; 32])
     Sha256.hash(data = text, out = name)
     let digits = Papers.hex(&m, name)
@@ -225,7 +219,8 @@ positional fn manifest(
   let lines = stack(Lists.List(Shell.Path))
   for i in 0..length(products) {
     let one = &products[i]
-    if one.kind != "object" or any(for k in 0..length(products) { products[k].kind != "object" and products[k].digits == one.digits }) {
+    if one.kind != "object"
+        or any(for k in 0..length(products) { products[k].kind != "object" and products[k].digits == one.digits }) {
       continue
     }
     let line = stack(Lists.List(u8))

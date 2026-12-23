@@ -105,7 +105,8 @@ positional fn unreadable(path: [u8]) -> u32 { return refuse("cannot read `", pat
 
 positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], server: [u8]) -> u32 {
   let key = stack([u8; P384.key_bytes])
-  if length(root) != 2 * P384.key_bytes or not Bytes.decode_hex(to = address(key), from = address(root), count = 97)
+  if length(root) != 2 * P384.key_bytes
+      or not Bytes.decode_hex(to = address(key), from = address(root), count = 97)
       or not P384.on_curve(key = key) {
     return refuse("the root key has to be the 194 lowercase hex digits that `puck-channel root` prints", "", "")
   }

@@ -3,6 +3,7 @@
 raw module Phrases
 import Lists
 import Shell
+import Texts
 import Views
 
 /// Puts all of [parts] behind [to].
@@ -99,8 +100,17 @@ export positional fn trimmed(text: [u8]) -> [u8] {
   return text[from..end]
 }
 
-/// The folder `experimental/vNext` of the checkout: the nearest above the folder that the command runs in, or above
-/// the program. Empty if there is none.
+/// Reads and advances [r] past a decimal number, or returns `none` without advancing if none begins here.
+export positional fn next_number(r: &Texts.Cursor) -> u32? {
+  let digits = Views.find_index(items = r.rest, predicate = (c) { not Texts.is_digit(c = c) })
+      else wrap(u32(length(r.rest)))
+  let number = Texts.parse_u64(text = r.rest[0..digits] else "") else { return none }
+  let _ = r.read_bytes(digits)
+  return u32(min(number, greatest(u32)))
+}
+
+/// The folder `experimental/vNext` of the checkout: the nearest above the folder that the command runs in, or above the
+/// program. Empty if there is none.
 export positional fn home(m: &Shell.Shell) -> [u8] {
   if let there = above(&m, m.here) { return there }
   if let there = above(&m, Shell.folder_of(m.own_path())) { return there }

@@ -1,6 +1,6 @@
-/// Makes ECDSA signatures on the curve P-384 with SHA-384. The cryptography of the system does what takes a private key,
-/// in a time that does not depend on that key: Windows has CNG, and Linux libcrypto. [P384] only checks. The module is
-/// raw because these libraries take and give addresses.
+/// Makes ECDSA signatures on the curve P-384 with SHA-384. The cryptography of the system does what takes a private
+/// key, in a time that does not depend on that key: Windows has CNG, and Linux libcrypto. [P384] only checks. The
+/// module is raw because these libraries take and give addresses.
 raw module Keys
 import Bytes
 import Os
@@ -19,16 +19,7 @@ foreign c {
   fn close_provider(provider: ptr, flags: u32) -> i32
   fn import_key(provider: ptr, wrapping: ptr, form: ptr, to: ptr, bytes: ptr, count: u32, flags: u32) -> i32
   fn export_key(key: ptr, wrapping: ptr, form: ptr, to: ptr, room: u32, count: ptr, flags: u32) -> i32
-  fn sign_hash(
-    key: ptr,
-    padding: ptr,
-    hash: ptr,
-    hash_count: u32,
-    to: ptr,
-    room: u32,
-    count: ptr,
-    flags: u32,
-  ) -> i32
+  fn sign_hash(key: ptr, padding: ptr, hash: ptr, hash_count: u32, to: ptr, room: u32, count: ptr, flags: u32) -> i32
   fn destroy_key(key: ptr) -> i32
 }
 
@@ -110,8 +101,16 @@ fn with_crypto(secret: [u8; secret_bytes], does: fn(key: ptr, group: ptr, point:
   let points = crypto(name = "EC_POINT_new")
   let frees_point = crypto(name = "EC_POINT_free")
   let multiplies = crypto(name = "EC_POINT_mul")
-  if makes == null or frees == null or groups == null or reads == null or clears == null or sets_secret == null
-      or sets_point == null or points == null or frees_point == null or multiplies == null {
+  if makes == null
+      or frees == null
+      or groups == null
+      or reads == null
+      or clears == null
+      or sets_secret == null
+      or sets_point == null
+      or points == null
+      or frees_point == null
+      or multiplies == null {
     return false
   }
   let key = take_number(at = makes, n = 715)      // NID_secp384r1
@@ -120,7 +119,8 @@ fn with_crypto(secret: [u8; secret_bytes], does: fn(key: ptr, group: ptr, point:
   let number = read_number(at = reads, bytes = address(secret), count = 48, to = null)
   let point = take_one(at = points, a = group)
   // libcrypto refuses a private key that is not below the order of the curve.
-  let is_done = number != null and point != null
+  let is_done = number != null
+      and point != null
       and set_part(at = sets_secret, key = key, part = number) == 1
       and multiply(at = multiplies, group = group, to = point, n = number, point = null, m = null, room = null) == 1
       and set_part(at = sets_point, key = key, part = point) == 1

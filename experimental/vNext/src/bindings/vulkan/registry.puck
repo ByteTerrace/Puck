@@ -343,8 +343,8 @@ export positional fn flags(r: &Registry, bits: [u8]) -> [u8] {
 export positional fn is_bits(r: &Registry, name: [u8]) -> bool {
   let own = r.category(name)
   return own == "bitmask" or (own == "enum" and any(for one in r.types.used() {
-    r.tree.attribute(one.node, "category") == "bitmask" and r.is_set_of(one.node, name)
-  }))
+            r.tree.attribute(one.node, "category") == "bitmask" and r.is_set_of(one.node, name)
+          }))
 }
 
 positional fn inner_type(m: &Shell.Shell, r: &Registry, name: [u8]) -> [u8] {
@@ -423,9 +423,10 @@ positional fn declared(m: &Shell.Shell, r: &Registry, node: u32) -> Declared {
   let tail = Phrases.trimmed(after.used())
   if tail == "" { return made }
   let many = tail[1..sat(length(tail) - 1)] else ""
-  let is_plain = (tail[0] else ' ') == '[' and Shell.ends_with(tail, "]") and all(for c in many { c != '[' and c != ']' })
-  let number = if Texts.is_digit(c = many[0] else 'x') then (number_of(many) else 0)
-      else constant(&m, &r, many).number
+  let is_plain = (tail[0] else ' ') == '['
+      and Shell.ends_with(tail, "]")
+      and all(for c in many { c != '[' and c != ']' })
+  let number = if Texts.is_digit(c = many[0] else 'x') then (number_of(many) else 0) else constant(&m, &r, many).number
   if not is_plain or number < 1 or number > 1048576 {
     r.fail("unknown declarator behind `", made.name, "`")
     return made

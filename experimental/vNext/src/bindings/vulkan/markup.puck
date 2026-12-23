@@ -1,6 +1,6 @@
 /// Reads the XML of Khronos's registry into a flat tree: elements with their attributes, and the texts between them. It
-/// takes what such a file has, checks no names, and leaves entities such as `&lt;` as they are. The module is raw because
-/// [Shell] is.
+/// takes what such a file has, checks no names, and leaves entities such as `&lt;` as they are. The module is raw
+/// because [Shell] is.
 raw module Markup
 import Phrases
 import Lists
@@ -47,11 +47,10 @@ export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
     let bare = if is_whole then inner[0..length(inner) - 1] else inner
     let name_end = Views.find_index(items = bare, predicate = (c) { c <= ' ' }) else wrap(u32(length(bare)))
     let number = t.nodes.count
-    m.room.push(&t.nodes, Node(
-      name = bare[0..name_end] else "",
-      text = bare[name_end..] else "",
-      end = sat(number + 1),
-    ))
+    m.room.push(
+      &t.nodes,
+      Node(name = bare[0..name_end] else "", text = bare[name_end..] else "", end = sat(number + 1)),
+    )
     if is_whole { continue }
     open[depth] = number else { return false }
     depth += 1

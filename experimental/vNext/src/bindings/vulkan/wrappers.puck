@@ -1,7 +1,7 @@
 /// Writes `src/gpu/vulkan.puck`: what the engine uses of Vulkan, by the list `engine.txt`, as the registry has it. The
-/// names lose their `Vk`, `vk` or `VK_`. Every member has a default, its zero or its prescribed `sType`, so a structure is
-/// written with only the members that matter, and a command takes the one structure that it reads by value. The module is
-/// raw because [Shell] is.
+/// names lose their `Vk`, `vk` or `VK_`. Every member has a default, its zero or its prescribed `sType`, so a structure
+/// is written with only the members that matter, and a command takes the one structure that it reads by value. The
+/// module is raw because [Shell] is.
 raw module Wrappers
 import Phrases
 import Lists
@@ -25,7 +25,14 @@ struct Bindings {
 }
 
 const kinds: [[u8]] = [
-  "registry", "extensions", "constants", "instance", "device", "structures", "unions", "values",
+  "registry",
+  "extensions",
+  "constants",
+  "instance",
+  "device",
+  "structures",
+  "unions",
+  "values",
 ]
 
 /// Reads the list in [text]. Returns `false` once it said what is wrong with it.
@@ -59,8 +66,26 @@ positional fn wrong(first: [u8], name: [u8]) -> bool {
 
 // The words that Puck has for itself. A name that is one of them gets a `_`.
 const reserved: [[u8]] = [
-  "let", "var", "if", "then", "else", "for", "in", "while", "bound", "return", "break", "continue", "true", "false",
-  "null", "not", "and", "or", "old", "match",
+  "let",
+  "var",
+  "if",
+  "then",
+  "else",
+  "for",
+  "in",
+  "while",
+  "bound",
+  "return",
+  "break",
+  "continue",
+  "true",
+  "false",
+  "null",
+  "not",
+  "and",
+  "or",
+  "old",
+  "match",
 ]
 
 positional fn word(m: &Shell.Shell, name: [u8]) -> [u8] {
@@ -125,7 +150,7 @@ positional fn value_name(m: &Shell.Shell, group: [u8], value: [u8]) -> [u8] {
 // [text] with `/` for each `_`, so that [Shell.name_of] finds its last word.
 positional fn slashed(m: &Shell.Shell, text: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(length(text))
-  for i in 0..length(made) { 
+  for i in 0..length(made) {
     let c = text[i] else { break }
     made[i] = if c == '_' then '/' else c
   }
@@ -209,8 +234,11 @@ positional fn member_type(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, 
 
 // A parameter that points to one structure of the list is a reference, and any other is an address.
 positional fn is_reference(b: &Bindings, r: &Registry.Registry, one: Registry.Declared) -> bool {
-  return one.pointers == 1 and one.type != "void" and not is_scalar(&r, one.type)
-      and is_listed(&b, "structures", r.settled(one.type)) and (one.is_constant or one.length == "")
+  return one.pointers == 1
+      and one.type != "void"
+      and not is_scalar(&r, one.type)
+      and is_listed(&b, "structures", r.settled(one.type))
+      and (one.is_constant or one.length == "")
 }
 
 positional fn parameter_type(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, one: Registry.Declared) -> [u8] {
@@ -269,11 +297,14 @@ export positional fn write(m: &Shell.Shell, r: &Registry.Registry, items: [Item]
   gather(&m, &b, &r)
   let s = stack(Lists.List(u8))
   if r.failed { return "" }
-  Phrases.add(&m, &s, [
-    "// Vulkan's names, as Khronos's registry has them. src/bindings/vulkan writes this file from the registry of version ",
-    r.version,
-    " and the list in\n",
-  ])
+  Phrases.add(
+    &m,
+    &s,
+    [
+      "// Vulkan's names, as Khronos's registry has them. src/bindings/vulkan writes this file from the registry of version ",
+      r.version, " and the list in\n"
+    ],
+  )
   for line in head { Phrases.add(&m, &s, [line, "\n"]) }
   constants(&m, &b, &r, &s)
   enums(&m, &b, &r, &s)
@@ -307,9 +338,7 @@ positional fn constants(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s:
     let number = Registry.constant(&m, &r, one.text)
     let text = if number.number > 0xFFFFFF then Phrases.hexadecimal(&m, u128(number.number))
         else Phrases.decimal(&m, number.number)
-    Phrases.add(&m, &s, [
-      "export const ", bare(one.text), ": u", Phrases.decimal(&m, number.bits), " = ", text, "\n",
-    ])
+    Phrases.add(&m, &s, ["export const ", bare(one.text), ": u", Phrases.decimal(&m, number.bits), " = ", text, "\n"])
   }
 }
 
@@ -323,10 +352,18 @@ positional fn enums(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Li
       group = one.group
       if group == "" { break }
       let is_set = r.is_bits(group)
-      Phrases.add(&m, &s, [
-        "\nexport ", if is_set then "flags " else "enum ", own(if is_set then r.flags(group) else group), ": ",
-        if not is_set then "i32" else if Registry.is_wide(&m, &r, group) then "u64" else "u32", " {",
-      ])
+      Phrases.add(
+        &m,
+        &s,
+        [
+          "\nexport ",
+          if is_set then "flags " else "enum ",
+          own(if is_set then r.flags(group) else group),
+          ": ",
+          if not is_set then "i32" else if Registry.is_wide(&m, &r, group) then "u64" else "u32",
+          " {"
+        ],
+      )
       if is_set and one.number != 0 { Phrases.add(&m, &s, [" none = 0"]) }
     }
     let number = if one.number > 9 and r.is_bits(group) then Phrases.hexadecimal(&m, u128(one.number))
@@ -373,9 +410,11 @@ positional fn structures(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s
       return
     }
     let type = member_type(&m, &b, &r, one)
-    Phrases.add(&m, &s, [
-      "\nexport struct ", own(name), " { ", word(&m, one.name), ": ", type, zero(&m, &b, &r, one, type), " }\n",
-    ])
+    Phrases.add(
+      &m,
+      &s,
+      ["\nexport struct ", own(name), " { ", word(&m, one.name), ": ", type, zero(&m, &b, &r, one, type), " }\n"],
+    )
   }
   for item in b.items { if item.kind == "structures" { structure(&m, &b, &r, &s, item.name) } }
 }
@@ -391,13 +430,20 @@ positional fn structure(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s:
   }
   if not is_first { Phrases.add(&m, &s, [".\n"]) }
   let value = type_value(&m, &r, name)
-  Phrases.add(&m, &s, [
-    "export ", if length(members) < 4 and value == "" then "positional " else "", "struct ", own(name), " {",
-  ])
+  Phrases.add(
+    &m,
+    &s,
+    ["export ", if length(members) < 4 and value == "" then "positional " else "", "struct ", own(name), " {"],
+  )
   for one in members {
     // A driver can put a number into its own structures that our enum has no name for.
-    let is_open = one.value == "" and one.pointers == 0 and one.count == 0 and is_scalar(&r, one.type)
-        and r.is_returned(name) and r.category(one.type) == "enum" and not r.is_bits(one.type)
+    let is_open = one.value == ""
+        and one.pointers == 0
+        and one.count == 0
+        and is_scalar(&r, one.type)
+        and r.is_returned(name)
+        and r.category(one.type) == "enum"
+        and not r.is_bits(one.type)
     let type = if is_open then "i32" else member_type(&m, &b, &r, one)
     let first = if one.name == "sType" then m.joined(" = .", value_name(&m, "VkStructureType", value))
         else zero(&m, &b, &r, one, type)
@@ -449,9 +495,9 @@ const loading: [[u8]] = [
 
 positional fn commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
   Phrases.add(&m, &s, [
-    "\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n",
-    "  positional fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n",
-  ])
+      "\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n",
+      "  positional fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n",
+    ])
   foreign_commands(&m, &b, &r, &s, "instance")
   foreign_commands(&m, &b, &r, &s, "device")
   for line in finding { Phrases.add(&m, &s, [line, "\n"]) }
@@ -459,19 +505,27 @@ positional fn commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: 
     if one.kind != "instance" { continue }
     wrapper(&m, &b, &r, &s, one.name, true, Phrases.joined(&m, ["i.find(\"", one.name, "\")"]))
   }
-  Phrases.add(&m, &s, [
-    "\n// The commands of a device: the place of each is its place in Device.at.\nconst commands = [",
-  ])
+  Phrases.add(
+    &m,
+    &s,
+    ["\n// The commands of a device: the place of each is its place in Device.at.\nconst commands = [",],
+  )
   var number: u32 = 0
   for one in b.items {
     if one.kind != "device" { continue }
     Phrases.add(&m, &s, [if number == 0 then "" else ", ", "\"", one.name, "\\0\""])
     sat(number += 1)
   }
-  Phrases.add(&m, &s, [
-    "]\n\n/// A device and the addresses of its commands, which loadDevice looks up once.\n",
-    "export struct Device { handle: ptr at: [ptr; ", Phrases.decimal(&m, number), "] }\n\n",
-  ])
+  Phrases.add(
+    &m,
+    &s,
+    [
+      "]\n\n/// A device and the addresses of its commands, which loadDevice looks up once.\n",
+      "export struct Device { handle: ptr at: [ptr; ",
+      Phrases.decimal(&m, number),
+      "] }\n\n"
+    ],
+  )
   for line in loading { Phrases.add(&m, &s, [line, "\n"]) }
   number = 0
   for one in b.items {
@@ -481,13 +535,7 @@ positional fn commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: 
   }
 }
 
-positional fn foreign_commands(
-  m: &Shell.Shell,
-  b: &Bindings,
-  r: &Registry.Registry,
-  s: &Lists.List(u8),
-  kind: [u8],
-) {
+positional fn foreign_commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8), kind: [u8]) {
   for one in b.items {
     if one.kind != kind { continue }
     let c = stack(Registry.Command)
@@ -516,13 +564,13 @@ positional fn wrapper(
   let owner = if is_instance then "VkInstance" else "VkDevice"
   let c = stack(Registry.Command)
   Registry.command(&m, &r, name, &c)
-  let read = Views.find(
-    items = c.parameters,
-    predicate = (p) { p.is_constant and is_reference(&b, &r, p) },
-  ) else Registry.Declared()
-  Phrases.add(&m, &s, [
-    "export positional fn ", small_first(&m, name), "(", if is_instance then "i: &Instance" else "d: &Device",
-  ])
+  let read = Views.find(items = c.parameters, predicate = (p) { p.is_constant and is_reference(&b, &r, p) })
+      else Registry.Declared()
+  Phrases.add(
+    &m,
+    &s,
+    ["export positional fn ", small_first(&m, name), "(", if is_instance then "i: &Instance" else "d: &Device"],
+  )
   let call = stack(Lists.List(u8))
   Phrases.add(&m, &call, [name, "(", from])
   for p in c.parameters {
@@ -533,15 +581,19 @@ positional fn wrapper(
     if p.type != "VkAllocationCallbacks" and not is_owner and not is_count {
       Phrases.add(&m, &s, [", ", word(&m, p.name), ": ", if is_read then own(r.settled(p.type)) else type])
     }
-    Phrases.add(&m, &call, [
-      ", ",
-      if p.type == "VkAllocationCallbacks" then "null"
-      else if is_owner then (if is_instance then "i.handle" else "d.handle")
-      else if is_count then "1"
-      else if is_read then "&own"
-      else if (type[0] else 0) == '&' then m.joined("&", word(&m, p.name))
-      else word(&m, p.name),
-    ])
+    Phrases.add(
+      &m,
+      &call,
+      [
+        ", ",
+        if p.type == "VkAllocationCallbacks" then "null"
+            else if is_owner then (if is_instance then "i.handle" else "d.handle")
+            else if is_count then "1"
+            else if is_read then "&own"
+            else if (type[0] else 0) == '&' then m.joined("&", word(&m, p.name))
+            else word(&m, p.name)
+      ],
+    )
   }
   Phrases.add(&m, &s, [")", gives(&m, &b, &r, c.result), " {\n"])
   if read.name != "" {

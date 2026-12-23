@@ -56,18 +56,24 @@ export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
     let key = words.read_until(' ') else { return bad(path, "a line without a value: ", line) }
     let value = expanded(&m, words.rest)
     if any(for c in value { c == '%' }) { return bad(path, "an unknown variable: ", line) }
-    let is_known = key == "tool" or key == "library" or key == "metadata" or key == "thumbprint"
-        or key == "certificate" or key == "timestamp"
+    let is_known = key == "tool"
+        or key == "library"
+        or key == "metadata"
+        or key == "thumbprint"
+        or key == "certificate"
+        or key == "timestamp"
     if not is_known { return bad(path, "an unknown setting: ", line) }
     if to.of(key) != "" { return bad(path, "a setting is there twice: ", line) }
     to.set(key, value)
   }
   if to.tool == "" { return bad(path, "`tool`, the path of `signtool.exe`, is missing", "") }
   if (to.library == "") != (to.metadata == "") { return bad(path, "`library` and `metadata` belong together", "") }
-  let signers = (if to.library != "" then 1 else 0) + (if to.thumbprint != "" then 1 else 0)
+  let signers = (if to.library != "" then 1 else 0)
+      + (if to.thumbprint != "" then 1 else 0)
       + (if to.certificate != "" then 1 else 0)
   if signers != 1 { return bad(path, "one of `library`, `thumbprint` and `certificate` has to say who signs", "") }
-  let is_print = length(to.thumbprint) == 40 and Texts.parse_hexadecimal(text = to.thumbprint[0..20] else "") != none
+  let is_print = length(to.thumbprint) == 40
+      and Texts.parse_hexadecimal(text = to.thumbprint[0..20] else "") != none
       and Texts.parse_hexadecimal(text = to.thumbprint[20..40] else "") != none
   if to.thumbprint != "" and not is_print { return bad(path, "`thumbprint` has to have 40 hex digits", "") }
   // The certificates of Artifact Signing last three days, and only a time stamp makes a signature last longer.
@@ -221,9 +227,7 @@ export positional fn is_trusted(m: &Shell.Shell, program: [u8]) -> bool {
 foreign c { fn verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2, 00AAC56B-CD44-11d0-8CC2-00C04FC295EE.
-const generic: [u8; 16] = [
-  0x6B, 0xC5, 0xAA, 0, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0, 0xC0, 0x4F, 0xC2, 0x95, 0xEE,
-]
+const generic: [u8; 16] = [0x6B, 0xC5, 0xAA, 0, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0, 0xC0, 0x4F, 0xC2, 0x95, 0xEE]
 
 struct TrustFile { bytes: u64 path: ptr more: [u64; 2] }
 struct TrustData {
