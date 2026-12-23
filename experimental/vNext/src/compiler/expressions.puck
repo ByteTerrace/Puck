@@ -4264,9 +4264,40 @@ positional fn is_wrap(c: &Checking.Checking, node: u32) -> bool {
   return c.kind(node) == .Invoke and c.built_in(node).does == .wrap and c.count(c.part(node, 1)) == 1
 }
 
+/// Whether [node] names a constant whose type says that it is another array than the place [to] takes: one of another
+/// length, or of other numbers. That mistake is the author's, even where the checker cannot work out the constant yet.
+export positional fn is_other_array(c: &Checking.Checking, node: u32, to: u32) -> bool {
+  if c.row(to).is.form != .array or c.kind(node) != .Name { return false }
+  let what = c.meant(node)
+  if what.means != .constant and (what.means != .later or what.hides != .constant) { return false }
+  let label = c.name(c.word(node, 0))
+  for it in c.constants.used() {
+    if it.name != label or it.node == 0 or c.count(it.node) < 2 { continue }
+    if c.kind(c.part(it.node, 0)) != .ArrayType { return false }
+    var one = type_named(&c, c.part(it.node, 0))
+    if not c.goes_on() {
+      c.why = .none
+      return false
+    }
+    var two = to
+    for _ in 0..Checking.most_nested {
+      let a = c.row(one).is
+      let b = c.row(two).is
+      if a.form == .plain and b.form == .plain { return a.kind != b.kind or a.lanes != b.lanes }
+      if a.form != .array or b.form != .array { return false }
+      if a.count != b.count { return true }
+      one = a.of
+      two = b.of
+    }
+    return false
+  }
+  return false
+}
+
 /// What [node] gives in a place of the type [to].
 export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let inner = ungrouped(&c, node)
+  if is_other_array(&c, inner, to.type) { return never(&c, .value_of_the_type_of_its_place, node) }
   if to.kind.is_integer() and is_wrap(&c, inner) {
     return written(&c, Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, false, inner), to, node))
   }

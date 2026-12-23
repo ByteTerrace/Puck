@@ -1,0 +1,14 @@
+// edits mend it
+// A constant is no array of another length or of other numbers, wherever it stands.
+raw module Wrong
+const cave: [[u8; 2]; 1] = ["ab"]
+const steps: [u8; 2] = [1, 2]
+// says T001 placeholder
+struct Room { map: [[u8; 2]; 2] = cave }
+struct Same { map: [[u8; 2]; 1] = cave }
+state {
+  // says T001 placeholder
+  more: [u8; 3] = steps
+  // says T001 placeholder
+  wide: [u32; 2] = steps
+}

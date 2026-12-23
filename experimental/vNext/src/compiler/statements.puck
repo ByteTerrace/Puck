@@ -419,7 +419,9 @@ positional fn add_other(others: &[u32; most_others], count: u32, value: u32) -> 
 /// Walks through the block [node], whose names end with it.
 export positional fn block(c: &Checking.Checking, node: u32) {
   let meanings = c.meanings.count
+  let around = c.standing()
   run(&c, node, c.first(node), Rest())
+  c.stands(around)
   c.forget(meanings)
 }
 
@@ -432,6 +434,7 @@ export positional fn value(c: &Checking.Checking, node: u32) {
     let _ = c.valued.pop()
     return
   }
+  c.stands(node)
   let found = Expressions.fitted(&c, node, c.gives)
   if c.goes_on() { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
@@ -473,6 +476,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       c.gives_over.count = min(c.gives_over.count, handed)
     }
     let was = now.part
+    c.stands(at)
     if was == .whole and Reports.is_on(&c) { Reports.begin(&c, node, at) }
     let before = (c.locals.get(c.left) else Checking.Local()).value
     now = if was == .whole then statement(&c, at) else second(&c, at, now)
@@ -695,10 +699,12 @@ positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found
   hand_over(&c)
   let from = Records.values(&c, found, false)
   if not c.goes_on() { return }
+  let is_result = to.at == Locals.values_of(&c, c.result).at
   for nth in 0..min(to.count, from.count) {
     let at = wrap(to.at + nth)
     let value = c.args.get(wrap(from.at + nth)) else nowhere
     set(&c, at, value)
+    if is_result { c.kept.push(&c.returned, Checking.Returned(value = value, node = c.standing())) }
     let root = (c.locals.get(at) else Checking.Local()).root
     if root != 0 { c.kept.push(&c.named, Checking.Named(root, value)) }
   }
@@ -1706,6 +1712,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   )
   let way = begin(&c)
   c.test = Checking.Test()
+  let returned = c.returned.count
   c.inside = c.draft.code.values.count
   c.turn = Checking.Turn()
   c.cuts = false
@@ -1734,6 +1741,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   Handed.done(&c, at, went.region, takes, own, answers)
   c.gives = outer.gives
   c.result = outer.result
+  c.returned.count = min(c.returned.count, returned)
   c.leaves = outer.leaves
   c.left = outer.left
   c.inside = outer.inside

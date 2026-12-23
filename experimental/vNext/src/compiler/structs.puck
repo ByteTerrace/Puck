@@ -197,8 +197,13 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
     return own
   }
   if is_said {
+    if Expressions.is_other_array(&c, Expressions.ungrouped(&c, c.part(node, 1)), type) {
+      c.stop(.value_of_the_type_of_its_place, c.part(node, 1))
+    }
     // Of what stays in memory only zeros can be said yet, which it is anyway.
-    if not is_zero(&c, c.part(node, 1)) or is_bare_enum(&c, flat(&c, type)) { c.stop(.arrays_that_begin_with_values, node) }
+    if not is_zero(&c, c.part(node, 1)) or is_bare_enum(&c, flat(&c, type)) {
+      c.stop(.arrays_that_begin_with_values, node)
+    }
     if row.traits & .begins_apart != .none { c.stop(.value_that_a_field_begins_with, node) }
   }
   let is_enum = row.is.form == .array and is_bare_enum(&c, flat(&c, type))
@@ -256,6 +261,9 @@ export positional fn is_private(c: &Checking.Checking, type: u32) -> bool {
 positional fn listed(c: &Checking.Checking, node: u32, is: Types.Type) -> u32 {
   let element = c.row(is.of)
   let of = Records.said(&c, is.of)
+  if Expressions.is_other_array(&c, Expressions.ungrouped(&c, node), c.entered(is)) {
+    c.stop(.value_of_the_type_of_its_place, node)
+  }
   // Elements that are no numbers begin with `0` as their type says, which they do anyway.
   let is_several = element.is.form == .record or element.is.form == .array or element.is.form == .view
   if is_several and is_zero(&c, node) and c.goes_on() {
