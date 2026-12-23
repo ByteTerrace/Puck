@@ -53,7 +53,7 @@ export struct Clang {
 }
 
 positional fn ask(m: &Shell.Shell, all: &Lists.List(Question), asked: Asked, of: [u8], path: [u8], code: [[u8]]) {
-  m.room.push(&all, Question(asked = asked, of = of, path = path, code = Phrases.joined(&m, code)))
+  m.room.push(&all, Question(asked = asked, of = of, path = path, code = m.room.joined(code)))
 }
 
 /// Fills [s] with what is [wanted]. The text [before] holds the `#include` lines. Returns `false` once it said what is
@@ -78,7 +78,7 @@ export positional fn read(
     ask(&m, &all, .size, one.text, "", ["constexpr puck::Row<1> puck_@ = {{(long long)sizeof(", one.text, ")}};"])
   }
   for one in wanted.members.used() {
-    let place = Phrases.joined(&m, ["(long long)__builtin_offsetof(", one.of, ", ", one.path, ")"])
+    let place = m.room.joined(["(long long)__builtin_offsetof(", one.of, ", ", one.path, ")"])
     ask(
       &m,
       &all,
@@ -104,7 +104,7 @@ export positional fn read(
 }
 
 positional fn file(m: &Shell.Shell, clang: &Clang, name: [u8]) -> [u8] {
-  return Phrases.joined(&m, [clang.folder, "/", name])
+  return m.room.joined([clang.folder, "/", name])
 }
 
 // What clang makes of the questions, an empty text if it refuses them, or `none` once it is said that it does not run.
@@ -139,12 +139,16 @@ positional fn run(m: &Shell.Shell, clang: &Clang, before: [u8], all: [Question])
   }
   for one in clang.options.used() { Phrases.add(&m, &words, [one.text, "\0"]) }
   Phrases.add(&m, &words, ["-o\0", made, "\0", source, "\0"])
-  let log = Os.open_new(path = address(m.joined(errors, "\0")))
+  let log = Os.open_new(path = address(m.room.joined([errors, "\0"])))
   if log == 0 {
     Models.told(&m, ["cannot write `", errors, "`"])
     return none
   }
-  let end = Os.run_program_into(path = address(m.joined(clang.path, "\0")), arguments = words.used(), to = log) else {
+  let end = Os.run_program_into(
+    path = address(m.room.joined([clang.path, "\0"])),
+    arguments = words.used(),
+    to = log,
+  ) else {
     Os.close(file = log)
     Models.told(&m, ["`", clang.path, "` does not start"])
     return none

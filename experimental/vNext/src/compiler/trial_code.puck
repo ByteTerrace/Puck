@@ -14,6 +14,7 @@ raw module TrialCode
 import Backend
 import Drawn
 import Edited
+import Integers
 import Linker
 import Lists
 import Merged
@@ -204,7 +205,7 @@ export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
 }
 
 positional fn rounded(bytes: u32, to: u32 in 1..=4096) -> u64 in 0..=1 << 33 {
-  return min((u64(bytes) + (to - 1)) / to * to, 1 << 33)
+  return Integers.align_down(x = u64(bytes) + (to - 1), to = u64(to))
 }
 
 // Has the host place what was linked: the code, the tables, the cells, and a slot that holds nothing. That is what a

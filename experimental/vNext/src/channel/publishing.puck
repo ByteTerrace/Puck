@@ -105,7 +105,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
   if parsed != .none { return refused(Papers.told(parsed)) }
   let key = stack([u8; P384.key_bytes])
   if not Keys.public_key(p.secret, key) or key != signer.key { return refused("the certificate is for another key") }
-  let head_path = m.joined(m.joined("/c/", p.channel), "/head")
+  let head_path = m.room.joined(["/c/", p.channel, "/head"])
   // The stubs as they were given: the version of each try goes into them anew.
   let given: &[Product] = m.room.zeros(length(products))
   for i in 0..length(products) { given[i] = products[i] else { break } }
@@ -139,8 +139,8 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
     if not p.upload(&m, Papers.hex(&m, own.signer), p.certificate) { return false }
 
     let condition = if head.status == 404 then "If-None-Match: *\r\n"
-        else m.joined("If-Match: \"", m.joined(Papers.hex(&m, parent_name), "\"\r\n"))
-    let headers = m.joined("Content-Type: text/plain; charset=us-ascii\r\n", condition)
+        else m.room.joined(["If-Match: \"", Papers.hex(&m, parent_name), "\"\r\n"])
+    let headers = m.room.joined(["Content-Type: text/plain; charset=us-ascii\r\n", condition])
     let swap = stack(Answer)
     if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
       return false
@@ -149,7 +149,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
     Sha256.hash(data = text, out = name)
     let digits = Papers.hex(&m, name)
     // It can be there although an earlier answer got lost.
-    let is_there = swap.status == 412 and swap.tag == m.joined(m.joined("\"", digits), "\"")
+    let is_there = swap.status == 412 and swap.tag == m.room.joined(["\"", digits, "\""])
     if swap.status == 200 or swap.status == 201 or is_there {
       let to = stack(Lists.List(u8))
       m.room.push_all(&to, "channel ")
@@ -169,7 +169,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
 
 // Gives the server an object unless it has it.
 positional fn upload(p: &Publisher, m: &Shell.Shell, digits: [u8], bytes: [u8]) -> bool {
-  let path = m.joined("/o/", digits)
+  let path = m.room.joined(["/o/", digits])
   let there = stack(Answer)
   if not p.ask(m = &m, method = "HEAD", target = path, headers = "", body = "", to = &there) { return false }
   if there.status != 404 { return true }
@@ -287,7 +287,7 @@ positional fn stub(
 ) -> [u8]? {
   let last = stack([u8; 32])
   if Release.plan_of(text = parent.listed, kind = "stub", name = "win", plan = last) {
-    let path = m.joined("/o/", Papers.hex(&m, last))
+    let path = m.room.joined(["/o/", Papers.hex(&m, last)])
     let held = stack(Answer)
     if not p.ask(m = &m, method = "GET", target = path, headers = "", body = "", to = &held) { return none }
     let name = stack([u8; 32])

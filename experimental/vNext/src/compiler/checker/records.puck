@@ -20,6 +20,7 @@ import Checking
 import Counts
 import Evaluator
 import Heirs
+import Integers
 import Kinds
 import Lanes
 import Limbs
@@ -100,8 +101,7 @@ export positional fn widths(c: &Checking.Checking, all: Spans.Span) -> u32 {
 /// How many bytes lie from one [type] to the next in a row of them.
 export positional fn stride(c: &Checking.Checking, type: u32) -> u32 {
   let row = c.row(type)
-  let align: u32 in 1..=16 = clamp(row.align, 1, 16)
-  return max(sat(sat(row.bytes + (align - 1)) / align * align), 1)
+  return max(Integers.align_up(x = row.bytes, to = clamp(row.align, 1, 16)) else greatest(u32), 1)
 }
 
 /// The most elements of the type [of] that a view can have, which together are at most 4294967295 bytes.

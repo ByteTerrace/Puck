@@ -27,7 +27,7 @@ export positional fn run(
   silent: &Lists.List(Boards.Line),
 ) {
   let folders = stack(Lists.List(Shell.Path))
-  m.list(m.joined(Workspace.home(&m), "/worlds"), true, &folders)
+  m.list(m.room.joined([Workspace.home(&m), "/worlds"]), true, &folders)
   let words = stack(Lists.List(Shell.Path))
   for one in folders.used() {
     if words.count > 0 { m.room.push(&words, Shell.Path(text = "--and")) }
@@ -42,9 +42,9 @@ export positional fn run(
       let at = c.histories.used()[k] else { break }
       let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
       let line = stack(Boards.Line)
-      line.name = m.joined("world ", c.worlds.used()[k] else "")
+      line.name = m.room.joined(["world ", (c.worlds.used()[k] else "")])
       let shared = stack(Boards.Line)
-      shared.name = m.joined(line.name, " on 4 cores")
+      shared.name = m.room.joined([line.name, " on 4 cores"])
       if price(&m.system, &h, 0, &line) { m.room.push(&to, line) }
       if price(&m.system, &h, 4, &shared) { m.room.push(&to, shared) }
       h.close()
@@ -53,8 +53,8 @@ export positional fn run(
       // The name of the world stands in front of the reason.
       var end: u64 = 0
       for k in 0..length(one) { if one[k] == ':' and end == 0 { end = k } }
-      let why = m.joined("cannot be played alone: ", one[end + 2..] else one)
-      m.room.push(&silent, Boards.Line(name = m.joined("world ", one[0..end]), said = why))
+      let why = m.room.joined(["cannot be played alone: ", (one[end + 2..] else one)])
+      m.room.push(&silent, Boards.Line(name = m.room.joined(["world ", one[0..end]]), said = why))
     }
   }
   for one in stored {

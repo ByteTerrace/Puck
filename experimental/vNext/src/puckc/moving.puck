@@ -132,13 +132,13 @@ positional fn prefix(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
 positional fn put_prefix(w: &Refactors.Work, r: Symbols.Reference, now: [u8]) {
   let was = prefix(&w, r)
   if was == "" or was != page(&w, r.to).name { return }
-  w.put(r.from, sat(sat(r.start - length(was)) - 1), r.start, if now == "" then "" else w.joined(now, ".", ""))
+  w.put(r.from, sat(sat(r.start - length(was)) - 1), r.start, if now == "" then "" else w.table.room.joined([now, "."]))
 }
 
 // Has the link that [r] stands in name [module] first, or no module if that is empty.
 positional fn put_link(w: &Refactors.Work, r: Symbols.Reference, module: [u8]) {
   let open = opening(&w, r)
-  let now = if module == "" then "" else w.joined(module, ".", "")
+  let now = if module == "" then "" else w.table.room.joined([module, "."])
   let from = sat(open + 1)
   if w.slice(r.from, from, r.start) != now { w.put(r.from, from, r.start, now) }
 }
@@ -182,14 +182,14 @@ positional fn put_long(w: &Refactors.Work, r: Symbols.Reference, x: u32, of: u32
   let is_named = given != nowhere and tree.own_token_of(id = given, kind = .Assign, nth = 0) != none
   let start = Symbols.span_of(&tree, x).start
   var text = w.referred(r.from, x, w.first_type(of, item))
-  if is_long and first != nowhere { text = w.joined(Symbols.word(&function, first, 0), " = ", text) }
-  if given != nowhere { text = w.joined(text, ", ", "") }
+  if is_long and first != nowhere { text = w.table.room.joined([Symbols.word(&function, first, 0), " = ", text]) }
+  if given != nowhere { text = w.table.room.joined([text, ", "]) }
   if is_long and is_alone and not is_named and second != nowhere {
-    text = w.joined(text, Symbols.word(&function, second, 0), " = ")
+    text = w.table.room.joined([text, Symbols.word(&function, second, 0), " = "])
   }
   let at = sat(Symbols.span_of(&tree, args).start + 1)
   w.put(r.from, at, at, text)
-  w.put(r.from, start, r.start, if module == "" then "" else w.joined(module, ".", ""))
+  w.put(r.from, start, r.start, if module == "" then "" else w.table.room.joined([module, "."]))
 }
 
 // A place that names a function behind a value.
@@ -321,9 +321,9 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
     w.put(v.from, one.start, one.end, "")
   }
   for one in v.names.used() {
-    what = w.joined(what, if what == "" then "" else ", ", w.joined(from, ".", one.text))
+    what = w.table.room.joined([what, if what == "" then "" else ", ", from, ".", one.text])
   }
-  what = w.joined(what, " to ", into)
+  what = w.table.room.joined([what, " to ", into])
   let end = Symbols.span_of(&w.tree(v.to)[0].tree, page(&w, v.to).node).end
   w.put(v.to, end, end, text.used())
   let _ = w.finish(&m)
@@ -410,16 +410,16 @@ positional fn put_own(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists.Li
     if r.to == v.from {
       if is_moved(&v, r.name) or item_of(&w, v.from, r.name) == nowhere { continue }
       if not is_exported(&w, v.from, r.name) {
-        let why = w.joined("uses private `", from, ".")
+        let why = w.table.room.joined(["uses private `", from, "."])
         w.look_at(
           v.from,
           r.start,
-          w.joined(why, r.name, "`, which is outside the move; move it too or export it first"),
+          w.table.room.joined([why, r.name, "`, which is outside the move; move it too or export it first"]),
         )
         continue
       }
       if is_led(led, r) { continue }
-      w.put(v.from, r.start, r.start, w.joined(from, ".", ""))
+      w.put(v.from, r.start, r.start, w.table.room.joined([from, "."]))
       need(&w, &needs, v.to, from)
     } else if r.to == v.to {
       put_prefix(&w, r, "")
@@ -458,7 +458,7 @@ positional fn put_others(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists
     }
     if not is_led(led, r) {
       if r.from == v.from {
-        w.put(r.from, r.start, r.start, w.joined(into, ".", ""))
+        w.put(r.from, r.start, r.start, w.table.room.joined([into, "."]))
       } else {
         put_prefix(&w, r, into)
       }

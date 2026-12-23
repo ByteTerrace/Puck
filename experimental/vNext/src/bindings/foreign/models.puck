@@ -51,7 +51,7 @@ export struct Wanted {
 /// Tells [parts] as an error.
 export positional fn told(m: &Shell.Shell, parts: [[u8]]) {
   Shell.warn("puck-bindings: ")
-  Shell.warn(Phrases.joined(&m, parts))
+  Shell.warn(m.room.joined(parts))
   Shell.warn("\n")
 }
 
@@ -167,10 +167,10 @@ export positional fn shown(m: &Shell.Shell, shape: Shape, bytes: u32, signed: bo
   let bits = Phrases.decimal(&m, i128(bytes) * 8)
   let form = match shape {
     nothing { "nothing" }
-    integer { m.joined(if signed then "i" else "u", bits) }
-    real { m.joined("float", bits) }
+    integer { m.room.joined([if signed then "i" else "u", bits]) }
+    real { m.room.joined(["float", bits]) }
     pointer { "ptr" }
-    record { m.joined(Phrases.decimal(&m, bytes), " bytes") }
+    record { m.room.joined([Phrases.decimal(&m, bytes), " bytes"]) }
   }
-  return if name == "" or name == form then form else Phrases.joined(&m, [form, " (", name, ")"])
+  return if name == "" or name == form then form else m.room.joined([form, " (", name, ")"])
 }

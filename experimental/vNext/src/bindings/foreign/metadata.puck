@@ -404,7 +404,7 @@ positional fn type(m: &Shell.Shell, d: &Metadata, c: &Cursor, is_sized: bool) ->
   if code == 0x0E or code == 0x1C { return pointer("text") }
   if code == 0x0F or code == 0x10 {
     let inner = type(&m, &d, &c, false)
-    return pointer(m.joined(if inner.kind.name == "" then shown(&m, inner.kind) else inner.kind.name, "*"))
+    return pointer(m.room.joined([if inner.kind.name == "" then shown(&m, inner.kind) else inner.kind.name, "*"]))
   }
   if code == 0x1F or code == 0x20 {
     let _ = packed(&c)
@@ -423,7 +423,7 @@ positional fn type(m: &Shell.Shell, d: &Metadata, c: &Cursor, is_sized: bool) ->
       let lows = packed(&c)
       for _ in 0..min(lows, 8) { let _ = packed(&c) }
     }
-    let name = Phrases.joined(&m, [shown(&m, made.kind), "[", Phrases.decimal(&m, times), "]"])
+    let name = m.room.joined([shown(&m, made.kind), "[", Phrases.decimal(&m, times), "]"])
     made.step = made.kind.bytes
     made.kind = Models.Kind(shape = .record, bytes = sat(made.kind.bytes * times), name = name)
     return made
@@ -512,7 +512,7 @@ positional fn measure(
     if not collects { continue }
     let name = string(&d, at.file, cell(&d, at.file, field, one, 1))
     let is_hidden = Phrases.begins(name, "Anonymous")
-    let path = if is_hidden then front else Phrases.joined(&m, [front, if front == "" then "" else ".", name])
+    let path = if is_hidden then front else m.room.joined([front, if front == "" then "" else ".", name])
     let start: u32 = sat(offset + here)
     if not is_hidden {
       m.room.push(&to, Found(path = path, offset = start, bytes = laid.kind.bytes, step = laid.step))
@@ -547,7 +547,7 @@ positional fn read_member(m: &Shell.Shell, wanted: Models.Member, all: [Found], 
   let open = first_position(for c in wanted.path where c == '[') else u32(length(wanted.path))
   let plain = wanted.path[0..open] else ""
   let index = Models.number(wanted.path[u64(open) + 1..sat(length(wanted.path) - 1)] else "") else 0
-  let tail = m.joined(".", plain)
+  let tail = m.room.joined([".", plain])
   let same = count(for one in all where one.path == plain)
   let near = count(for one in all where Shell.ends_with(one.path, tail))
   if same != 1 and (same != 0 or near != 1) { return }

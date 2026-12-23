@@ -15,7 +15,7 @@ import Workspace
 /// The objects lie in [folder]. A plan of which something is missing is left out.
 export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], folder: [u8]) {
   let heads = stack(Lists.List(Shell.Path))
-  m.list(m.joined(out, "/w"), false, &heads)
+  m.list(m.room.joined([out, "/w"]), false, &heads)
   for head in heads.used() {
     let name = Shell.name_of(head.text)
     if Shell.ends_with(name, ".part") { continue }
@@ -69,7 +69,7 @@ export positional fn accept(m: &Shell.Shell, s: &Sessions.Session, world: [u8], 
 
 // The bytes of the file that is named by [digest], if they are those.
 positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
-  let bytes = m.read(m.joined(m.joined(folder, "/"), digest)) else { return none }
+  let bytes = m.read(m.room.joined([folder, "/", digest])) else { return none }
   if Builds.hex(&m.room, Images.digest(&m.room, bytes)) != digest { return none }
   return bytes
 }
@@ -104,7 +104,7 @@ positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
   let s = stack(Sessions.Session)
   let library = stack(Workspace.Library)
   let b = stack(Builds.Build)
-  let folder = m.joined(out, "/o")
+  let folder = m.room.joined([out, "/o"])
   if not s.open(by = &m.system) or not b.open(&m, out, folder) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
@@ -168,8 +168,8 @@ positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out
 
 /// Writes that the plan with the digest [digest] is the one of [world] from now on.
 export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8]) -> bool {
-  let path = m.joined(m.joined(out, "/w/"), world)
-  if m.write(path, m.joined(Builds.hex(&m.room, digest), "\n"), false) { return true }
+  let path = m.room.joined([out, "/w/", world])
+  if m.write(path, m.room.joined([Builds.hex(&m.room, digest), "\n"]), false) { return true }
   let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
   return false
 }

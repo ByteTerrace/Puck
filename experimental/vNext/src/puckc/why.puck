@@ -59,12 +59,12 @@ struct Program {
 
 // Says that the command cannot go on, and why.
 positional fn refuse(m: &Shell.Shell, parts: [[u8]]) -> bool {
-  let _ = Workspace.refuse(first = Lines.joined(&m.room, parts), second = "", third = "")
+  let _ = Workspace.refuse(first = m.room.joined(parts), second = "", third = "")
   return false
 }
 
 positional fn say(m: &Shell.Shell, parts: [[u8]]) {
-  Shell.say(Lines.joined(&m.room, parts))
+  Shell.say(m.room.joined(parts))
   Shell.say("\n")
 }
 
@@ -95,7 +95,7 @@ positional fn compile(m: &Shell.Shell, path: [u8], out: [u8], p: &Program) -> bo
   if not check(&m, &l, &p.plain, path) or Messages.say(&m, &p.plain) { return false }
   p.noted.asked = .explained | .waits | .signatures
   if not check(&m, &l, &p.noted, path) or Messages.say(&m, &p.noted) { return false }
-  if not p.build.open(&m, out, m.joined(out, "/o")) { return refuse(&m, ["the system gives no memory"]) }
+  if not p.build.open(&m, out, m.room.joined([out, "/o"])) { return refuse(&m, ["the system gives no memory"]) }
   return true
 }
 
@@ -192,11 +192,11 @@ positional fn seed_of(m: &Shell.Shell, of: &Identities.Identity) -> [u8] {
 
 // Where `puckc run` plays the worlds of [p].
 positional fn store_of(m: &Shell.Shell, p: &Program, out: [u8]) -> [u8] {
-  var root = m.joined(out, "/run/")
+  var root = m.room.joined([out, "/run/"])
   let names = families(&m, &p.plain)
   for k in 0..length(names) {
-    if k > 0 { root = m.joined(root, "+") }
-    root = m.joined(root, names[k].text)
+    if k > 0 { root = m.room.joined([root, "+"]) }
+    root = m.room.joined([root, names[k].text])
   }
   return root
 }
@@ -258,7 +258,7 @@ positional fn restore(
     return false
   }
   let before = stack(Blueprints.Plan)
-  let text = m.read(m.joined(m.joined(root, "/objects/"), Builds.hex(&m.room, last.plan))) else ""
+  let text = m.read(m.room.joined([root, "/objects/", Builds.hex(&m.room, last.plan)])) else ""
   if not read_plan(&m, text, &before) {
     h.trouble = "The plan of the save is not in its store."
     return false
@@ -428,7 +428,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
     if tape == "" { return false }
   }
   var family = o.world
-  if family == "" and tape != "" { family = m.copied(Identities.family(of = &identity)) }
+  if family == "" and tape != "" { family = m.room.copied(Identities.family(of = &identity)) }
   if not choose(&m, &p, family) { return false }
   if tape != "" and o.seed != "" { return refuse(&m, ["The recording supplies the world identity. Omit --seed."]) }
   if tape != "" and Identities.family(of = &identity) != p.plan.family {
@@ -509,7 +509,7 @@ positional fn after(
     id = "",
     tick = sat(failed - 1),
     plan = "",
-    cause = m.joined(h.fault, " "),
+    cause = m.room.joined([h.fault, " "]),
     input = "",
   )
   if not h.back_before(failed) { return refuse(&m, [h.trouble]) }
@@ -665,12 +665,11 @@ positional fn what(m: &Shell.Shell, cause: [u8]) -> [u8] {
   let fault = read_fault(cause)
   if fault.is_known {
     if fault.source == "" {
-      return Lines.joined(&m.room, ["a loop in `", fault.name, "` needs more iterations than its `bound` allows"])
+      return m.room.joined(["a loop in `", fault.name, "` needs more iterations than its `bound` allows"])
     }
-    return Lines.joined(
-      &m.room,
-      ["`", fault.name, "` draws from `", fault.source, "` more often in one tick than a random source allows"],
-    )
+    return m.room.joined([
+      "`", fault.name, "` draws from `", fault.source, "` more often in one tick than a random source allows"
+    ])
   }
   for k in 0..length(cause) {
     if (cause[k..k + length(image_front)] else "") == image_front { return cause[0..k] }
@@ -690,7 +689,7 @@ positional fn line_of(m: &Shell.Shell, p: &Program, cause: [u8]) -> [u8] {
   if part.made == 0 { return "" }
   let checked = &Sessions.checked_at(part.made)[0]
   let own = &checked.checking.module
-  let wanted = m.joined(fault.whole, "\0")
+  let wanted = m.room.joined([fault.whole, "\0"])
   for t in own.tables.used() {
     if t.count != length(wanted) or not is_at(own.data.used(), t.at, wanted) { continue }
     // The fault that takes the address of this text.
@@ -790,7 +789,7 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, root: [u8], stop: Stoppe
     say_unplayed(&m, &p, stop)
     return true
   }
-  let bytes = Saves.bytes_of(&m, root, m.copied(digest)) else {
+  let bytes = Saves.bytes_of(&m, root, m.room.copied(digest)) else {
     return refuse(&m, ["The input of the tick that failed is damaged."])
   }
   let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
@@ -822,7 +821,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
     let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
     let tape = read_tape(&m, o.tape, &identity)
     if tape == ""
-        or not choose(&m, &p, if o.world != "" then o.world else m.copied(Identities.family(of = &identity))) {
+        or not choose(&m, &p, if o.world != "" then o.world else m.room.copied(Identities.family(of = &identity))) {
       return false
     }
     let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
@@ -855,7 +854,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   }
   if not choose(&m, &p, o.world) { return false }
   let root = store_of(&m, &p, o.out)
-  let log = m.read(m.joined(root, "/log.txt")) else {
+  let log = m.read(m.room.joined([root, "/log.txt"])) else {
     return refuse(&m, ["There is no run in `", root, "`. Give the directory of the run with --out."])
   }
   let rest = stack(Texts.Cursor)

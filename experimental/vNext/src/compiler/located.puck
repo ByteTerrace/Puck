@@ -261,7 +261,7 @@ export positional fn resolve(map: &Map, of: &Location, memory: [u8], made: &Loca
 export struct Found { place: Location wrong: [u8] }
 
 positional fn refuse(r: &Supplies.Supply, to: &Found, parts: [[u8]]) -> bool {
-  to.wrong = Lines.joined(&r, parts)
+  to.wrong = r.joined(parts)
   return false
 }
 
@@ -536,10 +536,7 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
   let of = type_at(&a, type)
   let kind = kind_of(of.kind)
   if of.kind == .handle {
-    return Lines.joined(
-      &r,
-      [Lines.number(&r, word_at(memory, at)), ":", Lines.number(&r, word_at(memory, wrap(at + 4)))],
-    )
+    return r.joined([Lines.number(&r, word_at(memory, at)), ":", Lines.number(&r, word_at(memory, wrap(at + 4)))])
   }
   if of.kind == .record or of.kind == .array or of.kind == .vector {
     let all = stack(Lists.List(u8))
@@ -572,7 +569,7 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
       if one.number << (64 - 8 * clamp(whole.bytes, 1, 7)) != tag << (64 - 8 * clamp(whole.bytes, 1, 7)) { continue }
       if one.type == nowhere { return one.name }
       let inside = value_of(&r, &a, one.type, wrap(at + of.room), memory)
-      return if is_optional(&a, type) then inside else Lines.joined(&r, [one.name, "(", inside, ")"])
+      return if is_optional(&a, type) then inside else r.joined([one.name, "(", inside, ")"])
     }
     return Lines.value(&r, kind_of(whole.kind), tag)
   }
@@ -750,21 +747,21 @@ positional fn name_in(r: &Supplies.Supply, a: &Area, offset: u32, scalar: bool) 
       let most = min(of.count, Measures.most_slots)
       let ages = Measures.ages(slots = most)
       if at < ages {
-        return Named(text = Lines.joined(&r, [name.used(), " (occupancy word ", Lines.number(&r, at / 8), ")"]))
+        return Named(text = r.joined([name.used(), " (occupancy word ", Lines.number(&r, at / 8), ")"]))
       }
       if at < Measures.numbered(slots = most) {
         put_index(&r, &name, (at - ages) / 4)
         r.push_all(&name, " (generation)")
         return Named(text = name.used())
       }
-      if at < of.room { return Named(text = Lines.joined(&r, [name.used(), " (its number)"])) }
+      if at < of.room { return Named(text = r.joined([name.used(), " (its number)"])) }
       at = at - of.room
       let step = max(type_at(&a, of.of).stride(), 1)
       put_index(&r, &name, at / step)
       at = at % step
       type = of.of
     } else if is_optional(&a, type) {
-      if at < of.room { return Named(text = Lines.joined(&r, [name.used(), " (tag)"])) }
+      if at < of.room { return Named(text = r.joined([name.used(), " (tag)"])) }
       at = at - of.room
       type = held(&a, type)
     } else {

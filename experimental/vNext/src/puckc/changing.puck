@@ -60,7 +60,7 @@ positional fn trimmed(text: [u8]) -> [u8] {
 // Takes [text], a list in brackets, apart. Returns `false` if it is none.
 positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.List(Param)) -> bool {
   if (text[0] else ' ') != '(' or (text[sat(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
-  let list = w.joined(text[1..length(text) - 1], "", "")
+  let list = w.table.room.joined([text[1..length(text) - 1]])
   let made = Files.read(source = list, asked = .none, by = &m.system)
   if u64(made) == 0 { return false }
   let file = &view_from_pointer(&[Files.File], made, 1)[0]
@@ -161,7 +161,7 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   for one in now {
     if one.has_value or place_of(was, one.name) != nowhere { continue }
     Refactors.say(
-      w.joined("Supply a call-site value for the new parameter `", one.name, "`, as in `"),
+      w.table.room.joined(["Supply a call-site value for the new parameter `", one.name, "`, as in `"]),
       one.name,
       ": type = value`. No files changed.",
     )
@@ -212,8 +212,8 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   let _ = w.finish(&m)
   let is_right = w.recheck(&m)
   if not w.save(&m) { return 1 }
-  let end = if is_right then ", checks passed" else w.joined("; errors that remain: ", w.number(w.errors), "")
-  w.say_done(w.joined(name, trimmed(list), ""), end)
+  let end = if is_right then ", checks passed" else w.table.room.joined(["; errors that remain: ", w.number(w.errors)])
+  w.say_done(w.table.room.joined([name, trimmed(list)]), end)
   return if is_right then 0 else 1
 }
 
@@ -316,10 +316,10 @@ positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [B
       if node == nowhere { continue }
       text = value_for(&w, from, given, node, x, was, now, param)
       if is_named(&tree, node) or (x != nowhere and is_long and not (leads and length(now) == 2)) {
-        text = w.joined(param.name, " = ", text)
+        text = w.table.room.joined([param.name, " = ", text])
       }
     } else {
-      text = if is_long then w.joined(param.name, " = ", param.value) else param.value
+      text = if is_long then w.table.room.joined([param.name, " = ", param.value]) else param.value
     }
     if made.count > 1 { room.push_all(&made, ", ") }
     room.push_all(&made, text)
@@ -354,7 +354,7 @@ positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [B
     let start = Symbols.span_of(&tree, x).start
     let _ = Alterations.slice(&w.table, &w.edits, source, start, r.start)
     let module = w.module_of(r.to)
-    w.put(from, start, r.start, if from == f.page then "" else w.joined(module, ".", ""))
+    w.put(from, start, r.start, if from == f.page then "" else w.table.room.joined([module, "."]))
     if from != f.page { w.import_into(from, module) }
   }
   // What is edited in the old arguments is in the new ones already.
@@ -411,21 +411,21 @@ positional fn as_view(w: &Refactors.Work, tree: &Grammar.Tree, node: u32, text: 
     of = trimmed(text[open + 1..length(text) - 1] else "")
   }
   if (type[0] else ' ') == '&' and (type[1] else ' ') != '[' {
-    if of == "" { return w.joined(type, "(", w.joined(text, ")", "")) }
-    return if (of[0] else ' ') == '&' then of else w.joined("&", of, "")
+    if of == "" { return w.table.room.joined([type, "(", text, ")"]) }
+    return if (of[0] else ' ') == '&' then of else w.table.room.joined(["&", of])
   }
   var fixedly: [u8] = ""
   var bare = type
   for k in 0..length(type) {
     if type[k] != ';' { continue }
     fixedly = trimmed(type[k + 1..length(type) - 1] else "")
-    bare = w.joined(type[0..k], "]", "")
+    bare = w.table.room.joined([type[0..k], "]"])
     break
   }
   if of != "" and (size[0..5] else "") != "size(" {
-    let is_whole = size == "" or size == fixedly or size == w.joined("length(", of, ")")
-    return if is_whole then of else w.joined(of, "[0..", w.joined(size, "]", ""))
+    let is_whole = size == "" or size == fixedly or size == w.table.room.joined(["length(", of, ")"])
+    return if is_whole then of else w.table.room.joined([of, "[0..", size, "]"])
   }
   let many = if fixedly != "" then fixedly else if size != "" then size else "0"
-  return w.joined(w.joined("view_from_pointer(", bare, ", "), text, w.joined(", ", many, ")"))
+  return w.table.room.joined(["view_from_pointer(", bare, ", ", text, ", ", many, ")"])
 }

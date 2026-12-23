@@ -26,13 +26,13 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return Workspace.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
   }
   let folders = stack(Lists.List(Shell.Path))
-  m.list(m.joined(home, "/worlds"), true, &folders)
+  m.list(m.room.joined([home, "/worlds"]), true, &folders)
   m.sort_paths(&folders.used())
   let now = stack(Lists.List(Shell.Path))
   var is_whole = true
   for folder in folders.used() {
     let told = stack(Lists.List(u8))
-    if Running.play_with(&m, played(&m, folder.text, m.joined(home, "/out/states")), &told) != 0 {
+    if Running.play_with(&m, played(&m, folder.text, m.room.joined([home, "/out/states"])), &told) != 0 {
       Shell.say(Shell.name_of(folder.text))
       Shell.say(" did not play to its end\n")
       is_whole = false
@@ -45,7 +45,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   m.sort_paths(&now.used())
-  let file = m.joined(home, "/spec/states.txt")
+  let file = m.room.joined([home, "/spec/states.txt"])
   let was = stack(Lists.List(Shell.Path))
   let rest = stack(Texts.Cursor)
   rest.rest = m.read(file) else ""
@@ -116,7 +116,7 @@ positional fn shortened(m: &Shell.Shell, line: [u8]) -> [u8]? {
   let state = place_of(line, ", state ") else { return none }
   let holds = place_of(line, ", holds ") else { return none }
   if place_of(line, " tick ") == none { return none }
-  return m.joined(line[0..state] else "", line[holds + 1..] else "")
+  return m.room.joined([(line[0..state] else ""), (line[holds + 1..] else "")])
 }
 
 // Where [word] begins in [line].

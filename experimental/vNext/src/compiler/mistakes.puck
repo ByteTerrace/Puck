@@ -128,17 +128,6 @@ positional fn put(
   room.push(&to, Mistake(item = l.item, place = l.places, start = start, end = end, now = now, said = said))
 }
 
-positional fn joined(room: &Supplies.Supply, a: [u8], b: [u8], c: [u8], d: [u8], e: [u8]) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = room.zeros(sat(sat(sat(length(a) + length(b)) + sat(length(c) + length(d))) + length(e)))
-  w.write(a)
-  w.write(b)
-  w.write(c)
-  w.write(d)
-  w.write(e)
-  return w.written() else ""
-}
-
 positional fn put_instead(
   room: &Supplies.Supply,
   l: &Listing,
@@ -149,7 +138,7 @@ positional fn put_instead(
 ) {
   if now == "" { return }
   let at = tree.tokens.token(token)
-  put(&room, &l, &to, at.start, at.end, now, joined(&room, "`", now, "` for `", tree.tokens.text(token), "`"))
+  put(&room, &l, &to, at.start, at.end, now, room.joined(["`", now, "` for `", tree.tokens.text(token), "`"]))
 }
 
 // Puts numbers one off: a whole number by one, a decimal in its last place.
@@ -185,7 +174,7 @@ positional fn numbered(room: &Supplies.Supply, front: [u8], number: u64, places:
   digits.write_u64(number)
   let own = digits.written() else ""
   let zeros = "00000000000000000000"
-  return joined(&room, front, zeros[0..sat(places - length(own))] else "", own, end, "")
+  return room.joined([front, (zeros[0..sat(places - length(own))] else ""), own, end])
 }
 
 // The part of the loop [node] that is its limit, which says how often it may turn: one more or less changes nothing.
@@ -269,7 +258,7 @@ positional fn plant(
     let condition = tree.node(first)
     let from = tree.tokens.token(condition.first).start
     let behind = tree.tokens.token(sat(condition.end - 1)).end
-    let now = joined(&room, "not (", text_of(&tree, first), ")", "", "")
+    let now = room.joined(["not (", text_of(&tree, first), ")"])
     put(&room, &l, &to, from, behind, now, "the branch taken the other way")
     return
   }
@@ -280,8 +269,8 @@ positional fn plant(
     put_instead(&room, &l, &to, &tree, own, others.first)
     put_instead(&room, &l, &to, &tree, own, others.second)
   } else if kind == .Unary and (word == "-" or word == "not") {
-    let now = joined(&room, "(", text_of(&tree, first), ")", "", "")
-    put(&room, &l, &to, start, end, now, joined(&room, "no `", word, "`", "", ""))
+    let now = room.joined(["(", text_of(&tree, first), ")"])
+    put(&room, &l, &to, start, end, now, room.joined(["no `", word, "`"]))
   } else if kind == .Number {
     put_near(&room, &l, &to, &tree, own)
   } else if kind == .Name and (word == "true" or word == "false") {

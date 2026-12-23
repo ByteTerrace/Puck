@@ -7,6 +7,7 @@
 module Drawn
 import Checking
 import Edited
+import Integers
 import Kinds
 import Lists
 import Literals
@@ -62,11 +63,9 @@ export struct Inputs {
 /// One input. The numbers of the item `k` begin at `runs[k].at`.
 export struct Input { numbers: Lists.List(u256) runs: Lists.List(Spans.Span) }
 
-positional fn rounded(bytes: u32) -> u32 { return sat(sat(bytes + (slot - 1)) / slot * slot) }
-
 positional fn take_room(i: &Inputs, bytes: u32) -> u32 {
   let at = i.bytes
-  i.bytes = rounded(sat(at + max(bytes, 1)))
+  i.bytes = aligned(sat(at + max(bytes, 1)), slot)
   return at
 }
 
@@ -90,8 +89,7 @@ positional fn spot(c: &Checking.Checking, type: u32, kind: Kinds.Kind, at: u32, 
 }
 
 positional fn aligned(at: u32, to: u32) -> u32 {
-  let by = max(to, 1)
-  return sat(sat(at + (by - 1)) / by * by)
+  return Integers.align_up(x = at, to = max(to, 1)) else greatest(u32)
 }
 
 // Lists the numbers of a value of [type] that lies at [at] as it does in state.
@@ -289,7 +287,7 @@ positional fn put_known(i: &Inputs, r: &Supplies.Supply, one: &Item, first: u32,
 
 /// Lists what the function [f] of [c], a test, takes before its report. The numbers in [named] are those of its code.
 export positional fn list(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, f: u32, named: [u256]) {
-  i.bytes = rounded(report_bytes)
+  i.bytes = aligned(report_bytes, slot)
   let own = c.functions.get(f) else { return }
   for param in c.params_of(own.params) { take(&c, &i, &r, param.type.type, nowhere) }
   for k in 0..i.items.count { if let one = &i.items.used()[k] { know(&i, &r, &one, named, false) } }
@@ -828,7 +826,7 @@ export positional fn write_input(c: &Checking.Checking, w: &Texts.Writer, from: 
 
 /// Lists what a value of [type] is, as [list] does for all that a function takes.
 export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, type: u32) {
-  i.bytes = rounded(report_bytes)
+  i.bytes = aligned(report_bytes, slot)
   take(&c, &i, &r, type, nowhere)
 }
 

@@ -98,7 +98,7 @@ export positional fn count_all(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) -
   }
   t.settle(links = false)
   let root = Workspace.home(&m)
-  if root != "" { read_records(&c, &m, m.joined(root, "/spec/records")) }
+  if root != "" { read_records(&c, &m, m.room.joined([root, "/spec/records"])) }
   return true
 }
 

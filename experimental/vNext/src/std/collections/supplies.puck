@@ -144,6 +144,20 @@ export positional fn copied(of: &Supply, items: [T]) -> [T] where T in zeroed {
   return all
 }
 
+/// Returns the texts of [parts] as one text, one right behind the other, or an empty one if there is no memory.
+export positional fn joined(of: &Supply, parts: [[u8]]) -> [u8] {
+  var count: u64 = 0
+  for part in parts { sat(count += length(part)) }
+  let all: &[u8] = of.zeros(count)
+  var at: u64 = 0
+  for part in parts {
+    let to = &all[at..] else { return [] }
+    Views.copy(to = to, from = part)
+    sat(at += length(part))
+  }
+  return all
+}
+
 // In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,
 // which it never does where there is plenty. A run that fails leaves the one around it as it was.
 property(steps: [u8], bytes: u32 in 0..=4096) {
@@ -181,12 +195,14 @@ example {
   desk.take_in(&other)
   desk.push(&other, 6)
   other.count == 3 and other.get(0) == 5 and other.get(2) == 6
+  desk.joined(["ab", "", "c"]) == "abc"
   not desk.short
 
   let none: &[u8] = desk.zeros(1000)
   length(none) == 0 and desk.short
   desk.put(&stack(Lists.List(u32)), 1) == nowhere
   desk.put_all(&stack(Lists.List(u32)), [1]) == Spans.Span()
+  desk.joined(["ab", "c"]) == ""
   desk.open(&arena.source)
   not desk.short
 }

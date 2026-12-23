@@ -49,7 +49,7 @@ export positional fn know(m: &Shell.Shell, s: &Sessions.Session, at: u32, bytes:
       let line = stack(Texts.Cursor)
       line.rest = rest.read_until('\n') else { break }
       let name = line.read_until('\t') else { break }
-      m.room.push(&names, Shell.Path(text = m.joined(m.joined(key, "."), name)))
+      m.room.push(&names, Shell.Path(text = m.room.joined([key, ".", name])))
     }
   }
   let budget = stack(Lists.List(u8))

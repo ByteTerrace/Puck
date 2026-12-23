@@ -2,6 +2,7 @@
 /// 64-bit desktop. The first thing that is missing or unknown is told, and [Registry.failed] says so from then on. The
 /// module is raw because [Shell] is.
 raw module Registry
+import Integers
 import Phrases
 import Lists
 import Markup
@@ -268,7 +269,7 @@ positional fn read_version(m: &Shell.Shell, r: &Registry) {
     let blank = first_position(for c in rest where c <= ' ') else { break }
     rest = rest[blank + 1..]
   }
-  r.version = Phrases.joined(&m, [own.major, ".", own.minor, ".", rest])
+  r.version = m.room.joined([own.major, ".", own.minor, ".", rest])
 }
 
 /// The constant [name] and its bits.
@@ -467,6 +468,5 @@ export positional fn layout(m: &Shell.Shell, r: &Registry, name: [u8]) -> Size d
 }
 
 positional fn rounded(n: u32, to: u32) -> u32 {
-  let least = max(to, 1)
-  return sat(sat(sat(n + least) - 1) / least * least)
+  return Integers.align_up(x = n, to = max(to, 1)) else greatest(u32)
 }

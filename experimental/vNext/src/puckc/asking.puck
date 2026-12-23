@@ -164,7 +164,7 @@ positional fn describe(m: &Shell.Shell, word: [u8], to: &Lists.List(Sentence)) {
   let home = Workspace.home(&m)
   if home == "" or not (Comments.is_word(word) or word == "sum" or word == "all" or word == "any") { return }
   for name in stack(["/spec/lang.md", "/spec/arithmetic.md"]) {
-    let path = m.joined(home, name)
+    let path = m.room.joined([home, name])
     let text = m.read(path) else { continue }
     var at: u64 = 0
     var begins: u64 = 0

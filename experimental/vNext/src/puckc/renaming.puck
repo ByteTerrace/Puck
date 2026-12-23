@@ -69,8 +69,8 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
     return if failed > 0 then 1 else 0
   }
   let first = todo.get(0) else Wish()
-  let what = if wanted.count > 1 then w.joined(w.number(done), " names", "")
-      else w.joined(name_of(&w, first), " -> ", first.now)
+  let what = if wanted.count > 1 then w.table.room.joined([w.number(done), " names"])
+      else w.table.room.joined([name_of(&w, first), " -> ", first.now])
   let asks = todo.count
   var next: u32 = 0
   while next < todo.count bound greatest(u32) {
@@ -247,7 +247,8 @@ positional fn last_of(w: &Refactors.Work, n: Symbols.Name) -> [u8] {
 }
 
 positional fn name_of(w: &Refactors.Work, one: Wish) -> [u8] {
-  return if one.start == nowhere then text_of(&w, one.name) else w.joined(page(&w, one.name.page).name, ": ", one.was)
+  return if one.start == nowhere then text_of(&w, one.name)
+      else w.table.room.joined([page(&w, one.name.page).name, ": ", one.was])
 }
 
 positional fn is_name(text: [u8]) -> bool {
@@ -280,9 +281,13 @@ positional fn prepare(w: &Refactors.Work, every: [Symbols.Name], asked: Asked, t
   }
   if found.count == 0 and there.page == nowhere {
     let last = Refactors.last_word(asked.name)
-    let next = w.joined(asked.name[0..length(asked.name) - length(last)] else "", asked.now, "")
+    let next = w.table.room.joined([(asked.name[0..length(asked.name) - length(last)] else ""), asked.now])
     if any(for n in every { is_meant(&w, n, next) }) {
-      Refactors.say("`", asked.name, w.joined("` is not present; `", next, "` already exists, so no files changed"))
+      Refactors.say(
+        "`",
+        asked.name,
+        w.table.room.joined(["` is not present; `", next, "` already exists, so no files changed"]),
+      )
       return .present
     }
   }
@@ -297,7 +302,11 @@ positional fn prepare(w: &Refactors.Work, every: [Symbols.Name], asked: Asked, t
   if not is_clear {
     Refactors.say("`", asked.name, "` matches more than one declaration:")
     for one in found.used() {
-      Refactors.say("  ", text_of(&w, one.name), w.joined(" (", w.line(one.name.page, head(&w, one.name).start), ")"))
+      Refactors.say(
+        "  ",
+        text_of(&w, one.name),
+        w.table.room.joined([" (", w.line(one.name.page, head(&w, one.name).start), ")"]),
+      )
     }
     return .failed
   }
@@ -403,7 +412,7 @@ positional fn put_lineage(w: &Refactors.Work, page: u32, node: u32, was: [u8]) {
   let tree = &w.tree(page)[0].tree
   let there = Alterations.child(&tree, node, .Lineage)
   let end = Symbols.span_of(&tree, if there == nowhere then node else there).end
-  w.put(page, end, end, w.joined(if there == nowhere then " from " else ", ", was, ""))
+  w.put(page, end, end, w.table.room.joined([if there == nowhere then " from " else ", ", was]))
 }
 
 // ---- Edits
@@ -516,7 +525,7 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
       tree.tokens.text(k) == "as"
     })
     if not has_as and block != nowhere and tree.own_token_of(id = block, kind = .String, nth = 0) != none {
-      w.put(n.page, whole.end, whole.end, w.joined(" as \"", was, "\""))
+      w.put(n.page, whole.end, whole.end, w.table.room.joined([" as \"", was, "\""]))
     }
   }
 }
@@ -531,7 +540,7 @@ positional fn put_local(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to
     if r.is_local and r.declared == own.start { w.put(n.page, r.start, r.end, one.now) }
   }
   if not n.is_parameter { return }
-  let question = w.joined(n.of, ".question", "")
+  let question = w.table.room.joined([n.of, ".question"])
   for r in w.table.incoming(n.page) {
     if r.is_local { continue }
     if r.name == n.of and r.use == .calls { put_argument(&w, r.from, r.end, one.was, one.now) }
@@ -616,7 +625,7 @@ positional fn file_of(w: &Refactors.Work, module: [u8]) -> [u8] {
     let c = module[k] else ' '
     made[k] = if c >= 'A' and c <= 'Z' then c + 32 else c
   }
-  return w.joined(made, ".puck", "")
+  return w.table.room.joined([made, ".puck"])
 }
 
 // Has the file of a module that is alone in it, under its name, get the new one.
@@ -627,7 +636,7 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
     let from = w.table.sources.get(source) else { continue }
     if from.pages.count != 1 or Shell.name_of(from.path) != file_of(&w, one.was) { continue }
     let folder = from.path[0..length(from.path) - length(Shell.name_of(from.path))] else ""
-    let to = w.joined(folder, file_of(&w, one.now), "")
+    let to = w.table.room.joined([folder, file_of(&w, one.now)])
     if to == from.path { continue }
     if Shell.is_file(to) {
       Refactors.say("`", to, "` already exists, so the file keeps its name")
@@ -638,7 +647,7 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
       return false
     }
     Shell.remove(from.path)
-    Refactors.say(w.joined("renamed ", from.path, " to "), to, "")
+    Refactors.say(w.table.room.joined(["renamed ", from.path, " to "]), to, "")
   }
   return true
 }
@@ -649,7 +658,7 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   if home == "" { return }
   let pages = stack(Lists.List(Shell.Path))
   for folder in stack(["/spec", "/design", "/src", "/worlds"]) {
-    let path = m.joined(home, folder)
+    let path = m.room.joined([home, folder])
     if Shell.is_folder(path) { m.list_all(path, ".md", &pages) }
   }
   for page in pages.used() {
@@ -661,7 +670,7 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
       let own = lines.read_until('\n') else { break }
       sat(line += 1)
       let is_one = any(for one in all { is_named(&w, own, one) })
-      if is_one { Refactors.say("  look at ", m.shown(page.text), w.joined(":", w.number(line), "")) }
+      if is_one { Refactors.say("  look at ", m.shown(page.text), w.table.room.joined([":", w.number(line)])) }
     }
   }
 }

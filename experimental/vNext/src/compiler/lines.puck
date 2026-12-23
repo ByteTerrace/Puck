@@ -2,16 +2,8 @@
 module Lines
 import Drawn
 import Kinds
-import Lists
 import Supplies
 import Texts
-
-/// The texts of [parts], one behind the other.
-export positional fn joined(r: &Supplies.Supply, parts: [[u8]]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for one in parts { r.push_all(&all, one) }
-  return all.used()
-}
 
 /// The decimals of [number].
 export positional fn number(r: &Supplies.Supply, number: u64) -> [u8] {

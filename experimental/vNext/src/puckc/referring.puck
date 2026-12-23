@@ -96,7 +96,7 @@ export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 }
 
 positional fn put(a: &Answers.Answer, m: &Shell.Shell, file: [u8], out: [u8]) -> bool {
-  let path = m.joined(m.joined(out, "/"), file)
+  let path = m.room.joined([out, "/", file])
   Shell.make_folders(path)
   if not m.write(path, a.text.text.used(), false) {
     let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")

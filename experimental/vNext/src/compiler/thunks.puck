@@ -9,6 +9,7 @@ import Assembler
 import Conventions
 import Emitter
 import Instructions
+import Integers
 import Kinds
 import Lists
 import Memory
@@ -28,7 +29,9 @@ const most: u32 in 0..=4096 = 4096
 // The rounding and the masks that code of this language runs with (MXCSR).
 const control: u64 = 0x1F80
 
-positional fn aligned(bytes: u32 in 0..=8 * most) -> u32 in 0..=8 * most + 15 { return (bytes + 15) & ~15u32 }
+positional fn aligned(bytes: u32 in 0..=8 * most) -> u32 in 0..=8 * most + 15 {
+  return Integers.align_down(x = bytes + 15, to = 16)
+}
 
 positional fn spot(place: Operations.Place, inside: bool) -> Notes.Spot {
   if place.in_register { return Notes.register(u8(place.number & 31)) }

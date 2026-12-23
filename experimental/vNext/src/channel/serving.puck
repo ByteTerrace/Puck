@@ -139,7 +139,7 @@ positional fn put_tag(w: &Work, name: [u8; 32]) {
 }
 
 positional fn quoted(m: &Shell.Shell, name: [u8; 32]) -> [u8] {
-  return m.joined(m.joined("\"", Papers.hex(&m, name)), "\"")
+  return m.room.joined(["\"", Papers.hex(&m, name), "\""])
 }
 
 // Sends the first line, the headers that wait, and the length of the body unless that is none.
@@ -171,7 +171,7 @@ positional fn reply(w: &Work, status: u32, body: [u8]) -> bool {
 positional fn say(w: &Work, status: u32, first: [u8], second: [u8], third: [u8]) -> bool {
   w.put(plain)
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
-  return w.reply(status, m.joined(m.joined(first, second), m.joined(third, "\n")))
+  return w.reply(status, m.room.joined([first, second, third, "\n"]))
 }
 
 // ---- Requests
@@ -285,7 +285,7 @@ positional fn give(w: &Work, a: &Asked, h: &Connections.Head) -> bool {
     head { w.give_head(a.key, &h) }
     object { w.give_object(a.name, &h) }
     build { w.give_record("/builds/", Papers.hex(&m, a.name), "no build has the key `") }
-    one { w.give_record(m.joined(m.joined("/reports/", a.key), "/"), a.number, "there is no report `") }
+    one { w.give_record(m.room.joined(["/reports/", a.key, "/"]), a.number, "there is no report `") }
     reports { w.give_reports(&a, &h) }
   }
 }
@@ -293,17 +293,17 @@ positional fn give(w: &Work, a: &Asked, h: &Connections.Head) -> bool {
 // ---- Papers
 
 // Reads the record at [path] in the store.
-positional fn record(m: &Shell.Shell, path: [u8]) -> [u8]? { return m.read(m.joined(Cas.root(), path)) }
+positional fn record(m: &Shell.Shell, path: [u8]) -> [u8]? { return m.read(m.room.joined([Cas.root(), path])) }
 
 positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bool {
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
-  let text = record(&m, m.joined(folder, name)) else { return w.say(404, lacks, name, "`") }
+  let text = record(&m, m.room.joined([folder, name])) else { return w.say(404, lacks, name, "`") }
   w.put(plain)
   return w.reply(200, text)
 }
 
 positional fn write_record(m: &Shell.Shell, folder: [u8], name: [u8], bytes: [u8]) -> bool {
-  let path = Cas.path_of(after = m.joined(m.joined(folder, "/"), name), name = "", out = stack([u8; 1024]))
+  let path = Cas.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; 1024]))
   return Cas.make_folder(folder, "") and Cas.write_file(path = path, bytes = bytes, runs = false)
 }
 
@@ -312,10 +312,10 @@ struct Kept { name: [u8; 32] text: [u8] manifest: Release.Manifest }
 
 // Reads the head of [channel], or returns false if it has none.
 positional fn head_of(m: &Shell.Shell, channel: [u8], to: &Kept) -> bool {
-  let line = record(&m, m.joined("/heads/", channel)) else { return false }
+  let line = record(&m, m.room.joined(["/heads/", channel])) else { return false }
   let digits = line[0..64] else { return false }
   if not is_name(digits, to.name) { return false }
-  to.text = record(&m, m.joined("/objects/", digits)) else { return false }
+  to.text = record(&m, m.room.joined(["/objects/", digits])) else { return false }
   return Release.manifest(text = to.text, m = &to.manifest) == .none
 }
 
@@ -568,7 +568,7 @@ positional fn wrong_size(listed: [u8]) -> [u8] {
 
 // The text of the certificate of [signer].
 positional fn certificate_of(m: &Shell.Shell, signer: [u8; 32]) -> [u8] {
-  return record(&m, m.joined("/objects/", Papers.hex(&m, signer))) else ""
+  return record(&m, m.room.joined(["/objects/", Papers.hex(&m, signer)])) else ""
 }
 
 // Checks what the key of [certificate] signed for [channel].
@@ -625,7 +625,7 @@ positional fn take_head(w: &Work, channel: [u8], h: &Connections.Head, body: [u8
   let name = stack([u8; 32])
   Sha256.hash(data = body, out = name)
   if Cas.put(name = name, bytes = body) != .good { return w.fail() }
-  if not write_record(&m, "/heads", channel, m.joined(Papers.hex(&m, name), "\n")) { return w.fail() }
+  if not write_record(&m, "/heads", channel, m.room.joined([Papers.hex(&m, name), "\n"])) { return w.fail() }
   tell_news()
   w.put_tag(name)
   return w.reply(if has_last then 200 else 201, "")
@@ -639,7 +639,7 @@ positional fn take_build(w: &Work, key: [u8; 32], h: &Connections.Head, body: [u
   if parsed != .none { return w.say(422, Papers.told(parsed), "", "") }
   if b.key != key { return w.say(422, "the build has the key `", Papers.hex(&m, b.key), "`") }
   let name = Papers.hex(&m, key)
-  if record(&m, m.joined("/builds/", name)) != none { return w.reply(412, "") }
+  if record(&m, m.room.joined(["/builds/", name])) != none { return w.reply(412, "") }
   let lacks = missing(&m, b.listed, b.signer)
   if lacks != "" {
     w.put(plain)
@@ -666,7 +666,7 @@ fn see_number(given: ptr, name: ptr) {
 // The number of the last report of [channel].
 positional fn last_report(m: &Shell.Shell, channel: [u8]) -> u64 {
   let last = stack(8)
-  let path = Cas.path_of(after = m.joined("/reports/", channel), name = "", out = stack([u8; 1024]))
+  let path = Cas.path_of(after = m.room.joined(["/reports/", channel]), name = "", out = stack([u8; 1024]))
   let _ = Os.each_file(path = path, given = last, visit = address(see_number))
   return load(u64, last)
 }
@@ -678,7 +678,7 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
   let number = stack(Lists.List(u8))
   Papers.put_number(&m, &number, sat(last_report(&m, channel) + 1))
-  let folder = m.joined("/reports/", channel)
+  let folder = m.room.joined(["/reports/", channel])
   if not Cas.make_folder("/reports", "") or not write_record(&m, folder, number.used(), body) { return w.fail() }
   tell_news()
   w.put("Location: /r/")
@@ -698,13 +698,13 @@ positional fn give_reports(w: &Work, a: &Asked, h: &Connections.Head) -> bool {
     let last = last_report(&m, a.key)
     if last > a.after {
       let to = stack(Lists.List(u8))
-      let folder = m.joined(m.joined("/reports/", a.key), "/")
+      let folder = m.room.joined(["/reports/", a.key, "/"])
       var n = a.after
       while n < last unbounded {
         n += 1
         let number = stack(Lists.List(u8))
         Papers.put_number(&m, &number, n)
-        let one = record(&m, m.joined(folder, number.used())) else { continue }
+        let one = record(&m, m.room.joined([folder, number.used()])) else { continue }
         m.room.push_all(&to, "report ")
         m.room.push_all(&to, number.used())
         m.room.push_all(&to, " ")

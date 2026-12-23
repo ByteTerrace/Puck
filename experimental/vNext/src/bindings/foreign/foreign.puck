@@ -38,7 +38,7 @@ struct Work {
 }
 
 positional fn find(m: &Shell.Shell, w: &Work, weight: Weight, at: [u8], said: [[u8]]) {
-  m.room.push(&w.findings, Finding(weight = weight, at = at, said = Phrases.joined(&m, said)))
+  m.room.push(&w.findings, Finding(weight = weight, at = at, said = m.room.joined(said)))
 }
 
 positional fn leave(m: &Shell.Shell, w: &Work, at: [u8], what: [u8], why: [u8]) {
@@ -50,7 +50,7 @@ fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return 2 }
   let home = Phrases.home(&m)
-  let list = m.joined(home, "/src/bindings/foreign/pairs.txt")
+  let list = m.room.joined([home, "/src/bindings/foreign/pairs.txt"])
   let text = m.read(list) else {
     Models.told(&m, ["cannot read `", list, "`: run this in the checkout"])
     return 2
@@ -67,22 +67,19 @@ fn command(start: ptr) -> u32 {
   for headers in w.pairs.headers.used() {
     if not compare_system(&m, &w, home, headers, linux, is_all) { return 2 }
   }
-  Shell.say(Phrases.joined(
-    &m,
-    [
-      "compared ",
-      Phrases.decimal(&m, w.functions),
-      " functions, ",
-      Phrases.decimal(&m, w.records),
-      " structs and ",
-      Phrases.decimal(&m, w.numbers),
-      " numbers; ",
-      Phrases.decimal(&m, w.left),
-      " left open; ",
-      Phrases.decimal(&m, w.differs),
-      " differ\n"
-    ],
-  ))
+  Shell.say(m.room.joined([
+    "compared ",
+    Phrases.decimal(&m, w.functions),
+    " functions, ",
+    Phrases.decimal(&m, w.records),
+    " structs and ",
+    Phrases.decimal(&m, w.numbers),
+    " numbers; ",
+    Phrases.decimal(&m, w.left),
+    " left open; ",
+    Phrases.decimal(&m, w.differs),
+    " differ\n"
+  ]))
   return if w.differs == 0 then 0 else 1
 }
 
@@ -109,7 +106,7 @@ positional fn compare_system(
   if headers.system == "windows" and not read_metadata(&m, &wanted, &first) { return false }
   if not read_headers(&m, home, headers, linux, &wanted, &second) { return false }
   if first.source == "" and second.source == "" {
-    Shell.say(m.joined(headers.system, ": not compared, there are no sources here\n"))
+    Shell.say(m.room.joined([headers.system, ": not compared, there are no sources here\n"]))
     return true
   }
   Shell.say(headers.system)
@@ -134,7 +131,7 @@ positional fn compare_system(
       }
       for one in w.findings.used() {
         if one.weight != weight { continue }
-        Shell.say(Phrases.joined(&m, ["  ", name, " ", one.at, ": ", one.said, "\n"]))
+        Shell.say(m.room.joined(["  ", name, " ", one.at, ": ", one.said, "\n"]))
         if weight == .differs { sat(w.differs += 1) }
       }
     }
@@ -144,20 +141,17 @@ positional fn compare_system(
 
 positional fn tell(m: &Shell.Shell, before: [u8], s: &Models.Model) {
   if s.source == "" { return }
-  Shell.say(Phrases.joined(
-    &m,
-    [
-      before,
-      s.source,
-      " (",
-      Phrases.decimal(&m, s.functions.count),
-      " functions, ",
-      Phrases.decimal(&m, s.records.count),
-      " structs, ",
-      Phrases.decimal(&m, s.constants.count),
-      " constants)"
-    ],
-  ))
+  Shell.say(m.room.joined([
+    before,
+    s.source,
+    " (",
+    Phrases.decimal(&m, s.functions.count),
+    " functions, ",
+    Phrases.decimal(&m, s.records.count),
+    " structs, ",
+    Phrases.decimal(&m, s.constants.count),
+    " constants)"
+  ]))
 }
 
 // ---- The sources
@@ -173,7 +167,7 @@ positional fn newest(m: &Shell.Shell, package: [u8], file: [u8]) -> [u8] {
   var best: [u8] = ""
   var most: u64 = 0
   for one in all.used() {
-    let path = m.joined(one.text, file)
+    let path = m.room.joined([one.text, file])
     if not Shell.is_file(path) { continue }
     let r = stack(Texts.Cursor)
     r.rest = Shell.name_of(one.text)
@@ -193,11 +187,11 @@ positional fn newest(m: &Shell.Shell, package: [u8], file: [u8]) -> [u8] {
 positional fn read_metadata(m: &Shell.Shell, wanted: &Models.Wanted, s: &Models.Model) -> bool {
   let said = m.variable("NUGET_PACKAGES")
   let own = m.variable(if Shell.system == "win" then "USERPROFILE" else "HOME")
-  let cache = if said != "" then said else m.joined(own, "/.nuget/packages")
+  let cache = if said != "" then said else m.room.joined([own, "/.nuget/packages"])
   let d = stack(Metadata.Metadata)
   for part in packages {
     let middle = first_position(for c in part where c == '/') else { continue }
-    let package = Phrases.joined(&m, [cache, "/microsoft.windows.", part[0..middle]])
+    let package = m.room.joined([cache, "/microsoft.windows.", part[0..middle]])
     let path = newest(&m, package, part[middle..])
     if path == "" { continue }
     let bytes = m.read(path) else { continue }
@@ -219,10 +213,10 @@ positional fn clang_path(m: &Shell.Shell) -> [u8] {
   rest[0] = m.variable("PATH")
   while rest[0] != "" bound 4096 {
     let one = Pairs.cut(rest[0], if is_windows then ';' else ':', rest)
-    let path = m.joined(one, name)
+    let path = m.room.joined([one, name])
     if one != "" and Shell.is_file(path) { return path }
   }
-  let usual = Phrases.joined(&m, [m.variable("ProgramFiles"), "/LLVM/bin/clang.exe"])
+  let usual = m.room.joined([m.variable("ProgramFiles"), "/LLVM/bin/clang.exe"])
   return if is_windows and Shell.is_file(usual) then usual else ""
 }
 
@@ -235,8 +229,8 @@ positional fn vulkan_path(m: &Shell.Shell) -> [u8] {
   var found: [u8] = ""
   for one in all.used() {
     for inside in insides {
-      let path = m.joined(one.text, inside)
-      if Shell.is_file(m.joined(path, "/vulkan/vulkan_core.h")) { found = path }
+      let path = m.room.joined([one.text, inside])
+      if Shell.is_file(m.room.joined([path, "/vulkan/vulkan_core.h"])) { found = path }
     }
   }
   return found
@@ -252,7 +246,7 @@ positional fn read_headers(
 ) -> bool {
   let c = stack(Headers.Clang)
   c.path = clang_path(&m)
-  c.folder = m.joined(home, "/out/bindings")
+  c.folder = m.room.joined([home, "/out/bindings"])
   let is_windows = headers.system == "windows"
   if c.path == "" or (if is_windows then Shell.system != "win" else linux == "") { return true }
   if is_windows {
@@ -262,7 +256,7 @@ positional fn read_headers(
     option(&m, &c, "-nostdlibinc")
     for inside in system_insides {
       option(&m, &c, "-isystem")
-      option(&m, &c, m.joined(if linux == "/" then "" else linux, inside))
+      option(&m, &c, m.room.joined([if linux == "/" then "" else linux, inside]))
     }
   }
   let vulkan = vulkan_path(&m)
@@ -394,7 +388,7 @@ positional fn compare(
 }
 
 positional fn placed(m: &Shell.Shell, o: &Ours.Ours, line: u32) -> [u8] {
-  return Phrases.joined(&m, [o.path, ":", Phrases.decimal(&m, line)])
+  return m.room.joined([o.path, ":", Phrases.decimal(&m, line)])
 }
 
 positional fn has_pair(members: [u8], name: [u8]) -> bool {
@@ -450,12 +444,10 @@ positional fn compare_function(
 ) -> bool {
   let theirs = first(for it in s.functions.used() where it.name == sought.name) else { return false }
   let mine = f.said
-  let at = Phrases.joined(
-    &m,
-    [
-      place, ": ", mine.name, if sought.name == mine.name then "" else m.joined(" = ", sought.name), " [", s.source, "]"
-    ],
-  )
+  let at = m.room.joined([
+    place, ": ", mine.name, if sought.name == mine.name then "" else m.room.joined([" = ", sought.name]), " [",
+    s.source, "]"
+  ])
   if sought.library != "" and theirs.library != "" and not is_same_file(sought.library, theirs.library) {
     // The API sets of Windows stand for the libraries that hold their functions.
     let weight: Weight = if Phrases.begins(sought.library, "api-ms-") then .same else .differs
@@ -522,7 +514,7 @@ positional fn compare_record(
   members: [Ours.Member],
 ) -> bool {
   let theirs = first(for it in s.records.used() where it.name == twin.theirs) else { return false }
-  let at = Phrases.joined(&m, [place, ": ", twin.ours, " = ", twin.theirs, " [", s.source, "]"])
+  let at = m.room.joined([place, ": ", twin.ours, " = ", twin.theirs, " [", s.source, "]"])
   if bytes < theirs.bytes or (bytes > theirs.bytes and not twin.longer) {
     find(
       &m,
@@ -596,7 +588,7 @@ positional fn compare_number(
   }
   let missing = stack([[u8]; 1])
   let _ = Models.worth(if first.source == "" then &second else &first, one.sum, missing)
-  leave(&m, &w, at, one.sum, Phrases.joined(&m, ["no source has `", missing[0], "`"]))
+  leave(&m, &w, at, one.sum, m.room.joined(["no source has `", missing[0], "`"]))
 }
 
 // Compares a number with that of a source. Returns `false` if the source does not have it.
@@ -617,7 +609,7 @@ positional fn compare_worth(
       &m,
       &w,
       .differs,
-      Phrases.joined(&m, [place, ": ", one.sum, " [", s.source, "]"]),
+      m.room.joined([place, ": ", one.sum, " [", s.source, "]"]),
       ["ours is ", text, ", theirs ", Phrases.decimal(&m, theirs)],
     )
   }

@@ -234,13 +234,6 @@ positional fn digest(w: &Work, text: [u8]) -> [u8] {
 
 // ---- What the world says
 
-positional fn join(w: &Work, a: [u8], b: [u8]) -> [u8] {
-  let all: &[u8] = w.supply.zeros(length(a) + length(b))
-  Views.copy(to = all, from = a)
-  if let rest = &all[length(a)..] { Views.copy(to = rest, from = b) }
-  return all
-}
-
 positional fn instances(w: &Work) -> [Worlds.Instance] { return w.world.world.instances.used() }
 
 // The number of the instance [key].
@@ -673,7 +666,10 @@ positional fn seat(w: &Work, o: &Own, it: Worlds.Seat) {
   w.supply.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, type)))
   w.supply.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(Drafts.long), places)))
   let parts = inside.used()
-  w.supply.push(&o.parts, Drafts.Member(name = w.join("seat_", it.name), shown = it.name, of = o.d.record(parts)))
+  w.supply.push(
+    &o.parts,
+    Drafts.Member(name = w.supply.joined(["seat_", it.name]), shown = it.name, of = o.d.record(parts)),
+  )
   let own = w.laid_type(types, type)
   let at = parts[0].at else 0
   w.supply.push(&w.places, Place(name = it.name, at = at))
@@ -700,7 +696,7 @@ positional fn port(w: &Work, o: &Own, it: Worlds.Port) {
   w.supply.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, it.gives.type)))
   w.supply.push(
     &o.parts,
-    Drafts.Member(name = w.join("port_", it.name), shown = it.name, of = o.d.record(inside.used())),
+    Drafts.Member(name = w.supply.joined(["port_", it.name]), shown = it.name, of = o.d.record(inside.used())),
   )
   w.supply.push(&w.places, Place(name = it.name, at = inside.used()[2].at else 0))
   let own = w.laid_type(types, Interfaces.held_by(types, it.gives.type) else Blueprints.none)
@@ -790,7 +786,7 @@ positional fn carried(w: &Work, types: [Interfaces.Type], record: u32, name: [u8
 // A function that others can ask for has a row for each that asks.
 positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
   let was = stack(Lists.List([u8]))
-  for one in it.was { w.supply.push(&was, w.join("answer_", one)) }
+  for one in it.was { w.supply.push(&was, w.supply.joined(["answer_", one])) }
   let known = w.world.known
   let face = &known[it.of.module].face else { return }
   let number = it.of.number
@@ -817,7 +813,12 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
   let row = o.d.record(inside.used())
   w.supply.push(
     &o.parts,
-    Drafts.Member(name = w.join("answer_", it.name), shown = it.name, was = was.used(), of = o.d.array(row, askers)),
+    Drafts.Member(
+      name = w.supply.joined(["answer_", it.name]),
+      shown = it.name,
+      was = was.used(),
+      of = o.d.array(row, askers),
+    ),
   )
   w.supply.push(&o.rooms, answer.room)
 

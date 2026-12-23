@@ -112,8 +112,8 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   }
   let to = Http.endpoint(server = server) else { return refuse("`", server, "` is no address such as 127.0.0.1:7311") }
   let path = m.whole(folder)
-  Shell.make_folders(m.joined(path, "/"))
-  Cas.set_root(at = address(m.joined(path, "\0")))
+  Shell.make_folders(m.room.joined([path, "/"]))
+  Cas.set_root(at = address(m.room.joined([path, "\0"])))
   if Cas.enter(create = true) != .good or not Cas.make_folder("/objects", "") {
     return refuse("cannot use the store `", path, "`")
   }
@@ -150,7 +150,7 @@ positional fn key(m: &Shell.Shell, path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not Shell.is_file(path) {
     if not Keys.new_secret(secret) { return refuse("the system makes no key", "", "") }
-    if not m.write(path, m.copied(secret), false) { return refuse("cannot write `", path, "`") }
+    if not m.write(path, m.room.copied(secret), false) { return refuse("cannot write `", path, "`") }
   } else if not read_secret(&m, path, secret) {
     return 1
   }
@@ -325,7 +325,7 @@ positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 // Reads the product [name] from [folder].
 positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
-  let path = m.joined(m.joined(folder, "/o/"), name)
+  let path = m.room.joined([folder, "/o/", name])
   let bytes = m.read(path) else {
     let _ = unreadable(path)
     return none

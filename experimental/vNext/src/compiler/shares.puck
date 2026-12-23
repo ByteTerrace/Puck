@@ -16,6 +16,7 @@ import Apart
 import Edited
 import Evaluator
 import Facts
+import Integers
 import Kinds
 import Lists
 import Merged
@@ -623,7 +624,7 @@ positional fn lay_out(c: &Edited.Code, x: &Split) {
     if way == .stays { c.room.push(&x.lasts, Held(value = k, at = place_for(&end, c.type(slots[k].param)))) }
   }
   // A buffer starts at a multiple of 16 bytes and not of a line, so a line that nobody writes stands before each place.
-  x.cells = sat(sat(end[0] + line) + 15) / 16 * 16
+  x.cells = Integers.align_up(x = sat(end[0] + line), to = 16) else greatest(u32)
   let own = stack([u32; 1])
   for k in 0..length(slots) {
     let way = (carries[k] else Apart.Carry(way = .counts, step = 0, op = .nothing, chooses = false, lanes = 0)).way

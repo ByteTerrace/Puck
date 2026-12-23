@@ -241,7 +241,7 @@ export positional fn try_all(s: &Sessions.Session, told: &Tried.Told) -> bool {
 export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, path: [u8]) -> bool {
   if not Shell.ends_with(path, ".puck") { return true }
   let paths = stack([Shell.Path; 1])
-  paths[0] = Shell.Path(text = m.joined(path[0..sat(length(path) - 5)], ".before.puck"))
+  paths[0] = Shell.Path(text = m.room.joined([path[0..sat(length(path) - 5)], ".before.puck"]))
   if not Shell.is_file(paths[0].text) { return true }
   let before = stack(Sessions.Session)
   let b = stack(Builds.Build)
@@ -253,7 +253,13 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
     if part.sort != .world { continue }
     let world = stack(Builds.World)
     if not b.compose(&before, k, false, &world) { return false }
-    if not Building.accept(&m, &s, m.copied(world.name), m.copied(Builds.hex(&m.room, world.digest)), folder) {
+    if not Building.accept(
+      &m,
+      &s,
+      m.room.copied(world.name),
+      m.room.copied(Builds.hex(&m.room, world.digest)),
+      folder,
+    ) {
       return false
     }
   }
@@ -304,7 +310,7 @@ positional fn errors(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
 // Puts the edits into the program at [path], round after round.
 positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Session, path: [u8], to: &Lists.List(u8)) {
   let was = (first.sources.get(named_source(&first)) else Sessions.Source()).text
-  var now = m.copied(Messages.applied(&m, &first, named_source(&first), true))
+  var now = m.room.copied(Messages.applied(&m, &first, named_source(&first), true))
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   for round in 0..most_rounds {
@@ -319,7 +325,7 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
     s.settle()
     let left = errors(&m, &s)
     var is_last = length(left) == 0 or round + 1 == most_rounds or s.stops.count > 0
-    let next = m.copied(Messages.applied(&m, &s, named_source(&s), true))
+    let next = m.room.copied(Messages.applied(&m, &s, named_source(&s), true))
     if next == now { is_last = true }
     if is_last {
       if length(left) > 0 {

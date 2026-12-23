@@ -179,7 +179,7 @@ export positional fn read_head(c: &Connection, m: &Shell.Shell, to: &Head) -> Fa
     let come: [u8] = c.buffer[c.at..max(c.at, c.filled)] else ""
     for i in 4..=length(come) {
       if come[i - 4..i] != "\r\n\r\n" { continue }
-      let text = m.copied(come[0..i])
+      let text = m.room.copied(come[0..i])
       sat(c.at += i)
       return if i > most_head then .long else split_head(text, &to)
     }

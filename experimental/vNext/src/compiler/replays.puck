@@ -14,6 +14,7 @@ import Arenas
 import Blueprints
 import Checker
 import Identities
+import Integers
 import Interpreter
 import Layouts
 import Lines
@@ -96,7 +97,7 @@ export struct History {
 }
 
 positional fn refuse(h: &History, parts: [[u8]]) -> bool {
-  h.trouble = Lines.joined(&h.scratch, parts)
+  h.trouble = h.scratch.joined(parts)
   return false
 }
 
@@ -235,11 +236,11 @@ positional fn root_name(h: &History, unit: &Slices.Unit, starts: u32, ordinal: u
   left = left - wrap(u32(length(functions)))
   for f in functions {
     if f.asker == 0 { continue }
-    if left == 0 { return Lines.joined(&h.room, [f.name, asked]) }
+    if left == 0 { return h.room.joined([f.name, asked]) }
     left = sat(left - 1)
   }
   for f in scripts {
-    if left == 0 { return Lines.joined(&h.room, [f.name, asked]) }
+    if left == 0 { return h.room.joined([f.name, asked]) }
     left = sat(left - 1)
   }
   return ""
@@ -265,9 +266,7 @@ positional fn answers_of(h: &History, at: u32) -> bool {
 }
 
 positional fn round_up(at: u32, to: u32) -> u32 {
-  let by = max(to, 1)
-  let past = at % by
-  return if past == 0 then at else wrap(at + (by - past))
+  return Integers.align_up(x = at, to = max(to, 1)) else greatest(u32)
 }
 
 // Makes the first state and the memory, and links the code of each instance.
@@ -491,8 +490,8 @@ positional fn stamp(h: &History, at: u32, bytes: u32) {
 positional fn receive(h: &History, s: &Slices.Slice, at: u32, bytes: u32, text: [[u8]], is_peer: bool) {
   h.stamp(at, bytes)
   if not s.is_on { return }
-  let said = Lines.joined(&s.room, text)
-  let whole = Lines.joined(&s.room, [said, ", received at tick ", Lines.number(&s.room, h.now)])
+  let said = s.room.joined(text)
+  let whole = s.room.joined([said, ", received at tick ", Lines.number(&s.room, h.now)])
   s.give(at, bytes, s.outside(whole, is_peer))
 }
 
@@ -624,19 +623,16 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
     h.set_byte(waiting, 0)
     h.put_long(wrap(at + answered_at), number)
     h.put(wrap(at + ask.answer_at), bytes)
-    let said = Lines.joined(
-      &r,
-      [
-        "answer from ",
-        ask.source,
-        " to ",
-        ask.key,
-        "[",
-        Lines.number(&r, place),
-        "] asked at tick ",
-        Lines.number(&r, number)
-      ],
-    )
+    let said = r.joined([
+      "answer from ",
+      ask.source,
+      " to ",
+      ask.key,
+      "[",
+      Lines.number(&r, place),
+      "] asked at tick ",
+      Lines.number(&r, number)
+    ])
     h.receive(&s, wrap(at + answered_at), waits_at + 1 - answered_at, [said], true)
     h.receive(&s, wrap(at + ask.answer_at), wrap(u32(length(bytes))), [said], true)
   }
@@ -758,17 +754,14 @@ positional fn decide(h: &History, s: &Slices.Slice, lists: [u8]) -> Went {
     if s.is_on {
       let r = &s.room
       let world = Lines.hex(&r, h.memory[row..u64(row) + 32] else "")
-      let origin = Lines.joined(
-        &r,
-        [
-          "question from world ",
-          world,
-          " at tick ",
-          Lines.number(&r, number),
-          ", decided at tick ",
-          Lines.number(&r, h.now)
-        ],
-      )
+      let origin = r.joined([
+        "question from world ",
+        world,
+        " at tick ",
+        Lines.number(&r, number),
+        ", decided at tick ",
+        Lines.number(&r, h.now)
+      ])
       s.give(h.question_at, length(question), s.outside(origin, true))
     }
     let went = h.call(
@@ -954,7 +947,7 @@ export positional fn cause_of_next(h: &History) -> [u8] {
   h.keep_point()
   let was = h.points.get(h.points.count - 1) else { return "" }
   let went = h.advance(&h.slice)
-  let text = Lines.joined(&h.room, [h.fault, " "])
+  let text = h.room.joined([h.fault, " "])
   h.go_back(was)
   return if went == .failed then text else ""
 }
@@ -1141,16 +1134,13 @@ export positional fn explain(
         var counts: [u8] = ""
         if item.cause == cause {
           if let one = s.counted(node.series) {
-            counts = Lines.joined(
-              &h.room,
-              [
-                ", condition true ",
-                Lines.number(&h.room, one.yes),
-                " times and false ",
-                Lines.number(&h.room, one.no),
-                " times"
-              ],
-            )
+            counts = h.room.joined([
+              ", condition true ",
+              Lines.number(&h.room, one.yes),
+              " times and false ",
+              Lines.number(&h.room, one.no),
+              " times"
+            ])
           }
         }
         say(

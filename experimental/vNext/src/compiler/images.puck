@@ -16,6 +16,7 @@ import Closed
 import Composer
 import Conventions
 import Edited
+import Integers
 import Linker
 import Lists
 import Merged
@@ -29,7 +30,6 @@ import Shares
 import Supplied
 import Supplies
 import Texts
-import Views
 import Worked
 
 const nowhere: u32 = Pir.nowhere
@@ -136,7 +136,7 @@ positional fn align(room: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
   while to.count % max(by, 1) != 0 and not room.short bound page { room.push(&to, 0) }
 }
 
-positional fn pages(bytes: u32) -> u32 { return sat(sat(bytes + (page - 1)) / page * page) }
+positional fn pages(bytes: u32) -> u32 { return Integers.align_up(x = bytes, to = page) else greatest(u32) }
 
 /// What an image takes from others and shows of itself beside its code.
 export struct Face {
@@ -315,22 +315,15 @@ export positional fn functions(w: &Work, upper: bool, to: &Supplies.Supply) -> [
       for e in m.externals.used() {
         if e.name != there.symbol { continue }
         let call = Composer.Call(
-          module = copied(&to, Pir.text(of = &m, symbol = e.library)),
-          name = copied(&to, Pir.text(of = &m, symbol = e.symbol)),
+          module = to.copied(Pir.text(of = &m, symbol = e.library)),
+          name = to.copied(Pir.text(of = &m, symbol = e.symbol)),
           stack = there.stack,
         )
         to.push(&calls, call)
       }
     }
-    let name = copied(&to, Pir.text(of = &m, symbol = one.piece.name))
+    let name = to.copied(Pir.text(of = &m, symbol = one.piece.name))
     to.push(&all, Composer.Function(name = name, stack = one.stack, calls = calls.used()))
   }
   return all.used()
-}
-
-/// [text] in [room].
-export positional fn copied(room: &Supplies.Supply, text: [u8]) -> [u8] {
-  let made: &[u8] = room.zeros(length(text))
-  Views.copy(to = &made, from = text)
-  return made
 }

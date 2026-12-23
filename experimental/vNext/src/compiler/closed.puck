@@ -6,6 +6,7 @@
 /// elements fit a view. Functions handed over come after this ([Supplied]): a version still leaves its behaviours open.
 module Closed
 import Edited
+import Integers
 import Kinds
 import Lists
 import Merged
@@ -71,8 +72,7 @@ export positional fn measure(m: &Pir.Module, number: u32) -> Extent depth deepes
 }
 
 positional fn up(bytes: u64, align: u64) -> u64 {
-  let by = max(align, 1)
-  return sat(sat(bytes + (by - 1)) / by * by)
+  return Integers.align_up(x = bytes, to = max(align, 1)) else greatest(u64)
 }
 
 positional fn rounded(of: Extent) -> u64 { return max(up(of.bytes, of.align), 1) }

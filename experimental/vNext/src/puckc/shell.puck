@@ -49,25 +49,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   if not m.arena.open(by = &m.system, most = 1 << 36) { return false }
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
-  m.here = m.copied(here)
+  m.here = m.room.copied(here)
   return true
-}
-
-/// [text] in the room of [m].
-export positional fn copied(m: &Shell, text: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(length(text))
-  Views.copy(to = &made, from = text)
-  return made
-}
-
-/// [first] and [second] in one text.
-export positional fn joined(m: &Shell, first: [u8], second: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(sat(length(first) + length(second)))
-  let head = &made[0..length(first)] else { return "" }
-  Views.copy(to = &head, from = first)
-  let tail = &made[length(first)..] else { return "" }
-  Views.copy(to = &tail, from = second)
-  return made
 }
 
 /// The arguments of the command behind the name of the program.
@@ -76,7 +59,7 @@ export positional fn arguments(m: &Shell) -> [Path] {
   let word = stack([u8; 1024])
   for index in 1..1024 {
     let one = Os.argument(start = m.start, index = index, to = &word) else { break }
-    m.room.push(&all, Path(text = m.copied(one)))
+    m.room.push(&all, Path(text = m.room.copied(one)))
   }
   return all.used()
 }
@@ -85,7 +68,7 @@ export positional fn arguments(m: &Shell) -> [Path] {
 export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
   let word = stack([u8; 1024])
   let there = Os.variable(name = ended(name, stack([u8; 1024])), to = &word) else { return "" }
-  return m.copied(there)
+  return m.room.copied(there)
 }
 
 // [text] with the NUL that the system wants behind it. A text that is too long becomes an empty one, which names nothing.
@@ -149,7 +132,7 @@ export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bo
   w.write(".")
   w.write_u64(Os.now_ns())
   w.write(".new")
-  let draft = m.joined(path, w.written() else "")
+  let draft = m.room.joined([path, (w.written() else "")])
   let at = ended(draft, stack([u8; 1024]))
   let file = Os.open_new(path = at)
   if file == 0 { return false }
@@ -175,8 +158,8 @@ fn put_name(given: ptr, name: ptr) {
   let m = &view_from_pointer(&[Shell], n.shell, 1)[0]
   let to = &view_from_pointer(&[Lists.List(Path)], n.to, 1)[0]
   let folder = view_from_pointer([Path], n.folder, 1)[0].text
-  let front = if folder == "" then "" else m.joined(folder, "/")
-  m.room.push(&to, Path(text = m.joined(front, Bytes.borrow_c_string(p = name))))
+  let front = if folder == "" then "" else m.room.joined([folder, "/"])
+  m.room.push(&to, Path(text = m.room.joined([front, Bytes.borrow_c_string(p = name)])))
 }
 
 /// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to].
@@ -234,7 +217,7 @@ export positional fn is_whole(path: [u8]) -> bool {
 
 /// [path] from the root on, without `.` and `..`, with `/` between its parts.
 export positional fn whole(m: &Shell, path: [u8]) -> [u8] {
-  let all = if is_whole(path) then path else m.joined(m.joined(m.here, "/"), path)
+  let all = if is_whole(path) then path else m.room.joined([m.here, "/", path])
   let made: &[u8] = m.room.zeros(sat(length(all) + 1))
   let begins = (all[0] else ' ') == '/'
   var used: u64 = 0

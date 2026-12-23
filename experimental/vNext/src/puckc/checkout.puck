@@ -27,7 +27,7 @@ positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List
     let word = line[from..k] else ""
     from = k + 1
     if word == "" { continue }
-    let path = m.joined(m.joined(root, "/"), word)
+    let path = m.room.joined([root, "/", word])
     if not Shell.ends_with(path, "/*") {
       m.room.push(&to, Shell.Path(text = path))
       continue
@@ -82,7 +82,7 @@ export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
     if not add(&m, &l, &t, paths.used()) { return false }
   }
   let worlds = stack(Lists.List(Shell.Path))
-  m.list(m.joined(root, "/worlds"), true, &worlds)
+  m.list(m.room.joined([root, "/worlds"]), true, &worlds)
   let sorted = &worlds.used()
   m.sort_paths(&sorted)
   for k in 0..length(sorted) { if not add(&m, &l, &t, sorted[k..k + 1]) { return false } }

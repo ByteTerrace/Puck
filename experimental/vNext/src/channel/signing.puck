@@ -82,7 +82,7 @@ export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
     let named = to.of(key)
     if named == "" { continue }
     let folder = Shell.folder_of(m.whole(path))
-    let full = m.whole(if Shell.is_whole(named) then named else m.joined(m.joined(folder, "/"), named))
+    let full = m.whole(if Shell.is_whole(named) then named else m.room.joined([folder, "/", named]))
     if not Shell.is_file(full) { return bad(path, "there is no file ", full) }
     to.set(key, full)
   }
@@ -140,11 +140,11 @@ positional fn draft(m: &Shell.Shell, end: [u8]) -> [u8] {
   let folder = if own != "" then own else "/tmp"
   let name = stack([u8; 16])
   let _ = Os.random(to = name)
-  return m.whole(m.joined(m.joined(folder, "/puck-sign-"), m.joined(Papers.hex(&m, name), end)))
+  return m.whole(m.room.joined([folder, "/puck-sign-", Papers.hex(&m, name), end]))
 }
 
 // The path with the NUL that the system wants.
-positional fn ended(m: &Shell.Shell, path: [u8]) -> ptr { return address(m.joined(path, "\0")) }
+positional fn ended(m: &Shell.Shell, path: [u8]) -> ptr { return address(m.room.joined([path, "\0"])) }
 
 /// Signs [program], which is called [name] in messages. Returns `none` once it said why it cannot.
 export positional fn sign(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings) -> [u8]? {

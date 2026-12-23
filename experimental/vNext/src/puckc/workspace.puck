@@ -20,9 +20,9 @@ const sign: [u8] = "/src/std/memory/memory.puck"
 positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
   var at = from
   for _ in 0..64 {
-    if Shell.is_file(m.joined(at, sign)) { return at }
-    let inner = m.joined(at, "/experimental/vNext")
-    if Shell.is_file(m.joined(inner, sign)) { return inner }
+    if Shell.is_file(m.room.joined([at, sign])) { return at }
+    let inner = m.room.joined([at, "/experimental/vNext"])
+    if Shell.is_file(m.room.joined([inner, sign])) { return inner }
     if at == "" { break }
     at = Shell.folder_of(at)
   }
@@ -102,7 +102,7 @@ export positional fn open_library(m: &Shell.Shell, l: &Library) {
   let root = home(&m)
   if root == "" { return }
   let files = stack(Lists.List(Shell.Path))
-  m.list_all(m.joined(root, "/src/std"), ".puck", &files)
+  m.list_all(m.room.joined([root, "/src/std"]), ".puck", &files)
   for file in files.used() {
     let text = text_at(&m, &l, file.text) else { continue }
     list_modules(&m, file.text, text, &l.volumes)

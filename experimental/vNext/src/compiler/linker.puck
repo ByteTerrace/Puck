@@ -128,12 +128,6 @@ positional fn enter(room: &Supplies.Supply, of: &Lists.List(u32), symbol: u32, n
   let _ = of.set(index = symbol, item = number)
 }
 
-positional fn copied(room: &Supplies.Supply, of: [u8]) -> [u8] {
-  let made: &[u8] = room.zeros(length(of))
-  Views.copy(to = &made, from = of)
-  return made
-}
-
 // ---- Signatures
 
 /// The kind in which a register holds a value of [kind], and how many registers one takes, or `none` for a kind that
@@ -267,7 +261,7 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
   if chosen {
     for one in l.bench.chosen.pooled.used() {
       let own = symbols[one.symbol] else { break }
-      let bytes = copied(&l.room, one.bytes)
+      let bytes = l.room.copied(one.bytes)
       l.room.push(&constants, Constant(symbol = l.named(&m, own.name), bytes = bytes))
     }
   }
@@ -291,8 +285,8 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
   }
   return Piece(
     name = name,
-    bytes = copied(&l.room, c.bytes),
-    unwind = copied(&l.room, c.unwind),
+    bytes = l.room.copied(c.bytes),
+    unwind = l.room.copied(c.unwind),
     fixups = fixups.used(),
     constants = constants.used(),
     told = told.used(),

@@ -49,7 +49,7 @@ export positional fn read_records(m: &Shell.Shell, to: &CallRecords.Pools) {
   if root == "" { return }
   let other = m.variable("PUCK_RECORDS")
   let files = stack(Lists.List(Shell.Path))
-  m.list_all(if other != "" then other else m.joined(root, "/spec/records"), ".txt", &files)
+  m.list_all(if other != "" then other else m.room.joined([root, "/spec/records"]), ".txt", &files)
   for one in files.used() { to.add(m.read(one.text) else "") }
 }
 

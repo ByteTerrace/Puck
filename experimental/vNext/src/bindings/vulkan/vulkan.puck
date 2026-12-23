@@ -26,7 +26,7 @@ fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return refuse("the system gives no memory", "", "") }
   let home = Phrases.home(&m)
-  let list_path = m.joined(home, "/src/bindings/vulkan/engine.txt")
+  let list_path = m.room.joined([home, "/src/bindings/vulkan/engine.txt"])
   let text = m.read(list_path) else { return refuse("cannot read `", list_path, "`: run this in the checkout") }
   let items = stack(Lists.List(Wrappers.Item))
   if not Wrappers.list(&m, text, &items) { return 1 }
@@ -38,11 +38,11 @@ fn command(start: ptr) -> u32 {
     m.room.push(&paths, words[0])
   } else {
     let sdk = m.variable("VULKAN_SDK")
-    if sdk != "" { m.room.push(&paths, Shell.Path(text = m.joined(sdk, inside))) }
+    if sdk != "" { m.room.push(&paths, Shell.Path(text = m.room.joined([sdk, inside]))) }
     let all = stack(Lists.List(Shell.Path))
     if Shell.system == "win" { m.list("C:/VulkanSDK", true, &all) }
     m.room.push(&all, Shell.Path(text = "/usr"))
-    for one in all.used() { m.room.push(&paths, Shell.Path(text = m.joined(one.text, inside))) }
+    for one in all.used() { m.room.push(&paths, Shell.Path(text = m.room.joined([one.text, inside]))) }
   }
   for one in paths.used() {
     let xml = m.read(one.text) else { continue }
@@ -50,12 +50,12 @@ fn command(start: ptr) -> u32 {
     Registry.read(&m, xml, &r)
     if r.failed { return 1 }
     if r.version != wanted {
-      Shell.warn(Phrases.joined(&m, ["`", one.text, "` has the version ", r.version, "\n"]))
+      Shell.warn(m.room.joined(["`", one.text, "` has the version ", r.version, "\n"]))
       continue
     }
     let made = Wrappers.write(&m, &r, items.used())
     if r.failed { return 1 }
-    return written(&m, m.joined(home, "/src/gpu/vulkan.puck"), made, one.text)
+    return written(&m, m.room.joined([home, "/src/gpu/vulkan.puck"]), made, one.text)
   }
   return refuse("no registry of version ", wanted, ": give the path of its `vk.xml`")
 }
@@ -67,10 +67,10 @@ positional fn written(m: &Shell.Shell, path: [u8], text: [u8], from: [u8]) -> u3
   let file = &view_from_pointer(&[Files.File], at, 1)[0]
   if let said = file.mistakes[0] {
     let where = Excerpts.position(text, said.start)
-    return refuse("wrote no Puck: ", Phrases.joined(&m, ["line ", Phrases.decimal(&m, where.line)]), "")
+    return refuse("wrote no Puck: ", m.room.joined(["line ", Phrases.decimal(&m, where.line)]), "")
   }
   if not m.write(path, file.text, false) { return refuse("cannot write `", path, "`") }
   let lines = count(for c in file.text where c == '\n')
-  Shell.say(Phrases.joined(&m, ["wrote ", path, ", ", Phrases.decimal(&m, lines), " lines, from ", from, "\n"]))
+  Shell.say(m.room.joined(["wrote ", path, ", ", Phrases.decimal(&m, lines), " lines, from ", from, "\n"]))
   return 0
 }
