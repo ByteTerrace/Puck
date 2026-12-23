@@ -152,15 +152,24 @@ static partial class Both {
         var names = new ConcurrentBag<(int Same, int All, int More)>();
         // Functions that Puck makes and C# does not.
         var more = new ConcurrentBag<string>();
+        // Of each module that reads something of others that is other in Puck, what that is, and what it changes there.
+        var (chain, chained) = (new Chain(), new ConcurrentBag<(string Module, string By, string? Apart)>());
         Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => (p.Made, name))), one => {
             var (all, name) = (one.Made.Modules, one.name);
             var m = all[name];
             using var tree = Only(m.Source!, name);
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var checkedAll = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Tests | Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Waits | Front.Asked.Starts, interfaces: one.Made.Interfaces.Values);
+            const Front.Asked everything = Front.Asked.Tests | Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Waits | Front.Asked.Starts;
+            string[]? lent = null;
+            var checkedAll = Front.Checked(tree, others, names => Bodies.Lent(lent = names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: everything, interfaces: one.Made.Interfaces.Values);
             var (text, face, why, where, stops, layout, marks, signatures, notes, scriptWaits, scriptStarts) = (checkedAll.Pir, checkedAll.Interface, checkedAll.Why, checkedAll.At, checkedAll.Stops, checkedAll.Layout, checkedAll.Marks, checkedAll.Signatures, checkedAll.Names, checkedAll.Waits, checkedAll.Starts);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
+            if (chain.Again(tree, one.Made.Product, everything, lent) is var (again, by)) {
+                var apart = Unlike(checkedAll, again);
+                chained.Add((name, by, apart));
+                if (apart is not null) rows.Add(new(name, "", Sort.Other, $"with {by} as Puck makes it: {apart}", m.Source!.Path));
+            }
             answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{Convert.ToHexString(signatures)}\n{stops}\n{why}")}");
             var original = one.Made.Of(name);
             var (theirs, beside) = (original.Functions(false), original.Functions(true));
@@ -326,6 +335,7 @@ static partial class Both {
         if (!privates.IsEmpty) say($"it agrees on private and test signatures of {privates.Count(ok => ok)} of {privates.Count} modules");
         if (!waitChecks.IsEmpty) say($"it agrees on script waits of {waitChecks.Count(ok => ok)} of {waitChecks.Count} modules");
         if (!startChecks.IsEmpty) say($"it agrees on script starts of {startChecks.Count(ok => ok)} of {startChecks.Count} modules");
+        say(chained.IsEmpty ? "what these modules read of others is the same in both" : $"{chained.Count} modules read something of others that is other in Puck, and with that of Puck {chained.Count(c => c.Apart is not null)} come out otherwise: {string.Join("; ", chained.OrderBy(c => c.Apart is null).ThenBy(c => c.Module, StringComparer.Ordinal).Take(8).Select(c => $"{c.Module} ({c.By})"))}");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         Console.Error.WriteLine($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
@@ -383,6 +393,17 @@ static partial class Both {
             return $"and cannot be read: {e.Message}";
         }
         return "in the order of its types or in what they begin with";
+    }
+
+    /// <summary>The first thing that the checker in Puck says otherwise of a module when it reads its own interfaces of the others, or null.</summary>
+    static string? Unlike(Front.CheckResult one, Front.CheckResult two) {
+        if (one.Stops != two.Stops || one.Why != two.Why) {
+            var was = one.Stops.Split('\n').ToHashSet();
+            var more = two.Stops.Split('\n').Where(l => !was.Contains(l)).Select(l => l.Split('\t')).FirstOrDefault(l => l.Length > 2);
+            return more is null ? "it takes what it stops at otherwise" : $"it stops at `{more[0]}`: {more[2]}";
+        }
+        if (one.Pir != two.Pir) return $"other code {Differs(one.Pir, two.Pir)}";
+        return !one.Interface.AsSpan().SequenceEqual(two.Interface) ? "another interface" : !one.Layout.AsSpan().SequenceEqual(two.Layout) ? "another layout" : !one.Signatures.AsSpan().SequenceEqual(two.Signatures) ? "other signatures" : null;
     }
 
     /// <summary>Whether this is a block, which stands apart from its function only where the function does not take it in.</summary>
