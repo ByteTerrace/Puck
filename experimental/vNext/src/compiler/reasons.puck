@@ -158,7 +158,6 @@ export enum Reason: u16 {
   matching_stages = 364
   member_of_a_population = 323
   member_of_the_open_type = 94
-  member_that_is_still_there = 375
   member_that_there_is = 95
   members_in_their_order = 96
   members_of_constants = 97
@@ -227,7 +226,6 @@ export enum Reason: u16 {
   populations = 292
   populations_without_their_module = 326
   property_before_the_example_that_asks_it = 274
-  raw_module_around_an_address = 141
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
   references_to_other_values = 144
@@ -340,7 +338,6 @@ export enum Reason: u16 {
   view_of_the_type_of_its_place = 217
   view_of_whole_numbers = 218
   view_that_can_be_written = 219
-  view_that_stays_inside = 221
   views = 222
   views_of_one_type = 250
   wait_in_each_turn_or_a_bound = 407
@@ -532,7 +529,6 @@ const rows: [Row] = [
   (.matching_stages, "not proved: fragment inputs matching the vertex outputs in order, name and type", true),
   (.member_of_a_population, "not proved: a member of a population", true),
   (.member_of_the_open_type, "not proved: a member of the open type", true),
-  (.member_that_is_still_there, "not proved: a member that is still there", true),
   (.member_that_there_is, "not proved: a member that there is", true),
   (.members_in_their_order, "not proved: members in their order", true),
   (.members_of_constants, "members of constants", false),
@@ -601,7 +597,6 @@ const rows: [Row] = [
   (.populations, "populations", false),
   (.populations_without_their_module, "populations without their module", false),
   (.property_before_the_example_that_asks_it, "not proved: a `property` before the `example` that asks it", true),
-  (.raw_module_around_an_address, "not proved: a raw module around an address", true),
   (.raw_modules, "raw modules", false),
   (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
   (.references_to_other_values, "references to other values", false),
@@ -726,7 +721,6 @@ const rows: [Row] = [
   (.view_of_the_type_of_its_place, "not proved: a view of the type of its place", true),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
   (.view_that_can_be_written, "not proved: a view that can be written", true),
-  (.view_that_stays_inside, "not proved: a view of a buffer that nothing outside sees", true),
   (.views, "views", false),
   (.views_of_one_type, "not proved: views of one type", true),
   (.wait_in_each_turn_or_a_bound, "not proved: a `wait` in each turn of a loop, or a bound", true),

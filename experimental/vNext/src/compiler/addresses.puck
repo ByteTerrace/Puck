@@ -16,6 +16,7 @@ import Pir
 import Places
 import Raws
 import Records
+import TellFlow
 import TellRanges
 import Types
 
@@ -28,7 +29,7 @@ export positional fn is_one(c: &Checking.Checking, found: Checking.Found) -> boo
 
 // Stops the checker if the module is not raw, and notes that the function works with addresses.
 positional fn reach(c: &Checking.Checking, node: u32) {
-  if not c.is_raw { c.stop(.raw_module_around_an_address, node) }
+  if not c.is_raw { let _ = TellFlow.raw_only(&c, node) }
   c.reaches()
 }
 
@@ -36,7 +37,7 @@ positional fn reach(c: &Checking.Checking, node: u32) {
 export positional fn bare(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   let form = c.row(found.type).is.form
   if not c.goes_on() or found.gives != .parts or (form != .reference and form != .special) { return found }
-  if not c.is_raw { c.stop(.raw_module_around_an_address, node) }
+  if not c.is_raw { let _ = TellFlow.raw_only(&c, node) }
   c.bears()
   return Records.leaf(&c, found, 0)
 }

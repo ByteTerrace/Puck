@@ -26,6 +26,7 @@ import Maps
 import Opens
 import Pir
 import Records
+import TellFlow
 import Types
 import Views
 
@@ -766,7 +767,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
         within { if from.own & (c.insides.get(one.by) else 0) != 0 { leaks = true } }
         ended { if is_seen(&l, c.insides.get(one.by) else 0) { leaks = true } }
         called {
-          let found = called(&c, &l, one)
+          let found = called(&c, &l, one, false)
           if found.grows { grows = true }
           if found.leaks { leaks = true }
         }
@@ -775,7 +776,8 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
   }
   if last and leaks {
     let place = way_out(&c, &l, rows)
-    c.stop(.view_that_stays_inside, if place == 0 then own.node else place)
+    if place == 0 { TellFlow.left(&c, own.node, .left) }
+    c.stop(.fault, if place == 0 then own.node else place)
   }
   if l.moved { own.moved = turn }
   return l.moved
@@ -785,7 +787,9 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
 positional fn way_out(c: &Checking.Checking, l: &Lead, rows: [Checking.Flow]) -> u32 {
   var found: u32 = 0
   for one in rows {
-    if one.node != 0 and (found == 0 or one.node < found) and lets_out(&c, &l, one) { found = one.node }
+    if one.node == 0 or not lets_out(&c, &l, one) { continue }
+    if one.goes != .called { TellFlow.left(&c, one.node, one.goes) }
+    if found == 0 or one.node < found { found = one.node }
   }
   return found
 }
@@ -797,7 +801,7 @@ positional fn lets_out(c: &Checking.Checking, l: &Lead, one: Checking.Flow) -> b
   if one.goes == .stored { return from.own != 0 and outlives(l.all[sat(l.first + one.to)] else Checking.Origin()) }
   if one.goes == .within { return from.own & (c.insides.get(one.by) else 0) != 0 }
   if one.goes == .ended { return is_seen(&l, c.insides.get(one.by) else 0) }
-  return one.goes == .called and called(&c, &l, one).leaks
+  return one.goes == .called and called(&c, &l, one, true).leaks
 }
 
 positional fn value(l: &Lead, at: u32) -> u32 { return sat(l.first + at) }
@@ -805,7 +809,7 @@ positional fn value(l: &Lead, at: u32) -> u32 { return sat(l.first + at) }
 struct Found { grows: bool = false leaks: bool = false }
 
 // Follows the call that [one] notes.
-positional fn called(c: &Checking.Checking, l: &Lead, one: Checking.Flow) -> Found {
+positional fn called(c: &Checking.Checking, l: &Lead, one: Checking.Flow, tell: bool) -> Found {
   let ties = c.calls_to.get(one.to) else { return Found() }
   var is_bare = true
   var held: u32 = 0
@@ -831,7 +835,10 @@ positional fn called(c: &Checking.Checking, l: &Lead, one: Checking.Flow) -> Fou
     }
     var at = Checking.Origin(out = true)
     if tie.ends == .stored { at = l.all[value(&l, place)] else Checking.Origin() }
-    if from.own != 0 and outlives(at) { found.leaks = true }
+    if from.own != 0 and outlives(at) {
+      if tell and not found.leaks { TellFlow.kept(&c, one, tie) }
+      found.leaks = true
+    }
     if store_in(&l, from, at) { found.grows = true }
   }
   return found

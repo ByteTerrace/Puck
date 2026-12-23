@@ -49,7 +49,7 @@ positional fn show(c: &Checking.Checking, kind: Kinds.Kind, r: Bounds.Range) -> 
   return w.written() else ""
 }
 
-positional fn quote(c: &Checking.Checking, at: Grammar.Span, otherwise: [u8]) -> [u8] {
+export positional fn quote(c: &Checking.Checking, at: Grammar.Span, otherwise: [u8]) -> [u8] {
   let text = c.tree.tokens.source[at.start..at.end] else ""
   if length(text) > 40 or any(for byte in text where byte == '\n') { return otherwise }
   let w = stack(Texts.Writer)
@@ -236,7 +236,7 @@ export positional fn ticks(c: &Checking.Checking, node: u32, most: i256, rate: i
 }
 
 // The enclosing syntax, needed only to extend an edit beyond the offending index.
-positional fn parent(c: &Checking.Checking, node: u32) -> u32 {
+export positional fn parent(c: &Checking.Checking, node: u32) -> u32 {
   var n = node
   while n > 0 bound Pir.nowhere {
     n -= 1

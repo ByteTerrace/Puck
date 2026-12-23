@@ -43,6 +43,7 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import TellFlow
 import TellRanges
 import Tied
 import Turns
@@ -1183,14 +1184,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     }
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
-      if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
+      if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
       return
     }
     let step = Paces.step(&c, node)
     let found = fitted(&c, last, Records.said(&c, there.type))
     c.step = step
     // What is written may have removed members.
-    if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
+    if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
     hand_over(&c)
     Places.write(&c, there, found)
     return
@@ -2915,7 +2916,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   var there = l.walks.at
   if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
   there.writes = false
-  if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, l.node) }
+  if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, l.node) }
   let by = Places.begin(&c, there)
   c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.own, own.value, Records.stride(&c, l.walks.of)))
   let nth = c.value(own.value, own.type, from)
