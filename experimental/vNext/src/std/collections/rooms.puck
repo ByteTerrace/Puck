@@ -30,13 +30,13 @@ import Memory
 
 /// Where a job gets its memory. A new one gives none before [attempt].
 export struct Room {
-  /// The source of the attempt under way. For memory that comes in another way than by a function here, use it, and
-  /// call [run_out] if there was none.
+  /// The source of the attempt under way, to hand on to code that takes one. Look at [full] first, and call [mark_full]
+  /// if that code had no memory.
   from: Memory.Source
   /// Whether an attempt is under way.
   is_open: bool
   /// Whether the source had no memory at some time in this attempt.
-  ran_out: bool
+  full: bool
 }
 
 /// Does [work], during which the room takes memory from [from], and returns whether there was enough of it. After it
@@ -46,17 +46,17 @@ export fn attempt(of: &Room, from: &Memory.Source, work: fn()) -> bool {
   before = of
   of.from = from
   of.is_open = true
-  of.ran_out = false
+  of.full = false
   work()
-  let fits = not of.ran_out
+  let fits = not of.full
   of = before
   return fits
 }
 
 /// Has the attempt under way fail, as something that it needs did not get its memory.
-export positional fn run_out(of: &Room) {
+export positional fn mark_full(of: &Room) {
   if not of.is_open { room_without_an_attempt() }
-  of.ran_out = true
+  of.full = true
 }
 
 // Ends the program with a fault, for which a loop past its bound is the only way. What is reported is the name of this
@@ -70,22 +70,23 @@ export positional fn push(of: &Room, to: &Lists.List(T), item: T) where T in zer
 
 // Does [push] where the list is full. As a function of its own it leaves [push] small enough to stand in its callers.
 positional fn push_grown(of: &Room, to: &Lists.List(T), item: T) where T in zeroed {
-  if not is_open(&of) or not Growable.push(to = &to, item = item, from = &of.from) { of.run_out() }
+  if not gives(&of) or not Growable.push(to = &to, item = item, from = &of.from) { of.mark_full() }
 }
 
 // Whether the room still gives memory.
-positional fn is_open(of: &Room) -> bool { return of.is_open and not of.ran_out }
+positional fn gives(of: &Room) -> bool { return of.is_open and not of.full }
 
 /// Puts all of [items] at the end of [to], in their order.
 export positional fn push_all(of: &Room, to: &Lists.List(T), items: [T]) where T in zeroed {
   if to.push_all(items) { return }
-  if not is_open(&of) or not Growable.push_all(to = &to, items = items, from = &of.from) { of.run_out() }
+  if not gives(&of) or not Growable.push_all(to = &to, items = items, from = &of.from) { of.mark_full() }
 }
 
-/// Returns [count] elements whose bytes are all zero, or none of them if there is no memory.
+/// Returns [count] elements whose bytes are all zero, or none of them if there is no memory. The checker does not know
+/// how many came: `if length(all) != count { return }` tells it, and needs nothing else, as the room is full then.
 export positional fn zeros(of: &Room, count: u64) -> &[T] where T in zeroed {
-  if is_open(&of) { if let all = room([T; count], &of.from) { return all } }
-  of.run_out()
+  if gives(&of) { if let all = room([T; count], &of.from) { return all } }
+  of.mark_full()
   return []
 }
 
@@ -100,11 +101,13 @@ property(steps: [u8], bytes: u32 in 0..=4096) {
   let fits = job.room.attempt(from = &small.source, work = () { job.fill(steps) })
   if fits { job.has(steps) } else { bytes < 4096 }
   var inner = true
+  var went_on = false
   let outer = job.room.attempt(from = &large.source, work = () {
-    inner = job.room.attempt(from = &small.source, work = () { job.room.run_out() })
+    inner = job.room.attempt(from = &small.source, work = () { job.room.mark_full() })
     job.fill(steps)
+    went_on = not job.room.full
   })
-  outer and not inner and job.has(steps)
+  went_on and outer and not inner and job.has(steps)
 }
 
 struct Job { room: Room each: Lists.List(u32) all: Lists.List(u8) more: &[u16] }
