@@ -1897,7 +1897,8 @@ positional fn native(
     snapshot {
       if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
       let when = Snapshots.moment(c.word(node, 0))
-      return snapshot(&c, first, when) else never(&c, .deep_expressions, first)
+      let found = snapshot(&c, first, when) else never(&c, .deep_expressions, first)
+      return Snapshots.taken(&c, found, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
     wrap { return lost(wrapped(&c, first, .none, true, node)) }
@@ -3531,25 +3532,37 @@ positional fn late(c: &Checking.Checking, found: &Checking.Found) {
   if one.gives == .number { one.after = c.draft.here() }
 }
 
-// A member of what stands before the point, or a variant of the enum that is named there.
 // Follow the path within shown(...). A local cannot stand in for a state field or a constant here.
 positional fn snapshot(
   c: &Checking.Checking,
   node: u32,
-  when: Snapshots.Moment,
+  when: Checking.Moment,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if c.kind(node) == .Binary and c.own(node) == "-" and when != .latest {
+    let a = snapshot(&c, c.first(node), when)
+    let b = snapshot(&c, c.part(node, 1), when)
+    return Snapshots.apart(&c, a, b, node)
+  }
   if c.kind(node) == .Element {
     let table = table(&c, c.first(node))
     if table != 0 {
       return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), when)
     }
+    let base = snapshot(&c, c.first(node), when)
+    let is = c.row(base.type).is
+    if base.gives != .sampled or is.form != .array { return never(&c, .snapshot_type, node) }
+    let nth = shader_index(&c, c.part(node, 1), is.count)
+    return if c.goes_on() then Snapshots.indexed(&c, base, nth, node) else Checking.Found()
   }
   if c.kind(node) == .Name or c.kind(node) == .Select {
     let what = c.meant(node)
+    if what.means == .field or (c.kind(node) == .Select and c.meant(c.first(node)).means == .input) {
+      return Snapshots.root(&c, node, when)
+    }
     if what.means == .constant and table(&c, node) == 0 {
       let it = c.constants.get(what.at) else { return never(&c, .snapshot_type, node) }
       if c.row(it.type.type).is.form == .record and it.start != 0 {
-        return Snapshots.record(&c, Checking.Sample(type = it.type.type, start = it.start, latest = when == .latest))
+        return Snapshots.record(&c, Checking.Sample(type = it.type.type, start = it.start, when = when))
       }
       var found = constant(&c, what.at)
       found.after = c.draft.here()
@@ -3559,7 +3572,7 @@ positional fn snapshot(
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when)
       if not c.goes_on() { return Checking.Found() }
-      if base.gives == .sampled { return Snapshots.member(&c, base, node) }
+      if base.gives == .sampled { return Snapshots.inside(&c, base, node) }
       if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }
       return never(&c, .snapshot_type, node)
     }
@@ -3568,6 +3581,7 @@ positional fn snapshot(
   return never(&c, .snapshot_layout, node)
 }
 
+// A member of what stands before the point, or a variant of the enum that is named there.
 positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let base = c.part(node, 0)
   if c.meant(node).means != .nothing { return named(&c, node, Checking.Want()) }
@@ -3592,7 +3606,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own, .direct) }
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
-  if found.gives == .sampled { return Snapshots.member(&c, found, node) }
+  if found.gives == .sampled { return Snapshots.taken(&c, Snapshots.inside(&c, found, node), node) }
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
   if found.gives == .place {
     let own = Places.member(&c, found, name)
@@ -3876,7 +3890,7 @@ positional fn element_of(
   table: u32,
   node: u32,
   part: Records.Member,
-  when: Snapshots.Moment,
+  when: Checking.Moment,
 ) -> Checking.Found {
   let count = Tables.count(&c, table)
   var nth = subscript(&c, node, count)

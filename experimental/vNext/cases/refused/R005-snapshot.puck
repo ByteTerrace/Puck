@@ -1,0 +1,6 @@
+module Paint
+state { ink: [u32; 2] }
+pass marks: compute(3) {
+  // says R005 placeholder
+  kernel(i: element_index) -> u32 { shown(ink[i]) }
+}

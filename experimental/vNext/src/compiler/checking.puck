@@ -72,14 +72,21 @@ export enum Gives: u8 {
   sampled = 7    /// [Found.value] names a row of [Checking.samples].
 }
 
-/// A record read through a shader table or a constant. Its index is evaluated once, before any member is read.
+export enum Moment: u8 { direct = 0 between = 1 now = 2 before = 3 latest = 4 }
+
+/// A shader read whose indices are evaluated once. Offsets count lanes of constants, bytes of state.
 export struct Sample {
   type: u32
   table: u32 = 0
   index: u32 = nowhere
   start: u32 = 0
   offset: u32 = 0
-  latest: bool = false
+  state: bool = false
+  field: u32 = nowhere
+  when: Moment = .direct
+  past: u32 = nowhere
+  stride: u32 = 0
+  less: u32 = nowhere
 }
 
 /// Whether what an expression runs can run where nobody asks for it.
@@ -329,6 +336,9 @@ export struct Block {
 /// A function that a block of the function [of] became.
 export struct Made { of: u32 row: Pir.Function }
 
+/// A state field read by one pass. The module itself precedes all owners, numbered from one.
+export struct Field { owner: u32 = 0 at: u32 = 0 type: u32 = 0 offset: u32 = 0 read: bool = false }
+
 /// The settings shared by both stages. The clear colour is a run of four constant lanes.
 export struct Graphics {
   node: u32
@@ -342,6 +352,9 @@ export struct Graphics {
   elements: u32 = 0
   first_word: u32 = 0
   words: u32 = 0
+  fields: &[Field]
+  prepared: bool = false
+  repacked: bool = false
 }
 
 export enum Blend: u8 { none = 0 over = 1 add = 2 }

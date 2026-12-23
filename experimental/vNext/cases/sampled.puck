@@ -1,0 +1,44 @@
+module sampled
+input lamps: Lamps
+state {
+  live: bool = false
+  hidden: [u64; 4]
+  points: [fixed64x2; 3]
+  eye: fixed64x2 = (0, 0)
+  angle: unit64 = 0
+}
+pass colour: compute(3) {
+  kernel(i: element_index) -> u32 {
+    let lamp = shown(lamps.bulbs[i])
+    return if lamp.lit then lamp.ink else shown_before(lamps.ink[i])
+  }
+}
+pass marks: graphics(screen) {
+  vertex(i: vertex_index) -> position {
+    let x = shown(points[i] - eye)
+    (x, shown(angle), 1)
+  }
+  fragment -> color0 {
+    if not shown(live) { discard }
+    (1, 1, 1, 1)
+  }
+  draw 3
+}
+pass exact: compute(3) {
+  kernel(i: element_index) -> fixed64 { latest(points[i].x) }
+}
+pass guarded: compute(4) {
+  kernel(i: element_index) -> u32 {
+    return if i < 3 then colour[i] else shown_now(lamps.ink[i - 1])
+  }
+}
+// Naming a record copies no field when none of its members is read.
+pass single: compute(3) {
+  kernel(i: element_index) -> u32 {
+    let unused = shown(lamps.bulbs[i])
+    return shown(lamps.ink[i])
+  }
+}
+module Lamps
+export struct Lamp { lit: bool ink: u16 }
+export state { bulbs: [Lamp; 3] ink: [u8; 3] }
