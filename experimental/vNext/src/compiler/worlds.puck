@@ -984,7 +984,7 @@ positional fn instance(w: &Work, id: u32) {
   let bound_to: &[[u8]] = w.book.supply.zeros(length(all))
   for a in w.arguments(&w.tree, id) { w.bind(id, module, all, bound_to, a) }
   let given: &[[u8]] = w.book.supply.zeros(length(one.face.inputs))
-  Views.copy_items(to = given, from = bound_to)
+  let _ = Views.copy_items(to = given, from = bound_to)
   if not w.is_bound(id, module, all, bound_to) { return }
   let was = w.earlier(&w.tree, id)
   w.check_earlier(id, was)

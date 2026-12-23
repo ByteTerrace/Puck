@@ -203,7 +203,7 @@ const tried: [u32] = [
 // Whether these with an instruction behind them, which begins with [head] and works on [a] and [b], keep the rules.
 positional fn would_keep(head: u32, a: u32, b: u32) -> bool {
   let words = stack([u32; 26])
-  Views.copy_items(to = words, from = tried)
+  let _ = Views.copy_items(to = words, from = tried)
   words[21] = head
   words[22] = 1
   words[23] = 5

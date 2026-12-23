@@ -116,16 +116,18 @@ property(of: [T]) {
 }
 
 /// Copies as many elements as both views have from [from] to [to]. Where the two overlap, [to] must start at or below
-/// [from]. For bytes, [copy] is faster.
-export fn copy_items(to: &[T], from: [T]) where T in any {
-  for i in 0..min(length(to), length(from)) { to[i] = from[i] }
+/// [from]. Returns how many that are. For bytes, [copy] is faster.
+export fn copy_items(to: &[T], from: [T]) -> u32 where T in any {
+  let n = min(length(to), length(from))
+  for i in 0..n { to[i] = from[i] }
+  return n
 }
 
 property(of: [T], room: u32 in 0..=most_turned) {
   let to = stack([T; most_turned])
   let was = stack([T; most_turned])
-  copy_items(to = to[0..room], from = of)
-  let n = min(room, length(of))
+  let n = copy_items(to = to[0..room], from = of)
+  n == min(room, length(of))
   all(for i in 0..n { to[i] == of[i] }) and all(for i in n..most_turned { to[i] == was[i] })
 }
 

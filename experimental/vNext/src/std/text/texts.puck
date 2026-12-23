@@ -79,7 +79,15 @@ export fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
 
 /// Parses [text] as decimal digits, or returns `none` if it is anything else or exceeds `u128`. Zeros may stand in
 /// front. [parse_u64] refuses them, for text with one spelling only.
-export fn parse_u128(text: [u8]) -> u128? { return parse_digits(text = text, from = 0u128) }
+export fn parse_u128(text: [u8]) -> u128? {
+  if text == "" { return none }
+  var v: u128 = 0
+  for c in text {
+    if c < '0' or c > '9' { return none }
+    v = v * 10 + (c - '0') else { return none }
+  }
+  return v
+}
 
 /// Parses [text] as decimal digits, behind a `-` for a number below zero, or returns `none` if it is anything else or
 /// outside `i128`. Zeros may stand in front. For a smaller type, narrow the result:
@@ -115,7 +123,7 @@ export fn parse_hexadecimal(text: [u8]) -> u128? {
 /// `none` if it is not one or exceeds `u64`.
 export fn parse_u64(text: [u8]) -> u64? {
   if length(text) > 1 and text[0] == '0' { return none }
-  return parse_digits(text = text, from = 0u64)
+  return parse_digits(text = text, most = most_digits)
 }
 
 property(n: u64) {
@@ -154,10 +162,10 @@ property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_
   w.written() == text[0..count]
 }
 
-// Parses decimal digits. [from] is 0, and says the type.
-fn parse_digits(text: [u8], from: T) -> T? where T in u64, u128 {
-  if text == "" { return none }
-  var v = from
+// Parses 1 to [most] decimal digits. The limit and the shorter numbers make it faster than [parse_u128].
+fn parse_digits(text: [u8], most: u32) -> u64? {
+  if length(text) == 0 or length(text) > most { return none }
+  var v: u64 = 0
   for c in text {
     if c < '0' or c > '9' { return none }
     v = v * 10 + (c - '0') else { return none }
@@ -431,12 +439,10 @@ export fn parse_fixed64(text: [u8]) -> fixed64? {
   var scale: u64 in 1..=tens[most_after] = 1
   if let front = r.read_until('.') {
     before = front
-    if length(r.rest) > most_after { return none }
-    part = parse_digits(text = r.rest, from = 0u64) else { return none }
+    part = parse_digits(text = r.rest, most = most_after) else { return none }
     scale = tens[length(r.rest)] else { return none }
   }
-  if length(before) > most_before { return none }
-  let whole = parse_digits(text = before, from = 0u64) else { return none }
+  let whole = parse_digits(text = before, most = most_before) else { return none }
   // The nearest step to `part / scale`. A decimal of at most 9 digits never lies halfway between two (see [shortest]),
   // so rounding half up rounds as a literal does.
   let near = ((u128(part) << (raw_bits + 1)) + scale) / (scale << 1)

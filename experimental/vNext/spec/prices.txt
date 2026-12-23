@@ -42,6 +42,10 @@ BitGrids.reach_diagonal                            7.3                 7.3
 BitGrids.reach_diagonal_from_all                   8.7                 8.7
 BitGrids.reach_straight                            4.6                 4.6
 BitGrids.reach_straight_from_all                   8.2                 8.2
+BitSets.add                                        2.1                 2.1
+BitSets.contains                                   2.6                 2.6
+BitSets.count                                      1.1 + 0.5 each      1.1 + 0.5 each
+BitSets.remove                                     2.1                 2.1
 Bits.alternating_mask                              1.7                 1.7
 Bits.bit_length for u128 by the worlds             1.1                 0.0  0.00 a tick
 Bits.bit_length for u64                            0.6                 0.6
@@ -176,12 +180,9 @@ Flocks.project_direction                           133.5               310.3
 Flocks.project_direction by the worlds             67.6                310.3  358.14 a tick
 Flocks.project_direction usual                     65.2                305.3  jumps 0.00 1.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 0.60 0.00 0.80 0.00 0.60 0.00 1.00
 Flocks.step                                        4018740.9 at 100 each  7134848.7 at 100 each
-Grids.add                                          2.1                 2.1
 Grids.cell                                         1.5                 1.5
 Grids.complement                                   3.2 + 0.6 each      3.2 + 0.6 each
 Grids.complement_small for u64                     2.9                 2.9
-Grids.contains                                     2.6                 2.6
-Grids.count                                        1.1 + 0.5 each      1.1 + 0.5 each
 Grids.expand                                       12673.0 at 100 each  12673.0 at 100 each
 Grids.expand_small for u64                         5.8 + 1.2 each      5.8 + 1.2 each
 Grids.flood                                        1441407.3 at 100 each  1441407.3 at 100 each
@@ -191,7 +192,6 @@ Grids.keep_only                                    5726.8 at 100 each  5726.8 at
 Grids.lay_out                                      321617.2 at 100 each  321617.2 at 100 each
 Grids.lay_out_hexagon                              256198.8 at 100 each  256198.8 at 100 each
 Grids.neighbor                                     114.3               114.3
-Grids.remove                                       2.1                 2.1
 Grids.shift                                        1667.0 + 70.5 each  1667.0 + 70.5 each
 Grids.shift usual                                  22.9                1667.0 + 70.5 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.50 1.00, turns 1.0 5.5
 Grids.shift_small for u64                          10.2 + 1.1 each     10.2 + 1.1 each
@@ -364,6 +364,12 @@ Morton.level2                                      1.1                 1.1
 Morton.level3                                      2.3                 2.3
 Morton.next_in_box2                                11.1                11.1
 Morton.next_in_box3                                14.9                14.9
+Names.number                                       15528.9 at 100 each  15528.9 at 100 each
+Names.text                                         3.8                 3.8
+Near.closer                                        6898.2              6898.2
+Near.end_of                                        1.0 + 0.6 each      1.0 + 0.6 each
+Near.holds                                         13607.0 at 100 each  13607.0 at 100 each
+Near.nearest                                       0.0 + 7076.5 each   0.0 + 7076.5 each
 Noise.value for fixed64                            20.9                20.9
 Noise.value3 for fixed64                           47.5                47.5
 Noise.value_and_gradient for fixed64               22.5                22.5
@@ -556,7 +562,11 @@ Sweeps.sweep_moving                                14979.3 + 4640.5 a turn  1464
 Sweeps.sweep_moving by the worlds                  42.7                146430.7  2.29 a tick, 30.6 with `solid.0`, `solid.1`, `solid.2`, `solid.3`, `solid.4`, `solid.5`, `solid.6`, `solid.7`, `core`, `radius` written in
 Sweeps.sweep_moving usual lift                     411.3               18047.5  jumps 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 0.50 0.40 0.60 1.00 0.00 0.07 0.93 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.83 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.81 0.81 0.27 0.73 0.68 0.32 0.00 1.00 1.00 0.50 0.50 0.47 0.37 0.63 0.47 0.00 0.53 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.53 1.00 1.00 0.00 1.00 1.00 1.00 0.00, turns 2.0 0.0 1.2
 Texts.consume_prefix                               12.1 + 0.7 each     12.1 + 0.7 each
+Texts.is_digit                                     0.9                 0.9
 Texts.parse_fixed64                                46.3 + 0.3 each     64.3 + 0.3 each
+Texts.parse_hexadecimal                            4.1 + 2.8 each      4.1 + 2.8 each
+Texts.parse_i128                                   7.5 + 2.1 each      7.5 + 2.1 each
+Texts.parse_u128                                   5.3 + 2.0 each      5.3 + 2.0 each
 Texts.parse_u64                                    29.9                29.9
 Texts.read_bytes                                   1.5                 1.5
 Texts.read_u32                                     2.3                 2.3
@@ -636,6 +646,7 @@ Views.clear by the worlds                          2.9                 2.7 + 0.6
 Views.copy                                         4.3 + 0.6 each      4.3 + 0.6 each
 Views.copy by the worlds                           8.4                 4.3 + 0.6 each  31.22 a tick
 Views.copy usual                                   8.7                 4.3 + 0.6 each  jumps 0.14 0.33 1.00 0.70 0.30 0.30 0.76 0.24 0.47 0.79 0.21 0.58 0.41 0.59 0.83 0.43 0.57, turns 34.1
+Views.copy_items for u32                           3.7 + 0.4 each      3.7 + 0.4 each
 Views.equal                                        10.3 + 0.7 each     10.3 + 0.7 each
 Views.equal by the worlds                          2.9                 10.3 + 0.7 each  0.01 a tick
 Views.is_less                                      5.3 + 1.1 each      5.3 + 1.1 each
