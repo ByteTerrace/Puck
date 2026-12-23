@@ -126,10 +126,9 @@ public sealed partial class ReferencePages {
         return several.Functions.Where(f => f.Of?.Name == name).Select(f => (f, called.Contains(f.Name)));
     }
 
-    string Version(Page page, FunctionSymbol f) {
-        var chosen = f.Chosen!.Value;
-        var kind = chosen.Name.Length > 0 || chosen.Kind == Kind.Float32 ? new Choice(chosen.Kind, chosen.Lanes).TypeName : chosen.Lanes == 1 ? "1 lane" : $"{chosen.Lanes} lanes";
-        return f.Effect.HasFlag(Pir.Effect.Gpu) ? kind : $"{kind} ({Estimate(page, f.Name).Time})";
+    string Version(Page page, bool named, Choice choice, string name, Pir.Effect effect) {
+        var kind = named || choice.Kind == Kind.Float32 ? choice.TypeName : choice.Lanes == 1 ? "1 lane" : $"{choice.Lanes} lanes";
+        return effect.HasFlag(Pir.Effect.Gpu) ? kind : $"{kind} ({Estimate(page, name).Time})";
     }
 
     static string Told(double nanoseconds) => nanoseconds switch { < 1e3 => $"{nanoseconds:0.#} ns", < 1e6 => $"{nanoseconds / 1e3:0.#} us", < 1e9 => $"{nanoseconds / 1e6:0.#} ms", _ => $"{nanoseconds / 1e9:0.#} s" };
@@ -366,7 +365,7 @@ public sealed partial class ReferencePages {
         }
         if (item && symbol is not null && n.Item.Child(SyntaxKind.Where) is not null) {
             var versions = Versions(name, symbol).Where(v => v.Called).ToList();
-            say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(v => Version(n.Page, v.Function)))}.");
+            say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(v => v.Function.Chosen!.Value is var c ? Version(n.Page, c.Name.Length > 0, new Choice(c.Kind, c.Lanes), v.Function.Name, v.Function.Effect) : ""))}.");
         }
         if (function is not null && !function.Effect.HasFlag(Pir.Effect.Gpu) && !IsCompiler(n.Page)) {
             var (cost, time) = Estimate(n.Page, name);

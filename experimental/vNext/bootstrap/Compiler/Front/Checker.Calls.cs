@@ -35,17 +35,6 @@ public sealed partial class Checker {
         ["atomic_compare_exchange"] = [Ty.U32, Ty.Ptr, Ty.U32, Ty.U32], ["add_carry"] = [Ty.U64, Ty.U64, Ty.Bool], ["sub_borrow"] = [Ty.U64, Ty.U64, Ty.Bool],
         ["sha256_rnds2"] = [Ty.Words, Ty.Words, Ty.Words], ["sha256_msg1"] = [Ty.Words, Ty.Words], ["sha256_msg2"] = [Ty.Words, Ty.Words],
     };
-    static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
-        ["unit_vector"] = 1,
-        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["unit_from_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
-        ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
-        ["atomic_exchange"] = 3, ["atomic_add"] = 3, ["atomic_compare_exchange"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
-        ["sin_turns"] = 1, ["cos_turns"] = 1, ["angle_turns"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next_random"] = 1, ["random_at"] = 2, ["hash"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
-        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["view_from_pointer"] = 3,
-        ["room"] = 2,
-    };
-
     /// <summary>Identifies what a callee name before parentheses resolves to, checked in enum order.</summary>
     enum Called { Unknown, Generic, Function, Foreign, Conversion, Fill, Type, BuiltIn, Sum, All, Any, Block }
 
@@ -53,7 +42,7 @@ public sealed partial class Checker {
     static readonly Dictionary<string, Called> LaneWords = new(StringComparer.Ordinal) { ["sum"] = Called.Sum, ["all"] = Called.All, ["any"] = Called.Any };
 
     /// <summary>Returns whether <paramref name="word"/> belongs to the language, reserved or not.</summary>
-    internal static bool IsWord(string word) => Language.Contains(word) || LaneWords.ContainsKey(word);
+    internal static bool IsWord(string word) => Tokens.Language.Contains(word) || LaneWords.ContainsKey(word);
 
     /// <summary>Resolves the callee kind for a plain-name call.</summary>
     Called CalleeOf(Syntax call) => call is not { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: var name }, ..] } ? Called.Unknown
@@ -63,7 +52,7 @@ public sealed partial class Checker {
         : ConversionOf(call) is not null ? Called.Conversion
         : !module.Declarations.ContainsKey(name) && Filling(name) is not null ? Called.Fill
         : types.ContainsKey(name) || module.Declarations.ContainsKey(name) || ChosenBy(name) is not null ? Called.Type
-        : BuiltIns.ContainsKey(name) ? Called.BuiltIn
+        : Tokens.BuiltIns.ContainsKey(name) ? Called.BuiltIn
         : LaneWords.TryGetValue(name, out var word) ? word
         : name is "tick" or "begin" ? Called.Block : Called.Unknown;
 
@@ -99,7 +88,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Lists the built-in calls and their usual argument counts.</summary>
-    internal static IEnumerable<KeyValuePair<string, int>> BuiltInCalls => BuiltIns.Concat(LaneWords.Keys.Select(name => KeyValuePair.Create(name, 1)));
+    internal static IEnumerable<KeyValuePair<string, int>> BuiltInCalls => Tokens.BuiltIns.Concat(LaneWords.Keys.Select(name => KeyValuePair.Create(name, 1)));
 
     /// <summary>Lists candidate names for a misspelled call.</summary>
     IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltInCalls.Select(call => call.Key)).Concat(Conversions).Concat(module.Declarations.Keys);
@@ -1077,7 +1066,7 @@ public sealed partial class Checker {
             return message with { Note = $"`length` counts elements, and this value is `{type}`.", Help = $"{(IsImport("Vectors") ? "Use" : "Import `Vectors` and use")} {call} for the length of a vector." };
         }
         var args = ArgumentsOf(s);
-        var need = name == "clamp" && args.Count == 1 ? 1 : name == "room" && args.Count == 3 ? 3 : name == "hash" && args.Count == 2 ? 2 : BuiltIns.GetValueOrDefault(name, 1);
+        var need = name == "clamp" && args.Count == 1 ? 1 : name == "room" && args.Count == 3 ? 3 : name == "hash" && args.Count == 2 ? 2 : Tokens.BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
         if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "atomic_compare_exchange" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "atomic_compare_exchange" ? 1 : 0, false)) {
             return UnknownValue;

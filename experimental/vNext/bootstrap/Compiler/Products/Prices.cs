@@ -134,7 +134,7 @@ public static class Prices {
             if (made.All.Count > 0) return new(now, shares, withdrawn, [], made.All);
             // Force lazy machine code, PIR, and symbol initialization before estimating modules in parallel.
             var modules = made.Modules.Values.ToArray();
-            foreach (var m in modules) _ = (m.Machine, m.Pir, m.Symbol);
+            foreach (var m in modules) _ = (m.Machine, m.Pir);
             foreach (var w in made.Worlds) {
                 playing.Add(($"world {w.World}", CallTime.Of(w.Longest(core, 1)), Task.Run(() => Played(made.Modules, w, 1))));
                 // What several cores share is said beside it, and what a plan is admitted by stays the line above.
@@ -152,16 +152,17 @@ public static class Prices {
                 var (board, told, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal), new Diagnostics());
                 // Estimate each function and each generic's widest versions once in parallel, then record world-call estimates alongside `workload` blocks.
                 // A function that leaves a type open has code only for the types that a call gives it, and is priced for `u32` in place of each.
-                string Name(FunctionSymbol f) => $"{m.Name}.{f.Name}{(f.Any.Count > 0 ? " for " + string.Join(" to ", f.Any.Select(_ => Pir.PType.Of(Plain))) : "")}";
+                var pirTypes = m.Pir!.Functions.ToDictionary(f => f.Name, f => f.Types, StringComparer.Ordinal);
+                string Name((InterfaceExport Export, int Types) f) => $"{m.Name}.{f.Export.Name}{(f.Types > 0 ? " for " + string.Join(" to ", Enumerable.Repeat(Pir.PType.Of(Plain), f.Types)) : "")}";
                 string Line(InterfaceGeneric g, Choice choice) => $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
-                var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && !Handed(f)).ToArray();
+                var functions = m.Interface.Exports.Where(e => e.Name != "tick" && !e.Effect.HasFlag(Pir.Effect.Gpu) && !Handed(e)).Select(e => (Export: e, Types: pirTypes[e.Name])).ToArray();
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
                 var widest = m.Interface.Generics.Where(g => !g.Versions[0].As.Parameters.Any(p => p is Ty.Behaviour)).SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
                     .DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width).Choice.Kind).Select(v => (Line: Line(g, v.Choice), Export: v.As))).ToArray();
                 var lines = functions.Select(Name).Concat(widest.Select(w => w.Line)).ToArray();
                 var prices = new Price[lines.Length];
                 // The worlds' calls of each function, and of every version that they call, the widest or not.
-                var called = functions.Where(f => f.Of is null).Select(f => (Line: Name(f), Function: f.Name))
+                var called = functions.Select(f => (Line: Name(f), Function: f.Export.Name))
                     .Concat(m.Interface.Generics.SelectMany(g => g.Versions.Select(v => (Line: Line(g, v.Choice), Function: v.As.Name))))
                     .Where(c => pooled.TryGetValue($"{m.Name}.{c.Function}", out var calls) && calls is { Calls: > 0, Ticks: > 0 }).ToArray();
                 var worlds = new (ulong Usual, string Said)[called.Length];
@@ -171,13 +172,13 @@ public static class Prices {
                         World(k - lines.Length);
                         return;
                     }
-                    var (pir, name) = (m.Pir!, k < functions.Length ? functions[k].Name : widest[k - functions.Length].Export.Name);
+                    var (pir, name) = (m.Pir!, k < functions.Length ? functions[k].Export.Name : widest[k - functions.Length].Export.Name);
                     if (k < functions.Length) {
-                        if (functions[k].Any.Count == 0) {
+                        if (functions[k].Types == 0) {
                             prices[k] = Of(made.Modules, m, m.Machine!, name, core);
                             return;
                         }
-                        Seq<Pir.Shape> types = functions[k].Any.Select(_ => (Pir.Shape)new Pir.Shape.Leaf(Pir.PType.Of(Plain))).ToArray();
+                        Seq<Pir.Shape> types = Enumerable.Repeat((Pir.Shape)new Pir.Shape.Leaf(Pir.PType.Of(Plain)), functions[k].Types).ToArray();
                         (pir, name) = (Pir.Closed.Made(pir, asked: (name, types)), Pir.Closed.Name(name, types));
                     }
                     var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(pir, [name], n => made.Modules.GetValueOrDefault(n)?.Pir), [name]), [name], false);
@@ -203,8 +204,8 @@ public static class Prices {
                     // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
                     // longest, so much for each element, where the copy's would have no limit.
                     var longest = CallTime.Of(Math.Max(b.Usual, b.Longest));
-                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null && !Handed(f))
-                        && (board.TryGetValue(Name(m.Symbol!.Functions.First(f => f.Name == b.Function)), out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Kind: not CallTime.Kinds.Whole } open) {
+                    if (functions.FirstOrDefault(f => f.Export.Name == b.Function) is { Export: not null } found
+                        && (board.TryGetValue(Name(found), out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Kind: not CallTime.Kinds.Whole } open) {
                         longest = open;
                     }
                     board.Add(line, new(CallTime.Of(b.Usual), longest));
@@ -226,7 +227,7 @@ public static class Prices {
     }
 
     /// <summary>Returns whether <paramref name="f"/> takes behaviour. It then has no time of its own: its `workload` blocks give it some, and so does each caller.</summary>
-    static bool Handed(FunctionSymbol f) => f.Parameters.Any(p => p.Type is Ty.Behaviour);
+    static bool Handed(InterfaceExport f) => f.Parameters.Any(p => p is Ty.Behaviour);
 
     /// <summary>Parses baseline lines by entry name, mapping each name to its formatted times and workload notes.</summary>
     public static Dictionary<string, string> Lines(IEnumerable<string> board) =>

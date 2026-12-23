@@ -52,7 +52,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns all recorded references with their enclosing declaration name, ordered by source position.</summary>
     Reference[] Owned() {
-        var items = module.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]).Select(n => (n.Span, Name: Titled(n))).ToArray();
+        var items = module.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]).Select(n => (n.Span, Name: n.Titled)).ToArray();
         var at = 0;
         return [.. notes.Values.OrderBy(n => n.At.Start).Select(n => {
             while (at + 1 < items.Length && items[at + 1].Span.Start <= n.At.Start) {
@@ -61,10 +61,4 @@ public sealed partial class Checker {
             return n with { Owner = items[at].Name };
         })];
     }
-
-    /// <summary>The name of a module item as <see cref="Reference.Owner"/> says it.</summary>
-    internal static string Titled(Syntax item) => item.Kind switch {
-        SyntaxKind.Begin => "begin", SyntaxKind.Tick => "tick", SyntaxKind.Migrate => "migrate", SyntaxKind.Entry => "entry", SyntaxKind.State => "state",
-        _ => item.Declared is { } d ? item.TextOf(d) : "",
-    };
 }

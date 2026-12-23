@@ -19,7 +19,7 @@ public sealed partial class Words {
             if (mention is not null && Around(token).Top is { Tree: not null } top) said.ForEach(r => mention(top, r.Module == Checker.NameOf(top, 1) ? r with { Module = "" } : r));
             return;
         }
-        var (at, whole, word) = (new Span(start, start + path.Length), new Span(start - 1, start + path.Length + 1), Checker.Language.Contains(path));
+        var (at, whole, word) = (new Span(start, start + path.Length), new Span(start - 1, start + path.Length + 1), Tokens.Language.Contains(path));
         diagnostics.Add("D002", tree.Source, at, new($"Link `[{path}]` leads to no declaration") {
             Name = path.Split('.')[^1],
             Note = hidden is not null ? $"`{hidden}` declares it without `export`." : word ? $"`{path}` is a word of the language." : "A link names a parameter, a member or a declaration of this module, or a module and what it exports.",
@@ -32,7 +32,7 @@ public sealed partial class Words {
     /// <param name="hidden">The module that declares the name for itself alone.</param>
     bool Led(int token, string path, int start, List<Reference>? said, out string? near, out string? hidden) {
         var (top, item) = Around(token);
-        var owner = item.Tree is null ? "" : Checker.Titled(item);
+        var owner = item.Tree is null ? "" : item.Titled;
         var (goal, offered, parts) = (default(Goal), Here(top, item), path.Split('.'));
         (near, hidden) = (null, null);
         for (var i = 0; i < parts.Length; i++) {
