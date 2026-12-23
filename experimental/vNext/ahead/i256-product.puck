@@ -1,4 +1,5 @@
 // A fourth power can fit the destination even when its high words are needed.
+// The checker in C# requires the intermediate result to fit i128.
 module Powers
 
 fn fourth(x: fixed64) -> i256 {
