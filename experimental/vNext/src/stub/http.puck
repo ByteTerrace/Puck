@@ -104,7 +104,7 @@ fn request(c: &Connection, w: &Texts.Writer, known: [u8]) -> Code {
   c.patience = silence
   c.filled = 0
   if not c.connect(to) { return .unsent }
-  let code = if c.send(all) then c.response() else .unsent
+  let code = if c.send(all) then c.receive() else .unsent
   if code != .got { Os.close_socket(s = c.socket) }
   return code
 }
@@ -167,23 +167,47 @@ fn parse(head: [u8], body: &[u64; 1]) -> Code {
   return Code(status) else .other
 }
 
-// Reads the head of the answer (max 8 KiB).
-fn response(c: &Connection) -> Code {
+fn receive(c: &Connection) -> Code {
   for turn in 0..16384 {
-    let come = c.buffer[0..min(c.filled, 16384)]
-    for i in 4..=length(come) {
-      if come[i - 4..i] != "\r\n\r\n" { continue }
-      if i > 8192 { return .long_head }
-      let body = stack([u64; 1])
-      let code = parse(head = come[0..i], body = body)
-      c.at = i
-      c.length = body[0]
-      return code
+    let code = c.response() else {
+      if not c.more() { return .ended }
+      continue
     }
-    if length(come) >= 8192 { return .long_head }
-    if not c.more() { return .ended }
+    return code
   }
   return .ended
+}
+
+// The buffered head ends at the first empty line. Only an incomplete head needs another read.
+fn response(c: &Connection) -> Code? {
+  let come = c.buffer[0..min(c.filled, 16384)]
+  for i in 4..=length(come) {
+    if come[i - 4..i] != "\r\n\r\n" { continue }
+    if i > 8192 { return .long_head }
+    let body = stack([u64; 1])
+    let code = parse(head = come[0..i], body = body)
+    c.at = i
+    c.length = body[0]
+    return code
+  }
+  if length(come) >= 8192 { return .long_head }
+  return none
+}
+
+example {
+  let c = stack(Connection)
+  let wire: [u8] = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nx\r\n\r\n"
+  Views.copy(to = c.buffer, from = wire)
+  c.filled = length(wire) - 6
+  c.response() == none
+  c.filled = length(wire)
+  (c.response() else Code.ended) == .got
+  c.at == length(wire) - 5 and c.length == 5
+  c.buffer[0] = 'X'
+  (c.response() else Code.ended) == .no_status
+  c.filled = 8192
+  Views.clear(of = c.buffer)
+  (c.response() else Code.ended) == .long_head
 }
 
 // Returns up to most unread bytes (valid until the next call), or none on EOF/error.
