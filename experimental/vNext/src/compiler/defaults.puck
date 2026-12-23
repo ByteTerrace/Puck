@@ -124,7 +124,7 @@ positional fn listed(
     at = c.after(node, at)
   }
   if count == is.count or not c.goes_on() { return }
-  let rest = Records.constant(&c, Records.starts(&c, is.of))
+  let rest = Records.constant(&c, Records.started(&c, is.of, 0))
   for _ in count..is.count { c.kept.push_all(&all, c.text(rest)) }
 }
 

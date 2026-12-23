@@ -194,7 +194,7 @@ positional fn part(
     return
   }
   let at = place(&c, &own, offset, type)
-  let begun = if run != 0 then Records.begun(&c, Types.Part(type = type, start = run)) else Records.starts(&c, type)
+  let begun = Records.started(&c, type, run)
   Places.fill(&c, at, begun)
 }
 

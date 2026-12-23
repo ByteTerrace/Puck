@@ -16,6 +16,8 @@ import Pir
 import Places
 import Raws
 import Records
+import TellFlow
+import TellRanges
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -27,7 +29,7 @@ export positional fn is_one(c: &Checking.Checking, found: Checking.Found) -> boo
 
 // Stops the checker if the module is not raw, and notes that the function works with addresses.
 positional fn reach(c: &Checking.Checking, node: u32) {
-  if not c.is_raw { c.stop(.raw_module_around_an_address, node) }
+  if not c.is_raw { let _ = TellFlow.raw_only(&c, node) }
   c.reaches()
 }
 
@@ -35,7 +37,7 @@ positional fn reach(c: &Checking.Checking, node: u32) {
 export positional fn bare(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   let form = c.row(found.type).is.form
   if not c.goes_on() or found.gives != .parts or (form != .reference and form != .special) { return found }
-  if not c.is_raw { c.stop(.raw_module_around_an_address, node) }
+  if not c.is_raw { let _ = TellFlow.raw_only(&c, node) }
   c.bears()
   return Records.leaf(&c, found, 0)
 }
@@ -126,7 +128,7 @@ positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u3
       Elses.compare(&c, if count == 1 then .less else .at_most, least, all.length)
       return c.goes_on()
     }
-    let _ = c.unproved(.view_that_is_long_enough, all.length, node)
+    TellRanges.access(&c, node, c.range(all.length), count)
   }
   return c.goes_on()
 }
@@ -221,7 +223,7 @@ export positional fn view(
   if c.fails {
     count = Elses.within(&c, length, ends)
   } else if not c.range(length).within(ends) {
-    let _ = c.unproved(.elements_that_a_view_can_have, length, node)
+    TellRanges.capacity(&c, c.first(c.part(c.part(node, 1), 2)), length, ends.high)
   }
   if not c.goes_on() { return Checking.Found() }
   let type = c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))

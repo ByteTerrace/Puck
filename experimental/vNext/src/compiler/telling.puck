@@ -3,7 +3,9 @@ module Telling
 import Grammar
 import Said
 
-export struct Told { book: Said.Book before: Said.Mark }
+/// During inference an overflowing sum or a short clamp can ask for a destination type.
+export enum Needs { neither sum clamp }
+export struct Told { book: Said.Book before: Said.Mark needs: Needs = .neither }
 
 /// A trial that changed its mind drops the whole fault, including all its edits.
 export positional fn begin(t: &Told) { t.before = t.book.mark() }
