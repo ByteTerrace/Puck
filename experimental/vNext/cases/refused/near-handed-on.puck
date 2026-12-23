@@ -1,0 +1,22 @@
+// A function that was handed over and does not take all that it can be given, or gives more than is expected. Each
+// module is a program of its own, and has to be refused.
+module HandedOn1
+fn inner(do: fn(i: u32)) { do(i = 9) }
+// says T046
+fn outer(do: fn(i: u32 in 0..9)) { inner(do = do) }
+module HandedOn2
+fn inner(do: fn() -> u32 in 0..9) -> u32 { return do() }
+// says T046
+fn outer(do: fn() -> u32) -> u32 { return inner(do = do) }
+module HandedOn3
+fn inner(do: fn(i: u32)) { do(i = 9) }
+// says T046
+fn outer(do: fn(i: u64)) { inner(do = do) }
+module HandedOn4
+fn inner(do: fn(i: u32)) { do(i = 9) }
+// says T046
+fn outer(do: fn(i: u32) -> u32) { inner(do = do) }
+module HandedOn5
+fn inner(do: fn(i: u32, k: u32)) { do(i = 9, k = 1) }
+// says T046
+fn outer(do: fn(i: u32)) { inner(do = do) }

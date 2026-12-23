@@ -61,7 +61,6 @@ export enum Reason: u16 {
   floats = 61
   formulas = 63
   from_1_to_256_variants = 64
-  function_of_the_type_that_is_asked_for = 240
   function_of_this_module = 66
   function_that_a_population_has = 321
   function_that_another_world_can_ask_for = 315
@@ -254,7 +253,6 @@ const rows: [Row] = [
   (.floats, "floating-point numbers", false),
   (.formulas, "formulas", false),
   (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
-  (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_that_a_population_has, "not proved: a function that a population has", true),
   (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
