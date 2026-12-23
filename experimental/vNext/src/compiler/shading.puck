@@ -1,5 +1,5 @@
-/// Expressions of a shader which make their own steps, and the frame shared by its two stages.
-/// See bootstrap/Compiler/Lower/Lowering.cs (Shader, Behind and Shaded) and spec/frame.md.
+/// Expressions of a shader which make their own steps, and the frame shared by its two stages. See
+/// bootstrap/Compiler/Lower/Lowering.cs (Shader, Behind and Shaded) and spec/frame.md.
 module Shading
 import Bounds
 import Checking
@@ -74,8 +74,8 @@ export positional fn require_frame(c: &Checking.Checking, node: u32) -> u32 {
   return block
 }
 
-/// A stopped stage can still tell its partner that the pass reads the screen dimensions. The first spelling
-/// must itself be a read, as an earlier declaration could hide the name. The stage stays stopped.
+/// A stopped stage can still tell its partner that the pass reads the screen dimensions. The first spelling must itself
+/// be a read, as an earlier declaration could hide the name. The stage stays stopped.
 export positional fn unreached(c: &Checking.Checking, at: u32, node: u32) {
   let drawing = &c.graphics.items[at] else { return }
   if drawing.push != 0 or c.meaning(c.name("screen_size")).means != .nothing { return }
@@ -177,8 +177,8 @@ export positional fn rounded(
   return result(&c, c.draft.put(step, [value], type, Bounds.full(type.kind), c.name("whole")))
 }
 
-/// Chooses the type from the operands, then from the place of a call with only untyped arguments.
-/// A scalar edge or exponent is evaluated once and repeated in each lane.
+/// Chooses the type from the operands, then from the place of a call with only untyped arguments. A scalar edge or
+/// exponent is evaluated once and repeated in each lane.
 export positional fn math(
   c: &Checking.Checking,
   op: Pir.Op,

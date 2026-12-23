@@ -1,5 +1,5 @@
-/// Constants a shader can read without a state layout. On Vulkan a dynamically indexed constant array can cost
-/// local memory per invocation. Like Checker.Calls.cs (Among), split at the middle and choose between two values.
+/// Constants a shader can read without a state layout. On Vulkan a dynamically indexed constant array can cost local
+/// memory per invocation. Like Checker.Calls.cs (Among), split at the middle and choose between two values.
 module Snapshots
 import Bounds
 import Checking
@@ -14,8 +14,10 @@ export enum Moment: u8 { direct = 0 between = 1 now = 2 before = 3 latest = 4 }
 
 /// The four ways of reading a place. Constants do not change between ticks.
 export positional fn moment(name: [u8]) -> Moment {
-  return if name == "latest" then .latest else if name == "shown_now" then .now
-      else if name == "shown_before" then .before else .between
+  return if name == "latest" then .latest
+      else if name == "shown_now" then .now
+      else if name == "shown_before" then .before
+      else .between
 }
 
 // Round right to the nearest integer, breaking ties towards an even low bit.
@@ -125,7 +127,9 @@ export positional fn element(
   let own = c.tables.get(wrap(table - 1)) else { return Checking.Found() }
   let stored = c.row(own.of).is
   if own.count > most { c.stop(.shader_table, node) return Checking.Found() }
-  if stored.form != .plain or stored.lanes < 1 or stored.lanes > 4
+  if stored.form != .plain
+      or stored.lanes < 1
+      or stored.lanes > 4
       or length(own.values) != u64(own.count) * stored.lanes {
     c.stop(.snapshot_type, node)
     return Checking.Found()

@@ -1,5 +1,5 @@
-/// Graphics passes, in declaration order. A stage is a function with a name that cannot be called from source.
-/// Its bindings belong to that function in PIR (spec/pir.md §5).
+/// Graphics passes, in declaration order. A stage is a function with a name that cannot be called from source. Its
+/// bindings belong to that function in PIR (spec/pir.md §5).
 module Passes
 import Checking
 import Expressions
@@ -135,13 +135,15 @@ positional fn outputs(c: &Checking.Checking, node: u32, position: Checking.Said)
     at = c.after(node, at)
   }
   let types = &c.types[0] else { return Checking.Said() }
-  return Checking.Said(type = c.entered(Types.Type(
-    form = .record,
-    marks = .positional,
-    name = c.run("a vertex's values"),
-    home = c.run(""),
-    parts = types.enter_parts(parts),
-  )))
+  return Checking.Said(
+    type = c.entered(Types.Type(
+      form = .record,
+      marks = .positional,
+      name = c.run("a vertex's values"),
+      home = c.run(""),
+      parts = types.enter_parts(parts),
+    )),
+  )
 }
 
 /// Checks both stages in order. A fragment can omit trailing outputs of the vertex stage.
@@ -168,13 +170,15 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
       let types = &c.types[0] else { return }
       let colour = Types.Part(name = c.run("color0"), type = four.type)
       let place = Types.Part(name = c.run("position"), type = four.type)
-      own.gives = Checking.Said(type = c.entered(Types.Type(
-        form = .record,
-        marks = .positional,
-        name = c.run("a fragment's values"),
-        home = c.run(""),
-        parts = types.enter_parts([colour, place]),
-      )))
+      own.gives = Checking.Said(
+        type = c.entered(Types.Type(
+          form = .record,
+          marks = .positional,
+          name = c.run("a fragment's values"),
+          home = c.run(""),
+          parts = types.enter_parts([colour, place]),
+        )),
+      )
     }
   }
   own.params.at = c.params.count
@@ -232,7 +236,8 @@ export positional fn bind(c: &Checking.Checking, which: Pir.Stage, node: u32, ro
       continue
     }
     out.binding = if which == .fragment then location(&c, nth)
-        else if nth == 0 then Pir.Binding(name = c.symbol(c.name("position"))) else location(&c, sat(nth - 1))
+        else if nth == 0 then Pir.Binding(name = c.symbol(c.name("position")))
+        else location(&c, sat(nth - 1))
   }
 }
 
