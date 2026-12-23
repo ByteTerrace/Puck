@@ -2,7 +2,7 @@
 module Kennels
 
 export enum Mood: u8 { calm = 0 wild = 1 tame = 2 }
-export struct Dog { barks: u32 = 0 mood: Mood = .calm }
+export struct Dog { barks: u32 = 0 mood: Mood = .calm retired age }
 export struct Heard { barks: u32 = 0 by: pack.Id }
 struct Yard { grass: u32 = 7 size: u32x2 = (2, 3) is_wet: bool = false }
 

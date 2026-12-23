@@ -261,12 +261,12 @@ positional fn declare(w: &Work) {
   w.plan = from.plan
   let all = w.plan.targets
   let targets: &[Blueprints.Target] = w.supply.zeros(length(all))
-  for i in 0..min(length(targets), length(all)) { targets[i] = all[i] }
+  let _ = Views.copy_items(to = targets, from = all)
   w.sort(items = targets, less = (a, b) { Views.is_less(a = a.profile, b = b.profile) })
   w.plan.targets = targets
   let own = w.plan.pools
   let pools: &[Blueprints.Pool] = w.supply.zeros(length(own))
-  for i in 0..min(length(pools), length(own)) { pools[i] = own[i] }
+  let _ = Views.copy_items(to = pools, from = own)
   w.sort(items = pools, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.plan.pools = pools
 }

@@ -124,7 +124,7 @@ fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
 // Copies [items] into memory of their own from [supply].
 positional fn kept(supply: &Supplies.Supply, items: [T]) -> [T] where T in zeroed {
   let all: &[T] = supply.zeros(length(items))
-  for i in 0..min(length(all), length(items)) { all[i] = items[i] }
+  let _ = Views.copy_items(to = all, from = items)
   return all
 }
 

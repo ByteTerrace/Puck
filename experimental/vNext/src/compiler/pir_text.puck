@@ -21,6 +21,7 @@ import Memory
 import Pir
 import Steps
 import Texts
+import Views
 
 // What the text should have had at a place.
 enum Wanted: u8 {
@@ -83,9 +84,8 @@ struct Scribe {
 
 // ---- words, names and numbers
 
-positional fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
 positional fn is_word(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' or is_digit(c)
+  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' or Texts.is_digit(c = c)
 }
 positional fn is_name(c: u8) -> bool { return is_word(c) or c == '.' or c == '\'' }
 positional fn is_space(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
@@ -233,7 +233,7 @@ positional fn symbol(s: &Scribe, number: u32) -> u32 {
 
 positional fn word(s: &Scribe, number: u32) -> u32 {
   let first = s.byte(s.at)
-  if not s.is_writing and (is_digit(first) or not is_word(first)) { s.miss(.name) }
+  if not s.is_writing and (Texts.is_digit(c = first) or not is_word(first)) { s.miss(.name) }
   return s.symbol_of(number = number, sign = "", goes = is_word)
 }
 
@@ -277,7 +277,7 @@ positional fn type_named(text: [u8]) -> Pir.Type? {
   // `x` and a number stand behind the kind of a vector.
   var end = n
   for i in 0..n {
-    if text[i] == 'x' and is_digit(text[i + 1] else 0) {
+    if text[i] == 'x' and Texts.is_digit(c = text[i + 1] else 0) {
       end = i
       break
     }
@@ -433,7 +433,7 @@ positional fn binding(s: &Scribe, of: Pir.Binding) -> Pir.Binding {
 
 // Goes over the bytes that can be read behind an address, where the text says how many.
 positional fn holds(s: &Scribe, bytes: u32) -> u32 {
-  if not (if s.is_writing then bytes > 0 else is_digit(s.byte(s.at))) { return 0 }
+  if not (if s.is_writing then bytes > 0 else Texts.is_digit(c = s.byte(s.at))) { return 0 }
   s.says(" ")
   return s.number(bytes)
 }
@@ -1009,7 +1009,7 @@ positional fn table(s: &Scribe, at: u32) {
       let from = table.at + k * bytes
       let data = s.module.data.used()
       let own = data[from..from + bytes] else []
-      for i in 0..min(length(own), 16) { low[i] = own[i] }
+      Views.copy(to = low, from = own)
       store(u128, low, s.literal(table.type.kind, load(u128, low)))
       if not s.is_writing and not Growable.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {
         s.miss(.room)

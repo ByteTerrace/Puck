@@ -1,0 +1,76 @@
+/// Sets of small numbers, one bit for each: number `n` is bit `n % 64` of word `n / 64`.
+///
+///     let seen = stack([u64; 4])                 // for the numbers below 256
+///     BitSets.add(to = seen, number = 70)
+///     if BitSets.contains(of = seen, number = 70) { ... }
+///
+/// A set is a view of words, so `|`, `&` and `~` on them join, intersect and turn sets. Words that a set lacks count as
+/// empty. The module Grids works on such sets where the numbers are the cells of a grid.
+module BitSets
+
+const word = bits(u64)
+
+/// Puts [number] into the set. Does nothing if that has no word for it.
+export fn add(to: &[u64], number: u32) {
+  let at = number / word
+  to[at] = to[at] | (1 << u64(number % word)) else { return }
+}
+
+/// Takes [number] out of the set.
+export fn remove(from: &[u64], number: u32) {
+  let at = number / word
+  from[at] = from[at] & ~(1 << u64(number % word)) else { return }
+}
+
+/// Returns whether [number] is in the set.
+export fn contains(of: [u64], number: u32) -> bool {
+  let numbers = of[number / word] else { return false }
+  return (numbers >> (number % word)) & 1 != 0
+}
+
+/// Returns how many numbers are in the set.
+export fn count(of: [u64]) -> u32 { return sat(u32(sum(for numbers in of { u64(popcount(numbers)) }))) }
+
+/// Calls [do] with each number of the set, the least first.
+export fn each(of: [u64], do: fn(number: u32)) {
+  for i in 0..length(of) {
+    var left = of[i]
+    while left != 0 bound word {
+      do(number = wrap(i * word + tzcnt(left)))
+      left = left & (left - 1)
+    }
+  }
+}
+
+// The most words of a set that the test draws.
+const tried_set: u32 = 40
+
+fn is_set(of: [u64], number: u32) -> bool { return ((of[number / word] else 0) >> (number % word)) % 2 == 1 }
+
+// Whether [each] gives every number of the set once: they rise, lie in it and are as many as it has.
+fn comes_in_order(of: [u64]) -> bool {
+  var times: u32 = 0
+  var next: u32 = 0
+  var fits = true
+  each(of = of, do = (k) {
+    fits = fits and k >= next and is_set(of = of, number = k)
+    next = wrap(k + 1)
+    wrap(times += 1)
+  })
+  return fits and times == count(of = of)
+}
+
+property(numbers: [u64], number: u32) {
+  let set = stack([u64; tried_set])
+  let n = min(length(numbers), tried_set)
+  let drawn = number % (tried_set * word)
+  for i in 0..n { set[i] = numbers[i] }
+  let all = &set[0..n]
+  count(of = all) == count(for i in 0..n * word where is_set(of = numbers, number = i))
+  contains(of = all, number = drawn) == is_set(of = numbers[0..n], number = drawn)
+  comes_in_order(of = all)
+  add(to = all, number = drawn)
+  for i in 0..n * word { is_set(of = all, number = i) == (is_set(of = numbers, number = i) or i == drawn) }
+  remove(from = all, number = drawn)
+  for i in 0..n * word { is_set(of = all, number = i) == (is_set(of = numbers, number = i) and i != drawn) }
+}

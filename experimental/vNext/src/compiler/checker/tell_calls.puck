@@ -497,6 +497,15 @@ export positional fn elements(c: &Checking.Checking, node: u32, most: u32) {
   )
 }
 
+export positional fn one_count(c: &Checking.Checking, args: u32) {
+  TellTypes.stop(
+    &c,
+    args,
+    .T018,
+    "A compute pass has one count of elements\nhelp: Multiply the sides of a grid, and work out the row and the column in the kernel.\nplaceholder: (1)",
+  )
+}
+
 export positional fn count_block(c: &Checking.Checking, block: u32) -> Checking.Found {
   return TellTypes.wrong(
     &c,
