@@ -80,6 +80,11 @@ export positional fn expression(c: &Checking.Checking, node: u32, want: Checking
 // The same for what is only a part of what its place keeps.
 positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
+  if c.at_place != nowhere and node == c.at_place {
+    let read = Places.read(&c, c.placed, c.draft.here())
+    if Records.place(&c, ungrouped(&c, node)).locals.count == 0 { shades(&c, read.type) }
+    return if c.keeps and not want.is_base then Optionals.stored(&c, read) else read
+  }
   let found = nested(&c, node, want) else never(&c, .deep_expressions, node)
   // What stops deep in a step does not know of which node that is.
   if not c.goes_on() and c.where == 0 { c.where = node }

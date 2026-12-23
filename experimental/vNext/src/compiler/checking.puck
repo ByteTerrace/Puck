@@ -793,6 +793,8 @@ export struct Checking {
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
   telling: bool                  /// Only while revisiting a failed item.
   told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
+  at_place: u32 = nowhere        /// The compound-assignment target already located in [placed], or [nowhere].
+  placed: Found = Found()
 }
 
 /// The numbers of the names that the checker gives by itself.

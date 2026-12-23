@@ -1187,7 +1187,17 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       return
     }
     let step = Paces.step(&c, node)
+    let target = c.target(node)
+    let is_compound = target > last and target < c.tree.node(last).next
+    let was_at = c.at_place
+    let was_placed = c.placed
+    if is_compound {
+      c.at_place = target
+      c.placed = there
+    }
     let found = fitted(&c, last, Records.said(&c, there.type))
+    c.at_place = was_at
+    c.placed = was_placed
     c.step = step
     // What is written may have removed members.
     if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
