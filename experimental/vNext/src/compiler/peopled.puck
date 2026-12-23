@@ -889,7 +889,7 @@ export positional fn is_more(c: &Checking.Checking, own: Round, from: u32) -> bo
 
 // ---- Names
 
-/// The name [none] of the type [type], which no member has.
+/// The name `none` of the type [type], which no member has.
 export positional fn nobody(c: &Checking.Checking, type: u32) -> Checking.Found { return Optionals.nothing(&c, type) }
 
 /// Whether [name] is that of some member, which may be gone.

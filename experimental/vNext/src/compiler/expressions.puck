@@ -80,6 +80,9 @@ positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   let found = nested(&c, node, want) else never(&c, .deep_expressions, node)
   // What stops deep in a step does not know of which node that is.
   if not c.goes_on() and c.where == 0 { c.where = node }
+  if found.gives == .sampled {
+    return if want.is_base then found else never(&c, .snapshot_member, node)
+  }
   if found.gives == .parts and not want.several { return never(&c, .structs_where_numbers_stand, node) }
   if not want.is_sum and Longs.is_one(&c, found) { return never(&c, .more_than_256_bits, node) }
   if found.kind == .ptr and not c.is_raw and c.row(found.type).is.form == .plain {
@@ -216,6 +219,7 @@ positional fn number_end(text: [u8]) -> u32 where result <= length(text) {
 positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let what = c.meant(node)
   let after = c.draft.here()
+  if what.means == .sampled { return Snapshots.named(&c, what.at) }
   if what.means == .local {
     let local = c.locals.get(what.at) else { return Checking.Found() }
     if local.parts.count == 0 and local.value == nowhere { return never(&c, .name_before_its_value, node) }
@@ -460,28 +464,24 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     c.stop(.as_many_elements_as_the_table_has, value)
     return 0
   }
-  let lanes = Lanes.count(&c, of.type)
-  if lanes > 1 {
+  let leaves = Records.leaves(&c, of.type)
+  let lanes = Tables.width(&c, leaves)
+  if lanes > leaves.count {
+    if c.row(of.type).traits & .holds_view != .none { c.stop(.vector_table, value) return 0 }
     let values: &[u128] = c.kept.zeros(u64(many) * lanes)
     var at = first
     for nth in 0..many {
       let from = c.parts.count
       let one = fitted(&c, at, of)
       if not c.goes_on() { return 0 }
-      if not Lanes.is_known(&c, one) { c.stop(.vector_table, at) return 0 }
-      for k in 0..lanes {
-        let bits = Records.bits(Lanes.lane(&c, one, k)) else { c.stop(.vector_table, at) return 0 }
-        let to = u64(nth) * lanes + k
-        if to < length(values) { values[to] = bits }
-      }
-      Lanes.forget(&c, one)
+      if not Tables.row(&c, values, nth, lanes, one) { c.stop(.vector_table, at) return 0 }
       c.parts.count = min(c.parts.count, from)
       at = c.after(value, at)
     }
     let made = Checking.Table(name = it.name, of = of.type, count = many, values = values)
     return wrap(c.kept.put(&c.tables, made) + 1)
   }
-  let values: &[u128] = c.kept.zeros(u64(many) * Records.leaves(&c, of.type).count)
+  let values: &[u128] = c.kept.zeros(u64(many) * leaves.count)
   if is_text {
     for k in 0..min(length(values), length(text)) { values[k] = text[k] }
     return Tables.add(&c, it.name, of.type, many, values, "")
@@ -1933,24 +1933,7 @@ positional fn native(
     snapshot {
       if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
       let when = Snapshots.moment(c.word(node, 0))
-      if c.kind(first) == .Element {
-        let table = table(&c, c.first(first))
-        if table != 0 {
-          return element_of(&c, table, c.part(first, 1), Tables.whole(&c, table), when)
-        }
-      }
-      if c.kind(first) == .Name or c.kind(first) == .Select {
-        let what = c.meant(first)
-        if what.means == .constant and table(&c, first) == 0 {
-          // Like a named constant, it belongs at the read, including during a preview of a tuple.
-          var found = constant(&c, what.at)
-          found.after = c.draft.here()
-          return Snapshots.constant(&c, found, when, first)
-        }
-        if what.means == .local { return never(&c, .snapshot_type, first) }
-      }
-      let _ = Shading.require_frame(&c, node)
-      return never(&c, .snapshot_layout, node)
+      return snapshot(&c, first, when) else never(&c, .deep_expressions, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
     wrap { return lost(wrapped(&c, first, .none, want, true, node)) }
@@ -3631,6 +3614,42 @@ positional fn late(c: &Checking.Checking, found: &Checking.Found) {
 }
 
 // A member of what stands before the point, or a variant of the enum that is named there.
+// Follow the path within shown(...). A local cannot stand in for a state field or a constant here.
+positional fn snapshot(
+  c: &Checking.Checking,
+  node: u32,
+  when: Snapshots.Moment,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if c.kind(node) == .Element {
+    let table = table(&c, c.first(node))
+    if table != 0 {
+      return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), when)
+    }
+  }
+  if c.kind(node) == .Name or c.kind(node) == .Select {
+    let what = c.meant(node)
+    if what.means == .constant and table(&c, node) == 0 {
+      let it = c.constants.get(what.at) else { return never(&c, .snapshot_type, node) }
+      if c.row(it.type.type).is.form == .record and it.start != 0 {
+        return Snapshots.record(&c, Checking.Sample(type = it.type.type, start = it.start, latest = when == .latest))
+      }
+      var found = constant(&c, what.at)
+      found.after = c.draft.here()
+      return Snapshots.constant(&c, found, when, node)
+    }
+    if what.means == .local or what.means == .sampled { return never(&c, .snapshot_type, node) }
+    if c.kind(node) == .Select {
+      let base = snapshot(&c, c.first(node), when)
+      if not c.goes_on() { return Checking.Found() }
+      if base.gives == .sampled { return Snapshots.member(&c, base, node) }
+      if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }
+      return never(&c, .snapshot_type, node)
+    }
+  }
+  let _ = Shading.require_frame(&c, node)
+  return never(&c, .snapshot_layout, node)
+}
+
 positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let base = c.part(node, 0)
   if c.meant(node).means != .nothing { return named(&c, node, Checking.Want()) }
@@ -3655,6 +3674,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own, .direct) }
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
+  if found.gives == .sampled { return Snapshots.member(&c, found, node) }
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
   if found.gives == .place and Peopled.is_one(&c, found.type) {
     return if name == "count" then Peopled.count(&c, found, node) else never(&c, .function_that_a_population_has, node)
@@ -3922,14 +3942,8 @@ positional fn nested_strides(
   return none
 }
 
-// `rows[i]`: the [part] of an element of the table with the number [table] - 1.
-positional fn element_of(
-  c: &Checking.Checking,
-  table: u32,
-  node: u32,
-  part: Records.Member,
-  when: Snapshots.Moment,
-) -> Checking.Found {
+// Indices into tables, compute output and snapshots all need the same proof.
+positional fn subscript(c: &Checking.Checking, node: u32, count: u32) -> Checking.Found {
   let outer = c.cuts
   c.cuts = false
   var nth = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32, exact = true))
@@ -3938,12 +3952,33 @@ positional fn element_of(
   if nth.gives == .whole and nth.range.low >= 0 { nth = Numbers.settled(&c, nth, .u32, node) }
   if not nth.kind.is_integer() { return never(&c, .whole_number_as_an_index, node) }
   c.asked = true
-  let ends = Bounds.between(0, i256(Tables.count(&c, table)) - 1)
+  let ends = Bounds.between(0, i256(count) - 1)
   if not c.range(nth).within(ends) and not c.fails {
     let _ = c.unproved(.index_within_its_view, nth, node)
     if not c.goes_on() { return Checking.Found() }
   }
   if Operators.width(nth.kind) > 64 { nth = Operators.turn(&c, nth, .u64) }
+  return nth
+}
+
+positional fn shader_index(c: &Checking.Checking, node: u32, count: u32) -> Checking.Found {
+  let nth = subscript(&c, node, count)
+  if not c.goes_on() { return Checking.Found() }
+  return Elses.within(&c, nth, Bounds.between(0, i256(count) - 1))
+}
+
+// `rows[i]`: the [part] of an element of the table with the number [table] - 1.
+positional fn element_of(
+  c: &Checking.Checking,
+  table: u32,
+  node: u32,
+  part: Records.Member,
+  when: Snapshots.Moment,
+) -> Checking.Found {
+  let count = Tables.count(&c, table)
+  var nth = subscript(&c, node, count)
+  if not c.goes_on() { return nth }
+  let ends = Bounds.between(0, i256(count) - 1)
   let is_named = nth.gives != .value or nth.ease == .always
   // Each column is read with the same number.
   if nth.gives == .value and (nth.ease != .always or not c.range(nth).within(ends)) {
@@ -3963,6 +3998,16 @@ positional fn element_of(
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   if Peopled.is_named(&c, node) { return of_people(&c, node, false) }
+  if c.kind(c.first(node)) == .Name and Shading.stage(&c) != .none {
+    let what = c.meant(c.first(node))
+    if what.means == .computed {
+      let from = c.graphics.get(what.at) else { return never(&c, .compute_order, node) }
+      let own = c.functions.get(c.function) else { return never(&c, .compute_order, node) }
+      if what.at >= own.of_pass or from.elements == 0 { return never(&c, .compute_order, node) }
+      let nth = shader_index(&c, c.part(node, 1), from.elements)
+      return if c.goes_on() then Shading.computed(&c, what.at, nth, node) else Checking.Found()
+    }
+  }
   let table = table(&c, c.part(node, 0))
   if table != 0 { return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), .direct) }
   let all = seen(&c, c.part(node, 0))
@@ -4280,12 +4325,21 @@ positional fn kind_in(c: &Checking.Checking, node: u32) -> Kinds.Kind {
 /// What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in
 /// another.
 export positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return settled_value(&c, node, false)
+}
+
+/// At an untyped binding a shader may name a record to read its members later.
+export positional fn binding(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return settled_value(&c, node, Shading.stage(&c) != .none)
+}
+
+positional fn settled_value(c: &Checking.Checking, node: u32, binding: bool) -> Checking.Found {
   let from = c.draft.here()
   let named = kind_in(&c, node)
   // Two numbers without a type are of one before they are chosen from.
   let is_choice = c.kind(ungrouped(&c, node)) == .Conditional and named != .i32
   let want = if is_choice then Checking.Want(type = c.plain(named), kind = named, several = true)
-      else Checking.Want(several = true)
+      else Checking.Want(several = true, is_base = binding)
   let found = expression(&c, node, want)
   if found.gives == .fraction and Shading.stage(&c) != .none { return Numbers.settled(&c, found, .float32, node) }
   if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, named, node) else found }

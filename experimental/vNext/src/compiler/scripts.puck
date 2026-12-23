@@ -303,12 +303,7 @@ export positional fn clock(c: &Checking.Checking) -> Checking.Found {
 }
 
 /// What the member [name] of the script of the field [there] gives, which [node] asks.
-export positional fn asked(
-  c: &Checking.Checking,
-  there: Checking.Found,
-  name: [u8],
-  node: u32,
-) -> Checking.Found {
+export positional fn asked(c: &Checking.Checking, there: Checking.Found, name: [u8], node: u32) -> Checking.Found {
   if name == "running" { return is_running(&c, there) }
   if name != "ticks_left" { c.stop(.member_that_there_is, node) }
   if not c.plays { c.stop(if c.is_test_run() then .what_scripts_go_on_in else .field_or_input_in_tick, node) }
