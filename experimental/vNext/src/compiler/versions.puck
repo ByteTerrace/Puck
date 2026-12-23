@@ -19,6 +19,7 @@ import Optionals
 import Pir
 import Records
 import TellCalls
+import TellDeclared
 import TellTypes
 import Texts
 import Views
@@ -53,7 +54,7 @@ export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
 positional fn named(c: &Checking.Checking, node: u32) -> [u8] { return c.word(node, 1) }
 
 positional fn is_free(c: &Checking.Checking, name: [u8], node: u32) {
-  if c.meaning(c.name(name)).means != .nothing { c.stop(.name_of_its_own, node) }
+  if c.meaning(c.name(name)).means != .nothing { TellDeclared.duplicate_name(&c, node, name) }
 }
 
 // Whether something in [node] is a vector of the type [name], or with [is_ranged] whether it has limits.
@@ -560,7 +561,11 @@ export positional fn done(c: &Checking.Checking, by: Choice, node: u32) -> u32 {
     let to = c.row(type_at(&c, at(&c, by.of, tzcnt(by.left)), by.wrong)).is
     let given = c.row(by.wrong_type).is
     let are_whole = to.form == .plain and given.form == .plain and to.kind.is_integer() and given.kind.is_integer()
-    if not is_done(by) or (are_whole and to.lanes != given.lanes) { unsettled(&c, node, by) } else if are_whole { TellTypes.chosen(&c, node, by.wrong, to.kind) }
+    if not is_done(by) or (are_whole and to.lanes != given.lanes) {
+      unsettled(&c, node, by)
+    } else if are_whole {
+      TellTypes.chosen(&c, node, by.wrong, to.kind)
+    }
   }
   if not is_done(by) {
     // One that stopped takes part in what is left, and nobody knows whether it should.

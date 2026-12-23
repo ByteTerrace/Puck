@@ -147,7 +147,7 @@ positional fn needs(c: &Checking.Checking, text: [u8], given: [u32], node: u32) 
     if is_run {
       for k in 0..c.inputs.count {
         let one = c.inputs.get(k) else { break }
-        if (one.is_number and one.is_begun) or not reads(&c, part, one.name) { continue }
+        if (one.is_number and one.is_begun) or not Checking.reads(&c, part, one.name) { continue }
         if one.is_number or (one.is_owner and (given[k] else nowhere) == nowhere) {
           c.stop(.input_that_a_test_gives, node)
         }
@@ -155,12 +155,6 @@ positional fn needs(c: &Checking.Checking, text: [u8], given: [u32], node: u32) 
     }
     part = c.after(module, part)
   }
-}
-
-// Whether something in [node] is named [name].
-positional fn reads(c: &Checking.Checking, node: u32, name: u32) -> bool {
-  let text = c.names.text(name)
-  return any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Name and c.word(at, 0) == text })
 }
 
 // ---- What a world has besides the state
@@ -281,14 +275,13 @@ positional fn instance(c: &Checking.Checking) -> Draws.Words {
 export positional fn begins(c: &Checking.Checking) -> bool {
   let node = c.child(c.child(0, .Module), .Begin)
   if node == nowhere or c.called(c.name("begin")).hides != .function { return false }
-  return not any(for one in c.inputs.used() where one.is_owner { reads(&c, node, one.name) })
+  return not any(for one in c.inputs.used() where one.is_owner { Checking.reads(&c, node, one.name) })
 }
 
 /// Has the state at [into], which a test makes, begin as the `begin` of the module says.
 export positional fn begun(c: &Checking.Checking, into: Checking.Found, node: u32) {
   let none_given: &[u32] = c.kept.zeros(c.inputs.count)
   for k in 0..length(none_given) { none_given[k] = nowhere }
-  needs(&c, "begin", none_given, node)
   let env = world(&c, none_given, c.draft.constant(.u64, 1, c.labels.c))
   if c.goes_on() { run(&c, "begin", into.value, env, node) }
 }

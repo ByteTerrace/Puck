@@ -63,7 +63,8 @@ static partial class Both {
         string? Unlike(Function f, string[] takes) {
             // What a block takes from around it is between it and its function.
             if (!f.Name.Contains("'block", StringComparison.Ordinal)) {
-                if (!functions.TryGetValue(f.Name, out var his)) return "C# does not make it";
+                // Tests of other modules begin a state by this function. In C# they do it themselves.
+                if (!functions.TryGetValue(f.Name, out var his)) return f.Name == "state'begun" ? null : "C# does not make it";
                 if (!f.Params.Select(p => p.Type).SequenceEqual(his.Params.Select(p => p.Type)) || !f.Results.SequenceEqual(his.Results)) return "it takes or gives other registers";
             }
             foreach (var name in Bodies.Uses(f).Except(takes)) {
@@ -96,10 +97,10 @@ static partial class Both {
         var alone = Alone(home, Paths(home, asked)).AsParallel().AsOrdered().Select(file => {
             Source[] sources = [.. Files.Find([file]).Select(f => Files.Read(home, f))];
             using var tree = Front.Parse(sources.First(s => s.Path == Path.GetRelativePath(home, file).Replace('\\', '/')), new Diagnostics());
-            return new Compared(sources, new Session { Uncoded = true }.Check(sources), [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]);
+            return (File: file, HasWorld: tree.Root.All(SyntaxKind.World).Any(), Program: new Compared(sources, new Session { Uncoded = true }.Check(sources), [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]));
         }).ToArray();
-        foreach (var one in alone.Where(p => !p.Made.Succeeded)) say($"not run, since C# refuses it: {string.Join(", ", one.Ours)}");
-        programs.AddRange(alone.Where(p => p.Made.Succeeded));
+        foreach (var one in alone.Where(p => !p.Program.Made.Succeeded)) say($"not run, since C# refuses it: {string.Join(", ", one.Program.Ours)}");
+        programs.AddRange(alone.Select(p => p.Program).Where(p => p.Made.Succeeded));
         var all = new List<(string Function, bool Test, Judged How, string Said)>();
         foreach (var p in programs) {
             string[] names = [.. p.Ours.Order(StringComparer.Ordinal)];
@@ -171,7 +172,7 @@ static partial class Both {
         }
         // The process that plays a world gets the seed on trial from this one, and by that compiles what the checker in Puck gives.
         if (Paths(home, asked).Any(path => Lies(path, Path.Combine(home, "worlds")))) good &= States.Say(home, false, say);
-        return good;
+        return good & States.Alike(home, [.. alone.Where(p => p.HasWorld && p.Program.Made.Succeeded).Select(p => p.File)], say);
     }
 
     /// <summary>The functions of a module whose own code the checker in Puck gives otherwise. A block and what a recursion calls count as their function.</summary>

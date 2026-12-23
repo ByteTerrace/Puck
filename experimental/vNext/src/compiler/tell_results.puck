@@ -317,3 +317,19 @@ export positional fn loop(c: &Checking.Checking, node: u32) {
     "",
   )
 }
+
+export positional fn kept(c: &Checking.Checking, node: u32, wait_at: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .A013,
+    at.start,
+    at.end,
+    "Cannot keep `{a}` across a `wait`\nnote: Before the first wait, the saved fields would break the relation in their type.\nhelp: Give the fields valid defaults or create the value after the wait.",
+    c.word(node, 1),
+    "",
+  )
+  let pause = Telling.span(&c.tree, wait_at)
+  b.more(pause.start, pause.end, "\nplace: the script waits here\nplaceholder: ")
+}

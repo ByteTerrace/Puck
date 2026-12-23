@@ -11,6 +11,8 @@ static partial class States {
     const string Board = "spec/states.txt";
     /// <summary>Ten minutes at 60 ticks a second. Starting a world takes longer than playing it so far.</summary>
     const ulong Ticks = 36_000;
+    /// <summary>For the worlds of a case, which show what they are for in a few seconds.</summary>
+    const ulong TicksOfCases = 600;
     /// <summary>Worlds at a time: with an empty cache more of them compile the same modules side by side and take longer.</summary>
     const int Together = 4;
 
@@ -21,8 +23,8 @@ static partial class States {
         var broken = played.Where(p => p.Code != 0 || p.States.Length == 0).ToArray();
         foreach (var p in broken) say($"{p.World} did not play to its end:\n{p.Said.Trim()}");
         var file = Path.Combine(home, Board);
-        var was = (File.Exists(file) ? File.ReadAllLines(file) : []).Where(l => l.Length > 0 && l[0] != '#').ToDictionary(l => l.Split(' ')[0], StringComparer.Ordinal);
-        var now = played.SelectMany(p => p.States).ToDictionary(l => l.Split(' ')[0], StringComparer.Ordinal);
+        var was = (File.Exists(file) ? File.ReadAllLines(file) : []).Where(l => l.Length > 0 && l[0] != '#').ToDictionary(Name, StringComparer.Ordinal);
+        var now = played.SelectMany(p => p.States).ToDictionary(Name, StringComparer.Ordinal);
         // A world that did not play has said so already, under the name of its folder.
         var gone = broken.Length > 0 ? [] : was.Keys.Except(now.Keys).ToArray();
         var differ = now.Where(p => was.GetValueOrDefault(p.Key) != p.Value).ToArray();
@@ -32,6 +34,42 @@ static partial class States {
         if (keep) File.WriteAllText(file, $"# What each world holds after {Ticks} ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n" + string.Concat(now.Values.Order(StringComparer.Ordinal).Select(l => l + "\n")));
         else if (differ.Length + gone.Length == 0) say($"all {now.Count} worlds end in the state that {Board} says");
         return keep || differ.Length + gone.Length == 0;
+    }
+
+    /// <summary>The world that a line is of, with its key if it has one.</summary>
+    static string Name(string line) => line[..line.IndexOf(" tick ", StringComparison.Ordinal)];
+
+    /// <summary>
+    /// Plays the worlds of each of <paramref name="cases"/> with the code of C# and with that of the checker on trial that this process works with, and names those
+    /// that end in another state. Returns whether none does.
+    /// </summary>
+    public static bool Alike(string home, IReadOnlyList<string> cases, Action<string> say) {
+        if (cases.Count == 0) return true;
+        // A store lies deep below its folder, and in that of a checkout some paths would be longer than Windows takes.
+        var folder = Directory.CreateTempSubdirectory("puck").FullName;
+        var played = cases.AsParallel().AsOrdered().WithDegreeOfParallelism(Together).Select((file, nth) => {
+            var (his, own) = (Of(false), Of(true));
+            return (Name: Path.GetRelativePath(home, file).Replace('\\', '/'), His: his, Own: own);
+            (string World, int Code, string[] States, string Said) Of(bool onTrial) =>
+                Play(home, file, Path.Combine(folder, $"{nth}{(onTrial ? 'b' : 'a')}"), ticks: TicksOfCases, onTrial: onTrial);
+        }).ToArray();
+        Directory.Delete(folder, true);
+        var good = true;
+        foreach (var (name, his, own) in played) {
+            var ends = true;
+            foreach (var (p, by) in new[] { (his, "C#"), (own, "the checker in Puck") }.Where(x => x.Item1.Code != 0 || x.Item1.States.Length == 0)) {
+                ends = good = false;
+                say($"{name} does not play to its end with the code of {by}:\n{p.Said.Trim()}");
+            }
+            if (!ends) continue;
+            foreach (var world in his.States.Except(own.States).Concat(own.States.Except(his.States)).Select(Name).Distinct()) {
+                good = false;
+                string End(string[] states) => states.FirstOrDefault(l => Name(l) == world) is { } line ? $"`{line}`" : "there is no such world";
+                say($"DIFFERS {name}: {End(his.States)} in C#, and with the code of the checker in Puck {End(own.States)}");
+            }
+        }
+        if (good) say($"the worlds of {cases.Count} cases end after {TicksOfCases} ticks as with the code of C#");
+        return good;
     }
 
     /// <summary>
@@ -65,10 +103,12 @@ static partial class States {
         return alike && apart.Length == 0 && all[0].States.Length == all[1].States.Length;
     }
 
-    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null) {
+    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null, ulong ticks = Ticks, bool onTrial = true) {
         var world = Path.GetFileName(folder);
-        var start = MachineTrials.Itself(typeof(States).Assembly.Location, ["run", folder, "--ticks", $"{Ticks}", "--fresh", "--seed", "7", "--out", to ?? Path.Combine(home, "out", "states")]);
+        var start = MachineTrials.Itself(typeof(States).Assembly.Location, ["run", folder, "--ticks", $"{ticks}", "--fresh", "--seed", "7", "--out", to ?? Path.Combine(home, "out", "states")]);
         if (hashed is { } seed) start.Environment[Front.HashedBy] = $"{seed}";
+        // Without this name it works with the seed of its own.
+        if (!onTrial) start.Environment.Remove(Program.OnTrial);
         // The process that stands by serves one command at a time.
         start.Environment["PUCK_ALONE"] = "1";
         start.WorkingDirectory = home;
@@ -80,6 +120,6 @@ static partial class States {
         return (world, run.ExitCode, [.. End().Matches(said).Select(m => $"{m.Groups[1].Value} holds {m.Groups[2].Value}")], said + wrong.Result);
     }
 
-    [GeneratedRegex(@"^(\w+ tick \d+), state [0-9a-f]+, holds ([0-9a-f]+)", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(\w+(?: [0-9a-f]+)? tick \d+), state [0-9a-f]+, holds ([0-9a-f]+)", RegexOptions.Multiline)]
     private static partial Regex End();
 }

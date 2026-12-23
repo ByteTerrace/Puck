@@ -11,6 +11,7 @@ import Bounds
 import Builtins
 import Bulk
 import Checking
+import TellRecursion
 import Counts
 import Claims
 import Draft
@@ -41,6 +42,7 @@ import Numbers
 import Opens
 import Peopled
 import Pir
+import TellEffects
 import TellResults
 import TellMath
 import Places
@@ -60,6 +62,7 @@ import Rounds
 import Scripts
 import Tables
 import TellCalls
+import TellDeclared
 import TellFlow
 import TellNames
 import TellRanges
@@ -154,7 +157,10 @@ positional fn nested(
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
     let from = c.draft.here()
     let found = Peopled.shown(&c, if kind == .Select then selected(&c, node, want) else located(&c, node))
-    if found.gives == .place and (c.row(found.type).is.form == .array or (c.row(found.type).is.form == .record and c.row(found.type).traits & .in_place != .none)) and c.kind(sat(node - 1)) == .Let {
+    if found.gives == .place
+        and (c.row(found.type).is.form == .array
+            or (c.row(found.type).is.form == .record and c.row(found.type).traits & .in_place != .none))
+        and c.kind(sat(node - 1)) == .Let {
       return TellTypes.copied(&c, node, found.type)
     }
     return read(&c, found, from)
@@ -295,13 +301,17 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return if Enums.is_choice(&c, found.type) then Records.behind(&c, found, after) else Records.held(&c, found)
   }
   if c.lying(what) != 0 {
-    if c.row(c.lying(what)).is.marks & .asks != .none and c.kind(sat(node - 1)) == .Let { return TellTypes.input_value(&c, node) }
+    if c.row(c.lying(what)).is.marks & .asks != .none and c.kind(sat(node - 1)) == .Let {
+      return TellTypes.input_value(&c, node)
+    }
     return Places.read(&c, unscripted(&c, field(&c, node), Checking.Want(), node), after)
   }
   if what.means == .input and c.plays { return port(&c, what.at) }
-  if what.means == .computed { return never(&c, .in_a_stage, node) }
+  if what.means == .computed { return TellEffects.stage(&c, node) }
   if what.means == .later { return never(&c, what.why, node) }
-  if what.means == .field or what.means == .input { return TellNames.field_or_input(&c, node, what) }
+  if what.means == .field or what.means == .input {
+    return if Shading.stage(&c) != .none then TellEffects.field(&c, node) else TellNames.field_or_input(&c, node, what)
+  }
   let text = c.word(node, 0)
   if text == "screen_size" { return Shading.screen(&c, node) }
   if text == "true" or text == "false" { return c.number(.bool, if text == "true" then 1 else 0, after) }
@@ -421,9 +431,15 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   if it.start != 0 { return Records.begun(&c, Types.Part(type = it.type.type, start = it.start)) }
   if it.is_worked { return it.found }
   let value = c.part(it.node, if c.count(it.node) > 1 then 1 else 0)
+  if it.is_begun {
+    TellDeclared.cyclic_constant(&c, at, value)
+    return Checking.Found()
+  }
+  if let row = &c.constants.items[at] { row.is_begun = true }
   if is_table(&c, it.node) {
     let table = tabled(&c, it, value)
     let row = &c.constants.items[at] else { return Checking.Found() }
+    row.is_begun = false
     if table == 0 or not c.goes_on() { return Checking.Found() }
     Tables.lay(&c, wrap(table - 1))
     row.table = table
@@ -440,8 +456,12 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = expression(&c, value, Checking.Want(several = true))
     // What holds a text is a constant like a number, and all else says its type.
     let holds_text = c.row(found.type).traits & (.holds_view | .constant) == (.holds_view | .constant)
-    if found.gives == .parts and not holds_text { return never(&c, .constant_with_its_type, value) }
+    if found.gives == .parts and not holds_text {
+      if let row = &c.constants.items[at] { row.is_begun = false }
+      return never(&c, .constant_with_its_type, value)
+    }
   }
+  if let row = &c.constants.items[at] { row.is_begun = false }
   if not c.goes_on() { return Checking.Found() }
   if found.gives == .fraction and found.plan != 0 { found = Fixed.kept(&c, found, value) }
   if found.gives == .value { return never(&c, .worked_out_constants, value) }
@@ -609,7 +629,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   }
   if what.means == .type and not ranged {
     var type = (c.structs.get(what.at) else Checking.Struct()).type
-    if type == 0 { c.stop(.struct_that_does_not_hold_itself, node) }
+    if type == 0 { TellDeclared.cyclic_type(&c, node, c.word(node, 0)) }
     if whole.next > named + 1 or (Opens.is_open(&c, type) and c.row(type).is.form != .open) {
       let given: &[u32] = c.kept.zeros(c.count(named))
       for k in 0..length(given) {
@@ -2217,7 +2237,7 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   let name = if c.kind(script) == .Name then c.word(script, 0) else Records.selected(&c, script)
   let own = c.scripts.get(Scripts.numbered(&c, name)) else { return Checking.Found() }
   let held = if starts then given_to(&c, own, c.part(node, 1), node) else Checking.Found()
-  if own.is_exported and not c.is_test_run() { return never(&c, .script_that_other_worlds_ask_for, node) }
+  if own.is_exported and not c.is_test_run() { return TellNames.exported_script_call(&c, script, node) }
   if not starts and c.count(c.part(node, 1)) != 0 { return never(&c, .as_many_values_as_it_takes, node) }
   if not c.goes_on() { return held }
   let there = located_for(&c, script, Checking.Want(is_base = true))
@@ -2285,12 +2305,12 @@ positional fn native(
 ) -> Checking.Found {
   match of.does {
     corner {
-      if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
+      if Shading.stage(&c) == .none { return TellEffects.stage(&c, node) }
       let index = fitted(&c, first, Records.said(&c, c.plain(.i32)))
       return if c.goes_on() then Shading.corner(&c, index) else Checking.Found()
     }
     snapshot {
-      if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
+      if Shading.stage(&c) == .none { return TellEffects.stage(&c, node) }
       let when = SnapshotReads.moment(c.word(node, 0))
       let found = snapshot(&c, first, when, want.asks_member) else never(&c, .deep_expressions, first)
       return SnapshotReads.taken(&c, found, first)
@@ -2540,7 +2560,7 @@ positional fn an_address(c: &Checking.Checking) -> Checking.Said {
 // What the turns of the loop [of] come to by the way of [by].
 positional fn query(c: &Checking.Checking, by: Builtins.BuiltIn, of: u32, node: u32) -> Checking.Found {
   if by.way == .none { return never(&c, .built_ins, node) }
-  if c.in_constant() { return never(&c, .constant_without_a_loop, node) }
+  if c.in_constant() { return TellEffects.query(&c, node) }
   let outer = Elses.aside(&c)
   let cuts = c.cuts
   c.cuts = false
@@ -3881,12 +3901,12 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   c.cuts = outer
   c.spreads = spreads
   if own.cycle != 0 and own.cycle == to.cycle and (hands or c.inside != 0) {
-    return never(&c, .calls_with_blocks_that_are_counted_while_they_run, node)
+    return TellRecursion.block(&c, node)
   }
   // Each call that gives its type inside another one would be one of a version more.
   let is_again = own.cycle != 0 and own.cycle == to.cycle and with != 0
   if is_again and any(for one in Opens.list(&c, with) { Opens.is_open(&c, one) and c.row(one).is.form != .open }) {
-    return never(&c, .open_type_that_stays, node)
+    return TellRecursion.grows(&c, node)
   }
   // With the arguments in it, the depth of the one called has to be less than that of the caller.
   let is_nearer = to.terms.count == own.terms.count and nearer < own.plus - clamp(to.plus, 0, 65536)
@@ -4010,7 +4030,7 @@ positional fn foreign(c: &Checking.Checking, at: u32, node: u32) -> Checking.Fou
 positional fn hosted(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
   let all = c.part(node, 1)
   let at = Hosts.entry(Records.selected(&c, callee)) else { return TellNames.missing_host_entry(&c, callee, node) }
-  if Hosts.is_fixed(at) and not c.reaches_os { return never(&c, .module_that_reaches_the_system, node) }
+  if Hosts.is_fixed(at) and not c.reaches_os { return TellEffects.host(&c, node) }
   if c.count(all) != Hosts.count(at) { return never(&c, .calls_with_other_arguments, node) }
   let from = c.args.count
   let outer = c.cuts
@@ -4209,7 +4229,7 @@ positional fn snapshot(
   asks_member: bool,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if c.kind(node) == .Binary {
-    if c.own(node) != "-" or when == .latest { return never(&c, .snapshot_place, node) }
+    if c.own(node) != "-" or when == .latest { return TellEffects.read(&c, node, .place) }
     let a = snapshot(&c, c.first(node), when, false)
     let b = snapshot(&c, c.part(node, 1), when, false)
     return SnapshotReads.apart(&c, a, b, node)
@@ -4247,7 +4267,7 @@ positional fn snapshot(
       found.after = c.draft.here()
       return SnapshotReads.constant(&c, found, when, node)
     }
-    if what.means == .local or what.means == .sampled { return never(&c, .snapshot_place, node) }
+    if what.means == .local or what.means == .sampled { return TellEffects.read(&c, node, .place) }
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when, false)
       if not c.goes_on() { return Checking.Found() }
@@ -4269,7 +4289,7 @@ positional fn read(c: &Checking.Checking, place: Checking.Found, from: u32) -> C
 
 // A member of what stands before the point, or a variant of the enum that is named there.
 positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
-  if c.stepped.node != 0 and node == c.stepped.node { return c.stepped.there }
+  if node == c.aim.node { return c.aim.found }
   let base = c.part(node, 0)
   if c.meant(node).means != .nothing { return named(&c, node, Checking.Want()) }
   let what = c.meant(base)
@@ -4344,6 +4364,15 @@ positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32, node:
 /// What [node] gives, or the place in memory that it names.
 export positional fn located(c: &Checking.Checking, node: u32) -> Checking.Found {
   return located_for(&c, node, Checking.Want(several = true))
+}
+
+/// The place [node] that an assignment writes to. In `x[next()] += 1` the sum reads it as well, and the call runs once.
+export positional fn aimed(c: &Checking.Checking, node: u32) -> Checking.Found {
+  c.aim = Checking.Aim()
+  let found = located(&c, node)
+  let calls = found.gives == .place and any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Invoke })
+  if calls { c.aim = Checking.Aim(node = node, found = found) }
+  return found
 }
 
 // The same where a place asks for it that has a type.
@@ -4661,14 +4690,14 @@ positional fn subscripts(c: &Checking.Checking, table: u32, node: u32) -> Checki
 
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
-  if c.stepped.node != 0 and node == c.stepped.node { return c.stepped.there }
+  if node == c.aim.node { return c.aim.found }
   if Peopled.is_named(&c, node) { return of_people(&c, node, false) }
   if c.kind(c.first(node)) == .Name and Shading.stage(&c) != .none {
     let what = c.meant(c.first(node))
     if what.means == .computed {
-      let from = c.graphics.get(what.at) else { return never(&c, .compute_order, node) }
-      let own = c.functions.get(c.function) else { return never(&c, .compute_order, node) }
-      if what.at >= own.of_pass or from.elements == 0 { return never(&c, .compute_order, node) }
+      let from = c.graphics.get(what.at) else { return TellEffects.read(&c, node, .order) }
+      let own = c.functions.get(c.function) else { return TellEffects.read(&c, node, .order) }
+      if what.at >= own.of_pass or from.elements == 0 { return TellEffects.read(&c, node, .order) }
       let nth = shader_index(&c, c.part(node, 1), from.elements)
       return if c.goes_on() then Shading.computed(&c, what.at, nth, node) else Checking.Found()
     }
@@ -5346,8 +5375,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   }
   if c.row(type).is.form != .record { return never(&c, .stack_of_other_values, node) }
   if Opens.is_open(&c, type) { TellCalls.arity(&c, first, type, length(Opens.list(&c, c.row(type).is.given)), 0) }
-  // Its module works out what it begins with, and the interface does not say that there is something.
-  if is_type and is_state(&c, first, type) { c.stop(.states_of_other_modules_in_tests, node) }
+  if is_type and type == c.state { c.stop(.states_of_other_modules_in_tests, node) }
+  if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
   if is_type { Begins.elements(&c, at, type, 1) }
@@ -5369,15 +5398,32 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
 positional fn begun_state(c: &Checking.Checking, node: u32) -> Checking.Found {
   let bytes = c.row(c.state).bytes
   if not c.is_test_run() or c.is_raw or bytes > 1 << 20 { return never(&c, .state_that_a_test_makes, node) }
-  if c.test.begins == nowhere { return never(&c, .worlds, node) }
+  let by = c.test.begins
+  if by == nowhere { return never(&c, .worlds, node) }
+  if Checking.unknown(&c) != nowhere { return never(&c, .input_that_a_test_gives, node) }
+  return begun_by(&c, by, bytes, c.entered(Types.Type(form = .reference, of = c.state)), node)
+}
+
+// `stack(Keys.State)` in a test: room for the state of the module [home], which a function of that has begin.
+positional fn other_state(c: &Checking.Checking, node: u32, home: [u8], type: u32) -> Checking.Found {
+  if not c.is_test_run() or c.is_raw or c.row(type).bytes > 1 << 20 { return never(&c, .state_that_a_test_makes, node) }
+  let by = c.meaning(Imports.under(&c, home, "state'begun"))
+  if by.means != .function { return never(&c, by.why, node) }
+  if not starts(&c, type, node) { return Checking.Found() }
+  let bytes = c.row(type).bytes
+  return begun_by(&c, by.at, bytes, Imports.owner_of(&c, home), node)
+}
+
+// Zeroed room for [bytes], which the function [by] has begin, as a value of [type], which leads there.
+positional fn begun_by(c: &Checking.Checking, by: u32, bytes: u32, type: u32, node: u32) -> Checking.Found {
   let at = frame(&c, .node, max(bytes, 8), c.draft.code.no_values())
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let from = c.args.count
   c.kept.push(&c.args, at.value)
-  let _ = Handed.call(&c, c.test.begins, from, 0, nowhere, Pir.Span(), node)
+  let _ = Handed.call(&c, by, from, 0, nowhere, Pir.Span(), node)
   let parts = c.parts.count
   c.kept.push(&c.parts, at)
-  return Records.made(&c, c.entered(Types.Type(form = .reference, of = c.state)), parts)
+  return Records.made(&c, type, parts)
 }
 
 // Zeroed room in the frame for [count] elements of [type], which only the code that runs knows. It takes as much of the

@@ -328,6 +328,7 @@ export struct Constant {
   table: u32 = 0           /// 1 more than the number of its elements in [Checking.tables], if it is a table.
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
+  is_begun: bool = false
 }
 
 /// The numbers at one place in all elements of a table, which are a table of the module.
@@ -369,9 +370,9 @@ export positional fn reach(of: Pace, by: Bounds.Range) -> Bounds.Range {
 /// That the assignment that is checked adds what lies in [by] to the field [spot].
 export struct Step { spot: Learned.Spot = Learned.Spot() by: Bounds.Range = Bounds.Range() }
 
-/// The place [there] that a step such as `x += 1` writes, of which the value of the step is worked out: it reads the
-/// same at [node].
-export struct Stepped { node: u32 = 0 there: Found = Found() }
+/// The place in memory that the assignment which is checked writes to, if a call in it says which: the node of its
+/// name.
+export struct Aim { node: u32 = Pir.nowhere found: Found = Found() }
 
 /// A parameter of a function.
 export struct Param {
@@ -811,7 +812,7 @@ export struct Checking {
   turn: Turn
   paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
   step: Step
-  stepped: Stepped
+  aim: Aim
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
   waiting: u32
@@ -1105,6 +1106,24 @@ export positional fn name(c: &Checking, text: [u8]) -> u32 {
 /// Has [name] stand for what lies at [at], until [forget].
 export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
   put(&c, Meaning(name = name, means = means, at = at))
+}
+
+/// Whether something in [node] is named [name].
+export positional fn reads(c: &Checking, node: u32, name: u32) -> bool {
+  let text = c.names.text(name)
+  return any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Name and c.word(at, 0) == text })
+}
+
+/// The first input that is a number, that `begin` reads and that has no value without a world, or [nowhere]. A test
+/// cannot run `begin` then.
+export positional fn unknown(c: &Checking) -> u32 {
+  let node = c.child(c.child(0, .Module), .Begin)
+  if node == nowhere { return nowhere }
+  for k in 0..c.inputs.count {
+    let one = c.inputs.get(k) else { break }
+    if one.is_number and not one.is_begun and reads(&c, node, one.name) { return k }
+  }
+  return nowhere
 }
 
 /// Has [name] stand from here on for a [hides] that the checker cannot do yet, for [why].
