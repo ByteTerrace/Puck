@@ -1,18 +1,18 @@
 # Executables
 
-The selector and stub use native [ELF](../src/compiler/elf.puck) or
-[PE](../src/compiler/pe.puck) files. The stub loads [PKM images](image.md).
+The OS loads the selector and stub. The stub maps [PKM images](image.md).
 
 ## 1. The image
 
-Both writers take the same [image](../src/compiler/executables.puck).
+The [ELF](../src/compiler/elf.puck) and [PE](../src/compiler/pe.puck)
+writers take the same [image](../src/compiler/executables.puck).
 Map code RX, constants R and zeroed data RW. Entry is a byte offset in code.
 Fixups hold a signed 32-bit distance from the end of the instruction to code,
 constants, data or an import slot. The image must stay below `2^31 − 1 − 4096` bytes.
 
-The loader binds one 8-byte slot per distinct import before entry. Use printable
-ASCII without spaces for library, symbol and optional version. PE folds library
-name case and ignores versions. ELF requires one library and version per symbol.
+Bind one 8-byte slot per distinct import before entry. Library, symbol and
+version use printable ASCII without spaces. PE ignores library name case
+and versions. ELF requires one library and version per symbol.
 
 List functions in code order with offsets, sizes, names, Windows unwind data
 and offsets of returns after restoring `rbp`. Outside the entry, a framed

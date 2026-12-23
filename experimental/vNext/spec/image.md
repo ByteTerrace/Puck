@@ -10,7 +10,7 @@ and [shaders](frame.md) are separate products.
 
 ## 2. Layout of the file
 
-Little-endian fixed records with no strings:
+The file uses [fixed records](README.md#conventions) without strings.
 
 ```
 off  size  field
@@ -33,20 +33,32 @@ off  size  field
            text bytes (text size), zero padding to 16, const bytes (const size); file ends here
 ```
 
-- **Import record (80 bytes):** `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 word0`,
-  `u32 word1`, `u32 0`, owning slot `i` at `binding RVA + 8i`. Invalid kinds fail with `PKM07`. The compiler emits kind `1` **function imports** first
-  (`word0 = ordinal`, `word1 = 0`), then kind `3` **platform imports** (`interface = 0`, `signature` = `c` signature
-  hash, `word0` = System V thunk RVA and `word1` = Win64 thunk RVA, distinct and 16-aligned inside text, nonzero signature, `PKM13`), then one of kind `4`
-  if a loop runs on [several cores](abi.md#8-a-loop-on-several-cores) (the signature of the stub's `split`, all else zero; `PKM14` on invalid fields, except `PKM10` for nonzero `word1` in C# and `PKM23` at map time for a wrong signature in the stub), then kind `2`
-  **data cells** (`interface`, `signature` and `word0` all zero, `PKM08`; `word1` zero, `PKM10`).
-- **Export record (48 bytes):** `u32 ordinal` (equal to its index from 0, `PKM05`), `u32 kind = 1` (`PKM03`),
-  `u32 offset` (16-aligned in text), `u32 size` (at least 1, `offset + size ≤ text size`, `PKM06`), `signature[32]`.
-- **Unwind rows:** 4-aligned inside const, sorted non-overlapping Windows x64 `RUNTIME_FUNCTION` records `{u32 begin,
-  u32 end, u32 unwind_info}` (`begin < end ≤ text size`, 4-aligned `UNWIND_INFO` with at least 4 bytes inside const, `PKM09`; emitters write version 1);
-  one per non-leaf function. Windows registers the rows. Linux uses frame pointers.
-- **Check order.** Refuse at the first failure. Check magic (`< 8` bytes `PKM01`, wrong magic `PKM02`), header fields in offset order (`PKM03`), reserved header bytes 88..96 (`PKM10`), derived
-  RVAs (`PKM04`), mapped extent (`PKM12`), table fit (`PKM01`), import records (`PKM07`/`08`/`10`/`13`/`14`), export records (`PKM03`/`05`/`06`),
-  text, pre-const padding (`PKM10`), const, trailing bytes (`PKM11`), unwind rows (`PKM09`).
+Import `i` owns the slot at `binding RVA + 8i`. Each record holds
+`D interface, D signature, u32 kind, u32 word0, u32 word1, u32 0`.
+The compiler emits these kinds in order.
+
+| Kind | Interface and [signature](abi.md#4-signatures-and-their-hashes) | Words |
+|---|---|---|
+| 1 function | Target interface and function signature | Ordinal, zero |
+| 3 platform | Zero and a nonzero `c` signature | System V and Win64 thunk RVAs, distinct and 16-aligned inside text |
+| 4 [split](abi.md#8-a-loop-on-several-cores) | Zero and the stub's `split` signature | Both zero |
+| 2 [cell](abi.md#7-the-data-import-cell) | Both zero | Both zero |
+
+An export holds `u32 ordinal, u32 kind = 1, u32 offset, u32 size, D signature`.
+Ordinals count from zero. Each nonempty range starts on a 16-byte boundary
+and fits in text.
+
+Windows registers sorted, disjoint `RUNTIME_FUNCTION` rows
+`{u32 begin, u32 end, u32 unwind_info}` for non-leaf functions.
+Require `begin < end ≤ text size`. Rows and version-1 `UNWIND_INFO`
+are 4-aligned in const with at least four bytes per unwind header.
+Linux uses frame pointers.
+
+[Both readers](../src/stub/pkm.puck) check the header and derived RVAs
+before tables, text, padding, constants, trailing bytes and unwind rows.
+For a nonzero `word1` in a `split` import the [C# reader](../bootstrap/Formats/Pkm.cs)
+reports `PKM10` and the stub `PKM14`. The stub checks the actual signature
+at map time (`PKM23`).
 
 ## 3. Mapped layout
 
@@ -69,13 +81,13 @@ slots and cells even when another names the same image. The same code can thus c
 
 Verify the plan digest and choose [one image per entry](abi.md#1-the-puck-abi).
 Check ISA, reject raw world images and match each import to a slot in order.
-Functions require a code entry and ordinal; other kinds use the sentinel targets in [plan §2](plan.md#the-sim-section-in-order).
+Functions require a code entry and ordinal. Other kinds use the
+[sentinel targets](plan.md#the-sim-section-in-order).
 
 1. Reserve page-aligned extents. Commit RW and copy text and constants.
 2. Check interface and signature before binding a function to its export
    address. Identical pointer signatures can hide incompatible layouts.
-   Data gets a fresh 64-byte zeroed cell, platform calls the local thunk,
-   and `split` the matching stub entry.
+   Bind cells, platform thunks and `split` as specified above.
 3. Apply §3 protections. On Windows flush the instruction cache and register
    unwind data. Roll back the entire mapping on failure. Nothing may run
    before sealing completes.

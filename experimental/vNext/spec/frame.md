@@ -8,7 +8,7 @@ Require Vulkan 1.3 with dynamic rendering, synchronization2, swapchain support
 and one graphics, compute and presentation queue. Enable `VK_KHR_present_id2`
 and `VK_KHR_present_wait2` together under FIFO only when both device and surface allow them (with `VK_KHR_get_surface_capabilities2`).
 
-**Acquisition.** Use FIFO (or `IMMEDIATE` under `--frames` when supported, §7) and one present-wait semaphore per image. Reuse the
+**Acquisition.** Use FIFO (or `IMMEDIATE` for a fixed frame count when supported, §7) and one present-wait semaphore per image. Reuse the
 semaphore only after reacquiring and waiting for that image. Serialize each queue.
 
 **Replacement.** Recheck extent on resize. Rebuild on a changed extent,
@@ -173,12 +173,9 @@ of the window's display. See [Windows](../src/os/win/README.md#the-display).
 On Linux use the matching CRTC or the sole active one. Treat an ambiguous or
 inaccessible display as an unknown clock.
 
-What a platform or driver says can be wrong. Take a cycle below 1 ms or above
-100 ms as an unknown clock too. A host wait can end 1 ms late, so between starts
-closer than that the frame thread would never sleep, and a minimized window,
-which gives no image to wait for, would keep a processor busy. A cycle that is
-wrong but possible costs delay or refreshes, not processor time: starts stay
-about that cycle apart, and present waits still bound the queue.
+Treat cycles outside 1–100 ms as unknown. A host wait can overrun by 1 ms,
+so shorter cycles could keep a core busy even with the window minimized.
+An inaccurate cycle inside that range can still cost latency or refreshes.
 
 - On a fixed display, aim for the first reachable unclaimed refresh.
   Present waits may return on handoff. Measure slips against the recent
@@ -198,21 +195,21 @@ That extra tick of delay lets the frame interpolate between published states.
 
 ## 7. The time of each pass
 
-Every build measures, for it waits for nothing and allocates nothing: [PassTimes](../src/gpu/passtimes.puck) has the card write
-two timestamps around the commands of each pass, and two around the whole frame with its clears and barriers. All are
-written at `ALL_COMMANDS`, so the time of a pass runs from the end of all work before it to the end of its own, and
-passes that overlap are not counted twice. The timestamps of a frame are read when its fence has signalled, two frames
-later, and a pass that was not drawn has none. A queue without timestamps is told of once and has no times.
+[PassTimes](../src/gpu/passtimes.puck) brackets each drawn pass and the
+whole frame with `ALL_COMMANDS` timestamps. The frame includes clears
+and barriers. Read the results after the frame fence signals. If the
+queue lacks timestamps, report that once and omit timings.
 
-With each report about 300 frames the node logs `passes:`, the first eight digits of the present schema, and for each
-pass by its number, then for `all`, the middle, the mean and the longest time in microseconds. `puckc run --frames`
-gives the passes their names and puts the world's [frame budget](budget.md#1-what-a-world-declares) beside them. No pass has a budget of its own.
+[Frame reports](../src/node/frames.puck) give the upper median, mean and longest
+time in microseconds per pass and overall. `puckc run --frames` shows
+[pass names](../bootstrap/Compiler/Products/PassTimes.cs) and the
+[frame budget](budget.md#1-what-a-world-declares). The budget covers the
+whole frame.
 
-`puckc run <world> --frames n` draws n frames in a hidden window, without a wait for the display (present mode
-`IMMEDIATE`), prints a table and ends. Under gamescope the window is shown, and its frames wait for the display. In a play the display sets the pace, the card lowers
-its clock (an RTX 4070 to 210 of 2,940 MHz), and the same pass takes four to six times as long.
+`puckc run <world> --frames n` requests a hidden window and unpaced
+presentation, reports timings and exits. The surface can require FIFO.
+A compositor can still show the window or pace the frames.
 
-- An RTX 4070 writes the timestamps of draws in steps of 1.024 µs. The mean of many frames is finer than that, and
-  the middle is not.
-- Timestamps between draws change how that card draws. With them a frame takes less time (nightshift 14.1 µs for 16.0,
-  pinball 13.8 for 17.1). Compare times of passes only with times taken the same way.
+Compare runs with the same pacing and instrumentation. Display waits
+can lower the GPU clock, and timestamps can change scheduling. With
+coarse timestamps the mean can resolve differences the median misses.
