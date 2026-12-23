@@ -48,11 +48,7 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
   }
   if not has_one { TellCalls.unused_member(&c, node) }
   if not c.goes_on() {
-    // Its uses stay quiet. A name is noted only while nothing stops the checker.
-    let why = c.why
-    c.why = .none
-    c.miss(name, .type, why)
-    c.why = why
+    c.lose(name, .type)
     return
   }
   for k in low..min(high, most) + 1 {

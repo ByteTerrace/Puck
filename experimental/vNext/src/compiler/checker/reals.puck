@@ -116,5 +116,8 @@ export positional fn converted(
     c.stop(.conversions_of_other_values, node)
     return a
   }
-  return Operators.convert(&c, .convert, a, kind, Bounds.any)
+  // A known number is one of 32 bits, since a shader has no smaller ones.
+  let is_small = a.gives == .number and a.kind.is_integer() and a.kind.bytes() < 4
+  let from = if is_small then c.number(if a.kind.is_signed() then .i32 else .u32, a.range.low, a.after) else a
+  return Operators.convert(&c, .convert, from, kind, Bounds.any)
 }

@@ -1,0 +1,4 @@
+module Marks
+struct Mark { at: u32 cells: [u8; 4] }
+// says T015 no edit
+const first: Mark = Mark(at = 1)

@@ -102,7 +102,18 @@ export positional fn expression(c: &Checking.Checking, node: u32, want: Checking
     let leaf = Records.leaf(&c, found, nth)
     c.shades(c.function, leaf.type, leaf.kind)
   }
+  if let own = &c.functions.items[c.function] {
+    if own.outside != "" and own.outside_at == 0 { own.outside_at = node }
+  }
   return found
+}
+
+// Whether [found] is a known whole number of less than 32 bits in a stage of a pass. Once `u32(Use.read)` is converted,
+// none of the type that no shader has is left.
+positional fn is_literal(c: &Checking.Checking, found: Checking.Found) -> bool {
+  if Shading.stage(&c) == .none or Records.count(found) != 1 { return false }
+  let leaf = Records.leaf(&c, found, 0)
+  return leaf.gives == .number and leaf.kind.is_integer() and leaf.kind.bytes() < 4
 }
 
 // [found] as one of the type [type] that a place asks for, if that is what a value of the state before goes on as.
@@ -612,6 +623,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     if type.kind == .ptr or (Records.is_view(&c, type.type) and c.row(type.type).is.marks & .writes != .none) {
       TellTypes.constant_type(&c, c.first(it.node))
     }
+    if c.goes_on() and c.row(type.type).traits & .in_place != .none {
+      TellTypes.constant_part(&c, c.first(it.node), type.type)
+    }
     found = fitted(&c, value, type)
   } else {
     found = expression(&c, value, Checking.Want(several = true))
@@ -689,7 +703,9 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     if one.gives == .whole { one = Numbers.settled(&c, one, .i32, first) }
     of = Records.said(&c, one.type)
   }
-  if c.goes_on() and not Tables.can_be(&c, of.type) { c.stop(.elements_that_a_constant_can_hold, it.node) }
+  if c.goes_on() and not Tables.can_be(&c, of.type) {
+    TellTypes.constant_part(&c, if says then c.part(type, 0) else it.node, of.type)
+  }
   let is_text = c.kind(value) == .Text
   if c.kind(value) != .List and not is_text {
     if c.kind(value) != .Group and c.kind(value) != .Invoke and c.kind(type) == .ViewType {
@@ -3300,7 +3316,14 @@ positional fn conversion(
   // A choice between numbers without a type is one of the type that they are converted to.
   let is_typed = c.kind(simple) == .Conditional or (kind == .u256 and c.kind(simple) == .Number)
   let own = if is_typed then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
+  let before = c.functions.get(c.function) else Checking.Function(outside = "")
   let found = if_there(&c, expression(&c, inner, own))
+  if is_literal(&c, found) {
+    if let row = &c.functions.items[c.function] {
+      row.outside = before.outside
+      row.outside_at = before.outside_at
+    }
+  }
   if c.goes_on() and found.gives == .nothing { return TellTypes.missing_operand(&c, inner) }
   if Lanes.is_one(&c, found) { return Lanewise.converted(&c, found, kind, mode, node) }
   let a = if found.gives == .parts then Enums.number(&c, found, node) else found
@@ -4713,6 +4736,7 @@ positional fn foreign(c: &Checking.Checking, at: u32, node: u32) -> Checking.Fou
     let named: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
     // With arguments that have no name, none has.
     let name: [u8] = if own.is_positional or to.is_variadic then "" else c.names.text(param.name)
+    if named != name and name != "" { return TellCalls.order(&c, all, 0, own.params, 0) }
     if named != name { return TellCalls.named(&c, one, name) }
     var found = Checking.Found()
     if nth < own.params.count {
@@ -5002,6 +5026,7 @@ positional fn snapshot(
         return SnapshotReads.constant(&c, found, when, node)
       }
     }
+    if what.means == .constant { return TellEffects.read(&c, node, .list) }
     if what.means == .local or what.means == .sampled { return TellEffects.read(&c, node, .place) }
     if what.means == .nothing and c.kind(node) == .Name { return TellNames.unknown_snapshot(&c, node, call) }
     if c.kind(node) == .Select {
@@ -6857,8 +6882,23 @@ positional fn ends_open(c: &Checking.Checking, node: u32) -> bool {
 positional fn kept_type(c: &Checking.Checking, node: u32) -> u32 {
   let inner = ungrouped(&c, node)
   let what = if c.kind(inner) == .Name then c.meaning(c.name(c.word(inner, 0))) else Checking.Meaning()
-  let type = if what.means == .constant then glanced(&c, what.at).type else Leads.before(&c, inner)
+  let type = if what.means == .constant then glanced(&c, what.at).type
+      else max(Leads.before(&c, inner), row_type(&c, inner))
   return if type != 0 and Payloads.is_optional(&c, type) then type else 0
+}
+
+// The type of the element of a table that [node] reads, or of a member of one, or 0.
+positional fn row_type(c: &Checking.Checking, node: u32) -> u32 { return nested_row_type(&c, node) else 0 }
+
+positional fn nested_row_type(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
+  if c.kind(node) == .Element {
+    let table = table_with(&c, node)
+    return if table != 0 then (c.tables.get(wrap(table - 1)) else Checking.Table()).of else 0
+  }
+  if c.kind(node) != .Select or c.meant(node).means != .nothing { return 0 }
+  let run = c.run(Records.selected(&c, node))
+  for one in c.members(row_type(&c, c.part(node, 0))) { if one.name == run { return one.type } }
+  return 0
 }
 
 // What [node] gives as an optional value of [type], which something keeps. If it is [open], it is what a function gives

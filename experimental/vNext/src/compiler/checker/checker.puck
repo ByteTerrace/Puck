@@ -726,9 +726,13 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   if kind == .Foreign {
     Raws.begins(&c, node)
     var one = c.first(node)
-    while one != nowhere and c.goes_on() bound nowhere {
+    while one != nowhere bound nowhere {
       let text = c.word(one, if c.word(one, 0) == "positional" then 2 else 1)
-      if is_new(&c, one, text) { Raws.declare_foreign(&c, c.name(text), one, node) }
+      if not c.goes_on() {
+        c.lose(c.name(text), .foreign)
+      } else if is_new(&c, one, text) {
+        Raws.declare_foreign(&c, c.name(text), one, node)
+      }
       one = c.after(node, one)
     }
     return
@@ -853,7 +857,10 @@ positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
 
 // Whether nothing else that the module declares has the name [text], which the item [node] gives.
 positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
-  let is_so = c.is_unsaid(c.name(text)) and text != Hosts.digest_name
+  let own = c.meaning(c.name(text))
+  // A name of a foreign block that is refused is free.
+  let is_lost = own.means == .later and own.hides == .foreign
+  let is_so = (is_lost or c.is_unsaid(c.name(text))) and text != Hosts.digest_name
   if not is_so { TellDeclared.duplicate_name(&c, node, text) }
   return is_so
 }

@@ -166,6 +166,15 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     b.tell(.T001, at.start, at.end, say, need, given)
   } else if b.c != "" {
     b.tell(.T001, at.start, at.end, "Another argument says that `{c}` is `{a}`, but this one gives `{b}`", need, given)
+  } else if given == need and is.form == .choice and want.form == .choice {
+    let say = "`{}` was not read by `shown`, and the value beside it was\nhelp: Write a variant alone, such as `.red`, and a constant inside `shown`."
+    b.tell(.T001, at.start, at.end, say, "", "")
+    let part = c.kind(node) == .Name or c.kind(node) == .Select
+    if part and c.meant(node).means == .constant {
+      b.more(at.start, at.start, "\nsuggestion: shown(")
+      b.more(at.end, at.end, "\nsuggestion: )")
+      return Checking.Found()
+    }
   } else if given == need {
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
   } else {
@@ -2099,16 +2108,21 @@ export positional fn indexed(c: &Checking.Checking, node: u32, timeless: bool) {
   }
 }
 
-// Offer a qualifier only when this module has exactly one enum with the variant.
-export positional fn qualify(c: &Checking.Checking, node: u32, variant: [u8]) -> Checking.Found {
-  if not start(&c, node) { return Checking.Found() }
+/// The type of the enum of this module that alone has the variant [variant], or 0.
+export positional fn only_enum(c: &Checking.Checking, variant: [u8]) -> u32 {
   var which: u32 = 0
   for one in c.structs.used() {
     if one.type == 0 or c.row(one.type).is.form != .choice { continue }
     if not any(for part in c.variants(one.type) { c.text(part.name) == variant }) { continue }
-    if which != 0 { which = 0 break }
+    if which != 0 { return 0 }
     which = one.type
   }
+  return which
+}
+
+export positional fn qualify(c: &Checking.Checking, node: u32, variant: [u8]) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let which = only_enum(&c, variant)
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   b.tell(
@@ -2655,6 +2669,22 @@ export positional fn constant_type(c: &Checking.Checking, node: u32) {
     .T015,
     if text then "A constant cannot have type `{}`\nhelp: Use a read-only view for text.\nplaceholder: [u8]"
         else "A constant cannot have type `{}`\nhelp: Use a number, a value struct or a table.\nplaceholder: fixed64",
+  )
+}
+
+/// Tells `T015` for a constant of the type [type], or whose elements have that, which no constant can hold.
+export positional fn constant_part(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T015,
+    at.start,
+    at.end,
+    if c.row(type).traits & .in_place != .none
+        then "A constant cannot hold `{a}`, which has an array\nhelp: Give the struct a view such as `[u8]` instead. In a constant each row can fill it with a list."
+        else "A constant cannot hold `{a}`\nhelp: Use a number, a value struct or a table.",
+    name(&c, type),
+    "",
   )
 }
 

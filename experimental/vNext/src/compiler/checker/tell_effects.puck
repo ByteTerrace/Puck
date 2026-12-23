@@ -143,6 +143,22 @@ export positional fn mismatch(c: &Checking.Checking, node: u32) {
   )
 }
 
+// Tells `E003` for the constant [node], which holds numbers that no shader has.
+positional fn unshown(c: &Checking.Checking, node: u32) {
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .E003,
+    at.start,
+    at.end,
+    "A shader has no numbers of the type that {a} holds\nhelp: `shown` converts them.",
+    TellRanges.quote(&c, at, "this expression"),
+    "",
+  )
+  b.more(at.start, at.start, "\nsuggestion: shown(")
+  b.more(at.end, at.end, "\nsuggestion: )")
+}
+
 export positional fn shader(c: &Checking.Checking, index: u32) {
   let own = c.functions.get(index) else { return }
   if not c.final_fault(own.node) { return }
@@ -165,25 +181,63 @@ export positional fn shader(c: &Checking.Checking, index: u32) {
     }
   }
   if count != 1 { site = own.node }
+  if site == own.node and own.outside_at != 0 {
+    let kind = c.kind(own.outside_at)
+    if own.stage != .none and (kind == .Name or kind == .Select) and c.meant(own.outside_at).means == .constant {
+      unshown(&c, own.outside_at)
+      return
+    }
+    site = own.outside_at
+  }
   let at = Telling.span(&c.tree, site)
   b.tell(.E003, at.start, at.end, "A shader cannot use {a}", why, "")
   b.more(
     at.start,
     at.end,
     if why == recursive then "\nhelp: Use a bounded loop instead of a recursive call.\nplaceholder: 0"
-        else if site != own.node
-        then "\nhelp: Make both operands nonnegative before taking the remainder.\nplaceholder: 0"
+        else if count == 1 then "\nhelp: Make both operands nonnegative before taking the remainder.\nplaceholder: 0"
         else "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0",
   )
 }
 
-export enum Read { place wide different changes order table gpu }
+export enum Read { place wide different changes order table gpu unshown held list view }
 export positional fn read(c: &Checking.Checking, node: u32, why: Read) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
   let b = &c.told.book
   let at = Telling.span(&c.tree, node)
   let what = TellRanges.quote(&c, at, "this expression")
   match why {
+    unshown { unshown(&c, node) }
+    held {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "A shader cannot read what the variants of {a} hold\nhelp: Keep the value in the state, or use an enum without payloads.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    view {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "A shader cannot read {a}, a view in a constant\nhelp: Give its elements a table of their own, such as `const cave: [[u8; 4]; 3]`.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    list {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "A shader reads one element of {a} at a time\nhelp: Write each index inside `shown`, as in `shown(cave[y][x])`.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
     table {
       b.tell(
         .E003,
