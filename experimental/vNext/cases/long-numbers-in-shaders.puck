@@ -1,0 +1,12 @@
+// A shader has numbers of 128 bits one at a time, also in what it calls.
+module LongNumbersInShaders
+export fn scaled(v: i64x2, by: i64) -> i64 { return wrap(i64((i128(v.x) * by) >> 16) + v.y) }
+
+example {
+  scaled(v = (1, 2), by = 1 << 20) == 18
+  scaled(v = (greatest(i64), 0), by = 1 << 16) == greatest(i64)
+}
+
+pass following: compute(7) {
+  kernel(i: element_index) -> i64 { let v = i64x2(i64(i)) return scaled(v = v, by = 1 << 20) }
+}

@@ -94,8 +94,9 @@ export positional fn expression(c: &Checking.Checking, node: u32, want: Checking
   // Whoever only hands an address on holds one too, and nobody knows what lies there.
   if Addresses.is_one(&c, found) { c.bears() }
   // What no shader has counts also where no name stands for it.
-  if let own = &c.functions.items[c.function] {
-    for nth in 0..Records.count(found) { own.shades(Records.leaf(&c, found, nth).kind) }
+  for nth in 0..Records.count(found) {
+    let leaf = Records.leaf(&c, found, nth)
+    c.shades(c.function, leaf.type, leaf.kind)
   }
   return found
 }

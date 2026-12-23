@@ -614,9 +614,10 @@ export positional fn is_owned(c: &Checking.Checking, type: u32) -> bool {
 export positional fn shades(c: &Checking.Checking, at: u32, type: u32) {
   let all = leaves(&c, type)
   for nth in 0..all.count {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
+    let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    let kind = one.kind
+    c.shades(at, one.type, kind)
     let f = &c.functions.items[at] else { return }
-    f.shades(kind)
     if kind.is_float() { f.effect = Pir.Effect(u8(f.effect) | u8(Pir.Effect.floats)) else .node }
     if kind == .ptr {
       let own: Pir.Effect = if is_bare(&c, type) then .node else .sim
