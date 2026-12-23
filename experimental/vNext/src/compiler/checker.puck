@@ -68,6 +68,7 @@ import Grammar
 import Faces
 import Feeds
 import Handed
+import Hosts
 import Imports
 import Learned
 import Limbs
@@ -527,7 +528,7 @@ positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
 // Whether nothing else that the module declares has the name [text], which the item [node] gives.
 positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
   let what = c.meaning(c.name(text)).means
-  let is_so = c.is_unsaid(c.name(text)) and text != "host_interface_hash"
+  let is_so = c.is_unsaid(c.name(text)) and text != Hosts.digest_name
   // One of two functions of a name can be for shaders.
   let is_twin = what == .function and c.kind(node) == .Function
   if not is_so { c.stop(if is_twin then .shaders else .name_of_its_own, node) }
@@ -596,6 +597,10 @@ positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Ed
 
 // Has the constant [at] be what its code gives.
 positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited.Written) {
+  if Sketches.is_asked(&c, at) {
+    Sketches.work_out(&c, at)
+    return
+  }
   let job = stack(Workings.Job)
   Workings.plan(&c, at, &job)
   while Workings.goes_on(&c, &job) bound nowhere {

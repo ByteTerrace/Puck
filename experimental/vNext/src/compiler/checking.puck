@@ -676,6 +676,7 @@ export struct Checking {
   laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool
+  weighs: bool                   /// Whether only the type of what is checked counts, whatever a `wrap` in it loses.
   tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
   span: Span

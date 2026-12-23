@@ -360,6 +360,7 @@ positional fn deferred(
   node: u32,
 ) -> Checking.Found {
   let kind = c.draft.code.type(local.low).kind
+  if c.weighs { return c.value(local.low, c.plain(kind), found.after) }
   if Bounds.takes(kind, found.kind, c.range(found)) { return Operators.into(&c, found, kind) }
   return never(&c, .sum_in_its_type, node)
 }
@@ -1294,9 +1295,24 @@ positional fn is_nameless(c: &Checking.Checking, node: u32) -> bool {
   return c.kind(if c.kind(inner) == .Invoke then c.part(inner, 0) else inner) == .Dotted
 }
 
+// What the condition [node] of a choice gives, which is the same in each lane.
+positional fn asked_once(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.lane == 0 { return condition(&c, node) }
+  for one in c.steady.used() { if one.node == node { return one.found } }
+  let lane = c.lane
+  let lanes = c.lanes
+  let kind = c.lane_kind
+  c.lane = 0
+  let found = condition(&c, node)
+  c.lane = lane
+  c.lanes = lanes
+  c.lane_kind = kind
+  return found
+}
+
 // The choice [node] with both of its ways like that.
 positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
-  let asked = condition(&c, c.part(node, 0))
+  let asked = asked_once(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
   if asked.gives == .number and c.function == nowhere {
     return way(&c, c.part(node, if asked.range.low != 0 then 1 else 2), want, cut)
@@ -1719,6 +1735,7 @@ positional fn is_by_lanes(c: &Checking.Checking, node: u32) -> bool {
   if any(for one in c.steady.used() { one.node == node }) { return false }
   let kind = c.kind(node)
   if kind == .Group { return c.count(node) == 1 }
+  if kind == .Conditional { return c.count(node) == 3 }
   if kind == .Unary { return c.word(node, 0) == "-" }
   if kind == .Binary {
     let op = find(c.own(node))
@@ -1750,8 +1767,8 @@ positional fn nested_front(
 ) -> bool depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
   if not c.goes_on() or kind == .Number { return true }
-  if kind == .Conditional {
-    c.stop(.built_ins, node)
+  if kind == .Conditional and is_by_lanes(&c, node) {
+    choice_in_front(&c, node, disturbed)
     return true
   }
   let is_way = is_by_lanes(&c, node)
@@ -1783,6 +1800,28 @@ positional fn nested_front(
   whole.ease = .always
   c.kept.push(&c.steady, Checking.Steady(node = node, found = Lanes.closed(&c, whole), ease = ease))
   return true
+}
+
+// The same for the choice [node], of which each lane has both ways: its condition is asked once.
+positional fn choice_in_front(c: &Checking.Checking, node: u32, disturbed: bool) {
+  let asks = c.part(node, 0)
+  var ask = condition(&c, asks)
+  if c.kind(ungrouped(&c, asks)) != .Name {
+    ask = Operators.held(&c, ask)
+    let ease = ask.ease
+    ask.ease = .always
+    c.kept.push(&c.steady, Checking.Steady(node = asks, found = ask, ease = ease))
+  }
+  let kept = c.steady.count
+  let mark = c.learned.mark()
+  learn(&c, ask, true)
+  in_front(&c, c.part(node, 1), disturbed)
+  let yes = c.learned.leave(&c.draft, mark)
+  learn(&c, ask, false)
+  in_front(&c, c.part(node, 2), disturbed)
+  c.learned.either_memory(&c.draft, yes, c.learned.leave(&c.draft, mark))
+  // What only one way needs must not run for the other.
+  if c.steady.count != kept { c.stop(.built_ins, node) }
 }
 
 // Whether the conversion [node] gives each lane of what it takes as it is.
@@ -2424,8 +2463,8 @@ positional fn rounded(found: Checking.Found) -> Checking.Found {
   return own
 }
 
-// The type that [node] names where an expression could stand, or 0 if it names none.
-positional fn type_named(c: &Checking.Checking, node: u32) -> u32 {
+/// The type that [node] names where an expression could stand, or 0 if it names none.
+export positional fn type_named(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) == .ArrayType {
     let of = said(&c, c.part(node, 0))
     let count = count_of(&c, c.part(node, 1), Records.most_elements(&c, of.type))
@@ -2492,6 +2531,7 @@ positional fn sized(c: &Checking.Checking, first: u32, node: u32) -> Checking.Fo
 positional fn address(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
   if c.kind(first) == .Name {
     let what = c.meaning(c.name(c.word(first, 0)))
+    if what.means == .nothing and c.word(first, 0) == Hosts.digest_name { return Hosts.digest(&c, node) }
     if what.means == .function { return Addresses.of_function(&c, what.at, node) }
     if what.means == .cell { return Raws.cell(&c, what.at) }
   }
@@ -2703,7 +2743,10 @@ positional fn preview(c: &Checking.Checking, node: u32) -> Checking.Found {
 export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
   let outer = Elses.hush(&c)
+  let was = c.weighs
+  c.weighs = true
   var found = cutting(&c, node, Checking.Want(mode = .wrap, several = true))
+  c.weighs = was
   Elses.speak(&c, outer)
   c.draft.cut(from)
   // What it gives stands nowhere now, but a number can.
@@ -4479,10 +4522,9 @@ positional fn settled_value(c: &Checking.Checking, node: u32, binding: bool) -> 
   if not c.is_unproved() { return found }
   c.why = .none
   c.draft.cut(from)
-  let kind = widest(&c, node).kind
+  let kind = kind_of_all(&c, node, widest(&c, node).kind)
   let exact = expression(&c, node, Checking.Want(exact = true))
-  let fits = c.goes_on() and kind.is_integer() and c.range(exact).within(Bounds.full(kind))
-  if not fits or not is_of_one(&c, node, kind) {
+  if not c.goes_on() or not kind.is_integer() or not c.range(exact).within(Bounds.full(kind)) {
     c.why = why
     c.where = where_
     return found
@@ -5142,7 +5184,11 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     is_place = true,
   )
   var found = expression(&c, node, want)
-  if c.goes_on() and found.gives == .parts and to.kind == .ptr {
+  // The name of a reference is what lies there, and only with `&` the address of that.
+  let is_lent = found.gives == .parts
+      and c.row(found.type).is.form == .reference
+      and (c.kind(inner) == .Invoke or (c.kind(inner) == .Unary and c.word(inner, 0) == "&"))
+  if c.goes_on() and found.gives == .parts and to.kind == .ptr and not is_lent {
     if not Hosts.is_one(&c, found.type) { return never(&c, .structs_where_numbers_stand, node) }
     // The table of the host lies at an address.
     found = Records.leaf(&c, found, 0)
@@ -5520,8 +5566,8 @@ positional fn alone(c: &Checking.Checking, node: u32, to: Checking.Said) -> Chec
   let inner = ungrouped(&c, node)
   let several = Checking.Want(type = if to.kind == .none then to.type else 0, several = true)
   if to.kind != .none or c.kind(inner) != .Binary or not sign(c.own(inner)).carries { return strict(&c, node, several) }
-  let kind = widest(&c, node).kind
-  if not kind.is_integer() or not is_of_one(&c, node, kind) { return strict(&c, node, several) }
+  let kind = kind_of_all(&c, node, widest(&c, node).kind)
+  if not kind.is_integer() { return strict(&c, node, several) }
   let found = strict(&c, node, Checking.Want(exact = true, is_sum = true))
   if Numbers.is_bare(found) { return Numbers.settled(&c, found, .i32, node) }
   let full = Bounds.full(kind)
@@ -5605,21 +5651,28 @@ export positional fn is_sum(c: &Checking.Checking, node: u32) -> bool {
   return true
 }
 
-/// Whether all variables that [node] reads are of [kind]. A number of a smaller type is made one of that type first,
-/// and the sums before that have to fit.
-export positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> bool {
+/// The type of all variables that [node] reads, or .none if they have several. A number of a smaller type than another
+/// is made one of that type first, and the sums before that have to fit. What is known here says no type if anything
+/// else does: without that the sum is of the type [none_there].
+export positional fn kind_of_all(c: &Checking.Checking, node: u32, none_there: Kinds.Kind) -> Kinds.Kind {
+  var kind: Kinds.Kind = .none
+  let sums = is_sum(&c, node)
   let end = max(node, c.tree.node(node).next)
   var at = node
   while at < end bound nowhere {
     let one = at
     let is_one = is_part(c.kind(at))
     at = if is_one then c.tree.node(at).next else wrap(at + 1)
-    if not is_one and (c.kind(one) != .Name or c.meaning(c.name(c.word(one, 0))).means != .local) { continue }
+    if not is_one and c.kind(one) != .Name { continue }
+    let means = c.meant(one).means
+    // The type of a constant counts only beside other things than sums.
+    if (not is_one and means != .local and means != .constant) or (sums and means == .constant) { continue }
     let own = widest(&c, one)
-    if own.kind == kind or not own.kind.is_integer() or Numbers.is_bare(own) { continue }
-    if not is_count(&c, node, one) { return false }
+    if own.kind == kind or not own.kind.is_integer() or Numbers.is_bare(own) or is_count(&c, node, one) { continue }
+    if kind != .none { return .none }
+    kind = own.kind
   }
-  return true
+  return if kind == .none then none_there else kind
 }
 
 // Whether [at] stands in the count of a shift in [node], whose type says nothing of what the shift gives.

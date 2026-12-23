@@ -1,0 +1,4 @@
+// The way that divides is the one of an `r` that can be 0.
+module LaneOfTheOtherWay
+// says R002 placeholder
+fn above(r: i32, p: i32x2) -> bool { return all(p > (if r > 3 then r else 100 / r)) }

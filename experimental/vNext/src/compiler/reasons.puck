@@ -133,6 +133,7 @@ export enum Reason: u16 {
   isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
   largest_number_of_members = 372
+  layout_of_what_a_seat_gives = 418
   lengths_of_another_kind = 76
   let_for_a_place = 245
   limit_for_the_turns_of_a_loop = 77
@@ -496,6 +497,7 @@ const rows: [Row] = [
   (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
   (.largest_number_of_members, "not proved: a largest number of members", true),
+  (.layout_of_what_a_seat_gives, "not proved: a `[u8; 32]` for the layout of what a seat can give", true),
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.let_for_a_place, "not proved: a `let` for a place", true),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
