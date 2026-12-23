@@ -94,7 +94,14 @@ export positional fn home(w: &Work, value: i32, during: bool) -> Notes.Spot {
   }
   let own = w.choice.homes[value] else Registers.Home()
   if own.in_register { return Notes.register(own.number & 31) }
-  return Notes.slot(5, sat(i32(-8 * (i64(w.saved) + 1 + own.number))), w.shape(value).slots)
+  return w.at_slot(own.number, w.shape(value).slots)
+}
+
+/// Where the slot `number` of [Registers.Home] is, with so many words.
+export positional fn at_slot(w: &Work, number: u32, words: u8) -> Notes.Spot {
+  if number >= Machine.calls { return Notes.slot(4, sat(i32(8 * i64(number - Machine.calls))), words) }
+  if number >= Machine.callers { return Notes.slot(5, sat(i32(16 + 8 * i64(number - Machine.callers))), words) }
+  return Notes.slot(5, sat(i32(-8 * (i64(w.saved) + 1 + number))), words)
 }
 
 /// The address of a buffer or a symbol and so many bytes more. A buffer that lies too far below rbp for an instruction
@@ -469,7 +476,7 @@ positional fn instruction(w: &Work, l: Forms.Line) {
         n = set(n, k, at.register)
       } else {
         n = inside
-        n.base = 5
+        n.base = at.register
         n.disp = at.disp
       }
     } else if Operations.is_memory(a.operand) and open_there and (n.size <= w.takes or n.row == lea) {
