@@ -1,0 +1,4 @@
+module Repro
+
+// says R007 placeholder
+fn steps(x: fixed64, y: fixed64 in 0..=1, b: bool) -> i32 { return round(y * 0.5 + (if b then x * x else y)) }

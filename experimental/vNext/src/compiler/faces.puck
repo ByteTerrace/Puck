@@ -10,6 +10,7 @@ import Integers
 import Interfaces
 import Kinds
 import Limbs
+import Lineages
 import Lists
 import Literals
 import Loans
@@ -487,6 +488,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.home = if c.text(row.is.home) == "" then f.it.module else c.text(row.is.home)
     made.name = c.text(row.is.name)
     made.members = members(&c, &f, row.is.parts)
+    made.gone = Lineages.names(&c, row.is.retired)
     made.form = if row.is.marks & .asks != .none then .asking
         else if any(for one in made.members where one.begins != 0) then .begun
         else .record
@@ -565,6 +567,8 @@ positional fn variants(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces
     all[k] = Interfaces.Variant(
       name = c.text(one.name),
       number = wrap(u64(c.limit_of(one.number))),
+      was = Lineages.names(&c, one.was),
+      bare = Lineages.names(&c, one.bare),
       type = if one.type == 0 then 0 else wrap(type(&c, &f, one.type) + 1),
       begins = one.begins != 0,
       lanes = lanes(&c, one.start),
@@ -591,6 +595,7 @@ positional fn members(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.
     all[k] = Interfaces.Member(
       name = c.text(parts[k].name),
       type = type(&c, &f, parts[k].type),
+      was = Lineages.names(&c, parts[k].was),
       begins = begins(&c, parts[k]),
       lanes = lanes(&c, parts[k].start),
     )

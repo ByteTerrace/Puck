@@ -14,7 +14,7 @@ import Pir
 const nowhere: u32 = Pir.nowhere
 
 // The most words of a number: those of a product of two numbers of 256 bits.
-const most_words: u32 = 8
+export const most_words: u32 = 8
 
 // ---- Numbers
 
