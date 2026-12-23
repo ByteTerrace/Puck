@@ -25,6 +25,7 @@ Expressions.frame
 Expressions.quoted
 Expressions.sign
 Faces.nested_type'recursive
+Feeds.settle  # An `else { break }` that is proved never to run is left out, and with it what the loop carries for it.
 Fixed.nearest
 Flags.run
 Flags.turns

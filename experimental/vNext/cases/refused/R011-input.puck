@@ -30,3 +30,15 @@ input sea: u32?
 state { v: [u8; 4] }
 // says R011 placeholder
 tick { if let nth = sea { v[nth] = 1 } }
+
+module Beyond
+input sea: [fixed64; 4]?
+state { f: fixed64 = 0 }
+// says R011 placeholder
+tick { if let heights = sea { f = heights[4] } }
+
+module Element
+input sea: [u32; 4]?
+state { v: [u8; 4] }
+// says R011 placeholder
+tick { if let all = sea { v[all[1]] = 1 } }

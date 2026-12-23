@@ -228,6 +228,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return if Enums.is_choice(&c, found.type) then Records.behind(&c, found, after) else Records.held(&c, found)
   }
   if c.lying(what) != 0 { return Places.read(&c, field(&c, node), after) }
+  if what.means == .input and c.plays { return port(&c, what.at) }
   if what.means == .later { return never(&c, what.why, node) }
   if what.means == .field or what.means == .input { return never(&c, .field_or_input_in_tick, node) }
   let text = c.word(node, 0)
@@ -237,6 +238,24 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return c.number(.ptr, 0, after)
   }
   return never(&c, .names_of_other_things, node)
+}
+
+// The array of another world that the input [at] shows: where it lies, and whether it is there.
+positional fn port(c: &Checking.Checking, at: u32) -> Checking.Found {
+  let one = c.inputs.get(at) else { return Checking.Found() }
+  var own = c.value(one.value, c.plain(.ptr), c.draft.here())
+  own.spot = Places.root(&c, one.root, one.value)
+  // A byte before it says that. The array begins where its elements can lie.
+  let array = (c.variants(one.type)[1] else Types.Part()).type
+  let place = Places.address(&c, Places.past(&c, own, max(c.row(array).align, 1), array))
+  let says = Places.read(&c, Places.past(&c, own, 0, c.plain(.u8)), c.draft.here())
+  let what = Operators.Made(op = .unequal, range = Bounds.full(.bool), early = true)
+  let is_there = Operators.work(&c, what, says, c.number(.u8, 0, c.draft.here()))
+  if not c.goes_on() { return Checking.Found() }
+  let from = c.parts.count
+  c.kept.push(&c.parts, c.value(place.value, c.plain(.ptr), c.draft.here()))
+  c.kept.push(&c.parts, is_there)
+  return Records.made(&c, one.shows, from)
 }
 
 // The field [node] of the state, or the input, which `tick` and `begin` name by itself.
@@ -518,7 +537,8 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   let inner = if c.kind(node) == .ReferenceType then c.part(node, 0) else node
   let is_sized = c.kind(inner) == .ArrayType
   let is_one = c.kind(inner) != .ViewType and not is_sized
-  let is_kept = around == .Member or around == .Field or around == .ArrayType or around == .Input
+  let is_port = around == .MaybeType and c.kind(wrap(node - 2)) == .Input
+  let is_kept = around == .Member or around == .Field or around == .ArrayType or around == .Input or is_port
   let is_part = is_sized and inner == node and is_kept
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
