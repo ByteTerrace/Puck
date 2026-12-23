@@ -1621,7 +1621,7 @@ export positional fn packed(c: &Checking.Checking, node: u32) {
     &c,
     node,
     .T049,
-    "The size of this optional value depends on a type left open\nhelp: Give the type before reading the value, or keep the payload and a `bool` separately.\nplaceholder: 0",
+    "The size of this optional value depends on a type left open\nhelp: Give the type before reading the value, or keep the payload and a `bool` separately.",
   )
 }
 

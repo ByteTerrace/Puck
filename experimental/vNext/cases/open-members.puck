@@ -27,6 +27,16 @@ example {
 }
 
 struct Cell { value: T } where T in any
+struct Borrow { items: &[T] } where T in any
+fn set_first(borrow: Borrow(T), item: T) where T in any {
+  if length(borrow.items) > 0 { borrow.items[0] = item }
+}
+example {
+  let row = stack([5u32, 8])
+  set_first(borrow = Borrow(items = row), item = 21)
+  row[0] == 21 and row[1] == 8
+}
+
 fn swap(cell: &Cell(T), next: T) -> T where T in any {
   let before = cell.value
   cell.value = next
