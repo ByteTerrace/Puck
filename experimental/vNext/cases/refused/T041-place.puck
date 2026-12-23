@@ -1,0 +1,50 @@
+// A call has no type where neither an argument nor its place says one.
+module Compared
+fn half(t: T) -> T where T in fractional { return clamp(t, -1, 1) }
+// says T041 placeholder
+fn half_is_half() -> bool { return half(t = 0.5) == 0.5 }
+
+module Named
+fn half(t: T) -> T where T in fractional { return clamp(t, -1, 1) }
+fn above() -> bool {
+  // says T041 placeholder
+  let x = half(t = 0.5)
+  return x > 0
+}
+
+module Counted
+fn count(t: T) -> u32 where T in fractional { return if t > 0.5 then 1 else 2 }
+// says T041 placeholder
+fn is_one() -> bool { return count(t = 0.5) == 1 }
+
+module Both
+fn two(a: T, b: T) -> T where T in fractional { return b }
+// says T041 placeholder
+fn is_one() -> bool { return two(a = 0.5, b = 1) == 1 }
+
+module Beside
+fn half(t: T) -> T where T in fractional { return clamp(t, -1, 1) }
+// says T041 placeholder
+fn is_one() -> bool { return half(t = 0.5) + 0.5 == 1 }
+
+module Lanes
+fn first(v: TxN) -> T where T in fractional, N in 2..=3 { return v.x }
+// says T041 placeholder
+fn is_half() -> bool { return first(v = (0.5, 0.25)) == 0.5 }
+
+module Integers
+fn low_mask(count: u32 in 0..=8) -> T where T in unsigned { return T(count) }
+// says T041 placeholder
+fn is_five() -> bool { return low_mask(count = 5) == 5 }
+
+module Example
+fn some(t: T) -> T where T in integer { return t }
+example {
+  // says T041 placeholder
+  some(t = 5) == 5
+}
+
+module Constant
+fn some(t: T) -> T where T in integer { return t }
+// says T041 placeholder
+const is_five: bool = some(t = 5) == 5

@@ -1,0 +1,10 @@
+module Lamps
+struct Bulb { glow: fixed64 }
+struct Lamp { number: u32 bulb: Bulb }
+state { lamps: [Lamp; 2] }
+pass lit: compute(2) {
+  kernel(i: element_index) -> u32 {
+    // says E007 placeholder
+    return if shown(lamps[i]) == latest(lamps[0]) then 1 else 0
+  }
+}

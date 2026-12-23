@@ -14,6 +14,7 @@
 /// in `state = State(round = round + 1)`, are worked out before the call and written behind it. What `stack(State)`
 /// makes in a test begins by such a function too, `state'kept`, for which the room is zeroed already.
 module Afresh
+import Begins
 import Bounds
 import Bulk
 import Checking
@@ -291,10 +292,13 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
     if field.gives == .nothing or is_twice { c.stop(.name_for_each_argument, one) }
     let value = c.part(one, 0)
     var type = field.type
-    if c.goes_on() and c.row(type).traits & .in_place != .none {
-      if not Copies.is_each(&c, field, value) { c.stop(.values_in_memory, one) }
-      type = c.row(type).is.of
+    if not c.goes_on() { return }
+    let is_each = Expressions.is_each(&c, type, value)
+    if c.row(type).traits & .in_place != .none and not is_each {
+      given[k] = Expressions.started(&c, type, value)
+      continue
     }
+    if is_each { type = c.row(type).is.of }
     if not c.goes_on() { return }
     let found = Expressions.fitted(&c, value, Records.said(&c, type))
     given[k] = if found.gives == .parts then Records.held(&c, found) else Operators.held(&c, found)
@@ -302,6 +306,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
   }
   let what = c.meaning(c.name("state'again"))
   if what.means == .later { c.stop(what.why, node) }
+  if not c.goes_on() { return }
   let from = c.args.count
   c.kept.push(&c.args, into.value)
   let _ = Handed.call(&c, what.at, from, 0, nowhere, Pir.Span(), node)
@@ -311,6 +316,8 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
     let row = c.row(field.type)
     if row.traits & .in_place == .none {
       Places.write(&c, field, given[k])
+    } else if not Expressions.is_each(&c, field.type, c.part(c.part(all, wrap(u32(k))), 0)) {
+      Begins.given(&c, Places.address(&c, field), 0, field.type, given[k])
     } else {
       let _ = c.draft.constant(.u64, 0, c.labels.c)
       Copies.fill(&c, field, row.is.of, row.is.count, given[k])

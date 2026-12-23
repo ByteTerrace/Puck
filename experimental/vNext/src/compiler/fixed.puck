@@ -16,7 +16,7 @@ import Learned
 import Literals
 import Operators
 import Pir
-import Plans
+import Planning
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -57,11 +57,11 @@ export positional fn number(
   let digits = c.text(found.digits)
   if is_quotient(digits) {
     let plan = bare_plan(&c, found, node)
-    let near = c.plans.rounded(c.plans.node(plan), Plans.scale(kind), .nearest)
+    let near = c.plans.rounded(c.plans.node(plan), Planning.scale(kind), .nearest)
     if not near.within(full) { c.stop(.number_of_its_type, node) }
     if not c.goes_on() { return found }
     let own = c.number(kind, near.low, found.after)
-    return if c.plans.is_between(c.plans.node(plan), Plans.scale(kind)) then exactly(own, plan) else own
+    return if c.plans.is_between(c.plans.node(plan), Planning.scale(kind)) then exactly(own, plan) else own
   }
   let bits = Literals.read(text = digits, kind = kind) else {
     c.stop(.number_of_its_type, node)
@@ -72,7 +72,7 @@ export positional fn number(
   let made = c.number(kind, if is_below then sat(0 - steps) else steps, found.after)
   let own = decimal(digits)
   if own.count > most_places { return formula(made, 0) }
-  if own.over * Plans.scale(kind) == sat(steps * own.under) { return made }
+  if own.over * Planning.scale(kind) == sat(steps * own.under) { return made }
   return exactly(made, c.plans.number(&c.kept, if is_below then 0 - own.over else own.over, own.under, found.after))
 }
 
@@ -92,7 +92,7 @@ export positional fn bare(
   if not c.goes_on() { return a }
   let what: Formulas.Op = if op == .add then .add else if op == .subtract then .subtract else .multiply
   let plan = c.plans.binary(&c.kept, what, x, if op == .divide then c.plans.reciprocal(&c.kept, y) else y)
-  if not fits(&c, plan, Plans.scale(.fixed64), node) { return a }
+  if not fits(&c, plan, Planning.scale(.fixed64), node) { return a }
   let is_sum = op == .add or op == .subtract
   let is_long = is_too_long(&c, a, x, is_sum) or is_too_long(&c, b, y, is_sum)
   return Checking.Found(
@@ -109,7 +109,7 @@ export positional fn bare(
 positional fn is_too_long(c: &Checking.Checking, a: Checking.Found, plan: u32, is_sum: bool) -> bool {
   if a.gives == .whole and not is_sum { return false }
   if a.gives == .fraction and a.plan != 0 { return a.said == .fixed64 }
-  let steps = c.plans.rounded(c.plans.node(plan), Plans.scale(.unit64), .nearest)
+  let steps = c.plans.rounded(c.plans.node(plan), Planning.scale(.unit64), .nearest)
   return not steps.within(Bounds.full(.unit64))
 }
 
@@ -240,8 +240,8 @@ export positional fn selected(
   let x = plan_of(&c, a, node)
   let y = plan_of(&c, b, node)
   if not c.goes_on() { return 0 }
-  let plan = c.plans.select(&c.kept, Plans.Node(value = value, after = c.draft.code.maker(value)), x, y)
-  return if fits(&c, plan, Plans.scale(a.kind), node) then plan else 0
+  let plan = c.plans.select(&c.kept, Planning.Node(value = value, after = c.draft.code.maker(value)), x, y)
+  return if fits(&c, plan, Planning.scale(a.kind), node) then plan else 0
 }
 
 /// Whether all of [a] and [b] are of a type of fixed-point numbers that has operators.
@@ -266,7 +266,7 @@ export positional fn plan_of(c: &Checking.Checking, a: Checking.Found, node: u32
   if not c.goes_on() { return 0 }
   let p = &c.plans
   let code = &c.draft.code
-  if a.gives == .number { return p.number(&c.kept, a.range.low, Plans.scale(a.kind), a.after) }
+  if a.gives == .number { return p.number(&c.kept, a.range.low, Planning.scale(a.kind), a.after) }
   let at = code.maker(a.value)
   let step = code.step(at)
   if a.fresh and step.op == .constant {
@@ -275,7 +275,7 @@ export positional fn plan_of(c: &Checking.Checking, a: Checking.Found, node: u32
     let count = lanes_of(&c, a)
     for k in 0..count {
       let bits = code.numbers.get(wrap(step.extra.at + min(k, sat(step.extra.count - 1)))) else 0
-      let one = p.number(&c.kept, Evaluator.number(a.kind, bits), Plans.scale(a.kind), a.after)
+      let one = p.number(&c.kept, Evaluator.number(a.kind, bits), Planning.scale(a.kind), a.after)
       if k == 0 { all.x = one } else if k == 1 { all.y = one } else if k == 2 { all.z = one } else { all.w = one }
     }
     return if count == 1 then all.x else p.joined(&c.kept, max(count, 2), all.x, all.y, all.z, all.w)
@@ -285,7 +285,7 @@ export positional fn plan_of(c: &Checking.Checking, a: Checking.Found, node: u32
     let from = code.read_at(at, 0)
     if is_exact(&c, at) { return reading(&c, from, at, true, 1, c.learned.range(&c.draft, from), a.ease) }
   }
-  return reading(&c, a.value, a.after, not a.fresh, Plans.scale(a.kind), c.range(a), a.ease)
+  return reading(&c, a.value, a.after, not a.fresh, Planning.scale(a.kind), c.range(a), a.ease)
 }
 
 // Whether the step [at] turns a whole number that stops at no end into a fixed-point one.
@@ -297,7 +297,7 @@ positional fn is_exact(c: &Checking.Checking, at: u32) -> bool {
   let kind = code.type(code.result(at)).kind
   let own = code.type(from).kind
   if not kind.is_fixed() or not own.is_integer() or own.bytes() > 4 { return false }
-  let ends = Bounds.result(.multiply, c.learned.range(&c.draft, from), Bounds.exactly(Plans.scale(kind)))
+  let ends = Bounds.result(.multiply, c.learned.range(&c.draft, from), Bounds.exactly(Planning.scale(kind)))
   return ends.within(Bounds.full(kind))
 }
 
@@ -322,7 +322,7 @@ positional fn reading(
   }
   return p.read(
     &c.kept,
-    Plans.Read(
+    Planning.Read(
       value = value,
       after = after,
       lanes = clamp(u32(c.draft.code.type(value).lanes), 1, 4),
@@ -348,7 +348,7 @@ positional fn lifted(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind,
   if a.gives == .number {
     var number = c.number(
       kind,
-      Bounds.exactly(clamp(x.low, -longest, longest) * Plans.scale(kind)).saturate(Bounds.full(kind)).low,
+      Bounds.exactly(clamp(x.low, -longest, longest) * Planning.scale(kind)).saturate(Bounds.full(kind)).low,
       a.after,
     )
     number.is_formula = true
@@ -356,7 +356,7 @@ positional fn lifted(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind,
     return number
   }
   let is_short = x.within(Bounds.full(.i32))
-  let steps = Bounds.result(.multiply, x, Bounds.exactly(Plans.scale(kind)))
+  let steps = Bounds.result(.multiply, x, Bounds.exactly(Planning.scale(kind)))
   if a.kind.bytes() > 4 and not is_short {
     if not steps.within(Bounds.full(kind)) { c.stop(.whole_numbers_beside_fixed_point_ones, node) }
     return if c.goes_on() then converted(&c, a, kind, node) else a
@@ -513,7 +513,7 @@ positional fn exactly(found: Checking.Found, plan: u32) -> Checking.Found {
 positional fn fits(c: &Checking.Checking, plan: u32, scale: i256, node: u32) -> bool {
   if not c.goes_on() { return false }
   let f = c.plans.node(plan)
-  let is_long = c.plans.end_bits(f, c.plans.to(f, scale)) > Plans.most_bits
+  let is_long = c.plans.end_bits(f, c.plans.to(f, scale)) > Planning.most_bits
   if is_long or c.plans.full {
     c.plans.full = false
     c.stop(.formula_of_256_bits, node)
@@ -525,7 +525,7 @@ positional fn fits(c: &Checking.Checking, plan: u32, scale: i256, node: u32) -> 
 // that does, until [Endings] works it out. [ease] is what it is worth if what it reads costs nothing.
 positional fn ended(
   c: &Checking.Checking,
-  own: Plans.End,
+  own: Planning.End,
   range: Bounds.Range,
   ease: Checking.Ease,
   a: Checking.Found,
@@ -562,16 +562,20 @@ positional fn made(
   b: Checking.Found,
   node: u32,
 ) -> Checking.Found {
-  if not fits(&c, plan, Plans.scale(kind), node) { return a }
+  if not fits(&c, plan, Planning.scale(kind), node) { return a }
   let f = c.plans.node(plan)
-  let range = c.plans.rounded(f, Plans.scale(kind), .nearest).saturate(Bounds.full(kind))
+  let range = c.plans.rounded(f, Planning.scale(kind), .nearest).saturate(Bounds.full(kind))
   if f.constant and f.op != .lanes {
     return exactly(c.number(kind, range.low, if b.gives == .nothing then a.after else b.after), plan)
   }
   if f.constant {
     let bits = stack([u128; 4])
     for k in 0..f.count {
-      let one = c.plans.rounded(c.plans.node(Plans.part(f, k)), Plans.scale(kind), .nearest).saturate(Bounds.full(kind))
+      let one = c.plans.rounded(
+        c.plans.node(Planning.part(f, k)),
+        Planning.scale(kind),
+        .nearest,
+      ).saturate(Bounds.full(kind))
       bits[k] = Bounds.bits(kind, one.low)
     }
     let type = Pir.vector(kind = kind, lanes = clamp(f.count, 1, 4))
@@ -580,7 +584,7 @@ positional fn made(
     own.fresh = true
     return exactly(own, plan)
   }
-  return exactly(ended(&c, Plans.End(f = plan, kind = kind, lanes = f.lanes), range, ease, a, b), plan)
+  return exactly(ended(&c, Planning.End(f = plan, kind = kind, lanes = f.lanes), range, ease, a, b), plan)
 }
 
 /// The operator [op] of two numbers, of which one is a fixed-point number at least.
@@ -615,7 +619,7 @@ export positional fn operate(
   if known and c.goes_on() {
     let apart = c.learned.apart(&c.draft, a.value, b.value)
     if not a.is_formula and not b.is_formula and apart != Bounds.any {
-      c.plans.meet_steps(plan, apart, Plans.scale(kind))
+      c.plans.meet_steps(plan, apart, Planning.scale(kind))
     }
   }
   if op == .add { between(&c, plan, x, y) }
@@ -627,15 +631,15 @@ export positional fn operate(
     }
     return found
   }
-  if not fits(&c, plan, Plans.scale(kind), node) { return a }
+  if not fits(&c, plan, Planning.scale(kind), node) { return a }
   // One operator of stored numbers is one step, which rounds and stops at the ends of its type by itself.
   let full = Bounds.full(kind)
-  let range = c.plans.rounded(c.plans.node(plan), Plans.scale(kind), .nearest).saturate(full)
+  let range = c.plans.rounded(c.plans.node(plan), Planning.scale(kind), .nearest).saturate(full)
   if op == .subtract and kind == .fixed64 and not Bounds.result(op, c.range(a), c.range(b)).within(full) {
-    let whole = c.plans.rounded(c.plans.node(plan), Plans.scale(kind), .nearest)
+    let whole = c.plans.rounded(c.plans.node(plan), Planning.scale(kind), .nearest)
     if whole.within(full) {
       // Only what is known of the two together says that it fits, which the step does not ask.
-      let own = Plans.End(f = plan, kind = kind, lanes = c.plans.node(plan).lanes, is_apart = true)
+      let own = Planning.End(f = plan, kind = kind, lanes = c.plans.node(plan).lanes, is_apart = true)
       return exactly(ended(&c, own, range, .asked, a, b), plan)
     }
   }
@@ -684,11 +688,11 @@ positional fn quotient(
   let is_whole = own.op == .read and c.draft.code.type(own.value).kind.is_integer()
   let step = c.plans.to(
     f,
-    if is_whole then Plans.scale(kind) else c.plans.product(Plans.scale(kind), Plans.scale(kind)),
+    if is_whole then Planning.scale(kind) else c.plans.product(Planning.scale(kind), Planning.scale(kind)),
   )
   let under = if is_whole then Bounds.Range(low = own.low, high = own.high, nonzero = own.nonzero) else c.range(b)
-  let is_long = c.plans.end_bits(f, step) > Plans.most_bits
-      or max(Plans.width(under.low, step.under), Plans.width(under.high, step.under)) > Plans.most_bits
+  let is_long = c.plans.end_bits(f, step) > Planning.most_bits
+      or max(Planning.width(under.low, step.under), Planning.width(under.high, step.under)) > Planning.most_bits
   if is_long or c.plans.full {
     c.plans.full = false
     c.stop(.formula_of_256_bits, node)
@@ -696,7 +700,7 @@ positional fn quotient(
   }
   let full = Bounds.full(kind)
   var range = full
-  if Plans.is_empty(f) or under.is_empty() {
+  if Planning.is_empty(f) or under.is_empty() {
     range = Bounds.nothing
   } else if under.low > 0 or under.high < 0 {
     range = Bounds.nothing
@@ -704,7 +708,7 @@ positional fn quotient(
       let n = if k & 1 == 0 then f.low else f.high
       let d = if k & 2 == 0 then under.low else under.high
       let over = c.plans.product(if d < 0 then sat(0 - n) else n, step.over)
-      let one = Plans.nearest(over, c.plans.product(step.under, sat(abs(d))))
+      let one = Planning.nearest(over, c.plans.product(step.under, sat(abs(d))))
       range = range.join(Bounds.exactly(one))
     }
     range = Bounds.between(range.low, range.high).saturate(full)
@@ -718,9 +722,9 @@ positional fn quotient(
     return Operators.put(&c, what, [left.value, two], left, right)
   }
   // A formula that divides is stored first.
-  let by = if is_whole then y else reading(&c, b.value, b.after, not b.fresh, Plans.scale(kind), c.range(b), b.ease)
+  let by = if is_whole then y else reading(&c, b.value, b.after, not b.fresh, Planning.scale(kind), c.range(b), b.ease)
   let lanes = max(f.lanes, own.lanes)
-  let found = ended(&c, Plans.End(f = x, by = by, kind = kind, lanes = lanes), range, .asked, a, b)
+  let found = ended(&c, Planning.End(f = x, by = by, kind = kind, lanes = lanes), range, .asked, a, b)
   if c.goes_on() {
     give_up(&c, a, x)
     if is_whole { give_up(&c, b, y) }
@@ -739,8 +743,8 @@ export positional fn signed(c: &Checking.Checking, op: Pir.Op, a: Checking.Found
     if c.goes_on() { give_up(&c, a, x) }
     return found
   }
-  if not fits(&c, plan, Plans.scale(a.kind), node) { return a }
-  let range = c.plans.rounded(c.plans.node(plan), Plans.scale(a.kind), .nearest).saturate(Bounds.full(a.kind))
+  if not fits(&c, plan, Planning.scale(a.kind), node) { return a }
+  let range = c.plans.rounded(c.plans.node(plan), Planning.scale(a.kind), .nearest).saturate(Bounds.full(a.kind))
   return exactly(Operators.work(&c, Operators.Made(op = op, range = range), a, Checking.Found()), plan)
 }
 
@@ -768,8 +772,8 @@ export positional fn extreme(
     }
     return found
   }
-  if not fits(&c, plan, Plans.scale(a.kind), node) { return a }
-  let range = c.plans.rounded(c.plans.node(plan), Plans.scale(a.kind), .nearest)
+  if not fits(&c, plan, Planning.scale(a.kind), node) { return a }
+  let range = c.plans.rounded(c.plans.node(plan), Planning.scale(a.kind), .nearest)
   return exactly(Operators.work(&c, Operators.Made(op = op, range = range), a, b), plan)
 }
 
@@ -814,12 +818,12 @@ export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -
   if not c.goes_on() { return a }
   let f = c.plans.node(x)
   if f.low < 0 { return c.unproved(.root_of_a_number_below_zero, a, node) }
-  let own: i256 in 1..=1 << 62 = Plans.scale(a.kind)
+  let own: i256 in 1..=1 << 62 = Planning.scale(a.kind)
   if a.is_formula and not fits(&c, x, own * own, node) { return a }
   let range = c.plans.rounded(f, own, .root).saturate(Bounds.full(a.kind))
   if f.constant and f.op != .lanes { return c.number(a.kind, range.low, a.after) }
   if a.is_formula {
-    let what = Plans.End(f = x, how = .root, kind = a.kind, lanes = f.lanes)
+    let what = Planning.End(f = x, how = .root, kind = a.kind, lanes = f.lanes)
     let found = ended(&c, what, range, .asked, a, Checking.Found())
     if c.goes_on() { give_up(&c, a, x) }
     return found
@@ -855,7 +859,7 @@ export positional fn compared(
   let f = p.node(x)
   let g = p.node(y)
   if op == .equal or op == .unequal {
-    let steps = Plans.scale(a.kind)
+    let steps = Planning.scale(a.kind)
     let is_lost = (f.op == .read and p.is_between(g, steps)) or (g.op == .read and p.is_between(f, steps))
     if is_lost or misses(&c, f, g) or misses(&c, g, f) {
       c.stop(.formula_that_can_be_equal, node)
@@ -863,8 +867,8 @@ export positional fn compared(
     }
   }
   let unit = p.shared(f, g)
-  let bits = max(Plans.wide(f, p.count(f, unit)), Plans.wide(g, p.count(g, unit)))
-  if p.full or bits > Plans.most_bits {
+  let bits = max(Planning.wide(f, p.count(f, unit)), Planning.wide(g, p.count(g, unit)))
+  if p.full or bits > Planning.most_bits {
     p.full = false
     c.stop(.formula_of_256_bits, node)
     return a
@@ -874,7 +878,7 @@ export positional fn compared(
     return c.number(.bool, if holds then 1 else 0, b.after)
   }
   if a.is_formula or b.is_formula {
-    let own = Plans.End(f = x, other = y, op = op, kind = a.kind)
+    let own = Planning.End(f = x, other = y, op = op, kind = a.kind)
     let found = ended(&c, own, Bounds.full(.bool), .always, a, b)
     if not c.goes_on() { return found }
     tell(&c, op, found.value, a.kind, x, y)
@@ -891,8 +895,8 @@ export positional fn compared(
 }
 
 // Whether the formula [f] counts steps between which the number [number] lies, so that it is never that.
-positional fn misses(c: &Checking.Checking, f: Plans.Node, number: Plans.Node) -> bool {
-  if not number.constant or Plans.is_zero(number) or f.constant { return false }
+positional fn misses(c: &Checking.Checking, f: Planning.Node, number: Planning.Node) -> bool {
+  if not number.constant or Planning.is_zero(number) or f.constant { return false }
   let over = c.plans.product(number.step.over, f.step.under)
   return over % max(c.plans.product(number.step.under, f.step.over), 1) != 0
 }
@@ -912,7 +916,7 @@ positional fn tell(c: &Checking.Checking, op: Pir.Op, found: u32, kind: Kinds.Ki
       high = 0,
       below = 0,
     )
-    var unit = Plans.scale(kind)
+    var unit = Planning.scale(kind)
     if own.op == .read and own.written == 0 {
       unit = own.step.under
     } else {
@@ -930,13 +934,13 @@ positional fn tell(c: &Checking.Checking, op: Pir.Op, found: u32, kind: Kinds.Ki
     let step = p.to(other, unit)
     let low = p.product(other.low, step.over)
     let high = p.product(other.high, step.over)
-    fence.is_empty = Plans.is_empty(other)
+    fence.is_empty = Planning.is_empty(other)
     fence.is_one = other.low == other.high
-    fence.nonzero = Plans.excludes_zero(other)
-    fence.low = sat(0 - Plans.below(sat(0 - low), step.under))
-    fence.above = sat(Plans.below(low, step.under) + 1)
-    fence.high = Plans.below(high, step.under)
-    fence.below = sat(-1 - Plans.below(sat(0 - high), step.under))
+    fence.nonzero = Planning.excludes_zero(other)
+    fence.low = sat(0 - Planning.below(sat(0 - low), step.under))
+    fence.above = sat(Planning.below(low, step.under) + 1)
+    fence.high = Planning.below(high, step.under)
+    fence.below = sat(-1 - Planning.below(sat(0 - high), step.under))
     if p.full { p.full = false } else { c.learned.fence(&c.draft, found, fence) }
   }
 }
@@ -960,7 +964,7 @@ export positional fn tell_apart(
 
 /// Whether each whole number in [range] is one of [kind].
 export positional fn takes(kind: Kinds.Kind, range: Bounds.Range) -> bool {
-  let steps = Bounds.result(.multiply, range, Bounds.exactly(Plans.scale(kind)))
+  let steps = Bounds.result(.multiply, range, Bounds.exactly(Planning.scale(kind)))
   return kind.is_fixed() and steps.within(Bounds.full(kind))
 }
 
@@ -971,7 +975,7 @@ export positional fn placed(c: &Checking.Checking, a: Checking.Found, kind: Kind
     c.stop(.value_of_the_type_of_its_place, node)
     return a
   }
-  let steps = Bounds.result(.multiply, c.range(a), Bounds.exactly(Plans.scale(kind)))
+  let steps = Bounds.result(.multiply, c.range(a), Bounds.exactly(Planning.scale(kind)))
   if a.gives == .number { return c.number(kind, steps.low, a.after) }
   let own = Operators.held(&c, a)
   return Operators.put(
@@ -1004,9 +1008,9 @@ export positional fn converted(
     range = Bounds.between(sat(near.low * 65536), sat(near.high * 65536)).saturate(full)
   } else if a.kind.is_integer() {
     if not takes(kind, x) { return c.unproved(.converted_number_that_fits, a, node) }
-    range = Bounds.result(.multiply, x, Bounds.exactly(Plans.scale(kind)))
+    range = Bounds.result(.multiply, x, Bounds.exactly(Planning.scale(kind)))
   } else if a.kind == .unit64 and kind == .fixed64 {
-    range = Bounds.between(Plans.nearest(x.low, 1i256 << 46), Plans.nearest(x.high, 1i256 << 46))
+    range = Bounds.between(Planning.nearest(x.low, 1i256 << 46), Planning.nearest(x.high, 1i256 << 46))
   } else if a.kind == .fixed64 and kind == .unit64 {
     if not x.within(Bounds.between(-131072, 131071)) {
       return c.unproved(.converted_number_that_fits, a, node)
@@ -1032,12 +1036,12 @@ export positional fn converted(
 // The formula [a] as a number of the other type [kind], for which it is rounded only once.
 positional fn turned(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
   let x = plan_of(&c, a, node)
-  if not fits(&c, x, Plans.scale(kind), node) { return a }
+  if not fits(&c, x, Planning.scale(kind), node) { return a }
   let f = c.plans.node(x)
-  let range = c.plans.rounded(f, Plans.scale(kind), .nearest)
+  let range = c.plans.rounded(f, Planning.scale(kind), .nearest)
   let full = Bounds.full(kind)
   if kind == .unit64 and not range.within(full) { return c.unproved(.converted_number_that_fits, a, node) }
-  return stored(&c, a, x, Plans.End(f = x, kind = kind, lanes = f.lanes), range.saturate(full))
+  return stored(&c, a, x, Planning.End(f = x, kind = kind, lanes = f.lanes), range.saturate(full))
 }
 
 // What the end [own] makes of the formula [plan] that [a] is, which lies in [range] then.
@@ -1045,7 +1049,7 @@ positional fn stored(
   c: &Checking.Checking,
   a: Checking.Found,
   plan: u32,
-  own: Plans.End,
+  own: Planning.End,
   range: Bounds.Range,
 ) -> Checking.Found {
   if a.gives == .number { return c.number(own.kind, range.low, a.after) }
@@ -1060,12 +1064,12 @@ export positional fn wrapped(c: &Checking.Checking, a: Checking.Found, node: u32
   own.is_formula = false
   if not a.is_formula or not c.goes_on() { return own }
   let plan = plan_of(&c, a, node)
-  if not fits(&c, plan, Plans.scale(.unit64), node) { return a }
+  if not fits(&c, plan, Planning.scale(.unit64), node) { return a }
   let f = c.plans.node(plan)
   if f.constant and f.op != .lanes { return c.number(.unit64, low_bits(&c, plan), a.after) }
   if f.constant {
     let bits = stack([u128; 4])
-    for k in 0..f.count { bits[k] = Bounds.bits(.unit64, low_bits(&c, Plans.part(f, k))) }
+    for k in 0..f.count { bits[k] = Bounds.bits(.unit64, low_bits(&c, Planning.part(f, k))) }
     let type = Pir.vector(kind = .unit64, lanes = clamp(f.count, 1, 4))
     let after = c.draft.vector_after(c.draft.here(), type, bits[0..f.count], c.labels.c)
     own = c.value(c.draft.code.result(after), 0, after)
@@ -1073,7 +1077,7 @@ export positional fn wrapped(c: &Checking.Checking, a: Checking.Found, node: u32
     give_up(&c, a, plan)
     return own
   }
-  let end = Plans.End(f = plan, mode = .wrap, kind = .unit64, lanes = f.lanes)
+  let end = Planning.End(f = plan, mode = .wrap, kind = .unit64, lanes = f.lanes)
   own = ended(&c, end, Bounds.full(.unit64), .asked, a, Checking.Found(ease = .always))
   if c.goes_on() { give_up(&c, a, plan) }
   return own
@@ -1081,7 +1085,7 @@ export positional fn wrapped(c: &Checking.Checking, a: Checking.Found, node: u32
 
 // The steps of the constant [plan] as a `unit64`, of which only the low bits count.
 positional fn low_bits(c: &Checking.Checking, plan: u32) -> i256 {
-  return Bounds.cyclic(.unit64, c.plans.rounded(c.plans.node(plan), Plans.scale(.unit64), .nearest).low)
+  return Bounds.cyclic(.unit64, c.plans.rounded(c.plans.node(plan), Planning.scale(.unit64), .nearest).low)
 }
 
 /// The steps of [a] as a number, or a number as steps of [kind].
@@ -1110,7 +1114,7 @@ export positional fn whole(
   if not a.kind.is_fixed() { c.stop(.fixed_point_number, node) }
   let plan = plan_of(&c, a, node)
   if (a.is_formula and not fits(&c, plan, 1, node)) or not c.goes_on() { return a }
-  let how: Plans.Rounds = if op == .round then .nearest else .floor
+  let how: Planning.Rounds = if op == .round then .nearest else .floor
   let range = c.plans.rounded(c.plans.node(plan), 1, how)
   let full = Bounds.full(kind)
   if not range.within(full) {
@@ -1123,7 +1127,7 @@ export positional fn whole(
     let out = if mode == .saturate then range.saturate(full) else full
     if a.is_formula {
       let own = c.plans.node(plan)
-      return stored(&c, a, plan, Plans.End(f = plan, how = how, mode = mode, kind = kind, lanes = own.lanes), out)
+      return stored(&c, a, plan, Planning.End(f = plan, how = how, mode = mode, kind = kind, lanes = own.lanes), out)
     }
     if a.gives == .number {
       return c.number(kind, if mode == .saturate then out.low else Bounds.cyclic(kind, range.low), a.after)
@@ -1138,7 +1142,7 @@ export positional fn whole(
   }
   if a.is_formula {
     let own = c.plans.node(plan)
-    return stored(&c, a, plan, Plans.End(f = plan, how = how, kind = kind, lanes = own.lanes), range)
+    return stored(&c, a, plan, Planning.End(f = plan, how = how, kind = kind, lanes = own.lanes), range)
   }
   if a.gives == .number { return c.number(kind, range.low, a.after) }
   return Operators.work(&c, Operators.Made(op = op, kind = kind, range = range, ease = .asked), a, Checking.Found())

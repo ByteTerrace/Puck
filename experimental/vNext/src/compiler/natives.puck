@@ -231,7 +231,9 @@ export positional fn absolute(
 
 /// What is to be known of the type of numbers [kind]: an end of it, or how many bits it has.
 export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kinds.Kind, node: u32) -> Checking.Found {
-  if not kind.is_integer() { return never(&c, .ends_of_other_types, node) }
+  let is_end = of.does == .end
+  let is_real = kind.is_float() and not is_end
+  if not kind.is_integer() and not kind.is_fixed() and not is_real { return never(&c, .ends_of_other_types, node) }
   // Its greatest number is more than any that is worked with here.
   if kind == .u256 and of.op == .greatest {
     if c.function == Pir.nowhere { return never(&c, .more_than_256_bits, node) }
@@ -239,8 +241,8 @@ export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kin
     return Operators.work(&c, what, c.number(kind, 0, c.draft.here()), Checking.Found())
   }
   let full = Bounds.full(kind)
-  let number = if of.does == .bits then 8 * i256(kind.bytes()) else if of.op == .least then full.low else full.high
-  return c.number(.none, number, c.draft.here())
+  let number = if not is_end then 8 * i256(kind.bytes()) else if of.op == .least then full.low else full.high
+  return c.number(if is_end and kind.is_fixed() then kind else .none, number, c.draft.here())
 }
 
 /// How many bits of [from] are as [op] says. A number without a type has that of its place, if none of that is

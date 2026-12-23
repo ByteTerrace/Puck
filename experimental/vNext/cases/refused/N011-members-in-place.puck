@@ -1,0 +1,41 @@
+// A member with arrays is read where it lies, and no one changes it through a name that only reads it.
+module Named
+struct Unit { hp: u32 = 1 way: [u32; 4] }
+state { units: [Unit; ..=4] }
+fn walk(own: &State, id: units.Id) {
+  let unit = own.units[id] else { return }
+  // says N011 "which is only read here"
+  unit.way[0] = 3
+}
+
+module Looped
+struct Unit { hp: u32 = 1 way: [u32; 4] }
+state { units: [Unit; ..=4] }
+fn walk(own: &State) {
+  for unit in own.units {
+    // says N011 "which is only read here"
+    unit.way[0] = 3
+  }
+}
+
+module Crew
+struct Sailor { rank: u32 = 0 }
+struct Ship { crew: [Sailor; ..=4] }
+state { ships: [Ship; ..=3] }
+fn hire(own: &State) {
+  for ship in own.ships {
+    // says N011 "because it is only read"
+    ship.crew.add(Sailor())
+  }
+}
+
+module Lent
+struct Unit { hp: u32 = 1 way: [u32; 4] }
+state { units: [Unit; ..=4] }
+fn walk(unit: &Unit) { unit.way[0] = 3 }
+fn all(own: &State) {
+  for unit in own.units {
+    // says N011 "through a read-only view"
+    walk(unit = &unit)
+  }
+}

@@ -1,0 +1,11 @@
+// The loop also does something else to `n` than to add to it.
+module Wc
+state { n: u32 in 0..=8 = 0 m: u32 in 0..=8 = 0 }
+tick {
+  n = 0
+  for i in 0..8 {
+    // says R015 placeholder
+    n += 1
+    if m > 3 { n = 5 }
+  }
+}

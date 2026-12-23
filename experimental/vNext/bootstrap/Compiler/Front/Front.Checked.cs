@@ -27,10 +27,22 @@ public static unsafe partial class Front {
             return new((void*)pins[^1].AddrOfPinnedObject(), bytes.Length);
         }
         var others = shown.Select(m => new Shown { Module = Pinned(Encoding.UTF8.GetBytes(m.Module)), Interface = Pinned(m.Encoded) }).ToArray();
-        var to = default(Answer);
-        nint all;
-        fixed (byte* code = lent)
-        fixed (Shown* first = others) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, byte, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, &to, made.Value.System, code, lent?.Length ?? 0, (byte)(tests ? 1 : 0));
+        var answers = new Answer[1];
+        nint all = 0;
+        Exception? wrong = null;
+        // Its walk may go 100 expressions deep, for a constant within a constant again, which needs more than the 1 MiB that Windows gives a thread. An
+        // executable gets what the linker says; here the walk has a thread of its own with what the linker allows for foreign code (Linker.ForeignStack).
+        var walk = new Thread(() => {
+            try {
+                fixed (byte* code = lent)
+                fixed (Shown* first = others)
+                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, byte, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (byte)(tests ? 1 : 0));
+            } catch (Exception e) { wrong = e; }
+        }, (int)X64.Linker.ForeignStack);
+        walk.Start();
+        walk.Join();
+        if (wrong is not null) throw new InvalidOperationException("The checker in Puck failed.", wrong);
+        var to = answers[0];
         pins.ForEach(p => p.Free());
         if (all == 0) throw new OutOfMemoryException("the system gives no memory to check a module");
         var why = Encoding.UTF8.GetString(to.Why.Of<byte>());

@@ -20,6 +20,7 @@ import Optionals
 import Pir
 import Places
 import Records
+import Repeats
 import Tables
 
 const nowhere: u32 = Pir.nowhere
@@ -91,6 +92,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
     counter = q.counter
   }
   if let known = &c.draft.about.items[counter] { known.counts = true }
+  Repeats.enter(&c, q.counter, 0)
   if q.end.gives == .value {
     c.learned.learn(&c.draft, counter, 1 - q.extra, q.end.value)
     // There is no turn unless the end lies past where it begins.

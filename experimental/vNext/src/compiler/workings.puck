@@ -22,7 +22,9 @@ import Interpreter
 import Kinds
 import Leads
 import Limbs
+import Listings
 import Lists
+import Memory
 import Pir
 import PirText
 import Reasons
@@ -190,30 +192,31 @@ export positional fn wrote(c: &Checking.Checking, w: &Work, at: u32) {
 
 // ---- One constant
 
-/// A constant that is worked out: where its value stands, the type of that or of each element, and how many there are.
+/// A constant that is worked out. Each of its [cells] takes a function for all turns of the loops around it, or one for
+/// each if nothing is proved for all of them together.
 export struct Job {
-  value: u32
-  type: Checking.Said
-  count: u32
-  /// How many functions it takes: one for all turns of a `for`, or one for each element.
-  parts: u32
-  each: u32            // The `for`, or [nowhere].
-  first: u32           // The number of its first turn.
+  value: u32           /// Where its value stands.
+  cells: Listings.Listing
+  type: Checking.Said  /// The type of that, or of each element.
+  row: u32             /// The type of a row, if it is a table of tables.
+  count: u32           /// How many elements there are in all.
   is_table: bool
-  is_value: bool       // Whether the part that was opened last is an expression, and no code of a block.
-  lanes: u32           // How many numbers of PIR a value is.
-  made: &[u128]        // These of all values.
+  lanes: u32           /// How many numbers of PIR a value is.
+  made: &[u128]        /// These of all values.
+  cell: u32            /// The one that is next, and the turn if each has a function.
+  turn: u32
+  is_apart: bool
+  is_value: bool       /// Whether the function that was opened last is an expression, and no code of a block.
+  can_run: bool        /// Whether code that runs here can give such a value.
 }
 
-/// Begins to work out the constant [at], which takes [Job.parts] functions.
-export positional fn plan(c: &Checking.Checking, w: &Work, at: u32, to: &Job) {
+/// Begins to work out the constant [at].
+export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
   let it = c.constants.get(at) else { return }
   let says = c.count(it.node) > 1
   let value = c.part(it.node, if says then 1 else 0)
   to.value = value
-  to.each = nowhere
   to.count = 1
-  to.parts = 1
   to.is_table = Expressions.is_table(&c, it.node)
   if not says {
     if to.is_table {
@@ -227,45 +230,42 @@ export positional fn plan(c: &Checking.Checking, w: &Work, at: u32, to: &Job) {
       return
     }
     to.type = Records.said(&c, c.plain(is.kind))
+    c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
   } else {
     let type = c.part(it.node, 0)
-    to.type = Expressions.said(&c, if to.is_table then c.part(type, 0) else type)
     if to.is_table {
-      if c.kind(value) != .List or c.count(value) == 0 { c.stop(.worked_out_constants, value) }
-      to.count = c.count(value)
+      let of = Listings.element(&c, type)
+      if not c.goes_on() { return }
       let first = c.first(value)
-      if c.kind(first) == .For {
-        to.each = first
-        let low = bound_of(&c, c.part(first, 0))
-        let high = bound_of(&c, c.part(first, 1))
-        let extra: u32 in 0..=1 = if c.tree.tokens.text(c.tree.node(c.part(first, 0)).end) == "..=" then 1 else 0
-        to.first = u32(low)
-        to.count = sat(sat(high - low) + extra)
-        if c.count(first) != 3 { c.stop(.list, first) }
-      } else {
-        to.parts = to.count
-      }
-      let wants = if c.kind(type) == .ArrayType then bound_of(&c, c.part(type, 1)) else to.count
-      if wants != to.count or to.count == 0 or to.count > Tables.most {
-        c.stop(.as_many_elements_as_the_table_has, value)
-      }
-      if c.goes_on() and not Tables.can_be(&c, to.type.type) {
-        let is_array = c.row(to.type.type).is.form == .array
-        c.stop(if is_array then .tables_of_tables else .elements_that_a_constant_can_hold, it.node)
-      }
+      let is_said = c.kind(type) == .ArrayType
+      // Without a number of its own the table has as many elements as the list, or as its loop has turns.
+      let count = if is_said then Listings.number(&c, c.part(type, 1))
+          else if c.kind(first) == .For then Listings.turns(&c, first)
+          else c.count(value)
+      let cells = Records.cells(&c, of)
+      if cells.of != of { to.row = of }
+      to.type = Records.said(&c, cells.of)
+      let all = u64(count) * cells.count
+      if c.kind(value) != .List or first == nowhere { c.stop(.worked_out_constants, value) }
+      if all == 0 or all > Tables.most { c.stop(.as_many_elements_as_the_table_has, value) }
+      if c.goes_on() and not Tables.can_be(&c, cells.of) { c.stop(.elements_that_a_constant_can_hold, it.node) }
+      if not c.goes_on() { return }
+      to.count = sat(u32(all))
+      Listings.read(&c, &to.cells, value, of, count, 0, 0)
+    } else {
+      to.type = Expressions.said(&c, type)
+      c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
     }
   }
   if not c.goes_on() { return }
   let all = Records.leaves(&c, to.type.type)
+  to.can_run = true
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
     wrap(to.lanes += Records.width(one))
-    if not one.kind.is_integer() and not one.kind.is_fixed() and one.kind != .bool {
-      c.stop(.worked_out_constants, value)
-    }
+    if not one.kind.is_integer() and not one.kind.is_fixed() and one.kind != .bool { to.can_run = false }
   }
-  if w.is_barred { c.stop(.constant_without_addresses, value) }
-  if c.goes_on() { to.made = c.kept.zeros(u64(to.count) * to.lanes) }
+  to.made = c.kept.zeros(u64(to.count) * to.lanes)
 }
 
 // The type of an untyped worked-out constant expression, inferred from its calls or operands.
@@ -285,39 +285,98 @@ positional fn nested_inferred(c: &Checking.Checking, node: u32) -> u32 depth Che
   return 0
 }
 
-// The number that [node] says, of the type `u32`.
-positional fn bound_of(c: &Checking.Checking, node: u32) -> u32 {
-  let found = Expressions.fitted(&c, node, Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32)))
-  if found.gives != .number { c.stop(.worked_out_constants, node) }
-  return sat(u32(found.range.low))
+// How many turns all loops around the cell of [job] have together, from the one with the number [turn] - 1 on.
+positional fn turns_of(job: &Job, turn: u32) -> u32 {
+  var all: u32 = 1
+  var at = turn
+  while at != 0 bound nowhere {
+    let one = job.cells.turns.get(wrap(at - 1)) else { break }
+    all = sat(all * one.count)
+    at = one.outer
+  }
+  return all
 }
 
-/// Puts a function for the part [nth] of [job] behind all others, unless its value is known without one. Then it
+// Which element the turn [nth] of all loops around [cell] makes first. The innermost loop has the next turn first.
+positional fn place(job: &Job, cell: Listings.Cell, nth: u32) -> u32 {
+  var to = cell.at
+  var left = nth
+  var at = cell.turn
+  while at != 0 bound nowhere {
+    let one = job.cells.turns.get(wrap(at - 1)) else { break }
+    let count = max(one.count, 1)
+    to = sat(to + sat(left % count * one.stride))
+    left /= count
+    at = one.outer
+  }
+  return to
+}
+
+// Goes on with what is next once the function of [job], or what needs none, has given its values.
+positional fn step(job: &Job) {
+  let cell = job.cells.cells.get(job.cell) else { return }
+  if job.is_apart and sat(job.turn + 1) < turns_of(&job, cell.turn) {
+    wrap(job.turn += 1)
+    return
+  }
+  wrap(job.cell += 1)
+  job.turn = 0
+  job.is_apart = false
+}
+
+/// Whether something of [job] is still to be done.
+export positional fn goes_on(c: &Checking.Checking, job: &Job) -> bool {
+  return c.goes_on() and job.cell < job.cells.cells.count
+}
+
+/// Puts a function for what comes next in [job] behind all others, unless its value is known without one. Then it
 /// returns `false`.
-export positional fn open(c: &Checking.Checking, job: &Job, nth: u32) -> bool {
-  var node = job.value
+export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
+  let cell = job.cells.cells.get(job.cell) else { return false }
+  var node = cell.node
+  if job.is_table and c.kind(node) == .Text and job.type.type == c.plain(.u8) {
+    let text = Listings.text(&c, node)
+    for nth in 0..turns_of(&job, cell.turn) {
+      let from = place(&job, cell, nth)
+      for k in 0..length(text) { job.made[u64(from) + k] = text[k] else { return false } }
+    }
+    step(&job)
+    return false
+  }
   var params = Pir.Span(at = c.params.count)
-  if job.each != nowhere {
-    node = c.part(job.each, 2)
-    let turns = i256(job.first) + nth
-    let last = if job.parts == 1 then i256(job.first) + sat(i256(job.count) - 1) else turns
-    let limits = Bounds.Range(low = turns, high = last)
-    let own = Types.Type(form = .plain, kind = .u32, lanes = 1, low = c.limit(limits.low), high = c.limit(limits.high))
-    let type = Checking.Said(type = c.entered(own), kind = .u32, limits = limits)
-    c.kept.push(&c.params, Checking.Param(name = c.name(c.word(job.each, 1)), type = type))
-    params.count = 1
-  } else if job.is_table {
-    node = c.part(job.value, nth)
+  if job.is_table and cell.turn == 0 {
     let found = Expressions.fitted(&c, node, job.type)
-    if c.goes_on() and Tables.put(&c, job.made, nth, job.type.type, found) { return false }
+    if c.goes_on() and Tables.put(&c, job.made, cell.at, job.type.type, found) {
+      step(&job)
+      return false
+    }
     if c.is_unproved() { return false }
     c.why = .none
   }
+  if not job.can_run { c.stop(.worked_out_constants, job.value) }
+  if w.is_barred { c.stop(.constant_without_addresses, job.value) }
+  if not c.goes_on() { return false }
+  var left = job.turn
+  var turn = cell.turn
+  while turn != 0 bound nowhere {
+    let one = job.cells.turns.get(wrap(turn - 1)) else { break }
+    let count = max(one.count, 1)
+    let nth = i256(one.first) + left % count
+    left /= count
+    let last = if job.is_apart then nth else i256(one.first) + (count - 1)
+    let limits = Bounds.Range(low = if job.is_apart then nth else one.first, high = last)
+    let own = Types.Type(form = .plain, kind = .u32, lanes = 1, low = c.limit(limits.low), high = c.limit(limits.high))
+    let type = Checking.Said(type = c.entered(own), kind = .u32, limits = limits)
+    c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one.node, 1)), type = type))
+    wrap(params.count += 1)
+    turn = one.outer
+  }
   // A block is code as in any function. An expression alone in that of a `for` is the value itself.
   job.is_value = c.kind(node) != .Block
-  if c.kind(node) == .Block and c.count(node) == 1 and c.kind(c.first(node)) == .Value {
-    node = c.part(c.first(node), 0)
-    if job.each != nowhere { job.is_value = true }
+  let alone = if job.is_value then nowhere else Listings.value(&c, node)
+  if alone != nowhere {
+    node = alone
+    if cell.turn != 0 { job.is_value = true }
   }
   let own = Checking.Function(
     name = c.name("'value"),
@@ -331,13 +390,15 @@ export positional fn open(c: &Checking.Checking, job: &Job, nth: u32) -> bool {
   return true
 }
 
-/// Runs the function [entry] for the part [nth] of [job].
-export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32, entry: u32) {
+/// Runs the function [entry] that [open] put there.
+export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, entry: u32) {
+  let cell = job.cells.cells.get(job.cell) else { return }
+  let all = turns_of(&job, cell.turn)
   if not c.goes_on() {
     // Where nothing is proved for all turns together, it may be for each.
-    if job.each != nowhere and job.parts == 1 and job.count > 1 and c.is_unproved() {
+    if not job.is_apart and all > 1 and c.is_unproved() {
       c.why = .none
-      job.parts = job.count
+      job.is_apart = true
     }
     return
   }
@@ -348,19 +409,13 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32, e
   r.memory = []
   r.given = Pir.Span()
   if not Interpreter.open(r = &r, from = &from) { c.no_room() }
-  let turns = if job.each != nowhere and job.parts == 1 then job.count else 1
-  for turn in 0..turns {
+  let begin = if job.is_apart then job.turn else 0
+  for nth in begin..max(begin, if job.is_apart then sat(begin + 1) else all) {
     if not c.goes_on() { return }
-    let place = u64(nth) + turn
     r.left = patience
-    if job.each != nowhere {
-      let to = r.arguments(1, &from) else {
-        c.no_room()
-        return
-      }
-      to[0] = u128(job.first) + place else { return }
-    } else {
-      let _ = r.arguments(0, &from)
+    if not hand(&job, cell, nth, &r, &from) {
+      c.no_room()
+      return
     }
     var stop = r.enter(entry, &from)
     if stop == .none { stop = r.go(&from) }
@@ -369,8 +424,32 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32, e
       c.stop(told(stop, w.why), job.value)
       return
     }
-    for k in 0..length(gives) { job.made[place * job.lanes + k] = gives[k] else { return } }
+    let to = u64(place(&job, cell, nth)) * job.lanes
+    for k in 0..length(gives) { job.made[to + k] = gives[k] else { return } }
   }
+  step(&job)
+}
+
+// Has the next call find the numbers of the loops around [cell] in the turn [nth] of all of them. Returns `false` if
+// there is no room.
+positional fn hand(job: &Job, cell: Listings.Cell, nth: u32, r: &Interpreter.Run, from: &Memory.Source) -> bool {
+  var count: u32 = 0
+  var at = cell.turn
+  while at != 0 bound nowhere {
+    wrap(count += 1)
+    let one = job.cells.turns.get(wrap(at - 1)) else { break }
+    at = one.outer
+  }
+  let to = r.arguments(count, &from) else { return false }
+  var left = nth
+  at = cell.turn
+  for k in 0..length(to) {
+    let one = job.cells.turns.get(wrap(at - 1)) else { break }
+    to[k] = u128(one.first) + left % max(one.count, 1)
+    left /= max(one.count, 1)
+    at = one.outer
+  }
+  return true
 }
 
 // Whether the function [entry] reaches memory by itself, which a value has none of. It can hand a table or a
@@ -396,9 +475,11 @@ export positional fn close(c: &Checking.Checking, job: &Job, at: u32) {
   if not c.goes_on() { return }
   if job.is_table {
     let table = Tables.add(&c, row.name, job.type.type, job.count, job.made, "")
+    Tables.in_rows(&c, table, job.row)
     Tables.lay(&c, wrap(table - 1))
     row.table = table
-    row.type = Tables.type_of(&c, job.type.type, job.count)
+    let of = if job.row == 0 then job.type.type else job.row
+    row.type = Tables.type_of(&c, of, Tables.length_of(&c, table))
   } else {
     let bytes: &[u8] = c.kept.zeros(16 * length(job.made))
     for k in 0..length(job.made) { if let to = &bytes[16 * k..16 * k + 16] { store(u128, to, job.made[k] else 0) } }
