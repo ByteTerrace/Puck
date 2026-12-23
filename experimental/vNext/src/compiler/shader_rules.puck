@@ -6,6 +6,7 @@ import Memory
 import Pir
 import Spirv
 import Texts
+import Views
 
 // What is known of the value of an id.
 flags Known: u16 {
@@ -195,12 +196,14 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
 }
 
 // The head of a shader, a number of 32 bits, and the constants 5, 0 and 40 with the ids 2 to 4.
-const tried = [0x07230203, 0x10600, 0, 8, 0, 0x40015, 1, 32, 0, 0x4002B, 1, 2, 5, 0x4002B, 1, 3, 0, 0x4002B, 1, 4, 40]
+const tried: [u32] = [
+  0x07230203, 0x10600, 0, 8, 0, 0x40015, 1, 32, 0, 0x4002B, 1, 2, 5, 0x4002B, 1, 3, 0, 0x4002B, 1, 4, 40
+]
 
 // Whether these with an instruction behind them, which begins with [head] and works on [a] and [b], keep the rules.
 positional fn would_keep(head: u32, a: u32, b: u32) -> bool {
   let words = stack([u32; 26])
-  for i in 0..length(tried) { words[i] = tried[i] }
+  Views.copy_items(to = words, from = tried)
   words[21] = head
   words[22] = 1
   words[23] = 5
