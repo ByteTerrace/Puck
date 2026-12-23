@@ -1,5 +1,9 @@
 module Board
 const names: [[u8; 3]] = ["CAT", "DOG"]
+const keys: [u32] = [1, 3, 5]
 pass ink: compute(6) {
   kernel(i: element_index) -> u32 { shown(names[i / 3][i % 3]) }
+}
+pass key: compute(3) {
+  kernel(i: element_index) -> u32 { keys[min(i, length(keys) - 1)] }
 }

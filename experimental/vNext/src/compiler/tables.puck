@@ -443,7 +443,9 @@ export positional fn bytes(c: &Checking.Checking, table: u32) -> [u8] {
 export positional fn size(c: &Checking.Checking, table: u32) -> Checking.Found {
   let width = across(&c, table)
   if width != 0 { return c.number(.none, count(&c, table) / width, c.draft.here()) }
-  if is_number(&c, (c.tables.get(wrap(table - 1)) else Checking.Table()).of) { reaches(&c) }
+  // In a shader the table is a tree of constants. Its length needs no address.
+  let own = c.functions.get(c.function) else { return c.number(.none, count(&c, table), c.draft.here()) }
+  if own.stage == .none and is_number(&c, (c.tables.get(wrap(table - 1)) else Checking.Table()).of) { reaches(&c) }
   return c.number(.none, count(&c, table), c.draft.here())
 }
 

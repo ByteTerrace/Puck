@@ -3654,9 +3654,11 @@ positional fn snapshot(
       let width = Tables.across(&c, table)
       if width != 0 {
         let row = shader_index(&c, c.part(near, 1), Tables.count(&c, table) / width)
+        if not c.goes_on() { return Checking.Found() }
+        let start = Snapshots.start_of(&c, row, width)
         let col = shader_index(&c, c.part(node, 1), width)
         if not c.goes_on() { return Checking.Found() }
-        let index = Snapshots.cell(&c, row, col, width)
+        let index = Snapshots.cell(&c, start, col)
         return Snapshots.element(&c, table, index, when, node)
       }
     }
