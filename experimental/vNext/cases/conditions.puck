@@ -1,0 +1,21 @@
+// The condition of a `while` runs in each turn. It reads what it changed in the turn before.
+module Conditions
+struct Place { i: u32 = 0 }
+
+fn put(to: &Place) -> bool {
+  to.i = 9
+  return true
+}
+
+fn turns(p: &Place) -> u32 {
+  var turns: u32 = 0
+  if p.i == 0 {
+    while p.i == 0 and put(to = &p) bound 3 { wrap(turns += 1) }
+  }
+  return turns
+}
+
+example {
+  let p = stack(Place)
+  turns(p = &p) == 1
+}

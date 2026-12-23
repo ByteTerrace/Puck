@@ -1,0 +1,13 @@
+// The condition of a `while` runs again in each turn, and can change what it reads.
+module Again
+struct Place { i: u32 = 0 }
+fn put(to: &Place) -> bool {
+  to.i = 9
+  return true
+}
+fn go(p: &Place, v: &[u8; 4]) {
+  if p.i < 4 {
+    // says R011 placeholder
+    while v[p.i] == 0 and put(to = &p) bound 9 { }
+  }
+}

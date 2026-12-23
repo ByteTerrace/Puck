@@ -65,16 +65,26 @@ export positional fn given(c: &Checking.Checking, node: u32) -> u32 {
   return if what.means == .local and c.row(type).is.form == .behaviour then type else 0
 }
 
-/// The struct behind the reference [type], or [type] itself if it is none.
+/// The state that the owner [type] leads to, or 0 if its module does not show it.
+export positional fn state_of(c: &Checking.Checking, type: u32) -> u32 {
+  let what = c.meaning(Imports.under(&c, c.text(c.row(type).is.name), "State"))
+  return if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
+}
+
+/// Whether [type] is that of an input that is the state of another module.
+export positional fn is_owner(c: &Checking.Checking, type: u32) -> bool { return c.row(type).is.form == .owner }
+
+/// The struct behind the reference or the owner [type], or [type] itself if it is neither.
 export positional fn led(c: &Checking.Checking, type: u32) -> u32 {
   let is = c.row(type).is
+  if is.form == .owner { return state_of(&c, type) }
   return if is.form == .reference then is.of else type
 }
 
 /// Whether [type] is one whose module may have functions for it.
 export positional fn leads(c: &Checking.Checking, type: u32) -> bool {
   let form = c.row(led(&c, type)).is.form
-  return form == .record or form == .choice
+  return form == .record or form == .choice or is_owner(&c, type)
 }
 
 /// What the call [node] calls. For `x.f(...)` that is the `f` of the module that declares the type of `x`.
@@ -84,12 +94,14 @@ export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meanin
   if c.kind(callee) != .Select { return Checking.Meaning() }
   let what = c.meant(callee)
   if what.means != .nothing { return what }
-  let type = led(&c, before(&c, c.part(callee, 0)))
+  let own = before(&c, c.part(callee, 0))
+  let type = if is_owner(&c, own) then own else led(&c, own)
   return if leads(&c, type) then of(&c, type, Records.selected(&c, callee)) else Checking.Meaning()
 }
 
-/// The function [name] of the module that declares [type].
+/// The function [name] of the module that declares [type], or whose state it is.
 export positional fn of(c: &Checking.Checking, type: u32, name: [u8]) -> Checking.Meaning {
-  let home = c.text(c.row(type).is.home)
+  let is = c.row(type).is
+  let home = c.text(if is.form == .owner then is.name else is.home)
   return c.called(if home == "" then c.name(name) else Imports.under(&c, home, name))
 }
