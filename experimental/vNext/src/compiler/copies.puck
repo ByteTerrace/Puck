@@ -28,7 +28,7 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   let is_array = row.is.form == .array
   let held = c.row(if is_array then Records.cells(&c, to.type).of else to.type)
   // An address may go nowhere without that somebody follows it.
-  // An array of rows is contiguous too. The element type and outer length must both agree in [array].
+  // An array of rows is contiguous too. The element type and outer length must both agree in `array`.
   let is_followed = held.is.form == .plain
       or held.is.form == .choice
       or held.is.form == .record
