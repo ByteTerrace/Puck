@@ -1,0 +1,36 @@
+// Values that a struct, an enum or an optional one holds. Each module is a program of its own, and has to be refused.
+module Holders1
+fn first(v: [u32]) -> u32? { if length(v) == 0 { return none } return v[0] }
+// says T032
+export fn f(v: [u32]) -> u32 { let c = first(v = v) return c }
+module Holders2
+fn first(v: [u32]) -> u32? { return none }
+// says T032
+fn f(v: [u32]) -> u32 { return first(v = v) }
+module Holders3
+// says R011
+fn f(v: [u32]) -> u32 { let c = v[0] return c }
+module Holders4
+fn first(v: [u32]) -> u32? { return none }
+// says T032
+fn f(v: [u32]) { first(v = v) }
+module Holders5
+struct Arr { a: [u8; 4] }
+// says T032
+fn f(a: Arr?) { }
+module Holders6
+struct Arr { a: [u8; 4] }
+// says T011
+fn f() -> [u8; 4]? { return none }
+module Holders7
+struct Arr { a: [u8; 4] }
+// says T011, T011
+fn f() -> Arr { return Arr() }
+module Holders8
+struct Arr { a: [u8; 4] }
+// says T011
+fn f() -> [u8; 4] { return stack([u8; 4]) }
+module Holders9
+struct Arr { a: [u8; 4] }
+// says T032
+struct Two { b: Arr? }

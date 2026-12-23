@@ -1,0 +1,16 @@
+// Functions of other code, and those that it calls. Each module is a program of its own, and has to be refused.
+raw module Foreigners1
+// says E009
+foreign win64 { }
+raw module Foreigners2
+// says E009
+foreign sysv { }
+raw module Foreigners3
+// says N005
+foreign puck "os" { fn f() }
+raw module Foreigners4
+// says N005
+foreign win32 { fn f() }
+module Foreigners5
+// says E012
+foreign c "os" { }

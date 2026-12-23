@@ -1,0 +1,38 @@
+// `any`, `all`, `count`, `find` and their kin. Each module is a program of its own, and has to be refused.
+module Queries1
+// says E002
+const n: u32 = count(for i in 0..8 where i > 3)
+fn f() -> u32 { return n }
+module Queries2
+// says E002
+const n: u32 = sum(for i in 0..8 { i })
+fn f() -> u32 { return n }
+module Queries3
+// says E002
+const n: u32 = if any(for i in 0..8 { i > 3 }) then 1 else 2
+fn f() -> u32 { return n }
+module Queries4
+// says E002
+const n: u32 = max(for i in 0..8 { i })
+fn f() -> u32 { return n }
+module Queries5
+// says E002
+const n: u32 = 1 + count(for i in 0..8 where i > 3)
+fn f() -> u32 { return n }
+module Queries6
+// says E002
+const n: [u32; 2] = [count(for i in 0..8 where i > 3), 1]
+fn f() -> u32 { return n[0] }
+module Queries7
+const t: [u32] = [1, 2, 3]
+// says E002
+const n: bool = any(for x in t { x > 2 })
+fn f() -> bool { return n }
+module Queries8
+// says E002
+struct S { a: u32 = count(for i in 0..8 where i > 3) }
+// says T021
+fn f() -> S { return S() }
+module Queries9
+// says E002
+state { a: u32 = count(for i in 0..8 where i > 3) }
