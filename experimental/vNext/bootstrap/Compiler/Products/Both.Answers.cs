@@ -4,6 +4,13 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 static partial class Both {
+    const string ListName = "sources.txt";
+
+    // Files with the same module name in two cases are different programs. A standard module, including
+    // its tests, can be shared. Paths in the list are relative to the checkout or to the comparison folder.
+    static string FileOf(string home, Source s) => s.File is null ? s.Path : Path.GetRelativePath(home, s.File).Replace('\\', '/');
+    static string ProgramOf(string home, Source[] sources) => Bodies.Hash(string.Join('\n', sources.Select(s => FileOf(home, s)).Order(StringComparer.Ordinal))).ToString();
+
     /// <summary>The bodies before the first pass. Checking the tests can add versions that no ordinary call needs.</summary>
     internal sealed record Original(Module Main, Module? Tests, ModuleSymbol Signatures) {
         public Module All => Tests ?? Main;
@@ -32,6 +39,7 @@ static partial class Both {
     /// <summary>The only questions about the reference checker. Each standalone file has its own module namespace.</summary>
     internal abstract class Answers {
         public virtual string? Folder => null;
+        public virtual void BeforeGrowth(IReadOnlyList<string> asked) { }
         public virtual void Share(Source[][] programs) { }
         public abstract Reference Check(Source[] sources, Source? alone = null);
     }

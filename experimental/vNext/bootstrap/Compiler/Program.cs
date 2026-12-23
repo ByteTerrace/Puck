@@ -443,6 +443,7 @@ public static class Program {
                 Console.Error.WriteLine("puckc: this processor does not run the code for the upper target (Zen 4). Leave out --upper to run the checker's code for Zen 2.");
                 return 1;
             }
+            reference.BeforeGrowth(paths);
             // The checker as its source is now, so that nobody makes a seed to see what a change does.
             var trial = Path.GetTempFileName();
             try {

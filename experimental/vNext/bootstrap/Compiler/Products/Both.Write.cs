@@ -6,12 +6,6 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 static partial class Both {
-    const string ListName = "sources.txt";
-
-    // Files with the same module name in two cases are different programs. A standard module, including
-    // its tests, can be shared. Paths in the list are relative to the checkout or to the comparison folder.
-    static string FileOf(string home, Source s) => s.File is null ? s.Path : Path.GetRelativePath(home, s.File).Replace('\\', '/');
-    static string ProgramOf(string home, Source[] sources) => Bodies.Hash(string.Join('\n', sources.Select(s => FileOf(home, s)).Order(StringComparer.Ordinal))).ToString();
 
     internal static bool Write(string home, string folder, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var reference = new Current(shelf);
@@ -45,7 +39,7 @@ static partial class Both {
                     Put(stem + ".product", Records.Of(m));
                     return true;
                 })).Value;
-                if (result.Errors.Length != 0) continue;
+                if (alone is not null && result.Errors.Length != 0) continue;
                 _ = saved.GetOrAdd(stem + ".pir", _ => new(() => {
                     var original = result.Of(m.Name);
                     void Code(string file, Module pir) {
@@ -91,7 +85,7 @@ static partial class Both {
     }
 
     static ModuleInterface Signatures(ModuleSymbol m) => new(m.Name, [], m.Functions.Select(f =>
-        new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => p.Type).ToArray(), f.Result, f.Effect) {
+        new InterfaceExport(f.Name, f.Any.Count > 0 ? Signature.Of([], []) : Checker.SignatureOf(f.Parameters.Select(p => p.Type), f.Result), f.Parameters.Select(p => p.Type).ToArray(), f.Result, f.Effect) {
             Names = f.Parameters.Select(p => p.Name).ToArray(), Facts = f.Facts
         }).ToArray(), [], [], m.Raw);
 }

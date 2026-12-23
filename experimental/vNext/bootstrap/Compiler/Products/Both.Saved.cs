@@ -33,9 +33,34 @@ static partial class Both {
         }
 
         readonly ILookup<string, string[]> lines = File.ReadLines(Path.Combine(folder, ListName)).Where(s => s.Length > 0)
-            .Select(s => s.Split('\t')).ToLookup(row => row[0], StringComparer.Ordinal);
+            .Select(Row).ToLookup(row => row[0], StringComparer.Ordinal);
         readonly ConcurrentDictionary<string, ModuleProduct> products = new(StringComparer.Ordinal);
         readonly ConcurrentDictionary<string, Lazy<Original>> code = new(StringComparer.Ordinal);
+
+        static string[] Row(string text) {
+            var row = text.Split('\t');
+            if (row.Length >= 2 && row.Length == (row[1] switch {
+                "source" or "module" or "code" or "world" => 4,
+                "object" or "report" => 3, "function" => 5, "interface" => 6, "error" => 9, _ => 0,
+            })) return row;
+            throw new IOException($"Invalid entry in {ListName}. Write the comparison again.");
+        }
+
+        // If the checker itself has changed, say so before trying to compile it. Verify the full set of imports
+        // again with the actual sources of each program in the child process.
+        public override void BeforeGrowth(IReadOnlyList<string> asked) {
+            var paths = Paths(home, asked);
+            if (paths.Length == 0 && Named(asked).Count == 0)
+                paths = [Path.Combine(home, "src", "compiler"), Path.Combine(home, "src", "std")];
+            var expected = lines.SelectMany(group => group).Where(r => r[1] == "source").ToLookup(r => r[3], r => r[2], StringComparer.Ordinal);
+            foreach (var file in Files.Given(paths)) {
+                var source = Files.Read(home, file);
+                var name = FileOf(home, source);
+                if (expected.Contains(name) && !expected[name].Contains(Bodies.Hash(source.Text).ToString())) throw Changed(name);
+            }
+        }
+
+        IOException Changed(string name) => new($"The source digest of {name} differs from {folder}. Write the comparison again for these sources.");
 
         string FileAt(string file) => Path.GetFileName(file) == file && file.Length > 0 ? Path.Combine(folder, file)
             : throw new IOException($"Invalid file name in {ListName}.");
@@ -52,7 +77,7 @@ static partial class Both {
             if (rows.Length == 0) throw new IOException($"No comparison for these sources in {folder}, including {input.Keys.First()}.");
             foreach (var row in rows.Where(r => r[1] == "source")) {
                 if (!input.Remove(row[3], out var s) || Bodies.Hash(s.Text).ToString() != row[2])
-                    throw new IOException($"The source digest of {row[3]} differs from {folder}. Write the comparison again for these sources.");
+                    throw Changed(row[3]);
             }
             if (input.Count > 0) throw new IOException($"No digest for {input.Keys.First()} in {folder}.");
             return rows;
@@ -101,7 +126,7 @@ static partial class Both {
             foreach (var (f, position) in face.Exports.Zip(positions)) {
                 var node = syntax.Nodes.FirstOrDefault(n => n.Span.Start == int.Parse(position[2]), syntax);
                 var function = new FunctionSymbol(f.Name, node) {
-                    Result = f.Result, Facts = f.Facts,
+                    Result = f.Result, Facts = f.Facts, Effect = f.Effect,
                     Test = position[4] == "0" ? null : (position[3], int.Parse(position[4]))
                 };
                 for (var i = 0; i < f.Parameters.Count; i++)
