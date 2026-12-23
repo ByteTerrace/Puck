@@ -251,6 +251,8 @@ export positional fn element(
   part: Records.Member,
 ) -> Checking.Found {
   let own = c.tables.get(wrap(table - 1)) else { return Checking.Found() }
+  // Shader vectors keep one number per lane, and have no columns in CPU memory.
+  if c.row(own.of).is.lanes > 1 { c.stop(.vector_table, 0) return Checking.Found() }
   if c.function != nowhere {
     c.outside("a table")
     lay(&c, wrap(table - 1))
@@ -331,6 +333,7 @@ positional fn reaches(c: &Checking.Checking) {
 /// The address of the first element of the table with the number [table] - 1, whose elements are single numbers.
 export positional fn first(c: &Checking.Checking, table: u32) -> Checking.Found {
   let own = c.tables.get(wrap(table - 1)) else { return Checking.Found() }
+  if c.row(own.of).is.lanes > 1 { c.stop(.vector_table, 0) return Checking.Found() }
   if not is_number(&c, own.of) { c.stop(.table_of_single_numbers, 0) }
   if c.function == nowhere { c.stop(.worked_out_constants, 0) }
   if not c.goes_on() { return Checking.Found() }

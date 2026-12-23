@@ -1,0 +1,4 @@
+module Paint
+const shade: i32 = 1
+// says E001 placeholder
+fn read() -> i32 { return shown(shade) }

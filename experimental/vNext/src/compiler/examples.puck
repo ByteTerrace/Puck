@@ -50,8 +50,9 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
   }
 }
 
-// The name of the function or constant [node], or nothing.
+// The name of the function or constant [node], or of the `tick` or `begin` that it is, or nothing.
 positional fn named(c: &Checking.Checking, node: u32) -> [u8] {
+  if c.kind(node) == .Tick or c.kind(node) == .Begin { return c.word(node, 0) }
   if c.kind(node) != .Function and c.kind(node) != .Constant { return "" }
   let from: u32 = if c.word(node, 0) == "export" then 1 else 0
   return c.word(node, from + (if c.word(node, from) == "positional" then 2 else 1))
@@ -63,10 +64,11 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
     return
   }
   let kind = c.kind(own.node)
-  if kind == .Tick or kind == .Begin or kind == .Script { c.stop(.worlds, node) }
-  if kind != .Function and kind != .Constant { c.stop(.function_or_constant_before_its_tests, node) }
+  if kind == .Script { c.stop(.worlds, node) }
+  let is_played = kind == .Tick or kind == .Begin
+  if kind != .Function and kind != .Constant and not is_played { c.stop(.function_or_constant_before_its_tests, node) }
   if not c.goes_on() { return }
-  let what = c.called(own.name)
+  let what = if is_played then Checking.Meaning() else c.called(own.name)
   let word = c.word(node, 0)
   if word == "workload" {
     workload(&c, &own, node, what)

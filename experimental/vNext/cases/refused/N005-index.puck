@@ -1,0 +1,7 @@
+module Paint
+pass paint: graphics(screen) {
+  // says N005 placeholder
+  vertex(i: element_index) -> (position, ink: float32x3) { ((0, 0, 0, 1), (1, 1, 1)) }
+  fragment(ink: float32x3) -> color0 { (1, 1, 1, 1) }
+  draw 3
+}

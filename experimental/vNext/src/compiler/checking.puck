@@ -316,6 +316,23 @@ export struct Block {
 /// A function that a block of the function [of] became.
 export struct Made { of: u32 row: Pir.Function }
 
+/// The settings shared by both stages. The clear colour is a run of four constant lanes.
+export struct Graphics {
+  node: u32
+  vertices: u32 = 1
+  instances: u32 = 1
+  clear: u32 = 0
+  depth: bool = false
+  blend: Blend = .none
+  push: u32 = 0
+}
+
+export enum Blend: u8 { none = 0 over = 1 add = 2 }
+
+/// What the body of a function does that no source writes ([Afresh]): it has a state start over, or begin in zeroed
+/// room.
+export enum Makes: u8 { nothing = 0 again = 1 kept = 2 }
+
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
@@ -330,6 +347,9 @@ export struct Function {
   is_said: bool = false    /// Whether [params] and [gives] are known,
   is_unsaid: bool = false  /// or something stopped the checker there.
   effect: Pir.Effect = .pure
+  stage: Pir.Stage = .none
+  needs_gpu: bool = false       /// A shader intrinsic occurs here or in a function this one calls.
+  of_pass: u32 = nowhere        /// In [Checking.graphics].
   inbound: Pir.Convention = .puck  /// How it is called. Only foreign code calls those of another language.
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
@@ -362,6 +382,7 @@ export struct Function {
   asks: u32 = 0                 /// the function by which an input with this record asks,
   answers: u32 = nowhere        /// or the one that worlds reach for this function.
   is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
+  makes: Makes = .nothing
 }
 
 /// What a [Test] is. A `workload` has two functions: one gets values ready, and calls the other one, a [copy] of the
@@ -377,6 +398,7 @@ export struct Test {
   opens: Pir.Span = Pir.Span()   /// The types that this leaves open.
   asks: Meaning = Meaning()      /// What `property(...)` stands for in an `example`.
   last: u32 = nowhere            /// The statement of a `workload` that makes the call.
+  begins: u32 = nowhere          /// The function that has the state of `stack(State)` begin.
   // While its code is written.
   block: u32 = nowhere           /// The block behind which it holds.
   report: u32 = nowhere          /// The address of its report, which [Reports] writes.
@@ -531,6 +553,7 @@ export struct Checking {
   now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
   structs: Lists.List(Struct)
   state: u32                     /// The type of the module's own state, or 0.
+  starts: Lists.List(u32)        /// What each field of it begins with, as [Types.Part.start].
   plays: bool                    /// Whether the function that is checked is `tick` or `begin`.
   /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
   played: u32
@@ -540,6 +563,7 @@ export struct Checking {
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
   functions: Lists.List(Function)
+  graphics: Lists.List(Graphics)
   severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
   versions: Lists.List(Version)
@@ -584,6 +608,7 @@ export struct Checking {
   test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
   result: u32                    /// The local for that, or [nowhere].
+  discarded: u32                 /// The flag a fragment sets to discard, or [nowhere].
   deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
   remains: u32                   /// and the address of how many there can still be.
   fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].
@@ -716,6 +741,9 @@ export positional fn symbol(c: &Checking, name: u32) -> u32 {
   }
   return found
 }
+
+/// Whether the function that is checked is a test.
+export positional fn is_test_run(c: &Checking) -> bool { return c.test.sort != .none }
 
 /// Whether the token [text] stands in [node].
 export positional fn has(c: &Checking, node: u32, text: [u8]) -> bool {

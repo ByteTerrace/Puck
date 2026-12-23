@@ -1,0 +1,3 @@
+module Paint
+// says E006 placeholder
+fn start() -> float32x2 { return corner(1) }

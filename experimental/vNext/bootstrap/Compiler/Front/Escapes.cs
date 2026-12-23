@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -104,7 +105,8 @@ sealed class Escapes {
     static int Levels(Ty type) => Seen(type).Select(v => v.Open ? 1 : 1 + Levels(v.View.Of)).DefaultIfEmpty(0).Max();
 
     /// <summary>The views in a value of type <paramref name="type"/>, and the values in it whose type is left open. Such a one may hold views.</summary>
-    static IEnumerable<(Shows View, bool Open)> Seen(Ty type) => type.IsOpen ? type.Views.Select(v => (v, false)).Concat(Left(type).Select(o => (new Shows(o, false, false), true))) : type.Views.Select(v => (v, false));
+    static (Shows View, bool Open)[] Seen(Ty type) => Facts.Of(type).Seen;
+    static IEnumerable<(Shows View, bool Open)> SeenIn(Ty type) => type.IsOpen ? type.Views.Select(v => (v, false)).Concat(Left(type).Select(o => (new Shows(o, false, false), true))) : type.Views.Select(v => (v, false));
 
     static IEnumerable<Ty> Left(Ty type) => type switch {
         Ty.Open => [type], Ty.Maybe m => Left(m.Of), Ty.Array a => Left(a.Element), Ty.Record r => r.Members.SelectMany(m => Left(m.Type)), Ty.Enum { Optional: true } e => Left(e.Some.Of!), _ => [],
@@ -214,7 +216,7 @@ sealed class Escapes {
         if (where.Out) changed |= room.Add(what);
     }
 
-    static bool Views(Ty type) => Seen(type).Any();
+    static bool Views(Ty type) => Seen(type).Length > 0;
 
     /// <summary>Checks every call in <paramref name="e"/>, each of which may store the views that its function keeps.</summary>
     void Calls(Expr e) {
@@ -274,12 +276,38 @@ sealed class Escapes {
 
     /// <summary>Whether code that is given a value of type <paramref name="type"/> can take memory with it: it holds an address, as a source does.</summary>
     static bool Takes(Invoke call) => call.Args.Any(a => Takes(a.Type));
-    static bool Takes(Ty type) => type == Ty.Ptr || type == Ty.Host || type.Views.Any(v => Takes(v.Of)) || type switch {
+    static bool Takes(Ty type) => Facts.Of(type).Takes;
+    static bool TakesIn(Ty type) => type == Ty.Ptr || type == Ty.Host || type.Views.Any(v => Takes(v.Of)) || type switch {
         Ty.Record r => r.Members.Any(m => m.Type is not Ty.View && Takes(m.Type)), Ty.Array a => Takes(a.Element), Ty.Maybe m => Takes(m.Of), _ => false,
     };
 
+    /// <summary>
+    /// What a type says of its views, worked out once. A struct such as that of a checker leads to hundreds of views, and a call is asked for each pair of them,
+    /// which took most of the time of checking <c>src/compiler</c>.
+    /// </summary>
+    sealed class Facts(Ty type) {
+        static readonly ConditionalWeakTable<Ty, Facts> all = [];
+        readonly Lazy<(Shows, bool)[]> seen = new(() => [.. SeenIn(type)]);
+        readonly Lazy<Ty[]> shown = new(() => [.. ShownIn(type)]);
+        readonly Lazy<bool> takes = new(() => TakesIn(type));
+        readonly Lazy<(Ty Type, bool InRow)[]> inside = new(() => [.. Inside(type).Distinct()]);
+        readonly ConditionalWeakTable<Ty, object> holds = [];
+
+        public static Facts Of(Ty type) => all.GetValue(type, static t => new(t));
+        public (Shows View, bool Open)[] Seen => seen.Value;
+        public Ty[] Shown => shown.Value;
+        public bool Takes => takes.Value;
+
+        /// <summary>Whether something like <paramref name="to"/> lies inside, and if not <paramref name="one"/>, in a row.</summary>
+        public bool Holds(Ty to, bool one) {
+            var (any, row) = ((bool, bool))holds.GetValue(to, t => (inside.Value.Any(at => Alike(at.Type, t)), inside.Value.Any(at => at.InRow && Alike(at.Type, t))));
+            return one ? any : row;
+        }
+    }
+
     /// <summary>The types that hold views and that the views in a value of type <paramref name="type"/> show, however deep.</summary>
-    static IEnumerable<Ty> Shown(Ty type) => type.Views.Where(v => Views(v.Of)).SelectMany(v => Shown(v.Of).Prepend(v.Of));
+    static Ty[] Shown(Ty type) => Facts.Of(type).Shown;
+    static IEnumerable<Ty> ShownIn(Ty type) => type.Views.Where(v => Views(v.Of)).SelectMany(v => Shown(v.Of).Prepend(v.Of));
 
     static IEnumerable<(Handed Of, int At)> Blocks(Invoke call) => call.Args.Select((a, i) => (a as Handed, i)).Where(x => x.Item1 is not null)!;
 
@@ -322,7 +350,7 @@ sealed class Escapes {
     /// Whether the view <paramref name="to"/> can be made from <paramref name="view"/>: a part of it, or an array inside what it shows. Its elements keep
     /// their type, since only an address can make others of them, and who takes one answers for how long it holds (<c>spec/lang.md §11</c>).
     /// </summary>
-    static bool Fits(Shows view, Shows to) => (!view.One || to.One) && Alike(view.Of, to.Of) || Inside(view.Of).Any(at => (to.One || at.InRow) && Alike(at.Type, to.Of));
+    static bool Fits(Shows view, Shows to) => (!view.One || to.One) && Alike(view.Of, to.Of) || Facts.Of(view.Of).Holds(to.Of, to.One);
 
     /// <summary>The types of what lies inside a value of type <paramref name="type"/>, however deep, and whether it lies there in a row, as a view shows it.</summary>
     static IEnumerable<(Ty Type, bool InRow)> Inside(Ty type) => (type switch {

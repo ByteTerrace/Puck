@@ -1,0 +1,7 @@
+module Paint
+pass paint: graphics(screen) {
+  // says E003 placeholder
+  vertex(i: vertex_index) -> (position, tint: bool) { ((corner(i), 0, 1), true) }
+  fragment -> color0 { (1, 0, 0, 1) }
+  draw 3
+}

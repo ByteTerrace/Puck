@@ -7,10 +7,12 @@
 /// stands where a walk from the last one down leaves it. Whatever no layout has is refused while the records are
 /// written, so that reading a descriptor checks as much.
 module LayoutWriter
+import Bits
 import Indexes
 import Lists
 import Hashes
 import Measures
+import Memory
 import Reader
 import Views
 
@@ -583,6 +585,46 @@ export fn write(rule: u32, count: u32, draft: [u8], image: [u8], room: &Room, ou
   s.finish(types, rule, image)
   room = s.room
   return if room.fault == .none then s.used else none
+}
+
+/// What [state] gives: the descriptor, or why there is none.
+export struct Written { text: [u8] = "" fault: Fault = .none }
+
+/// Writes the descriptor of a state to [to] as [write] does, in memory from [from].
+export positional fn state(to: &Written, count: u32, draft: [u8], image: [u8], from: &Memory.Source) {
+  let bytes = length(draft)
+  // Most images are short in runs. Of a longer one [write] says how much it takes.
+  var most = bytes + 1024
+  for _ in 0..2 {
+    to = Written(fault = .room)
+    let known = room([Known; count], &from) else { return }
+    let index = room([u32; count], &from) else { return }
+    let levels = room([Level; count], &from) else { return }
+    // An index is full at three quarters, and a key takes 3 bytes or more.
+    let slots = room([u64; Bits.ceil_power_of_two(x = u64(count) * 4 / 3 + 1)], &from) else { return }
+    let keys = room([u64; Bits.ceil_power_of_two(x = bytes * 4 / 9 + 1)], &from) else { return }
+    let uses = room([u32; bytes / 4], &from) else { return }
+    let out = room([u8; most], &from) else { return }
+    let desk = stack(Room(
+      known = known,
+      index = index,
+      levels = levels,
+      slots = slots,
+      keys = keys,
+      uses = uses,
+      fault = .none,
+      type = 0,
+    ))
+    let size = write(rule = 1, count = count, draft = draft, image = image, room = &desk, out = &out) else {
+      to.fault = desk.fault
+      return
+    }
+    if let text = out[0..size] {
+      to = Written(text = text)
+      return
+    }
+    most = size
+  }
 }
 
 /// Checks the descriptor [text] and puts its default value in [image], whose length is the size that the descriptor

@@ -1,0 +1,5 @@
+module Paint
+state {
+  // says E001 placeholder
+  tint: float32x3 = (1, 1, 1)
+}

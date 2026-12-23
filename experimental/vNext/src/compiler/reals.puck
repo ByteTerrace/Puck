@@ -60,13 +60,16 @@ export positional fn operate(
     c.stop(.operators_of_other_values, node)
     return a
   }
-  return Operators.work(&c, Operators.Made(op = op, range = Bounds.any, early = is_early), a, b)
+  // A division stays on the side that asks for it, even when both its operands already have names.
+  let made = Operators.Made(op = op, range = Bounds.any, ease = if is_early then .always else .asked)
+  return Operators.work(&c, made, a, b)
 }
 
 /// The operator [op] of one of them: its opposite, its size or its square root.
 export positional fn single(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, node: u32) -> Checking.Found {
   if not agree(&c, a, a, node) { return a }
-  return Operators.work(&c, Operators.Made(op = op, range = Bounds.any, early = op != .root), a, Checking.Found())
+  let made = Operators.Made(op = op, range = Bounds.any, ease = if op == .root then .asked else .always)
+  return Operators.work(&c, made, a, Checking.Found())
 }
 
 /// The comparison [op] of two of them.
@@ -81,7 +84,7 @@ export positional fn compared(
   return Operators.work(&c, Operators.Made(op = op, range = Bounds.full(.bool), early = true), a, b)
 }
 
-/// The whole number [a] as a [kind], which is the nearest one.
+/// The whole or fixed-point number [a] as a [kind], which is the nearest one.
 export positional fn converted(
   c: &Checking.Checking,
   a: Checking.Found,
@@ -89,7 +92,7 @@ export positional fn converted(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() or a.kind == kind { return a }
-  if kind != .float32 or not a.kind.is_integer() or a.kind.bytes() > 16 {
+  if kind != .float32 or not (a.kind.is_integer() or a.kind.is_fixed()) or a.kind.bytes() > 16 {
     c.stop(.conversions_of_other_values, node)
     return a
   }

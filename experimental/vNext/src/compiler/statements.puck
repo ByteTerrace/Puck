@@ -5,6 +5,7 @@
 /// A function ends in one place. Where a `return` stands before other statements, the local `left` says that the
 /// function was left there, and what follows runs only if it was not: so a `return` is an assignment like others.
 module Statements
+import Afresh
 import Borrows
 import Bounds
 import Checking
@@ -69,7 +70,11 @@ positional fn is_inner(c: &Checking.Checking, node: u32, at: u32) -> bool {
 
 // Whether the function is left at [at]: a `return`, or a line of a test that does not hold.
 positional fn is_exit(c: &Checking.Checking, at: u32) -> bool {
-  return c.kind(at) == .Return or Reports.is_claim(&c, at)
+  let kind = c.kind(at)
+  if kind == .Value and (c.functions.get(c.function) else Checking.Function(outside = "")).stage != .none {
+    return not is_end(&c, at)
+  }
+  return kind == .Return or kind == .Discard or Reports.is_claim(&c, at)
 }
 
 // Whether the function may be left in [node].
@@ -160,6 +165,7 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
     }
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
+    if kind == .Discard and local == c.discarded { return true }
     let ends = (kind == .Value or kind == .Call) and Handed.is_end(&c, at)
     if ends and (is_result(&c, local) or (c.leaves and local == c.left)) { return true }
     if c.leaves and local == c.left {
@@ -773,6 +779,10 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
       if not Optionals.is_one(&c, c.gives.type) { Claims.keep(&c, answer, node) }
       if c.goes_on() { leave(&c, answer) }
     }
+  } else if kind == .Discard {
+    if c.discarded == nowhere { c.stop(.fragment_only, node) return Rest() }
+    set(&c, c.discarded, c.draft.constant(.bool, 1, c.labels.c))
+    flag(&c, returns)
   } else if kind == .Break or kind == .Continue {
     let own = c.functions.get(c.function) else { return Rest() }
     if not is_inner(&c, own.node, node) { c.stop(.loop_around_this, node) }
@@ -788,6 +798,9 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     end_arm(&c, node)
   } else if (kind == .Call or kind == .Value) and c.part(node, 1) != nowhere {
     guarded(&c, node, c.part(node, 1))
+  } else if kind == .Value and (c.functions.get(c.function) else Checking.Function(outside = "")).stage != .none {
+    let answer = Expressions.fitted(&c, c.first(node), c.gives)
+    if c.goes_on() { leave(&c, answer) }
   } else if (kind == .Call or kind == .Value) and Handed.is_end(&c, node) {
     let answer = Expressions.fitted(&c, c.part(node, 0), c.gives)
     if c.goes_on() { leave(&c, answer) }
@@ -1070,6 +1083,10 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
 
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
+  if Afresh.is_one(&c, node) {
+    Afresh.assign(&c, node)
+    return
+  }
   if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
@@ -1678,6 +1695,11 @@ export positional fn make_room(c: &Checking.Checking, body: u32, gives: Checking
   let like = Checking.Local(label = c.labels.result, type = gives.type, limits = gives.limits)
   c.result = Locals.stand(&c, like, Checking.args_of(&c, from, c.args.count))
   c.args.count = min(c.args.count, from)
+  if (c.functions.get(c.function) else Checking.Function(outside = "")).stage == .fragment
+      and any(for k in body..max(body, c.tree.node(body).next) { c.kind(k) == .Discard }) {
+    let zero = c.draft.constant(.bool, 0, c.labels.c)
+    c.discarded = Locals.hide(&c, c.name("discarded"), Records.said(&c, c.plain(.bool)), zero)
+  }
 }
 
 // Walks through the blocks that the calls of this statement hand over, before anything else is done with what these
