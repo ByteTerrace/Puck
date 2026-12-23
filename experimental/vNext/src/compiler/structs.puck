@@ -159,7 +159,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   if length(parts) == 0 and not is_state { c.stop(.structs_without_members, own.node) }
   // `Pair(p)` would be a `Pair` at the address `p`.
-  if said == 1 and own.is_positional { c.stop(.struct_with_two_members, own.node) }
+  if own.is_positional and takes_one(&c, parts[0..said] else parts) { c.stop(.struct_with_two_members, own.node) }
   // Where the members of a population have scripts, words behind it say which of them are due.
   if any(for one in parts { Carriers.has_waiting_members(&c, one.type) }) { c.stop(.what_scripts_go_on_in, own.node) }
   if not c.goes_on() { return }
@@ -210,8 +210,19 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   var own = Types.Part(name = name, type = type.type, was = Lineages.earlier(&c, node, false))
   let value = begun(&c, node)
   if value == nowhere or not c.goes_on() { return own }
-  if c.row(type.type).is.form == .array {
+  let is = c.row(type.type).is
+  if is.form == .array {
     own.start = Defaults.array(&c, value, type.type)
+    return own
+  }
+  if is.form == .view and is.marks & (.one | .sized) == .none {
+    // A default has no backing storage. Keep the empty view even after a fault so the member can be omitted.
+    let text = is.marks & .writes == .none and is.of == c.plain(.u8)
+    let empty = c.kind(value) == .List and c.count(value) == 0
+    let blank = text and c.kind(value) == .Text and length(c.tree.tokens.value(c.tree.node(value).first)) == 0
+    if not empty and not blank { TellResults.view(&c, node, value, text) }
+    let zeros: &[u8] = c.kept.zeros(Records.run_bytes(&c, type.type))
+    own.start = c.run(zeros)
     return own
   }
   let found = Expressions.fitted(&c, value, type)
@@ -338,4 +349,17 @@ positional fn nested_holds(
       or any(for given in types.types(is.given) { holds(&c, given, one) })
       or any(for part in c.members(type) { holds(&c, part.type, one) })
       or any(for part in c.variants(type) where part.type != 0 { holds(&c, part.type, one) })
+}
+
+// A single argument could name the address to read. More than one member does not prevent that reading
+// if the first is a pointer and the rest have starting values.
+positional fn takes_one(c: &Checking.Checking, parts: [Types.Part]) -> bool {
+  let first = parts[0] else { return false }
+  if length(parts) == 1 { return true }
+  let is = c.row(first.type).is
+  if is.form != .plain or is.kind != .ptr { return false }
+  for k in 1..length(parts) {
+    if parts[k].start == 0 and c.row(parts[k].type).traits & .begins == .none { return false }
+  }
+  return true
 }

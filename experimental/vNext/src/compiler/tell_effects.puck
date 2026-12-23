@@ -388,7 +388,8 @@ export positional fn self(c: &Checking.Checking, node: u32, own: Checking.Script
 export positional fn idle(c: &Checking.Checking, module_at: u32) {
   if c.told.book.mistakes.count != 0 or (c.scripts.count == 0 and not c.scripts_stopped) { return }
   for stop in c.stops.used() { if stop.why != .what_scripts_go_on_in { return } }
-  if not c.scripts_stopped {
+  // An unsupported script body or precondition can hide a start from the recorded calls.
+  if not c.scripts_stopped and c.stops.count == 0 {
     // The sets already name the script of each call. A stop does not start one.
     for k in 0..c.scripts.count {
       let own = c.scripts.get(k) else { break }
@@ -493,4 +494,18 @@ positional fn through(c: &Checking.Checking, start: u32, by: u32) -> u32 {
     if not changed { break }
   }
   return by
+}
+
+// The annotation and the expression that failed to fit it are independent obligations.
+export positional fn local(c: &Checking.Checking, node: u32, type: Checking.Said) {
+  if not c.plays or not type.kind.is_float() { return }
+  let at = Telling.span(&c.tree, c.first(node))
+  c.told.book.tell(
+    .E001,
+    at.start,
+    at.end,
+    "A simulation variable cannot have type `{a}`\nhelp: Use fixed-point arithmetic so all machines agree.\nplaceholder: fixed64",
+    type.kind.name(),
+    "",
+  )
 }

@@ -108,7 +108,7 @@ positional fn listed(
   let is_row = of.is.form == .array
   let may_end = not is_text and not is_row and not inside and of.traits & .begins != .none
   if count > is.count or (count < is.count and not may_end) {
-    c.stop(.as_many_elements_as_the_table_has, node)
+    TellTypes.elements(&c, node, is.count, count, is_text)
     return
   }
   if is_text {

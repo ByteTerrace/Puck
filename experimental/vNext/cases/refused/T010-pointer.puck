@@ -1,0 +1,5 @@
+// The default leaves a call with one address ambiguous, even without another bad declaration.
+// edits mend it
+raw module Pointer
+// says T010 placeholder "with one value"
+export positional struct Slice { at: ptr size: u32 = 0 }

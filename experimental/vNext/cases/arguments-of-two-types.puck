@@ -1,0 +1,28 @@
+// An argument of several types chooses no version of a function by itself, and neither does the end of a type: the other
+// arguments or the place do. Where nothing else asks for a type, the end of one has that.
+module ArgumentsOfTwoTypes
+import Integers
+
+fn beside_a_size(n: u32 in 0..9) -> u32 { return Integers.align_down(x = n + size(u32), to = 8) }
+fn beside_its_step(n: u32 in 0..9, to: u32 in 1..9) -> u32 { return Integers.align_down(x = n + size(u32), to = to) }
+fn beside_a_wide_step(n: u32 in 0..9, to: u64 in 1..9) -> u64 {
+  return Integers.align_down(x = n + size(u32), to = to)
+}
+fn of_a_wide_place(n: u32 in 0..9) -> u64 { return Integers.align_down(x = n + size(u32), to = 8) }
+fn least_of_two(n: u32 in 0..9, to: u32 in 1..9) -> u32 { return Integers.align_down(x = min(n, size(u32)), to = to) }
+fn one_of_two(n: u32 in 0..9, to: u32 in 1..9) -> u32 {
+  return Integers.align_down(x = if n > 3 then n else size(u32), to = to)
+}
+fn up_to_an_end(n: u64 in 0..9) -> u64 { return Integers.align_down(x = n, to = greatest(i32)) }
+fn greatest_of_a_type() -> u64 { return Integers.align_down(x = greatest(u64), to = 8) }
+
+example { beside_a_size(n = 7) == 8 }
+example { beside_its_step(n = 7, to = 3) == 9 }
+example { beside_a_wide_step(n = 7, to = 4) == 8 }
+example { of_a_wide_place(n = 3) == 0 }
+example { least_of_two(n = 8, to = 3) == 3 }
+example { one_of_two(n = 2, to = 3) == 3 }
+example { up_to_an_end(n = 8) == 0 }
+example { greatest_of_a_type() == greatest(u64) - 7 }
+example { hash(greatest(u64)) == 16298718131249505135 }
+example { hash(greatest(u32)) == hash(4294967295u32) }

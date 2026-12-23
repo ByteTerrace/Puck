@@ -203,6 +203,7 @@ export positional fn rooted(
 ) -> Checking.Found {
   let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
   if own.kind.is_fixed() { return Fixed.root(&c, own, node) }
+  if Numbers.is_bare(own) { return TellTypes.untyped_root(&c, node) }
   if not own.kind.is_float() { return TellTypes.root(&c, node) }
   return Reals.single(&c, .root, own, node)
 }
@@ -215,7 +216,8 @@ export positional fn absolute(
   node: u32,
 ) -> Checking.Found {
   if want.exact and a.kind.is_integer() and not a.kind.is_signed() and a.said.is_signed() { return a }
-  if a.kind.is_integer() and not a.kind.is_signed() { return never(&c, .signed_number, node) }
+  // The difference of two such numbers can still be asked for its type alone.
+  if a.kind.is_integer() and not a.kind.is_signed() { return if c.weighs then a else never(&c, .signed_number, node) }
   if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
   if want.mode == .wrap and a.kind.is_integer() and a.kind.is_signed() and c.range(a).low == Bounds.full(a.kind).low {
     let x = Operators.held(&c, a)

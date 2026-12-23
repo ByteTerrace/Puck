@@ -36,7 +36,8 @@ export struct Known {
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
   is_free: bool = false  /// Whether it is a sum that a `wrap` asks nothing of, also where it is known to fit.
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
-  words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it.
+  words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it,
+  far: u32 = 0          /// and where its own begin in [Draft.ends].
   ask: u32 = 0    /// What `Learned` knows of a condition by, or 0.
   tell: u32 = 0   /// What `Learned` knows of a choice result by, or 0.
   seen: u32 = 0   /// How much `Learned` knew when it last worked out [range].
@@ -71,6 +72,7 @@ export struct Draft {
   given: Lists.List(Given)
   // What `Wides` needs, which takes numbers of 256 bits apart, and `Endings`, which works formulas out.
   reaches: Lists.List(Reach)  /// For each step that reads such numbers.
+  ends: Lists.List(u64)       /// The words of the least and the greatest that each number can be that no type holds.
   terms: Lists.List(Number)   /// The numbers of formulas, lane behind lane.
   words: Lists.List(u32)      /// The words of all of them,
   apart: Lists.List(u32)      /// and one more than where they stand there, by the numbers of the values, or 0.
@@ -105,6 +107,7 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   empty(&d.around)
   empty(&d.given)
   empty(&d.reaches)
+  empty(&d.ends)
   empty(&d.terms)
   empty(&d.words)
   empty(&d.apart)

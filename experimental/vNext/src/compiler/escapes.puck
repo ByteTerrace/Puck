@@ -814,6 +814,8 @@ positional fn called(c: &Checking.Checking, l: &Lead, one: Checking.Flow, tell: 
   var is_bare = true
   var held: u32 = 0
   if let to = &c.functions.items[one.by] {
+    // A failed body has no flows. Do not mistake it for foreign code that can keep every argument.
+    if to.leads_to.count == 0 and c.stops.count != 0 and c.kind(to.node) == .Function { return Found() }
     is_bare = Loans.is_bare(&to)
     held = to.leads_to.at
   }

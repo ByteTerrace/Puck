@@ -31,7 +31,8 @@ positional fn needs(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bou
     b.more(0, 0, "\nnote: The inferred range is {c}.")
   }
   b.more(0, 0, "\nhelp: Narrow the operands, use a wider type or decide how to handle overflow.")
-  if c.tree.adds(wrap(node - 1)) {
+  let conversion = kind.is_integer() and c.kind(node) == .Invoke and c.word(c.first(node), 0) == kind.name()
+  if conversion or c.tree.adds(wrap(node - 1)) {
     b.more(at.start, at.end, "\nplaceholder: sat({})")
   } else if kind.is_fixed() {
     b.more(at.start, at.end, "\nplaceholder: 0")
@@ -55,7 +56,22 @@ export positional fn fit(
   like: Checking.Found,
 ) -> Checking.Found {
   if c.tries { return c.unproved(.none, like, node) }
-  if c.fault(node) { needs(&c, node, kind, c.range(a), a.kind) }
+  if c.fault(node) {
+    // In an exact expression the division ran in a wider type. Its operands still tell us why narrowing fails.
+    let got = c.range(a)
+    let full = Bounds.full(kind)
+    if a.said == kind
+        and kind.is_integer()
+        and kind.is_signed()
+        and c.kind(node) == .Binary
+        and c.own(node) == "/"
+        and got.low >= full.low
+        and got.high == sat(0 - full.low) {
+      overflow(&c, node, kind)
+    } else {
+      needs(&c, node, kind, got, a.kind)
+    }
+  }
   return like
 }
 
@@ -120,18 +136,20 @@ export positional fn divisor(
 
 export positional fn division(c: &Checking.Checking, node: u32, a: Checking.Found) -> Checking.Found {
   if c.tries { return c.unproved(.none, a, node) }
-  if c.fault(node) {
-    let at = Telling.span(&c.tree, node)
-    c.told.book.tell(
-      .R003,
-      at.start,
-      at.end,
-      "Cannot rule out signed division overflow for `{a}`\nnote: Dividing {b} by `-1` overflows.\nhelp: Exclude that pair or handle it with `else`.\nplaceholder: 0",
-      a.kind.name(),
-      TellRanges.show(&c, a.kind, Bounds.exactly(Bounds.full(a.kind).low)),
-    )
-  }
+  if c.fault(node) { overflow(&c, node, a.kind) }
   return a
+}
+
+positional fn overflow(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .R003,
+    at.start,
+    at.end,
+    "Cannot rule out signed division overflow for `{a}`\nnote: Dividing {b} by `-1` overflows.\nhelp: Exclude that pair or handle it with `else`.\nplaceholder: 0",
+    kind.name(),
+    TellRanges.show(&c, kind, Bounds.exactly(Bounds.full(kind).low)),
+  )
 }
 
 export positional fn shift(
@@ -221,6 +239,40 @@ export positional fn rounded(
     )
   }
   return like
+}
+
+export positional fn root(
+  c: &Checking.Checking,
+  node: u32,
+  a: Checking.Found,
+  negative: bool,
+  several: bool,
+) -> Checking.Found {
+  if c.tries { return c.unproved(.none, a, node) }
+  if c.fault(node) {
+    let input = c.first(c.first(c.part(node, 1)))
+    let at = Telling.span(&c.tree, input)
+    c.told.book.tell(
+      .R014,
+      at.start,
+      at.end,
+      if negative then "`sqrt` needs a nonnegative argument, but {a} is negative"
+          else if several then "Cannot prove that {a} is nonnegative in every lane of `sqrt`"
+          else "Cannot prove that {a} is nonnegative for `sqrt`",
+      TellRanges.quote(&c, at, "this value"),
+      "",
+    )
+    if not a.is_formula {
+      c.told.book.b = TellRanges.show(&c, a.kind, c.range(a))
+      c.told.book.more(0, 0, "\nnote: The inferred range is {b}.")
+    }
+    c.told.book.more(
+      at.start,
+      at.end,
+      "\nhelp: Check the sign first or use `max` if negative inputs should give zero.\nplaceholder: max({}, 0)",
+    )
+  }
+  return a
 }
 
 export positional fn decimal(c: &Checking.Checking, node: u32, digits: u32) {

@@ -73,6 +73,21 @@ export positional fn room_for(c: &Checking.Checking, node: u32, most: i256) -> C
   return Checking.Found()
 }
 
+export positional fn view(c: &Checking.Checking, node: u32, value: u32, text: bool) {
+  if not c.final_fault(value) { return }
+  let at = Telling.span(&c.tree, value)
+  let b = &c.told.book
+  b.tell(
+    .A004,
+    at.start,
+    at.end,
+    "A view must begin with nothing to show, but {a} needs storage\nhelp: Supply `{b}` when you make the struct.",
+    TellRanges.quote(&c, at, "this default"),
+    c.word(node, 0),
+  )
+  b.more(at.start, at.end, if text then "\nplaceholder: \"\"" else "\nplaceholder: []")
+}
+
 export positional fn begins(c: &Checking.Checking, node: u32, invalid: bool) {
   if not c.final_fault(node) { return }
   let field = c.kind(node) == .Field or c.kind(node) == .Member
@@ -165,6 +180,25 @@ export positional fn constant(c: &Checking.Checking, node: u32, computed: bool) 
   let change = Telling.span(&c.tree, value)
   b.more(change.start, change.end, "\nplaceholder: 0")
   return Checking.Found()
+}
+
+export positional fn unassigned(c: &Checking.Checking, node: u32, read: u32) {
+  if not c.fault(read) { return }
+  let at = Telling.span(&c.tree, read)
+  let declared = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .A001,
+    at.start,
+    at.end,
+    "`{a}` is read before it has a value\nhelp: Give it a value on every path to this read.",
+    c.word(node, 1),
+    "",
+  )
+  b.more(declared.start, declared.end, "\nplace: declared here")
+  let type = c.first(node)
+  b.a = if c.kind(type) == .ViewType then "[]" else if c.word(type, 0) == "bool" then "false" else "0"
+  b.more(declared.end, declared.end, "\nplaceholder:  = {a}")
 }
 
 export positional fn binding(c: &Checking.Checking, node: u32) {
