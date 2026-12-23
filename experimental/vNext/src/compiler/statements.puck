@@ -1015,14 +1015,14 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     if not c.goes_on() { return }
     found = Expressions.valued(&c, last, Expressions.binding(&c, last))
     if found.gives == .sampled {
-      if changes { c.stop(.snapshot_member, last) return }
+      if changes { c.stop(.snapshot_record, last) return }
       hand_over(&c)
       if name != c.name("_") { c.mean(name, .sampled, found.value) }
       return
     }
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
-  if changes and found.is_shown_tag { c.stop(.snapshot_member, last) return }
+  if changes and found.is_shown_tag { c.stop(.snapshot_enum, last) return }
   if c.goes_on() and found.gives == .nothing { c.stop(.value, node) }
   if not is_typed and Payloads.is_optional(&c, type.type) {
     // Only what nobody looks at may be none here.

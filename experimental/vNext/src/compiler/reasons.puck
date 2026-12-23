@@ -7,7 +7,7 @@ module Reasons
 /// Why the checker stops.
 export enum Reason: u16 {
   none = 0
-  fault = 201   /// A fault told by its subject. The words are in the book.
+  fault = 201
   abs_in_a_wider_type = 1
   addresses_of_such_functions = 2
   arguments_that_agree_on_a_type = 5
@@ -250,9 +250,15 @@ export enum Reason: u16 {
   shaders = 152
   signed_number = 153
   snapshot_keeps_type = 422
+  snapshot_difference = 425
+  snapshot_enum = 426
   snapshot_layout = 367
   snapshot_member = 381
+  snapshot_owner = 428
+  snapshot_place = 429
+  snapshot_record = 423
   snapshot_type = 369
+  snapshot_width = 424
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
   source_of_the_module = 412
@@ -621,10 +627,16 @@ const rows: [Row] = [
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
   (.shaders, "shaders", false),
   (.signed_number, "not proved: a signed number", true),
+  (.snapshot_difference, "not proved: a difference of two matching `fixed64` state fields inside `shown`", true),
+  (.snapshot_enum, "not proved: a `let` binding for a shown enum", true),
   (.snapshot_keeps_type, "not proved: a whole struct whose members keep their types when read in a shader", true),
   (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
   (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
+  (.snapshot_owner, "not proved: a field of the owner's state with this name", true),
+  (.snapshot_place, "not proved: a shader read of a state field, constant or number input", true),
+  (.snapshot_record, "not proved: a `let` binding for a shown struct", true),
   (.snapshot_type, "the type or place of a shader read", false),
+  (.snapshot_width, "not proved: an integer of at most 32 bits in `shown`, or at most 64 bits in `latest`", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
   (.source_of_the_module, "not proved: a random source of the module", true),
@@ -739,7 +751,7 @@ const rows: [Row] = [
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
     true
-  )
+  ),
 ]
 
 /// The words of [why], or nothing for `none`.

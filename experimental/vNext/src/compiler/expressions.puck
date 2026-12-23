@@ -278,6 +278,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return Places.read(&c, unscripted(&c, field(&c, node), Checking.Want(), node), after)
   }
   if what.means == .input and c.plays { return port(&c, what.at) }
+  if what.means == .computed { return never(&c, .in_a_stage, node) }
   if what.means == .later { return never(&c, what.why, node) }
   if what.means == .field or what.means == .input { return never(&c, .field_or_input_in_tick, node) }
   let text = c.word(node, 0)
@@ -3965,7 +3966,8 @@ positional fn snapshot(
   when: Checking.Moment,
   asks_member: bool,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
-  if c.kind(node) == .Binary and c.own(node) == "-" and when != .latest {
+  if c.kind(node) == .Binary {
+    if c.own(node) != "-" or when == .latest { return never(&c, .snapshot_place, node) }
     let a = snapshot(&c, c.first(node), when, false)
     let b = snapshot(&c, c.part(node, 1), when, false)
     return SnapshotReads.apart(&c, a, b, node)
@@ -3975,7 +3977,8 @@ positional fn snapshot(
     if table != 0 { return element_of(&c, table, node, Tables.whole(&c, table), when) }
     let base = snapshot(&c, c.first(node), when, false)
     let is = c.row(base.type).is
-    if asks_member and base.gives == .sampled and is.form == .population {
+    if base.gives == .sampled and is.form == .population {
+      if not asks_member { return never(&c, .member_that_is_still_there, node) }
       let fails = c.fails
       let from = c.checks.count
       c.fails = true
@@ -4002,7 +4005,7 @@ positional fn snapshot(
       found.after = c.draft.here()
       return SnapshotReads.constant(&c, found, when, node)
     }
-    if what.means == .local or what.means == .sampled { return never(&c, .snapshot_type, node) }
+    if what.means == .local or what.means == .sampled { return never(&c, .snapshot_place, node) }
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when, false)
       if not c.goes_on() { return Checking.Found() }
@@ -4319,7 +4322,7 @@ positional fn subscript(c: &Checking.Checking, node: u32, count: u32) -> Checkin
   if not nth.kind.is_integer() { return never(&c, .whole_number_as_an_index, node) }
   c.asked = true
   let ends = Bounds.between(0, i256(count) - 1)
-  if not c.range(nth).within(ends) and not c.fails {
+  if not c.range(nth).within(ends) and (not c.fails or c.range(nth).meet(ends).is_empty()) {
     let _ = c.unproved(.index_within_its_view, nth, node)
     if not c.goes_on() { return Checking.Found() }
   }
@@ -4414,7 +4417,23 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   }
   let table = table_with(&c, node)
   if table != 0 { return element_of(&c, table, node, Tables.whole(&c, table), .direct) }
-  let all = seen(&c, c.part(node, 0))
+  let before = c.draft.here()
+  let base = located(&c, c.first(node))
+  let count = Lanes.count(&c, base.type)
+  if count > 1 and c.goes_on() {
+    let index = c.part(node, 1)
+    let nth = shader_index(&c, index, count)
+    if not c.goes_on() { return Checking.Found() }
+    // A numbered lane is a value, even in memory. Only a named lane can be written.
+    if base.gives == .place {
+      let one = Places.Seen(at = base, of = Lanes.of_one(&c, base.type).type)
+      return Places.read(&c, stepped(&c, one, nth, index), before)
+    }
+    if not Lanes.is_one(&c, base) { return never(&c, .elements_of_other_values, node) }
+    if nth.gives == .number { return lane(&c, base, clamp(nth.range.low, 0, 31), node) }
+    return Lanes.indexed(&c, base, nth)
+  }
+  let all = seen_in(&c, base, before, c.first(node))
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)
   let steps = c.draft.code.steps.count
