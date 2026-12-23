@@ -1,0 +1,66 @@
+/// Graphics passes, in declaration order. A stage is a function with a name that cannot be called from source.
+/// Its bindings belong to that function in PIR (spec/pir.md §5).
+module Passes
+import Checking
+import Grammar
+import Pir
+import Records
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+// Names the stage [node] of [pass_node] and reserves a row for its body.
+positional fn stage(c: &Checking.Checking, pass_node: u32, node: u32, which: Pir.Stage) {
+  let name = c.word(pass_node, 1)
+  let suffix = c.word(node, 0)
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(name) + length(suffix) + 1)
+  line.write(name)
+  line.write("'")
+  line.write(suffix)
+  let own = Checking.Function(
+    name = c.name(line.written() else ""),
+    node = node,
+    stage = which,
+    of_pass = pass_node,
+    effect = .gpu,
+    outside = "",
+  )
+  c.kept.push(&c.functions, own)
+}
+
+/// Records a pass before the types of its inputs are known.
+export positional fn declare(c: &Checking.Checking, node: u32) {
+  c.miss(c.name(c.word(node, 1)), .nothing, .shaders)
+  if c.word(node, 3) != "graphics" { c.stop(.shaders, node) return }
+  let v = c.child(node, .Vertex)
+  let f = c.child(node, .Fragment)
+  if v == nowhere or f == nowhere or c.child(node, .Draw) == nowhere or c.count(node) != 4 {
+    c.stop(.graphics_items, node)
+    return
+  }
+  stage(&c, node, v, .vertex)
+  stage(&c, node, f, .fragment)
+}
+
+/// Checks what one stage takes and gives.
+export positional fn signature(c: &Checking.Checking, own: &Checking.Function) {
+  let node = own.node
+  if own.stage != .fragment or c.count(node) != 1 or c.word(node, 2) != "color0" {
+    c.stop(.shaders, node)
+    return
+  }
+  let body = c.child(node, .Block)
+  for k in body..max(body, c.tree.node(body).next) {
+    let kind = c.kind(k)
+    if kind != .Block and kind != .Value and kind != .Number and kind != .Group { c.stop(.shaders, k) }
+  }
+  own.gives = Records.said(&c, c.plain_of(Pir.vector(kind = .float32, lanes = 4)))
+}
+
+/// Gives the function its stage and its result binding.
+export positional fn bind(c: &Checking.Checking, own: Checking.Function, row: &Pir.Function) {
+  row.stage = own.stage
+  let out = &c.module.outcomes.items[row.gives.at] else { c.no_room() return }
+  out.binding = Pir.Binding(name = c.symbol(c.name("location")), numbered = true)
+}

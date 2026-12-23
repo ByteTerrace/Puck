@@ -786,6 +786,9 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     end_arm(&c, node)
   } else if (kind == .Call or kind == .Value) and c.part(node, 1) != nowhere {
     guarded(&c, node, c.part(node, 1))
+  } else if kind == .Value and (c.functions.get(c.function) else Checking.Function(outside = "")).stage != .none {
+    let answer = Expressions.fitted(&c, c.first(node), c.gives)
+    if c.goes_on() { leave(&c, answer) }
   } else if (kind == .Call or kind == .Value) and Handed.is_end(&c, node) {
     let answer = Expressions.fitted(&c, c.part(node, 0), c.gives)
     if c.goes_on() { leave(&c, answer) }

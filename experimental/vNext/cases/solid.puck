@@ -1,0 +1,6 @@
+module solid
+pass paint: graphics(screen) {
+  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
+  fragment -> color0 { (1, 0.5, 0, 1) }
+  draw 3
+}

@@ -212,6 +212,7 @@ export enum Reason: u16 {
   sat_of_other_values = 150
   set_of_flags = 151
   shaders = 152
+  graphics_items = 314
   signed_number = 153
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
@@ -534,6 +535,7 @@ const rows: [Row] = [
   (.sat_of_other_values, "`sat` of other values", false),
   (.set_of_flags, "not proved: a set of flags", true),
   (.shaders, "shaders", false),
+  (.graphics_items, "not proved: one vertex, fragment and draw in a graphics pass", true),
   (.signed_number, "not proved: a signed number", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
