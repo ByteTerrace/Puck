@@ -1,0 +1,13 @@
+/// A module whose only state is where its script stands.
+module Knocks
+
+script knock(count: u32 in 0..4) { wait count + 1 ticks }
+
+example {
+  let own = stack(State)
+  own.knock(count = 2)
+  for i in 0..3 { tick(own = &own) }
+  own.knock.running
+  tick(own = &own)
+  not own.knock.running
+}

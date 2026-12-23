@@ -1942,7 +1942,9 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   if not starts and c.count(c.part(node, 1)) != 0 { return never(&c, .as_many_values_as_it_takes, node) }
   if not c.goes_on() { return held }
   let there = located_for(&c, script, Checking.Want(is_base = true))
-  if c.goes_on() { Scripts.set(&c, there, starts, held) }
+  if not c.goes_on() { return Checking.Found() }
+  Scripts.set(&c, there, starts, held)
+  c.kept.push(&c.sets, Checking.Set(by = c.function, script = Scripts.numbered(&c, name), node = node))
   return Checking.Found()
 }
 
