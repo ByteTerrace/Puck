@@ -2243,7 +2243,9 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   }
   if not c.goes_on() { return Checking.Found() }
   if q.into.gives == .nothing {
-    if not one.kind.is_integer() { return never(&c, .sum_min_and_max_of_other_values, block) }
+    if not one.kind.is_integer() and not one.kind.is_fixed() {
+      return never(&c, .sum_min_and_max_of_other_values, block)
+    }
     Queries.begin(&c, &q, one.kind)
   }
   let each = c.range(one)
@@ -5572,6 +5574,10 @@ positional fn is_count(c: &Checking.Checking, node: u32, at: u32) -> bool {
 
 // Whether [node] calls a function that may give none, or names an optional value.
 positional fn may_miss(c: &Checking.Checking, node: u32) -> bool {
+  if c.is_query(node) {
+    let way = c.built_in(node).way
+    return way == .less or way == .more
+  }
   return kept_type(&c, node) != 0 or missing_type(&c, node) != 0
 }
 
