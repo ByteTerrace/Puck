@@ -1664,7 +1664,7 @@ export positional fn missing_script_member(c: &Checking.Checking, node: u32, nam
     .N010,
     mtok.start,
     mtok.end,
-    "Script `{a}` has no member `{b}`\nnote: It has `running`, `left` and `stop()`.\nplaceholder: ticks_left",
+    "Script `{a}` has no member `{b}`\nnote: It has `running`, `ticks_left` and `stop()`.\nplaceholder: ticks_left",
     sname,
     name,
   )

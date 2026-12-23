@@ -130,6 +130,37 @@ tick {
   }
 }
 
+// The second ends, also after the end of a shift: in the first tick the script begins, and 60 later it is over.
+example {
+  let own = stack(State)
+  let house = stack(Greenhouse.State)
+  let shift = stack(Shift.State)
+  let stores = stack(Stores.State)
+  let lamps = stack(Lamps.State)
+  let light = stack(Light.State)
+  let beetles = stack(Beetle.State)
+  let moths = stack(Moths.State)
+  let pads = stack([Gamepads.Gamepad?; 1])
+  shift.finish(success = false)
+  own.stun()
+  var steps = 0
+  while own.stun.running bound 100 {
+    tick(
+      own = &own,
+      house = &house,
+      shift = &shift,
+      stores = &stores,
+      lamps = &lamps,
+      light = &light,
+      beetles = &beetles,
+      moths = &moths,
+      pads = &pads,
+    )
+    steps += 1
+  }
+  steps == 61
+}
+
 // Two triangles.
 const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 

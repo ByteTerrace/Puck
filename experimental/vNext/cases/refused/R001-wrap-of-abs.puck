@@ -1,0 +1,7 @@
+// edits mend it
+// `wrap` cuts what `abs` gives. The product goes into `abs` as it is.
+module Main
+fn is_far(a: i32, b: i32) -> bool {
+  // says R001 placeholder
+  return wrap(abs(a * b)) > 3
+}

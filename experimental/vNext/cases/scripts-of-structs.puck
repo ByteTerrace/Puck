@@ -1,0 +1,95 @@
+// A copy of a struct tells whether its script ran when it was copied and how long it still waited. Nothing goes on in it.
+module Cabins
+export struct Cabin { floor: u32 = 0 }
+export state { cabins: [Cabin; 2] waits: u32 = 0 ran: u32 = 0 t: u32 = 0 }
+script ride(cabin: &Cabin, to: u32) {
+  wait 5
+  cabin.floor = to
+}
+// It keeps nothing.
+script rest(cabin: &Cabin) { wait 2 }
+fn is_moving(cabin: Cabin) -> bool { return cabin.ride.running }
+begin { cabins[1].ride(to = 7) }
+tick {
+  let copy = cabins[1]
+  waits = copy.ride.ticks_left
+  ran = 0
+  for one in cabins { if one.ride.running { ran = sat(ran + 1) } }
+  if t == 2 { cabins[0].ride(to = 3) }
+  if t == 0 { cabins[0].rest() }
+  t = min(t + 1, 99)
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  let copy = own.cabins[0]
+  copy.rest.running and copy.rest.ticks_left == 1 and not copy.ride.running
+  own.waits == 4 and own.ran == 1
+  is_moving(cabin = own.cabins[1]) and not is_moving(cabin = own.cabins[0])
+  for i in 0..8 { tick(own = &own) }
+  own.cabins[0].floor == 3 and own.cabins[1].floor == 7
+  own.ran == 0 and own.waits == 0
+}
+
+// Another world sees whether they run, in place and in a copy.
+module Porters
+input all: Cabins
+state { sees: bool = false copied: bool = false rests: bool = false }
+tick {
+  sees = all.cabins[1].ride.running
+  let one = all.cabins[1]
+  copied = one.ride.running
+  rests = one.rest.running
+}
+
+// A state that begins with a population and starts over: the members go, and all others begin again.
+module Pens
+import Populations
+struct Sheep { age: u32 = 0 }
+state { flock: [Sheep; ..=4] t: u32 = 0 again: u32 = 0 }
+tick {
+  if t == 2 {
+    state = State(again = wrap(again + 1))
+  }
+  flock.add(Sheep(age = t))
+  t = min(t + 1, 99)
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  own.flock.count == 2 and own.again == 0
+  tick(own = &own)
+  own.flock.count == 1 and own.again == 1 and own.t == 1
+}
+
+// What a `where` says is proved at each start, and the code of the script knows it.
+module Winches
+struct Rope { out: u32 = 0 }
+state { ropes: [Rope; 2] marks: [u32; 5] t: u32 = 0 }
+script pull(rope: &Rope, from: u32 in 0..=5, to: u32 in 0..=5) where from < to {
+  marks[from] = to
+  for i in from..to {
+    wait 1
+    rope.out = wrap(rope.out + i)
+  }
+}
+script mark(at: u32 in 0..=9) where at < 5 { marks[at] = 9 wait 2 }
+fn both(own: &State, a: u32 in 0..=5, b: u32 in 0..=5) {
+  if a < b { own.ropes[1].pull(from = a, to = b) }
+}
+tick {
+  if t == 0 {
+    ropes[0].pull(from = 1, to = 4)
+    both(own = &state, a = 4, b = 5)
+    mark(at = 2)
+  }
+  t = min(t + 1, 99)
+}
+example {
+  let own = stack(State)
+  for i in 0..9 { tick(own = &own) }
+  own.ropes[0].out == 1 + 2 + 3 and own.ropes[1].out == 4
+  own.marks[1] == 4 and own.marks[4] == 5 and own.marks[2] == 9
+}
