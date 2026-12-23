@@ -3997,6 +3997,52 @@ positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Fo
   return Places.read(&c, behind_it(&c, found), from)
 }
 
+/// The struct with arrays made in place by [node]. A single unnamed argument can also be a raw address.
+export positional fn initial_type(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Invoke { return 0 }
+  let all = c.part(node, 1)
+  if c.count(all) == 1 and c.tree.own_token(c.first(all)) == none { return 0 }
+  let what = c.meant(c.part(node, 0))
+  if what.means != .type { return 0 }
+  let type = (c.structs.get(what.at) else Checking.Struct()).type
+  let row = c.row(type)
+  return if row.is.form == .record and row.traits & .in_place != .none then type else 0
+}
+
+/// Values written over the start values of [type]. Read them all before zeroing the destination, since an argument
+/// can read the very member being replaced.
+export positional fn initial(c: &Checking.Checking, type: u32, node: u32) -> [Checking.Found] {
+  let row = c.row(type)
+  if row.is.facts != 0 or row.traits & (.open | .peopled | .holds_view) != .none or row.is.marks & .positional != .none {
+    c.stop(.values_in_memory, node)
+    return []
+  }
+  let members = c.members(type)
+  let values: &[Checking.Found] = c.kept.zeros(length(members))
+  let all = c.part(node, 1)
+  var part = c.first(all)
+  while part != nowhere and c.goes_on() bound nowhere {
+    let nth = Orders.place(&c, type, part)
+    if nth >= length(members) or nth >= length(values) or values[nth].gives != .nothing {
+      c.stop(.members_in_their_order, part)
+      return []
+    }
+    let of = members[nth].type
+    if c.row(of).traits & .in_place != .none { c.stop(.values_in_memory, part) }
+    let one = strict_fitted(&c, c.first(part), Records.said(&c, of))
+    if not c.goes_on() { return [] }
+    values[nth] = if one.gives == .parts then Records.held(&c, one) else Operators.held(&c, one)
+    part = c.after(all, part)
+  }
+  for k in 0..min(length(values), length(members)) {
+    if values[k].gives != .nothing or members[k].start != 0 { continue }
+    let traits = c.row(members[k].type).traits
+    let needs: Types.Traits = if traits & .in_place != .none then .can_start else .begins
+    if traits & needs == .none { c.stop(.value_for_each_member, node) }
+  }
+  return values
+}
+
 // `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.
 positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
   if c.count(c.part(node, 1)) != 1 { return never(&c, .one_thing_to_make_room_for, node) }
@@ -4037,8 +4083,10 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   let from = c.draft.here()
   var type = type_in(&c, first) else 0
   let is_type = type != 0
+  let constructed = initial_type(&c, first)
+  if constructed != 0 { type = constructed }
   if not c.goes_on() { return Checking.Found() }
-  if not is_type {
+  if not is_type and constructed == 0 {
     let like = valued(&c, first, expression(&c, first, Checking.Want(several = true)))
     if not c.goes_on() { return like }
     c.draft.cut(from)
@@ -4056,7 +4104,9 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
   if is_type { Begins.elements(&c, at, type, 1) }
-  if not is_type {
+  if constructed != 0 {
+    Begins.with_members(&c, at, type, initial(&c, type, first))
+  } else if not is_type {
     let _ = c.draft.constant(.ptr, 0, c.labels.c)
     let value = lying(&c, expression(&c, first, Checking.Want(several = true)))
     Places.write(&c, Places.past(&c, at, 0, type), value)
