@@ -93,6 +93,13 @@ static partial class Both {
             // The tables and the tests of these are made before the other way begins, since it is one for the whole process.
             Mixes = true;
             var mixed = new Session { Uncoded = true }.Check(p.Sources);
+            if (names.Where(n => !mixed.Modules.ContainsKey(n)).ToArray() is { Length: > 0 } lost) {
+                Mixes = false;
+                good = false;
+                say($"DOES NOT COMPILE with the code of the checker in Puck: {string.Join(", ", lost)}");
+                foreach (var d in mixed.Diagnostics) say(d.ToString()!);
+                continue;
+            }
             var with = names.AsParallel().AsOrdered().Select(n => new Planting.Made(mixed, n)).ToArray();
             var left = new ConcurrentBag<string>();
             Parallel.ForEach(with, w => Mixed(w.Examples, Lowering.Unpassed(w.Examples), mixed.Modules.Values, (f, why) => left.Add($"{w.Examples.Name}.{f}: {why}")));

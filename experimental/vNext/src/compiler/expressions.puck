@@ -998,6 +998,7 @@ positional fn maybe_equal(
   let from = c.draft.here()
   // Two that both may be none have no answer that a `==` between them could mean.
   if may_miss(&c, ungrouped(&c, right)) { return never(&c, .value_that_is_not_none, node) }
+  let known = c.learned.mark()
   let outer = c.draft.open()
   let two = expression(&c, right, Natives.beside(Checking.Want(exact = true, several = of.gives == .parts), of))
   let is_asked = c.goes_on() and two.ease == .asked and of.gives != .parts and two.gives != .parts
@@ -1006,6 +1007,8 @@ positional fn maybe_equal(
     let paired = Natives.pair(&c, of, two, true, node)
     let same = Operators.held(&c, Numbers.compared(&c, .equal, paired.a, paired.b, node))
     let region = c.draft.shut(outer)
+    // What was read there is known nowhere else, and what was written may have been.
+    c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
     if not c.goes_on() { return Checking.Found() }
     let all = Optionals.kept(&c, Numbers.met(&c, .bits_and, own.there, same, region))
     return if op == .equal then all else Numbers.joined(&c, .complement, all, Checking.Found())

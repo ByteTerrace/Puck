@@ -184,6 +184,7 @@ public static class Builder {
     public static ModuleProduct Build(ModuleSymbol symbol, Func<string, ModuleInterface?> faces, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, bool beside = false, bool coded = true) {
         var relied = Compiler.Relied.Of(symbol, faces, below);
         var pir = given is null && before?.Was(symbol) == true ? before.Pir! : Lowering.Lower(symbol, given, stages, below.Values);
+        if (Both.Mixes) relied = Compiler.Relied.With(pir, relied, faces, below);
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
