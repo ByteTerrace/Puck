@@ -252,6 +252,9 @@ positional fn is_sum(op: Pir.Op) -> bool {
 // Has [value] lie in [range], until the condition that says so ends.
 positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
   let known = &d.about.items[value] else { return }
+  // A contrary guard makes its path impossible. It cannot change the bits of a constant. Wides
+  // reads all four words of a constant from this very range after the walk.
+  if range.is_empty() and d.code.step(d.code.maker(value)).op == .constant { return }
   if known.range != range {
     d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
     known.range = range
