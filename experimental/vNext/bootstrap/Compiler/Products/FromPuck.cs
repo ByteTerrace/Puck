@@ -9,8 +9,9 @@ namespace Puck.Compiler;
 /// </summary>
 /// <param name="Pir">The module without what nothing reads, with the statement that each step was written for, or null where the checker found a mistake or stopped.</param>
 /// <param name="Starts">The scripts that each function starts or stops, as <see cref="Reach.Starts"/> has them.</param>
+/// <param name="Passes">The graphics and compute passes of the module.</param>
 /// <param name="Stops">What it does not take, as <c>path:line  function  reason</c>.</param>
-sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? State, ModuleInterface? Internals, IReadOnlyList<Reference> Names, (string From, string[] To)[] Starts, IReadOnlyList<Diagnostic> Said, IReadOnlyList<Diagnostic> Remarks, IReadOnlyList<string> Stops) {
+sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? State, ModuleInterface? Internals, IReadOnlyList<Reference> Names, (string From, string[] To)[] Starts, PassShape[] Passes, IReadOnlyList<Diagnostic> Said, IReadOnlyList<Diagnostic> Remarks, IReadOnlyList<string> Stops) {
     /// <summary>Asks the checker in Puck. All that is on trial comes through here.</summary>
     /// <param name="others">The modules that this one can see. One that implements an interface is seen as that interface.</param>
     /// <param name="tests">Whether to hand over the blocks of tests too.</param>
@@ -19,18 +20,18 @@ sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? Sta
         var bodies = others.ToDictionary(o => o.Name, StringComparer.Ordinal);
         var said = new Diagnostics();
         var made = Front.Checked(tree, [.. others.Where(o => o.Implements is null).Select(o => o.Interface), .. interfaces.Select(i => i.Face)], asked => Bodies.Lent(asked, o => bodies.GetValueOrDefault(o) is { Travels: true } p ? p.Pir : null),
-            asked: Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Starts | (tests ? Front.Asked.Tests : Front.Asked.None), said: said, interfaces: interfaces);
+            asked: Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Starts | (tests ? Front.Asked.Tests : Front.Asked.Passes), said: said, interfaces: interfaces);
         string At(int at) => $"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}";
         string[] stopped = [.. made.Stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(s => $"{At(int.Parse(s[1]))}  {name}{(s[0].Length > 0 ? $".{s[0]}" : "")}  {s[2]}")];
         if (made.Why is not null && stopped.Length == 0) stopped = [$"{At(made.At)}  {name}  {made.Why}"];
         // Of a file with several modules it read one with blanks for the others.
         var told = said.All.Select(d => d with { Source = source, Message = Titled(d) }).ToLookup(d => d.Remark);
-        if (told[false].Any() || stopped.Length > 0) return new(null, null, null, null, made.Names, [], [.. told[false]], [.. told[true]], stopped);
+        if (told[false].Any() || stopped.Length > 0) return new(null, null, null, null, made.Names, [], [], [.. told[false]], [.. told[true]], stopped);
         var pir = Both.Marked(Parser.Parse(made.Pir), made.Marks);
         pir = pir with { Functions = pir.Functions.Select(Rows.Cleaned).ToArray() };
         Verifier.Verify(pir);
         return new(pir, ModuleInterface.Decode(made.Interface), made.Layout.Length > 0 ? LayoutDescriptor.Decode(made.Layout) : null, made.Signatures.Length > 0 ? ModuleInterface.Decode(made.Signatures) : null, made.Names,
-            [.. made.Starts.Select(s => (s.From.Length > 0 ? $"{name}.{s.From}" : "", s.To.Select(to => $"{name}.{to}").ToArray()))], [], [.. told[true]], []);
+            [.. made.Starts.Select(s => (s.From.Length > 0 ? $"{name}.{s.From}" : "", s.To.Select(to => $"{name}.{to}").ToArray()))], made.Passes, [], [.. told[true]], []);
     }
 
     /// <summary>The message with the name that nobody knows, of which a report tells only once.</summary>
