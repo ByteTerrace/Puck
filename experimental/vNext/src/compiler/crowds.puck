@@ -42,9 +42,9 @@ export struct Turn {
 /// Begins to go over the [count] elements of the type [of] from the address [from] on.
 export positional fn open(c: &Checking.Checking, from: Checking.Found, of: u32, count: u32) -> Turn {
   // The loop counts from here.
-  let _ = c.draft.constant(.u64, 0, c.labels.c)
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
   let outer = c.draft.open()
-  let counter = c.draft.value(Pir.single(kind = .u64), Bounds.between(0, max(i256(count) - 1, 0)), c.labels.k)
+  let counter = c.draft.value(Pir.single(kind = .u32), Bounds.between(0, max(i256(count) - 1, 0)), c.labels.k)
   let step = Pir.Step(op = .index, number = Records.stride(&c, of))
   let there = c.draft.put(step, [from.value, counter], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   let at = c.value(there, c.plain(.ptr), c.draft.here())
@@ -82,7 +82,7 @@ export positional fn number(
     let from = Places.address(&c, Places.past(&c, into, past, c.plain(.u8)))
     let each = c.number(.u64, i256(count(&c, is.of)) << 32, c.draft.here())
     let turn = open(&c, from, is.of, is.count)
-    let nth = c.value(turn.counter, c.plain(.u64), c.draft.here())
+    let nth = Operators.turn(&c, c.value(turn.counter, c.plain(.u32), c.draft.here()), .u64)
     let far = Operators.Made(op = .multiply, mode = .wrap, range = Bounds.full(.u64))
     var own = Operators.work(&c, far, nth, each)
     if more.gives != .nothing { own = sum(&c, more, own) }
