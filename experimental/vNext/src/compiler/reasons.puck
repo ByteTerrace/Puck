@@ -147,7 +147,6 @@ export enum Reason: u16 {
   list_that_has_room_in_a_frame = 83
   list_that_nobody_writes = 84
   lists = 85
-  lists_of_what_stays_in_memory = 86
   loop_around_this = 87
   loop_that_counts_in_one_type = 88
   loop_that_only_reads = 303
@@ -249,7 +248,7 @@ export enum Reason: u16 {
   shader_table = 370
   shaders = 152
   signed_number = 153
-  snapshot_keeps_type = 418
+  snapshot_keeps_type = 422
   snapshot_layout = 367
   snapshot_member = 381
   snapshot_type = 369
@@ -515,7 +514,6 @@ const rows: [Row] = [
   (.list_that_has_room_in_a_frame, "not proved: a list that has room in a frame", true),
   (.list_that_nobody_writes, "not proved: a list that nobody writes", true),
   (.lists, "lists", false),
-  (.lists_of_what_stays_in_memory, "lists of what stays in memory", false),
   (.loop_around_this, "not proved: a loop around this", true),
   (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
   (.loop_that_only_reads, "not proved: a loop with one name for each element, which it only reads", true),
@@ -746,7 +744,7 @@ const rows: [Row] = [
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
     true
-  )
+  ),
 ]
 
 /// The words of [why], or nothing for `none`.
