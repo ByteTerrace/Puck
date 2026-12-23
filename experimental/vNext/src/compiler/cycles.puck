@@ -1,9 +1,8 @@
 /// Finds the cycles of calls among named functions: which functions can be called again before an earlier call of
-/// theirs has returned. It does what Recursion.Cycles in bootstrap/Pir/Recursion.cs does, over names in a text.
+/// theirs has returned.
 ///
 /// The names go into a map from their text to their place, and the calls between them hang on the names. Tarjan's
-/// search (1972) then walks the calls, with places that it keeps in the names in place of the stack of calls that the
-/// C# takes.
+/// search (1972) then walks the calls, with places that it keeps in the names in place of a stack of calls.
 module Cycles
 import Arenas
 import Growable

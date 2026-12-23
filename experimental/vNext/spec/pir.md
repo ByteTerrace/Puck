@@ -1,6 +1,6 @@
 # PIR
 
-[PIR](../bootstrap/Pir) is the structured SSA form shared by x86-64 and SPIR-V.
+[PIR](../src/compiler/pir.puck) is the structured SSA form shared by x86-64 and SPIR-V.
 [Steps](../src/compiler/steps.puck) defines the spelling, operands and result
 of each instruction in [Pir](../src/compiler/pir.puck). [PirText](../src/compiler/pir_text.puck)
 and the [verifier](../src/compiler/verifier.puck) share that table.
@@ -132,14 +132,14 @@ Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent
 
 ### 3.5 Integers of 128 bits, and longer ones
 
-Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../bootstrap/Compiler/Lower/WideIntegers.cs)).
+Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../src/compiler/checker/wides.puck)).
 `mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry`, and `sub.borrow` work in every non-`gpu` effect.
 On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [`Deposits.lower`](../src/compiler/deposits.puck) emits plain ops for constant masks or a branchless loop for dynamic masks.
 On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors. Preserve carry `bool` across flag-clobbering ops.
 
 ### 3.6 Steps not every processor has
 
-`node` only (`PIR08`), lanes lowest first (`bootstrap/Formats/Sha256Words.cs`):
+`node` only (`PIR08`), lanes lowest first:
 
 | Text | Meaning |
 |---|---|
@@ -160,7 +160,7 @@ fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { �
 ```
 
 `takes` declares open `call` or `type` (§3.8) params filled in order by `with`. Supplied functions take open params, `carried`, then `shared`, returning open results then updated `carried`.
-After linking, [Versions](../bootstrap/Pir/Versions.cs) specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
+After linking, [Versions](../src/compiler/supplied.puck) specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
 
 ### 3.8 Types left open
 
@@ -175,12 +175,12 @@ call @swap(%v, %n) with type {u32, u8} carried() shared()
 
 `open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
 Shapes encode layout (`[S, n]`, `{S, S}`, `align n`); offsets use `past n of S`, `past part n of S`, and `index %p, %i, of S`.
-Before [Versions](../bootstrap/Pir/Versions.cs), [Closed](../bootstrap/Pir/Closed.cs) specializes per shape (e.g. `@swap'u32.u8`).
+Before [Versions](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
 
 ### 3.9 Steps on several cores
 
 `%s = split @f, %c, %n, g` runs `0..%n` across cores via `@f: (ptr, u32, u32, u32) -> (u32)` (`context, from, to, place 0..15`) with minimum grain `g ≥ 1`.
-See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and [Split](../bootstrap/Compiler/Lower/Split.cs) for loop eligibility.
+See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and [Split](../src/compiler/shares.puck) for loop eligibility.
 
 ### 3.10 Byte loops
 
@@ -198,7 +198,7 @@ from zero up to but excluding the lane width in bits.
 | `u64x4` | no | no | yes |
 
 Ordinary `u64x4` code also admits saturating sums and differences.
-The [x86 selector](../bootstrap/Compiler/X64/Packed.cs) implements them lane by lane.
+The [x86 selector](../src/compiler/packed.puck) implements them lane by lane.
 
 ### 3.11 Functions that call themselves
 
@@ -207,7 +207,7 @@ The [x86 selector](../bootstrap/Compiler/X64/Packed.cs) implements them lane by 
 - `depth N`: statically proved max open depth between counted calls.
 - `calls M`: max total cycle calls per external entry (drives [longest time](budget.md#2-the-plans-budget-section)).
 
-Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Linker](../bootstrap/Compiler/X64/Linker.cs)); interpreter enforces them.
+Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Linker](../src/compiler/linker.puck)); interpreter enforces them.
 
 ## 4. Effects and the verifier
 
@@ -222,7 +222,7 @@ Effects propagate transitively across imports and are stored in interfaces.
 | `node` | all CPU ops | all | all |
 | `gpu` | float + GPU ops | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` + vectors, scalar `i128/u128` intermediates | push blocks, `shown`/`computed` in entries and inlined callees that declare `push` |
 
-Foreign externals require `node`. Verifier checks types, counts, terminators, cycle depths, forbids calls to entries/`inbound`, and duplicate push names ([refuse fixtures](../bootstrap/Pir/fixtures/refuse)). Functions/externals share one namespace; tables/cells/CPU functions share another.
+Foreign externals require `node`. Verifier checks types, counts, terminators, cycle depths, forbids calls to entries/`inbound`, and duplicate push names. Functions/externals share one namespace; tables/cells/CPU functions share another.
 
 ## 5. GPU entries, bindings and push blocks
 
@@ -245,7 +245,7 @@ Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/out
 - [Compute output](../src/compiler/shaders.puck) at `@element(n)` starts at
   word `work + global_id.x × words(T)` in set 0 binding 1. Guard the kernel
   with `global_id.x < n`. A later `computed T, %i` reads at word `%i` of
-  that buffer. [Lowering](../bootstrap/Compiler/Lower/Lowering.cs) uses the
+  that buffer. [Shader code](../src/compiler/shader_code.puck) uses the
   source pass's offset and the requested index.
 - `shown` reads a `NonWritable` `u32[]` `StorageBuffer` at set 0 binding 0.
 

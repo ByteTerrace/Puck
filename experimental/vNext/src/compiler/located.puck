@@ -1,0 +1,772 @@
+/// Where the fields of a world lie. [find] takes a name such as `keeper.heat` to its place in the arena, [value] reads
+/// what lies there, and [name_at] gives a byte of the arena its name back.
+module Located
+import Blueprints
+import Checking
+import Edited
+import Grammar
+import Kinds
+import Layouts
+import Lines
+import Lists
+import Measures
+import Near
+import Pir
+import Reader
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+/// In place of a slot of a population, says that its members are to be counted.
+export const counted: u32 = Pir.nowhere
+const lane_names: [u8] = "xyzw"
+// How many elements of an array are shown.
+const shown: u32 = 8
+// The first two places of a script say that it does not run, and that it has not begun.
+const first_wait: u32 = 2
+const optional_form: u32 = 3
+
+/// A script of a module: the bytes of its source where it stands, where each of its waits does, and where the loops do
+/// that count through a `wait`.
+export struct Script { name: [u8] node: u32 waits: [u32] counters: [u32] }
+
+/// The state of an instance: its layout, where that lies, and its module, by the number that who made the [Map] gave.
+export struct Area {
+  key: [u8]
+  at: u32
+  bytes: u32
+  layout: Layouts.Layout
+  part: u32
+  scripts: [Script]
+  passes: [u8]         /// What the checker says of the passes of the module.
+}
+
+/// The states of a world, in the order of its plan.
+export struct Map { family: [u8] areas: Lists.List(Area) }
+
+/// A member of a population, or with [counted] as its [place] all of them. With a [generation] it is only who had the
+/// place then. The name that a field holds says both ([handle]).
+export struct Member {
+  is_there: bool
+  type: u32
+  at: u32
+  place: u32
+  generation: u32
+  handle: u32
+}
+
+/// A place in the arena. What it holds is only there if the bytes at [tags] are not zero and the [member] lives.
+export struct Location {
+  area: u32
+  at: u32
+  type: u32
+  tags: [u32]
+  member: Member
+  script: u32          /// The number of the script whose state it is, or [Pir.nowhere].
+  place_at: u32        /// Where in that state it says how far it is.
+  asked: [u8]          /// `.running` or `.ticks_left`, if one of these is meant.
+}
+
+// A field of a struct in a layout.
+struct Field { key: [u8] name: [u8] type: u32 at: u32 was: [u8] count: u32 }
+
+// ---- Types
+
+positional fn from_text(a: &Area, at: u32) -> Reader.Cursor {
+  return Reader.Cursor(rest = a.layout.text[at..] else "", cut = false)
+}
+
+positional fn next_field(r: &Reader.Cursor) -> Field {
+  let made = stack(Field)
+  made.key = r.string()
+  made.name = r.string()
+  made.type = r.word()
+  made.at = r.word()
+  made.count = r.half()
+  let from = r.rest
+  for _ in 0..made.count { r.skip_string() }
+  made.was = from[0..sat(length(from) - length(r.rest))]
+  return made
+}
+
+positional fn type_at(a: &Area, type: u32) -> Layouts.Type {
+  let none_there = stack(Layouts.Type)
+  return a.layout.types[type] else none_there
+}
+
+// The field [nth] of the struct [type].
+positional fn field(a: &Area, type: u32, nth: u32) -> Field {
+  let of = type_at(&a, type)
+  let r = stack(Reader.Cursor)
+  r = from_text(&a, of.of)
+  for _ in 0..nth { let _ = next_field(&r) }
+  return next_field(&r)
+}
+
+// The number of the field [name] of the struct [type], or [nowhere].
+positional fn field_named(a: &Area, type: u32, name: [u8]) -> u32 {
+  let of = type_at(&a, type)
+  if of.kind != .record { return nowhere }
+  for k in 0..of.count { if field(&a, type, k).name == name { return k } }
+  return nowhere
+}
+
+// What an enum says of itself: the form, and the lists behind it.
+positional fn form_of(a: &Area, type: u32) -> u32 {
+  let r = stack(Reader.Cursor)
+  r = from_text(&a, type_at(&a, type).from)
+  let _ = r.word()
+  return r.word()
+}
+
+positional fn is_optional(a: &Area, type: u32) -> bool {
+  return type_at(&a, type).kind == .named and form_of(&a, type) == optional_form
+}
+
+struct Variant { is_there: bool name: [u8] number: u64 type: u32 }
+
+// The variant [nth] of the enum [type], with the type of the value that it holds or [nowhere].
+positional fn variant(a: &Area, type: u32, nth: u32) -> Variant {
+  let form = form_of(&a, type)
+  let r = stack(Reader.Cursor)
+  r = from_text(&a, type_at(&a, type).from)
+  r.skip(8)
+  let all = r.entries()
+  let made = stack(Variant)
+  if nth >= all { return made }
+  for _ in 0..nth + 1 {
+    made.name = r.string()
+    made.number = r.long()
+    made.type = nowhere
+    for _ in 0..r.half() { r.skip_string() }
+    if form >= 2 {
+      made.type = r.word()
+      if made.type != nowhere {
+        r.skip(4)
+        let _ = r.bytes()
+      }
+      for _ in 0..r.half() { r.skip_string() }
+    }
+  }
+  made.is_there = not r.cut
+  return made
+}
+
+positional fn held(a: &Area, type: u32) -> u32 { return variant(&a, type, 1).type }
+
+positional fn kind_of(kind: Layouts.Kind) -> Kinds.Kind { return Kinds.Kind(u32(kind)) else .none }
+
+// Whether the struct [type] is the state of a script.
+positional fn is_script(a: &Area, type: u32) -> bool {
+  let of = type_at(&a, type)
+  return of.kind == .record and of.count >= 2 and field(&a, type, 0).key == "due" and field(&a, type, 1).key == "at"
+}
+
+positional fn script_named(a: &Area, name: [u8]) -> u32 {
+  for k in 0..length(a.scripts) { if a.scripts[k].name == name { return k } }
+  return nowhere
+}
+
+/// A script in a state: the struct that has it, by its type, and where that says how far the script is.
+export struct Held { at: u32 place_at: u32 is_own: bool }
+
+/// Where the state of the script [name] lies in the struct that has it: the whole state, or an element of it.
+export positional fn script_in(a: &Area, name: [u8]) -> Held? {
+  let types = a.layout.types
+  let root = a.layout.root
+  for turn in 0..length(types) {
+    let type = if turn == 0 then root else wrap(u32(turn - 1))
+    let nth = field_named(&a, type, name)
+    if nth == nowhere { continue }
+    let own = field(&a, type, nth)
+    if not is_script(&a, own.type) { continue }
+    return Held(at = own.at, place_at = field(&a, own.type, 1).at, is_own = type == root)
+  }
+  return none
+}
+
+// ---- Bytes
+
+/// The number of [bytes] bytes at [at] of [memory].
+export positional fn read(memory: [u8], at: u32, bytes: u32) -> u256 {
+  var made: u256 = 0
+  for k in 0..min(bytes, 32) { made = made | (u256(memory[sat(at + k)] else 0) << (8 * k)) }
+  return made
+}
+
+positional fn word_at(memory: [u8], at: u32) -> u32 { return wrap(u32(read(memory, at, 4))) }
+positional fn long_at(memory: [u8], at: u32) -> u64 { return wrap(u64(read(memory, at, 8))) }
+
+// ---- Populations
+
+positional fn slots(a: &Area, m: &Member) -> u32 in 0..=Measures.most_slots {
+  return min(type_at(&a, m.type).count, Measures.most_slots)
+}
+
+/// The word of the arena that says whether the member lives, and its bit there.
+export positional fn word_of(m: &Member) -> u32 { return wrap(m.at + m.place / 64 * 8) }
+export positional fn bit_of(m: &Member) -> u64 { return 1u64 << (m.place & 63) }
+
+/// Where the generation of the member lies.
+export positional fn age_at(a: &Area, m: &Member) -> u32 {
+  return wrap(m.at + Measures.ages(slots = slots(&a, &m)) + m.place * 4)
+}
+
+positional fn slot_at(a: &Area, m: &Member) -> u32 {
+  let of = type_at(&a, m.type)
+  return wrap(m.at + of.room + m.place * type_at(&a, of.of).stride())
+}
+
+/// The generation that the place of the member has.
+export positional fn given(a: &Area, m: &Member, memory: [u8]) -> u32 { return word_at(memory, age_at(&a, &m)) }
+
+positional fn taken(m: &Member, memory: [u8]) -> bool { return long_at(memory, word_of(&m)) & bit_of(&m) != 0 }
+
+/// Whether the member of this generation is gone for good.
+export positional fn is_gone(a: &Area, m: &Member, memory: [u8]) -> bool {
+  let age = given(&a, &m, memory)
+  return age > m.generation or (age == m.generation and not taken(&m, memory))
+}
+
+/// Whether the member lives.
+export positional fn is_present(a: &Area, m: &Member, memory: [u8]) -> bool {
+  if m.place == counted { return true }
+  return taken(&m, memory) and (m.generation == 0 or given(&a, &m, memory) == m.generation)
+}
+
+positional fn members(a: &Area, m: &Member, memory: [u8]) -> u64 {
+  var all: u64 = 0
+  for k in 0..Measures.ages(slots = slots(&a, &m)) / 8 { all = wrap(all + popcount(long_at(memory, wrap(m.at + 8 * k)))) }
+  return all
+}
+
+/// Has [made] be the place [of], with the member that a saved name in [memory] stands for if it is asked for by one.
+export positional fn resolve(map: &Map, of: &Location, memory: [u8], made: &Location) {
+  made = of
+  if not of.member.is_there or of.member.handle == nowhere { return }
+  let a = &map.areas.items[of.area] else { return }
+  let m = &made.member
+  let before = slot_at(&a, &m)
+  m.place = word_at(memory, m.handle)
+  m.generation = word_at(memory, wrap(m.handle + 4))
+  m.handle = nowhere
+  if m.place >= slots(&a, &m) { m.place = 0 }
+  made.at = wrap(made.at + slot_at(&a, &m) - before)
+}
+
+// ---- To a place
+
+/// What a search gives: the place, or what is wrong with the name.
+export struct Found { place: Location wrong: [u8] }
+
+positional fn refuse(r: &Edited.Room, to: &Found, parts: [[u8]]) -> bool {
+  to.wrong = Lines.joined(&r, parts)
+  return false
+}
+
+// The number that [text] says in decimals, or `none`.
+positional fn number(text: [u8]) -> u32? {
+  let all = Texts.parse_u64(text = text) else { return none }
+  let made: u32 = all else { return none }
+  return made
+}
+
+positional fn find_byte(text: [u8], byte: u8, from: u64) -> u64 {
+  for k in from..length(text) { if text[k] == byte { return k } }
+  return length(text)
+}
+
+/// Finds the field [name], as `instance.field`. Returns `false` if there is none, and [Found.wrong] says why.
+export positional fn find(r: &Edited.Room, map: &Map, name: [u8], to: &Found) -> bool {
+  let nothing = stack(Found)
+  to = nothing
+  let l = &to.place
+  l.script = nowhere
+  l.member.handle = nowhere
+  let dot = find_byte(name, '.', 0)
+  if dot == 0 or dot == length(name) { return refuse(&r, &to, ["Give a field as `instance.field`."]) }
+  let key = name[0..dot] else ""
+  var own: u32 = nowhere
+  for k in 0..map.areas.count {
+    let one = &map.areas.items[k] else { break }
+    if one.key == key and own == nowhere { own = k }
+  }
+  let a = &map.areas.items[own] else {
+    return refuse(&r, &to, ["World `", map.family, "` has no instance `", key, "`."])
+  }
+  l.area = own
+  l.at = a.at
+  l.type = a.layout.root
+  let tags = stack(Lists.List(u32))
+  var at = dot
+  while at < length(name) bound 4096 {
+    while is_optional(&a, l.type) bound 16 {
+      r.push(&tags, l.at)
+      l.at = wrap(l.at + type_at(&a, l.type).room)
+      l.type = held(&a, l.type)
+    }
+    let prefix = name[0..at]
+    let rest = name[at..]
+    let of = type_at(&a, l.type)
+    let first = rest[0]
+    let close = find_byte(name, ']', sat(at + 1))
+    if of.kind == .pool {
+      let m = &l.member
+      m.is_there = true
+      m.type = l.type
+      m.at = l.at
+      m.place = counted
+      if rest == ".count" { return true }
+      if first != '[' or close == length(name) {
+        return refuse(&r, &to, ["Give a member such as `", prefix, "[0]`, or ask for `", prefix, ".count`."])
+      }
+      if not find_member(&r, &a, prefix, name[sat(at + 1)..close] else "", &to) { return false }
+      l.type = of.of
+      l.at = slot_at(&a, &m)
+      at = sat(close + 1)
+      continue
+    }
+    if first == '[' {
+      if of.kind != .array { return refuse(&r, &to, ["`", prefix, "` is not an array. Remove the index."]) }
+      let index = number(name[sat(at + 1)..close] else "") else {
+        return refuse(&r, &to, ["Give an integer index after `", prefix, "`, for example `", prefix, "[0]`."])
+      }
+      if index >= of.count {
+        let said = Lines.number(&r, index)
+        return refuse(&r, &to, ["Index `", said, "` is outside `", prefix, "`. Use `0..", Lines.number(&r, of.count), "`."])
+      }
+      l.at = wrap(l.at + index * type_at(&a, of.of).stride())
+      l.type = of.of
+      at = sat(close + 1)
+      continue
+    }
+    if first != '.' { return refuse(&r, &to, ["Expected a member or index after `", prefix, "`."]) }
+    let start = sat(at + 1)
+    at = min(find_byte(name, '.', start), find_byte(name, '[', start))
+    let word = name[start..at] else ""
+    if of.kind == .vector and length(word) == 1 {
+      let lane = find_byte(lane_names, word[0], 0)
+      if lane < of.count {
+        l.at = wrap(l.at + u32(min(lane, 3)) * type_at(&a, of.of).bytes)
+        l.type = of.of
+        continue
+      }
+    }
+    let nth = field_named(&a, l.type, word)
+    if nth == nowhere { return tell_field(&r, &map, &a, l.type, prefix, word, &to) }
+    let one = field(&a, l.type, nth)
+    l.at = wrap(l.at + one.at)
+    l.type = one.type
+    let behind = name[at..] else ""
+    if (behind == "" or behind == ".running" or behind == ".ticks_left") and is_script(&a, one.type) {
+      l.script = script_named(&a, word)
+      if l.script != nowhere {
+        l.place_at = field(&a, one.type, 1).at
+        l.asked = behind
+        return true
+      }
+    }
+  }
+  let kind = type_at(&a, l.type).kind
+  if kind == .array or kind == .pool {
+    return refuse(&r, &to, ["Choose an element of `", name, "`, for example `", name, "[0]`."])
+  }
+  l.tags = tags.used()
+  return true
+}
+
+// Finds the member that [index] says between brackets behind [prefix].
+positional fn find_member(r: &Edited.Room, a: &Area, prefix: [u8], index: [u8], to: &Found) -> bool {
+  let m = &to.place.member
+  let colon = find_byte(index, ':', 0)
+  let before = index[0..colon] else ""
+  if colon == length(index) and index != "" and number(index) == none {
+    let nth = field_named(&a, a.layout.root, index)
+    if nth != nowhere {
+      let one = field(&a, a.layout.root, nth)
+      let of = type_at(&a, one.type)
+      var last: u64 = 0
+      for k in 0..length(prefix) { if prefix[k] == '.' { last = k + 1 } }
+      let names = stack(Reader.Cursor)
+      names = from_text(&a, of.from)
+      if of.kind == .handle and names.string() == prefix[last..] {
+        m.place = 0
+        m.handle = wrap(a.at + one.at)
+        return true
+      }
+    }
+  }
+  let most = slots(&a, &m)
+  let place = number(before) else most
+  if place >= most {
+    return refuse(&r, &to, ["Use a place in `0..", Lines.number(&r, most), "` or a saved `", prefix, ".Id` inside the brackets."])
+  }
+  m.place = place
+  if colon == length(index) { return true }
+  let age = number(index[colon + 1..] else "") else 0
+  if age == 0 {
+    return refuse(&r, &to, ["Give a positive generation, for example `", prefix, "[", before, ":1]`."])
+  }
+  m.generation = age
+  return true
+}
+
+// Tells that the struct [type] has no field [name], and which may be meant.
+positional fn tell_field(
+  r: &Edited.Room,
+  map: &Map,
+  a: &Area,
+  type: u32,
+  prefix: [u8],
+  name: [u8],
+  to: &Found,
+) -> bool {
+  if prefix == a.key {
+    let lines = stack(Texts.Cursor)
+    lines.rest = a.passes
+    while length(lines.rest) > 0 bound nowhere {
+      let rest = stack(Texts.Cursor)
+      rest.rest = lines.read_until('\n') else ""
+      if (rest.read_until('\t') else "") != name { continue }
+      let _ = rest.read_until('\t')
+      if (rest.read_until('\t') else "") != "" { continue }
+      for _ in 0..6 { let _ = rest.read_until('\t') }
+      let read = read_by(&r, &a, rest.rest)
+      return refuse(&r, &to, [
+        "`",
+        prefix,
+        ".",
+        name,
+        "` is a compute pass. Its results belong to a frame and have no value at a simulation tick.",
+        if read == "" then "" else " The kernel reads ",
+        read,
+        if read == "" then "" else "."
+      ])
+    }
+  }
+  let of = type_at(&a, type)
+  var meant: [u8] = ""
+  if of.kind == .record {
+    for k in 0..of.count {
+      let one = field(&a, type, k)
+      let was = stack(Reader.Cursor)
+      was.rest = one.was
+      var is_it = one.key == name
+      for _ in 0..one.count { if was.string() == name { is_it = true } }
+      if is_it { return refuse(&r, &to, ["`", prefix, ".", name, "` is now `", prefix, ".", one.name, "`."]) }
+    }
+  }
+  for k in 0..map.areas.count {
+    let other = &map.areas.items[k] else { break }
+    if field_named(&other, other.layout.root, name) == nowhere { continue }
+    return refuse(&r, &to, ["`", prefix, "` has no field `", name, "`. Try `", other.key, ".", name, "`."])
+  }
+  if of.kind == .record {
+    for k in 0..of.count {
+      let one = field(&a, type, k)
+      if Near.closer(name, one.name, meant) { meant = one.name }
+    }
+  }
+  if meant == "" { return refuse(&r, &to, ["`", prefix, "` has no field `", name, "`."]) }
+  return refuse(&r, &to, ["`", prefix, "` has no field `", name, "`. Did you mean `", prefix, ".", meant, "`?"])
+}
+
+// The fields of its own state that a pass reads, by what [Checker] says of them.
+positional fn read_by(r: &Edited.Room, a: &Area, text: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let fields = stack(Texts.Cursor)
+  fields.rest = text
+  while length(fields.rest) > 0 bound nowhere {
+    let one = stack(Texts.Cursor)
+    one.rest = fields.read_until(',') else ""
+    if (one.read_until(':') else "") != "-1" { continue }
+    let nth = number(one.read_until(':') else "") else { continue }
+    if all.count > 0 { r.push_all(&all, ", ") }
+    r.push_all(&all, a.key)
+    r.push(&all, '.')
+    r.push_all(&all, field(&a, a.layout.root, nth).name)
+  }
+  return all.used()
+}
+
+// ---- What lies there
+
+// Where the byte lies that says that [l] is not there, or [nowhere].
+positional fn absent(map: &Map, l: &Location, memory: [u8]) -> u32 {
+  let a = &map.areas.items[l.area] else { return nowhere }
+  let m = &l.member
+  if m.is_there and not is_present(&a, &m, memory) { return word_of(&m) }
+  for tag in l.tags { if (memory[tag] else 0) == 0 { return tag } }
+  return nowhere
+}
+
+positional fn bytes_of(map: &Map, l: &Location) -> u32 {
+  let a = &map.areas.items[l.area] else { return 0 }
+  if l.member.is_there and l.member.place == counted { return Measures.ages(slots = slots(&a, &l.member)) }
+  return type_at(&a, l.type).bytes
+}
+
+/// When and at which byte a place was last written, by the tick of each byte.
+export struct Written { tick: u64 at: u32 }
+export positional fn written(map: &Map, l: &Location, memory: [u8], times: [u64]) -> Written {
+  let tag = absent(&map, &l, memory)
+  if tag != nowhere { return Written(tick = times[tag] else 0, at = tag) }
+  var last = l.at
+  for at in l.at..sat(l.at + bytes_of(&map, &l)) { if (times[at] else 0) > (times[last] else 0) { last = at } }
+  return Written(tick = times[last] else 0, at = last)
+}
+
+/// What [l] holds, as an author would write it.
+export positional fn value(r: &Edited.Room, map: &Map, l: &Location, memory: [u8]) -> [u8] {
+  let a = &map.areas.items[l.area] else { return "" }
+  if l.member.is_there and l.member.place == counted { return Lines.number(&r, members(&a, &l.member, memory)) }
+  if absent(&map, &l, memory) != nowhere { return "none" }
+  return value_of(&r, &a, l.type, l.at, memory)
+}
+
+positional fn value_of(
+  r: &Edited.Room,
+  a: &Area,
+  type: u32,
+  at: u32,
+  memory: [u8],
+) -> [u8] depth 24 bound nowhere {
+  let of = type_at(&a, type)
+  let kind = kind_of(of.kind)
+  if of.kind == .handle {
+    return Lines.joined(&r, [Lines.number(&r, word_at(memory, at)), ":", Lines.number(&r, word_at(memory, wrap(at + 4)))])
+  }
+  if of.kind == .record or of.kind == .array or of.kind == .vector {
+    let all = stack(Lists.List(u8))
+    r.push_all(&all, if of.kind == .record then "{" else if of.kind == .array then "[" else "(")
+    let most = if of.kind == .array then min(of.count, shown) else of.count
+    for k in 0..most {
+      if k > 0 { r.push_all(&all, ", ") }
+      if of.kind == .record {
+        let one = field(&a, type, k)
+        r.push_all(&all, one.name)
+        r.push_all(&all, " = ")
+        r.push_all(&all, value_of(&r, &a, one.type, wrap(at + one.at), memory))
+      } else {
+        let step = type_at(&a, of.of).stride()
+        r.push_all(&all, value_of(&r, &a, of.of, wrap(at + k * step), memory))
+      }
+    }
+    if most < of.count { r.push_all(&all, ", ...") }
+    r.push_all(&all, if of.kind == .record then "}" else if of.kind == .array then "]" else ")")
+    return all.used()
+  }
+  if of.kind == .named {
+    let whole = type_at(&a, of.of)
+    let tag: u64 = wrap(u64(read(memory, at, whole.bytes)))
+    var k: u32 = 0
+    while true bound nowhere {
+      let one = variant(&a, type, k)
+      if not one.is_there { break }
+      wrap(k += 1)
+      if one.number << (64 - 8 * clamp(whole.bytes, 1, 7)) != tag << (64 - 8 * clamp(whole.bytes, 1, 7)) { continue }
+      if one.type == nowhere { return one.name }
+      let inside = value_of(&r, &a, one.type, wrap(at + of.room), memory)
+      return if is_optional(&a, type) then inside else Lines.joined(&r, [one.name, "(", inside, ")"])
+    }
+    return Lines.value(&r, kind_of(whole.kind), tag)
+  }
+  return Lines.value(&r, kind, read(memory, at, of.bytes))
+}
+
+/// Whether [a] holds in [memory] what [b] of the map [others] holds in [other], both after [tick].
+export positional fn is_same(
+  r: &Edited.Room,
+  map: &Map,
+  a: &Location,
+  memory: [u8],
+  others: &Map,
+  b: &Location,
+  other: [u8],
+  tick: u64,
+) -> bool {
+  if a.asked != "" { return script_value(&r, &a, memory, tick) == script_value(&r, &b, other, tick) }
+  if a.member.is_there and a.member.place == counted {
+    return value(&r, &map, &a, memory) == value(&r, &others, &b, other)
+  }
+  let is_there = absent(&map, &a, memory) == nowhere
+  if is_there != (absent(&others, &b, other) == nowhere) { return false }
+  if not is_there { return true }
+  let one = memory[a.at..u64(a.at) + bytes_of(&map, &a)] else { return false }
+  return one == (other[b.at..u64(b.at) + bytes_of(&others, &b)] else "")
+}
+
+/// Whether the types of the two places are written alike.
+export positional fn is_alike(map: &Map, a: &Location, others: &Map, b: &Location) -> bool {
+  let one = &map.areas.items[a.area] else { return false }
+  let other = &others.areas.items[b.area] else { return false }
+  return are_alike(&one, a.type, &other, b.type)
+}
+
+positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bound nowhere {
+  let one = type_at(&a, x)
+  let two = type_at(&b, y)
+  if one.kind != two.kind or one.bytes != two.bytes or one.count != two.count { return false }
+  if one.kind == .array or one.kind == .vector or one.kind == .pool { return are_alike(&a, one.of, &b, two.of) }
+  if one.kind == .record {
+    for k in 0..one.count {
+      let f = field(&a, x, k)
+      let g = field(&b, y, k)
+      if f.name != g.name or f.at != g.at or not are_alike(&a, f.type, &b, g.type) { return false }
+    }
+  }
+  if one.kind == .named {
+    var k: u32 = 0
+    while true bound nowhere {
+      let f = variant(&a, x, k)
+      let g = variant(&b, y, k)
+      if f.is_there != g.is_there { return false }
+      if not f.is_there { break }
+      if f.name != g.name or f.number != g.number or (f.type == nowhere) != (g.type == nowhere) { return false }
+      if f.type != nowhere and not are_alike(&a, f.type, &b, g.type) { return false }
+      wrap(k += 1)
+    }
+  }
+  return true
+}
+
+// ---- Scripts
+
+/// The tick at which the script at [l] goes on.
+export positional fn due(l: &Location, memory: [u8]) -> u64 { return long_at(memory, l.at) }
+
+/// What the script at [l] does after [tick], or what is asked of it.
+export positional fn script_value(r: &Edited.Room, l: &Location, memory: [u8], tick: u64) -> [u8] {
+  let tag = memory[wrap(l.at + l.place_at)] else 0
+  if l.asked == ".running" { return if tag == 0 then "false" else "true" }
+  if l.asked == ".ticks_left" { return Lines.number(&r, min(sat(due(&l, memory) - tick), greatest(u32))) }
+  return if tag == 0 then "idle" else if tag == 1 then "started" else "waiting"
+}
+
+/// The byte of the source where the script stands whose state lies at [at] of [memory], or `none` if it does not wait.
+export positional fn wait_of(script: &Script, place_at: u32, at: u32, memory: [u8]) -> u32? {
+  let tag: u32 = memory[wrap(at + place_at)] else 0
+  if tag < first_wait { return none }
+  let wait = script.waits[tag - first_wait] else { return none }
+  return wait
+}
+
+/// Reads what the checker says of the scripts of a module ([Checker.Checked.waits]). [tree] is that of its source.
+export positional fn scripts(r: &Edited.Room, waits: [u8], tree: &Grammar.Tree) -> [Script] {
+  let all = stack(Lists.List(Script))
+  let lines = stack(Texts.Cursor)
+  lines.rest = waits
+  while length(lines.rest) > 0 bound nowhere {
+    let line = stack(Texts.Cursor)
+    line.rest = lines.read_until('\n') else ""
+    let one = stack(Script)
+    one.name = line.read_until('\t') else ""
+    one.node = number(line.read_until('\t') else "") else 0
+    let places = stack(Lists.List(u32))
+    while length(line.rest) > 0 bound nowhere { r.push(&places, number(line.read_until(',') else "") else 0) }
+    one.waits = places.used()
+    one.counters = counters(&r, &tree, one.node)
+    r.push(&all, one)
+  }
+  return all.used()
+}
+
+/// The byte of the source at which the node [node] begins.
+export positional fn start_of(tree: &Grammar.Tree, node: u32) -> u32 { return tree.tokens.token(tree.node(node).first).start }
+
+// Where the loops begin that count through a `wait` of the script at the byte [start].
+positional fn counters(r: &Edited.Room, tree: &Grammar.Tree, start: u32) -> [u32] {
+  let all = stack(Lists.List(u32))
+  let end = tree.node(0).next
+  for at in 0..end {
+    if tree.kind(at) != .Script or start_of(&tree, at) != start { continue }
+    for one in at..tree.node(at).next {
+      if tree.kind(one) != .For { continue }
+      if any(for k in one..tree.node(one).next { tree.kind(k) == .Wait }) { r.push(&all, start_of(&tree, one)) }
+    }
+  }
+  return all.used()
+}
+
+// ---- To a name
+
+/// The name of a place, whether it is where a script keeps its place and its locals, and for one of the words of a wide
+/// number the kind of that and how many of its bytes come before.
+export struct Named { text: [u8] = "" kept: bool = false wide: Kinds.Kind = .none past: u32 = 0 }
+
+/// Puts the name of the byte [offset] of the arena into [made]. With [scalar] only one lane of a vector is meant.
+export positional fn name_at(r: &Edited.Room, map: &Map, offset: u32, scalar: bool, made: &Named) {
+  for k in 0..map.areas.count {
+    let a = &map.areas.items[k] else { break }
+    if offset < a.at or offset >= wrap(a.at + a.bytes) { continue }
+    made = name_in(&r, &a, wrap(offset - a.at), scalar)
+    return
+  }
+  made = Named(text = "input")
+}
+
+positional fn name_in(r: &Edited.Room, a: &Area, offset: u32, scalar: bool) -> Named {
+  let name = stack(Lists.List(u8))
+  r.push_all(&name, a.key)
+  var at = offset
+  var type = a.layout.root
+  for _ in 0..64 {
+    let of = type_at(&a, type)
+    if of.kind == .record {
+      var nth = nowhere
+      for k in 0..of.count { if field(&a, type, k).at <= at { nth = k } }
+      if nth == nowhere { break }
+      let one = field(&a, type, nth)
+      r.push(&name, '.')
+      r.push_all(&name, one.name)
+      at = wrap(at - one.at)
+      type = one.type
+      if is_script(&a, type) and script_named(&a, one.name) != nowhere and at >= field(&a, type, 1).at {
+        return Named(text = name.used(), kept = true)
+      }
+    } else if of.kind == .array {
+      let step = max(type_at(&a, of.of).stride(), 1)
+      put_index(&r, &name, at / step)
+      at = at % step
+      type = of.of
+    } else if of.kind == .pool {
+      let most = min(of.count, Measures.most_slots)
+      let ages = Measures.ages(slots = most)
+      if at < ages { return Named(text = Lines.joined(&r, [name.used(), " (occupancy word ", Lines.number(&r, at / 8), ")"])) }
+      if at < Measures.numbered(slots = most) {
+        put_index(&r, &name, (at - ages) / 4)
+        r.push_all(&name, " (generation)")
+        return Named(text = name.used())
+      }
+      if at < of.room { return Named(text = Lines.joined(&r, [name.used(), " (its number)"])) }
+      at = at - of.room
+      let step = max(type_at(&a, of.of).stride(), 1)
+      put_index(&r, &name, at / step)
+      at = at % step
+      type = of.of
+    } else if is_optional(&a, type) {
+      if at < of.room { return Named(text = Lines.joined(&r, [name.used(), " (tag)"])) }
+      at = at - of.room
+      type = held(&a, type)
+    } else {
+      break
+    }
+  }
+  let of = type_at(&a, type)
+  if of.kind == .handle { r.push_all(&name, if at == 0 then ".slot" else if at == 4 then ".generation" else ".population") }
+  if scalar and of.kind == .vector {
+    let lane = at / max(type_at(&a, of.of).bytes, 1)
+    if lane < length(lane_names) {
+      r.push(&name, '.')
+      r.push(&name, lane_names[lane])
+    }
+  }
+  let kind = kind_of(of.kind)
+  if kind == .u256 or kind == .i256 { return Named(text = name.used(), wide = kind, past = at) }
+  return Named(text = name.used())
+}
+
+positional fn put_index(r: &Edited.Room, to: &Lists.List(u8), index: u32) {
+  r.push(&to, '[')
+  r.push_all(&to, Lines.number(&r, index))
+  r.push(&to, ']')
+}

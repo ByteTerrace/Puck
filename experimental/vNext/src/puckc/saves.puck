@@ -1,0 +1,105 @@
+/// Reads what a store has of a world, also while its launcher runs: the entry of the index, the checkpoint and the
+/// state (`spec/release.md` §4). Nothing here writes or takes a lock.
+raw module Saves
+import Builds
+import Holdings
+import Identities
+import Images
+import Installs
+import Lists
+import Shell
+import Views
+
+const folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b"]
+const zeros: [u8; 32] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+/// Whether there is a store in [root].
+export positional fn is_store(m: &Shell.Shell, root: [u8]) -> bool {
+  return Shell.is_file(m.joined(root, "/install-a")) or Shell.is_file(m.joined(root, "/install-b"))
+}
+
+positional fn is_whole(m: &Shell.Shell, bytes: [u8]) -> bool {
+  if length(bytes) < 48 { return false }
+  let end = length(bytes) - 32
+  return Images.digest(&m.room, bytes[0..end]) == bytes[end..]
+}
+
+// Whether [one] is of the world of [family] whose id begins with the text [id], or without one of the world that runs by
+// itself.
+positional fn is_meant(m: &Shell.Shell, one: &Installs.World, family: [u8], id: [u8]) -> bool {
+  if Identities.family(of = &one.identity) != family { return false }
+  if id == "" { return one.identity.maker == zeros }
+  let own = stack([u8; 32])
+  one.identity.world_id(own)
+  return (Builds.hex(&m.room, own)[0..length(id)] else "") == id
+}
+
+/// Puts the entry of the world of [family] into [to] whose id begins with the text [id], or without one that of the
+/// world that runs by itself. Returns `false` if the store in [root] has none.
+export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], to: &Installs.World) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  for folder in folders {
+    let path = m.joined(root, folder)
+    if Shell.is_folder(path) { m.list_all(path, "", &files) }
+  }
+  var is_there = false
+  let each = size(Installs.World)
+  for file in files.used() {
+    let bytes = m.read(file.text) else { continue }
+    if length(bytes) != each or not is_whole(&m, bytes) { continue }
+    let one = &Installs.World(address(bytes))
+    if not is_meant(&m, &one, family, id) or (is_there and one.number <= to.number) { continue }
+    to = one
+    is_there = true
+  }
+  // The entries of the last save count from the time when their file is there.
+  let round = m.read(m.joined(root, "/round")) else { return is_there }
+  if not is_whole(&m, round) or (round[0..13] else "") != "puck.round.v2" { return is_there }
+  let all = round[16..sat(length(round) - 32)] else { return is_there }
+  for k in 0..length(all) / each {
+    let bytes = all[k * each..k * each + each] else { break }
+    let one = &Installs.World(address(bytes))
+    if not is_meant(&m, &one, family, id) or (is_there and one.number <= to.number) { continue }
+    to = one
+    is_there = not Views.is_zero(of = one.newer)
+  }
+  return is_there
+}
+
+/// The bytes of the save [digest] of the store, or `none` if it is missing or damaged.
+export positional fn bytes_of(m: &Shell.Shell, root: [u8], digest: [u8]) -> [u8]? {
+  let path = m.joined(m.joined(root, "/saves/"), Builds.hex(&m.room, digest))
+  let bytes = m.read(path) else { return none }
+  if Images.digest(&m.room, bytes) != digest { return none }
+  return bytes
+}
+
+positional fn take(m: &Shell.Shell, root: [u8], digest: [u8], to: &Identities.Checkpoint) -> bool {
+  if Views.is_zero(of = digest) { return false }
+  let bytes = bytes_of(&m, root, digest) else { return false }
+  if length(bytes) != size(Identities.Checkpoint) or bytes[0..18] != "puck.checkpoint.v5" { return false }
+  to = &Identities.Checkpoint(address(bytes))
+  return true
+}
+
+/// Puts the last checkpoint of the world [of] into [to]: the newer one, or if it or its state is damaged the older one.
+/// Returns `false` if there is none.
+export positional fn last(m: &Shell.Shell, root: [u8], of: &Installs.World, to: &Identities.Checkpoint) -> bool {
+  let older = m.copied(of.older)
+  let newer = m.copied(of.newer)
+  if take(&m, root, newer, &to) {
+    if Views.is_zero(of = older) or bytes_of(&m, root, m.copied(to.snapshot)) != none { return true }
+  }
+  return take(&m, root, older, &to)
+}
+
+/// The state that the checkpoint [of] names, or `none` if it is damaged or not of that world and tick.
+export positional fn arena_of(m: &Shell.Shell, root: [u8], of: &Identities.Checkpoint) -> [u8]? {
+  let bytes = bytes_of(&m, root, m.copied(of.snapshot)) else { return none }
+  let head = stack([u8; Identities.snapshot_head_bytes])
+  Identities.write_snapshot_head(to = head, of = &of)
+  if (bytes[0..length(head)] else "") != head { return none }
+  return Holdings.arena_of(bytes)
+}

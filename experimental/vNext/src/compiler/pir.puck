@@ -44,7 +44,7 @@ export struct Type {
   open: u16 = 0  /// Which of the types that its function leaves open it is, for the kind [open].
 }
 
-/// What a function may do (`spec/pir.md` §4). The bits are those of Effect in bootstrap/Pir.
+/// What a function may do (`spec/pir.md` §4).
 export enum Effect: u8 {
   pure = 0             /// Work with values alone.
   sim = 1              /// Reach memory through its parameters.

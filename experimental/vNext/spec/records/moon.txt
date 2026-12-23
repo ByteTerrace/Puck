@@ -1,5 +1,4 @@
-# Recorded calls of standard functions made by this world. Refresh every record with:
-#   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
+# Recorded calls of standard functions made by this world.
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.

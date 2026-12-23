@@ -32,6 +32,14 @@ const lines: [Line] = [
   ("run", false, "                                          stays hidden, tells what each pass took on the card, and ends."),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
+  ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
+  ("why", false, "          [--recording <file>] [--world <name>] [--out <dir>]"),
+  ("why", false, "puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]"),
+  ("why", false, "                                          Explain the last assignment and the values that led to it."),
+  ("why", false, "                                          Play from a save, from the start with --seed, or with recorded inputs."),
+  ("why", false, "                                          --against finds the first difference in that field through tick n."),
+  ("why", false, "                                          Without a field, tell why the world stopped: the tick that failed,"),
+  ("why", false, "                                          its line and the values there."),
   ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say]"),
   ("check", false, "                                          Check sources and run examples and `property` tests. --fix applies"),
   ("check", false, "                                          edits marked as fixes in place, even if errors remain."),
@@ -74,9 +82,9 @@ const lines: [Line] = [
   ("", false, "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."),
   ("", false, "For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects"),
   ("", false, "the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules."),
-  ("", false, "A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes"),
-  ("", false, "without a command. Set PUCK_ALONE=1 to do without it."),
-  ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code.")
+  ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code."),
+  ("seed", true, "puckc seed                                Write bootstrap/seed: the compiler as a program for Windows and Linux, once"),
+  ("seed", true, "                                          that has made itself again.")
 ]
 
 /// Says what all commands take, or with [work] those for work on the compiler.

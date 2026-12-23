@@ -1,4 +1,4 @@
-# Small loops, each beside what the price model says of it: what a row of bootstrap/Compiler/X64/Zen2.cs or Zen4.cs stands on, and where the model is wrong.
+# Small loops, each beside what the price model says of it: what a row of src/compiler/cores.puck stands on, and where the model is wrong.
 # What a heading says is of the Steam Deck.
 # Three lines a loop. First the cycles of one turn on the Steam Machine (Zen 4) and what the model said of them on the day they were timed, then both for the Steam Deck
 # (Zen 2), then a name. "-" was not timed. Under it the bytes of the whole loop,

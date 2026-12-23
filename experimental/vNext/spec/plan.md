@@ -1,62 +1,27 @@
 # Plan
 
 The [composer](../src/compiler/composer.puck) writes immutable plans with
-[Blueprints](../src/std/contracts/blueprints.puck). [Plan.cs](../bootstrap/Formats/Plan.cs)
-and the [node](../src/node/plans.puck) read the same bytes. A switch takes effect at a tick boundary.
+[Blueprints](../src/std/contracts/blueprints.puck), which reads them too.
+The [node](../src/node/plans.puck) reads the same bytes. A switch takes effect at a tick boundary.
 
 ## 1. Products and their keys
 
-```
-source_hash = SHA-256(tag("puck.source.v1") ‖ str module name ‖ u64 length ‖ UTF-8 text)
-compiler_id = SHA-256(tag("puck.compiler.v1") ‖ u32 n ‖ (str library ‖ u64 length ‖ code)*n)
-build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
-                      u32 n ‖ (str name ‖ hash)*n)
-target      = "x86-64-v3+spirv-1.6"
-options     = ""   (v1)
-```
+An image, an interface, a layout and a shader are named by the SHA-256 of their bytes.
+[Builds](../src/puckc/builds.puck) keeps what it made of a module under a key, the digest
+of all that its code follows from, in this order: the compiler's own program, its system,
+the module's name, the numbers that a world gives it, the state layout before it and
+whether that `migrate` is settled, and the names and texts of the modules that it reaches
+and of all interfaces. [Number inputs](lang.md#8-worlds) take their effective values, so
+equal ones share code.
 
-[Normalize module tokens](../bootstrap/Compiler/Products/Build.cs) from the start of the
-declaration through its last item. Drop comments, examples, properties and workloads.
-Separate tokens with LF across a line break and a space otherwise. Preserve a break on
-either side of an omitted block. End with LF and normalize CRLF to LF.
-
-For [compiler identity](../bootstrap/Compiler/Products/Identity.cs), take `puckc` and
-transitive `Puck.*` assemblies in ordinal name order without `.dll`. Clear the
-COFF timestamp, module ID, debug directory and data it points to. If the files cannot
-be read or no longer match the loaded assemblies, the fallback hashes the runtime
-description and loaded names and module IDs. This digest can vary between builds.
-
-[Build dependencies](../bootstrap/Compiler/Products/Session.cs) enter in this order.
-
-1. `implements [platform] <Interface>` carries the declared interface hash.
-2. An outstanding migration contributes `old` with the predecessor layout
-   hash. A completed one contributes `migrated` with a zero digest. So does
-   a migration with no predecessor when producing a build.
-3. Distinct [checker queries](../bootstrap/Compiler/Front/Doors.cs) follow first use.
-   `Module.name` includes the float overload. `Module.` asks about the module,
-   `Module.*` about the whole interface and `Module.?` about existence
-   (SHA-256 of `?` if present, zero otherwise). A constant can depend on a body.
-4. Each external Puck call in the module's external table contributes `Module.name()`.
-   Its value is the function hash for a copied body, SHA-256 of the UTF-8 text
-   `bindingHash functionHash` for a bound body or the binding hash for a declared interface.
-5. Append the function records below.
-
-[Number inputs](lang.md#8-worlds) use effective defaults. Equal inputs share code.
-For a specialization, use the base build key as `source_hash`, zero `compiler_id`
-and one dependency, `given`. Hash the UTF-8 unsigned decimal raw lanes, with commas
-between lanes and spaces between inputs in declaration order.
-
-[Function hashes](../bootstrap/Compiler/Products/Bodies.cs) cover the module name,
-LF, printed [PIR](pir.md) including the function's push block, then `name hash\n`
-per dependency in first-use order. The module name appears in fault messages.
-For a recursive cycle, leave internal hashes blank and hash the concatenated
-records in module order. Hash `name cycleHash` for each member.
+The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
+printed [PIR](pir.md) including the function's push block, and what it calls. The module
+name appears in fault messages.
 
 Bodies travel into callers unless the module is raw, implements an interface, has a
-cell or calls code whose body cannot travel. [Build associations](channel.md)
-map keys to products. Images carry neither source hash nor compiler ID.
+cell or calls code whose body cannot travel.
 
-[PUCKIFC v13](../bootstrap/Compiler/Products/Interface.cs) writes the module name,
+[PUCKIFC v13](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
@@ -68,33 +33,8 @@ A byte counts the views (255 means all). Each uses four bytes for `Of, Deep, Int
 Flag 32 adds the asker index plus one, or zero for none. Generics record a type
 parameter and entries per version. Flag 16 adds the lane parameter and counts.
 
-### What a function relies on
-
-[Relied](../bootstrap/Compiler/Products/Relied.cs) sorts each function's questions by
-ordinal name. `Module.name` covers a callee's signature, ranges, facts and effect.
-`Module.name()` covers an imported body. Records follow functions in declaration
-order, then tick, `begin`, `migrate`, entry and shader stages.
-
-```
-relied name = SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str question ‖ D answer)*n)
-```
-
-A missing dependency gives `PIR14`. Generated functions use their source
-function's record. A property supplies no proof to a caller. A `prove` instruction
-belongs to the caller's PIR and contributes to its machine key.
-
-### Pieces of a function
-
-A [checked body](../bootstrap/Compiler/Front/Checker.Kept.cs) can survive an
-edit if its text and local meanings match and imported queries still give
-the same answers. Bodies with diagnostics or compile-time calls are excluded.
-[Cached machine code](../bootstrap/Compiler/Products/Pieces.cs) depends on
-the calling convention, PIR and referenced symbols. Source positions can move,
-so cached statement offsets must follow the new instruction marks.
-See [reuse across processes](../bootstrap/Compiler/README.md#what-the-next-process-finds).
-
 Both [targets](abi.md#1-the-puck-abi) share import order, state layout,
-saves and recordings. [Tier](../bootstrap/Compiler/X64/Tier.cs) selects instructions.
+saves and recordings. [Instructions](../src/compiler/instructions.puck) says which has which.
 Identical images need only ISA 1 in the code table.
 
 ## 2. The plan's bytes
@@ -161,8 +101,7 @@ u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (�
 ```
 
 Indices start at zero. `0xFFFFFFFF` marks absent code, tick or migration.
-Sorted keys increase strictly. The node compares UTF-8 bytes and the C#
-reader compares UTF-16 code units. They agree on ASCII keys.
+Sorted keys increase strictly. Keys compare by their UTF-8 bytes.
 Block keys and `was` lists must be distinct
 (`PLN09`). Blocks fit the arena without overlap (`PLN05`). The composer
 starts the first instance at or beyond byte 64 even when `_world` is empty.
@@ -224,14 +163,14 @@ Worlds can run concurrently. One thread runs each world's schedule.
 A tick can split independent iterations across cores under
 [PIR §3.9](pir.md#39-steps-on-several-cores) and [ABI §8](abi.md#8-a-loop-on-several-cores).
 
-[Independence](../bootstrap/Compiler/Lower/Apart.cs) allows reads of pre-loop
+[Independence](../src/compiler/apart.puck) allows reads of pre-loop
 state or the iteration's own writes. Carried values may count, reduce integers
 or booleans with `+ - min max and or ^`, or retain the last write.
 Per-iteration scratch belongs inside the loop. With `return` or `break`,
 stage writes in a stack buffer and copy after the loop so later iterations
 cannot commit. This case excludes carried counters.
 
-[Splitting](../bootstrap/Compiler/Products/Splitting.cs) requires a bound of at
+[Splitting](../src/compiler/shares.puck) requires a bound of at
 most 2²⁰ and an estimate of at least 40 µs on Zen 2 at that bound. Each range
 targets 5 µs and at least 1/64 of the iterations. Overlap, a busy or absent
 [helper team](../src/stub/team.puck), or `sat(to - from) / 2 <= grain`
