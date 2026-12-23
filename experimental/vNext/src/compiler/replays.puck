@@ -1,0 +1,1194 @@
+/// Plays the ticks of a world again, in the interpreter, as the node played them: from its start or from a save, and
+/// with the inputs of a recording if there is one. [explain] then tells where a byte of its state got what it holds.
+///
+///     let h = stack(Replays.History)
+///     if not h.open(&s, at, &plan, layouts, &identity, until) { ... h.trouble ... }
+///     if h.play_to(until) != .on { ... }
+///     h.explain(tick, at, false, &out)
+///     h.close()
+///
+/// Of each byte only the last writer is kept. A few whole states lie between, with these, so that a tick can be played
+/// again with the causes of all its values ([Slices]).
+raw module Replays
+import Arenas
+import Blueprints
+import Checker
+import Edited
+import Identities
+import Interpreter
+import Layouts
+import Lines
+import Lists
+import Located
+import Measures
+import Merged
+import Migrations
+import Origins
+import Pages
+import Pir
+import Reader
+import Rooms
+import Sessions
+import Slices
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+// The bytes that the states between may take, and the steps of one call.
+const between: u64 = 32 << 20
+const most_steps: u64 = 1000000000
+// Where what a module finds in its environment lies, for as many inputs as follow (`spec/plan.md` §4).
+const env_bytes: u32 = 40
+// Where an ask and an answer keep what (`spec/input.md` §5).
+const record_at: u32 = 32
+const answered_at: u32 = 8
+const waits_at: u32 = 16
+const decided_at: u32 = 32
+const place_at: u32 = 40
+const row_head: u32 = 44
+
+/// What came of a tick.
+export enum Went: u8 {
+  on = 0
+  failed = 1           /// It stopped with the fault [History.fault].
+  broken = 2           /// The interpreter cannot play it, and [History.trouble] says why.
+}
+
+// An instance that has code: its block in the plan, that code, and where its environment lies.
+export struct Seated { block: u32 code: u32 env: u32 begin: u32 tick: u32 is_new: bool }
+
+// A whole state, and when each of its bytes was written.
+export struct Point { tick: u64 bytes: [u8] times: [u64] }
+
+// The input of a tick, without its head.
+export struct Record { tick: u64 is_failed: bool lists: [u8] }
+
+/// A world that is played again. It is large and stays where it is while it is open.
+export struct History {
+  room: Edited.Room
+  scratch: Edited.Room           /// For texts that are said.
+  units: &[Slices.Unit]
+  map: Located.Map
+  memory: &[u8]                  /// The arena first, then the environments and room for a question.
+  times: &[u64]
+  arena: u32
+  question_at: u32
+  now: u64
+  start: u64                     /// The tick of the save that this began with, or 0.
+  fault: [u8]
+  trouble: [u8]
+  has_tape: bool
+  slice: Slices.Slice
+
+  plan: Blueprints.Plan
+  layouts: [Sessions.Layout]
+  codes: &[Slices.Code]
+  count: u32
+  seated: Lists.List(Seated)
+  records: Lists.List(Record)
+  points: Lists.List(Point)
+  every: u64
+  world: [u8; 32]
+  other: Slices.Slice
+}
+
+positional fn refuse(h: &History, parts: [[u8]]) -> bool {
+  h.trouble = Lines.joined(&h.scratch, parts)
+  return false
+}
+
+// ---- What is played
+
+// What the type [name] says of itself.
+positional fn layout_text(all: [Sessions.Layout], name: [u8]) -> [u8] {
+  for one in all { if one.name == name { return one.text } }
+  return ""
+}
+
+positional fn layout_of(h: &History, name: [u8], to: &Layouts.Layout) -> bool {
+  let text = layout_text(h.layouts, name)
+  let types: &[Layouts.Type] = h.room.zeros(length(text) / 4 + 1)
+  return to.open(types = types, text = text) == .none
+}
+
+positional fn bytes_of(h: &History, name: [u8]) -> u32 {
+  let v = stack(Layouts.Layout)
+  return if h.layout_of(name, &v) then v.bytes else 0
+}
+
+/// Opens [h] to play the world at [at] of the parts of [s] up to the tick [until]. [plan] is that world's, with the
+/// texts of the [layouts] that it names, and [identity] says which one it is. The modules of [s] were checked with the
+/// marks that [Slices] reads. Returns `false` if that cannot be, and [History.trouble] says why.
+export positional fn open(
+  h: &History,
+  s: &Sessions.Session,
+  at: u32,
+  plan: &Blueprints.Plan,
+  layouts: [Sessions.Layout],
+  identity: &Identities.Identity,
+  until: u64,
+  by: &Pages.System,
+) -> bool {
+  if not Rooms.open(room = &h.room, by = &by, most = 1 << 36)
+      or not Rooms.open(room = &h.scratch, by = &by, most = 1 << 34)
+      or not Rooms.open(room = &h.slice.room, by = &by, most = 1 << 38)
+      or not Rooms.open(room = &h.other.room, by = &by, most = 1 << 38) {
+    h.trouble = "the system gives no memory"
+    return false
+  }
+  h.plan = plan
+  h.layouts = layouts
+  h.arena = plan.arena
+  identity.world_id(&h.world)
+  h.list_units(&s)
+  h.map.family = plan.family
+  if not h.list_areas(&s, at) { return false }
+  if not h.wire(&s, at, &by) { return false }
+  // Every byte takes nine of those between.
+  let most = max(between / (max(u64(h.arena), 1) * 9), 1)
+  h.every = wrap(1 + sat(until - 1) / most)
+  if h.room.full { return h.refuse(["the system gives no memory to play this world"]) }
+  return true
+}
+
+/// Gives back what [open] took.
+export positional fn close(h: &History) {
+  for k in 0..h.count {
+    let one = &h.codes[k] else { break }
+    one.merge.room.arena.close()
+    one.code.room.arena.close()
+  }
+  h.slice.room.arena.close()
+  h.other.room.arena.close()
+  h.scratch.arena.close()
+  h.room.arena.close()
+}
+
+positional fn list_units(h: &History, s: &Sessions.Session) {
+  h.units = h.room.zeros(s.parts.count)
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    let unit = &h.units[k] else { break }
+    unit.name = part.name
+    if part.made == 0 { continue }
+    let source = s.sources.get(part.source) else Sessions.Source()
+    let checked = &Sessions.checked_at(part.made)[0]
+    unit.path = source.path
+    unit.text = source.text
+    unit.tree = checked.checking.tree
+    unit.lines = Slices.lines_of(&h.room, source.text)
+    let _ = s.read_face(part.shown, &unit.shown)
+    if checked.signatures.count > 0 { let _ = s.read_face(checked.signatures.used(), &unit.own) }
+  }
+}
+
+// The number of the instance [key] of the world.
+positional fn instance(realm: &Sessions.Realm, key: [u8]) -> u32 {
+  let all = realm.work.world.instances.used()
+  for k in 0..length(all) { if all[k].key == key { return k } }
+  return nowhere
+}
+
+positional fn part_of(s: &Sessions.Session, realm: &Sessions.Realm, nth: u32) -> u32 {
+  let one = realm.work.world.instances.get(nth) else { return nowhere }
+  return s.known()[one.module] else nowhere
+}
+
+positional fn list_areas(h: &History, s: &Sessions.Session, at: u32) -> bool {
+  let realm = &Sessions.realm_at((s.parts.get(at) else Sessions.Part()).realm)[0]
+  let blocks = h.plan.blocks
+  for b in blocks {
+    let area = stack(Located.Area)
+    area.key = b.key
+    area.at = b.offset
+    area.bytes = b.bytes
+    area.part = part_of(&s, &realm, instance(&realm, b.key))
+    if not h.layout_of(b.layout, &area.layout) { return h.refuse(["the layout of `", b.key, "` is not there"]) }
+    if let part = s.parts.get(area.part) {
+      if part.made != 0 {
+        let checked = &Sessions.checked_at(part.made)[0]
+        area.scripts = Located.scripts(&h.room, checked.waits.used(), &checked.checking.tree)
+        area.passes = checked.passes.used()
+      }
+    }
+    h.room.push(&h.map.areas, area)
+  }
+  return true
+}
+
+const asked: [u8] = "'asked"
+
+// The function that other worlds ask for as the number [ordinal] of a module. The exports of it stand as [Builds] puts
+// them: first the functions of its interface, and then what only a plan names.
+positional fn root_name(h: &History, unit: &Slices.Unit, starts: u32, ordinal: u32) -> [u8] {
+  var left = ordinal
+  if starts != 0 {
+    if left == 0 { return "tick" }
+    left = sat(left - 1)
+  }
+  let functions = unit.shown.functions
+  let scripts = unit.shown.scripts
+  if left < length(functions) { return functions[left].name }
+  left = left - wrap(u32(length(functions)))
+  for f in functions {
+    if f.asker == 0 { continue }
+    if left == 0 { return Lines.joined(&h.room, [f.name, asked]) }
+    left = sat(left - 1)
+  }
+  for f in scripts {
+    if left == 0 { return Lines.joined(&h.room, [f.name, asked]) }
+    left = sat(left - 1)
+  }
+  return ""
+}
+
+positional fn has_function(m: &Pir.Module, name: [u8]) -> bool {
+  let symbol = m.find(name) else { return false }
+  return any(for f in m.functions.used() { f.name == symbol })
+}
+
+// The number of the function [name] in the code of [c], or [nowhere].
+positional fn function_of(c: &Slices.Code, name: [u8]) -> u32 {
+  let m = &c.merge.to
+  let symbol = m.find(name) else { return nowhere }
+  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
+  return nowhere
+}
+
+// Whether other worlds ask for a function of the block [at].
+positional fn answers_of(h: &History, at: u32) -> bool {
+  let answers = h.plan.answers
+  return any(for a in answers { a.block == at })
+}
+
+positional fn round_up(at: u32, to: u32) -> u32 {
+  let by = max(to, 1)
+  let past = at % by
+  return if past == 0 then at else wrap(at + (by - past))
+}
+
+// Makes the first state and the memory, and links the code of each instance.
+positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System) -> bool {
+  let realm = &Sessions.realm_at((s.parts.get(at) else Sessions.Part()).realm)[0]
+  let blocks = h.plan.blocks
+  let answers = h.plan.answers
+  let envs = round_up(h.arena, 8)
+  var end = u64(envs)
+  for b in blocks { end = wrap(end + env_bytes + 8 * length(b.inputs)) }
+  h.question_at = sat(u32(end))
+  var most: u32 = 0
+  for a in answers { most = max(most, h.bytes_of(a.question)) }
+  h.memory = h.room.zeros(wrap(end + most))
+  h.times = h.room.zeros(h.arena)
+  if not h.genesis(0) { return false }
+  // Such a code is too large to be handed on, so it only gets its room here.
+  let shelf: &[u64] = h.room.zeros(wrap(length(blocks) * (size(Slices.Code) / 8 + 1)))
+  h.codes = view_from_pointer(&[Slices.Code], address(shelf), length(shelf) / (size(Slices.Code) / 8 + 1))
+  var env = envs
+  for k in 0..length(blocks) {
+    let b = blocks[k]
+    if b.code == Blueprints.none { continue }
+    let nth = instance(&realm, b.key)
+    let part = part_of(&s, &realm, nth)
+    let given = (realm.numbers.get(nth) else Sessions.Numbers(given = "")).given
+    let code = h.code_of(&s, part, given, &by)
+    if code == nowhere { return h.refuse(["the module of `", b.key, "` cannot be played"]) }
+    let c = &h.codes[code] else { return false }
+    let one = stack(Seated)
+    one.block = k
+    one.code = code
+    one.env = env
+    one.begin = function_of(&c, "begin")
+    one.tick = if b.tick == Blueprints.none then nowhere else function_of(&c, "tick")
+    // One that only begins, such as a module that draws a map, runs too.
+    if one.begin == nowhere and one.tick == nowhere and not h.answers_of(k) { continue }
+    let place = &h.memory[env..u64(env) + env_bytes + 8 * length(b.inputs)] else { return false }
+    let oldest = if length(b.was) > 0 then b.was[0] else b.key
+    let words = stack([u8; 12])
+    Origins.draws(out = words, world = h.world, instance = oldest)
+    Views.copy(to = &place[16..28], from = words)
+    store(u32, place[32..], wrap(u32(length(b.inputs))))
+    for i in 0..length(b.inputs) {
+      store(u64, place[u64(env_bytes) + 8 * i..], Slices.base + b.inputs[i])
+    }
+    env = wrap(env + env_bytes + 8 * u32(min(length(b.inputs), 4096)))
+    h.room.push(&h.seated, one)
+  }
+  return true
+}
+
+// Puts the defaults of every block into the arena, with the numbers that populations have which begin at [tick].
+positional fn genesis(h: &History, tick: u64) -> bool {
+  let blocks = h.plan.blocks
+  for k in 0..h.map.areas.count {
+    let area = &h.map.areas.items[k] else { break }
+    let b = blocks[k] else { break }
+    let place = &h.memory[area.at..u64(area.at) + area.bytes] else { return false }
+    if not area.layout.defaults(place) { return h.refuse(["the defaults of `", b.key, "` do not fit its layout"]) }
+    Origins.number_pools(
+      types = area.layout.types,
+      text = area.layout.text,
+      block = place,
+      instance = if length(b.was) > 0 then b.was[0] else b.key,
+      tick = tick,
+    )
+  }
+  return true
+}
+
+// The code of the module at [part] with the numbers [given], which is linked once.
+positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8], by: &Pages.System) -> u32 {
+  for k in 0..h.count {
+    let one = &h.codes[k] else { break }
+    if one.part == part and one.given == given { return k }
+  }
+  var from = (s.parts.get(part) else Sessions.Part()).made
+  if given != "" { from = s.version(part, given) }
+  if from == 0 { return nowhere }
+  let c = &h.codes[h.count] else { return nowhere }
+  if not Rooms.open(room = &c.merge.room, by = &by, most = 1 << 36) { return nowhere }
+  if not Rooms.open(room = &c.code.room, by = &by, most = 1 << 36) { return nowhere }
+  c.part = part
+  c.given = given
+  c.merge.marks = true
+  let own = &Sessions.checked_at(from)[0].checking.module
+  let roots = stack(Lists.List([u8]))
+  for f in own.functions.used() {
+    let name = Pir.text(of = &own, symbol = f.name)
+    let is_asked = length(name) > length(asked) and name[length(name) - length(asked)..] == asked
+    if name == "tick" or name == "begin" or is_asked { h.room.push(&roots, name) }
+  }
+  let _ = s.link_into(part, &own, roots.used(), &c.merge, &c.code, &c.written)
+  if c.merge.room.full or c.code.room.full { return nowhere }
+  let r = &c.run
+  r.module = c.merge.to
+  r.memory = h.memory
+  r.base = Slices.base
+  r.weight = 1
+  r.times = h.times
+  if not r.open(&c.code.room.arena.source) { return nowhere }
+  c.ways = c.merge.room.zeros(c.merge.to.functions.count)
+  wrap(h.count += 1)
+  return wrap(h.count - 1)
+}
+
+// ---- Recordings and saves
+
+/// Has the ticks of [tape], a recording, bring their inputs. Returns `false` if it is none, or not of this world, or
+/// ends before [until].
+export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
+  if not Identities.is_recording_of(bytes = tape, id = h.world) {
+    return h.refuse(["This is no recording of `", h.plan.family, "`."])
+  }
+  let r = stack(Reader.Cursor)
+  r.rest = tape[size(Identities.RecordingHeader)..] else ""
+  while length(r.rest) > 0 bound nowhere {
+    let one = stack(Record)
+    if not h.take_record(&r, &one) { return false }
+    if one.tick != u64(h.records.count) + 1 {
+      return h.refuse(["Tick ", Lines.number(&h.scratch, one.tick), " of the recording is out of sequence."])
+    }
+    if one.is_failed and length(r.rest) > 0 { return h.refuse(["A recording ends with a tick that failed."]) }
+    h.room.push(&h.records, one)
+  }
+  h.has_tape = true
+  if h.records.count < until {
+    let last = Lines.number(&h.scratch, h.records.count)
+    return h.refuse(["The recording ends at tick ", last, ". Choose an earlier tick."])
+  }
+  return true
+}
+
+/// Has one tick bring the input [bytes], which a node stored.
+export positional fn take_input(h: &History, bytes: [u8]) -> bool {
+  let r = stack(Reader.Cursor)
+  r.rest = bytes
+  let one = stack(Record)
+  if not h.take_record(&r, &one) { return false }
+  if length(r.rest) > 0 { return h.refuse(["The stored input has more than one tick."]) }
+  h.room.push(&h.records, one)
+  return true
+}
+
+positional fn take_record(h: &History, r: &Reader.Cursor, to: &Record) -> bool {
+  to.tick = r.long()
+  let flags = r.byte()
+  to.is_failed = flags & Identities.tick_failed != 0
+  if flags & Identities.tick_switches != 0 {
+    return h.refuse(["The recording takes another plan at tick ", Lines.number(&h.scratch, to.tick), "."])
+  }
+  let from = r.rest
+  Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
+  if r.cut { return h.refuse(["The recording is cut off."]) }
+  to.lists = from[0..sat(length(from) - length(r.rest))]
+  return true
+}
+
+/// How many ticks the recording has, and whether the last of them failed.
+export positional fn taped(h: &History) -> u64 { return h.records.count }
+export positional fn ends_failed(h: &History) -> bool {
+  return (h.records.get(sat(h.records.count - 1)) else Record(tick = 0, is_failed = false, lists = "")).is_failed
+}
+
+/// Begins with the state [arena] after [tick]. With a [program] that is of the plan before, which it brings here.
+export positional fn restore(h: &History, arena: [u8], tick: u64, program: [u8]) -> bool {
+  h.now = tick
+  h.start = tick
+  let own = &h.memory[0..h.arena] else { return false }
+  if program == "" {
+    if length(arena) != h.arena { return h.refuse(["The save has another size than the state of this plan."]) }
+    Views.copy(to = own, from = arena)
+    return h.is_state()
+  }
+  Views.clear(of = own)
+  if not h.genesis(wrap(tick + 1)) { return false }
+  let told = stack(Texts.Writer)
+  told.to = stack([u8; 1024])
+  let is_new: &[bool] = h.room.zeros(length(h.plan.blocks))
+  let areas = h.map.areas.used()
+  let fits = Migrations.run(program = program, before = arena, after = own, told = &told, rest = (act, block, from) {
+    if act == .begin and block < length(is_new) { is_new[block] = true }
+    if act == .nullh {
+      if let area = areas[block] {
+        if let place = &own[area.at..u64(area.at) + area.bytes] {
+          Layouts.forget(types = area.layout.types, text = area.layout.text, block = place)
+        }
+      }
+    }
+    // The code of a `migrate` that an author wrote runs only in a node.
+    act != .call
+  })
+  if not fits { return h.refuse(["The save does not come to this plan here."]) }
+  for k in 0..h.seated.count { if let one = &h.seated.items[k] { one.is_new = is_new[one.block] else false } }
+  return h.is_state()
+}
+
+positional fn is_state(h: &History) -> bool {
+  for k in 0..h.map.areas.count {
+    let area = &h.map.areas.items[k] else { break }
+    let place = h.memory[area.at..u64(area.at) + area.bytes] else { return false }
+    if not area.layout.holds(place) {
+      return h.refuse(["The saved state of `", area.key, "` does not fit its layout."])
+    }
+  }
+  return true
+}
+
+// ---- Ticks
+
+positional fn stamp(h: &History, at: u32, bytes: u32) {
+  if let some = &h.times[at..u64(at) + bytes] { for k in 0..length(some) { some[k] = h.now } }
+}
+
+// Notes that [bytes] bytes at [at] came from outside.
+positional fn receive(h: &History, s: &Slices.Slice, at: u32, bytes: u32, text: [[u8]], is_peer: bool) {
+  h.stamp(at, bytes)
+  if not s.is_on { return }
+  let said = Lines.joined(&s.room, text)
+  let whole = Lines.joined(&s.room, [said, ", received at tick ", Lines.number(&s.room, h.now)])
+  s.give(at, bytes, s.outside(whole, is_peer))
+}
+
+positional fn put(h: &History, at: u32, bytes: [u8]) {
+  if let place = &h.memory[at..u64(at) + length(bytes)] { Views.copy(to = place, from = bytes) }
+}
+positional fn is_at(h: &History, at: u32, bytes: [u8]) -> bool {
+  let place = h.memory[at..u64(at) + length(bytes)] else { return false }
+  return place == bytes
+}
+positional fn set_byte(h: &History, at: u32, to: u8) { h.memory[at] = to else { return } }
+positional fn put_long(h: &History, at: u32, number: u64) {
+  if let place = &h.memory[at..] { store(u64, place, number) else { return } }
+}
+positional fn clear(h: &History, at: u32, bytes: u32) {
+  if let place = &h.memory[at..u64(at) + bytes] { Views.clear(of = place) }
+}
+positional fn long_at(h: &History, at: u32) -> u64 { return wrap(u64(Located.read(h.memory, at, 8))) }
+positional fn byte_at(h: &History, at: u32) -> u8 { return h.memory[at] else 0 }
+positional fn is_empty(h: &History, at: u32, bytes: u32) -> bool {
+  return Views.is_zero(of = h.memory[at..u64(at) + bytes] else "")
+}
+
+positional fn place_of(ask: Blueprints.Ask, nth: u32) -> u32 { return wrap(ask.offset + record_at + ask.stride * nth) }
+positional fn row_of(answer: Blueprints.Answer, nth: u32) -> u32 { return wrap(answer.offset + answer.stride * nth) }
+
+// What another world shows lies in a port behind the name of that world, the tick there, and a mark.
+struct Shown { tag: u32 value: u32 }
+positional fn port_of(h: &History, port: Blueprints.Port) -> Shown {
+  let v = stack(Layouts.Layout)
+  let align = if h.layout_of(port.layout, &v) then max(v.align, 1) else 1
+  let tag = wrap(port.offset + round_up(40, align))
+  return Shown(tag = tag, value = wrap(tag + align))
+}
+
+// The lists of the input of the tick that comes, or nothing.
+positional fn input_of(h: &History, tick: u64) -> [u8] {
+  for one in h.records.used() { if one.tick == tick { return one.lists } }
+  return ""
+}
+
+// As `src/node/inputs.puck` does it: takes away the commands and the answers of the tick before, and puts in what
+// this one brings. What a port shows stays until it is bound to another world.
+positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
+  let seats = h.plan.seats
+  let ports = h.plan.ports
+  let asks = h.plan.asks
+  let answers = h.plan.answers
+  let r = &h.scratch
+  for seat in seats {
+    let bytes = h.bytes_of(seat.layout)
+    h.clear(seat.offset, bytes)
+    h.receive(&s, seat.offset, bytes, ["no command for ", seat.key], false)
+  }
+  for ask in asks {
+    let bytes = h.bytes_of(ask.answer)
+    for k in 0..ask.places {
+      let at = wrap(place_of(ask, k) + ask.answer_at)
+      h.clear(at, bytes)
+      h.receive(&s, at, bytes, ["no answer on ", ask.key, "[", Lines.number(&r, k), "]"], false)
+    }
+  }
+  if lists == "" { return }
+  let c = stack(Reader.Cursor)
+  c.rest = lists
+  for _ in 0..c.half() {
+    let to = c.half()
+    let world = c.take(32)
+    if to >= length(ports) {
+      let ask = asks[to - length(ports)] else { return }
+      h.put(ask.offset, world)
+      h.receive(&s, ask.offset, 32, ["route to ", ask.source], false)
+      continue
+    }
+    let port = ports[to]
+    if h.is_at(port.offset, world) { continue }
+    let bytes = wrap(h.port_of(port).value + port.bytes - port.offset)
+    h.clear(port.offset, bytes)
+    h.receive(&s, port.offset, bytes, ["changed route to ", port.source], false)
+    h.put(port.offset, world)
+  }
+  for _ in 0..c.half() {
+    let seat = seats[c.half()] else { return }
+    let place = c.word()
+    let at = wrap(seat.players + 8 * place)
+    h.put_long(at, c.long())
+    h.receive(&s, at, 8, ["who has place ", Lines.number(&r, place), " of ", seat.key], false)
+  }
+  for _ in 0..c.half() {
+    let seat = seats[c.half()] else { return }
+    let bytes = c.string()
+    h.put(seat.offset, bytes)
+    h.receive(&s, seat.offset, wrap(u32(length(bytes))), ["command for ", seat.key], false)
+  }
+  for _ in 0..c.half() {
+    let port = ports[c.half()] else { return }
+    let tick = c.long()
+    let bytes = c.bytes()
+    let shown = h.port_of(port)
+    let sender = wrap(port.offset + 32)
+    h.put_long(sender, tick)
+    h.set_byte(shown.tag, 1)
+    h.put(shown.value, bytes)
+    let count = wrap(shown.value + wrap(u32(length(bytes))) - sender)
+    h.receive(&s, sender, count, ["sample from ", port.source, " at sender tick ", Lines.number(&r, tick)], true)
+  }
+  for _ in 0..c.half() {
+    let answer = answers[c.half()] else { return }
+    let asker = c.word()
+    let world = c.take(32)
+    let place = c.word()
+    let row = row_of(answer, asker)
+    if not h.is_empty(row, 32) { continue }
+    h.put(row, world)
+    let four = stack([u8; 4])
+    store(u32, four, place)
+    h.put(wrap(row + place_at), four)
+    h.receive(&s, row, row_head, ["new asker ", Lines.number(&r, asker), " from ", Lines.hex(&r, world)], false)
+  }
+  Identities.skip_lists(r = &c, from = Identities.questions_at, to = Identities.questions_at + 1)
+  for _ in 0..c.half() {
+    let ask = asks[c.half()] else { return }
+    let place = c.word()
+    let number = c.long()
+    let bytes = c.bytes()
+    let at = place_of(ask, place)
+    let waiting = wrap(at + waits_at)
+    if h.byte_at(waiting) == 0 or h.long_at(at) != number { continue }
+    h.set_byte(waiting, 0)
+    h.put_long(wrap(at + answered_at), number)
+    h.put(wrap(at + ask.answer_at), bytes)
+    let said = Lines.joined(
+      &r,
+      [
+        "answer from ",
+        ask.source,
+        " to ",
+        ask.key,
+        "[",
+        Lines.number(&r, place),
+        "] asked at tick ",
+        Lines.number(&r, number)
+      ],
+    )
+    h.receive(&s, wrap(at + answered_at), waits_at + 1 - answered_at, [said], true)
+    h.receive(&s, wrap(at + ask.answer_at), wrap(u32(length(bytes))), [said], true)
+  }
+}
+
+const stops: [[u8]; 14] = [
+  "it stands still",
+  "it has ended",
+  "it calls an address where no function is",
+  "it calls a function that is watched",
+  "a loop on several cores waits",
+  "it has a fault",
+  "one call takes more than 1000000000 steps",
+  "what a step takes for granted does not hold",
+  "a step reaches memory that is not there",
+  "a loop has more turns than its bound",
+  "more calls of a cycle are open than its functions state",
+  "a cycle makes more calls than its functions state",
+  "a step or a function is not known here",
+  "there is no memory left",
+]
+
+// Calls the function [function] of the instance [of], with [arguments].
+positional fn call(h: &History, s: &Slices.Slice, of: Seated, function: u32, arguments: [u64]) -> Went {
+  let c = &h.codes[of.code] else { return .broken }
+  let from = &c.code.room.arena.source
+  let r = &c.run
+  r.time = h.now
+  r.left = most_steps
+  let lanes = r.arguments(wrap(u32(length(arguments))), &from) else { return .broken }
+  for k in 0..length(arguments) { lanes[k] = arguments[k] else { return .broken } }
+  var stop = r.enter(function, &from)
+  if stop == .none { stop = if s.is_on then s.run(&c, of.block, &from) else r.go(&from) }
+  if stop == .done { return .on }
+  if stop == .fault {
+    let text = stack(Lists.List(u8))
+    for k in 0..4096 {
+      let place = r.bytes(wrap(r.asked + k), 1) else { break }
+      let one = place[0] else 0
+      if one == 0 { break }
+      h.scratch.push(&text, one)
+    }
+    h.fault = text.used()
+    r.unwind(0)
+    return .failed
+  }
+  r.unwind(0)
+  let block = h.plan.blocks[of.block] else { return .broken }
+  let key = block.key
+  let _ = h.refuse([
+    "The interpreter cannot play tick ",
+    Lines.number(&h.scratch, h.now),
+    " of `",
+    key,
+    "`: ",
+    stops[u8(stop)],
+    "."
+  ])
+  return .broken
+}
+
+positional fn self_of(h: &History, of: Seated) -> u64 {
+  let b = h.plan.blocks[of.block] else { return 0 }
+  return Slices.base + b.offset
+}
+
+positional fn seated_at(h: &History, block: u32) -> Seated? {
+  for one in h.seated.used() { if one.block == block { return one } }
+  return none
+}
+
+// The function that [answer] says, in the code of the instance [of].
+positional fn answer_function(h: &History, of: Seated, answer: Blueprints.Answer) -> u32 {
+  let c = &h.codes[of.code] else { return nowhere }
+  let unit = &h.units[c.part] else { return nowhere }
+  // An interface has `tick` first where the module that implements it ticks.
+  let b = h.plan.blocks[of.block] else { return nowhere }
+  let starts: u32 = if b.tick == 0 and not any(for f in unit.shown.functions { f.name == "tick" }) then 1 else 0
+  let name = h.root_name(&unit, starts, answer.ordinal)
+  return function_of(&c, name)
+}
+
+// The row of [answer] for which its script runs, or [nowhere].
+positional fn running(h: &History, answer: Blueprints.Answer) -> u32 {
+  if not answer.later { return nowhere }
+  for k in 0..answer.askers { if h.byte_at(wrap(row_of(answer, k) + row_head)) != 0 { return k } }
+  return nowhere
+}
+
+// Decides the questions of this tick, behind what begins and before what ticks. One that is asked again has its answer.
+positional fn decide(h: &History, s: &Slices.Slice, lists: [u8]) -> Went {
+  let answers = h.plan.answers
+  let seats = h.plan.seats
+  let c = stack(Reader.Cursor)
+  c.rest = lists
+  Identities.skip_lists(r = &c, from = 0, to = Identities.questions_at)
+  for _ in 0..c.half() {
+    let which = c.half()
+    let answer = answers[which] else { return .broken }
+    let asker = c.word()
+    let number = c.long()
+    let brings = c.long()
+    let question = c.bytes()
+    let row = row_of(answer, asker)
+    let decided = wrap(row + decided_at)
+    let last = h.long_at(decided)
+    let gives: u32 = wrap(row + answer.answer_at)
+    let again = last == number and answer.answer_at < answer.stride and h.byte_at(gives) == 0
+    if (last >= number and not again) or h.is_empty(row, 32) or h.running(answer) != nowhere { continue }
+    h.put_long(decided, number)
+    if answer.later { h.set_byte(wrap(row + row_head), 1) }
+    let of = h.seated_at(answer.block) else { return .broken }
+    let function = h.answer_function(of, answer)
+    if function == nowhere {
+      let _ = h.refuse(["The function of the answer `", answer.key, "` is not there."])
+      return .broken
+    }
+    h.put(h.question_at, question)
+    if s.is_on {
+      let r = &s.room
+      let world = Lines.hex(&r, h.memory[row..u64(row) + 32] else "")
+      let origin = Lines.joined(
+        &r,
+        [
+          "question from world ",
+          world,
+          " at tick ",
+          Lines.number(&r, number),
+          ", decided at tick ",
+          Lines.number(&r, h.now)
+        ],
+      )
+      s.give(h.question_at, length(question), s.outside(origin, true))
+    }
+    let went = h.call(
+      &s,
+      of,
+      function,
+      stack([h.self_of(of), Slices.base + h.question_at, Slices.base + gives, u64(asker)]),
+    )
+    if went != .on { return went }
+    if brings == 0 { continue }
+    for seat in seats {
+      if seat.from != which or h.byte_at(wrap(gives + seat.taken)) == 0 { continue }
+      h.put_long(wrap(seat.players + 8 * asker), brings)
+      break
+    }
+  }
+  return .on
+}
+
+// Behind the ticks a script that has returned gives its answer to who asked.
+positional fn answer_later(h: &History, s: &Slices.Slice) -> Went {
+  let answers = h.plan.answers
+  for answer in answers {
+    let nth = h.running(answer)
+    if nth == nowhere { continue }
+    let row = row_of(answer, nth)
+    let gives: u32 = wrap(row + answer.answer_at)
+    let of = h.seated_at(answer.block) else { return .broken }
+    let function = h.answer_function(of, answer)
+    if function == nowhere { return .broken }
+    let went = h.call(&s, of, function, stack([h.self_of(of), 0, Slices.base + gives, u64(nth)]))
+    if went != .on { return went }
+    let c = &h.codes[of.code] else { return .broken }
+    let runs = c.run.handed()[0] else 0
+    h.set_byte(wrap(row + row_head), if runs != 0 then 1 else 0)
+    let decided = wrap(row + decided_at)
+    if runs == 0 and h.byte_at(gives) == 0 { h.put_long(decided, wrap(h.long_at(decided) - 1)) }
+  }
+  return .on
+}
+
+// Plays the next tick, with the causes of its values if [s] is on.
+positional fn advance(h: &History, s: &Slices.Slice) -> Went {
+  h.now = wrap(h.now + 1)
+  h.scratch.arena.reset(0)
+  let previous = h.plan.previous
+  if length(previous) > 0 {
+    let was = h.memory[0..h.arena] else { return .broken }
+    let copies: &[u8] = h.scratch.zeros(h.arena)
+    Views.copy(to = copies, from = was)
+    for one in previous {
+      h.put(one.to, copies[one.from..u64(one.from) + one.bytes] else "")
+      h.stamp(one.to, one.bytes)
+    }
+  }
+  let lists = h.input_of(h.now)
+  if lists != "" or length(h.plan.seats) > 0 or length(h.plan.asks) > 0 { h.input(&s, lists) }
+  for one in h.seated.used() { h.put_long(one.env, h.now) }
+  for one in h.seated.used() {
+    if one.begin == nowhere or not (h.now == 1 or (one.is_new and h.now == h.start + 1)) { continue }
+    let went = h.call(&s, one, one.begin, stack([h.self_of(one), Slices.base + one.env]))
+    if went != .on { return went }
+  }
+  if lists != "" {
+    let went = h.decide(&s, lists)
+    if went != .on { return went }
+  }
+  for one in h.seated.used() {
+    if one.tick == nowhere { continue }
+    let went = h.call(&s, one, one.tick, stack([h.self_of(one), Slices.base + one.env]))
+    if went != .on { return went }
+  }
+  if h.records.count > 0 {
+    let went = h.answer_later(&s)
+    if went != .on { return went }
+  }
+  // A question gets its number behind the tick that asked it. No other world answers here.
+  let asks = h.plan.asks
+  for ask in asks {
+    for k in 0..ask.places {
+      let at = place_of(ask, k)
+      if h.byte_at(wrap(at + waits_at)) != 0 and h.long_at(at) == h.long_at(wrap(at + answered_at)) {
+        h.put_long(at, h.now)
+      }
+    }
+  }
+  return .on
+}
+
+// Keeps the state as it is.
+positional fn keep_point(h: &History) {
+  let last = h.points.get(sat(h.points.count - 1)) else Point(tick = 0, bytes = "", times = [])
+  if h.points.count > 0 and last.tick >= h.now { return }
+  let bytes: &[u8] = h.room.zeros(h.arena)
+  let times: &[u64] = h.room.zeros(h.arena)
+  if let own = h.memory[0..h.arena] { Views.copy(to = bytes, from = own) }
+  for k in 0..length(times) { times[k] = h.times[k] else 0 }
+  h.room.push(&h.points, Point(tick = h.now, bytes = bytes, times = times))
+}
+
+positional fn go_back(h: &History, to: Point) {
+  if let own = &h.memory[0..h.arena] { Views.copy(to = own, from = to.bytes) }
+  let times = h.times
+  for k in 0..length(times) { times[k] = to.times[k] else 0 }
+  h.now = to.tick
+}
+
+/// Goes back to the last state that was kept before [tick].
+export positional fn back_before(h: &History, tick: u64) -> bool {
+  var k = h.points.count
+  while k > 0 bound nowhere {
+    k -= 1
+    let one = h.points.get(k) else { break }
+    if one.tick < tick {
+      h.go_back(one)
+      return true
+    }
+  }
+  return h.refuse(["No state is kept from before tick ", Lines.number(&h.scratch, tick), "."])
+}
+
+/// Plays on up to [tick].
+export positional fn play_to(h: &History, tick: u64) -> Went {
+  while h.now < tick unbounded {
+    if (h.now - h.start) % max(h.every, 1) == 0 { h.keep_point() }
+    if h.room.full {
+      let _ = h.refuse(["the system gives no memory to play this world"])
+      return .broken
+    }
+    let went = h.advance(&h.slice)
+    if went != .on { return went }
+  }
+  return .on
+}
+
+// Plays [tick] again into [s].
+positional fn trace(h: &History, s: &Slices.Slice, tick: u64, removed: &Located.Location, has_removed: bool) -> bool {
+  if not h.back_before(tick) { return false }
+  s.is_on = false
+  while h.now + 1 < tick unbounded { if h.advance(&s) != .on { return false } }
+  s.begin(h.units, &h.map, h.times, length(h.memory), tick, h.start)
+  s.removed = removed.member
+  s.removed.is_there = has_removed
+  s.removed_in = removed.area
+  let went = h.advance(&s)
+  s.end()
+  return went == .on
+}
+
+/// The tick at which the member of [of] went away for good, or 0 if it was gone already.
+export positional fn removal(h: &History, of: &Located.Location) -> u64 {
+  let area = &h.map.areas.items[of.area] else { return 0 }
+  let m = &of.member
+  var k = h.points.count
+  while k > 0 bound nowhere {
+    k -= 1
+    let one = h.points.get(k) else { break }
+    if Located.is_gone(&area, &m, one.bytes) { continue }
+    h.go_back(one)
+    while not Located.is_gone(&area, &m, h.memory) unbounded { if h.advance(&h.slice) != .on { return 0 } }
+    return h.now
+  }
+  return 0
+}
+
+/// Plays [tick] to see whether it fails here. [Slices.Slice.failed] of [History.slice] then says where.
+export positional fn fails_at(h: &History, tick: u64) -> Went {
+  let went = h.play_to(wrap(tick - 1))
+  if went != .on { return went }
+  h.keep_point()
+  let s = &h.slice
+  s.begin(h.units, &h.map, h.times, length(h.memory), tick, h.start)
+  s.removed.is_there = false
+  s.is_failing = true
+  let last = h.advance(&s)
+  s.end()
+  s.is_failing = false
+  return last
+}
+
+/// The text of the fault that ends the tick that comes next, or nothing. Goes back to the tick before it.
+export positional fn cause_of_next(h: &History) -> [u8] {
+  h.keep_point()
+  let was = h.points.get(sat(h.points.count - 1)) else { return "" }
+  let went = h.advance(&h.slice)
+  let text = Lines.joined(&h.room, [h.fault, " "])
+  h.go_back(was)
+  return if went == .failed then text else ""
+}
+
+// ---- What is told
+
+struct Wanted { tick: u64 at: u32 }
+struct Shown_ { site: Slices.Site held: u8 }
+struct Told { tick: u64 cause: u32 }
+struct Open { cause: u32 depth: u32 }
+struct Text { text: [u8] = "" }
+
+positional fn indent(depth: u32) -> [u8] { return "            "[0..min(12, sat(depth * 2))] }
+
+positional fn say(out: &Edited.Room, to: &Lists.List(u8), parts: [[u8]]) {
+  for one in parts { out.push_all(&to, one) }
+  out.push(&to, '\n')
+}
+
+// Looks behind the write of the byte [at] in [tick] for a line that the program of [others] does not have. A line can
+// have moved, and an edit elsewhere says nothing. Each tick is played once, the last first, so that all that is wanted
+// of it is known by then.
+positional fn find_edit(
+  h: &History,
+  others: &[Slices.Unit],
+  tick: u64,
+  at: u32,
+  limit: u32,
+  room: &Edited.Room,
+  to: &Lists.List(u8),
+) {
+  let wanted = stack(Lists.List(Wanted))
+  h.room.push(&wanted, Wanted(tick = tick, at = at))
+  let nobody = stack(Located.Location)
+  for turn in 0..limit {
+    var last: u64 = 0
+    for one in wanted.used() { last = max(last, one.tick) }
+    if last == 0 { return }
+    let s = if turn == 0 then &h.slice else &h.other
+    if turn > 0 and not h.trace(&s, last, &nobody, false) { return }
+    let open = stack(Lists.List(u32))
+    if turn == 0 and s.removal != 0 {
+      h.room.push(&open, s.removal)
+    } else {
+      for one in wanted.used() { if one.tick == last { h.room.push(&open, s.writes[one.at] else 0) } }
+    }
+    for k in 0..wanted.count { if let one = &wanted.items[k] { if one.tick == last { one.tick = 0 } } }
+    let met: &[bool] = h.room.zeros(s.causes.count)
+    while open.count > 0 bound nowhere {
+      let k = open.pop() else { break }
+      if k == 0 or (met[k] else true) { continue }
+      met[k] = true else { continue }
+      let cause = stack(Slices.Cause)
+      s.find(k, &cause)
+      if cause.site.line != 0 and h.is_edited(others, &cause.site) {
+        say(
+          &room,
+          &to,
+          ["  Different source on this path at tick ", Lines.number(&h.room, last), " in ", cause.site.function],
+        )
+        say(&room, &to, ["    ", Slices.told(&h.room, h.units, &cause.site)])
+        return
+      }
+      if cause.tick != 0 { h.room.push(&wanted, Wanted(tick = cause.tick, at = cause.at)) }
+      for one in s.linked(cause.parents) { h.room.push(&open, one) }
+    }
+  }
+}
+
+// Whether the line of [site] is not in the module of the same name among [others].
+positional fn is_edited(h: &History, others: &[Slices.Unit], site: &Slices.Site) -> bool {
+  let own = &h.units[site.unit] else { return false }
+  let code = Slices.code_of(&own, site.line)
+  for k in 0..length(others) {
+    let other = &others[k]
+    if other.name != own.name { continue }
+    if other.text == own.text { return false }
+    return not any(for line in 1..wrap(u32(length(other.lines) + 1)) { Slices.code_of(&other, line) == code })
+  }
+  return true
+}
+
+/// Whose end is told of, and the other program that is compared.
+export struct Beside { removed: Located.Location has_removed: bool is_waiting: bool others: &[Slices.Unit] }
+
+/// Tells in [to], whose room is [room], how the byte [at] of the arena got its value in [tick]. Returns `false` if the
+/// tick could not be played again.
+export positional fn explain(
+  h: &History,
+  tick: u64,
+  at: u32,
+  deeper: bool,
+  beside: &Beside,
+  room: &Edited.Room,
+  to: &Lists.List(u8),
+) -> bool {
+  let s = &h.slice
+  let pending = stack(Lists.List(Wanted))
+  let told = stack(Lists.List(Told))
+  var lines: u32 = if deeper then 80 else 18
+  var ticks: u32 = if deeper then 12 else 4
+  h.room.push(&pending, Wanted(tick = tick, at = at))
+  var next: u32 = 0
+  while lines > 0 and ticks > 0 and next < pending.count bound nowhere {
+    let key = pending.get(next) else { break }
+    next += 1
+    if any(for k in 0..next - 1 { is_wanted(&pending, k, key) }) { continue }
+    let is_first = key.tick == tick
+    if not h.trace(&s, key.tick, &beside.removed, beside.has_removed and is_first) { return false }
+    if length(beside.others) > 0 and is_first {
+      h.find_edit(beside.others, tick, at, if deeper then 64 else 16, &room, &to)
+    }
+    ticks = sat(ticks - 1)
+    var cause: u32 = 0
+    if beside.is_waiting and is_first {
+      for one in s.tests.used() { if one.at == key.at { cause = one.cause } }
+    } else {
+      cause = if s.removal != 0 then s.removal else (s.writes[key.at] else 0)
+    }
+    if cause == 0 { return h.refuse(["Could not recover the write at tick ", Lines.number(&h.scratch, key.tick), "."]) }
+    let seen: &[bool] = h.room.zeros(s.causes.count)
+    let groups: &[bool] = h.room.zeros(s.series.count)
+    // A loop can do much before it comes to the member that got an answer. Who gave that is told first, even where few
+    // lines are.
+    if h.has_tape {
+      let met: &[bool] = h.room.zeros(s.causes.count)
+      let search = stack(Lists.List(u32))
+      let peers = stack(Lists.List(Text))
+      h.room.push(&search, cause)
+      while search.count > 0 bound nowhere {
+        let k = search.pop() else { break }
+        if k == 0 or (met[k] else true) { continue }
+        met[k] = true else { continue }
+        let link = stack(Slices.Cause)
+        s.find(k, &link)
+        if link.is_peer and lines > 1 {
+          if not any(for x in peers.used() { x.text == link.text }) {
+            h.room.push(&peers, Text(text = link.text))
+            say(&room, &to, ["  ", link.text])
+            lines = sat(lines - 1)
+          }
+          seen[k] = true else { continue }
+        }
+        for one in s.linked(link.parents) { h.room.push(&search, one) }
+      }
+    }
+    let shown = stack(Lists.List(Shown_))
+    // Several loads can read one value from before the tick.
+    let values = stack(Lists.List(Text))
+    let here = stack(Lists.List(u32))
+    let open = stack(Lists.List(Open))
+    h.room.push(&open, Open(cause = cause, depth = 1))
+    while lines > 0 and open.count > 0 bound nowhere {
+      let item = open.pop() else { break }
+      var depth = item.depth
+      if item.cause == 0 or (seen[item.cause] else true) { continue }
+      seen[item.cause] = true else { continue }
+      let node = stack(Slices.Cause)
+      s.find(item.cause, &node)
+      // Only a last value can follow from a whole loop. One that was read on the way follows from the writes up to it.
+      let bare = s.bare(item.cause)
+      if bare != item.cause {
+        let own = stack(Slices.Cause)
+        s.find(bare, &own)
+        let earlier = own.series
+        if earlier != 0 and (groups[earlier] else false) { continue }
+      }
+      if node.series != 0 {
+        let is_told = groups[node.series] else false
+        if is_told { continue }
+        groups[node.series] = true else { continue }
+      }
+      let mark = Shown_(site = node.site, held = node.held)
+      // An answer from before can have this very step with all that it follows from.
+      if node.site.line != 0 and any(for x in told.used() { x.tick == key.tick and x.cause == item.cause }) {
+        if not is_shown(shown.used(), mark) {
+          h.room.push(&shown, mark)
+          say(&room, &to, [indent(depth), node.text, " (shown above)"])
+          lines = sat(lines - 1)
+        }
+        continue
+      }
+      if node.ordinal > 1 {
+        var counts: [u8] = ""
+        if item.cause == cause {
+          if let one = s.counted(node.series) {
+            counts = Lines.joined(
+              &h.room,
+              [
+                ", condition true ",
+                Lines.number(&h.room, one.yes),
+                " times and false ",
+                Lines.number(&h.room, one.no),
+                " times"
+              ],
+            )
+          }
+        }
+        say(
+          &room,
+          &to,
+          [indent(depth), Lines.number(&h.room, node.ordinal), " writes", counts, ". Showing the last write."],
+        )
+        lines = sat(lines - 1)
+      }
+      let text = s.text(item.cause)
+      let is_new = if node.site.line != 0 then not is_shown(shown.used(), mark)
+          else not any(for x in values.used() { x.text == text })
+      if text != "" and is_new {
+        if node.site.line != 0 { h.room.push(&shown, mark) } else { h.room.push(&values, Text(text = text)) }
+        say(&room, &to, [indent(depth), text])
+        if node.site.line != 0 { h.room.push(&here, item.cause) }
+        lines = sat(lines - 1)
+        depth = wrap(depth + 1)
+      }
+      if node.tick != 0 { h.room.push(&pending, Wanted(tick = node.tick, at = node.at)) }
+      let parents = s.linked(node.parents)
+      for k in 0..length(parents) {
+        h.room.push(&open, Open(cause = parents[length(parents) - 1 - k], depth = depth))
+      }
+      if node.ordinal > 1 { h.room.push(&open, Open(cause = s.series_at(node.series).before, depth = depth)) }
+    }
+    for one in here.used() { h.room.push(&told, Told(tick = key.tick, cause = one)) }
+  }
+  if not deeper and (lines == 0 or (ticks == 0 and next < pending.count)) {
+    say(&room, &to, ["  Use --deeper for more."])
+  }
+  return true
+}
+
+positional fn is_wanted(all: &Lists.List(Wanted), at: u32, key: Wanted) -> bool {
+  let one = all.get(at) else { return false }
+  return one.tick == key.tick and one.at == key.at
+}
+
+positional fn is_shown(all: [Shown_], one: Shown_) -> bool {
+  return any(for x in all {
+    x.held == one.held
+        and x.site.unit == one.site.unit
+        and x.site.line == one.site.line
+        and x.site.op == one.site.op
+        and x.site.function == one.site.function
+  })
+}

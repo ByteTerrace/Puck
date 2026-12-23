@@ -54,7 +54,7 @@ struct Play {
 
 // ---- What every run needs
 
-/// Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
+// Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
 positional fn checked(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, paths: [Shell.Path]) -> bool {
   if not s.open(by = &m.system) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")

@@ -63,6 +63,30 @@ const lines: [Line] = [
   ),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
+  ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
+  ("why", false, "          [--recording <file>] [--world <name>] [--out <dir>]"),
+  ("why", false, "puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]"),
+  (
+    "why",
+    false,
+    "                                          Explain the last assignment and the values that led to it."
+  ),
+  (
+    "why",
+    false,
+    "                                          Play from a save, from the start with --seed, or with recorded inputs."
+  ),
+  (
+    "why",
+    false,
+    "                                          --against finds the first difference in that field through tick n."
+  ),
+  (
+    "why",
+    false,
+    "                                          Without a field, tell why the world stopped: the tick that failed,"
+  ),
+  ("why", false, "                                          its line and the values there."),
   ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say]"),
   (
     "check",
