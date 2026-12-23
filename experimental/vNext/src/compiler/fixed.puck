@@ -788,6 +788,24 @@ export positional fn extreme(
   return exactly(Operators.work(&c, Operators.Made(op = op, range = range), a, b), plan)
 }
 
+/// Compare the exact fractions before a use of the constant chooses how to round the result.
+export positional fn bare_clamp(
+  c: &Checking.Checking,
+  value: Checking.Found,
+  low: Checking.Found,
+  high: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let f = bare_plan(&c, value, node)
+  let a = bare_plan(&c, low, node)
+  let b = bare_plan(&c, high, node)
+  if not c.goes_on() { return value }
+  if c.plans.order(&c.kept, a, b) == 0 { return TellMath.limits(&c, node, value, low, high) }
+  let plan = c.plans.binary(&c.kept, .least, c.plans.binary(&c.kept, .greatest, f, a), b)
+  if not fits(&c, plan, Planning.scale(.fixed64), node) { return value }
+  return Checking.Found(gives = .fraction, fresh = true, after = high.after, range = Bounds.exactly(1), plan = plan)
+}
+
 /// [value] between [from] and [to], which are of its type or whole numbers.
 export positional fn limited(
   c: &Checking.Checking,

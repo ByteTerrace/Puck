@@ -162,6 +162,9 @@ export positional fn clamped(
     let least = operated(&c, .greatest, value, low, want, node)
     return operated(&c, .least, least, high, want, node)
   }
+  if Numbers.is_bare(value) and Numbers.is_bare(low) and Numbers.is_bare(high) {
+    return Fixed.bare_clamp(&c, value, low, high, node)
+  }
   var own = if value.kind != .none then value.kind else if low.kind != .none then low.kind else high.kind
   if Numbers.is_bare(value) { value = Numbers.settled(&c, value, own, node) }
   if Numbers.is_bare(low) {
