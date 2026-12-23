@@ -1,6 +1,7 @@
 raw module Pairs
 
 fn mixed(apart: bool) -> bool {
-  let (a, b) = if apart then (null, null) else (0u32, 0u32)  // says T001 "u32x2"
+  // says T001 "(ptr, ptr)" "u32x2"
+  let (a, b) = if apart then (null, null) else (0u32, 0u32)
   return a == b
 }

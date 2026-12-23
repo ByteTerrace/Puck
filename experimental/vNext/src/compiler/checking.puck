@@ -1301,6 +1301,9 @@ export positional fn row(c: &Checking, number: u32) -> Types.Row {
   return types.row(number)
 }
 
+/// The name reserved for a tuple of addresses or wide integers, which has a record type without a struct declaration.
+export const tuple_name: [u8] = "(,)"
+
 /// The members of the struct [type].
 export positional fn members(c: &Checking, type: u32) -> [Types.Part] {
   let types = &c.types[0] else { return [] }

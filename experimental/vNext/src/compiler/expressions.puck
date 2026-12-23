@@ -162,7 +162,7 @@ positional fn nested(
     if c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
     if is_by_order(&c, want.type) { return made(&c, want.type, node, false, node) }
     let expected = c.row(want.type).is
-    if expected.form == .record and c.text(expected.name) != tuple_name {
+    if expected.form == .record and c.text(expected.name) != Checking.tuple_name {
       return TellCalls.named_record(&c, node, want.type)
     }
     return tuple(&c, node, want)
@@ -1131,9 +1131,6 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   return found
 }
 
-// A tuple of addresses or wide integers gives the other arm of a choice a record type without a struct declaration.
-const tuple_name: [u8] = "(,)"
-
 // The struct of what stands in [Checking.Checking.given] from [first] on, all of the type [of].
 positional fn beside_each_other(c: &Checking.Checking, of: u32, first: u32) -> Checking.Found {
   let parts = stack([Types.Part; 4])
@@ -1142,7 +1139,7 @@ positional fn beside_each_other(c: &Checking.Checking, of: u32, first: u32) -> C
   let types = &c.types[0] else { return Checking.Found() }
   let type = c.entered(Types.Type(
     form = .record,
-    name = c.run(tuple_name),
+    name = c.run(Checking.tuple_name),
     home = c.run(""),
     parts = types.enter_parts(parts[0..count]),
   ))
