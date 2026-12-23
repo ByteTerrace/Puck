@@ -157,7 +157,7 @@ export positional fn run(
   if part.tested == 0 { return true }
   let source = (s.sources.get(part.source) else Sessions.Source()).text
   let c = &Sessions.checked_at(part.tested)[0].checking
-  let _ = s.linked(at, &c.module, false)
+  let _ = s.linked(at, &c.module, false, "")
   let m = &s.merge.to
   let b = stack(Bench)
   if not Rooms.open(room = &b.room, by = &by, most = 1 << 36)
@@ -274,7 +274,7 @@ positional fn try_one(
     return
   }
   let d = &Sessions.checked_at(again.made)[0].checking
-  let _ = t.linked(at, &d.module, false)
+  let _ = t.linked(at, &d.module, false, "")
   try_code(&s, &t, &b, &c, &d, &one)
   Sessions.let_go(again)
 }

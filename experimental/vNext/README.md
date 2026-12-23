@@ -22,7 +22,7 @@ dotnet build vNext.slnx -c Release
 The solution also [prepares the first run](bootstrap/Compiler/README.md#what-the-next-process-finds).
 
 See [Tests](../../.claude/skills/puck-vnext/SKILL.md#tests) for what to run.
-The [reference tables](spec/vectors/README.md) supply arithmetic and format examples.
+The [reference tables](spec/vectors/README.md) supply values from outside.
 
 Keep `.gitattributes` in standalone exports. Line endings affect
 [compiler keys](spec/plan.md#1-products-and-their-keys) and signed messages.

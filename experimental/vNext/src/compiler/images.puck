@@ -30,7 +30,7 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 const page: u32 = 4096
-const magic: [u8] = "PUCKPKM\x02"
+const magic: [u8] = "PUCKPKM\u{2}"
 const header_bytes: u32 = 96
 const import_bytes: u32 = 80
 const export_bytes: u32 = 48
@@ -137,7 +137,8 @@ export struct Other { library: [u8] symbol: [u8] binding: [u8] ordinal: u32 }
 positional fn offset_of(linked: &Linker.Linked, symbol: u32) -> u32 {
   let place = linked.placed_at.get(symbol) else 0
   if place == 0 { return 0 }
-  return (linked.functions.get(place - 1) else Linker.Placed()).offset
+  let one = &linked.functions.items[place - 1] else { return 0 }
+  return one.offset
 }
 
 positional fn place_of(of: [u32], symbol: u32) -> u32 {
@@ -207,7 +208,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
     }
     room.push(&imports, Composer.Import(kind = Composer.of_platform, binding = nothing, ordinal = offset_of(&linked, linux)))
   }
-  let split_at = sat(calls.count + length(platforms))
+  let split_at: u32 = clamp(calls.count + length(platforms), 0, 1 << 24)
   if linked.splits {
     let s = stack(Conventions.Signature)
     Linker.read_signature(&room, "fn(ptr,u32,u32,u32,ptr)->u32", &s)
@@ -216,7 +217,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
     for n in stack([Composer.of_split, 0, 0, 0]) { put(&room, &table, n) }
     room.push(&imports, Composer.Import(kind = Composer.of_split, binding = nothing, ordinal = 0))
   }
-  let cells_at = sat(split_at + if linked.splits then 1 else 0)
+  let cells_at: u32 = sat(split_at + (if linked.splits then 1 else 0))
   for _ in m.cells.used() {
     room.push_all(&table, nothing)
     room.push_all(&table, nothing)
@@ -260,9 +261,8 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
     let place = linked.placed_at.get(symbol) else 0
     let one = linked.functions.get(sat(place - 1)) else { return "" }
     let s = stack(Conventions.Signature)
-    let f = m.functions.items[Views.find_index(items = m.functions.used(), predicate = (it) { it.name == symbol }) else nowhere] else {
-      return ""
-    }
+    let row = Views.find_index(items = m.functions.used(), predicate = (it) { it.name == symbol }) else { return "" }
+    let f = m.functions.items[row] else { return "" }
     let _ = Linker.signature_of(&room, &m, f, &s)
     for n in stack([k, 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { put(&room, &out, n) }
     room.push_all(&out, signature(&room, &s))
@@ -271,7 +271,8 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   room.push_all(&out, text.used())
   align(&room, &out, 16)
   room.push_all(&out, constants.used())
-  return if room.full then "" else out.used()
+  if room.full { return "" }
+  return out.used()
 }
 
 positional fn named(w: &Work, first: [u8], last: [u8]) -> u32 {
