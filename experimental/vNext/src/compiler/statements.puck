@@ -44,6 +44,7 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import TellFlow
 import TellRanges
 import Tied
 import Turns
@@ -1188,14 +1189,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     }
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
-      if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
+      if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
       return
     }
     let step = Paces.step(&c, node)
     let found = fitted(&c, last, Records.said(&c, there.type))
     c.step = step
     // What is written may have removed members.
-    if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
+    if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
     hand_over(&c)
     Places.write(&c, there, found)
     return
@@ -2940,7 +2941,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   var there = l.walks.at
   if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
   there.writes = false
-  if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, l.node) }
+  if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, l.node) }
   let by = Places.begin(&c, there)
   c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.own, own.value, Records.stride(&c, l.walks.of)))
   let nth = c.value(own.value, own.type, from)
@@ -3135,12 +3136,13 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
 // Behind a loop only a `return` in it still counts.
 positional fn left_behind(c: &Checking.Checking, l: &Turns.Loop) {
   let zero = c.draft.constant(.u32, 0, c.labels.c)
-  // A loop that never gives the function its result has it no more among what it takes along.
+  // A loop that never gives the function its result has it no more among what it takes along. In one that waits, a script
+  // may have left all the same, and what stands behind the loop is for a later tick.
   let has_result = c.gives.type != 0
   let gives_it = any(for k in 0..l.merged.count {
     is_result(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere)
   })
-  if not may_return(&c, l.body) or (has_result and not gives_it) {
+  if not may_return(&c, l.body) or (has_result and not gives_it and not waits(&c, l.node)) {
     set(&c, c.left, zero)
     return
   }

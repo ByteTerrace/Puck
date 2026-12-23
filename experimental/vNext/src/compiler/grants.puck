@@ -20,6 +20,7 @@ import Optionals
 import Pir
 import Places
 import Records
+import TellRanges
 import Types
 import Views
 
@@ -136,7 +137,7 @@ export positional fn limit(c: &Checking.Checking, of: u32, count: Again, node: u
   let ends = Bounds.between(0, most)
   if not c.goes_on() or c.range(count.found).within(ends) { return count }
   if count.found.gives == .number {
-    let _ = c.unproved(.elements_that_a_view_can_have, count.found, node)
+    TellRanges.capacity(&c, node, count.found, most)
     return count
   }
   let own = again(&c, count)
