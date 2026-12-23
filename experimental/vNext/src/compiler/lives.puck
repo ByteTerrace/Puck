@@ -18,7 +18,8 @@ export struct Life {
   start: u32 = 0       /// The point at which that begins,
   end: u32 = 0         /// and the one behind its last range.
   uses: u64 = 0        /// Its reads and writes, each 8 times as heavy in every loop around it.
-  calls: bool = false  /// Whether it is needed across a call.
+  calls: bool = false  /// Whether it is needed across a call,
+  stacked: u32 = 0     /// and the most slots that such a call may write to, as [Machine.stacked].
 }
 
 /// The lives of the values of a function. They stay with their places in `each` when more are added behind them.
@@ -74,6 +75,7 @@ export positional fn join(l: &Lives, a: u32, b: u32) {
   own.end = max(own.end, gone.end)
   own.uses = sat(own.uses + gone.uses)
   own.calls = own.calls or gone.calls
+  own.stacked = max(own.stacked, gone.stacked)
   // The ranges of both in their order, each hung onto the one before it.
   var last: u32 = 0
   while x != 0 or y != 0 bound greatest(u32) {
@@ -207,7 +209,10 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
         BitSets.remove(from = live, number = d.value)
         l.begin(d.value, sat(2 * i + 1), weight, &supply)
       }
-      if s.what == .call { BitSets.each(of = live, do = (v) { l.cross(v) }) }
+      if s.what == .call {
+        let stacked = s.stacked(&f)
+        BitSets.each(of = live, do = (v) { l.cross(v, stacked) })
+      }
       for u in s.used(&f) {
         if u.value == Machine.nothing { continue }
         BitSets.add(to = live, number = u.value)
@@ -237,4 +242,8 @@ positional fn begin(l: &Lives, v: u32, at: u32, weight: u64, supply: &Supplies.S
   }
 }
 
-positional fn cross(l: &Lives, v: u32) { if let own = &l.each[v] { own.calls = true } }
+positional fn cross(l: &Lives, v: u32, stacked: u32) {
+  let own = &l.each[v] else { return }
+  own.calls = true
+  own.stacked = max(own.stacked, stacked)
+}

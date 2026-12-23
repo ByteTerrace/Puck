@@ -23,7 +23,7 @@ Report the first missing baseline feature and exit 1.
 | Wide integers | Pass and return 128 and 256 bits as two and four `u64` words respectively, low word first. |
 | [Views](lang.md#11-views) | Pass and return an address followed by the length. Fixed-length views use only the address. |
 | Optional results | A view length of 2^64 − 1 means `none`. Other results append a `bool` presence flag after the last integer word. `float32?` cannot cross modules. |
-| Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
+| Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry. These slots and those of the results are the callee's to write until it returns. |
 | Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |

@@ -182,6 +182,19 @@ positional fn wish(w: &Writer.Work, first: u64, places: [Operations.Place]) {
   }
 }
 
+// The same for the slots that it has for them.
+positional fn wish_slots(w: &Writer.Work, first: u64, places: [Operations.Place], inside: bool) {
+  for k in 0..length(places) {
+    let own = &w.asked[first + k] else { return }
+    if not places[k].in_register { own.slot = slot_at(places[k], inside) }
+  }
+}
+
+// The slot that the convention of calls has: for the function itself if `inside`, or for one that it calls.
+positional fn slot_at(p: Operations.Place, inside: bool) -> u32 {
+  return (if inside then Machine.callers else Machine.calls) + min(p.number, Machine.callers - 1)
+}
+
 // Learns what operation `i` asks of the registers.
 positional fn ask(w: &Writer.Work, i: u32, more: More) {
   w.begin(i)
@@ -205,6 +218,8 @@ positional fn ask(w: &Writer.Work, i: u32, more: More) {
     if o.code == .call { step.named = step.named | (1 << r11) }
     let first = u64(o.first) + (if o.code == .parameters then 0 else o.defines)
     wish(&w, first, if o.code == .leave then results else arguments)
+    wish_slots(&w, first, if o.code == .leave then results else arguments, o.code != .call)
+    if o.code == .call { wish_slots(&w, o.first, results, false) }
   }
   step.reading = more.reading
   step.writing = more.writing
@@ -441,9 +456,8 @@ positional fn spare(k: &Walk) -> Moves.Spare {
 }
 
 // Where the convention of calls has a value: for the function itself if `inside`, or for one that it calls.
-positional fn place(p: Operations.Place, inside: bool) -> Notes.Spot {
-  if p.in_register { return Notes.register(p.number & 31) }
-  return Notes.slot(if inside then rbp else rsp, sat(i32((if inside then 16 else 0) + 8 * i64(p.number))), 1)
+positional fn place(w: &Writer.Work, p: Operations.Place, inside: bool) -> Notes.Spot {
+  return if p.in_register then Notes.register(p.number & 31) else w.at_slot(slot_at(p, inside), 1)
 }
 
 positional fn make(k: &Walk, count: u64, dead: bool) {
@@ -467,7 +481,7 @@ positional fn receive(k: &Walk, places: [Operations.Place], inside: bool) {
   let to = w.defines
   let moves = k.moves
   let count = min(length(to), length(places), length(moves))
-  for j in 0..count { moves[j] = Moves.Move(to = w.home(to[j].value, true), from = place(places[j], inside)) }
+  for j in 0..count { moves[j] = Moves.Move(to = w.home(to[j].value, true), from = place(&w, places[j], inside)) }
   k.make(count, false)
 }
 positional fn send(k: &Walk, places: [Operations.Place], inside: bool, pointer: bool) {
@@ -475,7 +489,7 @@ positional fn send(k: &Walk, places: [Operations.Place], inside: bool, pointer: 
   let from = w.uses
   let moves = k.moves
   let count = min(length(from), length(places), length(moves))
-  for j in 0..count { moves[j] = Moves.Move(to = place(places[j], inside), from = w.spot(from[j])) }
+  for j in 0..count { moves[j] = Moves.Move(to = place(&w, places[j], inside), from = w.spot(from[j])) }
   let more = pointer and count < length(from) and count < length(moves)
   if more { moves[count] = Moves.Move(to = Notes.register(r11), from = w.spot(from[count])) }
   k.make(if more then count + 1 else count, true)
