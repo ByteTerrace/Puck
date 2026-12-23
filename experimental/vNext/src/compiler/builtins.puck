@@ -50,6 +50,7 @@ export enum Does: u8 {
   shade = 35     /// Computes with floating-point numbers in a shader.
   draw = 36      /// Draws the next number from a random source.
   draw_at = 37   /// Draws the number at an index of one.
+  direction = 38  /// Gives the vector of length 1 that points the same way.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -157,6 +158,7 @@ export const rows: [Row] = [
   Row(text = "clmul", is = BuiltIn(does = .carryless, takes = 2)),
   Row(text = "isqrt", is = BuiltIn(does = .root)),
   Row(text = "sqrt", is = BuiltIn(does = .square)),
+  Row(text = "unit_vector", is = BuiltIn(does = .direction)),
   Row(text = "corner", is = BuiltIn(does = .corner)),
   Row(text = "sin_turns", is = BuiltIn(does = .shade, op = .shade_sine)),
   Row(text = "cos_turns", is = BuiltIn(does = .shade, op = .shade_cosine)),

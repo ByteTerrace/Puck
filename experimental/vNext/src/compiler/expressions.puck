@@ -2011,6 +2011,7 @@ positional fn native(
       let a = expression(&c, first, want)
       return Lanes.closed(&c, Natives.rooted(&c, Lanes.opened(&c, a), want, node))
     }
+    direction { return Lanewise.direction(&c, laned(&c, first, Checking.Want()), node) }
     absolute {
       let a = laned(&c, first, want)
       return if Lanes.is_one(&c, a) then Lanewise.absolute(&c, a, node) else Natives.absolute(&c, a, want, node)
