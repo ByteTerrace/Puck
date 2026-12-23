@@ -3368,13 +3368,20 @@ positional fn end_turn(s: &Work, m: &Pir.Module, round: &Round, way: u32, last: 
   s.jump(if round.ends then round.head else round.turn)
 }
 
-/// Chooses the operations for the function [f] of [m]. Before that, [s] is all zeros but for its room, its [Work.names]
-/// and how `c` functions are called.
-export positional fn choose(s: &Work, m: &Pir.Module, f: Pir.Function) {
-  if not Pir.show(of = &m, function = f, to = &s.b) {
-    s.fault = .room
-    return
-  }
+/// Has [s] hold nothing, in the room that it has.
+export positional fn begin(s: &Work) {
+  let kept = stack(Edited.Room)
+  kept = s.room
+  let empty = stack(Work)
+  s = empty
+  s.room = kept
+  s.room.full = false
+  s.room.arena.reset(0)
+}
+
+/// Chooses the operations for the function [f] of [m], after [begin]. [Work.b] shows its code, [Work.names] is set, and
+/// so is how `c` functions are called.
+export positional fn choose_shown(s: &Work, m: &Pir.Module, f: Pir.Function) {
   let notes: &[Note] = s.room.zeros(length(s.b.values))
   for k in 0..length(notes) { notes[k] = Note() }
   s.notes = notes

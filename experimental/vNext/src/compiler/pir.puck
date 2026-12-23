@@ -451,6 +451,11 @@ export fn rows(of: [T], span: Span) -> [T]? where T in any {
   return part
 }
 
+/// The same, or none where not all of them lie there.
+export positional fn each(of: [T], span: Span) -> [T] where T in any {
+  return rows(of = of, span = span) else of[0..0]
+}
+
 /// The text of the symbol numbered [symbol], empty for one that there is not.
 export fn text(of: &Module, symbol: u32) -> [u8] {
   let span = of.symbols.get(symbol) else { return "" }

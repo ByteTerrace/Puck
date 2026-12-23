@@ -109,6 +109,16 @@ export positional fn zeros(from: &Room, count: u64) -> &[T] where T in zeroed {
   return all
 }
 
+/// The rows that [of] has now, in a place of their own.
+export positional fn put_copy(from: &Room, of: &Lists.List(T)) -> [T] where T in zeroed {
+  let made: &[T] = from.zeros(of.count)
+  for k in 0..of.count {
+    let one = of.items[k] else { break }
+    made[k] = one else { break }
+  }
+  return made
+}
+
 /// Has [of], whose rows lie elsewhere, hold them here, where it can grow.
 export positional fn take_in(from: &Room, of: &Lists.List(T)) where T in zeroed {
   let given = of.used()
@@ -238,6 +248,11 @@ export positional fn fresh(c: &Code, type: Pir.Type, like: u32, tag: [u8], numbe
 /// A new value for lane [nth] of [like], whose name says so before [tag] and [number].
 export positional fn fresh_lane(c: &Code, like: u32, nth: u32, tag: [u8], number: u32) -> u32 {
   return c.named(Pir.lane(of = c.type(like)), like, nth, tag, number)
+}
+
+/// A new value of [type] for part [nth] of [like], whose name says so.
+export positional fn fresh_part(c: &Code, type: Pir.Type, like: u32, nth: u32) -> u32 {
+  return c.named(type, like, nth, "", 0)
 }
 
 positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], number: u32) -> u32 {
