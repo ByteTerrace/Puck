@@ -63,7 +63,8 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
 }
 
 /// The types that the state of the module that [c] checked is made of, and what follows from each. Its own is the last.
-export positional fn state(c: &Checking.Checking) -> [Interfaces.Type] {
+/// Of each other one [rows] gets the row of [Checking.Checking.types] that it is.
+export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [Interfaces.Type] {
   let f = stack(Face)
   f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
   let made = stack(Interfaces.Type)
@@ -85,6 +86,7 @@ export positional fn state(c: &Checking.Checking) -> [Interfaces.Type] {
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) {
     if pen.short { c.no_room() } else { c.stop(.states_of_other_types, 0) }
   }
+  c.kept.push_all(&rows, f.numbers.used())
   return f.it.types
 }
 
