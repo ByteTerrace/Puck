@@ -1,0 +1,6 @@
+// edits mend it
+interface Clock {
+  fn now() -> u64 node pure  // says S002 suggestion "found `pure`"
+}
+module Real implements Clock
+export fn now() -> u64 { return 3 }

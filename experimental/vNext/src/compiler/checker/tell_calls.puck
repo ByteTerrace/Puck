@@ -166,7 +166,26 @@ export positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives
   let t = c.text(c.row(open).is.name)
   let is = c.row(gives).is
   let parent = TellTypes.enclosing(&c, node)
-  if is.form == .maybe {
+  if c.row(gives).traits & .open == .none {
+    b.tell(
+      .T041,
+      at.start,
+      at.end,
+      "Nothing here says which type `{a}` is, since a number alone has none\nhelp: Give a number its type, for example `1u32`.",
+      t,
+      "",
+    )
+    let own = c.tree.node(node)
+    for k in own.first..max(own.first, own.end) {
+      let digit = c.tree.tokens.text(k)[0] else 0
+      if digit < '0' or digit > '9' { continue }
+      let end = c.tree.tokens.token(k).end
+      let is_decimal = any(for one in c.tree.tokens.text(k) { one == '.' })
+      b.more(end, end, if is_decimal then "\nsuggestion: fixed64" else "\nsuggestion: u32")
+      return
+    }
+    b.more(at.start, at.end, "\nplaceholder: 0")
+  } else if is.form == .maybe {
     b.tell(
       .T041,
       at.start,

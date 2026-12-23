@@ -1,0 +1,7 @@
+// edits mend it
+module Alike
+fn same(a: T, b: T) -> bool where T in any { return a == b }
+fn size(of: [T]) -> u64 where T in any { return length(of) }
+fn one() -> bool { return same(a = 1, b = 2) }  // says T041 suggestion "Nothing here says which type `T` is"
+fn half() -> bool { return same(a = 1.5, b = 2) }  // says T041 suggestion
+fn row() -> u64 { return size(of = [1, 2, 3]) }  // says T041 suggestion

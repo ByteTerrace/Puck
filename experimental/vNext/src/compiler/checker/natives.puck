@@ -111,7 +111,7 @@ export positional fn pair(
 ) -> Operators.Both {
   // An integer and a fraction give a number with a fixed point, worked out as one.
   if (a.gives == .fraction and b.kind.is_integer()) or (b.gives == .fraction and a.kind.is_integer()) {
-    return (never(&c, .formulas, node), b)
+    return (TellTypes.fraction(&c, node, .i32), b)
   }
   if exact {
     if Numbers.is_bare(a) { return (peer(&c, a, b, node), b) }

@@ -159,6 +159,11 @@ positional fn shades(c: &Checking.Checking, type: u32) {
 }
 
 // What stands for an expression that the checker cannot do yet, or that is none.
+// Whether a value of [type] can be `none`.
+positional fn is_perhaps(c: &Checking.Checking, type: u32) -> bool {
+  return Optionals.is_one(&c, type) or c.row(type).is.marks & .optional != .none
+}
+
 positional fn never(c: &Checking.Checking, why: Reasons.Reason, node: u32) -> Checking.Found {
   c.stop(why, node)
   return Checking.Found()
@@ -1100,7 +1105,9 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return Lanes.closed(&c, Operators.work(&c, what, one, Checking.Found()))
   }
   if a.gives == .parts {
-    return if text == "~" then Enums.others(&c, a, node) else never(&c, .structs_where_numbers_stand, node)
+    if text == "~" { return Enums.others(&c, a, node) }
+    TellTypes.no_number(&c, node, a)
+    return Checking.Found()
   }
   if text == "~" {
     // What has no type has no width, whatever the place takes.
@@ -1211,11 +1218,12 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if one.gives == .parts or two.gives == .parts {
     let is_logic = op == .bits_and or op == .bits_or or op == .bits_xor
     if is_logic { return Enums.operated(&c, op, one, two, node) }
-    if Optionals.is_one(&c, one.type) { return TellTypes.missing(&c, left) }
-    if Optionals.is_one(&c, two.type) { return TellTypes.missing(&c, right) }
+    if is_perhaps(&c, one.type) { return TellTypes.missing(&c, left) }
+    if is_perhaps(&c, two.type) { return TellTypes.missing(&c, right) }
     if Enums.is_choice(&c, one.type) { return TellTypes.enum_operand(&c, node, one.type) }
     if Enums.is_choice(&c, two.type) { return TellTypes.enum_operand(&c, node, two.type) }
-    return never(&c, .structs_where_numbers_stand, node)
+    TellTypes.no_number(&c, node, if one.gives == .parts then one else two)
+    return Checking.Found()
   }
   return Natives.operated(&c, op, one, two, own, node)
 }
@@ -1359,7 +1367,7 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   var want = Checking.Want(exact = true, is_sum = true, is_aside = true, several = op == .equal or op == .unequal)
   let optional = max(kept_type(&c, left), kept_type(&c, right))
   if optional != 0 {
-    if not want.several { return never(&c, .values_that_have_an_order, node) }
+    if not want.several { return TellTypes.missing(&c, if kept_type(&c, left) != 0 then left else right) }
     // What a call gives that may give none is asked for first.
     if missing_type(&c, ungrouped(&c, left)) != 0 or missing_type(&c, ungrouped(&c, right)) != 0 {
       return TellTypes.missing(&c, node)
@@ -1380,7 +1388,10 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
       let is_there = Peopled.is_someone(&c, found, node)
       return if op == .unequal then is_there else Numbers.joined(&c, .complement, is_there, Checking.Found())
     }
-    if not Optionals.is_one(&c, found.type) { return never(&c, .value_that_may_be_none, node) }
+    if not Optionals.is_one(&c, found.type) {
+      TellTypes.never_missing(&c, node)
+      return Checking.Found()
+    }
     let there = Optionals.kept(&c, Optionals.opened(&c, found).there)
     return if op == .unequal then there else Numbers.joined(&c, .complement, there, Checking.Found())
   }
@@ -2334,7 +2345,7 @@ positional fn nested_front(
   let found = if c.runs.gives == .nothing then expression(&c, node, own_want) else if_it_runs(&c, node, own_want)
   if not c.goes_on() { return true }
   if found.gives == .parts and not Lanes.is_one(&c, found) {
-    c.stop(.structs_where_numbers_stand, node)
+    TellTypes.no_number(&c, node, found)
     return true
   }
   // What a call or a conversion gives has a variable, which begins with zero.
@@ -2902,7 +2913,8 @@ positional fn laned(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   own.several = true
   let found = if_there(&c, expression(&c, node, own))
   if found.gives != .parts or Lanes.is_one(&c, found) { return found }
-  return never(&c, .structs_where_numbers_stand, node)
+  TellTypes.no_number(&c, node, found)
+  return Checking.Found()
 }
 
 // `clamp(x)`: the nearest to [first] of the numbers that the place takes whose type [want] says.
@@ -2941,7 +2953,8 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
   let value = strict(&c, first, own)
   if not c.goes_on() { return value }
   if value.gives == .parts and not Lanes.is_one(&c, value) {
-    return never(&c, .structs_where_numbers_stand, node)
+    TellTypes.no_number(&c, node, value)
+    return Checking.Found()
   }
   if not Numbers.is_bare(value) and not is_fixed and not Lanes.is_one(&c, value) and is_untyped(&c, first) {
     return TellMath.short_clamp(&c, node)
@@ -5437,7 +5450,10 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
       let one = Places.Seen(at = base, of = Lanes.of_one(&c, base.type).type)
       return Places.read(&c, stepped(&c, one, nth, index), before)
     }
-    if not Lanes.is_one(&c, base) { return never(&c, .elements_of_other_values, node) }
+    if not Lanes.is_one(&c, base) {
+      TellTypes.not_list(&c, c.part(node, 0), base)
+      return Checking.Found()
+    }
     if nth.gives == .number { return lane(&c, base, clamp(nth.range.low, 0, 31), node) }
     return Lanes.indexed(&c, base, nth)
   }

@@ -470,7 +470,9 @@ positional fn interface(c: &Checking.Checking, node: u32) {
   while one != nowhere bound nowhere {
     let is_positional = c.word(one, 0) == "positional"
     let text = c.word(one, if is_positional then 2 else 1)
-    if is_new(&c, one, text) {
+    // The parser has told what is wrong with one that it could not read.
+    let is_lost = any(for k in one..max(one, c.tree.node(one).next) { c.kind(k) == .Error or c.kind(k) == .Missing })
+    if not is_lost and is_new(&c, one, text) {
       let own = Checking.Function(
         name = c.name(text),
         node = one,

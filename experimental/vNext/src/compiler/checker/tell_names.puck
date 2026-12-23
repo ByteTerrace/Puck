@@ -1761,6 +1761,9 @@ export positional fn missing_script_member(c: &Checking.Checking, node: u32, nam
 export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   if c.row(type).is.form == .open { return TellTypes.open_member(&c, type, name, node) }
+  if type != 0 and (c.row(type).is.form == .maybe or c.row(type).is.marks & .optional != .none) {
+    return TellTypes.missing(&c, c.part(node, 0))
+  }
   if not fault_here(&c, node) { return Checking.Found() }
   if type == 0 {
     // What gives it has a type of a module with mistakes.

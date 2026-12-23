@@ -1,0 +1,28 @@
+// What a state says of a sum of its fields also bounds a field to which a plain number is added.
+module Coins
+state {
+  vault: u32 in 0..=10000 = 10000
+  escrow: u32 in 0..=10000 = 0
+  purse: u32 in 0..=10000 = 0
+} where vault + escrow + purse == 10000
+tick {
+  if escrow > 100 {
+    escrow -= 100
+    purse += 100
+  } else if vault > 0 {
+    vault -= 1
+    escrow += 1
+  }
+}
+export fn split(own: &State) {
+  if own.vault < 5 { return }
+  own.vault = own.vault - 5
+  own.purse = own.purse + 2
+  own.escrow = own.escrow + 3
+}
+fn next(x: u32, y: u32) -> u32 in 0..=11 where x + y <= 10 { return x + 1 }
+example {
+  let own = stack(State)
+  split(own = &own)
+  own.vault == 9995 and own.escrow == 3 and own.purse == 2 and next(x = 3, y = 4) == 4
+}

@@ -31,7 +31,6 @@ export enum Reason: u16 {
   comparing_views_without_the_module_views = 238
   comparing_what_views_show = 25
   comparisons_of_optional_values = 26
-  comparisons_of_other_values = 27
   compute_count = 383
   compute_items = 382
   compute_result = 384
@@ -104,7 +103,6 @@ export enum Reason: u16 {
   name_for_each_workload = 273
   no_room = 115
   nothing_known = 116
-  number_of_bytes = 119
   number_of_its_type = 120
   number_of_seconds = 376
   number_of_the_type_u64 = 121
@@ -114,10 +112,8 @@ export enum Reason: u16 {
   one_thing_to_make_room_for = 126
   one_variant_that_holds_a_value = 128
   operands_of_one_type = 130
-  operator_of_its_type = 131
   operators_of_256_bits = 132
   operators_of_another_kind = 133
-  operators_of_other_values = 134
   optional_value_of_another_type = 135
   optional_values = 136
   optional_views = 137
@@ -129,7 +125,6 @@ export enum Reason: u16 {
   result = 145
   sat_of_other_values = 150
   screen_options = 361
-  set_of_flags = 151
   shaders = 152
   signed_number = 153
   snapshot_layout = 367
@@ -143,7 +138,6 @@ export enum Reason: u16 {
   statement_that_starts_or_stops = 329
   states_of_other_modules_in_tests = 313
   states_of_other_types = 389
-  structs_where_numbers_stand = 163
   table_of_single_numbers = 167
   test_that_calls_it = 400
   type_for_a_sum_with_else = 171
@@ -158,10 +152,8 @@ export enum Reason: u16 {
   value_at_each_end_of_a_block = 248
   value_for_each_member = 191
   value_that_can_be_kept = 195
-  value_that_may_be_none = 199
   values_in_memory = 202
   values_of_several_parts = 203
-  values_that_have_an_order = 204
   variable_without_a_value = 206
   variables_that_a_script_did_not_keep = 406
   variables_that_lead_to_another_member_of_a_population_later = 327
@@ -212,7 +204,6 @@ const rows: [Row] = [
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
   (.comparing_what_views_show, "comparing what views show", false),
   (.comparisons_of_optional_values, "comparisons of optional values", false),
-  (.comparisons_of_other_values, "comparisons of other values", false),
   (.compute_count, "not proved: a compute count of 1 to 4194240 and room for the preceding results", true),
   (.compute_items, "not proved: one count and one kernel taking an element index", true),
   (.compute_result, "not proved: a 32-bit or 64-bit number or vector returned by a kernel", true),
@@ -289,7 +280,6 @@ const rows: [Row] = [
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
   (.no_room, "no room", false),
   (.nothing_known, "what no part of the checker knows yet", false),
-  (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
   (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
@@ -299,10 +289,8 @@ const rows: [Row] = [
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
   (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
   (.operands_of_one_type, "not proved: operands of one type", true),
-  (.operator_of_its_type, "not proved: an operator of its type", true),
   (.operators_of_256_bits, "operators of 256 bits", false),
   (.operators_of_another_kind, "operators of another kind", false),
-  (.operators_of_other_values, "operators of other values", false),
   (.optional_value_of_another_type, "an optional value of another type", false),
   (.optional_values, "optional values", false),
   (.optional_views, "optional views", false),
@@ -314,7 +302,6 @@ const rows: [Row] = [
   (.result, "not proved: a result", true),
   (.sat_of_other_values, "`sat` of other values", false),
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
-  (.set_of_flags, "not proved: a set of flags", true),
   (.shaders, "shaders", false),
   (.signed_number, "not proved: a signed number", true),
   (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
@@ -328,7 +315,6 @@ const rows: [Row] = [
   (.statement_that_starts_or_stops, "not proved: a statement of its own that starts or stops a script", true),
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.states_of_other_types, "states of other types", false),
-  (.structs_where_numbers_stand, "structs where numbers stand", false),
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
@@ -343,10 +329,8 @@ const rows: [Row] = [
   (.value_at_each_end_of_a_block, "not proved: a value at each end of a block", true),
   (.value_for_each_member, "not proved: a value for each member", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
-  (.value_that_may_be_none, "not proved: a value that may be none", true),
   (.values_in_memory, "arrays and other values that stay in memory", false),
   (.values_of_several_parts, "values of several parts", false),
-  (.values_that_have_an_order, "not proved: values that have an order", true),
   (.variable_without_a_value, "a variable without a value", false),
   (.variables_that_a_script_did_not_keep, "variables that a script did not keep", false),
   (

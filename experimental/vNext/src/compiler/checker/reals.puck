@@ -11,6 +11,21 @@ import Operators
 import Pir
 import TellTypes
 
+// The exponent of what is greater than every `float32`.
+const infinity: u32 = 0x7F800000
+
+// The bits of the `float32` that is nearest to [size], which has more than 24 bits, or the even one of two.
+positional fn near(size: u128 in 0..=greatest(i128)) -> u32 {
+  let top = 127 - min(lzcnt(size), 127)
+  let past = sat(top - 23)
+  let digits = u32((size >> past) & 0xFFFFFF)
+  let rest = size - ((size >> past) << past) else 0
+  let half = if past == 0 then 1 else 1u128 << sat(past - 1)
+  let is_up = rest > half or (rest == half and digits & 1 == 1)
+  // Where all digits are full the next number begins with the next exponent.
+  return wrap((digits & 0x7FFFFF) + ((top + 127) << 23) + (if is_up then 1 else 0))
+}
+
 /// The number without a type [found] as a [kind], which is the nearest one.
 export positional fn number(
   c: &Checking.Checking,
@@ -23,14 +38,18 @@ export positional fn number(
   if kind != .float32 or is_formula { c.stop(.floats, node) }
   if found.gives == .fraction {
     let bits = Literals.read(text = c.text(found.digits), kind = kind) else {
-      c.stop(.number_of_its_type, node)
+      TellTypes.too_large(&c, node, kind)
       return found
     }
     made = wrap(u32(bits))
+    if made & infinity == infinity { TellTypes.too_large(&c, node, kind) }
     if found.range.low < 0 { made = made ^ (1 << 31) }
   } else if not found.range.within(Bounds.between(-(1 << 24), 1 << 24)) {
-    // A longer one would have to be rounded.
-    c.stop(.number_of_its_type, node)
+    // A longer one is only rounded where the source asks for that.
+    if c.kind(node) != .Invoke { TellTypes.long_float(&c, node) }
+    if not found.range.within(Bounds.between(-greatest(i128), greatest(i128))) { TellTypes.too_large(&c, node, kind) }
+    made = near(abs(clamp(found.range.low, -greatest(i128), greatest(i128))))
+    if found.range.low < 0 { made = made | (1 << 31) }
   } else {
     let size = wrap(u32(abs(clamp(found.range.low, -(1 << 24), 1 << 24))))
     let top = 31 - min(lzcnt(size), 31)
@@ -58,7 +77,7 @@ export positional fn operate(
   if not agree(&c, a, b, node) { return a }
   let is_early = op == .add or op == .subtract or op == .multiply or op == .least or op == .greatest
   if not is_early and op != .divide {
-    if op == .remainder { TellTypes.no_remainder(&c, node) } else { c.stop(.operators_of_other_values, node) }
+    if op == .remainder { TellTypes.no_remainder(&c, node) } else { TellTypes.whole_only(&c, node) }
     return a
   }
   // A division stays on the side that asks for it, even when both its operands already have names.

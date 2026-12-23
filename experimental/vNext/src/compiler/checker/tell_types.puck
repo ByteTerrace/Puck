@@ -444,7 +444,14 @@ export positional fn division(c: &Checking.Checking, node: u32, kind: Kinds.Kind
 }
 
 export positional fn fraction(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Checking.Found {
-  if not kind.is_float() { c.stop(.formulas, node) return Checking.Found() }
+  if not kind.is_float() {
+    return wrong(
+      &c,
+      node,
+      .T001,
+      "This calculation combines an integer and a decimal\nhelp: Convert the integer to `fixed64` before calculating.\nplaceholder: 0",
+    )
+  }
   return wrong(
     &c,
     node,
@@ -468,7 +475,9 @@ export positional fn single(
 ) -> Checking.Found {
   if c.row(found.type).is.form == .maybe { return missing(&c, node) }
   let statement = enclosing(&c, node)
-  if c.kind(statement) == .Binary and c.row(found.type).is.lanes > 1 { return comparison(&c, statement) }
+  if c.kind(statement) == .Binary and c.row(found.type).is.lanes > 1 {
+    return comparison(&c, statement, found)
+  }
   if c.kind(statement) == .Binary and c.row(found.type).is.form == .choice {
     let op = c.own(statement)
     if op == "<" or op == ">" or op == "<=" or op == ">=" { return no_order(&c, statement, found.type) }
@@ -509,12 +518,36 @@ export positional fn single(
           name(&c, found.type),
           "",
         )
-        b.more(call.start, call.end, "\nsuggestion: {}")
+        let to = source(&c, c.first(parent))
+        if to == name(&c, found.type) {
+          b.more(call.start, call.end, "\nsuggestion: {}")
+          return Checking.Found()
+        }
+        b.more(at.start, at.end, "\nhelp: Convert each lane by itself.")
+        let lanes = c.row(found.type).is.lanes
+        let is_place = c.kind(node) == .Name or c.kind(node) == .Select
+        if not is_place or (to[length(to) - 1] else 0) != '0' + lanes {
+          b.more(at.start, at.end, "\nplaceholder: 0")
+          return Checking.Found()
+        }
+        let list = stack(Texts.Writer)
+        list.to = c.kept.zeros((length(source(&c, node)) + length(to) + 6) * 4)
+        for n in 0..lanes {
+          list.write(if n == 0 then "(" else ", ")
+          list.write(to[0..length(to) - 2] else "")
+          list.write("(")
+          list.write(source(&c, node))
+          list.write(if n == 0 then ".x)" else if n == 1 then ".y)" else if n == 2 then ".z)" else ".w)")
+        }
+        list.write(")")
+        b.c = list.written() else ""
+        b.more(call.start, call.end, "\nsuggestion: {c}")
         return Checking.Found()
       }
     }
   }
-  c.stop(.structs_where_numbers_stand, node)
+  if want.kind != .none { return mismatch(&c, node, found, c.plain(want.kind)) }
+  no_number(&c, node, found)
   return Checking.Found()
 }
 
@@ -1575,6 +1608,14 @@ export positional fn missing_operand(c: &Checking.Checking, node: u32) -> Checki
 }
 
 export positional fn missing(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.kind(enclosing(&c, node)) == .Select {
+    return wrong(
+      &c,
+      node,
+      .T032,
+      "This value may be `none`, which has no members\nhelp: Open it first, as in `if let one = {}`, and take the member of `one`.",
+    )
+  }
   return wrong(
     &c,
     node,
@@ -2106,6 +2147,16 @@ export positional fn magnitude(c: &Checking.Checking, node: u32) -> Checking.Fou
   return wrong(&c, node, .T002, "This integer needs more than 256 bits\nplaceholder: 0")
 }
 
+/// Tells `T002` where the integer [node], or one that this operator has, needs more digits than a `float32` keeps.
+export positional fn long_float(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let say = "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it."
+  b.tell(.T002, at.start, at.end, say, "", "")
+  b.more(at.start, at.end, if c.kind(node) == .Binary then "\nplaceholder: 0" else "\nsuggestion: float32({})")
+}
+
 export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
@@ -2134,6 +2185,14 @@ export positional fn numeric(c: &Checking.Checking, node: u32, given: Checking.F
     return
   }
   if kind == .none { nothing(&c, node) return }
+  if kind == .ptr {
+    if not start(&c, node) { return }
+    let at = Telling.span(&c.tree, node)
+    let say = "This place needs an address, but `{}` is a number\nhelp: `null` is the address 0, and `u64(...)` gives the number of an address."
+    c.told.book.tell(.T001, at.start, at.end, say, "", "")
+    c.told.book.more(at.start, at.end, if c.kind(node) == .Binary then "\nplaceholder: 0" else "\nplaceholder: null")
+    return
+  }
   if not kind.is_integer() or given.gives != .fraction { c.stop(.number_of_its_type, node) return }
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
@@ -2197,16 +2256,58 @@ export positional fn no_remainder(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// Tells `T006` where [value] is no number and [node] needs one: the value itself, or the operator that has it.
 export positional fn no_number(c: &Checking.Checking, node: u32, value: Checking.Found) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
-  c.told.book.tell(
+  let b = &c.told.book
+  let type = actual(&c, value)
+  b.tell(.T006, at.start, at.end, "This operation needs numbers, but an operand has type `{a}`", type, "")
+  if type == "bool" { b.more(at.start, at.end, "\nhelp: With `bool` use `and`, `or`, `not`, `==` and `!=`.") }
+  if type == "ptr" { b.more(at.start, at.end, "\nhelp: `u64(...)` gives the number of an address.") }
+  b.more(at.start, at.end, "\nplaceholder: 0")
+}
+
+/// Tells `T032` where the comparison [node] asks whether something is `none` that is always there.
+export positional fn never_missing(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let say = "This value is never `none`\nhelp: Only a value of a type `T?` can be missing."
+  c.told.book.tell(.T032, at.start, at.end, say, "", "")
+  c.told.book.more(at.start, at.end, if c.own(node) == "!=" then "\nplaceholder: true" else "\nplaceholder: false")
+}
+
+/// Tells `T006` where the operator [node] stands beside a fixed-point or floating-point number, but only takes
+/// integers.
+export positional fn whole_only(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
     .T006,
-    at.start,
-    at.end,
-    "This operation needs numbers, but an operand has type `{a}`\nplaceholder: 0",
-    actual(&c, value),
-    "",
+    "This operator needs integer operands\nhelp: Multiply or divide instead, or convert to integers first.\nplaceholder: 0",
+  )
+}
+
+/// Tells `T001` where the comparison [node] has [one] on its left and [two] on its right, which have nothing in common.
+export positional fn no_pair(c: &Checking.Checking, node: u32, one: Checking.Found, two: Checking.Found) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let say = "`{a}` cannot be compared with `{b}`\nhelp: Convert one side to the type of the other.\nplaceholder: false"
+  c.told.book.tell(.T001, at.start, at.end, say, actual(&c, one), actual(&c, two))
+}
+
+/// Tells `T007` where the comparison [node] asks which of two addresses is the greater one.
+export positional fn no_address_order(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T007, "Addresses have no order\nhelp: Compare their numbers with `u64(...)`.\nplaceholder: false")
+}
+
+/// Tells `T006` where [node] moves an address by something else than an integer.
+export positional fn no_bytes(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T006,
+    "An address moves by a whole number of bytes\nhelp: `u64(...)` gives the number of an address.\nplaceholder: null",
   )
 }
 
@@ -2314,15 +2415,15 @@ export positional fn not_list(c: &Checking.Checking, node: u32, found: Checking.
     stop(&c, node, .T048, "A loop needs a range, a list or a population\nplaceholder: 0..0")
     return
   }
-  if parent == Pir.nowhere or (c.kind(parent) != .Part and c.kind(parent) != .Element) {
-    c.stop(.elements_of_other_values, node)
-    return
-  }
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
   let all = Telling.span(&c.tree, parent)
   let b = &c.told.book
   b.tell(.T020, at.start, at.end, "A value of type `{a}` has no elements", actual(&c, found), "")
+  if parent == Pir.nowhere or (c.kind(parent) != .Part and c.kind(parent) != .Element) {
+    b.more(at.start, at.end, "\nplaceholder: \"\"")
+    return
+  }
   b.more(all.start, all.end, if c.kind(parent) == .Part then "\nplaceholder: \"\"" else "\nplaceholder: {}")
 }
 
@@ -2598,7 +2699,7 @@ export positional fn literal_pair(c: &Checking.Checking, node: u32) -> Checking.
   )
 }
 
-export positional fn comparison(c: &Checking.Checking, node: u32) -> Checking.Found {
+export positional fn comparison(c: &Checking.Checking, node: u32, found: Checking.Found) -> Checking.Found {
   let op = c.own(node)
   if op == "<" or op == ">" or op == "<=" or op == ">=" {
     return wrong(
@@ -2608,6 +2709,6 @@ export positional fn comparison(c: &Checking.Checking, node: u32) -> Checking.Fo
       "Vectors cannot be ordered as a whole\nhelp: Compare the lanes separately.\nplaceholder: false",
     )
   }
-  c.stop(.structs_where_numbers_stand, node)
+  no_number(&c, node, found)
   return Checking.Found()
 }

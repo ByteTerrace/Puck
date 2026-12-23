@@ -13,6 +13,7 @@ import Expressions
 import Kinds
 import Limbs
 import Lists
+import Optionals
 import Pir
 import TellResults
 import Places
@@ -46,8 +47,10 @@ export positional fn array(c: &Checking.Checking, node: u32, type: u32) -> u32 {
     return 0
   }
   if of.traits & .in_place != .none { TellResults.begins(&c, node, true) }
-  if of.traits & (.holds_view | .holds_address | .open | .floating) != .none {
-    c.stop(.arrays_that_begin_with_values, node)
+  if of.traits & (.holds_view | .holds_address | .open) != .none {
+    let is_none = of.is.form == .choice and of.is.marks & .optional != .none and Optionals.is_none(&c, node)
+    if not is_none { TellResults.stored(&c, node) }
+    return 0
   }
   if not c.goes_on() { return 0 }
   let all = stack(Lists.List(u8))
