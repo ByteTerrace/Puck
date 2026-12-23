@@ -25,12 +25,14 @@ export positional fn member(c: &Checking.Checking, at: u32, type: u32, name: [u8
   let of = declared_name(c.text(is.name))
   let member = c.name(name)
   if to.member == member and to.use != .none { return }
-  // The name of a member of a population has parts, which nothing in the source declares.
-  if any(for k in 0..length(of) { of[k] == '.' }) { return }
+  // The name of a member of a population has parts, which nothing in the source declares. What `open.question` has are the
+  // parameters of `open`.
+  let is_question = any(for k in 0..length(of) { of[k..] == ".question" })
+  if not is_question and any(for k in 0..length(of) { of[k] == '.' }) { return }
   let home = c.text(is.home)
   // What the language gives, such as the two results of `add_carry`, is declared nowhere.
   let means = c.meaning(c.name(of)).means
-  let is_named = type == c.state or means == .type or means == .family or is.marks & .asks != .none
+  let is_named = type == c.state or means == .type or means == .family or is.marks & .asks != .none or is_question
   if home == "" and not is_named { return }
   let run = c.run(name)
   to = if any(for one in c.members(type) where one.name == run { c.is_of_script(one.type) })
