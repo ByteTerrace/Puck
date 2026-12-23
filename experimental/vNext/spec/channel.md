@@ -1,7 +1,7 @@
 # Channel
 
-The bootstrap server (`bootstrap/Channel`) serves HTTP/1.1 over plain sockets. Clients verify SHA-256 names and P-384 signatures.
-Keep this transport on a trusted LAN.
+The [server](../bootstrap/Channel/ChannelServer.cs) uses plain HTTP/1.1.
+Keep it on a trusted LAN. Clients verify object names and [signatures](release.md#0-signatures-and-names).
 
 ## 1. Messages
 
@@ -46,14 +46,16 @@ against the new parent.
 | `HEAD` | `200` with `Content-Length` and no body, or `404` |
 | `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
 
-The stub uses these rules when fetching into its local store.
+The [stub](../src/stub/http.puck) accepts objects up to 2³² − 1 bytes,
+one byte below the server's default upload limit.
 
-- Connect, send and receive waits share 10 s per request. Each poll costs at most 100 ms even across suspension.
-  Receiving earns back time at 4 KiB/s up to 10 s.
-  Progress has no total deadline. A stalled pre-launch check falls back to the installed release.
-- Refuse lengths over the manifest size (1 MiB for unsized manifests and certificates) before keeping bytes.
-  Hash each download before publishing it. Even with an unchanged head, recheck stored bytes against their names
-  and replace missing or damaged objects (`PKM20` if unavailable).
+- Connect, send and receive share 10 s per request. Charge at most 100 ms
+  per poll across suspension. Credit received bytes at 4 KiB/s up to 10 s.
+  Progress has no total deadline. A stalled pre-launch check falls back
+  to the installed release.
+- Reject lengths above the declared size before storing bytes. Allow 1 MiB
+  for unsized manifests and certificates. Verify hashes before publication
+  and [repair damaged objects](release.md#3-accepting-a-head) even on an unchanged head.
 - After creating the store, a launch holding `<store>/open` exclusively sweeps only `tmp/puck-<32 lowercase hex>`
   and `tmp/puck-<64 lowercase hex>` (the latter with `.exe` on Windows). Writers hold a shared lock for life.
   After 0.5 s of contention the process stays read-only and retries the lock on each write.
@@ -68,7 +70,7 @@ The stub uses these rules when fetching into its local store.
 ## 5. Build associations: `/d/<build_key>`
 
 `GET` returns `200` or `404`. `PUT` requires `If-None-Match: *` (`428` if absent) and creates an immutable record
-(`201`, `412` if present, `409` for missing objects, `422` for invalid records). The format follows [release §1](release.md).
+(`201`, `412` if present, `409` for missing objects, `422` for invalid records). Use [manifest text conventions](release.md#1-the-manifest).
 
 ```
 puck-build 1
