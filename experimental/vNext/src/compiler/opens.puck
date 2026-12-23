@@ -14,6 +14,7 @@ import Kinds
 import Payloads
 import Pir
 import Records
+import TellCalls
 import TellDeclared
 import Types
 import Views
@@ -65,7 +66,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) -> Pir.Span {
 positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
   let group = if c.count(node) == 1 then c.word(c.part(node, 0), 0) else ""
   if group != "any" and group != "zeroed" {
-    c.stop(.types_or_lanes_that_a_where_can_list, node)
+    TellCalls.choices(&c, node, .open)
     return
   }
   let text = c.word(node, 1)
@@ -210,7 +211,7 @@ export positional fn is_flagged(c: &Checking.Checking, open: u32, type: u32) -> 
 export positional fn filled(c: &Checking.Checking, type: u32, given: [u32], node: u32) -> u32 {
   let left = list(&c, c.row(type).is.given)
   if length(left) != length(given) {
-    c.stop(.type_for_each_that_is_left_open, node)
+    TellCalls.arity(&c, node, type, length(left), length(given))
     return 0
   }
   for k in 0..length(given) { if not fits(&c, left[k], given[k], node) { return 0 } }
@@ -337,7 +338,7 @@ export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives:
     c.says.count = min(c.says.count, mark)
     first.type = bare(&c, first.type)
   }
-  if first.type == 0 { c.stop(.type_for_each_that_is_left_open, node) }
+  if first.type == 0 { TellCalls.no_place(&c, node, open, gives) }
   return if fits(&c, open, first.type, node) then first.type else 0
 }
 

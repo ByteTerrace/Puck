@@ -51,6 +51,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
     wrap(at += 1)
   }
   f.it.functions = functions
+  f.it.scripts = scripts(&c, &f)
   generics(&c, &f)
   f.it.exported = exported(&c, &f)
   constants(&c, &f)
@@ -133,6 +134,31 @@ positional fn numbers(c: &Checking.Checking, f: &Face) -> [Interfaces.Constant] 
 
 // ---- Functions
 
+// The scripts that other worlds ask for. They are no functions, so nothing says how they are called.
+positional fn scripts(c: &Checking.Checking, f: &Face) -> [Interfaces.Function] {
+  let all: &[Interfaces.Function] = c.kept.zeros(count(for one in c.scripts.used() where one.is_exported))
+  var at: u32 = 0
+  for one in c.scripts.used() {
+    if not one.is_exported { continue }
+    let params = c.params_of(one.takes)
+    let takes: &[u32] = c.kept.zeros(length(params))
+    let names: &[[u8]] = c.kept.zeros(length(params))
+    for k in 0..min(length(takes), length(params)) { takes[k] = type(&c, &f, params[k].type.type) }
+    for k in 0..min(length(names), length(params)) { names[k] = c.names.text(params[k].name) }
+    let to = &all[at] else { break }
+    to.name = c.names.text(one.name)
+    to.signature = "fn()->()"
+    to.takes = takes
+    to.gives = type(&c, &f, one.gives.type)
+    to.effect = u8(Pir.Effect.sim)
+    to.names = names
+    to.keeping = Interfaces.keeps_all
+    to.asker = one.asker
+    wrap(at += 1)
+  }
+  return all
+}
+
 // Those with versions, as the source has them, and the versions as their `where` lists them.
 positional fn generics(c: &Checking.Checking, f: &Face) {
   let all: &[Interfaces.Generic] = c.kept.zeros(count(for many in c.severals.used() where many.is_exported))
@@ -208,8 +234,8 @@ positional fn facts(c: &Checking.Checking, all: [Checking.Claim], node: u32) -> 
     let one = all[k]
     let a = one.low
     let b = one.high
-    let low = Interfaces.Term(of = place_of(a), leaf = a.leaf, times = "1", lane = 0)
-    let high = Interfaces.Term(of = place_of(b), leaf = b.leaf, times = "-1", lane = 0)
+    let low = Interfaces.Term(of = place_of(a), leaf = a.leaf, times = "1", lane = one.lane)
+    let high = Interfaces.Term(of = place_of(b), leaf = b.leaf, times = "-1", lane = one.lane)
     let is_before = low.of < high.of or (low.of == high.of and low.leaf < high.leaf)
     let terms: &[Interfaces.Term] = c.kept.zeros((if a.of == nowhere then 0 else 1)
         + (if b.of == nowhere then 0 else 1))

@@ -6,6 +6,7 @@ import Enums
 import Locals
 import Numbers
 import Pir
+import TellResults
 import Records
 import TellNames
 import Types
@@ -26,7 +27,7 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
   var named: u32 = 0
   var part = c.after(node, c.first(node))
   while part != nowhere and c.goes_on() bound nowhere {
-    if c.kind(part) != .Arm { c.stop(.variant_for_each_arm, part) }
+    if c.kind(part) != .Arm { TellResults.extra(&c, part) }
     let from = named
     var one = c.first(part)
     while c.kind(one) == .Name and c.goes_on() bound nowhere {
@@ -43,7 +44,19 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
     }
     part = c.after(node, part)
   }
-  if named != length(c.variants(found.type)) { c.stop(.arm_for_each_variant, node) }
+  if named != length(c.variants(found.type)) { missing(&c, node, found.type) }
+}
+
+// Look for a missing name only on the second walk.
+positional fn missing(c: &Checking.Checking, node: u32, type: u32) {
+  if not c.fault(node) { return }
+  for variant in c.variants(type) {
+    let text = c.text(variant.name)
+    if not any(for at in node..max(node, c.tree.node(node).next) { arm_of(&c, node, at) and c.word(at, 0) == text }) {
+      TellResults.missing(&c, node, text)
+      return
+    }
+  }
 }
 
 // Whether the variant [name] is named by an arm of [node] before it.

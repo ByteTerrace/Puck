@@ -12,6 +12,7 @@ import Kinds
 import Lineages
 import Payloads
 import Pir
+import TellResults
 import Records
 import TellDeclared
 import Types
@@ -77,7 +78,7 @@ positional fn variant(c: &Checking.Checking, node: u32, to: Checking.Said, count
     return if not is_said or c.kind(node) == .Retired then own else holding(&c, node, own)
   }
   if not is_said {
-    c.stop(.number_for_each_variant, node)
+    TellResults.variant(&c, node, nth)
     return own
   }
   let found = Expressions.fitted(&c, first, to)

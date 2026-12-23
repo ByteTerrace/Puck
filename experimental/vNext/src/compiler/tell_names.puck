@@ -407,23 +407,9 @@ export positional fn cannot_write_place(c: &Checking.Checking, node: u32, target
         "",
       )
     } else if there.gives != .place {
-      b.tell(
-        .N011,
-        tspan.start,
-        tspan.end,
-        "Cannot assign to input `{a}`\nnote: Inputs are read-only.",
-        rname,
-        "",
-      )
+      b.tell(.N011, tspan.start, tspan.end, "Cannot assign to input `{a}`\nnote: Inputs are read-only.", rname, "")
     } else {
-      b.tell(
-        .N011,
-        rspan.start,
-        rspan.end,
-        "Cannot assign to input `{a}`\nnote: Inputs are read-only.",
-        rname,
-        "",
-      )
+      b.tell(.N011, rspan.start, rspan.end, "Cannot assign to input `{a}`\nnote: Inputs are read-only.", rname, "")
     }
     b.more(stmt.start, stmt.end, "\nplaceholder: ")
     return
@@ -439,8 +425,7 @@ export positional fn cannot_write_place(c: &Checking.Checking, node: u32, target
     )
     return
   }
-  let is_record = what.means == .local
-      and is_record_like(&c, (c.locals.get(what.at) else Checking.Local()).type)
+  let is_record = what.means == .local and is_record_like(&c, (c.locals.get(what.at) else Checking.Local()).type)
   let b = &c.told.book
   if is_record {
     b.tell(
@@ -1279,7 +1264,8 @@ export positional fn missing_module(c: &Checking.Checking, node: u32) {
   }
 }
 
-/// Defers `N004` for an unknown owner input module until checking finishes, so real faults in the module take precedence.
+/// Defers `N004` for an unknown owner input module until checking finishes, so real faults in the module take
+/// precedence.
 export positional fn missing_owner(c: &Checking.Checking, node: u32) {
   if c.told.deferred_owner == 0 { c.told.deferred_owner = node }
   c.stop(.fault, node)
@@ -1781,9 +1767,7 @@ export positional fn not_value_function(
   let own_is = c.row(own).is
   let is = c.row(type).is
   let own_mod = c.word(c.child(0, .Module), 1)
-  let home = if own_is.form == .owner then c.text(own_is.name)
-      else if is.home != 0 then c.text(is.home)
-      else own_mod
+  let home = if own_is.form == .owner then c.text(own_is.name) else if is.home != 0 then c.text(is.home) else own_mod
   let owner_text = qualified_type_name(&c, type)
   let b = &c.told.book
   if name == "tick" or name == "begin" {

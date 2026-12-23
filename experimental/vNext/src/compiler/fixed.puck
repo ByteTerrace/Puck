@@ -18,6 +18,7 @@ import Operators
 import Pir
 import TellMath
 import Planning
+import TellTypes
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -978,7 +979,7 @@ export positional fn takes(kind: Kinds.Kind, range: Bounds.Range) -> bool {
 /// was divided may have lost a fraction there.
 export positional fn placed(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
   if not takes(kind, c.range(a)) or divides(&c, a) {
-    c.stop(.value_of_the_type_of_its_place, node)
+    let _ = TellTypes.mismatch(&c, node, a, c.plain(kind))
     return a
   }
   let steps = Bounds.result(.multiply, c.range(a), Bounds.exactly(Planning.scale(kind)))
@@ -1097,7 +1098,7 @@ positional fn low_bits(c: &Checking.Checking, plan: u32) -> i256 {
 /// The steps of [a] as a number, or a number as steps of [kind].
 export positional fn raw(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
   if (if kind == .i64 then not a.kind.is_fixed() or a.kind == .fixed32 else a.kind != .i64) {
-    c.stop(.bits_of_a_type_that_has_them, node)
+    TellTypes.raw(&c, node)
     return a
   }
   let x = c.range(a)

@@ -1,0 +1,18 @@
+// A world can ask another one of the same module for its script, with all that this takes.
+module Doors
+state { x: u32 = 0 }
+export script knock(who: asker in 0..4, times: u32) -> u32 {
+  wait 1 tick
+  return times
+}
+input next: knock
+input others: [knock; 2]
+tick {
+  if let answer = next.answer { x = answer }
+  let _ = next.ask(times = 1)
+  let _ = others[1].ask(times = 1)
+  // says T018
+  let _ = next.ask()
+  // says T033
+  let _ = next.ask(who = 1)
+}

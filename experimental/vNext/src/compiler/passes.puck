@@ -5,7 +5,9 @@ import Checking
 import Expressions
 import Grammar
 import Pir
+import TellResults
 import Records
+import TellCalls
 import TellDeclared
 import Texts
 import Types
@@ -72,7 +74,7 @@ positional fn count(c: &Checking.Checking, node: u32) -> u32 {
   let n = Expressions.expression(&c, node, Checking.Want(type = c.plain(.i64), kind = .i64))
   let integer = n.gives == .whole or (n.gives == .number and n.kind.is_integer())
   if not integer or n.digits != 0 or n.range.low < 1 or n.range.low > greatest(u32) {
-    c.stop(.draw_count, node)
+    TellResults.count(&c, node, greatest(u32), true)
     return 1
   }
   return min(u32(n.range.low), u32(greatest(i32)))
@@ -253,7 +255,7 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
     let type = if vertex then index(&c, p, &drawing) else passed(&c, p)
     if not vertex {
       let out = c.members(given)[sat(own.params.count + 1)] else { c.stop(.matching_stages, p) return }
-      if c.text(out.name) != name or out.type != type.type { c.stop(.matching_stages, p) }
+      if c.text(out.name) != name or out.type != type.type { TellCalls.input(&c, p, c.text(out.name), out.type) }
     }
     c.kept.push(&c.params, Checking.Param(name = c.name(name), type = type))
     own.params.count = sat(c.params.count - own.params.at)

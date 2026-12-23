@@ -292,8 +292,8 @@ positional fn view_size_at(c: &Checking.Checking, of: u32, column: u32) -> u8 {
 }
 
 /// Puts all texts and constant view runs in [values], which are elements of the type [of], behind each other, and has
-/// the numbers there say where each begins. Runs wider than a byte come first at multiples of their element size.
-/// Texts that lie in another take no room, and one begins in the end of what is there if that is the same.
+/// the numbers there say where each begins. Runs wider than a byte come first at multiples of their element size. Texts
+/// that lie in another take no room, and one begins in the end of what is there if that is the same.
 export positional fn pooled(c: &Checking.Checking, of: u32, values: &[u128]) -> [u8] {
   let all = Records.leaves(&c, of)
   let count = Records.widths(&c, all)

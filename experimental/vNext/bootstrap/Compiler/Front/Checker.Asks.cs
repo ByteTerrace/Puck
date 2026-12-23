@@ -120,7 +120,13 @@ public sealed partial class Checker {
         if (named.Token(TokenKind.Dot) is null) {
             if (scripts.GetValueOrDefault(named.Text) is { Exported: true, Of: null } script) {
                 Noted(named.Span, "", script.Name, null, Uses.Types);
-                return ModuleInterface.Asks(script.Name, [.. script.Parameters.Where((_, i) => i != script.Asker).Select(p => (p.Name, p.Type))], script.Result, "");
+                return Line(script);
+            }
+            if (named.Kind == SyntaxKind.NamedType && scripts.GetValueOrDefault(named.Text) is { Exported: false } inner) {
+                Error("T036", named.Span, new($"Other worlds cannot ask for script `{inner.Name}`, which is not exported") {
+                    Help = $"Write `export script {inner.Name}(...)` with a result, or give the input another type.",
+                }, Stand(named.Span, "u32"));
+                return Ty.Unknown;
             }
             if (!functions.TryGetValue(named.Text, out var own) || own.Syntax.Span.Length == 0) {
                 return null;
@@ -138,6 +144,8 @@ public sealed partial class Checker {
 
     /// <summary>The record of an ask for an askable function of this module, which a world of the same kind decides.</summary>
     static Ty.Record Line(FunctionSymbol own) => ModuleInterface.Asks(own.Name, [.. own.Parameters.Where((_, i) => i != 0 && i != own.Asker).Select(p => (p.Name, p.Type))], own.Result, "");
+
+    static Ty.Record Line(ScriptSymbol own) => ModuleInterface.Asks(own.Name, [.. own.Parameters.Where((_, i) => i != own.Asker).Select(p => (p.Name, p.Type))], own.Result, "");
 
     Ty Places(Ty.Record record, BigInteger n, Syntax length) {
         if (n >= 1 && n <= Formats.Answer.Most) {
@@ -270,7 +278,7 @@ public sealed partial class Checker {
     /// question. Without one it writes the optional answer, and returns whether the script still runs.
     /// </summary>
     void Entered(ScriptSymbol s) {
-        if (s.Of is not null || s.Type!.Find(ScriptSymbol.Answer) is not (>= 0 and var gives) || s.Parameters.Any(p => p.Type.IsBroken) || OwnState() is not { } state) {
+        if (s.Of is not null || s.Type!.Find(ScriptSymbol.Answer) is not (>= 0 and var gives) || s.Parameters.Any(p => p.Type.IsBroken || !Keeps(p.Type)) || OwnState() is not { } state) {
             return;
         }
         var entry = new FunctionSymbol(s.Name + FunctionSymbol.Asked, s.Syntax) { Effect = Effect.Sim, Result = Ty.Bool };
