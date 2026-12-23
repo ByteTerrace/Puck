@@ -149,7 +149,9 @@ static partial class Both {
         // Before the clock runs, or threads that begin together each write all of them.
         Parallel.ForEach(programs.SelectMany(p => p.All.Values), m => _ = m.Interface.Encoded);
         // Of each module how many names stand for the same in both, and how many there are in C#.
-        var names = new ConcurrentBag<(int Same, int All)>();
+        var names = new ConcurrentBag<(int Same, int All, int More)>();
+        // Functions that Puck makes and C# does not.
+        var more = new ConcurrentBag<string>();
         Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => (p.Made, name))), one => {
             var (all, name) = (one.Made.Modules, one.name);
             var m = all[name];
@@ -164,7 +166,7 @@ static partial class Both {
             var (theirs, beside) = (original.Functions(false), original.Functions(true));
             var meant = original.Names;
             var noted = notes.ToHashSet();
-            names.Add((meant.Count(noted.Contains), meant.Count));
+            names.Add((meant.Count(noted.Contains), meant.Count, noted.Count(r => !meant.Contains(r))));
             if (asked.Contains("names")) {
                 foreach (var r in meant.Where(r => !noted.Contains(r)).Select(r => (Of: "C#  ", Name: r)).Concat(notes.Where(r => !meant.Contains(r)).Select(r => (Of: "Puck", Name: r))).OrderBy(r => r.Name.At.Start)) {
                     say($"{r.Of} {m.Source!.Path}:{m.Source.Position(r.Name.At.Start).Line} `{m.Source.Slice(r.Name.At)}` in {r.Name.Owner}: {r.Name.Use} {r.Name.Module}.{r.Name.Name} {r.Name.Member}");
@@ -197,10 +199,19 @@ static partial class Both {
             var (made, wrong) = Valid(text, marks, why is null, f => theirs.TryGetValue(f, out var his) || beside.TryGetValue(f, out his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null, name => theirs.Values.Any(t => t.Contains($"address @{name}\n", StringComparison.Ordinal)));
             foreach (var (f, fault) in wrong) rows.Add(new(name, f, Sort.Wrong, fault, m.Source!.Path));
             if (wrong.Count > 0) good = false;
+            // The text of a function names a table and says none of its numbers.
+            foreach (var apart in Beside(original, made)) {
+                rows.Add(new(name, "", Sort.Other, apart, m.Source!.Path));
+                good = false;
+            }
             var said = Headings(made, why is null);
             Dictionary<string, Function>? unpassed = null;
             foreach (var (f, code) in taken) {
-                if (!theirs.TryGetValue(f, out var wanted)) continue;
+                if (!theirs.TryGetValue(f, out var wanted)) {
+                    // Versions that only tests ask for stand beside the module in C#.
+                    if (!beside.ContainsKey(f) && !IsPart(f)) more.Add($"{name}.{f}");
+                    continue;
+                }
                 if (asked.Contains($"{name}.{f}")) say($"{name}.{f} in C#:\n{wanted}\n\n{name}.{f} in Puck:\n{code}");
                 var ((his, bare), (_, own)) = (Header(wanted), Header(code.TrimEnd('\n', '}')));
                 if (wrong.ContainsKey(f)) continue;
@@ -225,9 +236,10 @@ static partial class Both {
             // Nothing may be left out in silence: what C# makes and Puck neither gives nor says anything of is not taken.
             var told = taken.Keys.Concat(stopped.Select(s => s[0])).ToHashSet(StringComparer.Ordinal);
             foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, OfItem, m.Source!.Path));
-            if (why is null && good) {
-                if (m.Interface.Encode().AsSpan().SequenceEqual(face)) whole.Add((name, keeps));
-                else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
+            // Also where a function differs, or what is wrong in the interface would hide behind that.
+            if (why is null) {
+                if (!m.Interface.Encode().AsSpan().SequenceEqual(face)) rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
+                else if (good) whole.Add((name, keeps));
             }
             if (why is null && stopped.Length == 0) {
                 var expectedPrivate = m.Internals!;
@@ -308,7 +320,8 @@ static partial class Both {
         say($"effect, inbound, depth, counted and calls are compared of {compared.Length} functions, of which foreign code enters {compared.Count(t => t.Says.Inbound != "puck")} and {compared.Count(t => t.Says.Depth > 0)} call themselves; other are {(differing.Length > 0 ? string.Join(", ", differing) : "none")}. Not compared: {apart.Count(t => t.Says.Depth > 0)} that call themselves in a module that is not taken whole, and {apart.Count(t => t.Says.Depth == 0)} that call what is not taken");
         say($"it takes {tests.Count(r => r.Sort != Sort.Stopped)} of {tests.Length} tests, of which {tests.Count(r => r.Sort == Sort.Other)} are other");
         if (declared.Length > 0) say($"it reads {alike} of {declared.Length} declared interfaces as C# does");
-        say($"it says of {names.Sum(n => n.Same)} of {names.Sum(n => n.All)} names what C# says (`puckc both names`)");
+        say($"it says of {names.Sum(n => n.Same)} of {names.Sum(n => n.All)} names what C# says, and {names.Sum(n => n.More)} more that C# does not say (`puckc both names`)");
+        if (!more.IsEmpty) say($"it makes {more.Count} functions that C# does not make: {string.Join(", ", more.Order(StringComparer.Ordinal).Take(8))}{(more.Count > 8 ? ", ..." : "")}");
         if (!lays.IsEmpty) say($"it lays out {lays.Count(isLaid => isLaid)} of {lays.Count} states as C# does");
         if (!privates.IsEmpty) say($"it agrees on private and test signatures of {privates.Count(ok => ok)} of {privates.Count} modules");
         if (!waitChecks.IsEmpty) say($"it agrees on script waits of {waitChecks.Count(ok => ok)} of {waitChecks.Count} modules");
@@ -341,12 +354,26 @@ static partial class Both {
             var got = ModuleInterface.Decode(face);
             foreach (var one in wanted.Exports) {
                 if (got.Exports.FirstOrDefault(e => e.Name == one.Name) is not { } other) return $"in `{one.Name}`, which is missing";
-                if ($"{one.Signature} {string.Join(", ", one.Parameters)} {one.Result} {one.Effect}" != $"{other.Signature} {string.Join(", ", other.Parameters)} {other.Result} {other.Effect}") return $"in how `{one.Name}` is called";
+                static string Call(InterfaceExport e) => $"({string.Join(", ", e.Parameters)}) -> {e.Result} effect {e.Effect}{string.Concat(e.Facts.Select(f => $" where {f.Said}"))}{string.Concat(e.Parameters.Append(e.Result).SelectMany(Opens).Distinct().Select(o => $", {o.Name} is{(o.Zeroed ? "" : " not")} zeroed and{(o.Compared ? "" : " not")} compared"))}";
+                static IEnumerable<Ty.Open> Opens(Ty t) => t switch {
+                    Ty.Open o => [o], Ty.View v => Opens(v.Element), Ty.Array a => Opens(a.Element), Ty.Ref f => Opens(f.Target), Ty.Maybe m => Opens(m.Of),
+                    Ty.Record { Of: var of } => of.SelectMany(Opens), Ty.Behaviour b => b.Takes.Select(p => p.Type).Append(b.Gives).SelectMany(Opens), _ => [],
+                };
+                if (one.Signature != other.Signature) return $"in the registers of `{one.Name}`: C# {one.Signature.Text}, Puck {other.Signature.Text}";
+                if (Call(one) != Call(other)) return $"in how `{one.Name}` is called: C# {Call(one)}, Puck {Call(other)}";
+                if (one.OutsideGpu != other.OutsideGpu) return $"in why no shader calls `{one.Name}`: C# {one.OutsideGpu ?? "it does"}, Puck {other.OutsideGpu ?? "it does"}";
+                if (one != other) return $"in `{one.Name}`";
                 if (one.Names is not null && (other.Names is null || !one.Names.SequenceEqual(other.Names))) return $"in the parameter names of `{one.Name}`";
                 static string Kept(InterfaceExport e) => e.Keeps is { } keeps ? $"({string.Join(") (", keeps)})" : "all";
                 if (Kept(one) != Kept(other)) return $"in what `{one.Name}` keeps: C# {Kept(one)}, Puck {Kept(other)}";
             }
             if (got.Exports.FirstOrDefault(e => wanted.Exports.All(w => w.Name != e.Name)) is { } extra) return $"in `{extra.Name}`, which is extra in Puck";
+            foreach (var (one, other) in wanted.Generics.Zip(got.Generics)) {
+                if (one == other) continue;
+                foreach (var (a, b) in one.Versions.Zip(other.Versions)) if (a != b) return $"in the version `{a.As.Name}`: C# {a}, Puck {b}";
+                return $"in the versions of `{one.Name}`: C# {string.Join(" ", one.Versions.Select(v => v.As.Name))}, Puck {string.Join(" ", other.Versions.Select(v => v.As.Name))}";
+            }
+            if (wanted.Generics.Count != got.Generics.Count) return "in its generic functions";
             if (!wanted.Types.Select(t => $"{t}").SequenceEqual(got.Types.Select(t => $"{t}"))) return "in its types";
             foreach (var one in wanted.Constants) {
                 if (got.Constants.FirstOrDefault(c => c.Name == one.Name) is not { } other) return $"in `{one.Name}`, which is missing";
@@ -356,6 +383,25 @@ static partial class Both {
             return $"and cannot be read: {e.Message}";
         }
         return "in the order of its types or in what they begin with";
+    }
+
+    /// <summary>Whether this is a block, which stands apart from its function only where the function does not take it in.</summary>
+    static bool IsPart(string function) => function.Contains("'block", StringComparison.Ordinal);
+
+    /// <summary>What stands in both modules beside the functions and is other in Puck: the numbers of tables, and what the module calls outside.</summary>
+    static IEnumerable<string> Beside(Original original, Module made) {
+        Module[] his = original.Tests is { } tests ? [original.Main, tests] : [original.Main];
+        var tables = his.SelectMany(m => m.Tables).DistinctBy(t => t.Name).ToDictionary(t => t.Name, StringComparer.Ordinal);
+        foreach (var t in made.Tables) {
+            if (!tables.TryGetValue(t.Name, out var wanted) || wanted == t) continue;
+            var at = wanted.Values.Zip(t.Values).TakeWhile(v => v.First == v.Second).Count();
+            yield return wanted.Element != t.Element || at == Math.Min(wanted.Values.Count, t.Values.Count) ? $"the table `{t.Name}` has {t.Values.Count} numbers of {t.Element}, and in C# {wanted.Values.Count} of {wanted.Element}"
+                : $"the table `{t.Name}` differs at {at}: C# {wanted.Values[at]}, Puck {t.Values[at]}";
+        }
+        var externals = his.SelectMany(m => m.Externals).DistinctBy(e => e.Name).ToDictionary(e => e.Name, StringComparer.Ordinal);
+        // Of the effect both say what the interface of the other module says, which is compared there.
+        foreach (var e in made.Externals.Where(e => externals.TryGetValue(e.Name, out var wanted) && e with { Effect = wanted.Effect } != wanted)) yield return $"it calls `{e.Name}` in another way: C# {externals[e.Name]}, Puck {e}";
+        foreach (var p in made.PushBlocks.Where(p => his.SelectMany(m => m.PushBlocks).FirstOrDefault(b => b.Name == p.Name) is { } wanted && wanted != p)) yield return $"the push block `{p.Name}` differs";
     }
 
     /// <summary>What the header of a function says of it as a whole, which hangs on the functions that it calls.</summary>
