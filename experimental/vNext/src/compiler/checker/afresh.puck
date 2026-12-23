@@ -351,7 +351,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
     let field = Places.member(&c, there, name)
     let is_twice = any(for before in 0..k { c.word(c.part(all, wrap(u32(before))), 0) == name })
     if Scripts.is_one(&c, field.type) { TellNames.script_field(&c, one, name) }
-    if field.gives == .nothing or is_twice { c.stop(.name_for_each_argument, one) }
+    if field.gives == .nothing or is_twice { let _ = TellNames.wrong_member(&c, c.state, one) }
     let value = c.part(one, 0)
     var type = field.type
     if not c.goes_on() { return }

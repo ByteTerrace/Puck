@@ -12,7 +12,6 @@ export enum Reason: u16 {
   addresses_of_such_functions = 2
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
-  as_many_values_as_it_takes = 9
   at_most_254_waits = 324
   behaviours = 11
   bit_counts_of_other_types = 12
@@ -88,7 +87,6 @@ export enum Reason: u16 {
   match_in_an_expression = 294
   member_of_a_population = 323
   member_that_there_is = 95
-  members_in_their_order = 96
   members_of_constants = 97
   members_that_begin_with_a_text = 99
   members_that_stay_in_memory = 325
@@ -98,7 +96,6 @@ export enum Reason: u16 {
   more_than_64_open_types = 103
   mul_wide_of_other_values = 104
   name_before_its_value = 106
-  name_for_each_argument = 107
   name_for_each_value_that_a_block_is_given = 246
   name_for_each_workload = 273
   no_room = 115
@@ -110,7 +107,6 @@ export enum Reason: u16 {
   of_other_values = 124
   one_number = 125
   one_thing_to_make_room_for = 126
-  one_variant_that_holds_a_value = 128
   operands_of_one_type = 130
   operators_of_256_bits = 132
   operators_of_another_kind = 133
@@ -131,7 +127,6 @@ export enum Reason: u16 {
   snapshot_member = 381
   snapshot_type = 369
   something_that_can_fail = 154
-  source_of_the_module = 412
   stack_of_begun_values = 156
   stack_of_other_values = 157
   state_that_a_test_makes = 388
@@ -185,7 +180,6 @@ const rows: [Row] = [
   (.addresses_of_such_functions, "addresses of such functions", false),
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
-  (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
   (.at_most_254_waits, "not proved: at most 254 `wait`s in a script", true),
   (.behaviours, "behaviours", false),
   (.bit_counts_of_other_types, "bit counts of other types", false),
@@ -265,7 +259,6 @@ const rows: [Row] = [
   (.match_in_an_expression, "a `match` in an expression", false),
   (.member_of_a_population, "not proved: a member of a population", true),
   (.member_that_there_is, "not proved: a member that there is", true),
-  (.members_in_their_order, "not proved: members in their order", true),
   (.members_of_constants, "members of constants", false),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_that_stay_in_memory, "members that stay in memory", false),
@@ -275,7 +268,6 @@ const rows: [Row] = [
   (.more_than_64_open_types, "more than 64 open types", false),
   (.mul_wide_of_other_values, "`mul_wide` of other values", false),
   (.name_before_its_value, "a name before its value", false),
-  (.name_for_each_argument, "not proved: a name for each argument", true),
   (.name_for_each_value_that_a_block_is_given, "not proved: a name for each value that a block is given", true),
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
   (.no_room, "no room", false),
@@ -287,7 +279,6 @@ const rows: [Row] = [
   (.of_other_values, "`~` of other values", false),
   (.one_number, "not proved: one number", true),
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
-  (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
   (.operands_of_one_type, "not proved: operands of one type", true),
   (.operators_of_256_bits, "operators of 256 bits", false),
   (.operators_of_another_kind, "operators of another kind", false),
@@ -308,7 +299,6 @@ const rows: [Row] = [
   (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
   (.snapshot_type, "the type or place of a shader read", false),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
-  (.source_of_the_module, "not proved: a random source of the module", true),
   (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
   (.stack_of_other_values, "`stack` of other values", false),
   (.state_that_a_test_makes, "not proved: a state that a test makes", true),

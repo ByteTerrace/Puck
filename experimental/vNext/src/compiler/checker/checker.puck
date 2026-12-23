@@ -460,6 +460,11 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
   return ""
 }
 
+// Whether the parser could not read all of [node], and has told so.
+positional fn is_lost(c: &Checking.Checking, node: u32) -> bool {
+  return any(for k in node..max(node, c.tree.node(node).next) { c.kind(k) == .Error or c.kind(k) == .Missing })
+}
+
 // Works out what the functions take and give that the interface [node] declares, and what they may do. One that is said
 // to be pure works with floating-point numbers only if it is handed one or gives one.
 positional fn interface(c: &Checking.Checking, node: u32) {
@@ -470,9 +475,7 @@ positional fn interface(c: &Checking.Checking, node: u32) {
   while one != nowhere bound nowhere {
     let is_positional = c.word(one, 0) == "positional"
     let text = c.word(one, if is_positional then 2 else 1)
-    // The parser has told what is wrong with one that it could not read.
-    let is_lost = any(for k in one..max(one, c.tree.node(one).next) { c.kind(k) == .Error or c.kind(k) == .Missing })
-    if not is_lost and is_new(&c, one, text) {
+    if not is_lost(&c, one) and is_new(&c, one, text) {
       let own = Checking.Function(
         name = c.name(text),
         node = one,
@@ -1436,6 +1439,8 @@ positional fn examine(c: &Checking.Checking) {
   while next < c.tests.count bound nowhere {
     let test = c.tests.get(next) else { break }
     wrap(next += 1)
+    // The program is checked without a test that could not be read.
+    if is_lost(&c, test.node) { continue }
     let meanings = c.meanings.count
     let count = c.module.functions.count
     let calls = c.calls.count

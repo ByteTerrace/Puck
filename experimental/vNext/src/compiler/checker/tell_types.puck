@@ -161,6 +161,9 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
       need,
       given,
     )
+  } else if want.form == .population and is.form == .population {
+    let say = "`{b}` cannot be copied to `{a}`, since its members, its capacity or its IDs are others\nhelp: Add the members one by one."
+    b.tell(.T001, at.start, at.end, say, need, given)
   } else if b.c != "" {
     b.tell(.T001, at.start, at.end, "Another argument says that `{c}` is `{a}`, but this one gives `{b}`", need, given)
   } else if given == need {
@@ -1998,7 +2001,16 @@ export positional fn hide(c: &Checking.Checking, node: u32) {
   )
 }
 
-export positional fn matched(c: &Checking.Checking, node: u32, type: u32) {
+/// Tells that the `match` [node] is over [found], which is no enum.
+export positional fn matched(c: &Checking.Checking, node: u32, found: Checking.Found) {
+  let what = c.first(node)
+  if c.row(found.type).is.form == .maybe or c.row(found.type).is.marks & .optional != .none {
+    if not start(&c, what) { return }
+    let of = Telling.span(&c.tree, what)
+    let say = "This value may be `none`, and `match` needs an enum\nhelp: Open it first, as in `if let one = {}`."
+    c.told.book.tell(.T032, of.start, of.end, say, "", "")
+    return
+  }
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
   c.told.book.tell(
@@ -2006,7 +2018,7 @@ export positional fn matched(c: &Checking.Checking, node: u32, type: u32) {
     at.start,
     at.end,
     "`match` needs an enum, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
-    if type == 0 then "nothing" else name(&c, type),
+    actual(&c, found),
     "",
   )
 }

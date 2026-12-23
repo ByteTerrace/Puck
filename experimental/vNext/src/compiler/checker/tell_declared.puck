@@ -669,7 +669,7 @@ export positional fn undrawable_param(
       .X003,
       at.start,
       at.end,
-      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.\nhelp: Draw the members that the block needs as parameters, and set them on `let {b} = stack(State)` in the block; or write an `example`.",
+      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Draw the members that the block needs as parameters, and set them on `let {b} = stack(State)` in the block; or write an `example`.",
       tname,
       pname,
     )
@@ -678,7 +678,7 @@ export positional fn undrawable_param(
       .X003,
       at.start,
       at.end,
-      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.\nhelp: Use an explicit `example` block for this case.",
+      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Use an explicit `example` block for this case.",
       tname,
       pname,
     )

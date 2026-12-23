@@ -1,0 +1,12 @@
+// A value of a struct names each member once, and only its own.
+module Pods
+struct Pod { alpha: u32 = 0 y: u32 = 0 }
+state { total: u32 = 0 }
+// says T021 no edit "`y` of `Pod` has a value already"
+fn twice() -> Pod { return Pod(y = 3, alpha = 4, y = 2) }
+// says N010 suggestion "`Pod` has no member `alhpa`"
+fn other() -> Pod { return Pod(alhpa = 3) }
+// says T033 placeholder "`Pod` takes its members by name"
+fn nameless() -> Pod { return Pod(3) }
+// says N010 no edit "`State` has no member `sum`"
+tick { state = State(sum = 3) }

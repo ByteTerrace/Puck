@@ -936,6 +936,25 @@ export positional fn source(c: &Checking.Checking, node: u32) -> Checking.Found 
   return Checking.Found()
 }
 
+/// Tells that a draw needs a random source of the module where [node] stands.
+export positional fn no_source(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .N001,
+    at.start,
+    at.end,
+    "This module has no random source `{}`\nhelp: Declare it beside the state, as in `random sea`.",
+    "",
+    "",
+  )
+  if let one = c.sources.get(0) {
+    b.c = c.names.text(one.name)
+    b.more(at.start, at.end, "\nplaceholder: {c}")
+  }
+}
+
 /// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
 export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
@@ -958,7 +977,16 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
     return Checking.Found()
   }
   if what.means == .cell {
-    c.told.book.tell(.N008, at.start, at.end, "Expected a value, but `{a}` is a cell\nplaceholder: 0", text, "")
+    c.told.book.tell(
+      .N008,
+      at.start,
+      at.end,
+      if c.row(want.type).is.kind == .ptr
+          then "Expected a value, but `{a}` is a cell\nhelp: `address({a})` is the address of its bytes.\nsuggestion: address({a})"
+          else "Expected a value, but `{a}` is a cell\nhelp: `address({a})` is the address of its bytes.\nplaceholder: 0",
+      text,
+      "",
+    )
     return Checking.Found()
   }
   if text == "none" {
@@ -1811,6 +1839,35 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
   return Checking.Found()
 }
 
+/// Tells what is wrong with the value [part] of a struct of the type [type], which names no member (`N010`), names one
+/// a second time (`T021`) or has no name (`T033`).
+export positional fn wrong_member(c: &Checking.Checking, type: u32, part: u32) -> Checking.Found {
+  if not fault_here(&c, part) { return Checking.Found() }
+  let at = Telling.span(&c.tree, part)
+  let owner = qualified_type_name(&c, type)
+  let list = member_list(&c, type)
+  let b = &c.told.book
+  if c.tree.own_token(part) == none {
+    b.tell(.T033, at.start, at.end, "`{a}` takes its members by name", owner, "")
+    b.c = first_member_name(&c, type)
+    if b.c != "" { b.more(at.start, at.start, "\nplaceholder: {c} = ") }
+    return Checking.Found()
+  }
+  let name = c.word(part, 0)
+  if any(for one in c.members(type) { c.text(one.name) == name }) {
+    b.tell(.T021, at.start, at.end, "`{b}` of `{a}` has a value already\nhelp: Keep one of the two.", owner, name)
+    return Checking.Found()
+  }
+  let end = c.tree.tokens.token(c.tree.node(part).first).end
+  let near = near_member(&c, type, name)
+  b.tell(.N010, at.start, end, "`{a}` has no member `{b}`", owner, name)
+  b.c = list
+  if list != "" { b.more(at.start, end, "\nnote: Members are {c}.") }
+  b.c = near
+  if near != "" { b.more(at.start, end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}") }
+  return Checking.Found()
+}
+
 /// Tells `N010` (or `N008` for an uncalled host entry) when selecting a member on a value without members.
 export positional fn not_member_base(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
@@ -1913,6 +1970,16 @@ export positional fn bad_match_arm(c: &Checking.Checking, type: u32, arm: u32, n
     b.tell(.N010, at.start, at.end, "Enum `{a}` has no variant `{b}`", ename, name)
     b.more(arm_span.start, arm_span.end, "\nplaceholder: ")
   }
+}
+
+/// Tells `T039` where the names [node] of an arm take a payload that its variant [name] does not have, or one of
+/// several variants, where [name] is empty.
+export positional fn no_payload(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let say = if name != "" then "Variant `{a}` holds no value\nfix: "
+      else "Only an arm for one variant takes its value\nhelp: Give each variant an arm of its own.\nplaceholder: "
+  c.told.book.tell(.T039, at.start, at.end, say, name, "")
 }
 
 /// Tells `N010` (or `N008` when a member and function share a name) for a dot call with no matching function.

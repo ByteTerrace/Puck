@@ -24,12 +24,12 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
   if not c.goes_on() { return }
   let is = c.row(found.type).is
   if found.gives != .parts or is.form != .choice or is.marks & (.set | .optional) != .none {
-    TellTypes.matched(&c, node, found.type)
+    TellTypes.matched(&c, node, found)
     // An else arm is invalid independently of what the match is over.
     if c.telling and found.type != 0 {
       var arm = c.after(node, c.first(node))
       while arm != nowhere bound nowhere {
-        if c.kind(arm) != .Arm { TellResults.extra(&c, arm) }
+        if c.kind(arm) == .Otherwise { TellResults.extra(&c, arm) }
         arm = c.after(node, arm)
       }
     }
@@ -51,7 +51,7 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
       wrap(named += 1)
       one = c.after(part, one)
       if c.kind(one) == .Bindings and (own.type == 0 or wrap(from + 1) != named) {
-        c.stop(.one_variant_that_holds_a_value, part)
+        TellNames.no_payload(&c, one, if own.type == 0 then name else "")
       }
     }
     part = c.after(node, part)

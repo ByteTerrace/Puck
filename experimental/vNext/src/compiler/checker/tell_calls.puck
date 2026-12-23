@@ -3,6 +3,7 @@ module TellCalls
 import Checking
 import Orders
 import Pir
+import TellNames
 import TellTypes
 import Telling
 import Texts
@@ -271,7 +272,24 @@ export positional fn choose(c: &Checking.Checking, node: u32, types: [u32], resu
   }
 }
 
-/// Where moving a call could change which value the next argument reads, ask the author to decide.
+/// Where moving a call could change which value the next argument reads, ask the author to decide. Tells which
+/// parameter the argument [one] is meant for, which names none or one that has its value: the first of [params] that
+/// [all] does not name.
+export positional fn wrong_param(
+  c: &Checking.Checking,
+  all: u32,
+  params: Pir.Span,
+  led: u32,
+  one: u32,
+) -> Checking.Found {
+  for nth in led..params.count {
+    if any(for k in 0..c.count(all) { Orders.param_place(&c, params, led, c.part(all, k)) == nth }) { continue }
+    let param = c.params.get(wrap(params.at + nth)) else { break }
+    return named(&c, one, c.names.text(param.name))
+  }
+  return Checking.Found()
+}
+
 export positional fn order(c: &Checking.Checking, all: u32, type: u32, params: Pir.Span, led: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let total = if type != 0 then length(c.members(type)) else u64(params.count)
@@ -281,7 +299,7 @@ export positional fn order(c: &Checking.Checking, all: u32, type: u32, params: P
   while one != Pir.nowhere bound Views.most {
     let place = if type != 0 then Orders.place(&c, type, one) else Orders.param_place(&c, params, led, one)
     if place >= length(ordered) or ordered[place] != 0 {
-      c.stop(if type != 0 then .members_in_their_order else .name_for_each_argument, one)
+      let _ = if type != 0 then TellNames.wrong_member(&c, type, one) else wrong_param(&c, all, params, led, one)
       return Checking.Found()
     }
     ordered[place] = one
@@ -441,7 +459,8 @@ export positional fn arguments(
     .T018,
     at.start,
     at.end,
-    "This call needs {a} arguments and has {b}\nplaceholder: ()",
+    if need == 1 then "This call needs {a} argument and has {b}\nplaceholder: ()"
+        else "This call needs {a} arguments and has {b}\nplaceholder: ()",
     decimal(&c, need),
     decimal(&c, c.count(all)),
   )
@@ -454,7 +473,9 @@ export positional fn given_count(c: &Checking.Checking, node: u32, need: u64) ->
   let all = c.part(node, 1)
   let at = Telling.span(&c.tree, all)
   let has = decimal(&c, c.count(all))
-  c.told.book.tell(.T018, at.start, at.end, "This call needs {a} arguments and has {b}", decimal(&c, need), has)
+  let say = if need == 1 then "This call needs {a} argument and has {b}"
+      else "This call needs {a} arguments and has {b}"
+  c.told.book.tell(.T018, at.start, at.end, say, decimal(&c, need), has)
   return Checking.Found()
 }
 
@@ -480,7 +501,8 @@ export positional fn positional_only(c: &Checking.Checking, node: u32) -> Checki
     if c.tree.own_token(arg) == none { continue }
     let b = &c.told.book
     let at = Telling.span(&c.tree, arg)
-    b.tell(.T033, at.start, at.end, "`{a}` takes arguments without names", c.word(node, 0), "")
+    let name = TellTypes.source(&c, c.first(node))
+    b.tell(.T033, at.start, at.end, "`{a}` takes arguments without names", name, "")
     b.more(at.start, c.start(c.first(arg)), "\nsuggestion: ")
   }
   return Checking.Found()
@@ -506,7 +528,9 @@ export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) 
     b.tell(.T018, at.start, at.end, "`{a}` takes no arguments\nplaceholder: ()", name, "")
   } else {
     b.number = c.count(args)
-    b.tell(.T018, at.start, at.end, "`{a}` needs {b} arguments and has {number}", name, decimal(&c, need))
+    let say = if need == 1 then "`{a}` needs {b} argument and has {number}"
+        else "`{a}` needs {b} arguments and has {number}"
+    b.tell(.T018, at.start, at.end, say, name, decimal(&c, need))
     let end = sat(at.end - 1)
     b.more(end, end, if c.count(args) == 0 then "\nplaceholder: 0" else "\nplaceholder: , 0")
   }
@@ -573,6 +597,40 @@ export positional fn depth_buffer(c: &Checking.Checking, node: u32, pass_node: u
     "",
   )
   b.more(screen.end, screen.end, "\nplaceholder: , depth")
+}
+
+/// Tells that the call [node] of a built-in has too many arguments or too few, which takes as many as [need] says.
+export positional fn some(c: &Checking.Checking, node: u32, need: [u8]) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let args = c.part(node, 1)
+  let at = Telling.span(&c.tree, args)
+  let b = &c.told.book
+  b.number = c.count(args)
+  let name = TellTypes.source(&c, c.first(node))
+  b.tell(.T018, at.start, at.end, "`{a}` needs {b} arguments and has {number}", name, need)
+  return Checking.Found()
+}
+
+/// Tells how a test calls the `tick` or the `begin` of the module, whose arguments [all] are others.
+export positional fn played(c: &Checking.Checking, all: u32, inputs: [Checking.Input]) {
+  if not TellTypes.start(&c, all) { return }
+  let at = Telling.span(&c.tree, all)
+  var size: u64 = 16
+  for one in inputs { size = sat(size + (length(c.names.text(one.name)) * 2 + 5)) }
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(size)
+  w.write("(own = &own")
+  for one in inputs {
+    if one.is_number { continue }
+    w.write(", ")
+    w.write(c.names.text(one.name))
+    w.write(" = ")
+    w.write(c.names.text(one.name))
+  }
+  w.write(")")
+  let b = &c.told.book
+  let say = "A test gives the state first and then the inputs, in this order: `{a}`\nplaceholder: {a}"
+  b.tell(.T018, at.start, at.end, say, w.written() else "", "")
 }
 
 export positional fn missing_member(c: &Checking.Checking, type: u32, all: u32, key: u32) -> Checking.Found {

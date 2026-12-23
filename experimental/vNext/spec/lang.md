@@ -635,7 +635,7 @@ Node entries must list all transitive raw modules and platform implementations i
 ### Memory and processors
 
 - `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each; entire x86-64 frame must fit signed 32-bit bytes).
-- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); `cell context` accesses [data cells](abi.md#7-the-data-import-cell).
+- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, permutes, broadcast, integer casts, `clamp`, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
@@ -952,7 +952,7 @@ and exported members, variants and state fields.
 In either kind of comment, `[name]`, `[Module.name]` and `[Module.Struct.member]`
 link to names in scope, including parameters and members. Links need no import.
 Backticks or a following `(` suppress resolution. Unresolved links give `D002`.
-In `///`, names containing `_` need links or backticks unless capitalized (`D003`).
+In `///`, names containing `_` need links or backticks unless they are all capitals (`D003`).
 `puckc rename`, `change` and `move` update links. `puckc ask` lists them.
 
 For built-ins, [ask](../bootstrap/Compiler/Products/Ask.cs) quotes prose
@@ -981,7 +981,7 @@ unless called explicitly or the owner has inputs. Blocks can call concrete
 modules, including node code. Host calls, libraries, cells, unbounded loops
 and optional CPU instructions are unavailable (`X002`).
 
-A property accepts scalars, vectors, booleans, enums, structs, optionals,
+A property accepts whole and fixed-point numbers, vectors, booleans, enums, structs, optionals,
 read-only views and [populations](#populations). The [generator](../bootstrap/Compiler/Products/Trials.cs)
 uses repeatable boundary and seeded cases. Interpreter steps limit
 exhaustive searches so coverage is independent of machine speed.
