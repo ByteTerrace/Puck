@@ -416,9 +416,13 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       let first = c.retell()
       function(&c, at, &to)
       c.told_at(first)
+      let asks = (c.functions.get(at) else one).claims
       let _ = c.functions.set(index = at, item = one)
-      // A failed function still tells its callers in tests if it can wait forever or touch the host.
-      if beyond { if let row = &c.functions.items[at] { row.is_beyond = true } }
+      // Tests still need to know if the function can wait forever. Calls need no proof of a contradictory condition.
+      if let row = &c.functions.items[at] {
+        row.is_beyond = beyond
+        row.claims = asks
+      }
     }
   }
   // Its row takes the place that waits for it.
