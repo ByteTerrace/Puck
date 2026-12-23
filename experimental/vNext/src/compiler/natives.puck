@@ -45,12 +45,12 @@ export positional fn operated(
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   if Numbers.is_bare(one) and Numbers.is_bare(two) and (one.gives == .fraction or two.gives == .fraction) {
-    return never(&c, .formulas, node)
+    return Fixed.bare(&c, op, one, two, node)
   }
   let is_scaled = one.kind == .unit64 or two.kind == .unit64
-  // Beside a `unit64`, the type of a number is that of the place.
-  if is_scaled and (Numbers.is_bare(one) or Numbers.is_bare(two)) and op != .add and op != .subtract {
-    return never(&c, .formulas, node)
+  if is_scaled and (Numbers.is_bare(one) or Numbers.is_bare(two)) and (op == .multiply or op == .divide) {
+    let a = Fixed.factor(&c, one, op, want.kind, node)
+    return Fixed.operate(&c, op, a, Fixed.factor(&c, two, op, want.kind, node), want, node)
   }
   if one.gives == .whole and two.gives == .whole {
     if op == .divide and want.kind.is_fixed() { return never(&c, .formulas, node) }
@@ -62,13 +62,27 @@ export positional fn operated(
     found.digits = if is_exact then one.digits | two.digits else 1
     return found
   }
-  let paired = pair(&c, one, two, want.exact, node)
+  let to = if want.is_factor then .none else want.kind
+  let paired = pair(&c, fractional(&c, one, two, to, node), fractional(&c, two, one, to, node), want.exact, node)
   var a = paired.a
   if op == .shift_left and one.gives == .whole and want.kind.is_integer() and want.kind.bytes() > two.kind.bytes() {
     // The count of a shift says nothing of the number that is shifted: that takes the type of the place.
     a = Numbers.settled(&c, one, want.kind, node)
   }
   return marked(&c, Numbers.operate(&c, op, a, paired.b, want, node), one.is_cut or two.is_cut)
+}
+
+/// [one], which is one of fixed point if it is a fraction without a type beside the whole number [other]. The place has
+/// the type [to], if it has one.
+export positional fn fractional(
+  c: &Checking.Checking,
+  one: Checking.Found,
+  other: Checking.Found,
+  to: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  if one.gives != .fraction or not other.kind.is_integer() or not (to == .none or to.is_fixed()) { return one }
+  return Fixed.number(&c, one, if to == .none then .fixed64 else to, node)
 }
 
 /// Two expressions, of which a number without a type gets that of the other.
@@ -79,6 +93,10 @@ export positional fn pair(
   exact: bool,
   node: u32,
 ) -> Operators.Both {
+  // An integer and a fraction give a number with a fixed point, worked out as one.
+  if (a.gives == .fraction and b.kind.is_integer()) or (b.gives == .fraction and a.kind.is_integer()) {
+    return (never(&c, .formulas, node), b)
+  }
   if exact {
     if Numbers.is_bare(a) { return (Numbers.beside(&c, a, b.kind, node), b) }
     return (a, Numbers.beside(&c, b, a.kind, node))
@@ -109,7 +127,13 @@ export positional fn extreme(
 ) -> Checking.Found {
   if not c.goes_on() { return one }
   if one.gives == .whole and two.gives == .whole { return operated(&c, op, one, two, want, node) }
-  var paired = pair(&c, one, two, want.exact, node)
+  var paired = pair(
+    &c,
+    fractional(&c, one, two, want.kind, node),
+    fractional(&c, two, one, want.kind, node),
+    want.exact,
+    node,
+  )
   if want.exact {
     let kind = Numbers.meeting(&c, paired.a, paired.b, want)
     if kind == .none { return never(&c, .more_than_128_bits, node) }
@@ -175,8 +199,8 @@ export positional fn rooted(
   node: u32,
 ) -> Checking.Found {
   let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
-  // Of a fixed-point number it has to be proved that it is not negative.
-  if not own.kind.is_float() { return never(&c, .roots_of_fixed_point_numbers, node) }
+  if own.kind.is_fixed() { return Fixed.root(&c, own, node) }
+  if not own.kind.is_float() { return never(&c, .root_of_a_number_below_zero, node) }
   return Reals.single(&c, .root, own, node)
 }
 

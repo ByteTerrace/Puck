@@ -17,6 +17,7 @@ import Lists
 import Maps
 import Names
 import Pir
+import Plans
 import Reasons
 import Types
 
@@ -44,6 +45,7 @@ export enum Means: u8 {
   state = 12     /// The type of the module's own state, in [Checking.structs]. It names what lies there, and no value.
   field = 13     /// A field of that state: the member with this number.
   input = 14     /// [Checking.inputs]. Only `tick` and `begin` name one.
+  family = 15    /// Structs with a number of lanes ([Families]).
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -94,6 +96,7 @@ export struct Found {
   range: Bounds.Range = Bounds.Range()
   /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
   is_formula: bool = false
+  plan: u32 = 0          /// Which one in [Plans.Plans.nodes], or 0 for one that nothing can be made of yet.
   // Of an address and of what lies there.
   spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
   offset: u32 = 0
@@ -120,6 +123,8 @@ export struct Want {
   is_alone: bool = false
   /// Whether [type] is that of what stands beside it, and not that of the place.
   is_beside: bool = false
+  /// Whether [kind] is that of the other factor of a product, which says nothing of a fraction beside a whole number.
+  is_factor: bool = false
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
   /// Whether each value around an `else` goes into a place of [kind] by itself, so that one that does not fit takes the
@@ -197,7 +202,11 @@ export struct Struct {
   is_exported: bool = false
   is_positional: bool = false
   is_begun: bool = false  /// Whether somebody works [type] out.
+  lanes: u32 = 0         /// How many lanes it has, if it is one of a family.
 }
+
+/// What the name of a number of lanes stands for, or nothing if [name] is 0.
+export struct Span { name: u32 = 0 lanes: u32 = 0 }
 
 /// What a world gives an instance, from the item [node].
 export struct Input {
@@ -315,7 +324,21 @@ export struct Block {
 /// A function that a block of the function [of] became.
 export struct Made { of: u32 row: Pir.Function }
 
-/// What the body of a function does that no source writes ([Afresh]): it has a state start over, or begin in zeroed room.
+/// The settings shared by both stages. The clear colour is a run of four constant lanes.
+export struct Graphics {
+  node: u32
+  vertices: u32 = 1
+  instances: u32 = 1
+  clear: u32 = 0
+  depth: bool = false
+  blend: Blend = .none
+  push: u32 = 0
+}
+
+export enum Blend: u8 { none = 0 over = 1 add = 2 }
+
+/// What the body of a function does that no source writes ([Afresh]): it has a state start over, or begin in zeroed
+/// room.
 export enum Makes: u8 { nothing = 0 again = 1 kept = 2 begun = 3 tick = 4 }
 
 /// A function of the module, or one that another module shows, which has no node.
@@ -332,6 +355,9 @@ export struct Function {
   is_said: bool = false    /// Whether [params] and [gives] are known,
   is_unsaid: bool = false  /// or something stopped the checker there.
   effect: Pir.Effect = .pure
+  stage: Pir.Stage = .none
+  needs_gpu: bool = false       /// A shader intrinsic occurs here or in a function this one calls.
+  of_pass: u32 = nowhere        /// In [Checking.graphics].
   inbound: Pir.Convention = .puck  /// How it is called. Only foreign code calls those of another language.
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
@@ -470,6 +496,13 @@ export enum Goes: u8 {
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
 export struct Flow { goes: Goes from: u32 = 0 to: u32 = 0 by: u32 = nowhere node: u32 = 0 }
 
+/// That the member at the address [value] is the one that [name] names in the population [at], which is of [type].
+export struct Home { value: u32 = nowhere type: u32 = 0 at: Found = Found() name: Found = Found() }
+
+/// That the code took members out of the populations of [type], or added some, or called the function [by], which may
+/// do both.
+export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
+
 /// That the steps from [step] on were written for the statement [node].
 export struct Site { step: u32 = 0 node: u32 = 0 }
 
@@ -545,6 +578,7 @@ export struct Checking {
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
   functions: Lists.List(Function)
+  graphics: Lists.List(Graphics)
   severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
   versions: Lists.List(Version)
@@ -553,10 +587,12 @@ export struct Checking {
   lanes: u32                     /// How many there are then,
   lane_kind: Kinds.Kind          /// and of which type each is.
   steady: Lists.List(Steady)     /// What was worked out in front of the lanes, since it is no operator of numbers.
+  laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool
   tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
+  span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   params: Lists.List(Param)
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
@@ -580,12 +616,14 @@ export struct Checking {
   module: Pir.Module
   // Of the function that is checked.
   draft: Draft.Draft
+  plans: Plans.Plans             /// Its formulas.
   learned: Learned.Learned
   locals: Lists.List(Local)
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
   test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
   result: u32                    /// The local for that, or [nowhere].
+  discarded: u32                 /// The flag a fragment sets to discard, or [nowhere].
   deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
   remains: u32                   /// and the address of how many there can still be.
   fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].
@@ -605,6 +643,8 @@ export struct Checking {
   named: Lists.List(Named)       /// What its variables were by now.
   calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
+  homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
+  stirs: Lists.List(Stir)        /// What it did with populations by now.
   sites: Lists.List(Site)        /// The statements that its steps were written for, in the order of the steps.
   returned: Lists.List(Returned)  /// What its statements have it give.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
@@ -986,7 +1026,10 @@ export positional fn speak(c: &Checking) {
 /// `Slot(p) = one`, which alone has a value behind a call.
 export positional fn target(c: &Checking, node: u32) -> u32 {
   var at = c.part(node, 0)
-  if c.kind(at) == .Invoke and c.count(node) == 1 { at = c.part(c.part(c.part(at, 1), 0), 0) }
+  // Behind the step there can be an `else`.
+  if c.kind(at) == .Invoke and (c.count(node) == 1 or c.kind(c.part(node, 1)) == .Block) {
+    at = c.part(c.part(c.part(at, 1), 0), 0)
+  }
   return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
 }
 

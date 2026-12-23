@@ -60,7 +60,7 @@ static partial class Both {
             void Take(string name) {
                 if (!made.Modules.TryGetValue(name, out var m) || !ours.Add(name)) return;
                 using var tree = Front.Parse(m.Source!, new Diagnostics());
-                foreach (var import in Checker.ImportsOf(tree.Root.Nodes[0])) Take(import.Name);
+                foreach (var import in Checker.ImportsOf(tree.Root.All(SyntaxKind.Module).First(n => Checker.NameOf(n, 1) == name))) Take(import.Name);
             }
             foreach (var m in made.Modules.Values) {
                 if (named.Count > 0) {
@@ -74,7 +74,7 @@ static partial class Both {
             all.Add(new(sources, made, ours));
         }
         // To compare nothing would look as if all of it were the same.
-        string[] none = [.. named.Where(n => !seen.Contains(n)), .. paths.Where(p => named.Count == 0 && !seen.Any(f => Lies(f, p)) && !(alone && Path.Exists(p) && Alone(home, [p]).Length > 0))];
+        string[] none = [.. named.Where(n => !seen.Contains(n) && !(alone && Alone(home, paths).Length > 0)), .. paths.Where(p => named.Count == 0 && !seen.Any(f => Lies(f, p)) && !(alone && Path.Exists(p) && Alone(home, [p]).Length > 0))];
         if (none.Length > 0) say($"there is no module {string.Join(", ", none)} here");
         return none.Length > 0 ? null : all;
     }
@@ -89,20 +89,39 @@ static partial class Both {
     static bool IsTest(string function) => function.Split('\'') is [_, .. var parts] && parts.Any(p => p is "example" or "property" || p.StartsWith("workload", StringComparison.Ordinal));
 
     /// <summary>The code of each function and test as the checker in C# gives it, before any pass.</summary>
-    static Dictionary<string, string> Theirs(ModuleProduct m, Shelf shelf) {
-        // The build key does not know the tests, which no image has.
-        var tests = Digest.Of(Encoding.UTF8.GetBytes($"{m.BuildKey}\n{m.Source!.Text}"));
-        return Read(Known("unpassed", m.BuildKey, () => m.Symbol, _ => true)).Concat(Read(Known("unpassed tests", tests, () => m.Examples ?? m.LateExamples?.Invoke(), IsTest))).ToDictionary(StringComparer.Ordinal);
+    static Dictionary<string, string> Theirs(ModuleProduct m, Shelf shelf) =>
+        Read(Known(m, shelf, "unpassed", m.BuildKey, () => m.Symbol, _ => true)).Concat(Read(Known(m, shelf, "unpassed tests", Tested(m), () => m.Examples ?? m.LateExamples?.Invoke(), IsTest))).ToDictionary(StringComparer.Ordinal);
 
-        byte[] Known(string kind, Digest key, Func<ModuleSymbol?> of, Func<string, bool> takes) {
-            var known = shelf.Take(kind, key);
-            if (known is null) {
-                known = of() is not { } symbol ? [] : Encoding.UTF8.GetBytes(string.Join('\0', Lowering.Unpassed(symbol).Functions.Where(f => takes(f.Name)).Select(f => Printer.Print(new Module(m.Name, [], new[] { f })) is var t ? $"{f.Name}\n{t[t.IndexOf("fn @", StringComparison.Ordinal)..].TrimEnd('\n', '}')}" : "")));
-                shelf.Keep(kind, key, () => known);
-            }
-            return known;
+    /// <summary>The functions beside the tests in the module that C# makes for these. Some versions of a function are only there, since nothing else calls them.</summary>
+    static Dictionary<string, string> ForTests(ModuleProduct m, Shelf shelf) =>
+        Read(Known(m, shelf, "unpassed for tests", Tested(m), () => m.Examples ?? m.LateExamples?.Invoke(), f => !IsTest(f))).ToDictionary(StringComparer.Ordinal);
+
+    /// <summary>What the tests of a module hang on. The build key does not know them, since no image has any.</summary>
+    static Digest Tested(ModuleProduct m) => Digest.Of(Encoding.UTF8.GetBytes($"{m.BuildKey}\n{m.Source!.Text}"));
+
+    static byte[] Known(ModuleProduct m, Shelf shelf, string kind, Digest key, Func<ModuleSymbol?> of, Func<string, bool> takes) {
+        var known = shelf.Take(kind, key);
+        if (known is null) {
+            known = of() is not { } symbol ? [] : Encoding.UTF8.GetBytes(string.Join('\0', Lowering.Unpassed(symbol).Functions.Where(f => takes(f.Name)).Select(f => Printer.Print(new Module(m.Name, [], new[] { f })) is var t ? $"{f.Name}\n{t[t.IndexOf("fn @", StringComparison.Ordinal)..].TrimEnd('\n', '}')}" : "")));
+            shelf.Keep(kind, key, () => known);
         }
-        static IEnumerable<KeyValuePair<string, string>> Read(byte[] known) => Encoding.UTF8.GetString(known).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(t => t.Split('\n', 2)).Select(t => KeyValuePair.Create(t[0], t[1]));
+        return known;
+    }
+
+    static IEnumerable<KeyValuePair<string, string>> Read(byte[] known) => Encoding.UTF8.GetString(known).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(t => t.Split('\n', 2)).Select(t => KeyValuePair.Create(t[0], t[1]));
+
+    /// <summary>
+    /// The file <paramref name="source"/> with the module <paramref name="name"/> as its only one, which is all that the checker in Puck looks at. Only blanks stand in the
+    /// place of the others, so that each byte stays where it is.
+    /// </summary>
+    internal static Tree Only(Source source, string name) {
+        var whole = Front.Parse(source, new Diagnostics());
+        var others = whole.Root.All(SyntaxKind.Module).Where(n => Checker.NameOf(n, 1) != name).Select(n => n.Span).ToArray();
+        if (others.Length == 0) return whole;
+        var text = source.Text.ToCharArray();
+        foreach (var span in others) for (var i = span.Start; i < span.End; i++) if (text[i] is not ('\n' or '\r')) text[i] = ' ';
+        whole.Dispose();
+        return Front.Parse(source.WithText(new string(text)), new Diagnostics());
     }
 
     /// <summary>Keeps in <paramref name="shelf"/> all that C# gives. A process that reads sources with code on trial must not write there: what is kept is named by the compiler alone.</summary>
@@ -123,6 +142,10 @@ static partial class Both {
         if (Alone(home, paths) is { Length: > 0 } alone) {
             (var taken, safe) = Refusals.Say(home, alone, [.. paths.Where(File.Exists).Select(p => Path.GetRelativePath(home, p).Replace('\\', '/'))], asked, say);
             programs.AddRange(taken.Select(t => new Compared(t.Sources, t.Made, [.. t.Own])));
+            if (Named(asked).Where(n => !programs.Any(p => p.Ours.Contains(n))).ToArray() is { Length: > 0 } none) {
+                say($"there is no module {string.Join(", ", none)} here");
+                return false;
+            }
             if (programs.Count == 0) return safe;
         }
         var kept = Kept(home);
@@ -141,13 +164,13 @@ static partial class Both {
         Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => (p.All, name))), one => {
             var (all, name) = one;
             var m = all[name];
-            using var tree = Front.Parse(m.Source!, new Diagnostics());
+            using var tree = Only(m.Source!, name);
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
             var (text, face, why, where, stops, layout) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{stops}\n{why}")}");
-            var theirs = Theirs(m, shelf);
+            var (theirs, beside) = (Theirs(m, shelf), ForTests(m, shelf));
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
             // The blocks written in a function are functions of their own, which stand behind it.
             string With(string f) => string.Join("\n\n", theirs.Where(t => t.Key == f || t.Key.StartsWith(f + "'block", StringComparison.Ordinal)).Select(t => t.Value));
@@ -161,10 +184,7 @@ static partial class Both {
             if (stopped.Length > 0 && stopped.All(s => IsTest(s[0]))) why = null;
             foreach (var other in tree.Root.Nodes.Where(n => n.Kind != SyntaxKind.Module)) unasked.Add(m.Source!.Slice(other.Span).Split(' ')[0]);
             var (good, keeps) = (true, false);
-            // The checker in Puck looks at the first module of a file.
-            if (text.Split('\n')[0] != $"module {name}") {
-                unasked.Add("modules behind the first of a file");
-            } else if (tree.Root.Nodes[0].Child(SyntaxKind.State) is not null) {
+            if (tree.Root.All(SyntaxKind.Module).First().Child(SyntaxKind.State) is not null) {
                 // The layout says what the state begins with too.
                 var isLaid = layout.AsSpan().SequenceEqual(m.State.Encode());
                 lays.Add(isLaid);
@@ -174,7 +194,7 @@ static partial class Both {
             }
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             // A test that stopped changes nothing for the functions.
-            var (made, wrong) = Valid(text, why is null, f => theirs.TryGetValue(f, out var his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null, name => theirs.Values.Any(t => t.Contains($"address @{name}\n", StringComparison.Ordinal)));
+            var (made, wrong) = Valid(text, why is null, f => theirs.TryGetValue(f, out var his) || beside.TryGetValue(f, out his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null, name => theirs.Values.Any(t => t.Contains($"address @{name}\n", StringComparison.Ordinal)));
             foreach (var (f, fault) in wrong) rows.Add(new(name, f, Sort.Wrong, fault, m.Source!.Path));
             if (wrong.Count > 0) good = false;
             var said = Headings(made, why is null);

@@ -25,6 +25,9 @@
 /// of fixed-point ones. [Expressions] says what a node gives and [Statements] what it does, with `Turns` for what loops
 /// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
 ///
+/// [Passes] links vertex outputs to fragment inputs. Each stage is checked like a function. [Shading] emits the steps
+/// that depend on the device and [Snapshots] chooses among constant rows without a memory read.
+///
 /// A struct is no value of its own in the code: it is the numbers that it is made of, one behind the other, and
 /// [Records] makes it of them and takes them out. What an expression gives is one number or a row of `Checking.parts`
 /// for each; a name of several stands for the locals behind it, one for each; and a parameter `p` goes in as `p'0`,
@@ -54,9 +57,11 @@ import Claims
 import Clauses
 import Draft
 import Edited
+import Endings
 import Escapes
 import Examples
 import Expressions
+import Families
 import Grammar
 import Faces
 import Feeds
@@ -68,6 +73,8 @@ import Lists
 import Locals
 import Pages
 import Opens
+import Passes
+import Shading
 import Pir
 import Plays
 import Places
@@ -131,6 +138,7 @@ export fn check(
   c.function = nowhere
   c.played = nowhere
   c.chosen = nowhere
+  c.span = Checking.Span()
   of.asks = module(&c, lent)
   let _ = c.is_done(0, false)
   let goes_on = c.stops.count == 0
@@ -237,6 +245,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     if c.goes_on() { Escapes.all(&c) }
     if c.stops.count == 0 and c.goes_on() { effects(&c, functions) }
   }
+  Passes.frames(&c, functions)
   enter_all(&c)
   Handed.place(&c)
   return ""
@@ -326,6 +335,7 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if c.is_done(one.name, false) and not one.is_unsaid { return }
   c.forget(meanings)
   c.calls.count = calls
+  if one.stage != .none { Shading.unreached(&c, one.of_pass, one.node) }
 }
 
 // Checks the versions that nothing asks for, of which the module has no code.
@@ -334,6 +344,10 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
   let made = c.made.count
   let fillers = c.done_fillers
   let distances = c.done_distances
+  let used: &[bool] = c.kept.zeros(c.functions.count)
+  for k in 0..length(used) { used[k] = (c.functions.items[k] else Checking.Function(outside = "")).is_used }
+  let laid: &[bool] = c.kept.zeros(c.tables.count)
+  for k in 0..length(laid) { laid[k] = (c.tables.items[k] else Checking.Table()).is_laid }
   for k in 0..count {
     let own = c.functions.get(k) else { break }
     if own.several == nowhere or any(for one in c.order.used() { one == k }) { continue }
@@ -349,6 +363,9 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
     done.calls = Pir.Span()
   }
   c.module = module
+  // The functions of others and the tables that only these versions use went with them.
+  for k in 0..c.functions.count { if let one = &c.functions.items[k] { one.is_used = used[k] else false } }
+  for k in 0..c.tables.count { if let one = &c.tables.items[k] { one.is_laid = laid[k] else false } }
   c.made.count = min(c.made.count, made)
   c.done_fillers = fillers
   c.done_distances = distances
@@ -402,6 +419,10 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     declare_state(&c, node)
     return
   }
+  if kind == .Pass {
+    if is_new(&c, node, c.word(node, 1)) { Passes.declare(&c, node) }
+    return
+  }
   if kind == .Tick or kind == .Begin {
     let text = c.word(node, 0)
     if not is_new(&c, node, text) { return }
@@ -433,7 +454,9 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let name = c.name(text)
   if kind == .Function and (text == "tick" or text == "migrate") { c.stop(.name_of_its_own, node) }
   if not is_new(&c, node, text) { return }
-  if kind == .Struct or kind == .Enum {
+  if kind == .Struct and Families.is_one(&c, node) {
+    Families.declare(&c, name, node, is_exported, is_positional)
+  } else if kind == .Struct or kind == .Enum {
     let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
     c.mean(name, .type, c.kept.put(&c.structs, own))
   } else if kind == .Constant {
@@ -633,6 +656,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     own.params.count = sat(c.params.count - own.params.at)
     return
   }
+  if own.stage != .none { Passes.signature(&c, &own, at) return }
   if own.makes != .nothing {
     Afresh.takes(&c, &own)
     return
@@ -715,7 +739,7 @@ positional fn play(c: &Checking.Checking, node: u32) {
   if c.kind(node) != .Begin {
     // Scripts go on in it, and it hands over what the passes show.
     if c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
-    if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.shaders, node) }
+    if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.snapshot_layout, node) }
   }
   let bare = Records.said(&c, c.plain(.ptr))
   let lent = Types.Type(form = .reference, of = c.state)
@@ -737,7 +761,8 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let meanings = c.meanings.count
   let calls = c.calls.count
   Versions.again(&c, at)
-  let is_value = not (c.kind(own.node) == .Function
+  let is_value = not (own.stage != .none
+      or c.kind(own.node) == .Function
       or c.kind(own.node) == .ForeignFunction
       or c.kind(own.node) == .Example
       or own.makes != .nothing
@@ -750,6 +775,12 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if own.is_test {
     c.test.report = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.name("example.report"))
     c.kept.push(&c.args, c.test.report)
+  }
+  let depth = own.stage == .fragment and gives.count == 2
+  var coord = nowhere
+  if depth {
+    coord = d.value(Pir.vector(kind = .float32, lanes = 4), Bounds.any, c.name("own"))
+    c.kept.push(&c.args, coord)
   }
   Rounds.begin(&c)
   c.ticks = nowhere
@@ -803,14 +834,17 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if c.kept.full or c.draft.is_full() { c.no_room() }
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
+  if own.stage == .fragment { Passes.discard_if_set(&c) }
   let params = Checking.args_of(&c, 0, end)
   let results = Locals.values_of(&c, c.result)
   for nth in 0..gives.count {
-    c.kept.push(&c.args, (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value)
+    let value = (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value
+    c.kept.push(&c.args, if nth == 1 and depth then Shading.behind(&c, value, coord) else value)
   }
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   Escapes.note(&c)
+  Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
@@ -850,8 +884,10 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let own = c.functions.get(at) else { return }
   c.draft.begin(&to)
   c.learned.begin()
+  c.plans.begin()
   c.function = at
   c.gives = own.gives
+  c.discarded = nowhere
   c.result = nowhere
   c.deeper = nowhere
   c.remains = nowhere
@@ -871,6 +907,8 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.named.count = 0
   c.calling.count = 0
   c.bares.count = 0
+  c.homes.count = 0
+  c.stirs.count = 0
   c.sites.count = 0
   c.returned.count = 0
   c.valued.count = 0
@@ -983,6 +1021,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
     for _ in 0..Limbs.count(one.kind) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
   }
   row.gives.count = sat(m.outcomes.count - row.gives.at)
+  if own.stage != .none { Passes.bind(&c, own.stage, own.node, &row) }
   let spare = stack(Handed.Spare(fillers = [], distances = []))
   if c.blocks.count > 0 {
     Handed.spare(&c, &spare)
@@ -1023,6 +1062,10 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     let row = &c.module.functions.items[k] else { break }
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
+    if (own.stage != .none or own.needs_gpu) and (own.effect != .gpu or own.outside != "") {
+      c.stop(.on_gpu, own.node)
+      let _ = c.is_done(own.name, false)
+    }
     // Every machine has to come to the same state.
     if is_played(&c, own) and u8(own.effect) & ~u8(Pir.Effect.sim) != 0 {
       c.stop(.code_that_a_world_can_run, own.node)
@@ -1039,7 +1082,8 @@ positional fn add(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool 
     if to < first or to >= end { continue }
     let callee = c.functions.get(to) else { continue }
     own.effect = Pir.Effect(u8(own.effect) | u8(callee.effect)) else .node
+    if callee.needs_gpu or callee.effect == .gpu { own.needs_gpu = true }
     if own.outside == "" { own.outside = callee.outside }
   }
-  return own.effect != was.effect or own.outside != was.outside
+  return own.effect != was.effect or own.outside != was.outside or own.needs_gpu != was.needs_gpu
 }

@@ -4,9 +4,9 @@
 ///     state { stock: [u8 in 0..=5; 3] = [5, 5, 5] }
 ///
 /// [array] works out what stands behind the `=`, as [Types.Part.start] has it. The start values of the fields are no
-/// part of the type `State`, since a state is there before any function has it and nobody makes another, so they stand in
-/// [Checking.Checking.starts]. [image] gives the bytes that the state begins as, from these and from what its structs
-/// say of their members.
+/// part of the type `State`, since a state is there before any function has it and nobody makes another, so they stand
+/// in [Checking.Checking.starts]. [image] gives the bytes that the state begins as, from these and from what its
+/// structs say of their members.
 module Defaults
 import Checking
 import Expressions

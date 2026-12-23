@@ -10,8 +10,8 @@
 ///       return
 ///     }
 ///
-/// It writes zeros over all, and then what begins as something else ([Defaults.image]). Members that the line gives,
-/// as in `state = State(round = round + 1)`, are worked out before the call and written behind it. What `stack(State)`
+/// It writes zeros over all, and then what begins as something else ([Defaults.image]). Members that the line gives, as
+/// in `state = State(round = round + 1)`, are worked out before the call and written behind it. What `stack(State)`
 /// makes in a test begins by such a function too, `state'kept`, for which the room is zeroed already.
 module Afresh
 import Bounds
@@ -94,7 +94,10 @@ export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
 // Whether [node] is `stack(State)`.
 positional fn is_made(c: &Checking.Checking, node: u32) -> bool {
   let first = c.part(c.part(c.part(node, 1), 0), 0)
-  return c.kind(node) == .Invoke and c.word(node, 0) == "stack" and c.word(first, 0) == "State" and c.kind(first) == .Name
+  return c.kind(node) == .Invoke
+      and c.word(node, 0) == "stack"
+      and c.word(first, 0) == "State"
+      and c.kind(first) == .Name
 }
 
 positional fn calls_begin(c: &Checking.Checking, node: u32) -> bool {
@@ -174,14 +177,7 @@ positional fn word(bytes: [u8], at: u32, size: u32) -> u64 {
 }
 
 // Has a loop write [count] words of [bytes] from [first] on behind the address [into], from the table [name].
-positional fn copied(
-  c: &Checking.Checking,
-  into: Checking.Found,
-  bytes: [u8],
-  first: u32,
-  count: u32,
-  name: [u8],
-) {
+positional fn copied(c: &Checking.Checking, into: Checking.Found, bytes: [u8], first: u32, count: u32, name: [u8]) {
   if count == 0 { return }
   let type = c.plain(.u64)
   let values: &[u128] = c.kept.zeros(count)

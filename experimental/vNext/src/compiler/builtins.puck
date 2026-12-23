@@ -45,6 +45,9 @@ export enum Does: u8 {
   hash = 30      /// Makes a word of all bytes of a value.
   swap_if = 31   /// Changes a number that threads share if it is another one.
   square = 32    /// Gives the square root as a number of the same type.
+  corner = 33    /// Makes one corner of a triangle.
+  snapshot = 34  /// Reads a place as it was shown.
+  shade = 35     /// Computes with floating-point numbers in a shader.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -150,6 +153,18 @@ export const rows: [Row] = [
   Row(text = "clmul", is = BuiltIn(does = .carryless, takes = 2)),
   Row(text = "isqrt", is = BuiltIn(does = .root)),
   Row(text = "sqrt", is = BuiltIn(does = .square)),
+  Row(text = "corner", is = BuiltIn(does = .corner)),
+  Row(text = "sin_turns", is = BuiltIn(does = .shade, op = .shade_sine)),
+  Row(text = "cos_turns", is = BuiltIn(does = .shade, op = .shade_cosine)),
+  Row(text = "angle_turns", is = BuiltIn(does = .shade, op = .shade_angle)),
+  Row(text = "fract", is = BuiltIn(does = .shade, op = .shade_fraction)),
+  Row(text = "exp", is = BuiltIn(does = .shade, op = .shade_exponential)),
+  Row(text = "pow", is = BuiltIn(does = .shade, op = .shade_power, takes = 2)),
+  Row(text = "smoothstep", is = BuiltIn(does = .shade, op = .shade_smoothstep, takes = 3)),
+  Row(text = "shown", is = BuiltIn(does = .snapshot)),
+  Row(text = "shown_now", is = BuiltIn(does = .snapshot)),
+  Row(text = "shown_before", is = BuiltIn(does = .snapshot)),
+  Row(text = "latest", is = BuiltIn(does = .snapshot)),
   Row(text = "add_carry", words = "a b carry", is = BuiltIn(does = .carry, op = .add_carry, takes = 3)),
   Row(text = "sub_borrow", words = "a b borrow", is = BuiltIn(does = .carry, op = .subtract_borrow, takes = 3)),
   Row(text = "count", is = BuiltIn(does = .query, way = .count)),

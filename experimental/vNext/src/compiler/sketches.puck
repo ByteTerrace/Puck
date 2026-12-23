@@ -1,6 +1,6 @@
 /// The layout of a module's `state`: the descriptor (`spec/layout.md` §4) of its fields and of what they begin with.
-/// Who saves an instance or brings it over to a later build reads this and no source. The types go the way of those that
-/// other modules see ([Faces.state]), so that both say the same of a type.
+/// Who saves an instance or brings it over to a later build reads this and no source. The types go the way of those
+/// that other modules see ([Faces.state]), so that both say the same of a type.
 module Sketches
 import Checking
 import Defaults
