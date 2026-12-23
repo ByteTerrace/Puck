@@ -871,6 +871,24 @@ positional fn header_end(c: &Checking.Checking) -> u32 {
 
 // ---- N001, N008, N004: names, uses, and modules
 
+/// The error is on the missing name. A literal can replace the whole read, but cannot name a snapshot field.
+export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = Telling.span(&c.tree, node)
+    let read = Telling.span(&c.tree, call)
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find `{a}` in this scope\nhelp: Check the spelling and which names this pass can read.",
+      text_of(&c, node),
+      "",
+    )
+    c.told.book.more(read.start, read.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
 /// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
 export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
