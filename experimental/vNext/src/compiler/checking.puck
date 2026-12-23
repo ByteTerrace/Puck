@@ -879,6 +879,9 @@ export struct Labels {
 /// Stops the checker for [why], which the node [at] shows.
 export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
   if c.why != .none { return }
+  // A call to a broken declaration inherits its fault without writing anything. Retrying that call must keep
+  // the declaration's messages too.
+  if c.telling and why == .fault { c.told.begin() }
   c.why = why
   c.where = at
 }
@@ -888,7 +891,6 @@ export positional fn fault(c: &Checking, at: u32) -> bool {
   if not c.goes_on() { return false }
   c.stop(.fault, at)
   c.told.needs = .neither
-  if c.telling { c.told.begin() }
   return c.telling
 }
 
