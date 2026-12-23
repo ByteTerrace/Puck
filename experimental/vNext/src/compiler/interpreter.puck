@@ -153,6 +153,9 @@ export struct Run {
   splits: bool
   /// The steps that may still run.
   left: u64
+  /// When each byte of [memory] was last written, if the caller gave room for it: a store there has it say [time].
+  times: &[u64]
+  time: u64
   /// What a [Stop] speaks of, the step of the module's list that it stands at, and the values that it hands over.
   asked: u64
   step: u32
@@ -847,6 +850,9 @@ positional fn reads(r: &Run, at: u64, row: &Row, to: &[u128]) -> bool {
 positional fn writes(r: &Run, at: u64, row: &Row, lanes: [u128]) -> bool {
   let each = row.each
   let to = r.bytes(at, length(lanes) * each) else { return false }
+  if length(r.times) != 0 {
+    if let some = &r.times[wrap(at - r.base)..][0..length(lanes) * each] { for k in 0..length(some) { some[k] = r.time } }
+  }
   for k in 0..length(lanes) {
     let part = &to[k * each..] else { return false }
     let bits = lanes[k]
