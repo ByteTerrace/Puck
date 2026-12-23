@@ -1256,6 +1256,7 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   let is_given = c.kind(c.part(node, 2)) == .Block
   let found = if is_given or is_match then Matches.given(&c)
       else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
+  if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, c.part(node, 1)) return }
   if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
     if found.gives != .parts { TellTypes.parts(&c, node, found) } else { c.stop(.values_of_several_parts, node) }
   }
@@ -1533,6 +1534,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
   if Expressions.is_type(c.kind(first)) and first != last { own.type = Expressions.said(&c, first) }
   let from = c.checks.count
   var found = Expressions.asked_for(&c, last, own.type)
+  if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, last) }
   if not c.goes_on() { return own }
   if own.type.type == 0 and c.checks.count == from and Optionals.is_one(&c, found.type) {
     let opened = Optionals.opened(&c, found)
@@ -1641,6 +1643,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if not c.goes_on() { return }
   if own.there.gives == .place { c.draft.lower(first_step, own.there.value) }
   if c.checks.count == from {
+    if found.gives == .nothing { let _ = TellTypes.no_value(&c, value) return }
     if not c.asked and not c.turn.is_tried { let _ = TellTypes.sure(&c, of, value, true) }
     unused(&c, node)
     if not c.goes_on() { return }
@@ -3265,8 +3268,9 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
       if not c.goes_on() { return Rest() }
     }
   }
-  let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   Expressions.reads_each(&c, node, over)
+  if not c.goes_on() { return Rest() }
+  let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   if not c.goes_on() { return Rest() }
   // A place that takes no code of its own is worked out again in each turn.
   let is_again = all.length.gives == .number and not all.is_kept

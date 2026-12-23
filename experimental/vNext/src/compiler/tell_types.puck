@@ -76,6 +76,7 @@ export positional fn name(c: &Checking.Checking, type: u32) -> [u8] {
 }
 
 positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
+  if found.gives == .nothing { return "nothing" }
   if found.gives == .whole { return "integer" }
   if found.gives == .fraction { return "fraction" }
   return if found.type == 0 and found.kind != .none then found.kind.name() else name(&c, found.type)
@@ -83,6 +84,7 @@ positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
 
 /// What a scalar, vector, enum or view has been asked to fit.
 export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.Found, to: u32) -> Checking.Found {
+  if found.gives == .nothing { return no_value(&c, node) }
   let is = c.row(found.type).is
   let dest = c.row(to).is
   if c.telling and (is.form == .special or dest.form == .special) {
@@ -503,6 +505,15 @@ export positional fn maybe_place(c: &Checking.Checking, node: u32) {
     .T011,
     "An optional result cannot hold an array\nhelp: Return an index or a view instead.\nplaceholder: u32?",
   )
+}
+
+export positional fn returned_in_place(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T011, "This struct stays in memory and cannot be returned by value\nhelp: Pass its destination to the function.")
+}
+
+export positional fn built_in_place(c: &Checking.Checking, node: u32) {
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(.T011, at.start, at.end, "This struct needs a place to be built in\nhelp: Assign it directly to its destination.", "", "")
 }
 
 export positional fn other_record(c: &Checking.Checking, node: u32, type: u32, made: u32) {
@@ -1330,6 +1341,14 @@ export positional fn no_operation(c: &Checking.Checking, node: u32) -> Checking.
 
 export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(&c, node, .T022, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0")
+}
+
+export positional fn missing_operand(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T001, "A call that gives nothing cannot supply this operand\nhelp: Use a call that returns a value.")
+}
+
+export positional fn fixed_integer(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T001, "A fixed-point number needs rounding before it can be an integer\nhelp: Use `round` or `floor`.")
 }
 
 export positional fn missing(c: &Checking.Checking, node: u32) -> Checking.Found {

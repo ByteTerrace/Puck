@@ -360,6 +360,7 @@ export struct Constant {
   is_worked: bool = false  /// Whether [found] is known.
   is_begun: bool = false
   circle: Circle = .none
+  asked_at: u32 = 0        /// The read in the function that needed this constant while computing it.
 }
 
 /// Whether a function that runs for a constant asks for the same constant. [Workings] meets functions by the words of

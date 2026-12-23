@@ -1078,6 +1078,17 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind != .Block and kind != .Where {
       own.params.count = sat(c.params.count - own.params.at)
       if not Clauses.ended(&c, &own, part) { own.gives = Expressions.given(&c, part) }
+      let result = c.row(own.gives.type)
+      if c.goes_on() and result.is.form == .record and result.traits & .in_place != .none {
+        TellTypes.returned_in_place(&c, part)
+        // No storage can be allocated for this result. A constructor returned directly also lacks a destination.
+        let block = c.child(own.node, .Block)
+        for k in block..max(block, c.tree.node(block).next) {
+          if c.kind(k) != .Return or c.count(k) == 0 { continue }
+          let value = Expressions.ungrouped(&c, c.first(k))
+          if Expressions.initial_type(&c, value) != 0 { TellTypes.built_in_place(&c, value) }
+        }
+      }
       Records.shades(&c, at, own.gives.type)
       if own.is_exported { Structs.shown(&c, own.gives.type, part) }
       // The state can change while somebody else has the view.

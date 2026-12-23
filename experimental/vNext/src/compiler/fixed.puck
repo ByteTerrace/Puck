@@ -1076,6 +1076,8 @@ export positional fn converted(
     range = Bounds.between(sat(x.low * (1i256 << 46)), sat(x.high * (1i256 << 46)))
   } else if a.kind == .fixed64 and kind == .fixed32 {
     range = x.saturate(full)
+  } else if a.kind.is_fixed() and kind.is_integer() {
+    return TellTypes.fixed_integer(&c, node)
   } else if a.kind != .fixed32 or kind != .fixed64 {
     c.stop(.conversion_that_there_is, node)
   }

@@ -370,6 +370,13 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       let is_view = if c.function == nowhere then is_asked and Tables.is_text(&c, table) else is_asked or want.type == 0
       return if is_view then Tables.shown(&c, table) else TellTypes.table_value(&c, node)
     }
+    if let own = &c.constants.items[what.at] {
+      if own.is_begun {
+        TellDeclared.cyclic_constant(&c, what.at, node)
+        return Checking.Found()
+      }
+      if own.circle == .waits and c.function != nowhere { own.asked_at = node }
+    }
     return kept_as(&c, constant(&c, what.at), after)
   }
   if Heirs.is_state(&c, node) { return TellEarlier.alone(&c, node) }
@@ -556,6 +563,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   if it.circle == .waits { if let row = &c.constants.items[at] { row.circle = .asked } }
   if it.is_begun or it.circle == .closed {
     TellDeclared.cyclic_constant(&c, at, value)
+    if it.circle == .closed and it.asked_at != 0 and c.telling {
+      TellDeclared.cyclic_read(&c, it.asked_at, it.name)
+    }
     return Checking.Found()
   }
   if let row = &c.constants.items[at] { row.is_begun = true }
@@ -1229,7 +1239,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       if own.gives == .fraction and kind == .none and Shading.stage(&c) != .none { kind = .float32 }
       // A later lane can supply the type of an exact fraction. Fit it below, after seeing every lane.
       if own.gives == .parts or own.gives == .place { return TellTypes.tuple_part(&c, node, own.type) }
-      if own.gives == .nothing { return TellTypes.no_value(&c, part) }
+      if own.gives == .nothing { return TellTypes.missing_operand(&c, part) }
       if not has_type and (kind == .none or (kind.is_integer() and own.kind.is_fixed())) { kind = own.kind }
     }
   }
@@ -1357,6 +1367,17 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   let from = c.draft.here()
   let asked = if is_turned then want else facing(&c, want, want, left, right)
   let one = expression(&c, if is_turned then right else left, asked)
+  if c.telling and c.why == .fault and c.in_constant() and not is_turned {
+    // The type of the first side is lost, but the other can have a fault of its own.
+    let before = c.told.before
+    let where_was = c.where
+    c.why = .none
+    let _ = expression(&c, right, want)
+    c.told.before = before
+    c.where = where_was
+    c.why = .fault
+    return Checking.Found()
+  }
   if one.gives == .parts and c.row(one.type).is.form == .view {
     let a = stack(Alike.Side)
     let b = stack(Alike.Side)
@@ -3111,7 +3132,7 @@ positional fn conversion(
   node: u32,
 ) -> Checking.Found {
   let type = c.plain(kind)
-  if kind.is_fixed() and mode == .saturate { return never(&c, .wrap_or_sat_of_whole_numbers, node) }
+  if kind.is_fixed() and mode == .saturate { return TellTypes.cut(&c, node) }
   if kind == .ptr {
     let from = strict(&c, inner, Checking.Want())
     if Numbers.is_bare(from) { return never(&c, .number_of_the_type_u64, node) }
@@ -3133,6 +3154,7 @@ positional fn conversion(
   let is_typed = c.kind(simple) == .Conditional or (kind == .u256 and c.kind(simple) == .Number)
   let own = if is_typed then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
   let found = if_there(&c, expression(&c, inner, own))
+  if c.goes_on() and found.gives == .nothing { return TellTypes.missing_operand(&c, inner) }
   if Lanes.is_one(&c, found) { return Lanewise.converted(&c, found, kind, mode, node) }
   let a = if found.gives == .parts then Enums.number(&c, found, node) else found
   return if Numbers.is_bare(a) then rounded(Numbers.settled(&c, a, kind, node))
@@ -3595,7 +3617,7 @@ positional fn low_of(
     let number = Enums.number(&c, strict(&c, node, Checking.Want(several = true)), at)
     return if place == .none then number else cut(&c, number, place)
   }
-  if not own.kind.is_integer() { return never(&c, .wrap_or_sat_of_whole_numbers, at) }
+  if not own.kind.is_integer() { return TellTypes.cut(&c, at) }
   if place == .none or place == own.kind { return low(&c, node, own.kind) }
   if own.kind.bytes() < place.bytes() { return low(&c, node, place) }
   return cut(&c, low(&c, node, own.kind), place)
