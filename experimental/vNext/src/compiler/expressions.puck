@@ -150,7 +150,6 @@ const later: [Later] = [
   Later(kind = .Pass, what = .shaders),
   Later(kind = .Where, what = .where_clauses),
   Later(kind = .Fact, what = .where_clauses),
-  Later(kind = .Retired, what = .members_with_earlier_names),
   Later(kind = .Input, what = .worlds),
   Later(kind = .Script, what = .worlds),
   Later(kind = .Random, what = .worlds),

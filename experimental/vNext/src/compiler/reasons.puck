@@ -150,7 +150,6 @@ export enum Reason: u16 {
   members_of_constants = 97
   members_of_other_values = 98
   members_that_begin_with_a_text = 99
-  members_with_earlier_names = 100
   module_that_reaches_the_system = 283
   module_that_shows_its_code = 304
   module_with_a_state = 296
@@ -290,7 +289,6 @@ export enum Reason: u16 {
   variant_that_holds_a_value = 209
   variant_that_no_other_arm_names = 210
   variant_without_its_enum = 211
-  variants_with_earlier_names = 212
   vectors = 213
   vectors_in_an_enum = 214
   vectors_with_limits = 215
@@ -482,7 +480,6 @@ const rows: [Row] = [
   (.members_of_constants, "members of constants", false),
   (.members_of_other_values, "members of other values", false),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
-  (.members_with_earlier_names, "members with earlier names", false),
   (.module_that_reaches_the_system, "not proved: a module that reaches the system", true),
   (.module_that_shows_its_code, "not proved: a module that shows others its code", true),
   (.module_with_a_state, "not proved: a module that shows its state, or a function that takes it", true),
@@ -622,7 +619,6 @@ const rows: [Row] = [
   (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),
   (.variant_that_no_other_arm_names, "not proved: a variant that no other arm names", true),
   (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
-  (.variants_with_earlier_names, "variants with earlier names", false),
   (.vectors, "vectors", false),
   (.vectors_in_an_enum, "vectors in an enum", false),
   (.vectors_with_limits, "vectors with limits", false),

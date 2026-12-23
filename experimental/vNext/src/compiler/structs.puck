@@ -7,6 +7,7 @@ import Clauses
 import Edited
 import Expressions
 import Families
+import Lineages
 import Lists
 import Opens
 import Pir
@@ -99,11 +100,16 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let given = Opens.listed(&c, Pir.rows(of = c.opens.items, span = opens) else [])
   c.opens.count = min(c.opens.count, from)
   var says: u32 = 0
-  for node in own.node..max(own.node, c.tree.node(own.node).next) { if c.kind(node) == .Fact { wrap(says += 1) } }
-  let others = wrap(wrap(opens.count + says) + (if own.lanes == 0 then 0 else 1))
+  var gone: u32 = 0
+  for node in own.node..max(own.node, c.tree.node(own.node).next) {
+    if c.kind(node) == .Fact { wrap(says += 1) }
+    if c.kind(node) == .Retired { wrap(gone += 1) }
+  }
+  let others = wrap(wrap(opens.count + says) + wrap(gone + (if own.lanes == 0 then 0 else 1)))
   let parts: &[Types.Part] = c.kept.zeros(sat(c.count(own.node) - others))
   var part = c.first(own.node)
   for k in 0..length(parts) {
+    while c.kind(part) == .Retired bound nowhere { part = c.after(own.node, part) }
     let kind = c.kind(part)
     if kind != .Member and kind != .Field { c.stop(Expressions.not_yet(kind), part) }
     if not c.goes_on() { return }
@@ -112,6 +118,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     part = c.after(own.node, part)
   }
   c.forget(meanings)
+  let retired = Lineages.retired(&c, own.node, if is_state then .Field else .Member)
   for open in Opens.list(&c, given) {
     if not any(for one in parts { Opens.has(&c, one.type, open) }) {
       c.stop(.member_of_the_open_type, own.node)
@@ -129,6 +136,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     name = c.run(c.names.text(own.name)),
     home = c.run(""),
     parts = types.enter_parts(parts),
+    retired = retired,
     given = if opens.count == 0 then 0 else given,
     facts = facts,
   ))
@@ -144,19 +152,27 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
 positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let type = Expressions.said(&c, c.part(node, 0))
   let name = c.run(c.word(node, 0))
-  if c.child(node, .Lineage) != nowhere { c.stop(.members_with_earlier_names, node) }
-  if c.count(node) < 2 or not c.goes_on() { return Types.Part(name = name, type = type.type) }
+  var own = Types.Part(name = name, type = type.type, was = Lineages.earlier(&c, node, false))
+  let value = begun(&c, node)
+  if value == nowhere or not c.goes_on() { return own }
   if c.row(type.type).is.form == .array {
-    return Types.Part(name = name, type = type.type, start = listed(&c, c.part(node, 1), c.row(type.type).is))
+    own.start = listed(&c, value, c.row(type.type).is)
+    return own
   }
-  let found = Expressions.fitted(&c, c.part(node, 1), type)
+  let found = Expressions.fitted(&c, value, type)
   // An interface has no place for the bytes of a text here.
   if any(for nth in 0..Records.count(found) { Records.leaf(&c, found, nth).digits != 0 }) {
     c.stop(.members_that_begin_with_a_text, node)
   }
-  let start = Records.constant(&c, found)
-  if start == 0 { c.stop(.worked_out_constants, node) }
-  return Types.Part(name = name, type = type.type, start = start)
+  own.start = Records.constant(&c, found)
+  if own.start == 0 { c.stop(.worked_out_constants, node) }
+  return own
+}
+
+// As what the member [node] begins, or [Pir.nowhere].
+positional fn begun(c: &Checking.Checking, node: u32) -> u32 {
+  let value = c.after(node, c.first(node))
+  return if value != nowhere and c.kind(value) == .Lineage then nowhere else value
 }
 
 // Whether [node] is only a `0`.
@@ -194,9 +210,8 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
     c.stop(.field_that_every_machine_has_alike, node)
   }
   if row.bytes == Types.too_large { c.stop(.type_whose_size_is_known, node) }
-  if c.child(node, .Lineage) != nowhere { c.stop(.members_with_earlier_names, node) }
   if not c.goes_on() { return Types.Part() }
-  let is_said = c.count(node) > 1
+  let is_said = begun(&c, node) != nowhere
   if row.traits & .in_place == .none {
     if not is_said and row.traits & .begins == .none { c.stop(.value_that_a_field_begins_with, node) }
     var own = member(&c, node)
@@ -218,7 +233,7 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   let is_known = if is_enum then c.is_raw and can_start
       else not is_unsaid(&c, type) and (can_start or row.is.form != .array)
   if not is_known { c.stop(.value_that_a_field_begins_with, node) }
-  return Types.Part(name = c.run(c.word(node, 0)), type = type)
+  return Types.Part(name = c.run(c.word(node, 0)), type = type, was = Lineages.earlier(&c, node, false))
 }
 
 // What the elements of [type] are that are no arrays, or [type] itself.
