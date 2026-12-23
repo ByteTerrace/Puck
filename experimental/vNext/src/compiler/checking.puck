@@ -1428,6 +1428,7 @@ export positional fn lying(c: &Checking, what: Meaning) -> u32 {
   }
   if what.means != .input or not c.plays { return 0 }
   let one = c.inputs.get(what.at) else Input()
+  if one.is_number and one.is_given and not c.unfold_given { return 0 }
   return if one.shows == 0 then one.type else 0
 }
 
