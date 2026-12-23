@@ -199,4 +199,4 @@ before incrementing 2³² − 1. Receiver scripts partition the index by struct
 number `k`, giving `j = 65536 k + count`. Count 65535 faults. This permits
 65,536 receivers with independent per-tick draws. Timeless draws remain indexed.
 
-See [reference tables](vectors/README.md) and [Philox](../bootstrap/Formats/Draws.cs).
+See [Philox](../bootstrap/Formats/Draws.cs).
