@@ -2941,7 +2941,9 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
   let inner = ungrouped(&c, first)
   if c.kind(inner) == .Binary {
     let op = find(c.own(inner))
-    if op != .add and op != .subtract and op != .multiply { return never(&c, .sat_of_other_values, node) }
+    if op != .add and op != .subtract and op != .multiply {
+      return if op == .divide then TellTypes.cut(&c, node) else never(&c, .sat_of_other_values, node)
+    }
     let own = Checking.Want(type = want.type, kind = want.kind)
     var one = expression(&c, c.part(inner, 0), own)
     let two = expression(&c, c.part(inner, 1), beside(&c, own, one))
@@ -3180,7 +3182,9 @@ positional fn low_of(
   if Lanes.opened(&c, own).kind.is_fixed() {
     let fixed = cutting(&c, node, Checking.Want(type = want.type, kind = want.kind, several = true))
     let one = Lanes.opened(&c, fixed)
-    if one.kind != .unit64 or place != .none { return never(&c, .wrap_or_sat_of_whole_numbers, at) }
+    if one.kind != .unit64 or place != .none {
+      return if place == .none then TellTypes.cut(&c, at) else never(&c, .wrap_or_sat_of_whole_numbers, at)
+    }
     return Lanes.closed(&c, Fixed.wrapped(&c, one, node))
   }
   if Lanes.is_one(&c, own) {

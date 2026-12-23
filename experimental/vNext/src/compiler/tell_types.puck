@@ -970,7 +970,24 @@ export positional fn four(c: &Checking.Checking, node: u32, product: bool) {
   }
 }
 
+positional fn has_error(c: &Checking.Checking, node: u32) -> bool {
+  let at = Telling.span(&c.tree, node)
+  return any(for error in c.told.book.mistakes.used() { error.start >= at.start and error.start < at.end })
+}
+
 export positional fn unused(c: &Checking.Checking, node: u32, found: Checking.Found) {
+  // Recovery may lose the destination of a match after an earlier arm failed. Its other arms still give values.
+  if c.telling and c.kind(node) == .Value {
+    let arm = enclosing(&c, enclosing(&c, node))
+    if c.kind(arm) == .Arm or c.kind(arm) == .Otherwise {
+      let choice = enclosing(&c, arm)
+      let parent = c.kind(enclosing(&c, choice))
+      if (parent == .Let or parent == .Var or parent == .Assign or parent == .Return) and has_error(&c, choice) {
+        let _ = c.fault(node)
+        return
+      }
+    }
+  }
   let value = c.first(node)
   if c.row(found.type).is.form == .maybe {
     let _ = missing(&c, value)
@@ -1520,17 +1537,18 @@ export positional fn lane_count(c: &Checking.Checking, node: u32, type: u32, cou
 
 export positional fn parts(c: &Checking.Checking, node: u32, value: Checking.Found) {
   if not start(&c, node) { return }
-  let at = Telling.span(&c.tree, c.part(node, 1))
-  let b = &c.told.book
-  b.tell(
+  // A failed arm can leave a single lane behind. It says nothing about the shape of the result.
+  if has_error(&c, c.part(node, 1)) { return }
+  let names = c.first(node)
+  let at = Telling.span(&c.tree, names)
+  c.told.book.tell(
     .T004,
     at.start,
     at.end,
-    "`{a}` cannot be split into several values\nhelp: Use one name, or give one value per name.",
+    "`{a}` cannot be split into several values\nhelp: Use one name, or give one value per name.\nplaceholder: {b}",
     actual(&c, value),
-    "",
+    c.word(names, 1),
   )
-  b.more(at.start, at.end, "\nplaceholder: {a}x2(0)")
 }
 
 export positional fn fixed32_op(c: &Checking.Checking, node: u32) {
@@ -1680,4 +1698,45 @@ export positional fn return_bound(c: &Checking.Checking, node: u32, bound_node: 
     "",
   )
   b.more(range.start, range.end, "\nplaceholder: {a}")
+}
+
+export positional fn unsigned_abs(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.kind(node) != .Invoke or c.built_in(node).does != .absolute {
+    c.stop(.signed_number, node)
+    return Checking.Found()
+  }
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T019,
+    at.start,
+    at.end,
+    "An unsigned number is already nonnegative\nhelp: Leave out `abs`.\nsuggestion: ({a})",
+    source(&c, c.first(c.first(c.part(node, 1)))),
+    "",
+  )
+  return Checking.Found()
+}
+
+/// The argument of `sat` can be an assignment such as `x += y`. Its edit must still be a statement.
+export positional fn cut(c: &Checking.Checking, node: u32) -> Checking.Found {
+  var call = node
+  while call != Pir.nowhere and c.kind(call) != .Invoke bound Views.most { call = enclosing(&c, call) }
+  if call == Pir.nowhere or (c.built_in(call).does != .sat and c.built_in(call).does != .wrap) {
+    c.stop(.wrap_or_sat_of_whole_numbers, node)
+    return Checking.Found()
+  }
+  if not start(&c, call) { return Checking.Found() }
+  let argument = c.first(c.part(call, 1))
+  let inner = c.first(argument)
+  let at = Telling.span(&c.tree, call)
+  let b = &c.told.book
+  let words = if c.built_in(call).does == .wrap
+      then "`wrap` needs integers or `unit64`\nhelp: Remove `wrap` or convert the operands."
+      else if c.kind(inner) == .Binary and c.own(inner) == "/"
+      then "Division cannot saturate\nhelp: Remove `sat` from this division."
+      else "`sat` needs integer arithmetic\nhelp: Use `clamp` for fixed-point bounds."
+  b.tell(.T019, at.start, at.end, words, source(&c, inner), "")
+  b.more(at.start, at.end, if c.tree.adds(argument) then "\nplaceholder: {a}" else "\nplaceholder: ({a})")
+  return Checking.Found()
 }
