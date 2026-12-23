@@ -129,7 +129,8 @@ export struct Session {
   made: Edited.Written
   merge: Merged.Merge
   running: Lists.List(Running)
-  makes: bool                           /// Whether code is to be made, so that a `migrate` without a state before it is left out.
+  /// Whether code is to be made, so that a `migrate` without a state before it is left out.
+  makes: bool
   extra: Lists.List(u64)                // The arenas of modules that were checked with numbers of a world.
   trial: Edited.Room                    /// What the blocks of a module work in while they are tried.
 }
@@ -205,13 +206,7 @@ positional fn tell(s: &Session, source: u32, mistakes: [Said.Mistake], edits: [S
 }
 
 /// Adds [mistakes] of the source [source] to the messages.
-export positional fn tell_more(
-  s: &Session,
-  source: u32,
-  mistakes: [Said.Mistake],
-  edits: [Said.Edit],
-  words: [u8],
-) {
+export positional fn tell_more(s: &Session, source: u32, mistakes: [Said.Mistake], edits: [Said.Edit], words: [u8]) {
   tell(&s, source, mistakes, edits, words)
 }
 
@@ -843,7 +838,15 @@ positional fn tell_open(s: &Session, at: u32) -> bool {
   let tree = &file_at(one.file)[0].tree
   let token = tree.own_token_of(id = one_module(&tree), kind = .Name, nth = 1) else { return false }
   let place = tree.tokens.token(token)
-  s.say(source = one.source, code = .T040, start = place.start, end = place.end, text = unshared, first = name, second = why)
+  s.say(
+    source = one.source,
+    code = .T040,
+    start = place.start,
+    end = place.end,
+    text = unshared,
+    first = name,
+    second = why,
+  )
   return true
 }
 
@@ -926,7 +929,8 @@ positional fn find_before(s: &Session, at: u32) {
         let lineage = child(&own, id, .Lineage)
         let blocks = before.plan.blocks
         for b in blocks {
-          let is_old = lineage != nowhere and any(for nth in 0..64 { b.key != "" and named(&own, lineage, nth) == b.key })
+          let is_old = lineage != nowhere
+              and any(for nth in 0..64 { b.key != "" and named(&own, lineage, nth) == b.key })
           if b.key != key and not is_old { continue }
           let mark = stack(Lists.List(u8))
           s.room.push_all(&mark, "puck.migrated.v1\0")
@@ -941,7 +945,9 @@ positional fn find_before(s: &Session, at: u32) {
             is_done = true
             continue
           }
-          let text = Views.find_index(items = before.layouts, predicate = (it) { it.name == b.layout }) else { continue }
+          let text = Views.find_index(items = before.layouts, predicate = (it) { it.name == b.layout }) else {
+            continue
+          }
           let own_text = (before.layouts[text]).text
           if layout != "" and layout != own_text {
             let place = tree.node(block)
@@ -1451,7 +1457,8 @@ export positional fn let_go(again: Again) {
 }
 
 /// Puts [own], the code of the module at [at], and that of all that it calls into [Session.merge], and closes what they
-/// leave open. With [tests] only their blocks stay, and with a name in [only] that function. Returns how many functions there are.
+/// leave open. With [tests] only their blocks stay, and with a name in [only] that function. Returns how many functions
+/// there are.
 export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool, only: [u8]) -> u32 {
   let g = &s.merge
   Merged.clear(&g)

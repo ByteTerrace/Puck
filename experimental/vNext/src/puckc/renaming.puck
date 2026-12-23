@@ -668,6 +668,6 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
 
 positional fn is_named(w: &Refactors.Work, line: [u8], one: Wish) -> bool {
   if one.name.member != "" or one.start != nowhere { return false }
-  if one.name.of == "" { return Refactors.says(line, one.was, "") or Refactors.says(line, file_of(&w, one.was), "") }
+  if one.name.of == "" { return Refactors.says(line, one.was, "`[") or Refactors.says(line, file_of(&w, one.was), "") }
   return Refactors.says(line, text_of(&w, one.name), "") or Refactors.says(line, one.was, "`")
 }
