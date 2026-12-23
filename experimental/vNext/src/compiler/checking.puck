@@ -708,6 +708,8 @@ export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
   kept: Edited.Room
+  witness: bool                  /// Whether to report the claims on which the steps of a function rely.
+  evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
   tree: Grammar.Tree
   types: &[Types.Table]
   names: Names.Names

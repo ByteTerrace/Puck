@@ -107,6 +107,7 @@ import Versions
 import Texts
 import Types
 import Wides
+import Witnesses
 import Workings
 
 const nowhere: u32 = Pir.nowhere
@@ -629,7 +630,13 @@ positional fn settled(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [
   let own = c.constants.get(at) else { return }
   if c.meaning(own.name).means != .constant { return }
   constant(&c, at)
-  if not c.goes_on() and not c.is_unproved() { work_out(&c, at, &w, lent, &to) }
+  if not c.goes_on() and not c.is_unproved() {
+    // These temporary functions run in the checker itself, without a witness.
+    let witness = c.witness
+    c.witness = false
+    work_out(&c, at, &w, lent, &to)
+    c.witness = witness
+  }
   if c.why == .fault {
     let first = c.retell()
     constant(&c, at)
@@ -1016,6 +1023,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.code.set_params(0, params)
   Escapes.note(&c)
   Repeats.check(&c)
+  if c.witness and c.goes_on() { Witnesses.write(&c) }
   Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
