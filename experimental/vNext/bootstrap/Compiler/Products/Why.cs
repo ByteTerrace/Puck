@@ -5,6 +5,23 @@ namespace Puck.Compiler;
 
 /// <summary>Answers questions about the state after a tick by replaying the checked source.</summary>
 internal static partial class Why {
+    internal static (Module Pir, Dictionary<string, Front.ScriptWait> Waits) ExplainedOf(Compiled made, ModuleProduct product) {
+        var symbol = product.Symbol!;
+        if (!Both.Mixes || product.Given is not null || product.Source is not { } source)
+            return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
+        using var only = Both.Only(source, product.Name);
+        ModuleInterface[] others = [.. made.Modules.Values.Where(o => o.Name != product.Name).Select(o => o.Interface)];
+        var res = Front.CheckedAll(only, others, names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: false, interfaces: made.Interfaces.Values, explained: true, waits: true);
+        if (res.Why is not null || res.Stops.Length > 0)
+            return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
+        var pir = Both.Marked(Pir.Parser.Parse(res.Pir), res.Marks);
+        Verifier.Verify(pir);
+        return (pir, res.Waits.ToDictionary(w => w.Name, StringComparer.Ordinal));
+    }
+
+    static Dictionary<string, Dictionary<string, Front.ScriptWait>> WaitsMap(Compiled made) =>
+        made.Modules.Values.Where(m => m.Symbol is not null).ToDictionary(m => m.Name, m => ExplainedOf(made, m).Waits, StringComparer.Ordinal);
+
     static Compiled Compile(string path) {
         var files = Files.Find([path]);
         var root = Files.Root(files);
@@ -42,7 +59,8 @@ internal static partial class Why {
         var made = Compile(path);
         var recording = tape is null ? null : Recording.Decode(File.ReadAllBytes(tape));
         var world = Choose(made, family ?? recording?.Of.Family);
-        var place = Find(world, field);
+        var waits = WaitsMap(made);
+        var place = Find(made, world, field, waits);
         if (recording != null && seed != null) throw new IOException("The recording supplies the world identity. Omit --seed.");
         string root = "";
         var saved = seed == null && recording == null ? Save(made, world, output, tick, out root) : null;
@@ -76,8 +94,8 @@ internal static partial class Why {
                 say($"{field} = {script.Value(replay.Memory, at, when)} after tick {when} (script state here {since})");
                 if (script.Wait(replay.Memory, at) is { } wait) {
                     var due = script.Due(replay.Memory, at);
-                    var until = wait.Has("until");
-                    say($"  {ScriptPlace.SiteOf(wait, script.Script.Name)}  {(until ? "first check" : "due")} at tick {due}");
+                    var until = ScriptPlace.IsUntil(script.Source, wait);
+                    say($"  {ScriptPlace.SiteOf(script.Source, wait, script.Script.Name)}  {(until ? "first check" : "due")} at tick {due}");
                     // An unsuccessful test leaves the deadline and tag untouched. Trace
                     // this tick's decision instead of inferring it from end-of-tick state.
                     if (until && when >= due && when > time && when > (saved?.Tick ?? 0)) {
@@ -110,7 +128,7 @@ internal static partial class Why {
         var edited = isSeed ? made : Compile(against);
         var other = Choose(edited, world.World);
         if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
-        var target = Find(other, field);
+        var target = Find(edited, other, field, isSeed ? waits : WaitsMap(edited));
         if ((target.Type != place.Type && place.Script?.Member is not (".ticks_left" or ".running")) || target.Script?.Member != place.Script?.Member ||
             (place.Pool?.Counted == true) != (target.Pool?.Counted == true))
             throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
@@ -186,7 +204,7 @@ internal static partial class Why {
 
     const string Lanes = "xyzw";
 
-    static Location Find(WorldProduct world, string field) {
+    static Location Find(Compiled made, WorldProduct world, string field, Dictionary<string, Dictionary<string, Front.ScriptWait>> waits) {
         var dot = field.IndexOf('.');
         if (dot <= 0) throw new IOException("Give a field as `instance.field`.");
         var block = world.Plan.Blocks.FirstOrDefault(b => b.Key == field[..dot])
@@ -233,8 +251,8 @@ internal static partial class Why {
             } else if (type is StructType s && Enumerable.Range(0, s.Fields.Count).FirstOrDefault(i => s.Fields[i].Name == name, -1) is >= 0 and var j) {
                 offset += Measure.Struct(s, LayoutRule.State).Offsets[j];
                 type = s.Fields[j].Type;
-                if (type is StructType record && field[at..] is "" or ".running" or ".ticks_left" && ScriptPlace.Named(world, block, name, record) is { } script)
-                    return new(offset, type) { Script = ScriptPlace.Of(script) with { Member = field[at..] } };
+                if (type is StructType record && field[at..] is "" or ".running" or ".ticks_left" && ScriptPlace.Named(made, world, block, name, record, waits) is { } script)
+                    return new(offset, type) { Script = ScriptPlace.Of(script, world.Made[block.Key].Source!, record) with { Member = field[at..] } };
             } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key)?.Symbol?.Passes
                 .FirstOrDefault(p => p.Name == name) is { Kernel: { } kernel } pass) {
                 var source = kernel.Syntax.Tree.Source;
@@ -258,7 +276,7 @@ internal static partial class Why {
     }
 
     /// <param name="wide">The type of the number of several words that lies there, and how many of its bytes come before.</param>
-    static string Name(WorldProduct world, int offset, bool scalar, out bool kept, out (Kind Kind, int Past)? wide) {
+    static string Name(Compiled made, WorldProduct world, int offset, bool scalar, Dictionary<string, Dictionary<string, Front.ScriptWait>> waits, out bool kept, out (Kind Kind, int Past)? wide) {
         (kept, wide) = (false, null);
         foreach (var b in world.Plan.Blocks) {
             if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
@@ -273,7 +291,7 @@ internal static partial class Why {
                     name += "." + s.Fields[j].Name;
                     offset -= offsets[j];
                     type = s.Fields[j].Type;
-                    if (type is StructType record && ScriptPlace.Named(world, b, s.Fields[j].Name, record) is not null &&
+                    if (type is StructType record && ScriptPlace.Named(made, world, b, s.Fields[j].Name, record, waits) is not null &&
                         offset >= Measure.Struct(record, LayoutRule.State).Offsets[1]) {
                         kept = true;
                         return name;
@@ -325,6 +343,7 @@ internal static partial class Why {
         readonly CallRecords.Playback play;
         readonly Dictionary<CallRecords.Runs, (Pir.Interpreter By, Module Code)> linked = [];
         readonly Dictionary<Function, Origin> origins = new(ReferenceEqualityComparer.Instance);
+        readonly Dictionary<string, Dictionary<string, Front.ScriptWait>> scriptWaits = new(StringComparer.Ordinal);
 
         // Closing T can turn one source leaf into a whole record. Closing behaviour then
         // appends captures. Keep both the original numbering and the end of the real results.
@@ -355,11 +374,14 @@ internal static partial class Why {
             Last = new ulong[world.Plan.ArenaSize];
             var capacity = Math.Max(1, CheckpointBytes / Math.Max(1, Last.LongLength * (1 + sizeof(ulong))));
             interval = 1 + (until - 1) / (ulong)capacity;
-            var bodies = new Dictionary<ModuleProduct, Module>(ReferenceEqualityComparer.Instance);
+            var bodies = new Dictionary<ModuleProduct, (Module Pir, Dictionary<string, Front.ScriptWait> Waits)>(ReferenceEqualityComparer.Instance);
             Module Body(ModuleProduct product) {
-                if (!bodies.TryGetValue(product, out var body))
-                    bodies.Add(product, body = Lowering.Explained(product.Symbol!, product.Given));
-                return body;
+                if (!bodies.TryGetValue(product, out var body)) {
+                    body = ExplainedOf(made, product);
+                    bodies.Add(product, body);
+                    scriptWaits[product.Name] = body.Waits;
+                }
+                return body.Pir;
             }
             play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
                 var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: Track);
@@ -439,7 +461,7 @@ internal static partial class Why {
             var start = points.Last(p => p.Tick < tick);
             Restart(start);
             while (now + 1 < tick) Advance();
-            slice = new Slice(made, world, Last, tick, startTick, removed, origins);
+            slice = new Slice(made, world, Last, tick, startTick, removed, origins, scriptWaits);
             Advance();
             foreach (var (run, _) in linked.Values) run.Observe = null;
             var result = slice;

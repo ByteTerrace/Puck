@@ -69,7 +69,7 @@ internal static partial class Why {
         static string Said(Source source, int at) => source.Position(at).Line is var line ? $"{Path.GetFileName(source.Path)}:{line}  {source.Line(line).Trim().TrimEnd('{', ' ')}" : "";
         if (InImage().Match(cause) is { Success: true, Groups: var g }) return LineAt(made, g[2].Value, int.Parse(g[1].Value, System.Globalization.CultureInfo.InvariantCulture)) is var (code, statement) ? Said(code, statement) : null;
         if (InProgram().Match(cause) is not { Success: true, Value: var name } || !made.Modules.TryGetValue(name.Split('.')[0], out var m) || m is not { Symbol: { } symbol, Source: { } source }) return null;
-        var pir = Lowering.Explained(symbol, m.Given);
+        var (pir, _) = ExplainedOf(made, m);
         var text = pir.Tables.FirstOrDefault(t => string.Concat(t.Values.Select(v => (char)(byte)v)) == $"{name.TrimEnd()}\0")?.Name;
         static IEnumerable<Instr> All(Seq<Instr> body) => body.SelectMany(i => i.Regions.SelectMany(r => All(r.Body)).Prepend(i));
         foreach (var f in pir.Functions) {
@@ -133,7 +133,7 @@ internal static partial class Why {
         public Failure? FailedAt(ulong tick) {
             PlayTo(tick - 1);
             points.Add(new(now, Memory[..Last.Length], (ulong[])Last.Clone()));
-            slice = new Slice(made, world, Last, tick, startTick, null, origins);
+            slice = new Slice(made, world, Last, tick, startTick, null, origins, scriptWaits);
             try {
                 Advance();
                 return null;
