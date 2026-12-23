@@ -1132,7 +1132,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       Copies.anew(&c, there, last)
       return
     }
-    if not is_located and Copies.is_each(&c, there, last) {
+    if not is_located and Expressions.is_each(&c, there.type, last) {
       Copies.each(&c, there, last)
       return
     }

@@ -8,7 +8,6 @@ import Bulk
 import Checking
 import Crowds
 import Expressions
-import Leads
 import Operators
 import Peopled
 import Pir
@@ -47,27 +46,14 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let into = Places.address(&c, to).value
   if is_array and found.gives != .nothing { c.stop(.values_in_memory, node) }
-  let from = if is_array then array(&c, row.is, node) else struct_at(&c, to.type, found, node)
+  let from = if is_array then Expressions.array_at(&c, row.is, node)
+      else Expressions.struct_at(&c, to.type, found, node)
   if not c.goes_on() { return }
   let bytes: u32 = row.bytes
   Bulk.copy(&c, into, from, bytes)
   Places.wrote(&c, to)
   if is_peopled { Peopled.replaced(&c, to.type) }
   let _ = c.draft.constant(.u32, 0, c.labels.c)
-}
-
-/// Whether [node] is one value for every element of the array [to], and not another array.
-export positional fn is_each(c: &Checking.Checking, to: Checking.Found, node: u32) -> bool {
-  let row = c.row(to.type)
-  if to.gives != .place or row.is.form != .array or c.row(row.is.of).traits & .in_place != .none { return false }
-  let type = Leads.before(&c, Expressions.ungrouped(&c, node))
-  if Expressions.table(&c, node) != 0 or not c.goes_on() { return false }
-  if type != 0 {
-    let form = c.row(type).is.form
-    return form != .array and form != .view and form != .reference
-  }
-  let kind = c.kind(node)
-  return kind != .Part and kind != .Text and kind != .List and kind != .Invoke
 }
 
 /// Has every element of the array [to] be what [node] gives.
@@ -142,31 +128,11 @@ export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32)
   let seen = Places.seen(&c, to)
   let into = Operators.held(&c, seen.at).value
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
-  let from = array(&c, is, node)
+  let from = Expressions.array_at(&c, is, node)
   if not c.goes_on() { return }
   let all = u32(clamp(bytes, 0, greatest(u32)))
   Bulk.copy(&c, into, from, all)
   // It may show any place.
   Places.forget(&c)
   let _ = c.draft.constant(.u32, 0, c.labels.c)
-}
-
-// The address of the elements that [node] shows, if they are as many as the array [is] has and of its type.
-positional fn array(c: &Checking.Checking, is: Types.Type, node: u32) -> u32 {
-  let from = Expressions.seen(&c, node)
-  if not c.goes_on() { return Pir.nowhere }
-  let long = c.proved(from.length)
-  let is_as_long = long.is_one() and long.low == is.count
-  if from.of != is.of or not is_as_long or from.at.gives != .value { c.stop(.values_in_memory, node) }
-  return from.at.value
-}
-
-// The address of the struct of the type [type] that [node] names, or that was [found].
-positional fn struct_at(c: &Checking.Checking, type: u32, found: Checking.Found, node: u32) -> u32 {
-  let from = if found.gives != .nothing then found else Expressions.located(&c, node)
-  if c.goes_on() and from.gives == .place and from.type != type and Peopled.is_one(&c, type) {
-    c.stop(.value_of_the_type_of_its_place, node)
-  }
-  if c.goes_on() and (from.gives != .place or from.type != type) { c.stop(.values_in_memory, node) }
-  return if c.goes_on() then Places.address(&c, from).value else Pir.nowhere
 }

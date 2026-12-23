@@ -10,6 +10,7 @@
 /// Nobody asked for these writes by name, so nothing is learned from them.
 module Begins
 import Bounds
+import Bulk
 import Checking
 import Pir
 import Places
@@ -54,6 +55,35 @@ export positional fn with_members(
   }
 }
 
+/// Has zeroed memory of [type], which lies [past] bytes behind the address [at], be what [value] says, as
+/// `Expressions.started` has it.
+export positional fn given(c: &Checking.Checking, at: Checking.Found, past: u32, type: u32, value: Checking.Found) {
+  if not c.goes_on() { return }
+  let own = stack(Element(at = at))
+  one_given(&c, &own, past, type, value) else { c.stop(.deep_types, 0) }
+}
+
+positional fn one_given(
+  c: &Checking.Checking,
+  own: &Element,
+  offset: u32,
+  type: u32,
+  value: Checking.Found,
+) depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if row.traits & .in_place == .none {
+    Places.fill(&c, place(&c, &own, offset, type), value)
+  } else if value.gives == .place {
+    let to = Places.address(&c, place(&c, &own, offset, type)).value
+    Bulk.copy(&c, to, Places.address(&c, value).value, row.bytes)
+  } else if row.is.form == .array {
+    let cells = Records.cells(&c, type)
+    turned(&c, &own, offset, cells.of, cells.count, 0, value)
+  } else {
+    members(&c, &own, offset, type, value)
+  }
+}
+
 positional fn members(
   c: &Checking.Checking,
   own: &Element,
@@ -68,11 +98,9 @@ positional fn members(
     offset = Places.aligned(&c, offset, one.type)
     let value = Records.leaf(&c, given, u32(k))
     if value.gives == .nothing {
-      part(&c, &own, offset, one.type, one.start) else { c.stop(.deep_types, 0) }
-    } else if c.row(one.type).traits & .in_place != .none {
-      members(&c, &own, offset, one.type, value) else { c.stop(.deep_types, 0) }
+      part(&c, &own, offset, one.type, one.start)
     } else {
-      Places.fill(&c, place(&c, &own, offset, one.type), value)
+      one_given(&c, &own, offset, one.type, value)
     }
     offset = sat(offset + c.row(one.type).bytes)
   }
@@ -115,7 +143,7 @@ positional fn turned(
   own.count = clamp(levels + 1)
   if levels < length(own.levels) {
     own.levels[levels] = Level(past = offset, nth = c.value(step, c.plain(.u64), c.draft.code.maker(step)), of = type)
-    if given.gives == .nothing { part(&c, &own, 0, type, run) } else { members(&c, &own, 0, type, given) }
+    if given.gives == .nothing { part(&c, &own, 0, type, run) } else { one_given(&c, &own, 0, type, given) }
   } else {
     c.stop(.deep_types, 0)
   }
