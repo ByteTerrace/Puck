@@ -81,6 +81,17 @@ static partial class Both {
     /// <summary>The files under <paramref name="paths"/> that no program of the checkout has. Each is a program of its own, such as a case.</summary>
     static string[] Alone(string home, string[] paths) => paths.Length == 0 ? [] : [.. Files.Given(paths).Except(Programs.All(home).SelectMany(Files.Given))];
 
+    /// <summary>Those of <paramref name="files"/> that can be read, and says of the others why not: one that is too long is refused before any checker sees it.</summary>
+    static string[] Readable(string home, string[] files, Action<string> say) => [.. files.Where(f => {
+        try {
+            Files.Read(home, f);
+            return true;
+        } catch (Refusal e) {
+            say($"not read: {e.Code}: {e.Text}");
+            return false;
+        }
+    })];
+
     /// <summary>The functions that somebody looked at and that stay other than in C#, since what Puck makes of them is right and as good or better.</summary>
     static HashSet<string> Kept(string home) => [.. File.ReadLines(Path.Combine(home, "spec", "kept.txt")).Select(l => l.Split('#')[0].Trim()).Where(l => l.Length > 0)];
 
@@ -116,7 +127,7 @@ static partial class Both {
         if (Checked(home, asked, reference, say, alone: true) is not { } programs) return false;
         asked = [.. asked.Where(a => IsName(a) || !Path.Exists(Path.GetFullPath(a, home)))];
         var safe = true;
-        if (Alone(home, paths) is { Length: > 0 } alone) {
+        if (Readable(home, Alone(home, paths), say) is { Length: > 0 } alone) {
             (var taken, safe) = Refusals.Say(reference, home, alone, [.. paths.Where(File.Exists).Select(p => Path.GetRelativePath(home, p).Replace('\\', '/'))], asked, say);
             programs.AddRange(taken.Select(t => new Compared(t.Sources, t.Made, [.. t.Own])));
             if (Named(asked).Where(n => !programs.Any(p => p.Ours.Contains(n))).ToArray() is { Length: > 0 } none) {

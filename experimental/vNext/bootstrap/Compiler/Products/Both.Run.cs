@@ -113,7 +113,7 @@ static partial class Both {
         var kept = Kept(home);
         var good = true;
         // Each file that no program of the checkout has, such as a case, is one of its own.
-        var files = Alone(home, Paths(home, asked));
+        var files = Readable(home, Alone(home, Paths(home, asked)), say);
         var each = files.Select(f => Files.Find([f]).Select(x => Files.Read(home, x)).ToArray()).ToArray();
         reference.Share(each);
         var alone = files.AsParallel().AsOrdered().Select((file, i) => {
