@@ -176,7 +176,9 @@ example {
   let cycle = stack([u32; 4])
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
-  let count = number(text = text, names = names, calls = calls, cycle = cycle, from = &arena.source) else { return false }
+  let count = number(text = text, names = names, calls = calls, cycle = cycle, from = &arena.source) else {
+    return false
+  }
   count == 2
   cycle[0] == 1
   cycle[1] == 1
