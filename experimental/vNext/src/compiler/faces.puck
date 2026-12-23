@@ -59,6 +59,32 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   to = pen.text
 }
 
+/// The types that the state of the module that [c] checked is made of, and what follows from each. Its own is the last.
+export positional fn state(c: &Checking.Checking) -> [Interfaces.Type] {
+  let f = stack(Face)
+  f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  let made = stack(Interfaces.Type)
+  made.form = .record
+  made.name = "State"
+  made.home = f.it.module
+  // What each field begins with stands in the image ([Defaults.image]).
+  let fields = members(&c, &f, c.row(c.state).is.parts)
+  let bare: &[Interfaces.Member] = c.kept.zeros(length(fields))
+  for k in 0..min(length(bare), length(fields)) {
+    bare[k] = Interfaces.Member(name = fields[k].name, type = fields[k].type, was = fields[k].was)
+  }
+  made.members = bare
+  c.kept.push(&f.types, made)
+  f.it.types = f.types.items[0..f.types.count] else []
+  // What follows from a type is found on its way into the bytes.
+  let pen = stack(Pens.Pen)
+  pen.write(&c.kept.arena.source)
+  if c.goes_on() and not Interfaces.pass(&pen, &f.it) {
+    if pen.short { c.no_room() } else { c.stop(.states_of_other_types, 0) }
+  }
+  return f.it.types
+}
+
 // ---- What a world gives
 
 positional fn inputs(c: &Checking.Checking, f: &Face) -> [Interfaces.Input] {

@@ -1,0 +1,27 @@
+/// The layout of a module's `state`: the descriptor (`spec/layout.md` §4) of its fields and of what they begin with.
+/// Who saves an instance or brings it over to a later build reads this and no source. The types go the way of those that
+/// other modules see ([Faces.state]), so that both say the same of a type.
+module Sketches
+import Checking
+import Defaults
+import Drafts
+import Faces
+import LayoutWriter
+
+/// The descriptor of the state of the module that [c] checked, or nothing if it has none or something stopped.
+export positional fn write(c: &Checking.Checking) -> [u8] {
+  if c.state == 0 or not c.goes_on() { return "" }
+  let types = Faces.state(&c)
+  let image = Defaults.image(&c)
+  if not c.goes_on() { return "" }
+  let d = stack(Drafts.Draft)
+  d.begin(&c.kept.arena.source)
+  let _ = d.type(types, clamp(length(types), 1, greatest(u32)) - 1)
+  if d.pen.short { c.no_room() }
+  if not d.is_whole() { c.stop(.states_of_other_types, 0) }
+  if not c.goes_on() { return "" }
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), image, &c.kept.arena.source)
+  if made.fault == .room { c.no_room() } else if made.fault != .none { c.stop(.states_of_other_types, 0) }
+  return made.text
+}

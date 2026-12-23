@@ -75,6 +75,7 @@ import Raws
 import Records
 import Recursion
 import Rounds
+import Sketches
 import Statements
 import Structs
 import Versions
@@ -94,6 +95,8 @@ export struct Checked {
   /// The rows of the module are in [Checking.Checking.module], and these are the bytes of its interface. Both are only
   /// worth something if [why] says nothing.
   interface: Lists.List(u8)
+  /// The descriptor of its state, or nothing if it has none or something in it stopped.
+  layout: [u8]
   /// What stopped the checker. What begins with `not proved` is wrong in the module, or not seen by the checker, and
   /// all else is something that it cannot do yet.
   why: [u8]
@@ -128,7 +131,10 @@ export fn check(
   c.chosen = nowhere
   of.asks = module(&c, lent)
   let _ = c.is_done(0, false)
-  if c.stops.count == 0 { Faces.write(&c, &of.interface) }
+  let goes_on = c.stops.count == 0
+  of.layout = Sketches.write(&c)
+  let _ = c.is_done(0, false)
+  if goes_on { Faces.write(&c, &of.interface) }
   if tests and of.asks == "" { examine(&c) }
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why

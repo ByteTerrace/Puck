@@ -228,6 +228,7 @@ export enum Reason: u16 {
   state_that_the_module_shows = 297
   statements_that_nothing_gets_to = 158
   states_of_other_modules_in_tests = 313
+  states_of_other_types = 323
   struct_that_can_be_written = 159
   struct_that_does_not_hold_itself = 160
   struct_with_two_members = 161
@@ -557,6 +558,7 @@ const rows: [Row] = [
   (.state_that_the_module_shows, "not proved: a state that its module shows", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),
+  (.states_of_other_types, "states of other types", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
   (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
   (.struct_with_two_members, "not proved: a struct with two members", true),

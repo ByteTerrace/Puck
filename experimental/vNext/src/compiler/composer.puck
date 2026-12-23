@@ -14,7 +14,6 @@
 /// before it went well. A mistake that shows only here, such as a budget that is too small, is told where those of the
 /// check are.
 module Composer
-import Bits
 import Blueprints
 import Derivation
 import Drafts
@@ -523,25 +522,10 @@ const line: u64 = 64
 
 // Writes the descriptor of the layout that the last of [count] records of [draft] says ([LayoutWriter]).
 positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
-  // An index is full at three quarters, and a key takes 3 bytes or more.
-  let bytes = length(draft)
-  let desk = stack(LayoutWriter.Room(
-    known = w.supply.zeros(count),
-    index = w.supply.zeros(count),
-    levels = w.supply.zeros(count),
-    slots = w.supply.zeros(Bits.ceil_power_of_two(x = u64(count) * 4 / 3 + 1)),
-    keys = w.supply.zeros(Bits.ceil_power_of_two(x = bytes * 4 / 9 + 1)),
-    uses = w.supply.zeros(bytes / 4),
-    fault = .none,
-    type = 0,
-  ))
-  let out: &[u8] = w.supply.zeros(bytes + 32)
-  let size = LayoutWriter.write(rule = 1, count = count, draft = draft, image = "", room = &desk, out = &out) else {
-    w.halt(.wrong)
-    return ""
-  }
-  let text = out[0..size] else { return "" }
-  return text
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, count, draft, "", &w.supply.from)
+  if made.fault == .room { w.supply.mark_short() } else if made.fault != .none { w.halt(.wrong) }
+  return made.text
 }
 
 // ---- The world's own part
