@@ -8,10 +8,10 @@ WorldId  = SHA-256(tag("puck.world.v2") ‖ identity)
 NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 ```
 
-`federation` names the [root key](release.md#0-signatures-and-names). Pad the family
-(1 to 64 UTF-8 bytes without spaces) with zeros. A standalone world has a zero maker
-and draws its nonce once. A [started world](#a-question-that-starts-a-world)
-derives both maker and nonce from the question.
+`federation` names the [root key](release.md#0-signatures-and-names). Pad the
+family (1 to 64 UTF-8 bytes without spaces) with zeros. A standalone world
+has a zero maker and draws its nonce once. See [questions](#a-question-that-starts-a-world)
+and [keys](#a-world-for-each-key) for derived identities.
 
 ## 2. `TickInput`
 
@@ -81,9 +81,11 @@ The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease.
 Only the previous holder signs epoch `e + 1`, naming its last checkpoint, previous lease and next tick.
 
 A checkpoint describes state after its tick. Reject other versions
-(`INP01`, `NOD16`). The snapshot name is the content digest of
-`tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`. With the 53-byte prefix no two checkpoints share a
-snapshot, so that [each can be deleted alone](release.md#installed-worlds-and-replays). `state` is the [state hash](layout.md#9-the-state-hash) (which excludes the 53-byte snapshot prefix).
+(`INP01`, `NOD16`). Hash `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`
+to name the snapshot. The 53-byte prefix separates identical arenas across
+worlds and ticks. The [state hash](layout.md#9-the-state-hash) excludes it.
+Two checkpoints of the same world at the same tick can still share a
+snapshot. See [safe deletion](release.md#installed-worlds-and-replays).
 
 **Resume.** Load the [boot checkpoint](abi.md#entry-points), its plan and snapshot.
 Adopt its chain and epoch. Continue at `tick + 1`.
@@ -96,11 +98,10 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   instant. If one falls back to `older`, roll back every world whose last tick came after that
   instant, one save, to genesis if it has only its first save. Where that is not enough, log the
   mismatch and continue.
-- The game has one clock, in nanoseconds of play. The tick with `moment` `m` comes `(m - 1) / rate`
-  seconds after the game began, so a world that has ticked since then has `m = t`.
-  The game goes on after the last saved instant. A world whose next tick would come before
-  that goes on at the first instant of its rate after it. So does one that a question started,
-  one that had stopped, and one with a new rate. Beyond 250 ms of lag, delay every world equally.
+- The game clock counts nanoseconds of play. Moment `m` falls at
+  `(m − 1) / rate` seconds. Resume after the last saved instant. A new,
+  restarted or rate-changed world, or one behind that instant, takes the
+  first subsequent tick at its rate. Beyond 250 ms of lag delay all worlds equally.
 - Resume replay at the next record, skipping past scheduled switches. Each resumed device world with a changed boot plan migrates independently; a refusal leaves only that world stopped on its saved plan ([plan §6](plan.md#6-migration-programs)).
 
 ## 5. Ports
@@ -135,9 +136,8 @@ round(40, a)      T?   record       (`none` before the first sample; the value b
 
 ### Asking for a function
 
-A port that asks has one or more **places**, as many as the module's input declares, and each
-place has one question at a time. An **asker** is one place of one world. The deciding world has as
-many rows as the range of the function's `asker` parameter, and an asker has one while it needs it.
+Each declared place allows one open question. The deciding world has one
+row per value of the function's `asker` parameter.
 
 ```
 ask, in the asking world                     row, in the deciding world
@@ -171,11 +171,11 @@ redeclaration of a port.
 4. At its next instant the asker accepts a matching decision (`decided == asked`)
    with a result if required. Copy the number to `answered` and clear `waits`.
 
-A row has to stay from the decision until its asker has the answer, and as long as a player has
-the place that goes with it. A new asker gets a free row first, then one of a world that is gone,
-then any other that need not stay. If the player from a place is still there when that place asks again,
-the question gets another row, and the first one belongs to no asker any more.
-The input names the row, and a row that is given away keeps nothing of its last asker.
+[Keep a row](../src/node/scheduler.puck) until delivery and while its seat
+holds a player. If that place asks again while the player remains, detach
+the first row and assign another. Prefer a free row, then a departed
+world's row, then any releasable row. Clear its contents on reassignment.
+Record the choice in the input.
 
 The next question acknowledges the last answer. At equal rates a question from tick `t`
 normally gets its answer at `t + 2`. A question waits across saves if the peer stops
@@ -194,7 +194,7 @@ SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place 
 - The standalone `W` serves as a pattern. It takes edits with its instances
   and resumes ticking when no port starts worlds from it.
 - The first tick comes with the [next instant](#4-lease-and-checkpoint) of its own rate. Fixed runs wait for preparation.
-  Live play may defer the start for lack of space or when worlds use over 75% of the time.
+  Live play follows [admission limits](budget.md#5-node-pools-and-admission).
 - Resolve ports and asks through the maker and its ancestors first, then standalone worlds.
 - Stop ticking on the answer. Remove the world and its descendants when the question closes,
   and with them the questions that they have open.
@@ -220,25 +220,24 @@ maker is the standalone world of the family, which serves as a pattern as above.
 SHA-256(tag("puck.keyed.v1") ‖ key)
 ```
 
-The first question with a key starts its world as `new` does. This world stays after
-the answer. The asker keeps no route to it: the question names it.
+The first question starts the world. Later questions with the same key
+reach it even after it answers. The asker keeps no route.
 
-Once no question to it has been open and no player [has been there](#where-a-player-is) for as long as its family says (`for 300 seconds` behind
-the key, 60 s without it; `quiet` of its checkpoint counts the ticks) and it waits for no answer itself, the world rests: it ticks no more. The next
-save marks it as asleep in the [index](release.md#4-the-install-record-and-the-selector),
-and then the node gives back its memory and its place in the table. A launch does not run
-a world that is asleep, however many there are.
+The [scheduler](../src/node/scheduler.puck) counts quiet ticks since the
+last question or player activity. Once the [delay](lang.md#ports) expires,
+the world stops ticking unless it awaits an answer. Sleeping too soon could
+lose its row and repeat the question. A save can mark it asleep only once
+it has no children or recording buffer. After saving, the
+node can release its memory and table entry. Launch skips sleeping worlds.
 
-The next question with its key wakes it. It goes on from its last tick, with the first
-instant after the question, whether it was still in memory or not, so its own ticks tell
-it nothing of how long it slept. Its place as an asker of others can have gone to another
-world meanwhile. If it slept through edits, it [takes them all](plan.md#6-migration-programs)
-before it ticks, and today's plan answers the question that woke it. As long as it cannot, it
-stays as it was saved and its questions wait, but the edits of the others do not wait for it.
-If the others fell back to the save before (§4) and it was saved after that, it does too.
-If its own newest save is damaged, it goes on from the one before. The others cannot go back
-with it as they do at a launch, so they keep the answers that it gave after that. If both are
-damaged, it does not start, its questions wait, and its entry stays for the day the files are back.
+The next question resumes the world at its next instant without counting
+time asleep. It may have lost its asker rows. Apply [missed edits](plan.md#6-migration-programs)
+before answering. If migration fails, keep the save and pending questions.
+Other worlds can still take their edits.
+
+Follow any rollback at launch (§4). If the newest save proves damaged on
+wake, use the older one. Peers keep answers they received after that save.
+If neither copy works, retain the index entry and leave questions pending.
 
 ### Handing a thing over
 
@@ -248,9 +247,10 @@ handed over if the receiver has acknowledged it without saving.
 
 ### Under an edit
 
-Drain decided answers without deciding new questions; a running script does not delay the edit.
-Stopped worlds take answers on recovery, and a changed question type loses that answer
-([what migrates](layout.md#7-zeroing-and-what-migrations-derive)).
+Drain decided answers before switching [co-running worlds](../bootstrap/Compiler/README.md#playing-worlds)
+together. Decide no new questions during the drain. Running scripts do
+not delay it. Stopped worlds take answers on recovery unless the
+[question type changed](layout.md#7-zeroing-and-what-migrations-derive).
 
 ## 6. Prepare, switch and report
 
@@ -310,8 +310,9 @@ See [Windows event handling](../src/os/win/README.md#events).
 Linux reports window events and up to four evdev pads (four axes and buttons
 `0x130..0x13f`). If Steam Input pads `28de:11ff` exist, use only those.
 
-Assign each pad the first free slot of four until disconnect. Each slot is one **player** of this
-machine, with a device or without one. Only recordings admit seats of other records (`NOD03`).
+Assign each pad the first free slot of four until disconnect. Each slot
+represents one local player, even without a device. Only recordings admit
+other seat types (`NOD03`).
 
 - [`Gamepads.Gamepad`](../src/std/gamepads.puck) has one place. At each tick convert
   the left axes to `fixed64` by [`snorm16`](arithmetic.md#conversions)
@@ -321,43 +322,36 @@ machine, with a device or without one. Only recordings admit seats of other reco
 
 ### Where a player is
 
-A player has one place of one seat in one world at a time, and keeps it without a device. A pad that
-is plugged in goes to the first slot without one, so to where that player is. The first time, the
-player gets the first free place, in plan order, of the world that is first in the
-[boot order](abi.md#entry-points) of those that run by themselves. Without a free place there, the player
-waits for one. Nobody else gets anything from the devices, so a second world that runs by itself has no
-player until one goes over. The window shows the world where the player of slot 0 is, and before there is one,
-the first world that runs by itself. A world that plays a recording has the players of the recording, and none of
-this machine. It is only shown if no other world runs by itself.
+A player keeps one seat place across device changes. Assign new players
+to free places in plan order in the first standalone world in
+[boot order](abi.md#entry-points). If full, wait for a place there.
+Other worlds receive players by transfer. The window follows slot 0,
+defaulting to that first world. A replay uses recorded players only and
+appears only in the absence of a standalone live world.
 
-`_world` keeps a `u64` for each place of a [seat](layout.md#6-the-world-arena), its **mark**:
+`_world` stores one `u64` [mark](../src/node/players.puck) per [seat place](layout.md#6-the-world-arena).
 
 ```
 mark = 256 × moves + 1 + slot, or zero for a place without a player
 ```
 
-`moves` grows by one with each place that the player gets. The marks in the states of all worlds
-that run say where the players are. If two name one player, the greater is right, and the next input of
-the other world takes its mark away. That is so in the ticks after a move, and when a world goes
-back to an earlier save. If none names the player, because the only world with the mark is gone or went back to a time
-before the move, the player gets a place as at first, with more `moves` than before. So a player is
-never in two places and never in none, whichever worlds were lost.
+Increment `moves` on assignment. After transfer or rollback, two worlds
+can claim one player. The larger mark wins. Clear the other in its next
+input. If neither claims the player, repeat initial assignment using the
+last known move count.
 
 ### Players who go over
 
-`seat pads from enter` in the head of a world lets players in through its exported function `enter`.
-The seat has a place for each asker: the player who comes with a question of asker `who` gets `pads[who]`.
+`seat pads from enter` reserves one destination place `pads[who]` per asker.
 
-1. A question at place `i` of a port takes the player at place `i` of the asking world's own seat along. This seat
-   gives the same record and has as many places as the port. A world without such a seat brings nobody, and
-   neither does a place without a player. Of two open questions at one place the earlier one takes the
-   player.
-2. From the tick after the question up to the one with the answer the player stays with the asker, and the
-   device is at rest: the place holds a record of zeros, and `none` only without a device.
-3. If the function answers `true`, or a value for a result `T?`, the deciding world sets the mark in the
-   same tick, with one more in `moves`. It reads the device from its next tick on, and the asker from
-   the tick with the answer on no more. With `false` or `none` the player stays with the asker.
+1. A question at port place `i` carries the player at the matching seat
+   place, if any. The seat must have the same record type and place count.
+   The earliest open question at that place takes precedence.
+2. From the next tick until delivery, the asking world sees the device
+   at rest. A connected device supplies zeros. An absent device gives `none`.
+3. On `true` or a present `T?`, the deciding world sets the incremented mark
+   immediately and reads the device from its next tick. The asker loses it
+   on delivery. On `false` or `none`, the player stays with the asker.
 
-The place stays taken until the player leaves in the same way. While all places are taken, the node itself
-answers each question to the function with `false` or `none`, and the world does not hear of it. A world with a [key](#a-world-for-each-key)
-does not rest while it has a player.
+The place stays occupied until another transfer. When all places are
+taken, the node answers `false` or `none` without calling the world.

@@ -95,7 +95,6 @@ See [reuse across processes](../bootstrap/Compiler/README.md#what-the-next-proce
 
 Both [targets](abi.md#1-the-puck-abi) share import order, state layout,
 saves and recordings. [Tier](../bootstrap/Compiler/X64/Tier.cs) selects instructions.
-The emitter uses 32-byte vectors on both because it supports few EVEX forms.
 Identical images need only ISA 1 in the code table.
 
 ## 2. The plan's bytes
@@ -202,9 +201,8 @@ collects the optional answer and returns the running flag.
 
 ## 4. One tick, in order
 
-The [scheduler](../src/node/scheduler.puck) seals every input at an instant
-before any world ticks. Otherwise ports could read a peer's new state.
-Each world follows this order even on replay.
+The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
+[Seal all due inputs](input.md#5-ports) before running any tick.
 
 1. Switch to the prepared plan before sealing input. Migrate into a fresh arena
    unless the worker already did so. On `PLN20`, keep the running plan and arena,
@@ -218,8 +216,7 @@ Each world follows this order even on replay.
 5. Collect script answers, number new questions, hash the arena and extend the
    chain with the running plan and sealed input.
 6. Publish [both halves](layout.md#10-present-blocks-and-snapshot-tags) if a slot
-   was available. Readers can pin both spare slots. The tick still completes.
-   Blending across a switch requires equal present schemas.
+   was available. Blending across a switch requires equal present schemas.
 
 ### Loops on several cores
 
@@ -247,9 +244,11 @@ copy stops that world at its last completed tick. Other worlds continue.
 Ports reading it return `none`. Questions wait.
 
 The node backs up changed pages using [state digests](layout.md#9-the-state-hash).
-On a fault it checks every live arena and restores changed pages. `NOD31` reports
-a write to another world's state. This cannot detect writes outside the arenas
-or corruption that triggers no fault.
+On a fault it checks every live arena and restores changed pages.
+`NOD31` reports an unexpected write to another world or damage to both
+the state and its backup. In the latter case the damaged world must
+resume from its save at the next launch. This check misses writes outside
+the arenas and corruption that triggers no fault.
 
 A failed first tick rolls back the switch. A fault in `migrate` refuses the
 joint edit. An accepted edit retries stopped worlds from their last good tick.
@@ -314,8 +313,3 @@ absent when empty. Predecessor programs start only new instances.
 ## 7. What compose refuses
 
 A truncated section gives `PLN01`, noncanonical bytes `PLN99` and an invalid code index or import cycle `PLN06`.
-
-## Example of a build key
-
-Module `shape`: hashing `module shape\n` yields `source_hash = 24c6b1e7df1643390664247059f494f0921b6c4baab524f5f2b4c8cb415fef42` (without LF: `f25d659084634b76967f0001ebec680081ab827bb59e51525e979719421219f8`).
-With `compiler_id = SHA-256("a compiler")`, target `x86-64-v3+spirv-1.6`, empty options, and no imports: `build_key = 5938c1d554dd2bf2c4d81722c96402d1ece4cb5f8e80515ff1eb6f741f32d4c4`.
