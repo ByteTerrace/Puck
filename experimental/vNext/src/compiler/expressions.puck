@@ -6526,7 +6526,10 @@ positional fn alone(c: &Checking.Checking, node: u32, to: Checking.Said) -> Chec
   if Numbers.is_bare(found) { return Numbers.settled(&c, found, .i32, node) }
   let full = Bounds.full(kind)
   let is_long = Longs.is_one(&c, found)
-  if is_sum(&c, node) and (is_long or not c.range(found).within(full)) {
+  // As in Checker.Attempt, the check is against the type of the operands in the source. A wider
+  // subtraction such as n - 1 for a u32 still goes to the alternative when n is zero.
+  let known = found.gives == .value and Operators.said(found) == kind and not found.is_cut
+  if is_sum(&c, node) and (is_long or (not known and not c.range(found).within(full))) {
     return never(&c, .type_for_a_sum_with_else, node)
   }
   if is_long { return Longs.fitted(&c, found, kind, node) }
