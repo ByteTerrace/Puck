@@ -579,3 +579,68 @@ export positional fn same_parameters(c: &Checking.Checking, first: u32, node: u3
     "",
   )
 }
+
+export positional fn positional_record(c: &Checking.Checking, node: u32, all: u32, type: u32) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let b = &c.told.book
+  let at = Telling.span(&c.tree, node)
+  let fields = c.members(type)
+  let count = c.count(all)
+  let w = stack(Texts.Writer)
+  // The values occur once each. Only commas, spaces and the two parentheses are added.
+  w.to = c.kept.zeros(length(TellTypes.source(&c, all)) + 2 * u64(count) + 2)
+  w.write("(")
+  var complete = count <= length(fields)
+  for k in 0..min(count, length(fields)) {
+    let word = c.text(fields[k].name)
+    var part = Pir.nowhere
+    for j in 0..count {
+      let arg = c.part(all, j)
+      if c.tree.own_token(arg) != none and c.word(arg, 0) == word { part = arg }
+    }
+    if part == Pir.nowhere { complete = false break }
+    if k > 0 { w.write(", ") }
+    w.write(TellTypes.source(&c, c.first(part)))
+  }
+  w.write(")")
+  b.tell(.T033, at.start, at.end, "Give the members of `{a}` in order, without names", TellTypes.name(&c, type), "")
+  if complete {
+    let args = Telling.span(&c.tree, all)
+    b.c = w.written() else { return Checking.Found() }
+    b.more(args.start, args.end, "\nfix: {c}")
+  } else {
+    for k in 0..count {
+      let arg = c.part(all, k)
+      if c.tree.own_token(arg) != none { b.more(c.start(arg), c.start(c.first(arg)), "\nsuggestion: ") }
+    }
+  }
+  return Checking.Found()
+}
+
+export positional fn extra_member(c: &Checking.Checking, all: u32, type: u32) -> Checking.Found {
+  if not TellTypes.start(&c, all) { return Checking.Found() }
+  let count = length(c.members(type))
+  let b = &c.told.book
+  let at = Telling.span(&c.tree, all)
+  b.number = count
+  b.tell(.T018, at.start, at.end, "`{a}` has only {number} members", TellTypes.name(&c, type), "")
+  let last = c.part(all, sat(u32(count) - 1))
+  let end = Telling.span(&c.tree, last).end
+  b.more(end, sat(at.end - 1), "\nplaceholder: ")
+  return Checking.Found()
+}
+
+export positional fn named_record(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(.T001, at.start, at.end, "`{a}` needs named members\nhelp: Use the struct name and name each member.", TellTypes.name(&c, type), "")
+  b.more(at.start, at.start, "\nplaceholder: {a}")
+  let fields = c.members(type)
+  for k in 0..min(c.count(node), length(fields)) {
+    let here = c.start(c.part(node, wrap(u32(k))))
+    b.c = c.text(fields[k].name)
+    b.more(here, here, "\nplaceholder: {c} = ")
+  }
+  return Checking.Found()
+}

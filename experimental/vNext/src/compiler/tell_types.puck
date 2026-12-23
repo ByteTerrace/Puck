@@ -719,6 +719,18 @@ export positional fn script_value(c: &Checking.Checking, node: u32) -> Checking.
   )
 }
 
+export positional fn private_script(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T036, "Script `{}` is not exported\nhelp: Export the script so that another world can ask for it.")
+}
+
+export positional fn script_bound(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T001, "The loop needs an integer here, but `{}` is a view\nplaceholder: 1")
+}
+
+export positional fn script_condition(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T047, "A script cannot keep a proof about the members of this struct\nhelp: Pass the members separately and make the struct in the script.\nplaceholder: ")
+}
+
 export positional fn script_kept(c: &Checking.Checking, node: u32) {
   stop(
     &c,

@@ -159,6 +159,7 @@ positional fn nested(
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
   if kind == .Group and is_by_order(&c, want.type) { return made(&c, want.type, node, false, node) }
+  if kind == .Group and c.row(want.type).is.form == .record { return TellCalls.named_record(&c, node, want.type) }
   if kind == .Group { return tuple(&c, node, want) }
   if kind == .Text and want.kind == .ptr and c.function != nowhere { return ended(&c, node) }
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
@@ -563,17 +564,25 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     return Tables.add(&c, it.name, of.type, many, values, "")
   }
   var at = first
+  var failed = nowhere
   for nth in 0..many {
     let from = c.parts.count
+    let given = c.given.count
     let one = fitted(&c, at, of)
-    if not c.goes_on() { return 0 }
-    if not Tables.put(&c, values, nth, of.type, one) {
+    if c.telling and c.why == .fault {
+      if failed == nowhere { failed = c.where }
+      c.why = .none
+      c.given.count = min(c.given.count, given)
+    } else if not c.goes_on() {
+      return 0
+    } else if not Tables.put(&c, values, nth, of.type, one) {
       c.stop(.worked_out_constants, at)
       return 0
     }
     c.parts.count = min(c.parts.count, from)
     at = c.after(value, at)
   }
+  if failed != nowhere { c.stop(.fault, failed) return 0 }
   return Tables.add(&c, it.name, of.type, many, values, "")
 }
 
@@ -2365,7 +2374,16 @@ positional fn native(
       }
       var a = laned(&c, first, own)
       for nth in 1..count {
-        let b = laned(&c, argument(&c, node, nth), beside(&c, own, a))
+        let part = argument(&c, node, nth)
+        let b = laned(&c, part, beside(&c, own, a))
+        if c.telling and own.exact {
+          if b.gives == .whole and a.kind.is_integer() and not b.range.within(Bounds.full(a.kind)) {
+            TellTypes.too_large(&c, part, a.kind)
+          }
+          if a.gives == .whole and b.kind.is_integer() and not a.range.within(Bounds.full(b.kind)) {
+            TellTypes.too_large(&c, first, b.kind)
+          }
+        }
         a = if Lanes.is_one(&c, a) or Lanes.is_one(&c, b) then Lanewise.operated(&c, of.op, a, b, own, node)
             else Natives.extreme(&c, of.op, a, b, own, node)
       }
@@ -4218,6 +4236,12 @@ positional fn is_by_order(c: &Checking.Checking, type: u32) -> bool {
 // The value of the struct [type] whose members the parts of [all] say, each with its name if they are [argued]. They
 // stand in the order in which the struct has them, and whichever is not there begins as that says.
 positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, node: u32) -> Checking.Found {
+  if is_by_order(&c, type) {
+    if argued and any(for k in 0..c.count(all) { c.tree.own_token(c.part(all, k)) != none }) {
+      return TellCalls.positional_record(&c, node, all, type)
+    }
+    if c.count(all) > length(c.members(type)) { return TellCalls.extra_member(&c, all, type) }
+  }
   let first = c.given.count
   let outer = c.cuts
   c.cuts = false

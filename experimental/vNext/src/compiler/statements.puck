@@ -511,6 +511,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     let asks = now.part == .past
     c.draft.stands(at)
     if next != nowhere
+        and not c.telling
         and not Reports.is_on(&c)
         and not c.is_script
         and (if asks then is_choice(&c, past(&c, at)) and is_answer(&c, node, next) else is_answer(&c, node, at)) {

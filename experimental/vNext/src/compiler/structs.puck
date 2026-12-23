@@ -133,6 +133,20 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   for k in 0..length(parts) {
     if k >= said {
       parts[k] = script(&c, sat(u32(k - said)))
+      if c.why == .fault {
+        // A broken script prevents a layout. Its siblings can still have their own headers checked.
+        let stopped = c.where
+        let after = sat(u32(k - said) + 1)
+        for other in after..max(after, c.scripts.count) {
+          c.why = .none
+          let _ = script(&c, other)
+          if c.why == .no_room { return }
+        }
+        c.why = .fault
+        c.where = stopped
+        c.forget(meanings)
+        return
+      }
       c.kept.push(&c.starts, 0)
       continue
     }
