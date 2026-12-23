@@ -121,23 +121,28 @@ export fn clear(of: &Set(K)) where K in any {
   of.index.clear()
 }
 
+// The slots of a tested set and how many numbers these hold, and how many keys its steps draw from.
+const tried: u32 = 8
+const tried_most: u32 = 6
+const tried_keys: u32 = 10
+
 // A set does what a plain row of keys does, in which every search begins at the front. Each step takes one of ten keys.
 // The set is full at [capacity] keys, or at the six numbers that eight slots hold.
-property(steps: [u8x2], seed: u64, capacity: u32 in 0..=8) {
+property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
   let set = stack(Set(u32x2))
-  set.keys.items = &stack([u32x2; 8])[0..capacity]
-  set.index.slots = stack([u64; 8])
+  set.keys.items = &stack([u32x2; tried])[0..capacity]
+  set.index.slots = stack([u64; tried])
   set.index.seed = seed
   let row = stack(Lists.List(u32))
-  row.items = stack([u32; 8])
+  row.items = stack([u32; tried])
   for step in steps {
-    let one: u32 = step.x % 10
+    let one: u32 = step.x % tried_keys
     let key: u32x2 = (one, 7)
-    let kind = step.x / 10
+    let kind = step.x / tried_keys
     let at = Views.find_index(items = row.used(), predicate = (it) { it == one }) else row.count
     let is_there = at < row.count
     if kind < 14 {
-      let fits = is_there or row.count < min(capacity, 6)
+      let fits = is_there or row.count < min(capacity, tried_most)
       if let is_new = set.add(key) { fits and is_new == not is_there } else { not fits }
       if fits and not is_there { let _ = row.push(one) }
     } else if kind < 18 {
@@ -158,6 +163,6 @@ property(steps: [u8x2], seed: u64, capacity: u32 in 0..=8) {
     let ones = row.used()
     length(keys) == length(ones) and set.count() == row.count and set.index.count == row.count
     for i in 0..min(length(keys), length(ones)) { keys[i] == (ones[i], 7) and set.place_of(keys[i]) == i }
-    for k in 0..10u32 { set.contains((k, 7)) == any(for it in ones { it == k }) }
+    for k in 0..tried_keys { set.contains((k, 7)) == any(for it in ones { it == k }) }
   }
 }

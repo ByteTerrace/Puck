@@ -182,26 +182,31 @@ export fn clear(of: &Map(K, V)) where K in any, V in any {
   of.index.clear()
 }
 
+// The slots of a tested map and how many numbers these hold, and how many keys its steps draw from.
+const tried: u32 = 8
+const tried_most: u32 = 6
+const tried_keys: u32 = 10
+
 // A map does what a plain row of pairs does, in which every search begins at the front. Each step takes one of ten
 // keys. The map is full at [capacity] entries, or at the six numbers that eight slots hold.
-property(steps: [u8x2], seed: u64, capacity: u32 in 0..=8) {
+property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
   let map = stack(Map(u32x2, u32))
-  map.entries.items = &stack([Entry(u32x2, u32); 8])[0..capacity]
-  map.index.slots = stack([u64; 8])
+  map.entries.items = &stack([Entry(u32x2, u32); tried])[0..capacity]
+  map.index.slots = stack([u64; tried])
   map.index.seed = seed
   let row = stack(Lists.List(Pair))
-  row.items = stack([Pair; 8])
+  row.items = stack([Pair; tried])
   let nothing = greatest(u32)
   for step in steps {
-    let one: u32 = step.x % 10
+    let one: u32 = step.x % tried_keys
     let key: u32x2 = (one, 7)
     let value: u32 = step.y
-    let kind = step.x / 10
+    let kind = step.x / tried_keys
     let at = Views.find_index(items = row.used(), predicate = (it) { it.key == one }) else row.count
     let own = row.get(at) else Pair(value = nothing)
     let was = own.value
     let is_there = was != nothing
-    let fits = is_there or row.count < min(capacity, 6)
+    let fits = is_there or row.count < min(capacity, tried_most)
     if kind < 14 {
       let next = if kind < 8 then value else (if is_there then was else value) / 2 + 1
       if kind < 8 {
@@ -232,7 +237,7 @@ property(steps: [u8x2], seed: u64, capacity: u32 in 0..=8) {
       entries[i].key == (pairs[i].key, 7) and entries[i].value == pairs[i].value
       map.place_of(entries[i].key) == i and map.get(entries[i].key) == pairs[i].value
     }
-    for k in 0..10u32 { map.contains((k, 7)) == any(for it in pairs { it.key == k }) }
+    for k in 0..tried_keys { map.contains((k, 7)) == any(for it in pairs { it.key == k }) }
   }
 }
 

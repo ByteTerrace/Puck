@@ -184,25 +184,33 @@ export fn move_into(of: &Ring(T), memory: &[T]) -> bool where T in any {
   return true
 }
 
+// The places of the largest memory that a test moves a ring to, and how many elements it hands over at once at most,
+// which is more. The elements of each step begin at the next multiple of [apart], so that no two steps share a number.
+const tried: u32 = 10
+const run: u32 = tried + 2
+const apart: u32 = 16
+// More steps than a test draws, and few enough that the elements fit in a `u32` whatever a ring says of its length.
+const most_steps: u32 = 1 << 20
+
 // A ring of any size from 0 to 7 does what a plain row does that moves together after each element that goes. Each step
 // writes through the free places too, which no element may show.
 property(steps: [u8x2], capacity: u32 in 0..=7) {
-  let one = stack([u32; 10])
-  let other = stack([u32; 10])
+  let one = stack([u32; tried])
+  let other = stack([u32; tried])
   var turn = false
   let ring = stack(Ring(u32))
   ring.items = one[0..capacity]
   let row = stack(Lists.List(u32))
-  row.items = stack([u32; 10])
-  let few = stack([u32; 12])
+  row.items = stack([u32; tried])
+  let few = stack([u32; run])
   let nothing = greatest(u32)
   for k in 0..length(steps) {
-    let item: u32 = min(k, 1 << 20) * 16
-    let n = steps[k].y % 12
+    let item: u32 = min(k, most_steps) * apart
+    let n = steps[k].y % run
     let kind = steps[k].x % 16
     let most = length(ring.items)
     let oldest = row.get(0) else nothing
-    for i in 0..12 { few[i] = item + i }
+    for i in 0..run { few[i] = item + i }
     if kind < 4 {
       ring.push(item) == (row.count < most)
       if row.count < most { let _ = row.push(item) }
@@ -238,7 +246,7 @@ property(steps: [u8x2], capacity: u32 in 0..=7) {
       for _ in 0..went { let _ = row.remove(0) }
     } else if kind == 14 {
       // Into more or less memory, from the start of which it goes on.
-      let size = min(n, 10)
+      let size = min(n, tried)
       let memory = if turn then one[0..size] else other[0..size]
       ring.move_into(memory) == (row.count <= size)
       if row.count <= size { turn = not turn }

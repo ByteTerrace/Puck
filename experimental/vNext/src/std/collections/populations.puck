@@ -14,6 +14,12 @@ const word_bits: u32 = bits(u64)
 // This many words cover every slot that a `u32` can name.
 const most_words: u32 = greatest(u32) / word_bits + 1
 
+// The most bytes of a member. It is a choice: the place of the last member fits in a `u64` up to 2^32 bytes.
+const most_size: u64 = 1 << 30
+
+// How many slots a test has at most: two words of them and a bit more.
+const tried: u32 = 2 * word_bits + 2
+
 /// Allocates the lowest free slot and returns it, or `none` if there is none. [occupancy] has a bit for each slot of
 /// [generation], and may have more.
 export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
@@ -52,7 +58,7 @@ export fn free(occupancy: &[u64], place: u32, bytes: &[u8]) {
 
 /// Frees all slots and zeroes the memory of their members, [size] bytes each. The generations stay, so no old ID
 /// becomes valid again.
-export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
+export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=most_size) {
   for word in 0..length(occupancy) bound most_words {
     var taken = occupancy[word]
     occupancy[word] = 0
@@ -86,14 +92,14 @@ export fn count(occupancy: [u64]) -> u32 { return wrap(sum(for word in occupancy
 
 // Allocates and frees slots as [todo] says, beside a plain list of the live generations. A number below 160 allocates,
 // and any other frees the slot that it names if that is taken. First all slots but one are allocated.
-property(todo: [u8], size: u32 in 1..=130) {
-  let occupancy = stack([u64; 3])
-  let generation = stack([u32; 130])
-  let given = stack([u32; 130])           // the generation of the member that lives there, or 0 for none
-  let bodies = stack([[u8; 3]; 130])
+property(todo: [u8], size: u32 in 1..=tried) {
+  let occupancy = stack([u64; (tried + word_bits - 1) / word_bits])
+  let generation = stack([u32; tried])
+  let given = stack([u32; tried])         // the generation of the member that lives there, or 0 for none
+  let bodies = stack([[u8; 3]; tried])
   let bits = occupancy[0..(size + word_bits - 1) / word_bits]
   let ages = generation[0..size]
-  for step in 0..size + length(todo) + 1 bound 200 {
+  for step in 0..size + length(todo) + 1 bound greatest(u32) {
     let what = todo[step - (size - 1)] else 0
     let place = what % size
     if what < 160 {
@@ -121,7 +127,7 @@ property(todo: [u8], size: u32 in 1..=130) {
 
 example {
   // Around the end of the first word.
-  for size in 62u32..67 { property(todo = "", size = size) }
+  for size in word_bits - 2..word_bits + 3 { property(todo = "", size = size) }
 }
 
 example {
