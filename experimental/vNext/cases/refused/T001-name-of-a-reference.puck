@@ -1,0 +1,5 @@
+// Without `&` the name of a reference is what lies there, and no address.
+raw module NameOfAReference
+struct Env { length: u32 = 0 }
+// says T001 placeholder
+fn there(env: &Env) -> ptr { return env }

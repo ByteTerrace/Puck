@@ -518,7 +518,6 @@ positional fn measure_named(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
 positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
   let start = stack(Lists.List(Lane))
   var begins = true
-  var said = false
   t.holds = if t.form == .asking then .place else .none
   // What it says of its members holds for zeros if that is what is added to them.
   t.zero = all(for one in t.facts { one.plus == "0" or (one.plus[0] else 0) == '-' })
@@ -526,7 +525,6 @@ positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) 
     let of = types[m.type] else { return }
     put(&p, &to, types, m.type)
     begins = begins and (m.begins != 0 or of.begins)
-    said = said or length(m.lanes) != 0 or length(of.start) != 0
     t.makes = t.makes or of.makes
     t.holds = t.holds | of.holds
     t.zero = t.zero and of.zero
@@ -536,7 +534,7 @@ positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) 
     }
   }
   t.begins = begins
-  if said { t.start = start.used() }
+  if any(for one in start.used() { one.low | one.high != 0 }) { t.start = start.used() }
 }
 
 // ---- The bytes

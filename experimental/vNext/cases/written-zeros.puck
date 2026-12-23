@@ -1,0 +1,20 @@
+// A seat begins with zeros, and a struct that writes them out says nothing else than one that leaves them out.
+module WrittenZeros
+
+export struct Stick { x: i32 in -5..=5 = 0 on: bool = false }
+
+input stick: Stick
+
+state { x: i32 = 0 pressed: u32 = 0 }
+
+tick {
+  x = stick.x
+  if stick.on { pressed = sat(pressed + 1) }
+}
+
+world written_zeros {
+  rate 60
+  seat pad
+  WrittenZeros(stick = pad)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

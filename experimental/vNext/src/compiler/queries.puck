@@ -9,6 +9,7 @@ module Queries
 import Bounds
 import Builtins
 import Checking
+import Counts
 import Draft
 import Fixed
 import Kinds
@@ -57,6 +58,7 @@ export struct Query {
   mark: Learned.Mark = Learned.Mark(0, 0, 0, 0)
   picked: Learned.Mark = Learned.Mark(0, 0, 0, 0)
   picks: Checking.Found = Checking.Found()  /// What `where` asks.
+  drawn: Pir.Span = Pir.Span()  /// The counts of random draws that a turn changes, in [Checking.Checking.turning].
   inner: u32 = nowhere       /// The region of a turn, around what `where` picks.
   meanings: u32 = 0
   locals: u32 = 0
@@ -80,6 +82,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
   q.middle = c.draft.region
   q.before = c.learned.mark()
   let _ = c.draft.open()
+  q.drawn = Counts.enter(&c, q.node)
   q.mark = c.learned.mark()
   q.meanings = c.meanings.count
   q.locals = c.locals.count
@@ -224,7 +227,7 @@ export positional fn close(
   var now = Operators.held(&c, made).value
   var saw = if is_two then c.draft.constant(.bool, 1, c.labels.c) else nowhere
   if q.inner != nowhere {
-    let yes = c.draft.shut(q.inner)
+    let yes = Counts.shut(&c, q.inner)
     let _ = c.learned.leave(&c.draft, q.picked)
     let _ = c.draft.open()
     let no = c.draft.shut(q.inner)
@@ -232,18 +235,19 @@ export positional fn close(
     c.draft.end(no, Pir.Step(op = .yield), rows(&c, q.into.value, q.seen.value))
     now = c.draft.value(type, Bounds.full(kind), label)
     saw = if is_two then c.draft.value(bools, Bounds.full(.bool), second) else nowhere
-    let _ = c.draft.branch(q.picks.value, yes, no, rows(&c, now, saw), .learnt)
+    Counts.join(&c, c.draft.branch(q.picks.value, yes, no, rows(&c, now, saw), .learnt))
   }
   let from = c.args.count
   var last = nowhere
   if not q.is_indexed { last = again(&c, &q) }
   c.kept.push(&c.args, now)
   if is_two { c.kept.push(&c.args, saw) }
+  Counts.put(&c, q.drawn, .now)
   if last != nowhere { c.kept.push(&c.args, last) }
   let row = Pir.Step(op = .next, traits = if last == nowhere then .none else .optional)
   c.draft.end(c.draft.region, row, Checking.args_of(&c, from, c.args.count))
   c.args.count = min(c.args.count, from)
-  let turn = c.draft.shut(q.middle)
+  let turn = Counts.shut(&c, q.middle)
   let _ = c.learned.leave(&c.draft, q.mark)
   c.forget(q.meanings)
   c.locals.count = min(c.locals.count, q.locals)
@@ -259,10 +263,12 @@ export positional fn close(
   if counts == 1 { c.kept.push(&c.args, q.first.value) }
   c.kept.push(&c.args, begins)
   if is_two { c.kept.push(&c.args, is_seen) }
+  Counts.put(&c, q.drawn, .first)
   let params = c.args.count
   c.kept.push(&c.args, q.counter)
   c.kept.push(&c.args, q.into.value)
   if is_two { c.kept.push(&c.args, q.seen.value) }
+  Counts.put(&c, q.drawn, .param)
   let gives = c.args.count
   if counts == 1 {
     c.kept.push(&c.args, c.draft.value(Pir.single(kind = q.type.kind), Bounds.full(q.type.kind), q.name))
@@ -271,6 +277,7 @@ export positional fn close(
   var found = if is_two then c.draft.value(bools, Bounds.full(.bool), second) else nowhere
   c.kept.push(&c.args, answer)
   if is_two { c.kept.push(&c.args, found) }
+  Counts.leave(&c, q.drawn)
   let kept = Pir.Step(op = .loop, traits = if q.is_indexed then .indexed else .ends, number = q.turns)
   let _ = c.draft.loop(
     kept,
@@ -281,14 +288,14 @@ export positional fn close(
   )
   c.args.count = min(c.args.count, firsts)
   if not q.is_indexed {
-    let yes = c.draft.shut(q.outer)
+    let yes = Counts.shut(&c, q.outer)
     let _ = c.draft.open()
     let no = c.draft.shut(q.outer)
     c.draft.end(yes, Pir.Step(op = .yield), rows(&c, answer, found))
     c.draft.end(no, Pir.Step(op = .yield), rows(&c, begins, is_seen))
     answer = c.draft.value(type, all, label)
     if is_two { found = c.draft.value(bools, Bounds.full(.bool), second) }
-    let _ = c.draft.branch(q.ask, yes, no, rows(&c, answer, found), .learnt)
+    Counts.join(&c, c.draft.branch(q.ask, yes, no, rows(&c, answer, found), .learnt))
   }
   let _ = c.learned.leave(&c.draft, q.before)
   return given(&c, answer, found)

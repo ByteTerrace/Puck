@@ -196,8 +196,13 @@ export positional fn of_function(c: &Checking.Checking, at: u32, node: u32) -> C
   for param in c.params_of(to.params) {
     if not Raws.crosses(&c, param.type, false) { c.stop(.addresses_of_such_functions, node) }
   }
-  if not c.goes_on() { return Checking.Found() }
-  let step = Pir.Step(op = .address, symbol = c.symbol(to.name))
+  return if c.goes_on() then of_symbol(&c, to.name, node) else Checking.Found()
+}
+
+/// The address of what the module has by [name].
+export positional fn of_symbol(c: &Checking.Checking, name: u32, node: u32) -> Checking.Found {
+  reach(&c, node)
+  let step = Pir.Step(op = .address, symbol = c.symbol(name))
   let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
 }

@@ -174,7 +174,8 @@ positional fn lay(c: &Checking.Checking, own: Checking.Drew, to: &Line) {
   var repeats = false
   while region != 0 bound nowhere {
     if region == nowhere { return }
-    if let lap = lap_of(&c, region) {
+    for lap in c.laps.used() {
+      if lap.region != region { continue }
       let range = if lap.counter == nowhere then Bounds.between(0, if lap.most == 0 then 1 else lap.most - 1)
           else c.draft.known(lap.counter).range
       if range.high < range.low { return }
@@ -190,17 +191,14 @@ positional fn lay(c: &Checking.Checking, own: Checking.Drew, to: &Line) {
       }
     }
     let around = c.draft.code.regions.get(region) else { return }
-    region = c.draft.code.place(around.owner).region
+    var owner = around.owner
+    // A block that is handed over runs where it is.
+    if owner == nowhere { for block in c.blocks.used() { if block.region == region { owner = block.call } } }
+    region = c.draft.code.place(owner).region
   }
   // A value that is no counter can be anything.
   to.is_known = to.count == sum.count
   to.repeats = repeats
-}
-
-// The loop of which [region] is a turn, if it is one.
-positional fn lap_of(c: &Checking.Checking, region: u32) -> Checking.Lap? {
-  for one in c.laps.used() { if one.region == region { return one } }
-  return none
 }
 
 // ---- What can be the same
