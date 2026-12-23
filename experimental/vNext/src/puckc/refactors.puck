@@ -246,7 +246,7 @@ positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
   let open = stack(Lists.List(u32))
   for at in files {
     let one = t.sources.get(at) else { continue }
-    for k in one.pages.at..sat(one.pages.at + one.pages.count) {
+    for k in one.pages.at..one.pages.end() {
       let name = (t.pages.get(k) else Symbols.Page()).name
       if any(for other in Sessions.uncalled { other == name }) { marks[at] = true else { break } }
     }
@@ -268,7 +268,7 @@ positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
       let is_marked = marks[to] else true
       if is_marked { continue }
       let there = t.sources.get(to) else { continue }
-      let is_near = any(for k in there.pages.at..sat(there.pages.at + there.pages.count) {
+      let is_near = any(for k in there.pages.at..there.pages.end() {
         is_among(near.used(), (t.pages.get(k) else Symbols.Page()).name)
       })
       if not is_near { continue }

@@ -449,7 +449,7 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
   c.kept.push_all(&c.block_values, params(&c, one))
   name_all(&c, shared, give.changed, locals)
   if let row = &c.blocks.used()[give.block] {
-    row.params = Spans.Span(at = first, count = sat(end - first))
+    row.params = Spans.since(at = first, end = end)
     row.named = Spans.since(at = end, end = c.block_values.count)
     code.set_params(row.region, params(&c, row))
   }
@@ -512,7 +512,7 @@ export positional fn open(c: &Checking.Checking, of: u32) -> u32 {
     Imports.types(&c, c.row(param.type.type).is.of)
     let row = Pir.Opening(
       name = opening(&c, own.name, param.name),
-      takes = Spans.Span(at = first, count = sat(end - first)),
+      takes = Spans.since(at = first, end = end),
       gives = Spans.since(at = end, end = m.types.count),
     )
     c.kept.push(&m.openings, row)

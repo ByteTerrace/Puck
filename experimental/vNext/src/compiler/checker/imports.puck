@@ -516,7 +516,7 @@ export positional fn use(c: &Checking.Checking, at: u32) {
     effect = own.effect,
     library = c.symbol(c.name(name[0..point])),
     symbol = c.symbol(c.name(name[u64(point) + 1..] else "")),
-    takes = Spans.Span(at = takes, count = sat(gives - takes)),
+    takes = Spans.since(at = takes, end = gives),
     gives = Spans.since(at = gives, end = m.types.count),
   )
   c.kept.push(&m.externals, row)

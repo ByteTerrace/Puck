@@ -159,7 +159,7 @@ positional fn values(c: &Edited.Code, m: &Pir.Module, s: &Supplier, types: Spans
     c.room.push(&m.values, Pir.Value(type = type, step = step))
     wrap(s.made += 1)
   }
-  return Spans.Span(at = at, count = wrap(s.made - at))
+  return Spans.since(at = at, end = s.made)
 }
 
 positional fn put_outcomes(c: &Edited.Code, m: &Pir.Module, s: &Supplier, types: Spans.Span) {
@@ -220,12 +220,7 @@ positional fn beside(
   put_run(&c, &m, mine)
   put_run(&c, &m, seen)
   let handed = Spans.Span(at = 0, count = wrap(m.operands.count - f.operands.at))
-  let call = Pir.Step(
-    op = .call,
-    results = Spans.Span(at = params, count = wrap(s.made - params)),
-    operands = handed,
-    symbol = target,
-  )
+  let call = Pir.Step(op = .call, results = Spans.since(at = params, end = s.made), operands = handed, symbol = target)
   c.room.push(&m.steps, call)
   put_run(&c, &m, results)
   put_run(&c, &m, others)

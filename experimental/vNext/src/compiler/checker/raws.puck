@@ -231,7 +231,7 @@ positional fn use(c: &Checking.Checking, to: Checking.Foreign, own: Checking.Fun
     library = c.symbol(to.library),
     symbol = c.symbol(to.symbol),
     version = if to.versioned then c.symbol(to.version) else 0,
-    takes = Spans.Span(at = takes, count = sat(gives - takes)),
+    takes = Spans.since(at = takes, end = gives),
     gives = Spans.since(at = gives, end = m.types.count),
   )
   c.kept.push(&m.externals, row)

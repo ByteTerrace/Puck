@@ -801,13 +801,13 @@ positional fn splits(s: &Work, region: u32, goes_on: u32, way: u32, asks: u32) -
   let all = stack(Tally)
   s.outcomes(region, way, asks, &all)
   let given = s.step_of(s.steps_in(region)[at] else 0).results
-  let says = goes_on >= given.at and u64(goes_on) < u64(given.at) + given.count
+  let says = given.has(goes_on)
   return if all.count <= 8 and (all.decided or says) then at else nowhere
 }
 
 // What [arm] of the `if` [step] hands on for [goes_on], or [nowhere].
 positional fn answer(s: &Work, step: Pir.Step, arm: u32, goes_on: u32) -> u32 {
-  if goes_on < step.results.at or u64(goes_on) >= u64(step.results.at) + step.results.count { return nowhere }
+  if not step.results.has(goes_on) { return nowhere }
   return s.read_at(s.end_of(arm), wrap(goes_on - step.results.at))
 }
 

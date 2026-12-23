@@ -615,7 +615,7 @@ export positional fn names_local(c: &Checking.Checking, node: u32, at: u32) -> b
 // Whether [node] leads to the local [at] over no address.
 positional fn holds(c: &Checking.Checking, node: u32, at: u32) -> bool {
   let locals = place(&c, node).locals
-  return at >= locals.at and at < sat(locals.at + locals.count)
+  return locals.has(at)
 }
 
 // Whether [type] holds an address that neither a view nor, outside raw modules, a reference keeps in its bounds.

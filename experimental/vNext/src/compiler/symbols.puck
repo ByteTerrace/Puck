@@ -319,7 +319,7 @@ struct Taking { homes: Lists.List(Home) targets: Lists.List(u32) }
 positional fn page_of(t: &Table, s: &Sessions.Session, given: [u32], at: u32) -> u32? {
   let part = s.parts.get(at) else { return none }
   let source = t.sources.get(given[part.source] else nowhere) else { return none }
-  for k in source.pages.at..sat(source.pages.at + source.pages.count) {
+  for k in source.pages.at..source.pages.end() {
     if (t.pages.get(k) else Page()).name == part.name { return k }
   }
   return none
@@ -466,7 +466,7 @@ positional fn follow(t: &Table) {
       var page = from.pages.at
       var item = nowhere
       for one in Comments.links(room = &t.room, file = from.file, tops = near) {
-        while page + 1 < sat(from.pages.at + from.pages.count) bound nowhere {
+        while page + 1 < from.pages.end() bound nowhere {
           if span_of(&tree, (t.pages.get(page) else Page()).node).end > one.start { break }
           page += 1
           item = nowhere

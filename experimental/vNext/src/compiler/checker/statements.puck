@@ -264,7 +264,7 @@ positional fn is_result(c: &Checking.Checking, local: u32) -> bool { return is_i
 // Whether [local] holds a number of the variable [whole].
 positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
   let parts = (c.locals.get(whole) else Checking.Local()).parts
-  return if parts.count == 0 then local == whole else local >= parts.at and local < sat(parts.at + parts.count)
+  return if parts.count == 0 then local == whole else parts.has(local)
 }
 
 // ---- Ways
@@ -2112,7 +2112,7 @@ positional fn beyond(c: &Checking.Checking, node: u32) -> bool depth Checking.mo
     return false
   }
   let values = Records.fresh(&c, type, name, true)
-  let own = Checking.args_of(&c, values.at, sat(values.at + values.count))
+  let own = Checking.args_of(&c, values.at, values.end())
   if name != c.name("_") { c.mean(name, .local, Locals.declare(&c, name, type, own, kind == .Var)) }
   c.args.truncate(values.at)
   return true
@@ -4019,7 +4019,7 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
     row,
     Checking.args_of(&c, first, results),
     went.region,
-    Checking.args_of(&c, params.at, wrap(params.at + params.count)),
+    Checking.args_of(&c, params.at, params.end()),
     Checking.args_of(&c, results, c.args.count),
   )
   c.args.truncate(args)

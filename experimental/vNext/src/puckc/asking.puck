@@ -724,7 +724,7 @@ positional fn spread(a: &Answers.Answer, program: Symbols.Program, named: [bool]
         let there = t.sources.get(to) else { continue }
         let row = u64(from) * wide
         let pages = there.pages
-        let has = any(for p in pages.at..sat(pages.at + pages.count) { has_at(named, row + p) })
+        let has = any(for p in pages.at..pages.end() { has_at(named, row + p) })
         if not has { continue }
         marks[if back then from else to] = true else { continue }
         is_changed = true
@@ -752,7 +752,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
       if own.source < length(near) { near[own.source] = true }
       for x in files {
         let there = t.sources.get(x) else { continue }
-        for k in there.pages.at..sat(there.pages.at + there.pages.count) {
+        for k in there.pages.at..there.pages.end() {
           if own.implements != "" and page(&a, k).name == own.implements { near[x] = true else { break } }
         }
       }
@@ -775,7 +775,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
     // The checker calls these for what is written without their names.
     for x in files {
       let there = t.sources.get(x) else { continue }
-      for k in there.pages.at..sat(there.pages.at + there.pages.count) {
+      for k in there.pages.at..there.pages.end() {
         let name = page(&a, k).name
         for one in Sessions.uncalled { if one == name { part[x] = true else { break } } }
       }

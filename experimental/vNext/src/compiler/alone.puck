@@ -38,7 +38,7 @@ export positional fn behind(b: &Pir.Body, value: u32) -> u32 {
 export positional fn maker(b: &Pir.Body, value: u32) -> u32? {
   let one = b.values[value] else { return none }
   let step = b.steps[one.step] else { return none }
-  if value < step.results.at or value >= sat(step.results.at + step.results.count) { return none }
+  if not step.results.has(value) { return none }
   return one.step
 }
 

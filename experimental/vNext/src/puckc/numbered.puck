@@ -216,7 +216,7 @@ positional fn gather(a: &Answers.Answer, c: &Often.Counts, source: u32, found: &
   var item = nowhere
   for k in from..found.uses.count {
     let use = &found.uses.used()[k] else { break }
-    while page + 1 < sat(pages.at + pages.count) bound nowhere {
+    while page + 1 < pages.end() bound nowhere {
       if Symbols.span_of(&tree, (a.table.pages.get(page) else Symbols.Page()).node).end > use.at { break }
       page += 1
       item = nowhere

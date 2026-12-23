@@ -149,7 +149,7 @@ positional fn is_pure(node: Node) -> bool {
 export positional fn flatten(g: &Graph, before: u32) -> bool {
   let block = &g.blocks.used()[before] else { return false }
   if u64(block.merge) + 1 != g.blocks.count { return false }
-  let from = sat(block.nodes.at + block.nodes.count)
+  let from = block.nodes.end()
   if g.nodes.count > u64(from) + most_beside { return false }
   for i in from..g.nodes.count bound most_beside {
     let node = g.nodes.used()[i] else { return false }

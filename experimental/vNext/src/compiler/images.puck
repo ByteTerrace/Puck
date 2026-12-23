@@ -313,7 +313,7 @@ export positional fn functions(w: &Work, upper: bool, to: &Supplies.Supply) -> [
   let all = stack(Lists.List(Composer.Function))
   for one in linked.functions.used() {
     let calls = stack(Lists.List(Composer.Call))
-    for k in one.outside.at..sat(one.outside.at + one.outside.count) {
+    for k in one.outside.at..one.outside.end() {
       let there = linked.outside.get(k) else { break }
       for e in m.externals.used() {
         if e.name != there.symbol { continue }

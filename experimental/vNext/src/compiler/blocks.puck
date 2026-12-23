@@ -189,7 +189,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
     c.room.push(&w.parts, if by_address then Part(count = count, words = words) else Part(count = 1))
     wrap(k += if by_address then count else 1)
   }
-  own.parts = Spans.Span(at = at, count = wrap(w.parts.count - at))
+  own.parts = Spans.since(at = at, end = w.parts.count)
   var words: u32 = 0
   let gives = f.gives.of(m.outcomes.used()) else []
   for one in gives { wrap(words += words_of(one.type)) }
