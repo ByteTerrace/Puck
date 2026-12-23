@@ -293,7 +293,15 @@ positional fn lead(c: &Check, room: &Edited.Room, token: u32, path: [u8]) -> Led
     }
     if next == none and is_first {
       next = c.find(part)
-      if next != none { home = part }
+      if let to = next {
+        home = part
+        // A module may name what it declares for itself alone also by its own name.
+        if to.file == c.file and to.top == around(&tree_at(c.file)[0].tree, token).top {
+          var own = to
+          own.away = false
+          next = own
+        }
+      }
     }
     if let to = next {
       goal = to

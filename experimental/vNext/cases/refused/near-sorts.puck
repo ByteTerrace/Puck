@@ -30,6 +30,7 @@ module Sorts10
 // says N001
 fn f(a: T) -> T where T in unsigned { return b }
 module Sorts11
+// says N001
 fn f(a: T) -> T where T in any { return b }
 module Sorts12
 // says T040
