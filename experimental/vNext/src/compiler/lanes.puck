@@ -14,6 +14,7 @@ import Operators
 import Pir
 import Planning
 import TellRanges
+import TellTypes
 
 const nowhere: u32 = Pir.nowhere
 
@@ -311,7 +312,7 @@ export positional fn placed(c: &Checking.Checking, found: Checking.Found, to: u3
 positional fn limited(c: &Checking.Checking, found: Checking.Found, to: u32, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
   if not is_one(&c, found) or found.type != bare(&c, to) {
-    c.stop(.value_of_the_type_of_its_place, node)
+    let _ = TellTypes.mismatch(&c, node, found, to)
     return found
   }
   if to == found.type { return found }
@@ -353,7 +354,7 @@ export positional fn agree(c: &Checking.Checking, op: Pir.Op, a: Checking.Found,
   let is_formula = (x.kind.is_fixed() and y.kind.is_integer()) or (x.kind.is_integer() and y.kind.is_fixed())
   let scales = is_formula or (op == .multiply and x.kind.is_fixed() and y.kind.is_fixed())
   if not is_even or (x.kind != y.kind and not scales) {
-    c.stop(.operands_of_one_type, node)
+    let _ = TellTypes.together(&c, node, a, b)
   }
 }
 

@@ -119,7 +119,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     /// <summary>Returns a digest over the given types and their declared ranges.</summary>
     public static Digest HashOf(IEnumerable<Ty> types) => new ModuleInterface("", Seq<(string, Ty)>.Empty, new[] { new InterfaceExport("", Signature.Of([], []), types.ToArray(), Ty.None, Effect.Sim) }, Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, false).Hash;
 
-    readonly Dictionary<string, Digest> declared = new(StringComparer.Ordinal);
+    // Several checks can ask the same interface at once.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, Digest> declared = new(StringComparer.Ordinal);
     /// <summary>Returns the digest of a single exported declaration (including any float overload and referenced types).</summary>
     public Digest HashOf(string name) => declared.TryGetValue(name, out var known) ? known : declared[name] = new ModuleInterface(module, Seq<(string, Ty)>.Empty,
         exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw) { Scripts = Scripts.Where(e => e.Name == name).ToArray(), Generics = Generics.Where(g => g.Name == name).ToArray() }.Hash;

@@ -15,6 +15,8 @@ import Optionals
 import Payloads
 import Pir
 import Records
+import TellNames
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -39,8 +41,7 @@ export positional fn made(c: &Checking.Checking, type: u32, one: Checking.Found)
 /// The variant [name] of the enum [type], written alone.
 export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
   let own = find(&c, type, name) else {
-    c.stop(.variant_of_a_type_that_is_known, node)
-    return Checking.Found()
+    return TellNames.unknown_variant(&c, type, name, node)
   }
   if own.type != 0 {
     c.stop(.value_for_the_variant_to_hold, node)
@@ -54,7 +55,7 @@ export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u
 export positional fn number(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   let is = c.row(found.type).is
   if is.form != .choice or is.marks & (.set | .numbered) == .none {
-    c.stop(.value_that_has_a_number, node)
+    TellTypes.as_number(&c, node)
     return Checking.Found()
   }
   let one = Records.leaf(&c, found, 0)
@@ -206,7 +207,7 @@ export positional fn operated(
   let is = c.row(a.type).is
   if not c.goes_on() { return Checking.Found() }
   if is.marks & .set == .none or a.gives != .parts or not Records.are_alike(&c, b, a.type) {
-    c.stop(.two_sets_of_the_same_flags, node)
+    TellTypes.flags(&c, node, a)
     return Checking.Found()
   }
   let x = Records.leaf(&c, a, 0)

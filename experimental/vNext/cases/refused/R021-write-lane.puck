@@ -1,0 +1,15 @@
+module Local
+struct Box { low: i32x2 high: i32x2 } where all(low <= high)
+fn change(b: Box, n: i32) -> Box {
+  var box = b
+  // says R021 placeholder
+  box.low.x = n
+  return box
+}
+
+module InMemory
+struct Box { low: i32x2 high: i32x2 } where all(low <= high)
+fn change(box: &Box, n: i32) {
+  // says R021 placeholder
+  box.low.x = n
+}

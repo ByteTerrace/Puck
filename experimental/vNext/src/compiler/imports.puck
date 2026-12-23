@@ -26,6 +26,7 @@ import Pir
 import Reasons
 import Records
 import Tables
+import TellNames
 import Payloads
 import Texts
 import Tied
@@ -36,7 +37,7 @@ import Views
 export positional fn declare(c: &Checking.Checking, node: u32) {
   let name = c.name(c.word(node, 1))
   if not any(for one in c.shown { one.module == c.names.text(name) }) {
-    c.stop(.import_of_a_module_that_there_is, node)
+    TellNames.missing_module(&c, node)
   }
   c.mean(name, .module, 0)
   see(&c, name)
@@ -117,6 +118,7 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
     if first.means != .function or second.means != .function { continue }
     if let own = &c.functions.items[first.at] { own.twin = second.at }
   }
+  for it in face.scripts { script(&c, under(&c, one.module, it.name), it, types) }
   for it in face.generics {
     let name = under(&c, one.module, it.name)
     var many = Checking.Several(name = name, versions = Pir.Span(at = c.versions.count))
@@ -406,6 +408,29 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   let at = c.kept.put(&c.functions, own)
   Loans.take(&c, at, it.keeping, it.keeps)
   c.mean(name, .function, at)
+}
+
+// Notes a script, for which only an input can ask.
+positional fn script(c: &Checking.Checking, name: u32, it: Interfaces.Function, types: [Known]) {
+  let gives = types[it.gives] else Known()
+  var why = gives.why
+  for one in it.takes { if why == .none { why = (types[one] else Known()).why } }
+  later(&c, name, .script, why)
+  if why != .none { return }
+  let own = Checking.Function(
+    name = name,
+    params = Pir.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
+    gives = Records.said(&c, gives.type),
+    effect = .sim,
+    outside = it.outside,
+    asker = it.asker,
+    waits = true,
+  )
+  for k in 0..length(it.takes) {
+    let type = Records.said(&c, (types[it.takes[k]] else Known()).type)
+    c.kept.push(&c.params, Checking.Param(name = c.name(it.names[k] else ""), type = type))
+  }
+  c.mean(name, .script, c.kept.put(&c.functions, own))
 }
 
 // What [all] says, or less if some of it is no claim.
