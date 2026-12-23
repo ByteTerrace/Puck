@@ -281,7 +281,9 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
       let all = u64(count) * cells.count
       if c.kind(value) != .List or first == nowhere { TellTypes.brackets(&c, value) }
       if all == 0 or all > Tables.most { c.stop(.as_many_elements_as_the_table_has, value) }
-      if c.goes_on() and not Tables.can_be(&c, cells.of) { c.stop(.elements_that_a_constant_can_hold, it.node) }
+      if c.goes_on() and not Tables.can_be(&c, cells.of) {
+        TellTypes.constant_part(&c, c.first(it.node), cells.of)
+      }
       if not c.goes_on() { return }
       to.count = sat(u32(all))
       Listings.read(&c, &to.cells, value, of, count, 0, 0)

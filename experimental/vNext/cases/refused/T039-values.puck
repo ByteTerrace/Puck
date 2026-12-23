@@ -11,7 +11,7 @@ enum Shape { none half(i16) }
 // says T039
 export fn f(w: i16) -> bool { let k: Shape = .half(w, w) return true }
 module Payloads4
-// says N010
+// says T001
 export fn f(k: u32, w: i16) -> bool { return k != .half(w) }
 module Payloads5
 // says T037

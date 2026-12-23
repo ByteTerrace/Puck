@@ -534,6 +534,7 @@ export struct Function {
   of_pass: u32 = nowhere        /// In [Checking.graphics].
   inbound: Pir.Convention = .puck  /// How it is called. Only foreign code calls those of another language.
   outside: [u8]          /// Why no shader can call it, or nothing.
+  outside_at: u32 = 0    /// The first expression that is the reason, or 0.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
   // What [Escapes] finds.
   flows: Pir.Span = Pir.Span()  /// Where its addresses go, in [Checking.flows].
@@ -1248,6 +1249,15 @@ export positional fn unknown(c: &Checking) -> u32 {
 /// Has [name] stand from here on for a [hides] that the checker cannot do yet, for [why].
 export positional fn miss(c: &Checking, name: u32, hides: Means, why: Reasons.Reason) {
   put(&c, Meaning(name = name, means = .later, hides = hides, why = why))
+}
+
+/// Has [name] be missing for what stops the checker, so that its uses stay quiet. A name is noted only while nothing
+/// stops it.
+export positional fn lose(c: &Checking, name: u32, hides: Means) {
+  let why = c.why
+  c.why = .none
+  c.miss(name, hides, why)
+  c.why = why
 }
 
 positional fn put(c: &Checking, one: Meaning) {

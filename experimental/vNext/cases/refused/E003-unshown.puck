@@ -1,0 +1,14 @@
+// edits mend it
+module shows
+enum Hue { red blue }
+const small: u8 = 7
+state { n: u32 in 0..3 = 0 hue: Hue = .red }
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position {
+    // says E003 suggestion "small"
+    let is_seven = small == 7
+    return (if is_seven then 1 else 0, 0, 0, 1)
+  }
+  fragment -> color0 { return (1, 1, 1, 1) }
+  draw 3
+}

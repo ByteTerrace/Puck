@@ -104,6 +104,29 @@ export positional fn constant(
   when: Checking.Moment,
   node: u32,
 ) -> Checking.Found {
+  let row = c.row(one.type)
+  if row.is.form != .choice { return number(&c, one, when, node) }
+  if row.traits & .holds != .none { return TellEffects.read(&c, node, .held) }
+  return as_variant(&c, one.type, number(&c, Records.leaf(&c, one, 0), when, node))
+}
+
+// The [value] that counts as [type] in a shader: a set of flags is a number there, and an enum keeps its names.
+positional fn as_variant(c: &Checking.Checking, type: u32, value: Checking.Found) -> Checking.Found {
+  var is = c.row(type).is
+  if is.marks & .set != .none or not c.goes_on() { return value }
+  is.kind = value.kind
+  let kept = c.entered(is)
+  var own = value
+  if own.gives == .value {
+    own.range = Enums.numbers(&c, kept)
+    if let known = &c.draft.about.items[own.value] { known.range = own.range }
+  }
+  var result = Enums.made(&c, kept, own)
+  result.is_shown_tag = true
+  return result
+}
+
+positional fn number(c: &Checking.Checking, one: Checking.Found, when: Checking.Moment, node: u32) -> Checking.Found {
   if one.gives != .number and not Lanes.is_one(&c, one) { c.stop(.snapshot_type, node) return Checking.Found() }
   let stored = Lanes.opened(&c, one).kind
   let kind = kind_of(&c, stored, when, node)
@@ -238,6 +261,16 @@ export positional fn member(c: &Checking.Checking, base: Checking.Found, node: u
 }
 
 positional fn read(c: &Checking.Checking, sample: Checking.Sample, node: u32) -> Checking.Found {
+  let row = c.row(sample.type)
+  if row.is.form == .view { return TellEffects.read(&c, node, .view) }
+  if row.is.form != .choice { return read_number(&c, sample, node) }
+  if row.traits & .holds != .none { return TellEffects.read(&c, node, .held) }
+  var one = sample
+  one.type = c.plain(row.is.kind)
+  return as_variant(&c, sample.type, read_number(&c, one, node))
+}
+
+positional fn read_number(c: &Checking.Checking, sample: Checking.Sample, node: u32) -> Checking.Found {
   let stored = c.row(sample.type).is
   if stored.form != .plain or stored.lanes < 1 or stored.lanes > 4 {
     c.stop(.snapshot_type, node)
@@ -292,7 +325,7 @@ export positional fn element(
     let leaves = Records.leaves(&c, own.of)
     for k in 0..leaves.count {
       let leaf = c.numbers.get(wrap(leaves.at + k)) else { c.no_room() return Checking.Found() }
-      if not fits(leaf) { c.stop(.snapshot_type, node) return Checking.Found() }
+      if not fits(leaf) { return TellEffects.read(&c, node, .unshown) }
     }
     if not c.goes_on() { return Checking.Found() }
   }
@@ -613,10 +646,15 @@ positional fn used(c: &Checking.Checking, one: Checking.Sample, node: u32) {
 export positional fn taken(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
   if base.gives != .sampled or not c.goes_on() { return base }
   var own = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
-  let stored = c.row(own.type).is
+  var stored = c.row(own.type).is
   if stored.form == .record { return base }
   if own.state and Payloads.is_one(&c, own.type) { return base }
-  if own.state and stored.form == .choice { return tag(&c, own, node) }
+  if own.state and stored.form == .choice and stored.marks & .set == .none { return tag(&c, own, node) }
+  if own.state and stored.form == .choice {
+    // A set of flags is a number.
+    own.type = c.plain(stored.kind)
+    stored = c.row(own.type).is
+  }
   if not own.state or stored.form != .plain or stored.lanes < 1 or stored.lanes > 4 {
     c.stop(.snapshot_type, node)
     return Checking.Found()
@@ -682,20 +720,13 @@ export positional fn is_asked(c: &Checking.Checking, node: u32) -> bool {
 // A pass sees the tag as a word, even when the state stores a byte. Keep the names for comparisons with .variant.
 positional fn tag(c: &Checking.Checking, sample: Checking.Sample, node: u32) -> Checking.Found {
   let row = c.row(sample.type)
-  var is = row.is
-  if row.traits & .holds != .none or is.marks & .set != .none or is.kind.bytes() > 4 {
+  if row.traits & .holds != .none or row.is.kind.bytes() > 4 {
     c.stop(.snapshot_type, node)
     return Checking.Found()
   }
   used(&c, sample, node)
   var one = Sampling.placed(&c, sample)
-  one.type = c.plain(is.kind)
-  is.kind = kind_of(&c, is.kind, one.when, node)
-  let type = c.entered(is)
-  var value = Sampling.read(&c, one, is.kind, node)
-  value.range = Enums.numbers(&c, type)
-  if let known = &c.draft.about.items[value.value] { known.range = value.range }
-  var result = Enums.made(&c, type, value)
-  result.is_shown_tag = true
-  return result
+  one.type = c.plain(row.is.kind)
+  let kind = kind_of(&c, row.is.kind, one.when, node)
+  return as_variant(&c, sample.type, Sampling.read(&c, one, kind, node))
 }

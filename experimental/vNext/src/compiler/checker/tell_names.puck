@@ -1983,6 +1983,18 @@ export positional fn missing_module_member(c: &Checking.Checking, node: u32) -> 
 export positional fn unknown_variant(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
   let ename = qualified_type_name(&c, type)
+  if c.row(type).is.form != .choice {
+    let at = Telling.span(&c.tree, node)
+    let of = TellTypes.only_enum(&c, name)
+    let b = &c.told.book
+    let counts = c.row(type).is.form == .plain and c.row(type).is.kind.is_integer() and of != 0
+    let say = if counts then "This place needs `{a}`, and `.{b}` is a variant of `{c}`\nhelp: Convert it."
+        else "This place needs `{a}`, and `.{b}` is a variant of an enum\nplaceholder: 0"
+    b.c = TellTypes.name(&c, of)
+    b.tell(.T001, at.start, at.end, say, ename, name)
+    if counts { b.more(at.start, at.end, "\nsuggestion: {a}({c}.{b})") }
+    return Checking.Found()
+  }
   let vtok = select_member_token(&c, node)
   let near = near_variant(&c, type, name)
   let b = &c.told.book

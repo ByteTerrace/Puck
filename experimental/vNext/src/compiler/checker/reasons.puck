@@ -39,7 +39,6 @@ export enum Reason: u16 {
   depth_of_other_values = 41
   draw_from_the_source = 410
   elements_of_other_values = 44
-  elements_that_a_constant_can_hold = 45
   earlier_state = 456
   else_in_another_type = 47
   else_that_leaves = 48
@@ -199,7 +198,6 @@ const rows: [Row] = [
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
   (.earlier_state, "what the state before was", false),
   (.elements_of_other_values, "elements of other values", false),
-  (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
   (.else_in_another_type, "a value with `else` in a place of another type", false),
   (.else_that_leaves, "not proved: an `else` that leaves", true),
   (.ends_of_other_types, "ends of other types", false),
