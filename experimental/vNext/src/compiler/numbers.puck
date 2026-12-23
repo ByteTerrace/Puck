@@ -15,6 +15,7 @@ import Limbs
 import Longs
 import Names
 import Pir
+import TellEffects
 import TellMath
 import Operators
 import Reals
@@ -375,7 +376,7 @@ positional fn worked(
     c.outside("signed division when the divisor range includes `-1` and `0` in the function body")
   }
   if op == .remainder and kind.is_signed() and (x.low < 0 or y.low <= 0) {
-    c.outside("integer remainder with possibly negative operands in the function body")
+    c.outside(TellEffects.negative_remainder)
   }
   if not own.divides and not own.shifts and mode != .saturate {
     let sum = Operators.work(&c, what, a, b)

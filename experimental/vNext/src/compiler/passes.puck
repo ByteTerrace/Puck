@@ -5,6 +5,7 @@ import Checking
 import Expressions
 import Grammar
 import Pir
+import TellEffects
 import TellResults
 import Records
 import Texts
@@ -126,7 +127,7 @@ positional fn passed(c: &Checking.Checking, node: u32) -> Checking.Said {
   let type = Expressions.said(&c, c.first(node))
   let row = c.row(type.type).is
   if row.form != .plain or (row.kind != .float32 and row.kind != .i32 and row.kind != .u32) {
-    c.stop(.matching_stages, node)
+    TellEffects.varying(&c, c.first(node))
   }
   return type
 }
@@ -218,7 +219,7 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
     own.gives = outputs(&c, node, four)
   } else {
     let before = c.functions.get(sat(at - 1)) else { c.no_room() return }
-    if before.is_unsaid { c.stop(.matching_stages, node) return }
+    if before.is_unsaid { c.stop(.fault, node) return }
     given = before.gives.type
     if keyword(&c, node, 1) != "color0" { c.stop(.stage_binding, node) }
     let second = keyword(&c, node, 2)
@@ -247,8 +248,8 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
     let name = c.word(p, 0)
     let type = if vertex then index(&c, p, &drawing) else passed(&c, p)
     if not vertex {
-      let out = c.members(given)[sat(own.params.count + 1)] else { c.stop(.matching_stages, p) return }
-      if c.text(out.name) != name or out.type != type.type { c.stop(.matching_stages, p) }
+      let out = c.members(given)[sat(own.params.count + 1)] else { TellEffects.mismatch(&c, p) return }
+      if c.text(out.name) != name or out.type != type.type { TellEffects.mismatch(&c, p) }
     }
     c.kept.push(&c.params, Checking.Param(name = c.name(name), type = type))
     own.params.count = sat(c.params.count - own.params.at)

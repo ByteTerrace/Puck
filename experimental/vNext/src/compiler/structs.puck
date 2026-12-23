@@ -13,6 +13,7 @@ import Lineages
 import Lists
 import Opens
 import Pir
+import TellEffects
 import TellResults
 import Records
 import Scripts
@@ -241,7 +242,7 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   let row = c.row(type)
   if length(c.word(node, 0)) > 64 { c.stop(.name_of_at_most_64_bytes, node) }
   if row.traits & (.floating | .addressed | .holds_address | .holds_view) != .none {
-    c.stop(.field_that_every_machine_has_alike, node)
+    TellEffects.state(&c, node)
   }
   if row.bytes == Types.too_large { c.stop(.type_whose_size_is_known, node) }
   if not c.goes_on() { return Types.Part() }

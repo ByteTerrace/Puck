@@ -6,6 +6,7 @@ import Enums
 import Locals
 import Numbers
 import Pir
+import TellEffects
 import TellResults
 import Records
 import Types
@@ -190,12 +191,12 @@ export positional fn given(c: &Checking.Checking) -> Checking.Found {
 /// gets the type that is asked for here. Then it runs the arms, and comes back.
 export positional fn inside(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let own = &c.valued.items[wrap(c.valued.count - 1)] else {
-    c.stop(.match_in_an_expression, node)
+    if c.in_constant() { let _ = TellEffects.query(&c, node) } else { c.stop(.match_in_an_expression, node) }
     return Checking.Found()
   }
   if own.node == node and own.into != nowhere { return given(&c) }
   if own.node == node { own.type = if want.type != 0 then Records.said(&c, want.type) else Checking.Said() }
-  c.stop(.match_in_an_expression, node)
+  if c.in_constant() { let _ = TellEffects.query(&c, node) } else { c.stop(.match_in_an_expression, node) }
   return Checking.Found()
 }
 

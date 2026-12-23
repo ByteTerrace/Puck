@@ -13,6 +13,7 @@ import Lists
 import Operators
 import Payloads
 import Pir
+import TellEffects
 import Places
 import Records
 import Types
@@ -117,7 +118,7 @@ export positional fn selves(c: &Checking.Checking) {
       if (is_seen[by] else true) { continue }
       is_seen[by] = true else { continue }
       for one in c.sets.used() {
-        if one.by == by and one.script == k { c.stop(.script_that_leaves_itself_alone, one.node) }
+        if one.by == by and one.script == k { TellEffects.self(&c, one.node, own, by) }
       }
       for called in c.calls_of((c.functions.get(by) else Checking.Function(outside = "")).calls) {
         c.kept.push(&way, called)
@@ -368,7 +369,7 @@ export positional fn asked(c: &Checking.Checking, there: Checking.Found, name: [
     if last.gives == .place { return last }
   }
   if name != "ticks_left" { c.stop(.member_that_there_is, node) }
-  if not c.plays and not c.is_test_run() { c.stop(.field_or_input_in_tick, node) }
+  if not c.plays and not c.is_test_run() { let _ = TellEffects.field(&c, node) }
   if not c.goes_on() { return Checking.Found() }
   let now = clock(&c)
   let when = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())

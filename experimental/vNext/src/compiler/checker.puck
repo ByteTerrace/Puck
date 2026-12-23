@@ -53,6 +53,7 @@ import Afresh
 import Asks
 import Bounds
 import Checking
+import TellRecursion
 import Claims
 import Clauses
 import Draft
@@ -79,6 +80,7 @@ import Passes
 import Shading
 import SnapshotReads
 import Pir
+import TellEffects
 import TellResults
 import Populated
 import Plays
@@ -266,6 +268,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     if c.goes_on() { Escapes.all(&c) }
     if c.stops.count == 0 and c.goes_on() { effects(&c, functions) }
   }
+  TellEffects.idle(&c, own)
   Passes.frames(&c, functions)
   enter_all(&c)
   Handed.place(&c)
@@ -386,7 +389,7 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
     // No end of calls that go in circles is looked for in what the module does not have.
     for called in c.calls_of(done.calls) {
       if called < count and (c.functions.get(called) else own).several == own.several {
-        if own.depth == 0 { c.stop(.end_of_recursion, own.node) } else { c.stop(.chosen_types, own.node) }
+        if own.depth == 0 { TellRecursion.cycle(&c, k, false) } else { c.stop(.chosen_types, own.node) }
         let _ = c.is_done(own.name, false)
       }
     }
@@ -1144,12 +1147,12 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
     if (own.stage != .none or own.needs_gpu) and (own.effect != .gpu or own.outside != "") {
-      c.stop(.on_gpu, own.node)
+      TellEffects.shader(&c, k)
       let _ = c.is_done(own.name, false)
     }
     // Every machine has to come to the same state.
     if is_played(&c, own) and u8(own.effect) & ~u8(Pir.Effect.sim) != 0 {
-      c.stop(.code_that_a_world_can_run, own.node)
+      TellEffects.simulation(&c, k)
       let _ = c.is_done(own.name, false)
     }
   }
