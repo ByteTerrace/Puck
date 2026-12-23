@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+const all: [u32] = [1, 2, 3]
+// says E002 placeholder
+const is_empty: bool = first(for x in all where x > 1) == none

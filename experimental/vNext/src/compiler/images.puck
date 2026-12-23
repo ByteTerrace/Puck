@@ -1,5 +1,5 @@
-/// Makes the image of a module (`spec/image.md`): its code with that of all modules which others may take into their own,
-/// once for every processor and once more for those with the upper instructions, if that code is another.
+/// Makes the image of a module (`spec/image.md`): its code with that of all modules which others may take into their
+/// own, once for every processor and once more for those with the upper instructions, if that code is another.
 ///
 ///     work.open(by = &by, windows = true)
 ///     work.begin("Game")
@@ -146,7 +146,7 @@ positional fn offset_of(linked: &Linker.Linked, symbol: u32) -> u32 {
 }
 
 positional fn place_of(of: [u32], symbol: u32) -> u32 {
-  return Views.find_index(items = of, predicate = (it) { it == symbol }) else nowhere
+  return first_position(for it in of where it == symbol) else nowhere
 }
 
 /// The bytes of the image, of the code for the [upper] instructions or for all processors. [imports] gets what it takes
@@ -187,7 +187,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
     room.push(&calls, e.name)
     let library = Pir.text(of = &m, symbol = e.library)
     let symbol = Pir.text(of = &m, symbol = e.symbol)
-    let at = Views.find_index(items = others, predicate = (it) { it.library == library and it.symbol == symbol }) else {
+    let at = first_position(for it in others where it.library == library and it.symbol == symbol) else {
       return ""
     }
     let s = stack(Conventions.Signature)
@@ -210,7 +210,10 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
     for n in stack([Composer.of_platform, offset_of(&linked, linux), offset_of(&linked, windows), 0]) {
       put(&room, &table, n)
     }
-    room.push(&imports, Composer.Import(kind = Composer.of_platform, binding = nothing, ordinal = offset_of(&linked, linux)))
+    room.push(
+      &imports,
+      Composer.Import(kind = Composer.of_platform, binding = nothing, ordinal = offset_of(&linked, linux)),
+    )
   }
   let split_at: u32 = clamp(calls.count + length(platforms), 0, 1 << 24)
   if linked.splits {
@@ -240,7 +243,9 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
       if x.sort == .cell {
         slot = sat(slot + cells_at)
       } else if slot == nowhere {
-        if (name[0..6] else "") == "split " { slot = split_at } else {
+        if (name[0..6] else "") == "split " {
+          slot = split_at
+        } else {
           slot = sat(calls.count + place_of(platforms, x.symbol))
         }
       }
@@ -256,7 +261,9 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   for n in stack([header_bytes, if face.is_raw then 1 else 0, isa, page]) { put(&room, &out, n) }
   room.push_all(&out, face.binding)
   let count = table.count / import_bytes
-  for n in stack([text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, infos.count, 0, 0]) {
+  for n in stack([
+    text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, infos.count, 0, 0
+  ]) {
     put(&room, &out, n)
   }
   room.push_all(&out, table.used())
@@ -265,7 +272,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
     let place = linked.placed_at.get(symbol) else 0
     let one = linked.functions.get(sat(place - 1)) else { return "" }
     let s = stack(Conventions.Signature)
-    let row = Views.find_index(items = m.functions.used(), predicate = (it) { it.name == symbol }) else { return "" }
+    let row = first_position(for it in m.functions.used() where it.name == symbol) else { return "" }
     let f = m.functions.items[row] else { return "" }
     let _ = Linker.signature_of(&room, &m, f, &s)
     for n in stack([k, 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { put(&room, &out, n) }

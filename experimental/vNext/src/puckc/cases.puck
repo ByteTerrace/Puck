@@ -56,7 +56,7 @@ export positional fn speaks(text: [u8]) -> bool {
 }
 
 positional fn line_end(text: [u8]) -> u64 {
-  return Views.find_index(items = text, predicate = (c) { c == '\n' }) else length(text)
+  return first_position(for c in text where c == '\n') else length(text)
 }
 
 positional fn trimmed(text: [u8]) -> [u8] {
@@ -185,7 +185,7 @@ export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lis
       var rest = wanted.texts
       while length(rest) > 1 bound 64 {
         let own = rest[1..]
-        let end = Views.find_index(items = own, predicate = (c) { c == '"' }) else { break }
+        let end = first_position(for c in own where c == '"') else { break }
         let part = own[0..end]
         rest = trimmed(own[u64(end) + 1..])
         let is_there = holds(Messages.part(&s, k, one.said.problem), part)

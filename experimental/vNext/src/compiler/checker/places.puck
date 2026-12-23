@@ -713,8 +713,7 @@ positional fn nested_lies(
   if c.kind(node) != .Select or base.bytes == 0 { return base }
   let run = c.run(Records.selected(&c, node))
   let all = c.members(base.type)
-  for k in 0..length(all) { if all[k].name == run { return inside(&c, base, u32(k)) } }
-  return base
+  return first(for k in 0..length(all) where all[k].name == run { inside(&c, base, u32(k)) }) else base
 }
 
 // The member [nth] of the struct [of].

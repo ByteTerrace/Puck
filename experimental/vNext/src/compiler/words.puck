@@ -326,8 +326,7 @@ const known: [Known] = [
 ]
 
 positional fn meant_by(text: [u8]) -> [u8] {
-  for i in 0..length(known) { if known[i].text == text { return known[i].meant } }
-  return ""
+  return first(for it in known where it.text == text { it.meant }) else ""
 }
 
 positional fn suffix_meant_by(text: [u8]) -> [u8] {

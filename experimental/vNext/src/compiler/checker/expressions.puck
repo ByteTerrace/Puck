@@ -253,8 +253,7 @@ const later: [Later] = [
 
 /// What the checker cannot do yet and a node of [kind] shows.
 export positional fn not_yet(kind: Grammar.SyntaxKind) -> Reasons.Reason {
-  for one in later { if one.kind == kind { return one.what } }
-  return .nothing_known
+  return first(for one in later where one.kind == kind { one.what }) else .nothing_known
 }
 
 // A number, with a type where one stands behind it.
@@ -1059,8 +1058,7 @@ const signs: [Sign] = [
 ]
 
 positional fn sign(text: [u8]) -> Sign {
-  for one in signs { if one.text == text { return one } }
-  return Sign(text = "", op = .nothing)
+  return first(for one in signs where one.text == text) else Sign(text = "", op = .nothing)
 }
 
 positional fn find(text: [u8]) -> Pir.Op { return sign(text).op }
@@ -2548,7 +2546,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if not is_name and c.kind(callee) != .Select { return never(&c, .calls_of_other_things, node) }
   if c.is_query(node) {
     c.note(callee, Checking.Meaning(means = .built_in))
-    return query(&c, c.built_in(node), argument(&c, node, 0), node)
+    return query(&c, c.built_in(node), argument(&c, node, 0), want, node)
   }
   let text = c.word(callee, 0)
   let what = if is_name then c.called(c.name(text)) else c.meant(callee)
@@ -3017,23 +3015,33 @@ export positional fn round(c: &Checking.Checking, node: u32, over: u32, type: u3
   return Peopled.Round(at = at, writes = writes)
 }
 
-// What the turns of the loop [of] come to by the way of [by].
-positional fn query(c: &Checking.Checking, by: Builtins.BuiltIn, of: u32, node: u32) -> Checking.Found {
-  if by.way == .none { return never(&c, .built_ins, node) }
+// What the turns of the loop [of] come to by the way of [by]. What a `first` gives has the type that [want] says.
+positional fn query(
+  c: &Checking.Checking,
+  by: Builtins.BuiltIn,
+  of: u32,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  if by.way == .none {
+    return if TellNames.is_position(c.word(node, 0)) then TellNames.unknown_position(&c, node, c.first(node))
+        else never(&c, .built_ins, node)
+  }
   if c.in_constant() { return TellEffects.query(&c, node) }
   let outer = Elses.aside(&c)
   let cuts = c.cuts
   c.cuts = false
   let q = stack(Queries.Query(way = by.way, text = c.name(c.word(node, 0)), node = of))
   let before = c.learned.outer
-  let found = turned(&c, &q)
+  let is_place = not want.is_beside and not want.is_aside and not want.is_factor and not is_perhaps(&c, want.type)
+  let found = turned(&c, &q, if is_place then want.type else 0)
   c.learned.outer = before
   Elses.rejoin(&c, outer)
   c.cuts = cuts
   return found
 }
 
-positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found {
+positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Checking.Found {
   let count = c.count(q.node)
   let block = c.part(q.node, max(count, 1) - 1)
   let asks = c.part(q.node, max(count, 2) - 2)
@@ -3046,6 +3054,17 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
     return never(&c, .block_of_one_value, block)
   }
   if value == nowhere and q.way == .all { return never(&c, .block_of_one_value, block) }
+  let is_first = q.way == .first or q.way == .position
+  if is_first and picks == nowhere {
+    return TellCalls.first_without_where(
+      &c,
+      if value == nowhere then q.node else block,
+      q.text,
+      q.way,
+      value != nowhere,
+    )
+  }
+  if value != nowhere and q.way == .position { return TellCalls.position_block(&c, block) }
   q.from = c.draft.here()
   spans(&c, &q, last)
   if not c.goes_on() { return Checking.Found() }
@@ -3062,6 +3081,10 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   if picks != nowhere {
     let ask = condition(&c, c.part(picks, 0))
     Queries.choose(&c, &q, ask)
+  }
+  if is_first {
+    let one = if q.way == .first then first_one(&c, &q, value, type) else position_one(&c, &q, type)
+    return Queries.close_first(&c, &q, one, value == nowhere and one.kind.is_integer())
   }
   let is_bool = q.way == .any or q.way == .all
   if q.way == .count or is_bool { Queries.begin(&c, &q, if is_bool then .bool else .u32) }
@@ -3082,6 +3105,46 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   return Queries.close(&c, &q, Queries.add(&c, &q, one), each)
 }
 
+// What a `first` comes to in the turn that it picks: what [node] gives, or what the loop goes over without that. It goes
+// to a place of [type] if that is one.
+positional fn first_one(c: &Checking.Checking, q: &Queries.Query, node: u32, type: u32) -> Checking.Found {
+  let to = Records.said(&c, type)
+  if type != 0 and node != nowhere { return fitted(&c, node, to) }
+  var one = if node == nowhere then q.one else valued(&c, node, settling(&c, node))
+  if not c.goes_on() { return Checking.Found() }
+  // What `where` says of it holds only here, so here it is converted.
+  if node == nowhere { one.after = c.draft.here() }
+  let at = if node == nowhere then q.node else node
+  if one.gives == .nothing { return TellTypes.no_value(&c, at) }
+  if one.gives == .sampled { return never(&c, .built_ins, at) }
+  if is_perhaps(&c, one.type) { return TellCalls.first_optional(&c, at) }
+  let row = c.row(one.type)
+  if row.is.form == .reference or row.traits & .in_place != .none { return TellCalls.first_in_memory(&c, at) }
+  if to.kind != .none {
+    var value = Numbers.placed(&c, one, to, at)
+    value.type = type
+    return value
+  }
+  if Numbers.is_bare(one) { return Numbers.settled(&c, one, .i32, at) }
+  var own = if one.is_formula then Numbers.placed(&c, one, said_of(one), at) else one
+  // Where the number lies does not belong to the type of what may be none.
+  own.type = if type != 0 and Records.is_view(&c, type) and Borrows.is_shown_as(&c, one.type, type) then type
+      else Opens.bare(&c, own.type)
+  return own
+}
+
+// What a `first_position` comes to in the turn that it picks, in a place of [type] if that is one, or else a `u32`.
+positional fn position_one(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Checking.Found {
+  let to = if type != 0 then Records.said(&c, type)
+      else Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32))
+  var one = q.place
+  if not to.kind.is_integer() { return TellTypes.mismatch(&c, q.node, one, type) }
+  one.after = c.draft.here()
+  var value = Numbers.placed(&c, one, to, q.node)
+  value.type = to.type
+  return value
+}
+
 // Says how the loop of [q] counts, or what it goes over. The parts of it that say so end before [last].
 positional fn spans(c: &Checking.Checking, q: &Queries.Query, last: u32) {
   var low = c.first(q.node)
@@ -3091,6 +3154,10 @@ positional fn spans(c: &Checking.Checking, q: &Queries.Query, last: u32) {
   let high = c.after(q.node, low)
   if high == last {
     walked(&c, &q, low)
+    return
+  }
+  if q.way == .position {
+    let _ = TellCalls.position_in_range(&c, q.node)
     return
   }
   wrap(c.loops += 1)
@@ -3137,6 +3204,10 @@ export positional fn reads_each(c: &Checking.Checking, node: u32, over: u32) {
 positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   let people = Peopled.gone_over(&c, q.node)
   if people != 0 {
+    if q.way == .position {
+      let _ = TellCalls.position_of_member(&c, q.node, over)
+      return
+    }
     let round = round(&c, q.node, over, people)
     if c.goes_on() { Queries.meets(&c, &q, round) }
     if q.people.writes { References.turn(&c, c.first(over), .writes) }
@@ -7242,7 +7313,7 @@ export positional fn is_constant(c: &Checking.Checking, type: u32) -> bool {
 positional fn may_miss(c: &Checking.Checking, node: u32) -> bool {
   if c.is_query(node) {
     let way = c.built_in(node).way
-    return way == .less or way == .more
+    return way == .less or way == .more or way == .first or way == .position
   }
   return kept_type(&c, node) != 0 or missing_type(&c, node) != 0
 }

@@ -53,7 +53,7 @@ export struct Build {
   folder: [u8]         /// Where the files go that are named by their digests.
   own: [u8]            // The digest of this compiler.
   made: Lists.List(Made)
-  told: Lists.List(u8) /// Why there is no code, if so.
+  told: Lists.List(u8)  /// Why there is no code, if so.
   is_lean: bool        /// Whether to keep nothing for the next command.
 }
 
@@ -329,7 +329,7 @@ positional fn make_images(
     let shown = (s.parts.get(s.find(library) else nowhere) else Sessions.Part()).shown
     let theirs = stack(Interfaces.Interface)
     if not s.read_face(shown, &theirs) { return false }
-    let ordinal = Views.find_index(items = theirs.functions, predicate = (it) { it.name == symbol }) else {
+    let ordinal = first_position(for it in theirs.functions where it.name == symbol) else {
       b.say(name, " calls a function that is not exported: ", symbol)
       return false
     }
@@ -387,7 +387,7 @@ positional fn empty_state(b: &Build) -> [u8] {
 // The next word of [rest] before the byte [end], which is left out, or all of it if there is none.
 positional fn cut(rest: &Texts.Cursor, end: u8) -> [u8] {
   let all = rest.rest
-  let at = Views.find_index(items = all, predicate = (it) { it == end }) else {
+  let at = first_position(for it in all where it == end) else {
     rest.rest = ""
     return all
   }
@@ -520,7 +520,7 @@ export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: boo
     let given = numbers.given
     let own = b.product(&s, module, given) else { return false }
     var there = used.count
-    if let known = Views.find_index(items = used.used(), predicate = (it) { it == own }) {
+    if let known = first_position(for it in used.used() where it == own) {
       there = known
     } else {
       b.room.push(&used, own)

@@ -1299,8 +1299,7 @@ export positional fn end_life(l: &Learned, d: &Draft.Draft, value: u32) {
 // The rows of [Learned.memory] from the last write on.
 positional fn seen(l: &Learned) -> [Held] {
   let all = l.memory.used()
-  for k in 0..length(all) { if all[length(all) - 1 - k].name == 0 { return all[length(all) - 1 - k..] } }
-  return all
+  return first(for k in 0..length(all) where all[length(all) - 1 - k].name == 0 { all[length(all) - 1 - k..] }) else all
 }
 
 positional fn strides_of(l: &Learned, spot: Spot) -> [Stride] {

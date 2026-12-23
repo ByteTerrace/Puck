@@ -1,0 +1,66 @@
+// `first` over members that stay in memory gives a name or a part of one, and stops to draw with the turn that it picks.
+module FirstShip
+random luck
+random truth from luck
+struct Ship { load: [u32; 4] ready: bool = false }
+state { ships: [Ship; ..=3] n: u32 = 9 is_right: bool = false x: u32 = 0 y: u32 = 0 z: u32 = 0 }
+fn pick(of: &State) -> u32 {
+  let id = first(for (id, s) in of.ships where s.ready { id }) else { return 100 }
+  let s = of.ships[id] else { return 101 }
+  return s.load[0]
+}
+fn load(of: &State) -> u32 { return first(for s in of.ships where s.ready { s.load[1] }) else 5 }
+example {
+  let own = stack(State)
+  pick(of = &own) == 100 and load(of = &own) == 5
+  let a = own.ships.add(Ship()) else { return false }
+  let b = own.ships.add(Ship(ready = true)) else { return false }
+  if let s = &own.ships[b] {
+    s.load[0] = 3
+    s.load[1] = 4
+  }
+  pick(of = &own) == 3 and load(of = &own) == 4
+  own.ships.remove(a)
+  pick(of = &own) == 3
+}
+
+// `truth` gives by an index what `luck` gives in its order.
+tick {
+  x = first(for i in 0..9 where next_random(luck) % 4 == 1) else 9
+  y = first(for i in 0..n where next_random(luck) % 4 == 1) else 9
+  z = next_random(luck)
+  let w = stack([u32; 19])
+  for i in 0..19 { w[i] = random_at(truth, i) }
+  var at: u32 = 0
+  var a: u32 = 9
+  for i in 0..9 {
+    at = sat(at + 1)
+    if (w[i] % 4) == 1 {
+      a = i
+      break
+    }
+  }
+  var b: u32 = 9
+  for i in 0..9 {
+    at = sat(at + 1)
+    if ((w[at - 1] else 0) % 4) == 1 {
+      b = i
+      break
+    }
+  }
+  is_right = x == a and y == b and z == (w[at] else 0)
+}
+example {
+  let own = stack(State)
+  for i in 0..32 {
+    tick(own = &own)
+    if not own.is_right { return false }
+  }
+  own.x <= 9
+}
+
+world ships {
+  rate 60
+  FirstShip()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

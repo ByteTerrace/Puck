@@ -1,0 +1,10 @@
+// What `first` takes: the condition goes behind `where`, and the block says what it gives.
+module Main
+struct Boat { cargo: u32 = 0 moored: bool = false }
+fn with_a_block(boats: [Boat]) -> bool {
+  return first(for b in boats { b.moored }) else false  // says T018 "Put the condition after `where`. The block gives the result."
+}
+fn with_neither(boats: [Boat]) -> u32 {
+  let boat = first(for b in boats) else { return 0 }  // says T018 "Put the condition after `where`."
+  return boat.cargo
+}

@@ -277,24 +277,19 @@ positional fn called_by(c: &Checking.Checking, type: u32) -> [u8] {
 /// The number of the script [name] of the module, or [Pir.nowhere].
 export positional fn numbered(c: &Checking.Checking, name: [u8]) -> u32 {
   if name == "" { return nowhere }
-  for k in 0..c.scripts.count {
-    if c.names.text((c.scripts.get(k) else Checking.Script()).name) == name { return k }
-  }
-  return nowhere
+  return first(for k in 0..c.scripts.count where c.names.text((c.scripts.get(k) else Checking.Script()).name) == name)
+      else nowhere
 }
 
 /// The number of the script that the function [function] goes on with, or [Pir.nowhere].
 export positional fn run_by(c: &Checking.Checking, function: u32) -> u32 {
-  for k in 0..c.scripts.count {
-    if (c.scripts.get(k) else Checking.Script()).function == function { return k }
-  }
-  return nowhere
+  return first(for k in 0..c.scripts.count where (c.scripts.get(k) else Checking.Script()).function == function)
+      else nowhere
 }
 
 /// The script whose field is of the type [type].
 export positional fn of_type(c: &Checking.Checking, type: u32) -> Checking.Script {
-  for one in c.scripts.used() { if one.type == type { return one } }
-  return Checking.Script()
+  return first(for one in c.scripts.used() where one.type == type) else Checking.Script()
 }
 
 /// Whether [node] names a script of the state, by its name alone or as in `own.rest`, or that of a struct, as in

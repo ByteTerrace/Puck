@@ -33,13 +33,7 @@ export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], fo
 
 /// Says that the plan with this digest, as text, runs as [world]. Returns `false` if it or a layout that it names is
 /// not in [folder].
-export positional fn accept(
-  m: &Shell.Shell,
-  s: &Sessions.Session,
-  world: [u8],
-  digest: [u8],
-  folder: [u8],
-) -> bool {
+export positional fn accept(m: &Shell.Shell, s: &Sessions.Session, world: [u8], digest: [u8], folder: [u8]) -> bool {
   let text = object(&m, folder, digest) else { return false }
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)

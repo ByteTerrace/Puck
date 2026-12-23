@@ -21,7 +21,8 @@ export const fingerprint_bytes: u64 = Xxh128.digest_bytes
 const most_lines: u32 = 16
 const nothing: u32 = greatest(u32)
 
-/// The text of what is said, for a file, and on the terminal, where it is said too if asked, no more than some lines of each array.
+/// The text of what is said, for a file, and on the terminal, where it is said too if asked, no more than some lines of
+/// each array.
 export struct Told { room: Edited.Room text: Lists.List(u8) }
 
 /// The arena in the snapshot [bytes] of a checkpoint, behind its head.
@@ -41,7 +42,7 @@ export positional fn say(
   var hides = false
   for one in blocks {
     if one.key == "" { continue }
-    let at = Views.find_index(items = layouts, predicate = (it) { it.name == one.layout }) else { continue }
+    let at = first_position(for it in layouts where it.name == one.layout) else { continue }
     let text = (layouts[at]).text
     let block = arena[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
     if say_block(&m, one.key, text, block, &to, shows) { hides = true }

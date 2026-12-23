@@ -21,10 +21,7 @@ const tried_bits = 16
 
 // Returns the smallest odd prime <= 59 dividing n, or none.
 fn small_divisor(n: u64) -> u64? {
-  for i in 0..many {
-    if wrap(n * inverses[i]) <= quotients[i] { return small[i] }
-  }
-  return none
+  return first(for i in 0..many where wrap(n * inverses[i]) <= quotients[i] { small[i] })
 }
 
 // ---- Montgomery multiplication

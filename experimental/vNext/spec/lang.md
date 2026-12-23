@@ -441,12 +441,17 @@ Calls specialize even in shaders and across modules whose
 `where T in any` accepts any value type without knowing its members, order, or size (`T049`):
 
 ```puck
-export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T in any {
-  for i in 0..length(items) { if predicate(it = items[i]) { return i } }
-  return none
+export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any {
+  var low: u64 = 0
+  var high = length(items)
+  while low < high bound bits(u64) {
+    let middle = low + (high - low) / 2
+    if before(it = items[middle]) { low = middle + 1 } else { high = middle }
+  }
+  return low
 }
 
-let slot = Views.find_index(items = units, predicate = (it) { it.owner == 0 }) else { return }
+let low = Views.partition_point(items = keys, before = (it) { it < key })
 ```
 
 - Allowed ops on `T`: move, store, return, pass, `==`/`!=`, and [`hash`](#built-ins). Pass behaviour for ordering/fields and `room: &[T]` for storage.
@@ -485,7 +490,7 @@ return match shape {
 
 ### Queries
 
-`count`, `sum`, `any`, `all`, `min`, and `max` fold a loop (range, array, view, or population) with optional `where` and block:
+`count`, `sum`, `any`, `all`, `min`, `max`, `first` and `first_position` take a loop (range, array, view, or population) with optional `where` and block:
 
 ```puck
 let moored = count(for b in boats where b.moored)
@@ -493,10 +498,15 @@ let tonnage = sum(for b in boats where b.moored { b.cargo })
 let alert = any(for b in boats where b.distress)
 let open = all(for d in depths { d >= 4 })
 let deepest = max(for (id, b) in boats where not b.moored { b.draft }) else 0
+let boat = first(for b in boats where b.moored) else { return }
+let at = first_position(for k in keys where k == key) else { return }
+let name = first(for r in known where r.text == text { r.meant }) else ""
 ```
 
 - Without a block, the step value is the loop item (`sum(for i in 0..8)` is 28).
 - `count` yields `u32` up to max steps and takes no block (`T018`). `any` defaults `false`, `all` defaults `true` (and requires a block). `sum` requires the max-step total to fit its element type (`R001`). `min`/`max` yield `T?` (`none` if empty).
+- `first` stops at the first item that `where` picks and yields `T?` (`none` if there is none). The block runs once, for that item. `where` is required, since a condition in the block would be the result (`T018`). The result cannot itself be `none` (`T032`) or stay in memory, as members with arrays do: give their ID or index (`T011`). A counter keeps its bounds, so for `at` from `first(for i in 0..length(keys) where ...)`, `keys[at]` needs no check.
+- `first_position` stops there too and yields the item's position in the list as `u32?`, or as the integer type of its destination. It counts from the start of the list that the loop names: in `keys[10..]`, a match at `keys[10]` has position 0. `keys[at]` above needs no check, and a function that promises `where result < length(keys)` can return the position. `where` is required and a block is not allowed (`T018`). It needs an array or view: a range gives its number through `first`, and a population its ID, `first(for (id, b) in boats where b.moored { id })` (`T018`).
 - `where` facts hold inside the block. Queries are forbidden in constants and shaders (`E002`).
 
 ### Operators and loops

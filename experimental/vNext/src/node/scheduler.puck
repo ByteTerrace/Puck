@@ -584,8 +584,7 @@ positional fn opened(host: Host, node: &State, name: [u8]) -> [u8]? {
 // Returns the index in node.objects of the object of this name that is open, or none.
 positional fn object_of(node: &State, name: [u8]) -> u32 in 0..objects_most? {
   if length(name) != 32 { return none }
-  for i in 0..node.objects_used { if node.objects[i].users != 0 and node.objects[i].name[..] == name { return i } }
-  return none
+  return first(for i in 0..node.objects_used where node.objects[i].users != 0 and node.objects[i].name[..] == name)
 }
 
 // Gives back what [product] opened.
@@ -685,8 +684,7 @@ positional fn prepare(
 
 // Returns the index in node.maps of the code of plan name, or none if no generation of the node has it mapped.
 positional fn mapping_of(node: &State, name: [u8; 32]) -> u32 in 0..maps_most? {
-  for i in 0..node.maps_used { if node.maps[i].users != 0 and node.maps[i].plan == name { return i } }
-  return none
+  return first(for i in 0..node.maps_used where node.maps[i].users != 0 and node.maps[i].plan == name)
 }
 
 // Gives back what g holds, and its mapped code if no other generation runs it.

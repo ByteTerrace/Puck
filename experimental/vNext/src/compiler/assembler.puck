@@ -62,10 +62,8 @@ const ret: u8 = first_of("ret")
 const jmp: u8 = first_of("jmp")
 
 positional fn first_of(name: [u8]) -> u8 {
-  for i in 0..length(Instructions.rows) {
-    if Instructions.rows[i].name == Instructions.letters(name) { return wrap(i) }
-  }
-  return Instructions.no_row
+  return first_position(for it in Instructions.rows where it.name == Instructions.letters(name))
+      else Instructions.no_row
 }
 
 struct Tape { to: &[u8] used: u32 }

@@ -616,6 +616,80 @@ export positional fn count_block(c: &Checking.Checking, block: u32) -> Checking.
   )
 }
 
+/// A `first` or a `first_position`, whose [name] that is, that takes any turn: [node] is its block, if it has one, or
+/// else its loop.
+export positional fn first_without_where(
+  c: &Checking.Checking,
+  node: u32,
+  name: u32,
+  way: Builtins.Way,
+  has_block: bool,
+) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T018,
+    at.start,
+    at.end,
+    if has_block and way == .first
+        then "`{a}` needs a `where`\nhelp: Put the condition after `where`. The block gives the result."
+        else "`{a}` needs a `where`\nhelp: Put the condition after `where`.",
+    c.names.text(name),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn position_block(c: &Checking.Checking, block: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    block,
+    .T018,
+    "`first_position` takes no block\nhelp: The position is the result. To get a value from the item, use `first`.\nplaceholder: ",
+  )
+}
+
+export positional fn position_in_range(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T018,
+    "`first_position` needs a list, and this is a range\nhelp: Use `first`, which gives the number itself.",
+  )
+}
+
+export positional fn position_of_member(c: &Checking.Checking, node: u32, over: u32) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T018,
+    at.start,
+    at.end,
+    "`first_position` needs a list, and `{a}` is a population\nhelp: Members have IDs instead of positions: `first(for (id, one) in {a} where ... { id })`.",
+    TellTypes.source(&c, over),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn first_optional(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T032,
+    "This value may be `none`, which already says that `first` found nothing\nhelp: Give it another value with `else`, or leave out the block and open it behind the loop.",
+  )
+}
+
+export positional fn first_in_memory(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T011,
+    "`first` cannot give what stays in memory\nhelp: Give its name or its index in the block.",
+  )
+}
+
 export positional fn depth_buffer(c: &Checking.Checking, node: u32, pass_node: u32) {
   if not TellTypes.start(&c, node) { return }
   let at = Telling.span(&c.tree, node)

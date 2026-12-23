@@ -66,7 +66,7 @@ example {
 const spelled: [[u8]] = ["one", "two", "three"]
 
 // The part with this key, whatever stands beside it.
-fn named(parts: [Part], key: [u8]) -> Part? { return Views.find(items = parts, predicate = (it) { it.key == key }) }
+fn named(parts: [Part], key: [u8]) -> Part? { return first(for it in parts where it.key == key) }
 
 // The longest text, or none of an empty list.
 fn longest(texts: [[u8]]) -> [u8]? {
@@ -77,7 +77,7 @@ fn longest(texts: [[u8]]) -> [u8]? {
 fn split(text: [u8], to: &Lists.List(Part), from: &Memory.Source) -> bool {
   var rest = text
   while true bound 1000 {
-    let end = Views.find_index(items = rest, predicate = (it) { it == ',' }) else length(rest)
+    let end = first_position(for it in rest where it == ',') else length(rest)
     let key = rest[0..end] else { return false }
     if not Growable.push(to = &to, item = Part(key = key, of = to.count), from = &from) { return false }
     if length(key) == length(rest) { return true }
@@ -95,7 +95,7 @@ example {
   let nine = named(parts = parts.used(), key = "nine") else { return }
   nine.of == 3
   named(parts = parts.used(), key = "ten") == none
-  Views.find_index(items = parts.used(), predicate = (it) { it.key == "names" }) == 4
+  first_position(for it in parts.used() where it.key == "names") == 4
   let gone = parts.remove(1) else { return }
   gone.key == "list"
 

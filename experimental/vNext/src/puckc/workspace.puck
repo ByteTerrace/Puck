@@ -73,7 +73,7 @@ export struct Text { path: [u8] = "" text: [u8] = "" }
 positional fn word_after(line: [u8], from: [u8]) -> [u8] {
   if (line[0..length(from)] else "") != from { return "" }
   let rest = line[length(from)..] else ""
-  let end = Views.find_index(items = rest, predicate = (c) { not is_name(c) }) else wrap(u32(length(rest)))
+  let end = first_position(for c in rest where not is_name(c)) else wrap(u32(length(rest)))
   return rest[0..end] else rest
 }
 
@@ -85,7 +85,7 @@ positional fn is_name(c: u8) -> bool {
 positional fn split_line(text: &[[u8]; 1], line: &[[u8]; 1]) -> bool {
   let all = text[0]
   if length(all) == 0 { return false }
-  let end = u64(Views.find_index(items = all, predicate = (c) { c == '\n' }) else wrap(u32(length(all))))
+  let end = u64(first_position(for c in all where c == '\n') else wrap(u32(length(all))))
   var from: u64 = 0
   while from < end bound greatest(u32) {
     let c = all[from] else { break }
@@ -174,7 +174,8 @@ export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
   for one in l.volumes.used() {
     let is_there = any(for file in files.used() { file.text == one.path })
     if is_there or any(for other in own.used() { other.name == one.name }) { continue }
-    let top = if is_linked(&m, &l, files.items[0..count] else [], one.name) then top_of(&m, &l, one) else Comments.Top(name = one.name)
+    let top = if is_linked(&m, &l, files.items[0..count] else [], one.name) then top_of(&m, &l, one)
+        else Comments.Top(name = one.name)
     s.room.push(&s.beyond, top)
   }
   return true
@@ -202,13 +203,7 @@ positional fn top_of(m: &Shell.Shell, l: &Library, one: Volume) -> Comments.Top 
 }
 
 // Puts the file that has the module [name] of the standard library behind [files], if it is not there.
-positional fn ask_for(
-  m: &Shell.Shell,
-  l: &Library,
-  own: [Volume],
-  files: &Lists.List(Shell.Path),
-  name: [u8],
-) {
+positional fn ask_for(m: &Shell.Shell, l: &Library, own: [Volume], files: &Lists.List(Shell.Path), name: [u8]) {
   if name == "" or any(for one in own { one.name == name }) { return }
   for one in l.volumes.used() {
     if one.name != name or any(for file in files.used() { file.text == one.path }) { continue }

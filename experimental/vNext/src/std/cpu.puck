@@ -89,8 +89,7 @@ fn read_words() -> Words {
 
 // Returns the name of the first feature of [isa] that [of] lacks, or an empty text.
 positional fn first_missing(of: Words, isa: u32) -> [u8] {
-  for need in needs { if need.isa == isa and of.at(need.word) & need.bit == 0 { return need.name } }
-  return ""
+  return first(for need in needs where need.isa == isa and of.at(need.word) & need.bit == 0 { need.name }) else ""
 }
 
 /// Returns the name of the first feature of ISA 1 (`spec/abi.md` §1) that the processor or the system lacks, or an

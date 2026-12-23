@@ -240,7 +240,7 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
       if one.text.length == 0 {
         p.write("\n    remove `")
         let gone = source[one.start..one.end] else ""
-        let n = Views.find_index(items = gone, predicate = (c) { c == '\n' }) else wrap(u32(length(gone)))
+        let n = first_position(for c in gone where c == '\n') else wrap(u32(length(gone)))
         p.write(gone[0..n] else gone)
       } else {
         p.write("\n    write `")
@@ -262,7 +262,7 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
   let changed = units(source[above.start..start] else "")
   var is_first = true
   while shown < most_lines bound 4096 {
-    let n = u64(Views.find_index(items = rest, predicate = (c) { c == '\n' }) else wrap(u32(length(rest))))
+    let n = u64(first_position(for c in rest where c == '\n') else wrap(u32(length(rest))))
     let text = rest[0..n] else rest
     if trimmed(text) != "" {
       p.write_line_number(line)

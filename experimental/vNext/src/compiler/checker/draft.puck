@@ -214,8 +214,7 @@ export positional fn set_same(d: &Draft, value: u32, first: u32) {
 
 /// Where the numbers that the step [step] reads lay when it was put there.
 export positional fn reach(d: &Draft, step: u32) -> Reach {
-  for one in d.reaches.used() { if one.step == step { return one } }
-  return Reach()
+  return first(for one in d.reaches.used() where one.step == step) else Reach()
 }
 
 /// Has [value] lie in [range] from here on.

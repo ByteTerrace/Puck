@@ -218,10 +218,11 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       return false
     }
     // A program names few libraries.
-    let home = Views.find_index(
-      items = libraries[0..named],
-      predicate = (it) { same_name(a = image.text(it), b = library, folded = folded) },
-    )
+    let home = first_position(for it in libraries[0..named] where same_name(
+      a = image.text(it),
+      b = library,
+      folded = folded,
+    ))
         else named
     if home == named {
       libraries[named] = import.library

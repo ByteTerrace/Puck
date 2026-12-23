@@ -7,52 +7,180 @@ import Shell
 positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
-  ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]"),
+  (
+    "run",
+    false,
+    "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]"
+  ),
   ("run", false, "                                          [--end low]"),
-  ("run", false, "                                          Play the worlds of these paths together and watch edits. --headless"),
-  ("run", false, "                                          plays without a window until Ctrl+C. --ticks n advances the fastest"),
-  ("run", false, "                                          world by n more ticks as fast as they compute, without a window or"),
+  (
+    "run",
+    false,
+    "                                          Play the worlds of these paths together and watch edits. --headless"
+  ),
+  (
+    "run",
+    false,
+    "                                          plays without a window until Ctrl+C. --ticks n advances the fastest"
+  ),
+  (
+    "run",
+    false,
+    "                                          world by n more ticks as fast as they compute, without a window or"
+  ),
   ("run", false, "                                          edits (n > 0). Both save and print the state at the end:"),
-  ("run", false, "                                          16 lines of each array, and all of it in state.txt beside the save."),
-  ("run", false, "                                          --cores k lets a tick use at most k cores (1 to 64). They change its"),
+  (
+    "run",
+    false,
+    "                                          16 lines of each array, and all of it in state.txt beside the save."
+  ),
+  (
+    "run",
+    false,
+    "                                          --cores k lets a tick use at most k cores (1 to 64). They change its"
+  ),
   ("run", false, "                                          time and never its result."),
   ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...]."),
-  ("run", false, "                                          --fresh replaces that save. Use --fresh --seed s to repeat a run"),
-  ("run", false, "                                          (1 to 32 hex digits). --frames includes healthy 300-frame reports."),
-  ("run", false, "                                          --frames n draws n frames as fast as the card can, in a window that"),
-  ("run", false, "                                          stays hidden, tells what each pass took on the card, and ends."),
+  (
+    "run",
+    false,
+    "                                          --fresh replaces that save. Use --fresh --seed s to repeat a run"
+  ),
+  (
+    "run",
+    false,
+    "                                          (1 to 32 hex digits). --frames includes healthy 300-frame reports."
+  ),
+  (
+    "run",
+    false,
+    "                                          --frames n draws n frames as fast as the card can, in a window that"
+  ),
+  (
+    "run",
+    false,
+    "                                          stays hidden, tells what each pass took on the card, and ends."
+  ),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
   ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say]"),
-  ("check", false, "                                          Check sources and run examples and `property` tests. --fix applies"),
+  (
+    "check",
+    false,
+    "                                          Check sources and run examples and `property` tests. --fix applies"
+  ),
   ("check", false, "                                          edits marked as fixes in place, even if errors remain."),
-  ("check", false, "                                          --json prints diagnostics as JSON Lines and omits file update notices."),
-  ("check", false, "                                          A file with `// says` comments is a case: it passes when the check says"),
-  ("check", false, "                                          what it says, and --fix leaves it. --each checks each file under the"),
+  (
+    "check",
+    false,
+    "                                          --json prints diagnostics as JSON Lines and omits file update notices."
+  ),
+  (
+    "check",
+    false,
+    "                                          A file with `// says` comments is a case: it passes when the check says"
+  ),
+  (
+    "check",
+    false,
+    "                                          what it says, and --fix leaves it. --each checks each file under the"
+  ),
   ("check", false, "                                          paths as a program of its own."),
   ("check", false, "                                          --say writes into each file what the check says of it."),
-  ("explain", false, "puckc explain [<code>[.<case>]]           Show a rejected program and its correction. For a code with several cases,"),
-  ("explain", false, "                                          choose one for details, as in puckc explain T011.stack. Omit the code to list all."),
-  ("format", false, "puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting"),
-  ("format", false, "                                          and exits with 1 if any need changes. It writes nothing."),
-  ("build", false, "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."),
-  ("compose", false, "puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans"),
-  ("compose", false, "                                          and update plan digests in <dir>/w/<name>. No saves are migrated here."),
-  ("serve", false, "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."),
+  (
+    "explain",
+    false,
+    "puckc explain [<code>[.<case>]]           Show a rejected program and its correction. For a code with several cases,"
+  ),
+  (
+    "explain",
+    false,
+    "                                          choose one for details, as in puckc explain T011.stack. Omit the code to list all."
+  ),
+  (
+    "format",
+    false,
+    "puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting"
+  ),
+  (
+    "format",
+    false,
+    "                                          and exits with 1 if any need changes. It writes nothing."
+  ),
+  (
+    "build",
+    false,
+    "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
+  ),
+  (
+    "compose",
+    false,
+    "puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans"
+  ),
+  (
+    "compose",
+    false,
+    "                                          and update plan digests in <dir>/w/<name>. No saves are migrated here."
+  ),
+  (
+    "serve",
+    false,
+    "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
+  ),
   ("link", false, "puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]"),
-  ("link", false, "           [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]"),
-  ("link", false, "                                          Link one entry module and its imports. Output defaults to the module"),
-  ("link", false, "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"),
+  (
+    "link",
+    false,
+    "           [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]"
+  ),
+  (
+    "link",
+    false,
+    "                                          Link one entry module and its imports. Output defaults to the module"
+  ),
+  (
+    "link",
+    false,
+    "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
+  ),
   ("link", false, "                                          console) and the optional product identity flags."),
-  ("", false, "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."),
-  ("", false, "For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects"),
-  ("", false, "the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules."),
-  ("", false, "A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes"),
+  (
+    "",
+    false,
+    "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."
+  ),
+  (
+    "",
+    false,
+    "For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects"
+  ),
+  (
+    "",
+    false,
+    "the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules."
+  ),
+  (
+    "",
+    false,
+    "A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes"
+  ),
   ("", false, "without a command. Set PUCK_ALONE=1 to do without it."),
   ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code."),
-  ("seed", true, "puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once"),
-  ("seed", true, "                                          that has made itself again. puckc reads sources with the seed that it was built with, so build it again after."),
-  ("seed", true, "                                          If the seed is already right, and this processor runs the code for the upper target (Zen 4), that code"),
+  (
+    "seed",
+    true,
+    "puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once"
+  ),
+  (
+    "seed",
+    true,
+    "                                          that has made itself again. puckc reads sources with the seed that it was built with, so build it again after."
+  ),
+  (
+    "seed",
+    true,
+    "                                          If the seed is already right, and this processor runs the code for the upper target (Zen 4), that code"
+  ),
   ("seed", true, "                                          makes the seed too, and it has to be the same.")
 ]
 

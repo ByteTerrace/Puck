@@ -98,8 +98,7 @@ positional fn byte(s: &Scribe, at: u32) -> u8 { return s.source[at] else 0 }
 // Where the bytes from [at] on end that [goes] takes.
 fn past(s: &Scribe, at: u32, goes: fn(c: u8) -> bool) -> u32 {
   let text = s.source
-  for i in u64(at)..length(text) { if not goes(c = text[i]) { return i } }
-  return max(at, length(text))
+  return first(for i in u64(at)..length(text) where not goes(c = text[i])) else max(at, length(text))
 }
 
 // The bytes from here up to [end].
@@ -255,8 +254,7 @@ positional fn one_of(s: &Scribe, list: List, number: u8) -> u8 {
 
 /// The word for [of] in the text.
 export positional fn effect_name(of: Pir.Effect) -> [u8] {
-  for k in 0..length(names) { if names[k].list == .effect and names[k].number == u8(of) { return names[k].text } }
-  return ""
+  return first(for it in names where it.list == .effect and it.number == u8(of) { it.text }) else ""
 }
 
 positional fn effect(s: &Scribe, of: Pir.Effect) -> Pir.Effect {

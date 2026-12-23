@@ -106,8 +106,7 @@ positional fn called(c: &Checking.Checking, name: u32, lanes: u32) -> u32 {
 /// The family that the exported name [name] of `Box(2)` belongs to, or 0 if that is no such name.
 export positional fn around(c: &Checking.Checking, name: u32) -> u32 {
   let text = c.names.text(name)
-  for k in 0..length(text) { if text[k] == '(' { return c.name(text[0..k]) } }
-  return 0
+  return first(for k in 0..length(text) where text[k] == '(' { c.name(text[0..k]) }) else 0
 }
 
 /// What the struct with [lanes] in the family [name] is.

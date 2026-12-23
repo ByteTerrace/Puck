@@ -25,9 +25,7 @@ import Views
 import Workspace
 
 const nowhere: u32 = 0xFFFFFFFF
-const zeros: [u8; 32] = [
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-]
+const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const node_folders: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
 const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt"]
@@ -56,12 +54,7 @@ struct Play {
 // ---- What every run needs
 
 /// Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
-positional fn checked(
-  m: &Shell.Shell,
-  l: &Workspace.Library,
-  s: &Sessions.Session,
-  paths: [Shell.Path],
-) -> bool {
+positional fn checked(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, paths: [Shell.Path]) -> bool {
   if not s.open(by = &m.system) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
@@ -96,7 +89,14 @@ positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8]) -> [u
 
 // The digest of the plan of the node for this system, whose files are put into [objects]. Without a window it draws
 // nothing.
-positional fn node(m: &Shell.Shell, l: &Workspace.Library, home: [u8], out: [u8], objects: [u8], headless: bool) -> [u8] {
+positional fn node(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  home: [u8],
+  out: [u8],
+  objects: [u8],
+  headless: bool,
+) -> [u8] {
   let scheduler = m.joined(home, "/src/node/scheduler.puck")
   let text = Workspace.text_at(&m, &l, scheduler) else { return "" }
   if headless {
@@ -263,7 +263,12 @@ positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], byt
 // ---- Edits
 
 // Composes the worlds of [s] into [to], by their names in order.
-positional fn compose_all(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, to: &Lists.List(Builds.World)) -> bool {
+positional fn compose_all(
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  b: &Builds.Build,
+  to: &Lists.List(Builds.World),
+) -> bool {
   for name in families(&m, &s) {
     for k in 0..s.parts.count {
       let one = s.parts.get(k) else { break }
@@ -360,7 +365,13 @@ positional fn texts_of(m: &Shell.Shell, paths: [Shell.Path]) -> [u8] {
 }
 
 // Makes the edit that the files are now, and gives it to the worlds. Returns whether it did.
-positional fn edit(m: &Shell.Shell, p: &Play, paths: [Shell.Path], first: [Shell.Path], known: &Lists.List(Builds.World)) -> bool {
+positional fn edit(
+  m: &Shell.Shell,
+  p: &Play,
+  paths: [Shell.Path],
+  first: [Shell.Path],
+  known: &Lists.List(Builds.World),
+) -> bool {
   let began = Shell.now()
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
@@ -382,14 +393,17 @@ positional fn edit(m: &Shell.Shell, p: &Play, paths: [Shell.Path], first: [Shell
         for k in 0..worlds.count {
           let one = &worlds.items[k] else { break }
           Building.say_plan(&m, false, &one)
-          m.room.push(&known, Builds.World(
-            name = m.copied(one.name),
-            part = one.part,
-            plan = "",
-            digest = m.copied(one.digest),
-            objects = [],
-            dropped = "",
-          ))
+          m.room.push(
+            &known,
+            Builds.World(
+              name = m.copied(one.name),
+              part = one.part,
+              plan = "",
+              digest = m.copied(one.digest),
+              objects = [],
+              dropped = "",
+            ),
+          )
         }
         is_done = true
       }
@@ -439,7 +453,11 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     } else if word == "--end" and next == "low" {
       to.low = true
     } else {
-      let _ = Workspace.refuse(first = "cannot take the option `", second = m.joined(m.joined(word, " "), next), third = "`")
+      let _ = Workspace.refuse(
+        first = "cannot take the option `",
+        second = m.joined(m.joined(word, " "), next),
+        third = "`",
+      )
       return false
     }
   }
@@ -456,12 +474,18 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not read_options(&m, words, &o, &paths) { return 2 }
   let home = Workspace.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "run needs the checkout, of which it makes the launcher and the node", second = "", third = "")
+    return Workspace.refuse(
+      first = "run needs the checkout, of which it makes the launcher and the node",
+      second = "",
+      third = "",
+    )
   }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let s = stack(Sessions.Session)
-  if not s.open(by = &m.system) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
   if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
   s.list()
   let names = families(&m, &s)
@@ -483,7 +507,11 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if o.fresh { clear(&m, p.root) }
   Cas.set_root(at = ended(&m, p.root))
   if Cas.enter(create = true) != .good {
-    return Workspace.refuse(first = "the disk of `", second = p.root, third = "` cannot lock files or write them through")
+    return Workspace.refuse(
+      first = "the disk of `",
+      second = p.root,
+      third = "` cannot lock files or write them through",
+    )
   }
   let _ = Installs.finish_round(keeps = false)
   // The worlds, which are new or go on from their saves.
@@ -500,7 +528,11 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       return Workspace.refuse(first = "cannot write the entry of the world `", second = name.text, third = "`")
     }
     if o.seed != "" and entry.identity.nonce != seed {
-      return Workspace.refuse(first = "the world has another seed; `--fresh --seed ", second = o.seed, third = "` begins a new one")
+      return Workspace.refuse(
+        first = "the world has another seed; `--fresh --seed ",
+        second = o.seed,
+        third = "` begins a new one",
+      )
     }
     seed = entry.identity.nonce
     let last = &checkpoint(&m, p.root, m.copied(entry.newer))[0] else { continue }
@@ -520,7 +552,9 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if Messages.say(&m, &s) { return 1 }
   let b = stack(Builds.Build)
-  if not b.open(&m, out, p.objects) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  if not b.open(&m, out, p.objects) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
   let worlds = stack(Lists.List(Builds.World))
   if not compose_all(&m, &s, &b, &worlds) { return 1 }
   let plan = node(&m, &l, home, out, p.objects, o.headless)
@@ -585,10 +619,18 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 }
 
 // The checkpoint [digest] of the store, if it is whole.
-positional fn checkpoint(m: &Shell.Shell, root: [u8], digest: [u8]) -> &[Identities.Checkpoint] where length(result) <= 1 {
+positional fn checkpoint(
+  m: &Shell.Shell,
+  root: [u8],
+  digest: [u8],
+) -> &[Identities.Checkpoint] where length(result) <= 1 {
   if Views.is_zero(of = digest) { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
-  let bytes = m.read(m.joined(m.joined(root, "/saves/"), Builds.hex(&m.room, digest))) else { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
-  if length(bytes) != size(Identities.Checkpoint) or Images.digest(&m.room, bytes) != digest { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
+  let bytes = m.read(m.joined(m.joined(root, "/saves/"), Builds.hex(&m.room, digest))) else {
+    return view_from_pointer(&[Identities.Checkpoint], null, 0)
+  }
+  if length(bytes) != size(Identities.Checkpoint) or Images.digest(&m.room, bytes) != digest {
+    return view_from_pointer(&[Identities.Checkpoint], null, 0)
+  }
   return view_from_pointer(&[Identities.Checkpoint], address(bytes), 1)
 }
 

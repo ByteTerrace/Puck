@@ -241,8 +241,8 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   if it.form == .special and it.name == "Host" {
     return Known(type = c.entered(Types.Type(form = .special, name = c.run("Host"))))
   }
-  for one in forms { if one.form == it.form { return Known(why = one.what) } }
-  return Known(why = .types_of_another_kind)
+  return first(for one in forms where one.form == it.form { Known(why = one.what) })
+      else Known(why = .types_of_another_kind)
 }
 
 // A view, a reference or an array.
