@@ -227,6 +227,7 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   let both = made.meet(
     if is_plain then c.learned.narrowed(&c.draft, a.value, b.value) else c.learned.together(&c.draft, a.value, b.value),
   )
+  if c.witness and not both.is_empty() { Witnesses.pair(&c, .sum, a.value, b.value, both) }
   return if both.is_empty() then made else both
 }
 

@@ -276,4 +276,9 @@ export positional fn write(c: &Checking.Checking) {
   }
   body(&c, 0)
   for one in c.blocks.used() { if one.region != nowhere { body(&c, one.region) } }
+  // A larger formula has taken the place of a choice. Its arms stay separate until Endings joins them.
+  for f in c.plans.nodes.used() {
+    if f.yes != 0 { body(&c, f.yes) }
+    if f.no != 0 { body(&c, f.no) }
+  }
 }
