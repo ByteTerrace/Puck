@@ -71,8 +71,7 @@ export positional fn written(c: &Checking.Checking, node: u32) {
 
 // The name of the struct that `Box(2)` is one of.
 positional fn declared_name(name: [u8]) -> [u8] {
-  for k in 0..length(name) { if name[k] == '(' { return name[0..k] } }
-  return name
+  return first(for k in 0..length(name) where name[k] == '(' { name[0..k] }) else name
 }
 
 // What a note calls the module [home], which is nothing for the one that is checked.

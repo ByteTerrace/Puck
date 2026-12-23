@@ -113,10 +113,7 @@ positional fn make(w: &Work, n: &Notes.Notes, m: Move, dead: bool) {
 // The first move whose place no other one reads.
 positional fn ready(w: &Work) -> u32? {
   let moves = w.moves[0..w.count] else { return none }
-  for i: u32 in 0..length(moves) {
-    if not any(for m in moves { Notes.same(m.from, moves[i].to) }) { return i }
-  }
-  return none
+  return first(for i: u32 in 0..length(moves) where not any(for m in moves { Notes.same(m.from, moves[i].to) }))
 }
 
 positional fn drop(w: &Work, k: u32) {

@@ -92,8 +92,7 @@ export positional fn define(r: &Revision, o: Operations.Operation, k: u32) -> i3
 
 /// Whether `o` defines `value`, and at which place.
 export positional fn defines_at(r: &Revision, o: Operations.Operation, value: i32) -> u32? {
-  for k in 0..o.defines { if r.define(o, k) == value { return k } }
-  return none
+  return first(for k in 0..o.defines where r.define(o, k) == value)
 }
 
 /// Puts an operand behind the others.

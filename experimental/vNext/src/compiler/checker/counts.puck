@@ -23,8 +23,8 @@ export positional fn source_of(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) != .Name { return nowhere }
   let name = c.name(c.word(node, 0))
   if c.meaning(name).why != .draw_from_the_source { return nowhere }
-  for k in 0..c.sources.count { if (c.sources.get(k) else Checking.RandomSource()).name == name { return k } }
-  return nowhere
+  return first(for k in 0..c.sources.count where (c.sources.get(k) else Checking.RandomSource()).name == name)
+      else nowhere
 }
 
 /// The source that the call [node] of `next_random` draws from, or [nowhere] for another node.
@@ -108,8 +108,7 @@ positional fn end_of(c: &Checking.Checking, region: u32, local: u32, before: u32
 
 // What [local] was in front of [region], or [nowhere] if nothing in it draws there.
 positional fn start_of(c: &Checking.Checking, region: u32, local: u32) -> u32 {
-  for one in c.drew.used() { if one.region == region and one.local == local { return one.before } }
-  return nowhere
+  return first(for one in c.drew.used() where one.region == region and one.local == local { one.before }) else nowhere
 }
 
 /// Has the two ways of the branch [at] give the counts that one of them changes.

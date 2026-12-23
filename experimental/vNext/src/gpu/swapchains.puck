@@ -119,8 +119,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
 }
 
 fn free_place(s: &Block) -> u32 {
-  for i in 0..4 { if s.chains[i].state == .free { return i } }
-  return none
+  return first(for i in 0..4 where s.chains[i].state == .free) else none
 }
 
 // Reclaims the oldest retired swapchain after waiting for device idle (used when resize storms exhaust all 4 slots).

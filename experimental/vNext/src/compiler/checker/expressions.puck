@@ -253,8 +253,7 @@ const later: [Later] = [
 
 /// What the checker cannot do yet and a node of [kind] shows.
 export positional fn not_yet(kind: Grammar.SyntaxKind) -> Reasons.Reason {
-  for one in later { if one.kind == kind { return one.what } }
-  return .nothing_known
+  return first(for one in later where one.kind == kind { one.what }) else .nothing_known
 }
 
 // A number, with a type where one stands behind it.
@@ -1058,8 +1057,7 @@ const signs: [Sign] = [
 ]
 
 positional fn sign(text: [u8]) -> Sign {
-  for one in signs { if one.text == text { return one } }
-  return Sign(text = "", op = .nothing)
+  return first(for one in signs where one.text == text) else Sign(text = "", op = .nothing)
 }
 
 positional fn find(text: [u8]) -> Pir.Op { return sign(text).op }

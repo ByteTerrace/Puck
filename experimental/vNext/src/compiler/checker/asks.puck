@@ -80,8 +80,7 @@ export positional fn is_asker(c: &Checking.Checking, node: u32) -> bool {
 positional fn asker_of(c: &Checking.Checking, node: u32) -> u32 {
   let all = c.child(node, .Parameters)
   if all == nowhere { return nowhere }
-  for k in 0..c.count(all) { if is_asker(&c, c.part(c.part(all, k), 0)) { return k } }
-  return nowhere
+  return first(for k in 0..c.count(all) where is_asker(&c, c.part(c.part(all, k), 0))) else nowhere
 }
 
 /// Notes who asks for the function [at], whose parameters are known, or stops if no world can.

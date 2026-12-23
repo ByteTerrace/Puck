@@ -252,8 +252,7 @@ positional fn is_jump(c: Operations.Code) -> bool { return c == .jump or c == .j
 
 // The first operation from `i` on for which something is written.
 positional fn next(k: &Walk, i: u32) -> u32 {
-  for j: u32 in i..length(k.operations) { if not is_nothing(&k, j) { return j } }
-  return length(k.operations)
+  return first(for j: u32 in i..length(k.operations) where not is_nothing(&k, j)) else length(k.operations)
 }
 
 // Has each jump go where the jumps behind its label lead, and marks what can still run.

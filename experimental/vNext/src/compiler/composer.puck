@@ -249,7 +249,7 @@ positional fn sheet_at(w: &Work, i: u32) -> Sheet {
 // The number of the sheet of the module [name].
 positional fn sheet_of(w: &Work, name: [u8]) -> u32 {
   let modules = w.sheets[0..w.modules] else { return Blueprints.none }
-  return Views.find_index(items = modules, predicate = (one) { one.name == name }) else Blueprints.none
+  return first(for k in 0..length(modules) where modules[k].name == name) else Blueprints.none
 }
 
 // Puts all that is declared into the order in which a plan has it: by names, but instances as they stand.
@@ -328,7 +328,7 @@ positional fn matches(w: &Work) {
   if of.kind != .array or of.count == w.plan.worlds { return }
   let c = &w.world
   let limits = c.parts(&c.tree, c.at, .Limit)
-  let limit = Views.find(items = limits, predicate = (l) { Worlds.name(&c.tree, l, 0) == "worlds" }) else c.at
+  let limit = first(for l in limits where Worlds.name(&c.tree, l, 0) == "worlds") else c.at
   let say = "`worlds` limit ({c}) does not match the {b} places of `worlds` in the state of `{a}`\nhelp: Set `worlds {b}`, or resize the array in `{a}`.\nsuggestion: worlds {b}"
   let _ = w.refuse(
     .W011,
@@ -544,7 +544,7 @@ positional fn keep(w: &Work, text: [u8]) -> Laid {
 // The layout with this digest.
 positional fn layout_of(w: &Work, name: [u8]) -> Laid {
   for all in stack([w.layouts.used(), w.theirs.used()]) {
-    if let found = Views.find(items = all, predicate = (it) { it.name == name }) { return found }
+    if let found = first(for it in all where it.name == name) { return found }
   }
   w.halt(.order)
   return Laid(name = name, text = "", bytes = 0)
@@ -737,7 +737,7 @@ positional fn ask(w: &Work, o: &Own, it: Worlds.Port) {
   var key_bytes: u32 = 0
   if let said = Interfaces.held_by(types, question.type) {
     let members = types[said].members else []
-    if let key = Views.find_index(items = members, predicate = (m) { m.name == it.by }) {
+    if let key = first(for i in 0..length(members) where members[i].name == it.by) {
       let room = max(types[said].align else 1, 1)
       key_at = sat(room + Interfaces.member_at(types, said, key))
       key_bytes = types[members[key].type].bytes else 0
@@ -769,7 +769,7 @@ positional fn carried(w: &Work, types: [Interfaces.Type], record: u32, name: [u8
   let members = types[record].members else []
   let d = stack(Drafts.Draft)
   d.begin(&w.supply.from)
-  let at = Views.find_index(items = members, predicate = (m) { m.name == name }) else {
+  let at = first(for i in 0..length(members) where members[i].name == name) else {
     return Carried(type = Blueprints.none, at = 0, own = w.laid(&d, Drafts.Part()))
   }
   let type = members[at].type
@@ -896,7 +896,7 @@ positional fn exports(w: &Work) {
 
 // Where in the arena lies what has this name.
 positional fn place_of(w: &Work, name: [u8]) -> u32 {
-  let found = Views.find(items = w.places.used(), predicate = (it) { it.name == name }) else {
+  let found = first(for it in w.places.used() where it.name == name) else {
     w.halt(.order)
     return 0
   }

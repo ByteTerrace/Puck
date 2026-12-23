@@ -528,8 +528,7 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
 }
 
 positional fn comes_before(a: [u8], b: [u8]) -> bool {
-  for k in 0..min(length(a), length(b)) { if a[k] != b[k] { return a[k] < b[k] } }
-  return length(a) < length(b)
+  return first(for k in 0..min(length(a), length(b)) where a[k] != b[k] { a[k] < b[k] }) else length(a) < length(b)
 }
 
 positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> Interfaces.Constant {
@@ -655,8 +654,7 @@ positional fn digits(c: &Checking.Checking, number: i256, node: u32) -> [u8] {
 // Where the row [at] of `Checking.types` stands in the interface.
 positional fn place(f: &Face, at: u32) -> u32? {
   let all = f.numbers.used()
-  for k in 0..length(all) { if all[k] == at { return u32(k) } }
-  return none
+  return first(for k in 0..length(all) where all[k] == at { u32(k) })
 }
 
 positional fn put(c: &Checking.Checking, f: &Face, made: Interfaces.Type, at: u32) -> u32 {

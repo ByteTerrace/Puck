@@ -838,12 +838,7 @@ export fn row_at(answer: &Answer, row: u32) -> u64 {
 /// Returns the export of [p] with this key and 32-byte layout digest, or `none`.
 export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
   let exports = p.exports
-  for i in 0..length(exports) {
-    if exports[i].key == key and exports[i].layout == layout {
-      return wrap(u32(i))
-    }
-  }
-  return none
+  return first(for i in 0..length(exports) where exports[i].key == key and exports[i].layout == layout { wrap(u32(i)) })
 }
 
 /// Returns how many places [seat] has.
@@ -1003,8 +998,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
 /// Returns the step index executing [block], or `none` if no step references that block.
 export fn step_of(p: &Plan, block: u32) -> u64? {
   let steps = p.steps
-  for i in 0..length(steps) { if steps[i].block == block { return i } }
-  return none
+  return first(for i in 0..length(steps) where steps[i].block == block)
 }
 
 /// Returns whether a switch added a step whose `begin` has not run yet.

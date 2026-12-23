@@ -378,8 +378,7 @@ positional fn tell(c: &Check, text: [u8]) {
 // ---- what is known of a step
 
 positional fn sort_of(op: Pir.Op) -> Sort {
-  for k in 0..length(sorts) { if u8(op) <= u8(sorts[k].last) { return sorts[k] } }
-  return sorts[0]
+  return first(for k in 0..length(sorts) where u8(op) <= u8(sorts[k].last) { sorts[k] }) else sorts[0]
 }
 
 positional fn place(c: &Check, symbol: u32) -> Place { return c.places[symbol] else Place() }
@@ -963,8 +962,7 @@ positional fn check_effect(c: &Check) {
 positional fn member(c: &Check, block: u32, name: [u8]) -> Pir.Member? {
   let push = c.module.pushes.get(wrap(c.place(block).push - 1)) else { return none }
   let members = Pir.rows(of = c.module.members.used(), span = push.members) else []
-  for member in members { if Pir.text(of = &c.module, symbol = member.name) == name { return member } }
-  return none
+  return first(for member in members where Pir.text(of = &c.module, symbol = member.name) == name)
 }
 
 positional fn check_push(c: &Check) {

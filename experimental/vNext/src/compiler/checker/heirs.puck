@@ -19,8 +19,7 @@ export positional fn is_state(c: &Checking.Checking, node: u32) -> bool {
 
 /// The type of the field [text] of the state before, or 0.
 export positional fn field(c: &Checking.Checking, text: [u8]) -> u32 {
-  for one in c.members(c.older) { if c.text(one.name) == text { return one.type } }
-  return 0
+  return first(for one in c.members(c.older) where c.text(one.name) == text { one.type }) else 0
 }
 
 // Whether [is] says a struct or an enum of the state before. Those that the language has have a name too, and no home.
@@ -53,7 +52,7 @@ export positional fn are_names(c: &Checking.Checking, from: u32, to: u32) -> boo
 // What the population with the name [name_] is called in memory, where no struct has a name: `army` of `Camp.army`.
 positional fn key(c: &Checking.Checking, name_: u32) -> u32 {
   let all = c.text(name_)
-  let point = Views.find_index(items = all, predicate = (it) { it == '.' }) else { return name_ }
+  let point = first(for i in 0..length(all) where all[i] == '.') else { return name_ }
   return c.run(all[point + 1..])
 }
 
@@ -68,8 +67,7 @@ positional fn earlier(c: &Checking.Checking, name_: u32) -> [u32] {
     let what = c.meaning(c.name(struct_))
     holder = if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
   }
-  for one in c.members(holder) { if one.name == own { return types.types(one.was) } }
-  return []
+  return first(for one in c.members(holder) where one.name == own { types.types(one.was) }) else []
 }
 
 positional fn nested(
@@ -113,8 +111,7 @@ positional fn nested(
 /// The one of [all] that has the key [key_] or had it before.
 export positional fn successor(c: &Checking.Checking, all: [Types.Part], key_: u32) -> Types.Part? {
   let types = &c.types[0] else { return none }
-  for one in all { if one.name == key_ or any(for was in types.types(one.was) { was == key_ }) { return one } }
-  return none
+  return first(for one in all where one.name == key_ or any(for was in types.types(one.was) { was == key_ }))
 }
 
 /// The names of the fields that a state with the layout [after] cannot take from one with the layout [before], so that

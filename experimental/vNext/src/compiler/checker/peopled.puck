@@ -885,8 +885,8 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> u32 depth Checki
   if kind == .Element { return element_of(&c, lies_in(&c, c.part(node, 0))) }
   if kind != .Select { return 0 }
   let run = c.run(Records.selected(&c, node))
-  for one in c.members(lies_in(&c, c.part(node, 0))) { if one.name == run { return Leads.led(&c, one.type) } }
-  return 0
+  return first(for one in c.members(lies_in(&c, c.part(node, 0))) where one.name == run { Leads.led(&c, one.type) })
+      else 0
 }
 
 // The type of what the elements or the members of a value of [type] are, or 0.

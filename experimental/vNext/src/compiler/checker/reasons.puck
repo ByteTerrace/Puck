@@ -351,13 +351,11 @@ const rows: [Row] = [
 /// The words of [why], or nothing for `none`.
 export positional fn words(why: Reason) -> [u8] {
   if why == .fault { return "not proved" }
-  for one in rows { if one.why == why { return one.words } }
-  return ""
+  return first(for one in rows where one.why == why { one.words }) else ""
 }
 
 /// Whether [why] is that something is not proved.
 export positional fn proves(why: Reason) -> bool {
   if why == .fault { return true }
-  for one in rows { if one.why == why { return one.proves } }
-  return false
+  return first(for one in rows where one.why == why { one.proves }) else false
 }

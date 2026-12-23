@@ -97,8 +97,7 @@ export positional fn relation(c: &Checking.Checking, node: u32, type: u32, claim
 
 // A default of a local type can be repaired at its declaration, even for a use inside a different type.
 positional fn declaration(c: &Checking.Checking, type: u32) -> u32 {
-  for own in c.structs.used() { if own.type == type { return own.node } }
-  return nowhere
+  return first(for own in c.structs.used() where own.type == type { own.node }) else nowhere
 }
 
 export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: Checking.Claim, tag: u32) {

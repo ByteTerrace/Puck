@@ -398,7 +398,7 @@ positional fn put_parts(f: &File, image: &Executables.Image, slots: &Executables
   let pairs = f.pairs
   for q in 0..length(pairs) {
     let version = image.text(pairs[q].version)
-    if let same = Views.find(items = pairs[0..q], predicate = (it) { image.text(it.version) == version }) {
+    if let same = first(for it in pairs[0..q] where image.text(it.version) == version) {
       pairs[q].text = same.text
     } else {
       pairs[q].text = f.put_string(version)

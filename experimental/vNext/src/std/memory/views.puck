@@ -6,8 +6,9 @@
 ///     let slot = Views.find_index(items = units, predicate = (it) { it.owner == 0 }) else { return }
 ///
 /// A rule sees one element at a time. An element that holds an array stays in place: pass a view of indices, and read
-/// the elements in the block. To count, to sum or to test elements is a query, and needs no function:
+/// the elements in the block. To find, to count, to sum or to test elements is a query, and needs no function:
 ///
+///     let boat = first(for it in units where it.owner == 0) else { return }
 ///     let idle = count(for it in units where it.owner == 0)
 ///     let is_known = any(for it in names { it == name })
 ///
@@ -53,19 +54,6 @@ property(of: [T], one: T) {
   at == length(of) or of[at] != one
 }
 
-/// Returns the first element that the rule picks, or `none`.
-export fn find(items: [T], predicate: fn(it: T) -> bool) -> T? where T in any {
-  for it in items { if predicate(it = it) { return it } }
-  return none
-}
-
-property(of: [u32]) {
-  let at = find_index(items = of, predicate = (it) { it % 4 == 1 }) else {
-    return find(items = of, predicate = (it) { it % 4 == 1 }) == none
-  }
-  find(items = of, predicate = (it) { it % 4 == 1 }) == of[at]
-}
-
 /// Of the elements that the rule [predicate] picks, returns the one that comes before all others by the rule [less], or
 /// `none` if it picks none. Of equals it is the first.
 ///
@@ -87,7 +75,7 @@ property(of: [u32]) {
     return all(for it in of { it % 3 == 0 })
   }
   let least = min(for it in of where it % 3 != 0 { it % 4 }) else { return false }
-  find(items = of, predicate = (it) { it % 3 != 0 and it % 4 == least }) == found
+  first(for it in of where it % 3 != 0 and it % 4 == least) == found
 }
 
 example {
@@ -357,8 +345,7 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
     let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << bits(u32))
     return if p != q then first_less(a = p, b = q) else length(a) < length(b)
   }
-  for i in 0..n { if a[i] != b[i] { return a[i] < b[i] } }
-  return length(a) < length(b)
+  return first(for i in 0..n where a[i] != b[i] { a[i] < b[i] }) else length(a) < length(b)
 }
 
 // Later differences favor the opposite order. Length decides only if the shorter view is a prefix.

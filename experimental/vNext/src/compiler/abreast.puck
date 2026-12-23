@@ -809,8 +809,7 @@ positional fn both(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
 
 // What the store to [row] on the first or the second side stores, or [Pir.nowhere].
 positional fn place_of(stores: [Waiting], row: u32, first: bool) -> u32 {
-  for one in stores { if one.row == row and one.hidden == first { return one.value } }
-  return nowhere
+  return first(for one in stores where one.row == row and one.hidden == first { one.value }) else nowhere
 }
 
 // A branch whose condition is the same for the whole block stays one. What it gives in lanes is worked out in its sides.

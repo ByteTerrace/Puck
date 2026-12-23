@@ -90,8 +90,7 @@ const sorts: [Sort] = [
 ]
 
 positional fn sort(op: Pir.Op) -> Sort {
-  for one in sorts { if one.op == op { return one } }
-  return Sort(op = op)
+  return first(for one in sorts where one.op == op) else Sort(op = op)
 }
 
 /// The operator [op] of two numbers whose types are known, as [want] asks. [node] is where it stands.

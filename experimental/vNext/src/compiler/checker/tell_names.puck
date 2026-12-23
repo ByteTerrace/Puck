@@ -124,8 +124,7 @@ export positional fn copied_from(c: &Checking.Checking, node: u32) -> u32 {
 
 positional fn field_type(c: &Checking.Checking, name: [u8]) -> u32 {
   if c.state == 0 { return 0 }
-  for one in c.members(c.state) { if c.text(one.name) == name { return one.type } }
-  return 0
+  return first(for one in c.members(c.state) where c.text(one.name) == name { one.type }) else 0
 }
 
 positional fn over_type(c: &Checking.Checking, over: u32) -> u32 {

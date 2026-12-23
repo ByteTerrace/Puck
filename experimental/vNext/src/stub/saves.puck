@@ -205,10 +205,7 @@ fn boot_head(of: &Identities.Identity, head: [u8; 32]) -> bool {
   let boot = State(address(state)).boot
   if boot == null { return true }
   let worlds = Boots.entries(boot = &Boots.Boot(boot))
-  for i in 0..length(worlds) {
-    if worlds[i].identity == of { return worlds[i].newer == head }
-  }
-  return true
+  return first(for i in 0..length(worlds) where worlds[i].identity == of { worlds[i].newer == head }) else true
 }
 
 /// Saves the worlds whose answer is [Identities.Kept.asked] as of one instant, and answers each. The save counts for

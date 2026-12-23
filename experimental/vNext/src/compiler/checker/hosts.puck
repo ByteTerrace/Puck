@@ -117,8 +117,7 @@ export positional fn digest(c: &Checking.Checking, node: u32) -> Checking.Found 
 
 /// Which entry has the name [text].
 export positional fn entry(text: [u8]) -> u32? {
-  for k in 0..length(entries) { if entries[k].name == text { return k } }
-  return none
+  return first(for k in 0..length(entries) where entries[k].name == text)
 }
 
 /// Whether only a module for one system may call the entry [at], which looks for a symbol in a library.

@@ -109,8 +109,7 @@ positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u
 
 // How often [of] is in [all].
 positional fn times_of(all: &Sum, of: u32) -> i256 {
-  for k in 0..all.count { if all.parts[k].of == of { return all.parts[k].times } }
-  return 0
+  return first(for k in 0..all.count where all.parts[k].of == of { all.parts[k].times }) else 0
 }
 
 // Whether [sum] is at most 0.
