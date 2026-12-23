@@ -15,8 +15,12 @@ Use [P384](crypto/p384.puck) only on public data. Its operations take variable t
 
 Which of two neighbours to take:
 
-- Bytes of views that are long, or worked on often: [Views](memory/views.puck). `==` and a loop do for the rest.
-  [Bytes](memory/bytes.puck) takes unchecked pointers in `raw` code.
+- The language finds, counts, sums and compares in a view, and fills an array with `all = 0`.
+  [Views](memory/views.puck) does what goes beyond that: `copy`, `clear`, `is_zero` and `is_less` for bytes, and
+  `copy_items`, `fill`, `reverse` and `partition_point` for elements of any type. A copy that is not known to fit
+  needs an `else`. [Bytes](memory/bytes.puck) takes pointers without lengths in `raw` code, and nothing checks them.
+- `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
+  [Supplies](collections/supplies.puck) for a copy in new memory.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
 - `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh128](hashing/xxh128.puck) to tell data apart in files

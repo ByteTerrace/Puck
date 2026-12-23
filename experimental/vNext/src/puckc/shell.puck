@@ -86,7 +86,7 @@ export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
 // [text] with the NUL that the system wants behind it. A text that is too long becomes an empty one, which names nothing.
 positional fn ended(text: [u8], to: &[u8; 1024]) -> ptr {
   let n = if length(text) > longest then 0 else length(text)
-  for i in 0..n { to[i] = text[i] else { break } }
+  Views.copy(to = to, from = text[0..n]) else { return address(to) }
   to[n] = 0 else { return address(to) }
   return address(to)
 }

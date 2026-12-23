@@ -10,6 +10,7 @@ import Reader
 import Release
 import Shell
 import Texts
+import Views
 
 const scheme: [u8] = "ecdsa-p384-sha384"
 
@@ -206,7 +207,7 @@ export positional fn prepare(body: [u8], node: &[u8; 32]) -> bool {
   let status = r.word()
   let reason = r.string()
   if r.cut or length(r.rest) > 0 { return false }
-  for i in 0..32 { node[i] = own[i] else 0 }
+  Views.copy(to = node, from = own) else { return false }
   return (status == 1 and length(reason) == 0) or (status == 2 and length(reason) > 0)
 }
 

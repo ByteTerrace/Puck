@@ -205,7 +205,7 @@ export positional fn item_of(t: &Symbols.Table, page: u32, name: [u8]) -> u32 {
 positional fn fill(of: &[u64], b: &Pir.Body, region: u32, runs: u64) {
   if region == 0 { return }
   let one = b.regions[region] else { return }
-  if let some = &of[one.first..one.end] { for k in 0..length(some) { some[k] = runs } }
+  if let some = &of[one.first..one.end] { Views.fill(to = some, value = runs) }
 }
 
 positional fn add_code(c: &Counts, t: &Symbols.Table, s: &Sessions.Session, pages: [u32], code: &Slices.Code) {
@@ -229,7 +229,7 @@ positional fn add_code(c: &Counts, t: &Symbols.Table, s: &Sessions.Session, page
     if calls == 0 or not Pir.show(of = &m, function = f, to = &b) { continue }
     wrap(c.turn += 1)
     let runs: &[u64] = c.room.zeros(length(b.steps))
-    for n in 0..length(runs) { runs[n] = calls }
+    Views.fill(to = runs, value = calls)
     let steps = b.steps
     for n in 0..length(steps) {
       let step = steps[n]

@@ -7,6 +7,7 @@ import Machine
 import Operations
 import Pir
 import Supplies
+import Views
 
 /// The function, and what the passes keep about it.
 export struct Revision {
@@ -144,7 +145,7 @@ export positional fn sweep(r: &Revision) {
 /// Counts the reads of each value.
 export positional fn count_reads(r: &Revision) {
   let reads = r.reads
-  for v in 0..length(reads) { reads[v] = 0 }
+  Views.fill(to = reads, value = 0)
   for o in r.operations.used() { for u in r.uses(o) { r.count(u.value, 1) } }
 }
 export positional fn count(r: &Revision, value: i32, by: i32) {

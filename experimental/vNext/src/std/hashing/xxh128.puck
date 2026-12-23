@@ -6,6 +6,7 @@
 module Xxh128
 import Primes
 import Sha384
+import Views
 
 const no_limit: u32 = greatest(u32)
 const low_half: u64 = greatest(u32)
@@ -373,27 +374,23 @@ export fn begin(h: &Hasher) {
   h.buffered = 0
 }
 
-// Copies as many bytes as both have, and at most [buffer].
-fn copy(to: &[u8], from: [u8]) {
-  for i in 0..min(length(to), length(from)) { to[i] = from[i] }
-}
-
 /// Adds [data] to the input of [h]. Reads whole stripes, but keeps the end back, since [finish] treats it differently.
 export fn update(h: &Hasher, data: [u8]) {
   wrap(h.total_bytes += length(data))
   let used = min(h.buffered, buffer)
   let room = h.buffer[stripe + used..]
-  copy(to = room, from = data)
   if length(data) <= length(room) {
+    Views.copy(to = room, from = data)
     h.buffered = used + length(data)
     return
   }
+  Views.copy(to = room, from = data[0..length(room)])
   let _ = h.sums.read_stripes(data = h.buffer[stripe..], least = stripe)
   let over = h.sums.read_stripes(data = data[length(room)..], least = stripe + 1)
   let left = min(length(over), stripe)
-  copy(to = h.buffer[0..stripe], from = h.buffer[buffer..])
-  copy(to = h.buffer[stripe..], from = over)
-  if length(data) >= stripe { copy(to = h.buffer[left..], from = data[length(data) - stripe..]) }
+  Views.copy(to = h.buffer[0..stripe], from = h.buffer[buffer..])
+  Views.copy(to = h.buffer[stripe..], from = over[0..left])
+  if length(data) >= stripe { Views.copy(to = h.buffer[left..], from = data[length(data) - stripe..]) }
   h.buffered = left
 }
 

@@ -15,7 +15,6 @@ import Sessions
 import Shell
 import Symbols
 import Texts
-import Views
 import Workspace
 
 const nowhere: u32 = Pir.nowhere

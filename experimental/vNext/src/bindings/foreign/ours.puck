@@ -8,7 +8,6 @@ import Models
 import Phrases
 import Shell
 import Texts
-import Views
 import Words
 
 /// A name that our code looks a function up by, and the library that it asks, or an empty text.

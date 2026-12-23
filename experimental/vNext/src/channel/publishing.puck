@@ -13,7 +13,6 @@ import Sha256
 import Shell
 import Signing
 import Texts
-import Views
 
 /// A file of a release: the [kind] `stub`, `node`, `world` or `object`, with a [name] unless it is an `object`.
 /// [publish] works out the [digits] of its hash.

@@ -208,7 +208,7 @@ positional fn unit_name(h: &Replays.History, at: u32) -> [u8] {
 positional fn fill(of: &[T], b: &Pir.Body, region: u32, with: T) where T in any {
   if region == 0 { return }
   let own = b.regions[region] else { return }
-  if let some = &of[own.first..own.end] { for k in 0..length(some) { some[k] = with } }
+  if let some = &of[own.first..own.end] { Views.fill(to = some, value = with) }
 }
 
 // Adds the operations of a function to the list, each with how often it runs in one call.
@@ -217,7 +217,7 @@ positional fn flatten(w: &Work, a: &Answers.Answer, b: &Pir.Body, number: u32, n
   let steps = b.steps
   let runs: &[u64] = r.zeros(length(steps))
   let regions: &[u32] = r.zeros(length(steps))
-  for k in 0..length(runs) { runs[k] = one }
+  Views.fill(to = runs, value = one)
   let from = w.nodes.count
   // The operand that each value is, plus one.
   let made: &[u32] = r.zeros(length(b.values))

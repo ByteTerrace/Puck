@@ -29,6 +29,7 @@ import Selection
 import Sessions
 import Supplied
 import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -89,7 +90,7 @@ export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bo
   Supplied.run(&c, &b.made, &m)
   Merged.keep(&c.room, &m, roots, false)
   let says: &[Inliner.Says] = c.room.zeros(m.functions.count)
-  for k in 0..length(says) { says[k] = .kept | .stays }
+  Views.fill(to = says, value = .kept | .stays)
   Inliner.run(&c, &b.made, &m, says)
   return not c.room.full
 }

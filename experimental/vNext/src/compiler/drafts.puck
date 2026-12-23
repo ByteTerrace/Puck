@@ -19,7 +19,6 @@ import Memory
 import Pens
 import Sorts
 import Texts
-import Views
 
 // The kinds of records that are no plain number (`spec/layout.md` §4).
 const vector: u32 = 16

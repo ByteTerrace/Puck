@@ -7,7 +7,6 @@ import Lists
 import Markup
 import Shell
 import Texts
-import Views
 
 /// A name and the element that declares it.
 export struct Known { name: [u8] = "" node: u32 = 0 }

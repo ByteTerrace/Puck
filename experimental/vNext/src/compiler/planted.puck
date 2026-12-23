@@ -517,7 +517,7 @@ positional fn ask(
 // Puts what the call that [r] hands over the values of has into [frame], as [i] lists it. Returns `false` where there is
 // nothing to read.
 positional fn gather(r: &Interpreter.Run, i: &Drawn.Inputs, frame: &[u8]) -> bool {
-  for k in 0..length(frame) { frame[k] = 0 }
+  Views.fill(to = frame, value = 0)
   let lanes = stack([u128; 1024])
   let handed = r.handed()
   for k in 0..min(length(handed), 1024) { lanes[k] = handed[k] else { break } }

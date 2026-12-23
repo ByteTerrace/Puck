@@ -5,7 +5,6 @@ import Lists
 import Models
 import Phrases
 import Shell
-import Views
 
 /// What C headers are read for a system.
 export struct Headers { system: [u8] = "" words: [u8] = "" }

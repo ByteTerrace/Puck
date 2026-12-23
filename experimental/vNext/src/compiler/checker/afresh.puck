@@ -41,7 +41,6 @@ import TellCalls
 import TellTypes
 import Texts
 import Types
-import Views
 import Stated
 
 const nowhere: u32 = Pir.nowhere

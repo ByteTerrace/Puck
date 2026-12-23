@@ -4,6 +4,7 @@
 /// nothing is rounded and no factor that cancels costs a bit.
 module Formulas
 import Memory
+import Views
 import Wholes
 
 /// What a node is made of its parts by.
@@ -480,7 +481,7 @@ positional fn over_box(desk: &Desk) -> Range {
     let node = desk.node(i)
     if mark.times.size == 0 { continue }
     let to = desk.row(i)
-    for x in 0..length(to) { to[x] = Wholes.Whole() }
+    Views.fill(to = to, value = Wholes.Whole())
     if node.op == .number { to[0] = pool.multiply(node.range.low, mark.times) else { break } }
     if let name = &desk.names[wrap(mark.name - 1)] {
       to[0] = pool.multiply(name.range.low, mark.times) else { break }

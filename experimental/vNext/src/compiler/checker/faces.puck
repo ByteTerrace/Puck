@@ -117,7 +117,7 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
     while j > 0 bound nowhere {
       let prev = indices[wrap(j - 1)] else { break }
       let prev_name = c.names.text((c.functions.get(prev) else Checking.Function(outside = "")).name)
-      if not is_before(key_name, prev_name) { break }
+      if not Views.is_less(a = key_name, b = prev_name) { break }
       indices[j] = prev
       wrap(j -= 1)
     }
@@ -141,16 +141,6 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
   pen.write(&c.kept.arena.source)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
   to = pen.text
-}
-
-positional fn is_before(a: [u8], b: [u8]) -> bool {
-  let least = min(length(a), length(b))
-  for k in 0..least {
-    let ca = a[k]
-    let cb = b[k]
-    if ca != cb { return ca < cb }
-  }
-  return length(a) < length(b)
 }
 
 positional fn private_function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces.Function) {
@@ -448,7 +438,7 @@ positional fn exported(c: &Checking.Checking, f: &Face) -> [u32] {
     var best: [u8] = ""
     for one in c.structs.used() {
       let name = c.names.text(one.name)
-      if one.is_exported and comes_before(last, name) and (best == "" or comes_before(name, best)) {
+      if one.is_exported and Views.is_less(a = last, b = name) and (best == "" or Views.is_less(a = name, b = best)) {
         next = one
         best = name
       }
@@ -493,7 +483,7 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
     for at in 0..c.constants.count {
       let one = c.constants.get(at) else { break }
       let name = c.names.text(one.name)
-      if is_told(&c, &f, one) and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
+      if is_told(&c, &f, one) and Views.is_less(a = last, b = name) and (next == nowhere or Views.is_less(a = name, b = best)) {
         next = at
         from_input = false
         best = name
@@ -503,7 +493,7 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
       for at in 0..c.inputs.count {
         let one = c.inputs.get(at) else { break }
         let name = c.names.text(one.name)
-        if is_given_number(&c, one) and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
+        if is_given_number(&c, one) and Views.is_less(a = last, b = name) and (next == nowhere or Views.is_less(a = name, b = best)) {
           next = at
           from_input = true
           best = name
@@ -525,10 +515,6 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
     }
   }
   f.it.constants = all
-}
-
-positional fn comes_before(a: [u8], b: [u8]) -> bool {
-  return first(for k in 0..min(length(a), length(b)) where a[k] != b[k] { a[k] < b[k] }) else length(a) < length(b)
 }
 
 positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> Interfaces.Constant {

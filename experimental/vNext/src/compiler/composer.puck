@@ -1349,7 +1349,7 @@ positional fn compose_all(w: &Work, order: &Order) {
   }
   w.code = w.supply.zeros(length(w.sheets))
   let code = w.code
-  for i in 0..length(code) { code[i] = Blueprints.none }
+  Views.fill(to = code, value = Blueprints.none)
   w.declare()
   if w.plan.kind == .node { w.matches() }
   w.permit()

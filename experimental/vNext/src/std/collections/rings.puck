@@ -257,8 +257,8 @@ property(steps: [u8x2], capacity: u32 in 0..=7) {
     // What lies in a free place is no element.
     let free = ring.first_free()
     let free_after = ring.second_free()
-    for i in 0..length(free) { free[i] = nothing }
-    for i in 0..length(free_after) { free_after[i] = nothing }
+    Views.fill(to = free, value = nothing)
+    Views.fill(to = free_after, value = nothing)
     ring.count == row.count
     let held = row.used()
     let first = ring.first()

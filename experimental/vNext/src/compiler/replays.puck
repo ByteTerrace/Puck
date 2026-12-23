@@ -482,7 +482,7 @@ positional fn is_state(h: &History) -> bool {
 // ---- Ticks
 
 positional fn stamp(h: &History, at: u32, bytes: u32) {
-  if let some = &h.times[at..u64(at) + bytes] { for k in 0..length(some) { some[k] = h.now } }
+  if let some = &h.times[at..u64(at) + bytes] { Views.fill(to = some, value = h.now) }
 }
 
 // Notes that [bytes] bytes at [at] came from outside.

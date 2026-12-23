@@ -21,6 +21,7 @@ import Operations
 import Pir
 import Ranges
 import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 const most_calls: u32 = greatest(u32)
@@ -3393,7 +3394,7 @@ export positional fn begin(s: &Work) {
 /// so is how `c` functions are called.
 export positional fn choose_shown(s: &Work, m: &Pir.Module, f: Pir.Function) {
   let notes: &[Note] = s.room.zeros(length(s.b.values))
-  for k in 0..length(notes) { notes[k] = Note() }
+  Views.fill(to = notes, value = Note())
   s.notes = notes
   s.owned = s.room.zeros(length(s.b.regions))
   s.list_steps()

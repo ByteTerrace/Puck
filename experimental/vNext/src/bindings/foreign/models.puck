@@ -5,7 +5,6 @@ import Lists
 import Phrases
 import Shell
 import Texts
-import Views
 
 /// What a value is to a call: the class of its register.
 export enum Shape { nothing integer real pointer record }

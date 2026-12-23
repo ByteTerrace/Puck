@@ -115,7 +115,9 @@ positional fn folder_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
 
 positional fn number_of(record: [u8]) -> u64 { return load(u64, address(record) + 16) }
 
-positional fn digest_of(record: &[u8]) -> &[u8] where length(result) <= 32 { return &record[length(record) - min(length(record), 32)..] }
+positional fn digest_of(record: &[u8]) -> &[u8] where length(result) <= 32 {
+  return &record[length(record) - min(length(record), 32)..]
+}
 
 positional fn read_copy(name: &Name, copy: u32, to: &[u8]) -> Found {
   let file = stack(Texts.Cursor)

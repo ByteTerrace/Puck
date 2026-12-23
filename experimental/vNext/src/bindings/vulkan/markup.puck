@@ -5,7 +5,6 @@ raw module Markup
 import Phrases
 import Lists
 import Shell
-import Views
 
 /// An element, or a text if it has no [name]. What lies in it is behind it, up to [end].
 export struct Node { name: [u8] = "" text: [u8] = "" end: u32 = 0 }

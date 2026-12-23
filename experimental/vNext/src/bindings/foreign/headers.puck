@@ -8,7 +8,6 @@ import Os
 import Phrases
 import Shell
 import Texts
-import Views
 
 // A type is one number: its shape, its bytes and its sign. A function is 1 if it takes more than it names, its result
 // and its parameters.
