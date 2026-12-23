@@ -1177,6 +1177,7 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
     let mod_name = c.word(named, 0)
     let type_tok = c.tree.tokens.token(wrap(whole.end - 1))
     let type_word = c.tree.tokens.text(wrap(whole.end - 1))
+    if missing_import(&c, mod_name) { return }
     if c.meaning(c.name(mod_name)).means == .module {
       let near = near_module_type(&c, mod_name, type_word)
       let b = &c.told.book
@@ -1197,7 +1198,6 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
       }
       return
     }
-    if missing_import(&c, mod_name) { return }
     if c.is_known(mod_name) {
       let hdr_end = header_end(&c)
       c.told.book.tell(
