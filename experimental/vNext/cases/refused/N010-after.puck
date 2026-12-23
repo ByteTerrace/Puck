@@ -33,9 +33,9 @@ fn number(n: u32) -> u32 { return n.weigh(2) }
 // What is only read, what is a value, and what a call made.
 // says N011 placeholder
 fn read(boat: Boats.Boat, crate: Boats.Crate) { boat.put(crate) }
-// says T026 placeholder
+// says T001 placeholder
 fn value(crate: Boats.Crate, other: &Boats.Crate) { crate.swap(&other) }
-// says T026 placeholder
+// says T001 placeholder
 fn born(other: &Boats.Crate) { Boats.made(weight = 1).swap(&other) }
 // The others are named, and a fact is asked for as in every call.
 fn names(boat: &Boats.Boat, crate: Boats.Crate) {

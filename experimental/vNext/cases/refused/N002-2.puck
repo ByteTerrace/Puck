@@ -4,6 +4,6 @@ script open() { wait 1 }
 // says N002 placeholder
 fn open(own: &State) { own.knock(at = 1) }
 tick {
-  // says T033 placeholder
+  // says T018 placeholder
   open(own = &state)
 }

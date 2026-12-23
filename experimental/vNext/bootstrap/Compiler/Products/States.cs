@@ -131,6 +131,7 @@ static partial class States {
         // Without this name it works with the seed of its own.
         if (!onTrial) {
             start.Environment.Remove(Program.OnTrial);
+            start.Environment[Program.InCSharp] = "1";
             if (against is not null) start.Environment[Both.SavedWorlds] = against;
         }
         if (idles is not null) start.Environment[Both.IdlesBy] = idles;

@@ -5,14 +5,14 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// What the checker in Puck hands over of one module, of which a session on trial (<see cref="Session.ByPuck"/>) makes a product. Nothing of it comes from the checker in C#.
+/// What the checker in Puck hands over of one module, of which a session (<see cref="Session.ByPuck"/>) makes a product. Nothing of it comes from the checker in C#.
 /// </summary>
 /// <param name="Pir">The module without what nothing reads, with the statement that each step was written for, or null where the checker found a mistake or stopped.</param>
 /// <param name="Starts">The scripts that each function starts or stops, as <see cref="Reach.Starts"/> has them.</param>
 /// <param name="Passes">The graphics and compute passes of the module.</param>
 /// <param name="Stops">What it does not take, as <c>path:line  function  reason</c>.</param>
 sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? State, ModuleInterface? Internals, IReadOnlyList<Reference> Names, (string From, string[] To)[] Starts, PassShape[] Passes, IReadOnlyList<Diagnostic> Said, IReadOnlyList<Diagnostic> Remarks, IReadOnlyList<string> Stops) {
-    /// <summary>Asks the checker in Puck. All that is on trial comes through here.</summary>
+    /// <summary>Asks the checker in Puck. All that a session takes from it comes through here.</summary>
     /// <param name="others">The modules that this one can see. One that implements an interface is seen as that interface.</param>
     /// <param name="tests">Whether to hand over the blocks of tests too.</param>
     /// <param name="given">Concrete module number inputs supplied by a world instance, or null for defaults.</param>
@@ -43,7 +43,7 @@ sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? Sta
         var said = new Diagnostics();
         var made = Asked(tree, others, interfaces, Front.Asked.Explained | Front.Asked.Waits | Front.Asked.Settled | (unfolded ? Front.Asked.Unfolded : Front.Asked.None), said, given);
         if ((said.All.FirstOrDefault(d => !d.Remark) is { } wrong ? $"{wrong.Code} {wrong.Problem}" : made.Why ?? (made.Stops.Length > 0 ? made.Stops.Split('\n')[0].Split('\t')[^1] : null)) is { } why) {
-            throw Lacking($"the notes in the code of `{name}`: {source.Path}:{source.Position(Math.Min(said.All.FirstOrDefault(d => !d.Remark)?.Span.Start ?? made.At, source.Text.Length)).Line}  {why}");
+            throw Lacking($"in the notes of `{name}` for `puckc why`: {source.Path}:{source.Position(Math.Min(said.All.FirstOrDefault(d => !d.Remark)?.Span.Start ?? made.At, source.Text.Length)).Line}  {why}");
         }
         var pir = Both.Marked(Parser.Parse(made.Pir), made.Marks);
         Verifier.Verify(pir);
@@ -66,13 +66,13 @@ sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? Sta
         var made = Front.Checked(tree, [], said: said);
         d.AddRange([.. said.All.Select(e => e with { Source = syntax.Tree.Source })]);
         if (said.Any) return null;
-        if (made.Why is { } why) throw Lacking($"the interface `{syntax.Name(1)}`: {why}");
+        if (made.Why is { } why) throw Lacking($"at the interface `{syntax.Name(1)}`: {why}");
         return new(syntax.Name(1)!, syntax.Has("platform"), ModuleInterface.Decode(made.Interface), syntax);
     }
 
-    /// <summary>The code of <see cref="Lacking"/>, which no program can meet.</summary>
-    public const string Code = "TRIAL";
+    /// <summary>The code of <see cref="Lacking"/>.</summary>
+    public const string Code = "CHK01";
 
-    /// <summary>Says what stands between a command on trial and its answer. It never takes the answer of C# instead.</summary>
-    public static Refusal Lacking(string what) => new(Code, $"the checker in Puck does not hand over {what}");
+    /// <summary>Says where the checker stopped with neither a message for the author nor code. No command takes the answer of C# instead.</summary>
+    public static Refusal Lacking(string where) => new(Code, $"The checker stops, which is a fault of puckc and says nothing against the program:\n{where}");
 }

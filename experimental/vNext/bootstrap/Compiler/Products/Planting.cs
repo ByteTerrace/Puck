@@ -135,7 +135,7 @@ static partial class Planting {
         public Made(Compiled all, string name, Module? original = null) {
             All = all;
             product = all.Modules[name];
-            Pir = original ?? Lowering.Lower(product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!, others: all.Modules.Values);
+            Pir = original ?? (Session.ByPuck ? product.Tests?.Pir(all.Modules.Values) ?? product.Pir! : Lowering.Lower(product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!, others: all.Modules.Values));
             versions = new(() => {
                 var from = new Dictionary<string, string>(StringComparer.Ordinal);
                 var empty = Pir.Functions.Where(f => f.IsOpen).Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
@@ -269,6 +269,8 @@ static partial class Planting {
         public Made? With;
         public List<InterfaceExport> Reached = [];
         public string? Shown;
+        /// <summary>Why the checker in Puck stopped where it should have refused the mistake with a message or taken it.</summary>
+        public string? Untold;
         /// <summary>Whether a function that would show the difference takes or gives what cannot be drawn or compared.</summary>
         public bool Hidden;
     }
@@ -285,10 +287,10 @@ static partial class Planting {
         var first = new Session { Kept = 1 };
         var start = first.Check(needed);
         if (start.All.Count > 0 || new Trials().Try(start) is { Count: > 0 }) throw new IOException($"{at.Shown} does not pass `puckc check`, so no mistake can be told from those it has");
-        if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Examples: not null } product) return null;
+        if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Tests: not null } product) return null;
         var home = new Made(start, product.Name);
         // Only shaders call the overload of a function that takes float32.
-        var functions = product.Symbol!.Syntax.All(SyntaxKind.Function).Concat(product.Symbol.Syntax.All(SyntaxKind.Constant))
+        var functions = product.Inside.Syntax.All(SyntaxKind.Function).Concat(product.Inside.Syntax.All(SyntaxKind.Constant))
             .Where(f => f.Declared is { } name && !Reach.Shades(f) && !home.Helpers.Contains(f.TextOf(name)) && (only is null || f.TextOf(name) == only)).ToList();
         var cases = functions.SelectMany(f => Places(f).SelectMany((p, n) => p.Select(m => new Case(f, m, n)))).ToList();
 
@@ -301,7 +303,13 @@ static partial class Planting {
                 own = (new Session { Kept = 1 }, 0);
                 own.Session.Check(needed);
             }
-            Try(c, own.Session, needed, at, home, product.Name);
+            try {
+                Try(c, own.Session, needed, at, home, product.Name);
+            } catch (Refusal r) when (r.Code == FromPuck.Code) {
+                // That session stopped halfway, so the next mistake gets another.
+                (c.How, c.Untold) = (End.Refused, r.Text[(r.Text.IndexOf('\n') + 1)..].Split('\n')[0]);
+                return;
+            }
             if (c.With is not null) Machine(c);
             if (c.How == End.Unnoticed) Show(c, home);
             // Its blocks hold on to the whole module with the mistake.
@@ -309,6 +317,10 @@ static partial class Planting {
             idle.Add((own.Session, own.Checks + 1));
         });
 
+        foreach (var c in cases.Where(c => c.Untold is not null)) {
+            var (line, column) = at.Position(c.Mistake.At.Start);
+            log($"{at.Shown}:{line}:{column}: the checker takes {c.Mistake.Said} in `{c.Name}` no more and says nothing of it: {c.Untold}");
+        }
         var told = cases.Where(c => c.How == End.Unnoticed).GroupBy(c => (c.Function.Id, c.Place)).Select(g => g.First()).ToList();
         foreach (var function in told.GroupBy(c => c.Function.Id)) {
             foreach (var c in all ? function : function.Take(Told)) {
@@ -368,7 +380,7 @@ static partial class Planting {
     static void Try(Case c, Session session, List<Source> sources, Source at, Made home, string name) {
         var wrong = new Source(at.Path, at.Text[..c.Mistake.At.Start] + c.Mistake.Now + at.Text[c.Mistake.At.End..]);
         var made = session.Check([.. sources.Select(s => s == at ? wrong : s)]);
-        if (made.Diagnostics.Count > 0 || !made.Modules.TryGetValue(name, out var product) || product.Examples is null) {
+        if (made.Diagnostics.Count > 0 || !made.Modules.TryGetValue(name, out var product) || product.Tests is null) {
             c.How = End.Refused;
             return;
         }
