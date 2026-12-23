@@ -10,6 +10,8 @@ import Lists
 import Near
 import Pir
 import Said
+import Supplies
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -90,7 +92,7 @@ export positional fn node_of(file: u64, name: [u8]) -> u32 {
 // Puts the parameters of [item] behind [to], and those of the blocks that it takes.
 positional fn put_params(
   c: &Check,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   tree: &Grammar.Tree,
   item: u32,
   to: &Lists.List(Offer),
@@ -107,7 +109,7 @@ positional fn put_params(
 
 positional fn put_members(
   c: &Check,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   tree: &Grammar.Tree,
   item: u32,
   to: &Lists.List(Offer),
@@ -129,7 +131,7 @@ positional fn put_members(
 // Puts what the module of [goal] declares behind [to], or only what others may name of it.
 positional fn put_items(
   c: &Check,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   tree: &Grammar.Tree,
   to: &Lists.List(Offer),
   goal: Goal,
@@ -171,7 +173,7 @@ positional fn is_host(goal: Goal) -> bool {
 }
 
 // Puts what may stand behind the dot after [goal] into [Check.offers].
-positional fn put_within(c: &Check, room: &Edited.Room, goal: Goal, to: &Lists.List(Offer)) {
+positional fn put_within(c: &Check, room: &Supplies.Supply, goal: Goal, to: &Lists.List(Offer)) {
   let tree = &tree_at(goal.file)[0].tree
   if goal.item == goal.top {
     put_items(&c, &room, &tree, &to, goal, not goal.away)
@@ -230,7 +232,7 @@ positional fn around(tree: &Grammar.Tree, token: u32) -> Around {
 }
 
 // Puts the bare names at [token] into [Check.here]: parameters or members of its item, and what the module declares.
-positional fn put_here(c: &Check, room: &Edited.Room, token: u32) {
+positional fn put_here(c: &Check, room: &Supplies.Supply, token: u32) {
   if c.here_for == token { return }
   c.here_for = token
   Edited.empty(&c.here, true)
@@ -260,7 +262,7 @@ struct Led {
 }
 
 // Whether [path] leads somewhere from a comment that belongs to [token].
-positional fn lead(c: &Check, room: &Edited.Room, token: u32, path: [u8]) -> Led {
+positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) -> Led {
   put_here(&c, &room, token)
   var goal = Goal()
   var home: [u8] = ""
@@ -350,7 +352,7 @@ export positional fn is_word(name: [u8]) -> bool {
 const no_link: [u8] = "Link `[{}]` leads to no declaration\nnote: "
 const names_what: [u8] = "A link names a parameter, a member or a declaration of this module, or a module and what it exports."
 
-positional fn follow(c: &Check, room: &Edited.Room, token: u32, start: u32, path: [u8]) {
+positional fn follow(c: &Check, room: &Supplies.Supply, token: u32, start: u32, path: [u8]) {
   let before = c.links.count
   c.path_at = start
   let led = lead(&c, &room, token, path)
@@ -405,7 +407,7 @@ positional fn path_end(text: [u8], from: u32) -> u32 {
 }
 
 // A name in a doc comment that only an underscore shows to be code.
-positional fn bare(c: &Check, room: &Edited.Room, token: u32, start: u32, name: [u8]) {
+positional fn bare(c: &Check, room: &Supplies.Supply, token: u32, start: u32, name: [u8]) {
   let end = wrap(start + wrap(u32(length(name))))
   let known = lead(&c, &room, token, name).found
   let word = is_word(name)
@@ -427,7 +429,7 @@ positional fn bare(c: &Check, room: &Edited.Room, token: u32, start: u32, name: 
 }
 
 // Follows the links in the comments [text] before the token [i], which begin at the byte [start].
-positional fn read(c: &Check, room: &Edited.Room, i: u32, text: [u8], start: u32) {
+positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start: u32) {
   var at: u32 = 0
   // A comment on the line of the token before speaks of that one.
   var token = if i > 0 then i - 1 else i
@@ -537,7 +539,7 @@ positional fn stands(of: [bool], at: u32) -> bool { return of[at] else false }
 // Tells of the lines [of] of `///` before the token [i], if nothing that they could speak of begins or ends there.
 positional fn place(
   c: &Check,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   above: &[bool],
   beside: &[bool],
   i: u32,
@@ -571,7 +573,7 @@ positional fn place(
 
 positional fn place_all(
   c: &Check,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   above: &[bool],
   beside: &[bool],
   i: u32,
@@ -657,7 +659,7 @@ positional fn put(to: &[bool], at: u32) { to[at] = true else { return } }
 
 /// Checks the comments of the [Files.File] at the address [file], and tells what is wrong with them in [book]. [tops]
 /// are all modules and interfaces that a link may name.
-export fn check(room: &Edited.Room, file: u64, tops: [Top], book: &Said.Book) {
+export fn check(room: &Supplies.Supply, file: u64, tops: [Top], book: &Said.Book) {
   let tree = &tree_at(file)[0].tree
   let c = stack(Check)
   c.file = file
@@ -667,7 +669,7 @@ export fn check(room: &Edited.Room, file: u64, tops: [Top], book: &Said.Book) {
   c.book = empty
   c.book.source = tree.tokens.source
   let count = length(tree.tokens.kinds)
-  let _ = c.book.supply.run(from = &room.arena.source, work = () {
+  let _ = c.book.supply.run(from = &room.from, work = () {
     let above: &[bool] = room.zeros(count)
     let beside: &[bool] = room.zeros(count)
     mark(&tree, &above, &beside)
@@ -684,14 +686,14 @@ export fn check(room: &Edited.Room, file: u64, tops: [Top], book: &Said.Book) {
 
 /// The names in the links of all comments of the [Files.File] at the address [file], in the order of the text, without
 /// those of a link that leads nowhere. [tops] are all modules and interfaces that a link may name.
-export fn links(room: &Edited.Room, file: u64, tops: [Top]) -> [Linked] {
+export fn links(room: &Supplies.Supply, file: u64, tops: [Top]) -> [Linked] {
   let tree = &tree_at(file)[0].tree
   let c = stack(Check)
   c.file = file
   c.tops = tops
   c.here_for = nowhere
   c.book.source = tree.tokens.source
-  let _ = c.book.supply.run(from = &room.arena.source, work = () {
+  let _ = c.book.supply.run(from = &room.from, work = () {
     for i in 0..length(tree.tokens.kinds) {
       let text = tree.tokens.trivia(i)
       if length(text) >= 3 { read(&c, &room, i, text, tree.tokens.gap(i)) }

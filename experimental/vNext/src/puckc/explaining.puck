@@ -177,7 +177,7 @@ positional fn compose(m: &Shell.Shell, b: &Builds.Build, s: &Sessions.Session, r
     if one.sort != .world and one.sort != .node { continue }
     let world = stack(Builds.World)
     if not b.compose(&s, k, false, &world) { return false }
-    m.room.push(&running, Running(name = m.copied(world.name), digest = m.copied(m.room.hex(world.digest))))
+    m.room.push(&running, Running(name = m.room.copy(world.name), digest = m.room.copy(m.room.hex(world.digest))))
   }
   return true
 }
@@ -188,7 +188,7 @@ positional fn tell(m: &Shell.Shell, one: Entry, folder: [u8], out: [u8]) -> u32 
   let b = stack(Builds.Build)
   let objects = m.room.joined([out, "/o"])
   let p = stack(Excerpts.Page)
-  if not b.open(&m, out, objects) or not p.room.arena.open(by = &m.system, most = 1 << 32) {
+  if not b.open(&m, out, objects) or not p.open(&m.system, 1 << 32) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let start = m.room.joined([folder, one.key])

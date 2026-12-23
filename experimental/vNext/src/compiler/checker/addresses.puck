@@ -16,6 +16,7 @@ import Pir
 import Places
 import Raws
 import Records
+import Spans
 import TellFlow
 import TellNames
 import TellRanges
@@ -250,7 +251,7 @@ export positional fn shared(
   if not c.goes_on() { return Checking.Found() }
   reach(&c, node)
   // An enum or a set of flags is the number that it is made of, which nobody adds to.
-  let leaves = if Enums.is_choice(&c, type.type) then Records.leaves(&c, type.type) else Pir.Span()
+  let leaves = if Enums.is_choice(&c, type.type) then Records.leaves(&c, type.type) else Spans.Span()
   let is_choice = leaves.count == 1 and op != .exchange_add
   let kind = if is_choice then (c.numbers.get(leaves.at) else Checking.Said()).kind else type.kind
   if kind != .u32 and kind != .u64 { TellTypes.atomic(&c, node) }

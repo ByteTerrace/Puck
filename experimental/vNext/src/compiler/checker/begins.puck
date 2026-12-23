@@ -73,9 +73,11 @@ example {
   t.work.over(stack([u8; 4096]))
   t.rows = Lists.List(memory = stack([Types.Row; 8]), count = 1)
   t.runs = Lists.List(memory = stack([[u8]; 16]), count = 1)
-  c.kept.arena.over(stack([u8; 8192]))
+  c.kept_arena.over(stack([u8; 8192]))
+  c.kept.open(&c.kept_arena.source)
   let code = &c.draft.code
-  code.room.arena.over(stack([u8; 8192]))
+  code.arena.over(stack([u8; 8192]))
+  code.room.open(&code.arena.source)
   c.draft.region = code.region(Pir.nowhere)
   let word = c.plain(.u32)
   let base = Checking.Found(gives = .value, value = 7)

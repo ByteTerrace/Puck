@@ -32,6 +32,7 @@ import Places
 import Records
 import Rows
 import Rounds
+import Spans
 import TellTypes
 import Types
 import Views
@@ -66,7 +67,7 @@ export positional fn is_one(c: &Checking.Checking, type: u32) -> bool { return c
 
 /// The variables that the blocks of the call [node] assign to, for all that it hands over from [from] on, behind
 /// [Checking.Checking.touched]. An expression around it could read one of them before or after.
-export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Pir.Span {
+export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Spans.Span {
   let first = c.touched.count
   var are_named = false
   for k in 0..c.locals.count {
@@ -80,7 +81,7 @@ export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Pir.S
     // Nobody but the next draw reads how often something was drawn.
     are_named = are_named or not Counts.is_one(&c, k)
   }
-  let all = Pir.Span(at = first, count = sat(c.touched.count - first))
+  let all = Spans.since(at = first, end = c.touched.count)
   if are_named and c.alone != node { TellTypes.alone(&c, node) }
   return all
 }
@@ -112,7 +113,7 @@ export positional fn forget(c: &Checking.Checking, from: u32) {
 }
 
 /// Puts a filler for each of those behind the ones that the call has in [extra].
-export positional fn fill(c: &Checking.Checking, from: u32, extra: Pir.Span) -> Pir.Span {
+export positional fn fill(c: &Checking.Checking, from: u32, extra: Spans.Span) -> Spans.Span {
   let own = c.functions.get(c.function) else { return extra }
   let first = if extra.count > 0 then extra.at else sat(c.module.fillers.count - c.fillers)
   for k in from..max(from, c.gives_over.count) {
@@ -122,11 +123,11 @@ export positional fn fill(c: &Checking.Checking, from: u32, extra: Pir.Span) -> 
     let symbol = if is_given then opening(&c, own.name, c.name(c.word(one.node, 0))) else 0
     c.kept.push(&c.module.fillers, Pir.Filler(symbol = symbol))
   }
-  return Pir.Span(at = first, count = sat(sat(c.module.fillers.count - c.fillers) - first))
+  return Spans.Span(at = first, count = sat(sat(c.module.fillers.count - c.fillers) - first))
 }
 
 /// Puts what the variables [changed] stand for behind [Checking.Checking.args].
-export positional fn carry(c: &Checking.Checking, changed: Pir.Span) {
+export positional fn carry(c: &Checking.Checking, changed: Spans.Span) {
   for k in 0..changed.count {
     let at = c.touched.get(changed.at + k) else { break }
     c.kept.push(&c.args, (c.locals.get(at) else Checking.Local()).value)
@@ -134,7 +135,7 @@ export positional fn carry(c: &Checking.Checking, changed: Pir.Span) {
 }
 
 /// Has the variables [changed] stand for new values, and puts these behind [Checking.Checking.args].
-export positional fn renew(c: &Checking.Checking, changed: Pir.Span) {
+export positional fn renew(c: &Checking.Checking, changed: Spans.Span) {
   for k in 0..changed.count {
     let at = c.touched.get(changed.at + k) else { break }
     let local = &c.locals.used()[at] else { break }
@@ -146,7 +147,7 @@ export positional fn renew(c: &Checking.Checking, changed: Pir.Span) {
 }
 
 /// Says of all from [from] on that the step [call] hands them over, and that they change [changed].
-export positional fn tie(c: &Checking.Checking, from: u32, call: u32, changed: Pir.Span) {
+export positional fn tie(c: &Checking.Checking, from: u32, call: u32, changed: Spans.Span) {
   for k in from..max(from, c.gives_over.count) {
     let one = &c.gives_over.used()[k] else { break }
     one.call = call
@@ -163,7 +164,7 @@ export positional fn call(
   from: u32,
   with: u32,
   handed: u32,
-  changed: Pir.Span,
+  changed: Spans.Span,
   node: u32,
 ) -> Checking.Found {
   let to = c.functions.get(at) else { return Checking.Found() }
@@ -179,7 +180,7 @@ export positional fn call(
   let args = Claims.Of(claims = to.claims, params = to.params, from = from, end = c.args.count)
   if to.claims.count > 0 { Claims.ask(&c, args, node) }
   if not c.goes_on() { return Checking.Found() }
-  var extra = if with == 0 then Pir.Span() else Opens.fillers(&c, with)
+  var extra = if with == 0 then Spans.Span() else Opens.fillers(&c, with)
   if handed != nowhere { extra = fill(&c, handed, extra) }
   let symbol = c.symbol(if is_again then Rounds.again(&c, to.name) else to.name)
   let row = Pir.Step(op = .call, extra = extra, symbol = symbol, carried = changed.count)
@@ -313,19 +314,19 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   let reads = Checking.args_of(&c, from, end)
   c.kept.push_all(&c.block_values, reads)
   let results = Records.fresh(&c, to.gives, c.labels.r, false)
-  let made = Pir.rows(of = c.args.used(), span = results) else []
+  let made = results.of(c.args.used()) else []
   let step = c.draft.code.append(Pir.Step(op = .call, symbol = c.symbol(to.name)), reads, made, c.draft.region)
   c.kept.push(&c.calling, Checking.Called(step = step, at = what.at))
   var answers = results
   if is_packed {
     answers = Records.values(&c, Payloads.repacked(&c, Records.given(&c, to.gives, made, step), is.of), false)
   }
-  let leaves = Pir.rows(of = c.args.used(), span = answers) else []
+  let leaves = answers.of(c.args.used()) else []
   c.draft.end(c.draft.region, Pir.Step(op = .leave), leaves)
   c.kept.push(&c.calls, what.at)
   Imports.use(&c, what.at)
   let count = sat(end - from)
-  done(&c, at, c.draft.shut(was), Pir.Span(at = first, count = count), count, answers.count)
+  done(&c, at, c.draft.shut(was), Spans.Span(at = first, count = count), count, answers.count)
   c.args.truncate(from)
 }
 
@@ -353,7 +354,7 @@ positional fn fits(c: &Checking.Checking, from: u32, to: u32) -> bool {
 
 /// Says of the block [at] that its code is in [region]. Its parameters stand in [Checking.Checking.block_values] as
 /// [params] says, of which [own] are what the callee gives it. The first [answers] of what it gives are its value.
-export positional fn done(c: &Checking.Checking, at: u32, region: u32, params: Pir.Span, own: u32, answers: u32) {
+export positional fn done(c: &Checking.Checking, at: u32, region: u32, params: Spans.Span, own: u32, answers: u32) {
   let one = &c.blocks.used()[at] else { return }
   one.region = region
   one.params = params
@@ -364,7 +365,7 @@ export positional fn done(c: &Checking.Checking, at: u32, region: u32, params: P
 
 /// The values that the block [one] begins with.
 export positional fn params(c: &Checking.Checking, one: Checking.Block) -> [u32] {
-  return Pir.rows(of = c.block_values.used(), span = one.params) else []
+  return one.params.of(c.block_values.used()) else []
 }
 
 // A value around some blocks that one of them reads, and the local that it is.
@@ -448,8 +449,8 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
   c.kept.push_all(&c.block_values, params(&c, one))
   name_all(&c, shared, give.changed, locals)
   if let row = &c.blocks.used()[give.block] {
-    row.params = Pir.Span(at = first, count = sat(end - first))
-    row.named = Pir.Span(at = end, count = sat(c.block_values.count - end))
+    row.params = Spans.Span(at = first, count = sat(end - first))
+    row.named = Spans.since(at = end, end = c.block_values.count)
     code.set_params(row.region, params(&c, row))
   }
   var walk = code.walk(one.region)
@@ -480,7 +481,7 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
 // Puts a value for each variable around a block that it does not change behind [Checking.Checking.block_values]: those
 // from [shared] on for [locals], which it reads, and others that only take their names, so that a name with a number
 // says which of a variable's numbers it is.
-positional fn name_all(c: &Checking.Checking, shared: u32, changed: Pir.Span, locals: [u32]) {
+positional fn name_all(c: &Checking.Checking, shared: u32, changed: Spans.Span, locals: [u32]) {
   var next: u32 = 0
   for k in 0..c.locals.count {
     let local = c.locals.get(k) else { break }
@@ -511,8 +512,8 @@ export positional fn open(c: &Checking.Checking, of: u32) -> u32 {
     Imports.types(&c, c.row(param.type.type).is.of)
     let row = Pir.Opening(
       name = opening(&c, own.name, param.name),
-      takes = Pir.Span(at = first, count = sat(end - first)),
-      gives = Pir.Span(at = end, count = sat(m.types.count - end)),
+      takes = Spans.Span(at = first, count = sat(end - first)),
+      gives = Spans.since(at = end, end = m.types.count),
     )
     c.kept.push(&m.openings, row)
     wrap(count += 1)
@@ -542,12 +543,12 @@ export positional fn supply(c: &Checking.Checking, from: &Spare, row: Pir.Functi
     let step = &to.steps.used()[k] else { break }
     if step.op == .call and step.extra.count > 0 {
       let at = sat(m.fillers.count - row.fillers.at)
-      let all = Pir.rows(of = from.fillers, span = step.extra) else { break }
+      let all = step.extra.of(from.fillers) else { break }
       c.kept.push_all(&m.fillers, all)
       step.extra.at = at
     } else if (step.op == .load or step.op == .store or step.op == .offset) and step.extra.count > 0 {
       let at = sat(m.distances.count - row.distances.at)
-      let all = Pir.rows(of = from.distances, span = step.extra) else { break }
+      let all = step.extra.of(from.distances) else { break }
       c.kept.push_all(&m.distances, all)
       step.extra.at = at
     }
@@ -565,7 +566,7 @@ export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Writ
     // What it only reads was found last.
     let starts = params[0] else one.first
     let owns = sat(one.params.count - d.code.step(one.call).shared)
-    let named = Pir.rows(of = c.block_values.used(), span = one.named) else []
+    let named = one.named.of(c.block_values.used()) else []
     let all = if length(named) == 0 then params else named
     d.finish(one.region, one.first, if owns == 0 then one.first else starts, all, &c.names)
     if not d.code.write(one.region, &to) { return }

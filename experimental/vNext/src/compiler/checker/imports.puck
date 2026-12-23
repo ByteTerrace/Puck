@@ -29,6 +29,8 @@ import Records
 import Tables
 import TellNames
 import Payloads
+import Spans
+import Texts
 import Tied
 import Types
 import Views
@@ -82,7 +84,7 @@ struct Known { type: u32 = 0 why: Reasons.Reason = .none }
 positional fn show(c: &Checking.Checking, one: Checking.Shown) {
   let face = stack(Interfaces.Interface)
   let pen = stack(Pens.Pen)
-  pen.read(one.interface, &c.kept.arena.source)
+  pen.read(one.interface, &c.kept.from)
   if not Interfaces.pass(&pen, &face) {
     c.no_room()
     return
@@ -117,7 +119,7 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
   for it in face.scripts { script(&c, under(&c, one.module, it.name), it, types) }
   for it in face.generics {
     let name = under(&c, one.module, it.name)
-    var many = Checking.Several(name = name, versions = Pir.Span(at = c.versions.count))
+    var many = Checking.Several(name = name, versions = Spans.Span(at = c.versions.count))
     if it.type != "" { many.type = c.name(it.type) }
     if it.lanes != "" { many.lanes = c.name(it.lanes) }
     for version in it.versions {
@@ -156,7 +158,7 @@ positional fn begun_of(c: &Checking.Checking, module: [u8], marks: u32, lacks: b
     c.miss(name, .function, .states_of_other_modules_in_tests)
     return
   }
-  let params = Pir.Span(at = c.params.count, count = 1)
+  let params = Spans.Span(at = c.params.count, count = 1)
   c.kept.push(&c.params, Checking.Param(name = c.name("at"), type = Records.said(&c, owner_of(&c, module))))
   let own = Checking.Function(name = name, params = params, effect = .sim, outside = "")
   c.mean(name, .function, c.kept.put(&c.functions, own))
@@ -412,8 +414,8 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   if why != .none { return }
   var own = Checking.Function(
     name = name,
-    params = Pir.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
-    opens = Pir.Span(at = c.opens.count),
+    params = Spans.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
+    opens = Spans.Span(at = c.opens.count),
     gives = Records.said(&c, gives.type),
     is_positional = it.positional,
     effect = effect,
@@ -450,7 +452,7 @@ positional fn script(c: &Checking.Checking, name: u32, it: Interfaces.Function, 
   if why != .none { return }
   let own = Checking.Function(
     name = name,
-    params = Pir.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
+    params = Spans.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
     gives = Records.said(&c, gives.type),
     effect = .sim,
     outside = it.outside,
@@ -465,7 +467,7 @@ positional fn script(c: &Checking.Checking, name: u32, it: Interfaces.Function, 
 }
 
 // What [all] says, or less if some of it is no claim.
-positional fn claims(c: &Checking.Checking, all: [Interfaces.Fact]) -> Pir.Span {
+positional fn claims(c: &Checking.Checking, all: [Interfaces.Fact]) -> Spans.Span {
   let at = c.claims.count
   for one in all {
     let made = stack(Checking.Claim)
@@ -486,7 +488,7 @@ positional fn claims(c: &Checking.Checking, all: [Interfaces.Fact]) -> Pir.Span 
     }
     if length(one.terms) <= Checking.most_claimed { c.kept.push(&c.claims, made) }
   }
-  return Pir.Span(at = at, count = sat(c.claims.count - at))
+  return Spans.since(at = at, end = c.claims.count)
 }
 
 // The whole number that [text] is in decimals.
@@ -514,8 +516,8 @@ export positional fn use(c: &Checking.Checking, at: u32) {
     effect = own.effect,
     library = c.symbol(c.name(name[0..point])),
     symbol = c.symbol(c.name(name[u64(point) + 1..] else "")),
-    takes = Pir.Span(at = takes, count = sat(gives - takes)),
-    gives = Pir.Span(at = gives, count = sat(m.types.count - gives)),
+    takes = Spans.Span(at = takes, count = sat(gives - takes)),
+    gives = Spans.since(at = gives, end = m.types.count),
   )
   c.kept.push(&m.externals, row)
 }

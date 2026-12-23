@@ -15,6 +15,7 @@ import Limbs
 import Numerals
 import Pir
 import Planning
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -58,25 +59,25 @@ struct Asks {
 
 positional fn put(c: &Checking.Checking, one: Draft.Number) { c.draft.code.room.push(&c.draft.terms, one) }
 
-positional fn term(c: &Checking.Checking, all: Pir.Span, lane: u32) -> Draft.Number {
+positional fn term(c: &Checking.Checking, all: Spans.Span, lane: u32) -> Draft.Number {
   return c.draft.terms.get(all.at + lane % max(all.count, 1)) else Draft.Number()
 }
 
-positional fn since(c: &Checking.Checking, at: u32) -> Pir.Span {
-  return Pir.Span(at = at, count = sat(c.draft.terms.count - at))
+positional fn since(c: &Checking.Checking, at: u32) -> Spans.Span {
+  return Spans.since(at = at, end = c.draft.terms.count)
 }
 
 // The numbers of the part [at], one for each lane.
-positional fn numbers(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span {
+positional fn numbers(c: &Checking.Checking, at: u32, asks: Asks) -> Spans.Span {
   let all = worked(&c, at, asks) else {
     c.stop(.deep_expressions, 0)
-    return Pir.Span()
+    return Spans.Span()
   }
   return all
 }
 
 // The same as steps that the part [at] of [whole] counts in, with [bits].
-positional fn aligned(c: &Checking.Checking, at: u32, whole: Planning.Node, bits: u32, asks: Asks) -> Pir.Span {
+positional fn aligned(c: &Checking.Checking, at: u32, whole: Planning.Node, bits: u32, asks: Asks) -> Spans.Span {
   let part = c.plans.node(at)
   let by = c.plans.count(part, whole.step)
   let all = numbers(&c, at, Asks(end = asks.end, cut = asks.cut, is_late = asks.is_late))
@@ -90,7 +91,7 @@ positional fn aligned(c: &Checking.Checking, at: u32, whole: Planning.Node, bits
 
 // Both parts of a formula. The one that needs more registers comes first, so that the other's numbers take none meanwhile
 // (Sethi and Ullman, 1970), unless one of them does more than to work numbers out.
-positional struct Both { a: Pir.Span b: Pir.Span }
+positional struct Both { a: Spans.Span b: Spans.Span }
 
 positional fn both(c: &Checking.Checking, f: Planning.Node, bits: u32, is_aligned: bool, asks: Asks) -> Both {
   let x = c.plans.node(f.a)
@@ -105,7 +106,7 @@ positional fn both(c: &Checking.Checking, f: Planning.Node, bits: u32, is_aligne
   return if turns then (two, one) else (one, two)
 }
 
-positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span depth 100 bound nowhere {
+positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Spans.Span depth 100 bound nowhere {
   let f = c.plans.node(at)
   let is_sum = f.op == .add or f.op == .subtract
   var bits = if asks.is_pair and is_sum then 128 else Numerals.size(c.plans.bits(f))
@@ -114,9 +115,9 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
   let own = Asks(end = asks.end, cut = if is_cut then asks.cut else 0, is_late = asks.is_late)
   let from = c.draft.terms.count
   if asks.is_last and bits > 128 and is_sum and f.lanes == 1 and balanced(&c, f, own) {
-    return Pir.Span(at = sat(c.draft.terms.count - 1), count = 1)
+    return Spans.Span(at = sat(c.draft.terms.count - 1), count = 1)
   }
-  var all = Pir.Span()
+  var all = Spans.Span()
   if f.op == .number {
     go_behind(&c, asks.end, f.after)
     put(&c, Numerals.number(&c, f.low, bits))
@@ -125,7 +126,7 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
     all = read(&c, f, asks)
   } else if f.op == .lanes {
     // The numbers of a lane lie behind what they were made of, so they are put there again.
-    let spans = stack([Pir.Span; 4])
+    let spans = stack([Spans.Span; 4])
     for k in 0..f.count { spans[k] = aligned(&c, Planning.part(f, k), f, bits, own) }
     let first = c.draft.terms.count
     for k in 0..f.count { for lane in 0..spans[k].count { put(&c, term(&c, spans[k], lane)) } }
@@ -180,7 +181,7 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
 }
 
 // The numbers of a choice between two parts, of which only one is worked out.
-positional fn chosen(c: &Checking.Checking, f: Planning.Node, bits: u32, end: u32) -> Pir.Span {
+positional fn chosen(c: &Checking.Checking, f: Planning.Node, bits: u32, end: u32) -> Spans.Span {
   let first = c.draft.terms.count
   go_behind(&c, end, f.after)
   wait(&c, f.a, end)
@@ -263,7 +264,7 @@ positional fn waited(c: &Checking.Checking, at: u32, end: u32) -> bool depth 100
 }
 
 // The numbers of what the formula reads.
-positional fn read(c: &Checking.Checking, f: Planning.Node, asks: Asks) -> Pir.Span {
+positional fn read(c: &Checking.Checking, f: Planning.Node, asks: Asks) -> Spans.Span {
   let value = c.draft.code.stand(f.value)
   go_behind(&c, asks.end, c.draft.code.maker(value))
   go_behind(&c, asks.end, f.after)
@@ -850,7 +851,7 @@ positional fn ended_one(c: &Checking.Checking, own: Planning.End, end: u32) -> u
   let cut: u32 = if what.form == .word then 64 else if what.form == .low then 128 else 0
   let asks = Asks(end = end, is_last = is_fast and not is_word, is_pair = is_bare, cut = cut)
   let terms = numbers(&c, own.f, asks)
-  var divisors = Pir.Span()
+  var divisors = Spans.Span()
   if own.by != 0 {
     divisors = numbers(&c, own.by, Asks(end = end))
     let ends = p.range(by, what.step.under)
@@ -952,8 +953,8 @@ positional fn placed(c: &Checking.Checking, what: Ended, word: u32) -> u32 {
 positional fn lane(
   c: &Checking.Checking,
   what: Ended,
-  terms: Pir.Span,
-  divisors: Pir.Span,
+  terms: Spans.Span,
+  divisors: Spans.Span,
   nth: u32,
   is_bare: bool,
 ) -> u32 {

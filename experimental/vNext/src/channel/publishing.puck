@@ -268,7 +268,7 @@ export positional fn may_release(m: &Shell.Shell, platform: [u8], stub: [u8]) ->
 /// [stub] without a signature, and with [version] and [text] unless [version] is empty.
 export positional fn stamped(m: &Shell.Shell, stub: [u8], version: [u8], text: [u8]) -> [u8]? {
   let told = stack(Texts.Writer)
-  let made = Pe.stamp(file = stub, version = version, text = text, from = &m.room.arena.source, told = &told) else {
+  let made = Pe.stamp(file = stub, version = version, text = text, from = &m.room.from, told = &told) else {
     return none
   }
   return made

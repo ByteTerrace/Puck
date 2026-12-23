@@ -10,6 +10,7 @@
 module Payloads
 import Bounds
 import Checking
+import Integers
 import Kinds
 import Lanes
 import Limbs
@@ -95,7 +96,7 @@ positional fn offset(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
       let row = c.row(one.type)
       let count = Records.leaves(&c, one.type).count
       let align = max(row.align, 1)
-      let start: u32 = wrap((end + align - 1) / align * align)
+      let start = Integers.align_up(x = end, to = align) else greatest(u32)
       if left < count {
         wrap(at += start)
         next = one.type

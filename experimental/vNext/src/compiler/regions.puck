@@ -5,6 +5,7 @@ import Edited
 import Kinds
 import Lists
 import Pir
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -94,7 +95,7 @@ positional fn joined(c: &Edited.Code, at: u32, later: u32, moved: [u32]) -> bool
   c.list_marked(c.gives(at))
   for one in moved { c.list_marked(c.gives(one)) }
   c.list_marked(c.gives(later))
-  let results = Pir.Span(at = from, count = wrap(c.operands.count - from))
+  let results = Spans.since(at = from, end = c.operands.count)
   let otherwise = if first.other != 0 then first.other else c.region(at)
   side(&c, at, later, moved, first.region, first_way, results)
   side(&c, at, later, moved, otherwise, other_way, results)
@@ -128,7 +129,7 @@ positional fn decided(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: 
 
 // Has the side [side] of the step [at] go on with the steps [moved] and then the branch [later], or the side of it
 // that is known to run, and end with [results].
-positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32, truth: Truth, results: Pir.Span) {
+positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32, truth: Truth, results: Spans.Span) {
   c.begin()
   wrap(c.copies += 1)
   let number = c.copies
@@ -147,7 +148,7 @@ positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32
   }
   let from = c.operands.count
   for v in c.listed(results) { c.room.push(&c.operands, c.now(v)) }
-  let given = Pir.Span(at = from, count = results.count)
+  let given = Spans.Span(at = from, count = results.count)
   let _ = c.append(Pir.Step(op = .yield), c.listed(given), c.no_values(), side)
 }
 
@@ -263,7 +264,7 @@ positional fn always(c: &Edited.Code, at: u32, region: u32) {
 // ---- Lanes of a loop
 
 // Where the lanes of a value were taken: they can be read in this region.
-struct Taken { region: u32 lanes: Pir.Span }
+struct Taken { region: u32 lanes: Spans.Span }
 
 /// Carries a vector through a loop lane by lane where the loop reads it only so and makes the next one of single
 /// numbers: scalar replacement (Muchnick, Advanced Compiler Design and Implementation, 12.2).
@@ -306,21 +307,21 @@ export positional fn is_full(type: Pir.Type) -> bool {
 positional fn put_at(to: &[u32], at: u32, value: u32) { if at < length(to) { to[at] = value } }
 
 // The lanes of [value] where they are single numbers that the step [at] can read, or an empty list.
-positional fn lanes_of(c: &Edited.Code, value: u32, at: u32, taken: [Taken]) -> Pir.Span {
+positional fn lanes_of(c: &Edited.Code, value: u32, at: u32, taken: [Taken]) -> Spans.Span {
   let step = c.step(c.maker(value))
   if step.op == .vector and step.operands.count == c.type(value).lanes {
     if all(for v in c.listed(step.operands) { c.type(v).lanes == 1 }) { return step.operands }
   }
-  let known = taken[value] else { return Pir.Span() }
-  return if known.lanes.count != 0 and c.within(at, known.region) then known.lanes else Pir.Span()
+  let known = taken[value] else { return Spans.Span() }
+  return if known.lanes.count != 0 and c.within(at, known.region) then known.lanes else Spans.Span()
 }
 
 // New values for the lanes of [value].
-positional fn new_lanes(c: &Edited.Code, value: u32) -> Pir.Span {
+positional fn new_lanes(c: &Edited.Code, value: u32) -> Spans.Span {
   let from = c.operands.count
   let count = c.type(value).lanes
   for k in 0..count { c.room.push(&c.operands, c.fresh_lane(value, k, "^lane", c.copies)) }
-  return Pir.Span(at = from, count = count)
+  return Spans.Span(at = from, count = count)
 }
 
 // Carries by lane all that the loop [at] carries and that can be.

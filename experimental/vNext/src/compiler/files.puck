@@ -19,7 +19,6 @@ raw module Files
 import Arenas
 import Form
 import Grammar
-import Lists
 import Memory
 import Pages
 import Supplies

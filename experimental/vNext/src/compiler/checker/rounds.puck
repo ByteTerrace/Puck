@@ -13,13 +13,17 @@
 module Rounds
 import Bounds
 import Checking
+import Edited
 import Elses
 import Grammar
+import Graphs
 import Kinds
 import Leads
+import Lists
 import Pir
 import Quotes
 import Records
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -29,27 +33,20 @@ const nowhere: u32 = Pir.nowhere
 /// its own from there on, in [Checking.Function.cycle].
 export positional fn find(c: &Checking.Checking, count: u32) {
   for k in 0..count { lead(&c, k, count) }
-  // Most functions lead to no cycle.
-  let known: &[bool] = c.kept.zeros(count)
-  var changed = true
-  while changed bound nowhere {
-    changed = false
-    for k in 0..count {
-      if (known[k] else true) or any(for to in leads(&c, k) { not (known[to] else true) }) { continue }
-      known[k] = true else { break }
-      changed = true
-    }
-  }
+  let numbers = parts(&c, count, 0)
   for k in 0..count {
-    if (known[k] else true) or (c.functions.get(k) else Checking.Function(outside = "")).cycle != 0 { continue }
-    let inside = circle(&c, k, count, 0)
-    if (inside[k] else false) { join(&c, inside) }
+    let number = numbers[k] else 0
+    if number == 0 or (c.functions.get(k) else Checking.Function(outside = "")).cycle != 0 { continue }
+    let inside: &[bool] = c.kept.zeros(count)
+    for one in 0..length(inside) { inside[one] = (numbers[one] else 0) == number }
+    join(&c, inside)
   }
 }
 
 // The functions that the function [at] calls, in the order in which it does.
 positional fn leads(c: &Checking.Checking, at: u32) -> [u32] {
-  return Pir.rows(of = c.leads.used(), span = (c.functions.get(at) else Checking.Function(outside = "")).leads) else []
+  return Spans.of(span = (c.functions.get(at) else Checking.Function(outside = "")).leads, items = c.leads.used())
+      else []
 }
 
 // Notes which of the first [count] functions the function [at] calls. What a call is given is worked out before it.
@@ -82,7 +79,7 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
   c.args.truncate(open)
   c.forget(meanings)
   c.locals.truncate(locals)
-  if let row = &c.functions.used()[at] { row.leads = Pir.Span(at = first, count = sat(c.leads.count - first)) }
+  if let row = &c.functions.used()[at] { row.leads = Spans.since(at = first, end = c.leads.count) }
 }
 
 // The function that the call [node] calls, or [nowhere]. Of `x.f(...)` that is the `f` of this module where the first
@@ -105,33 +102,25 @@ positional fn target(c: &Checking.Checking, node: u32) -> u32 {
   return if is_led then what.at else nowhere
 }
 
-/// Which of the first [count] functions the function [at] reaches and is reached from. Of the cycle with the number
-/// [of], if that is not 0, only the functions count that state no number, and how they call each other: as their code
-/// does, which is there by then, while [find] goes by the names in the source.
-export positional fn circle(c: &Checking.Checking, at: u32, count: u32, of: u32) -> [bool] {
-  let after: &[bool] = c.kept.zeros(count)
-  let before: &[bool] = c.kept.zeros(count)
-  var changed = true
-  while changed bound nowhere {
-    changed = false
-    for k in 0..count {
-      if not is_part(&c, k, of) { continue }
-      for to in (if of == 0 then leads(&c, k)
-          else c.calls_of((c.functions.get(k) else Checking.Function(outside = "")).calls)) {
-        if not is_part(&c, to, of) { continue }
-        if (k == at or (after[k] else false)) and not (after[to] else true) {
-          after[to] = true else { break }
-          changed = true
-        }
-        if (to == at or (before[to] else false)) and not (before[k] else true) {
-          before[k] = true else { break }
-          changed = true
-        }
-      }
+/// Gives each of the first [count] functions that lies on a cycle of calls the number of it, from 1, and each other one
+/// 0. Of the cycle with the number [of], if that is not 0, only the functions count that state no number, and how they
+/// call each other: as their code does, which is there by then, while [find] goes by the names in the source.
+export positional fn parts(c: &Checking.Checking, count: u32, of: u32) -> [u32] {
+  let numbers: &[u32] = c.kept.zeros(count)
+  let calls = stack(Lists.List(Graphs.Edge))
+  for k in 0..count {
+    if not is_part(&c, k, of) { continue }
+    let own = c.functions.get(k) else { break }
+    for to in (if of == 0 then leads(&c, k) else c.calls_of(own.calls)) {
+      if is_part(&c, to, of) { c.kept.push(&calls, Graphs.Edge(from = k, to = to)) }
     }
   }
-  for k in 0..min(length(after), length(before)) { after[k] = after[k] and before[k] }
-  return after
+  let from = &c.kept.from
+  let graph = stack(Graphs.Graph)
+  let is_known = graph.join(edges = calls.used(), count = count, from = &from)
+      and graph.cycles(numbers = &numbers, from = &from) != none
+  if not is_known { c.kept.mark_short() }
+  return numbers
 }
 
 positional fn is_part(c: &Checking.Checking, at: u32, of: u32) -> bool {
@@ -353,8 +342,8 @@ positional fn way(c: &Checking.Checking, at: u32) {
 
 /// Writes the code of the function that those outside the cycle of the function [at] call. What that is given stands in
 /// [Checking.Checking.args]. Returns what it gives.
-export positional fn enter(c: &Checking.Checking, at: u32, extra: Pir.Span) -> Pir.Span {
-  let own = c.functions.get(at) else { return Pir.Span() }
+export positional fn enter(c: &Checking.Checking, at: u32, extra: Spans.Span) -> Spans.Span {
+  let own = c.functions.get(at) else { return Spans.Span() }
   let cycle = of(&c, at)
   if cycle.depth > 0 {
     c.kept.push(&c.args, c.draft.constant(.u32, cycle.depth - (if own.counts then 1i64 else 0), c.labels.c))

@@ -39,8 +39,11 @@ Which of two neighbours to take:
   what is found by a key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck)
   finds by a key what already lies in numbered places, such as texts, and [names](collections/names.puck) number the
   texts themselves.
+- [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
+- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, and what is
+  reached from some of them.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
-  [Supplies](collections/supplies.puck) lets a job check once at the end.
+  [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies and joined texts.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.

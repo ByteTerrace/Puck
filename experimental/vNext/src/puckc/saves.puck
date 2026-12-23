@@ -85,17 +85,17 @@ positional fn take(m: &Shell.Shell, root: [u8], digest: [u8], to: &Identities.Ch
 /// Puts the last checkpoint of the world [of] into [to]: the newer one, or if it or its state is damaged the older one.
 /// Returns `false` if there is none.
 export positional fn last(m: &Shell.Shell, root: [u8], of: &Installs.World, to: &Identities.Checkpoint) -> bool {
-  let older = m.copied(of.older)
-  let newer = m.copied(of.newer)
+  let older = m.room.copy(of.older)
+  let newer = m.room.copy(of.newer)
   if take(&m, root, newer, &to) {
-    if Views.is_zero(of = older) or bytes_of(&m, root, m.copied(to.snapshot)) != none { return true }
+    if Views.is_zero(of = older) or bytes_of(&m, root, m.room.copy(to.snapshot)) != none { return true }
   }
   return take(&m, root, older, &to)
 }
 
 /// The state that the checkpoint [of] names, or `none` if it is damaged or not of that world and tick.
 export positional fn arena_of(m: &Shell.Shell, root: [u8], of: &Identities.Checkpoint) -> [u8]? {
-  let bytes = bytes_of(&m, root, m.copied(of.snapshot)) else { return none }
+  let bytes = bytes_of(&m, root, m.room.copy(of.snapshot)) else { return none }
   let head = stack([u8; Identities.snapshot_head_bytes])
   Identities.write_snapshot_head(to = head, of = &of)
   if (bytes[0..length(head)] else "") != head { return none }

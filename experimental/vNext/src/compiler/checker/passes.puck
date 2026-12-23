@@ -8,6 +8,7 @@ import Pir
 import TellEffects
 import TellResults
 import Records
+import Spans
 import TellCalls
 import TellDeclared
 import TellTypes
@@ -223,7 +224,7 @@ positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &C
   own.gives = type
   let last = c.limit(i256(n) - 1)
   let id = c.entered(Types.Type(form = .plain, kind = .i32, lanes = 1, low = c.limit(0), high = last))
-  own.params = Pir.Span(at = c.params.count, count = 1)
+  own.params = Spans.Span(at = c.params.count, count = 1)
   c.kept.push(&c.params, Checking.Param(name = c.name(c.word(c.first(params), 0)), type = Records.said(&c, id)))
 }
 

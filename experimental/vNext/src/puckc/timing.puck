@@ -109,10 +109,10 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     let out = m.room.joined([home, "/out/times"])
     for _ in 0..runs {
-      let mark = m.room.arena.mark()
+      let mark = m.arena.mark()
       Twice.clear(&m, out)
       let is_built = build(&m, job, false, out, &cold) and build(&m, job, true, out, &warm)
-      m.room.arena.reset(mark)
+      m.arena.reset(mark)
       if not is_built { return 1 }
     }
     Twice.clear(&m, out)

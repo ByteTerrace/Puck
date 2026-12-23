@@ -8,6 +8,7 @@ import Counts
 import Learned
 import Pir
 import Records
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -142,7 +143,7 @@ export positional fn joined(c: &Checking.Checking, from: u32, found: Checking.Fo
   if own.gives == .parts {
     let parts = c.parts.count
     Records.add(&c, found)
-    own.parts = Pir.Span(at = parts, count = found.parts.count)
+    own.parts = Spans.Span(at = parts, count = found.parts.count)
   }
   let first = c.checks.get(from) else { return found }
   var ask = first.ask

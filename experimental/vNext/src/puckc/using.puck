@@ -5,7 +5,6 @@
 raw module Using
 import Answers
 import Columns
-import Edited
 import Grammar
 import Lists
 import Numbered
@@ -13,6 +12,7 @@ import Often
 import Piecing
 import Pir
 import Shell
+import Supplies
 import Symbols
 import Usage
 import Uses
@@ -160,7 +160,7 @@ positional fn named(a: &Answers.Answer, c: &Often.Counts, kind: u32, most: u32) 
   }
   say_head(&a, things.used(), kind, count)
   let ranked = stack(Uses.Ranked)
-  if not Uses.tally(uses = all.used(), to = &ranked, from = &r.arena.source) { return }
+  if not Uses.tally(uses = all.used(), to = &ranked, from = &r.from) { return }
   let rows = ranked.rows
   var unknown: u64 = 0
   for row in rows { wrap(unknown += row.sum.unknown) }
@@ -243,7 +243,7 @@ positional fn say_head(a: &Answers.Answer, things: [Thing], kind: u32, uses: u64
 }
 
 /// The runs of [of], or a dash where nobody counted any of the uses.
-export positional fn ran(r: &Edited.Room, of: Uses.Sum) -> [u8] {
+export positional fn ran(r: &Supplies.Supply, of: Uses.Sum) -> [u8] {
   if of.runs == 0 and of.unknown > 0 and of.unknown == of.count { return "-" }
   return Columns.few(&r, of.runs, 10)
 }

@@ -189,7 +189,7 @@ positional fn note_places(p: &Excerpts.Page, pools: &CallRecords.Pools, pool: u3
     }
     if best == 0 { best = first }
     if best != byte { continue }
-    for c in Pir.each(pools.counts.used(), one.each) {
+    for c in one.each.each(pools.counts.used()) {
       p.write("; ")
       if one.what == .ask {
         p.write("evaluated ")
@@ -373,7 +373,7 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   }
   let function = Pir.text(of = &s.merge.to, symbol = symbol)
   let p = stack(Excerpts.Page)
-  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return 1 }
+  if not p.open(&m.system, 1 << 32) { return 1 }
   let pools = stack(CallRecords.Pools)
   let with = stack(Worlds)
   if pools.open(&m.system) {

@@ -13,6 +13,7 @@ import Numbers
 import Operators
 import Pir
 import Planning
+import Spans
 import TellRanges
 import TellTypes
 
@@ -107,13 +108,13 @@ export positional fn closed(c: &Checking.Checking, found: Checking.Found) -> Che
   own.type = c.plain_of(c.draft.code.type(found.value))
   let at = c.parts.count
   c.kept.push(&c.parts, own)
-  return Checking.Found(gives = .parts, type = own.type, after = found.after, parts = Pir.Span(at = at, count = 1))
+  return Checking.Found(gives = .parts, type = own.type, after = found.after, parts = Spans.Span(at = at, count = 1))
 }
 
 // Which numbers the value [one] is, if a step gives them, and it is no name for that.
-positional fn numbers(c: &Checking.Checking, one: Checking.Found) -> Pir.Span {
+positional fn numbers(c: &Checking.Checking, one: Checking.Found) -> Spans.Span {
   let step = c.draft.code.step(c.draft.code.maker(one.value))
-  return if one.gives == .value and one.fresh and step.op == .constant then step.extra else Pir.Span()
+  return if one.gives == .value and one.fresh and step.op == .constant then step.extra else Spans.Span()
 }
 
 /// Lane [nth] of [found], or [found] itself if it is a single number, which stands for every lane.

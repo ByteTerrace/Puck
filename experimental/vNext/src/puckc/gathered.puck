@@ -1,6 +1,7 @@
 /// Collects what is known of the functions of programs as machine code, and what the worlds spend in them.
 raw module Gathered
 import Answers
+import Arenas
 import CallRecords
 import Checkout
 import Codes
@@ -18,6 +19,7 @@ import Sessions
 import Shell
 import Slices
 import Sorts
+import Supplies
 import Symbols
 import Workloads
 import Workspace
@@ -30,7 +32,8 @@ const few: u64 = 100
 
 /// What was collected. It is large and stays where it is while it is open.
 export struct Facts {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   all: Lists.List(Measured.Fact)
   index: &[u32]
   failed: Lists.List([u8])   /// The images that could not be made, each with the reason.
@@ -48,7 +51,7 @@ export positional fn collect(
   m: &Shell.Shell,
   has_paths: bool,
 ) -> bool {
-  if not Rooms.open(room = &g.room, by = &m.system, most = 1 << 36) {
+  if not Rooms.open(arena = &g.arena, supply = &g.room, by = &m.system, most = 1 << 36) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
@@ -90,7 +93,7 @@ positional fn is_wanted(t: &Symbols.Table, s: &Sessions.Session, program: u32, a
   let part = s.parts.get(at) else { return false }
   let path = (s.sources.get(part.source) else Sessions.Source()).path
   let whole = t.programs.get(program) else { return false }
-  for k in Pir.each(t.members.used(), whole.files) {
+  for k in whole.files.each(t.members.used()) {
     let one = t.sources.get(k) else { continue }
     if one.path == path { return has_paths or program == 0 or not one.standard }
   }

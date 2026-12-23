@@ -66,7 +66,7 @@ export positional fn find(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if question == "" { return Usage.tell("find") }
   let terms = stack(Lists.List(Rules.Term))
-  if let wrong = Rules.read(text = question, to = &terms, from = &m.room.arena.source) {
+  if let wrong = Rules.read(text = question, to = &terms, from = &m.room.from) {
     let _ = Workspace.refuse(first = "cannot read `", second = question, third = "`")
     return 2
   }
@@ -96,7 +96,7 @@ positional fn look(
   to: &Lists.List(Spot),
 ) -> bool {
   let code = stack(Edited.Code)
-  if not Rooms.open(room = &code.room, by = &m.system, most = 1 << 36) { return false }
+  if not Rooms.open(arena = &code.arena, supply = &code.room, by = &m.system, most = 1 << 36) { return false }
   let written = stack(Edited.Written)
   let all_standard = not any(for x in a.table.sources.used() { not x.standard })
   let r = &a.table.room
@@ -113,18 +113,18 @@ positional fn look(
       let f = module.functions.get(n) else { break }
       let body = stack(Pir.Body)
       if not Pir.show(of = &module, function = f, to = &body) { continue }
-      let steps = r.put_copy(body.steps)
+      let steps = r.copy(body.steps)
       for s in 0..length(steps) { steps[s].mark = wrap(u32(s)) }
       let numbered = stack(Pir.Body)
       numbered = body
       numbered.steps = steps
-      code.room.arena.reset(0)
+      code.arena.reset(0)
       Edited.forget(&code, &written, false)
       code.read(&numbered)
       let found = stack(Lists.List(u32))
       let facts = stack(Facts.Facts)
       Values.number(&code, &given, &found, &facts)
-      if code.room.full { return false }
+      if code.room.short { return false }
       let title = Symbols.written(Pir.text(of = &module, symbol = f.name))
       let item = if found.count == 0 then nowhere else Often.item_of(&a.table, k, title)
       var next: u32 = 0
@@ -142,13 +142,13 @@ positional fn look(
         one.runs = c.runs(&a.table, k, item, one.at, "")
         one.times = 1
         one.function = n
-        one.steps = r.put_copy(some[0..count])
+        one.steps = r.copy(some[0..count])
         r.push(&to, one)
       }
     }
   }
-  code.room.arena.close()
-  return not r.full
+  code.arena.close()
+  return not r.short
 }
 
 positional fn stands_before(a: Spot, b: Spot) -> bool {

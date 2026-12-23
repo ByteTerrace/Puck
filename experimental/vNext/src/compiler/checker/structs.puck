@@ -20,6 +20,7 @@ import TellResults
 import Records
 import Rows
 import Scripts
+import Spans
 import Stands
 import TellCalls
 import TellDeclared
@@ -125,7 +126,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let meanings = c.meanings.count
   let from = c.opens.count
   let opens = Opens.declare(&c, own.node)
-  let given = Opens.listed(&c, Pir.rows(of = c.opens.used(), span = opens) else [])
+  let given = Opens.listed(&c, opens.of(c.opens.used()) else [])
   c.opens.truncate(from)
   var says: u32 = 0
   var gone: u32 = 0
@@ -202,7 +203,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     c.has_rows = true
     whole = all
   }
-  let claims = if says == 0 then Pir.Span()
+  let claims = if says == 0 then Spans.Span()
       else Clauses.beside(&c, own.node, parts, if is_state then .fields else .members)
   // What the state says holds between the functions of the module, and what a struct says after each write.
   if clause != nowhere { Stated.declare(&c, clause, claims, parts) }

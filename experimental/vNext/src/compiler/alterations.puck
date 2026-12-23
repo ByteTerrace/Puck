@@ -6,13 +6,14 @@
 ///
 /// The module is raw because checked modules are reached by their addresses.
 raw module Alterations
-import Edited
 import Grammar
 import Lists
 import Meanings
 import Merged
 import Pir
 import Sessions
+import Spans
+import Supplies
 import Symbols
 import Views
 
@@ -170,7 +171,7 @@ struct Side {
   externals: &[u32]
 }
 
-positional fn open_side(room: &Edited.Room, page: Symbols.Page, to: &Side) {
+positional fn open_side(room: &Supplies.Supply, page: Symbols.Page, to: &Side) {
   to.name = page.name
   let m = &Sessions.checked_at(page.made)[0].checking.module
   to.module = view_from_pointer(&[Pir.Module], address(m), 1)
@@ -265,8 +266,8 @@ positional fn is_same_symbol(names: &Names, a: &Side, x: u32, b: &Side, y: u32) 
 
 positional fn is_same(names: &Names, a: &Side, i: u32, b: &Side, j: u32) -> bool {
   if (a.known.own[i] else 0) != (b.known.own[j] else 1) { return false }
-  let first = Pir.each(a.known.met.used(), a.known.spans[i] else Pir.Span())
-  let second = Pir.each(b.known.met.used(), b.known.spans[j] else Pir.Span())
+  let first = Spans.each(span = a.known.spans[i] else Spans.Span(), items = a.known.met.used())
+  let second = Spans.each(span = b.known.spans[j] else Spans.Span(), items = b.known.met.used())
   if length(first) != length(second) { return false }
   for k in 0..length(first) {
     let other = second[k] else { return false }
@@ -330,7 +331,7 @@ export positional fn changed(was: &Symbols.Table, now: &Symbols.Table, names: &N
   return ""
 }
 
-positional fn told(room: &Edited.Room, module: [u8], name: [u8]) -> [u8] {
+positional fn told(room: &Supplies.Supply, module: [u8], name: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
   room.push_all(&made, module)
   room.push(&made, '.')

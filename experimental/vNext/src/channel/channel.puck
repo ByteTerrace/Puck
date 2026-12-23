@@ -147,7 +147,7 @@ positional fn key(m: &Shell.Shell, path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not Shell.is_file(path) {
     if not Keys.new_secret(secret) { return refuse("the system makes no key", "", "") }
-    if not m.write(path, m.copied(secret), false) { return refuse("cannot write `", path, "`") }
+    if not m.write(path, m.room.copy(secret), false) { return refuse("cannot write `", path, "`") }
   } else if not read_secret(&m, path, secret) {
     return 1
   }

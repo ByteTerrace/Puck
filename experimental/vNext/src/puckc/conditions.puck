@@ -5,6 +5,7 @@ import Columns
 import Edited
 import Lists
 import Measured
+import Supplies
 
 /// What a column holds.
 export enum What: u8 {
@@ -114,7 +115,7 @@ export positional fn value(f: &Measured.Fact, at: u32) -> u64 {
 }
 
 /// The same as it stands in the table, or nothing for 0.
-export positional fn text_of(r: &Edited.Room, f: &Measured.Fact, at: u32) -> [u8] {
+export positional fn text_of(r: &Supplies.Supply, f: &Measured.Fact, at: u32) -> [u8] {
   let number = value(&f, at)
   if number == 0 { return "" }
   let what = What(wrap(u8(at))) else { return "" }
@@ -218,7 +219,7 @@ positional fn rank(does: Does) -> u32 {
 }
 
 // Reads a number or a column into [to]. Returns what is wrong, or nothing.
-positional fn read_number(r: &Edited.Room, word: [u8], to: &Lists.List(Part)) -> [u8] {
+positional fn read_number(r: &Supplies.Supply, word: [u8], to: &Lists.List(Part)) -> [u8] {
   let first = word[0] else { return "The condition ends where a word or a number has to stand." }
   if is_digit(first) {
     r.push(&to, Part(does = .number, number = number_of(word)))
@@ -234,7 +235,7 @@ positional fn read_number(r: &Edited.Room, word: [u8], to: &Lists.List(Part)) ->
 }
 
 /// Reads [text] into [to]. Returns what in it means nothing, or an empty text.
-export positional fn read(r: &Edited.Room, text: [u8], to: &Lists.List(Part)) -> [u8] {
+export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Part)) -> [u8] {
   let rest = stack([[u8]; 1])
   rest[0] = text
   let waits = stack(Lists.List(Part))
@@ -300,7 +301,7 @@ export positional fn read(r: &Edited.Room, text: [u8], to: &Lists.List(Part)) ->
 
 const nowhere: u32 = greatest(u32)
 
-positional fn ends_at(r: &Edited.Room, word: [u8]) -> [u8] {
+positional fn ends_at(r: &Supplies.Supply, word: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   for one in stack(["`", word, "` stands where the condition was at its end."]) { r.push_all(&all, one) }
   return all.used()

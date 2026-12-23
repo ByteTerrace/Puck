@@ -7,9 +7,8 @@ module Linker
 import Arenas
 import Backend
 import Conventions
-import Cycles
-import Edited
 import Emitter
+import Graphs
 import Kinds
 import Lists
 import Merged
@@ -23,6 +22,8 @@ import Routines
 import Rules
 import Selection
 import Sorts
+import Spans
+import Supplies
 import Texts
 import Thunks
 import Views
@@ -74,7 +75,7 @@ export struct Placed {
   offset: u32
   stands: bool           /// Whether the code there is its own, and not that of another version.
   stack: u64             /// The most that it takes, with all that it calls here.
-  outside: Pir.Span      /// In [Linked.outside].
+  outside: Spans.Span      /// In [Linked.outside].
   cycle: u32             /// The number of the cycle of calls that it lies on, or 0.
 }
 
@@ -92,7 +93,8 @@ export struct Linked {
 
 /// The code of a module while it is made and placed.
 export struct Linker {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   names: [Selection.Entry]
   terms: Lists.List(Rules.Term)
   bench: Backend.Bench
@@ -107,22 +109,22 @@ export struct Linker {
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
 export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
   l.target = target
-  return Rooms.open(room = &l.room, by = &by, most = 1 << 36)
+  return Rooms.open(arena = &l.arena, supply = &l.room, by = &by, most = 1 << 36)
       and l.bench.open(by = &by)
-      and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.arena.source) == none
+      and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none
 }
 
 /// Gives back what [open] took.
 export fn close(l: &Linker) {
   l.bench.close()
-  l.room.arena.close()
+  l.arena.close()
 }
 
 // The entry of [symbol] in a table by symbols, 0 behind its end.
 positional fn entry(of: &Lists.List(u32), symbol: u32) -> u32 { return of.get(symbol) else 0 }
 
-positional fn enter(room: &Edited.Room, of: &Lists.List(u32), symbol: u32, number: u32) {
-  while of.count <= symbol and not room.full bound nowhere { room.push(&of, 0) }
+positional fn enter(room: &Supplies.Supply, of: &Lists.List(u32), symbol: u32, number: u32) {
+  while of.count <= symbol and not room.short bound nowhere { room.push(&of, 0) }
   let _ = of.set(index = symbol, item = number)
 }
 
@@ -140,7 +142,7 @@ export positional fn word_of(kind: Kinds.Kind) -> Kinds.Kind? {
 }
 
 /// Puts the registers of a value of [type] behind [to]. Returns `false` for one that cannot cross.
-export positional fn put_words(room: &Edited.Room, to: &Lists.List(Kinds.Kind), type: Pir.Type) -> bool {
+export positional fn put_words(room: &Supplies.Supply, to: &Lists.List(Kinds.Kind), type: Pir.Type) -> bool {
   let word = word_of(type.kind) else { return false }
   let each = if type.kind.is_integer() then max(type.kind.bytes() / 8, 1) else 1
   for _ in 0..type.lanes * each { room.push(&to, word) }
@@ -149,21 +151,21 @@ export positional fn put_words(room: &Edited.Room, to: &Lists.List(Kinds.Kind), 
 
 /// Says in [s] what [f] takes and gives. Returns `false` where something cannot cross.
 export positional fn signature_of(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   m: &Pir.Module,
   f: Pir.Function,
   s: &Conventions.Signature,
 ) -> bool {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  let values = Pir.each(m.values.used(), f.values)
+  let values = f.values.each(m.values.used())
   s.convention = .puck
   s.takes = []
   s.gives = []
   s.variadic = false
-  if any(for one in Pir.each(m.openings.used(), f.takes) { one.is_type }) { return true }
+  if any(for one in f.takes.each(m.openings.used()) { one.is_type }) { return true }
   for k in 0..f.params.count { if not put_words(&room, &takes, (values[k] else Pir.Value()).type) { return false } }
-  for one in Pir.each(m.outcomes.used(), f.gives) { if not put_words(&room, &gives, one.type) { return false } }
+  for one in f.gives.each(m.outcomes.used()) { if not put_words(&room, &gives, one.type) { return false } }
   s.takes = takes.used()
   s.gives = gives.used()
   return true
@@ -171,15 +173,15 @@ export positional fn signature_of(
 
 /// The same for a function of another module.
 export positional fn signature_outside(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   m: &Pir.Module,
   e: Pir.External,
   s: &Conventions.Signature,
 ) -> bool {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  for one in Pir.each(m.types.used(), e.takes) { if not put_words(&room, &takes, one) { return false } }
-  for one in Pir.each(m.types.used(), e.gives) { if not put_words(&room, &gives, one) { return false } }
+  for one in e.takes.each(m.types.used()) { if not put_words(&room, &takes, one) { return false } }
+  for one in e.gives.each(m.types.used()) { if not put_words(&room, &gives, one) { return false } }
   s.convention = e.convention
   s.variadic = e.variadic
   s.takes = takes.used()
@@ -188,7 +190,7 @@ export positional fn signature_outside(
 }
 
 // Reads the kinds up to [end] from [text], which begins with one. Returns what is left behind that.
-positional fn read_kinds(room: &Edited.Room, text: [u8], end: u8, to: &Conventions.Signature, gives: bool) -> [u8] {
+positional fn read_kinds(room: &Supplies.Supply, text: [u8], end: u8, to: &Conventions.Signature, gives: bool) -> [u8] {
   let kinds = stack(Lists.List(Kinds.Kind))
   var from: u64 = 0
   var at: u64 = 0
@@ -210,7 +212,7 @@ positional fn read_kinds(room: &Edited.Room, text: [u8], end: u8, to: &Conventio
 const conventions: [[u8]] = ["win64 ", "sysv ", "c "]
 
 /// Reads what [Conventions.write] wrote.
-export positional fn read_signature(room: &Edited.Room, text: [u8], s: &Conventions.Signature) {
+export positional fn read_signature(room: &Supplies.Supply, text: [u8], s: &Conventions.Signature) {
   s.convention = .puck
   s.variadic = false
   var rest = text
@@ -259,7 +261,7 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
   if chosen {
     for one in l.bench.chosen.pooled.used() {
       let own = symbols[one.symbol] else { break }
-      let bytes = l.room.put_copy(one.bytes)
+      let bytes = l.room.copy(one.bytes)
       l.room.push(&constants, Constant(symbol = l.named(&m, own.name), bytes = bytes))
     }
   }
@@ -283,8 +285,8 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
   }
   return Piece(
     name = name,
-    bytes = l.room.put_copy(c.bytes),
-    unwind = l.room.put_copy(c.unwind),
+    bytes = l.room.copy(c.bytes),
+    unwind = l.room.copy(c.unwind),
     fixups = fixups.used(),
     constants = constants.used(),
     told = told.used(),
@@ -327,9 +329,9 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     let called = l.named(&m, text[3..] else "")
     let of = l.names[called] else Selection.Entry()
     let f = m.functions.used()[of.row] else { return none }
-    let values = Pir.each(m.values.used(), f.values)
+    let values = f.values.each(m.values.used())
     let packed = any(for k in 0..f.params.count { (values[k] else Pir.Value()).type.lanes > 1 })
-        or any(for one in Pir.each(m.outcomes.used(), f.gives) { one.type.lanes > 1 })
+        or any(for one in f.gives.each(m.outcomes.used()) { one.type.lanes > 1 })
     if packed or not signature_of(&l.room, &m, f, &s) {
       told.write("ABI03 Foreign callers must pass and return vectors by pointer")
       return none
@@ -434,7 +436,7 @@ struct Plan {
   offsets: &[u32]
   known: &[bool]
   stacks: &[u64]
-  outside: &[Pir.Span]
+  outside: &[Spans.Span]
   ways: &[u64]
 }
 
@@ -467,52 +469,33 @@ positional fn gather(l: &Linker, m: &Pir.Module, p: &Plan, from: u32, told: &Tex
   return next
 }
 
-// The name of the function at [place] in a text of 4 bytes for each.
-positional fn place_name(place: u32) -> Cycles.Name {
-  return Cycles.Name(start = wrap(4 * place), end = wrap(4 * place + 4))
-}
-
-// The cycles of calls among the placed functions, which [Cycles] tells by names: here the places, in 4 bytes each.
+// The cycles of calls among the placed functions, and those that are left without the calls of or by functions that
+// count theirs.
 positional fn find_cycles(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
   let count = p.order.count
-  let text: &[u8] = l.room.zeros(4 * u64(count))
-  let names: &[Cycles.Name] = l.room.zeros(count)
-  for k in 0..count {
-    let own = &text[4 * u64(k)..4 * u64(k) + 4] else { return false }
-    store(u32, own, k)
-    names[k] = place_name(k) else { return false }
-  }
   p.cycle = l.room.zeros(count)
   p.proved = l.room.zeros(count)
-  let calls = stack(Lists.List(Cycles.Call))
-  let without = stack(Lists.List(Cycles.Call))
+  let calls = stack(Lists.List(Graphs.Edge))
+  let without = stack(Lists.List(Graphs.Edge))
   for k in 0..count {
     let one = p.order.used()[k] else { break }
     let fixups = one.fixups
     for x in fixups {
       let to = if x.called then entry(&p.at, x.symbol) else 0
       if to == 0 { continue }
-      let call = Cycles.Call(caller = place_name(k), callee = place_name(to - 1))
+      let call = Graphs.Edge(from = k, to = to - 1)
       l.room.push(&calls, call)
       if not function_at(&m, &p, to - 1).counted and not function_at(&m, &p, k).counted {
         l.room.push(&without, call)
       }
     }
   }
-  let _ = Cycles.number(
-    text = text,
-    names = names,
-    calls = calls.used(),
-    cycle = &p.cycle,
-    from = &l.room.arena.source,
-  ) else { return false }
-  return Cycles.number(
-    text = text,
-    names = names,
-    calls = without.used(),
-    cycle = &p.proved,
-    from = &l.room.arena.source,
-  ) != none
+  let from = &l.room.from
+  let graph = stack(Graphs.Graph)
+  if not graph.join(edges = calls.used(), count = count, from = &from) { return false }
+  let _ = graph.cycles(numbers = &p.cycle, from = &from) else { return false }
+  if not graph.join(edges = without.used(), count = count, from = &from) { return false }
+  return graph.cycles(numbers = &p.proved, from = &from) != none
 }
 
 positional fn function_at(m: &Pir.Module, p: &Plan, place: u32) -> Pir.Function {
@@ -679,14 +662,15 @@ positional fn under(
     if callee == 0 or (cycle != 0 and (p.cycle[callee - 1] else 0) == cycle) { continue }
     l.measure(&m, &p, &to, callee - 1)
     most = max(most, sat(above + (p.stacks[callee - 1] else 0)))
-    let theirs = p.outside[callee - 1] else Pir.Span()
+    let theirs = p.outside[callee - 1] else Spans.Span()
     for k in 0..theirs.count {
       let other = to.outside.get(wrap(theirs.at + k)) else { break }
       l.put_outside(&outside, other.symbol, sat(sat(frame + above) + other.stack))
     }
   }
-  if one.row != 0
-      and any(for step in Pir.each(m.steps.used(), function_at(&m, &p, place).steps) { step.op == .call_pointer }) {
+  if one.row != 0 and any(for step in Spans.each(span = function_at(&m, &p, place).steps, items = m.steps.used()) {
+        step.op == .call_pointer
+      }) {
     most = max(most, foreign_stack)
   }
   return most
@@ -739,8 +723,8 @@ positional fn way(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 depth
 
 // ---- Linking
 
-positional fn align(room: &Edited.Room, of: &Lists.List(u8), to: u64, with: u8) {
-  while to != 0 and of.count % max(to, 1) != 0 and not room.full bound 4096 { room.push(&of, with) }
+positional fn align(room: &Supplies.Supply, of: &Lists.List(u8), to: u64, with: u8) {
+  while to != 0 and of.count % max(to, 1) != 0 and not room.short bound 4096 { room.push(&of, with) }
 }
 
 /// Makes and places the functions that [roots] reach, for the target that [Linker.target] says. Returns `false` with
@@ -797,7 +781,7 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
       offset = p.offsets[k] else 0,
       stands = first(&p, k) == k,
       stack = p.stacks[k] else 0,
-      outside = p.outside[k] else Pir.Span(),
+      outside = p.outside[k] else Spans.Span(),
       cycle = p.cycle[k] else 0,
     )
     enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
@@ -805,8 +789,8 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
   for table in m.tables.used() {
     align(&l.room, &to.tables, 16, 0)
     enter(&l.room, &to.tables_at, table.name, wrap(to.tables.count + 1))
-    let bytes = Pir.Span(at = table.at, count = sat(table.count * table.type.kind.bytes()))
-    l.room.push_all(&to.tables, Pir.each(m.data.used(), bytes))
+    let bytes = Spans.Span(at = table.at, count = sat(table.count * table.type.kind.bytes()))
+    l.room.push_all(&to.tables, bytes.each(m.data.used()))
   }
   // Vector constants follow, one copy of each, aligned to their size so that no load lies across two lines.
   let pooled = stack(Lists.List(Constant))
@@ -831,11 +815,11 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
     enter(&l.room, &to.tables_at, x.symbol, wrap(to.tables.count + 1))
     l.room.push_all(&to.tables, x.bytes)
   }
-  if l.room.full { told.write("room") }
-  return not l.room.full
+  if l.room.short { told.write("room") }
+  return not l.room.short
 }
 
-positional fn name_in(text: [u8], symbols: [Pir.Span], symbol: u32) -> [u8] {
+positional fn name_in(text: [u8], symbols: [Spans.Span], symbol: u32) -> [u8] {
   let span = symbols[symbol] else { return "" }
-  return Pir.each(text, span)
+  return span.each(text)
 }

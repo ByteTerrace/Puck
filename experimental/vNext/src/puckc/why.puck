@@ -135,7 +135,7 @@ positional fn choose(m: &Shell.Shell, p: &Program, family: [u8]) -> bool {
 
 positional fn read_plan(m: &Shell.Shell, text: [u8], to: &Blueprints.Plan) -> bool {
   let p = stack(Pens.Pen)
-  p.read(text, &m.room.arena.source)
+  p.read(text, &m.room.from)
   return Blueprints.pass(&p, &to)
 }
 
@@ -412,7 +412,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
     if tape == "" { return false }
   }
   var family = o.world
-  if family == "" and tape != "" { family = m.copied(Identities.family(of = &identity)) }
+  if family == "" and tape != "" { family = m.room.copy(Identities.family(of = &identity)) }
   if not choose(&m, &p, family) { return false }
   if tape != "" and o.seed != "" { return refuse(&m, ["The recording supplies the world identity. Omit --seed."]) }
   if tape != "" and Identities.family(of = &identity) != p.plan.family {
@@ -770,7 +770,7 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, root: [u8], stop: Stoppe
     say_unplayed(&m, &p, stop)
     return true
   }
-  let bytes = Saves.bytes_of(&m, root, m.copied(digest)) else {
+  let bytes = Saves.bytes_of(&m, root, m.room.copy(digest)) else {
     return refuse(&m, ["The input of the tick that failed is damaged."])
   }
   let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
@@ -796,7 +796,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
     let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
     let tape = read_tape(&m, o.tape, &identity)
     if tape == ""
-        or not choose(&m, &p, if o.world != "" then o.world else m.copied(Identities.family(of = &identity))) {
+        or not choose(&m, &p, m.room.copy(if o.world != "" then o.world else Identities.family(of = &identity))) {
       return false
     }
     let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]

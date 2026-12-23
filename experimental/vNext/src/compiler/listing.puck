@@ -1,12 +1,14 @@
 /// Prints an instruction that [Instructions.read] has read in Intel syntax, with the names and the operand order that
 /// llvm-objdump uses, and says how many bytes of a number it holds.
 module Listing
+import Arenas
 import Edited
 import Instructions
 import Lists
+import Supplies
 import Texts
 
-positional fn say(r: &Edited.Room, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
+positional fn say(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
 
 // The general registers by their numbers, those of 8 bytes and those of 1. The names of 4 and 2 bytes are the first ones
 // with an e for the r, and without it.
@@ -51,13 +53,13 @@ export fn number_bytes(i: Instructions.Step) -> u32 in 0..=8 {
 }
 
 // [value] in lowercase hexadecimal digits after 0x.
-positional fn put_offset(r: &Edited.Room, to: &Lists.List(u8), value: u64) {
+positional fn put_offset(r: &Supplies.Supply, to: &Lists.List(u8), value: u64) {
   r.push_all(&to, "0x")
   let digits = stack([u8; Texts.longest_number])
   r.push_all(&to, Texts.hexadecimal(value = value, least = 1, capitals = false, to = digits))
 }
 
-positional fn put_number(r: &Edited.Room, to: &Lists.List(u8), value: i64, size: u8) {
+positional fn put_number(r: &Supplies.Supply, to: &Lists.List(u8), value: i64, size: u8) {
   if value > -4096 and value < 4096 {
     r.push_number(&to, value)
     return
@@ -70,7 +72,7 @@ positional fn put_number(r: &Edited.Room, to: &Lists.List(u8), value: i64, size:
   put_offset(&r, &to, whole & mask)
 }
 
-positional fn put_register(r: &Edited.Room, to: &Lists.List(u8), number: u8, bytes: u8, vector: bool) {
+positional fn put_register(r: &Supplies.Supply, to: &Lists.List(u8), number: u8, bytes: u8, vector: bool) {
   if vector {
     say(&r, &to, if bytes == 32 then "ymm" else if bytes == 64 then "zmm" else "xmm")
     r.push_number(&to, number)
@@ -88,13 +90,13 @@ positional fn put_register(r: &Edited.Room, to: &Lists.List(u8), number: u8, byt
 }
 
 // Where an operand leads: by [name], if the code refers to something that has one, or by its distance from [origin].
-positional fn put_place(r: &Edited.Room, to: &Lists.List(u8), place: i64, origin: u32, name: [u8]) {
+positional fn put_place(r: &Supplies.Supply, to: &Lists.List(u8), place: i64, origin: u32, name: [u8]) {
   if length(name) > 0 { say(&r, &to, name) } else { put_offset(&r, &to, wrap(place - origin)) }
 }
 
 // The memory that [i] names, of [bytes] bytes, or 0 for an address alone.
 positional fn put_memory(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   to: &Lists.List(u8),
   i: Instructions.Step,
   bytes: u8,
@@ -148,7 +150,7 @@ export fn short_name(i: Instructions.Step) -> u64 {
 
 /// Puts the text of [i] at the end of [to]. A place in the code is told by its distance from [origin], or by [name] if
 /// that is not empty: what the instruction refers to outside itself.
-export fn write(r: &Edited.Room, to: &Lists.List(u8), i: Instructions.Step, origin: u32, name: [u8]) {
+export fn write(r: &Supplies.Supply, to: &Lists.List(u8), i: Instructions.Step, origin: u32, name: [u8]) {
   let row = Instructions.rows[i.row] else { return }
   say(&r, &to, name_of(i, stack([u8; longest_name])))
   var between = " "
@@ -182,11 +184,13 @@ export fn write(r: &Edited.Room, to: &Lists.List(u8), i: Instructions.Step, orig
 // add rax, qword ptr [r9 + 4*rcx - 8]; jne 2 bytes on; and ror esi, cl.
 const some: [u8] = [0x49, 0x03, 0x44, 0x89, 0xF8, 0x75, 0x02, 0xD3, 0xCE]
 positional fn prints(i: Instructions.Step, text: [u8]) -> bool {
-  let r = stack(Edited.Room)
-  r.arena.over(stack([u8; 1024]))
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
   let to = stack(Lists.List(u8))
   write(r = &r, to = &to, i = i, origin = 5, name = "")
-  return not r.full and to.used() == text
+  return not r.short and to.used() == text
 }
 example {
   let steps = stack([Instructions.Step; 3])

@@ -14,6 +14,7 @@ import Priced
 import Replays
 import Shell
 import Slices
+import Supplies
 import Workloads
 import Workspace
 
@@ -69,7 +70,7 @@ export positional fn run(
 }
 
 // Prices one tick of the world in [h]. With several [cores] that is only told of one with a loop that they share.
-positional fn price(r: &Edited.Room, by: &Pages.System, h: &Replays.History, cores: u32, to: &Boards.Line) -> bool {
+positional fn price(r: &Supplies.Supply, by: &Pages.System, h: &Replays.History, cores: u32, to: &Boards.Line) -> bool {
   var shares = false
   var usual: u64 = 0
   var longest: u64 = 0

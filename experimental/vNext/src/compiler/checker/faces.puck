@@ -68,7 +68,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   f.it.types = f.types.used()
   if c.implements != 0 and c.goes_on() { Conforms.take(&c, &f.it, rows) }
   let pen = stack(Pens.Pen)
-  pen.write(&c.kept.arena.source)
+  pen.write(&c.kept.from)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
   to = pen.text
 }
@@ -138,7 +138,7 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
   constants(&c, &f)
   f.it.types = f.types.used()
   let pen = stack(Pens.Pen)
-  pen.write(&c.kept.arena.source)
+  pen.write(&c.kept.from)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
   to = pen.text
 }
@@ -198,7 +198,7 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
   f.it.types = f.types.used()
   // What follows from a type is found on its way into the bytes.
   let pen = stack(Pens.Pen)
-  pen.write(&c.kept.arena.source)
+  pen.write(&c.kept.from)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) {
     if pen.short { c.no_room() } else { c.stop(.states_of_other_types, 0) }
   }
@@ -213,7 +213,7 @@ export positional fn alone(c: &Checking.Checking, of: u32) -> [Interfaces.Type] 
   let _ = type(&c, &f, of)
   f.it.types = f.types.used()
   let pen = stack(Pens.Pen)
-  pen.write(&c.kept.arena.source)
+  pen.write(&c.kept.from)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
   return f.it.types
 }

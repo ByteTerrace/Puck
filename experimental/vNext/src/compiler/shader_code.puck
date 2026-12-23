@@ -10,6 +10,7 @@ module ShaderCode
 import Kinds
 import Lists
 import Pir
+import Spans
 import Supplies
 import Spirv
 
@@ -63,8 +64,8 @@ export enum Exit: u8 {
 
 /// A block.
 export positional struct Block {
-  phis: Pir.Span
-  nodes: Pir.Span
+  phis: Spans.Span
+  nodes: Spans.Span
   merge: u32 = nowhere           /// Where its ways meet again, or [nowhere].
   turn: u32 = nowhere  /// For the first block of a loop the one that ends each turn, or [nowhere].
   exit: Exit = .open
@@ -99,7 +100,7 @@ export positional fn refuse(g: &Graph, why: [u8]) { if length(g.refusal) == 0 { 
 
 /// Adds an empty block, and returns its number. It is not the current one yet.
 export positional fn new_block(g: &Graph) -> u32 {
-  let none_yet = Pir.Span(at = 0, count = 0)
+  let none_yet = Spans.Span(at = 0, count = 0)
   g.supply.push(&g.blocks, Block(none_yet, none_yet))
   return sat(g.blocks.count - 1)
 }

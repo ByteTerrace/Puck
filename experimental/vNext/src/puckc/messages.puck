@@ -155,7 +155,7 @@ positional fn write_where(p: &Excerpts.Page, source: [u8], start: u32, end: u32)
 /// Says each message of [s] as one line of JSON. Places are bytes of UTF-8. Returns whether something is wrong.
 export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   let p = stack(Excerpts.Page)
-  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return true }
+  if not p.open(&m.system, 1 << 32) { return true }
   var is_wrong = false
   for k in sorted(&m, &s) {
     let one = s.messages.get(k) else { break }
@@ -183,7 +183,7 @@ export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
     p.write("]}\n")
   }
   Shell.say(p.text.used())
-  p.room.arena.close()
+  p.arena.close()
   // What stops behind a mistake of the program may follow from it.
   if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
     Shell.warn("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
@@ -195,7 +195,7 @@ export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
 /// Says all messages of [s] and where the checker stopped. Returns whether something is wrong.
 export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   let p = stack(Excerpts.Page)
-  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return true }
+  if not p.open(&m.system, 1 << 32) { return true }
   let order = sorted(&m, &s)
   let all = s.messages.used()
   let told: &[bool] = m.room.zeros(length(all))
@@ -223,6 +223,6 @@ export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
     p.write(s.stops.used())
   }
   Shell.say(p.text.used())
-  p.room.arena.close()
+  p.arena.close()
   return is_wrong
 }

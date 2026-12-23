@@ -8,6 +8,7 @@ module Orders
 import Checking
 import Grammar
 import Pir
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -24,7 +25,7 @@ export positional fn place(c: &Checking.Checking, type: u32, node: u32) -> u32 {
 }
 
 /// Which parameter of [params] (from [led] on) the argument [node] names, or [Pir.nowhere] for none.
-export positional fn param_place(c: &Checking.Checking, params: Pir.Span, led: u32, node: u32) -> u32 {
+export positional fn param_place(c: &Checking.Checking, params: Spans.Span, led: u32, node: u32) -> u32 {
   if node == nowhere or c.tree.own_token(node) == none { return nowhere }
   let named = c.word(node, 0)
   for nth in led..params.count {
@@ -35,7 +36,7 @@ export positional fn param_place(c: &Checking.Checking, params: Pir.Span, led: u
 }
 
 /// Whether one of the arguments that [all] lists stands behind one whose parameter of [params] comes later.
-export positional fn params_apart(c: &Checking.Checking, params: Pir.Span, led: u32, all: u32) -> bool {
+export positional fn params_apart(c: &Checking.Checking, params: Spans.Span, led: u32, all: u32) -> bool {
   var before: u32 = led
   var one = c.first(all)
   while one != nowhere bound nowhere {
@@ -49,7 +50,7 @@ export positional fn params_apart(c: &Checking.Checking, params: Pir.Span, led: 
 
 /// Whether a call among the values that [all] lists would pass another value if they stood as [params] do. In a
 /// constant nothing can tell.
-export positional fn params_cross(c: &Checking.Checking, params: Pir.Span, led: u32, all: u32) -> bool {
+export positional fn params_cross(c: &Checking.Checking, params: Spans.Span, led: u32, all: u32) -> bool {
   if c.function == nowhere { return false }
   var one = c.first(all)
   while one != nowhere bound nowhere {
@@ -65,7 +66,7 @@ export positional fn params_cross(c: &Checking.Checking, params: Pir.Span, led: 
 }
 
 /// The argument node in [all] for parameter [nth] (from [led] on) of [params], or [Pir.nowhere].
-export positional fn arg_for(c: &Checking.Checking, params: Pir.Span, led: u32, all: u32, nth: u32) -> u32 {
+export positional fn arg_for(c: &Checking.Checking, params: Spans.Span, led: u32, all: u32, nth: u32) -> u32 {
   let at = c.part(all, sat(nth - led))
   let param = c.params.get(params.at + nth) else { return at }
   if at != nowhere and (c.tree.own_token(at) == none or c.word(at, 0) == c.names.text(param.name)) { return at }

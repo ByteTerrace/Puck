@@ -12,6 +12,7 @@ import Facts
 import Lists
 import Pir
 import Ranges
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 // Farther than any buffer reaches.
@@ -32,7 +33,7 @@ export struct Term {
 export struct Line {
   base: u32 = 0
   known: bool = true
-  terms: Pir.Span = Pir.Span()  /// In [Loop.terms].
+  terms: Spans.Span = Spans.Span()  /// In [Loop.terms].
   turn: i256 = 0
   plus: i256 = 0
 }
@@ -73,9 +74,9 @@ export struct Summary {
   known: bool = false
   strange: bool = false
   keeps: bool = false              /// Whether it may leave an address that it was handed in memory.
-  touches: Pir.Span = Pir.Span()   /// In [Loop.touches].
+  touches: Spans.Span = Spans.Span()   /// In [Loop.touches].
   /// The parameter in whose buffer each result lies, in [Loop.gives], or [Pir.nowhere].
-  gives: Pir.Span = Pir.Span()
+  gives: Spans.Span = Spans.Span()
 }
 
 /// Two spans that must not overlap over all turns.
@@ -162,7 +163,7 @@ positional fn turns_of(c: &Edited.Code, at: u32) -> i256 in 1..=1 << 64 {
 // ---- Lines
 
 // A line that is zero. Only the last one can grow.
-positional fn start(l: &Loop) -> Line { return Line(terms = Pir.Span(at = l.terms.count)) }
+positional fn start(l: &Loop) -> Line { return Line(terms = Spans.Span(at = l.terms.count)) }
 
 /// The term [nth] of [line].
 export positional fn term_at(l: &Loop, line: Line, nth: u32) -> Term {
@@ -360,7 +361,7 @@ export positional fn origin(l: &Loop, c: &Edited.Code, p: u32) -> u32 {
       continue
     } else if step.op == .call {
       let gives = summary_of(&c, &l, at).gives
-      let param = Pir.each(l.gives.used(), gives)[Edited.place_in(c.gives(at), v)] else nowhere
+      let param = gives.each(l.gives.used())[Edited.place_in(c.gives(at), v)] else nowhere
       if param == nowhere { return nowhere }
       c.room.push(&open, c.read_at(at, param))
       continue
@@ -771,7 +772,7 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
       let does = summary_of(&c, &l, here)
       if not does.known or does.strange { return false }
       for k in 0..does.touches.count {
-        let one = Pir.each(l.touches.used(), does.touches)[k] else { return false }
+        let one = does.touches.each(l.touches.used())[k] else { return false }
         if not reach_at(&c, &l, here, c.read_at(here, one.param), one.writes, one.from, 0, sat(one.past - one.from)) {
           return false
         }
@@ -780,7 +781,7 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
       return false
     }
   }
-  return not c.room.full
+  return not c.room.short
 }
 
 /// Whether what a step of [op] does depends on when it runs, or on who runs it.

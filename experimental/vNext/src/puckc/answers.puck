@@ -39,7 +39,7 @@ export struct Answer {
 export positional fn open(a: &Answer, m: &Shell.Shell, words: [Shell.Path]) -> bool {
   Workspace.open_library(&m, &a.library)
   if not Checkout.open(&m, &a.library, &a.table, words) { return false }
-  if a.text.room.arena.open(by = &m.system, most = 1 << 32) { return true }
+  if a.text.open(&m.system, 1 << 32) { return true }
   let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   return false
 }
@@ -185,7 +185,7 @@ export positional fn faced(a: &Answer, of: u32) -> &[Faced] {
 
 positional fn read_face(a: &Answer, name: [u8], bytes: [u8], to: &Interfaces.Interface) -> bool {
   let p = stack(Pens.Pen)
-  p.read(bytes, &a.table.room.arena.source)
+  p.read(bytes, &a.table.room.from)
   if not Interfaces.pass(&p, &to) { return false }
   // The types of the module get its name, as others write them.
   let types = &to.types

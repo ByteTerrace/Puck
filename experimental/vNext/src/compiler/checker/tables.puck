@@ -22,6 +22,7 @@ import Pir
 import Places
 import Quotes
 import Records
+import Spans
 import Texts
 import Types
 import Views
@@ -49,7 +50,7 @@ positional fn is_number(c: &Checking.Checking, type: u32) -> bool {
 positional fn columns(c: &Checking.Checking, type: u32) -> u32 { return Records.widths(&c, Records.leaves(&c, type)) }
 
 // The kind of the numbers in the column [nth] of elements that are the numbers [all].
-positional fn kind_at(c: &Checking.Checking, all: Pir.Span, nth: u32) -> Kinds.Kind {
+positional fn kind_at(c: &Checking.Checking, all: Spans.Span, nth: u32) -> Kinds.Kind {
   var left = nth
   for k in 0..all.count {
     let one = c.numbers.get(all.at + k) else { break }
@@ -376,7 +377,7 @@ positional fn text_at(c: &Checking.Checking, pool: [u8], at: u128, count: u128) 
 /// All that an element of the table with the number [table] - 1 is, for [element].
 export positional fn whole(c: &Checking.Checking, table: u32) -> Records.Member {
   let of = (c.tables.get(table - 1) else Checking.Table()).of
-  return Records.Member(type = Records.said(&c, of), leaves = Pir.Span(count = Records.leaves(&c, of).count))
+  return Records.Member(type = Records.said(&c, of), leaves = Spans.Span(count = Records.leaves(&c, of).count))
 }
 
 /// The [part] of the element [nth] of the table with the number [table] - 1. [nth] is a number, or a value that takes
@@ -397,7 +398,7 @@ export positional fn element(
   if Records.is_view(&c, part.type.type) { reaches(&c) }
   let from = c.parts.count
   var before = Kinds.Kind.none
-  var at = Records.widths(&c, Pir.Span(at = Records.leaves(&c, own.of).at, count = part.leaves.at))
+  var at = Records.widths(&c, Spans.Span(at = Records.leaves(&c, own.of).at, count = part.leaves.at))
   for k in 0..all.count {
     let said = c.numbers.get(all.at + k) else { break }
     let one = if c.function == nowhere then known(&c, own, nth, at, said)

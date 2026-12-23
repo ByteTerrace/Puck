@@ -125,10 +125,10 @@ positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: 
 
 positional fn put_message(m: &Shell.Shell, s: &Sessions.Session, k: u32, to: &Lists.List(u8)) {
   let p = stack(Excerpts.Page)
-  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return }
+  if not p.open(&m.system, 1 << 32) { return }
   Messages.write(&p, &s, k, [])
   put(&m, &to, p.text.used())
-  p.room.arena.close()
+  p.arena.close()
 }
 
 /// Writes behind [to] each difference between what the cases among the sources of [s] say and what the check says.
@@ -229,7 +229,7 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
     if part.sort != .world { continue }
     let world = stack(Builds.World)
     if not b.compose(&before, k, false, &world) { return false }
-    if not Building.accept(&m, &s, m.copied(world.name), m.copied(m.room.hex(world.digest)), folder) {
+    if not Building.accept(&m, &s, m.room.copy(world.name), m.room.copy(m.room.hex(world.digest)), folder) {
       return false
     }
   }
@@ -280,7 +280,7 @@ positional fn errors(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
 // Puts the edits into the program at [path], round after round.
 positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Session, path: [u8], to: &Lists.List(u8)) {
   let was = (first.sources.get(named_source(&first)) else Sessions.Source()).text
-  var now = m.copied(Messages.applied(&m, &first, named_source(&first), true))
+  var now = m.room.copy(Messages.applied(&m, &first, named_source(&first), true))
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   for round in 0..most_rounds {
@@ -295,7 +295,7 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
     s.settle()
     let left = errors(&m, &s)
     var is_last = length(left) == 0 or round + 1 == most_rounds or s.stops.count > 0
-    let next = m.copied(Messages.applied(&m, &s, named_source(&s), true))
+    let next = m.room.copy(Messages.applied(&m, &s, named_source(&s), true))
     if next == now { is_last = true }
     if is_last {
       if length(left) > 0 {

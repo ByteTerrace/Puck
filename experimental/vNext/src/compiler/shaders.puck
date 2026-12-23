@@ -605,7 +605,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
   w.outside.local = f.local
   for p in m.pushes.used() {
     if f.push == 0 or p.name != f.push { continue }
-    let members = m.members.used()[p.members.at..u64(p.members.at) + p.members.count] else { continue }
+    let members = p.members.of(m.members.used()) else { continue }
     for i in 0..length(members) {
       w.crosses(members[i].type)
       g.supply.push(&w.outside.members, members[i])
@@ -674,7 +674,7 @@ positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [
   if let step = w.body.steps[w.at] {
     if step.results.count > 0 {
       if let value = w.body.values[step.results.at] {
-        if let own = w.body.names[value.name.at..u64(value.name.at) + value.name.count] {
+        if let own = value.name.of(w.body.names) {
           ShaderRules.say(&told, ", where it gives `%")
           ShaderRules.say(&told, own)
           ShaderRules.say(&told, "`,")

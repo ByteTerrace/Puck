@@ -14,6 +14,7 @@ import Kinds
 import Payloads
 import Pir
 import Records
+import Spans
 import TellCalls
 import TellDeclared
 import TellTypes
@@ -52,7 +53,7 @@ export positional fn is_one(c: &Checking.Checking, one: u32, other: u32) -> bool
 
 /// Has the names of the types stand for them that the declaration [node] leaves open, and returns these behind
 /// [Checking.Checking.opens]. Whoever calls it forgets the names.
-export positional fn declare(c: &Checking.Checking, node: u32) -> Pir.Span {
+export positional fn declare(c: &Checking.Checking, node: u32) -> Spans.Span {
   let from = c.opens.count
   var part = c.first(node)
   while part != nowhere and c.goes_on() bound nowhere {
@@ -61,7 +62,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) -> Pir.Span {
     }
     part = c.after(node, part)
   }
-  return Pir.Span(at = from, count = sat(c.opens.count - from))
+  return Spans.since(at = from, end = c.opens.count)
 }
 
 positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
@@ -87,7 +88,7 @@ positional fn call_it(c: &Checking.Checking, name: u32, type: u32) {
 }
 
 /// Has the names stand for the types [opens] again.
-export positional fn again(c: &Checking.Checking, opens: Pir.Span) {
+export positional fn again(c: &Checking.Checking, opens: Spans.Span) {
   for k in 0..opens.count {
     let type = c.opens.get(opens.at + k) else { break }
     call_it(&c, c.name(c.text(c.row(type).is.name)), type)
@@ -387,19 +388,19 @@ export positional fn row_of(c: &Checking.Checking, type: u32, count: u32) -> u32
 }
 
 positional fn put(c: &Checking.Checking, like: Pir.Shape, parts: [u32]) -> u32 {
-  if let made = Pir.shape(of = &c.module, like = like, parts = parts, from = &c.kept.arena.source) { return made }
+  if let made = Pir.shape(of = &c.module, like = like, parts = parts, from = &c.kept.from) { return made }
   c.no_room()
   return 0
 }
 
 /// Puts what a call hands over for the types that its callee leaves open, by the run [with], behind the code, and
 /// returns where in the function it stands.
-export positional fn fillers(c: &Checking.Checking, with: u32) -> Pir.Span {
+export positional fn fillers(c: &Checking.Checking, with: u32) -> Spans.Span {
   let all = list(&c, with)
   let from = c.module.fillers.count
   for one in all {
     let own = shape(&c, one)
     c.kept.push(&c.module.fillers, Pir.Filler(shape = own))
   }
-  return Pir.Span(at = sat(from - c.fillers), count = sat(c.module.fillers.count - from))
+  return Spans.Span(at = sat(from - c.fillers), count = sat(c.module.fillers.count - from))
 }

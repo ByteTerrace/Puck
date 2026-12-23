@@ -36,6 +36,7 @@ import TellNames
 import Plays
 import Records
 import Scripts
+import Spans
 import Tables
 import TellCalls
 import TellTypes
@@ -168,7 +169,7 @@ export positional fn takes(c: &Checking.Checking, own: &Checking.Function) {
   if not c.goes_on() { return }
   let type = Records.said(&c, c.entered(Types.Type(form = .reference, of = of_state(&c))))
   let name = c.name(if own.makes == .again then "own" else "at")
-  own.params = Pir.Span(at = c.kept.put(&c.params, Checking.Param(name = name, type = type)), count = 1)
+  own.params = Spans.Span(at = c.kept.put(&c.params, Checking.Param(name = name, type = type)), count = 1)
 }
 
 // The type of the state, or of the struct `State` of a module without one.
@@ -337,7 +338,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
   let into = Operators.held(&c, Places.address(&c, there))
   let all = c.part(made, 1)
   if Orders.are_apart(&c, c.state, all) and not Orders.crosses(&c, c.state, all) {
-    let _ = TellCalls.order(&c, all, c.state, Pir.Span(), 0)
+    let _ = TellCalls.order(&c, all, c.state, Spans.Span(), 0)
     return
   }
   let given: &[Checking.Found] = c.kept.zeros(c.count(all))
@@ -369,7 +370,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
   if not is_named { Stated.unproved(&c, made, "before this call") }
   let from = c.args.count
   c.kept.push(&c.args, into.value)
-  let _ = Handed.call(&c, what.at, from, 0, nowhere, Pir.Span(), node)
+  let _ = Handed.call(&c, what.at, from, 0, nowhere, Spans.Span(), node)
   Places.forget_all(&c)
   for k in 0..length(given) {
     let field = Places.member(&c, there, c.word(c.part(all, wrap(u32(k))), 0))

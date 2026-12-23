@@ -140,7 +140,7 @@ export positional fn program(
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   var made: [u8] = ""
   if let file = w.write(who = &who, window = window, told = &told) {
-    made = m.copied(file)
+    made = m.room.copy(file)
   } else {
     let _ = Workspace.refuse(first = told.shortened(), second = "", third = "")
   }

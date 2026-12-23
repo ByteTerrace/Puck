@@ -14,6 +14,7 @@ raw module TrialCode
 import Backend
 import Drawn
 import Edited
+import Integers
 import Linker
 import Lists
 import Merged
@@ -22,6 +23,7 @@ import Pir
 import Programs
 import Rooms
 import Selection
+import Spans
 import Texts
 import Views
 
@@ -100,9 +102,9 @@ export positional fn clear(c: &Code) {
 export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   c.host = host
   let platform = if host.windows then Pir.Convention.win64 else Pir.Convention.sysv
-  if not Rooms.open(room = &c.merge.room, by = &by, most = 1 << 36) { return false }
+  if not Rooms.open(arena = &c.merge.arena, supply = &c.merge.room, by = &by, most = 1 << 36) { return false }
   c.ended.text = c.merge.room.zeros(240)
-  return Rooms.open(room = &c.code.room, by = &by, most = 1 << 36)
+  return Rooms.open(arena = &c.code.arena, supply = &c.code.room, by = &by, most = 1 << 36)
       and c.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
 }
 
@@ -110,8 +112,8 @@ export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
 export fn close(c: &Code) {
   for one in c.images.used() { if one.base != 0 { release(at = c.host.release, copy = ptr(one.base)) } }
   c.linker.close()
-  c.code.room.arena.close()
-  c.merge.room.arena.close()
+  c.code.arena.close()
+  c.merge.arena.close()
 }
 
 /// Begins with the module [m], which has the blocks and all that they call.
@@ -125,12 +127,12 @@ export fn is_whole(c: &Code) -> bool {
   return not any(for one in c.merge.to.externals.used() { one.convention == .puck })
 }
 
-positional fn put_name(c: &Code, f: &Pir.Function, number: u32) -> Pir.Span {
+positional fn put_name(c: &Code, f: &Pir.Function, number: u32) -> Spans.Span {
   let m = &c.merge.to
   let at = wrap(m.names.count - f.names.at)
   c.merge.room.push_all(&m.names, "v")
   c.merge.room.push_number(&m.names, number)
-  return Pir.Span(at = at, count = wrap(m.names.count - f.names.at - at))
+  return Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
 }
 
 positional fn put_value(c: &Code, f: &Pir.Function, number: u32, type: Pir.Type, step: u32) {
@@ -161,8 +163,8 @@ export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
     room.push(&m.operands, 0)
     let row = Pir.Step(
       op = if leaf.points then .offset else .load,
-      results = Pir.Span(at = k + 1, count = 1),
-      operands = Pir.Span(at = k, count = 1),
+      results = Spans.Span(at = k + 1, count = 1),
+      operands = Spans.Span(at = k, count = 1),
       number = leaf.at,
     )
     room.push(&m.steps, row)
@@ -171,12 +173,12 @@ export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
   put_value(&c, &f, line, Pir.single(kind = .u32), count)
   for k in 0..count { room.push(&m.operands, k + 1) }
   room.push(&m.operands, 0)
-  let handed = Pir.Span(at = count, count = line)
-  let call = Pir.Step(op = .call, results = Pir.Span(at = line, count = 1), operands = handed, symbol = block)
+  let handed = Spans.Span(at = count, count = line)
+  let call = Pir.Step(op = .call, results = Spans.Span(at = line, count = 1), operands = handed, symbol = block)
   room.push(&m.steps, call)
   room.push(&m.operands, line)
-  room.push(&m.steps, Pir.Step(op = .leave, operands = Pir.Span(at = wrap(2 * count + 1), count = 1)))
-  let whole = Pir.Region(params = Pir.Span(at = 0, count = 1), end = wrap(count + 2), owner = nowhere)
+  room.push(&m.steps, Pir.Step(op = .leave, operands = Spans.Span(at = wrap(2 * count + 1), count = 1)))
+  let whole = Pir.Region(params = Spans.Span(at = 0, count = 1), end = wrap(count + 2), owner = nowhere)
   room.push(&m.regions, whole)
   room.push(&m.params, Pir.Param())
   f.params.count = 1
@@ -203,7 +205,7 @@ export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
 }
 
 positional fn rounded(bytes: u32, to: u32 in 1..=4096) -> u64 in 0..=1 << 33 {
-  return min((u64(bytes) + (to - 1)) / to * to, 1 << 33)
+  return Integers.align_down(x = u64(bytes) + (to - 1), to = u64(to))
 }
 
 // Has the host place what was linked: the code, the tables, the cells, and a slot that holds nothing. That is what a
@@ -243,7 +245,7 @@ positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer)
     // The rest of the stack is for whoever calls and for the handlers of the system.
     if one.stack < sat(c.host.stack - spare_stack) { offsets[k] = one.offset + 1 else { break } }
   }
-  if room.full {
+  if room.short {
     told.write("the system gives no memory for the code")
     return false
   }
@@ -253,7 +255,7 @@ positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer)
     return false
   }
   room.push(&c.images, Image(base = u64(base), isa = isa, offsets = offsets))
-  return not room.full
+  return not room.short
 }
 
 /// For which instruction set the code of [image] is: 1, 2, or 0 where it is the same for both.

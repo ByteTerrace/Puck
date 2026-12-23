@@ -57,6 +57,7 @@ import Paces
 import Payloads
 import Optionals
 import Quotes
+import Spans
 import Tables
 import TellDeclared
 import TellFlow
@@ -199,25 +200,25 @@ export positional fn needs_left(c: &Checking.Checking, node: u32) -> bool {
 
 // The locals that the nodes from [first] to before [end] assign to, but for those in [hole], in the order of their
 // numbers.
-positional fn written(c: &Checking.Checking, first: u32, end: u32, hole: u32) -> Pir.Span {
+positional fn written(c: &Checking.Checking, first: u32, end: u32, hole: u32) -> Spans.Span {
   let from = c.merged.count
   for k in 0..c.locals.count {
     // One that a mistake left without a value has none after it either.
     let is_lost = c.telling and c.row((c.locals.get(k) else Checking.Local()).type).is.form == .special
     if not is_lost and writes(&c, k, first, end, hole) { c.kept.push(&c.merged, k) }
   }
-  return Pir.Span(at = from, count = sat(c.merged.count - from))
+  return Spans.since(at = from, end = c.merged.count)
 }
 
 // The same for what stands from [first] on to the end of the block [node]. Behind its last line a test is left.
-positional fn left_to(c: &Checking.Checking, node: u32, first: u32, hole: u32) -> Pir.Span {
+positional fn left_to(c: &Checking.Checking, node: u32, first: u32, hole: u32) -> Spans.Span {
   let end = c.tree.node(node).next
   if node != c.test.block { return written(&c, first, end, hole) }
   let from = c.merged.count
   for k in 0..c.locals.count {
     if (c.leaves and k == c.left) or is_result(&c, k) or writes(&c, k, first, end, hole) { c.kept.push(&c.merged, k) }
   }
-  return Pir.Span(at = from, count = sat(c.merged.count - from))
+  return Spans.since(at = from, end = c.merged.count)
 }
 
 positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, hole: u32) -> bool {
@@ -315,7 +316,7 @@ positional fn save(c: &Checking.Checking, was: u32) -> Way {
 }
 
 // Goes back to where [way] began.
-positional fn finish(c: &Checking.Checking, way: Way, merged: Pir.Span) -> Went {
+positional fn finish(c: &Checking.Checking, way: Way, merged: Spans.Span) -> Went {
   let from = c.ended.count
   let told = Stated.told(&c)
   for k in 0..merged.count {
@@ -405,7 +406,7 @@ positional fn ended(c: &Checking.Checking, went: Went, nth: u32) -> Checking.End
 
 // Ends the region of [went] with a step like [row], which reads what the merged locals stood for there and [last], if
 // that is a value.
-positional fn end(c: &Checking.Checking, went: Went, merged: Pir.Span, row: Pir.Step, last: u32) {
+positional fn end(c: &Checking.Checking, went: Went, merged: Spans.Span, row: Pir.Step, last: u32) {
   let from = c.args.count
   for k in 0..merged.count { c.kept.push(&c.args, ended(&c, went, k).value) }
   if last != nowhere { c.kept.push(&c.args, last) }
@@ -414,7 +415,7 @@ positional fn end(c: &Checking.Checking, went: Went, merged: Pir.Span, row: Pir.
 }
 
 // Puts the ways [yes] and [no] behind the condition [ask] into one branch, for whose results the merged locals stand.
-positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Went, no: Went, answers: Pir.Answers) {
+positional fn gather(c: &Checking.Checking, ask: u32, merged: Spans.Span, yes: Went, no: Went, answers: Pir.Answers) {
   if not c.goes_on() { return }
   let nothing = merged.count == 0 and c.draft.is_idle(no.region)
   end(&c, yes, merged, Pir.Step(op = .yield), nowhere)
@@ -452,7 +453,7 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
 
 // [merged] without `left` and the results if they are on both ways what they were before, since what would leave had
 // nothing to do.
-positional fn without_idle(c: &Checking.Checking, merged: Pir.Span, yes: Went, no: Went) -> Pir.Span {
+positional fn without_idle(c: &Checking.Checking, merged: Spans.Span, yes: Went, no: Went) -> Spans.Span {
   var count: u32 = 0
   for k in 0..merged.count {
     let at = c.merged.get(merged.at + k) else { break }
@@ -467,11 +468,11 @@ positional fn without_idle(c: &Checking.Checking, merged: Pir.Span, yes: Went, n
     let _ = c.ended.set(index = wrap(no.ended + count), item = b)
     wrap(count += 1)
   }
-  return Pir.Span(at = merged.at, count = count)
+  return Spans.Span(at = merged.at, count = count)
 }
 
 // The same, and what is known where the two ways meet.
-positional fn meet(c: &Checking.Checking, ask: u32, all: Pir.Span, yes: Went, no: Went, answers: Pir.Answers) {
+positional fn meet(c: &Checking.Checking, ask: u32, all: Spans.Span, yes: Went, no: Went, answers: Pir.Answers) {
   if not c.goes_on() { return }
   let merged = without_idle(&c, all, yes, no)
   let known = c.saved.count
@@ -510,15 +511,15 @@ positional fn meet(c: &Checking.Checking, ask: u32, all: Pir.Span, yes: Went, no
 }
 
 // What the merged local at [nth] stands for.
-positional fn current(c: &Checking.Checking, merged: Pir.Span, nth: u32) -> u32 {
+positional fn current(c: &Checking.Checking, merged: Spans.Span, nth: u32) -> u32 {
   return (c.locals.get(c.merged.get(merged.at + nth) else nowhere) else Checking.Local()).value
 }
 
 // What stands behind something that may leave the block runs only if it did not. [enter] begins that, and [leave_it]
 // ends it.
-positional struct Guard { here: u32 merged: Pir.Span way: Way }
+positional struct Guard { here: u32 merged: Spans.Span way: Way }
 
-positional fn enter(c: &Checking.Checking, merged: Pir.Span) -> Guard {
+positional fn enter(c: &Checking.Checking, merged: Spans.Span) -> Guard {
   let left = (c.locals.get(c.left) else Checking.Local()).value
   let zero = c.draft.constant(.u32, 0, c.labels.c)
   let here = test(&c, .equal, left, zero, if c.explaining then c.name("'here") else c.labels.here)
@@ -573,7 +574,7 @@ positional fn relate(c: &Checking.Checking, value: u32, before: u32, yes: Went, 
 }
 
 // Learns how the merged local at [nth] lies to those before it, where the two did on both ways.
-positional fn relate_merged(c: &Checking.Checking, merged: Pir.Span, nth: u32, yes: Went, no: Went) {
+positional fn relate_merged(c: &Checking.Checking, merged: Spans.Span, nth: u32, yes: Went, no: Went) {
   let count = min(nth, most_others)
   let near = stack([Bounds.Range; 2 * most_others])
   for way in 0..2 {
@@ -825,7 +826,7 @@ positional fn is_asked(c: &Checking.Checking, found: Checking.Found) -> bool {
 }
 
 // No locals that ways merge.
-const none: Pir.Span = Pir.Span()
+const none: Spans.Span = Spans.Span()
 
 // Walks through what stands behind the check at [nth] of those of the value of the statement [at], which is all that is
 // behind that in the block [node]. If a check fails, the block of the `else` runs, for each of them again.
@@ -900,7 +901,7 @@ positional fn is_simple(c: &Checking.Checking, node: u32) -> bool {
 }
 
 // Has the locals [to] stand for the numbers that [found] is.
-positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found) {
+positional fn keep_in(c: &Checking.Checking, to: Spans.Span, found: Checking.Found) {
   hand_over(&c)
   let from = Records.values(&c, found, false)
   if not c.goes_on() { return }
@@ -1075,7 +1076,7 @@ positional fn claim(c: &Checking.Checking, node: u32) {
   let ask = asked_line(&c, Expressions.ungrouped(&c, said))
   hand_over(&c)
   if not c.goes_on() { return }
-  let merged = Pir.Span(at = c.merged.count, count = 2)
+  let merged = Spans.Span(at = c.merged.count, count = 2)
   c.kept.push(&c.merged, c.left)
   c.kept.push(&c.merged, c.result)
   let one = begin(&c)
@@ -1257,7 +1258,7 @@ positional fn undecided(c: &Checking.Checking, node: u32, name: u32) {
           else c.draft.code.result(c.draft.typed_after(c.draft.here(), held, least, c.labels.c)),
     )
   }
-  let values = Pir.rows(of = c.args.used(), span = Pir.Span(at = from, count = all.count)) else []
+  let values = Spans.of(span = Spans.Span(at = from, count = all.count), items = c.args.used()) else []
   if c.goes_on() { c.mean(name, .local, Locals.declare(&c, name, type, values, true)) }
   c.args.truncate(from)
 }
@@ -1714,7 +1715,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     }
   }
   own.found = found
-  own.checks = Pir.Span(at = from, count = sat(c.checks.count - from))
+  own.checks = Spans.since(at = from, end = c.checks.count)
   var at = c.checks.count
   while at > from bound nowhere {
     at -= 1
@@ -1776,7 +1777,7 @@ positional fn value_asked(c: &Checking.Checking, asked: u32) -> Checking.Found {
 positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   let values = Records.values(&c, found, false)
   for nth in 0..values.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
-  let all = Pir.rows(of = c.args.used(), span = values) else []
+  let all = values.of(c.args.used()) else []
   let own = Records.given(&c, Checking.Said(type = found.type, kind = found.kind), all, c.draft.here())
   c.args.truncate(values.at)
   return own
@@ -1873,7 +1874,7 @@ positional fn nested_find(
   let is_last = sat(end - from) <= 1
   let ask = if is_last then Matches.is_one(&c, one, own.number)
       else Numbers.compared(&c, .less, one, c.number(one.kind, own.number, c.draft.here()), 0)
-  let merged = Pir.Span(at = c.merged.count, count = 1)
+  let merged = Spans.Span(at = c.merged.count, count = 1)
   c.kept.push(&c.merged, to)
   let first = begin(&c)
   if is_last { set(&c, to, c.draft.constant(.u32, own.arm, c.labels.c)) } else { find(&c, goals, from, half, one, to) }
@@ -2337,7 +2338,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   if exit != nowhere { TellTypes.block_exit(&c, exit) }
   let at = Handed.begin(&c, nth)
   let first = c.block_values.count
-  let merged = Pir.Span(at = c.merged.count, count = give.changed.count)
+  let merged = Spans.Span(at = c.merged.count, count = give.changed.count)
   for k in 0..give.changed.count { c.kept.push(&c.merged, c.touched.get(give.changed.at + k) else nowhere) }
   let outer = Around(
     gives = c.gives,
@@ -2370,7 +2371,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   fresh(&c, merged)
   c.kept.push_all(&c.block_values, Checking.args_of(&c, args, c.args.count))
   c.args.truncate(args)
-  let takes = Pir.Span(at = first, count = sat(c.block_values.count - first))
+  let takes = Spans.since(at = first, end = c.block_values.count)
   if gives.type != 0 { Handed.ends(&c, body) }
   nested_block(&c, body) else { c.stop(.deep_statements, body) }
   let answers = Records.leaves(&c, gives.type).count
@@ -2434,7 +2435,7 @@ positional fn take_given(c: &Checking.Checking, give: Checking.Give) {
     let name = c.name(c.word(node, wrap(u32(2 * k + 1))))
     let type = Records.said(&c, parts[k].type)
     let all = Records.fresh(&c, type, name, false)
-    let values = Pir.rows(of = c.args.used(), span = all) else []
+    let values = all.of(c.args.used()) else []
     c.kept.push_all(&c.block_values, values)
     if type.kind.is_integer() and all.count == 1 {
       Repeats.enter(&c, values[0] else nowhere, 0)
@@ -2472,7 +2473,7 @@ export positional fn script(c: &Checking.Checking, node: u32) {
   let there = script_of(&c)
   let place = Operators.held(&c, Scripts.stands(&c, there))
   let block = c.child(node, .Block)
-  let nothing = Pir.Span(at = c.merged.count)
+  let nothing = Spans.Span(at = c.merged.count)
   let meanings = c.meanings.count
   for nth in Scripts.begins..Scripts.first_wait + min(own.waits.count, 256 - Scripts.first_wait) {
     let stand = if nth == Scripts.begins then Checking.Stand()
@@ -2531,7 +2532,7 @@ positional fn begun(c: &Checking.Checking, own: Checking.Script, block: u32) {
 positional fn over(c: &Checking.Checking, own: Checking.Script) {
   if not c.goes_on() or c.dead { return }
   if own.gives.type != 0 { TellResults.result(&c, own.node) }
-  let guard = enter(&c, Pir.Span(at = c.merged.count))
+  let guard = enter(&c, Spans.Span(at = c.merged.count))
   rest(&c)
   leave_it(&c, guard)
 }
@@ -2658,7 +2659,7 @@ positional fn wake(c: &Checking.Checking, node: u32) {
     return
   }
   let is_over = Operators.held(&c, is_past(&c, named(&c, end.at)))
-  let merged = Pir.Span(at = c.merged.count, count = 1)
+  let merged = Spans.Span(at = c.merged.count, count = 1)
   c.kept.push(&c.merged, c.left)
   let one = begin(&c)
   pass(&c, node)
@@ -2680,7 +2681,7 @@ positional fn pass(c: &Checking.Checking, node: u32) {
   let ask = Operators.held(&c, Expressions.condition(&c, c.first(node)))
   hand_over(&c)
   if not c.goes_on() { return }
-  let merged = Pir.Span(at = c.merged.count, count = 1)
+  let merged = Spans.Span(at = c.merged.count, count = 1)
   c.kept.push(&c.merged, c.left)
   let one = begin(&c)
   Expressions.learn(&c, ask, true)
@@ -2801,7 +2802,7 @@ positional fn stand(
   }
   let due = Operators.held(&c, when)
   let is_marked = Operators.held(&c, Scripts.is_marked(&c, there))
-  let nothing = Pir.Span(at = c.merged.count)
+  let nothing = Spans.Span(at = c.merged.count)
   let way = begin(&c)
   Scripts.goes(&c, there, due, nth, held, answer)
   let yes = finish(&c, way, nothing)
@@ -3173,12 +3174,12 @@ export positional fn go_on(c: &Checking.Checking) {
     }
     let state = Expressions.played(&c)
     let is_due = Operators.held(&c, Scripts.is_due(&c, Places.member(&c, state, c.names.text(script.name))))
-    let nothing = Pir.Span(at = c.merged.count)
+    let nothing = Spans.Span(at = c.merged.count)
     let way = begin(&c)
     let from = c.args.count
     c.kept.push(&c.args, state.value)
     c.kept.push(&c.args, c.world)
-    let _ = Handed.call(&c, script.function, from, 0, nowhere, Pir.Span(), script.node)
+    let _ = Handed.call(&c, script.function, from, 0, nowhere, Spans.Span(), script.node)
     Places.forget_all(&c)
     if not c.goes_on() { return }
     let yes = finish(&c, way, nothing)
@@ -3229,7 +3230,7 @@ positional fn visit(c: &Checking.Checking, l: &Turns.Loop, counter: u32) {
       if leaves or writes(&c, k, l.body, c.tree.node(l.body).next, nowhere) { c.kept.push(&c.merged, k) }
     }
     c.kept.push(&c.merged, own.left)
-    let guard = enter(&c, Pir.Span(at = rest, count = sat(c.merged.count - rest)))
+    let guard = enter(&c, Spans.since(at = rest, end = c.merged.count))
     visit_one(&c, &l, counter)
     leave_it(&c, guard)
   } else {
@@ -3268,7 +3269,7 @@ positional fn meet_one(c: &Checking.Checking, l: &Turns.Loop, name: Checking.Fou
 
 // Leaves the turn by [how] where [ask] is as [yes] says.
 positional fn leave_where(c: &Checking.Checking, ask: u32, yes: bool, how: i256) {
-  let merged = Pir.Span(at = c.merged.count, count = 1)
+  let merged = Spans.Span(at = c.merged.count, count = 1)
   c.kept.push(&c.merged, c.left)
   let one = begin(&c)
   if yes { flag(&c, how) }
@@ -3709,7 +3710,7 @@ positional fn only_returns(c: &Checking.Checking) {
 
 // Has the merged locals stand for new values, of which only is known what holds for all that they are ever given, and
 // puts those into [Checking.Checking.args].
-positional fn fresh(c: &Checking.Checking, merged: Pir.Span) {
+positional fn fresh(c: &Checking.Checking, merged: Spans.Span) {
   for k in 0..merged.count {
     let at = c.merged.get(merged.at + k) else { return }
     let local = c.locals.get(at) else { return }
@@ -3861,7 +3862,7 @@ positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop, reaches: bool) 
   let turns = (c.locals.get(l.count) else Checking.Local()).value
   let most = c.draft.constant(.u32, if l.asks == nowhere then l.limit - 1 else l.limit, c.labels.c)
   let ask = test(&c, .equal, turns, most, c.labels.t)
-  let merged = Pir.Span(at = c.merged.count, count = if l.over == nowhere then 0 else 2)
+  let merged = Spans.Span(at = c.merged.count, count = if l.over == nowhere then 0 else 2)
   let next = Pir.Step(op = .add, mode = .wrap)
   let one = begin(&c)
   if l.over == nowhere {
@@ -3887,7 +3888,7 @@ positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop, reaches: bool) 
   }
   let rest = written(&c, l.body, c.tree.node(l.body).next, nowhere)
   c.kept.push(&c.merged, l.count)
-  let guard = enter(&c, Pir.Span(at = rest.at, count = sat(rest.count + 1)))
+  let guard = enter(&c, Spans.Span(at = rest.at, count = sat(rest.count + 1)))
   if reaches { Turns.reach(&c, &l, l.limit - 1) }
   let single = c.draft.constant(.u32, 1, c.labels.c)
   set(&c, l.count, c.draft.put(next, [turns, single], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t))
@@ -3959,7 +3960,7 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
   }
   if not c.goes_on() { return }
   drop_idle(&c, &l, went)
-  let params = Pir.Span(at = l.params, count = sat(c.args.count - l.params))
+  let params = Spans.since(at = l.params, end = c.args.count)
   // Behind the body it is asked whether there is another turn, but not of who left the loop.
   let was = c.draft.shut(went.region)
   for k in 0..l.merged.count { set(&c, c.merged.get(l.merged.at + k) else nowhere, ended(&c, went, k).value) }
@@ -3980,7 +3981,7 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
         let at = c.merged.get(l.merged.at + k) else 0
         if at != c.left { c.kept.push(&c.merged, at) }
       }
-      let all = Pir.Span(at = merged, count = sat(c.merged.count - merged))
+      let all = Spans.since(at = merged, end = c.merged.count)
       let one = begin(&c)
       again(&c, &l, counter, more)
       let yes = finish(&c, one, all)

@@ -13,6 +13,7 @@
 module Places
 import Bounds
 import Checking
+import Integers
 import Kinds
 import Lanes
 import Learned
@@ -20,6 +21,7 @@ import Opens
 import Operators
 import Pir
 import Records
+import Spans
 import Sums
 import Types
 import Views
@@ -168,7 +170,7 @@ positional fn moved(c: &Checking.Checking, was: Learned.Spot, bytes: i256, by: u
   var own = was
   own.past = sat(was.past + bytes)
   let count = sat(c.learned.strides.count - by)
-  if count > 0 { own.by = Pir.Span(at = by, count = count) }
+  if count > 0 { own.by = Spans.Span(at = by, count = count) }
   return c.learned.new_spot(&c.draft, own)
 }
 
@@ -300,8 +302,7 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
 
 /// The first byte from [at] on where a value of [type] can lie.
 export positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
-  let align: u32 in 1..=16 = clamp(c.row(type).align, 1, 16)
-  return sat(sat(at + (align - 1)) / align * align)
+  return Integers.align_up(x = at, to = clamp(c.row(type).align, 1, 16)) else greatest(u32)
 }
 
 // Where the place [at] lies, and further by what the structs around it say.
@@ -310,7 +311,10 @@ positional fn way(c: &Checking.Checking, at: Checking.Found) -> Checking.Way {
   let from = rows.count
   if at.over.shape != 0 { c.kept.push(&rows, at.over) }
   c.kept.push_all(&rows, c.path.used())
-  return Checking.Way(offset = at.offset, past = Pir.Span(at = sat(from - c.distances), count = sat(rows.count - from)))
+  return Checking.Way(
+    offset = at.offset,
+    past = Spans.Span(at = sat(from - c.distances), count = sat(rows.count - from)),
+  )
 }
 
 // Puts where each number of the place [at] lies behind [Checking.Checking.ways], where something in it is open.

@@ -21,6 +21,7 @@ import Lists
 import Loops
 import Pir
 import Ranges
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 // Up to as many turns a condition on the number of a turn is worked out at each.
@@ -81,7 +82,7 @@ positional fn has(b: &Block, value: u32, place: Place) -> u32 {
 
 positional fn note(c: &Edited.Code, b: &Block, value: u32, place: Place, is: u32) -> u32 {
   let at: u32 = wrap(value * most_places + u8(place))
-  while b.has.count <= at and not c.room.full bound nowhere { c.room.push(&b.has, 0) }
+  while b.has.count <= at and not c.room.short bound nowhere { c.room.push(&b.has, 0) }
   let _ = b.has.set(index = at, item = wrap(is + 1))
   c.room.push(&b.noted, at)
   return is
@@ -926,7 +927,7 @@ positional fn marked(
   let set = turned(&c, &b, to, put(&c, &b, Pir.Step(op = .lanes_bits), [these], Pir.single(kind = .u32)), type)
   var first = turned(&c, &b, to, b.index, type)
   if plus != 0 { first = two(&c, &b, .add, first, number(&c, &b, type, u128(plus))) }
-  let ends = Pir.Span(at = c.numbers.count, count = 2)
+  let ends = Spans.Span(at = c.numbers.count, count = 2)
   c.room.push(&c.numbers, 0)
   c.room.push(&c.numbers, bits - 1)
   return two(&c, &b, .shift_left, set, put(&c, &b, Pir.Step(op = .prove, extra = ends), [first], type))
@@ -1714,7 +1715,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     yields(&c, &b, starts.used())
   }
   join(&c, &b, main, front)
-  if b.unfit or c.room.full { return false }
+  if b.unfit or c.room.short { return false }
 
   // The loop goes on.
   c.splice(front, at)

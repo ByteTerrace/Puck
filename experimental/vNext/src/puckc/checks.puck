@@ -97,7 +97,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
       let from = s.sources.get(k) else { break }
       // A case says what is wrong with it, and keeps that.
       if not from.named or Cases.speaks(from.text) { continue }
-      let now = m.copied(Messages.applied(&m, &s, k, false))
+      let now = m.room.copy(Messages.applied(&m, &s, k, false))
       if now == from.text { continue }
       let path = m.whole(from.path)
       if not m.write(path, now, false) {

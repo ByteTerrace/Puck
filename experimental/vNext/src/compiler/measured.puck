@@ -17,6 +17,7 @@ import Merged
 import Pir
 import Priced
 import Sessions
+import Supplies
 import Symbols
 import Texts
 
@@ -80,7 +81,7 @@ export positional fn home_of(name: [u8], own: [u8]) -> [u8] {
 }
 
 /// `Module.function` for the function [name] in the code of the module [own].
-export positional fn full(r: &Edited.Room, name: [u8], own: [u8]) -> [u8] {
+export positional fn full(r: &Supplies.Supply, name: [u8], own: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   if home_of(name, "") == "" {
     r.push_all(&all, own)
@@ -135,7 +136,13 @@ positional fn origin_of(g: &Merged.Merge, m: &Pir.Module, mark: u32) -> Merged.O
 }
 
 // Puts [what] behind [to], with the place of the statement that [from] is of.
-positional fn put_spot(r: &Edited.Room, s: &Sessions.Session, from: Merged.Origin, what: [u8], to: &Lists.List(Spot)) {
+positional fn put_spot(
+  r: &Supplies.Supply,
+  s: &Sessions.Session,
+  from: Merged.Origin,
+  what: [u8],
+  to: &Lists.List(Spot),
+) {
   var spot = Spot(what = what)
   if from.mark != 0 {
     if let part = s.parts.get(from.module) {
@@ -151,7 +158,7 @@ positional fn put_spot(r: &Edited.Room, s: &Sessions.Session, from: Merged.Origi
 }
 
 positional fn put_check(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   s: &Sessions.Session,
   from: Merged.Origin,
   step: Pir.Step,
@@ -185,7 +192,7 @@ positional fn fold_type(h: u64, type: Pir.Type) -> u64 {
 
 // Reads what the passes left of the function: its operations, their hashes and its checks.
 positional fn read_steps(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   s: &Sessions.Session,
   g: &Merged.Merge,
   m: &Pir.Module,
@@ -211,7 +218,7 @@ positional fn read_steps(
       wrap(next += 1)
       numbers[at] = next else { continue }
     }
-    for v in Pir.each(w.operands.used(), step.operands) {
+    for v in step.operands.each(w.operands.used()) {
       if (numbers[v] else 1) == 0 {
         wrap(next += 1)
         numbers[v] = next else { continue }
@@ -224,7 +231,7 @@ positional fn read_steps(
     code = Hashes.fold_word(code, h, 0)
     code = Hashes.fold_word(code, wrap(u64(step.number)), 0)
     if step.op == .constant {
-      for n in Pir.each(b.linker.bench.code.numbers.used(), step.extra) {
+      for n in step.extra.each(b.linker.bench.code.numbers.used()) {
         code = Hashes.fold_word(code, wrap(u64(n)), 0)
         code = Hashes.fold_word(code, u64(n >> 64), 0)
       }
@@ -237,7 +244,7 @@ positional fn read_steps(
 /// Reads what the function at [place] of [Priced.Bench.linked] is like, which was made of [m], and [m] of [g]. [own] is
 /// the module whose image it is.
 export positional fn measure(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   s: &Sessions.Session,
   g: &Merged.Merge,
   m: &Pir.Module,

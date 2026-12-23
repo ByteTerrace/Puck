@@ -23,6 +23,7 @@ import Pir
 import TellResults
 import Places
 import Records
+import Spans
 import Sums
 import TellRanges
 import TellTypes
@@ -34,15 +35,15 @@ export const result: u32 = nowhere - 1
 /// Whose numbers the names of a claim are: those of a call, whose arguments stand in [Checking.Checking.args] from
 /// [from] on, or of the function that is checked itself, for [Pir.nowhere].
 export struct Of {
-  claims: Pir.Span
-  params: Pir.Span
+  claims: Spans.Span
+  params: Spans.Span
   from: u32 = nowhere
   end: u32 = nowhere     /// Where they end.
 }
 
 /// The claims of a function.
-export positional fn of(c: &Checking.Checking, all: Pir.Span) -> [Checking.Claim] {
-  return Pir.rows(of = c.claims.used(), span = all) else []
+export positional fn of(c: &Checking.Checking, all: Spans.Span) -> [Checking.Claim] {
+  return all.of(c.claims.used()) else []
 }
 
 /// Whether [one] says something of the result, whose name stands first.
@@ -314,7 +315,7 @@ positional fn fill(
 
 /// What the function that says [all] asks of the parameters [drawn], a bit for each, as a function asks it that has
 /// only those. What it asks of others beside them its own call proves.
-export positional fn asked_of(c: &Checking.Checking, all: Pir.Span, drawn: u64) -> Pir.Span {
+export positional fn asked_of(c: &Checking.Checking, all: Spans.Span, drawn: u64) -> Spans.Span {
   let from = c.claims.count
   for nth in 0..all.count {
     let one = c.claims.get(all.at + nth) else { break }
@@ -327,7 +328,7 @@ export positional fn asked_of(c: &Checking.Checking, all: Pir.Span, drawn: u64) 
     }
     if is_all { c.kept.push(&c.claims, own) }
   }
-  return Pir.Span(at = from, count = sat(c.claims.count - from))
+  return Spans.since(at = from, end = c.claims.count)
 }
 
 positional fn is_drawn(name: Checking.Claimed, drawn: u64) -> bool {
@@ -372,7 +373,7 @@ export positional fn begin(c: &Checking.Checking) {
 }
 
 /// Has the code know that its locals which are named as [params] are as [claims] say. [node] says it.
-export positional fn take(c: &Checking.Checking, claims: Pir.Span, params: Pir.Span, node: u32) {
+export positional fn take(c: &Checking.Checking, claims: Spans.Span, params: Spans.Span, node: u32) {
   for one in of(&c, claims) {
     if promises(one) { continue }
     let all = Of(claims = claims, params = params)
@@ -389,7 +390,7 @@ export positional fn take(c: &Checking.Checking, claims: Pir.Span, params: Pir.S
 
 /// Asks where the program runs whether the locals that are named as [params] are as [claims] say, and returns the
 /// answer, or [Pir.nowhere] if their types prove it. [node] says it.
-export positional fn asked(c: &Checking.Checking, claims: Pir.Span, params: Pir.Span, node: u32) -> u32 {
+export positional fn asked(c: &Checking.Checking, claims: Spans.Span, params: Spans.Span, node: u32) -> u32 {
   let all = Of(claims = claims, params = params)
   var answer = Checking.Found()
   for one in of(&c, claims) {

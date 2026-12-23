@@ -9,9 +9,12 @@
 ///
 /// [keep] then leaves only what some functions reach.
 module Merged
+import Arenas
 import Edited
 import Lists
 import Pir
+import Spans
+import Supplies
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -25,7 +28,8 @@ export struct Origin { module: u32 = 0 mark: u32 = 0 }
 
 /// Modules that are being put together.
 export struct Merge {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   to: Pir.Module
   main: u32                     /// The name of the first module, in the symbols of [to].
   linked: Lists.List(u32)       /// The names of the others.
@@ -42,8 +46,8 @@ struct Names { calls: &[u32] tables: &[u32] shapes: &[u32] }
 /// Has [g] hold nothing, as it did when its room was opened.
 export positional fn clear(g: &Merge) {
   let empty = stack(Pir.Module)
-  g.room.arena.reset(0)
-  g.room.full = false
+  g.arena.reset(0)
+  g.room.open(&g.arena.source)
   g.to = empty
   Edited.empty(&g.linked, false)
   Edited.empty(&g.origins, false)
@@ -67,9 +71,9 @@ positional fn symbol(g: &Merge, name: [u8]) -> u32 {
 }
 
 /// The number of the symbol [name] in [m], or 0 where [room] has no more memory for it.
-export positional fn symbol_in(room: &Edited.Room, m: &Pir.Module, name: [u8]) -> u32 {
-  if let number = Pir.symbol(of = &m, name = name, from = &room.arena.source) { return number }
-  room.full = true
+export positional fn symbol_in(room: &Supplies.Supply, m: &Pir.Module, name: [u8]) -> u32 {
+  if let number = Pir.symbol(of = &m, name = name, from = &room.from) { return number }
+  room.mark_short()
   return 0
 }
 
@@ -153,8 +157,8 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
     if any(for other in g.to.tables.used() { other.name == name }) { continue }
     var made = one
     made.name = name
-    let bytes = Pir.Span(at = one.at, count = sat(one.count * one.type.kind.bytes()))
-    made.at = g.room.put_all(&g.to.data, Pir.each(m.data.used(), bytes)).at
+    let bytes = Spans.Span(at = one.at, count = sat(one.count * one.type.kind.bytes()))
+    made.at = g.room.put_all(&g.to.data, bytes.each(m.data.used())).at
     g.room.push(&g.to.tables, made)
   }
   if first and g.stages { g.pushes(&m) }
@@ -173,7 +177,7 @@ positional fn pushes(g: &Merge, m: &Pir.Module) {
     var made = one
     made.name = g.symbol(Pir.text(of = &m, symbol = one.name))
     made.members.at = g.to.members.count
-    for each in Pir.each(m.members.used(), one.members) {
+    for each in one.members.each(m.members.used()) {
       var member = each
       member.name = g.symbol(Pir.text(of = &m, symbol = each.name))
       g.room.push(&g.to.members, member)
@@ -182,8 +186,8 @@ positional fn pushes(g: &Merge, m: &Pir.Module) {
   }
 }
 
-positional fn types(g: &Merge, m: &Pir.Module, span: Pir.Span) -> Pir.Span {
-  return g.room.put_all(&g.to.types, Pir.each(m.types.used(), span))
+positional fn types(g: &Merge, m: &Pir.Module, span: Spans.Span) -> Spans.Span {
+  return g.room.put_all(&g.to.types, span.each(m.types.used()))
 }
 
 // The parts of a shape stand before it.
@@ -191,11 +195,11 @@ positional fn shape(g: &Merge, m: &Pir.Module, n: &Names, like: Pir.Shape) -> u3
   var made = like
   made.each = n.shapes[like.each] else 0
   Edited.empty(&g.parts, true)
-  for part in Pir.each(m.parts.used(), like.parts) {
+  for part in like.parts.each(m.parts.used()) {
     g.room.push(&g.parts, n.shapes[part] else 0)
   }
-  let number = Pir.shape(of = &g.to, like = made, parts = g.parts.used(), from = &g.room.arena.source) else {
-    g.room.full = true
+  let number = Pir.shape(of = &g.to, like = made, parts = g.parts.used(), from = &g.room.from) else {
+    g.room.mark_short()
     return 0
   }
   return number
@@ -228,11 +232,11 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
     g.room.push(&g.to.params, param)
   }
   made.params.count = f.params.count
-  for one in Pir.each(m.outcomes.used(), f.gives) {
+  for one in f.gives.each(m.outcomes.used()) {
     g.room.push(&g.to.outcomes, Pir.Outcome(type = one.type, binding = g.binding(&m, one.binding)))
   }
   made.gives.count = f.gives.count
-  for one in Pir.each(m.openings.used(), f.takes) {
+  for one in f.takes.each(m.openings.used()) {
     let name = g.own(&m, one.name, first)
     let opening = Pir.Opening(
       name = name,
@@ -286,7 +290,7 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
 /// Puts the symbols that [step] of [body] names behind [to]: what it calls and hands over, and the table, the cell or
 /// the function whose address it takes.
 export positional fn put_named(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   m: &Pir.Module,
   body: &Pir.Body,
   step: Pir.Step,
@@ -296,7 +300,7 @@ export positional fn put_named(
     room.push(&to, step.symbol)
   }
   if step.op == .call {
-    for one in Pir.each(body.fillers, step.extra) {
+    for one in step.extra.each(body.fillers) {
       if one.symbol != 0 { room.push(&to, one.symbol) }
     }
   }
@@ -307,7 +311,7 @@ export positional fn put_named(
 }
 
 /// The function [name] of `Hashes`, by its bare name where [m] is that module.
-export positional fn hashes(room: &Edited.Room, m: &Pir.Module, name: [u8]) -> u32 {
+export positional fn hashes(room: &Supplies.Supply, m: &Pir.Module, name: [u8]) -> u32 {
   if let there = Pir.find(of = &m, name = name) { return there }
   let bare = name[7..] else name
   if Pir.text(of = &m, symbol = m.name) == "Hashes" { return symbol_in(&room, &m, bare) }
@@ -315,7 +319,7 @@ export positional fn hashes(room: &Edited.Room, m: &Pir.Module, name: [u8]) -> u
 }
 
 /// The place of each function in [m] by its symbol, counted from 1. A symbol that names none has 0.
-export positional fn by_symbol(room: &Edited.Room, m: &Pir.Module) -> &[u32] {
+export positional fn by_symbol(room: &Supplies.Supply, m: &Pir.Module) -> &[u32] {
   let rows: &[u32] = room.zeros(m.symbols.count)
   for k in 0..m.functions.count {
     let one = m.functions.used()[k] else { break }
@@ -326,7 +330,7 @@ export positional fn by_symbol(room: &Edited.Room, m: &Pir.Module) -> &[u32] {
 
 /// Leaves only the functions of [m] that [roots] reach, with the tables, cells and externals that these name. If
 /// [nearest] says so they stand in the order in which a search in breadth finds them, and otherwise in their own.
-export positional fn keep(room: &Edited.Room, m: &Pir.Module, roots: [u32], nearest: bool) {
+export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, roots: [u32], nearest: bool) {
   let rows = by_symbol(&room, &m)
   // A hash may name symbols that are not there yet.
   let places: &[u32] = room.zeros(u64(m.symbols.count) + 2)
@@ -379,7 +383,7 @@ export positional fn keep(room: &Edited.Room, m: &Pir.Module, roots: [u32], near
     for one in m.cells.used() { if (places[one] else 0) != 0 { room.push(&cells, one) } }
     for one in m.externals.used() { if (places[one.name] else 0) != 0 { room.push(&externals, one) } }
   }
-  if room.full { return }
+  if room.short { return }
   m.functions = functions
   m.tables = tables
   m.cells = cells

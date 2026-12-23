@@ -15,6 +15,7 @@ import Payloads
 import Pir
 import Populated
 import Records
+import Spans
 import TellDeclared
 import Types
 import Views
@@ -98,7 +99,7 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
   }
   let many = c.severals.get(what.at) else { return }
   var made = Checking.Several(name = own.name, node = node, type = many.type, lanes = many.lanes)
-  made.versions = Pir.Span(at = c.versions.count)
+  made.versions = Spans.Span(at = c.versions.count)
   for k in 0..many.versions.count {
     var one = c.versions.get(many.versions.at + k) else { break }
     if one.why != .none or one.kind == .float32 { continue }

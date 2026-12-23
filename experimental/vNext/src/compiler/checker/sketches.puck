@@ -23,7 +23,7 @@ export positional fn write(c: &Checking.Checking) -> [u8] {
   let image = Defaults.image(&c)
   if not c.goes_on() { return "" }
   let d = stack(Drafts.Draft)
-  d.begin(&c.kept.arena.source)
+  d.begin(&c.kept.from)
   let starts: &[[u8]] = c.kept.zeros(length(types))
   for k in 0..length(starts) {
     let is = c.row(rows.get(k) else 0).is
@@ -40,7 +40,7 @@ positional fn described(c: &Checking.Checking, d: &Drafts.Draft, image: [u8]) ->
   if not d.is_whole() { c.stop(.states_of_other_types, 0) }
   if not c.goes_on() { return "" }
   let made = stack(LayoutWriter.Written)
-  LayoutWriter.state(&made, d.count, d.pen.text.used(), image, &c.kept.arena.source)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), image, &c.kept.from)
   if made.fault == .room { c.no_room() } else if made.fault != .none { c.stop(.states_of_other_types, 0) }
   return made.text
 }
@@ -75,7 +75,7 @@ export positional fn work_out(c: &Checking.Checking, at: u32) {
     return
   }
   let d = stack(Drafts.Draft)
-  d.begin(&c.kept.arena.source)
+  d.begin(&c.kept.from)
   let whole = d.type(types, last)
   if whole.kind != Drafts.record_kind {
     let members: &[Drafts.Member] = c.kept.zeros(1)

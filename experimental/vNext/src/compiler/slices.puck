@@ -6,6 +6,7 @@
 /// The code comes from the checker with marks for this ([Checker.Asked.explained]): a `select` labelled `'why'name` for
 /// what is assigned or returned, `'for'name` for a counter, and `'until` and `'here` for the tests of scripts.
 module Slices
+import Arenas
 import Edited
 import Grammar
 import Interfaces
@@ -18,6 +19,8 @@ import Measures
 import Memory
 import Merged
 import Pir
+import Spans
+import Supplies
 import Texts
 import Views
 
@@ -75,8 +78,8 @@ export struct Site { unit: u32 line: u32 function: [u8] op: Pir.Op }
 /// Why something has the value that it has. The cause 0 is none.
 export struct Cause {
   text: [u8]
-  parents: Pir.Span    /// in [Slice.links]
-  parts: Pir.Span      /// for a vector the causes of its lanes, or nothing
+  parents: Spans.Span    /// in [Slice.links]
+  parts: Spans.Span      /// for a vector the causes of its lanes, or nothing
   tick: u64            /// the earlier tick that wrote what this read at the byte [at] of the arena, or 0
   at: u32
   series: u32          /// the series of writes to which this belongs, or 0
@@ -104,7 +107,7 @@ export struct Series { by: u64 count: u64 before: u32 within: u32 last: u32 next
 
 // A loop that runs. [around] is the one around it, and [depth] how many those are.
 export struct Turns {
-  by: u64 frame: u32 around: u32 depth: u32 carried: Pir.Span turn: u64 counter: [u8] counts: u32 start: u32
+  by: u64 frame: u32 around: u32 depth: u32 carried: Spans.Span turn: u64 counter: [u8] counts: u32 start: u32
 }
 
 export struct Frame {
@@ -126,7 +129,8 @@ export struct Test { at: u32 cause: u32 }
 
 /// One tick with the causes of its values. It is large and stays where it is while it is open.
 export struct Slice {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   is_on: bool
   units: &[Unit]
   map: Located.Map
@@ -175,8 +179,8 @@ export positional fn begin(
   tick: u64,
   start: u64,
 ) {
-  s.room.arena.reset(0)
-  s.room.full = false
+  s.arena.reset(0)
+  s.room.open(&s.arena.source)
   s.is_on = true
   s.units = units
   s.map = map
@@ -233,7 +237,7 @@ positional fn cause(s: &Slice, at: u32) -> Cause {
 }
 
 /// The causes behind [span].
-export positional fn linked(s: &Slice, span: Pir.Span) -> [u32] { return Pir.each(s.links.used(), span) }
+export positional fn linked(s: &Slice, span: Spans.Span) -> [u32] { return span.each(s.links.used()) }
 
 /// The series numbered [at].
 export positional fn series_at(s: &Slice, at: u32) -> Series {
@@ -242,7 +246,7 @@ export positional fn series_at(s: &Slice, at: u32) -> Series {
 }
 
 // Puts [all] behind the links, but for those that are none and those that are there already.
-positional fn link(s: &Slice, all: [u32]) -> Pir.Span {
+positional fn link(s: &Slice, all: [u32]) -> Spans.Span {
   let at = s.links.count
   for one in all {
     if one == 0 { continue }
@@ -250,7 +254,7 @@ positional fn link(s: &Slice, all: [u32]) -> Pir.Span {
     if any(for x in there { x == one }) { continue }
     s.room.push(&s.links, one)
   }
-  return Pir.Span(at = at, count = wrap(s.links.count - at))
+  return Spans.since(at = at, end = s.links.count)
 }
 
 positional fn add(s: &Slice, one: Cause) -> u32 {
@@ -324,7 +328,7 @@ export positional fn outside(s: &Slice, text: [u8], is_peer: bool) -> u32 {
 // ---- Where things stand
 
 /// Where the lines of [text] begin.
-export positional fn lines_of(r: &Edited.Room, text: [u8]) -> [u32] {
+export positional fn lines_of(r: &Supplies.Supply, text: [u8]) -> [u32] {
   let all = stack(Lists.List(u32))
   r.push(&all, 0)
   for k in 0..length(text) bound nowhere { if text[k] == '\n' { r.push(&all, wrap(u32(k + 1))) } }
@@ -363,7 +367,7 @@ positional fn name_of(path: [u8]) -> [u8] {
 }
 
 /// A place in a source as it is told: the file, the line, and what stands there.
-export positional fn told(r: &Edited.Room, units: &[Unit], site: &Site) -> [u8] {
+export positional fn told(r: &Supplies.Supply, units: &[Unit], site: &Site) -> [u8] {
   let unit = &units[site.unit] else { return "" }
   return r.joined([name_of(unit.path), ":", r.decimal(site.line), "  ", code_of(&unit, site.line)])
 }
@@ -464,7 +468,7 @@ positional fn learn(s: &Slice, c: &Code, at: u32, to: &Way) {
 
 // The numbers that a value of the type [at] is, in the order in which functions pass them.
 positional fn list_leaves(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   types: [Interfaces.Type],
   at: u32,
   label: [u8],
@@ -523,11 +527,11 @@ positional fn lane_at(c: &Code, value: u32, lane: u32) -> u128 {
 }
 
 positional fn label(c: &Code, value: u32) -> [u8] {
-  return Pir.each(c.run.body.names, (c.run.body.values[value] else Pir.Value()).name)
+  return Spans.each(span = (c.run.body.values[value] else Pir.Value()).name, items = c.run.body.names)
 }
 
 // Numbers of one kind as an author reads it, with the steps behind it that a fixed-point one counts.
-positional fn shown(r: &Edited.Room, type: Pir.Type, lanes: [u128]) -> [u8] {
+positional fn shown(r: &Supplies.Supply, type: Pir.Type, lanes: [u128]) -> [u8] {
   let raw: Kinds.Kind = if type.kind.bytes() == 4 then .i32 else .i64
   let all = stack(Lists.List(u8))
   for turn in 0..2 {
@@ -715,7 +719,9 @@ positional fn set_writer(s: &Slice, at: u64, bytes: u32, to: u32) {
   }
   if at >= buffers_end { return }
   let from: u32 = clamp(sat(at - buffers_at))
-  while s.stacked.count < sat(from + bytes) and to != 0 and not s.room.full bound nowhere { s.room.push(&s.stacked, 0) }
+  while s.stacked.count < sat(from + bytes) and to != 0 and not s.room.short bound nowhere {
+    s.room.push(&s.stacked, 0)
+  }
   for k in 0..bytes { s.stacked.used()[wrap(from + k)] = to else { break } }
 }
 
@@ -931,7 +937,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
 }
 
 positional fn wide_text(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   where_: [u8],
   name: [u8],
   kind: Kinds.Kind,
@@ -977,7 +983,7 @@ export positional fn counted(s: &Slice, series: u32) -> Count? {
 
 // ---- What a function says of its numbers
 
-positional fn leaves_in(r: &Edited.Room, types: [Interfaces.Type], type: u32) -> [Leaf] {
+positional fn leaves_in(r: &Supplies.Supply, types: [Interfaces.Type], type: u32) -> [Leaf] {
   let all = stack(Lists.List(Leaf))
   list_leaves(&r, types, type, "", &all)
   return all.used()
@@ -1087,7 +1093,7 @@ export positional fn run(s: &Slice, c: &Code, area: u32, from: &Memory.Source) -
     c.run.left = 1
     stop = c.run.go(&from)
     if stop == .tired { s.after(&c, step, at) }
-    if s.room.full { return .full }
+    if s.room.short { return .full }
   }
   return stop
 }
@@ -1110,7 +1116,7 @@ positional fn open_frame(s: &Slice, c: &Code, invoked: Site) {
   s.room.push(&s.frames, made)
 }
 
-positional fn params_of(c: &Code, region: u32) -> Pir.Span {
+positional fn params_of(c: &Code, region: u32) -> Spans.Span {
   return (c.run.body.regions[region] else Pir.Region()).params
 }
 

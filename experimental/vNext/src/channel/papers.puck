@@ -140,7 +140,7 @@ positional fn put_signature(m: &Shell.Shell, to: &Lists.List(u8), body: [u8], se
   let signature = stack([u8; P384.signature_bytes])
   if not Keys.sign(secret, body, signature) { return false }
   let p = stack(Pens.Pen)
-  p.write(&m.room.arena.source)
+  p.write(&m.room.from)
   let _ = p.string(scheme)
   let _ = p.long_text(signature)
   m.room.push_all(&to, p.text.used())

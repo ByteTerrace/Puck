@@ -14,6 +14,7 @@ import Opens
 import Pir
 import Places
 import Records
+import Spans
 import TellInvariants
 import TellResults
 import Types
@@ -27,7 +28,7 @@ const name_size: u32 = 24
 const size: u32 = head + Checking.most_claimed * name_size
 
 /// The claims [all] as [Types.Type.facts].
-export positional fn pack(c: &Checking.Checking, all: Pir.Span) -> u32 {
+export positional fn pack(c: &Checking.Checking, all: Spans.Span) -> u32 {
   if all.count == 0 { return 0 }
   let claims = Claims.of(&c, all)
   let bytes: &[u8] = c.kept.zeros(u64(size) * length(claims))
@@ -325,9 +326,10 @@ example {
       Types.Row(is = pair),
       Types.Row(is = Types.Type(form = .array, of = 2, count = 3))
     ]), count = 4)
-  c.kept.arena.over(stack([u8; 4096]))
+  c.kept_arena.over(stack([u8; 4096]))
+  c.kept.open(&c.kept_arena.source)
   var explained = false
-  let fits = c.told.book.supply.run(from = &c.kept.arena.source, work = () {
+  let fits = c.told.book.supply.run(from = &c.kept.from, work = () {
     explained = explain(&c, 0, 3, 0) else false
   })
   fits and explained and c.told.book.mistakes.count == 1

@@ -123,7 +123,7 @@ export positional fn open(c: &Checking.Checking, before: [u8], after: [u8]) -> [
     after = [Derivation.Block(key = "", at = 0, migrates = true, layout = after)],
     cuts = false,
     to = &derived,
-    from = &c.kept.arena.source,
+    from = &c.kept.from,
   )
   if not is_told { c.no_room() }
   let r = stack(Readers.Reader)

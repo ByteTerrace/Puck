@@ -3,17 +3,20 @@
 ///
 ///     Meanings.read(&m, &room, &to)
 ///     let own = to.own[k]                        // The function in row `k`, without what it calls.
-///     let met = Pir.each(to.met.items, to.spans[k])   // The symbols that it names, each once and in their order.
+///     let met = Spans.each(span = to.spans[k], items = to.met.items)   // The symbols that it names, each once and in their order.
 ///
 /// Where a step comes from and what a `workload` measured says nothing here, nor does the text of a stop, which has a
 /// place in the source.
 module Meanings
 import Edited
+import Graphs
 import Hashes
 import Kinds
 import Lists
 import Merged
 import Pir
+import Spans
+import Supplies
 
 const nowhere: u32 = Pir.nowhere
 const seed: u64 = 0x5bd1e9955bd1e995
@@ -21,7 +24,7 @@ const seed: u64 = 0x5bd1e9955bd1e995
 /// What is known of the functions of a module, by their rows.
 export struct Known {
   own: &[u64]
-  spans: &[Pir.Span]
+  spans: &[Spans.Span]
   met: Lists.List(u32)
 }
 
@@ -40,7 +43,7 @@ positional fn of_shape(m: &Pir.Module, shape: u32) -> u64 depth 64 bound 1 << 20
   let one = m.shapes.get(shape) else { return seed }
   var so = with(with(with(of_type(one.type), one.count), one.align), one.parts.count)
   if one.each != 0 { so = with(so, of_shape(&m, one.each) else 0) }
-  for part in Pir.each(m.parts.used(), one.parts) { so = with(so, of_shape(&m, part) else 0) }
+  for part in one.parts.each(m.parts.used()) { so = with(so, of_shape(&m, part) else 0) }
   return so
 }
 
@@ -56,7 +59,7 @@ export positional fn of_thing(m: &Pir.Module, symbol: u32) -> u64? {
   for one in m.pushes.used() {
     if one.name != symbol { continue }
     var so = with(of_text("push"), one.size)
-    for part in Pir.each(m.members.used(), one.members) { so = with(with(so, part.offset), of_type(part.type)) }
+    for part in one.members.each(m.members.used()) { so = with(with(so, part.offset), of_type(part.type)) }
     return so
   }
   return none
@@ -65,7 +68,7 @@ export positional fn of_thing(m: &Pir.Module, symbol: u32) -> u64? {
 struct Reader { place: &[u32] first: u32 }
 
 // The place of [symbol] among those that the function names, which it gets here.
-positional fn meet(r: &Reader, room: &Edited.Room, to: &Known, symbol: u32) -> u64 {
+positional fn meet(r: &Reader, room: &Supplies.Supply, to: &Known, symbol: u32) -> u64 {
   if symbol == 0 { return 0 }
   let there = r.place[symbol] else 0
   // Those of the functions before lie below.
@@ -77,7 +80,7 @@ positional fn meet(r: &Reader, room: &Edited.Room, to: &Known, symbol: u32) -> u
 }
 
 /// Reads the code of all functions of [m] into [to], whose memory is from [room].
-export positional fn read(m: &Pir.Module, room: &Edited.Room, to: &Known) {
+export positional fn read(m: &Pir.Module, room: &Supplies.Supply, to: &Known) {
   let r = stack(Reader)
   // A hash may name symbols that are not there yet.
   r.place = room.zeros(u64(m.symbols.count) + 2)
@@ -91,13 +94,13 @@ export positional fn read(m: &Pir.Module, room: &Edited.Room, to: &Known) {
     if not Pir.show(of = &m, function = f, to = &body) { break }
     let so = of_body(&m, &room, &r, &to, f, &body)
     to.own[k] = so else { break }
-    to.spans[k] = Pir.Span(at = r.first, count = sat(to.met.count - r.first)) else { break }
+    to.spans[k] = Spans.since(at = r.first, end = to.met.count) else { break }
   }
 }
 
 positional fn of_body(
   m: &Pir.Module,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   r: &Reader,
   to: &Known,
   f: Pir.Function,
@@ -111,16 +114,16 @@ positional fn of_body(
     so = with(with(with(so, one.holds), one.times), of_shape(&m, one.behind) else 0)
     so = with(with(so, one.binding.number), of_text(Pir.text(of = &m, symbol = one.binding.name)))
   }
-  for one in Pir.each(m.outcomes.used(), f.gives) {
+  for one in f.gives.each(m.outcomes.used()) {
     so = with(with(so, of_type(one.type)), one.binding.number)
     so = with(so, of_text(Pir.text(of = &m, symbol = one.binding.name)))
   }
   // What it leaves open is told by its place.
-  let opens = Pir.each(m.openings.used(), f.takes)
+  let opens = f.takes.each(m.openings.used())
   for one in opens {
     so = with(so, if one.is_type then 1 else 2)
-    for type in Pir.each(m.types.used(), one.takes) { so = with(so, of_type(type)) }
-    for type in Pir.each(m.types.used(), one.gives) { so = with(so, of_type(type)) }
+    for type in one.takes.each(m.types.used()) { so = with(so, of_type(type)) }
+    for type in one.gives.each(m.types.used()) { so = with(so, of_type(type)) }
   }
   for one in body.values { so = with(so, of_type(one.type)) }
   for one in body.regions {
@@ -166,7 +169,7 @@ positional fn of_body(
 
 positional fn named(
   m: &Pir.Module,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   r: &Reader,
   to: &Known,
   opens: [Pir.Opening],
@@ -180,55 +183,37 @@ positional fn named(
 positional fn nth_member(m: &Pir.Module, block: u32, name: u32) -> u64 {
   for one in m.pushes.used() {
     if one.name != block { continue }
-    let all = Pir.each(m.members.used(), one.members)
+    let all = one.members.each(m.members.used())
     for k in 0..length(all) { if all[k].name == name { return k } }
   }
   return 0
 }
 
 /// Which functions of [m] the ones that [roots] marks reach, themselves among them. [known] is what [read] found.
-export positional fn reached(m: &Pir.Module, room: &Edited.Room, known: &Known, roots: [bool]) -> &[bool] {
-  let all: &[bool] = room.zeros(m.functions.count)
-  let rows = Merged.by_symbol(&room, &m)
-  let open = stack(Lists.List(u32))
-  for k in 0..m.functions.count {
-    if not (roots[k] else false) { continue }
-    all[k] = true else { break }
-    room.push(&open, k)
-  }
-  while open.count > 0 bound nowhere {
-    let at = open.pop() else { break }
-    for symbol in Pir.each(known.met.used(), known.spans[at] else Pir.Span()) {
-      let row = rows[symbol] else 0
-      if row == 0 { continue }
-      let was = all[row - 1] else true
-      if was { continue }
-      all[row - 1] = true else { continue }
-      room.push(&open, row - 1)
-    }
-  }
-  return all
+export positional fn reached(m: &Pir.Module, room: &Supplies.Supply, known: &Known, roots: [bool]) -> &[bool] {
+  return spread(&m, &room, &known, roots, false)
 }
 
 /// Which functions of [m] are marked in [marks] or reach one that is. [known] is what [read] found.
-export positional fn reaching(m: &Pir.Module, room: &Edited.Room, known: &Known, marks: [bool]) -> &[bool] {
+export positional fn reaching(m: &Pir.Module, room: &Supplies.Supply, known: &Known, marks: [bool]) -> &[bool] {
+  return spread(&m, &room, &known, marks, true)
+}
+
+// What the functions that [marks] says lead to by what they name, or, [back], what leads to them.
+positional fn spread(m: &Pir.Module, room: &Supplies.Supply, known: &Known, marks: [bool], back: bool) -> &[bool] {
   let all: &[bool] = room.zeros(m.functions.count)
   for k in 0..length(all) { all[k] = marks[k] else false }
+  // The functions by their rows, as [known] has them by the symbols that they name.
   let rows = Merged.by_symbol(&room, &m)
-  var grows = true
-  while grows bound nowhere {
-    grows = false
-    for k in 0..m.functions.count {
-      let was = all[k] else true
-      if was { continue }
-      let met = Pir.each(known.met.used(), known.spans[k] else Pir.Span())
-      let is_one = any(for symbol in met where (rows[symbol] else 0) != 0 {
-        (all[(rows[symbol] else 1) - 1] else false)
-      })
-      if not is_one { continue }
-      all[k] = true else { break }
-      grows = true
-    }
+  let ends: &[u32] = room.zeros(known.met.count)
+  for k in 0..length(ends) {
+    let symbol = known.met.used()[k] else 0
+    ends[k] = wrap((rows[symbol] else 0) - 1)
+  }
+  let named = stack(Graphs.Graph(ways = known.spans, ends = ends))
+  let from = &room.from
+  if (back and not named.turn(of = &named, from = &from)) or not named.spread(marks = &all, from = &from) {
+    room.mark_short()
   }
   return all
 }

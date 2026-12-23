@@ -26,6 +26,7 @@ import Maps
 import Opens
 import Pir
 import Records
+import Spans
 import TellFlow
 import Types
 import Views
@@ -221,7 +222,7 @@ positional fn fit(c: &Checking.Checking, from: u32, to: u32, is_given: bool) -> 
       if made.left & own == 0 and goes_behind(&c, one.view, at.view.of, is_given) { made.left = made.left | own }
     }
   }
-  if not Growable.put(into = &c.fits, key = key, value = made, from = &c.kept.arena.source) { c.no_room() }
+  if not Growable.put(into = &c.fits, key = key, value = made, from = &c.kept.from) { c.no_room() }
   return made
 }
 
@@ -288,7 +289,7 @@ export positional fn note(c: &Checking.Checking) {
     c.stop(.more_than_64_buffers_in_one_function, own.node)
   }
   let row = &c.functions.used()[c.function] else { return }
-  row.flows = Pir.Span(at = from, count = sat(c.flows.count - from))
+  row.flows = Spans.since(at = from, end = c.flows.count)
   Loans.open(&c, &row, lends, n.stacks, n.next)
 }
 
@@ -434,7 +435,7 @@ positional fn values_of(c: &Checking.Checking, types: [u32], gives: u32, is_give
 
 // What the calls of the function [by] with the types of the run [with] do with the views that they reach. Of one that is
 // not known nothing is kept.
-positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], gives: u32) -> Checking.Ties {
+positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], gives: u32) -> Spans.Span {
   let key = Checking.Signature(by = by, with = with)
   let is_given = by == nowhere
   if not is_given { if let known = Maps.get(of = &c.agreed, key = key) { return known } }
@@ -442,7 +443,7 @@ positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], giv
   if not is_given { let _ = Loans.lend(&c, by) }
   let own = c.functions.get(by) else Checking.Function(outside = "")
   let can_take = any(for type in types { takes(&c, type) })
-  var made = Checking.Ties(at = c.ties.count)
+  var made = Spans.Span(at = c.ties.count)
   var places: u32 = 0
   for type in all { places = sat(places + Loans.levels(&c, type)) }
   var from: u32 = 0
@@ -490,13 +491,13 @@ positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], giv
     from = sat(from + count)
   }
   made.count = sat(c.ties.count - made.at)
-  if not is_given and not Growable.put(into = &c.agreed, key = key, value = made, from = &c.kept.arena.source) {
+  if not is_given and not Growable.put(into = &c.agreed, key = key, value = made, from = &c.kept.from) {
     c.no_room()
   }
   return made
 }
 
-positional fn param_of(c: &Checking.Checking, params: Pir.Span, nth: u64) -> Checking.Param {
+positional fn param_of(c: &Checking.Checking, params: Spans.Span, nth: u64) -> Checking.Param {
   if nth >= params.count { return Checking.Param() }
   return c.params.get(params.at + nth) else Checking.Param()
 }
@@ -706,7 +707,7 @@ export positional fn again(c: &Checking.Checking, at: u32) {
 // Whether a function that the function [at] calls was found to keep more in the turn [since] or later.
 positional fn calls_moved(c: &Checking.Checking, at: u32, since: u32) -> bool {
   let own = &c.functions.used()[at] else { return false }
-  let rows = Pir.rows(of = c.flows.used(), span = own.flows) else []
+  let rows = own.flows.of(c.flows.used()) else []
   for one in rows {
     if one.goes != .called { continue }
     let to = &c.functions.used()[one.by] else { continue }
@@ -729,7 +730,7 @@ struct Lead {
 // [last] time it only looks for what is left behind.
 positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> bool {
   let own = &c.functions.used()[at] else { return false }
-  let rows = Pir.rows(of = c.flows.used(), span = own.flows) else []
+  let rows = own.flows.of(c.flows.used()) else []
   if length(rows) == 0 { return false }
   let l = stack(Lead)
   l.lends = own.lends

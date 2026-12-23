@@ -1,15 +1,17 @@
-/// Opens rooms for modules that go from one room to another. A list that lies in the memory of another room moves to
-/// the one that makes it grow. An arena refuses that by itself.
+/// Opens an arena and a supply on it for modules that go from one to another. A list that lies in the memory of another
+/// arena moves to the one that makes it grow. An arena refuses that by itself.
 raw module Rooms
 import Arenas
 import Bytes
-import Edited
 import Pages
+import Supplies
 
-/// Opens [room] for up to [most] bytes. Returns `false` if the system gives no memory. The room must stay where it is.
-export fn open(room: &Edited.Room, by: &Pages.System, most: u64) -> bool {
-  if not room.arena.open(by = &by, most = most) { return false }
-  room.arena.source.resize = address(resize)
+/// Opens [arena] for up to [most] bytes, and [supply] on it. Returns `false` if the system gives no memory. The arena
+/// must stay where it is.
+export fn open(arena: &Arenas.Arena, supply: &Supplies.Supply, by: &Pages.System, most: u64) -> bool {
+  if not arena.open(by = &by, most = most) { return false }
+  arena.source.resize = address(resize)
+  supply.open(&arena.source)
   return true
 }
 

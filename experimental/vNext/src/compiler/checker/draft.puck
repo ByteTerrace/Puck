@@ -17,6 +17,7 @@ import Kinds
 import Lists
 import Names
 import Pir
+import Spans
 
 /// In place of a value, a step or a region: there is none.
 export const nowhere: u32 = Pir.nowhere
@@ -135,8 +136,8 @@ export positional fn put_before(d: &Draft, at: u32) {
 
 /// Begins a function: what the last one held is gone.
 export positional fn begin(d: &Draft, to: &Edited.Written) {
-  d.code.room.arena.reset(0)
-  d.code.room.full = false
+  d.code.arena.reset(0)
+  d.code.room.open(&d.code.arena.source)
   d.code.forget(&to, false)
   empty(&d.about)
   empty(&d.constants)
@@ -158,7 +159,7 @@ positional fn empty(of: &Lists.List(T)) where T in any {
 }
 
 /// Whether something had no room.
-export positional fn is_full(d: &Draft) -> bool { return d.code.room.full }
+export positional fn is_full(d: &Draft) -> bool { return d.code.room.short }
 
 // ---- Values and steps
 
@@ -292,7 +293,7 @@ export positional fn vector_after(d: &Draft, after: u32, type: Pir.Type, numbers
     }
   }
   let made = d.value(type, range, label)
-  let lanes = Pir.Span(at = at, count = sat(d.code.numbers.count - at))
+  let lanes = Spans.since(at = at, end = d.code.numbers.count)
   return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
 }
 
@@ -345,7 +346,7 @@ export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: b
   d.code.room.push(&d.code.numbers, wrap(u128(range.low)))
   d.code.room.push(&d.code.numbers, wrap(u128(range.high)))
   let traits: Pir.Traits = if range.excludes_zero() and range.low <= 0 and range.high >= 0 then .nonzero else .none
-  let extra = Pir.Span(at = at, count = 2)
+  let extra = Spans.Span(at = at, count = 2)
   let row = Pir.Step(op = .prove, traits = traits, extra = extra, mark = if always then 0 else optional)
   if after == nowhere { return d.put(row, [value], type, range, known.label) }
   return d.code.result(d.put_after(after, row, [value], [d.value(type, range, known.label)]))
@@ -648,11 +649,11 @@ positional fn is_known(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
   let value = d.code.result(at)
   let type = d.code.type(value)
-  let lanes = Pir.rows(of = d.code.numbers.used(), span = step.extra) else { return false }
+  let lanes = step.extra.of(d.code.numbers.used()) else { return false }
   for k in 0..d.constants.count {
     let other = d.constants.get(k) else { break }
     if other.type != type { continue }
-    let own = Pir.rows(of = d.code.numbers.used(), span = Pir.Span(at = other.at, count = step.extra.count)) else {
+    let own = Spans.of(span = Spans.Span(at = other.at, count = step.extra.count), items = d.code.numbers.used()) else {
       continue
     }
     if own == lanes {
@@ -664,7 +665,7 @@ positional fn is_known(d: &Draft, at: u32) -> bool {
   return false
 }
 
-positional fn name_nth(d: &Draft, of: Pir.Span, nth: u32, names: &Names.Names) {
+positional fn name_nth(d: &Draft, of: Spans.Span, nth: u32, names: &Names.Names) {
   let value = d.code.listed(of)[nth] else nowhere
   if (d.code.values.get(value) else Pir.Value()).name.count == 0 { d.name(value, &names) }
 }
@@ -694,13 +695,13 @@ positional fn name(d: &Draft, value: u32, names: &Names.Names) {
     }
   }
   let row = &d.code.values.used()[value] else { return }
-  row.name = Pir.Span(at = at, count = wrap(to.count - at))
+  row.name = Spans.since(at = at, end = to.count)
 }
 
 // Puts the number of one more value with the name [label] behind that, unless it is the first.
 positional fn number(d: &Draft, label: u32) {
   let room = &d.code.room
-  while d.given.count <= label and not room.full bound nowhere {
+  while d.given.count <= label and not room.short bound nowhere {
     room.push(&d.given, Given(turn = 0, count = 0))
   }
   let given = &d.given.used()[label] else { return }

@@ -11,6 +11,7 @@ import Interpreter
 import Lists
 import Merged
 import Pir
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -23,16 +24,16 @@ const most_given: u32 = 64
 
 // A version for some known arguments: their numbers lie in [Work.numbers], with a span for each parameter in
 // [Work.given]. [name] is 0 where nothing would be worked out in it.
-struct Version { of: u32 given: Pir.Span name: u32 before: u32 }
+struct Version { of: u32 given: Spans.Span name: u32 before: u32 }
 
 // What takes the place of the step [at]: the function [name] with fewer arguments, or for 0 the numbers of its results.
-struct Change { at: u32 name: u32 = 0 given: Pir.Span = Pir.Span() }
+struct Change { at: u32 name: u32 = 0 given: Spans.Span = Spans.Span() }
 
 struct Work {
   rows: &[u32]                       // The place of each function by its symbol, counted from 1.
   run: Interpreter.Run
   numbers: Lists.List(u128)
-  given: Lists.List(Pir.Span)
+  given: Lists.List(Spans.Span)
   versions: Lists.List(Version)
   first: &[u32]                      // The last version of each function, by its place, counted from 1.
   calls: u32                         // How many calls numbers took the place of.
@@ -55,14 +56,14 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, l
   w.run.module.functions = own
   w.run.memory = c.room.zeros(16)
   w.run.base = 4096
-  if not w.run.open(from = &c.room.arena.source) { return 0 }
+  if not w.run.open(from = &c.room.from) { return 0 }
   let count = m.functions.count
   for k in 0..count {
     let f = m.functions.used()[k] else { break }
     let changes = stack(Lists.List(Change))
-    look(&c, &to, &m, &w, k, Pir.Span(), &changes, deepest)
-    if changes.count == 0 or c.room.full { continue }
-    let made = with_changes(&c, &to, &m, &w, f, Pir.Span(), changes.used()) else { return w.calls }
+    look(&c, &to, &m, &w, k, Spans.Span(), &changes, deepest)
+    if changes.count == 0 or c.room.short { continue }
+    let made = with_changes(&c, &to, &m, &w, f, Spans.Span(), changes.used()) else { return w.calls }
     m.functions.used()[k] = made else { break }
   }
   return w.calls
@@ -71,10 +72,10 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, l
 // Whether a pass may know the numbers of a value of [type].
 positional fn counts(type: Pir.Type) -> bool { return Evaluator.is_known(type.kind) }
 
-positional fn lanes_of(w: &Work, known: Pir.Span) -> [u128] { return Pir.each(w.numbers.used(), known) }
+positional fn lanes_of(w: &Work, known: Spans.Span) -> [u128] { return known.each(w.numbers.used()) }
 
 // Works out what the step [step] of [body] gives where all that it reads is known, for one or two results.
-positional fn work_out(c: &Edited.Code, w: &Work, body: &Pir.Body, step: Pir.Step, known: &[Pir.Span]) {
+positional fn work_out(c: &Edited.Code, w: &Work, body: &Pir.Body, step: Pir.Step, known: &[Spans.Span]) {
   let result = body.values[step.results.at] else { return }
   if step.results.count == 0 or not counts(result.type) { return }
   let reads = Pir.reads(of = &body, step = step)
@@ -92,20 +93,20 @@ positional fn work_out(c: &Edited.Code, w: &Work, body: &Pir.Body, step: Pir.Ste
     if count != result.type.lanes { return }
   } else {
     if not Edited.is_expression(step.op) or step.op == .lookup or step.op == .address { return }
-    if length(reads) == 0 or any(for v in reads { (known[v] else Pir.Span()).count == 0 }) { return }
+    if length(reads) == 0 or any(for v in reads { (known[v] else Spans.Span()).count == 0 }) { return }
     let first = reads[0]
     let second = reads[1] else first
     let third = reads[2] else first
     let a = stack(Evaluator.Known)
     a.type = (body.values[first] else Pir.Value()).type
-    a.lanes = lanes_of(&w, known[first] else Pir.Span())
+    a.lanes = lanes_of(&w, known[first] else Spans.Span())
     let b = stack(Evaluator.Known)
     b.type = (body.values[second] else Pir.Value()).type
-    b.lanes = lanes_of(&w, known[second] else Pir.Span())
+    b.lanes = lanes_of(&w, known[second] else Spans.Span())
     let d = stack(Evaluator.Known)
     d.type = (body.values[third] else Pir.Value()).type
-    d.lanes = lanes_of(&w, known[third] else Pir.Span())
-    let proved = Pir.each(body.numbers, step.extra)
+    d.lanes = lanes_of(&w, known[third] else Spans.Span())
+    let proved = step.extra.each(body.numbers)
     count = Evaluator.evaluate(step = step, type = result.type, a = &a, b = &b, c = &d, proved = proved, to = &found)
   }
   if count == 0 { return }
@@ -114,7 +115,7 @@ positional fn work_out(c: &Edited.Code, w: &Work, body: &Pir.Body, step: Pir.Ste
   for k in 0..step.results.count {
     let at = w.numbers.count
     for lane in 0..each { c.room.push(&w.numbers, found[wrap(k + lane)] else 0) }
-    known[wrap(step.results.at + k)] = Pir.Span(at = at, count = each) else { return }
+    known[wrap(step.results.at + k)] = Spans.Span(at = at, count = each) else { return }
   }
 }
 
@@ -126,7 +127,7 @@ positional fn look(
   m: &Pir.Module,
   w: &Work,
   of: u32,
-  given: Pir.Span,
+  given: Spans.Span,
   changes: &Lists.List(Change),
   left: u32 in 0..=deepest,
 ) depth deepest + 1 bound nowhere {
@@ -134,9 +135,9 @@ positional fn look(
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body) { return }
   if not any(for one in body.steps { one.op == .call and one.operands.count != 0 }) { return }
-  let known: &[Pir.Span] = c.room.zeros(length(body.values))
+  let known: &[Spans.Span] = c.room.zeros(length(body.values))
   for k in 0..given.count {
-    let one = Pir.each(w.given.used(), given)[k] else { break }
+    let one = given.each(w.given.used())[k] else { break }
     known[k] = one else { break }
   }
   let steps = body.steps
@@ -145,7 +146,7 @@ positional fn look(
     if step.op == .constant {
       let type = (body.values[step.results.at] else Pir.Value()).type
       if not counts(type) { continue }
-      let span = c.room.put_all(&w.numbers, Pir.each(body.numbers, step.extra))
+      let span = c.room.put_all(&w.numbers, step.extra.each(body.numbers))
       known[step.results.at] = span else { return }
       continue
     }
@@ -156,7 +157,7 @@ positional fn look(
     let row = w.rows[step.symbol] else 0
     let reads = Pir.reads(of = &body, step = step)
     if row == 0 or step.extra.count != 0 or length(reads) == 0 { continue }
-    let some = count(for v in reads where (known[v] else Pir.Span()).count != 0)
+    let some = count(for v in reads where (known[v] else Spans.Span()).count != 0)
     if some == 0 { continue }
     let callee = w.run.module.functions.get(row - 1) else { return }
     if callee.effect != .pure and callee.effect != .sim { continue }
@@ -165,13 +166,13 @@ positional fn look(
       wrap(w.calls += 1)
       c.room.push(&changes, Change(at = at, given = gives))
       for k in 0..gives.count {
-        let one = Pir.each(w.given.used(), gives)[k] else { break }
+        let one = gives.each(w.given.used())[k] else { break }
         known[wrap(step.results.at + k)] = one else { break }
       }
     } else if left > 0 and callee.depth == 0 and length(reads) <= most_given {
       // One that calls itself would need another version at each level.
-      let spans = stack(Lists.List(Pir.Span))
-      for v in reads { c.room.push(&spans, known[v] else Pir.Span()) }
+      let spans = stack(Lists.List(Spans.Span))
+      for v in reads { c.room.push(&spans, known[v] else Spans.Span()) }
       let name = version(&c, &to, &m, &w, row - 1, callee, spans.used(), left - 1)
       if name != 0 { c.room.push(&changes, Change(at = at, name = name)) }
     }
@@ -186,18 +187,18 @@ positional fn answer(
   of: u32,
   f: Pir.Function,
   reads: [u32],
-  known: &[Pir.Span],
-) -> Pir.Span? {
-  let gives = Pir.each(m.outcomes.used(), f.gives)
+  known: &[Spans.Span],
+) -> Spans.Span? {
+  let gives = f.gives.each(m.outcomes.used())
   if any(for one in gives { not counts(one.type) }) { return none }
-  let from = &c.room.arena.source
+  let from = &c.room.from
   var lanes: u32 = 0
-  for v in reads { lanes = sat(lanes + (known[v] else Pir.Span()).count) }
+  for v in reads { lanes = sat(lanes + (known[v] else Spans.Span()).count) }
   let r = &w.run
   let to = r.arguments(lanes, &from) else { return none }
   var at: u32 = 0
   for v in reads {
-    for lane in Pir.each(w.numbers.used(), known[v] else Pir.Span()) {
+    for lane in Spans.each(span = known[v] else Spans.Span(), items = w.numbers.used()) {
       to[at] = lane else { return none }
       wrap(at += 1)
     }
@@ -210,10 +211,10 @@ positional fn answer(
     return none
   }
   let numbers = c.room.put_all(&w.numbers, r.handed())
-  let made = stack(Lists.List(Pir.Span))
+  let made = stack(Lists.List(Spans.Span))
   var next = numbers.at
   for one in gives {
-    c.room.push(&made, Pir.Span(at = next, count = one.type.lanes))
+    c.room.push(&made, Spans.Span(at = next, count = one.type.lanes))
     wrap(next += one.type.lanes)
   }
   if next != wrap(numbers.at + numbers.count) { return none }
@@ -229,7 +230,7 @@ positional fn version(
   w: &Work,
   of: u32,
   f: Pir.Function,
-  given: [Pir.Span],
+  given: [Spans.Span],
   left: u32 in 0..deepest,
 ) -> u32 depth deepest + 1 bound nowhere {
   var at = w.first[of] else { return 0 }
@@ -244,7 +245,7 @@ positional fn version(
   w.first[of] = number + 1 else { return 0 }
   let changes = stack(Lists.List(Change))
   look(&c, &to, &m, &w, of, span, &changes, left)
-  if changes.count == 0 or c.room.full { return 0 }
+  if changes.count == 0 or c.room.short { return 0 }
   var made = with_changes(&c, &to, &m, &w, f, span, changes.used()) else { return 0 }
   let text = stack(Lists.List(u8))
   c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
@@ -256,10 +257,10 @@ positional fn version(
   return made.name
 }
 
-positional fn is_same(w: &Work, one: Pir.Span, given: [Pir.Span]) -> bool {
+positional fn is_same(w: &Work, one: Spans.Span, given: [Spans.Span]) -> bool {
   if one.count != length(given) { return false }
   for k in 0..length(given) {
-    let other = Pir.each(w.given.used(), one)[k] else { return false }
+    let other = one.each(w.given.used())[k] else { return false }
     if other.count != given[k].count or lanes_of(&w, other) != lanes_of(&w, given[k]) { return false }
   }
   return true
@@ -272,7 +273,7 @@ positional fn with_changes(
   m: &Pir.Module,
   w: &Work,
   f: Pir.Function,
-  given: Pir.Span,
+  given: Spans.Span,
   changes: [Change],
 ) -> Pir.Function? {
   let body = stack(Pir.Body)
@@ -286,7 +287,7 @@ positional fn with_changes(
       let rest = stack(Lists.List(u32))
       let known = version_of(&w, one.name)
       for k in 0..step.operands.count {
-        if (Pir.each(w.given.used(), known)[k] else Pir.Span()).count == 0 { c.room.push(&rest, c.read_at(one.at, k)) }
+        if (known.each(w.given.used())[k] else Spans.Span()).count == 0 { c.room.push(&rest, c.read_at(one.at, k)) }
       }
       if let row = &c.steps.used()[one.at] { row.symbol = one.name }
       c.set_reads(one.at, rest.used())
@@ -296,7 +297,7 @@ positional fn with_changes(
     c.room.push_all(&gives, c.gives(one.at))
     for k in 0..gives.count {
       let value = gives.get(k) else { break }
-      let numbers = Pir.each(w.given.used(), one.given)[k] else { break }
+      let numbers = one.given.each(w.given.used())[k] else { break }
       put_constant(&c, &w, value, numbers, step.mark, one.at)
     }
     c.remove(one.at)
@@ -310,21 +311,21 @@ positional fn with_changes(
     let first = c.ends(0).first
     for k in 0..params.count {
       let value = params.get(k) else { break }
-      let known = Pir.each(w.given.used(), given)[k] else { break }
+      let known = given.each(w.given.used())[k] else { break }
       c.room.push(&places, if known.count == 0 then kept.count else nowhere)
       if known.count == 0 { c.room.push(&kept, value) }
     }
     c.set_params(0, kept.used())
     for k in 0..params.count {
-      let known = Pir.each(w.given.used(), given)[k] else { break }
+      let known = given.each(w.given.used())[k] else { break }
       if known.count != 0 { put_constant(&c, &w, params.get(k) else nowhere, known, 0, first) }
     }
-    made.params = Pir.Span(at = m.params.count, count = kept.count)
+    made.params = Spans.Span(at = m.params.count, count = kept.count)
     for k in 0..length(body.params) {
       if (places.get(k) else nowhere) == nowhere { continue }
       var param = body.params[k] else { break }
       if param.times != nowhere {
-        let known = Pir.each(w.given.used(), given)[param.times] else Pir.Span()
+        let known = given.each(w.given.used())[param.times] else Spans.Span()
         if known.count != 0 {
           // A length that is known now says how many bytes lie behind its view.
           let bytes = sat(param.holds * (lanes_of(&w, known)[0] else 0))
@@ -356,13 +357,13 @@ positional fn with_changes(
 }
 
 // The arguments that the version [name] knows.
-positional fn version_of(w: &Work, name: u32) -> Pir.Span {
+positional fn version_of(w: &Work, name: u32) -> Spans.Span {
   for one in w.versions.used() { if one.name == name { return one.given } }
-  return Pir.Span()
+  return Spans.Span()
 }
 
 // Has [value] be the constant [known], before the step [at].
-positional fn put_constant(c: &Edited.Code, w: &Work, value: u32, known: Pir.Span, mark: u32, at: u32) {
+positional fn put_constant(c: &Edited.Code, w: &Work, value: u32, known: Spans.Span, mark: u32, at: u32) {
   let extra = c.room.put_all(&c.numbers, lanes_of(&w, known))
   let _ = c.add(Pir.Step(op = .constant, extra = extra, mark = mark), c.no_values(), [value], at)
 }

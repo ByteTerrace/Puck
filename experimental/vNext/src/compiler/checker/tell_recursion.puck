@@ -3,6 +3,7 @@ module TellRecursion
 import Bounds
 import Checking
 import Pir
+import Spans
 import Telling
 import TellRanges
 
@@ -22,7 +23,7 @@ export positional fn depth(c: &Checking.Checking, node: u32, got: Bounds.Range) 
 }
 
 // The depth formula can include constant expressions, but a parameter can only occur as a term of the sum.
-export positional fn product(c: &Checking.Checking, part: u32, params: Pir.Span) -> bool {
+export positional fn product(c: &Checking.Checking, part: u32, params: Spans.Span) -> bool {
   if c.kind(part) != .Binary or c.own(part) != "*" { return false }
   for at in part..max(part, c.tree.node(part).next) {
     if c.kind(at) != .Name { continue }

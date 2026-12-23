@@ -22,6 +22,7 @@ import Peopled
 import Pir
 import Places
 import Records
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -35,10 +36,10 @@ export struct Loop {
   nth: u32 = 0                 /// Which of the loops of its function it is.
   limit: i64 in 0..=most_turns  /// The most turns that its step says, or 0 for a `while` without a limit,
   turns: i64 in 0..=most_turns  /// and the most that it can take.
-  merged: Pir.Span = Pir.Span()  /// The locals that it takes along, in [Checking.Checking.merged].
+  merged: Spans.Span = Spans.Span()  /// The locals that it takes along, in [Checking.Checking.merged].
   starts: u32 = 0              /// What they stood for in front of it, in [Checking.Checking.ended].
   gains: u32 = nowhere         /// What a turn adds to them, there too, or [Pir.nowhere] if nobody knows.
-  pairs: Pir.Span = Pir.Span()  /// What it leaves standing, in [Checking.Checking.pairs].
+  pairs: Spans.Span = Spans.Span()  /// What it leaves standing, in [Checking.Checking.pairs].
   leaves: bool = false         /// Whether its body may leave a turn before it ends.
   params: u32 = 0              /// Where the values that a turn begins with stand in [Checking.Checking.args],
   noted: u32 = 0               /// and what [note] noted of them in [Checking.Checking.ended],
@@ -226,7 +227,7 @@ export positional fn begin(c: &Checking.Checking, loop_: &Loop, tries_pairs: boo
   c.turn = Checking.Turn(
     merged = loop_.merged,
     ended = c.ended.count,
-    pairs = if tries_pairs then loop_.pairs else Pir.Span(),
+    pairs = if tries_pairs then loop_.pairs else Spans.Span(),
     is_tried = c.turn.is_tried or tries_pairs,
   )
   for k in 0..loop_.merged.count {
@@ -265,7 +266,7 @@ const most_beside: u32 = 10
 
 /// Notes how the variables of [loop_] lie in front of it, beside each other and beside what its conditions name.
 export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
-  loop_.pairs = Pir.Span(at = c.pairs.count)
+  loop_.pairs = Spans.Span(at = c.pairs.count)
   let beside = stack([u32; most_beside])
   var count: u32 in 0..=most_beside = 0
   for k in 0..loop_.merged.count {

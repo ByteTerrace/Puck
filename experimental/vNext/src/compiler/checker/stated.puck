@@ -12,6 +12,7 @@ import Locals
 import Pir
 import Places
 import Records
+import Spans
 import TellInvariants
 import Texts
 import Tied
@@ -20,7 +21,7 @@ import Types
 const nowhere: u32 = Pir.nowhere
 
 /// Notes that the state with the fields [parts] says [claims], the first of them in the clause [node]. It begins so.
-export positional fn declare(c: &Checking.Checking, node: u32, claims: Pir.Span, parts: [Types.Part]) {
+export positional fn declare(c: &Checking.Checking, node: u32, claims: Spans.Span, parts: [Types.Part]) {
   if not c.goes_on() { return }
   let all = Claims.of(&c, claims)
   for one in all {

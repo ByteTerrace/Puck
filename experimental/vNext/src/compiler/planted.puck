@@ -21,6 +21,8 @@ import Pir
 import Records
 import Rooms
 import Sessions
+import Spans
+import Supplies
 import Texts
 import Tried
 import Views
@@ -71,8 +73,10 @@ struct Answer { stops: bool is_none: bool gives: Drawn.Input left: Drawn.Input }
 struct Side { rows: &[u32] known: Meanings.Known trial: Tried.Trial one: Answer two: Answer }
 
 struct Bench {
-  room: Edited.Room      // for what stays for all mistakes
-  work: Edited.Room      // for one of them
+  arena: Arenas.Arena
+  room: Supplies.Supply      // for what stays for all mistakes
+  work_arena: Arenas.Arena
+  work: Supplies.Supply      // for one of them
   home: Side
   asks: Tried.Trial      // a run that stops where a function is called
   sentence: Tried.Trial  // and one more
@@ -98,14 +102,14 @@ export positional fn written(name: [u8]) -> [u8] {
   return name[0..end]
 }
 
-positional fn open_trial(t: &Tried.Trial, room: &Edited.Room, m: &Pir.Module) -> bool {
+positional fn open_trial(t: &Tried.Trial, room: &Supplies.Supply, m: &Pir.Module) -> bool {
   t.run.module = m
   t.run.base = Tried.base
   t.run.weight = 1
-  return t.run.open(from = &room.arena.source)
+  return t.run.open(from = &room.from)
 }
 
-positional fn open_side(side: &Side, room: &Edited.Room, m: &Pir.Module) -> bool {
+positional fn open_side(side: &Side, room: &Supplies.Supply, m: &Pir.Module) -> bool {
   side.rows = Merged.by_symbol(&room, &m)
   Meanings.read(&m, &room, &side.known)
   return open_trial(&side.trial, &room, &m)
@@ -132,7 +136,7 @@ positional fn has_block(c: &Checking.Checking, name: [u8]) -> bool {
 }
 
 // By row, whether a function is a block or what a block has the compiler make.
-positional fn marks_of(c: &Checking.Checking, m: &Pir.Module, rows: [u32], room: &Edited.Room) -> &[bool] {
+positional fn marks_of(c: &Checking.Checking, m: &Pir.Module, rows: [u32], room: &Supplies.Supply) -> &[bool] {
   let marks: &[bool] = room.zeros(m.functions.count)
   for one in c.tests.used() {
     let row = row_of(&m, rows, name_of(&c, one.function))
@@ -160,8 +164,8 @@ export positional fn run(
   let _ = s.linked(at, &c.module, false, "")
   let m = &s.merge.to
   let b = stack(Bench)
-  if not Rooms.open(room = &b.room, by = &by, most = 1 << 36)
-      or not Rooms.open(room = &b.work, by = &by, most = 1 << 36) {
+  if not Rooms.open(arena = &b.arena, supply = &b.room, by = &by, most = 1 << 36)
+      or not Rooms.open(arena = &b.work_arena, supply = &b.work, by = &by, most = 1 << 36) {
     return false
   }
   if not open_side(&b.home, &b.room, &m)
@@ -188,17 +192,17 @@ export positional fn run(
   for mistake in list.used() {
     let one = stack(Case)
     one.mistake = mistake
-    let mark = t.room.arena.mark()
+    let mark = t.arena.mark()
     try_one(&s, &t, &b, &c, at, source, &one)
-    t.room.arena.reset(mark)
-    b.work.arena.reset(0)
-    b.work.full = false
-    one.shown = s.room.put_copy(one.shown)
+    t.arena.reset(mark)
+    b.work_arena.reset(0)
+    b.work.open(&b.work_arena.source)
+    one.shown = s.room.copy(one.shown)
     s.room.push(&to.cases, one)
   }
-  b.work.arena.close()
-  b.room.arena.close()
-  return not s.room.full
+  b.work_arena.close()
+  b.arena.close()
+  return not s.room.short
 }
 
 positional fn own_module(c: &Checking.Checking) -> u32 {
@@ -244,7 +248,7 @@ positional fn is_helper(b: &Bench, c: &Checking.Checking, m: &Pir.Module, name: 
 // The hash of what the function in [row] of [m] is by itself: its code with the names that it calls.
 positional fn named_hash(m: &Pir.Module, known: &Meanings.Known, rows: [u32], row: u32) -> u64 {
   var so = known.own[row] else 0
-  for symbol in Pir.each(known.met.used(), known.spans[row] else Pir.Span()) {
+  for symbol in Spans.each(span = known.spans[row] else Spans.Span(), items = known.met.used()) {
     let is_function = (rows[symbol] else 0) != 0
     let thing: u64? = if is_function then none else Meanings.of_thing(&m, symbol)
     so = Meanings.with(so, thing else Meanings.of_text(Pir.text(of = &m, symbol = symbol)))
@@ -336,7 +340,7 @@ positional fn try_code(
 
 // Tries the block [test], the function in [row]. Returns whether it fails.
 positional fn notices(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   c: &Checking.Checking,
   m: &Pir.Module,
   side: &Side,
@@ -560,8 +564,8 @@ positional fn put(frame: &[u8], at: u32, bytes: u32, number: u128) {
 // Asks the function in [row] of [t] for its answer. The run grows in [own], where it was opened, and [room] is for the
 // rest.
 positional fn answer(
-  room: &Edited.Room,
-  own: &Edited.Room,
+  room: &Supplies.Supply,
+  own: &Supplies.Supply,
   t: &Tried.Trial,
   q: &Question,
   row: u32,
@@ -586,7 +590,7 @@ positional fn is_same(a: &Drawn.Input, b: &Drawn.Input) -> bool {
   if a.numbers.count != b.numbers.count or a.runs.count != b.runs.count { return false }
   for k in 0..a.numbers.count { if (a.numbers.get(k) else 0) != (b.numbers.get(k) else 0) { return false } }
   for k in 0..a.runs.count {
-    if (a.runs.get(k) else Pir.Span()).count != (b.runs.get(k) else Pir.Span()).count { return false }
+    if (a.runs.get(k) else Spans.Span()).count != (b.runs.get(k) else Spans.Span()).count { return false }
   }
   return true
 }
@@ -619,7 +623,7 @@ positional fn asked(
   to: &Drawn.Input,
 ) -> bool {
   // What lives longer than one mistake grows where it was opened.
-  let source = &b.room.arena.source
+  let source = &b.room.from
   let one = stack(Drawn.Input)
   let frame: &[u8] = b.work.zeros(q.takes.bytes)
   var spent: u64 = 0
@@ -692,16 +696,16 @@ positional fn param_of(c: &Checking.Checking, f: u32, name: u32) -> u32 {
 }
 
 // Which of the items of an input of the function [f] are of its parameter [nth].
-positional fn items_of(b: &Bench, c: &Checking.Checking, f: u32, nth: u32) -> Pir.Span {
+positional fn items_of(b: &Bench, c: &Checking.Checking, f: u32, nth: u32) -> Spans.Span {
   let params = c.params_of((c.functions.get(f) else Checking.Function(outside = "")).params)
   var at: u32 = 0
   for k in 0..length(params) {
     let i = stack(Drawn.Inputs)
     Drawn.list_value(&c, &i, &b.work, params[k].type.type)
-    if k == nth { return Pir.Span(at = at, count = i.items.count) }
+    if k == nth { return Spans.Span(at = at, count = i.items.count) }
     at = sat(at + i.items.count)
   }
-  return Pir.Span()
+  return Spans.Span()
 }
 
 // Whether an author has said of the input [given] that nothing is promised for it: every sentence takes what the
@@ -767,7 +771,7 @@ positional fn ends_without(
           if there != nowhere and not limits.closed and wrap(number - limits.low) > limits.span { return false }
           b.work.push(&put_in.numbers, number)
         }
-        b.work.push(&put_in.runs, Pir.Span(at = at, count = wrap(put_in.numbers.count - at)))
+        b.work.push(&put_in.runs, Spans.since(at = at, end = put_in.numbers.count))
       }
     }
     let to = &b.sentence.run.memory
@@ -811,7 +815,7 @@ positional fn make_smaller(
 // ---- As the author reads it
 
 // The call of the function of [q] with [given], as the language writes it.
-positional fn call_text(room: &Edited.Room, c: &Checking.Checking, q: &Question, given: &Drawn.Input) -> [u8] {
+positional fn call_text(room: &Supplies.Supply, c: &Checking.Checking, q: &Question, given: &Drawn.Input) -> [u8] {
   let to = stack(Lists.List(u8))
   let name = name_of(&c, q.f)
   let own = written(name)
@@ -828,7 +832,7 @@ positional fn call_text(room: &Edited.Room, c: &Checking.Checking, q: &Question,
   return to.used()
 }
 
-positional fn value_text(room: &Edited.Room, c: &Checking.Checking, q: &Question, of: &Answer) -> [u8] {
+positional fn value_text(room: &Supplies.Supply, c: &Checking.Checking, q: &Question, of: &Answer) -> [u8] {
   if of.stops { return "nothing: it stops" }
   if q.type == 0 { return "done" }
   if of.is_none { return "none" }
@@ -838,7 +842,7 @@ positional fn value_text(room: &Edited.Room, c: &Checking.Checking, q: &Question
 }
 
 // Writes what the two texts are, or of long ones what is around the first byte that differs.
-positional fn write_both(room: &Edited.Room, to: &Lists.List(u8), first: [u8], second: [u8]) {
+positional fn write_both(room: &Supplies.Supply, to: &Lists.List(u8), first: [u8], second: [u8]) {
   var from: u64 = 0
   if max(length(first), length(second)) > long {
     let least = min(length(first), length(second))
@@ -856,7 +860,7 @@ positional fn write_both(room: &Edited.Room, to: &Lists.List(u8), first: [u8], s
   room.push(&to, '`')
 }
 
-positional fn write_cut(room: &Edited.Room, to: &Lists.List(u8), text: [u8], from: u64) {
+positional fn write_cut(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8], from: u64) {
   if from > 0 { room.push_all(&to, "...") }
   let rest = text[from..] else ""
   room.push_all(&to, rest[0..long] else rest)

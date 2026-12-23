@@ -16,6 +16,7 @@ import Lists
 import Merged
 import Pages
 import Pir
+import Supplies
 import Texts
 import TrialCode
 
@@ -75,7 +76,7 @@ export struct Trial {
 export positional fn run(
   c: &Checking.Checking,
   m: &Pir.Module,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   host: TrialCode.Host,
   code: &TrialCode.Code,
   by: &Pages.System,
@@ -87,7 +88,7 @@ export positional fn run(
   t.run.module = m
   t.run.base = base
   t.run.weight = 1
-  if not t.run.open(from = &room.arena.source) { return false }
+  if not t.run.open(from = &room.from) { return false }
   let nths: &[u32] = room.zeros(c.tests.count)
   let has_host = TrialCode.is_there(host)
   if has_host {
@@ -129,7 +130,7 @@ positional fn row_of(c: &Checking.Checking, m: &Pir.Module, rows: &[u32], test: 
 positional fn make_code(
   c: &Checking.Checking,
   m: &Pir.Module,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   rows: &[u32],
   code: &TrialCode.Code,
   nths: &[u32],
@@ -159,7 +160,7 @@ positional fn make_code(
 }
 
 /// The whole numbers in the code of the function [first] and of all that it calls.
-export positional fn numbers(m: &Pir.Module, room: &Edited.Room, rows: &[u32], first: u32) -> [u256] {
+export positional fn numbers(m: &Pir.Module, room: &Supplies.Supply, rows: &[u32], first: u32) -> [u256] {
   let met: &[bool] = room.zeros(m.functions.count)
   let open = stack(Lists.List(u32))
   let made = stack(Lists.List(u256))
@@ -183,7 +184,7 @@ export positional fn numbers(m: &Pir.Module, room: &Edited.Room, rows: &[u32], f
       let type = (body.values[step.results.at] else Pir.Value()).type
       if not type.kind.is_integer() and not type.kind.is_fixed() { continue }
       let bits = u32(8 * type.kind.bytes())
-      for n in Pir.each(body.numbers, step.extra) {
+      for n in step.extra.each(body.numbers) {
         var number: u256 = n
         // The sign goes on in the higher bits.
         let is_low = not type.kind.is_integer() or type.kind.is_signed()
@@ -199,7 +200,7 @@ export positional fn numbers(m: &Pir.Module, room: &Edited.Room, rows: &[u32], f
 
 /// Begins a call of the function [f] with what the frame of [t] holds.
 export positional fn set_out(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   i: &Drawn.Inputs,
   t: &Trial,
   f: u32,
@@ -208,7 +209,7 @@ export positional fn set_out(
   let r = &t.run
   var lanes: u32 = if takes_report then 1 else 0
   for leaf in i.leaves.used() { lanes = sat(lanes + u32(leaf.type.lanes)) }
-  let to = r.arguments(lanes, &room.arena.source) else { return .full }
+  let to = r.arguments(lanes, &room.from) else { return .full }
   var at: u32 = 0
   for leaf in i.leaves.used() {
     if leaf.points {
@@ -224,18 +225,18 @@ export positional fn set_out(
   }
   if takes_report { to[at] = base else { return .full } }
   r.left = most_steps
-  return r.enter(f, &room.arena.source)
+  return r.enter(f, &room.from)
 }
 
 /// Calls the function [f] with what the frame of [t] holds, and says whether it fails.
-export positional fn fails(room: &Edited.Room, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
+export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
   var stop = set_out(&room, &i, &t, f, takes_report)
   if stop == .full {
     t.stop = .full
     return true
   }
   let r = &t.run
-  if stop == .none { stop = r.go(&room.arena.source) }
+  if stop == .none { stop = r.go(&room.from) }
   t.spent = sat(t.spent + sat(most_steps - r.left))
   t.stop = stop
   t.tired = stop == .tired
@@ -281,7 +282,7 @@ positional fn wrong_code(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, now
 
 // Whether [now] shows what went wrong: that the block fails in the interpreter, or in [image] and not there.
 positional fn shows(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   t: &Trial,
   code: &TrialCode.Code,
   i: &Drawn.Inputs,
@@ -299,7 +300,7 @@ positional fn shows(
 positional fn run_all(
   t: &Trial,
   code: &TrialCode.Code,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   i: &Drawn.Inputs,
   now: &Drawn.Input,
   image: u32,
@@ -322,7 +323,7 @@ positional fn run_all(
 positional fn try_block(
   c: &Checking.Checking,
   m: &Pir.Module,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   t: &Trial,
   code: &TrialCode.Code,
   i: &Drawn.Inputs,
@@ -425,7 +426,13 @@ positional fn try_block(
 }
 
 /// The same for the input [now], which it writes into that frame.
-export positional fn fails_with(t: &Trial, room: &Edited.Room, i: &Drawn.Inputs, now: &Drawn.Input, f: u32) -> bool {
+export positional fn fails_with(
+  t: &Trial,
+  room: &Supplies.Supply,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  f: u32,
+) -> bool {
   let frame = &t.run.memory
   Drawn.write(&i, &now, &frame)
   return fails(&room, &i, &t, f, true)
@@ -479,7 +486,7 @@ positional fn why(stop: Interpreter.Stop) -> [u8] {
 }
 
 // Writes the value of [type] at [at] of the report.
-positional fn write_reported(r: &Edited.Room, to: &Lists.List(u8), memory: [u8], type: Pir.Type, at: u32) {
+positional fn write_reported(r: &Supplies.Supply, to: &Lists.List(u8), memory: [u8], type: Pir.Type, at: u32) {
   let bytes = type.kind.bytes()
   if type.lanes > 1 { r.push(&to, '(') }
   for k in 0..u32(type.lanes) {
@@ -494,7 +501,7 @@ positional fn write_reported(r: &Edited.Room, to: &Lists.List(u8), memory: [u8],
 positional fn tell(
   c: &Checking.Checking,
   m: &Pir.Module,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   t: &Trial,
   code: &TrialCode.Code,
   i: &Drawn.Inputs,
@@ -543,7 +550,7 @@ positional fn tell(
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.
-positional fn write_code(r: &Edited.Room, to: &Lists.List(u8), code: &TrialCode.Code, isa: u32, is_tired: bool) {
+positional fn write_code(r: &Supplies.Supply, to: &Lists.List(u8), code: &TrialCode.Code, isa: u32, is_tired: bool) {
   r.push_all(&to, "The machine code")
   if isa != 0 { r.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
   if code.ended.way == .returned {
@@ -565,7 +572,7 @@ positional fn write_code(r: &Edited.Room, to: &Lists.List(u8), code: &TrialCode.
 positional fn write_observed(
   c: &Checking.Checking,
   m: &Pir.Module,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   to: &Lists.List(u8),
   memory: [u8],
   test: Checking.Test,
@@ -583,7 +590,7 @@ positional fn write_observed(
   var said: i64 = names_at - 1
   for step in body.steps {
     if step.op != .store or step.number <= said { continue }
-    let reads = Pir.each(body.operands, step.operands)
+    let reads = step.operands.each(body.operands)
     if (reads[1] else nowhere) != report { continue }
     said = step.number
     // The statement that has the name.

@@ -3,6 +3,7 @@
 raw module Ours
 import Excerpts
 import Grammar
+import Integers
 import Lists
 import Models
 import Shell
@@ -108,7 +109,7 @@ export positional fn read(m: &Shell.Shell, home: [u8], path: [u8], o: &Ours) -> 
     Models.told(&m, ["cannot read `", whole, "`"])
     return false
   }
-  let is_read = Grammar.read(source = o.source, to = &o.parsed, from = &m.room.arena.source)
+  let is_read = Grammar.read(source = o.source, to = &o.parsed, from = &m.room.from)
   let module = o.child(0, .Module)
   if not is_read or o.parsed.book.mistakes.count != 0 or module == 0 {
     Models.told(&m, ["`", path, "` holds no module that can be read"])
@@ -354,10 +355,9 @@ export positional fn structure(
   return made
 }
 
-/// [n] rounded up to a multiple of [to].
+/// [n] rounded up to a multiple of [to], or the greatest number if none is left.
 export positional fn rounded(n: u32, to: u32) -> u32 {
-  let least = max(to, 1)
-  return sat(sat(sat(n + least) - 1) / least * least)
+  return Integers.align_up(x = n, to = max(to, 1)) else greatest(u32)
 }
 
 positional fn number_bytes(type: [u8]) -> u32 {

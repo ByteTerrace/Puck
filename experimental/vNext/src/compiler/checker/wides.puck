@@ -23,6 +23,7 @@ import Limbs
 import Numerals
 import Pir
 import Records
+import Spans
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -401,7 +402,7 @@ positional fn fresh(c: &Checking.Checking, value: u32) {
 
 // Puts [values] behind [Checking.Checking.args], with the words in the place of each number that has some. Those of new
 // ones are made here.
-positional fn spread(c: &Checking.Checking, values: Pir.Span, new: bool) -> Pir.Span {
+positional fn spread(c: &Checking.Checking, values: Spans.Span, new: bool) -> Spans.Span {
   let from = c.args.count
   for nth in 0..values.count {
     let value = c.draft.code.listed(values)[nth] else nowhere
@@ -414,19 +415,19 @@ positional fn spread(c: &Checking.Checking, values: Pir.Span, new: bool) -> Pir.
     // Only a witness can be handed an intermediate that has more than four words.
     for k in 0..(if c.witness then all.count else Limbs.words) { c.kept.push(&c.args, Numerals.word(&c, all, k)) }
   }
-  return Pir.Span(at = from, count = sat(c.args.count - from))
+  return Spans.since(at = from, end = c.args.count)
 }
 
-positional fn has_wide(c: &Checking.Checking, values: Pir.Span) -> bool {
+positional fn has_wide(c: &Checking.Checking, values: Spans.Span) -> bool {
   return any(for value in c.draft.code.listed(values) { Limbs.is_wide(Numerals.kind(&c, value)) })
 }
 
-positional fn args(c: &Checking.Checking, span: Pir.Span) -> [u32] {
-  return Pir.rows(of = c.args.used(), span = span) else []
+positional fn args(c: &Checking.Checking, span: Spans.Span) -> [u32] {
+  return span.of(c.args.used()) else []
 }
 
 // How many of [count] values in [all], in front of the last [behind], have 256 bits.
-positional fn wide_ones(c: &Checking.Checking, all: Pir.Span, behind: u32, count: u32) -> u32 {
+positional fn wide_ones(c: &Checking.Checking, all: Spans.Span, behind: u32, count: u32) -> u32 {
   let end = sat(all.count - behind)
   var wide: u32 = 0
   for nth in sat(end - count)..max(end, sat(end - count)) {

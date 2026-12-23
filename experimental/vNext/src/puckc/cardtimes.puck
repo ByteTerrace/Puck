@@ -27,7 +27,7 @@ const sections: u64 = 32
 export positional fn know(m: &Shell.Shell, s: &Sessions.Session, at: u32, bytes: [u8], to: &Lists.List(Known)) {
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
-  p.read(bytes, &m.room.arena.source)
+  p.read(bytes, &m.room.from)
   let sizes = bytes[16..24] else { return }
   if not Blueprints.pass(&p, &plan) { return }
   let begin = sat(sections + u64(load(u32, sizes)))

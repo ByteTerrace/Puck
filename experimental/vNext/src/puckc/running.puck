@@ -117,7 +117,7 @@ positional fn node(
     let one = s.parts.get(k) else { break }
     if one.sort != .node or one.name != name { continue }
     let made = stack(Builds.World)
-    if b.compose(&s, k, false, &made) { digest = m.copied(made.digest) }
+    if b.compose(&s, k, false, &made) { digest = m.room.copy(made.digest) }
   }
   Shell.warn(b.told.used())
   b.close()
@@ -384,10 +384,10 @@ positional fn edit(
           m.room.push(
             &known,
             Builds.World(
-              name = m.copied(one.name),
+              name = m.room.copy(one.name),
               part = one.part,
               plan = "",
-              digest = m.copied(one.digest),
+              digest = m.room.copy(one.digest),
               objects = [],
               dropped = "",
             ),
@@ -529,7 +529,7 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
       )
     }
     seed = entry.identity.nonce
-    let last = &checkpoint(&m, p.root, m.copied(entry.newer))[0] else { continue }
+    let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
     goes_on = true
     let plan = m.room.hex(last.plan)
     if not Building.accept(&m, &s, name.text, plan, p.objects) {
@@ -598,10 +598,10 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let follows = o.ticks == 0 and o.frames == 0
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = 100000000)
-    let mark = m.room.arena.mark()
+    let mark = m.arena.mark()
     let now = texts_of(&m, paths.used())
     let is_same = now == seen
-    if is_same { m.room.arena.reset(mark) }
+    if is_same { m.arena.reset(mark) }
     from = hear(&m, p.root, from, known.used())
     if is_same or not follows { continue }
     seen = now
@@ -641,7 +641,7 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
   for name in names {
     let entry = stack(Installs.World)
     if not entry_of(name.text, &entry) { continue }
-    let c = &checkpoint(&m, p.root, m.copied(entry.newer))[0] else {
+    let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else {
       Shell.warn("puckc: `")
       Shell.warn(name.text)
       Shell.warn("` has no save\n")

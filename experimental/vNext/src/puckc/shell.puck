@@ -2,12 +2,13 @@
 /// that the checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of
 /// the command until it ends. The module is raw because the system takes and gives addresses.
 raw module Shell
+import Arenas
 import Bytes
-import Edited
 import Lists
 import Os
 import Pages
 import Sorts
+import Supplies
 import Texts
 import Views
 
@@ -24,7 +25,8 @@ export struct Path { text: [u8] = "" }
 /// What a command works with.
 export struct Shell {
   system: Pages.System
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   start: ptr      // Where the system put the arguments.
 }
@@ -44,15 +46,11 @@ export fn open(m: &Shell, start: ptr) -> bool {
   let strict = Os.variable(name = "PUCK_STRICT_MEMORY", to = &word) else ""
   m.system.strict = strict == "1"
   m.start = start
-  if not m.room.arena.open(by = &m.system, most = 1 << 36) { return false }
+  if not m.arena.open(by = &m.system, most = 1 << 36) { return false }
+  m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
-  m.here = m.copied(here)
+  m.here = m.room.copy(here)
   return true
-}
-
-/// [text] in the room of [m].
-export positional fn copied(m: &Shell, text: [u8]) -> [u8] {
-  return m.room.put_copy(text)
 }
 
 /// The arguments of the command behind the name of the program.
@@ -61,7 +59,7 @@ export positional fn arguments(m: &Shell) -> [Path] {
   let word = stack([u8; 1024])
   for index in 1..1024 {
     let one = Os.argument(start = m.start, index = index, to = &word) else { break }
-    m.room.push(&all, Path(text = m.copied(one)))
+    m.room.push(&all, Path(text = m.room.copy(one)))
   }
   return all.used()
 }
@@ -70,7 +68,7 @@ export positional fn arguments(m: &Shell) -> [Path] {
 export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
   let word = stack([u8; 1024])
   let there = Os.variable(name = ended(name, stack([u8; 1024])), to = &word) else { return "" }
-  return m.copied(there)
+  return m.room.copy(there)
 }
 
 // [text] with the NUL that the system wants behind it. A text that is too long becomes an empty one, which names nothing.

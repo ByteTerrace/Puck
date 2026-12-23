@@ -21,6 +21,7 @@ import Places
 import Records
 import Rows
 import Scripts
+import Spans
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -50,7 +51,7 @@ export positional fn one(c: &Checking.Checking, t: Turn, at: Checking.Found, num
     c.kept.push(&c.args, t.crowd.value)
     c.kept.push(&c.args, t.place.value)
   }
-  let _ = Handed.call(&c, t.own.function, from, 0, nowhere, Pir.Span(), t.own.node)
+  let _ = Handed.call(&c, t.own.function, from, 0, nowhere, Spans.Span(), t.own.node)
   Rows.over(&c, way)
   Places.forget_all(&c)
 }

@@ -5,10 +5,10 @@
 /// steps of a region run as often as it does.
 raw module Often
 import Answers
+import Arenas
 import Blueprints
 import Builds
 import Checkout
-import Edited
 import Grammar
 import Identities
 import Interpreter
@@ -21,6 +21,7 @@ import Sessions
 import Sha256
 import Shell
 import Slices
+import Supplies
 import Symbols
 import Texts
 import Views
@@ -59,7 +60,8 @@ export struct Tally { nodes: &[Counted] }
 
 /// What all worlds did together.
 export struct Counts {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   tallies: &[Tally]                /// By source.
   called: Lists.List(Called)
   worlds: Lists.List([u8])         /// Those that played.
@@ -82,10 +84,11 @@ export positional fn rows_of(word: [u8]) -> u32? {
 
 /// Checks all programs of [t] and plays their worlds. Returns `false` once it said what is wrong with a program.
 export positional fn count_all(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) -> bool {
-  if not c.room.arena.open(by = &m.system, most = 1 << 36) {
+  if not c.arena.open(by = &m.system, most = 1 << 36) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
+  c.room.open(&c.arena.source)
   c.tallies = c.room.zeros(t.sources.count)
   for k in 0..t.programs.count {
     if not Checkout.check(&m, &t, k, [], true) { return false }
@@ -156,7 +159,7 @@ positional fn play(
   let plan = &show.plan
   let identity = &show.identity
   if not build.compose(&s, at, true, &world) { return "no plan could be made of it" }
-  pen.read(world.plan, &m.room.arena.source)
+  pen.read(world.plan, &m.room.from)
   if not Blueprints.pass(&pen, &plan) { return "its plan cannot be read" }
   // Any world of the family will do, but always the same.
   Views.copy(to = identity.family, from = plan.family) else { return "the name of its family is too long" }

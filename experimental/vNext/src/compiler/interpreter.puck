@@ -19,14 +19,15 @@
 ///
 /// Where the run needs an answer it stops with the question, and [answer] lets it go on.
 module Interpreter
-import Cycles
 import Evaluator
 import Floats
+import Graphs
 import Growable
 import Kinds
 import Lists
 import Memory
 import Pir
+import Spans
 import Views
 
 // Where what an address can name begins. The program's own memory lies below all of these.
@@ -88,7 +89,7 @@ export struct Row {
   after: u32           // the step behind its regions
   owner: u32           // the branch or the loop whose region it ends
   ends: bool           // whether a loop must end before its bound
-  sources: Pir.Span    // the lanes that it reads, in [Run.sources]
+  sources: Spans.Span    // the lanes that it reads, in [Run.sources]
 }
 
 /// What a function takes: for its values, for the most that one of its steps hands on, and for its buffers.
@@ -112,7 +113,7 @@ export struct Binding {
   held: u32 = 0
   changes: u32 = 0
   reads: u32 = 0
-  around: Pir.Span = Pir.Span()     // what is handed over where [target] was written
+  around: Spans.Span = Spans.Span()     // what is handed over where [target] was written
 }
 
 /// A call that is open, and where it goes on.
@@ -121,7 +122,7 @@ export struct Frame {
   at: u32
   low: u32             // where its values begin
   buffers: u32         // where its buffers begin
-  bindings: Pir.Span   // what its code finds for the functions that are left open there
+  bindings: Spans.Span   // what its code finds for the functions that are left open there
   outer: u32           // how many of [Run.bindings] and of the lanes of [Run.held] there were before
   kept: u32
   held: u32            // the lanes there that end its results, if it was handed something over, or that they change,
@@ -160,7 +161,7 @@ export struct Run {
   /// What a [Stop] speaks of, the step of the module's list that it stands at, and the values that it hands over.
   asked: u64
   step: u32
-  given: Pir.Span
+  given: Spans.Span
 
   sizes: &[Size]
   sources: Lists.List(u32)
@@ -260,7 +261,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     let own = (values[step.results.at] else Pir.Value()).type
     let first = (values[(reads[0] else Pir.nowhere)] else Pir.Value(type = own)).type
     let second = (values[(reads[1] else Pir.nowhere)] else Pir.Value(type = first)).type
-    let numbers = Pir.rows(of = b.numbers, span = step.extra) else []
+    let numbers = step.extra.of(b.numbers) else []
     row.plan(step, if op == .store then first else own, first, second, numbers)
     // What the caller asked for is counted on the long way.
     let is_told = own.kind == .bool or op == .divide or op == .remainder
@@ -466,44 +467,27 @@ property(seed: u64) {
 // Numbers the cycles of calls, or those that are left without the calls of functions that count theirs.
 positional fn number_cycles(r: &Run, proved: bool, from: &Memory.Source) -> bool {
   let m = &r.module
-  let names = room([Cycles.Name; m.functions.count], &from) else { return false }
   let numbers = room([u32; m.functions.count], &from) else { return false }
-  let calls = stack(Lists.List(Cycles.Call))
-  for k in 0..length(names) {
+  let calls = stack(Lists.List(Graphs.Edge))
+  for k in 0..m.functions.count {
     let f = m.functions.get(k) else { return false }
-    names[k] = named(&m, f.name)
-    let steps = Pir.rows(of = m.steps.used(), span = f.steps) else { return false }
+    let steps = f.steps.of(m.steps.used()) else { return false }
     for step in steps {
       if step.op != .call and step.op != .split { continue }
-      let callee = r.called(r.addresses[step.symbol] else 0) else { continue }
+      let to: u32 = (r.addresses[step.symbol] else 0) - functions_at else { continue }
+      let callee = m.functions.get(to) else { continue }
       if proved and callee.counted { continue }
-      let call = Cycles.Call(caller = names[k], callee = named(&m, callee.name))
-      if not Growable.push(to = &calls, item = call, from = &from) { return false }
+      if not Growable.push(to = &calls, item = Graphs.Edge(from = k, to = to), from = &from) { return false }
     }
   }
-  let _ = Cycles.number(
-    text = m.text.used(),
-    names = names,
-    calls = calls.used(),
-    cycle = &numbers,
-    from = &from,
-  ) else { return false }
+  let graph = stack(Graphs.Graph)
+  if not graph.join(edges = calls.used(), count = m.functions.count, from = &from) { return false }
+  let _ = graph.cycles(numbers = &numbers, from = &from) else { return false }
   for k in 0..length(numbers) {
     let size = &r.sizes[k] else { return false }
     if proved { size.proved = numbers[k] } else { size.cycle = numbers[k] }
   }
   return true
-}
-
-// The function at [address].
-positional fn called(r: &Run, address: u64) -> Pir.Function? {
-  let at: u32 = address - functions_at else { return none }
-  return r.module.functions.get(at)
-}
-
-positional fn named(m: &Pir.Module, symbol: u32) -> Cycles.Name {
-  let span = m.symbols.get(symbol) else Pir.Span()
-  return Cycles.Name(start = span.at, end = wrap(span.at + span.count))
 }
 
 // ---- What the caller does
@@ -512,7 +496,7 @@ positional fn named(m: &Pir.Module, symbol: u32) -> Cycles.Name {
 export positional fn arguments(r: &Run, count: u32, from: &Memory.Source) -> &[u128]? {
   // One more, so that room for none has an address too.
   if not Growable.reserve(of = &r.lanes, least = u64(r.end) + count + 1, from = &from) { return none }
-  r.given = Pir.Span(at = r.end, count = count)
+  r.given = Spans.Span(at = r.end, count = count)
   return r.handed()
 }
 
@@ -611,17 +595,17 @@ positional fn known(r: &Run, step: Pir.Step, nth: u32, to: &Evaluator.Known) {
 }
 
 // Copies the lanes of a call that [from] says in [sources] to those from [to] on.
-positional fn copy(lanes: &[u128], sources: [u32], from: Pir.Span, to: u32) {
-  let some = Pir.rows(of = sources, span = from) else []
+positional fn copy(lanes: &[u128], sources: [u32], from: Spans.Span, to: u32) {
+  let some = from.of(sources) else []
   for k in 0..length(some) { lanes[to + k] = lanes[some[k]] else 0 else { return } }
 }
 
 // Puts the lanes that the current step reads, but for the first [but], behind those of the call: what it hands on.
 positional fn hand(r: &Run, but: u32) {
   let row = &r.rows[r.now.at] else { return }
-  let from = Pir.Span(at = wrap(row.sources.at + but), count = sat(row.sources.count - but))
+  let from = Spans.Span(at = wrap(row.sources.at + but), count = sat(row.sources.count - but))
   copy(r.own(), r.sources.used(), from, wrap(r.end - r.now.low))
-  r.given = Pir.Span(at = r.end, count = from.count)
+  r.given = Spans.Span(at = r.end, count = from.count)
 }
 
 // Gives the results of the current step the lanes that were handed on, and goes on behind it.
@@ -740,7 +724,7 @@ positional fn works(r: &Run, step: Pir.Step) -> Stop {
   r.known(step, 1, &b)
   r.known(step, 2, &c)
   let type = (r.body.values[step.results.at] else Pir.Value()).type
-  let proved = Pir.rows(of = r.body.numbers, span = step.extra) else []
+  let proved = step.extra.of(r.body.numbers) else []
   if step.op == .prove { r.claim(&a) }
   let row = &r.rows[r.now.at] else { return .unknown }
   // The carry of a sum is the value behind it.
@@ -797,7 +781,7 @@ positional fn reaches(r: &Run, step: Pir.Step) -> Stop {
   let x: u64 = wrap(lanes[row.a] else 0)
   let y = lanes[row.b] else 0
   if op == .constant {
-    let from = Pir.rows(of = r.body.numbers, span = step.extra) else { return .unknown }
+    let from = step.extra.of(r.body.numbers) else { return .unknown }
     for k in 0..min(length(from), row.lanes) { lanes[row.to + k] = from[k] & row.mask else { return .unknown } }
   } else if op == .stack {
     let at: u64 = wrap(buffers_at + r.now.buffers + row.number)
@@ -968,7 +952,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
   let fillers = r.body.fillers
   // The first pass has not yet removed the constants that initialize the results. A function
   // with only these and a return copies lanes without having to know their width.
-  let steps = Pir.rows(of = r.module.steps.used(), span = callee.steps) else { return .unknown }
+  let steps = callee.steps.of(r.module.steps.used()) else { return .unknown }
   if around == 0 and all(for one in steps { one.op == .constant or one.op == .leave }) {
     var copies = true
     for k in 0..step.extra.count {
@@ -1000,7 +984,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
   }
   let stop = r.begin(function, &from)
   if stop != .none { return stop }
-  r.now.bindings = Pir.Span(at = outer, count = step.extra.count)
+  r.now.bindings = Spans.Span(at = outer, count = step.extra.count)
   r.now.outer = outer
   r.now.kept = kept
   r.now.held = kept

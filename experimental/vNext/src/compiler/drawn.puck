@@ -7,11 +7,14 @@
 module Drawn
 import Checking
 import Edited
+import Integers
 import Kinds
 import Lists
 import Literals
 import Pir
 import Records
+import Spans
+import Supplies
 import Texts
 import Trials
 import Types
@@ -40,8 +43,8 @@ export struct Item {
   span: u256 = 0           /// and how many more there are.
   closed: bool = false     /// Whether it is always one of [known].
   chooses: bool = false    /// Whether others are there or not by its number.
-  known: Pir.Span = Pir.Span()   /// In [Inputs.known].
-  element: Pir.Span = Pir.Span()  /// In [Inputs.inner].
+  known: Spans.Span = Spans.Span()   /// In [Inputs.known].
+  element: Spans.Span = Spans.Span()  /// In [Inputs.inner].
   length_at: u32 = 0       /// Where the length lies,
   stride: u32 = 0          /// and how many bytes each element takes.
 }
@@ -59,13 +62,11 @@ export struct Inputs {
 }
 
 /// One input. The numbers of the item `k` begin at `runs[k].at`.
-export struct Input { numbers: Lists.List(u256) runs: Lists.List(Pir.Span) }
-
-positional fn rounded(bytes: u32) -> u32 { return sat(sat(bytes + (slot - 1)) / slot * slot) }
+export struct Input { numbers: Lists.List(u256) runs: Lists.List(Spans.Span) }
 
 positional fn take_room(i: &Inputs, bytes: u32) -> u32 {
   let at = i.bytes
-  i.bytes = rounded(sat(at + max(bytes, 1)))
+  i.bytes = aligned(sat(at + max(bytes, 1)), slot)
   return at
 }
 
@@ -89,15 +90,14 @@ positional fn spot(c: &Checking.Checking, type: u32, kind: Kinds.Kind, at: u32, 
 }
 
 positional fn aligned(at: u32, to: u32) -> u32 {
-  let by = max(to, 1)
-  return sat(sat(at + (by - 1)) / by * by)
+  return Integers.align_up(x = at, to = max(to, 1)) else greatest(u32)
 }
 
 // Lists the numbers of a value of [type] that lies at [at] as it does in state.
 positional fn spots(
   c: &Checking.Checking,
   i: &Inputs,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   to: &Lists.List(Item),
   type: u32,
   at: u32,
@@ -180,7 +180,7 @@ positional fn guard(one: &Item, by: u32) {
 positional fn take(
   c: &Checking.Checking,
   i: &Inputs,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   type: u32,
   tag: u32,
 ) depth deepest bound nowhere {
@@ -215,7 +215,7 @@ positional fn take(
     r.push(&i.leaves, Leaf(type = Pir.single(kind = .u64), at = length))
     let first = i.inner.count
     spots(&c, &i, &r, &i.inner, is.of, 0, nowhere, 0)
-    let element = Pir.Span(at = first, count = wrap(i.inner.count - first))
+    let element = Spans.since(at = first, end = i.inner.count)
     r.push(
       &i.items,
       Item(many = true, type = type, at = at, tag = tag, element = element, length_at = length, stride = each),
@@ -238,13 +238,13 @@ positional fn take(
 positional fn holds(i: &Inputs, one: Item, number: u256) -> bool { return wrap(number - one.low) <= one.span }
 
 // Gives [one] the numbers that are tried more often than others.
-positional fn know(i: &Inputs, r: &Edited.Room, one: &Item, named: [u256], is_element: bool) {
+positional fn know(i: &Inputs, r: &Supplies.Supply, one: &Item, named: [u256], is_element: bool) {
   if one.closed or one.many { return }
   let first = i.known.count
   if not is_element {
     if one.span < cases {
       for k in 0..cases { if k <= one.span { r.push(&i.known, wrap(one.low + k)) } }
-      one.known = Pir.Span(at = first, count = wrap(i.known.count - first))
+      one.known = Spans.since(at = first, end = i.known.count)
       return
     }
     let u = unit(one.kind)
@@ -277,18 +277,18 @@ positional fn know(i: &Inputs, r: &Edited.Room, one: &Item, named: [u256], is_el
     put_known(&i, &r, &one, first, wrap(n - 1))
     put_known(&i, &r, &one, first, wrap(n + 1))
   }
-  one.known = Pir.Span(at = first, count = wrap(i.known.count - first))
+  one.known = Spans.since(at = first, end = i.known.count)
 }
 
-positional fn put_known(i: &Inputs, r: &Edited.Room, one: &Item, first: u32, n: u256) {
+positional fn put_known(i: &Inputs, r: &Supplies.Supply, one: &Item, first: u32, n: u256) {
   if wrap(n - one.low) > one.span { return }
   for k in first..i.known.count { if (i.known.used()[k] else 0) == n { return } }
   r.push(&i.known, n)
 }
 
 /// Lists what the function [f] of [c], a test, takes before its report. The numbers in [named] are those of its code.
-export positional fn list(c: &Checking.Checking, i: &Inputs, r: &Edited.Room, f: u32, named: [u256]) {
-  i.bytes = rounded(report_bytes)
+export positional fn list(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, f: u32, named: [u256]) {
+  i.bytes = aligned(report_bytes, slot)
   let own = c.functions.get(f) else { return }
   for param in c.params_of(own.params) { take(&c, &i, &r, param.type.type, nowhere) }
   for k in 0..i.items.count { if let one = &i.items.used()[k] { know(&i, &r, &one, named, false) } }
@@ -338,7 +338,7 @@ positional fn within(one: Item, n: u256) -> u256 {
 
 positional fn signed(n: u32, middle: u32) -> u256 { return wrap(u256(n) - middle) }
 
-positional fn draw(i: &Inputs, r: &Edited.Room, d: &Dice, one: Item) -> u256 {
+positional fn draw(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item) -> u256 {
   if one.closed { return known(&i, one, next(&d, one.known.count)) }
   let how = next(&d, 6)
   let u = unit(one.kind)
@@ -374,7 +374,7 @@ positional fn draw(i: &Inputs, r: &Edited.Room, d: &Dice, one: Item) -> u256 {
   return made
 }
 
-positional fn draw_many(i: &Inputs, r: &Edited.Room, d: &Dice, one: Item, to: &Input) {
+positional fn draw_many(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item, to: &Input) {
   // Up to three elements, or as many as a number in the code says, and half the time as many as the view before,
   // since many functions ask for two of one length.
   var length = d.last
@@ -417,7 +417,7 @@ positional fn draw_many(i: &Inputs, r: &Edited.Room, d: &Dice, one: Item, to: &I
 }
 
 /// Makes the input with the number [nth] of those that are drawn, the same one each time.
-export positional fn input(i: &Inputs, r: &Edited.Room, nth: u64, to: &Input) {
+export positional fn input(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   let items = i.items.used()
@@ -425,7 +425,7 @@ export positional fn input(i: &Inputs, r: &Edited.Room, nth: u64, to: &Input) {
     let only = items[0]
     // A number alone begins with all that are known.
     if not only.many and nth < only.known.count {
-      r.push(&to.runs, Pir.Span(at = 0, count = 1))
+      r.push(&to.runs, Spans.Span(at = 0, count = 1))
       r.push(&to.numbers, known(&i, only, wrap(u32(nth))))
       return
     }
@@ -435,12 +435,12 @@ export positional fn input(i: &Inputs, r: &Edited.Room, nth: u64, to: &Input) {
   for one in items {
     let at = to.numbers.count
     if one.many { draw_many(&i, &r, &d, one, &to) } else { r.push(&to.numbers, draw(&i, &r, &d, one)) }
-    r.push(&to.runs, Pir.Span(at = at, count = wrap(to.numbers.count - at)))
+    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
   }
 }
 
 /// Makes the input at [place] among all that there are. The last number turns fastest.
-export positional fn nth(i: &Inputs, r: &Edited.Room, place: u64, to: &Input) {
+export positional fn nth(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   let items = i.items.used()
@@ -456,7 +456,7 @@ export positional fn nth(i: &Inputs, r: &Edited.Room, place: u64, to: &Input) {
     own[at] = if one.closed then known(&i, one, wrap(u32(digit))) else wrap(one.low + digit) else { break }
   }
   for n in own {
-    r.push(&to.runs, Pir.Span(at = to.numbers.count, count = 1))
+    r.push(&to.runs, Spans.Span(at = to.numbers.count, count = 1))
     r.push(&to.numbers, n)
   }
 }
@@ -481,7 +481,7 @@ export positional fn turn(i: &Inputs, place: u64, frame: &[u8]) {
 // ---- In memory
 
 positional fn number_of(to: &Input, item: u32) -> u256 {
-  let run = to.runs.get(item) else Pir.Span()
+  let run = to.runs.get(item) else Spans.Span()
   return to.numbers.get(run.at) else 0
 }
 
@@ -532,7 +532,7 @@ export positional fn write(i: &Inputs, from: &Input, frame: &[u8]) {
 
 // ---- Smaller ones
 
-positional fn copy(r: &Edited.Room, from: &Input, to: &Input) {
+positional fn copy(r: &Supplies.Supply, from: &Input, to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   r.push_all(&to.numbers, from.numbers.used())
@@ -547,7 +547,7 @@ positional fn size_of(kind: Kinds.Kind, n: u256) -> u256 {
 
 /// The next input that is simpler than [now], of which [step] says how many were tried. Returns `false` behind the
 /// last. Whoever finds that it fails too keeps it and begins again at 0.
-export positional fn smaller(i: &Inputs, r: &Edited.Room, now: &Input, step: &Steps, to: &Input) -> bool {
+export positional fn smaller(i: &Inputs, r: &Supplies.Supply, now: &Input, step: &Steps, to: &Input) -> bool {
   while step.item < i.items.count bound 1 << 20 {
     let one = i.items.used()[step.item] else { return false }
     let run = now.runs.get(step.item) else { return false }
@@ -614,7 +614,7 @@ export struct Steps {
   cuts_done: bool = false
 }
 
-positional fn cut(r: &Edited.Room, now: &Input, item: u32, from: u32, count: u32, to: &Input) {
+positional fn cut(r: &Supplies.Supply, now: &Input, item: u32, from: u32, count: u32, to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   for k in 0..now.runs.count {
@@ -632,7 +632,7 @@ positional fn cut(r: &Edited.Room, now: &Input, item: u32, from: u32, count: u32
 // ---- As the author reads them
 
 /// Writes a number of [kind] as the language does.
-export positional fn write_number(r: &Edited.Room, to: &Lists.List(u8), kind: Kinds.Kind, number: u256) {
+export positional fn write_number(r: &Supplies.Supply, to: &Lists.List(u8), kind: Kinds.Kind, number: u256) {
   if kind.bytes() > 16 {
     if is_negative(kind, number) { r.push_number(&to, wrap(i256(number))) } else { r.push_number(&to, number) }
     return
@@ -642,7 +642,7 @@ export positional fn write_number(r: &Edited.Room, to: &Lists.List(u8), kind: Ki
 }
 
 // Reads the numbers of an input one after the other.
-struct Reading { item: u32 inner: u32 run: Pir.Span many: bool }
+struct Reading { item: u32 inner: u32 run: Spans.Span many: bool }
 
 positional fn read(from: &Input, at: &Reading) -> u256 {
   if at.many {
@@ -655,14 +655,14 @@ positional fn read(from: &Input, at: &Reading) -> u256 {
   return n
 }
 
-positional fn write_type(c: &Checking.Checking, r: &Edited.Room, to: &Lists.List(u8), type: u32) {
+positional fn write_type(c: &Checking.Checking, r: &Supplies.Supply, to: &Lists.List(u8), type: u32) {
   r.push_all(&to, c.text(c.row(type).is.name))
 }
 
 // Writes the value of [type] whose numbers [at] reads next.
 positional fn write_value(
   c: &Checking.Checking,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   to: &Lists.List(u8),
   from: &Input,
   at: &Reading,
@@ -728,7 +728,7 @@ positional fn write_value(
     return
   }
   if is.form == .view {
-    let run = from.runs.get(at.item) else Pir.Span()
+    let run = from.runs.get(at.item) else Spans.Span()
     wrap(at.item += 1)
     if not shows { return }
     if c.row(is.of).is.kind == .u8 and c.row(is.of).is.form == .plain {
@@ -784,7 +784,7 @@ positional fn write_value(
   if shows and lanes > 1 { r.push(&to, ')') }
 }
 
-positional fn write_letter(r: &Edited.Room, to: &Lists.List(u8), c: u8) {
+positional fn write_letter(r: &Supplies.Supply, to: &Lists.List(u8), c: u8) {
   if c >= 32 and c < 127 and c != '"' and c != '\\' {
     r.push(&to, c)
     return
@@ -794,7 +794,13 @@ positional fn write_letter(r: &Edited.Room, to: &Lists.List(u8), c: u8) {
 }
 
 /// Writes the input [from] of the function [f], such as `x = 3, items = [1, 2]`.
-export positional fn write_input(c: &Checking.Checking, r: &Edited.Room, to: &Lists.List(u8), from: &Input, f: u32) {
+export positional fn write_input(
+  c: &Checking.Checking,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Input,
+  f: u32,
+) {
   let own = c.functions.get(f) else { return }
   let at = stack(Reading)
   let params = c.params_of(own.params)
@@ -810,8 +816,8 @@ export positional fn write_input(c: &Checking.Checking, r: &Edited.Room, to: &Li
 // ---- What comes back
 
 /// Lists what a value of [type] is, as [list] does for all that a function takes.
-export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Edited.Room, type: u32) {
-  i.bytes = rounded(report_bytes)
+export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, type: u32) {
+  i.bytes = aligned(report_bytes, slot)
   take(&c, &i, &r, type, nowhere)
 }
 
@@ -827,7 +833,7 @@ positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
 }
 
 /// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
-export positional fn read_back(i: &Inputs, r: &Edited.Room, frame: [u8], to: &Input) {
+export positional fn read_back(i: &Inputs, r: &Supplies.Supply, frame: [u8], to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   // Whether something is there can hang on a number behind it, so all are read before.
@@ -851,7 +857,7 @@ export positional fn read_back(i: &Inputs, r: &Edited.Room, frame: [u8], to: &In
     } else {
       r.push(&to.numbers, read_number(frame, one.at, one.kind))
     }
-    r.push(&to.runs, Pir.Span(at = at, count = wrap(to.numbers.count - at)))
+    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
   }
   for k in 0..i.items.count {
     if is_there(&i, &to, k) { continue }
@@ -861,7 +867,13 @@ export positional fn read_back(i: &Inputs, r: &Edited.Room, frame: [u8], to: &In
 }
 
 /// Writes the value of [type] that [from] is, such as `[1, 2]`.
-export positional fn write_whole(c: &Checking.Checking, r: &Edited.Room, to: &Lists.List(u8), from: &Input, type: u32) {
+export positional fn write_whole(
+  c: &Checking.Checking,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Input,
+  type: u32,
+) {
   let at = stack(Reading)
   write_value(&c, &r, &to, &from, &at, type, true)
 }
@@ -869,7 +881,7 @@ export positional fn write_whole(c: &Checking.Checking, r: &Edited.Room, to: &Li
 /// Writes what the input [from] of the function [f] has for its parameter [nth].
 export positional fn write_part(
   c: &Checking.Checking,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   to: &Lists.List(u8),
   from: &Input,
   f: u32,

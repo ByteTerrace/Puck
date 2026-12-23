@@ -20,6 +20,7 @@ import Checking
 import Counts
 import Evaluator
 import Heirs
+import Integers
 import Kinds
 import Lanes
 import Limbs
@@ -27,6 +28,7 @@ import Numbers
 import Operators
 import Pir
 import References
+import Spans
 import TellTypes
 import Types
 import Views
@@ -34,11 +36,11 @@ import Views
 // ---- Types
 
 /// The numbers that a value of [type] is, as rows of [Checking.Checking.numbers], each with its limits.
-export positional fn leaves(c: &Checking.Checking, type: u32) -> Pir.Span {
+export positional fn leaves(c: &Checking.Checking, type: u32) -> Spans.Span {
   for one in c.shapes.used() { if one.type == type { return one.leaves } }
   let from = c.numbers.count
   gather(&c, type) else { c.stop(.deep_types, 0) }
-  let made = Pir.Span(at = from, count = sat(c.numbers.count - from))
+  let made = Spans.since(at = from, end = c.numbers.count)
   // What stopped the checker is told to the next who asks too.
   if c.goes_on() { c.kept.push(&c.shapes, Checking.Shape(type = type, leaves = made)) }
   return made
@@ -89,7 +91,7 @@ export positional fn width(one: Checking.Said) -> u32 {
 }
 
 /// How many the numbers [all] are.
-export positional fn widths(c: &Checking.Checking, all: Pir.Span) -> u32 {
+export positional fn widths(c: &Checking.Checking, all: Spans.Span) -> u32 {
   var count: u32 = 0
   for nth in 0..all.count { wrap(count += width(c.numbers.get(all.at + nth) else Checking.Said())) }
   return count
@@ -98,8 +100,7 @@ export positional fn widths(c: &Checking.Checking, all: Pir.Span) -> u32 {
 /// How many bytes lie from one [type] to the next in a row of them.
 export positional fn stride(c: &Checking.Checking, type: u32) -> u32 {
   let row = c.row(type)
-  let align: u32 in 1..=16 = clamp(row.align, 1, 16)
-  return max(sat(sat(row.bytes + (align - 1)) / align * align), 1)
+  return max(Integers.align_up(x = row.bytes, to = clamp(row.align, 1, 16)) else greatest(u32), 1)
 }
 
 /// The most elements of the type [of] that a view can have, which together are at most 4294967295 bytes.
@@ -136,7 +137,7 @@ export positional fn said(c: &Checking.Checking, type: u32) -> Checking.Said {
 }
 
 /// A member of a type, and which of the numbers of that it is.
-export struct Member { type: Checking.Said = Checking.Said() leaves: Pir.Span = Pir.Span() }
+export struct Member { type: Checking.Said = Checking.Said() leaves: Spans.Span = Spans.Span() }
 
 /// The member [name] of [type], or none.
 export positional fn member(c: &Checking.Checking, type: u32, name: [u8]) -> Member? {
@@ -145,7 +146,7 @@ export positional fn member(c: &Checking.Checking, type: u32, name: [u8]) -> Mem
   for one in c.members(type) {
     let count = leaves(&c, one.type).count
     if one.name == run {
-      return Member(type = said(&c, one.type), leaves = Pir.Span(at = at, count = count))
+      return Member(type = said(&c, one.type), leaves = Spans.Span(at = at, count = count))
     }
     wrap(at += count)
   }
@@ -181,7 +182,7 @@ export positional fn made(c: &Checking.Checking, type: u32, from: u32) -> Checki
   return Checking.Found(
     gives = .parts,
     type = Lanes.bare(&c, type),
-    parts = Pir.Span(at = from, count = sat(c.parts.count - from)),
+    parts = Spans.since(at = from, end = c.parts.count),
     after = c.draft.here(),
   )
 }
@@ -201,7 +202,7 @@ export positional fn part(c: &Checking.Checking, found: Checking.Found, of: Memb
   if of.type.kind != .none { return leaf(&c, found, of.leaves.at) }
   var own = found
   own.type = Lanes.bare(&c, of.type.type)
-  own.parts = Pir.Span(at = wrap(found.parts.at + of.leaves.at), count = of.leaves.count)
+  own.parts = Spans.Span(at = wrap(found.parts.at + of.leaves.at), count = of.leaves.count)
   return own
 }
 
@@ -225,7 +226,7 @@ export positional fn behind(c: &Checking.Checking, found: Checking.Found, after:
 
 /// Puts the values of the numbers that [found] is behind [Checking.Checking.args], and returns where they stand there.
 /// Where they go to a call, they are [proved].
-export positional fn values(c: &Checking.Checking, found: Checking.Found, proved: bool) -> Pir.Span {
+export positional fn values(c: &Checking.Checking, found: Checking.Found, proved: bool) -> Spans.Span {
   let from = c.args.count
   for nth in 0..count(found) {
     let one = Operators.held(&c, leaf(&c, found, nth))
@@ -234,7 +235,7 @@ export positional fn values(c: &Checking.Checking, found: Checking.Found, proved
       if proved and one.kind != .bool then Operators.proved(&c, one, false, Checking.nowhere) else one.value,
     )
   }
-  return Pir.Span(at = from, count = sat(c.args.count - from))
+  return Spans.since(at = from, end = c.args.count)
 }
 
 /// A value of the type of [found] of which nothing is known. While a loop is on trial, what that assumes can prove all
@@ -287,7 +288,7 @@ export positional fn zero(c: &Checking.Checking, found: Checking.Found) {
 
 /// New values for the numbers of [type], which go by [label], with a number behind it if they are [numbered]. They
 /// stand behind [Checking.Checking.args].
-export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u32, numbered: bool) -> Pir.Span {
+export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u32, numbered: bool) -> Spans.Span {
   let all = leaves(&c, type.type)
   let from = c.args.count
   for nth in 0..all.count {
@@ -295,7 +296,7 @@ export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u3
     let own = if numbered and all.count > 1 then number_name(&c, label, nth) else label
     c.kept.push(&c.args, c.draft.value(c.held_as(one.kind, one.type), one.limits, own))
   }
-  return Pir.Span(at = from, count = sat(c.args.count - from))
+  return Spans.since(at = from, end = c.args.count)
 }
 
 /// Whether two values of [type] are the same just if all their bytes in memory are: it has no bytes between its
@@ -355,7 +356,7 @@ positional fn nested_equal(
   var all = Checking.Found()
   var at: u32 = 0
   for one in c.members(a.type) {
-    let own = Member(type = said(&c, one.type), leaves = Pir.Span(at = at, count = leaves(&c, one.type).count))
+    let own = Member(type = said(&c, one.type), leaves = Spans.Span(at = at, count = leaves(&c, one.type).count))
     let x = part(&c, a, own)
     let y = part(&c, b, own)
     wrap(at += own.leaves.count)
@@ -493,8 +494,8 @@ export positional fn choice(
   let all = min(first.count, second.count)
   var eases = not Counts.is_drawn(&c, yes) and not Counts.is_drawn(&c, no)
   for nth in 0..all { eases = eases and leaf(&c, a, nth).ease != .asked and leaf(&c, b, nth).ease != .asked }
-  let ones = Pir.rows(of = c.args.used(), span = first) else []
-  let others = Pir.rows(of = c.args.used(), span = second) else []
+  let ones = first.of(c.args.used()) else []
+  let others = second.of(c.args.used()) else []
   let from = c.parts.count
   if not c.explaining and not c.witness and eases {
     c.draft.hoist(yes)
@@ -538,7 +539,7 @@ export positional fn choice(
 /// it is no such place.
 export struct Place {
   type: Checking.Said = Checking.Said()
-  locals: Pir.Span = Pir.Span()
+  locals: Spans.Span = Spans.Span()
   changes: bool = false  /// Whether it can be assigned to.
   lane: u32 = Checking.nowhere  /// The lane of the vector in [locals] that it is, if it is one.
 }
@@ -575,7 +576,7 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
     if what.means != .local or c.row(own.type).is.form == .reference { return Place() }
     return Place(
       type = Checking.Said(type = own.type, kind = said(&c, own.type).kind, limits = own.limits),
-      locals = if own.parts.count > 0 then own.parts else Pir.Span(at = what.at, count = 1),
+      locals = if own.parts.count > 0 then own.parts else Spans.Span(at = what.at, count = 1),
       changes = own.changes,
     )
   }
@@ -590,7 +591,7 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
   References.member(&c, References.last(&c, node), of.type.type, selected(&c, node))
   return Place(
     type = own.type,
-    locals = Pir.Span(
+    locals = Spans.Span(
       at = wrap(of.locals.at + own.leaves.at),
       count = if of.locals.count == 0 then 0 else own.leaves.count,
     ),

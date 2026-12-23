@@ -72,7 +72,7 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if Messages.say(&m, &s) { return 1 }
   let p = stack(Excerpts.Page)
-  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return 1 }
+  if not p.open(&m.system, 1 << 32) { return 1 }
   let code = if weaves then weave(&m, &s, &p, named.used(), is_upper) else say(&m, &s, &p, home, keeps)
   s.close()
   return code
@@ -322,7 +322,7 @@ positional fn price_worlds(
   if not is_called { return }
   pools.apply(&s, module)
   let p = stack(Excerpts.Page)
-  if not p.room.arena.open(by = &m.system, most = 1 << 28) { return }
+  if not p.open(&m.system, 1 << 28) { return }
   for row in rows {
     if row.symbol == 0 { continue }
     let at = pools.find(CallRecords.full(&m.room, module, row.name)) else { continue }
@@ -347,7 +347,7 @@ positional fn price_worlds(
     line.said = said.used()
     m.room.push(&to, line)
   }
-  p.room.arena.close()
+  p.arena.close()
 }
 
 // The parts of [text] between commas.

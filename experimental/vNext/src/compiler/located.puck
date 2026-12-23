@@ -3,7 +3,6 @@
 module Located
 import Blueprints
 import Checking
-import Edited
 import Grammar
 import Kinds
 import Layouts
@@ -13,6 +12,7 @@ import Measures
 import Near
 import Pir
 import Readers
+import Supplies
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -260,7 +260,7 @@ export positional fn resolve(map: &Map, of: &Location, memory: [u8], made: &Loca
 /// What a search gives: the place, or what is wrong with the name.
 export struct Found { place: Location wrong: [u8] }
 
-positional fn refuse(r: &Edited.Room, to: &Found, parts: [[u8]]) -> bool {
+positional fn refuse(r: &Supplies.Supply, to: &Found, parts: [[u8]]) -> bool {
   to.wrong = r.joined(parts)
   return false
 }
@@ -278,7 +278,7 @@ positional fn find_byte(text: [u8], byte: u8, from: u64) -> u64 {
 }
 
 /// Finds the field [name], as `instance.field`. Returns `false` if there is none, and [Found.wrong] says why.
-export positional fn find(r: &Edited.Room, map: &Map, name: [u8], to: &Found) -> bool {
+export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found) -> bool {
   let nothing = stack(Found)
   to = nothing
   let l = &to.place
@@ -377,7 +377,7 @@ export positional fn find(r: &Edited.Room, map: &Map, name: [u8], to: &Found) ->
 }
 
 // Finds the member that [index] says between brackets behind [prefix].
-positional fn find_member(r: &Edited.Room, a: &Area, prefix: [u8], index: [u8], to: &Found) -> bool {
+positional fn find_member(r: &Supplies.Supply, a: &Area, prefix: [u8], index: [u8], to: &Found) -> bool {
   let m = &to.place.member
   let colon = find_byte(index, ':', 0)
   let before = index[0..colon] else ""
@@ -418,7 +418,7 @@ positional fn find_member(r: &Edited.Room, a: &Area, prefix: [u8], index: [u8], 
 
 // Tells that the struct [type] has no field [name], and which may be meant.
 positional fn tell_field(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   map: &Map,
   a: &Area,
   type: u32,
@@ -474,7 +474,7 @@ positional fn tell_field(
 }
 
 // The fields of its own state that a pass reads, by what [Checker] says of them.
-positional fn read_by(r: &Edited.Room, a: &Area, text: [u8]) -> [u8] {
+positional fn read_by(r: &Supplies.Supply, a: &Area, text: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   let fields = stack(Texts.Cursor(rest = text))
   while length(fields.rest) > 0 bound nowhere {
@@ -517,14 +517,14 @@ export positional fn written(map: &Map, l: &Location, memory: [u8], times: [u64]
 }
 
 /// What [l] holds, as an author would write it.
-export positional fn value(r: &Edited.Room, map: &Map, l: &Location, memory: [u8]) -> [u8] {
+export positional fn value(r: &Supplies.Supply, map: &Map, l: &Location, memory: [u8]) -> [u8] {
   let a = &map.areas.used()[l.area] else { return "" }
   if l.member.is_there and l.member.place == counted { return r.decimal(members(&a, &l.member, memory)) }
   if absent(&map, &l, memory) != nowhere { return "none" }
   return value_of(&r, &a, l.type, l.at, memory)
 }
 
-positional fn value_of(r: &Edited.Room, a: &Area, type: u32, at: u32, memory: [u8]) -> [u8] depth 24 bound nowhere {
+positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory: [u8]) -> [u8] depth 24 bound nowhere {
   let of = type_at(&a, type)
   let kind = kind_of(of.kind)
   if of.kind == .handle {
@@ -570,7 +570,7 @@ positional fn value_of(r: &Edited.Room, a: &Area, type: u32, at: u32, memory: [u
 
 /// Whether [a] holds in [memory] what [b] of the map [others] holds in [other], both after [tick].
 export positional fn is_same(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   map: &Map,
   a: &Location,
   memory: [u8],
@@ -630,7 +630,7 @@ positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bou
 export positional fn due(l: &Location, memory: [u8]) -> u64 { return long_at(memory, l.at) }
 
 /// What the script at [l] does after [tick], or what is asked of it.
-export positional fn script_value(r: &Edited.Room, l: &Location, memory: [u8], tick: u64) -> [u8] {
+export positional fn script_value(r: &Supplies.Supply, l: &Location, memory: [u8], tick: u64) -> [u8] {
   let tag = memory[wrap(l.at + l.place_at)] else 0
   if l.asked == ".running" { return if tag == 0 then "false" else "true" }
   if l.asked == ".ticks_left" { return r.decimal(min(sat(due(&l, memory) - tick), greatest(u32))) }
@@ -646,7 +646,7 @@ export positional fn wait_of(script: &Script, place_at: u32, at: u32, memory: [u
 }
 
 /// Reads what the checker says of the scripts of a module ([Checker.Checked.waits]). [tree] is that of its source.
-export positional fn scripts(r: &Edited.Room, waits: [u8], tree: &Grammar.Tree) -> [Script] {
+export positional fn scripts(r: &Supplies.Supply, waits: [u8], tree: &Grammar.Tree) -> [Script] {
   let all = stack(Lists.List(Script))
   let lines = stack(Texts.Cursor(rest = waits))
   while length(lines.rest) > 0 bound nowhere {
@@ -671,7 +671,7 @@ export positional fn start_of(tree: &Grammar.Tree, node: u32) -> u32 {
 }
 
 // Where the loops begin that count through a `wait` of the script at the byte [start].
-positional fn counters(r: &Edited.Room, tree: &Grammar.Tree, start: u32) -> [u32] {
+positional fn counters(r: &Supplies.Supply, tree: &Grammar.Tree, start: u32) -> [u32] {
   let all = stack(Lists.List(u32))
   let end = tree.node(0).next
   for at in 0..end {
@@ -691,7 +691,7 @@ positional fn counters(r: &Edited.Room, tree: &Grammar.Tree, start: u32) -> [u32
 export struct Named { text: [u8] = "" kept: bool = false wide: Kinds.Kind = .none past: u32 = 0 }
 
 /// Puts the name of the byte [offset] of the arena into [made]. With [scalar] only one lane of a vector is meant.
-export positional fn name_at(r: &Edited.Room, map: &Map, offset: u32, scalar: bool, made: &Named) {
+export positional fn name_at(r: &Supplies.Supply, map: &Map, offset: u32, scalar: bool, made: &Named) {
   for k in 0..map.areas.count {
     let a = &map.areas.used()[k] else { break }
     if offset < a.at or offset >= wrap(a.at + a.bytes) { continue }
@@ -701,7 +701,7 @@ export positional fn name_at(r: &Edited.Room, map: &Map, offset: u32, scalar: bo
   made = Named(text = "input")
 }
 
-positional fn name_in(r: &Edited.Room, a: &Area, offset: u32, scalar: bool) -> Named {
+positional fn name_in(r: &Supplies.Supply, a: &Area, offset: u32, scalar: bool) -> Named {
   let name = stack(Lists.List(u8))
   r.push_all(&name, a.key)
   var at = offset
@@ -766,7 +766,7 @@ positional fn name_in(r: &Edited.Room, a: &Area, offset: u32, scalar: bool) -> N
   return Named(text = name.used())
 }
 
-positional fn put_index(r: &Edited.Room, to: &Lists.List(u8), index: u32) {
+positional fn put_index(r: &Supplies.Supply, to: &Lists.List(u8), index: u32) {
   r.push(&to, '[')
   r.push_all(&to, r.decimal(index))
   r.push(&to, ']')

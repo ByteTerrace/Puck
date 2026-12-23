@@ -31,7 +31,9 @@ import Rooms
 import Said
 import Sha256
 import Sorts
+import Spans
 import Supplied
+import Supplies
 import Texts
 import TrialCode
 import Tried
@@ -75,7 +77,7 @@ export struct Part {
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
   implements: [u8] = ""  /// The interface that it implements, or nothing.
-  imports: Pir.Span = Pir.Span()  /// In [Session.links].
+  imports: Spans.Span = Spans.Span()  /// In [Session.links].
   /// The address of the [Checker.Checked] of the module without its blocks of tests, or 0, and that of the one with
   /// them.
   made: u64 = 0
@@ -113,7 +115,8 @@ export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.
 
 /// A program that is read and checked. It is large and stays where it is while it is open.
 export struct Session {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   by: Pages.System
   sources: Lists.List(Source)
   parts: Lists.List(Part)
@@ -133,7 +136,8 @@ export struct Session {
   /// Whether code is to be made, so that a `migrate` without a state before it is left out.
   makes: bool
   extra: Lists.List(u64)                // The arenas of modules that were checked with numbers of a world.
-  trial: Edited.Room                    /// What the blocks of a module work in while they are tried.
+  trial_arena: Arenas.Arena
+  trial: Supplies.Supply          /// What the blocks of a module work in while they are tried.
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
   coded: TrialCode.Code                 /// Their machine code.
 }
@@ -143,10 +147,10 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
   s.by = by
   s.types = u64(Types.open(by = &s.by))
   return s.types != 0
-      and Rooms.open(room = &s.room, by = &s.by, most = 1 << 36)
-      and Rooms.open(room = &s.code.room, by = &s.by, most = 1 << 36)
-      and Rooms.open(room = &s.merge.room, by = &s.by, most = 1 << 36)
-      and Rooms.open(room = &s.trial, by = &s.by, most = 1 << 36)
+      and Rooms.open(arena = &s.arena, supply = &s.room, by = &s.by, most = 1 << 36)
+      and Rooms.open(arena = &s.code.arena, supply = &s.code.room, by = &s.by, most = 1 << 36)
+      and Rooms.open(arena = &s.merge.arena, supply = &s.merge.room, by = &s.by, most = 1 << 36)
+      and Rooms.open(arena = &s.trial_arena, supply = &s.trial, by = &s.by, most = 1 << 36)
 }
 
 positional fn close_at(at: u64) {
@@ -166,10 +170,10 @@ export fn close(s: &Session) {
   for one in s.sources.used() { close_at(one.file) }
   for at in s.extra.used() { close_at(at) }
   close_at(s.types)
-  s.trial.arena.close()
-  s.merge.room.arena.close()
-  s.code.room.arena.close()
-  s.room.arena.close()
+  s.trial_arena.close()
+  s.merge.arena.close()
+  s.code.arena.close()
+  s.arena.close()
 }
 
 positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
@@ -198,7 +202,7 @@ export fn give(s: &Session, path: [u8], text: [u8], standard: bool, named: bool)
   let file = u64(Files.read(source = text, asked = .tree, by = &s.by))
   if file == 0 { return false }
   s.room.push(&s.sources, Source(path = path, text = text, standard = standard, named = named, file = file))
-  return not s.room.full
+  return not s.room.short
 }
 
 positional fn tell(s: &Session, source: u32, mistakes: [Said.Mistake], edits: [Said.Edit], words: [u8]) {
@@ -267,7 +271,7 @@ positional fn put_link(s: &Session, tree: &Grammar.Tree, from: u32, name: [u8], 
 }
 
 // Puts what [module] imports behind [Session.links], also the owners of its inputs and what its populations call.
-positional fn read_links(s: &Session, tree: &Grammar.Tree, module: u32) -> Pir.Span {
+positional fn read_links(s: &Session, tree: &Grammar.Tree, module: u32) -> Spans.Span {
   let from = s.links.count
   let whole = tree.node(module)
   var at = wrap(module + 1)
@@ -291,7 +295,7 @@ positional fn read_links(s: &Session, tree: &Grammar.Tree, module: u32) -> Pir.S
     put_link(&s, &tree, from, "Populations", tree.node(id).first)
     break
   }
-  return Pir.Span(at = from, count = wrap(s.links.count - from))
+  return Spans.since(at = from, end = s.links.count)
 }
 
 // Whether a file has the module or interface [name].
@@ -309,7 +313,7 @@ positional fn only(s: &Session, source: u32, node: u32) -> u64 {
     at = tree.node(at).next
   }
   if others == 0 { return from.file }
-  let text = s.room.put_copy(from.text)
+  let text = s.room.copy(from.text)
   at = 1
   while at < end bound nowhere {
     let one = tree.node(at)
@@ -370,7 +374,7 @@ fn say(s: &Session, source: u32, code: Said.Code, start: u32, end: u32, text: [u
   b = empty
   b.source = from.text
   let item = if code == .N013 then item_around(&file_at(from.file)[0].tree, start) else Grammar.Span(0, 0)
-  let _ = b.supply.run(from = &s.room.arena.source, work = () {
+  let _ = b.supply.run(from = &s.room.from, work = () {
     Said.tell(&b, code, start, end, text, first, second)
     if item.end > 0 { Said.more(&b, item.start, item.end, "\nplaceholder: ") }
   })
@@ -632,7 +636,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   let g = &s.merge
   Merged.clear(&g)
   let c = &s.code
-  c.room.arena.reset(0)
+  c.arena.reset(0)
   Edited.forget(&c, &s.made, false)
   Merged.begin(&g, "lent")
   let all = stack(Lists.List(u32))
@@ -651,7 +655,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   }
   let m = &g.to
   Merged.keep(&c.room, &m, roots.used(), true)
-  let written = c.room.put_copy(m.functions.used())
+  let written = c.room.copy(m.functions.used())
   Supplied.run(&c, &s.made, &m)
   // Those that take functions were emptied. The checker hands these over itself, so it gets them as they were, and
   // nothing where a type is open too.
@@ -663,12 +667,12 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   m.functions = own
   Merged.keep(&c.room, &m, roots.used(), true)
   let text = stack(Lists.List(u8))
-  if not PirText.write(to = &text, of = &m, from = &s.room.arena.source) { s.room.full = true }
+  if not PirText.write(to = &text, of = &m, from = &s.room.from) { s.room.mark_short() }
   return text.used()
 }
 
 positional fn has_open_type(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in Pir.each(m.openings.used(), f.takes) { one.is_type })
+  return any(for one in f.takes.each(m.openings.used()) { one.is_type })
 }
 
 positional fn is_left_open(m: &Pir.Module, written: [Pir.Function], name: u32) -> bool {
@@ -747,13 +751,13 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
 }
 
 // Leaves out of the functions of [m] what nothing reads.
-positional fn clean(s: &Session, m: &Pir.Module, room: &Edited.Room) {
+positional fn clean(s: &Session, m: &Pir.Module, room: &Supplies.Supply) {
   let c = &s.code
   let body = stack(Pir.Body)
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
     if not Pir.show(of = &m, function = f, to = &body) { return }
-    c.room.arena.reset(0)
+    c.arena.reset(0)
     Edited.forget(&c, &s.made, false)
     Edited.read(&c, &body)
     Unused.remove(&c)
@@ -802,7 +806,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
   if one.state == .failed { return true }
   one.state = .failed
-  let links = Pir.each(s.links.used(), one.imports)
+  let links = one.imports.each(s.links.used())
   var cut = false
   for link in links {
     let other = s.parts.get(find(&s, link.name) else nowhere) else Part(state = .checked)
@@ -897,7 +901,7 @@ positional fn one_module(tree: &Grammar.Tree) -> u32 {
 /// Reads the interface [bytes] into [to].
 export positional fn read_face(s: &Session, bytes: [u8], to: &Interfaces.Interface) -> bool {
   let p = stack(Pens.Pen)
-  p.read(bytes, &s.room.arena.source)
+  p.read(bytes, &s.room.from)
   return Interfaces.pass(&p, &to)
 }
 
@@ -910,7 +914,7 @@ export positional fn accept(s: &Session, world: [u8], text: [u8], layouts: [Layo
   one.text = text
   one.layouts = layouts
   let p = stack(Pens.Pen)
-  p.read(text, &s.room.arena.source)
+  p.read(text, &s.room.from)
   if not Blueprints.pass(&p, &one.plan) { return false }
   s.room.push(&s.running, one)
   return true
@@ -1141,7 +1145,7 @@ positional fn number(
 ) -> [Interfaces.Lane]? {
   let w = &realm.work
   let p = stack(Pens.Pen)
-  p.write(&s.room.arena.source)
+  p.write(&s.room.from)
   Interfaces.type_text(&p, of.face.types, one.type)
   let there = Worlds.span(&w.tree, value)
   let said = w.tree.tokens.source[there.start..there.end] else ""
@@ -1223,7 +1227,7 @@ export fn check(s: &Session) -> bool {
     let sort = (s.parts.get(k) else Part()).sort
     if (sort == .world or sort == .node) and not s.check_world(k) { return false }
   }
-  return not s.room.full
+  return not s.room.short
 }
 
 const most_tried: u32 = 16
@@ -1404,7 +1408,7 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   if one.sort != .module or one.made == 0 or one.is_broken { return true }
   if one.state != .checked {
     // What is wrong with its imports would be told again.
-    for link in Pir.each(s.links.used(), one.imports) {
+    for link in one.imports.each(s.links.used()) {
       if (s.parts.get(find(&s, link.name) else nowhere) else Part()).state != .checked { return true }
     }
   }
@@ -1436,15 +1440,15 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return true }
   if s.linked(at, &c.module, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
-  s.trial.arena.reset(0)
-  s.trial.full = false
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
   TrialCode.clear(&s.coded)
   if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
   for x in failures.used() {
     let text = if x.note == "" then failed_bare else if x.is_property then failed_property else failed_example
     s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")
   }
-  return not s.trial.full
+  return not s.trial.short
 }
 
 /// A module that was checked with another text, by [checked_as]. [made] is the address of its [Checker.Checked].
@@ -1461,7 +1465,7 @@ export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
   let again = stack(Again)
   again.file = file
   if length(file_at(file)[0].mistakes) == 0 {
-    let mark = s.room.arena.mark()
+    let mark = s.arena.mark()
     if let one = &s.sources.used()[was.source] {
       one.text = text
       one.file = file
@@ -1478,7 +1482,7 @@ export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
     again.made = s.ask(at, .tests)
     let _ = s.parts.set(index = at, item = was)
     let _ = s.sources.set(index = was.source, item = from)
-    s.room.arena.reset(mark)
+    s.arena.reset(mark)
   }
   if again.made != 0 {
     let made = &checked_at(again.made)[0]
@@ -1526,7 +1530,7 @@ export positional fn link_into(
   made: &Edited.Written,
 ) -> u32 {
   Merged.clear(&g)
-  c.room.arena.reset(0)
+  c.arena.reset(0)
   Edited.forget(&c, &made, false)
   Merged.begin(&g, name_of(s.parts.used(), at))
   let all = stack(Lists.List(u32))

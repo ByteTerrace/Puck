@@ -26,6 +26,7 @@ import Records
 import Rows
 import Scripts
 import Sha256
+import Spans
 import TellTypes
 import Texts
 import Types
@@ -77,8 +78,8 @@ export positional fn find(c: &Checking.Checking, nth: u32) {
     }
   }
   if let row = &c.scripts.used()[nth] {
-    row.scope = Pir.Span(at = scope, count = sat(c.scopes.count - scope))
-    row.waits = Pir.Span(at = waits, count = sat(c.rests.count - waits))
+    row.scope = Spans.since(at = scope, end = c.scopes.count)
+    row.waits = Spans.since(at = waits, end = c.rests.count)
     if row.waits.count > most_waits { c.stop(.at_most_254_waits, own.node) }
     for k in 0..row.waits.count { keep(&c, up, row, wrap(waits + k)) }
   }
@@ -220,7 +221,7 @@ positional fn keep(c: &Checking.Checking, up: [u32], own: Checking.Script, at: u
     if one.node > wait or wait >= one.end or not is_kept(&c, up, own.node, wait, one) { continue }
     c.kept.push(&c.stays, Checking.Keep(scoped = wrap(own.scope.at + k), name = member(&c, one, from)))
   }
-  if let stand = &c.rests.used()[at] { stand.kept = Pir.Span(at = from, count = sat(c.stays.count - from)) }
+  if let stand = &c.rests.used()[at] { stand.kept = Spans.since(at = from, end = c.stays.count) }
 }
 
 // Whether something can still read [one] once the script goes on behind [wait].
@@ -277,7 +278,7 @@ positional fn member(c: &Checking.Checking, one: Checking.Scoped, from: u32) -> 
     c.text((c.stays.get(k) else Checking.Keep()).name) == line.used()
   }) bound nowhere {
     // A room that has no more would leave the name as it is.
-    if c.kept.full { break }
+    if c.kept.short { break }
     c.kept.push(&line, '_')
   }
   return c.run(line.used())

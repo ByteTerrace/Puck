@@ -273,7 +273,7 @@ positional fn put_sections(f: &File, image: &Executables.Image, slots: &Executab
     let begin = u64(code) + one.begin
     t.put_low(begin, 4)
     t.put_low(begin + one.size, 4)
-    t.put_low(u64(f.unwind) + one.unwind.start, 4)
+    t.put_low(u64(f.unwind) + one.unwind.at, 4)
   }
   f.exceptions = f.since(unwinding)
   f.unwind = f.next(".xdata\0\0", .data | .read)
