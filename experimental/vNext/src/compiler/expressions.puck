@@ -478,8 +478,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
       c.parts.count = min(c.parts.count, from)
       at = c.after(value, at)
     }
-    let made = Checking.Table(name = it.name, of = of.type, count = many, values = values)
-    return wrap(c.kept.put(&c.tables, made) + 1)
+    return Tables.add(&c, it.name, of.type, many, values, "")
   }
   let values: &[u128] = c.kept.zeros(u64(many) * leaves.count)
   if is_text {

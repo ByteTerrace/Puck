@@ -686,7 +686,7 @@ const rows: [Row] = [
   (.variant_that_no_other_arm_names, "not proved: a variant that no other arm names", true),
   (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
   (.variants_with_earlier_names, "variants with earlier names", false),
-  (.vector_table, "a vector table outside a shader or without constant lanes", false),
+  (.vector_table, "a vector table with views or without constant lanes", false),
   (.vectors, "vectors", false),
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.view_of_as_many_elements, "not proved: a view of as many elements", true),

@@ -535,8 +535,7 @@ positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, lanes: [In
     let count = u64(is.count) * width
     if c.row(is.of).traits & .holds_view != .none { c.stop(.vector_table, 0) return 0 }
     if length(lanes) != count { c.stop(.vector_table, 0) return 0 }
-    let own = Checking.Table(name = name, of = is.of, count = is.count, values = numbers(&c, lanes, count))
-    return wrap(c.kept.put(&c.tables, own) + 1)
+    return Tables.add(&c, name, is.of, is.count, numbers(&c, lanes, count), "")
   }
   let count = u64(is.count) * leaves.count
   return Tables.add(&c, name, is.of, is.count, numbers(&c, lanes, count), texts(&c, lanes, count))
