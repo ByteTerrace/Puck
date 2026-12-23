@@ -2274,6 +2274,7 @@ positional fn widens(c: &Checking.Checking, node: u32) -> bool {
   Counts.cut(&c, from)
   let kind = c.kind_named(node)
   return Numbers.is_bare(one)
+      or (one.kind == .fixed32 and kind == .fixed64)
       or (one.kind.is_integer() and kind != one.kind and Bounds.takes(kind, one.kind, Bounds.full(one.kind)))
 }
 

@@ -422,7 +422,9 @@ positional fn divides(c: &Checking.Checking, a: Checking.Found) -> bool {
 positional fn give_up(c: &Checking.Checking, a: Checking.Found, plan: u32) {
   if a.gives != .value { return }
   if not a.is_formula and (not a.fresh or c.plans.node(plan).value == a.value) { return }
-  if c.plans.node(plan).op != .select {
+  // A min or max that can only choose one operand borrows its plan. The step is still an
+  // end of a formula, not a second copy of the branch that gave that operand.
+  if c.plans.node(plan).op != .select or c.draft.code.step(c.draft.code.maker(a.value)).op == .nothing {
     take_out(&c, a.value)
     return
   }
@@ -622,8 +624,8 @@ export positional fn operate(
   if want.mode == .saturate { return TellTypes.cut(&c, node) }
   if not has_operators(&c, left, right, node) { return left }
   let beside: Kinds.Kind = if not left.kind.is_fixed() then right.kind else left.kind
-  // The type of the place is that of a whole number beside a `unit64`.
-  let kind_of: Kinds.Kind = if want.kind == .fixed64 then .fixed64 else beside
+  // Only a product can mix scales. A sum inside that product takes the scale of its own operand.
+  let kind_of: Kinds.Kind = if op == .multiply and want.kind == .fixed64 then .fixed64 else beside
   let a = if left.kind.is_fixed() then left else lifted(&c, left, kind_of, node)
   let b = if right.kind.is_fixed() then right else lifted(&c, right, kind_of, node)
   if not c.goes_on() { return a }
