@@ -445,10 +445,24 @@ positional fn length_spot(of: Learned.Spot) -> Learned.Spot {
 
 positional fn hold(c: &Checking.Checking, at: Checking.Found, place: Learned.Spot, value: u32, name: u32) {
   let own = if name != 0 then name else c.learned.new_name()
+  let bytes = c.row(at.type).bytes
+  let is_alone = is_alone(&c, place)
   c.learned.hold(
     &c.draft,
-    Learned.Held(spot = place, type = at.type, bytes = c.row(at.type).bytes, value = value, name = own),
+    Learned.Held(spot = place, type = at.type, bytes = bytes, value = value, name = own, is_alone = is_alone),
   )
+}
+
+// Whether [place] lies in a field without arrays of the state that `tick` and `begin` have.
+positional fn is_alone(c: &Checking.Checking, place: Learned.Spot) -> bool {
+  if c.learned.state == 0 or place.root != c.learned.state { return false }
+  let whole = Learned.Held(type = c.state)
+  for nth in 0..length(c.members(c.state)) {
+    let one = inside(&c, whole, u32(nth))
+    let is_there = place.past >= one.spot.past and place.past < one.spot.past + one.bytes
+    if is_there { return c.row(one.type).traits & .in_place == .none }
+  }
+  return false
 }
 
 /// Writes [found], a value of the type of [at], there.
@@ -508,8 +522,73 @@ export positional fn may_write(c: &Checking.Checking, node: u32) -> bool {
   return false
 }
 
-/// Forgets what every place holds, since nobody knows what is written.
+/// Forgets what every place holds that an address may lead to, since nobody knows what is written.
 export positional fn forget(c: &Checking.Checking) { c.learned.wrote(&c.draft, Learned.Spot(), 0) }
+
+/// The same before [node], which may run again and again. It can assign to the fields of the state by their names too.
+export positional fn forget_in(c: &Checking.Checking, node: u32) {
+  forget(&c)
+  if c.learned.state == 0 { return }
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) == .Name and c.word(at, 0) == "state" { forget_all(&c) }
+    if c.kind(at) != .Assign { continue }
+    let one = lies(&c, c.target(at))
+    if one.bytes > 0 { c.learned.wrote(&c.draft, one.spot, one.bytes) }
+  }
+}
+
+// The part of the state that [node] names as fields and members of these, or a larger one that holds it. It has no
+// bytes if [node] names something else.
+positional fn lies(c: &Checking.Checking, node: u32) -> Learned.Held { return nested_lies(&c, node) else state(&c) }
+
+// All of the state.
+positional fn state(c: &Checking.Checking) -> Learned.Held {
+  let spot = Learned.Spot(root = c.learned.state, value = c.learned.state_at)
+  return Learned.Held(spot = spot, type = c.state, bytes = c.row(c.state).bytes)
+}
+
+positional fn nested_lies(
+  c: &Checking.Checking,
+  node: u32,
+) -> Learned.Held depth Checking.most_nested bound Views.most {
+  if c.kind(node) == .Name {
+    let what = c.meant(node)
+    return if what.means == .field then inside(&c, state(&c), what.at) else Learned.Held()
+  }
+  if c.count(node) == 0 { return Learned.Held() }
+  let base = lies(&c, c.part(node, 0))
+  if c.kind(node) != .Select or base.bytes == 0 { return base }
+  let run = c.run(Records.selected(&c, node))
+  let all = c.members(base.type)
+  for k in 0..length(all) { if all[k].name == run { return inside(&c, base, u32(k)) } }
+  return base
+}
+
+// The member [nth] of the struct [of].
+positional fn inside(c: &Checking.Checking, of: Learned.Held, nth: u32) -> Learned.Held {
+  var own = of
+  var offset: u32 = 0
+  let all = c.members(of.type)
+  for k in 0..length(all) {
+    offset = aligned(&c, offset, all[k].type)
+    if k == nth {
+      own.spot.past = sat(own.spot.past + offset)
+      own.type = all[k].type
+      own.bytes = c.row(own.type).bytes
+      return own
+    }
+    offset = sat(offset + c.row(all[k].type).bytes)
+  }
+  return own
+}
+
+/// The same where all of the state is handed over.
+export positional fn forget_all(c: &Checking.Checking) { c.learned.wrote_all(&c.draft) }
+
+/// The same where only the module of an input has written, which does not reach the state of this one.
+export positional fn forget_outside(c: &Checking.Checking) {
+  c.learned.wrote(&c.draft, Learned.Spot(root = sat(c.learned.outside.at + 1)), 0)
+}
 
 /// Notes that something was written to all of the place [at].
 export positional fn wrote(c: &Checking.Checking, at: Checking.Found) {

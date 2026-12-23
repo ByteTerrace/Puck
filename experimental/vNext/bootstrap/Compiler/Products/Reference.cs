@@ -189,7 +189,8 @@ public sealed partial class ReferencePages {
         var start = item.Span.Start;
         if (item.Exported) start = item.Tree.TokenAt(item.First + 1).Start;
         var head = source.Slice(new Span(start, end)).TrimEnd();
-        if (item.Kind == SyntaxKind.Constant && page.Face?.Constant(NameOf(item)) is { Values.Count: > 16 }) head = head.Split('=')[0].TrimEnd();
+        // Without a check nobody knows how many values a formula gives. It is short, or cut for its lines.
+        if (item.Kind == SyntaxKind.Constant && (page.Face is { } face ? face.Constant(NameOf(item)) is { Values.Count: > 16 } : item.Nodes is [.., { Kind: SyntaxKind.List, Nodes.Count: > 16 }] || head.Count(c => c == '\n') > 16)) head = head.Split('=')[0].TrimEnd();
         return head;
     }
 

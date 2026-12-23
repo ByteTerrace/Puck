@@ -1,0 +1,43 @@
+// A call may change what an input shows, and two inputs may show the same.
+module Keys
+export state { n: u32 in 0..=9 = 0 v: [u8; 4] at: Spot }
+export struct Spot { x: fixed64 = 0 y: fixed64 = 0 }
+export fn next(own: &State) -> u32 { return own.n }
+export fn add(own: &State, more: u32 in 0..=9) { own.n = min(own.n + more, 9) }
+export fn plain(more: u32) -> u32 { return more }
+
+module Same
+input keys: Keys
+state { n: u32 = 0 v: [u8; 4] }
+tick {
+  if keys.n < 4 {
+    keys.add(more = 1)
+    // says R011 placeholder
+    v[keys.n] = 7
+  }
+}
+
+module Both
+input keys: Keys
+input more: Keys
+state { n: u32 = 0 v: [u8; 4] }
+tick {
+  if keys.n < 4 {
+    more.add(more = 1)
+    // says R011 placeholder
+    v[keys.n] = 7
+  }
+}
+
+module Turns
+input keys: Keys
+state { n: u32 = 0 v: [u8; 4] }
+tick {
+  if keys.n < 4 {
+    for k in 0..4 {
+      // says R011 placeholder
+      v[keys.n] = 1
+      keys.add(more = 1)
+    }
+  }
+}

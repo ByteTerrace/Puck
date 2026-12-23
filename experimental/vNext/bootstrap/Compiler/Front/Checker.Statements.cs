@@ -1959,7 +1959,7 @@ public sealed partial class Checker {
         var nth = ++current.Loops;
         var all = Accumulators(body, s.Nodes[0]);
         var relations = Relations(body, s.Nodes[0]);
-        Havoc(body);
+        Havoc(s);  // The condition runs again in each iteration, and can write too.
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
             const string why = "it can wait indefinitely in an unbounded loop";
@@ -1985,7 +1985,7 @@ public sealed partial class Checker {
         Narrow(condition, true);
         var statements = Loop(body, result, all, bound);
         flow = before;
-        Havoc(body);  // Forget facts the loop body could have invalidated on a previous iteration.
+        Havoc(s);  // Forget facts the loop could have invalidated on a previous iteration.
         relations.ForEach(r => flow.Learn(r.A, r.More, r.B));
         if (bound == 0) {
             Unfollowed(body, all);

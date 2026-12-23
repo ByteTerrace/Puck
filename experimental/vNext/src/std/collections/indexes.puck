@@ -45,8 +45,21 @@ export struct Index {
 /// The greatest number that an index holds.
 export const most: u32 = greatest(u32) - 1
 
-// The low half of a slot, which holds a number plus one.
+// The low half of a slot, which holds a number plus one, and how many bits it has.
 const low_half: u64 = greatest(u32)
+const half_bits: u64 = bits(u32)
+
+// A view has fewer than 2^32 bytes, so an index has fewer slots than this.
+const most_slots: u64 = (1 << bits(u32)) / size(u64)
+// How many slots lie in a cache line, which has 64 bytes on x86-64.
+const slots_per_line: u64 = 64 / size(u64)
+
+// As many of the highest bits of a hash as [home] looks at.
+const home_bits: u64 = bits(u32) - 1
+
+// The slots of a tested index, as many keys, and how many of these it holds.
+const tried: u32 = 16
+const tried_most: u32 = 12
 
 /// Returns how many numbers an index with [slots] can hold: three quarters of them, rounded down, so that one slot at
 /// least stays empty, where a search can end. Slots that are no power of two hold none.
@@ -56,26 +69,29 @@ export fn capacity(slots: [u64]) -> u32 {
 }
 
 // The slot where a search begins, by a hash or by a word in a slot: as many of the highest bits as name one of [slots].
-fn home(hash: u64, slots: [u64]) -> u64 in 0..1 << 31 { return u32(hash >> 33) >> (lzcnt(length(slots)) & 31) }
+// For 2^k slots the low five bits of `lzcnt` are 31 - k, and a shift by that leaves k of the 31 bits.
+fn home(hash: u64, slots: [u64]) -> u64 in 0..1 << home_bits {
+  return u32(hash >> (bits(u64) - home_bits)) >> (lzcnt(length(slots)) & (bits(u32) - 1))
+}
 
 fn number_of(word: u64) -> u32 { return wrap(word - 1) }
 
 // What a slot holds for [number] under [hash], which may also be the word of another number of the same key.
 fn word_of(hash: u64, number: u32 in 0..=most) -> u64 { return (hash & ~low_half) | (number + 1) }
 
-struct Slot { at: u64 in 0..1 << 29 word: u64 }
+struct Slot { at: u64 in 0..most_slots word: u64 }
 
 // Returns the slot of the number that [same] says is meant, or the empty one that ends the search for it. Returns `none`
 // only if there are no slots, as [capacity] leaves one empty.
 fn search(slots: [u64], hash: u64, same: fn(number: u32) -> bool) -> Slot? {
   let mask: u64 = length(slots) - 1 else { return none }
-  let top = hash >> 32
+  let top = hash >> half_bits
   let first = home(hash = hash, slots = slots)
   for i in first..first + length(slots) {
     let at = i & mask
     let word = slots[at]
     if word == 0 { return Slot(at = at, word = word) }
-    if word >> 32 == top and same(number = number_of(word = word)) { return Slot(at = at, word = word) }
+    if word >> half_bits == top and same(number = number_of(word = word)) { return Slot(at = at, word = word) }
   }
   return none
 }
@@ -173,9 +189,9 @@ export fn close_gap(of: &Index, gap: u32) {
 /// gives the hash of the key that has a number.
 export fn move_down(of: &Index, gap: u32, past: u32, hash: fn(number: u32, seed: u64) -> u64) {
   // A look for one number reads about one cache line, anywhere in the slots. A pass reads all lines, one after the
-  // other, and eight slots lie in each. So the numbers are looked up while they are fewer than the lines. This is
+  // other, and [slots_per_line] lie in each. So the numbers are looked up while they are fewer than the lines. This is
   // counted and not measured: nearer the middle the better way may be the other one.
-  if u64(past) - min(past, gap) > length(of.slots) / 8 {
+  if u64(past) - min(past, gap) > length(of.slots) / slots_per_line {
     of.close_gap(gap)
     return
   }
@@ -208,25 +224,26 @@ export fn move_into(of: &Index, memory: &[u64]) -> bool {
   return true
 }
 
-// Where the search for [n] begins, in 16 slots: in the last two or the first, so that all numbers lie side by side
+// Where the search for [n] begins, in [tried] slots: in the last two or the first, so that all numbers lie side by side
 // around the end, and all look alike to a search.
-fn crowded(n: u32) -> u64 { return u64((n % 3 + 14) % 16) << 60 }
+fn crowded(n: u32) -> u64 { return u64((n % 3 + tried - 2) % tried) << (bits(u64) - tzcnt(tried)) }
 
-// Each step changes what number one of 16 keys has, and a plain table of the numbers says what the index must hold.
+// Each step changes what number one of [tried] keys has, and a plain table of the numbers says what the index must
+// hold.
 property(steps: [u8x2]) {
   let index = stack(Index)
-  index.slots = stack([u64; 16])
+  index.slots = stack([u64; tried])
   let nothing = greatest(u32)
-  let numbers = stack([u32; 16])  // The number that each key has.
-  for key in 0..16 { numbers[key] = nothing }
+  let numbers = stack([u32; tried])  // The number that each key has.
+  for key in 0..tried { numbers[key] = nothing }
   for step in steps {
-    let key = step.x % 16
-    let kind = step.x / 16
+    let key = step.x % tried
+    let kind = step.x / tried
     let was = numbers[key]
     // The least number that no key has.
-    let next = min(for n in 0..16u32 where all(for it in numbers { it != n }) { n }) else 0
+    let next = min(for n in 0..tried where all(for it in numbers { it != n }) { n }) else 0
     if kind < 8 {
-      let fits = was != nothing or index.count < 12
+      let fits = was != nothing or index.count < tried_most
       let got = index.find_or_insert(hash = (_) { crowded(n = key) }, number = next, same = (n) { n == was })
           else nothing
       got == (if was != nothing then was else if fits then next else nothing)
@@ -235,7 +252,7 @@ property(steps: [u8x2]) {
       (index.remove(hash = (_) { crowded(n = key) }, same = (n) { n == was }) else nothing) == was
       numbers[key] = nothing
     } else if kind == 11 {
-      let to = 16 + u32(step.y)
+      let to = tried + u32(step.y)
       let is_free = all(for it in numbers { it != to })
       if is_free {
         index.renumber(hash = (_) { crowded(n = key) }, from = was, to = to) == (was != nothing)
@@ -250,14 +267,14 @@ property(steps: [u8x2]) {
           index.close_gap(gap)
         } else {
           index.move_down(gap = gap, past = past, hash = (number, _) {
-            crowded(n = min(for k in 0..16u32 where numbers[k] == number { k }) else 0)
+            crowded(n = min(for k in 0..tried where numbers[k] == number { k }) else 0)
           })
         }
-        for k in 0..16 { if numbers[k] != nothing and numbers[k] > gap { numbers[k] = wrap(numbers[k] - 1) } }
+        for k in 0..tried { if numbers[k] != nothing and numbers[k] > gap { numbers[k] = wrap(numbers[k] - 1) } }
       }
     }
     index.count == count(for it in numbers where it != nothing)
-    for k in 0..16u32 {
+    for k in 0..tried {
       let own = numbers[k]
       (index.find(hash = (_) { crowded(n = k) }, same = (n) { n == own }) else nothing) == own
     }

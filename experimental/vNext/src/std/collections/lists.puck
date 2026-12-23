@@ -64,6 +64,30 @@ export fn push_all(to: &List(T), items: [T]) -> bool where T in any {
   return true
 }
 
+// Bytes and wider numbers, of which many are copied at once: each length arrives whole, and nothing beside it changes.
+property(bytes: [u8; 80], from: u32 in 0..=8, n: u32 in 0..=70, used: u32 in 0..=8) {
+  let text = stack(List(u8))
+  let room = stack([u8; 80])
+  for i in 0..80 { room[i] = 171 }
+  text.items = room
+  text.count = used
+  text.push_all(bytes[from..from + n])
+  text.count == used + n
+  for i in 0..80u32 {
+    room[i] == (if i >= used and i - used < n then bytes[from + (i - used)] else 171)
+  }
+  let halves = stack([u16; 80])
+  for i in 0..80 { halves[i] = u16(bytes[i]) * 257 }
+  let list = stack(List(u16))
+  let more = stack([u16; 80])
+  list.items = more
+  list.count = used
+  list.push_all(halves[from..from + n])
+  for i in 0..80u32 {
+    more[i] == (if i >= used and i - used < n then halves[from + (i - used)] else 0)
+  }
+}
+
 /// Puts [item] at [index]. Those from there on move one place back. Returns `false`, and changes nothing, if the list
 /// is full or [index] lies past the end.
 export fn insert(to: &List(T), index: u32, item: T) -> bool where T in any {

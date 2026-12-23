@@ -239,12 +239,6 @@ positional fn nested_unsaid(c: &Checking.Checking, type: u32) -> bool depth Chec
   return false
 }
 
-/// Whether [type] is `&State` in a module that others see as the owner of its state. A raw one shows an address.
-export positional fn is_owned(c: &Checking.Checking, type: u32) -> bool {
-  let is = c.row(type).is
-  return is.form == .reference and is.of == c.state and c.state != 0 and not c.is_raw
-}
-
 /// Whether a function that gives [type] gives a view.
 export positional fn gives_view(c: &Checking.Checking, type: u32) -> bool {
   let row = c.row(type)

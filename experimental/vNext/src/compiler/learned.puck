@@ -73,6 +73,8 @@ export struct Held {
   name: u32 = 0
   since: u32 = 0         /// What [Learned.names] was then.
   is_gone: bool = false  /// Whether the code that read [value] may not have run.
+  /// Whether it lies in a field without arrays of the state that `tick` and `begin` have. No address leads there.
+  is_alone: bool = false
 }
 
 export struct Learned {
@@ -87,6 +89,9 @@ export struct Learned {
   kept_memory: Lists.List(Held)
   spots: Lists.List(Spot)       /// Where addresses lead. The first is that nobody knows.
   strides: Lists.List(Stride)   /// Those of all spots.
+  state: u32                    /// The name of the module's own state, where `tick` and `begin` are checked, or 0.
+  state_at: u32                 /// The address of it.
+  outside: Pir.Span             /// The names of its inputs. No other module has that state, so none lies in it.
   names: u32                    /// How many names were given, each of which stands for one place or variable.
   changes: u32                  /// How often something new was known.
   turn: u32                     /// How many questions there were.
@@ -932,9 +937,13 @@ export positional fn wrote(l: &Learned, d: &Draft.Draft, spot: Spot, bytes: u32)
   d.code.room.push(&l.memory, Held())
   for k in from..end {
     let one = l.memory.get(k) else { break }
-    if one.name != 0 and l.are_apart(&d, one.spot, one.bytes, spot, bytes) { d.code.room.push(&l.memory, one) }
+    let is_left = (one.is_alone and spot.root != l.state) or l.are_apart(&d, one.spot, one.bytes, spot, bytes)
+    if one.name != 0 and is_left { d.code.room.push(&l.memory, one) }
   }
 }
+
+/// Forgets what every place holds, wherever it lies.
+export positional fn wrote_all(l: &Learned, d: &Draft.Draft) { d.code.room.push(&l.memory, Held()) }
 
 // How many bytes each that the name [name] counts is worth in all of [strides].
 positional fn sum(strides: [Stride], name: u32) -> i256 {
@@ -948,8 +957,14 @@ positional fn further(l: &Learned, d: &Draft.Draft, from: Bounds.Range, by: Stri
   return Bounds.result(.add, from, Bounds.result(.multiply, l.range(&d, by.value), Bounds.exactly(times)))
 }
 
+positional fn is_outside(l: &Learned, name: u32) -> bool {
+  return name > l.outside.at and name - l.outside.at <= l.outside.count
+}
+
 // Whether [size] bytes at [a] and [other] bytes at [b] have none in common.
 positional fn are_apart(l: &Learned, d: &Draft.Draft, a: Spot, size: u32, b: Spot, other: u32) -> bool {
+  let is_near = (a.root == l.state and l.is_outside(b.root)) or (b.root == l.state and l.is_outside(a.root))
+  if l.state != 0 and is_near { return true }
   if a.root == 0 or a.root != b.root or a.value != b.value { return false }
   var between = Bounds.exactly(sat(a.past - b.past))
   let ours = l.strides_of(a)

@@ -66,7 +66,9 @@ sealed class Unnamed {
         var at = m.Functions.Select((f, i) => (f.Name, i)).ToDictionary(f => f.Name, f => f.i, StringComparer.Ordinal);
         var recursion = Recursion.Of(m);
         var others = m.Tables.Select(t => (t.Name, Printer.Print(Bare with { Tables = new[] { t with { Name = "t" } } })))
-            .Concat(m.Cells.Select((c, i) => (c, $"cell {i}"))).Concat(m.Externals.Select(e => (e.Name, Outside(e)))).ToDictionary(StringComparer.Ordinal);
+            .Concat(m.Cells.Select((c, i) => (c, $"cell {i}"))).Concat(m.Externals.Select(e => (e.Name, Outside(e))))
+            // A block calls what the function around it was given. Only that function hands the block on, so the number says which it is.
+            .Concat(m.Functions.SelectMany(f => f.Takes.Select((o, k) => (o.Name, $"open{k}")))).ToDictionary(StringComparer.Ordinal);
         foreach (var f in m.Functions) One(f);
         return meanings;
 
