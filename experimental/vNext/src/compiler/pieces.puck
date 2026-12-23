@@ -55,7 +55,7 @@ const from_outside: u64 = 2
 // The hash of an operand of the piece that comes from outside of it.
 const any: u64 = 0
 
-fn mix(h: u64, with: u64) -> u64 { return Hashes.mix(h, with, 0) }
+fn mix(h: u64, with: u64) -> u64 { return Hashes.fold_word(h, with, 0) }
 
 // The place of [number] among the first [count] of [of].
 fn find(of: [u32], count: u32, number: u32) -> u32? {
@@ -276,8 +276,8 @@ export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u3
             let first = Growable.find_or_insert(
               into = &index,
               hash = (seed) {
-                var h = Hashes.begin(seed)
-                for word in words { h = Hashes.mix(h, word, seed) }
+                var h = Hashes.start(seed)
+                for word in words { h = Hashes.fold_word(h, word, seed) }
                 h
               },
               number = number,

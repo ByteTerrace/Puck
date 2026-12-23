@@ -598,6 +598,8 @@ fn asked(
 
 fn hashed(found: [Neighbor]) -> u64 {
   var h = Trials.fnv_start
-  for f in found { h = Trials.fnv(hash = Trials.fnv(hash = h, word = f.index), word = f.distance_squared_raw) }
+  for f in found {
+    h = Trials.fnv_word(hash = Trials.fnv_word(hash = h, word = f.index), word = f.distance_squared_raw)
+  }
   return h
 }

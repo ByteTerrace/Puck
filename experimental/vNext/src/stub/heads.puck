@@ -10,7 +10,9 @@ import Root
 import Sha256
 import Texts
 
-fn root_key() -> [u8] where length(result) == 97 { return view_from_pointer([u8], Root.point(), 97) }
+fn root_key() -> [u8] where length(result) == P384.key_bytes {
+  return view_from_pointer([u8], Root.point(), P384.key_bytes)
+}
 
 /// Writes the federation identifier (SHA-256 of the embedded root public key) to [to].
 export fn federation(to: &[u8; 32]) { Sha256.hash(data = root_key(), out = to) }
