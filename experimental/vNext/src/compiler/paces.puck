@@ -11,8 +11,8 @@
 /// 7, since no turn takes that step twice.
 ///
 /// This is only so for a field that no address leads to, where all that the loop does with it are steps by numbers that
-/// are known here, and where it is known how often each of them can run.
-/// A loop in which a script waits gives none, since ticks between its turns may write the field.
+/// are known here, and where it is known how often each of them can run. A loop in which a script waits gives none,
+/// since ticks between its turns may write the field.
 module Paces
 import Bounds
 import Checking
