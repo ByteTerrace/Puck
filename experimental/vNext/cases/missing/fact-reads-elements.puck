@@ -1,4 +1,4 @@
 // Missing: a fact cannot read elements, as an inverse index `cell_of[unit_at[c]] == c` would.
 module Index
-// says R011 placeholder
+// says T047 placeholder
 fn holds(cell_of: [u32], unit_at: [u32], c: u32) -> bool where cell_of[unit_at[c]] == c { return true }
