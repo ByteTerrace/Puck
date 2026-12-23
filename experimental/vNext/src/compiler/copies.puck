@@ -14,8 +14,8 @@ import Places
 import Records
 import Types
 
-// The most bytes that are copied one word after the other. More of them take a loop.
-const unrolled: u32 = 128
+/// The most bytes that are copied one word after the other. More of them take a loop.
+export const unrolled: u32 = 128
 
 /// Whether what lies at the place [to] is copied by its bytes.
 export positional fn takes(c: &Checking.Checking, to: Checking.Found) -> bool {
@@ -75,20 +75,23 @@ export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) 
   })
   // Between the members of a struct may be bytes that no value has.
   if is_zero or not Records.is_bitwise(&c, is.of) { clear(&c, into.value, bytes) }
-  if not is_zero {
-    let turns = Bounds.between(0, i256(is.count) - 1)
-    let outer = c.draft.open()
-    let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
-    let step = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
-    let nth = c.value(step, c.plain(.u64), c.draft.code.maker(step))
-    Places.write(&c, Places.step(&c, into, nth, is.of, 0, none), found)
-    c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
-    let turn = c.draft.shut(outer)
-    let row = Pir.Step(op = .loop, traits = .indexed, number = is.count)
-    let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
-  }
+  if not is_zero { fill(&c, into, is.of, is.count, found) }
   c.args.count = min(c.args.count, values.at)
   Places.wrote(&c, to)
+}
+
+/// Has a loop write [found] to each of the [count] elements of the type [of] from the address or place [into] on.
+export positional fn fill(c: &Checking.Checking, into: Checking.Found, of: u32, count: u32, found: Checking.Found) {
+  let turns = Bounds.between(0, i256(count) - 1)
+  let outer = c.draft.open()
+  let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
+  let step = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
+  let nth = c.value(step, c.plain(.u64), c.draft.code.maker(step))
+  Places.write(&c, Places.step(&c, into, nth, of, 0, none), found)
+  c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+  let turn = c.draft.shut(outer)
+  let row = Pir.Step(op = .loop, traits = .indexed, number = count)
+  let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
 }
 
 /// Whether [node] constructs the struct at [to] or resets an array of such structs.
@@ -117,8 +120,8 @@ export positional fn anew(c: &Checking.Checking, to: Checking.Found, node: u32) 
   let _ = c.draft.constant(.u32, 0, c.labels.c)
 }
 
-// Has the [bytes] from the address [into] on be zeros.
-positional fn clear(c: &Checking.Checking, into: u32, bytes: u32) {
+/// Has the [bytes] from the address [into] on be zeros.
+export positional fn clear(c: &Checking.Checking, into: u32, bytes: u32) {
   let words = if bytes > unrolled then bytes / 16 else 0
   if words != 0 {
     let outer = c.draft.open()
@@ -218,8 +221,8 @@ positional fn word(c: &Checking.Checking, into: u32, from: u32, at: u32, size: u
   let _ = c.draft.code.append(store, [value, into], c.draft.code.no_values(), c.draft.region)
 }
 
-// The longest word that [left] bytes have room for.
-positional fn word_size(left: u32 in 1..=greatest(u32)) -> u32 in 1..=16 {
+/// The longest word that [left] bytes have room for.
+export positional fn word_size(left: u32 in 1..=greatest(u32)) -> u32 in 1..=16 {
   return if left >= 16 then 16 else if left >= 8 then 8 else if left >= 4 then 4 else min(left, 2)
 }
 
@@ -227,6 +230,7 @@ positional fn word_type(size: u32) -> Pir.Type {
   return if size == 16 then Pir.vector(kind = .u32, lanes = 4) else Pir.single(kind = word_of(size))
 }
 
-positional fn word_of(bytes: u32) -> Kinds.Kind {
+/// The kind of whole numbers that take [bytes] bytes, or the next smaller one.
+export positional fn word_of(bytes: u32) -> Kinds.Kind {
   return if bytes >= 8 then .u64 else if bytes >= 4 then .u32 else if bytes >= 2 then .u16 else .u8
 }

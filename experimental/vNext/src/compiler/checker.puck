@@ -46,6 +46,7 @@
 /// and its line in the table there of what is not done yet goes. What proves something asks `Learned`, and what cannot
 /// be proved says so with `Checking.unproved` and nowhere else.
 module Checker
+import Afresh
 import Asks
 import Bounds
 import Checking
@@ -76,6 +77,7 @@ import Raws
 import Records
 import Recursion
 import Rounds
+import Sketches
 import Statements
 import Structs
 import Versions
@@ -95,6 +97,8 @@ export struct Checked {
   /// The rows of the module are in [Checking.Checking.module], and these are the bytes of its interface. Both are only
   /// worth something if [why] says nothing.
   interface: Lists.List(u8)
+  /// The descriptor of its state, or nothing if it has none or something in it stopped.
+  layout: [u8]
   /// What stopped the checker. What begins with `not proved` is wrong in the module, or not seen by the checker, and
   /// all else is something that it cannot do yet.
   why: [u8]
@@ -130,7 +134,10 @@ export fn check(
   c.span = Checking.Span()
   of.asks = module(&c, lent)
   let _ = c.is_done(0, false)
-  if c.stops.count == 0 { Faces.write(&c, &of.interface) }
+  let goes_on = c.stops.count == 0
+  of.layout = Sketches.write(&c)
+  let _ = c.is_done(0, false)
+  if goes_on { Faces.write(&c, &of.interface) }
   if tests and of.asks == "" { examine(&c) }
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
@@ -172,6 +179,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     let _ = c.is_done(0, false)
     at = c.after(own, at)
   }
+  Afresh.declare(&c, own)
   Asks.place(&c)
   // The functions of other modules stand behind these.
   let functions = c.functions.count
@@ -616,6 +624,10 @@ positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
+  if own.makes != .nothing {
+    Afresh.takes(&c, &own)
+    return
+  }
   let meanings = c.meanings.count
   Versions.again(&c, at)
   own.opens = Opens.declare(&c, own.node)
@@ -717,6 +729,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let is_value = not (c.kind(own.node) == .Function
       or c.kind(own.node) == .ForeignFunction
       or c.kind(own.node) == .Example
+      or own.makes != .nothing
       or is_played(&c, own))
   let body = if is_value then own.node else c.child(own.node, .Block)
   Opens.again(&c, own.opens)
@@ -755,7 +768,9 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     next_at = next
   }
   Claims.begin(&c)
-  if c.test.sort == .copy {
+  if own.makes != .nothing {
+    Afresh.write(&c, own.makes)
+  } else if c.test.sort == .copy {
     Statements.copied(&c)
   } else if is_value {
     Statements.value(&c, body)
@@ -858,6 +873,12 @@ positional fn examine(c: &Checking.Checking) {
   let to = stack(Edited.Written)
   Examples.spread(&c, c.functions.count)
   Examples.declare(&c, c.child(0, .Module))
+  for k in Afresh.prepare(&c)..c.functions.count {
+    head(&c, k)
+    if not (c.functions.get(k) else Checking.Function(outside = "")).is_unsaid { function(&c, k, &to) }
+    if c.goes_on() and is_whole { Escapes.again(&c, k) }
+    let _ = c.is_done((c.functions.get(k) else Checking.Function(outside = "")).name, true)
+  }
   var next: u32 = 0
   while next < c.tests.count bound nowhere {
     let test = c.tests.get(next) else { break }
