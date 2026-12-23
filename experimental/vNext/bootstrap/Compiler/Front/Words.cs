@@ -28,13 +28,15 @@ public sealed partial class Words {
         if (tree.Lost.Count > 0) return;
         var places = new List<(Span At, string Word, string Sign, Edit Fix)>();
         foreach (var call in Parts(tree.Root).Where(n => n.Kind == SyntaxKind.Invoke)) {
-            if (call.Nodes is not [{ Kind: SyntaxKind.Name, Text: "all" or "any" } name, ..] || Checker.ArgumentsOf(call) is not [{ Name: null, Value: var asked }]
-                || asked is not { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } || Checker.CompareOf(op.Kind) != (name.Text == "all" ? Pir.Cmp.Eq : Pir.Cmp.Ne)
+            if (call.Nodes is not [{ Kind: SyntaxKind.Name, Text: "all" or "any" } name, ..]
+                || call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument).ToList() is not [var arg] || arg.Token(TokenKind.Assign) is not null
+                || arg.Nodes[^1] is not { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } asked
+                || op.Kind != (name.Text == "all" ? TokenKind.Equal : TokenKind.NotEqual)
                 || tree.Root.Nodes.SelectMany(m => m.Nodes).Any(f => f.Kind == SyntaxKind.Function && f.Declared is { } own && f.TextOf(own) == name.Text)) {
                 continue;
             }
             // Comparisons do not chain, so one that is compared itself keeps parentheses.
-            var chained = call.First > 0 && Checker.CompareOf(tree.TokenKindAt(call.First - 1)) is not null || call.End < tree.TokenCount && Checker.CompareOf(tree.TokenKindAt(call.End)) is not null;
+            var chained = call.First > 0 && Compares(tree.TokenKindAt(call.First - 1)) || call.End < tree.TokenCount && Compares(tree.TokenKindAt(call.End));
             var (sign, other) = name.Text == "all" ? ("==", "!=") : ("!=", "==");
             // `not all(a == b)` is `a != b`.
             var turned = call.First > 0 && tree.Source.Slice(tree.TokenAt(call.First - 1).Span) is "not" ? tree.TokenAt(call.First - 1).Start : (int?)null;
@@ -49,6 +51,7 @@ public sealed partial class Words {
         }, [.. places.Select(p => p.Fix)]);
 
         static IEnumerable<Syntax> Parts(Syntax s) => s.Nodes.SelectMany(Parts).Prepend(s);
+        static bool Compares(TokenKind k) => k is TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual or TokenKind.Greater or TokenKind.GreaterEqual;
     }
 
     Words(Tree tree, Func<string, Syntax?> modules, IEnumerable<string> names, Diagnostics diagnostics, Action<Syntax, Reference>? mention) {
@@ -115,7 +118,7 @@ public sealed partial class Words {
                 if (started) continue;
                 diagnostics.Remark(Unstarted, tree.Source, at, new($"Nothing starts script `{name}`") {
                     Note = "A script runs only after something in its module starts it.",
-                    Help = ScriptSymbol.Taken(script) is not null ? $"Start it for one element or member, as in `cars[i].{name}(...)`." : $"Start it in `begin`, or in `tick` with `if not {name}.running {{ {name}({(script.Child(SyntaxKind.Parameters)?.Nodes.Count > 0 ? "..." : "")}) }}`.",
+                    Help = script.ScriptOwner() is not null ? $"Start it for one element or member, as in `cars[i].{name}(...)`." : $"Start it in `begin`, or in `tick` with `if not {name}.running {{ {name}({(script.Child(SyntaxKind.Parameters)?.Nodes.Count > 0 ? "..." : "")}) }}`.",
                 });
             }
         }
@@ -160,7 +163,7 @@ public sealed partial class Words {
                 Follow(token, link.Value, start + link.Index);
             } else if (m.Groups["bare"] is { Success: true } bare && bare.Value.Any(char.IsAsciiLetterLower) && comments[(comments.LastIndexOf('\n', m.Index) + 1)..m.Index].TrimStart().StartsWith("///")) {
                 var (name, at) = (bare.Value, new Span(start + bare.Index, start + bare.Index + bare.Length));
-                var (known, word) = (Led(token, name, at.Start, null, out _, out _), Checker.Language.Contains(name));
+                var (known, word) = (Led(token, name, at.Start, null, out _, out _), Tokens.Language.Contains(name));
                 diagnostics.Add("D003", tree.Source, at, new($"Possible code identifier `{name}` lacks brackets or backticks in doc comment") {
                     Help = known ? $"Write `[{name}]`, a link that the compiler checks." : word ? $"Wrap `{name}` in backticks." : $"Wrap `{name}` in backticks if it is code, or write it in plain words.",
                 }, new Edit(at, known ? $"[{name}]" : word ? $"`{name}`" : name.Replace('_', ' '), known || word ? Trust.Fix : Trust.Suggestion));

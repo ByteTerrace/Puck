@@ -2089,7 +2089,7 @@ public sealed partial class Checker {
         return Give(s, result);
     }
 
-    bool IsNothing(Syntax s) => s.Kind == SyntaxKind.Name && Find(s.Text) is null && !declared.ContainsKey(s.Text) && !Language.Contains(s.Text);
+    bool IsNothing(Syntax s) => s.Kind == SyntaxKind.Name && Find(s.Text) is null && !declared.ContainsKey(s.Text) && !Tokens.Language.Contains(s.Text);
 
     /// <summary>Checks a call as a statement. An <c>else</c> runs instead of the call where one of its checks fails, and need not leave the block: no name waits for a value.</summary>
     Statement? CallStatement(Syntax s, Ty result) {
