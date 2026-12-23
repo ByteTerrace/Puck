@@ -1,0 +1,8 @@
+// edits mend it
+module Main
+fn f(x: u256, y: u256 in 1..) -> i256 {
+  let q = x / y
+  let r = x - q * y
+  // says R001 placeholder
+  return r
+}

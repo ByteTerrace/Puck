@@ -147,10 +147,10 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   labels(&c)
   c.speak()
   let own = c.child(0, .Module)
-  // A world and a node lie beside the module that they are made of, and nothing in that has to do with them.
+  // [Worlds] checks a world or a node beside the module, whose code is the same with and without them.
   var beside = c.first(0)
   while beside != nowhere bound nowhere {
-    if beside != own {
+    if beside != own and c.kind(beside) != .World and c.kind(beside) != .Node {
       c.stop(.worlds, beside)
       let _ = c.is_done(c.name(c.word(beside, 1)), false)
     }

@@ -1,0 +1,8 @@
+// edits mend it
+module Main
+struct Mark { n: u32 }
+fn f(marks: [Mark], k: u32) {
+  // says N011 placeholder
+  let mark = &marks[k] else { return }
+  mark.n = 1
+}

@@ -1,0 +1,11 @@
+// edits mend it
+module Main
+struct Box { shown: [u8] = "" }
+struct Pair { boxes: &[Box] }
+fn both(to: &Pair, from: &Pair) { to.boxes = &from.boxes }
+fn f(to: &Pair) {
+  let from = stack(Pair)
+  from.boxes = stack([Box; 2])
+  // says E011 placeholder
+  both(to = &to, from = &from)
+}
