@@ -546,7 +546,12 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   let is_sized = c.kind(inner) == .ArrayType
   let is_one = c.kind(inner) != .ViewType and not is_sized
   let is_port = around == .MaybeType and c.kind(wrap(node - 2)) == .Input
-  let is_kept = around == .Member or around == .Field or around == .ArrayType or around == .Input or around == .ViewType or is_port
+  let is_kept = around == .Member
+      or around == .Field
+      or around == .ArrayType
+      or around == .Input
+      or around == .ViewType
+      or is_port
   let is_part = is_sized and inner == node and is_kept
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
