@@ -6,6 +6,7 @@
 ///
 /// Its value goes by the type `i256`, or `u256` if it is not negative. [Wides] gives it all of its words.
 module Longs
+import BigIntegers
 import Bounds
 import Checking
 import Draft
@@ -16,26 +17,96 @@ import Operators
 import Pir
 import TellMath
 
-// The most words that such a number has.
+// The most words that such a number has: those of a product of two numbers of 256 bits.
 const most_words: u32 = 8
+
+// Where a number lies: the least and the greatest that it can be, the lowest word first. Each has a word more than the
+// number, for its sign.
+const end_words: u64 = most_words + 1
+struct Ends { low: [u64; end_words] high: [u64; end_words] }
 
 /// Whether [a] is one.
 export positional fn is_one(c: &Checking.Checking, a: Checking.Found) -> bool {
   return a.gives == .value and c.draft.known(a.value).words > Limbs.words
 }
 
-// How large a number can be: its size is at most 2 to the [bits], and less than that where it [is_less].
-struct Size { bits: u32 in 0..=256 is_less: bool }
+// ---- The ends of a number, which have a word more than that for their sign
 
-positional fn size(range: Bounds.Range, kind: Kinds.Kind) -> Size {
+positional fn is_below_zero(a: [u64]) -> bool { return length(a) > 0 and a[length(a) - 1] >> 63 == 1 }
+
+positional fn write(to: &[u64], number: i256) {
+  for k in 0..length(to) bound end_words {
+    to[k] = if k < Limbs.words then Limbs.word_of(number, wrap(u32(k))) else if number < 0 then greatest(u64) else 0
+  }
+}
+
+// Writes the opposite of [a] to [to].
+positional fn turn(to: &[u64], a: [u64]) {
+  // It says that the difference is below zero, whose words are right all the same.
+  let _ = BigIntegers.subtract(a = [], b = a, out = to)
+}
+
+// Writes the size of [a] to [to].
+positional fn write_size(to: &[u64], a: [u64]) {
+  if is_below_zero(a) { turn(to, a) } else { let _ = BigIntegers.add(a = a, b = [], out = to) }
+}
+
+// Writes the product of [a] and [b] to [to]. Each of them has at most 256 bits beside its sign.
+positional fn multiply(to: &[u64], a: [u64], b: [u64]) {
+  let x = stack([u64; end_words])
+  let y = stack([u64; end_words])
+  write_size(x, a)
+  write_size(y, b)
+  let _ = BigIntegers.multiply(a = x, b = y, out = to)
+  if is_below_zero(a) != is_below_zero(b) { turn(to, to) }
+}
+
+positional fn is_less(a: [u64], b: [u64]) -> bool {
+  if is_below_zero(a) != is_below_zero(b) { return is_below_zero(a) }
+  return (BigIntegers.compare(a = a, b = b) else 0) < 0
+}
+
+// How many bits [a] has without its sign.
+positional fn length_of(a: [u64]) -> u64 in 0..=64 * end_words {
+  let all = stack([u64; end_words])
+  let turns: u64 = if is_below_zero(a) then greatest(u64) else 0
+  for k in 0..end_words { all[k] = (a[k] else 0) ^ turns }
+  return min(BigIntegers.bits(a = all) else 0, 64 * end_words)
+}
+
+// Writes where [a] lies to [to].
+positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Ends) {
+  if is_one(&c, a) {
+    let from = u64(c.draft.known(a.value).far)
+    for k in 0..end_words {
+      to.low[k] = c.draft.ends.items[from + k] else 0
+      to.high[k] = c.draft.ends.items[from + end_words + k] else 0
+    }
+    return
+  }
+  let range = c.range(a)
+  write(to.low, range.low)
+  write(to.high, range.high)
   // The ranges end before the numbers of this type do.
-  if kind == .u256 and range.high == greatest(i256) { return Size(bits = 256, is_less = true) }
-  let up = Limbs.length_of(max(range.high, 0))
-  if range.low >= 0 { return Size(bits = up, is_less = true) }
-  let below = -1 - range.low
-  let down = Limbs.length_of(below)
-  let is_power = below & wrap(below + 1) == 0
-  return Size(bits = max(up, down), is_less = up > down or not is_power)
+  if a.kind == .u256 and range.high == greatest(i256) { to.high[Limbs.words - 1] = greatest(u64) }
+}
+
+// Writes where the numbers lie that [op] makes of those between [a] and [b].
+positional fn make(op: Pir.Op, a: &Ends, b: &Ends, to: &Ends) {
+  if op == .add {
+    let _ = BigIntegers.add(a = a.low, b = b.low, out = to.low)
+    let _ = BigIntegers.add(a = a.high, b = b.high, out = to.high)
+  } else if op == .subtract {
+    let _ = BigIntegers.subtract(a = a.low, b = b.high, out = to.low)
+    let _ = BigIntegers.subtract(a = a.high, b = b.low, out = to.high)
+  } else {
+    let made = stack([u64; end_words])
+    for k in 0..4 {
+      multiply(made, if k < 2 then a.low[..] else a.high[..], if k % 2 == 0 then b.low[..] else b.high[..])
+      if k == 0 or is_less(made, to.low) { to.low = made }
+      if k == 0 or is_less(to.high, made) { to.high = made }
+    }
+  }
 }
 
 /// The sum, the difference or the product of [a] and [b], as [op] says, with all of its words.
@@ -47,7 +118,8 @@ export positional fn sum(
   node: u32,
 ) -> Checking.Found {
   let is_known = op == .add or op == .subtract or op == .multiply
-  if not is_known or not a.kind.is_integer() or not b.kind.is_integer() or is_one(&c, a) or is_one(&c, b) {
+  let is_long = is_one(&c, a) or is_one(&c, b)
+  if not is_known or not a.kind.is_integer() or not b.kind.is_integer() or (is_long and op == .multiply) {
     c.stop(.more_than_256_bits, node)
   }
   if not c.goes_on() { return Checking.Found() }
@@ -55,14 +127,17 @@ export positional fn sum(
   let y = Operators.held(&c, b)
   let own = c.range(x)
   let other = c.range(y)
-  let one = size(own, x.kind)
-  let two = size(other, y.kind)
-  let is_square = op == .multiply and x.value == y.value
-  let has_sign = op == .subtract or ((own.low < 0 or other.low < 0) and not is_square)
-  let bits = if op == .multiply then one.bits + two.bits else max(one.bits, two.bits) + 1
-  let is_less = one.is_less or two.is_less or (op != .multiply and one.bits != two.bits)
-  let all = bits + (if has_sign then 1 else 0) + (if is_less then 0 else 1)
-  let words = (all + 63) / 64
+  let one = stack(Ends)
+  let two = stack(Ends)
+  let ends = stack(Ends)
+  write_ends(&c, x, &one)
+  write_ends(&c, y, &two)
+  make(op, &one, &two, &ends)
+  if op == .multiply and x.value == y.value { ends.low = 0 }
+  let has_sign = op == .subtract or is_below_zero(ends.low)
+  let bits = max(length_of(ends.low), length_of(ends.high)) + (if has_sign then 1 else 0)
+  let most = max(c.draft.known(x.value).words, c.draft.known(y.value).words)
+  let words = max(sat(u32((bits + 63) / 64)), most)
   if words > most_words {
     c.stop(.more_than_256_bits, node)
     return Checking.Found()
@@ -72,7 +147,12 @@ export positional fn sum(
   let kind: Kinds.Kind = if has_sign then .i256 else .u256
   let value = c.draft.put(Pir.Step(op = op), [x.value, y.value], Pir.single(kind = kind), range, c.labels.t)
   read(&c, value, own, other)
-  if let known = &c.draft.about.items[value] { known.words = words }
+  if let known = &c.draft.about.items[value] {
+    known.words = words
+    known.far = c.draft.ends.count
+  }
+  c.draft.code.room.push_all(&c.draft.ends, ends.low[..])
+  c.draft.code.room.push_all(&c.draft.ends, ends.high[..])
   c.outside("arithmetic past 128 bits in the function body")
   return given(&c, value, kind)
 }

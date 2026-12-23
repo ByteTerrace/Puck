@@ -115,6 +115,7 @@ export positional fn operate(
     return Checking.Found()
   }
   if Longs.is_one(&c, left) or Longs.is_one(&c, right) {
+    if want.is_sum { return Longs.sum(&c, op, left, right, node) }
     c.stop(.more_than_256_bits, node)
     return Checking.Found()
   }
