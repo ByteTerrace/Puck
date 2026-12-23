@@ -14,11 +14,15 @@ import Lineages
 import Lists
 import Opens
 import Pir
+import TellEffects
 import TellResults
 import Records
 import Scripts
 import Stands
 import TellCalls
+import TellDeclared
+import TellScripts
+import TellTypes
 import Tied
 import Types
 import Variants
@@ -90,7 +94,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let own = c.structs.get(at) else { return }
   if own.type != 0 or not c.goes_on() { return }
   if own.is_begun {
-    c.stop(.struct_that_does_not_hold_itself, own.node)
+    TellDeclared.cyclic_type(&c, own.node, c.names.text(own.name))
     return
   }
   if let row = &c.structs.items[at] { row.is_begun = true }
@@ -128,7 +132,9 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     if k >= said {
       parts[k] = script(&c, if is_state then 0 else own.name, sat(u32(k - said)))
       if is_state { c.kept.push(&c.starts, 0) }
-      if any(for before in 0..k { parts[before].name == parts[k].name }) { c.stop(.name_of_its_own, own.node) }
+      if any(for before in 0..k { parts[before].name == parts[k].name }) {
+        TellScripts.member_of_its_name(&c, own.node, c.text(parts[k].name))
+      }
       if not c.goes_on() { return }
       continue
     }
@@ -138,7 +144,9 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     if not c.goes_on() { return }
     parts[k] = if kind == .Field then field(&c, part) else member(&c, part)
     if c.why == .fault and parts[k].type != 0 { let _ = c.is_done(0, false) }
-    if any(for before in 0..k { parts[before].name == parts[k].name }) { c.stop(.name_of_its_own, part) }
+    if any(for before in 0..k { parts[before].name == parts[k].name }) {
+      TellDeclared.duplicate_member(&c, part, is_state)
+    }
     part = c.after(own.node, part)
   }
   c.forget(meanings)
@@ -234,9 +242,9 @@ positional fn begun(c: &Checking.Checking, node: u32) -> u32 {
 positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   let type = Expressions.said(&c, c.part(node, 0)).type
   let row = c.row(type)
-  if length(c.word(node, 0)) > 64 { c.stop(.name_of_at_most_64_bytes, node) }
+  if length(c.word(node, 0)) > 64 { TellDeclared.long_field_name(&c, node) }
   if row.traits & (.floating | .addressed | .holds_address | .holds_view) != .none {
-    c.stop(.field_that_every_machine_has_alike, node)
+    TellEffects.state(&c, node)
   }
   if row.bytes == Types.too_large { c.stop(.type_whose_size_is_known, node) }
   Carriers.refuse_foreign(&c, type, node)
@@ -305,7 +313,7 @@ export positional fn is_private(c: &Checking.Checking, type: u32) -> bool {
 export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
   for one in c.structs.used() {
     if one.node != 0 and not one.is_exported and holds(&c, type, one.type) {
-      c.stop(.type_that_others_can_name, node)
+      TellTypes.private(&c, node, one.type)
     }
   }
 }

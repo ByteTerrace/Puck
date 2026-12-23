@@ -76,6 +76,25 @@ export positional fn foreign(c: &Checking.Checking, type: u32, field: u32) {
   b.more(at.start, at.end, "\nplaceholder: u32")
 }
 
+/// Tells `N002` if the struct that [node] declares has a member [name] and a script of that name too.
+export positional fn member_of_its_name(c: &Checking.Checking, node: u32, name: [u8]) {
+  var script = c.first(c.child(0, .Module))
+  while script != Pir.nowhere and (c.kind(script) != .Script or c.word(script, 1) != name) bound Pir.nowhere {
+    script = c.after(c.child(0, .Module), script)
+  }
+  if script == Pir.nowhere or not c.final_fault(script) { return }
+  let at = c.tree.tokens.token(sat(c.tree.node(script).first + 1))
+  let b = &c.told.book
+  b.tell(
+    .N002,
+    at.start,
+    at.end,
+    "`{b}` has a member `{a}`, and its script needs that name\nhelp: Rename one of them.\nplaceholder: {a}2",
+    name,
+    c.word(node, if c.word(node, 0) == "export" then 2 else 1),
+  )
+}
+
 /// Tells `N009` if the call [node] starts or stops the script [own] without the struct whose it is.
 export positional fn without_struct(
   c: &Checking.Checking,

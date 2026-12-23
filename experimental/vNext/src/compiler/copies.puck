@@ -14,6 +14,7 @@ import Pir
 import Places
 import Records
 import TellFlow
+import TellTypes
 import Types
 
 /// Whether what lies at the place [to] is copied by its bytes.
@@ -41,7 +42,7 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   // The names of its members are of that one alone, so a copy would have members without names.
   let is_peopled = held.traits & .peopled != .none
   if is_peopled and to.type != c.state and not Peopled.is_field(&c, to.type) {
-    c.stop(.value_without_a_population_which_is_not_copied_whole, node)
+    let _ = TellTypes.peopled(&c, node)
   }
   if not c.goes_on() { return }
   let _ = c.draft.constant(.ptr, 0, c.labels.c)

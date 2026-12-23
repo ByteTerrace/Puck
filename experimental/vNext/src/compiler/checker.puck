@@ -54,6 +54,7 @@ import Asks
 import Bounds
 import Carriers
 import Checking
+import TellRecursion
 import Claims
 import Clauses
 import Draft
@@ -80,6 +81,7 @@ import Passes
 import Shading
 import SnapshotReads
 import Pir
+import TellEffects
 import TellResults
 import Populated
 import Plays
@@ -96,7 +98,9 @@ import Statements
 import Structs
 import Supplies
 import TellCalls
+import TellDeclared
 import TellNames
+import TellTypes
 import Versions
 import Texts
 import Types
@@ -271,6 +275,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     if c.goes_on() { Escapes.all(&c) }
     if c.stops.count == 0 and c.goes_on() { effects(&c, functions) }
   }
+  TellEffects.idle(&c, own)
   Passes.frames(&c, functions)
   enter_all(&c)
   Handed.place(&c)
@@ -391,7 +396,7 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
     // No end of calls that go in circles is looked for in what the module does not have.
     for called in c.calls_of(done.calls) {
       if called < count and (c.functions.get(called) else own).several == own.several {
-        if own.depth == 0 { c.stop(.end_of_recursion, own.node) } else { c.stop(.chosen_types, own.node) }
+        if own.depth == 0 { TellRecursion.cycle(&c, k, false) } else { c.stop(.chosen_types, own.node) }
         let _ = c.is_done(own.name, false)
       }
     }
@@ -492,7 +497,9 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let is_positional = c.word(node, from) == "positional"
   let text = c.word(node, from + (if is_positional then 2 else 1))
   let name = c.name(text)
-  if kind == .Function and (text == "tick" or text == "migrate") { c.stop(.name_of_its_own, node) }
+  if kind == .Function and (text == "tick" or text == "migrate") {
+    TellDeclared.reserved_function_name(&c, node, text)
+  }
   if kind == .Function and Versions.second(&c, name, node, is_exported, is_positional) { return }
   if not is_new(&c, node, text) { return }
   if kind == .Struct and Families.is_one(&c, node) {
@@ -549,7 +556,7 @@ positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
 // Whether nothing else that the module declares has the name [text], which the item [node] gives.
 positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
   let is_so = c.is_unsaid(c.name(text)) and text != Hosts.digest_name
-  if not is_so { c.stop(.name_of_its_own, node) }
+  if not is_so { TellDeclared.duplicate_name(&c, node, text) }
   return is_so
 }
 
@@ -683,7 +690,11 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
     while one != nowhere and c.goes_on() bound nowhere {
       let type = Expressions.said(&c, if is_list then c.part(one, 0) else one)
       let is_taken = is_list and not to.has_library and c.word(one, 0) == "at"
-      if is_taken or not Raws.crosses(&c, type, not is_list) { c.stop(.type_that_foreign_code_knows, one) }
+      if is_taken {
+        TellDeclared.foreign_at_param(&c, one, to.node)
+      } else if not Raws.crosses(&c, type, not is_list) {
+        c.stop(.type_that_foreign_code_knows, one)
+      }
       if is_list { c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type)) }
       if not is_list { own.gives = type }
       one = if is_list then c.after(part, one) else nowhere
@@ -728,7 +739,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
         // Another module has the state behind an input, which goes first.
         let is_first = c.params.count == wrap(own.params.at + 1)
         if own.is_exported and not is_first and Records.is_owned(&c, param.type.type) {
-          c.stop(.state_as_the_first_parameter, one)
+          TellTypes.owner_first(&c, one)
         }
         one = c.after(part, one)
       }
@@ -748,7 +759,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       // The state can change while somebody else has the view.
       let takes_state = any(for param in c.params_of(own.params) { Records.is_owned(&c, param.type.type) })
       if own.is_exported and takes_state and Structs.gives_view(&c, own.gives.type) {
-        c.stop(.result_without_views, part)
+        TellTypes.view_result(&c, part)
       }
     }
     part = c.after(own.node, part)
@@ -870,7 +881,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       continue
     }
     if not c.is_free(param.name) {
-      c.stop(.name_of_its_own, own.node)
+      TellDeclared.duplicate_name(&c, own.node, c.names.text(param.name))
       return
     }
     if own.stage == .compute {
@@ -1040,14 +1051,16 @@ positional fn examine(c: &Checking.Checking) {
       Examples.complete(&c, test)
     }
     c.test.block = c.child(test.node, .Block)
-    if c.goes_on() { function(&c, test.function, &to) }
-    if c.why == .fault {
-      let first = c.retell()
+    if c.goes_on() {
       function(&c, test.function, &to)
-      c.told_at(first)
+      if c.why == .fault {
+        let first = c.retell()
+        function(&c, test.function, &to)
+        c.told_at(first)
+      }
     }
     let own = c.functions.get(test.function) else { break }
-    if c.goes_on() and Examples.reaches(&c, test.function) { c.stop(.what_no_test_can_do, test.node) }
+    if c.goes_on() and Examples.reaches(&c, test.function) { TellDeclared.test_cannot_run(&c, test) }
     if c.goes_on() and is_whole { Escapes.again(&c, test.function) }
     c.test = Checking.Test()
     c.forget(meanings)
@@ -1157,12 +1170,12 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
     if (own.stage != .none or own.needs_gpu) and (own.effect != .gpu or own.outside != "") {
-      c.stop(.on_gpu, own.node)
+      TellEffects.shader(&c, k)
       let _ = c.is_done(own.name, false)
     }
     // Every machine has to come to the same state.
     if is_played(&c, own) and u8(own.effect) & ~u8(Pir.Effect.sim) != 0 {
-      c.stop(.code_that_a_world_can_run, own.node)
+      TellEffects.simulation(&c, k)
       let _ = c.is_done(own.name, false)
     }
   }

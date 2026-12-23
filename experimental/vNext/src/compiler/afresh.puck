@@ -12,7 +12,9 @@
 ///
 /// It writes zeros over all, and then what begins as something else ([Defaults.image]). Members that the line gives, as
 /// in `state = State(round = round + 1)`, are worked out before the call and written behind it. What `stack(State)`
-/// makes in a test begins by such a function too, `state'kept`, for which the room is zeroed already.
+/// makes in a test begins by such a function too, `state'kept`, for which the room is zeroed already, or by
+/// `state'begun`, which does what `begin` says as well. A module whose state others can name always has that one, since
+/// `stack(Keys.State)` in a test of theirs calls it.
 module Afresh
 import Begins
 import Bounds
@@ -47,8 +49,10 @@ const most_single: u32 = 16
 
 // ---- What a module has
 
-/// Has the module have `state'again` if some code of it that is no test starts its state over.
+/// Has the module have `state'begun` if its state shows, and `state'again` if some code of it that is no test starts
+/// its state over.
 export positional fn declare(c: &Checking.Checking, module: u32) {
+  if not c.is_raw and is_shown(&c, module) { let _ = add(&c, "state'begun", .begun) }
   var at = c.first(module)
   while at != nowhere bound nowhere {
     if c.kind(at) != .Example and holds(&c, at) {
@@ -57,6 +61,27 @@ export positional fn declare(c: &Checking.Checking, module: u32) {
     }
     at = c.after(module, at)
   }
+}
+
+// Whether others can name the state of the module: it is exported, or a function is that names it. A struct with the
+// name `State` is that of a module without one.
+positional fn is_shown(c: &Checking.Checking, module: u32) -> bool {
+  let state = c.structs.get(c.meaning(c.name("State")).at) else Checking.Struct()
+  if state.name != c.name("State") { return false }
+  if state.is_exported { return true }
+  if c.kind(state.node) != .State { return false }
+  var at = c.first(module)
+  while at != nowhere bound nowhere {
+    if c.kind(at) == .Function and c.word(at, 0) == "export" and names_state(&c, at) { return true }
+    at = c.after(module, at)
+  }
+  return false
+}
+
+positional fn names_state(c: &Checking.Checking, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) {
+    (c.kind(at) == .Name or c.kind(at) == .NamedType) and c.word(at, 0) == "State"
+  })
 }
 
 /// The same for what the tests of the module need. Returns the number of the first function that is made for them.
@@ -122,9 +147,15 @@ export positional fn takes(c: &Checking.Checking, own: &Checking.Function) {
   let what = c.meaning(c.name("State"))
   if what.means == .later { c.stop(what.why, own.node) }
   if not c.goes_on() { return }
-  let type = Records.said(&c, c.entered(Types.Type(form = .reference, of = c.state)))
+  let type = Records.said(&c, c.entered(Types.Type(form = .reference, of = of_state(&c))))
   let name = c.name(if own.makes == .again then "own" else "at")
   own.params = Pir.Span(at = c.kept.put(&c.params, Checking.Param(name = name, type = type)), count = 1)
+}
+
+// The type of the state, or of the struct `State` of a module without one.
+positional fn of_state(c: &Checking.Checking) -> u32 {
+  if c.state != 0 { return c.state }
+  return (c.structs.get(c.meaning(c.name("State")).at) else Checking.Struct()).type
 }
 
 /// Writes what the function that is checked, which is made here, does.
@@ -132,14 +163,19 @@ export positional fn write(c: &Checking.Checking, makes: Checking.Makes) {
   // A reference is a local with the address in another.
   let own = c.locals.get(Locals.values_of(&c, 0).at) else { return }
   let into = c.value(own.value, c.plain(.ptr), c.draft.here())
-  let bytes = Defaults.image(&c)
+  let state = of_state(&c)
+  // No test has room for more.
+  if makes != .again and c.row(state).bytes > 1 << 20 { return }
+  let bytes = if state == c.state then Defaults.image(&c) else Defaults.begun(&c, state)
   if not c.goes_on() { return }
   let count = u32(min(length(bytes), greatest(u32)))
   if makes == .kept or makes == .begun {
     let name = if makes == .kept then "state'kept'defaults" else "state'begun'defaults"
     copied(&c, into, bytes, 0, sat(length_of(bytes) + 7) / 8, name)
-    Crowds.number(&c, into, 0, c.state, 0, Checking.Found())
-    if makes == .begun { Plays.begun(&c, into, c.child(c.child(0, .Module), .Begin)) }
+    Crowds.number(&c, into, 0, state, 0, Checking.Found())
+    if makes == .begun and Plays.begins(&c) and Checking.unknown(&c) == nowhere {
+      Plays.begun(&c, into, c.child(c.child(0, .Module), .Begin))
+    }
     return
   }
   // A loop counts from 0.

@@ -1,0 +1,19 @@
+// A comparison takes a product as it is and does not round it first, also where a way of an `if` gives it, in the
+// lanes of a vector. `small * small` is less than half of the smallest step, and more than zero.
+module RoundedBehindAComparison
+
+fn half(x: fixed64x3) -> fixed64x3 { return x / 2 }
+
+fn is_less(p: fixed64x3, q: fixed64x3, halves: bool) -> bool {
+  return all(p < (if halves then half(x = p) else q * q))
+}
+
+fn is_one_less(p: fixed64, q: fixed64) -> bool { return p < q * q }
+
+example {
+  let small: fixed64 = 0.00001
+  is_one_less(p = 0, q = small)
+  is_less(p = (0, 0, 0), q = (small, small, small), halves = false)
+  not is_less(p = (0, 0, 0), q = (small, small, small), halves = true)
+  not is_less(p = (0, 0, 0), q = (0, small, small), halves = false)
+}

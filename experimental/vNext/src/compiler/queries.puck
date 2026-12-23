@@ -19,6 +19,7 @@ import Numbers
 import Operators
 import Optionals
 import Pir
+import TellDeclared
 import TellMath
 import Places
 import Records
@@ -103,7 +104,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
     let least = sat(c.range(q.first).low + (1 - q.extra))
     c.learned.refine(&c.draft, q.end.value, Bounds.between(least, greatest(i256)))
   }
-  if not c.is_free(q.name) { c.stop(.name_of_its_own, q.node) }
+  if not c.is_free(q.name) { TellDeclared.duplicate_name(&c, q.node, c.names.text(q.name)) }
   q.one = c.value(counter, q.type.type, c.draft.here())
   if c.names.text(q.name) != "_" {
     let at = Locals.declare(&c, q.name, q.type, [counter], false)
@@ -140,7 +141,7 @@ export positional fn read(c: &Checking.Checking, q: &Query, there: Checking.Foun
   let found = if q.table != 0 then Tables.element(&c, q.table, q.one, Tables.whole(&c, q.table))
       else lying(&c, &q, there, from)
   if not c.goes_on() { return }
-  if not c.is_free(q.each) { c.stop(.name_of_its_own, q.node) }
+  if not c.is_free(q.each) { TellDeclared.duplicate_name(&c, q.node, c.names.text(q.each)) }
   q.one = found
   q.one.fresh = false
   q.one.ease = .always

@@ -20,6 +20,7 @@ import Pir
 import Places
 import Records
 import Scripts
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -95,7 +96,7 @@ export positional fn note(c: &Checking.Checking, at: u32) {
   // Nobody proves what a question says, so the function cannot ask for it.
   let is_open = own.opens.count != 0 or own.claims.count != 0
   if who == 0 or not own.is_exported or own.is_positional or not is_owned or is_open {
-    c.stop(.function_that_another_world_can_ask_for, own.node)
+    TellTypes.asker(&c, own.node)
   }
   for nth in 0..length(params) {
     let one = c.part(all, wrap(u32(nth)))
@@ -109,7 +110,7 @@ export positional fn note(c: &Checking.Checking, at: u32) {
   }
   let gives = own.gives.type
   if gives != 0 and not crosses(&c, if Optionals.is_one(&c, gives) then Optionals.inner(&c, gives).type else gives) {
-    c.stop(.value_that_crosses_between_worlds, own.node)
+    TellTypes.crossing(&c, own.node)
   }
   own.asker = wrap(who + 1)
 }
@@ -137,7 +138,7 @@ export positional fn note_script(c: &Checking.Checking, own: &Checking.Script) {
   if not c.goes_on() { return }
   let gives = own.gives.type
   if not crosses(&c, if Optionals.is_one(&c, gives) then Optionals.inner(&c, gives).type else gives) {
-    c.stop(.value_that_crosses_between_worlds, own.node)
+    TellTypes.crossing(&c, own.node)
   }
   own.asker = if who == nowhere then 0 else wrap(who + 1)
 }
@@ -172,7 +173,7 @@ positional fn is_own_script(c: &Checking.Checking, node: u32) -> bool {
 positional fn given(c: &Checking.Checking, type: u32, node: u32) {
   if crosses(&c, type) { return }
   // It says nobody in place of a name.
-  c.stop(if c.row(type).traits & .kept == .kept then .populations else .value_that_crosses_between_worlds, node)
+  if c.row(type).traits & .kept == .kept { c.stop(.populations, node) } else { TellTypes.crossing(&c, node) }
 }
 
 // What names a member of a population names nobody in another world.
@@ -242,7 +243,7 @@ export positional fn named(c: &Checking.Checking, node: u32) -> u32 {
   if what.means != .function and what.means != .script { return 0 }
   let to = c.functions.get(what.at) else { return 0 }
   if to.is_unsaid { c.stop(.functions_that_stopped, node) }
-  if to.asker == 0 and not to.waits { c.stop(.function_that_another_world_can_ask_for, node) }
+  if to.asker == 0 and not to.waits { TellTypes.question(&c, node) }
   if not c.goes_on() { return 0 }
   let text = c.names.text(to.name)
   var point = length(text)

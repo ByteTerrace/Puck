@@ -13,9 +13,12 @@ import Lists
 import Operators
 import Payloads
 import Pir
+import TellEffects
 import Places
 import Records
+import TellDeclared
 import TellNames
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -82,7 +85,7 @@ positional fn led_by(c: &Checking.Checking, node: u32) -> u32 {
     c.stop(.what_scripts_go_on_in, node)
   }
   // No other world can ask for the script of a struct.
-  if is_led and c.word(node, 0) == "export" { c.stop(.function_that_another_world_can_ask_for, node) }
+  if is_led and c.word(node, 0) == "export" { TellTypes.for_script(&c, node) }
   return if is_led then first else nowhere
 }
 
@@ -113,7 +116,7 @@ export positional fn place(c: &Checking.Checking) {
     if c.is_unsaid(own.name) {
       c.mean(own.name, .state, c.kept.put(&c.structs, own))
     } else {
-      c.stop(.name_of_its_own, own.node)
+      TellDeclared.duplicate_name(&c, own.node, "State")
       let _ = c.is_done(0, false)
       return
     }
@@ -151,7 +154,7 @@ export positional fn selves(c: &Checking.Checking) {
       if (is_seen[by] else true) { continue }
       is_seen[by] = true else { continue }
       for one in c.sets.used() {
-        if one.by == by and one.script == k { c.stop(.script_that_leaves_itself_alone, one.node) }
+        if one.by == by and one.script == k { TellEffects.self(&c, one.node, own, by) }
       }
       for called in c.calls_of((c.functions.get(by) else Checking.Function(outside = "")).calls) {
         c.kept.push(&way, called)
@@ -408,7 +411,10 @@ export positional fn asked(c: &Checking.Checking, there: Checking.Found, name: [
     if last.gives == .place { return last }
   }
   if name != "ticks_left" { TellNames.missing_script_member(&c, node, name) }
-  if not c.plays and not c.is_test_run() { TellNames.ticks_left_in_function(&c, node) }
+  if not c.plays and not c.is_test_run() {
+    let own = c.functions.get(c.function) else Checking.Function(outside = "")
+    if own.stage != .none { let _ = TellEffects.field(&c, node) } else { TellNames.ticks_left_in_function(&c, node) }
+  }
   if not c.goes_on() { return Checking.Found() }
   let now = clock(&c)
   let when = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
