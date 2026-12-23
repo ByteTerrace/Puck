@@ -378,7 +378,11 @@ export struct Several {
 }
 
 /// What the expression [node] gave in front of the lanes that ask for it.
-export struct Steady { node: u32 = nowhere found: Found = Found() }
+export struct Steady {
+  node: u32 = nowhere
+  found: Found = Found()
+  ease: Ease = .always   /// Whether that could have run where nobody asks for it.
+}
 
 /// What a function is for one type and number of lanes, which is 0 if that is not open.
 export struct Version {
