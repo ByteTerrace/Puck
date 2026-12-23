@@ -716,6 +716,81 @@ positional fn share(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
 
 // ---- Sums
 
+// The two values that lanes take one of: [one] in those of [holds] and [other] elsewhere. Without lanes it is neither.
+struct Sides { holds: u32 = nowhere one: u32 = nowhere other: u32 = nowhere }
+
+positional fn sides_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> Sides {
+  let by = has(&b, value, .by)
+  if by != nowhere { return Sides(holds = by, one = has(&b, value, .one), other = has(&b, value, .two)) }
+  let at = c.maker(value)
+  if c.step(at).op != .select { return Sides() }
+  return Sides(holds = mask(&c, &l, &b, c.read_at(at, 0)), one = c.read_at(at, 1), other = c.read_at(at, 2))
+}
+
+// The lanes of both [taken] and [these], where no [taken] is all of them.
+positional fn among(c: &Edited.Code, b: &Block, taken: u32, these: u32) -> u32 {
+  return if taken == nowhere then these else two(&c, &b, .bits_and, taken, these)
+}
+
+// Whether blocks gather [op] in one value beside the lanes: a sum, or a word with a bit for each turn.
+positional fn is_beside(op: Pir.Op) -> bool { return op == .add or op == .bits_or }
+
+// The lanes where [value] is one, if it is one or zero in each.
+positional fn ones(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32, left: u32 in 0..=40) -> u32 depth 41
+    bound 65536 {
+  if left == 0 { return refuse(&b) }
+  if let is = Facts.constant(&c, value) {
+    return if is == 0 or is == 1 then all(&c, &b, if is == 0 then 0 else b.top) else refuse(&b)
+  }
+  let at = c.maker(value)
+  let op = c.step(at).op
+  let x = c.read_at(at, 0)
+  if op == .prove { return ones(&c, &l, &b, x, left - 1) }
+  if op == .convert and c.type(x).kind == .bool { return mask(&c, &l, &b, x) }
+  let sides = sides_of(&c, &l, &b, value)
+  if sides.holds == nowhere { return refuse(&b) }
+  let one = ones(&c, &l, &b, sides.one, left - 1)
+  return either(&c, &b, sides.holds, one, ones(&c, &l, &b, sides.other, left - 1))
+}
+
+// The bits that [value] sets in a word, in the lanes of [taken] or in all: a one, or none, shifted up by the number of
+// the turn and what lies between that and the bit in every turn. The top bit of each byte says it for a lane.
+positional fn marked(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  b: &Block,
+  value: u32,
+  taken: u32,
+  left: u32 in 0..=40,
+) -> u32 depth 41 bound 65536 {
+  let at = c.maker(value)
+  let type = c.type(value)
+  let bits: u32 = if type.kind.bytes() == 8 then 64 else 32
+  if left == 0 or b.bytes != 1 or not is_whole(type) or bits != 8 * type.kind.bytes() { return refuse(&b) }
+  if (Facts.constant(&c, value) else 1) == 0 { return number(&c, &b, type, 0) }
+  let sides = sides_of(&c, &l, &b, value)
+  if sides.holds != nowhere {
+    let not_taken = no(&c, &b, sides.holds)
+    let one = marked(&c, &l, &b, sides.one, among(&c, &b, taken, sides.holds), left - 1)
+    return two(&c, &b, .bits_or, one, marked(&c, &l, &b, sides.other, among(&c, &b, taken, not_taken), left - 1))
+  }
+  if c.step(at).op != .shift_left { return refuse(&b) }
+  // Each block begins at a bit of the word, also one whose turns set none, for a shift cannot be longer.
+  let place = l.follow(&c, c.read_at(at, 1))
+  if not place.known or place.terms.count != 0 or place.turn != 1 { return refuse(&b) }
+  let plus: i64 in 0..=64 = place.plus else { return refuse(&b) }
+  if b.past + plus > bits { return refuse(&b) }
+  let these = among(&c, &b, taken, ones(&c, &l, &b, c.read_at(at, 0), 40))
+  let to: Pir.Op = if bits == 64 then .convert else .wrap
+  let set = turned(&c, &b, to, put(&c, &b, Pir.Step(op = .lanes_bits), [these], Pir.single(kind = .u32)), type)
+  var first = turned(&c, &b, to, b.index, type)
+  if plus != 0 { first = two(&c, &b, .add, first, number(&c, &b, type, u128(plus))) }
+  let ends = Pir.Span(at = c.numbers.count, count = 2)
+  c.room.push(&c.numbers, 0)
+  c.room.push(&c.numbers, bits - 1)
+  return two(&c, &b, .shift_left, set, put(&c, &b, Pir.Step(op = .prove, extra = ends), [first], type))
+}
+
 // Adds to [sum] what [value] has beside the parameter [p], in the lanes of [taken] or in all.
 positional fn gained(
   c: &Edited.Code,
@@ -734,19 +809,15 @@ positional fn gained(
     let at = c.maker(v)
     let step = c.step(at)
     let same = has(&b, v, .same)
-    let by = has(&b, v, .by)
+    let sides = if same == nowhere then sides_of(&c, &l, &b, v) else Sides()
     if same != nowhere {
       v = same
-    } else if by != nowhere or step.op == .select {
-      let holds = if by != nowhere then by else mask(&c, &l, &b, c.read_at(at, 0))
-      let one = if by != nowhere then has(&b, v, .one) else c.read_at(at, 1)
-      let other = if by != nowhere then has(&b, v, .two) else c.read_at(at, 2)
+    } else if sides.holds != nowhere {
       for first in stack([true, false]) {
-        let side = if first then one else other
+        let side = if first then sides.one else sides.other
         if side == p { continue }
-        let these = if first then holds else no(&c, &b, holds)
-        let both = if taken == nowhere then these else two(&c, &b, .bits_and, taken, these)
-        all = gained(&c, &l, &b, side, p, both, all, left - 1)
+        let these = if first then sides.holds else no(&c, &b, sides.holds)
+        all = gained(&c, &l, &b, side, p, among(&c, &b, taken, these), all, left - 1)
       }
       return all
     } else if step.op == .prove {
@@ -756,6 +827,10 @@ positional fn gained(
       var part = exact(&c, &l, &b, c.read_at(at, if first then 1 else 0))
       if taken != nowhere { part = two(&c, &b, .bits_and, taken, part) }
       all = two(&c, &b, step.op, all, put(&c, &b, Pir.Step(op = .lanes_sum), [part], c.type(sum)))
+      v = c.read_at(at, if first then 0 else 1)
+    } else if step.op == .bits_or {
+      let first = any(for one in l.summing.used() { one == c.read_at(at, 0) })
+      all = two(&c, &b, .bits_or, all, marked(&c, &l, &b, c.read_at(at, if first then 1 else 0), taken, 40))
       v = c.read_at(at, if first then 0 else 1)
     } else {
       return refuse(&b)
@@ -780,6 +855,7 @@ positional fn settled(c: &Edited.Code, b: &Block, carry: Apart.Carry, start: u32
     return put(&c, &b, Pir.Step(op = .index, number = 1), [start, way], type)
   }
   if carry.way != .gathers { return start }
+  if carry.op == .bits_or { return two(&c, &b, .bits_or, start, carry.lanes) }
   if carry.op == .add {
     let part = stack([u32; 4])
     for k in 0..4 { part[k] = put(&c, &b, Pir.Step(op = .extract, number = k), [carry.lanes], wide) }
@@ -818,7 +894,7 @@ positional fn block(c: &Edited.Code, l: &Apart.Loop, b: &Block, index: u32) {
     let carry = l.carries.get(k) else { return }
     let param = c.params(l.body)[k + indexed] else nowhere
     let type = c.type(param)
-    if carry.way != .gathers or carry.op == .add { continue }
+    if carry.way != .gathers or is_beside(carry.op) { continue }
     // The lanes begin at what changes nothing, all bits or none. That is also what they hand on where no turn takes part.
     let narrows = carry.op == .least or type.kind.is_signed()
     let wider = type.kind.bytes() > b.bytes and not (narrows and carry.chooses)
@@ -833,7 +909,7 @@ positional fn block(c: &Edited.Code, l: &Apart.Loop, b: &Block, index: u32) {
     if carry.way != .gathers or b.unfit { continue }
     let next = c.end_read(l.body, k)
     let param = c.params(l.body)[k + indexed] else nowhere
-    carry.lanes = if carry.op == .add then gained(&c, &l, &b, next, param, nowhere, carry.lanes, 40)
+    carry.lanes = if is_beside(carry.op) then gained(&c, &l, &b, next, param, nowhere, carry.lanes, 40)
         else exact(&c, &l, &b, next)
   }
 }
@@ -1099,6 +1175,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     let carry = &l.carries.items[k] else { return false }
     if carry.way != .gathers { continue }
     carry.lanes = if carry.op == .add then number(&c, &b, Pir.vector(kind = .u64, lanes = 4), 0)
+        else if carry.op == .bits_or then number(&c, &b, c.type(starts.get(k) else nowhere), 0)
         else all(&c, &b, if carry.op == .least then b.top else 0)
   }
   var past = count(&c, &b, b.from)
