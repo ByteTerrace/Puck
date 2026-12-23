@@ -1,8 +1,7 @@
-/// Scripts that wait in a loop and give an answer behind it: only once the last turn is over, and not in the tick in
-/// which they wait.
+/// Scripts that wait in the turns of a loop, and go on behind it only once its last turn is over: with an answer, with
+/// one that can be none, within another loop or an `until`, and without one.
 module Answers
-state { x: u32 = 5 after: u32 = 0 }
-
+state { x: u32 = 5 got: u32 = 0 runs: u32 = 0 after: u32 = 0 }
 script turns(n: u32 in 0..=5) -> u32 {
   var sum: u32 = 0
   for i: u32 in 0..n { wait 1 tick sum = wrap(sum + i) }
@@ -27,20 +26,43 @@ script nested(n: u32 in 0..=5, how: bool) -> i32 {
   after = wrap(after + 1000)
   return i32(n)
 }
-
+script ends(n: u32 in 0..=5) -> u32 {
+  until x % 11 == 0 {
+    for i: u32 in 0..n { wait 1 tick }
+    after = wrap(after + 7)
+    wait 3 ticks
+  } else { after = wrap(after + 13) }
+  for i: u32 in 0..n { if x % 5 == i { break } wait 1 tick }
+  return after
+}
+script plain(n: u32 in 0..=5) {
+  for i: u32 in 0..n { wait 1 tick }
+  after = wrap(after * 3)
+}
+tick {
+  x = wrap(x * 1664525 + 1013904223) >> 3
+  if not turns.running { got = wrap(got * 31 + (turns.answer else 9)) turns(n = x % 6) wrap(runs += 1) }
+  if not whiles.running { if let one = whiles.answer { got = wrap(got * 31 + (one else 77)) } whiles(n = x % 5) }
+  if not nested.running { got = wrap(got * 31 + wrap(u32(nested.answer else 4))) nested(n = x % 6, how = x % 2 == 0) }
+  if not ends.running { got = wrap(got * 31 + (ends.answer else 8)) ends(n = x % 4) }
+  if not plain.running { plain(n = x % 3) }
+}
 example {
   let own = stack(State)
   own.turns(n = 3)
   own.whiles(n = 2)
   own.nested(n = 2, how = true)
+  own.ends(n = 3)
+  own.plain(n = 2)
   tick(own = &own)
-  own.turns.running and own.whiles.running and own.nested.running
+  own.turns.running and own.whiles.running and own.nested.running and own.ends.running and own.plain.running
   own.after == 0
-  for i in 0..9 { tick(own = &own) }
-  (own.turns.answer else 0) == 8
-  (own.nested.answer else 0) == 2
-  own.after == 1111
-  own.nested(n = 5, how = true)
-  for i in 0..20 { tick(own = &own) }
-  (own.nested.answer else 0) == -1
+}
+
+example {
+  let own = stack(State)
+  for i in 0..2000 { tick(own = &own) }
+  own.got == 2668674564
+  own.runs == 579
+  own.after == 3830030390
 }

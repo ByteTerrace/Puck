@@ -1,0 +1,58 @@
+// What a struct says of its members holds where it begins, where one is made and after each write of one of them.
+module Begins
+// says R021 placeholder
+struct Span { low: u32 = 0 high: u32 = 0 } where low < high
+
+module Zeros
+struct Span { low: u32 high: u32 } where low < high
+// says R021 placeholder
+fn f() -> u32 { let s = stack(Span) return s.high - s.low }
+
+module Inner
+struct Span { low: u32 = 5 high: u32 } where low <= high
+struct Outer { span: Span n: u32 = 0 }
+// says R021 placeholder
+fn f() -> u32 { let s = stack(Outer) return s.n }
+
+module Made
+struct Span { low: u32 = 5 high: u32 } where low <= high
+// says R021 placeholder
+fn f(n: u32) -> Span { return Span(high = n) }
+
+module Views
+struct Rows { keys: [u32] count: u64 = 0 } where count <= length(keys)
+// says R021 placeholder
+fn f(r: &Rows, keys: [u32]) { r.keys = keys }
+
+module Local
+struct Span { low: u32 = 0 high: u32 = 1 } where low < high
+// says R021 placeholder
+fn f(s: Span, n: u32) -> Span { var own = s own.high = n return own }
+
+module Elements
+struct Span { low: u32 = 0 high: u32 = 1 } where low < high
+fn f(all: &[Span; 9], i: u32 in 0..9, k: u32 in 0..9) {
+  all[i].low = 0
+  // says R021 placeholder
+  all[k].high = 7
+}
+
+module Same
+struct Span { low: u32 = 0 high: u32 = 1 } where low < high
+// says R021 placeholder
+fn f(s: &Span) { s.low = s.high }
+
+module Turns
+struct Span { low: u32 = 0 high: u32 = 1 } where low < high
+// says R021 placeholder
+fn f(s: &Span, n: u32) { for k in 0..5 { s.high = n } }
+
+module Apart
+struct Span { low: u32 = 0 high: u32 = 1 } where low < high
+// says R001 placeholder
+fn f(s: &Span, t: &Span) -> u32 { return s.high - t.low }
+
+module Before
+struct Span { low: u32 = 0 high: u32 = 1 } where low < high
+// says R001 placeholder
+fn f(s: &Span) -> u32 { let h = s.high s = Span(low = 8, high = 9) return h - s.low }

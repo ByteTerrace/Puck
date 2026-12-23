@@ -107,6 +107,7 @@ export positional fn past(c: &Checking.Checking, at: Checking.Found, bytes: u32,
   own.kind = .none
   own.type = type
   own.offset = sat(own.offset + bytes)
+  own.beside = 0
   if own.offset > greatest(i32) / 2 { c.stop(.far_places, 0) }
   return own
 }
@@ -124,6 +125,7 @@ positional fn past_open(
   own.kind = .none
   own.type = type
   own.over = over
+  own.beside = 0
   own.spot = moved(&c, c.learned.spot(own.spot), bytes, c.learned.strides.count)
   return own
 }
@@ -418,6 +420,29 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
     hold(&c, at, place, found.value, before.name)
   }
   return found
+}
+
+/// The number that lies at [at], which is as [own] says, also if nobody has read it: that is a value without code,
+/// which whoever reads the place learns to be the same number.
+export positional fn unread(c: &Checking.Checking, at: Checking.Found, own: Checking.Said) -> Checking.Found {
+  let place = spot(&c, at)
+  if let held = c.learned.held(place, at.type) { return c.value(held.value, at.type, nowhere) }
+  let value = c.draft.value(c.held_as(own.kind, own.type), own.limits, c.labels.t)
+  let bytes = own.kind.bytes()
+  let name = c.learned.new_name()
+  c.learned.hold(
+    &c.draft,
+    Learned.Held(
+      spot = place,
+      type = at.type,
+      bytes = bytes,
+      value = value,
+      name = name,
+      is_gone = true,
+      is_alone = is_alone(&c, place),
+    ),
+  )
+  return c.value(value, at.type, nowhere)
 }
 
 // Has [value] be the same number as [was].

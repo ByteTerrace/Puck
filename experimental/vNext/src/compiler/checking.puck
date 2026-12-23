@@ -126,7 +126,12 @@ export struct Found {
   offset: u32 = 0
   over: Pir.Distance = Pir.Distance()  /// In place of [offset], if that hangs on an open type.
   writes: bool = false   /// Whether it can be written.
+  /// The row in [Checking.besides] behind the one that says of which struct it is a member, or 0.
+  beside: u32 = 0
 }
+
+/// A member of a struct of [type] that says something of it: it lies [offset] bytes behind where the struct begins.
+export struct Beside { type: u32 offset: u32 }
 
 /// What a place asks of the expression that stands in it.
 export struct Want {
@@ -263,6 +268,13 @@ export struct RandomSource {
 /// What all draws of a block need, which it reads once: the number of the tick and the words of its instance.
 export struct Drawing { tick: u32 = 0 a: u32 = 0 b: u32 = 0 c: u32 = 0 }
 
+/// That [region] draws from the source that [local] counts, which was [before] and is [after] then. All values that the
+/// draw made come behind the step [step].
+export struct Count { region: u32 = nowhere local: u32 = 0 before: u32 = 0 after: u32 = 0 step: u32 = 0 }
+
+/// A loop where a value stands takes the count [local] along: it was [first], and a turn begins with [param].
+export struct Turned { local: u32 = 0 first: u32 = 0 param: u32 = 0 }
+
 /// The draw at the value [index] of [Checking.sources] that the call [node] made behind the step [mark].
 export struct Drew { mark: u32 = 0 node: u32 = 0 source: u32 = 0 index: u32 = 0 }
 
@@ -350,6 +362,10 @@ export positional fn reach(of: Pace, by: Bounds.Range) -> Bounds.Range {
 
 /// That the assignment that is checked adds what lies in [by] to the field [spot].
 export struct Step { spot: Learned.Spot = Learned.Spot() by: Bounds.Range = Bounds.Range() }
+
+/// The place [there] that a step such as `x += 1` writes, of which the value of the step is worked out: it reads the
+/// same at [node].
+export struct Stepped { node: u32 = 0 there: Found = Found() }
 
 /// A parameter of a function.
 export struct Param {
@@ -672,10 +688,10 @@ export struct Checking {
   sources: Lists.List(RandomSource)
   drawing: Drawing               /// In a block that draws, what its draws read.
   counts: Pir.Span               /// The locals of it that count draws,
+  drew: Lists.List(Count)        /// every draw that is counted, in the order in which they are written,
+  turning: Lists.List(Turned)    /// what the loops around this place take along of them,
   indices: Lists.List(Drew)      /// and its draws at an index.
-  laps: Lists.List(Lap)          /// The turns of its loops, for [Repeats].
-  /// The region where the statement that is checked puts its steps, or [nowhere] if that is part of an expression.
-  stretch: u32
+  laps: Lists.List(Lap)
   world: u32                     /// There, the value that leads to what the world has besides the state.
   ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
   scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
@@ -706,6 +722,7 @@ export struct Checking {
   laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool
+  weighs: bool                   /// Whether only the type of what is checked counts, whatever a `wrap` in it loses.
   tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
   span: Span
@@ -759,6 +776,7 @@ export struct Checking {
   args: Lists.List(u32)          /// What the calls around this place were given by now.
   named: Lists.List(Named)       /// What its variables were by now.
   calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
+  besides: Lists.List(Beside)    /// The members of such structs that it named where they lie.
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
   homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
   stirs: Lists.List(Stir)        /// What it did with populations by now.
@@ -774,6 +792,7 @@ export struct Checking {
   turn: Turn
   paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
   step: Step
+  stepped: Stepped
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
   waiting: u32
@@ -820,6 +839,7 @@ export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
 export positional fn fault(c: &Checking, at: u32) -> bool {
   if not c.goes_on() { return false }
   c.stop(.fault, at)
+  c.told.needs = .neither
   if c.telling { c.told.begin() }
   return c.telling
 }
@@ -933,7 +953,7 @@ export positional fn unproved(c: &Checking, why: Reasons.Reason, like: Found, at
 
 /// Whether what stopped the checker is that it could not prove something.
 export positional fn is_unproved(c: &Checking) -> bool {
-  return Reasons.proves(c.why)
+  return Reasons.proves(c.why) and not (c.why == .fault and c.told.needs == .clamp)
 }
 
 /// Has the steps that come now be written for the statement [node].

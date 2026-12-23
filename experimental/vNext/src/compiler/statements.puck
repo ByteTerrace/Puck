@@ -9,6 +9,7 @@ import Afresh
 import Borrows
 import Bounds
 import Checking
+import Counts
 import Claims
 import Copies
 import Draft
@@ -43,6 +44,7 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import TellFlow
 import TellRanges
 import Tied
 import Turns
@@ -180,7 +182,7 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
       return true
     }
     if local == c.ticks and Leads.is_tick(&c, at) { return true }
-    if Draws.counts(&c, at, local) { return true }
+    if Counts.counts(&c, at, local) { return true }
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
     if kind == .Discard and local == c.discarded { return true }
@@ -218,7 +220,7 @@ positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
 // ---- Ways
 
 // Where a way began.
-struct Way { was: u32 stretch: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
+struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
 // stood for there is in [Checking.Checking.ended], from [ended] on.
@@ -226,16 +228,12 @@ struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 }
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
-  let is_stretch = c.draft.region == c.stretch
-  let way = save(&c, c.draft.open())
-  c.stretch = if is_stretch then c.draft.region else nowhere
-  return way
+  return save(&c, c.draft.open())
 }
 
 positional fn save(c: &Checking.Checking, was: u32) -> Way {
   let way = Way(
     was = was,
-    stretch = c.stretch,
     mark = c.learned.mark(),
     saved = c.saved.count,
     meanings = c.meanings.count,
@@ -270,7 +268,6 @@ positional fn back(c: &Checking.Checking, way: Way) {
   c.saved.count = min(c.saved.count, way.saved)
   c.forget(way.meanings)
   c.dead = way.dead
-  c.stretch = way.stretch
 }
 
 // Has the local [at] stand for [value].
@@ -523,7 +520,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
         leave(&c, answer)
         return
       }
-      c.draft.cut(from)
+      Counts.cut(&c, from)
       c.gives_over.count = min(c.gives_over.count, handed)
     }
     let was = now.part
@@ -715,6 +712,7 @@ positional fn behind(
   if not is_last { c.loops = loops }
   let guard = enter(&c, left_to(&c, node, at, if is_last then own.node else nowhere))
   c.draft.region = check.region
+  Counts.replay(&c, check.region)
   c.learned.again(&c.draft, check.kept)
   behind(&c, node, at, rest, wrap(nth + 1))
   leave_it(&c, guard)
@@ -959,6 +957,7 @@ positional fn measured(c: &Checking.Checking, node: u32) {
 /// Has the function that is checked be the copy of the call that a `workload` measures.
 export positional fn copied(c: &Checking.Checking) {
   let found = Expressions.call_measured(&c)
+  hand_over(&c)
   if c.goes_on() and found.gives != .nothing { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
 
@@ -1075,7 +1074,7 @@ positional fn drop_room(c: &Checking.Checking, node: u32) {
     let one = c.checks.get(at) else { break }
     c.draft.end(one.region, Pir.Step(op = .yield), [])
     c.draft.region = one.was
-    let _ = c.draft.branch(one.ask, one.region, nowhere, [], .learnt)
+    Counts.join(&c, c.draft.branch(one.ask, one.region, nowhere, [], .learnt))
   }
   c.checks.count = min(c.checks.count, from)
   // The source may have written before what fails.
@@ -1140,12 +1139,12 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   let mark = c.learned.mark()
   let plain = Expressions.expression(&c, node, Checking.Want(several = true))
   let _ = c.learned.leave(&c.draft, mark)
-  c.draft.cut(from)
+  Counts.cut(&c, from)
   if c.goes_on() or not c.is_unproved() { return false }
   c.retry()
-  let kind = Expressions.widest(&c, node).kind
+  let kind = Expressions.kind_of_all(&c, node, Expressions.widest(&c, node).kind)
   let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
-  if not c.goes_on() or not kind.is_integer() or not Expressions.is_of_one(&c, node, kind) { return false }
+  if not c.goes_on() or not kind.is_integer() { return false }
   let _ = c.draft.constant(all.kind, 0, c.labels.c)
   let low = Expressions.low(&c, node, kind)
   let _ = c.draft.constant(kind, 0, c.labels.c)
@@ -1154,13 +1153,19 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
+// Whether the assignment [node] is a step, such as `x += 1`, of a place in which something is called.
+positional fn steps_a_call(c: &Checking.Checking, node: u32) -> bool {
+  let to = c.target(node)
+  return to != c.part(node, 0) and any(for at in to..max(to, c.tree.node(to).next) { c.kind(at) == .Invoke })
+}
+
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
   if Afresh.is_one(&c, node) {
     Afresh.assign(&c, node)
     return
   }
-  if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
+  let is_tied = c.is_tied and is_beside(&c, c.target(node))
   if Scripts.is_named(&c, c.target(node)) {
     c.stop(.script_that_is_started_or_stopped, node)
     return
@@ -1173,6 +1178,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
+    if is_tied {
+      let found = fitted(&c, last, Records.said(&c, there.type))
+      if there.beside == 0 { c.stop(.where_clauses, node) }
+      Tied.keep(&c, there, found, node)
+      hand_over(&c)
+      Places.write(&c, there, found)
+      return
+    }
     if not is_located and Copies.is_anew(&c, there, last) {
       Copies.anew(&c, there, last)
       return
@@ -1183,14 +1196,18 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     }
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
-      if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
+      if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
       return
     }
     let step = Paces.step(&c, node)
+    let stepped = c.stepped
+    // The value reads the same place, and what is called in it runs once.
+    if steps_a_call(&c, node) { c.stepped = Checking.Stepped(node = c.target(node), there = there) }
     let found = fitted(&c, last, Records.said(&c, there.type))
+    c.stepped = stepped
     c.step = step
     // What is written may have removed members.
-    if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
+    if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
     hand_over(&c)
     Places.write(&c, there, found)
     return
@@ -1204,10 +1221,13 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     c.stop(.name_that_can_be_assigned_to, node)
     return
   }
+  let base = c.part(c.target(node), 0)
+  if is_tied { Tied.tell(&c, Expressions.expression(&c, base, Checking.Want(several = true))) }
   let found = fitted(&c, last, to.type)
   if Peopled.is_in(&c, found) { c.stop(.variables_that_lead_to_another_member_of_a_population_later, node) }
   if to.lane == nowhere {
     keep_in(&c, to.locals, found)
+    if is_tied { Tied.prove(&c, Expressions.expression(&c, base, Checking.Want(several = true)), node) }
     return
   }
   let whole = c.locals.get(to.locals.at) else { return }
@@ -1216,12 +1236,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.limits, whole.label))
 }
 
-// Stops the checker if the member [node], which is written alone, is one that its struct says something of.
-positional fn alone(c: &Checking.Checking, node: u32) {
+// Whether [node] is a member that its struct says something of beside others, so that it holds after each write.
+positional fn is_beside(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Select { return false }
   let base = c.part(node, 0)
   let own = Records.place(&c, base)
   let type = if own.locals.count != 0 then own.type.type else Leads.led(&c, Leads.before(&c, base))
-  if type == 0 or Tied.names(&c, type, Records.selected(&c, node)) { c.stop(.where_clauses, node) }
+  if type == 0 { c.stop(.where_clauses, node) }
+  return type != 0 and Tied.names(&c, type, Records.selected(&c, node))
 }
 
 // Runs the call [node], or the block [other] instead where what the call needs does not hold.
@@ -1240,10 +1262,12 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   }
   let kept = c.learned.put_off(&c.draft, check.mark)
   c.draft.region = check.was
+  Counts.rewind(&c, check.region)
   c.checks.count = from
-  let merged = written(&c, other, c.tree.node(other).next, nowhere)
+  let merged = Counts.merged_with(&c, written(&c, other, c.tree.node(other).next, nowhere), check.region)
   let one = begin(&c)
   c.draft.region = check.region
+  Counts.replay(&c, check.region)
   c.learned.again(&c.draft, kept)
   let yes = finish(&c, one, merged)
   let two = begin(&c)
@@ -1261,9 +1285,13 @@ positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_ne
   let ask = if binds then own.there else Operators.held(&c, Expressions.condition(&c, asked))
   hand_over(&c)
   if not c.goes_on() { return }
-  let merged = written(&c, c.part(node, 1), c.tree.node(node).next, nowhere)
+  let after = written(&c, c.part(node, 1), c.tree.node(node).next, nowhere)
+  let merged = Counts.merged_with(&c, after, own.region)
   let one = begin(&c)
-  if own.region != nowhere { c.draft.region = own.region }
+  if own.region != nowhere {
+    c.draft.region = own.region
+    Counts.replay(&c, own.region)
+  }
   if binds {
     c.learned.again(&c.draft, own.kept)
     Expressions.learn(&c, own.there, true)
@@ -1321,6 +1349,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
     let one = c.checks.get(from) else { return own }
     own.kept = c.learned.put_off(&c.draft, one.mark)
     c.draft.region = one.was
+    Counts.rewind(&c, one.region)
     own.region = one.region
     own.there = c.value(one.ask, c.plain(.bool), c.draft.here())
     own.value = found
@@ -1434,6 +1463,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     let one = &c.checks.items[at] else { break }
     one.kept = c.learned.put_off(&c.draft, one.mark)
     c.draft.region = one.was
+    Counts.rewind(&c, one.region)
   }
   c.kept.push(&c.valued, own)
 }
@@ -1952,18 +1982,25 @@ positional fn take_given(c: &Checking.Checking, give: Checking.Give) {
     c.stop(.name_for_each_value_that_a_block_is_given, node)
     return
   }
+  // The function that runs the block is taken to give it each number once.
+  var is_told = false
   for k in 0..count {
     let name = c.name(c.word(node, wrap(u32(2 * k + 1))))
     let type = Records.said(&c, parts[k].type)
     let all = Records.fresh(&c, type, name, false)
     let values = Pir.rows(of = c.args.items, span = all) else c.args.items[0..0]
     c.kept.push_all(&c.block_values, values)
+    if type.kind.is_integer() and all.count == 1 {
+      Repeats.enter(&c, values[0] else nowhere, 0)
+      is_told = true
+    }
     if c.names.text(name) != "_" {
       if not c.is_free(name) { c.stop(.name_of_its_own, node) }
       c.mean(name, .local, Locals.declare(&c, name, type, values, false))
     }
     c.args.count = min(c.args.count, all.at)
   }
+  if not is_told { Repeats.enter(&c, nowhere, 0) }
 }
 
 // ---- Scripts
@@ -2229,7 +2266,7 @@ positional fn kept_at(c: &Checking.Checking, stand: Checking.Stand, type: u32, o
       c.stop(.variables_that_a_script_did_not_keep, one.node)
     } else if own.means != .local {
       // An end that is known is worked out again.
-      found = if to.kind == .none then Records.starts(&c, one.type)
+      found = if to.kind == .none then Records.started(&c, one.type, 0)
           else c.number(to.kind, max(to.limits.low, min(0, to.limits.high)), c.draft.here())
     } else if one.sort != .tick or c.names.text(one.name) != Stands.wakes {
       found = Expressions.local_named(&c, own.at, c.draft.here())
@@ -2871,7 +2908,7 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   if not c.goes_on() { return Rest() }
   // A place that takes no code of its own is worked out again in each turn.
   let is_again = all.length.gives == .number and not all.is_kept
-  if is_again { c.draft.cut(from) }
+  if is_again { Counts.cut(&c, from) }
   let trips = c.range(all.length).high
   if trips < 1 or trips > Turns.most_turns or c.row(all.of).traits & .in_place != .none {
     c.stop(.loops_without_turns_or_in_memory, node)
@@ -2915,7 +2952,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   var there = l.walks.at
   if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
   there.writes = false
-  if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, l.node) }
+  if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, l.node) }
   let by = Places.begin(&c, there)
   c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.own, own.value, Records.stride(&c, l.walks.of)))
   let nth = c.value(own.value, own.type, from)
@@ -3110,7 +3147,8 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
 // Behind a loop only a `return` in it still counts.
 positional fn left_behind(c: &Checking.Checking, l: &Turns.Loop) {
   let zero = c.draft.constant(.u32, 0, c.labels.c)
-  // A loop that never gives the function its result has it no more among what it takes along.
+  // A loop that never gives the function its result has it no more among what it takes along. In one that waits, a script
+  // may have left all the same, and what stands behind the loop is for a later tick.
   let has_result = c.gives.type != 0
   let gives_it = any(for k in 0..l.merged.count {
     is_result(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere)
@@ -3232,7 +3270,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   if l.asks != nowhere {
     let from = c.draft.here()
     Expressions.learn(&c, Operators.held(&c, Expressions.condition(&c, l.asks)), true)
-    c.draft.cut(from)
+    Counts.cut(&c, from)
     if how != .gains and l.is_limited() { Turns.reach(&c, &l, l.limit - 1) }
   } else {
     if l.end.gives == .value {
@@ -3342,7 +3380,10 @@ positional fn asked(c: &Checking.Checking, l: &Turns.Loop) -> u32 {
   let ask = Operators.held(&c, Expressions.condition(&c, l.asks)).value
   hand_over(&c)
   for k in 0..l.merged.count {
-    set(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere, c.saved.get(wrap(from + k)) else nowhere)
+    let at = c.merged.get(wrap(l.merged.at + k)) else nowhere
+    // Of all variables a condition only changes how often something was drawn.
+    let draws = Counts.is_one(&c, at) and current(&c, l.merged, k) != (c.args.get(wrap(args + k)) else nowhere)
+    if not draws { set(&c, at, c.saved.get(wrap(from + k)) else nowhere) }
   }
   c.saved.count = min(c.saved.count, from)
   c.args.count = min(c.args.count, args)
@@ -3358,6 +3399,11 @@ positional fn put_loop(c: &Checking.Checking, l: &Turns.Loop) {
   }
   let op: Pir.Op = if l.extra == 0 then .less else .at_most
   let ask = if l.asks != nowhere then asked(&c, &l) else test(&c, op, l.first.value, l.end.value, c.labels.any)
+  for k in 0..l.merged.count {
+    if not Counts.is_one(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere) { continue }
+    let own = Checking.End(value = current(&c, l.merged, k), range = Bounds.full(.u32))
+    let _ = c.ended.set(index = wrap(l.starts + k), item = own)
+  }
   let one = begin(&c)
   put_turns(&c, &l)
   let yes = finish(&c, one, l.merged)

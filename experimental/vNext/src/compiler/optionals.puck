@@ -11,6 +11,7 @@
 module Optionals
 import Bounds
 import Checking
+import Counts
 import Grammar
 import Operators
 import Pir
@@ -165,7 +166,12 @@ export positional fn choice(
   spare: u32,
   answers: Pir.Answers,
 ) -> Checking.Found {
-  if spare == 0 or Records.is_by_length(&c, a.type) or not Records.is_early(&c, a) or not Records.is_early(&c, b) {
+  let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
+  if draws
+      or spare == 0
+      or Records.is_by_length(&c, a.type)
+      or not Records.is_early(&c, a)
+      or not Records.is_early(&c, b) {
     return Records.choice(&c, ask, a, b, yes, no, answers)
   }
   let last = sat(Records.count(a) - 1)

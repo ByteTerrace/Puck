@@ -14,6 +14,7 @@ import Kinds
 import Limbs
 import Operators
 import Pir
+import TellMath
 
 // The most words that such a number has.
 const most_words: u32 = 8
@@ -112,7 +113,7 @@ export positional fn compared(
 export positional fn fitted(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
   if not c.fails or not kind.is_integer() {
-    c.stop(.value_that_fits_its_place, node)
+    TellMath.long_sum(&c, node, kind)
     return a
   }
   var low = Operators.convert(&c, .wrap, a, kind, Bounds.full(kind))

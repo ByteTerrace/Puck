@@ -16,6 +16,7 @@ module Draws
 import Bounds
 import Builtins
 import Checking
+import Counts
 import Kinds
 import Locals
 import Operators
@@ -74,33 +75,12 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
   c.miss(name, .constant, .draw_from_the_source)
 }
 
-// The number of the source that [node] names, or [nowhere].
-positional fn source_of(c: &Checking.Checking, node: u32) -> u32 {
-  if c.kind(node) != .Name { return nowhere }
-  let name = c.name(c.word(node, 0))
-  if c.meaning(name).why != .draw_from_the_source { return nowhere }
-  for k in 0..c.sources.count { if (c.sources.get(k) else Checking.RandomSource()).name == name { return k } }
-  return nowhere
-}
-
-// The source that the call [node] of `next_random` draws from, or [nowhere] for another node.
-positional fn counted(c: &Checking.Checking, node: u32) -> u32 {
-  if c.kind(node) != .Invoke or c.built_in(node).does != .draw { return nowhere }
-  return source_of(&c, c.part(c.part(c.part(node, 1), 0), 0))
-}
-
-/// Whether the node [node] has the hidden variable [local] count on, since it draws from the source of that.
-export positional fn counts(c: &Checking.Checking, node: u32, local: u32) -> bool {
-  if local < c.counts.at or local >= sat(c.counts.at + c.counts.count) { return false }
-  return (c.sources.get(counted(&c, node)) else Checking.RandomSource()).count == local
-}
-
 // ---- In front of the block
 
 /// Reads once what all draws of the block [node] need, if it has any. [world] is what it gets from the world. From here
 /// on `next_random` counts from 0 for each source.
 export positional fn begin(c: &Checking.Checking, node: u32, world: u32) {
-  c.counts = Pir.Span(at = c.locals.count)
+  c.counts = Pir.Span()
   if c.sources.count == 0 { return }
   let end = max(node, c.tree.node(node).next)
   if not any(for at in node..end { c.kind(at) == .Invoke and is_draw(c.built_in(at).does) }) { return }
@@ -110,8 +90,9 @@ export positional fn begin(c: &Checking.Checking, node: u32, world: u32) {
     b = read(&c, world, instance + 4, .u32),
     c = read(&c, world, instance + 8, .u32),
   )
+  c.counts.at = c.locals.count
   for at in node..end {
-    let own = &c.sources.items[counted(&c, at)] else { continue }
+    let own = &c.sources.items[Counts.counted(&c, at)] else { continue }
     if own.count >= c.counts.at and own.count < c.locals.count { continue }
     let line = stack(Texts.Writer)
     line.to = c.kept.zeros(sat(length(c.names.text(own.name)) + 6))
@@ -127,14 +108,18 @@ positional fn is_draw(does: Builtins.Does) -> bool { return does == .draw or doe
 
 positional fn read(c: &Checking.Checking, world: u32, at: i64, kind: Kinds.Kind) -> u32 {
   let step = Pir.Step(op = .load, number = at)
-  return c.draft.put(step, [world], Pir.single(kind = kind), Bounds.full(kind), c.name("drawn"))
+  let label = c.name("drawn")
+  let value = c.draft.put(step, [world], Pir.single(kind = kind), Bounds.full(kind), label)
+  // A block that is handed over takes what it reads from variables.
+  let _ = Locals.hide(&c, label, Records.said(&c, c.plain(kind)), value)
+  return value
 }
 
 // ---- A draw
 
 /// The type of an index for the source that [first] names.
 export positional fn index_type(c: &Checking.Checking, first: u32) -> Checking.Said {
-  let own = c.sources.get(source_of(&c, first)) else Checking.RandomSource()
+  let own = c.sources.get(Counts.source_of(&c, first)) else Checking.RandomSource()
   return Records.said(&c, c.plain(if own.is_timeless then .u64 else .u32))
 }
 
@@ -143,7 +128,7 @@ export positional fn index_type(c: &Checking.Checking, first: u32) -> Checking.S
 export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Found, node: u32) -> Checking.Found {
   let says_index = index.gives != .nothing
   if not c.plays or c.in_constant() { c.stop(.draw_of_a_tick, node) }
-  let nth = source_of(&c, first)
+  let nth = Counts.source_of(&c, first)
   let own = &c.sources.items[nth] else {
     c.stop(.source_of_the_module, first)
     return Checking.Found()
@@ -151,10 +136,9 @@ export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Fo
   let how: Checking.Drawn = if says_index then .at else .next
   if own.is_timeless and not says_index { c.stop(.index_of_a_timeless_draw, node) }
   if own.drawn != .nowhere and own.drawn != how { c.stop(.one_way_to_draw, node) }
-  if c.inside != 0 { c.stop(.draw_in_a_block, node) }
   own.drawn = how
   let source = own
-  let at = if says_index then Operators.held(&c, index).value else next(&c, source, node)
+  let at = if says_index then Operators.held(&c, index).value else next(&c, source)
   if not c.goes_on() { return Checking.Found() }
   let word = philox(&c, source, at, says_index)
   if says_index {
@@ -169,9 +153,7 @@ export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Fo
 }
 
 // The index of the next draw from [own], which is counted. A block that drew as often as a source can ends the program.
-positional fn next(c: &Checking.Checking, own: Checking.RandomSource, node: u32) -> u32 {
-  // Only a statement carries what a variable becomes out of the part of it that may not run.
-  if c.draft.region != c.stretch { c.stop(.draw_that_may_not_run, node) }
+positional fn next(c: &Checking.Checking, own: Checking.RandomSource) -> u32 {
   let at = (c.locals.get(own.count) else Checking.Local()).value
   let none = c.draft.code.no_values()
   let most = c.draft.constant(.u32, greatest(u32), c.labels.c)
@@ -185,7 +167,7 @@ positional fn next(c: &Checking.Checking, own: Checking.RandomSource, node: u32)
   let _ = c.draft.branch(ask, over, nowhere, none, .learnt)
   let one = c.draft.constant(.u32, 1, c.labels.c)
   let after = work(&c, Pir.Step(op = .add, mode = .wrap), [at, one], .u32)
-  if let local = &c.locals.items[own.count] { local.value = after }
+  Counts.note(&c, own.count, after)
   return at
 }
 
