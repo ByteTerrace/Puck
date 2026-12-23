@@ -8,8 +8,8 @@ public sealed partial class ReferencePages {
     sealed partial class Page {
         public string Folder => Path.GetDirectoryName(File)?.Replace('\\', '/') is { Length: > 0 } folder ? folder : ".";
         public string PathName => Folder == "." ? FileName : Path.Combine(Folder, FileName);
-        public string FileName { get; set; } = $"{Checker.NameOf(syntax, 1)}.md";
-        public string Label { get; set; } = Checker.NameOf(syntax, 1) ?? "";
+        public string FileName { get; set; } = $"{syntax.Name(1)}.md";
+        public string Label { get; set; } = syntax.Name(1) ?? "";
     }
 
     string output = "", home = "";
@@ -286,7 +286,7 @@ public sealed partial class ReferencePages {
         var path = result.Text.Split('.');
         var of = Declaring(p, path);
         return of?.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Enum && n.Declared is { } d && n.TextOf(d) == path[^1]) is { Tree: not null } given
-            ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{Checker.NameOf(v, 0)}`{(Prose(of, v, p.Folder) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
+            ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{v.Name()}`{(Prose(of, v, p.Folder) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
     }
 
     readonly Dictionary<(Page, string), Syntax> declarations = [];
@@ -333,7 +333,7 @@ public sealed partial class ReferencePages {
         var file = Url(Relative(Path.Combine(output, folder), Path.Combine(home, to.File)));
         var target = declarations[key];
         if (member != null && target.Nodes.FirstOrDefault(n => n.Kind is SyntaxKind.Member or SyntaxKind.Field or SyntaxKind.EnumValue
-            && Checker.NameOf(n, 0) == member) is { Tree: not null } field) {
+            && n.Name() == member) is { Tree: not null } field) {
             target = field;
         }
         return $"{file}#L{to.Line(target.Span.Start)}";

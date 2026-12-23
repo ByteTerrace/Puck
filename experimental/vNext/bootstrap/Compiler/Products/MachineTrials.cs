@@ -235,7 +235,7 @@ sealed unsafe class MachineTrials {
         public uint Isa { get; }
         public List<(int Number, byte[] Written)> Blocks { get; } = [];
 
-        static string Entry(Block b) => $"{b.Name}{FunctionSymbol.Made}run";
+        static string Entry(Block b) => $"{b.Name}{Function.Made}run";
 
         /// <summary>The code of a module as this processor runs it, and beside it the code for ISA 1 where that differs. Its blocks are numbered from <paramref name="other"/> on.</summary>
         public static IEnumerable<Image> Of(Module module, List<(Block Of, int Number)> blocks, int other) {

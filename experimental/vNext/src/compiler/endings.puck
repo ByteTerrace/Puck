@@ -1115,13 +1115,13 @@ positional fn in_region(c: &Checking.Checking, region: u32) {
     let step = code.step(at)
     if not is_end(step) { continue }
     var own = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
-    if step.mark == Draft.sooner {
+    if Draft.says(step, Draft.sooner) {
       own.f = sooner(&c, own.f)
       if own.other != 0 { own.other = sooner(&c, own.other) }
       own.is_apart = false
     }
     c.draft.terms.count = 0
-    c.draft.before = at
+    c.draft.put_before(at)
     c.plans.is_begun = false
     let value = if own.op == .nothing then ended(&c, own, at) else compared(&c, own, at)
     if c.plans.full { c.stop(.formulas, 0) }

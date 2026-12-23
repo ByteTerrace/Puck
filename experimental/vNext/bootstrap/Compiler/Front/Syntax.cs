@@ -269,6 +269,8 @@ public readonly record struct Syntax(Tree Tree, int Id) {
 
     /// <summary>Returns the <paramref name="nth"/> direct token child of <paramref name="kind"/>, skipping duplicates.</summary>
     public Token? Token(TokenKind kind, int nth = 0) => Numbered(kind, nth) is { } i ? Tree.TokenAt(i) : null;
+    /// <summary>Returns the text of the <paramref name="nth"/> name token directly owned by this node, or null.</summary>
+    public string? Name(int nth = 0) => Token(TokenKind.Name, nth) is { } t ? TextOf(t) : null;
     int? Numbered(TokenKind kind, int nth) {
         for (var own = new Own(this); own.Move();) {
             if (Tree.TokenKindAt(own.Token) == kind && !Tree.Doubled.Contains(own.Token) && nth-- == 0) return own.Token;

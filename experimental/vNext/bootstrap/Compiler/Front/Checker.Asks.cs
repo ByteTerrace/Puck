@@ -22,7 +22,7 @@ public sealed partial class Checker {
             return null;
         }
         if (!ranged) {
-            Error("T035", said.Span, new($"Parameter `{NameOf(parameter, 0)}` of type `asker` has no range") {
+            Error("T035", said.Span, new($"Parameter `{parameter.Name()}` of type `asker` has no range") {
                 Note = "The range is the number of askers, and each gets one number in it: a world that asks, or each place of its input if that is an array.",
                 Help = "Write the number of askers, such as `asker in 0..8`.",
             }, Stand(said.Span, "asker in 0..4"));
@@ -32,7 +32,7 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         if (limits.Low != 0 || f.Asker is not null) {
-            Error("T035", said.Span, limits.Low != 0 ? new($"Range of `asker` parameter `{NameOf(parameter, 0)}` starts at `{limits.Low}`") { Help = $"Start it at 0: `asker in 0..{limits.High + 1}`." }
+            Error("T035", said.Span, limits.Low != 0 ? new($"Range of `asker` parameter `{parameter.Name()}` starts at `{limits.Low}`") { Help = $"Start it at 0: `asker in 0..{limits.High + 1}`." }
                 : new($"{FunctionSymbol.Said(f.Name)} has two `asker` parameters") { Help = "Keep one. A question comes from one asker." }, Stand(said.Span, "u32"));
             return Ty.Unknown;
         }

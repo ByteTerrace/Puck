@@ -120,6 +120,9 @@ export struct Checked {
   mistakes: [Said.Mistake]
   edits: [Said.Edit]
   words: [u8]
+  /// For each step of the functions in [text], in their order, the byte where the statement begins that it was written
+  /// for.
+  marks: [u32]
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
@@ -157,6 +160,15 @@ export fn check(
     PirText.write(w = &told, of = &m)
     is_done = length(told.to) > 0
   }
+  let marks = room([u32; m.steps.count], &c.kept.arena.source) else []
+  var marked: u32 = 0
+  for one in m.functions.used() {
+    let steps = Pir.rows(of = m.steps.items, span = one.steps) else []
+    for step in steps {
+      if marked < length(marks) { marks[marked] = c.tree.tokens.token(c.tree.node(step.mark).first).start }
+      wrap(marked += 1)
+    }
+  }
   let lines = stack(Texts.Writer)
   lines.to = room([u8; 1 + 256 * u64(c.stops.count)], &c.kept.arena.source) else lines.to
   for one in c.stops.used() {
@@ -178,6 +190,7 @@ export fn check(
   to.stops = lines.written() else ""
   to.asks = made.asks
   to.layout = made.layout
+  to.marks = marks[0..marked] else []
   to.mistakes = c.told.book.mistakes.used()
   to.edits = c.told.book.edits.used()
   to.words = c.told.book.words.used()

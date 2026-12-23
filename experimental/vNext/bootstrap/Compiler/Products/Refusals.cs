@@ -18,6 +18,9 @@ static class Refusals {
         public bool Refuses => Why.StartsWith("not proved", StringComparison.Ordinal);
     }
 
+    // Stops decide whether a module is refused. The second walk can tell several mistakes for a single stop.
+    sealed record Answer(List<Stop> Stops, IReadOnlyList<Diagnostic> Messages);
+
     const string Parser = "found by the parser, which both checkers have", Word = "in a comment", Import = "in a module that imports one with mistakes",
         Around = "between modules, or in the code that is made of one";
 
@@ -55,19 +58,19 @@ static class Refusals {
             if (made.All.Count == 0 && Cases.Speaks(source)) made = new Session().Check(programs[i]);
             var parsed = new Diagnostics();
             using var tree = Front.Parse(source, parsed);
-            var answers = new Dictionary<string, List<Stop>>(StringComparer.Ordinal);
+            var answers = new Dictionary<string, Answer>(StringComparer.Ordinal);
             var words = new Diagnostics();
-            List<Stop> Ask(string name) {
-                if (!answers.TryGetValue(name, out var answer)) answers.Add(name, answer = Stops(source, name, made, words));
+            Answer Ask(string name) {
+                if (!answers.TryGetValue(name, out var answer)) answers.Add(name, answer = Check(source, name, made, words));
                 return answer;
             }
-            if (made.All.Count == 0) taken.Add((programs[i], made, [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]));
+            if (made.All.Count == 0) taken.Add((programs[i], made, [.. tree.Root.All(SyntaxKind.Module).Select(m => m.Name(1)!)]));
             else foreach (var m in Judged(tree, parsed.Any, made, heard, Ask)) mistakes.Add(m);
             if (!Cases.Speaks(source)) return;
             // Ask even about items where C# found nothing. Extra messages also fail a case.
             if (parsed.Any) words.AddRange(parsed.All);
             else {
-                foreach (var module in tree.Root.All(SyntaxKind.Module)) Ask(Checker.NameOf(module, 1)!);
+                foreach (var module in tree.Root.All(SyntaxKind.Module)) Ask(module.Name(1)!);
                 Worlds(tree, made.Modules.Values.Select(m => m.Interface), words);
             }
             var said = Group(words);
@@ -107,7 +110,7 @@ static class Refusals {
         var worlds = tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.World or SyntaxKind.Node).ToArray();
         if (worlds.Length == 0) return;
         var faces = shown.ToDictionary(m => m.Module, m => (ModuleInterface?)m, StringComparer.Ordinal);
-        foreach (var module in tree.Root.All(SyntaxKind.Module)) faces.TryAdd(Checker.NameOf(module, 1)!, null);
+        foreach (var module in tree.Root.All(SyntaxKind.Module)) faces.TryAdd(module.Name(1)!, null);
         var known = Front.Known(faces);
         foreach (var world in worlds) {
             using var declaration = new Front.Declaration(world, known, worlds);
@@ -115,9 +118,10 @@ static class Refusals {
         }
     }
 
-    static IEnumerable<Mistake> Judged(Tree tree, bool wrong, Compiled made, Heard heard, Func<string, List<Stop>> ask) {
+    static IEnumerable<Mistake> Judged(Tree tree, bool wrong, Compiled made, Heard heard, Func<string, Answer> ask) {
         var source = tree.Source;
         var items = tree.Root.Nodes;
+        var matched = new HashSet<Diagnostic>();
         foreach (var d in made.All.SelectMany(d => d.Also.Prepend(d))) {
             var line = d.Source.Position(d.Span.Start).Line;
             Mistake Told(Does? does, string why, int at = 0) => new(source.Path, line, $"{d.Code} {d.Problem}", does, why, at);
@@ -126,34 +130,46 @@ static class Refusals {
             if (d.Source != source || on < 0) { yield return Told(null, Around); continue; }
             var item = items[on];
             if (item.Kind != SyntaxKind.Module) { yield return Told(null, $"in a `{source.Slice(item.Span).Split(' ')[0]}`, which is no module"); continue; }
-            var name = Checker.NameOf(item, 1)!;
+            var name = item.Name(1)!;
             // What a module does not do of its interface is found where its own is made, and said at its name.
             var conforms = item.Has("implements") && item.Token(TokenKind.Name, 1)?.Span == d.Span;
             if (!conforms && !heard.Has(d, name)) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
-            if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && Checker.NameOf(o, 1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
-            var all = ask(name);
+            if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && o.Name(1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
+            var (all, messages) = ask(name);
             if (all.Count == 0) { yield return Told(Does.Takes, ""); continue; }
             var part = item.Nodes.FindLastIndex(n => n.Span.Start <= d.Span.Start);
             // What stands outside of the items, or the whole module, is wrong wherever it stops.
             var here = part < 0 ? all : [.. all.Where(s => item.Nodes.FindLastIndex(n => n.Span.Start <= s.At) == part)];
             // A module that is refused is not taken, whichever item it is that shows it.
             var by = here.Concat(all).Where(s => s.Refuses).Concat(here).Concat(all).First();
-            yield return Told(by.Refuses ? Does.Refuses : here.Count > 0 ? Does.Stops : Does.Misses, by.Why, source.Position(Math.Min(by.At, source.Text.Length)).Line);
+            // R011-state-loop has four bad indices in one tick. Match each message once, before grouping
+            // repeated names. Where the checker has no message for this error, keep the original stop.
+            var at = source.Position(Math.Min(by.At, source.Text.Length)).Line;
+            if (by.Refuses) {
+                foreach (var message in messages) {
+                    if (message.Remark || message.Code != d.Code) continue;
+                    var reported = source.Position(message.Span.Start).Line;
+                    if (reported != line || !matched.Add(message)) continue;
+                    at = reported;
+                    break;
+                }
+            }
+            yield return Told(by.Refuses ? Does.Refuses : here.Count > 0 ? Does.Stops : Does.Misses, by.Why, at);
         }
     }
 
     /// <summary>All that stops the checker in Puck in the module <paramref name="name"/> with its tests, or nothing if it takes that.</summary>
-    static List<Stop> Stops(Source source, string name, Compiled made, Diagnostics words, Dictionary<string, ModuleInterface>? repaired = null) {
+    static Answer Check(Source source, string name, Compiled made, Diagnostics words, Dictionary<string, ModuleInterface>? repaired = null) {
         using var tree = Both.Only(source, name);
         var local = new Diagnostics();
         var shown = repaired?.Values.AsEnumerable() ?? made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface);
-        var (_, face, why, at, stops, _) = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, said: local, interfaces: made.Interfaces.Values);
+        var (_, face, why, at, stops, _, _) = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, said: local, interfaces: made.Interfaces.Values);
         // Only blanked the other modules. Convert byte offsets with that tree, but group and edit the original source.
         words.AddRange([.. local.All.Select(d => d with { Source = source })]);
         if (repaired is not null && why is null) repaired[name] = ModuleInterface.Decode(face);
         List<Stop> all = [.. stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(s => new Stop(tree.At(int.Parse(s[1])), s[2]))];
         if (all.Count == 0 && why is not null) all.Add(new(tree.At(at), why));
-        return all;
+        return new(all, local.All);
     }
 
     /// <summary>Check the edited file in import order. A repaired declaration may change what the next module sees.</summary>
@@ -162,15 +178,15 @@ static class Refusals {
         using var tree = Front.Parse(source, words);
         if (words.Any) return (Errors(Group(words)), null);
         var left = tree.Root.All(SyntaxKind.Module).ToList();
-        var names = left.Select(m => Checker.NameOf(m, 1)!).ToHashSet(StringComparer.Ordinal);
+        var names = left.Select(m => m.Name(1)!).ToHashSet(StringComparer.Ordinal);
         var shown = made.Modules.Values.Where(m => !names.Contains(m.Name)).ToDictionary(m => m.Name, m => m.Interface, StringComparer.Ordinal);
         string? stopped = null;
         while (left.Count > 0) {
             var at = left.FindIndex(m => Checker.ImportsOf(m).All(i => !names.Contains(i.Name) || shown.ContainsKey(i.Name)));
             if (at < 0) return (Errors(Group(words)), stopped ?? "unresolved imports");
-            var name = Checker.NameOf(left[at], 1)!;
+            var name = left[at].Name(1)!;
             left.RemoveAt(at);
-            var stops = Stops(source, name, made, words, shown);
+            var stops = Check(source, name, made, words, shown).Stops;
             if (stops.Count > 0) stopped ??= stops[0].Why;
         }
         Worlds(tree, shown.Values, words);

@@ -76,7 +76,7 @@ public sealed partial class Checker {
         if (begun.TryGetValue((of, begins), out var known)) {
             return known;
         }
-        var name = $"{(of == "" ? "state" : of)}{FunctionSymbol.Made}{(begins ? "begun" : "kept")}";
+        var name = $"{(of == "" ? "state" : of)}{Pir.Function.Made}{(begins ? "begun" : "kept")}";
         var f = begun[(of, begins)] = new FunctionSymbol(name, module.Syntax) { Effect = Effect.Sim };
         var at = new Variable("at", Ty.Ptr, VariableKind.Parameter, default);
         f.Parameters.Add(at);
@@ -85,7 +85,7 @@ public sealed partial class Checker {
         start.State.Defaults.CopyTo(image, 0);
         var words = MemoryMarshal.Cast<byte, ulong>(image).ToArray();
         if (Array.FindLastIndex(words, w => w != 0) + 1 is > 0 and var count) {
-            var table = new Table($"{name}{FunctionSymbol.Made}defaults", PType.Of(Kind.U64), words.Take(count).Select(w => (UInt128)w).ToArray());
+            var table = new Table($"{name}{Pir.Function.Made}defaults", PType.Of(Kind.U64), words.Take(count).Select(w => (UInt128)w).ToArray());
             module.Tables.Add(table);
             var i = new Variable("i", Ty.U32, VariableKind.Local, default);
             var nth = new Read(Whole(i)) { Range = new(0, count - 1) };
@@ -239,7 +239,7 @@ public sealed partial class Checker {
         // `begin` runs at tick 1; successive `tick` calls run at ticks 1, 2, 3, and so on (spec/lang.md §4).
         Expr tick = Constant(Ty.U64, 1);
         if (name == "tick") {
-            ticks ??= new Variable($"tick{FunctionSymbol.Made}", Ty.U64, VariableKind.Local, current.Syntax.Span) { Mutable = true };
+            ticks ??= new Variable($"tick{Pir.Function.Made}", Ty.U64, VariableKind.Local, current.Syntax.Span) { Mutable = true };
             (var now, tick) = Keep(new Read(Whole(ticks)));
             first.Add(now);
             first.Add(new Store(Whole(ticks), new Operate(Ty.U64, Arith.Add, Mode.Wrap, tick, Constant(Ty.U64, 1))));

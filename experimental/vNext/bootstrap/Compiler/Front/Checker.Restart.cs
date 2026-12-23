@@ -107,7 +107,7 @@ public sealed partial class Checker {
             return again;
         }
         var own = new Variable("own", new Ty.Ref(state), VariableKind.Parameter, default);
-        var f = again = new FunctionSymbol($"state{FunctionSymbol.Made}again", module.Syntax) { Effect = Effect.Sim };
+        var f = again = new FunctionSymbol($"state{Pir.Function.Made}again", module.Syntax) { Effect = Effect.Sim };
         f.Parameters.Add(own);
         var outer = current;
         current = f;
@@ -141,7 +141,7 @@ public sealed partial class Checker {
             if (words.Count > MostSingly) {
                 var (start, end) = ((int)words[0].At, image.Length & ~(sizeof(ulong) - 1));
                 var values = Enumerable.Range(0, (end - start) / sizeof(ulong)).Select(k => (UInt128)BinaryPrimitives.ReadUInt64LittleEndian(image.AsSpan(start + (k * sizeof(ulong))))).ToArray();
-                var table = new Table($"{f.Name}{FunctionSymbol.Made}{low}", PType.Of(Kind.U64), values);
+                var table = new Table($"{f.Name}{Pir.Function.Made}{low}", PType.Of(Kind.U64), values);
                 module.Tables.Add(table);
                 var turn = new Variable("i", Ty.U32, VariableKind.Local, default);
                 var nth = new Read(Whole(turn)) { Range = new(0, values.Length - 1) };

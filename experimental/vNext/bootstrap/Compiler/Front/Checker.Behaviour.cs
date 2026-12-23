@@ -32,7 +32,7 @@ public sealed partial class Checker {
             }, Stand(type.Span, "u32"));
             return Ty.Unknown;
         }
-        var takes = (s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Where(p => p.Nodes.Count > 0 && NameOf(p, 0) is not null).Select(p => (NameOf(p, 0)!, Plain(p.Nodes[^1], false))).ToArray();
+        var takes = (s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Where(p => p.Nodes.Count > 0 && p.Name() is not null).Select(p => (p.Name()!, Plain(p.Nodes[^1], false))).ToArray();
         var made = new Ty.Behaviour(takes, ResultNode(s) is { } r ? Plain(r, true) : Ty.None);
         foreach (var type in made.Takes.Select(t => t.Type).Append(made.Gives)) {
             Touch(type, s.Span, f);
@@ -218,7 +218,7 @@ public sealed partial class Checker {
         var made = s switch {
             { Kind: SyntaxKind.Name } when Find(s.Text) is null => new[] { s.Text, s.Text + FunctionSymbol.Float }.Select(n => functions.GetValueOrDefault(n)).OfType<FunctionSymbol>()
                 .Select(f => (f.Facts, Has: new Ty.Behaviour(f.Parameters.Select(p => (p.Name, p.Type)).ToArray(), f.Result), Call: (Func<Callee>)(() => {
-                    Noted(s.Span, "", f.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
+                    Noted(s.Span, "", f.Name.Split(Pir.Function.Made)[0], null, Uses.Calls);
                     current.Calls.Add(new(f, s.Span) { Refused = InBlock(f) });
                     return new Callee.Local(f);
                 }))).ToList(),

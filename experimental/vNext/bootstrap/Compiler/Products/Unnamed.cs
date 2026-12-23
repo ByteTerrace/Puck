@@ -53,7 +53,7 @@ sealed class Unnamed {
         }
         return come.Count > 0 ? $"`{come[0].Name}`" : null;
 
-        static List<(string Name, string Meaning)> Named(ModuleProduct p, string[] meanings) => [.. p.Pir!.Functions.Zip(meanings, (f, m) => ($"{p.Name}.{f.Name.Split(FunctionSymbol.Made)[0]}", m))];
+        static List<(string Name, string Meaning)> Named(ModuleProduct p, string[] meanings) => [.. p.Pir!.Functions.Zip(meanings, (f, m) => ($"{p.Name}.{f.Name.Split(Function.Made)[0]}", m))];
     }
 
     /// <summary>What each function of a module means, in their order: a digest over its PIR, where a name stands as what it leads to.</summary>

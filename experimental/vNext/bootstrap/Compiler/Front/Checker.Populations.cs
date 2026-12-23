@@ -14,13 +14,13 @@ public sealed partial class Checker {
     static bool IsPopulation(Syntax type) => type.Kind == SyntaxKind.ArrayType && (type.Token(TokenKind.Inclusive) ?? type.Token(TokenKind.Range)) is not null;
 
     /// <summary>What a module writes as populations: each with its name, `flock` for a field of `state` and `Camp.army` for a member of a struct.</summary>
-    static IEnumerable<(string Name, Syntax Field)> PopulationsOf(Syntax module) => module.All(SyntaxKind.State).SelectMany(s => s.All(SyntaxKind.Field).Select(f => (NameOf(f, 0) ?? "", f)))
-        .Concat(module.All(SyntaxKind.Struct).SelectMany(s => s.All(SyntaxKind.Member).Select(m => ($"{(s.Declared is { } n ? s.TextOf(n) : "")}.{NameOf(m, 0)}", m)))).Where(x => x.Item2.Nodes is [var type, ..] && IsPopulation(type));
+    static IEnumerable<(string Name, Syntax Field)> PopulationsOf(Syntax module) => module.All(SyntaxKind.State).SelectMany(s => s.All(SyntaxKind.Field).Select(f => (f.Name() ?? "", f)))
+        .Concat(module.All(SyntaxKind.Struct).SelectMany(s => s.All(SyntaxKind.Member).Select(m => ($"{(s.Declared is { } n ? s.TextOf(n) : "")}.{m.Name()}", m)))).Where(x => x.Item2.Nodes is [var type, ..] && IsPopulation(type));
 
     static Syntax? PopulationIn(Syntax module, string name) => PopulationsOf(module).Where(x => x.Name == name).Select(x => (Syntax?)x.Field).FirstOrDefault();
 
     /// <summary>The type of a field of `state`, or of a member of the struct <paramref name="of"/>.</summary>
-    Ty InState(Syntax field, string of = "") => !IsPopulation(field.Nodes[0]) ? Stored(field.Nodes[0], field: true) : Populated(field.Nodes[0], of == "" ? NameOf(field, 0) ?? "" : $"{of}.{NameOf(field, 0)}");
+    Ty InState(Syntax field, string of = "") => !IsPopulation(field.Nodes[0]) ? Stored(field.Nodes[0], field: true) : Populated(field.Nodes[0], of == "" ? field.Name() ?? "" : $"{of}.{field.Name()}");
 
     /// <summary>The type of the names of the members of <paramref name="population"/>, which this module writes as `flock.Id` or `Camp.army.Id`, or null if it has none that is called so.</summary>
     /// <param name="at">Where it is written.</param>
