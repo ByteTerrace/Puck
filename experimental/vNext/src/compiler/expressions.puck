@@ -315,7 +315,13 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     c.reaches()
     return c.number(.ptr, 0, after)
   }
-  if text == "state" and c.played != nowhere and not is_lent_state(&c, node) { return TellTypes.state(&c, node) }
+  if text == "state" and c.played != nowhere {
+    // Only an address or a call on the state can lend it. A field goes by its own name.
+    let parent = wrap(node - 1)
+    let address = c.kind(parent) == .Unary and c.word(parent, 0) == "&"
+    let receiver = c.kind(parent) == .Select and c.kind(wrap(parent - 1)) == .Invoke
+    if (address or receiver) and not is_lent_state(&c, node) { return TellTypes.state(&c, node) }
+  }
   return TellNames.unknown_name(&c, node, want)
 }
 
