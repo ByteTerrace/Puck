@@ -1056,7 +1056,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     found = Payloads.opened(&c, found)
     type.type = found.type
   }
-  if changes and not is_typed and Borrows.is_steady(&c, type.type) { c.stop(.let_for_a_place, node) }
+  if changes and not is_typed and Borrows.is_steady(&c, type.type) { TellTypes.steady(&c, node, type.type) }
   hand_over(&c)
   if not c.goes_on() { return }
   Locals.bind(&c, name, type, found, changes)
@@ -1876,7 +1876,7 @@ positional fn nested_hand_over(c: &Checking.Checking, from: u32) depth Checking.
     }
     if is_there { Handed.share(&c, first, at) }
     if c.goes_on() and Peopled.is_moved(&c, call, stirs) {
-      c.stop(.members_that_stay_while_a_block_runs, (c.gives_over.get(first) else Checking.Give()).node)
+      TellTypes.members(&c, (c.gives_over.get(first) else Checking.Give()).node)
     }
   }
   c.waiting = from
@@ -2683,7 +2683,8 @@ positional fn peopled(c: &Checking.Checking, node: u32, over: u32, type: u32) {
   if not c.goes_on() { return }
   let of = c.row(c.row(type).is.of)
   if at.gives != .place or at.type != type { c.stop(.populations, node) }
-  if writes and (not at.writes or of.is.form != .record) { TellNames.cannot_change_members(&c, node, over) }
+  if writes and of.is.form != .record { TellTypes.loop_member(&c, node) }
+  if writes and not at.writes { TellNames.cannot_change_members(&c, node, over) }
   if of.traits & .holds_view != .none { c.stop(.members_that_stay_in_memory, node) }
   let does = Peopled.moves(&c, body(&c, node), type)
   // The function has a local for how a turn is left only if it was seen in front of it that one is.

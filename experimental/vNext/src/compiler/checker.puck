@@ -96,6 +96,7 @@ import Structs
 import Supplies
 import TellCalls
 import TellNames
+import TellTypes
 import Versions
 import Texts
 import Types
@@ -726,7 +727,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
         // Another module has the state behind an input, which goes first.
         let is_first = c.params.count == wrap(own.params.at + 1)
         if own.is_exported and not is_first and Records.is_owned(&c, param.type.type) {
-          c.stop(.state_as_the_first_parameter, one)
+          TellTypes.owner_first(&c, one)
         }
         one = c.after(part, one)
       }
@@ -746,7 +747,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       // The state can change while somebody else has the view.
       let takes_state = any(for param in c.params_of(own.params) { Records.is_owned(&c, param.type.type) })
       if own.is_exported and takes_state and Structs.gives_view(&c, own.gives.type) {
-        c.stop(.result_without_views, part)
+        TellTypes.view_result(&c, part)
       }
     }
     part = c.after(own.node, part)
