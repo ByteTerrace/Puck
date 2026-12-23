@@ -43,8 +43,17 @@ export positional fn meeting(
   b: Checking.Found,
   want: Checking.Want,
 ) -> Kinds.Kind {
-  let x = c.range(a)
-  let y = c.range(b)
+  return meeting_in(a, b, c.range(a), c.range(b), want)
+}
+
+/// The same where [a] lies in [x] and [b] in [y], which is known only where they were worked out.
+export positional fn meeting_in(
+  a: Checking.Found,
+  b: Checking.Found,
+  x: Bounds.Range,
+  y: Bounds.Range,
+  want: Checking.Want,
+) -> Kinds.Kind {
   if a.kind == b.kind or Bounds.takes(a.kind, b.kind, y) { return a.kind }
   if Bounds.takes(b.kind, a.kind, x) { return b.kind }
   return wider(a.kind.is_signed() and b.kind.is_signed(), x.join(y), grows(want, a.kind, b.kind))

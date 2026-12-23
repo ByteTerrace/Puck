@@ -1164,7 +1164,8 @@ export positional fn choice(
     b = paired.b
   }
   if want.exact and a.kind.is_integer() and b.kind.is_integer() {
-    let kind = Numbers.meeting(&c, a, b, want)
+    // Each way knows more of its number than is known behind both.
+    let kind = Numbers.meeting_in(a, b, known_as(one, a), known_as(two, b), want)
     if kind == .none { return never(&c, .more_than_128_bits, node) }
     let same = Operators.beside(&c, a, b, kind)
     a = same.a
