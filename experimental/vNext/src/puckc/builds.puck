@@ -389,8 +389,16 @@ positional fn empty_state(b: &Build) -> [u8] {
 
 // ---- Shaders
 
-// The next word of [rest] before the byte [end], which is left out.
-positional fn cut(rest: &Texts.Cursor, end: u8) -> [u8] { return rest.read_until(end) else "" }
+// The next word of [rest] before the byte [end], which is left out, or all of it if there is none.
+positional fn cut(rest: &Texts.Cursor, end: u8) -> [u8] {
+  let all = rest.rest
+  let at = Views.find_index(items = all, predicate = (it) { it == end }) else {
+    rest.rest = ""
+    return all
+  }
+  rest.rest = all[wrap(at + 1)..]
+  return all[0..at]
+}
 
 positional fn number(text: [u8]) -> u32 {
   if text == "-1" { return greatest(u32) }

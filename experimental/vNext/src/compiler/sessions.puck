@@ -693,10 +693,10 @@ export positional fn allowed(s: &Session, at: u32) -> [[u8]] {
   let tree = &file_at(one.file)[0].tree
   let clause = child(&tree, one_module(&tree), .Takes)
   if clause == nowhere { return [] }
-  for nth in 1..256 {
-    let name = named(&tree, clause, nth)
-    if name == "" { break }
-    s.room.push(&all, name)
+  let row = tree.node(clause)
+  for k in row.first..max(row.first, row.end) {
+    let name = tree.tokens.text(k)
+    if name != "," and name != "takes" { s.room.push(&all, name) }
   }
   return all.used()
 }
@@ -1395,6 +1395,7 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
 export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool, only: [u8]) -> u32 {
   let g = &s.merge
   Merged.clear(&g)
+  g.stages = only != ""
   let c = &s.code
   c.room.arena.reset(0)
   Edited.forget(&c, &s.made, false)
