@@ -958,6 +958,7 @@ positional fn measured(c: &Checking.Checking, node: u32) {
 export positional fn copied(c: &Checking.Checking) {
   let found = Expressions.call_measured(&c)
   if c.goes_on() and found.gives != .nothing { keep_in(&c, Locals.values_of(&c, c.result), found) }
+  hand_over(&c)
 }
 
 // The one expression that the statement [node] works out, or [nowhere]. Only there a call can stand whose blocks change
