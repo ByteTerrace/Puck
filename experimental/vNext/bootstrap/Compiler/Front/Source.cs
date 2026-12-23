@@ -205,6 +205,13 @@ public sealed class Diagnostics {
     internal void Remark(string code, Source source, Span span, Message message, params Edit[] fix) =>
         AddRange([new Diagnostic(code, source, span, message, fix) { Remark = true }]);
 
+    /// <summary>All but the ones with <paramref name="code"/>.</summary>
+    internal Diagnostics Without(string code) {
+        var others = new Diagnostics();
+        others.AddRange([.. all.Where(d => d.Code != code)]);
+        return others;
+    }
+
     /// <summary>Rewrites the messages reported since <paramref name="from"/>.</summary>
     internal void Amend(int from, Func<Message, Message> with) {
         for (var i = from; i < all.Count; i++) {

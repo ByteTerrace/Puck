@@ -242,6 +242,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             }
             return 0;
         });
+        if (errors.Any) words = words.Without(Compiler.Words.Unstarted);
         (errors, words) = Tried(errors, words);
         var planned = new List<WorldProduct>();
         // A world can read what another one exports, so all of them are checked before any is composed.
