@@ -293,7 +293,7 @@ property(by: Drawn, direction: u32 in 0..=8) {
 
 const tried_rows = 20
 const tried_columns = 70  // More than a word, and most widths up to it do not divide one.
-const tried_words = (tried_rows * tried_columns + word - 1) / word
+const tried_words: u32 = (tried_rows * tried_columns + word - 1) / word
 const tried_memory = tried_words + 8 * 4 * (tried_words + 1)
 
 fn is_set(of: [u64], cell: u32) -> bool { return ((of[cell / 64] else 0) >> (cell % 64)) % 2 == 1 }
