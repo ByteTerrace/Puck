@@ -442,7 +442,15 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   var of = Checking.Said()
   var count: u32 = 0
   if says {
-    if c.kind(c.part(type, 0)) == .ArrayType { c.stop(.tables_of_tables, it.node) }
+    if c.kind(c.part(type, 0)) == .ArrayType {
+      let inner = c.first(type)
+      if it.is_exported or c.kind(type) != .ViewType or said(&c, c.first(inner)).type != c.plain(.u8) {
+        c.stop(.tables_of_tables, it.node)
+        return 0
+      }
+      let across = count_of(&c, c.part(inner, 1), Tables.most)
+      return if c.goes_on() then Tables.lines(&c, it.name, value, across) else 0
+    }
     of = said(&c, c.part(type, 0))
     if c.kind(type) == .ArrayType { count = count_of(&c, c.part(type, 1), Tables.most) }
   } else {
@@ -486,6 +494,12 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
 
 /// 1 more than the number of the table that [node] names, or 0 if it names none.
 export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
+  let own = any_table(&c, node)
+  if own != 0 and Tables.across(&c, own) != 0 { c.stop(.tables_of_tables, node) return 0 }
+  return own
+}
+
+positional fn any_table(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
   let what = c.meant(node)
   if what.means != .constant { return 0 }
@@ -1652,10 +1666,25 @@ positional fn disturbs(c: &Checking.Checking, node: u32) -> bool {
   for at in node..max(node, end) {
     if c.kind(at) != .Invoke { continue }
     let does = c.built_in(at).does
-    if does == .query or does == .share or does == .swap_if { return true }
+    if does == .query and (c.built_in(at).way != .sum or not is_lone_sum(&c, at)) { return true }
+    if does == .share or does == .swap_if { return true }
     if does == .nothing and filled_with(&c, at) == nowhere { return true }
   }
   return false
+}
+
+// Whether the call [node] of `sum` works nothing out in front of its lanes, so that each lane that asks has its own.
+positional fn is_lone_sum(c: &Checking.Checking, node: u32) -> bool {
+  if c.count(c.part(node, 1)) != 1 { return false }
+  let end = c.tree.node(node).next
+  let first: u32 = sat(node + 1)
+  for at in first..max(first, end) {
+    if c.kind(at) == .Conditional { return false }
+    if c.kind(at) != .Invoke or c.built_in(at).way == .sum or filled_with(&c, at) != nowhere { continue }
+    // Whether a conversion is one of lanes is only known from what it takes.
+    if c.built_in(at).does == .convert or not is_by_lanes(&c, at) { return false }
+  }
+  return true
 }
 
 // What the call [node] puts into each lane, if that is a number or a name, or [nowhere].
@@ -1664,7 +1693,8 @@ positional fn filled_with(c: &Checking.Checking, node: u32) -> u32 {
   let text = c.word(c.part(node, 0), 0)
   if c.called(c.name(text)).means != .nothing or Versions.vector(&c, text).lanes <= 1 { return nowhere }
   let of = ungrouped(&c, argument(&c, node, 0))
-  return if c.kind(of) == .Number or c.kind(of) == .Name then of else nowhere
+  let is_less = c.kind(of) == .Unary and c.word(of, 0) == "-" and c.kind(ungrouped(&c, c.part(of, 0))) == .Number
+  return if is_less or c.kind(of) == .Number or c.kind(of) == .Name then of else nowhere
 }
 
 // Whether nothing in the comparison [node] has to be worked out in front of its lanes.
@@ -1733,6 +1763,8 @@ positional fn nested_front(
     for k in 0..c.count(c.part(node, 1)) { in_front(&c, argument(&c, node, k), disturbed) }
     return true
   }
+  // A sum of lanes is made of operators as well, so each lane has its own.
+  if kind == .Invoke and c.built_in(node).way == .sum and is_lone_sum(&c, node) { return true }
   let is_number = kind == .Name and c.meant(node).means == .constant
   let lies = (kind == .Name or kind == .Select or kind == .Element) and not disturbed
   if is_number or lies or (kind == .Invoke and filled_with(&c, node) != nowhere) { return true }
@@ -1771,6 +1803,8 @@ positional fn widens(c: &Checking.Checking, node: u32) -> bool {
 // What [node] gives for the lane [Checking.Checking.lane], if it is no operator.
 positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let lane = c.lane
+  let lanes = c.lanes
+  let kind_of = c.lane_kind
   let nth: u32 = sat(lane - 1)
   for one in c.steady.used() { if one.node == node { return Lanes.lane(&c, one.found, nth) } }
   let kind = c.kind(node)
@@ -1780,7 +1814,8 @@ positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     return fitted(&c, c.part(node, nth), of)
   }
   let fills = if kind == .Invoke then filled_with(&c, node) else nowhere
-  if fills != nowhere { return fitted(&c, fills, of) }
+  // The type is written there, so that what it rounds is lost, unlike in a vector of bare numbers.
+  if fills != nowhere { return rounded(fitted(&c, fills, of)) }
   c.lane = 0
   var own = want
   own.several = true
@@ -1802,6 +1837,8 @@ positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     found = Lanes.lane(&c, found, nth)
   }
   c.lane = lane
+  c.lanes = lanes
+  c.lane_kind = kind_of
   return found
 }
 
@@ -1836,9 +1873,8 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   }
   let is_name = c.kind(callee) == .Name
   if Leads.given(&c, callee) != 0 { return given_call(&c, callee, node) }
-  let stops = c.kind(callee) == .Select and Records.selected(&c, callee) == "stop"
-  let script = if stops and Scripts.is_named(&c, c.part(callee, 0)) then c.part(callee, 0) else callee
-  if Scripts.is_named(&c, script) { return begun(&c, script, node) }
+  let script = Scripts.called(&c, node)
+  if script != nowhere { return begun(&c, script, node) }
   if not is_name and c.kind(callee) != .Select { return never(&c, .calls_of_other_things, node) }
   if c.is_query(node) { return query(&c, c.built_in(node), argument(&c, node, 0), node) }
   let text = c.word(callee, 0)
@@ -1924,7 +1960,7 @@ positional fn native(
     snapshot {
       if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
       let when = Snapshots.moment(c.word(node, 0))
-      let found = snapshot(&c, first, when) else never(&c, .deep_expressions, first)
+      let found = snapshot(&c, first, when, want.asks_member) else never(&c, .deep_expressions, first)
       return Snapshots.taken(&c, found, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
@@ -2099,7 +2135,7 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
 // `length(v)`: how many a view or a table shows.
 positional fn measured(c: &Checking.Checking, first: u32) -> Checking.Found {
   let from = c.draft.here()
-  let table = table(&c, first)
+  let table = any_table(&c, first)
   if table != 0 { return Tables.size(&c, table) }
   let all = seen(&c, first)
   var number = all.length
@@ -3610,19 +3646,43 @@ positional fn snapshot(
   c: &Checking.Checking,
   node: u32,
   when: Checking.Moment,
+  asks_member: bool,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if c.kind(node) == .Binary and c.own(node) == "-" and when != .latest {
-    let a = snapshot(&c, c.first(node), when)
-    let b = snapshot(&c, c.part(node, 1), when)
+    let a = snapshot(&c, c.first(node), when, false)
+    let b = snapshot(&c, c.part(node, 1), when, false)
     return Snapshots.apart(&c, a, b, node)
   }
   if c.kind(node) == .Element {
+    let near = c.first(node)
+    if c.kind(near) == .Element {
+      let table = any_table(&c, c.first(near))
+      let width = Tables.across(&c, table)
+      if width != 0 {
+        let row = shader_index(&c, c.part(near, 1), Tables.count(&c, table) / width)
+        if not c.goes_on() { return Checking.Found() }
+        let start = Snapshots.start_of(&c, row, width)
+        let col = shader_index(&c, c.part(node, 1), width)
+        if not c.goes_on() { return Checking.Found() }
+        let index = Snapshots.cell(&c, start, col)
+        return Snapshots.element(&c, table, index, when, node)
+      }
+    }
     let table = table(&c, c.first(node))
     if table != 0 {
       return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), when)
     }
-    let base = snapshot(&c, c.first(node), when)
+    let base = snapshot(&c, c.first(node), when, false)
     let is = c.row(base.type).is
+    if asks_member and base.gives == .sampled and is.form == .population {
+      let fails = c.fails
+      let from = c.checks.count
+      c.fails = true
+      let nth = subscript(&c, c.part(node, 1), is.count)
+      c.fails = fails
+      if not c.goes_on() or c.checks.count != from { return never(&c, .snapshot_type, node) }
+      return Snapshots.present(&c, base, nth, node)
+    }
     if base.gives != .sampled or is.form != .array { return never(&c, .snapshot_type, node) }
     let nth = shader_index(&c, c.part(node, 1), is.count)
     return if c.goes_on() then Snapshots.indexed(&c, base, nth, node) else Checking.Found()
@@ -3643,7 +3703,7 @@ positional fn snapshot(
     }
     if what.means == .local or what.means == .sampled { return never(&c, .snapshot_type, node) }
     if c.kind(node) == .Select {
-      let base = snapshot(&c, c.first(node), when)
+      let base = snapshot(&c, c.first(node), when, false)
       if not c.goes_on() { return Checking.Found() }
       if base.gives == .sampled { return Snapshots.inside(&c, base, node) }
       if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }
@@ -5242,6 +5302,14 @@ positional fn checked(
 /// The type of [found].
 export positional fn said_of(found: Checking.Found) -> Checking.Said {
   return Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
+}
+
+/// A population slot can be unwrapped only as the subject of the binding. Its members need a live slot.
+export positional fn asked_for(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+  if to.type == 0 and Shading.stage(&c) != .none and c.kind(node) == .Invoke and c.built_in(node).does == .snapshot {
+    return expression(&c, node, Checking.Want(several = true, is_base = true, asks_member = true))
+  }
+  return failing(&c, node, to)
 }
 
 /// What [node] gives, where an `else` or an `if` says what then if that is none, or if something in it does not hold.

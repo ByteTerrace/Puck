@@ -278,6 +278,13 @@ export positional fn follow(l: &Loop, c: &Edited.Code, value: u32) -> Line {
   return line
 }
 
+/// The whole number [value] in the turns of the loop, keeping values from outside it as terms.
+export positional fn follow_near(l: &Loop, c: &Edited.Code, value: u32) -> Line {
+  let line = stack(start(&l))
+  add_value(&c, &l, &line, value, 1, true)
+  return line
+}
+
 // Where the address [p] lies: from the buffer on, or if [near] says so from a pointer that is known before the loop.
 positional fn address(c: &Edited.Code, l: &Loop, p: u32, near: bool) -> Line {
   let line = stack(start(&l))
@@ -310,8 +317,8 @@ positional fn address(c: &Edited.Code, l: &Loop, p: u32, near: bool) -> Line {
   return line
 }
 
-// Whether two lines are the same at each turn.
-positional fn is_same(c: &Edited.Code, l: &Loop, a: Line, b: Line) -> bool {
+/// Whether two lines are the same at each turn.
+export positional fn is_same(c: &Edited.Code, l: &Loop, a: Line, b: Line) -> bool {
   let gap = l.sum(&c, a, b, -1)
   return gap.known and a.base == b.base and gap.terms.count == 0 and gap.turn == 0 and gap.plus == 0
 }

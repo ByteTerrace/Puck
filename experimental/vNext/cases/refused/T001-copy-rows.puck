@@ -1,0 +1,7 @@
+module Rows
+state { cells: [[u8; 3]; 2] }
+fn copy(own: &State) {
+  let next = stack([[u8; 2]; 3])
+  // says T001 placeholder
+  own.cells = next
+}

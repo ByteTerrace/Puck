@@ -1,0 +1,32 @@
+module Seen
+enum Light { off on }
+struct Ball { x: fixed64 bright: bool = false }
+state {
+  glow: Light = .off
+  balls: [Ball; ..=3]
+}
+script flash() { wait 2 }
+example {
+  let own = stack(State)
+  own.flash()
+  own.balls.add(Ball(x = 1))
+  own.balls.clear()
+  own.flash.running and own.balls.count == 0
+}
+pass time: compute(3) {
+  kernel(i: element_index) -> u32 { shown(flash.ticks_left) }
+}
+pass lamps: compute(3) {
+  kernel(i: element_index) -> u32 {
+    if shown(flash.running) { return 2 }
+    return if shown(glow) == .on then 1 else 0
+  }
+}
+pass spots: compute(3) {
+  kernel(i: element_index) -> float32 {
+    if let ball = shown(balls[i]) {
+      return if ball.bright then ball.x else 0
+    }
+    return 0
+  }
+}

@@ -27,7 +27,12 @@ const most_bits: u32 = Plans.most_bits
 positional fn go_behind(c: &Checking.Checking, end: u32, after: u32) {
   let code = &c.draft.code
   let place = code.place(after)
-  if place.region != code.place(end).region or place.after == nowhere { return }
+  if place.region != code.place(end).region {
+    // It was there before this region began. What comes next can use the numbers that are made of it here.
+    c.plans.is_begun = true
+    return
+  }
+  if place.after == nowhere { return }
   var at = place.after
   while at != nowhere and at != end bound nowhere {
     if c.plans.is_begun and at == c.draft.before { return }
@@ -207,9 +212,15 @@ positional fn chosen(c: &Checking.Checking, f: Plans.Node, bits: u32, end: u32) 
 // in the way [region], that is where.
 positional fn way(c: &Checking.Checking, at: u32, f: Plans.Node, region: u32, bits: u32, count: u32) -> u32 {
   let was = Numerals.open(&c)
-  if region != 0 { c.draft.region = region }
-  // All that it reads stands before the choice or in the way, so that no step has to go behind another.
-  let all = aligned(&c, at, f, bits, Asks(end = nowhere))
+  var end = nowhere
+  if region != 0 {
+    // What the way reads stands there already, and all else goes between that and its end.
+    c.draft.region = region
+    end = c.draft.here()
+    c.draft.before = end
+    c.plans.is_begun = false
+  }
+  let all = aligned(&c, at, f, bits, Asks(end = end))
   let words = stack([u32; 4 * Numerals.most_words])
   let lanes = clamp(f.lanes, 1, 4)
   let each = count / lanes
@@ -217,6 +228,8 @@ positional fn way(c: &Checking.Checking, at: u32, f: Plans.Node, region: u32, bi
     words[k] = Numerals.word(&c, term(&c, all, k / max(each, 1)), k % max(each, 1))
   }
   let own = words[0..min(count, 4 * Numerals.most_words)]
+  c.plans.is_begun = true
+  c.draft.before = nowhere
   Numerals.put(&c, Pir.Step(op = .yield), own, c.draft.code.no_values())
   c.draft.before = was.before
   return c.draft.shut(was.region)

@@ -1,0 +1,159 @@
+/// Loops that search and that say something of their own when their count runs out.
+module EndsByCount
+
+fn draw(to: &[u8], drawn: [u8], plain: bool) {
+  for i in 0..length(to) {
+    to[i] = if plain or length(drawn) == 0 then ' ' else drawn[i % length(drawn)]
+  }
+}
+
+// 1 where [of] has a byte of [what], 2 where it ends without one, 0 where nothing is looked at.
+fn how(of: [u8], what: u8) -> u32 {
+  var said: u32 = 0
+  for i in 0..length(of) {
+    if of[i] == what { return 1 }
+    if i + 1 == length(of) { said = 2 }
+  }
+  return said
+}
+
+fn how_back(of: [u8], what: u8) -> u32 {
+  var said: u32 = if length(of) == 0 then 0 else 2
+  for k in 0..length(of) { if of[length(of) - 1 - k] == what { said = 1 } }
+  return said
+}
+
+// The place of [what], or the last byte looked at.
+fn place_or_last(of: [u8], what: u8) -> u32 {
+  var last: u32 = 1000
+  for i in 0..length(of) {
+    if of[i] == what { return u32(min(i, 500)) }
+    last = of[i]
+  }
+  return last
+}
+
+fn place_or_last_back(of: [u8], what: u8) -> u32 {
+  var found: u32 = 1000
+  for i in 0..length(of) { found = of[i] }
+  for k in 0..length(of) {
+    let i = length(of) - 1 - k
+    if of[i] == what { found = u32(min(i, 500)) }
+  }
+  return found
+}
+
+// How many turns went by, counted besides, and a flag that the way out sets.
+fn counted(of: [u8], what: u8, by: u32 in 0..=9) -> u32 {
+  var went: u32 = 7
+  var is_there = false
+  for i in 0..length(of) {
+    if of[i] == what { is_there = true break }
+    wrap(went += by)
+  }
+  return if is_there then wrap(went + 1000000) else went
+}
+
+fn counted_back(of: [u8], what: u8, by: u32 in 0..=9) -> u32 {
+  var turns: u32 = u32(min(length(of), 1000))
+  var is_there = false
+  for k in 0..length(of) {
+    let i = length(of) - 1 - k
+    if of[i] == what { turns = u32(min(i, 1000)) is_there = true }
+  }
+  return wrap(7 + turns * by + (if is_there then 1000000 else 0))
+}
+
+// Leaves at [what], or at the last byte by a way of its own.
+fn how_apart(of: [u8], what: u8) -> u32 {
+  for i in 0..length(of) {
+    if of[i] == what or of[i] == 0xFE { return 1 }
+    if i + 1 == length(of) { return 2 }
+  }
+  return 0
+}
+
+fn how_apart_back(of: [u8], what: u8) -> u32 {
+  var said: u32 = if length(of) == 0 then 0 else 2
+  for k in 0..length(of) { if of[length(of) - 1 - k] == what or of[length(of) - 1 - k] == 0xFE { said = 1 } }
+  return said
+}
+
+// Three more for each turn that goes by, and a flag.
+fn stepped(of: [u8], what: u8) -> u64 {
+  var went: u64 = 7
+  var is_there = false
+  for i in 0..length(of) {
+    if of[i] == what or of[i] == 0xFE { is_there = true break }
+    wrap(went += 3)
+  }
+  return if is_there then wrap(went + 1000000) else went
+}
+
+fn stepped_back(of: [u8], what: u8) -> u64 {
+  var turns = length(of)
+  var is_there = false
+  for k in 0..length(of) {
+    let i = length(of) - 1 - k
+    if of[i] == what or of[i] == 0xFE { turns = i is_there = true }
+  }
+  return wrap(7 + turns * 3 + (if is_there then 1000000 else 0))
+}
+
+// Goes in steps from [from] on, by an index that counts besides.
+fn beside(of: [u8], what: u8, from: u32 in 0..=1000) -> u32 {
+  var at: u32 = from
+  while u64(at) < length(of) and of[at] != what bound 4096 { wrap(at += 1) }
+  return at
+}
+
+fn beside_back(of: [u8], what: u8, from: u32 in 0..=1000) -> u32 {
+  var found = u32(min(max(length(of), from), 100000))
+  for k in 0..length(of) {
+    let i = length(of) - 1 - k
+    if i >= from and of[i] == what { found = u32(min(i, 100000)) }
+  }
+  return found
+}
+
+property(drawn: [u8], plain: bool, count: u32 in 0..=200, what: u8, at: u32 in 0..=200, by: u32 in 0..=9) {
+  let text = stack([u8; 201])
+  draw(to = text, drawn = drawn, plain = plain)
+  let some = text[0..count]
+  how(of = some, what = what) == how_back(of = some, what = what)
+  place_or_last(of = some, what = what) == place_or_last_back(of = some, what = what)
+  counted(of = some, what = what, by = by) == counted_back(of = some, what = what, by = by)
+  how_apart(of = some, what = what) == how_apart_back(of = some, what = what)
+  stepped(of = some, what = what) == stepped_back(of = some, what = what)
+  beside(of = some, what = what, from = at) == beside_back(of = some, what = what, from = at)
+  text[at] = what
+  how_apart(of = text[0..count], what = what) == how_apart_back(of = text[0..count], what = what)
+  stepped(of = text[0..count], what = what) == stepped_back(of = text[0..count], what = what)
+  beside(of = text[0..count], what = what, from = by) == beside_back(of = text[0..count], what = what, from = by)
+  how(of = text[0..count], what = what) == how_back(of = text[0..count], what = what)
+  place_or_last(of = text[0..count], what = what) == place_or_last_back(of = text[0..count], what = what)
+  counted(of = text[0..count], what = what, by = by) == counted_back(of = text[0..count], what = what, by = by)
+}
+
+property(by: u32 in 0..=9) {
+  let text = stack([u8; 100])
+  for count: u32 in 0..=100 {
+    for i in 0..100 { text[i] = u8(i) }
+    let some = text[0..count]
+    if how(of = some, what = 200) != how_back(of = some, what = 200) { return false }
+    if place_or_last(of = some, what = 200) != place_or_last_back(of = some, what = 200) { return false }
+    if counted(of = some, what = 200, by = by) != counted_back(of = some, what = 200, by = by) { return false }
+    if how_apart(of = some, what = 200) != how_apart_back(of = some, what = 200) { return false }
+    if stepped(of = some, what = 200) != stepped_back(of = some, what = 200) { return false }
+    for at in 0..100 {
+      let what = u8(at)
+      if beside(of = some, what = what, from = by) != beside_back(of = some, what = what, from = by) { return false }
+      if stepped(of = some, what = what) != stepped_back(of = some, what = what) { return false }
+      if how_apart(of = some, what = what) != how_apart_back(of = some, what = what) { return false }
+      if how(of = some, what = what) != how_back(of = some, what = what) { return false }
+      if place_or_last(of = some, what = what) != place_or_last_back(of = some, what = what) { return false }
+      if counted(of = some, what = what, by = by) != counted_back(of = some, what = what, by = by) { return false }
+    }
+  }
+  return true
+}
