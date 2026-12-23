@@ -1,4 +1,4 @@
-// Programs like those in `cases/values-that-stay.puck` that write what the proof stands on. Each module is a program of
+// Programs like those in `ahead/values-that-stay.puck` that write what the proof stands on. Each module is a program of
 // its own, and has to be refused.
 module Stay1
 state { a: u32 = 20 b: u32 = 30 c: u32 = 50 } where a + b + c == 100
