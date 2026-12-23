@@ -721,7 +721,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 
 ## 7. Nodes
 
-A [node](../src/node/scheduler.puck) declares `os` (`windows`/`linux`), an `entry` instance exporting [`run`](abi.md#entry-points) (optional second param `&State`), and module instances without inputs, ticks, or passes.
+A [node](../src/node/scheduler.puck) declares `os` (`windows`/`linux`), an `entry` instance exporting [`run`](abi.md#entry-points) (its second parameter can be `&State`), and module instances without inputs, ticks, or passes.
 `worlds` caps concurrent worlds. `retiring` limits admission during reclamation.
 The [required pools](../src/compiler/worlds.puck) are `code`, `gpu`, `scratch`,
 `staging` and `worlds`. See [pool lifetimes](budget.md#5-node-pools-and-admission)
@@ -852,7 +852,7 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 ## 10. Exports, enums and flag sets
 
-`export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, array-free structs of these, struct refs, and [views](#11-views).
+`export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, array-free structs of these, struct refs, and [views](#11-views). A parameter can also be a struct with an array, which the function only reads.
 
 An unnumbered enum has 1 to 256 variants, as in `enum At { shelf deck(u8 in 0..4) }`.
 Use `At.shelf` without a type context and `.shelf` with one (`T037`).

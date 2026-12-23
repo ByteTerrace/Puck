@@ -1,0 +1,14 @@
+// edits mend it
+raw module Addresses
+struct Seat { a: u32 = 0 }
+fn at(p: ptr) -> u64 { return u64(p) }
+// says T001 suggestion
+fn a(s: &Seat) -> u64 { return at(p = s) }
+// says T001 suggestion
+fn b(v: [u8]) -> ptr { return v }
+// says T001 suggestion
+fn c(p: ptr) -> u64 { return p }
+// says T001 suggestion
+fn d(n: u64) -> ptr { return n }
+// says T001 suggestion "`size` needs a type"
+fn e(s: Seat) -> u64 { return size(s) }

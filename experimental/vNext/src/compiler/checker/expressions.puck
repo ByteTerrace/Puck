@@ -3297,8 +3297,8 @@ positional fn conversion(
   let type = c.plain(kind)
   if kind.is_fixed() and mode == .saturate { return TellTypes.no_cut(&c, node) }
   if kind == .ptr {
-    let from = strict(&c, inner, Checking.Want())
-    if Numbers.is_bare(from) { return never(&c, .number_of_the_type_u64, node) }
+    var from = strict(&c, inner, Checking.Want())
+    if Numbers.is_bare(from) { from = Numbers.settled(&c, from, .u64, inner) }
     return Numbers.converted(&c, from, kind, mode, node)
   }
   let is_real = kind == .float32 and mode == .proved and not c.cuts
@@ -3448,7 +3448,7 @@ positional fn sized(c: &Checking.Checking, first: u32, node: u32) -> Checking.Fo
     if all.is_kept { own.ease = .asked }
     return own
   }
-  if found.gives != .place { return never(&c, .type_or_thing_in_memory, node) }
+  if found.gives != .place { return TellTypes.unplaced(&c, node, first, found) }
   Counts.cut(&c, from)
   return c.number(.u64, c.row(found.type).bytes, c.draft.here())
 }
@@ -4726,7 +4726,9 @@ positional fn foreign(c: &Checking.Checking, at: u32, node: u32) -> Checking.Fou
   let count = c.count(all)
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
   if count < own.params.count or (count > own.params.count and not to.is_variadic) {
-    return TellCalls.given_count(&c, node, own.params.count)
+    let has_names = not own.is_positional and not to.is_variadic
+    return if has_names then TellCalls.arguments(&c, node, all, own.params, 0)
+        else TellCalls.given_count(&c, node, own.params.count)
   }
   let from = c.args.count
   let outer = c.cuts
@@ -4744,8 +4746,11 @@ positional fn foreign(c: &Checking.Checking, at: u32, node: u32) -> Checking.Fou
     if nth < own.params.count {
       found = passed(&c, value, param.type)
     } else {
-      found = Numbers.settled(&c, strict(&c, value, Checking.Want()), .i32, value)
-      if c.goes_on() and not Raws.follows(&c, found) { return never(&c, .type_that_foreign_code_knows, value) }
+      let one_value = strict(&c, value, Checking.Want(several = true))
+      if one_value.gives == .fraction { TellTypes.untyped_decimal(&c, value) }
+      if c.goes_on() and one_value.gives == .parts { return TellTypes.foreign_value(&c, value) }
+      found = Numbers.settled(&c, one_value, .i32, value)
+      if c.goes_on() and not Raws.follows(&c, found) { return TellTypes.foreign_value(&c, value) }
     }
     if not c.goes_on() { return found }
     let _ = Records.values(&c, found, true)
@@ -6258,6 +6263,10 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     if like.gives == .whole or (like.gives == .number and like.kind.is_integer()) {
       let bytes = count_of(&c, first, 1 << 20)
       return if c.goes_on() then frame(&c, .node, bytes, c.draft.code.no_values()) else like
+    }
+    if like.gives == .value and like.kind.is_integer() {
+      TellResults.count(&c, first, 1 << 20, false)
+      return Checking.Found()
     }
     type = like.type
   }
