@@ -4,13 +4,30 @@
 ///
 ///     state { units: [Unit; ..=70] log: u32 = 0 }      // and `_due: [u64; 4]`, if a `Unit` has a script
 ///
-/// Whatever holds the population holds its rows, behind all other members.
+/// Whatever holds the population holds its rows, behind all other members. A tick may be too early, after a removal or
+/// a stop, and is never too late: whoever makes a script due sooner lowers it. A function that is given a member does
+/// not know the population, so that whoever hands it over looks behind the call.
 module Rows
+import Bounds
 import Checking
+import Edited
+import Learned
+import Lists
+import Operators
 import Pir
+import Places
 import Records
 import Types
 import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// Where in the field of a script the tick lies at which it goes on, and the number of the place where it stands.
+export const due: u32 = 0
+export const stands: u32 = 8
+
+/// What stands in place of the tick while a script runs that something can begin anew meanwhile.
+export const goes_now: u64 = 1
 
 /// The member with the rows of all populations that a state or a struct holds itself.
 export const name: [u8] = "_due"
@@ -59,8 +76,310 @@ export positional fn member(c: &Checking.Checking, parts: [Types.Part]) -> Types
   return Types.Part(name = c.run(name), type = type, start = c.run(zeros))
 }
 
-/// Stops at [node] if the module has such rows and [type] holds a script: what is done with one there may have to say
-/// when its row is due.
-export positional fn stop(c: &Checking.Checking, type: u32, node: u32) {
-  if c.has_rows and waits(&c, type) { c.stop(.what_scripts_go_on_in, node) }
+// ---- Where they lie
+
+/// How many bytes behind the population [type] its rows lie in what holds it, or 0 if it has none here: those of
+/// another module are the business of that one.
+export positional fn behind(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  if of(&c, type) == 0 or c.text(is.home) != "" { return 0 }
+  let called = c.text(is.name)
+  var dot = length(called)
+  while dot > 0 and called[sat(dot - 1)] != '.' bound nowhere { dot -= 1 }
+  let holder = if dot == 0 then c.state
+      else (c.structs.get(c.meaning(c.name(called[0..sat(dot - 1)])).at) else Checking.Struct()).type
+  let key = c.run(called[dot..])
+  var at: u32 = 0
+  var own: u32 = 0
+  var before: u32 = 0
+  var is_past = false
+  for one in c.members(holder) {
+    at = Places.aligned(&c, at, one.type)
+    if one.name == key {
+      own = at
+      is_past = true
+    }
+    if not is_past { before = sat(before + of(&c, one.type)) }
+    if c.text(one.name) == name and is_past { return sat(sat(at + sat(16 * before)) - own) }
+    at = sat(at + c.row(one.type).bytes)
+  }
+  c.stop(.what_scripts_go_on_in, 0)
+  return 0
+}
+
+/// How many bytes a test needs for the population [type] alone, whose rows a start writes.
+export positional fn room(c: &Checking.Checking, type: u32) -> u32 {
+  let far = behind(&c, type)
+  return if far == 0 then c.row(type).bytes else sat(far + sat(16 * of(&c, type)))
+}
+
+// The address of the word that the row of [place] has, of those that lie [far] behind the population at [at].
+positional fn word(c: &Checking.Checking, at: Checking.Found, far: u32, place: Checking.Found) -> Checking.Found {
+  let last = i256(max(of(&c, at.type), 1)) - 1
+  let row = Operators.Made(op = .shift_right, range = Bounds.between(0, last))
+  let nth = Operators.held(&c, Operators.work(&c, row, place, c.number(.u32, 6, c.draft.here())))
+  return Places.nth(&c, Places.further(&c, at, far), nth, 8)
+}
+
+/// The bit of [place] in the words of its row.
+export positional fn bit(c: &Checking.Checking, place: Checking.Found) -> u32 {
+  let low = Operators.Made(op = .bits_and, range = Bounds.between(0, places - 1))
+  let nth = Operators.held(&c, Operators.work(&c, low, place, c.number(.u32, places - 1, c.draft.here()))).value
+  let one = c.draft.constant(.u64, 1, c.labels.c)
+  let wide = Pir.single(kind = .u64)
+  let within = Bounds.between(0, places - 1)
+  let far = c.draft.prove(c.draft.put(Pir.Step(op = .convert), [nth], wide, within, c.labels.t), within, false, nowhere)
+  return c.draft.put(Pir.Step(op = .shift_left, mode = .proved), [one, far], wide, Bounds.full(.u64), c.labels.t)
+}
+
+/// Puts the comparison [op] of two numbers, or the sum of two bits.
+export positional fn ask(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  return c.draft.put(Pir.Step(op = op), [a, b], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
+}
+
+/// Puts the operator [op] of two words.
+export positional fn both(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  return c.draft.put(Pir.Step(op = op), [a, b], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
+}
+
+// ---- Code that runs only sometimes
+
+/// Code that runs only where [ask] holds, between [when] and [over].
+export struct When { ask: u32 = nowhere was: u32 = 0 mark: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0) }
+
+/// Begins that code.
+export positional fn when(c: &Checking.Checking, ask: u32) -> When {
+  let mark = c.learned.mark()
+  return When(ask = ask, was = c.draft.open(), mark = mark)
+}
+
+/// Ends the code that [own] began.
+export positional fn over(c: &Checking.Checking, own: When) {
+  let none = c.draft.code.no_values()
+  let yes = c.draft.shut(own.was)
+  c.draft.end(yes, Pir.Step(op = .yield), none)
+  let _ = c.draft.branch(own.ask, yes, nowhere, none, .learnt)
+  let _ = c.learned.leave(&c.draft, own.mark)
+}
+
+// ---- What changes them
+
+/// Puts behind the others in [to] where in a member of [type], from the byte [at] on, each script of it lies.
+export positional fn scripts(
+  c: &Checking.Checking,
+  type: u32,
+  at: u32,
+  to: &Lists.List(u32),
+) depth Checking.most_nested bound Views.most {
+  if is_script(&c, type) {
+    c.kept.push(&to, at)
+    return
+  }
+  var next = at
+  for one in c.members(type) {
+    next = Places.aligned(&c, next, one.type)
+    if waits(&c, one.type) { scripts(&c, one.type, next, &to) else { c.stop(.deep_types, 0) } }
+    next = sat(next + c.row(one.type).bytes)
+  }
+}
+
+// Lowers the row of [place] in the population at [at] to the tick at which the first script of the member at the
+// address [there] goes on.
+positional fn stir(c: &Checking.Checking, at: Checking.Found, place: Checking.Found, there: Checking.Found) {
+  let far = behind(&c, at.type)
+  if far == 0 { return }
+  let row = word(&c, at, far, place)
+  let all = stack(Lists.List(u32))
+  scripts(&c, c.row(at.type).is.of, 0, &all)
+  for from in all.used() {
+    let own = Places.load(&c, there, sat(from + due), .u64).value
+    let nth = Places.load(&c, there, sat(from + stands), .u8).value
+    let runs = ask(&c, .unequal, nth, c.draft.constant(.u8, 0, c.labels.c))
+    let sooner = ask(&c, .less, own, Places.load(&c, row, 0, .u64).value)
+    let way = when(&c, ask(&c, .bits_and, runs, sooner))
+    Places.store(&c, own, row, 0)
+    over(&c, way)
+  }
+}
+
+/// Notes that the member at the address [there] was added in [place] of the population at [at]. It can be a copy of the
+/// one whose script runs just now, and take its place: then that run would take the new member for its own.
+export positional fn came(c: &Checking.Checking, at: Checking.Found, place: Checking.Found, there: Checking.Found) {
+  let far = behind(&c, at.type)
+  if far == 0 { return }
+  let all = stack(Lists.List(u32))
+  scripts(&c, c.row(at.type).is.of, 0, &all)
+  for from in all.used() {
+    let own = Places.load(&c, there, sat(from + due), .u64).value
+    let way = when(&c, ask(&c, .equal, own, c.draft.constant(.u64, goes_now, c.labels.c)))
+    Places.store(&c, c.draft.constant(.u64, 0, c.labels.c), there, sat(from + due))
+    over(&c, way)
+  }
+  stir(&c, at, place, there)
+  let marks = word(&c, at, sat(far + sat(8 * of(&c, at.type))), place)
+  let before = Places.load(&c, marks, 0, .u64).value
+  Places.store(&c, both(&c, .bits_or, before, bit(&c, place)), marks, 0)
+}
+
+/// Notes that all members of the population at [at] are others now, whose scripts came with them.
+export positional fn replaced(c: &Checking.Checking, at: Checking.Found) {
+  let far = behind(&c, at.type)
+  if far == 0 { return }
+  let rows = of(&c, at.type)
+  let into = Places.further(&c, at, far)
+  let soon = c.draft.constant(.u64, 0, c.labels.c)
+  let given = c.draft.constant(.u64, greatest(u64), c.labels.c)
+  for k in 0..rows { Places.store(&c, soon, into, sat(8 * k)) }
+  for k in rows..sat(2 * rows) { Places.store(&c, given, into, sat(8 * k)) }
+}
+
+// The member that the address [value] leads into, by what gave that, or one without a type for any other place. A
+// reference that the function was given leads to no member that it knows, and neither does one of several.
+positional fn home(c: &Checking.Checking, value: u32) -> Checking.Home {
+  let code = &c.draft.code
+  var at = value
+  while at != nowhere bound nowhere {
+    for one in c.homes.used() { if one.value == at and knows(&c, one) { return one } }
+    let op = code.step(code.maker(at)).op
+    if op != .offset and op != .index { break }
+    at = code.read_at(code.maker(at), 0)
+  }
+  return Checking.Home()
+}
+
+// The address of the tick of the row that the member at the address [value] has, or none if that leads into no member.
+// It is worked out at the end of [region], where [value] is there. Of one of several references nobody knows the
+// member while compiling, so the choice that gave it gives the row of the same one beside it:
+//
+//     let z = if which then &x else &y      // %z, %row = if %which { yield %x, %row_x } else { yield %y, %row_y }
+positional fn row_of(
+  c: &Checking.Checking,
+  value: u32,
+  region: u32,
+) -> u32 depth Checking.most_nested bound Views.most {
+  let one = home(&c, value)
+  let code = &c.draft.code
+  if one.type != 0 {
+    let far = behind(&c, one.type)
+    if far == 0 { return nowhere }
+    let own = begin_in(&c, region)
+    let row = word(&c, one.at, far, Records.leaf(&c, one.name, 0)).value
+    end_in(&c, own)
+    return row
+  }
+  let maker = code.maker(value)
+  let step = code.step(maker)
+  let op = step.op
+  if op == .offset or op == .index { return row_of(&c, code.read_at(maker, 0), region) else stopped(&c) }
+  if op == .loop { return stopped(&c) }
+  if op != .select and op != .branch { return nowhere }
+  let nth = Edited.place_in(code.gives(maker), value)
+  let is_choice = op == .select
+  let first = if is_choice then code.read_at(maker, 1) else code.end_read(step.region, nth)
+  let second = if is_choice then code.read_at(maker, 2) else code.end_read(step.other, nth)
+  var a = row_of(&c, first, if is_choice then region else step.region) else stopped(&c)
+  var b = row_of(&c, second, if is_choice then region else step.other) else stopped(&c)
+  if (a == nowhere and b == nowhere) or not c.goes_on() { return nowhere }
+  if a == nowhere { a = no_row(&c, if is_choice then region else step.region) }
+  if b == nowhere { b = no_row(&c, if is_choice then region else step.other) }
+  let address = Pir.single(kind = .ptr)
+  if is_choice {
+    let own = begin_in(&c, region)
+    let row = c.draft.put(Pir.Step(op = .select), [code.read_at(maker, 0), a, b], address, Bounds.any, c.labels.p)
+    end_in(&c, own)
+    return row
+  }
+  gives_more(&c, step.region, a)
+  gives_more(&c, step.other, b)
+  let row = c.draft.value(address, Bounds.any, c.labels.p)
+  let from = c.args.count
+  for before in code.gives(maker) { c.kept.push(&c.args, before) }
+  c.kept.push(&c.args, row)
+  code.set_gives(maker, Checking.args_of(&c, from, c.args.count))
+  c.args.count = min(c.args.count, from)
+  return row
+}
+
+positional fn stopped(c: &Checking.Checking) -> u32 {
+  c.stop(.variables_that_lead_to_another_member_of_a_population_later, 0)
+  return nowhere
+}
+
+// Has the region [region] give [value] too, behind all else that it gives.
+positional fn gives_more(c: &Checking.Checking, region: u32, value: u32) {
+  let end = c.draft.code.ends(region).last
+  let from = c.args.count
+  for one in c.draft.code.reads(end) { c.kept.push(&c.args, one) }
+  c.kept.push(&c.args, value)
+  c.draft.code.set_reads(end, Checking.args_of(&c, from, c.args.count))
+  c.args.count = min(c.args.count, from)
+}
+
+// The address of a word that nobody reads, which stands for the row where a reference leads into no member.
+positional fn no_row(c: &Checking.Checking, region: u32) -> u32 {
+  let own = begin_in(&c, region)
+  let at = c.draft.put(
+    Pir.Step(op = .stack, number = 8),
+    c.draft.code.no_values(),
+    Pir.single(kind = .ptr),
+    Bounds.any,
+    c.labels.p,
+  )
+  end_in(&c, own)
+  return at
+}
+
+// Has steps be put at the end of the region [In.now], in front of what ends that if it has ended.
+struct In { was: u32 now: u32 end: u32 }
+
+positional fn begin_in(c: &Checking.Checking, region: u32) -> In {
+  let own = In(
+    was = c.draft.region,
+    now = region,
+    end = if region == c.draft.region then nowhere else c.draft.code.ends(region).last,
+  )
+  if own.end != nowhere { c.draft.code.remove(own.end) }
+  c.draft.region = region
+  return own
+}
+
+positional fn end_in(c: &Checking.Checking, own: In) {
+  if own.end != nowhere { c.draft.code.put_last(own.end, own.now) }
+  c.draft.region = own.was
+}
+
+positional fn knows(c: &Checking.Checking, one: Checking.Home) -> bool {
+  return one.at.gives == .place and of(&c, one.type) != 0
+}
+
+/// Notes that something may have been written over the scripts of what lies at the address [value], of [type].
+export positional fn stirred(c: &Checking.Checking, value: u32, type: u32) {
+  if not c.has_rows or not c.goes_on() or not waits(&c, type) { return }
+  let one = home(&c, value)
+  if one.type == 0 {
+    // A tick that is too early does no harm.
+    started(&c, value)
+    return
+  }
+  stir(&c, one.at, Records.leaf(&c, one.name, 0), c.value(one.value, c.plain(.ptr), c.draft.here()))
+}
+
+/// Notes that the script at the address [value] was started, which is due at once.
+export positional fn started(c: &Checking.Checking, value: u32) {
+  if not c.has_rows or not c.goes_on() or not any(for one in c.homes.used() { knows(&c, one) }) { return }
+  let row = row_of(&c, value, c.draft.region) else stopped(&c)
+  if row == nowhere or not c.goes_on() { return }
+  let there = c.value(row, c.plain(.ptr), c.draft.here())
+  Places.store(&c, c.draft.constant(.u64, 0, c.labels.c), there, 0)
+}
+
+/// Looks after a call that was given the [Checking.Checking.args] from [from] on for a parameter of [type], and returns
+/// where those for the next one begin: it may have started what it could write.
+export positional fn handed(c: &Checking.Checking, type: u32, from: u32) -> u32 {
+  let is = c.row(type).is
+  let is_lent = is.form == .reference and is.marks & .one == .none
+  if is_lent or (is.form == .view and is.marks & .writes != .none) {
+    stirred(&c, c.args.get(from) else nowhere, is.of)
+  }
+  return sat(from + Records.leaves(&c, type).count)
 }

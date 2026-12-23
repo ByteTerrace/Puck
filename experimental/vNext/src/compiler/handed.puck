@@ -22,6 +22,7 @@ import Edited
 import Imports
 import Leads
 import Lists
+import Locals
 import Opens
 import Optionals
 import Payloads
@@ -171,7 +172,6 @@ export positional fn call(
   node: u32,
 ) -> Checking.Found {
   let to = c.functions.get(at) else { return Checking.Found() }
-  if c.has_rows { lends(&c, to, node) }
   c.kept.push(&c.calls, at)
   Opens.compares(&c, at, with, node)
   Imports.use(&c, at)
@@ -203,17 +203,15 @@ export positional fn call(
   if handed != nowhere { tie(&c, handed, step, changed) }
   var found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
   if to.claims.count > 0 { found = Claims.known(&c, args, found) }
+  if c.has_rows {
+    var next = from
+    for nth in 0..to.params.count {
+      let type = (c.params.get(wrap(to.params.at + nth)) else Checking.Param()).type.type
+      next = Rows.handed(&c, if with == 0 then type else Opens.closed(&c, type, with), next)
+    }
+  }
   c.args.count = min(c.args.count, from)
   return if is_flagged and c.goes_on() then Optionals.by_length(&c, found) else found
-}
-
-// Stops at the call [node] of [to] if that can write to a script that a member of a population may have.
-positional fn lends(c: &Checking.Checking, to: Checking.Function, node: u32) {
-  for one in c.params_of(to.params) {
-    let is = c.row(one.type.type).is
-    let is_lent = is.form == .reference or (is.form == .view and is.marks & .writes != .none)
-    if is_lent and is.of != c.state { Rows.stop(&c, is.of, node) }
-  }
 }
 
 // ---- The blocks
@@ -408,9 +406,15 @@ export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
       code.room.push(&reads, value)
     }
   }
-  if any(for one in found.used() { one.local == nowhere }) {
-    c.stop(.what_a_block_reads_that_no_variable_around_it_is, give.node)
-    return
+  // A start of a script reads what no variable around the block stands for, as where the population lies, or what the
+  // choice of one of several references asked. Each such value gets a local without a name, behind all others.
+  for nth in 0..found.count {
+    let one = &found.items[nth] else { break }
+    if one.local != nowhere { continue }
+    let type = Records.said(&c, c.plain(code.type(one.value).kind))
+    one.local = locals.count
+    code.room.push(&locals, Locals.hide(&c, c.labels.here, type, one.value))
+    code.room.push(&reads, one.value)
   }
   code.set_reads(call, reads.used())
   if let step = &code.steps.items[call] { step.shared = sat(reads.count - before) }

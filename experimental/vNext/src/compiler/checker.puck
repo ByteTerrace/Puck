@@ -925,6 +925,8 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   if own.makes == .tick or (own.makes == .nothing and c.kind(own.node) == .Script) {
     own.params.at = c.params.count
     play(&c, own.node)
+    // A `tick` that only has scripts go on stands at the first of them.
+    if own.makes == .nothing { Carriers.takes(&c, own.node) }
     own.params.count = sat(c.params.count - own.params.at)
     return
   }
@@ -1029,7 +1031,6 @@ positional fn play(c: &Checking.Checking, node: u32) {
   let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
   c.kept.push(&c.params, Checking.Param(name = c.name("self"), type = own))
   c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
-  if c.kind(node) == .Script { Carriers.takes(&c, node) }
 }
 
 // Writes the code of the function [at] and puts it into the module.
@@ -1101,7 +1102,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
         c.world = values[0] else nowhere
         // The script of a struct takes as its last which of all that is.
         let last = c.args.get(3) else nowhere
-        Draws.begin(&c, own.node, c.world, if own.params.count == 4 then last else nowhere)
+        Draws.begin(&c, own.node, c.world, if own.params.count >= 4 then last else nowhere)
         Feeds.find(&c, c.world)
       }
       next_at = next
@@ -1250,6 +1251,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.valued.count = 0
   c.checks.count = 0
   c.fails = false
+  c.nobody = false
   c.gives_over.count = 0
   c.waiting = 0
   c.touched.count = 0
