@@ -226,6 +226,13 @@ export positional fn does(effect: u32) -> [u8] {
   return if effect & 1 != 0 then "has a simulation effect (callable from ticks)" else "is pure (callable from ticks)"
 }
 
+/// Whether [name] is a table of the module whose [Checker.Checked] lies at [made].
+export positional fn is_table(made: u64, name: [u8]) -> bool {
+  let m = &Sessions.checked_at(made)[0].checking.module
+  let symbol = m.find(name) else { return false }
+  return any(for x in m.tables.used() { x.name == symbol })
+}
+
 /// What the constant [name] of the page [of] is worth, if it is one number, or nothing.
 export positional fn worth(a: &Answer, of: u32, name: [u8]) -> [u8] {
   let all = a.faced(of)

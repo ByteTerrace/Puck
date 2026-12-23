@@ -78,6 +78,7 @@ export struct History {
   fault: [u8]
   trouble: [u8]
   has_tape: bool
+  counts: bool                   /// Whether each [Interpreter.Run] counts its calls and steps. Set it before [open].
   slice: Slices.Slice
 
   plan: Blueprints.Plan
@@ -366,6 +367,10 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
   r.base = Slices.base
   r.weight = 1
   r.times = h.times
+  if h.counts {
+    r.calls = c.merge.room.zeros(c.merge.to.functions.count)
+    r.seen = c.merge.room.zeros(c.merge.to.steps.count)
+  }
   if not r.open(&c.code.room.arena.source) { return nowhere }
   c.ways = c.merge.room.zeros(c.merge.to.functions.count)
   wrap(h.count += 1)

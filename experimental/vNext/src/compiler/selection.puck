@@ -172,6 +172,7 @@ export struct Work {
   known: Lists.List(Known)
   addresses: Lists.List(Address)
   divided: Lists.List(Division)
+  quotient_bits: i32             // The usual bits of the quotient that is worked out now, or 0.
   spread: Lists.List(Spread)
   constants: Lists.List(Spread)  // Those that stand before the outermost loop.
   later: Lists.List(Later)
@@ -1269,6 +1270,7 @@ positional fn divide(s: &Work, step: Pir.Step) -> Pir.Span {
       return if step.op == .divide then d.quotient else d.rest
     }
   }
+  s.quotient_bits = clamp(raw(step.mean) >> 16, 1, 129) - 1
   let x = stack(Lists.List(Operations.Operand))
   let y = stack(Lists.List(Operations.Operand))
   let quotients = stack(Lists.List(Operations.Operand))
@@ -1293,6 +1295,7 @@ positional fn divide(s: &Work, step: Pir.Step) -> Pir.Span {
   }
   let quotient = s.room.put_all(&s.lanes, quotients.used())
   let rest = s.room.put_all(&s.lanes, rests.used())
+  s.quotient_bits = 0
   s.room.push(&s.divided, Division(kind = kind, x = of, y = by, quotient = quotient, rest = rest))
   return if step.op == .divide then quotient else rest
 }
@@ -1329,7 +1332,7 @@ positional fn quotient(
     s.add(Operations.Operation(code = .compare, kind = kind, op = .equal), [q], [y, x])
     s.add(Operations.Operation(code = .compare, kind = kind, op = .unequal), [rest], [y, x])
   } else {
-    s.add(Operations.Operation(code = .divide, kind = kind), [q, rest], [x, y])
+    s.add(Operations.Operation(bits = s.quotient_bits, code = .divide, kind = kind), [q, rest], [x, y])
   }
   return Quotient(quotient = Pair(low = q), rest = Pair(low = rest))
 }
@@ -1390,7 +1393,7 @@ positional fn wide_quotient(
     let low = s.new(.u64)
     let rest = s.new(.u64)
     let high = s.new(.u64)
-    let row = Operations.Operation(code = .divide, kind = .u64, mode = if fits then .proved else .wrap)
+    let row = Operations.Operation(bits = s.quotient_bits, code = .divide, kind = .u64, mode = if fits then .proved else .wrap)
     s.add(row, [low, rest, high], [size.low, size.high, d.low])
     q = Pair(low = low, high = if fits then no_operand else high)
     r = Pair(low = rest)

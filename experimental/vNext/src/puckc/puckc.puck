@@ -1,15 +1,17 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alterations, Answers, Arenas, Asking, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Moving, Os, Outcomes, Pages, Pe, Planted, Planting, PresentSlots, Programs, Refactors, Referring, Renaming, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Timing, TrialCode, Twice, Types, Usage, Why, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Codes, Columns, Comments, Costs, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Moving, Numbered, Often, Os, Outcomes, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Programs, Refactors, Referring, Renaming, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Why, Workloads, Workspace
 import Asking
 import Building
 import Changing
 import Checks
 import Explaining
+import Finding
 import Formats
 import Linking
 import Moving
 import Outcomes
 import Planting
+import Prices
 import Referring
 import Renaming
 import Running
@@ -18,6 +20,7 @@ import Shell
 import Timing
 import Twice
 import Usage
+import Using
 import Why
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
@@ -37,9 +40,13 @@ fn command(start: ptr) -> u32 {
   if word == "build" { return Building.build(&m, rest) }
   if word == "compose" { return Building.compose(&m, rest) }
   if word == "explain" { return Explaining.explain(&m, rest) }
+  if word == "find" { return Finding.find(&m, rest) }
   if word == "format" { return Formats.format(&m, rest) }
   if word == "run" { return Running.run(&m, rest) }
   if word == "serve" { return Running.serve(&m, rest) }
+  if word == "uses" { return Using.uses(&m, rest) }
+  if word == "why" { return Why.why(&m, rest) }
+  if word == "prices" { return Prices.prices(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
