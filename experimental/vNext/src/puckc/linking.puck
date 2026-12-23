@@ -2,6 +2,7 @@
 raw module Linking
 import Lists
 import Messages
+import Paths
 import Shell
 import Programs
 import Resources
@@ -69,7 +70,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let main = entry_of(&s)
   let first = s.parts.get(main) else { return 1 }
   if out == "" { out = m.room.joined([first.name, if platform == "windows" then ".exe" else ""]) }
-  if who.product != "" { who.file = Shell.name_of(out) }
+  if who.product != "" { who.file = Paths.name_of(out) }
   if who.text == "" { who.text = who.version }
   let file = program(&m, &s, main, platform == "windows", window, &who)
   if file == "" { return 1 }

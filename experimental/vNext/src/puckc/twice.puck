@@ -5,6 +5,7 @@ raw module Twice
 import Building
 import Linking
 import Lists
+import Paths
 import Shell
 import Workspace
 
@@ -79,11 +80,11 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let two = plans_of(&m, folders[1].text)
   var differ: u32 = 0
   for plan in one {
-    let path = m.room.joined([folders[1].text, "/w/", Shell.name_of(plan.text)])
+    let path = m.room.joined([folders[1].text, "/w/", Paths.name_of(plan.text)])
     if (m.read(plan.text) else "") == (m.read(path) else "") { continue }
     wrap(differ += 1)
     Shell.say("the plan of `")
-    Shell.say(Shell.name_of(plan.text))
+    Shell.say(Paths.name_of(plan.text))
     Shell.say("` is another with the other number\n")
   }
   if differ != 0 or length(one) != length(two) { return 1 }

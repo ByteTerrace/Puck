@@ -2,6 +2,7 @@
 /// raw because [Shell] is.
 raw module Phrases
 import Lists
+import Paths
 import Shell
 import Texts
 
@@ -28,7 +29,7 @@ export positional fn next_number(r: &Texts.Cursor) -> u32? {
 /// program. Empty if there is none.
 export positional fn home(m: &Shell.Shell) -> [u8] {
   if let there = above(&m, m.here) { return there }
-  if let there = above(&m, Shell.folder_of(m.own_path())) { return there }
+  if let there = above(&m, Paths.folder_of(m.own_path())) { return there }
   return ""
 }
 
@@ -41,7 +42,7 @@ positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
     let inner = m.room.joined([at, "/experimental/vNext"])
     if Shell.is_file(m.room.joined([inner, sign])) { return inner }
     if at == "" { break }
-    at = Shell.folder_of(at)
+    at = Paths.folder_of(at)
   }
   return none
 }

@@ -9,6 +9,7 @@ import Grammar
 import Interfaces
 import Kinds
 import Lists
+import Paths
 import Pens
 import Pir
 import Sessions
@@ -133,7 +134,7 @@ positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
     if home != "" and (leaf.source[0..length(home)] else "") == home {
       leaf.source = leaf.source[length(home) + 1..] else leaf.source
     }
-    let folder = Shell.folder_of(leaf.source)
+    let folder = Paths.folder_of(leaf.source)
     leaf.folder = folder
     let front: [u8] = if folder == "" then "" else a.table.room.joined([folder, "/"])
     leaf.file = a.table.room.joined([front, page.name, ".md"])

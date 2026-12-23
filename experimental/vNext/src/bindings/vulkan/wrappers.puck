@@ -3,6 +3,7 @@
 /// is written with only the members that matter, and a command takes the one structure that it reads by value. The
 /// module is raw because [Shell] is.
 raw module Wrappers
+import Paths
 import Phrases
 import Lists
 import Registry
@@ -143,7 +144,7 @@ positional fn value_name(m: &Shell.Shell, group: [u8], value: [u8]) -> [u8] {
   }
   let long = m.room.joined([front, "_"])
   var rest = name[if Texts.starts_with(text = name, front = long) then length(long) else 3..] else ""
-  if Texts.is_digit(c = rest[0] else 'x') { rest = m.room.joined([Shell.name_of(slashed(&m, front)), "_", rest]) }
+  if Texts.is_digit(c = rest[0] else 'x') { rest = m.room.joined([Paths.name_of(slashed(&m, front)), "_", rest]) }
   let small: &[u8] = m.room.zeros(length(rest))
   for i in 0..length(small) {
     let c = rest[i] else 0
@@ -152,7 +153,7 @@ positional fn value_name(m: &Shell.Shell, group: [u8], value: [u8]) -> [u8] {
   return word(&m, small)
 }
 
-// [text] with `/` for each `_`, so that [Shell.name_of] finds its last word.
+// [text] with `/` for each `_`, so that [Paths.name_of] finds its last word.
 positional fn slashed(m: &Shell.Shell, text: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(length(text))
   for i in 0..length(made) {

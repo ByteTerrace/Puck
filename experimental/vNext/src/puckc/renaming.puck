@@ -5,6 +5,7 @@ import Alterations
 import Excerpts
 import Grammar
 import Lists
+import Paths
 import Pir
 import Refactors
 import Shell
@@ -626,8 +627,8 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
     if one.name.of != "" or one.name.member != "" { continue }
     let source = page(&w, one.name.page).source
     let from = w.table.sources.get(source) else { continue }
-    if from.pages.count != 1 or Shell.name_of(from.path) != file_of(&w, one.was) { continue }
-    let folder = from.path[0..length(from.path) - length(Shell.name_of(from.path))] else ""
+    if from.pages.count != 1 or Paths.name_of(from.path) != file_of(&w, one.was) { continue }
+    let folder = from.path[0..length(from.path) - length(Paths.name_of(from.path))] else ""
     let to = w.table.room.joined([folder, file_of(&w, one.now)])
     if to == from.path { continue }
     if Shell.is_file(to) {

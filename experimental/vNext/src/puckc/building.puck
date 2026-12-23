@@ -5,6 +5,7 @@ import Builds
 import Images
 import Lists
 import Messages
+import Paths
 import Pens
 import Sessions
 import Shell
@@ -17,7 +18,7 @@ export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], fo
   let heads = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([out, "/w"]), false, &heads)
   for head in heads.used() {
-    let name = Shell.name_of(head.text)
+    let name = Paths.name_of(head.text)
     if Texts.ends_with(text = name, end = ".part") { continue }
     let text = m.read(head.text) else ""
     let digest = text[0..64] else ""

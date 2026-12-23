@@ -18,6 +18,7 @@ import Located
 import Measures
 import Memory
 import Merged
+import Paths
 import Pir
 import Spans
 import Supplies
@@ -360,16 +361,10 @@ export positional fn code_of(unit: &Unit, line: u32) -> [u8] {
   return text
 }
 
-positional fn name_of(path: [u8]) -> [u8] {
-  var from: u64 = 0
-  for k in 0..length(path) { if path[k] == '/' or path[k] == '\\' { from = k + 1 } }
-  return path[min(from, length(path))..]
-}
-
 /// A place in a source as it is told: the file, the line, and what stands there.
 export positional fn told(r: &Supplies.Supply, units: &[Unit], site: &Site) -> [u8] {
   let unit = &units[site.unit] else { return "" }
-  return r.joined([name_of(unit.path), ":", r.decimal(site.line), "  ", code_of(&unit, site.line)])
+  return r.joined([Paths.name_of(unit.path), ":", r.decimal(site.line), "  ", code_of(&unit, site.line)])
 }
 
 /// Puts the place of the byte [at] of [unit] into [site].
@@ -1039,7 +1034,7 @@ positional fn facts(s: &Slice, c: &Code, callee: Way, step: Pir.Step) -> u32 {
     let made = stack(Cause)
     let unit = &s.units[callee.unit] else { continue }
     let line = fact_line(&unit, callee.local, fact.said)
-    made.text = r.joined([name_of(unit.path), ":", r.decimal(line), "  where ", fact.said, "  ", inputs.used()])
+    made.text = r.joined([Paths.name_of(unit.path), ":", r.decimal(line), "  where ", fact.said, "  ", inputs.used()])
     r.push(&given, s.add(made))
   }
   return s.join(given.used())

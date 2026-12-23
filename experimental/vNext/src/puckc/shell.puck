@@ -7,6 +7,7 @@ import Bytes
 import Lists
 import Os
 import Pages
+import Paths
 import Sorts
 import Supplies
 import Texts
@@ -198,48 +199,10 @@ export positional fn sort_paths(m: &Shell, paths: &[Path]) {
   )
 }
 
-/// Whether [path] begins at the root of a disk.
-export positional fn is_whole(path: [u8]) -> bool {
-  let first = path[0] else { return false }
-  return first == '/' or (path[1] else ' ') == ':'
-}
-
 /// [path] from the root on, without `.` and `..`, with `/` between its parts.
 export positional fn whole(m: &Shell, path: [u8]) -> [u8] {
-  let all = if is_whole(path) then path else m.room.joined([m.here, "/", path])
-  let made: &[u8] = m.room.zeros(sat(length(all) + 1))
-  let begins = (all[0] else ' ') == '/'
-  var used: u64 = 0
-  var at: u64 = 0
-  while at <= length(all) bound 1 << 20 {
-    let rest = all[at..] else { break }
-    var n: u64 = 0
-    while n < length(rest) bound 1 << 20 {
-      let c = rest[n]
-      if c == '/' or c == '\\' { break }
-      n += 1
-    }
-    let part = rest[0..n] else { break }
-    let is_first = at == 0
-    at = sat(sat(at + n) + 1)
-    if part == ".." {
-      while used > 0 bound 1 << 20 {
-        used -= 1
-        let c = made[used] else { break }
-        if c == '/' { break }
-      }
-      continue
-    }
-    if part == "." or (part == "" and not is_first) { continue }
-    if used > 0 or (part != "" and begins) { used = put_byte(&made, used, '/') }
-    for c in part { used = put_byte(&made, used, c) }
-  }
-  return made[0..used] else ""
-}
-
-positional fn put_byte(to: &[u8], at: u64, c: u8) -> u64 {
-  to[at] = c else { return at }
-  return sat(at + 1)
+  let to: &[u8] = m.room.zeros(sat(sat(length(m.here) + length(path)) + 2))
+  return Paths.whole(path = path, here = m.here, to = &to) else ""
 }
 
 /// [path] as one opens it from the folder that the command runs in: without that folder if it lies in it.
@@ -250,20 +213,6 @@ export positional fn shown(m: &Shell, path: [u8]) -> [u8] {
   let is_in = (all[0..n] else "") == m.here and (all[n] else ' ') == '/'
   if not is_in { return all }
   return all[n + 1..] else all
-}
-
-/// The part of [path] before its last `/`, or an empty one.
-export positional fn folder_of(path: [u8]) -> [u8] {
-  for back in 1..=length(path) { if path[length(path) - back] == '/' { return path[0..length(path) - back] } }
-  return ""
-}
-
-/// The part of [path] behind its last `/`.
-export positional fn name_of(path: [u8]) -> [u8] {
-  for back in 1..=length(path) {
-    if path[length(path) - back] == '/' { return path[length(path) - back + 1..] }
-  }
-  return path
 }
 
 /// The path of the program that runs.

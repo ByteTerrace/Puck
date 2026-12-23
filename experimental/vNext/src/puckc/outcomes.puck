@@ -2,6 +2,7 @@
 /// says. A mistake in what the worlds use is a number like any other, and only this comparison hears it.
 raw module Outcomes
 import Lists
+import Paths
 import Running
 import Shell
 import Texts
@@ -33,7 +34,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for folder in folders.used() {
     let told = stack(Lists.List(u8))
     if Running.play_with(&m, played(&m, folder.text, m.room.joined([home, "/out/states"])), &told) != 0 {
-      Shell.say(Shell.name_of(folder.text))
+      Shell.say(Paths.name_of(folder.text))
       Shell.say(" did not play to its end\n")
       is_whole = false
       continue

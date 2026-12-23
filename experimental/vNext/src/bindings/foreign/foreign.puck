@@ -11,6 +11,7 @@ import Metadata
 import Models
 import Ours
 import Pairs
+import Paths
 import Phrases
 import Shell
 import Texts
@@ -168,7 +169,7 @@ positional fn newest(m: &Shell.Shell, package: [u8], file: [u8]) -> [u8] {
   for one in all.used() {
     let path = m.room.joined([one.text, file])
     if not Shell.is_file(path) { continue }
-    let r = stack(Texts.Cursor(rest = Shell.name_of(one.text)))
+    let r = stack(Texts.Cursor(rest = Paths.name_of(one.text)))
     var version: u64 = 0
     for _ in 0..3 {
       version = (version << 20) | min(Phrases.next_number(&r) else 0, 0xFFFFF)

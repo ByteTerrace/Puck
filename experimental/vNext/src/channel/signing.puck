@@ -4,6 +4,7 @@ raw module Signing
 import Lists
 import Os
 import Papers
+import Paths
 import Pe
 import Shell
 import Texts
@@ -78,8 +79,8 @@ export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
   for key in files {
     let named = to.of(key)
     if named == "" { continue }
-    let folder = Shell.folder_of(m.whole(path))
-    let full = m.whole(if Shell.is_whole(named) then named else m.room.joined([folder, "/", named]))
+    let folder = Paths.folder_of(m.whole(path))
+    let full = m.whole(if Paths.is_whole(named) then named else m.room.joined([folder, "/", named]))
     if not Shell.is_file(full) { return bad(path, "there is no file ", full) }
     to.set(key, full)
   }
