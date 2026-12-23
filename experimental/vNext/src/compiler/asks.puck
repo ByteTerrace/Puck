@@ -18,6 +18,7 @@ import Payloads
 import Pir
 import Places
 import Records
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -91,7 +92,7 @@ export positional fn note(c: &Checking.Checking, at: u32) {
   // Nobody proves what a question says, so the function cannot ask for it.
   let is_open = own.opens.count != 0 or own.claims.count != 0
   if who == 0 or not own.is_exported or own.is_positional or not is_owned or is_open {
-    c.stop(.function_that_another_world_can_ask_for, own.node)
+    TellTypes.asker(&c, own.node)
   }
   for nth in 0..length(params) {
     let one = c.part(all, wrap(u32(nth)))
@@ -100,12 +101,12 @@ export positional fn note(c: &Checking.Checking, at: u32) {
       let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == 0
       if nth != who or not is_whole { c.stop(.askers_from_0_up, one) }
     } else if nth != 0 and not crosses(&c, params[nth].type.type) {
-      c.stop(.value_that_crosses_between_worlds, one)
+      TellTypes.crossing(&c, one)
     }
   }
   let gives = own.gives.type
   if gives != 0 and not crosses(&c, if Optionals.is_one(&c, gives) then Optionals.inner(&c, gives).type else gives) {
-    c.stop(.value_that_crosses_between_worlds, own.node)
+    TellTypes.crossing(&c, own.node)
   }
   own.asker = wrap(who + 1)
 }
@@ -169,7 +170,7 @@ export positional fn named(c: &Checking.Checking, node: u32) -> u32 {
   if what.means != .function or not c.goes_on() { return 0 }
   let to = c.functions.get(what.at) else { return 0 }
   if to.is_unsaid { c.stop(.functions_that_stopped, node) }
-  if to.asker == 0 { c.stop(.function_that_another_world_can_ask_for, node) }
+  if to.asker == 0 { TellTypes.question(&c, node) }
   if not c.goes_on() { return 0 }
   let text = c.names.text(to.name)
   var point = length(text)

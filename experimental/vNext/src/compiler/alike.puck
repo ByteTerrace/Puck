@@ -20,6 +20,7 @@ import Pir
 import Places
 import Records
 import TellRanges
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -55,7 +56,7 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
     return Checking.Found()
   }
   if not Records.is_bitwise(&c, one.seen.of) {
-    c.stop(.comparing_what_views_of_other_values_show, node)
+    TellTypes.compare(&c, node, one.seen.of)
     return Checking.Found()
   }
   let is_sized = one.seen.is_sized or two.seen.is_sized

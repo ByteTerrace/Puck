@@ -17,6 +17,7 @@ import Records
 import Scripts
 import Stands
 import TellCalls
+import TellTypes
 import Tied
 import Types
 import Variants
@@ -305,7 +306,7 @@ export positional fn is_private(c: &Checking.Checking, type: u32) -> bool {
 export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
   for one in c.structs.used() {
     if one.node != 0 and not one.is_exported and holds(&c, type, one.type) {
-      c.stop(.type_that_others_can_name, node)
+      TellTypes.private(&c, node, one.type)
     }
   }
 }

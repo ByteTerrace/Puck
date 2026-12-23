@@ -22,6 +22,7 @@ import Pir
 import Records
 import Scripts
 import Sha256
+import TellTypes
 import Texts
 import Types
 
@@ -354,7 +355,7 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
       var one = c.first(part)
       while one != nowhere bound nowhere {
         let type = Expressions.said(&c, c.part(one, 0))
-        if c.goes_on() and not can_keep(&c, type.type) { c.stop(.type_that_a_script_can_keep, one) }
+        if c.goes_on() and not can_keep(&c, type.type) { TellTypes.script_kept(&c, c.first(one)) }
         c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type))
         one = c.after(part, one)
       }
