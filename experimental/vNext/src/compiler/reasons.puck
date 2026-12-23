@@ -82,11 +82,9 @@ export enum Reason: u16 {
   draw_that_may_not_run = 417
   elements_of_other_values = 44
   elements_that_a_constant_can_hold = 45
-  elements_that_a_view_can_have = 46
   else_in_another_type = 47
   else_that_leaves = 48
   end_of_recursion = 49
-  end_within_its_view = 50
   ends_of_other_types = 51
   entry_that_the_host_has = 280
   enum_that_keeps_its_variants = 52
@@ -128,10 +126,8 @@ export enum Reason: u16 {
   imports = 71
   in_a_stage = 366
   in_other_places = 72
-  index_of_0_or_more = 73
   index_of_a_timeless_draw = 413
   index_of_its_own = 415
-  index_within_its_view = 74
   input_that_a_test_gives = 401
   isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
@@ -224,7 +220,6 @@ export enum Reason: u16 {
   optional_value_of_another_type = 135
   optional_values = 136
   optional_views = 137
-  part_that_begins_before_it_ends = 138
   place_that_can_be_written = 140
   population_that_starts_without_members = 404
   population_whose_members_hold_none = 430
@@ -342,11 +337,9 @@ export enum Reason: u16 {
   variant_without_its_enum = 211
   vectors = 213
   versions_that_a_call_can_tell_apart = 308
-  view_of_as_many_elements = 216
   view_of_the_type_of_its_place = 217
   view_of_whole_numbers = 218
   view_that_can_be_written = 219
-  view_that_is_long_enough = 220
   view_that_stays_inside = 221
   views = 222
   views_of_one_type = 250
@@ -455,11 +448,9 @@ const rows: [Row] = [
   (.draw_that_may_not_run, "`next_random` in a part of an expression that may not run", false),
   (.elements_of_other_values, "elements of other values", false),
   (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
-  (.elements_that_a_view_can_have, "not proved: as many elements as a view can have", true),
   (.else_in_another_type, "a value with `else` in a place of another type", false),
   (.else_that_leaves, "not proved: an `else` that leaves", true),
   (.end_of_recursion, "not proved: an end of calls that go in circles", true),
-  (.end_within_its_view, "not proved: an end within its view", true),
   (.ends_of_other_types, "ends of other types", false),
   (.entry_that_the_host_has, "not proved: an entry that the host has", true),
   (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
@@ -505,10 +496,8 @@ const rows: [Row] = [
   (.imports, "imports", false),
   (.in_a_stage, "not proved: a shader stage around this expression", true),
   (.in_other_places, "`&` in other places", false),
-  (.index_of_0_or_more, "not proved: an index of 0 or more", true),
   (.index_of_a_timeless_draw, "not proved: an index for a draw from a timeless source", true),
   (.index_of_its_own, "not proved: an index of its own for each random draw", true),
-  (.index_within_its_view, "not proved: an index within its view", true),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
   (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
@@ -605,7 +594,6 @@ const rows: [Row] = [
   (.optional_value_of_another_type, "an optional value of another type", false),
   (.optional_values, "optional values", false),
   (.optional_views, "optional views", false),
-  (.part_that_begins_before_it_ends, "not proved: a part that begins before it ends", true),
   (.place_that_can_be_written, "not proved: a place that can be written", true),
   (.population_that_starts_without_members, "not proved: a population that starts without members", true),
   (.population_whose_members_hold_none, "not proved: a population whose members hold none", true),
@@ -735,11 +723,9 @@ const rows: [Row] = [
   (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
   (.vectors, "vectors", false),
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
-  (.view_of_as_many_elements, "not proved: a view of as many elements", true),
   (.view_of_the_type_of_its_place, "not proved: a view of the type of its place", true),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
   (.view_that_can_be_written, "not proved: a view that can be written", true),
-  (.view_that_is_long_enough, "not proved: a view that is long enough", true),
   (.view_that_stays_inside, "not proved: a view of a buffer that nothing outside sees", true),
   (.views, "views", false),
   (.views_of_one_type, "not proved: views of one type", true),
