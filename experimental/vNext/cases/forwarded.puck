@@ -1,0 +1,7 @@
+module Forwarded
+
+fn second(a: T, b: T) -> T where T in any { return b }
+fn chosen() -> u32 { return second(a = 2u32, b = 3u32) }
+const result_of_call: u32 = chosen()
+
+example { result_of_call == 3 }

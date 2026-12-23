@@ -117,9 +117,9 @@ public static class CallRecordLaws {
     const string Model = "Gallery model, not recorded";
 
     // Returns whether the leading comment marks this block as a manual gallery model rather than a recorded one.
-    static bool Modelled(FunctionSymbol block) {
-        var text = block.Syntax.Tree.Source.Text;
-        var lines = text[..block.Syntax.Span.Start].Split('\n').Reverse().Skip(1).TakeWhile(l => l.TrimStart().StartsWith("//", StringComparison.Ordinal));
+    static bool Modelled(Syntax block) {
+        var text = block.Tree.Source.Text;
+        var lines = text[..block.Span.Start].Split('\n').Reverse().Skip(1).TakeWhile(l => l.TrimStart().StartsWith("//", StringComparison.Ordinal));
         return string.Join(" ", lines).Contains(Model, StringComparison.Ordinal);
     }
 

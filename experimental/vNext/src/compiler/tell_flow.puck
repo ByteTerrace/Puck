@@ -5,6 +5,7 @@ import Loans
 import Pir
 import Telling
 import TellRanges
+import TellTypes
 import Texts
 
 // The last pass of Escapes already has the complete proof. It cannot be replayed for one function alone.
@@ -157,7 +158,11 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
   b.more(module_at, module_at, "\nplaceholder: raw ")
   if kind == .Invoke {
     let op = c.built_in(node).does
-    if op == .share or op == .swap_if { pointer(&c, node) }
+    if op == .share or op == .swap_if {
+      pointer(&c, node)
+      let type = c.first(c.first(c.part(node, 1)))
+      if c.word(node, 0) == "atomic_add" and c.meant(type).means == .type { TellTypes.atomic_type(&c, node) }
+    }
     if op == .claim or op == .share {
       let p = c.first(c.part(c.part(node, 1), 1))
       let target = c.meant(p)

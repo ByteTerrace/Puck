@@ -20,10 +20,10 @@ public static class Usuals {
     /// <param name="None">Fraction of calls returning <c>none</c>, or null if the function is not optional.</param>
     /// <param name="Turns">Average iteration count per loop in the call copy.</param>
     public sealed record Priced(string Function, string? Name, ulong Usual, ulong Longest, double Redraws, double? None, IReadOnlyList<double> Jumps, IReadOnlyList<double> Turns,
-        FunctionSymbol Block, string? Refused = null) {
+        Syntax Block, string? Refused = null) {
         /// <summary>Returns the <c>X010</c> diagnostic when too many draws are rejected, or null if estimated.</summary>
         public Diagnostic? Refusal => Refused is { } why
-            ? new("X010", Block.Syntax.Tree.Source, Block.Syntax.Span, new($"`workload` block of `{Function}` rejected too many inputs") {
+            ? new("X010", Block.Tree.Source, Block.Span, new($"`workload` block of `{Function}` rejected too many inputs") {
                 Note = why,
                 Help = "Narrow parameter ranges so at least half reach the call.",
             }, [])
@@ -61,14 +61,14 @@ public static class Usuals {
     /// <summary>Estimates every <c>workload</c> block of <paramref name="module"/> independently.</summary>
     /// <param name="woven">False keeps every call out-of-line (<see cref="Inliner.Run"/>'s <c>keep</c>) so each reachable callee is estimated separately (<c>puckc prices --weave</c>).</param>
     public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier, bool woven = true) {
-        if (module.Examples is not { } examples || !examples.Functions.Any(f => IsBlock(f.Name))) return [];
+        if (module.Examples is not { } examples || module.Internals is not { } internals || !internals.Exports.Any(e => IsBlock(e.Name))) return [];
         var pir = Lowering.Lower(examples);
         Module Linked(string root) => Bodies.Linked(pir, [root], n => modules.GetValueOrDefault(n)?.Pir);
-        return examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name),
-            Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
+        return internals.Exports.Where(e => IsBlock(e.Name)).Select(e => One(e, examples.Functions.First(f => f.Name == e.Name).Syntax, Linked(e.Name),
+            Inliner.Run(WorkedOut.In(Linked(e.Name + FunctionSymbol.Copy)), [e.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
     }
 
-    static Priced One(FunctionSymbol block, Module prepare, Module copy, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier) {
+    static Priced One(InterfaceExport block, Syntax syntax, Module prepare, Module copy, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier) {
         var (function, name) = Beside(block.Name);
         var call = block.Name + FunctionSymbol.Copy;
         var cases = new List<(BigInteger[][] Args, byte[] Stacked)>();
@@ -78,14 +78,14 @@ public static class Usuals {
         var memory = new byte[1 << 16];
         Interpreter? draws = null;
         draws = new Interpreter(prepare, memory) { MemoryBase = 4096, Watched = to => to == call, Calling = (_, args) => (caught, stacked) = (args, draws!.Stacked) };
-        var parameters = block.Parameters.SkipLast(1).ToList();
+        var parameters = block.Parameters;
         var random = Pcg32.Seed(Seed(block.Name), 1);
         var (drawn, redrawn) = (0, 0);
         while (cases.Count < Cases && drawn < Draws * Cases) {
             drawn++;
             caught = null;
             draws.Steps = 10_000_000;
-            var given = parameters.SelectMany(p => Registers(p.Type, Draw(p.Type, ref random))).Append([4096]).ToArray();
+            var given = parameters.SelectMany(p => Registers(p, Draw(p, ref random))).Append([4096]).ToArray();
             var line = draws.Call(block.Name, given)[0][0];
             if (line != 0 || caught is null) {
                 redrawn++;
@@ -95,7 +95,7 @@ public static class Usuals {
         }
         var redraws = drawn == 0 ? 0 : (double)redrawn / drawn;
         if (cases.Count < Cases) {
-            return new(function, name, 0, 0, redraws, null, [], [], block, $"Only {cases.Count} of {drawn} draws reached the call (at least {Cases} required).");
+            return new(function, name, 0, 0, redraws, null, [], [], syntax, $"Only {cases.Count} of {drawn} draws reached the call (at least {Cases} required).");
         }
 
         // Run the call copy over accepted inputs to record branch ratios and loop iterations.
@@ -106,7 +106,7 @@ public static class Usuals {
         ulong Costs(bool longest) => Limited(Cost.Of(code, core, modules, tier), call, longest);
 
         Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, core, tier, own);
-        return new(function, name, Costs(false), Costs(true), redraws, maybe ? own.Nones / own.Cases : null, Jumps(shared), Turns(shared), block) {
+        return new(function, name, Costs(false), Costs(true), redraws, maybe ? own.Nones / own.Cases : null, Jumps(shared), Turns(shared), syntax) {
             Again = Again,
             Chained = () => Cost.Of(code, core, modules, tier).Chained(call, copy.Functions.First(f => f.Name == call).Params.Sum(p => Math.Max(1, p.Type.Kind.Size / 8))),
         };

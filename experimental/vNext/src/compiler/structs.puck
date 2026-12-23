@@ -111,7 +111,10 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if is_state { c.starts.clear() }
   // Scripts keep where they are in members of their own, which no source writes.
   if is_state and c.scripts_stopped { c.stop(.what_scripts_go_on_in, own.node) }
-  if is_state and not is_bare and c.child(own.node, .Fact) != nowhere { c.stop(.where_clauses, own.node) }
+  if is_state and not is_bare and c.child(own.node, .Fact) != nowhere {
+    let fact = c.child(own.node, .Fact)
+    if c.has(fact, ".") { TellTypes.state_where(&c, fact) } else { c.stop(.where_clauses, own.node) }
+  }
   if not c.goes_on() { return }
   let meanings = c.meanings.count
   let from = c.opens.count
@@ -131,7 +134,21 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if k >= said {
-      parts[k] = script(&c, if is_state then 0 else own.name, sat(u32(k - said)))
+      let of = if is_state then 0 else own.name
+      parts[k] = script(&c, of, sat(u32(k - said)))
+      if c.why == .fault {
+        // A broken script prevents a layout. Its siblings can still have their own headers checked.
+        let stopped = c.where
+        for other in k + 1..length(parts) {
+          c.why = .none
+          let _ = script(&c, of, sat(u32(sat(other - said))))
+          if c.why == .no_room { return }
+        }
+        c.why = .fault
+        c.where = stopped
+        c.forget(meanings)
+        return
+      }
       if is_state { c.kept.push(&c.starts, 0) }
       if any(for before in 0..k { parts[before].name == parts[k].name }) {
         TellScripts.member_of_its_name(&c, own.node, c.text(parts[k].name))

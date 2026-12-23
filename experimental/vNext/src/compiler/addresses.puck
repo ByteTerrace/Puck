@@ -251,7 +251,7 @@ export positional fn shared(
   let leaves = if Enums.is_choice(&c, type.type) then Records.leaves(&c, type.type) else Pir.Span()
   let is_choice = leaves.count == 1 and op != .exchange_add
   let kind = if is_choice then (c.numbers.get(leaves.at) else Checking.Said()).kind else type.kind
-  if kind != .u32 and kind != .u64 { c.stop(.number_of_32_or_64_bits, node) }
+  if kind != .u32 and kind != .u64 { TellTypes.atomic(&c, node) }
   if not c.goes_on() { return Checking.Found() }
   let to = Operators.held(&c, at)
   let y = Operators.held(&c, if is_choice and was.gives == .parts then Records.leaf(&c, was, 0) else was)

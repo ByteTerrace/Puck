@@ -119,6 +119,8 @@ export struct Checked {
   /// The rows of the module are in [Checking.Checking.module], and these are the bytes of its interface. Both are only
   /// worth something if [why] says nothing.
   interface: Lists.List(u8)
+  /// The signatures of private functions and test blocks in interface form, written only when requested.
+  signatures: Lists.List(u8)
   /// The descriptor of its state, or nothing if it has none or something in it stopped.
   layout: [u8]
   /// What stopped the checker. What begins with `not proved` is wrong in the module, or not seen by the checker, and
@@ -143,6 +145,7 @@ export fn check(
   lent: [u8],
   tests: bool,
   by: &Pages.System,
+  signatures: bool,
 ) -> bool {
   let c = &of.checking
   if not c.draft.code.room.arena.open(by = &by, most = most_drafted) { return false }
@@ -164,6 +167,7 @@ export fn check(
     if goes_on { Faces.write(&c, &of.interface) }
     let _ = c.is_done(0, false)
     if tests and of.asks == "" { examine(&c) }
+    if signatures and goes_on and of.asks == "" { Faces.write_private(&c, &of.signatures) }
     TellNames.flush_deferred(&c)
   })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
@@ -215,6 +219,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   Scripts.place(&c)
   // The functions of other modules stand behind these.
   let functions = c.functions.count
+  c.own_functions = functions
   Raws.place(&c)
   for k in 0..c.inputs.count { Feeds.owner(&c, k) }
   Imports.read(&c)
@@ -501,6 +506,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   }
   if kind == .Pass {
     if is_new(&c, node, c.word(node, 1)) { Passes.declare(&c, node) }
+    return
+  }
+  if kind == .Entry {
+    if not c.is_raw or c.child(c.child(0, .Module), .Entry) != node { c.stop(.worlds, node) return }
+    let _ = c.kept.put(&c.functions, Checking.Function(name = c.name("entry"), node = node, effect = .node, outside = ""))
     return
   }
   if kind == .Tick or kind == .Begin {
@@ -818,6 +828,12 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     own.counts = true
   }
   if c.kind(own.node) == .Function { Asks.note(&c, at) }
+  if c.kind(own.node) == .Entry and c.goes_on() {
+    let first = c.params.get(own.params.at) else Checking.Param()
+    if own.params.count != 1 or first.type.kind != .ptr or own.gives.kind != .u32 {
+      TellTypes.entry(&c, own.node)
+    }
+  }
   // Whoever calls it makes code of it, and a raw module shows none.
   if own.opens.count > 0 and own.is_exported and c.is_raw { TellCalls.raw(&c, own.node) }
   for k in 0..own.opens.count {
@@ -868,6 +884,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Versions.again(&c, at)
   let is_value = not (own.stage != .none
       or c.kind(own.node) == .Function
+      or c.kind(own.node) == .Entry
       or c.kind(own.node) == .ForeignFunction
       or c.kind(own.node) == .Example
       or own.makes != .nothing

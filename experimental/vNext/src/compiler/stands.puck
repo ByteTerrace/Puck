@@ -403,6 +403,9 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
         let type = Expressions.said(&c, c.part(one, 0))
         if c.goes_on() and not can_keep(&c, type.type) {
           if own.is_exported { TellTypes.crossing(&c, c.first(one)) } else { TellTypes.script_kept(&c, c.first(one)) }
+          if c.why == .fault and c.row(type.type).is.form == .view { bounds_of(&c, own, one) }
+        } else if c.goes_on() and c.row(type.type).is.facts != 0 {
+          TellTypes.script_condition(&c, one)
         }
         c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type))
         one = c.after(part, one)
@@ -413,10 +416,7 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
         break
       }
       own.takes.count = sat(c.params.count - own.takes.at)
-      let asks = stack(Checking.Function)
-      asks = Checking.Function(name = own.name, node = own.node, params = own.takes, outside = "", claims = own.claims)
-      Clauses.read(&c, &asks, part)
-      own.claims = asks.claims
+      Clauses.script(&c, &own, part)
     } else if c.kind(part) != .Block {
       own.gives = Expressions.said(&c, part)
     }
@@ -424,6 +424,24 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
   }
   own.takes.count = sat(c.params.count - own.takes.at)
   Asks.note_script(&c, &own)
+}
+
+// The parameter cannot be stored. Its type is still known for a loop whose counter the state would keep.
+positional fn bounds_of(c: &Checking.Checking, own: Checking.Script, param: u32) {
+  let word = c.word(param, 0)
+  let stop = c.where
+  for k in 0..own.scope.count {
+    let loop_ = c.scopes.get(wrap(own.scope.at + k)) else { break }
+    if loop_.sort != .counter { continue }
+    let ends = ends_of(&c, loop_.node)
+    for side in 0..2 {
+      let at = if side == 0 then ends.a else ends.b
+      if c.kind(at) != .Name or c.word(at, 0) != word { continue }
+      c.why = .none
+      TellTypes.script_bound(&c, at)
+    }
+  }
+  c.where = stop
 }
 
 // Whether the state can keep a value of [type].

@@ -739,6 +739,7 @@ export struct Checking {
   tables: Lists.List(Table)
   samples: Lists.List(Sample)
   functions: Lists.List(Function)
+  own_functions: u32             /// Functions declared in this module before imports and tests are appended.
   graphics: Lists.List(Graphics)
   severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
