@@ -33,7 +33,13 @@ static partial class States {
         if (broken.Length > 0) return false;
         if (keep) File.WriteAllText(file, $"# What each world holds after {Ticks} ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n" + string.Concat(now.Values.Order(StringComparer.Ordinal).Select(l => l + "\n")));
         else if (differ.Length + gone.Length == 0) say($"all {now.Count} worlds end in the state that {Board} says");
+        foreach (var p in played) Unplayed(p.Said, say);
         return keep || differ.Length + gone.Length == 0;
+    }
+
+    /// <summary>Says again what a world on trial says of code in it that is not of the checker in Puck.</summary>
+    static void Unplayed(string said, Action<string> say) {
+        foreach (var line in said.ReplaceLineEndings("\n").Split('\n').Where(l => l.StartsWith(Both.OfNumbers, StringComparison.Ordinal))) say(line);
     }
 
     /// <summary>The world that a line is of, with its key if it has one.</summary>
@@ -56,6 +62,7 @@ static partial class States {
         Directory.Delete(folder, true);
         var good = true;
         foreach (var (name, his, own) in played) {
+            Unplayed(own.Said, say);
             var ends = true;
             foreach (var (p, by) in new[] { (his, "C#"), (own, "the checker in Puck") }.Where(x => x.Item1.Code != 0 || x.Item1.States.Length == 0)) {
                 ends = good = false;

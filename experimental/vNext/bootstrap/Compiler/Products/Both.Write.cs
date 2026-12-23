@@ -9,7 +9,7 @@ static partial class Both {
     internal static bool Write(string home, string folder, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var reference = new Current(shelf);
         if (Checked(home, asked, reference, say, alone: true) is not { } programs) return false;
-        var files = Alone(home, Paths(home, asked));
+        var files = Readable(home, Alone(home, Paths(home, asked)), say);
         var each = files.Select(f => Files.Find([f]).Select(x => Files.Read(home, x)).ToArray()).ToArray();
         reference.Share(each);
         Directory.CreateDirectory(folder);

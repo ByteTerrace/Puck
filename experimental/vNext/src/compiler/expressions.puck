@@ -3448,8 +3448,7 @@ positional fn low_of(
       if named != .none { return low(&c, node, named) }
     }
     if c.built_in(at).does == .wrap {
-      return if is_written(&c, node) then TellTypes.no_width(&c, at)
-          else never(&c, .wrap_of_numbers_without_a_type, at)
+      return if is_written(&c, node) then TellTypes.no_width(&c, at) else never(&c, .wrap_of_numbers_without_a_type, at)
     }
     return if is_plain then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
   }

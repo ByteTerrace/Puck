@@ -1858,7 +1858,12 @@ export positional fn no_sum(c: &Checking.Checking, block: u32, value: Checking.F
 }
 
 export positional fn no_comparison(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(&c, node, .T007, "A side of this comparison gives no value\nhelp: Call it on a line of its own.\nplaceholder: false")
+  return wrong(
+    &c,
+    node,
+    .T007,
+    "A side of this comparison gives no value\nhelp: Call it on a line of its own.\nplaceholder: false",
+  )
 }
 
 export positional fn no_order(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
