@@ -313,6 +313,7 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if c.is_done(one.name, false) and not one.is_unsaid { return }
   c.forget(meanings)
   c.calls.count = calls
+  if one.stage != .none { Shading.unreached(&c, one.of_pass, one.node) }
 }
 
 // Checks the versions that nothing asks for, of which the module has no code.
