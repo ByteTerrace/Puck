@@ -26,8 +26,8 @@ public static class PriceLaws {
 
 // Compares Zen 2 (Steam Deck) and Zen 4 (Steam Machine) timing models against cycle measurements in `spec/best.txt`
 // using the `workload` blocks in `spec/best.puck`. Zen 2 models cold branch cases; Zen 4 models learned branches
-// (`Core.Learned`). A number holds for the code that was timed, which its row names: a row whose function has other code by now
-// is listed as to be timed again and not compared. A row also has what the model said on the day it was timed. Its code is the
+// (`Core.Learned`). A number holds for the code that was timed and for its cases, which its row names: a row whose function has
+// other code or other cases by now is listed as to be timed again and not compared. A row also has what the model said on the day it was timed. Its code is the
 // same, so only the model can have moved, and over these rows its mean error may not be greater than on that day.
 public static class MeasuredLaws {
     /// <summary>Target core model, and the `spec/best.txt` columns of our cycles, of the code that took them and of what the model said of it.</summary>
@@ -45,6 +45,7 @@ public static class MeasuredLaws {
         if (timed.Count == 0) return ($"{of}: nothing left to compare", null);
         var (then, now) = (timed.Average(t => Math.Abs(t.Then / t.Measured - 1)), timed.Average(t => Math.Abs(t.Now / t.Measured - 1)));
         var says = $"{of}: mean error {100 * now:0.00}%, and {100 * then:0.00}% on the days they were timed; {timed.Count(t => Math.Abs(t.Now / t.Measured - 1) > 0.15)} of {timed.Count} more than 15% off";
+        if (now < then - 1e-9) says += ". The model came nearer: whoever mended it writes what it says now in place of what it said, or this still allows the old error";
         if (now <= then + 1e-9) return (says, null);
         var worse = timed.OrderByDescending(t => Math.Abs(t.Now / t.Measured - 1) - Math.Abs(t.Then / t.Measured - 1)).Take(5).Select(t => $"{t.Name} measured {Said(t.Measured)}, {Said(t.Then)} then and {Said(t.Now)} now");
         return (says, $"{says}. The model moved away from what was measured, the most in {string.Join("; ", worse)}");
@@ -61,6 +62,7 @@ public static class MeasuredLaws {
         var wrong = new List<string>();
         foreach (var (core, column, timed, said) in Cores) {
             var priced = Usuals.Price(made.Modules, best, core, Compiler.X64.Tier.Low).ToDictionary(p => p.Function, StringComparer.Ordinal);
+            string Code(string wrapper) => $"{codes[wrapper]}.{Puck.Formats.Digest.Of(System.Text.Encoding.UTF8.GetBytes(priced[wrapper].Block.Syntax.Text))}"[..17];  // the code, and four digits of its cases
             foreach (var refused in priced.Values.Where(p => p.Refusal is not null)) wrong.Add($"{core.Name}: the cases of `{refused.Function}` are refused: {refused.Refusal}");
             var (held, missing, stale) = (new List<(string Name, double Measured, double Then, double Now)>(), new List<string>(), new List<(string Name, string Was, string Now)>());
             foreach (var p in rows) {
@@ -69,24 +71,24 @@ public static class MeasuredLaws {
                     missing.Add(p[0]);
                     continue;
                 }
-                if (codes[Wrapper(p[0])] is var now && p[timed] != now) {
+                if (Code(Wrapper(p[0])) is var now && p[timed] != now) {
                     stale.Add((p[0], p[timed], now));
                     continue;
                 }
                 var model = Said(blocked.Usual / 1000.0 * core.Gigahertz);
                 if (p[said] == "-") {
-                    wrong.Add($"{core.Name}: {p[0]} has the code that was timed, and not what the model says of it: write {model} in its row");
+                    wrong.Add($"{core.Name}: {p[0]} has the code and cases that were timed, and not what the model says of it: write {model} in its row");
                     continue;
                 }
                 held.Add((p[0], measured, Read(p[said]), Read(model)));
             }
-            var (says, worse) = Held($"{core.Name}, {held.Count} of {held.Count + stale.Count} functions have the code that was timed", held);
+            var (says, worse) = Held($"{core.Name}, {held.Count} of {held.Count + stale.Count} functions have the code and cases that were timed", held);
             if (worse is not null) wrong.Add(worse);
             Console.WriteLine($"prices/measured: {says}; {missing.Count} rows without cases in spec/best.puck skipped");
             foreach (var e in held.OrderByDescending(e => Math.Abs(e.Now / e.Measured - 1))) {
                 Console.WriteLine(System.FormattableString.Invariant($"  {e.Name,-28} measured {e.Measured,8:0.0}  model {e.Now,8:0.00}{(e.Now == e.Then ? "" : $", {Said(e.Then)} when it was timed")}  {100 * (e.Now / e.Measured - 1),+6:+0;-0;0}%"));
             }
-            foreach (var (name, was, now) in stale) Console.WriteLine($"  {name,-28} to be timed again: its code was {was} and is {now}, of which the model says {Said(priced[Wrapper(name)].Usual / 1000.0 * core.Gigahertz)}");
+            foreach (var (name, was, now) in stale) Console.WriteLine($"  {name,-28} to be timed again: its code and cases were {was} and are {now}, of which the model says {Said(priced[Wrapper(name)].Usual / 1000.0 * core.Gigahertz)}");
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
