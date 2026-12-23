@@ -80,6 +80,13 @@ const nowhere: u32 = Pir.nowhere
 /// What the expression [node] gives, whose code is put behind all that is there.
 export positional fn expression(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let found = found_at(&c, node, want)
+  if c.telling and found.gives == .value and found.kind.is_integer() {
+    let kind = c.kind(node)
+    let cut = kind == .Invoke and (c.built_in(node).does == .wrap or c.built_in(node).does == .sat)
+    if cut or (kind == .Unary and c.word(node, 0) == "~") or (kind == .Binary and c.own(node) == "<<") {
+      if let known = &c.draft.about.items[found.value] { known.width_node = node }
+    }
+  }
   // What no shader has counts also where no name stands for it.
   if let own = &c.functions.items[c.function] {
     for nth in 0..Records.count(found) { own.shades(Records.leaf(&c, found, nth).kind) }
@@ -5852,6 +5859,15 @@ positional fn is_wrap(c: &Checking.Checking, node: u32) -> bool {
   return c.kind(node) == .Invoke and c.built_in(node).does == .wrap and c.count(c.part(node, 1)) == 1
 }
 
+positional fn fit_wrap(c: &Checking.Checking, node: u32, inner: u32, to: Checking.Said) -> Checking.Found {
+  let made = wrapped(&c, argument(&c, inner, 0), to.kind, Checking.Want(), false, inner)
+  let found = Numbers.placed(&c, made, to, node)
+  if c.telling and found.gives == .value {
+    if let known = &c.draft.about.items[found.value] { known.width_node = inner }
+  }
+  return found
+}
+
 /// Whether [node] names a constant whose type says that it is another array than the place [to] takes: one of another
 /// length, or of other numbers. That mistake is the author's, even where the checker cannot work out the constant yet.
 export positional fn is_other_array(c: &Checking.Checking, node: u32, to: u32) -> bool {
@@ -5887,10 +5903,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   let inner = ungrouped(&c, node)
   if is_other_array(&c, inner, to.type) { return TellTypes.array(&c, node) }
   if to.kind.is_integer() and is_wrap(&c, inner) {
-    return written(
-      &c,
-      Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, Checking.Want(), false, inner), to, node),
-    )
+    return written(&c, fit_wrap(&c, node, inner, to))
   }
   if Records.is_view(&c, to.type) { return lent(&c, node, to, false) }
   if Payloads.is_optional(&c, to.type) { return kept(&c, node, to.type, false) }
@@ -6182,6 +6195,9 @@ positional fn following(
   }
   var other = if alternative(&c, node, wrap(nth + 2)) != nowhere
       then (rather(&c, node, wrap(nth + 1), own) else never(&c, .deep_expressions, node))
+      // The first alternative tells the next its width. Nobody wrote that width at the use of the result.
+      else if want.type == 0 and to.kind.is_integer() and is_wrap(&c, ungrouped(&c, next))
+      then fit_wrap(&c, next, ungrouped(&c, next), to)
       else strict_fitted(&c, next, to)
   Elses.rejoin(&c, outer)
   other.range = c.range(other)

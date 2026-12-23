@@ -813,6 +813,7 @@ export struct Checking {
   returned: Lists.List(Returned)  /// What its statements have it give.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
+  width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.

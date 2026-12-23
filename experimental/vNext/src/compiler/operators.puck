@@ -11,6 +11,7 @@ import Kinds
 import Pir
 import Quotes
 import Steps
+import TellTypes
 
 const nowhere: u32 = Pir.nowhere
 
@@ -155,7 +156,9 @@ export positional fn said(a: Checking.Found) -> Kinds.Kind { return if a.said ==
 /// Stops the checker if [a] would become wider beside a number that the source has as a [kind], and be another number
 /// there.
 export positional fn meets(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) {
-  if not c.weighs and width(kind) > width(said(a)) and is_cut(&c, a, kind) { c.stop(.type_of_a_wrap, 0) }
+  if not c.weighs and width(kind) > width(said(a)) and is_cut(&c, a, kind) {
+    TellTypes.widen(&c, c.width_node, said(a), kind)
+  }
 }
 
 /// Two numbers of one type.
@@ -199,6 +202,7 @@ export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.
 // Whether something in [a] lost bits or stopped at an end of its type, and would have been another number in the wider
 // type [to]. Nobody wrote the type in which it did, so the place that takes it shows no sign of that.
 export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -> bool {
+  if c.telling { c.width_node = c.draft.known(a.value).width_node }
   if a.is_cut or a.gives != .value { return a.is_cut }
   let code = &c.draft.code
   c.widens.clear()
@@ -208,6 +212,7 @@ export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.
     let at = code.maker(value)
     let step = code.step(at)
     let known = c.draft.known(value)
+    if c.telling and known.width_node != nowhere { c.width_node = known.width_node }
     let one = code.read_at(at, 0)
     let two = code.read_at(at, 1)
     if known.is_cut { return true }
@@ -223,9 +228,12 @@ export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.
       continue
     }
     if step.op == .bits_and {
-      // The low bits are the same in each type.
+      // A nonnegative constant mask discards the extra sign bits. A signed variable may keep them.
       let stops = code.step(code.maker(one)).mode == .saturate or code.step(code.maker(two)).mode == .saturate
-      if not stops and not c.draft.known(one).is_cut and not c.draft.known(two).is_cut { continue }
+      let low = not kind.is_signed()
+          or (code.step(code.maker(one)).op == .constant and c.draft.known(one).range.low >= 0)
+          or (code.step(code.maker(two)).op == .constant and c.draft.known(two).range.low >= 0)
+      if low and not stops and not c.draft.known(one).is_cut and not c.draft.known(two).is_cut { continue }
     }
     if step.op == .branch {
       for nth in 0..u32(4) {
