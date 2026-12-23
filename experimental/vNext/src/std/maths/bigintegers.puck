@@ -825,6 +825,27 @@ property(a: [u64]) {
   write_decimal(a = a, out = stack([u8; 800])[0..count - 1]) == none
 }
 
+// The first and the last digit, and bytes that are none: those beside the digits, a sign, and a digit with its high bit.
+const marks: [u8; 6] = ['0', '9', '/', ':', '-', 0xB0]
+
+// A text of digits with one of these in it is refused if that is no digit, and is else written back the same, but for
+// zeros in front, which [read_decimal] lets pass.
+property(seed: u64, count: u32 in 1..=60, at: u32 in 0..60, mark: u32 in 0..6) {
+  let text = stack([u8; 60])
+  for i in 0..60 { text[i] = '0' + hash(i, seed) % 10 }
+  text[at] = marks[mark]
+  let whole = stack([u64; 4])
+  let is_number = at >= count or mark < 2
+  read_decimal(text = text[0..count], out = whole) == is_number
+  if not is_number { return true }
+  let back = stack([u8; 80])
+  let written = write_decimal(a = whole, out = back) else { return false }
+  var zeros: u32 = 0
+  while zeros + 1 < count and text[zeros] == '0' bound 60 { zeros += 1 }
+  let shown = back[0..written] else { return false }
+  shown == text[zeros..count]
+}
+
 // Words of only ones, of every length around that of a block: each carry runs through all of them, and each word of the
 // quotient is the greatest possible. A result that is written over its own operand is the same as elsewhere.
 property(an: u32 in 1..=34, bn: u32 in 1..=34) {

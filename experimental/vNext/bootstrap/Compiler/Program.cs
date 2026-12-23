@@ -60,8 +60,10 @@ public static class Program {
                                                   Estimate each `workload` block with inlining and with every call kept separate,
                                                   for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
                                                   and print the difference.
-        puckc both [--upper] [<Module>|"<reason>"|other|same]...
-                                                  Run the checker written in Puck beside the one in C# over the compiler's source. --upper runs
+        puckc both [--upper] [<Module>|"<reason>"|other|kept|same|<path>]...
+                                                  Run the checker written in Puck beside the one in C# over the compiler's source, or over the
+                                                  modules under the paths (worlds, src/node). `other` lists the functions with other code but
+                                                  those that spec/kept.txt names, and `kept` lists these. --upper runs
                                                   its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
         puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
                                                   and name those that end in another state than spec/states.txt says. --keep writes it.
@@ -391,7 +393,7 @@ public static class Program {
                     Console.Error.WriteLine($"puckc: there is no checker to run: {e.Message}");
                     return 1;
                 }
-                if (!Both.Ready(at, kept, Console.WriteLine)) return 1;
+                if (!Both.Ready(at, paths, kept, Console.WriteLine)) return 1;
                 var start = MachineTrials.Itself(typeof(Program).Assembly.Location, args);
                 start.CreateNoWindow = false;
                 start.Environment[OnTrial] = trial;

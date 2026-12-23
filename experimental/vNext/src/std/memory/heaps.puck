@@ -25,6 +25,12 @@
 /// A remote free pushes the block onto its original page's shared list. Full pages leave the class ring so allocation
 /// skips them. The owner marks [Page.shared] with [sleeping]. The core whose push replaces that marker makes a second
 /// push to queue the page on [Heap.woken]. Each push is atomic and can retry. Mimalloc queues the first freed block.
+///
+/// The header of each segment and of each large block holds a word made of its own address and the secret of the
+/// system. [resize] and [free] compare it before they write anything, and end the program with a fault that names
+/// `block_that_no_heap_gave` if it is wrong, as for a `stack` array or a block of an arena. This cannot catch every
+/// such address: the header is looked for up to 4 MiB below it, and where no memory is mapped there, reading it is the
+/// fault. Mimalloc calls the word a cookie.
 raw module Heaps
 import Bytes
 import Memory
@@ -101,6 +107,7 @@ struct Segment {
   warm: u64          // Subset of [free] pages that still hold committed memory.
   shift: u32 in 0..bits(u64)  // Log2 page size in bytes, from [shift_of].
   kind: u32 in 0..kinds
+  word: u64          // What [word_of] gives for this header.
 }
 
 // Header page preceding a dedicated large allocation (> [largest] bytes); the block begins at +[Pages.page].
@@ -110,6 +117,7 @@ struct Large {
   heap: ptr
   told: ptr          // Next link on the owning heap's [Heap.returned] stack.
   range: u64         // Total reserved length in bytes, including this header page.
+  word: u64          // What [word_of] gives for this header.
 }
 
 /// A heap manages one core's allocations. Keep it at a fixed address because [source] points back to it.
@@ -218,6 +226,14 @@ fn page_of(at: ptr) -> ptr {
 
 // Returns the [Large] header of the block at [at], which is also the start of its reservation.
 fn range_at(at: ptr) -> ptr { return at - Pages.page }
+
+// The word in the header at [home], which memory that is no header does not hold. Heaps that free each other's blocks are
+// of one system, so they have the same secret.
+fn word_of(of: &Heap, home: ptr) -> u64 { return u64(home) ^ of.source.secret }
+
+// Ends the program with a fault, for which a loop past its bound is the only way. What is reported is the name of this
+// function, so the name says what is wrong.
+fn block_that_no_heap_gave() { while true bound 1 { } }
 
 // Only the owner edits these lists. [Segment] and [Large] start with identical pairs of links, so both use the same
 // operations. [list] points to the head pointer.
@@ -397,6 +413,7 @@ fn new_segment(of: &Heap, kind: u32 in 0..kinds) -> bool {
   s.free = pages_of(kind = kind)
   s.shift = shift_of(kind = kind)
   s.kind = kind
+  s.word = word_of(of = &of, home = home)
   link(list = address(of.roomy[kind]), item = home)
   more(of = address(of), bytes = header)
   return true
@@ -534,6 +551,7 @@ fn give_large(of: &Heap, bytes: u64) -> ptr {
   }
   Large(item).heap = address(of)
   Large(item).range = range
+  Large(item).word = word_of(of = &of, home = item)
   link(list = address(of.large), item = item)
   more(of = address(of), bytes = range)
   return item + Pages.page
@@ -573,7 +591,11 @@ export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   }
   if had == 0 { return of.take(bytes) }
   let is_long = had > largest
-  let size = if is_long then wrap(Large(range_at(at = at)).range - Pages.page) else u64(Page(page_of(at = at)).size)
+  let home = if is_long then range_at(at = at) else segment_of(at = at)
+  if (if is_long then Large(home).word else Segment(home).word) != word_of(of = &of, home = home) {
+    block_that_no_heap_gave()
+  }
+  let size = if is_long then wrap(Large(home).range - Pages.page) else u64(Page(page_of(at = at)).size)
   let fits = bytes <= size and (bytes > largest) == is_long
   if not fits or (bytes <= size / 2 and size != aligned) {
     let same = min(had, bytes)
@@ -596,7 +618,9 @@ export fn free(of: &Heap, at: ptr, had: u64) {
     of.free_large(at)
     return
   }
-  let heap = Segment(segment_of(at = at)).heap
+  let home = segment_of(at = at)
+  if Segment(home).word != word_of(of = &of, home = home) { block_that_no_heap_gave() }
+  let heap = Segment(home).heap
   let page = &Page(page_of(at = at))
   if heap != address(of) {
     // [Page.used] protects the page until the owner collects this block. If we replace [sleeping], collection must
@@ -623,6 +647,7 @@ export fn free(of: &Heap, at: ptr, had: u64) {
 
 fn free_large(of: &Heap, at: ptr) {
   let item = range_at(at = at)
+  if Large(item).word != word_of(of = &of, home = item) { block_that_no_heap_gave() }
   let range = Large(item).range
   let heap = Large(item).heap
   if heap == address(of) {

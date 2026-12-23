@@ -11,11 +11,11 @@ import Views
 /// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`.
 export fn lacks() -> bool {
   let lacking = Cpu.missing_baseline_feature()
-  if lacking == null { return false }
+  if length(lacking) == 0 { return false }
   // Copy byte by byte because Views.copy may use instructions absent on the failing CPU.
   let to = stack([u8; 256])
   let one = spelled(to = to, used = 0, text = "Puck cannot start. This system lacks ")
-  let two = spelled(to = to, used = one, text = Bytes.borrow_c_string(p = lacking))
+  let two = spelled(to = to, used = one, text = lacking)
   let all = spelled(to = to, used = two, text = ".\n")
   let text = to[0..all] else { return true }
   Os.report(text = text)

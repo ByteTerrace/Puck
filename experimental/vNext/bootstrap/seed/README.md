@@ -14,6 +14,8 @@ the upper target make it, in another process and without the build cache. That r
 only on a processor with that target. The bytes must be the same. If they are not,
 it names the first function that differs and leaves both seeds in `out/seed`. It
 says which functions have other code there. Making a seed need not run all of them.
+That process first runs [each instruction on 64 bytes](../Compiler/Products/Halves.cs)
+beside its form on 32, on both halves.
 
 To recover, restore a matching compiler and seed from a known good revision.
 If C# needs a new entry, first build the revision that can produce it,

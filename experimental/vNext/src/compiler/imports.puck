@@ -215,9 +215,17 @@ positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   }
   if it.form == .number { return Known(type = c.plain_of(Pir.vector(kind = kind, lanes = clamp(it.count, 1, 32)))) }
   let low = end(&c, kind, it.low)
-  return Known(
-    type = c.entered(Types.Type(form = .plain, kind = kind, lanes = 1, low = low, high = end(&c, kind, it.high))),
-  )
+  var high = end(&c, kind, it.high)
+  if kind == .u256 {
+    // The end of the type is the end of the numbers of a range here. No other limit from there on has a number.
+    let most = c.limit_of(high)
+    let is_full = most == -1
+    if c.limit_of(low) < 0 or (not is_full and (most < 0 or most == greatest(i256))) {
+      return Known(why = .more_than_128_bits)
+    }
+    if is_full { high = c.limit(greatest(i256)) }
+  }
+  return Known(type = c.entered(Types.Type(form = .plain, kind = kind, lanes = 1, low = low, high = high)))
 }
 
 positional fn kind_of(number: u32) -> Kinds.Kind { return Kinds.Kind(wrap(u8(number))) else .none }

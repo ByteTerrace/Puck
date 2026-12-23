@@ -161,12 +161,12 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   if it.low != nowhere {
     let ends = Bounds.between(
       c.learned.range(&c.draft, it.low).low,
-      sat(c.learned.range(&c.draft, it.high).high - it.less),
+      c.learned.range(&c.draft, it.high).plus(sat(0 - it.less), a.kind).high,
     )
     return made.meet(ends)
   }
   if op == .subtract and (a.gives == .value) != (b.gives == .value) {
-    return made.meet(Bounds.result(op, c.proved(a), c.proved(b)))
+    return made.meet(Bounds.made(op, c.proved(a), a.kind, c.proved(b), b.kind))
   }
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and a.value == b.value { return made.meet(Bounds.between(0, greatest(i256))) }
@@ -287,6 +287,12 @@ positional fn worked(
   }
   let made = exactly(&c, op, a, b)
   let fits = Bounds.fits(op, made, kind, x, y)
+      or (op == .add
+          and kind.bytes() > 16
+          and a.gives == .value
+          and y.is_one()
+          and y.low >= 0
+          and c.learned.has_room(&c.draft, a.value, y.low))
   if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
     let wide = wider(kind.is_signed(), x.join(y).join(all), grows(want, a.kind, b.kind))
@@ -631,7 +637,8 @@ export positional fn limited(
   let from = c.range(low)
   let to = c.range(high)
   let known = low.gives == .number and high.gives == .number
-  if not from.is_empty() and not to.is_empty() and from.high > to.low {
+  let is_past = from.goes_on(value.kind) and low.gives != .number
+  if not from.is_empty() and not to.is_empty() and (from.high > to.low or is_past) {
     if known
         or low.gives != .value
         or high.gives != .value
@@ -639,7 +646,7 @@ export positional fn limited(
       return c.unproved(.limits_in_their_order, value, node)
     }
   }
-  if known and x.within(Bounds.between(from.high, to.low)) { return value }
+  if known and not x.goes_on(value.kind) and x.within(Bounds.between(from.high, to.low)) { return value }
   let range = Bounds.result(.least, Bounds.result(.greatest, x, from), to)
   let a = Operators.held(&c, value)
   let b = Operators.held(&c, low)
@@ -681,7 +688,8 @@ export positional fn extreme(
 positional fn idles(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, limit: Checking.Found) -> bool {
   let range = c.range(a)
   return limit.gives == .number
-      and (if op == .least then range.high <= limit.range.low else range.low >= limit.range.high)
+      and (if op == .least then range.high <= limit.range.low and not range.goes_on(a.kind)
+          else range.low >= limit.range.high)
 }
 
 /// [a] without its sign.
@@ -782,22 +790,30 @@ positional fn unsigned(c: &Checking.Checking, a: Checking.Found, made: Bounds.Ra
 
 // ---- Steps of which nothing has to be proved, each behind all others
 
-positional fn own_step(c: &Checking.Checking, row: Pir.Step, reads: [u32], kind: Kinds.Kind, name: [u8]) -> u32 {
+/// What a step like [row] makes of [reads]: a number of [kind] that goes by [name].
+export positional fn own_step(c: &Checking.Checking, row: Pir.Step, reads: [u32], kind: Kinds.Kind, name: [u8]) -> u32 {
   return c.draft.put(row, reads, Pir.single(kind = kind), Bounds.full(kind), c.name(name))
 }
 
-positional fn cast(c: &Checking.Checking, value: u32, kind: Kinds.Kind) -> u32 {
+/// The lowest bits of [value] as a number of [kind].
+export positional fn cast(c: &Checking.Checking, value: u32, kind: Kinds.Kind) -> u32 {
   return own_step(&c, Pir.Step(op = .wrap), [value], kind, "convert")
 }
 
-positional fn term(c: &Checking.Checking, op: Pir.Op, value: u32, kind: Kinds.Kind, by: i256) -> u32 {
+/// What [op] makes of [value], which is of [kind], and the number [by].
+export positional fn term(c: &Checking.Checking, op: Pir.Op, value: u32, kind: Kinds.Kind, by: i256) -> u32 {
   let number = c.draft.constant(kind, by, c.labels.c)
   let mode: Pir.Mode = if op == .add or op == .subtract then .wrap else .proved
   return own_step(&c, Pir.Step(op = op, mode = mode), [value, number], kind, "term")
 }
 
-// [value], which was made of [a] and lies in [range].
-positional fn as_made(c: &Checking.Checking, value: u32, a: Checking.Found, range: Bounds.Range) -> Checking.Found {
+/// [value], which was made of [a] and lies in [range].
+export positional fn as_made(
+  c: &Checking.Checking,
+  value: u32,
+  a: Checking.Found,
+  range: Bounds.Range,
+) -> Checking.Found {
   if let known = &c.draft.about.items[value] { known.range = range }
   var found = c.value(value, c.plain(a.kind), c.draft.here())
   found.fresh = true

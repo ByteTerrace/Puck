@@ -78,7 +78,9 @@ export positional fn view(
 /// Whether [a] and [more] is at most [b].
 export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
   if sat(c.proved(a).high + more) <= c.proved(b).low { return true }
-  if b.gives != .value { return false }
+  if b.gives != .value {
+    return a.gives == .value and Sums.is_at_most(&c.learned, &c.draft, a.value, sat(c.proved(b).low - more))
+  }
   if a.gives == .number {
     let (of, plus) = Learned.term(&c.draft, b.value)
     let least = sat(a.range.low + more)

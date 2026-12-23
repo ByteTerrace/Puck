@@ -37,6 +37,12 @@ sealed class UpperSeed : IDisposable {
 
     /// <summary>What the other process does: it reads with the code that it was started with, and leaves the seed that it makes in <paramref name="made"/>.</summary>
     public static int Make(string tree, string made) {
+        // Its instructions on 64 bytes run nowhere else yet. The last name is the one at fault if this process ends here.
+        if (Halves.Wrong(name => Console.Write($"{name} ")) is { } wrong) {
+            Console.WriteLine(wrong);
+            return 1;
+        }
+        Console.WriteLine();
         var (seed, _) = Front.Grow(tree, null, false);
         File.WriteAllLines(FunctionsOf(made), seed.Functions);
         File.WriteAllBytes(made, seed.Code);

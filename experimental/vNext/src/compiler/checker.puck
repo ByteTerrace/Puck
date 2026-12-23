@@ -500,17 +500,6 @@ positional fn head(c: &Checking.Checking, at: u32) {
   c.chosen = nowhere
 }
 
-// How the parameter [node] of the type [said] is handed over: a struct that holds arrays is read where it lies.
-positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
-  let row = c.row(said.type)
-  if row.traits & .in_place == .none or not c.goes_on() { return said }
-  if row.is.form != .record or row.traits & .holds_view != .none or row.is.marks & .asks != .none {
-    c.stop(.functions_that_take_what_stays_in_memory, node)
-    return said
-  }
-  return Records.said(&c, c.entered(Types.Type(form = .reference, marks = .one, of = said.type)))
-}
-
 // Works out what the foreign function [at] takes and gives.
 positional fn foreign_head(c: &Checking.Checking, at: u32) {
   var own = c.foreigns.get(at) else { return }
@@ -531,6 +520,17 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
   own.params.count = sat(c.params.count - own.params.at)
   let _ = c.foreigns.set(index = at, item = own)
   let _ = c.is_done(own.name, true)
+}
+
+// How the parameter [node] of the type [said] is handed over: a struct that holds arrays is read where it lies.
+positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
+  let row = c.row(said.type)
+  if row.traits & .in_place == .none or not c.goes_on() { return said }
+  if row.is.form != .record or row.traits & .holds_view != .none or row.is.marks & .asks != .none {
+    c.stop(.functions_that_take_what_stays_in_memory, node)
+    return said
+  }
+  return Records.said(&c, c.entered(Types.Type(form = .reference, marks = .one, of = said.type)))
 }
 
 // Works out what the function [at] takes and gives.

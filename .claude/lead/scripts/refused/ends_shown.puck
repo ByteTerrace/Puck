@@ -1,0 +1,28 @@
+module Wide
+export positional fn some(x: u256) -> u256 in 1.. { return max(x, 1) }
+export positional fn take(x: u256 in 9..) -> u256 { return x }
+export positional fn small(x: u256 in 0..100) -> u256 in 0..100 { return x }
+export struct Long { it: u256 in 1.. = 1 }
+// +++
+module T
+import Wide
+// ---
+export positional fn a(y: u256) -> i256 { return Wide.some(y) }
+
+export positional fn b(y: u256) -> u256 { return Wide.some(y) }
+
+export positional fn c(y: u256) -> u256 { return Wide.take(y) }
+
+export positional fn d(y: u256) -> u256 { if y > 8 { return Wide.take(y) } return 0 }
+
+export positional fn e(y: u256) -> i256 { return Wide.small(5) }
+
+export positional fn f(y: Wide.Long) -> i256 { return y.it }
+
+export positional fn g(y: Wide.Long) -> i256 { return y.it - 1 }
+
+export positional fn h(y: Wide.Long) -> u256 { return 100 / y.it }
+
+export positional fn i(y: u256) -> i256 { return 7 / (Wide.some(y) - 1) }
+
+export positional fn j(y: u256) -> u8 { return Wide.some(y) }

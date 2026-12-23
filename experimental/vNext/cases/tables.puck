@@ -3,270 +3,106 @@
 /// other. A test runs both where the processor can.
 module Tables
 
-positional fn one(to: &[T], x: [T], y: [T], z: [T], t: u32, f: fn(a: T, b: T, c: T) -> T) where T in any {
+// Puts what the function with the number [number] gives into [to]. Bit `4a + 2b + c` of the number is what it gives for
+// the bits `a`, `b` and `c`. The compiler numbers the inputs of a table as the code first names them: `a`, then `b`,
+// then `c` in each part. The number is a block, since each block gets a copy of this function in which it is a constant.
+positional fn one(
+  to: &[TxN],
+  x: [TxN],
+  y: [TxN],
+  z: [TxN],
+  number: fn() -> u32 in 0..256,
+) where T in u32, u64, N in 1..=4 {
+  let t = number()
+  let a = x[t] else { return }
+  let b = y[t] else { return }
+  let c = z[t] else { return }
+  let nothing = TxN(0)
+  to[t] = (if (t >> 7) & 1 == 1 then a & b & c else nothing)
+      | (if (t >> 6) & 1 == 1 then a & b & ~c else nothing)
+      | (if (t >> 5) & 1 == 1 then a & ~b & c else nothing)
+      | (if (t >> 4) & 1 == 1 then a & ~b & ~c else nothing)
+      | (if (t >> 3) & 1 == 1 then ~a & b & c else nothing)
+      | (if (t >> 2) & 1 == 1 then ~a & b & ~c else nothing)
+      | (if (t >> 1) & 1 == 1 then ~a & ~b & c else nothing)
+      | (if t & 1 == 1 then ~a & ~b & ~c else nothing) else { return }
+}
+
+positional fn sixteen(
+  to: &[TxN],
+  x: [TxN],
+  y: [TxN],
+  z: [TxN],
+  from: fn() -> u32 in 0..=240,
+) where T in u32, u64, N in 1..=4 {
+  one(&to, x, y, z, () { from() + 0 })
+  one(&to, x, y, z, () { from() + 1 })
+  one(&to, x, y, z, () { from() + 2 })
+  one(&to, x, y, z, () { from() + 3 })
+  one(&to, x, y, z, () { from() + 4 })
+  one(&to, x, y, z, () { from() + 5 })
+  one(&to, x, y, z, () { from() + 6 })
+  one(&to, x, y, z, () { from() + 7 })
+  one(&to, x, y, z, () { from() + 8 })
+  one(&to, x, y, z, () { from() + 9 })
+  one(&to, x, y, z, () { from() + 10 })
+  one(&to, x, y, z, () { from() + 11 })
+  one(&to, x, y, z, () { from() + 12 })
+  one(&to, x, y, z, () { from() + 13 })
+  one(&to, x, y, z, () { from() + 14 })
+  one(&to, x, y, z, () { from() + 15 })
+}
+
+// Puts what each function gives into [to]. Each has inputs of its own, so that no two share a value.
+positional fn all_of(to: &[TxN], x: [TxN], y: [TxN], z: [TxN]) where T in u32, u64, N in 1..=4 {
+  sixteen(&to, x, y, z, () { 0 })
+  sixteen(&to, x, y, z, () { 16 })
+  sixteen(&to, x, y, z, () { 32 })
+  sixteen(&to, x, y, z, () { 48 })
+  sixteen(&to, x, y, z, () { 64 })
+  sixteen(&to, x, y, z, () { 80 })
+  sixteen(&to, x, y, z, () { 96 })
+  sixteen(&to, x, y, z, () { 112 })
+  sixteen(&to, x, y, z, () { 128 })
+  sixteen(&to, x, y, z, () { 144 })
+  sixteen(&to, x, y, z, () { 160 })
+  sixteen(&to, x, y, z, () { 176 })
+  sixteen(&to, x, y, z, () { 192 })
+  sixteen(&to, x, y, z, () { 208 })
+  sixteen(&to, x, y, z, () { 224 })
+  sixteen(&to, x, y, z, () { 240 })
+}
+
+// These come out of the parts above as several operations, so they stand here as someone would write them. With them
+// every function that needs all three inputs is one `vpternlog` somewhere, and many of the others are.
+const by_hand: [u32 in 0..256] = [0x36, 0x37, 0x39, 0x3B, 0x3D, 0x3E, 0xC6, 0xC7, 0xC9, 0xCB, 0xD2, 0xD3, 0xE1, 0xE3]
+
+positional fn written(
+  to: &[TxN],
+  x: [TxN],
+  y: [TxN],
+  z: [TxN],
+  t: u32,
+  f: fn(a: TxN, b: TxN, c: TxN) -> TxN,
+) where T in u32, u64, N in 1..=4 {
   to[t] = f(a = x[t], b = y[t], c = z[t]) else { return }
 }
 
-// Puts what each function gives into [to]. Bit `4a + 2b + c` of its number is what it gives for the bits `a`, `b` and
-// `c`. Each has inputs of its own, so that no two share a value. The compiler numbers the inputs of a table as the code
-// first names them. So all name `a`, then `b`, then `c`, else many tables would never be made.
-positional fn all_of(to: &[TxN], x: [TxN], y: [TxN], z: [TxN]) where T in u32, u64, N in 1..=4 {
-  one(&to, x, y, z, 0x00, (a, b, c) { a ^ a })
-  one(&to, x, y, z, 0x01, (a, b, c) { ~(a | b | c) })
-  one(&to, x, y, z, 0x02, (a, b, c) { ~(a | b) & c })
-  one(&to, x, y, z, 0x03, (a, b, c) { ~(a | b) })
-  one(&to, x, y, z, 0x04, (a, b, c) { ~(a | ~b | c) })
-  one(&to, x, y, z, 0x05, (a, b, c) { ~(a | c) })
-  one(&to, x, y, z, 0x06, (a, b, c) { a ^ (a | (b ^ c)) })
-  one(&to, x, y, z, 0x07, (a, b, c) { ~(a | (b & c)) })
-  one(&to, x, y, z, 0x08, (a, b, c) { a ^ (a | (b & c)) })
-  one(&to, x, y, z, 0x09, (a, b, c) { ~(a | (b ^ c)) })
-  one(&to, x, y, z, 0x0A, (a, b, c) { a ^ (a | c) })
-  one(&to, x, y, z, 0x0B, (a, b, c) { ~(a | (b & ~c)) })
-  one(&to, x, y, z, 0x0C, (a, b, c) { a ^ (a | b) })
-  one(&to, x, y, z, 0x0D, (a, b, c) { ~(a | (b ^ (b | c))) })
-  one(&to, x, y, z, 0x0E, (a, b, c) { a ^ (a | b | c) })
-  one(&to, x, y, z, 0x0F, (a, b, c) { ~a })
-  one(&to, x, y, z, 0x10, (a, b, c) { a & ~(b | c) })
-  one(&to, x, y, z, 0x11, (a, b, c) { ~(b | c) })
-  one(&to, x, y, z, 0x12, (a, b, c) { (a | b) ^ (b | c) })
-  one(&to, x, y, z, 0x13, (a, b, c) { ~((a | b) & (b | c)) })
-  one(&to, x, y, z, 0x14, (a, b, c) { (a ^ b) & ~c })
-  one(&to, x, y, z, 0x15, (a, b, c) { ~((a & b) | c) })
-  one(&to, x, y, z, 0x16, (a, b, c) { a ^ ((a & b) | (b ^ c)) })
-  one(&to, x, y, z, 0x17, (a, b, c) { ~(a ^ ((a ^ b) & (a ^ c))) })
-  one(&to, x, y, z, 0x18, (a, b, c) { (a ^ b) & (a ^ c) })
-  one(&to, x, y, z, 0x19, (a, b, c) { ~((a & b) | (b ^ c)) })
-  one(&to, x, y, z, 0x1A, (a, b, c) { a ^ ((a & b) | c) })
-  one(&to, x, y, z, 0x1B, (a, b, c) { ~(((a ^ b) & c) ^ b) })
-  one(&to, x, y, z, 0x1C, (a, b, c) { a ^ (b | (a & c)) })
-  one(&to, x, y, z, 0x1D, (a, b, c) { a ^ (b | ~(a ^ c)) })
-  one(&to, x, y, z, 0x1E, (a, b, c) { a ^ (b | c) })
-  one(&to, x, y, z, 0x1F, (a, b, c) { ~(a & (b | c)) })
-  one(&to, x, y, z, 0x20, (a, b, c) { a & (b ^ (b | c)) })
-  one(&to, x, y, z, 0x21, (a, b, c) { ~((a ^ (b | c)) | b) })
-  one(&to, x, y, z, 0x22, (a, b, c) { b ^ (b | c) })
-  one(&to, x, y, z, 0x23, (a, b, c) { (~a | b | c) ^ b })
-  one(&to, x, y, z, 0x24, (a, b, c) { (a ^ b) & (b ^ c) })
-  one(&to, x, y, z, 0x25, (a, b, c) { ~((a & b) | (a ^ c)) })
-  one(&to, x, y, z, 0x26, (a, b, c) { ((a & b) | c) ^ b })
-  one(&to, x, y, z, 0x27, (a, b, c) { ~(a ^ ((a ^ b) & c)) })
-  one(&to, x, y, z, 0x28, (a, b, c) { (a ^ b) & c })
-  one(&to, x, y, z, 0x29, (a, b, c) { ~(a ^ b ^ (c | (a & b))) })
-  one(&to, x, y, z, 0x2A, (a, b, c) { ~(a & b) & c })
-  one(&to, x, y, z, 0x2B, (a, b, c) { ~(a ^ ((a ^ b) & (b ^ c))) })
-  one(&to, x, y, z, 0x2C, (a, b, c) { (a ^ b) & (b | c) })
-  one(&to, x, y, z, 0x2D, (a, b, c) { a ^ (b | ~c) })
-  one(&to, x, y, z, 0x2E, (a, b, c) { a ^ (b | (a ^ c)) })
-  one(&to, x, y, z, 0x2F, (a, b, c) { ~(a & (b | ~c)) })
-  one(&to, x, y, z, 0x30, (a, b, c) { a & ~b })
-  one(&to, x, y, z, 0x31, (a, b, c) { (a | b | ~c) ^ b })
-  one(&to, x, y, z, 0x32, (a, b, c) { (a | b | c) ^ b })
-  one(&to, x, y, z, 0x33, (a, b, c) { ~b })
-  one(&to, x, y, z, 0x34, (a, b, c) { (a | (b & c)) ^ b })
-  one(&to, x, y, z, 0x35, (a, b, c) { ~((a & (b ^ c)) ^ c) })
-  one(&to, x, y, z, 0x36, (a, b, c) { (a & ~b) | (~a & (b ^ c)) })
-  one(&to, x, y, z, 0x37, (a, b, c) { ~((a & b) | (b & c)) })
-  one(&to, x, y, z, 0x38, (a, b, c) { a ^ (b & (a | c)) })
-  one(&to, x, y, z, 0x39, (a, b, c) { ~(a ^ b ^ (a | c)) })
-  one(&to, x, y, z, 0x3A, (a, b, c) { (a & b) ^ (a | c) })
-  one(&to, x, y, z, 0x3B, (a, b, c) { ~((a | (b ^ c)) & b) })
-  one(&to, x, y, z, 0x3C, (a, b, c) { a ^ b })
-  one(&to, x, y, z, 0x3D, (a, b, c) { a ^ (b | ~(a | c)) })
-  one(&to, x, y, z, 0x3E, (a, b, c) { a ^ (b | (a ^ (a | c))) })
-  one(&to, x, y, z, 0x3F, (a, b, c) { ~(a & b) })
-  one(&to, x, y, z, 0x40, (a, b, c) { a & b & ~c })
-  one(&to, x, y, z, 0x41, (a, b, c) { ~((a ^ b) | c) })
-  one(&to, x, y, z, 0x42, (a, b, c) { (a | b) ^ (c | (a ^ b)) })
-  one(&to, x, y, z, 0x43, (a, b, c) { ~((a ^ b) | (a & c)) })
-  one(&to, x, y, z, 0x44, (a, b, c) { b & ~c })
-  one(&to, x, y, z, 0x45, (a, b, c) { ~((a & ~b) | c) })
-  one(&to, x, y, z, 0x46, (a, b, c) { (~a | b) & (b ^ c) })
-  one(&to, x, y, z, 0x47, (a, b, c) { ~(a ^ (b & (a ^ c))) })
-  one(&to, x, y, z, 0x48, (a, b, c) { (a & b) ^ (b & c) })
-  one(&to, x, y, z, 0x49, (a, b, c) { (a & (b & ~c)) | (~a & ~(b ^ c)) })
-  one(&to, x, y, z, 0x4A, (a, b, c) { (a & (b | c)) ^ c })
-  one(&to, x, y, z, 0x4B, (a, b, c) { a ^ (~b | c) })
-  one(&to, x, y, z, 0x4C, (a, b, c) { (a & b & c) ^ b })
-  one(&to, x, y, z, 0x4D, (a, b, c) { ~(a ^ ((b ^ c) & (a ^ c))) })
-  one(&to, x, y, z, 0x4E, (a, b, c) { a ^ ((a ^ b) | c) })
-  one(&to, x, y, z, 0x4F, (a, b, c) { ~(a & (~b | c)) })
-  one(&to, x, y, z, 0x50, (a, b, c) { a & ~c })
-  one(&to, x, y, z, 0x51, (a, b, c) { ~((a ^ (a | b)) | c) })
-  one(&to, x, y, z, 0x52, (a, b, c) { (a | (b & c)) ^ c })
-  one(&to, x, y, z, 0x53, (a, b, c) { ~((a & (b ^ c)) ^ b) })
-  one(&to, x, y, z, 0x54, (a, b, c) { (a | b) & ~c })
-  one(&to, x, y, z, 0x55, (a, b, c) { ~c })
-  one(&to, x, y, z, 0x56, (a, b, c) { (a | b) ^ c })
-  one(&to, x, y, z, 0x57, (a, b, c) { ~((a | b) & c) })
-  one(&to, x, y, z, 0x58, (a, b, c) { a ^ ((a | b) & c) })
-  one(&to, x, y, z, 0x59, (a, b, c) { (a | ~b) ^ c })
-  one(&to, x, y, z, 0x5A, (a, b, c) { a ^ c })
-  one(&to, x, y, z, 0x5B, (a, b, c) { a ^ (~(a | b) | c) })
-  one(&to, x, y, z, 0x5C, (a, b, c) { (a | b) ^ (a & c) })
-  one(&to, x, y, z, 0x5D, (a, b, c) { ~((a | ~b) & c) })
-  one(&to, x, y, z, 0x5E, (a, b, c) { a ^ ((a ^ (a | b)) | c) })
-  one(&to, x, y, z, 0x5F, (a, b, c) { ~(a & c) })
-  one(&to, x, y, z, 0x60, (a, b, c) { a & (b ^ c) })
-  one(&to, x, y, z, 0x61, (a, b, c) { ~((a | (b & c)) ^ b ^ c) })
-  one(&to, x, y, z, 0x62, (a, b, c) { (a | ~b) & (b ^ c) })
-  one(&to, x, y, z, 0x63, (a, b, c) { ~(a ^ b ^ (a & c)) })
-  one(&to, x, y, z, 0x64, (a, b, c) { (a | b) & (b ^ c) })
-  one(&to, x, y, z, 0x65, (a, b, c) { (~a | b) ^ c })
-  one(&to, x, y, z, 0x66, (a, b, c) { b ^ c })
-  one(&to, x, y, z, 0x67, (a, b, c) { ~(a | b) | (b ^ c) })
-  one(&to, x, y, z, 0x68, (a, b, c) { (a & b) ^ (c & (a | b)) })
-  one(&to, x, y, z, 0x69, (a, b, c) { ~(a ^ b ^ c) })
-  one(&to, x, y, z, 0x6A, (a, b, c) { (a & b) ^ c })
-  one(&to, x, y, z, 0x6B, (a, b, c) { ~(a ^ b ^ (c & (a | b))) })
-  one(&to, x, y, z, 0x6C, (a, b, c) { (a & (b ^ c)) | (~a & b) })
-  one(&to, x, y, z, 0x6D, (a, b, c) { ~(a ^ ((b ^ c) & (a | c))) })
-  one(&to, x, y, z, 0x6E, (a, b, c) { (a ^ (a | b)) | (b ^ c) })
-  one(&to, x, y, z, 0x6F, (a, b, c) { ~a | (b ^ c) })
-  one(&to, x, y, z, 0x70, (a, b, c) { a & ~(b & c) })
-  one(&to, x, y, z, 0x71, (a, b, c) { ~(a ^ ((a ^ b) | (a ^ c))) })
-  one(&to, x, y, z, 0x72, (a, b, c) { ((a ^ b) | c) ^ b })
-  one(&to, x, y, z, 0x73, (a, b, c) { ~(((a ^ b) | c) & b) })
-  one(&to, x, y, z, 0x74, (a, b, c) { (a | b) ^ (b & c) })
-  one(&to, x, y, z, 0x75, (a, b, c) { ~((~a | b) & c) })
-  one(&to, x, y, z, 0x76, (a, b, c) { (a & ~b) | (b ^ c) })
-  one(&to, x, y, z, 0x77, (a, b, c) { ~(b & c) })
-  one(&to, x, y, z, 0x78, (a, b, c) { a ^ (b & c) })
-  one(&to, x, y, z, 0x79, (a, b, c) { ~((a & (b | c)) ^ b ^ c) })
-  one(&to, x, y, z, 0x7A, (a, b, c) { a ^ ((b | ~a) & c) })
-  one(&to, x, y, z, 0x7B, (a, b, c) { ~((a ^ b ^ c) & b) })
-  one(&to, x, y, z, 0x7C, (a, b, c) { a ^ (b & (c | ~a)) })
-  one(&to, x, y, z, 0x7D, (a, b, c) { (a ^ b) | ~c })
-  one(&to, x, y, z, 0x7E, (a, b, c) { (a ^ b) | (a ^ c) })
-  one(&to, x, y, z, 0x7F, (a, b, c) { ~(a & b & c) })
-  one(&to, x, y, z, 0x80, (a, b, c) { a & b & c })
-  one(&to, x, y, z, 0x81, (a, b, c) { ~((a ^ b) | (a ^ c)) })
-  one(&to, x, y, z, 0x82, (a, b, c) { ~(a ^ b) & c })
-  one(&to, x, y, z, 0x83, (a, b, c) { ~(a ^ (b & (c | ~a))) })
-  one(&to, x, y, z, 0x84, (a, b, c) { (a ^ b ^ c) & b })
-  one(&to, x, y, z, 0x85, (a, b, c) { ~(a ^ ((b | ~a) & c)) })
-  one(&to, x, y, z, 0x86, (a, b, c) { (a & (b | c)) ^ b ^ c })
-  one(&to, x, y, z, 0x87, (a, b, c) { ~(a ^ (b & c)) })
-  one(&to, x, y, z, 0x88, (a, b, c) { b & c })
-  one(&to, x, y, z, 0x89, (a, b, c) { ~((a & ~b) | (b ^ c)) })
-  one(&to, x, y, z, 0x8A, (a, b, c) { (~a | b) & c })
-  one(&to, x, y, z, 0x8B, (a, b, c) { ~((a | b) ^ (b & c)) })
-  one(&to, x, y, z, 0x8C, (a, b, c) { ((a ^ b) | c) & b })
-  one(&to, x, y, z, 0x8D, (a, b, c) { ~(((a ^ b) | c) ^ b) })
-  one(&to, x, y, z, 0x8E, (a, b, c) { a ^ ((a ^ b) | (a ^ c)) })
-  one(&to, x, y, z, 0x8F, (a, b, c) { ~a | (b & c) })
-  one(&to, x, y, z, 0x90, (a, b, c) { a & ~(b ^ c) })
-  one(&to, x, y, z, 0x91, (a, b, c) { ~((a ^ (a | b)) | (b ^ c)) })
-  one(&to, x, y, z, 0x92, (a, b, c) { a ^ ((b ^ c) & (a | c)) })
-  one(&to, x, y, z, 0x93, (a, b, c) { a ^ b ^ (c | ~a) })
-  one(&to, x, y, z, 0x94, (a, b, c) { a ^ b ^ (c & (a | b)) })
-  one(&to, x, y, z, 0x95, (a, b, c) { ~((a & b) ^ c) })
-  one(&to, x, y, z, 0x96, (a, b, c) { a ^ b ^ c })
-  one(&to, x, y, z, 0x97, (a, b, c) { ~((a & b) ^ (c & (a | b))) })
-  one(&to, x, y, z, 0x98, (a, b, c) { (a | b) & ~(b ^ c) })
-  one(&to, x, y, z, 0x99, (a, b, c) { ~(b ^ c) })
-  one(&to, x, y, z, 0x9A, (a, b, c) { a ^ (a & b) ^ c })
-  one(&to, x, y, z, 0x9B, (a, b, c) { ~((a | b) & (b ^ c)) })
-  one(&to, x, y, z, 0x9C, (a, b, c) { a ^ b ^ (a & c) })
-  one(&to, x, y, z, 0x9D, (a, b, c) { ~((a | ~b) & (b ^ c)) })
-  one(&to, x, y, z, 0x9E, (a, b, c) { (a | (b & c)) ^ b ^ c })
-  one(&to, x, y, z, 0x9F, (a, b, c) { ~(a & (b ^ c)) })
-  one(&to, x, y, z, 0xA0, (a, b, c) { a & c })
-  one(&to, x, y, z, 0xA1, (a, b, c) { ~(a ^ ((a ^ (a | b)) | c)) })
-  one(&to, x, y, z, 0xA2, (a, b, c) { (a | ~b) & c })
-  one(&to, x, y, z, 0xA3, (a, b, c) { ~((a | b) ^ (a & c)) })
-  one(&to, x, y, z, 0xA4, (a, b, c) { a ^ ((a | b) & ~c) })
-  one(&to, x, y, z, 0xA5, (a, b, c) { ~(a ^ c) })
-  one(&to, x, y, z, 0xA6, (a, b, c) { a ^ (a | b) ^ c })
-  one(&to, x, y, z, 0xA7, (a, b, c) { ~(a ^ ((a | b) & c)) })
-  one(&to, x, y, z, 0xA8, (a, b, c) { (a | b) & c })
-  one(&to, x, y, z, 0xA9, (a, b, c) { ~((a | b) ^ c) })
-  one(&to, x, y, z, 0xAA, (a, b, c) { c })
-  one(&to, x, y, z, 0xAB, (a, b, c) { ~(a | b) | c })
-  one(&to, x, y, z, 0xAC, (a, b, c) { (a & (b ^ c)) ^ b })
-  one(&to, x, y, z, 0xAD, (a, b, c) { ~((a | (b & c)) ^ c) })
-  one(&to, x, y, z, 0xAE, (a, b, c) { (a ^ (a | b)) | c })
-  one(&to, x, y, z, 0xAF, (a, b, c) { ~a | c })
-  one(&to, x, y, z, 0xB0, (a, b, c) { a & (~b | c) })
-  one(&to, x, y, z, 0xB1, (a, b, c) { ~(a ^ ((a ^ b) | c)) })
-  one(&to, x, y, z, 0xB2, (a, b, c) { a ^ ((b ^ c) & (a ^ c)) })
-  one(&to, x, y, z, 0xB3, (a, b, c) { ~((a & b & c) ^ b) })
-  one(&to, x, y, z, 0xB4, (a, b, c) { a ^ (b & ~c) })
-  one(&to, x, y, z, 0xB5, (a, b, c) { ~((a & (b | c)) ^ c) })
-  one(&to, x, y, z, 0xB6, (a, b, c) { (a & (~b | c)) | (~a & (b ^ c)) })
-  one(&to, x, y, z, 0xB7, (a, b, c) { ~((a & b) ^ (b & c)) })
-  one(&to, x, y, z, 0xB8, (a, b, c) { a ^ (b & (a ^ c)) })
-  one(&to, x, y, z, 0xB9, (a, b, c) { ~((~a | b) & (b ^ c)) })
-  one(&to, x, y, z, 0xBA, (a, b, c) { (a & ~b) | c })
-  one(&to, x, y, z, 0xBB, (a, b, c) { ~b | c })
-  one(&to, x, y, z, 0xBC, (a, b, c) { (a ^ b) | (a & c) })
-  one(&to, x, y, z, 0xBD, (a, b, c) { (a ^ b) | ~(a ^ c) })
-  one(&to, x, y, z, 0xBE, (a, b, c) { (a ^ b) | c })
-  one(&to, x, y, z, 0xBF, (a, b, c) { ~(a & b) | c })
-  one(&to, x, y, z, 0xC0, (a, b, c) { a & b })
-  one(&to, x, y, z, 0xC1, (a, b, c) { ~(a ^ (b | (a ^ (a | c)))) })
-  one(&to, x, y, z, 0xC2, (a, b, c) { a ^ b ^ (a | b | c) })
-  one(&to, x, y, z, 0xC3, (a, b, c) { ~(a ^ b) })
-  one(&to, x, y, z, 0xC4, (a, b, c) { (a | (b ^ c)) & b })
-  one(&to, x, y, z, 0xC5, (a, b, c) { ~((a & b) ^ (a | c)) })
-  one(&to, x, y, z, 0xC6, (a, b, c) { a ^ b ^ (a | c) })
-  one(&to, x, y, z, 0xC7, (a, b, c) { ~(a ^ (b & (a | c))) })
-  one(&to, x, y, z, 0xC8, (a, b, c) { (a & b) | (b & c) })
-  one(&to, x, y, z, 0xC9, (a, b, c) { a ^ b ^ (a | ~c) })
-  one(&to, x, y, z, 0xCA, (a, b, c) { (a & (b ^ c)) ^ c })
-  one(&to, x, y, z, 0xCB, (a, b, c) { ~((a | (b & c)) ^ b) })
-  one(&to, x, y, z, 0xCC, (a, b, c) { b })
-  one(&to, x, y, z, 0xCD, (a, b, c) { ~((a | b | c) ^ b) })
-  one(&to, x, y, z, 0xCE, (a, b, c) { (~a | b) & (b | c) })
-  one(&to, x, y, z, 0xCF, (a, b, c) { ~a | b })
-  one(&to, x, y, z, 0xD0, (a, b, c) { a & (b | ~c) })
-  one(&to, x, y, z, 0xD1, (a, b, c) { ~(a ^ (b | (a ^ c))) })
-  one(&to, x, y, z, 0xD2, (a, b, c) { a ^ b ^ (b | c) })
-  one(&to, x, y, z, 0xD3, (a, b, c) { ~((a ^ b) & (b | c)) })
-  one(&to, x, y, z, 0xD4, (a, b, c) { a ^ ((a ^ b) & (b ^ c)) })
-  one(&to, x, y, z, 0xD5, (a, b, c) { (a & b) | ~c })
-  one(&to, x, y, z, 0xD6, (a, b, c) { a ^ b ^ (c | (a & b)) })
-  one(&to, x, y, z, 0xD7, (a, b, c) { ~((a ^ b) & c) })
-  one(&to, x, y, z, 0xD8, (a, b, c) { a ^ ((a ^ b) & c) })
-  one(&to, x, y, z, 0xD9, (a, b, c) { ~(((a & b) | c) ^ b) })
-  one(&to, x, y, z, 0xDA, (a, b, c) { (a & b) | (a ^ c) })
-  one(&to, x, y, z, 0xDB, (a, b, c) { ~((a ^ b) & (b ^ c)) })
-  one(&to, x, y, z, 0xDC, (a, b, c) { a ^ b ^ (a & (b | c)) })
-  one(&to, x, y, z, 0xDD, (a, b, c) { b | ~c })
-  one(&to, x, y, z, 0xDE, (a, b, c) { (a ^ (b | c)) | b })
-  one(&to, x, y, z, 0xDF, (a, b, c) { ~(a & (b ^ (b | c))) })
-  one(&to, x, y, z, 0xE0, (a, b, c) { a & (b | c) })
-  one(&to, x, y, z, 0xE1, (a, b, c) { ~(a ^ (b | c)) })
-  one(&to, x, y, z, 0xE2, (a, b, c) { a ^ b ^ (b | (a ^ c)) })
-  one(&to, x, y, z, 0xE3, (a, b, c) { ~(a ^ (b | (a & c))) })
-  one(&to, x, y, z, 0xE4, (a, b, c) { ((a ^ b) & c) ^ b })
-  one(&to, x, y, z, 0xE5, (a, b, c) { ~(a ^ ((a & b) | c)) })
-  one(&to, x, y, z, 0xE6, (a, b, c) { (a & b) | (b ^ c) })
-  one(&to, x, y, z, 0xE7, (a, b, c) { ~((a ^ b) & (a ^ c)) })
-  one(&to, x, y, z, 0xE8, (a, b, c) { a ^ ((a ^ b) & (a ^ c)) })
-  one(&to, x, y, z, 0xE9, (a, b, c) { ~(a ^ ((a & b) | (b ^ c))) })
-  one(&to, x, y, z, 0xEA, (a, b, c) { (a & b) | c })
-  one(&to, x, y, z, 0xEB, (a, b, c) { ~(a ^ b) | c })
-  one(&to, x, y, z, 0xEC, (a, b, c) { (a | b) & (b | c) })
-  one(&to, x, y, z, 0xED, (a, b, c) { ~((a | b) ^ (b | c)) })
-  one(&to, x, y, z, 0xEE, (a, b, c) { b | c })
-  one(&to, x, y, z, 0xEF, (a, b, c) { ~a | b | c })
-  one(&to, x, y, z, 0xF0, (a, b, c) { a })
-  one(&to, x, y, z, 0xF1, (a, b, c) { a | ~(b | c) })
-  one(&to, x, y, z, 0xF2, (a, b, c) { a | (b ^ (b | c)) })
-  one(&to, x, y, z, 0xF3, (a, b, c) { a | ~b })
-  one(&to, x, y, z, 0xF4, (a, b, c) { a | (b & ~c) })
-  one(&to, x, y, z, 0xF5, (a, b, c) { a | ~c })
-  one(&to, x, y, z, 0xF6, (a, b, c) { a | (b ^ c) })
-  one(&to, x, y, z, 0xF7, (a, b, c) { a | ~(b & c) })
-  one(&to, x, y, z, 0xF8, (a, b, c) { a | (b & c) })
-  one(&to, x, y, z, 0xF9, (a, b, c) { a | ~(b ^ c) })
-  one(&to, x, y, z, 0xFA, (a, b, c) { a | c })
-  one(&to, x, y, z, 0xFB, (a, b, c) { a | ~b | c })
-  one(&to, x, y, z, 0xFC, (a, b, c) { a | b })
-  one(&to, x, y, z, 0xFD, (a, b, c) { a | b | ~c })
-  one(&to, x, y, z, 0xFE, (a, b, c) { a | b | c })
-  one(&to, x, y, z, 0xFF, (a, b, c) { ~(a ^ a) })
+positional fn all_written(to: &[TxN], x: [TxN], y: [TxN], z: [TxN]) where T in u32, u64, N in 1..=4 {
+  written(&to, x, y, z, 0x36, (a, b, c) { (a & ~b) | (~a & (b ^ c)) })
+  written(&to, x, y, z, 0x37, (a, b, c) { ~((a & b) | (b & c)) })
+  written(&to, x, y, z, 0x39, (a, b, c) { ~(a ^ b ^ (a | c)) })
+  written(&to, x, y, z, 0x3B, (a, b, c) { ~((a | (b ^ c)) & b) })
+  written(&to, x, y, z, 0x3D, (a, b, c) { a ^ (b | ~(a | c)) })
+  written(&to, x, y, z, 0x3E, (a, b, c) { a ^ (b | (a ^ (a | c))) })
+  written(&to, x, y, z, 0xC6, (a, b, c) { a ^ b ^ (a | c) })
+  written(&to, x, y, z, 0xC7, (a, b, c) { ~(a ^ (b & (a | c))) })
+  written(&to, x, y, z, 0xC9, (a, b, c) { a ^ b ^ (a | ~c) })
+  written(&to, x, y, z, 0xCB, (a, b, c) { ~((a | (b & c)) ^ b) })
+  written(&to, x, y, z, 0xD2, (a, b, c) { a ^ b ^ (b | c) })
+  written(&to, x, y, z, 0xD3, (a, b, c) { ~((a ^ b) & (b | c)) })
+  written(&to, x, y, z, 0xE1, (a, b, c) { ~(a ^ (b | c)) })
+  written(&to, x, y, z, 0xE3, (a, b, c) { ~(a ^ (b | (a & c))) })
 }
 
 // What `a`, `b` and `c` are for the result to be the number of the function: each byte of the three together has every
@@ -294,6 +130,9 @@ property(turn: u32 in 0..64) {
   }
   all_of(to, from[0], from[1], from[2])
   for t in 0..256 { for k in 0..4 { to[t][k] == right(turn, t, k) } }
+  let again = stack([u64x4; 256])
+  all_written(again, from[0], from[1], from[2])
+  for t in by_hand { for k in 0..4 { again[t][k] == right(turn, t, k) } }
 }
 
 property(turn: u32 in 0..64) {
@@ -317,6 +156,14 @@ property(turn: u32 in 0..64) {
       to[t][k] == low
     }
   }
+  let again = stack([u32x4; 256])
+  all_written(again, from[0], from[1], from[2])
+  for t in by_hand {
+    for k in 0..4 {
+      let low: u32 = wrap(right(turn, t, k))
+      again[t][k] == low
+    }
+  }
 }
 
 property(turn: u32 in 0..64) {
@@ -325,4 +172,7 @@ property(turn: u32 in 0..64) {
   for i in 0..3 { for t in 0..256 { from[i][t] = turned(columns[i], turn, t, 0) } }
   all_of(to, from[0], from[1], from[2])
   for t in 0..256 { to[t] == right(turn, t, 0) }
+  let again = stack([u64; 256])
+  all_written(again, from[0], from[1], from[2])
+  for t in by_hand { again[t] == right(turn, t, 0) }
 }

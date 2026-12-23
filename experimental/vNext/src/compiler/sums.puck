@@ -2,9 +2,10 @@
 /// length(v) / 16` follows that `k * 16 + 16 <= length(v)`, and of `i < rows` and `rows + n <= length(v)` that `i + n
 /// <= length(v)`.
 ///
-/// Each fact of [Learned.Learned.facts] says that some sum is at most 0. Taking it away as often as it takes a value
-/// out of the sum in question leaves a sum that is no less, and is asked in turn, a few times over: the step of Fourier
-/// and Motzkin. What two values say of each other alone [Learned.proves] knows, and better.
+/// Each fact of [Learned.Learned.facts] says that some sum is at most 0, and so does each end of a sum that a condition
+/// made less, as `lanes + nth >= 4` does where it does not hold. Taking it away as often as it takes a value out of the
+/// sum in question leaves a sum that is no less, and is asked in turn, a few times over: the step of Fourier and
+/// Motzkin. What two values say of each other alone [Learned.proves] knows, and better.
 module Sums
 import Draft
 import Learned
@@ -118,12 +119,15 @@ positional fn is_low(
   if sum.fails or quest.left == 0 { return false }
   quest.left = sat(quest.left - 1)
   var most = sum.plus
+  var is_known = true
   for part in sum.parts[0..sum.count] {
     let range = l.proved(&d, part.of)
     if range.is_empty() { return true }
+    is_known = is_known and not (part.times > 0 and range.goes_on(d.code.type(part.of).kind))
     most = sat(most + sat(part.times * (if part.times > 0 then range.high else range.low)))
+    is_known = is_known and most < greatest(i256)
   }
-  if most <= 0 { return true }
+  if is_known and most <= 0 { return true }
   if steps == 0 or sum.count == 0 { return false }
   let rest = stack(Sum)
   for k in 0..sum.count {
@@ -149,17 +153,12 @@ positional fn is_low(
       if rest.count <= sum.count and is_low(&l, &d, &rest, &quest, steps - 1) { return true }
     }
   }
-  for k in 0..l.facts.count {
-    let fact = l.facts.get(k) else { break }
+  let ends = sat(l.changed.count * 2)
+  for k in 0..sat(l.facts.count + ends) {
     if quest.left == 0 { return false }
-    let takes = times_of(&sum, fact.low) > 0 or times_of(&sum, fact.high) < 0
-    if not takes and not is_sum(&d, fact.low) and not is_sum(&d, fact.high) { continue }
-    // low + gap - high is at most 0.
     let known = stack(Sum)
-    gather(&d, &known, fact.low, 1)
-    gather(&d, &known, fact.high, -1)
-    add_number(&known, fact.gap)
-    if known.fails { continue }
+    let says = if k < ends then end(&l, &d, k, &known) else fact(&l, &d, k - ends, &sum, &known)
+    if not says or known.fails { continue }
     var times: i256 = 0
     for part in known.parts[0..known.count] {
       let own = max(times_of(&sum, part.of), -far)
@@ -174,6 +173,30 @@ positional fn is_low(
     if rest.count <= sum.count and is_low(&l, &d, &rest, &quest, steps - 1) { return true }
   }
   return false
+}
+
+// Puts into [known] what the fact at [nth] says to be at most 0, unless that has nothing to do with [sum].
+positional fn fact(l: &Learned.Learned, d: &Draft.Draft, nth: u32, sum: &Sum, known: &Sum) -> bool {
+  let fact = l.facts.get(nth) else { return false }
+  let takes = times_of(&sum, fact.low) > 0 or times_of(&sum, fact.high) < 0
+  if not takes and not is_sum(&d, fact.low) and not is_sum(&d, fact.high) { return false }
+  // low + gap - high is at most 0.
+  gather(&d, &known, fact.low, 1)
+  gather(&d, &known, fact.high, -1)
+  add_number(&known, fact.gap)
+  return true
+}
+
+// The same for an end of a sum that a condition made less: the greatest number for an even [nth], else the least. Of a
+// value that is no sum its range says that already.
+positional fn end(l: &Learned.Learned, d: &Draft.Draft, nth: u32, known: &Sum) -> bool {
+  let was = l.changed.get(nth / 2) else { return false }
+  if not is_sum(&d, was.value) { return false }
+  let range = l.proved(&d, was.value)
+  let is_most = nth % 2 == 0
+  gather(&d, &known, was.value, if is_most then 1 else -1)
+  add_number(&known, if is_most then sat(0 - range.high) else range.low)
+  return known.count > 1
 }
 
 positional fn is_sum(d: &Draft.Draft, value: u32) -> bool {
@@ -203,6 +226,15 @@ export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more
   let two = d.code.read_at(maker, 1)
   return (l.proves(&d, a, more, one) or proves(&l, &d, a, more, one))
       and (l.proves(&d, a, more, two) or proves(&l, &d, a, more, two))
+}
+
+/// Whether [a] is at most [most].
+export positional fn is_at_most(l: &Learned.Learned, d: &Draft.Draft, a: u32, most: i256) -> bool {
+  let sum = stack(Sum)
+  gather(&d, &sum, a, 1)
+  add_number(&sum, sat(0 - most))
+  let quest = stack(Quest(left = patience))
+  return is_low(&l, &d, &sum, &quest, most_steps)
 }
 
 /// Whether [b] is at least [least].

@@ -968,8 +968,12 @@ positional fn apart(c: &Checking.Checking, names: u32, found: Checking.Found, ch
 
 // Has [name] stand for the sum [node] if it may leave the type of its operands. Returns `false` where it does not.
 positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
+  let what = c.kind(Expressions.ungrouped(&c, node))
+  if what != .Binary and what != .Unary { return false }
   let from = c.draft.here()
+  let mark = c.learned.mark()
   let plain = Expressions.expression(&c, node, Checking.Want(several = true))
+  let _ = c.learned.leave(&c.draft, mark)
   c.draft.cut(from)
   if c.goes_on() or not c.is_unproved() { return false }
   c.why = .none
@@ -1674,17 +1678,10 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   // The message of a loop that takes too many turns has its number, and only these and `while`s have one.
   wrap(c.loops += 1)
   let nth = c.loops
-  // It counts in `u32` where neither end has a type, also between two choices: `(if few then 0 else 3)..10`.
-  let is_bare = not is_typed and Expressions.is_untyped(&c, low) and Expressions.is_untyped(&c, high)
-  let want = if is_bare then Checking.Want(type = c.plain(.u32), kind = .u32) else Checking.Want()
-  var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, want)
-  var end = if is_typed then Expressions.fitted(&c, high, type)
-      else Expressions.expression(&c, high, Natives.beside(want, first))
+  var first = if is_typed then Expressions.fitted(&c, low, type) else Checking.Found()
+  var end = if is_typed then Expressions.fitted(&c, high, type) else first
   if not is_typed {
-    if Numbers.is_bare(first) and Numbers.is_bare(end) {
-      first = Numbers.settled(&c, first, if min(first.range.low, end.range.low) < 0 then .i32 else .u32, low)
-    }
-    let both = Natives.pair(&c, first, end, false, high)
+    let both = Expressions.counted_between(&c, low, high)
     first = both.a
     end = both.b
     type = Checking.Said(type = first.type, kind = first.kind, limits = Bounds.full(first.kind))
@@ -1725,6 +1722,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     end = end,
     extra = extra,
     is_indexed = is_known and trips <= limit,
+    narrows = trips > 0,
   )
   let whole = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
   if trips <= limit {
@@ -1880,7 +1878,13 @@ positional fn asking(c: &Checking.Checking, node: u32) -> Rest {
   let nth = c.loops
   let said = c.part(node, 1)
   if c.word(said, 0) == "unbounded" {
-    c.stop(.loops_without_a_limit, node)
+    // Whether it ever ends is known to nobody, so only code outside of a simulation may have it.
+    c.leaves_simulation()
+    c.outside("a loop without a limit")
+    let own = stack(Turns.Loop(node = node, body = body(&c, node), limit = 0, turns = 0))
+    own.nth = nth
+    own.asks = c.part(node, 0)
+    whole_loop(&c, &own)
     return Rest()
   }
   let found = Expressions.expression(&c, said, Checking.Want())
@@ -1938,7 +1942,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
     fresh(&c, l.merged)
     Turns.gained(&c, &l)
   } else {
-    if Turns.is_worthwhile(&c, &l) and try_turn(&c, &l, .gains) { l.gains = l.noted }
+    if l.is_limited() and Turns.is_worthwhile(&c, &l) and try_turn(&c, &l, .gains) { l.gains = l.noted }
     if not c.turn.is_tried {
       Turns.pair_up(&c, &l)
       for tries in 0..=3 {
@@ -2074,7 +2078,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     let from = c.draft.here()
     Expressions.learn(&c, Operators.held(&c, Expressions.condition(&c, l.asks)), true)
     c.draft.cut(from)
-    if how != .gains { Turns.reach(&c, &l, l.limit - 1) }
+    if how != .gains and l.is_limited() { Turns.reach(&c, &l, l.limit - 1) }
   } else {
     if l.end.gives == .value {
       c.learned.learn(&c.draft, counter, 1 - l.extra, l.end.value)
@@ -2115,8 +2119,12 @@ positional fn counted(c: &Checking.Checking, l: &Turns.Loop, index: u32, turns: 
   return c.draft.put(row, [l.first.value, step], type, l.range, l.name)
 }
 
-// The body of a `while`, which first asks how many turns there were.
+// The body of a `while`, which first asks how many turns there were if it has a limit.
 positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
+  if not l.is_limited() {
+    block(&c, l.body)
+    return
+  }
   let turns = (c.locals.get(l.count) else Checking.Local()).value
   let most = c.draft.constant(.u32, l.limit, c.labels.c)
   let ask = test(&c, .equal, turns, most, c.labels.t)
@@ -2260,7 +2268,7 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
     c.kept.push(&c.args, c.draft.value(Pir.single(kind = l.type.kind), Bounds.full(l.type.kind), l.name))
   }
   fresh(&c, l.merged)
-  let turns = if l.is_indexed then l.turns else if counts then l.limit else l.limit + 1
+  let turns = if l.is_indexed then l.turns else if counts or not l.is_limited() then l.limit else l.limit + 1
   let row = Pir.Step(op = .loop, traits = if l.is_indexed then .indexed else .ends, number = turns)
   let _ = c.draft.loop(
     row,

@@ -114,7 +114,7 @@ export positional fn is_full(d: &Draft) -> bool { return d.code.room.full }
 
 /// A new value of [type] that lies in [range], and goes by [label].
 export positional fn value(d: &Draft, type: Pir.Type, range: Bounds.Range, label: u32) -> u32 {
-  d.code.room.push(&d.about, Known(range = range, label = label))
+  d.code.room.push(&d.about, Known(range = range.kept(type.kind), label = label))
   d.code.room.push(&d.code.notes, Edited.Note())
   return d.code.room.put(&d.code.values, Pir.Value(type = type, step = nowhere))
 }
@@ -131,7 +131,14 @@ export positional fn reach(d: &Draft, step: u32) -> Reach {
 /// Has [value] lie in [range] from here on.
 export positional fn set_range(d: &Draft, value: u32, range: Bounds.Range) {
   let known = &d.about.items[value] else { return }
-  known.range = range
+  known.range = d.kept(value, range)
+}
+
+/// [range] as it is kept for [value]: as it stands for a constant, which is read from it, and else as [Bounds.kept]
+/// says.
+export positional fn kept(d: &Draft, value: u32, range: Bounds.Range) -> Bounds.Range {
+  if d.code.step(d.code.maker(value)).op == .constant { return range }
+  return Bounds.kept(range, d.code.type(value).kind)
 }
 
 /// Marks the place behind all others, for what [put_after] puts there later. The mark is a step that does nothing, and
@@ -179,8 +186,10 @@ export positional fn constant_after(d: &Draft, after: u32, kind: Kinds.Kind, num
 export positional fn typed_after(d: &Draft, after: u32, type: Pir.Type, number: i256, label: u32) -> u32 {
   let lanes = d.code.lanes_of(Bounds.bits(type.kind, number), type)
   // The bits of a number with a floating point say nothing of where it lies.
-  let made = d.value(type, if type.kind.is_float() then Bounds.any else Bounds.exactly(number), label)
-  return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
+  let made = d.value(type, Bounds.any, label)
+  let at = d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
+  if not type.kind.is_float() { d.set_range(made, Bounds.exactly(number)) }
+  return at
 }
 
 /// The same for the vector [type] of [numbers].
