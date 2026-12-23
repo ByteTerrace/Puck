@@ -11,11 +11,9 @@ export enum Reason: u16 {
   abs_in_a_wider_type = 1
   addresses_of_such_functions = 2
   arguments_that_agree_on_a_type = 5
-  arguments_that_its_where_allows = 309
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
-  askers_from_0_up = 314
   at_most_254_waits = 324
   behaviours = 11
   bit_counts_of_other_types = 12
@@ -113,7 +111,6 @@ export enum Reason: u16 {
   name_for_each_member = 108
   name_for_each_value_that_a_block_is_given = 246
   name_for_each_workload = 273
-  names_of_the_function_before = 436
   needless_way_out_of_a_loop = 114
   no_room = 115
   nothing_known = 116
@@ -175,7 +172,6 @@ export enum Reason: u16 {
   type_or_thing_in_memory = 179
   type_that_foreign_code_knows = 284
   type_whose_size_is_known = 183
-  type_with_operators = 184
   types_of_another_kind = 186
   value_at_each_end_of_a_block = 248
   value_for_each_member = 191
@@ -214,16 +210,13 @@ positional struct Row { why: Reason words: [u8] proves: bool }
 
 const rows: [Row] = [
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
-  (.names_of_the_function_before, "not proved: the names of parameters of the function before", true),
   (.none, "", false),
   (.abs_in_a_wider_type, "`abs` in a wider type", false),
   (.addresses_of_such_functions, "addresses of such functions", false),
   (.arguments_that_agree_on_a_type, "not proved: arguments that agree on a type", true),
-  (.arguments_that_its_where_allows, "not proved: arguments that its `where` allows", true),
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
-  (.askers_from_0_up, "not proved: one parameter for the number of who asks, from 0 up", true),
   (.at_most_254_waits, "not proved: at most 254 `wait`s in a script", true),
   (.behaviours, "behaviours", false),
   (.bit_counts_of_other_types, "bit counts of other types", false),
@@ -386,7 +379,6 @@ const rows: [Row] = [
   (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
   (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
   (.type_whose_size_is_known, "not proved: a type whose size is known", true),
-  (.type_with_operators, "not proved: a type with operators", true),
   (.types_of_another_kind, "types of another kind", false),
   (.value_at_each_end_of_a_block, "not proved: a value at each end of a block", true),
   (.value_for_each_member, "not proved: a value for each member", true),

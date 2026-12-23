@@ -605,11 +605,11 @@ export positional fn settled(
   if kind.is_float() { return Reals.number(&c, found, kind, node) }
   if kind.is_fixed() { return Fixed.number(&c, found, kind, node) }
   if not kind.is_integer() or found.gives == .fraction {
-    c.stop(.number_of_its_type, node)
+    TellTypes.numeric(&c, node, found, kind)
     return found
   }
   if not found.range.within(Bounds.full(kind)) {
-    c.stop(.number_of_its_type, node)
+    TellTypes.too_large(&c, node, kind)
     return found
   }
   return c.number(kind, found.range.low, found.after)

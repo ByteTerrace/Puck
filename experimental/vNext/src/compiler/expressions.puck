@@ -656,7 +656,9 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   }
   let is_real = of.kind == .float32 and not ranged
   let is_number = of.kind.is_integer() or of.kind.is_fixed() or of.kind == .bool or is_real
-  if not is_number and (of.kind != .ptr or ranged) { c.stop(.floats, node) }
+  if not is_number and (of.kind != .ptr or ranged) {
+    if of.kind == .float32 { TellTypes.real_range(&c, node) } else { c.stop(.floats, node) }
+  }
   return plain_type(&c, node, of)
 }
 
@@ -1004,6 +1006,8 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     if is_logic { return Enums.operated(&c, op, one, two, node) }
     if Optionals.is_one(&c, one.type) { return TellTypes.missing(&c, left) }
     if Optionals.is_one(&c, two.type) { return TellTypes.missing(&c, right) }
+    if Enums.is_choice(&c, one.type) { return TellTypes.enum_operand(&c, node, one.type) }
+    if Enums.is_choice(&c, two.type) { return TellTypes.enum_operand(&c, node, two.type) }
     return never(&c, .structs_where_numbers_stand, node)
   }
   return Natives.operated(&c, op, one, two, own, node)
@@ -1075,6 +1079,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       else Lanes.gathered(&c, kind, first)
   c.given.count = min(c.given.count, first)
   if c.goes_on() and has_type and found.type != Lanes.bare(&c, want.type) {
+    if Lanes.count(&c, found.type) != lanes { return TellTypes.lane_count(&c, node, want.type, lanes) }
     return TellTypes.mismatch(&c, node, found, want.type)
   }
   return found
@@ -4215,7 +4220,10 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
     let found = if is_said then (if argued then passed(&c, c.part(part, 0), to) else fitted(&c, part, to))
         else Records.begun(&c, one)
     if not c.goes_on() { return found }
-    if found.gives == .nothing { return never(&c, .value_for_each_member, node) }
+    if found.gives == .nothing {
+      if is_said or (part != nowhere and is_by_order(&c, type)) { return never(&c, .value_for_each_member, node) }
+      return TellCalls.missing_member(&c, type, all, one.name)
+    }
     c.kept.push(&c.given, found)
     if is_said { part = c.after(all, part) }
   }
@@ -4254,7 +4262,7 @@ positional fn as_written(c: &Checking.Checking, type: u32, all: u32) {
   for nth in 0..length(members) {
     let own = &c.given.items[u64(first) + nth] else { return }
     if own.gives == .nothing { own = Records.begun(&c, members[nth]) }
-    if own.gives == .nothing { c.stop(.value_for_each_member, all) }
+    if own.gives == .nothing { let _ = TellCalls.missing_member(&c, type, all, members[nth].name) }
     late(&c, &own)
   }
 }
@@ -4486,7 +4494,7 @@ positional fn seen_in(c: &Checking.Checking, there: Checking.Found, from: u32, n
   own.is_kept = found.gives == .parts and not Records.is_eager(&c, found)
   // What an index goes on from is there before the index.
   if own.at.gives == .place { own.at = Places.address(&c, own.at) }
-  if own.of == 0 { c.stop(.elements_of_other_values, node) }
+  if own.of == 0 { TellTypes.not_list(&c, node, found) }
   return own
 }
 
@@ -5253,7 +5261,7 @@ positional fn nested_initial(
     if values[k].gives != .nothing or members[k].start != 0 { continue }
     let traits = c.row(members[k].type).traits
     let needs: Types.Traits = if traits & .in_place != .none then .can_start else .begins
-    if traits & needs == .none { c.stop(.value_for_each_member, node) }
+    if traits & needs == .none { let _ = TellCalls.missing_member(&c, type, all, members[k].name) }
   }
   if not c.goes_on() { return Checking.Found() }
   let from = c.parts.count

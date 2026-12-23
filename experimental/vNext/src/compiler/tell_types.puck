@@ -76,6 +76,16 @@ positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
 /// What a scalar, vector, enum or view has been asked to fit.
 export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.Found, to: u32) -> Checking.Found {
   let is = c.row(found.type).is
+  let dest = c.row(to).is
+  if dest.form == .choice and dest.marks & (.numbered | .set | .optional) == .none {
+    let argument = enclosing(&c, node)
+    let all = enclosing(&c, argument)
+    let call = enclosing(&c, all)
+    if c.kind(all) == .Arguments and c.kind(call) == .Invoke and source(&c, c.first(call)) == name(&c, to) {
+      enum_number(&c, call, to, true)
+      return Checking.Found()
+    }
+  }
   if (is.form == .maybe or is.marks & .optional != .none) and c.row(to).is.form != .maybe {
     return missing(&c, node)
   }
@@ -354,6 +364,10 @@ export positional fn single(
 ) -> Checking.Found {
   if c.row(found.type).is.form == .maybe { return missing(&c, node) }
   let statement = enclosing(&c, node)
+  if c.kind(statement) == .Binary and c.row(found.type).is.form == .choice {
+    let op = c.own(statement)
+    if op == "<" or op == ">" or op == "<=" or op == ">=" { return no_order(&c, statement, found.type) }
+  }
   if c.kind(statement) == .Call or c.kind(statement) == .Value {
     unused(&c, statement, found)
     return Checking.Found()
@@ -858,6 +872,7 @@ export positional fn private(c: &Checking.Checking, node: u32, type: u32) {
 
 // Nodes are in preorder. An earlier sibling ends before this node, the parent ends after it.
 positional fn enclosing(c: &Checking.Checking, node: u32) -> u32 {
+  if node == Pir.nowhere { return Pir.nowhere }
   var at = node
   while at > 0 bound Views.most {
     at -= 1
@@ -1450,4 +1465,219 @@ export positional fn zeroed(c: &Checking.Checking, node: u32, type: u32) {
     }
     part = c.after(own.node, part)
   }
+}
+
+export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T002,
+    at.start,
+    at.end,
+    "`{}` is outside the range of `{a}`\nhelp: Choose a value in range or use a wider type.",
+    kind.name(),
+    "",
+  )
+  let parent = enclosing(&c, node)
+  b.more(
+    at.start,
+    at.end,
+    if parent != Pir.nowhere and c.kind(parent) == .EnumValue then "\nplaceholder: greatest({a})"
+        else "\nplaceholder: 0",
+  )
+}
+
+export positional fn numeric(c: &Checking.Checking, node: u32, given: Checking.Found, kind: Kinds.Kind) {
+  if not kind.is_integer() or given.gives != .fraction { c.stop(.number_of_its_type, node) return }
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T003,
+    at.start,
+    at.end,
+    "`{a}` needs a whole number, but `{}` has a fractional part\nplaceholder: 0",
+    kind.name(),
+    "",
+  )
+}
+
+export positional fn lane_count(c: &Checking.Checking, node: u32, type: u32, count: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.number = count
+  b.tell(
+    .T004,
+    at.start,
+    at.end,
+    "`{a}` needs {number} lanes\nhelp: Give one number per lane or repeat one number with the constructor.\nplaceholder: {a}(0)",
+    name(&c, type),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn parts(c: &Checking.Checking, node: u32, value: Checking.Found) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, c.part(node, 1))
+  let b = &c.told.book
+  b.tell(
+    .T004,
+    at.start,
+    at.end,
+    "`{a}` cannot be split into several values\nhelp: Use one name, or give one value per name.",
+    actual(&c, value),
+    "",
+  )
+  b.more(at.start, at.end, "\nplaceholder: {a}x2(0)")
+}
+
+export positional fn fixed32_op(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T005,
+    "`fixed32` is for storage and has no arithmetic operators\nhelp: Convert it to `fixed64` before doing arithmetic.\nplaceholder: 0",
+  )
+}
+
+export positional fn no_remainder(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T006,
+    "`%` needs integer operands\nhelp: Convert to integers if you want the remainder of whole numbers.\nplaceholder: 0",
+  )
+}
+
+export positional fn no_number(c: &Checking.Checking, node: u32, value: Checking.Found) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T006,
+    at.start,
+    at.end,
+    "This operation needs numbers, but an operand has type `{a}`\nplaceholder: 0",
+    actual(&c, value),
+    "",
+  )
+}
+
+export positional fn no_order(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T007,
+    at.start,
+    at.end,
+    "`{a}` has no ordering\nhelp: Test for equality or match its variants.\nplaceholder: false",
+    name(&c, type),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn enum_number(c: &Checking.Checking, node: u32, type: u32, made: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T038,
+    at.start,
+    at.end,
+    "The variants of `{a}` have no numbers\nhelp: Give the enum an integer type and each variant a number.",
+    name(&c, type),
+    "",
+  )
+  if made {
+    let first = c.variants(type)[0] else { return }
+    b.c = c.text(first.name)
+    b.more(at.start, at.end, "\nplaceholder: .{c}")
+  } else {
+    b.more(at.start, at.end, "\nplaceholder: 0")
+  }
+}
+
+export positional fn range_of_asker(c: &Checking.Checking, node: u32, repeated: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, c.first(node))
+  let words = if repeated then "Only one parameter can say who asks\nplaceholder: u32"
+      else "An `asker` needs a range starting at zero\nplaceholder: asker in 0..1"
+  c.told.book.tell(.T035, at.start, at.end, words, "", "")
+}
+
+export positional fn real_range(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T035,
+    at.start,
+    at.end,
+    "A floating-point number cannot have a declared range\nhelp: Remove the range.",
+    "",
+    "",
+  )
+  b.more(Telling.span(&c.tree, c.first(node)).end, at.end, "\nsuggestion: ")
+}
+
+export positional fn enum_operand(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T006,
+    at.start,
+    at.end,
+    "Arithmetic needs numbers, but `{a}` is an enum\nhelp: Use a variant or match on the enum.",
+    name(&c, type),
+    "",
+  )
+  b.c = source(&c, c.first(node))
+  b.more(at.start, at.end, "\nplaceholder: {c}")
+  return Checking.Found()
+}
+
+export positional fn not_list(c: &Checking.Checking, node: u32, found: Checking.Found) {
+  let parent = enclosing(&c, node)
+  if parent == Pir.nowhere or (c.kind(parent) != .Part and c.kind(parent) != .Element) {
+    c.stop(.elements_of_other_values, node)
+    return
+  }
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let all = Telling.span(&c.tree, parent)
+  let b = &c.told.book
+  b.tell(.T020, at.start, at.end, "A value of type `{a}` has no elements", actual(&c, found), "")
+  b.more(all.start, all.end, if c.kind(parent) == .Part then "\nplaceholder: \"\"" else "\nplaceholder: {}")
+}
+
+export positional fn clause(c: &Checking.Checking, node: u32, external: bool) {
+  let part = c.child(node, .Fact)
+  if part == Pir.nowhere { c.stop(.where_clauses, node) return }
+  if not start(&c, part) { return }
+  let at = Telling.span(&c.tree, part)
+  let words = if external
+      then "The caller in another world cannot prove this condition\nhelp: Check the inputs in the body instead."
+      else "No arguments satisfy these conditions together\nhelp: Check the bounds and the direction of each comparison."
+  let b = &c.told.book
+  b.tell(.T047, at.start, at.end, words, "", "")
+  b.more(at.start, at.end, "\nplaceholder: ")
+}
+
+export positional fn return_bound(c: &Checking.Checking, node: u32, bound_node: u32, kind: Kinds.Kind) {
+  if not start(&c, bound_node) { return }
+  let at = Telling.span(&c.tree, bound_node)
+  let range = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T035,
+    at.start,
+    at.end,
+    "The upper bound `{}` has a different type from the `{a}` result\nhelp: Give the bound the type of the result, or leave out the range.",
+    kind.name(),
+    "",
+  )
+  b.more(range.start, range.end, "\nplaceholder: {a}")
 }
