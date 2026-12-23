@@ -949,11 +949,12 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.homes.count = 0
   c.stirs.count = 0
   c.sites.count = 0
+  c.drew.count = 0
+  c.turning.count = 0
   c.indices.count = 0
   c.laps.count = 0
   c.paces = Lists.List(items = [], count = 0)
   c.counts = Pir.Span()
-  c.stretch = c.draft.region
   c.returned.count = 0
   c.valued.count = 0
   c.checks.count = 0

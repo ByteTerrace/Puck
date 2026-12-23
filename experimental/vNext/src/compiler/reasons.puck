@@ -76,9 +76,7 @@ export enum Reason: u16 {
   divisor_other_than_zero = 43
   draw_count = 362
   draw_from_the_source = 410
-  draw_in_a_block = 416
   draw_of_a_tick = 411
-  draw_that_may_not_run = 417
   elements_of_other_values = 44
   elements_that_a_constant_can_hold = 45
   elements_that_a_view_can_have = 46
@@ -440,9 +438,7 @@ const rows: [Row] = [
   (.divisor_other_than_zero, "not proved: a divisor other than zero", true),
   (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
-  (.draw_in_a_block, "a random draw in a block that is handed over", false),
   (.draw_of_a_tick, "not proved: a random draw in `begin`, `tick` or a script", true),
-  (.draw_that_may_not_run, "`next_random` in a part of an expression that may not run", false),
   (.elements_of_other_values, "elements of other values", false),
   (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
   (.elements_that_a_view_can_have, "not proved: as many elements as a view can have", true),

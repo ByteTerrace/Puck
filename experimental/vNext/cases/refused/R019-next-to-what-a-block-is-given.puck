@@ -1,0 +1,9 @@
+// With 1 the first draw takes the index that the second one took with 0.
+module NextToWhatABlockIsGiven
+random sky
+state { v: [u32; 8] }
+fn some(count: u32 in 0..=8, do: fn(k: u32 in 0..8)) { for k in 0..count { do(k = k) } }
+tick {
+  // says R019 placeholder
+  some(count = 3, do = (k) { v[k] = random_at(sky, k) ^ random_at(sky, k + 1) })
+}
