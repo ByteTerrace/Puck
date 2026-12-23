@@ -1,0 +1,70 @@
+// `not` and `~`. Each module is a program of its own, and has to be refused.
+module Nots1
+// says T039
+fn f() -> u32 { let m: u32 = ~0 return m }
+module Nots2
+// says T039
+fn f(b: bool) -> u32 { return ~(if b then 1 else 2) }
+module Nots3
+const k = 5
+// says T039
+fn f() -> u32 { return ~k }
+module Nots4
+// says T039
+fn f() -> u32 { return ~bits(u32) }
+module Nots5
+// says T039
+fn f(a: u32) -> u32 { return a & ~7 }
+module Nots6
+// says T039
+fn f(a: u32) -> u32 { return a & ~(1 << 3) }
+module Nots7
+// says T039
+fn f(a: u8) -> u8 { return a & ~'0' }
+module Nots8
+// says T039
+fn f(a: u32) -> u32 { return wrap(~1) }
+module Nots9
+// says T039
+fn f(a: u32) -> u32 { return u32(~1) }
+module Nots10
+// says T039
+fn f(a: u32) -> u32 { return a & ~min(1, 2) }
+module Nots11
+// says T039
+const mask: u32 = ~0
+fn f() -> u32 { return mask }
+module Nots12
+// says T039
+const mask = ~7
+fn f(a: u32) -> u32 { return a & mask }
+module Nots13
+// says T039
+fn f(a: u32x4) -> u32x4 { return a & ~7 }
+module Nots14
+// says T039
+fn f(a: u32) -> bool { return a == ~0 }
+module Nots15
+flags F: u8 { none = 0 a = 1 b = 2 }
+// says T037
+fn f(x: F) -> F { return x & ~F.a }
+module Nots16
+// says T039
+fn f(a: u32) -> u32 { return ~~7 }
+module Nots17
+// says T039
+fn f(a: u32) -> u32 { return a & ~(~7) }
+module Nots18
+fn g(x: u32) -> u32 { return x }
+// says T039
+fn f() -> u32 { return g(x = ~0) }
+module Nots19
+struct S { x: u32 }
+// says T039
+fn f() -> S { return S(x = ~0) }
+module Nots20
+// says T039
+fn f(a: u32) -> u32 { return a & ~abs(-3) }
+module Nots21
+// says T039
+fn f(a: u32) -> u32 { return a & ~-1 }

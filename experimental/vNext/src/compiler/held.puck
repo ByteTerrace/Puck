@@ -2,6 +2,7 @@
 /// the forms that make or use a number without holding it, and the places where a form is longer than its number needs.
 /// It reads instructions and nothing else, so no constant is followed to the instruction that carries it.
 module Held
+import Arenas
 import Growable
 import Indexes
 import Instructions
@@ -108,6 +109,27 @@ positional fn join(ways: &[Known], due: &Lists.List(u32), to: u64, now: &Known, 
   }
   was.mask = mask
   return Growable.push(to = &due, item = wrap(to), from = &from)
+}
+
+example {
+  let ways = stack([Known; 2])
+  let due = stack(Lists.List(u32))
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let now = stack(Known)
+  now.reached = true
+  now.mask = 7
+  now.numbers[0] = 13
+  now.numbers[1] = 17
+  join(ways, &due, 1, &now, &arena.source)
+  due.count == 1 and due.get(0) == 1 and ways[1].mask == 7
+  // A second path changes register 1 and loses register 2. Only register 0 is still known.
+  now.mask = 3
+  now.numbers[1] = 19
+  join(ways, &due, 1, &now, &arena.source)
+  ways[1].mask == 1 and ways[1].numbers[0] == 13
+  join(ways, &due, 1, &now, &arena.source)
+  due.count == 2 and not ways[0].reached
 }
 
 // The place in [steps] of the instruction that begins at [at], or `none`.

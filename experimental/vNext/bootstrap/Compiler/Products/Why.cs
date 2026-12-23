@@ -11,7 +11,7 @@ internal static partial class Why {
             return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
         using var only = Both.Only(source, product.Name);
         ModuleInterface[] others = [.. made.Modules.Values.Where(o => o.Name != product.Name).Select(o => o.Interface)];
-        var res = Front.CheckedAll(only, others, names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: false, interfaces: made.Interfaces.Values, explained: true, waits: true);
+        var res = Front.Checked(only, others, names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: made.Interfaces.Values);
         if (res.Why is not null || res.Stops.Length > 0)
             return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
         var pir = Both.Marked(Pir.Parser.Parse(res.Pir), res.Marks);

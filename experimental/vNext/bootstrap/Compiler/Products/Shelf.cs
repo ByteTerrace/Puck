@@ -23,7 +23,7 @@ public sealed class Shelf(string directory, string? ahead = null) {
     /// <remarks>What the functions of the checker in Puck make (<see cref="Both.Mixes"/>) lies in a cache of its own for each of these checkers.</remarks>
     public static Shelf Of(string output) {
         var folder = (Programs.Home() ?? Programs.Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "out") : output;
-        return Both.Mixes ? new(Path.Combine(folder, "both", Digest.Of(Front.Seed).ToString())) : new(Path.Combine(folder, "kept"), Ahead);
+        return Both.Mixes ? new(Path.Combine(folder, "both", Digest.Of(Front.Seed).ToString() + (Both.Idles is { } idle ? $"-{idle}" : ""))) : new(Path.Combine(folder, "kept"), Ahead);
     }
 
     // Include the running compiler and runtime identity in filenames so cache keys need not include them.

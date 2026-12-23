@@ -363,6 +363,9 @@ example {
   g.uses == 2 and g.members == 4 and not g.overflow
   out[0].thing == out[1].thing and out[0].runs == 1 and out[1].runs == 5 and out[1].way == 1
   make[0] == 1 and make[1] == 2 and make[2] == 4 and make[3] == 5
+  // Only the first complete use fits.
+  let short = gather(nodes = nodes[0..6], operands = operands, out = out[0..1], members = make, by = &by)
+  short.overflow and short.uses == 1 and short.members == 2
   // `a * a + 8` is another piece.
   operands[1] = outside
   let again = gather(nodes = nodes[0..6], operands = operands, out = out, members = make, by = &by)

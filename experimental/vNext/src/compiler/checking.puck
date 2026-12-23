@@ -52,6 +52,19 @@ export enum Means: u8 {
   script = 18    /// A script of another module, in [Checking.functions]. Only an input that asks for it names it.
 }
 
+/// How code uses a name. The numbers behind [none] are those of `Uses` in bootstrap/Compiler, each one more.
+export enum Uses: u8 { none = 0 calls = 1 addresses = 2 reads = 3 writes = 4 types = 5 }
+
+/// What the name at a token stands for: [name] of the module [home], which is empty for this one, or its [member].
+export struct Note {
+  use: Uses = .none
+  lends: bool = false     /// Whether it calls what takes the address of the value before its point.
+  is_local: bool = false  /// Whether it is a variable or a parameter called [name], which [References] finds.
+  home: u32 = 0
+  name: u32 = 0
+  member: u32 = 0
+}
+
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
 export struct Meaning {
   name: u32 = 0
@@ -294,10 +307,15 @@ export struct Script {
   type: u32 = 0            /// What the field is, once the state is known.
   takes: Pir.Span = Pir.Span()  /// What a start gives it, in [Checking.params],
   gives: Said = Said()          /// and what it returns.
+  claims: Pir.Span = Pir.Span()  /// What its `where` says of [takes], in [Checking.claims].
   is_exported: bool = false     /// Whether other worlds ask for it, and nobody else starts it.
   asker: u32 = 0                /// 1 more than the one of [takes] that says who asks, or 0 if none does.
   scope: Pir.Span = Pir.Span()  /// The names that it declares, in [Checking.scopes].
   waits: Pir.Span = Pir.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
+  /// The name of the struct of which each has this script, or 0 for one that the module has once.
+  of: u32 = 0
+  led: u32 = nowhere            /// Then the parameter that is the struct,
+  many: u32 = 1                 /// and how many of them the state holds.
 }
 
 /// What a name in a script stands for: a variable that says its type or one that does not, what a start gives, the
@@ -693,6 +711,7 @@ export struct Checking {
   types: &[Types.Table]
   names: Names.Names
   shown: [Shown]                 /// What this module may see of others.
+  notes: &[Note]                 /// One for each token, or none at all where nobody asks what names stand for.
   /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
   reaches_os: bool
   implements: u32                /// The name in [shown] of the interface that the module implements, or 0,
@@ -1144,6 +1163,12 @@ export positional fn meaning(c: &Checking, name: u32) -> Meaning {
 
 /// What [node] names, which is a name by itself or one of a module that is imported, as `Lists.push`.
 export positional fn meant(c: &Checking, node: u32) -> Meaning {
+  let what = c.looked_up(node)
+  if length(c.notes) != 0 and what.means != .built_in and what.means != .kind { c.note(node, what) }
+  return what
+}
+
+positional fn looked_up(c: &Checking, node: u32) -> Meaning {
   let own = c.meaning(c.name(c.word(node, 0)))
   let whole = c.tree.node(node)
   if whole.end == whole.first + 1 { return own }
@@ -1157,12 +1182,56 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
   return c.meaning(c.name(c.tree.tokens.source[start..max(start, end)] else ""))
 }
 
-/// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`.
+/// Notes that the name [node] stands for [what], if somebody asks for that. The last walk over a name has it right.
+export positional fn note(c: &Checking, node: u32, what: Meaning) {
+  if length(c.notes) == 0 { return }
+  let whole = c.tree.node(node)
+  var made = Note()
+  if whole.end > wrap(whole.first + 1) and c.word(node, 1) == "." { made.home = c.name(c.word(node, 0)) }
+  let at = wrap(whole.first + (if made.home == 0 then 0 else 2))
+  made.name = c.name(c.tree.tokens.text(at))
+  if what.means == .local or what.means == .sampled {
+    made.use = .reads
+    made.is_local = true
+  } else if what.means == .constant or what.means == .input or what.means == .cell or what.means == .computed {
+    made.use = .reads
+  } else if what.means == .field {
+    made.use = .reads
+    // A script lies in the state as a field, and is declared by itself.
+    if c.kind(node) == .NamedType {
+      made.use = .types
+    } else if not c.is_of_script(c.lying(what)) {
+      made.member = made.name
+      made.name = c.name("state")
+    }
+  } else if what.means == .type or what.means == .family {
+    if what.means == .type and c.row((c.structs.get(what.at) else Struct()).type).is.form == .open { return }
+    made.use = .types
+  } else if what.means == .function or what.means == .several or what.means == .foreign or what.means == .script {
+    if what.means == .function and (c.functions.get(what.at) else Function(outside = "")).is_test { return }
+    made.use = if c.kind(node) == .NamedType then .types else .calls
+  } else if what.means != .built_in and what.means != .kind {
+    return
+  }
+  let to = &c.notes[at] else { return }
+  // Whoever writes to it said so of the same name.
+  if to.use == .writes and to.name == made.name and to.member == made.member { return }
+  to = made
+}
+
+/// Whether [type] is that of the field in which a script of the module lies.
+export positional fn is_of_script(c: &Checking, type: u32) -> bool {
+  return type != 0 and any(for one in c.scripts.used() { one.type == type })
+}
+
+/// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`. The
+/// script of a struct has its name in the whole module.
 export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
   let is_called = means == .function or means == .several or means == .foreign
+  if any(for one in c.scripts.used() { one.name == name and one.of != 0 }) { return false }
   // Only `tick` and `begin` read a field of the state by its name.
   return is_called
       or ((means == .field or means == .input) and not c.plays)

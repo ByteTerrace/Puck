@@ -1240,6 +1240,7 @@ public sealed partial class Checker {
         if (at < 0 || constants.ContainsKey(named.Text)) {
             return null;
         }
+        Local(f.Parameters[at], named.Span);
         if (Type(number) is not Ty.Plain { IsWhole: true } type || (length ? type != Ty.U64 || f.Parameters[at].Type is not Ty.View { Count: null } : f.Parameters[at].Type.Pir != type.Type)) {
             Error("T035", s.Span, new($"Return range bound `{named.Text}` has incompatible type `{f.Parameters[at].Type}`") {
                 Note = "Use an integer parameter of the return type, or `length(v)` for a `u64` result and an unsized view parameter `v`.",
@@ -2073,8 +2074,8 @@ public sealed partial class Checker {
     Counting? counting;
     /// <summary>The counter of a table formula and its number now, inside that of the rows around it.</summary>
     /// <param name="Turns">The numbers that the counter takes, for a block that makes a function of its own.</param>
-    sealed record Counting(string Name, BigInteger Now, Counting? Outer, Range Turns = default) {
-        public BigInteger? Of(string name) => name == Name ? Now : Outer?.Of(name);
+    sealed record Counting(string Name, BigInteger Now, Counting? Outer, Span At, Range Turns = default) {
+        public Counting? Of(string name) => name == Name ? this : Outer?.Of(name);
     }
 
     /// <summary>Evaluates a table-generating <c>for</c> formula element by element.</summary>
@@ -2092,9 +2093,11 @@ public sealed partial class Checker {
         }
         var (saved, end) = (counting, last.Range.Low + (s.Token(TokenKind.Inclusive) is null ? 0 : 1));
         var made = new List<T>();
+        var at = s.Token(TokenKind.Name, 1)!.Value.Span;
+        Noted(at, "local", $"{at.Start}", name, Uses.Reads);
         // Collect one past the limit to detect overflow.
         for (var k = first.Range.Low; k < end && made.Count <= most && !Untold(value.Span); k++) {
-            counting = new(name, k, saved, new(first.Range.Low, end - 1));
+            counting = new(name, k, saved, at, new(first.Range.Low, end - 1));
             made.Add(one(value));
         }
         counting = saved;
@@ -2185,7 +2188,9 @@ public sealed partial class Checker {
             module.Fields.Add(new FieldSymbol(new Variable(Scripts.Rows, rows, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, Constants(UnknownValue, rows), default, default, default));
         }
         module.Retired.AddRange(blocks.Count == 0 ? [] : Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
-        if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {
+        // What a script was given twice under one name is told with its body, and no layout can hold it.
+        var givenOnce = scripts.Values.All(s => s.Parameters.DistinctBy(p => p.Name).Count() == s.Parameters.Count());
+        if (!diagnostics.Any && givenOnce && module.Fields.All(f => !f.Variable.Type.IsBroken)) {
             module.State = Layout();
         }
     }

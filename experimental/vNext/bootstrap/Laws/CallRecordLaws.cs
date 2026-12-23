@@ -123,12 +123,14 @@ public static class CallRecordLaws {
         return string.Join(" ", lines).Contains(Model, StringComparison.Ordinal);
     }
 
-    // Gives `Cpu.answers` the target's answer in place of the processor's (`.sha` when supported, else `.none` for `--anywhere` trials), and leaves the rest of it as it is.
+    // Gives `Cpu.answers` what Zen 2 says to CPUID leaf 7 in place of what this processor says, so that all it works out of that is the target's: AVX2, BMI2 and SHA, and
+    // nothing of AVX-512. Without `sha` (`--anywhere` trials) that bit is off. The line stays one line, since records name lines.
     static string Swapped(string text, bool sha) {
-        const string Asked = "  let found: Features = ";
+        const string Asked = "  let words = read_words()\n";
+        const uint Ebx = 0x219C91A9, Ecx = 0x00400004, Sha = 1u << 29;
         var at = text.IndexOf(Asked, StringComparison.Ordinal);
-        Assert.True(at >= 0, "`Cpu.answers` does not say `let found: Features = ` in `src/std/cpu.puck`");
-        return text[..at] + Asked + (sha ? ".sha" : ".none") + text[text.IndexOf('\n', at)..];
+        Assert.True(at >= 0, "`Cpu.answers` does not say `let words = read_words()` in `src/std/cpu.puck`");
+        return $"{text[..at]}  var words = read_words() words.seven_ebx = {(sha ? Ebx : Ebx & ~Sha)} words.seven_ecx = {Ecx}\n{text[(at + Asked.Length)..]}";
     }
 
     // Returns the processor brand string from CPUID leaves `0x80000002..=0x80000004`.

@@ -46,6 +46,7 @@ import PirText
 import Programs
 import Reader
 import Reasons
+import References
 import Regions
 import Resources
 import Rules
@@ -125,6 +126,8 @@ export struct Checked {
   marks: [u32]
   /// The signatures of private functions and test blocks in interface form, when requested.
   signatures: [u8]
+  /// What the names in the source stand for ([References.write]), if somebody asked.
+  names: [u8]
   /// Script node and wait offsets, when requested.
   waits: [u8]
   /// Script start/stop edges, when requested.
@@ -133,9 +136,8 @@ export struct Checked {
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
 /// one table that [types] made, [shown], what other modules show, and [lent], the code of those that [Checked.asks]
-/// asked for, or nothing at first. With [tests] the text has a function for each `example`, `property` and `workload`
-/// too. With [signatures] it also writes signatures for private functions and tests in interface form. Returns the
-/// address of what [close] ends, or null if the system gives no memory.
+/// asked for, or nothing at first. [asked] chooses optional outputs (`tests`, `signatures`, `names`, `explained`,
+/// `waits`, `starts`). Returns the address of what [close] ends, or null if the system gives no memory.
 export fn check(
   file: &Files.File,
   types: &[Types.Table],
@@ -143,11 +145,7 @@ export fn check(
   to: &Checked,
   by: &Pages.System,
   lent: [u8],
-  tests: bool,
-  signatures: bool,
-  explained: bool,
-  waits: bool,
-  starts: bool,
+  asked: Checker.Asked,
 ) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
   if u64(place) == 0 { return null }
@@ -161,12 +159,8 @@ export fn check(
     types = &types,
     shown = shown,
     lent = lent,
-    tests = tests,
+    asked = asked,
     by = &by,
-    signatures = signatures,
-    explained = explained,
-    waits = waits,
-    starts = starts,
   )
   if is_done {
     // A step takes one line, with a name and a number for each value.
@@ -210,6 +204,7 @@ export fn check(
   to.edits = c.told.book.edits.used()
   to.words = c.told.book.words.used()
   to.signatures = made.signatures.used()
+  to.names = if asked & .names != .none and to.asks == "" then References.write(&c) else ""
   to.waits = made.waits.used()
   to.starts = made.starts.used()
   return place

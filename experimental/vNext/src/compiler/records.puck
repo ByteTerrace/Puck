@@ -25,6 +25,7 @@ import Limbs
 import Numbers
 import Operators
 import Pir
+import References
 import TellTypes
 import Texts
 import Types
@@ -562,6 +563,7 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
     return Place(type = Lanes.of_one(&c, of.type.type), locals = of.locals, changes = of.changes, lane = lane)
   }
   let own = member(&c, of.type.type, selected(&c, node)) else { return Place() }
+  References.member(&c, References.last(&c, node), of.type.type, selected(&c, node))
   return Place(
     type = own.type,
     locals = Pir.Span(

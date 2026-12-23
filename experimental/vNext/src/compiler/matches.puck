@@ -9,6 +9,7 @@ import Pir
 import TellEffects
 import TellResults
 import Records
+import References
 import TellNames
 import TellTypes
 import Types
@@ -35,6 +36,7 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
     while c.kind(one) == .Name and c.goes_on() bound nowhere {
       let name = c.word(one, 0)
       let own = Enums.find(&c, found.type, name) else Types.Part()
+      References.member(&c, References.last(&c, one), found.type, name)
       if own.name == 0 or is_named(&c, node, one) {
         TellNames.bad_match_arm(&c, found.type, part, one, own.name != 0)
       }

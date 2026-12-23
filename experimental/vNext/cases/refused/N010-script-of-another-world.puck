@@ -1,0 +1,14 @@
+// edits mend it
+module Lifts
+export struct Car { floor: u32 = 0 }
+export state { cars: [Car; 2] }
+script ride(car: &Car) { wait 2 }
+tick { cars[1].ride() }
+
+module Porters
+input lifts: Lifts
+state { due: u64 = 0 }
+tick {
+  // says N010 placeholder
+  due = lifts.cars[1].ride.due
+}

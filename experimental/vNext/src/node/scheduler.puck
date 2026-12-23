@@ -1982,7 +1982,7 @@ fn run_step(context: ptr) {
   p.start(s.tick)
   Inputs.decide(input = s.input, p = &p, arena = s.state, room = k.question)
   p.advance(s.tick)
-  p.finish(s.state)
+  p.finish_tick(s.state)
 }
 
 // Runs the next tick of w on its sealed input: applies the input, runs the code, hashes the state and publishes it. After
@@ -3916,7 +3916,7 @@ positional fn save_last(host: Host, node: &State) {
     if w.tick == w.saved {
       log_checkpoint(host, &w, w.from, "")
     } else {
-      node.add_save(all.at, address(w.state_of()))
+      node.queue_save(all.at, address(w.state_of()))
     }
   }
   host.save(worlds = address(node.saver.saves), count = node.saver.count, wanted = null)
@@ -3949,7 +3949,7 @@ positional fn add_gone(node: &State) {
         continue
       }
       if let by = node.starter_of(&w) { sat(left[by] += 1) }
-      if not Views.is_zero(of = w.from) { node.add_save(i, null) }
+      if not Views.is_zero(of = w.from) { node.queue_save(i, null) }
       out.add(i)
       again = true
     }
@@ -3970,9 +3970,13 @@ positional fn is_awaited_in_save(node: &State, w: &World) -> bool {
 }
 
 // Adds world i, whose last completed state is at [state], to the save. Without a state it leaves the index.
-positional fn add_save(node: &State, i: u32 in 0..worlds_most, state: ptr) {
-  let w = &node.worlds[i]
+positional fn queue_save(node: &State, i: u32 in 0..worlds_most, state: ptr) {
   let one = &node.saver.saves[node.saver.count] else { return }
+  add_save(&node.worlds[i], i, state, &one)
+  node.saver.count = min(node.saver.count + 1, worlds_most)
+}
+
+positional fn add_save(w: &World, i: u32 in 0..worlds_most, state: ptr, one: &Identities.Save) {
   w.compose(&one.body)
   one.from = w.from
   one.name = 0
@@ -3982,7 +3986,27 @@ positional fn add_save(node: &State, i: u32 in 0..worlds_most, state: ptr) {
   one.loose = not Views.is_zero(of = w.recording)
   one.asleep = w.is_asleep()
   one.answer = .asked
-  node.saver.count = min(node.saver.count + 1, worlds_most)
+}
+
+example {
+  let w = stack(World)
+  let one = stack(Identities.Save)
+  w.tick = 19
+  w.ahead = 3
+  w.from[1] = 7
+  w.recording[0] = 1
+  w.generations[0].arena = 12
+  let memory = stack([u8; 12])
+  w.add_save(2, address(memory), &one)
+  one.place == 2 and one.loose and one.from[1] == 7
+  one.body.tick == 19 and one.body.moment == 22
+  one.bytes == 12 and one.state == u64(address(memory))
+  // Reuse the slot for a world that leaves the index.
+  w.recording[0] = 0
+  one.answer = .kept
+  w.add_save(7, null, &one)
+  one.place == 7 and not one.loose and one.answer == .asked
+  one.state == 0 and one.bytes == 0
 }
 
 // Takes what became of each world in the save. [last] is the save at the end of the run.
@@ -4064,7 +4088,7 @@ positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
     if not w.savable() { continue }
     let state = w.generations[w.current].last_state()
     w.copying.begin(from = address(state), bytes = w.generations[w.current].arena, to = to)
-    node.add_save(all.at, to)
+    node.queue_save(all.at, to)
     to = to + w.save_room
   }
   if node.saver.count == 0 { return node.saver.at }

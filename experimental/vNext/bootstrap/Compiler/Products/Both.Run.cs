@@ -14,6 +14,10 @@ static partial class Both {
     /// <summary>Whether <see cref="Lowering.Lower"/> takes what the checker in Puck gives. It is set before anything is compiled.</summary>
     public static bool Mixes { get; set; }
 
+    /// <summary>The variable that names a script, as <c>Module.function</c>, whose steps do nothing in a world that is played to see whether it notices.</summary>
+    internal const string IdlesBy = "PUCK_BOTH_IDLES";
+    internal static string? Idles { get; } = Environment.GetEnvironmentVariable(IdlesBy) is { Length: > 0 } name ? name : null;
+
     /// <summary>The name of the function in which a block or a function that begins the counts of a recursion was written, which has to come from the same checker.</summary>
     static string Whole(string function) => new[] { "'block", Cycle.Suffix }.Select(s => function.IndexOf(s, StringComparison.Ordinal)).Where(at => at > 0).DefaultIfEmpty(function.Length).Min() is var at ? function[..at] : function;
 
@@ -29,7 +33,8 @@ static partial class Both {
         // Of a file with several modules it looks at the first.
         if (tree.Root.All(SyntaxKind.Module).First().Id != symbol.Syntax.Id) return made;
         var all = others.Where(o => o.Name != symbol.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, reason, _, stops, _, marks, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null), interfaces: symbol.Declared is { } face ? [face] : []);
+        var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: symbol.Functions.Any(f => f.Test is not null) ? Front.Asked.Tests : Front.Asked.None, interfaces: symbol.Declared is { } face ? [face] : []);
+        var (text, reason, stops, marks) = (r.Pir, r.Why, r.Stops, r.Marks);
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
@@ -57,7 +62,8 @@ static partial class Both {
             }
         }
         string[] order = [.. made.Functions.Select(f => f.Name)];
-        return made with { Functions = [.. order.Select(n => functions[n]), .. functions.Where(f => !order.Contains(f.Key)).Select(f => f.Value)], Tables = [.. tables.Values], Externals = [.. externals.Values] };
+        var mixed = made with { Functions = [.. order.Select(n => functions[n]), .. functions.Where(f => !order.Contains(f.Key)).Select(f => f.Value)], Tables = [.. tables.Values], Externals = [.. externals.Values] };
+        return Idles is { } idle && idle.StartsWith($"{symbol.Name}.", StringComparison.Ordinal) ? Wrong(mixed, idle[(symbol.Name.Length + 1)..]) : mixed;
 
         // Why a function cannot stand in the module of C#, or null.
         string? Unlike(Function f, string[] takes) {
@@ -102,6 +108,8 @@ static partial class Both {
         foreach (var one in alone.Where(p => !p.Program.Made.Succeeded)) say($"not run, since C# refuses it: {string.Join(", ", one.Program.Ours)}");
         programs.AddRange(alone.Select(p => p.Program).Where(p => p.Made.Succeeded));
         var all = new List<(string Function, bool Test, Judged How, string Said)>();
+        // Each script that takes a struct or none, with the file or the folder whose worlds may run it.
+        var scripts = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var p in programs) {
             string[] names = [.. p.Ours.Order(StringComparer.Ordinal)];
             var plain = names.AsParallel().AsOrdered().Select(n => new Planting.Made(p.Made, n)).ToArray();
@@ -138,6 +146,9 @@ static partial class Both {
                 for (var n = 0; n < Math.Min(MostDrawn, block.Drawn) && runner.Spent < MostSteps; n++) runner.Fails(block.Input(n));
             });
 
+            foreach (var made in plain) {
+                foreach (var s in made.Examples.Syntax.All(SyntaxKind.Script)) scripts[$"{made.Examples.Name}.{s.TextOf(s.Declared!.Value)}"] = alone.FirstOrDefault(a => a.Program == p).File ?? Path.GetDirectoryName(Path.Combine(home, made.Examples.Syntax.Tree.Source.Path))!;
+            }
             var judged = new ConcurrentBag<(string Function, bool Test, Judged How, string Said)>();
             Parallel.ForEach(plain.Zip(with).SelectMany(m => Others(m.First, m.Second).Select(f => (m.First, m.Second, f))), new() { MaxDegreeOfParallelism = Together }, x => {
                 var (one, two, f) = x;
@@ -170,6 +181,13 @@ static partial class Both {
                 if (these.Length > 0) say($"  {these.Length} {what}: {string.Join(", ", these.Select(r => $"{r.Function}{(kept.Contains(r.Function) ? "*" : "")}{(r.Said.Length > 0 && how != Judged.Wrong ? $" ({r.Said})" : "")}"))}");
             }
         }
+        // No input can be drawn for the steps of a script. What no test calls has to show in a world.
+        var silent = all.Where(r => r.How == Judged.Unreached && scripts.ContainsKey(r.Function)).Select(r => r.Function).Order(StringComparer.Ordinal).ToArray();
+        var worlds = alone.Where(a => a.HasWorld).Select(a => a.File).ToHashSet(StringComparer.Ordinal);
+        bool Plays(string f) => worlds.Contains(scripts[f]) || Lies(scripts[f], Path.Combine(home, "worlds"));
+        string[] unseen = [.. silent.Where(f => !Plays(f)), .. States.Unnoticed(home, [.. silent.Where(Plays).Select(f => (f, scripts[f]))])];
+        if (unseen.Length > 0) say($"{unseen.Length} scripts that no test calls and no world notices: {string.Join(", ", unseen.Order(StringComparer.Ordinal))}");
+        else if (all.Any(r => scripts.ContainsKey(r.Function))) say("each script that is other than in C# is the same machine code, or called by a test, or noticed by a world");
         // The process that plays a world gets the seed on trial from this one, and by that compiles what the checker in Puck gives.
         if (Paths(home, asked).Any(path => Lies(path, Path.Combine(home, "worlds")))) good &= States.Say(home, false, say);
         return good & States.Alike(home, [.. alone.Where(p => p.HasWorld && p.Program.Made.Succeeded).Select(p => p.File)], say);

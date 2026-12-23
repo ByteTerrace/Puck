@@ -1,0 +1,207 @@
+// A call that gives nothing, where a value stands. Each module is a program of its own, and has to be refused.
+module Nothings1
+fn tell() { }
+// says T022
+fn f() { let n = tell() }
+module Nothings2
+fn tell() { }
+// says T022
+fn f() { let _ = tell() }
+module Nothings3
+fn tell() { }
+// says T022
+fn f() { var n = tell() }
+module Nothings4
+fn tell() { }
+// says T022
+fn f() { let n: u32 = tell() }
+module Nothings5
+fn tell() { }
+// says T022
+fn f() { let (a, b) = tell() }
+module Nothings6
+fn tell() { }
+// says T022
+fn f() -> u32 { return tell() }
+module Nothings7
+fn tell() { }
+// says T022
+fn f() { return tell() }
+module Nothings8
+fn tell() { }
+// says T006
+fn f() -> u32 { return tell() + 1 }
+module Nothings9
+fn tell() { }
+// says T022
+fn f() { if tell() { } }
+module Nothings10
+fn tell() { }
+// says T007
+fn f() { if tell() == tell() { } }
+module Nothings11
+fn tell() { }
+// says T022
+fn f() { var n: u32 = 0 n = tell() }
+module Nothings12
+fn tell() { }
+fn g(x: u32) { }
+// says T022
+fn f() { g(x = tell()) }
+module Nothings13
+fn tell() { }
+fn g(x: T) where T in any { }
+// says T041
+fn f() { g(x = tell()) }
+module Nothings14
+fn tell() { }
+fn g(x: T) where T in integer { }
+// says T041
+fn f() { g(x = tell()) }
+module Nothings15
+fn tell() { }
+struct S { x: u32 }
+// says T022
+fn f() -> S { return S(x = tell()) }
+module Nothings16
+fn tell() { }
+// says T048
+fn f() { for x in tell() { } }
+module Nothings17
+fn tell() { }
+// says T001
+fn f() { for x in 0..tell() { } }
+module Nothings18
+fn tell() { }
+// says T022
+fn f() { let n = if true then tell() else tell() }
+module Nothings19
+fn tell() { }
+// says T001
+fn f(b: bool) -> u32 { let n = if b then tell() else 3 return n }
+module Nothings20
+fn tell() { }
+// says T022
+fn f(b: bool) { if let n = tell() { } }
+module Nothings21
+fn tell() { }
+// says T022
+fn f(b: bool) { let n = tell() else { return } }
+module Nothings22
+fn tell() { }
+// says T032
+fn f(b: bool) { let n = tell() else 3 }
+module Nothings23
+fn tell() { }
+// says T022
+fn f(b: bool) -> bool { return b and tell() }
+module Nothings24
+fn tell() { }
+// says T022
+fn f(b: bool) -> bool { return not tell() }
+module Nothings25
+fn tell() { }
+// says T001
+fn f(v: [u32]) -> u32 { return v[tell()] else 0 }
+module Nothings26
+fn tell() { }
+// says T030, A012
+fn f(v: [u32]) -> u32 { match tell() { else { return 1 } } }
+module Nothings27
+fn tell() { }
+// says T001
+fn f() -> u32 { return u32(tell()) }
+module Nothings28
+fn tell() { }
+// says T006
+fn f() -> u32 { return min(tell(), 3) }
+module Nothings29
+fn tell() { }
+// says T001
+fn f() { let n = (tell(), tell()) }
+module Nothings30
+fn tell() { }
+// says T011
+fn f() { let n = [tell()] }
+module Nothings31
+fn tell() { }
+// says T026
+fn f() { let n = &tell() }
+module Nothings32
+fn tell() { }
+// says T006
+fn f() { let n = -tell() }
+module Nothings33
+fn tell() { }
+// says T022
+fn f() { let n = (tell()) }
+module Nothings34
+fn tell() { }
+// says T019
+fn f() { let n = wrap(tell()) }
+module Nothings35
+fn tell() { }
+// says N010
+fn f() { let n = tell().x }
+module Nothings36
+fn tell() { }
+// says T020
+fn f() { let n = tell()[0] }
+module Nothings37
+fn tell() { }
+// says T022
+fn f(v: [u32]) -> bool { return any(for x in v { tell() }) }
+module Nothings38
+fn tell() { }
+// says T006
+fn f(v: [u32]) -> u32 { return sum(for x in v { tell() }) }
+module Nothings39
+fn tell() { }
+// says T022
+fn f(v: [u32]) -> u32 { return count(for x in v where tell()) }
+module Nothings40
+fn run(do: fn()) { do() }
+// says T022
+fn f() { let n = run(do = () { }) }
+module Nothings41
+// says T022
+fn run(do: fn()) { let n = do() }
+fn f() { run(do = () { }) }
+module Nothings42
+fn run(do: fn() -> u32) -> u32 { return do() }
+fn tell() { }
+// says T022
+fn f() -> u32 { return run(do = () { tell() }) }
+module Nothings43
+// says N010
+fn f() { let v = stack([u32; 3]) let n = v.zero() }
+module Nothings44
+fn tell() { }
+// says T022
+fn f() { while tell() bound 3 { } }
+module Nothings45
+// says T010
+struct E { }
+fn e() -> E { return E() }
+fn f() { let n = e() }
+module Nothings46
+fn tell() { }
+// says T022
+fn f(b: bool) { if b then tell() else tell() }
+module Nothings47
+fn tell() { }
+// says T022
+fn f(b: bool) { let _ = if b then tell() else tell() }
+module Nothings48
+fn tell() { }
+// says T022
+fn f(b: bool) -> u32 { return if b then tell() else tell() }
+module Nothings49
+fn tell() { }
+fn g(x: u32) { }
+// says T022
+fn f(b: bool) { g(x = if b then tell() else tell()) }
+module Nothings50
+fn tell() { }
+// says T022
+fn f(b: bool) { let n = if b then (if b then tell() else tell()) else tell() }

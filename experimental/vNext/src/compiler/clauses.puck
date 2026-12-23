@@ -6,6 +6,7 @@ import Expressions
 import Optionals
 import Pir
 import Records
+import References
 import TellTypes
 import Texts
 import Types
@@ -15,12 +16,13 @@ const nowhere: u32 = Pir.nowhere
 // One side of a comparison: a name and a number.
 struct Side { of: Checking.Claimed = Checking.Claimed() plus: i256 = 0 }
 
-/// A script with a condition still needs the condition checked at every start. Its parameter ranges alone
-/// can already rule out a start if the smallest left side exceeds the largest right side.
-export positional fn script(c: &Checking.Checking, params: Pir.Span, node: u32, part: u32) {
-  let own = stack(Checking.Function(params = params, outside = ""))
+/// Adds what the clause [part] says to the script [to], whose parameters are known. Each start proves it. The ranges of
+/// the parameters alone can already rule out a start if the smallest left side exceeds the largest right side.
+export positional fn script(c: &Checking.Checking, to: &Checking.Script, part: u32) {
+  let own = stack(Checking.Function(params = to.takes, outside = "", claims = to.claims))
   read(&c, &own, part)
-  let given = c.params_of(params)
+  to.claims = own.claims
+  let given = c.params_of(to.takes)
   for one in Claims.of(&c, own.claims) {
     if one.low.leaf != 0 or one.high.leaf != 0 { continue }
     var low: i256 = 0
@@ -35,9 +37,8 @@ export positional fn script(c: &Checking.Checking, params: Pir.Span, node: u32, 
       if not param.type.kind.is_integer() { continue }
       high = param.type.limits.high
     }
-    if sat(low + one.gap) > high { TellTypes.clause(&c, node, false) }
+    if sat(low + one.gap) > high { TellTypes.clause(&c, to.node, false) }
   }
-  c.stop(.what_scripts_go_on_in, part)
 }
 
 /// Adds what the clause [node] says to the function [own], whose parameters and result are known.
@@ -244,6 +245,7 @@ positional fn atom(c: &Checking.Checking, own: &Checking.Function, node: u32) ->
       if c.names.text(params[k].name) == name {
         of = wrap(u32(k))
         type = params[k].type.type
+        c.note(base, Checking.Meaning(means = .local))
       }
     }
     if of == nowhere and name == "result" {
@@ -261,6 +263,7 @@ positional fn atom(c: &Checking.Checking, own: &Checking.Function, node: u32) ->
   var leaf: u32 = 0
   if base != at {
     let one = Records.member(&c, type, Records.selected(&c, at)) else Records.Member()
+    References.member(&c, References.last(&c, at), type, Records.selected(&c, at))
     type = one.type.type
     leaf = one.leaves.at
   }
