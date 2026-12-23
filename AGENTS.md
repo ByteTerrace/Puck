@@ -4,14 +4,14 @@ Work in [Puck vNext](experimental/vNext/README.md). We are writing the engine in
 The C# engine in `src/`, its [manuals](docs/README.md) and its skills are prior art for ports.
 Their instructions do not apply to vNext.
 
-The [checker in Puck](experimental/vNext/src/compiler/checker/) is replacing the
-[C# checker](experimental/vNext/bootstrap/Compiler/Front/). **The language is frozen until that replacement is complete.**
+The compiler is written in Puck too. The [seed](experimental/vNext/bootstrap/seed/README.md) is that
+compiler as a program for Windows and Linux. vNext needs no .NET: write no C# for it.
 
 ## Start here
 
 Read the [vNext skill](.claude/skills/puck-vnext/SKILL.md).
 Only its [Tests](.claude/skills/puck-vnext/SKILL.md#tests) section says what to run.
-Work from `experimental/vNext` for the [build](experimental/vNext/README.md#build-and-laws)
+Work from `experimental/vNext` for the [build](experimental/vNext/README.md#build)
 and [puckc setup](experimental/vNext/spec/author.md#set-up).
 The [language reference](experimental/vNext/spec/lang.md) explains what the checker accepts.
 The [engine contracts](experimental/vNext/spec/README.md) describe what crosses a boundary.

@@ -789,8 +789,6 @@ export fn read_all(code: [u8], at: u32, end: u32, to: &[Step]) -> u64 in 0..=len
 const added: [u8] = [0x49, 0x03, 0x44, 0x89, 0xF8]
 // vaddps xmm0, xmm0, xmm1, which has a VEX prefix of two bytes.
 const lanes: [u8] = [0xC5, 0xF8, 0x58, 0xC1]
-// `X64/Instruction.cs` reads a step by the places of its members.
-example { size(Step) == 48 }
 example {
   let i = read(added, 0) else { return false }
   i.next == 5 and i.wide and i.memory and i.size == 8

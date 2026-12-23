@@ -132,7 +132,7 @@ positional fn narrow(c: &Checking.Checking, kind: Kinds.Kind, at: u32, past: u32
 }
 
 /// A wait lasts less than half the period of a 32-bit clock. The signed difference of the low words works even across
-/// the wrap to zero (Checker.Scripts.cs, ScriptShown).
+/// the wrap to zero.
 export positional fn ahead(c: &Checking.Checking, due: Checking.Sample, now: Checking.Sample, node: u32) -> u32 {
   let a = read(&c, due, .u32, node)
   let b = read(&c, now, .u32, node)

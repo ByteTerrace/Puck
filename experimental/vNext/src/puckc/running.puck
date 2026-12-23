@@ -43,7 +43,7 @@ struct Options {
   low: bool
 }
 
-/// What plays: its store, and the program that runs it on a thread of its own.
+// What plays: its store, and the program that runs it on a thread of its own.
 struct Play {
   root: [u8]
   objects: [u8]
@@ -55,7 +55,7 @@ struct Play {
 
 // ---- What every run needs
 
-/// Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
+// Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
 positional fn checked(
   m: &Shell.Shell,
   l: &Workspace.Library,

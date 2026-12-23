@@ -248,7 +248,7 @@ handed over if the receiver has acknowledged it without saving.
 
 ### Under an edit
 
-Drain decided answers before switching [co-running worlds](../bootstrap/Compiler/README.md#playing-worlds)
+Drain decided answers before switching [co-running worlds](../src/puckc/README.md#playing-worlds)
 together. Decide no new questions during the drain. Running scripts do
 not delay it. Stopped worlds take answers on recovery unless the
 [question type changed](layout.md#7-zeroing-and-what-migrations-derive).
