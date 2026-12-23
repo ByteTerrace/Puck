@@ -797,10 +797,22 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if text == "~" {
     // What has no type has no width, whatever the place takes.
     if is_untyped(&c, inner) { return never(&c, .number_that_has_a_type, node) }
-    let b = if Numbers.is_bare(a) and want.kind != .none then Numbers.settled(&c, a, want.kind, node) else a
+    let named = named_in(&c, inner)
+    let kind = if named != .none then named else want.kind
+    let b = if Numbers.is_bare(a) and kind != .none then Numbers.settled(&c, a, kind, node) else a
     if Numbers.is_bare(b) or not b.kind.is_integer() { return never(&c, .of_other_values, node) }
     let what = Operators.Made(op = .complement, range = Bounds.full(b.kind))
-    return Operators.work(&c, what, b, Checking.Found())
+    var out = Operators.work(&c, what, b, Checking.Found())
+    if named != .none and Numbers.is_bare(a) {
+      out.is_cut = false
+      if out.gives == .value {
+        if let known = &c.draft.about.items[out.value] {
+          known.is_cut = false
+          known.placed = true
+        }
+      }
+    }
+    return out
   }
   if a.gives == .fraction {
     if a.plan != 0 { return Fixed.opposite(&c, a) }
@@ -2543,9 +2555,13 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     let op = find(c.own(inner))
     if op != .add and op != .subtract and op != .multiply { return never(&c, .sat_of_other_values, node) }
     let own = Checking.Want(type = want.type, kind = want.kind)
-    let one = expression(&c, c.part(inner, 0), own)
+    var one = expression(&c, c.part(inner, 0), own)
     let two = expression(&c, c.part(inner, 1), beside(&c, own, one))
     if is_untyped(&c, inner) { return never(&c, .sat_of_numbers_without_a_type, node) }
+    if Numbers.is_bare(one) and Numbers.is_bare(two) {
+      let named = named_in(&c, inner)
+      if named != .none { one = Numbers.settled(&c, one, named, c.part(inner, 0)) }
+    }
     return Natives.operated(
       &c,
       op,
@@ -2759,6 +2775,10 @@ positional fn low_of(
   if Numbers.is_bare(own) {
     let inner = ungrouped(&c, node)
     let is_plain = c.kind(inner) == .Number or (c.kind(inner) == .Unary and c.kind(c.part(inner, 0)) == .Number)
+    if place == .none {
+      let named = named_in(&c, node)
+      if named != .none { return low(&c, node, named) }
+    }
     if c.built_in(at).does == .wrap { return never(&c, .wrap_of_numbers_without_a_type, at) }
     return if is_plain then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
   }
@@ -4421,21 +4441,27 @@ positional fn is_said_again(c: &Checking.Checking, a: u32, b: u32) -> bool {
   })
 }
 
-// The type of numbers in [node] of which none has one: that of the first end of a type or length of a table there.
-positional fn kind_in(c: &Checking.Checking, node: u32) -> Kinds.Kind {
+// The type named by the first end of a type or length of a table in [node], or `.none`.
+positional fn named_in(c: &Checking.Checking, node: u32) -> Kinds.Kind {
   let end = c.tree.node(node).next
   var at = node
   while at < end bound nowhere {
     if c.kind(at) == .Invoke {
       let does = c.built_in(at).does
       let own = if does == .end then c.kind_named(argument(&c, at, 0)) else .none
-      if does == .end { return if own == .none then .i32 else own }
+      if does == .end { return own }
       if does == .length { return .u64 }
     }
     // What a choice asks says nothing of what it gives.
     at = if c.kind(at) == .Conditional then c.tree.node(wrap(at + 1)).next else wrap(at + 1)
   }
-  return .i32
+  return .none
+}
+
+// The type of numbers in [node] of which none has one: that of the first end of a type or length of a table there.
+positional fn kind_in(c: &Checking.Checking, node: u32) -> Kinds.Kind {
+  let own = named_in(&c, node)
+  return if own == .none then .i32 else own
 }
 
 /// What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in
