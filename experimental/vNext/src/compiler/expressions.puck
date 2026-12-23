@@ -811,6 +811,15 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
     let there = Optionals.kept(&c, Optionals.opened(&c, found).there)
     return if op == .unequal then there else Numbers.joined(&c, .complement, there, Checking.Found())
   }
+  if want.several and (stays(&c, left) or stays(&c, right)) {
+    let a = stack(Alike.Side)
+    let b = stack(Alike.Side)
+    a = lying_by(&c, left)
+    b = lying_by(&c, right)
+    if c.goes_on() and is_struct(&c, &a) != is_struct(&c, &b) { return never(&c, .operands_of_one_type, node) }
+    let same = Alike.same(&c, &a, &b, node)
+    return if op == .equal or not c.goes_on() then same else Numbers.joined(&c, .complement, same, Checking.Found())
+  }
   // A variant without the name of its enum is one of the type on the other side.
   let is_turned = c.kind(ungrouped(&c, left)) == .Dotted
   let from = c.draft.here()
@@ -857,6 +866,36 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
 positional fn named_once(c: &Checking.Checking, found: Checking.Found) {
   if found.gives != .parts or c.row(found.type).is.form != .record or Records.is_eager(&c, found) { return }
   for nth in 0..found.parts.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
+}
+
+// Whether [node] names an array in memory, or a struct that stays there.
+positional fn stays(c: &Checking.Checking, node: u32) -> bool {
+  let row = c.row(Leads.led(&c, Leads.before(&c, ungrouped(&c, node))))
+  return row.is.form == .array or (row.is.form == .record and row.traits & .in_place != .none)
+}
+
+positional fn is_struct(c: &Checking.Checking, side: &Alike.Side) -> bool {
+  let row = c.row(side.seen.of)
+  return row.is.form == .record and row.traits & .in_place != .none and not side.seen.is_array
+}
+
+// What [node] names as one of two that are compared: a view, an array in memory, or a struct there, which stands for a
+// view of one.
+positional fn lying_by(c: &Checking.Checking, node: u32) -> Alike.Side {
+  let from = c.draft.here()
+  let found = located(&c, node)
+  let row = c.row(found.type)
+  var own = Alike.Side()
+  if found.gives == .place and row.is.form == .record and c.goes_on() {
+    own.seen = Places.Seen(at = Places.address(&c, found), length = c.number(.u64, 1, 0), of = found.type, is_sized = true)
+  } else {
+    own = shown_by(&c, node, found, from)
+  }
+  if found.gives == .place or own.seen.is_sized {
+    let _ = c.draft.constant(.ptr, 0, c.labels.c)
+    own.seen.length.after = c.draft.here()
+  }
+  return own
 }
 
 // The run of the text that the constant [node] is, or 0.

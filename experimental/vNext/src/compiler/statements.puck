@@ -763,11 +763,18 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     if c.goes_on() { leave(&c, answer) }
   } else if kind == .Call or kind == .Value {
     let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
-    if found.gives != .nothing { c.stop(.result_that_nobody_takes, node) }
+    if found.gives != .nothing and not is_step_for_all(&c, c.part(node, 0)) { c.stop(.result_that_nobody_takes, node) }
   } else {
     c.stop(Expressions.not_yet(kind), node)
   }
   return Rest()
+}
+
+// Whether [node] calls one of those that change memory in one step for all threads: what was there is often of no use.
+positional fn is_step_for_all(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke { return false }
+  let does = c.built_in(node).does
+  return does == .share or does == .swap_if
 }
 
 // Whether [node] ends an arm of the innermost `match` that is a value.

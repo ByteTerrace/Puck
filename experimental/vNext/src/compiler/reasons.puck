@@ -39,7 +39,6 @@ export enum Reason: u16 {
   clamp_of_other_types = 22
   clamp_to_its_place = 23
   comparing_vectors = 24
-  comparing_views_that_say_how_many_they_show = 237
   comparing_views_without_the_module_views = 238
   comparing_what_views_of_other_values_show = 239
   comparing_what_views_show = 25
@@ -340,7 +339,6 @@ const rows: [Row] = [
   (.clamp_of_other_types, "`clamp` between limits of other types", false),
   (.clamp_to_its_place, "`clamp` to its place", false),
   (.comparing_vectors, "comparing vectors", false),
-  (.comparing_views_that_say_how_many_they_show, "comparing views that say how many they show", false),
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
   (.comparing_what_views_of_other_values_show, "comparing what views of other values show", false),
   (.comparing_what_views_show, "comparing what views show", false),
