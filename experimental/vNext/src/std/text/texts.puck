@@ -74,11 +74,48 @@ example {
   length(r.rest) == 0
 }
 
+/// Returns whether [c] is one of `0` to `9`.
+export fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
+
+/// Parses [text] as decimal digits, or returns `none` if it is anything else or exceeds `u128`. Zeros may stand in
+/// front. [parse_u64] refuses them, for text with one spelling only.
+export fn parse_u128(text: [u8]) -> u128? { return parse_digits(text = text, from = 0u128) }
+
+/// Parses [text] as decimal digits, behind a `-` for a number below zero, or returns `none` if it is anything else or
+/// outside `i128`. Zeros may stand in front. For a smaller type, narrow the result:
+///
+///     let wide = Texts.parse_i128(text = word) else { return none }
+///     let step: i32 = wide else { return none }
+export fn parse_i128(text: [u8]) -> i128? {
+  let is_below = (text[0] else 0) == '-'
+  let size = parse_u128(text = text[(if is_below then 1 else 0)..] else "") else { return none }
+  let least_size: u128 = 1 << (bits(i128) - 1)
+  if is_below and size == least_size { return least(i128) }
+  let whole: i128 = size else { return none }
+  return if is_below then -whole else whole
+}
+
+/// Parses [text] as hexadecimal digits of either case without a `0x`, or returns `none` if it is anything else or
+/// exceeds `u128`.
+export fn parse_hexadecimal(text: [u8]) -> u128? {
+  if text == "" { return none }
+  var n: u128 = 0
+  for c in text {
+    let small = c | 0x20
+    let digit = if c >= '0' and c <= '9' then c - '0'
+        else if small >= 'a' and small <= 'f' then small - 'a' + 10
+        else 16
+    if digit > 15 { return none }
+    n = n * 16 + digit else { return none }
+  }
+  return n
+}
+
 /// Parses [text] as an unsigned decimal integer of 1 to 20 digits without leading zeros (except `"0"`), or returns
 /// `none` if it is not one or exceeds `u64`.
 export fn parse_u64(text: [u8]) -> u64? {
   if length(text) > 1 and text[0] == '0' { return none }
-  return parse_digits(text = text, most = most_digits)
+  return parse_digits(text = text, from = 0u64)
 }
 
 property(n: u64) {
@@ -117,15 +154,58 @@ property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_
   w.written() == text[0..count]
 }
 
-// Parses 1 to [most] decimal digits.
-fn parse_digits(text: [u8], most: u32) -> u64? {
-  if length(text) == 0 or length(text) > most { return none }
-  var v: u64 = 0
+// Parses decimal digits. [from] is 0, and says the type.
+fn parse_digits(text: [u8], from: T) -> T? where T in u64, u128 {
+  if text == "" { return none }
+  var v = from
   for c in text {
     if c < '0' or c > '9' { return none }
     v = v * 10 + (c - '0') else { return none }
   }
   return v
+}
+
+property(n: i64) {
+  let w = stack(Writer)
+  w.to = stack([u8; 1 + most_digits])
+  if n < 0 { w.write("-") }
+  w.write_u64(abs(n))
+  parse_i128(text = w.written() else "") == n
+}
+
+example {
+  parse_i128(text = "-170141183460469231731687303715884105728") == least(i128)
+  parse_i128(text = "-170141183460469231731687303715884105729") == none
+  parse_i128(text = "170141183460469231731687303715884105727") == greatest(i128)
+  parse_i128(text = "170141183460469231731687303715884105728") == none
+  parse_i128(text = "-007") == -7
+  parse_i128(text = "-0") == 0
+  parse_i128(text = "-") == none
+  parse_i128(text = "") == none
+  parse_i128(text = "--1") == none
+  parse_i128(text = "+1") == none
+  parse_u128(text = "340282366920938463463374607431768211455") == greatest(u128)
+  parse_u128(text = "340282366920938463463374607431768211456") == none
+  parse_u128(text = "-1") == none
+}
+
+property(n: u32) {
+  let w = stack(Writer)
+  w.to = stack([u8; 2 * size(u32)])
+  let bytes = stack([u8; size(u32)])
+  for i in 0..size(u32) { bytes[i] = wrap(u8(n >> (8 * (size(u32) - 1 - i)))) }
+  w.write_hex(bytes)
+  parse_hexadecimal(text = w.written() else "") == n
+}
+
+example {
+  parse_hexadecimal(text = "aB0f") == 0xAB0F
+  parse_hexadecimal(text = "ffffffffffffffffffffffffffffffff") == greatest(u128)
+  parse_hexadecimal(text = "100000000000000000000000000000000") == none
+  parse_hexadecimal(text = "0x1") == none
+  parse_hexadecimal(text = "g") == none
+  parse_hexadecimal(text = "@") == none
+  parse_hexadecimal(text = "") == none
 }
 
 // ---- Writing
@@ -351,10 +431,12 @@ export fn parse_fixed64(text: [u8]) -> fixed64? {
   var scale: u64 in 1..=tens[most_after] = 1
   if let front = r.read_until('.') {
     before = front
-    part = parse_digits(text = r.rest, most = most_after) else { return none }
+    if length(r.rest) > most_after { return none }
+    part = parse_digits(text = r.rest, from = 0u64) else { return none }
     scale = tens[length(r.rest)] else { return none }
   }
-  let whole = parse_digits(text = before, most = most_before) else { return none }
+  if length(before) > most_before { return none }
+  let whole = parse_digits(text = before, from = 0u64) else { return none }
   // The nearest step to `part / scale`. A decimal of at most 9 digits never lies halfway between two (see [shortest]),
   // so rounding half up rounds as a literal does.
   let near = ((u128(part) << (raw_bits + 1)) + scale) / (scale << 1)

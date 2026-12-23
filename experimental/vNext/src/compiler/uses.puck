@@ -11,6 +11,7 @@ import Indexes
 import Lists
 import Memory
 import Sorts
+import Texts
 import Words
 
 /// One use of a thing: a number as a source writes it, or a name at one place.
@@ -100,19 +101,14 @@ export struct Ranked {
 // What a whole number is worth as it is written, decimal or `0x` hexadecimal, or none where 64 bits do not hold it.
 positional fn worth(text: [u8]) -> u64? {
   let head = text[0..2] else ""
-  let base: u64 = if head == "0x" or head == "0X" then 16 else 10
-  let digits = text[if base == 16 then 2 else 0..length(text)] else ""
-  if digits == "" { return none }
-  var value: u64 = 0
-  for c in digits {
-    let small = c | 0x20
-    let digit = if c >= '0' and c <= '9' then c - '0'
-        else if small >= 'a' and small <= 'f' then small - 'a' + 10
-        else 16
-    if digit >= base { return none }
-    value = value * base + digit else { return none }
+  var wide: u128 = 0
+  if head == "0x" or head == "0X" {
+    wide = Texts.parse_hexadecimal(text = text[2..] else "") else { return none }
+  } else {
+    wide = Texts.parse_u128(text = text) else { return none }
   }
-  return value
+  let all: u64 = wide else { return none }
+  return all
 }
 
 // The digits of the number token [i], without the type that may follow them, or no text for a token of another kind.

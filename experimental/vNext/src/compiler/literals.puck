@@ -72,19 +72,6 @@ struct Decimal {
   raised: bool = false             // whether an exponent stands behind it
 }
 
-positional fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
-
-// The number that [text] says, which is digits and nothing else, or `none`.
-positional fn digits_of(text: [u8]) -> u128? {
-  if length(text) == 0 or length(text) > longest { return none }
-  var n: u128 = 0
-  for i in 0..length(text) {
-    if not is_digit(text[i]) { return none }
-    n = n * 10 + (text[i] - '0') else { return none }
-  }
-  return n
-}
-
 // Takes [text] apart, or returns `false` if it is no number.
 positional fn take_apart(text: [u8], to: &Decimal) -> bool {
   let n = length(text)
@@ -96,7 +83,7 @@ positional fn take_apart(text: [u8], to: &Decimal) -> bool {
   var ends_well = false            // whether a digit stands before `at`
   while at < n bound 64 {
     let c = text[at]
-    if is_digit(c) {
+    if Texts.is_digit(c = c) {
       if not BigIntegers.multiply_add(a = digits, by = 10, plus = sat(c - '0'), out = &digits) { return false }
       if to.count > 0 or c != '0' { to.count = min(to.count + 1, longest) }
       if to.pointed { to.power = max(to.power - 1, -64) }
@@ -114,7 +101,7 @@ positional fn take_apart(text: [u8], to: &Decimal) -> bool {
   to.raised = true
   let sign = text[at + 1] else { return false }
   at += if sign == '-' or sign == '+' then 2 else 1
-  let size = digits_of(text[at..]) else { return false }
+  let size = Texts.parse_u128(text = text[at..]) else { return false }
   let power: i32 in 0..=9999 = size else { return false }
   to.power = clamp(to.power + (if sign == '-' then -power else power))
   return true
@@ -200,7 +187,7 @@ positional fn read_fixed(text: [u8], kind: Kinds.Kind) -> u128? {
 positional fn read_whole(text: [u8], kind: Kinds.Kind) -> u128? {
   if length(text) > longest { return none }
   let negative = length(text) > 0 and text[0] == '-'
-  let size = digits_of(text[u64(if negative then 1 else 0)..] else "") else { return none }
+  let size = Texts.parse_u128(text = text[u64(if negative then 1 else 0)..] else "") else { return none }
   return signed(size, negative, kind)
 }
 
