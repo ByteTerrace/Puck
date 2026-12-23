@@ -6,6 +6,8 @@
 /// diagonals. Both look the lines up in tables, by which cells of the line are taken. [reach_straight_from_all] and
 /// [reach_diagonal_from_all] go from many cells at once and give what at least one of them reaches. They use no table
 /// and take the same time for any number of cells.
+///
+/// The module Grids does the same and more on a grid of any shape.
 module BitGrids
 import Grids
 
