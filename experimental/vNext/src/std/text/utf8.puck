@@ -370,8 +370,8 @@ export positional fn is_surrogate(scalar: u32) -> bool {
   return scalar >> surrogate_bits == surrogate_top
 }
 
-// A byte is a tail if its two highest bits are those of [tail].
-positional fn is_tail(byte: u8) -> bool { return byte & ~u8(in_tail) == tail }
+/// Returns whether [byte] is one that follows a lead: its two highest bits are those of [tail].
+export positional fn is_tail(byte: u8) -> bool { return byte & ~u8(in_tail) == tail }
 
 fn ill_formed() -> Scalar { return Scalar(scalar = 0, length = 1, valid = false) }
 
