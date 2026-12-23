@@ -606,7 +606,11 @@ positional fn is_plain(c: &Checking.Checking, node: u32) -> bool {
 // What such statements give, as if an `if` with values stood there. It is only worth something where both ways can run.
 positional fn answered(c: &Checking.Checking, node: u32, at: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
-  if c.kind(at) == .Return { return Expressions.fitted(&c, c.part(at, 0), c.gives) }
+  if c.kind(at) == .Return {
+    let answer = Expressions.fitted(&c, c.part(at, 0), c.gives)
+    Claims.keep(&c, answer, at)
+    return answer
+  }
   return nested_answer(&c, node, at) else Checking.Found(ease = .asked)
 }
 
