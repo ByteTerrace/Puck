@@ -170,8 +170,8 @@ export positional fn members(c: &Checking.Checking) -> u32 {
   return wrap(c.scripts.count + (if shows_left(&c) then 1 else 0))
 }
 
-/// Whether a pass shows how long a script still waits. No shader knows the tick, so the state then has the lower half of
-/// its number in [clock_name].
+/// Whether a pass shows how long a script still waits. No shader knows the tick, so the state then has the lower half
+/// of its number in [clock_name].
 export positional fn shows_left(c: &Checking.Checking) -> bool {
   let module = c.child(0, .Module)
   var one = c.first(module)
@@ -323,7 +323,8 @@ export positional fn goes(c: &Checking.Checking, there: Checking.Found, when: Ch
   Places.write(&c, within(there, at, c.plain(.u8)), c.number(.u8, nth, c.draft.here()))
 }
 
-/// Marks the script of the field [there] as the one that runs. No tick at which one goes on has this number while it runs.
+/// Marks the script of the field [there] as the one that runs. No tick at which one goes on has this number while it
+/// runs.
 export positional fn mark(c: &Checking.Checking, there: Checking.Found) {
   Places.write(&c, within(there, due, c.plain(.u64)), c.number(.u64, goes_now, c.draft.here()))
 }
