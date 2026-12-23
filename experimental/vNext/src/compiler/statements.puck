@@ -980,13 +980,19 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     return
   }
   let is_typed = c.kind(first) != .Missing and Expressions.is_type(c.kind(first))
-  if first == nowhere or (is_typed and first == last) {
+  let is_crowd = Peopled.is_crowd(&c, node)
+  if first == nowhere or (is_typed and first == last and not is_crowd) {
     c.stop(.variable_without_a_value, node)
     return
   }
   let name = c.name(c.word(node, 1))
   if not c.is_free(name) {
     c.stop(.name_of_its_own, node)
+    return
+  }
+  if is_crowd {
+    let made = Expressions.crowd(&c, node)
+    if c.goes_on() { Locals.bind(&c, name, Records.said(&c, made.type), made, false) }
     return
   }
   let inner = Expressions.ungrouped(&c, last)
@@ -2579,7 +2585,7 @@ positional fn peopled(c: &Checking.Checking, node: u32, over: u32, type: u32) {
   let of = c.row(c.row(type).is.of)
   if at.gives != .place or at.type != type { c.stop(.populations, node) }
   if writes and (not at.writes or of.is.form != .record) { c.stop(.place_that_can_be_written, node) }
-  if of.traits & (.in_place | .peopled) != .none { c.stop(.members_that_stay_in_memory, node) }
+  if of.traits & .holds_view != .none { c.stop(.members_that_stay_in_memory, node) }
   let does = Peopled.moves(&c, body(&c, node), type)
   // The function has a local for how a turn is left only if it was seen in front of it that one is.
   if (does.removes or not does.adds) and not c.leaves {

@@ -143,7 +143,7 @@ export enum Reason: u16 {
   loop_around_this = 87
   loop_that_counts_in_one_type = 88
   loop_that_only_reads = 303
-  loop_with_a_wait_without_an_else = 402
+  loop_with_a_wait_without_an_else = 408
   loops_over_populations_that_nobody_sees_in_front_of_them = 328
   loops_with_a_bound_as_values = 89
   loops_without_turns = 91
@@ -216,7 +216,8 @@ export enum Reason: u16 {
   optional_views = 137
   part_that_begins_before_it_ends = 138
   place_that_can_be_written = 140
-  place_where_a_script_can_wait = 403
+  place_where_a_script_can_wait = 409
+  population_whose_members_hold_none = 402
   populations = 292
   populations_without_their_module = 326
   property_before_the_example_that_asks_it = 274
@@ -308,6 +309,7 @@ export enum Reason: u16 {
   value_that_may_be_none = 199
   value_where_nothing_gets_to = 200
   value_within_limits = 201
+  value_without_a_population_which_is_not_copied_whole = 403
   values_in_memory = 202
   values_of_several_parts = 203
   values_that_have_an_order = 204
@@ -580,6 +582,7 @@ const rows: [Row] = [
   (.part_that_begins_before_it_ends, "not proved: a part that begins before it ends", true),
   (.place_that_can_be_written, "not proved: a place that can be written", true),
   (.place_where_a_script_can_wait, "not proved: a place where a script can wait", true),
+  (.population_whose_members_hold_none, "not proved: a population whose members hold none", true),
   (.populations, "populations", false),
   (.populations_without_their_module, "populations without their module", false),
   (.property_before_the_example_that_asks_it, "not proved: a `property` before the `example` that asks it", true),
@@ -675,6 +678,11 @@ const rows: [Row] = [
   (.value_that_may_be_none, "not proved: a value that may be none", true),
   (.value_where_nothing_gets_to, "a value where nothing gets to", false),
   (.value_within_limits, "not proved: a value within the limits of its place", true),
+  (
+    .value_without_a_population_which_is_not_copied_whole,
+    "not proved: a value without a population, which is not copied whole",
+    true
+  ),
   (.values_in_memory, "arrays and other values that stay in memory", false),
   (.values_of_several_parts, "values of several parts", false),
   (.values_that_have_an_order, "not proved: values that have an order", true),

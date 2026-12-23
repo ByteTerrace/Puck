@@ -15,6 +15,7 @@
 /// makes in a test begins by such a function too, `state'kept`, for which the room is zeroed already.
 module Afresh
 import Bounds
+import Bulk
 import Checking
 import Copies
 import Crowds
@@ -136,7 +137,7 @@ export positional fn write(c: &Checking.Checking, makes: Checking.Makes) {
     return
   }
   // A loop counts from 0.
-  if count > Copies.unrolled { let _ = c.draft.constant(.u32, 0, c.labels.c) }
+  if count > Bulk.unrolled { let _ = c.draft.constant(.u32, 0, c.labels.c) }
   over(&c, into, c.state, bytes, 0)
 }
 
@@ -191,12 +192,12 @@ positional fn fill(c: &Checking.Checking, own: Checking.Found, all: [u8], start:
   let into = behind(&c, own, low)
   let count = high - low
   let bytes = all[u64(start) + low..][0..count] else ""
-  Copies.clear(&c, into.value, count)
+  Bulk.clear(&c, into.value, 0, count)
   var words: u32 = 0
   var first = count
   var at: u32 = 0
   while at < count bound nowhere {
-    let size = min(Copies.word_size(count - at), 8)
+    let size = min(Bulk.word_size(count - at), 8)
     if word(bytes, at, size) != 0 {
       first = min(first, at)
       wrap(words += 1)
@@ -213,11 +214,11 @@ positional fn fill(c: &Checking.Checking, own: Checking.Found, all: [u8], start:
     at = count & ~7u32
   }
   while at < count bound nowhere {
-    let size = min(Copies.word_size(count - at), 8)
+    let size = min(Bulk.word_size(count - at), 8)
     let bits = word(bytes, at, size)
     if bits != 0 {
-      let type = c.plain(Copies.word_of(size))
-      Places.write(&c, Places.past(&c, into, at, type), c.number(Copies.word_of(size), bits, c.draft.here()))
+      let type = c.plain(Bulk.word_of(size))
+      Places.write(&c, Places.past(&c, into, at, type), c.number(Bulk.word_of(size), bits, c.draft.here()))
     }
     wrap(at += size)
   }

@@ -112,8 +112,8 @@ example {
   own.rests == 12324
   own.flees == 145023
   own.t == 1684057766
-  own.timed.answer == none
-  own.grid[0] == 0
-  own.grid[3] == 0
-  own.grid[7] == 0
+  (own.timed.answer else 0) == 58
+  own.grid[0] == 1227
+  own.grid[3] == 132
+  own.grid[7] == 308
 }
