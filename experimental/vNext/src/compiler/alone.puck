@@ -333,14 +333,14 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
       for was in Pir.each(b.operands, step.operands) {
         let value = behind(&b, was)
         if let now = d.find(value) {
-          g.room.push(&reads, now)
+          g.room.push(&reads, proved(&g, &d, &b, was, now))
           continue
         }
         let own = maker(&b, value) else { return false }
         let one = b.steps[own] else { return false }
         if one.op != .constant { return false }
         let now = add_copy(&g, &d, &b, one, [])
-        g.room.push(&reads, now)
+        g.room.push(&reads, proved(&g, &d, &b, was, now))
         g.room.push(&d.pairs, Pair(was = value, now = now))
       }
       let now = add_copy(&g, &d, &b, step, reads.used())
@@ -377,6 +377,13 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
   ))
   g.room.push(&m.functions, f)
   return not g.room.full
+}
+
+// The value [now], which stands for [was], with what was proved of that: an operation can ask for it.
+positional fn proved(g: &Merged.Merge, d: &Draft, b: &Pir.Body, was: u32, now: u32) -> u32 {
+  let at = maker(&b, was) else { return now }
+  let step = b.steps[at] else { return now }
+  return if step.op == .prove then add_copy(&g, &d, &b, step, [now]) else now
 }
 
 positional fn add_copy(g: &Merged.Merge, d: &Draft, b: &Pir.Body, step: Pir.Step, reads: [u32]) -> u32 {
