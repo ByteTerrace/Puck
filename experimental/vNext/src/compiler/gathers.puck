@@ -4,6 +4,7 @@
 module Gathers
 import Bounds
 import Checking
+import Counts
 import Learned
 import Pir
 import Records
@@ -72,6 +73,7 @@ export positional fn gathered(
       c.kept.push(&c.args, c.draft.value(Records.type_of(&c, own), range, if nth < all then label else there))
     }
     step = c.draft.branch(one.ask, one.region, no, Checking.args_of(&c, results, c.args.count), .learnt)
+    Counts.join(&c, step)
     made = results
   }
   c.checks.count = min(c.checks.count, from)
@@ -147,18 +149,23 @@ export positional fn joined(c: &Checking.Checking, from: u32, found: Checking.Fo
     var at = c.draft.code.ends(region).first
     while at != nowhere bound nowhere {
       for value in c.draft.code.gives(at) {
-        if value != one.ask and is_read(&c, k, own, value) { c.kept.push(&c.args, value) }
+        let is_kept = value != one.ask and not Counts.is_end(&c, region, value) and is_read(&c, k, own, value)
+        if is_kept { c.kept.push(&c.args, value) }
       }
       at = c.draft.code.place(at).after
     }
+    let plain = sat(c.args.count - args)
+    Counts.put_ways(&c, region, true)
     let count = sat(c.args.count - args)
     c.draft.region = first.was
     let _ = c.draft.constant(.bool, 0, c.labels.c)
     c.kept.push(&c.args, ask)
-    for nth in 1..count {
+    for nth in 1..plain {
       let value = c.args.get(wrap(args + nth)) else nowhere
       c.kept.push(&c.args, Records.held_zero(&c, c.draft.code.type(value)))
     }
+    // The block for what fails goes on with what was drawn until then.
+    Counts.put_ways(&c, region, false)
     c.draft.end(region, Pir.Step(op = .yield), Checking.args_of(&c, args, wrap(args + count)))
     let _ = c.draft.open()
     let no = c.draft.shut(first.was)
@@ -181,6 +188,7 @@ export positional fn joined(c: &Checking.Checking, from: u32, found: Checking.Fo
       c.learned.learn(&c.draft, before, 0, now)
       c.learned.learn(&c.draft, now, 0, before)
     }
+    Counts.follow(&c, region, wrap(results + plain))
     c.args.count = min(c.args.count, args)
     region = one.region
   }

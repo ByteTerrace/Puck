@@ -1,0 +1,8 @@
+// `min` takes its operands in their type, since the constant beside it has another one.
+module TypedConstantBesideMin
+const each: u8 = 3
+fn scaled(w: u32) -> u64 {
+  // says R001 placeholder
+  let y = min(w * 2, 100) * each
+  return y
+}

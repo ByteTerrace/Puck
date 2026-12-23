@@ -4,6 +4,7 @@
 module Numbers
 import Bounds
 import Checking
+import Counts
 import Draft
 import Edited
 import Elses
@@ -501,7 +502,7 @@ export positional fn met(
   b: Checking.Found,
   own: u32,
 ) -> Checking.Found {
-  if b.ease != .asked {
+  if b.ease != .asked and not Counts.is_drawn(&c, own) {
     c.draft.hoist(own)
     return joined(&c, op, a, b)
   }
@@ -514,6 +515,7 @@ export positional fn met(
   c.draft.end(other, Pir.Step(op = .yield), [known])
   let made = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
   let at = c.draft.branch(a.value, if is_and then own else other, if is_and then other else own, [made], .learnt)
+  Counts.join(&c, at)
   c.learned.ask(&c.draft, made, op, a.value, b.value)
   return chosen(&c, made, a, b, c.plain(.bool), at)
 }

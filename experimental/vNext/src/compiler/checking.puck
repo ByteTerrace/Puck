@@ -267,6 +267,13 @@ export struct RandomSource {
 /// What all draws of a block need, which it reads once: the number of the tick and the words of its instance.
 export struct Drawing { tick: u32 = 0 a: u32 = 0 b: u32 = 0 c: u32 = 0 }
 
+/// That [region] draws from the source that [local] counts, which was [before] and is [after] then. All values that the
+/// draw made come behind the step [step].
+export struct Count { region: u32 = nowhere local: u32 = 0 before: u32 = 0 after: u32 = 0 step: u32 = 0 }
+
+/// A loop where a value stands takes the count [local] along: it was [first], and a turn begins with [param].
+export struct Turned { local: u32 = 0 first: u32 = 0 param: u32 = 0 }
+
 /// The draw at the value [index] of [Checking.sources] that the call [node] made behind the step [mark].
 export struct Drew { mark: u32 = 0 node: u32 = 0 source: u32 = 0 index: u32 = 0 }
 
@@ -673,10 +680,10 @@ export struct Checking {
   sources: Lists.List(RandomSource)
   drawing: Drawing               /// In a block that draws, what its draws read.
   counts: Pir.Span               /// The locals of it that count draws,
+  drew: Lists.List(Count)        /// every draw that is counted, in the order in which they are written,
+  turning: Lists.List(Turned)    /// what the loops around this place take along of them,
   indices: Lists.List(Drew)      /// and its draws at an index.
-  laps: Lists.List(Lap)          /// The turns of its loops, for [Repeats].
-  /// The region where the statement that is checked puts its steps, or [nowhere] if that is part of an expression.
-  stretch: u32
+  laps: Lists.List(Lap)
   world: u32                     /// There, the value that leads to what the world has besides the state.
   ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
   scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
@@ -707,6 +714,7 @@ export struct Checking {
   laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool
+  weighs: bool                   /// Whether only the type of what is checked counts, whatever a `wrap` in it loses.
   tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
   span: Span
