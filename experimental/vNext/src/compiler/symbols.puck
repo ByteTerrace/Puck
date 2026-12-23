@@ -1,0 +1,558 @@
+/// What several programs declare, and every place that names it, for whoever asks for a name, renames or moves it:
+///
+///     table.open(by = &by)
+///     table.begin_program()
+///     table.give(path = "game.puck", text = text, standard = false)
+///     let checked = table.check(program = 0, only = [], asked = .tests)
+///     table.settle(links = true)
+///     for one in table.incoming(page) { ... }
+///     table.close()
+///
+/// A file that several programs have is read once and has one [Page] for each module in it. Each program is checked in a
+/// [Sessions.Session] of its own, since two can have different modules of one name. The names stand in the memory of
+/// those, so they last until [close].
+///
+/// The module is raw because trees and sessions are reached by their addresses.
+raw module Symbols
+import Arenas
+import Checker
+import Comments
+import Edited
+import Files
+import Grammar
+import Lists
+import Pages
+import Pir
+import References
+import Rooms
+import Sessions
+import Sorts
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// A file of the programs.
+export struct Source {
+  path: [u8] = ""            /// The one that messages show.
+  text: [u8] = ""
+  standard: bool = false     /// Whether it is of the standard library.
+  file: u64 = 0              /// The address of its [Files.File].
+  pages: Pir.Span = Pir.Span()  /// In [Table.pages].
+}
+
+/// A program: its files in [Table.members], and the address of its [Sessions.Session] once it is checked.
+export struct Program { files: Pir.Span = Pir.Span() session: u64 = 0 }
+
+/// A module, an interface, a world or a node.
+export struct Page {
+  name: [u8] = ""
+  source: u32 = 0            /// In [Table.sources].
+  node: u32 = 0              /// In the tree of that.
+  kind: Grammar.SyntaxKind = .Module
+  implements: [u8] = ""      /// The interface that it implements, or nothing.
+  /// What the first program that has the module made of it: the address of its [Checker.Checked], or 0, that of the
+  /// session, and its place in [Sessions.Session.parts].
+  made: u64 = 0
+  session: u64 = 0
+  part: u32 = 0
+}
+
+/// How a name is used. The first five have the order of [Checking.Uses].
+export enum Use: u8 { calls = 0 addresses = 1 reads = 2 writes = 3 types = 4 links = 5 }
+
+/// A place that names something: the bytes [start] to [end] of the page [from], and what they stand for.
+export struct Reference {
+  from: u32 = 0              /// In [Table.pages], as [to].
+  to: u32 = 0
+  start: u32 = 0
+  end: u32 = 0
+  use: Use = .calls
+  is_local: bool = false     /// Whether it is a variable or a parameter of [from].
+  is_way: bool = false       /// Whether it is a name in a link before the last one.
+  item: u32 = 0              /// The item of [from] that it stands in, a node.
+  declared: u32 = 0          /// The byte where a variable is declared.
+  name: [u8] = ""            /// The declaration in [to], `state` for that block, or nothing for the module itself.
+  member: [u8] = ""          /// The member of that, or what a variable is called.
+}
+
+/// All that the programs declare and name. It is large and stays where it is while it is open.
+export struct Table {
+  room: Edited.Room
+  by: Pages.System
+  sources: Lists.List(Source)
+  programs: Lists.List(Program)
+  members: Lists.List(u32)
+  pages: Lists.List(Page)
+  references: Lists.List(Reference)  /// By [Reference.to] and then by [Reference.from] and place, after [settle].
+  leaving: [u32]                     /// The places in [references] by [Reference.from] and then by place.
+}
+
+/// Something with a name: a module, an item [of] it, a [member] of that, or a parameter of it.
+export struct Name {
+  page: u32 = 0
+  item: u32 = 0              /// The node.
+  of: [u8] = ""
+  member: [u8] = ""
+  is_parameter: bool = false
+}
+
+/// Opens [t] with memory from [by]. Returns `false` if the system gives none.
+export fn open(t: &Table, by: &Pages.System) -> bool {
+  t.by = by
+  return Rooms.open(room = &t.room, by = &t.by, most = 1 << 36)
+}
+
+/// Gives back all memory of [t] and of the programs that it checked.
+export fn close(t: &Table) {
+  for one in t.programs.used() { if one.session != 0 { session_at(one.session)[0].close() } }
+  for one in t.sources.used() { if one.file != 0 { view_from_pointer(&[Arenas.Arena], ptr(one.file), 1)[0].close() } }
+  t.room.arena.close()
+}
+
+/// The session at the address in [Program.session].
+export positional fn session_at(at: u64) -> &[Sessions.Session] where length(result) == 1 {
+  return view_from_pointer(&[Sessions.Session], ptr(at), 1)
+}
+
+// ---- Reading
+
+/// Begins the next program, whose files [give] adds.
+export fn begin_program(t: &Table) {
+  t.room.push(&t.programs, Program(files = Pir.Span(at = t.members.count, count = 0)))
+}
+
+/// Adds a file to the last program. [path] and [text] have to stay. Returns `false` if there is no memory.
+export fn give(t: &Table, path: [u8], text: [u8], standard: bool) -> bool {
+  let last = &t.programs.items[sat(t.programs.count - 1)] else { return false }
+  var at = nowhere
+  for k in 0..t.sources.count { if (t.sources.items[k] else Source()).path == path { at = k } }
+  if at == nowhere {
+    let file = u64(Files.read(source = text, asked = .tree, by = &t.by))
+    if file == 0 { return false }
+    at = t.sources.count
+    let from = t.pages.count
+    list_pages(&t, at, file)
+    let pages = Pir.Span(at = from, count = wrap(t.pages.count - from))
+    t.room.push(&t.sources, Source(path = path, text = text, standard = standard, file = file, pages = pages))
+  }
+  t.room.push(&t.members, at)
+  last.files.count += 1 else { return false }
+  return not t.room.full
+}
+
+/// The tree of the source [at].
+export positional fn tree(t: &Table, at: u32) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr((t.sources.get(at) else Source()).file), 1)
+}
+
+/// The text of the source of the page [at].
+export positional fn text_of(t: &Table, at: u32) -> [u8] {
+  return (t.sources.get((t.pages.get(at) else Page()).source) else Source()).text
+}
+
+positional fn list_pages(t: &Table, source: u32, file: u64) {
+  let tree = &view_from_pointer(&[Files.File], ptr(file), 1)[0].tree
+  let end = tree.node(0).next
+  var at: u32 = 1
+  while at < end bound nowhere {
+    let kind = tree.kind(at)
+    if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
+      var one = Page(name = word(&tree, at, 1), source = source, node = at, kind = kind)
+      if word(&tree, at, 2) == "implements" { one.implements = word(&tree, at, 3) }
+      t.room.push(&t.pages, one)
+    }
+    at = tree.node(at).next
+  }
+}
+
+// ---- Items
+
+/// The [nth] name that is a token of [node] itself, or nothing.
+export positional fn word(tree: &Grammar.Tree, node: u32, nth: u32) -> [u8] {
+  let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
+  return tree.tokens.text(token)
+}
+
+/// Whether [item] begins with `export`.
+export positional fn is_exported(tree: &Grammar.Tree, item: u32) -> bool { return word(&tree, item, 0) == "export" }
+
+/// The number of the token that names [item], or `none` for one without a name, such as `tick`.
+export positional fn name_token(tree: &Grammar.Tree, item: u32) -> u32? {
+  let kind = tree.kind(item)
+  if kind == .Begin or kind == .Tick or kind == .Migrate or kind == .Entry or kind == .State { return none }
+  let first: u32 = if is_exported(&tree, item) then 1 else 0
+  let is_positional = word(&tree, item, first) == "positional"
+  return tree.own_token_of(id = item, kind = .Name, nth = if is_positional then first + 2 else first + 1)
+}
+
+/// The name of [item], `state` and the like for a block, or nothing.
+export positional fn titled(tree: &Grammar.Tree, item: u32) -> [u8] {
+  let kind = tree.kind(item)
+  if kind == .Begin { return "begin" }
+  if kind == .Tick { return "tick" }
+  if kind == .Migrate { return "migrate" }
+  if kind == .Entry { return "entry" }
+  if kind == .State { return "state" }
+  let token = name_token(&tree, item) else { return "" }
+  return tree.tokens.text(token)
+}
+
+/// The item of [page] behind [item], or the first one for [nowhere], and [nowhere] behind the last one. Those of a
+/// `foreign` block stand for it.
+export positional fn next_item(tree: &Grammar.Tree, page: u32, item: u32) -> u32 {
+  let end = tree.node(page).next
+  var at = if item == nowhere then wrap(page + 1) else tree.node(item).next
+  if at < end and tree.kind(at) == .Foreign { at = wrap(at + 1) }
+  return if at < end then at else nowhere
+}
+
+/// Whether [node] is a member of a struct, an enum or `state`.
+export positional fn is_member(tree: &Grammar.Tree, node: u32) -> bool {
+  let kind = tree.kind(node)
+  return kind == .Field or kind == .Member or kind == .EnumValue
+}
+
+/// The first byte of [node], and the one behind its last.
+export positional fn span_of(tree: &Grammar.Tree, node: u32) -> Grammar.Span {
+  let one = tree.node(node)
+  let first = tree.tokens.token(one.first).start
+  if one.end <= one.first { return Grammar.Span(first, first) }
+  return Grammar.Span(first, tree.tokens.token(one.end - 1).end)
+}
+
+/// Puts all that has a name behind [to]: the modules and interfaces, their items with a name, the members of these and,
+/// if [parameters], those of functions.
+export fn names(t: &Table, to: &Lists.List(Name), parameters: bool) {
+  for k in 0..t.pages.count {
+    let page = t.pages.get(k) else { break }
+    if page.kind != .Module and page.kind != .Interface { continue }
+    let tree = &t.tree(page.source)[0].tree
+    t.room.push(&to, Name(page = k, item = page.node))
+    var item = next_item(&tree, page.node, nowhere)
+    while item != nowhere bound nowhere {
+      let kind = tree.kind(item)
+      let of = titled(&tree, item)
+      if kind != .Import and name_token(&tree, item) != none { t.room.push(&to, Name(page = k, item = item, of = of)) }
+      let has_members = kind == .State or kind == .Struct or kind == .Enum
+      var at = wrap(item + 1)
+      let end = tree.node(item).next
+      while at < end bound nowhere {
+        if has_members and is_member(&tree, at) {
+          t.room.push(&to, Name(page = k, item = at, of = of, member = word(&tree, at, 0)))
+        }
+        if parameters and tree.kind(at) == .Parameters {
+          var one = wrap(at + 1)
+          while one < tree.node(at).next bound nowhere {
+            let name = word(&tree, one, 0)
+            if tree.kind(one) == .Parameter {
+              t.room.push(&to, Name(page = k, item = one, of = of, member = name, is_parameter = true))
+            }
+            one = tree.node(one).next
+          }
+        }
+        at = tree.node(at).next
+      }
+      item = next_item(&tree, page.node, item)
+    }
+  }
+}
+
+/// Whether [r], which leads to the page of [n], names it or a part of it.
+export positional fn means(n: &Name, r: &Reference) -> bool {
+  if r.to != n.page or r.is_local or n.is_parameter { return false }
+  if n.of == "" { return true }
+  return (r.name == n.of or (r.name == "State" and n.of == "state")) and (n.member == "" or r.member == n.member)
+}
+
+// ---- Checking
+
+/// Checks the program [program], or only those of its files that [only] says yes to by their place in [Table.sources]
+/// if that says anything, and notes what its names stand for. [asked] is asked beside those. Gives the session, whose
+/// messages say what is wrong, or nothing if there is no memory. What another file declares is known to it by name.
+export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> &[Sessions.Session] {
+  let whole = &t.programs.items[program] else { return [] }
+  let memory: &[u128] = t.room.zeros(size(Sessions.Session) / size(u128) + 1)
+  if length(memory) == 0 { return [] }
+  let made = session_at(u64(address(memory)))
+  let s = &made[0]
+  if not s.open(by = &t.by) { return [] }
+  whole.session = u64(address(s))
+  s.asked = asked | .names
+  let given = stack(Lists.List(u32))
+  for at in Pir.each(t.members.items, whole.files) {
+    let is_left_out = length(only) > 0 and not (only[at] else false)
+    if is_left_out { continue }
+    let one = t.sources.get(at) else { continue }
+    if not s.give(path = one.path, text = one.text, standard = one.standard, named = not one.standard) { return [] }
+    t.room.push(&given, at)
+  }
+  for one in t.pages.used() {
+    if one.kind != .Module and one.kind != .Interface { continue }
+    if any(for at in given.used() { at == one.source }) { continue }
+    let file = (t.sources.get(one.source) else Source()).file
+    s.room.push(&s.beyond, Comments.Top(name = one.name, file = file, node = one.node))
+  }
+  if not s.check() { return [] }
+  take(&t, &s, given.used())
+  return made
+}
+
+/// Whether something is wrong with the program of [s].
+export positional fn is_wrong(s: &Sessions.Session) -> bool {
+  return s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
+}
+
+// Where the pages lie in [Taking.targets] that the name of a module leads to.
+struct Home { name: [u8] = "" targets: Pir.Span = Pir.Span() }
+
+struct Taking { homes: Lists.List(Home) targets: Lists.List(u32) }
+
+// The page of the part [at] of [s].
+positional fn page_of(t: &Table, s: &Sessions.Session, given: [u32], at: u32) -> u32? {
+  let part = s.parts.get(at) else { return none }
+  let source = t.sources.get(given[part.source] else nowhere) else { return none }
+  for k in source.pages.at..sat(source.pages.at + source.pages.count) {
+    if (t.pages.get(k) else Page()).name == part.name { return k }
+  }
+  return none
+}
+
+positional fn homes(t: &Table, s: &Sessions.Session, given: [u32], all: &Taking, name: [u8]) -> [u32] {
+  for one in all.homes.used() { if one.name == name { return Pir.each(all.targets.items, one.targets) } }
+  let from = all.targets.count
+  if name == "host" {
+    for k in 0..t.pages.count { if (t.pages.get(k) else Page()).name == "Host" { t.room.push(&all.targets, k) } }
+  } else {
+    for k in 0..s.parts.count {
+      let part = &s.parts.items[k] else { break }
+      if u8(part.sort) > u8(Sessions.Sort.platform) or (part.name != name and part.implements != name) { continue }
+      if let page = page_of(&t, &s, given, k) { t.room.push(&all.targets, page) }
+    }
+  }
+  let targets = Pir.Span(at = from, count = wrap(all.targets.count - from))
+  t.room.push(&all.homes, Home(name = name, targets = targets))
+  return Pir.each(all.targets.items, targets)
+}
+
+// Takes what the names in the modules of [s] stand for.
+positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
+  let all = stack(Taking)
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    if u8(part.sort) > u8(Sessions.Sort.platform) or part.made == 0 or part.state != .checked { continue }
+    let from = page_of(&t, &s, given, k) else { continue }
+    let page = &t.pages.items[from] else { continue }
+    if page.made == 0 {
+      page.made = part.made
+      page.session = u64(address(s))
+      page.part = k
+    }
+    if part.sort != .module { continue }
+    let tree = &t.tree(page.source)[0].tree
+    let node = page.node
+    var item = next_item(&tree, node, nowhere)
+    var next = next_item(&tree, node, item)
+    let lines = stack(Texts.Cursor)
+    var made = part.made
+    let has_tests = any(for n in node..tree.node(node).next { tree.kind(n) == .Example })
+    if has_tests {
+      let place = s.examined(k)
+      if place != 0 { made = place }
+    }
+    lines.rest = References.write(&Sessions.checked_at(made)[0].checking)
+    while length(lines.rest) > 0 bound nowhere {
+      let start = number(&lines)
+      let end = number(&lines)
+      let use = number(&lines)
+      let home = lines.read_until('\t') else { break }
+      let name = lines.read_until('\t') else { break }
+      let member = lines.read_until('\n') else { break }
+      while next != nowhere and span_of(&tree, next).start <= start bound nowhere {
+        item = next
+        next = next_item(&tree, node, item)
+      }
+      var one = Reference(from = from, to = from, start = start, end = end, use = use_of(use), item = item, member = member)
+      if home == "local" {
+        one.is_local = true
+        let declared = Texts.parse_u64(text = name) else 0
+        one.declared = sat(u32(declared))
+        t.room.push(&t.references, one)
+        continue
+      }
+      one.name = written(name)
+      if home == "" {
+        t.room.push(&t.references, one)
+        continue
+      }
+      for to in homes(&t, &s, given, &all, home) {
+        one.to = to
+        t.room.push(&t.references, one)
+      }
+    }
+  }
+}
+
+positional fn number(lines: &Texts.Cursor) -> u32 {
+  let text = lines.read_until('\t') else { return 0 }
+  let value = Texts.parse_u64(text = text) else 0
+  return sat(u32(value))
+}
+
+positional fn use_of(number: u32) -> Use {
+  if number == 1 { return .calls }
+  if number == 2 { return .addresses }
+  if number == 3 { return .reads }
+  return if number == 4 then .writes else .types
+}
+
+/// The name of a function in the source, from that of a version of it, such as `min'u32`.
+export positional fn written(name: [u8]) -> [u8] {
+  let at = Views.find_index(items = name, predicate = (c) { c == '\'' }) else { return name }
+  return if at == 0 then name else name[0..at]
+}
+
+// ---- Links
+
+// The modules and interfaces that a link in a file of [program] can name, its own first.
+positional fn tops(t: &Table, program: Program) -> [Comments.Top] {
+  let all = stack(Lists.List(Comments.Top))
+  let own = Pir.each(t.members.items, program.files)
+  for others in 0..2 {
+    for one in t.pages.used() {
+      if one.kind != .Module and one.kind != .Interface { continue }
+      let is_own = any(for at in own { at == one.source })
+      if is_own != (others == 0) or any(for had in all.used() { had.name == one.name }) { continue }
+      let file = (t.sources.get(one.source) else Source()).file
+      t.room.push(&all, Comments.Top(name = one.name, file = file, node = one.node))
+    }
+  }
+  return all.used()
+}
+
+positional fn page_at(t: &Table, file: u64, node: u32) -> u32 {
+  for k in 0..t.pages.count {
+    let one = t.pages.get(k) else { break }
+    if one.node == node and (t.sources.get(one.source) else Source()).file == file { return k }
+  }
+  return nowhere
+}
+
+positional fn follow(t: &Table) {
+  let done: &[bool] = t.room.zeros(t.sources.count)
+  for program in t.programs.used() {
+    let near = tops(&t, program)
+    for source in Pir.each(t.members.items, program.files) {
+      let is_done = done[source] else true
+      if is_done { continue }
+      done[source] = true else { continue }
+      let from = t.sources.get(source) else { continue }
+      let tree = &t.tree(source)[0].tree
+      var page = from.pages.at
+      var item = nowhere
+      for one in Comments.links(room = &t.room, file = from.file, tops = near) {
+        while page + 1 < sat(from.pages.at + from.pages.count) bound nowhere {
+          if span_of(&tree, (t.pages.get(page) else Page()).node).end > one.start { break }
+          page += 1
+          item = nowhere
+        }
+        let node = (t.pages.get(page) else Page()).node
+        // A comment above an item belongs to it.
+        while item == nowhere or span_of(&tree, item).end < one.start bound nowhere {
+          let next = next_item(&tree, node, item)
+          if next == nowhere { break }
+          item = next
+        }
+        put_link(&t, page, if item == nowhere then node else item, one)
+      }
+    }
+  }
+}
+
+positional fn put_link(t: &Table, from: u32, item: u32, link: Comments.Linked) {
+  let to = page_at(&t, link.file, link.top)
+  let page = t.pages.get(to) else { return }
+  let tree = &t.tree(page.source)[0].tree
+  var one = Reference(from = from, to = to, start = link.start, end = link.end, use = .links, item = item)
+  one.is_way = not link.last
+  let kind = tree.kind(link.item)
+  if kind == .Parameter {
+    one.is_local = true
+    one.declared = span_of(&tree, link.item).start
+    one.member = word(&tree, link.item, 0)
+  } else if is_member(&tree, link.item) {
+    one.member = word(&tree, link.item, 0)
+    var at = next_item(&tree, page.node, nowhere)
+    while at != nowhere bound nowhere {
+      if at < link.item and link.item < tree.node(at).next { one.name = titled(&tree, at) }
+      at = next_item(&tree, page.node, at)
+    }
+  } else if link.item != link.top {
+    one.name = if kind == .State then "State" else titled(&tree, link.item)
+  }
+  t.room.push(&t.references, one)
+  // What names an interface leads to each module that implements it too.
+  if page.kind != .Interface or one.is_local { return }
+  for k in 0..t.pages.count {
+    if (t.pages.get(k) else Page()).implements != page.name { continue }
+    one.to = k
+    t.room.push(&t.references, one)
+  }
+}
+
+// ---- The order
+
+positional fn is_before(all: [Reference], a: u32, b: u32) -> bool {
+  let x = all[a] else { return false }
+  let y = all[b] else { return false }
+  if x.to != y.to { return x.to < y.to }
+  if x.from != y.from { return x.from < y.from }
+  return if x.start != y.start then x.start < y.start else u8(x.use) < u8(y.use)
+}
+
+positional fn leaves_before(all: [Reference], a: u32, b: u32) -> bool {
+  let x = all[a] else { return false }
+  let y = all[b] else { return false }
+  return if x.from != y.from then x.from < y.from else if x.start != y.start then x.start < y.start else a < b
+}
+
+/// Puts the references in order, each once, with those of the [links] in comments. Call it when all programs are checked.
+export fn settle(t: &Table, links: bool) {
+  if links { follow(&t) }
+  let order: &[u32] = t.room.zeros(t.references.count)
+  let scratch: &[u32] = t.room.zeros(2 * length(order))
+  for k in 0..length(order) { order[k] = wrap(u32(k)) }
+  let all = t.references.used()
+  let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(all, a, b) })
+  let kept = stack(Lists.List(Reference))
+  for k in order {
+    let one = all[k] else { break }
+    if let last = kept.get(sat(kept.count - 1)) {
+      let is_same = last.to == one.to and last.from == one.from and last.start == one.start and last.use == one.use
+      if is_same and last.name == one.name and last.member == one.member { continue }
+    }
+    t.room.push(&kept, one)
+  }
+  t.references = kept
+  let now = kept.used()
+  let leaving = &order[0..kept.count] else { return }
+  for k in 0..length(leaving) { leaving[k] = wrap(u32(k)) }
+  let _ = Sorts.sort_with_scratch(items = &leaving, scratch = &scratch, less = (a, b) { leaves_before(now, a, b) })
+  t.leaving = leaving
+}
+
+/// The references to what the page [to] declares, by page and place.
+export positional fn incoming(t: &Table, to: u32) -> [Reference] {
+  let all = t.references.used()
+  let first = Views.partition_point(items = all, before = (it) { it.to < to })
+  let last = Views.partition_point(items = all, before = (it) { it.to <= to })
+  return all[first..last] else all[0..0]
+}
+
+/// The references that stand in the page [from], by their place, as numbers of [Table.references].
+export positional fn outgoing(t: &Table, from: u32) -> [u32] {
+  let all = t.references.used()
+  let first = Views.partition_point(items = t.leaving, before = (it) { (all[it] else Reference()).from < from })
+  let last = Views.partition_point(items = t.leaving, before = (it) { (all[it] else Reference()).from <= from })
+  return t.leaving[first..last] else t.leaving[0..0]
+}

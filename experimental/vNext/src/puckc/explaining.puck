@@ -1,0 +1,249 @@
+/// `puckc explain`: what the code of a message means. It runs a program that is refused with the code, shows what
+/// puckc says of it, and a program that is right. They lie in the folder `explain` of the checkout, with a line for
+/// each in `says.txt`, in the order that they are listed in.
+raw module Explaining
+import Builds
+import Building
+import Cases
+import Excerpts
+import Lists
+import Messages
+import Sessions
+import Shell
+import Texts
+import Tried
+import Usage
+import Workspace
+
+// A code, with its case behind a dot if it has several, and what it says.
+struct Entry { key: [u8] = "" code: [u8] = "" says: [u8] = "" }
+
+// A world that runs before the program of an entry, and its plan.
+struct Running { name: [u8] = "" digest: [u8] = "" }
+
+const longest: u64 = 120
+const ends: [[u8]] = [".before.puck", ".before-2.puck", ".before-3.puck", ".before-4.puck"]
+
+// L007 refuses a sign of UTF-16 alone, and no file can hold that as text.
+const half: [u8] = [0xED, 0xA0, 0x80]
+const whole: [u8] = "module Odd\n// a \u{1F41F} whole\n"
+
+positional fn lone(m: &Shell.Shell) -> [u8] {
+  return m.joined(m.joined("module Odd\n// a ", half), " alone\n")
+}
+
+// The next line of [r], also the last one if nothing ends it.
+positional fn next_line(r: &Texts.Cursor) -> [u8] {
+  if let line = r.read_until('\n') { return line }
+  let last = r.rest
+  r.rest = ""
+  return last
+}
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  if length(words) > 1 { return Usage.tell("explain") }
+  let home = Workspace.home(&m)
+  let folder = m.joined(home, "/explain/")
+  let text = m.read(m.joined(folder, "says.txt")) else ""
+  if home == "" or text == "" {
+    return Workspace.refuse(first = "explain must run in a checkout, whose folder `explain` has the programs", second = "", third = "")
+  }
+  let all = entries(&m, text)
+  let asked = (words[0] else Shell.Path()).text
+  if asked == "" {
+    for one in all { say_entry(one) }
+    Shell.say("Run `puckc explain CODE` to see a rejected program, its diagnostic output, and a fixed example.\n")
+    return 0
+  }
+  let wanted = upper(&m, asked)
+  let cases = stack(Lists.List(Entry))
+  for one in all { if one.code == wanted { m.room.push(&cases, one) } }
+  if cases.count > 1 {
+    for one in cases.used() {
+      say_entry(one)
+      Shell.say("    refused:  ")
+      Shell.say(first_line(m.read(m.joined(m.joined(folder, one.key), ".puck")) else ""))
+      Shell.say("\n    accepted: ")
+      Shell.say(first_line(m.read(m.joined(m.joined(folder, one.key), ".fixed.puck")) else ""))
+      Shell.say("\n")
+    }
+    Shell.say("Run `puckc explain ")
+    Shell.say((cases.get(0) else Entry()).key)
+    Shell.say("` or choose another case above for the full diagnostic.\n")
+    return 0
+  }
+  for one in all { if upper(&m, one.key) == wanted { return tell(&m, one, folder, m.joined(home, "/out/explain")) } }
+  Shell.say("Unknown diagnostic code `")
+  Shell.say(wanted)
+  let letters = wanted[0..3] else ""
+  if length(wanted) == 5 and not any(for c in letters { c < 'A' or c > 'Z' }) {
+    Shell.say("`. One of three letters and two digits refuses a file and is told of in the specification of its format, not here.\n")
+  } else {
+    Shell.say("`. Run `puckc explain` to list all codes.\n")
+  }
+  return 1
+}
+
+positional fn say_entry(one: Entry) {
+  Shell.say(one.key)
+  Shell.say("  ")
+  Shell.say(one.says)
+  Shell.say("\n")
+}
+
+positional fn upper(m: &Shell.Shell, text: [u8]) -> [u8] {
+  let made: &[u8] = m.room.zeros(length(text))
+  for k in 0..length(made) {
+    let c = text[k] else ' '
+    made[k] = if c >= 'a' and c <= 'z' then c - 32 else c
+  }
+  return made
+}
+
+positional fn first_line(text: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor)
+  r.rest = text
+  return r.read_until('\n') else text
+}
+
+positional fn entries(m: &Shell.Shell, text: [u8]) -> [Entry] {
+  let all = stack(Lists.List(Entry))
+  let r = stack(Texts.Cursor)
+  r.rest = text
+  while length(r.rest) > 0 bound greatest(u32) {
+    let line = next_line(&r)
+    let own = stack(Texts.Cursor)
+    own.rest = line
+    let key = own.read_until(' ') else { continue }
+    let k = stack(Texts.Cursor)
+    k.rest = key
+    m.room.push(&all, Entry(key = key, code = k.read_until('.') else key, says = own.rest))
+  }
+  return all.used()
+}
+
+// Says [text] with the numbers of its lines.
+positional fn say_program(p: &Excerpts.Page, text: [u8]) {
+  let r = stack(Texts.Cursor)
+  r.rest = text
+  var row: u64 = 0
+  while length(r.rest) > 0 bound greatest(u32) {
+    let line = next_line(&r)
+    sat(row += 1)
+    for k in 0..4 { if row < stack([10u64, 100, 1000, 10000])[k] { p.write(" ") } }
+    p.write_number(row)
+    p.write(" | ")
+    if length(line) > longest {
+      p.write(line[0..80])
+      p.write("... (")
+      p.write_number(length(line) - 80)
+      p.write(" more bytes)")
+    } else {
+      p.write(line)
+    }
+    p.write("\n")
+  }
+}
+
+// Gives [s] the program at [path], or the text [text] where there is no such file, and what runs already.
+positional fn begin(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  s: &Sessions.Session,
+  path: [u8],
+  text: [u8],
+  running: [Running],
+  folder: [u8],
+) -> bool {
+  if not s.open(by = &m.system) { return false }
+  if text != "" {
+    if not s.give(path = path, text = text, standard = false, named = true) { return false }
+  } else {
+    let paths = stack([Shell.Path; 1])
+    paths[0] = Shell.Path(text = path)
+    if not Workspace.give(&m, &l, &s, paths) { return false }
+  }
+  for one in running { if not Building.accept(&m, &s, one.name, one.digest, folder) { return false } }
+  s.makes = true
+  return true
+}
+
+positional fn has_messages(s: &Sessions.Session) -> bool { return s.stops.count > 0 or s.messages.count > 0 }
+
+// Makes the code of all modules of [s] and the plans of its worlds, and puts these behind [running]. Returns whether
+// all is made.
+positional fn compose(m: &Shell.Shell, b: &Builds.Build, s: &Sessions.Session, running: &Lists.List(Running)) -> bool {
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort == .module { let _ = b.product(&s, k, "") else { return false } }
+  }
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort != .world and one.sort != .node { continue }
+    let world = stack(Builds.World)
+    if not b.compose(&s, k, false, &world) { return false }
+    m.room.push(&running, Running(name = m.copied(world.name), digest = m.copied(Builds.hex(&m.room, world.digest))))
+  }
+  return true
+}
+
+positional fn tell(m: &Shell.Shell, one: Entry, folder: [u8], out: [u8]) -> u32 {
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let b = stack(Builds.Build)
+  let objects = m.joined(out, "/o")
+  let p = stack(Excerpts.Page)
+  if not b.open(&m, out, objects) or not p.room.arena.open(by = &m.system, most = 1 << 32) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  let start = m.joined(folder, one.key)
+  let running = stack(Lists.List(Running))
+  p.write(one.key)
+  p.write(": ")
+  p.write(one.says)
+  p.write("\n")
+  for k in 0..length(ends) {
+    let path = m.joined(start, ends[k])
+    let text = m.read(path) else { break }
+    p.write(if k == 0 then "\nBefore it this program runs:\n" else "\nThen this one:\n")
+    say_program(&p, text)
+    let s = stack(Sessions.Session)
+    if not begin(&m, &l, &s, path, "", running.used(), objects) or not s.check() { return 2 }
+    running.count = 0
+    if has_messages(&s) or not compose(&m, &b, &s, &running) {
+      let _ = Messages.say(&m, &s)
+      return Workspace.refuse(first = "the program before it is refused", second = "", third = "")
+    }
+    s.close()
+  }
+  let path = m.joined(start, ".puck")
+  let text = m.read(path) else lone(&m)
+  p.write("\nRefused:\n")
+  say_program(&p, text)
+  let s = stack(Sessions.Session)
+  let told = stack(Tried.Told)
+  let is_ready = if Shell.is_file(path) then begin(&m, &l, &s, path, "", running.used(), objects)
+      else begin(&m, &l, &s, "L007.puck", text, running.used(), objects)
+  if not is_ready or not Cases.try_all(&s, &told) { return 2 }
+  var verb: [u8] = "check"
+  if not has_messages(&s) {
+    verb = "compose"
+    let _ = compose(&m, &b, &s, &running)
+    // STAND-IN: cost. What `puckc prices` refuses is not asked for here.
+    if not has_messages(&s) and b.told.count == 0 { verb = "prices" }
+  }
+  p.write("\n`puckc ")
+  p.write(verb)
+  p.write("` reports:\n")
+  p.write(b.told.used())
+  Shell.say(p.text.used())
+  let _ = Messages.say(&m, &s)
+  p.text.count = 0
+  p.write("\nAccepted:\n")
+  say_program(&p, m.read(m.joined(start, ".fixed.puck")) else whole)
+  Shell.say(p.text.used())
+  s.close()
+  b.close()
+  return 0
+}

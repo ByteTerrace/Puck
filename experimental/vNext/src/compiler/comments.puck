@@ -31,7 +31,14 @@ struct Check {
   // The offers for the comments of one token, which often has several links.
   here: Lists.List(Offer)
   here_for: u32
+  // What each name of the links leads to, and where the path begins that [lead] follows, or 0 if nobody asks for them.
+  links: Lists.List(Linked)
+  path_at: u32
 }
+
+/// A name in a link: its bytes, and the node [item] that it names in the module or interface [top] of the [Files.File]
+/// at the address [file]. The [last] one is what the link leads to, and the others are on the way there.
+export struct Linked { start: u32 = 0 end: u32 = 0 file: u64 = 0 top: u32 = 0 item: u32 = 0 last: bool = false }
 
 positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
   return view_from_pointer(&[Files.File], ptr(at), 1)
@@ -290,6 +297,17 @@ positional fn lead(c: &Check, room: &Edited.Room, token: u32, path: [u8]) -> Led
     }
     if let to = next {
       goal = to
+      if c.path_at > 0 {
+        let linked = Linked(
+          start = wrap(c.path_at + at),
+          end = wrap(c.path_at + end),
+          file = to.file,
+          top = to.top,
+          item = to.item,
+          last = end >= length(path),
+        )
+        room.push(&c.links, linked)
+      }
     } else {
       var led = Led(from = at, to = end)
       if length(part) > 1 {
@@ -309,8 +327,8 @@ positional fn lead(c: &Check, room: &Edited.Room, token: u32, path: [u8]) -> Led
   return Led(found = true)
 }
 
-// Whether [name] is a word of the language.
-positional fn is_word(name: [u8]) -> bool {
+/// Whether [name] is a word of the language.
+export positional fn is_word(name: [u8]) -> bool {
   if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == name }) { return true }
   if any(for k in 0..length(Grammar.items) { Grammar.items[k] == name }) { return true }
   if Near.holds("Host State none timeless screen_size", name) { return true }
@@ -326,8 +344,12 @@ const no_link: [u8] = "Link `[{}]` leads to no declaration\nnote: "
 const names_what: [u8] = "A link names a parameter, a member or a declaration of this module, or a module and what it exports."
 
 positional fn follow(c: &Check, room: &Edited.Room, token: u32, start: u32, path: [u8]) {
+  let before = c.links.count
+  c.path_at = start
   let led = lead(&c, &room, token, path)
+  c.path_at = 0
   if led.found { return }
+  c.links.count = before
   let b = &c.book
   let word = is_word(path)
   let end = wrap(start + wrap(u32(length(path))))
@@ -654,4 +676,22 @@ export fn check(room: &Edited.Room, file: u64, tops: [Top], book: &Said.Book) {
     }
   })
   book = c.book
+}
+
+/// The names in the links of all comments of the [Files.File] at the address [file], in the order of the text, without
+/// those of a link that leads nowhere. [tops] are all modules and interfaces that a link may name.
+export fn links(room: &Edited.Room, file: u64, tops: [Top]) -> [Linked] {
+  let tree = &tree_at(file)[0].tree
+  let c = stack(Check)
+  c.file = file
+  c.tops = tops
+  c.here_for = nowhere
+  c.book.source = tree.tokens.source
+  let _ = c.book.supply.run(from = &room.arena.source, work = () {
+    for i in 0..length(tree.tokens.kinds) {
+      let text = tree.tokens.trivia(i)
+      if length(text) >= 3 { read(&c, &room, i, text, tree.tokens.gap(i)) }
+    }
+  })
+  return c.links.used()
 }
