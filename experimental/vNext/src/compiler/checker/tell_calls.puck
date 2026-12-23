@@ -67,12 +67,14 @@ export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
   let at = Telling.span(&c.tree, part)
   let b = &c.told.book
   let words: [u8] = match why {
-    list { "`where` needs a list of numeric types or a single group of them" }
+    list {
+      "`{a}` is neither a numeric type nor a group of them\nhelp: The groups are `integer`, `signed`, `unsigned`, `fractional` and `number`."
+    }
     repeated { "A type occurs twice in the same `where` clause" }
     group { "A type group must stand alone in `where`" }
     lanes { "A function can choose only one lane count" }
     types { "A function can choose only one numeric type" }
-    range { "Lane counts must form a nonempty range within `1..=4`" }
+    range { "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers." }
     same {
       "Two choices give the same parameter and result types\nhelp: Keep one choice or use the type directly in the signature."
     }
@@ -93,7 +95,14 @@ export positional fn count(c: &Checking.Checking, node: u32, name: u32, type: u3
   if not TellTypes.start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.T040, at.start, at.end, "Give `{a}` one of its declared lane counts", c.names.text(name), "")
+  b.tell(
+    .T040,
+    at.start,
+    at.end,
+    "Give `{a}` one of its declared lane counts\nhelp: Write it as a number.",
+    c.names.text(name),
+    "",
+  )
   b.c = TellTypes.name(&c, type)
   b.more(at.start, at.end, "\nplaceholder: {c}")
 }
@@ -488,7 +497,7 @@ export positional fn block_names(c: &Checking.Checking, node: u32, need: u64) {
     .T018,
     at.start,
     at.end,
-    "This block is given {a} values and has to name each\nhelp: Write `_` for one that it does not need.",
+    "This block has to name as many values as it is given, which is {a}\nhelp: Write `_` for one that it does not need.",
     decimal(&c, need),
     "",
   )

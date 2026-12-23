@@ -1,0 +1,6 @@
+module Refused
+state { rows: [u8; 4] }
+fn first() -> u8 {
+  // says N009 placeholder "Function cannot access state field `rows` directly"
+  return rows[0]
+}

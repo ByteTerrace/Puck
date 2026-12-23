@@ -12,6 +12,7 @@ import Lanes
 import Leads
 import Lists
 import Operators
+import Payloads
 import Peopled
 import Pir
 import TellEffects
@@ -23,6 +24,7 @@ import Scripts
 import Shading
 import Tables
 import TellNames
+import Types
 import Views
 
 /// The four ways of reading a place. Constants do not change between ticks.
@@ -165,10 +167,25 @@ export positional fn record(c: &Checking.Checking, own: Checking.Sample) -> Chec
 /// type only if each leaf keeps its stored type (Checker.Expressions.cs, Whole).
 export positional fn whole(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
   let one = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
+  if Payloads.is_optional(&c, one.type) {
+    let there = is_there(&c, base, node)
+    let held = held_in(&c, base, Payloads.some(&c, one.type), node)
+    let value = if held.gives == .sampled then nested_whole(&c, held, node) else held
+    if not c.goes_on() { return Checking.Found() }
+    let from = c.parts.count
+    Records.add(&c, value)
+    c.kept.push(&c.parts, there)
+    return Records.made(&c, c.entered(Types.Type(form = .maybe, of = held.type)), from)
+  }
+  if Payloads.is_one(&c, one.type) { return TellEffects.payloads(&c, node) }
   if c.row(one.type).is.form != .record { c.stop(.snapshot_type, node) return Checking.Found() }
   let first = c.parts.count
   gather(&c, one, node) else { c.stop(.deep_types, node) }
   return Records.made(&c, one.type, first)
+}
+
+positional fn nested_whole(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found depth 9 bound 511 {
+  return whole(&c, base, node)
 }
 
 positional fn gather(
@@ -598,6 +615,7 @@ export positional fn taken(c: &Checking.Checking, base: Checking.Found, node: u3
   var own = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
   let stored = c.row(own.type).is
   if stored.form == .record { return base }
+  if own.state and Payloads.is_one(&c, own.type) { return base }
   if own.state and stored.form == .choice { return tag(&c, own, node) }
   if not own.state or stored.form != .plain or stored.lanes < 1 or stored.lanes > 4 {
     c.stop(.snapshot_type, node)
@@ -608,6 +626,57 @@ export positional fn taken(c: &Checking.Checking, base: Checking.Found, node: u3
   used(&c, own, node)
   if let other = c.samples.get(own.less) { used(&c, other, node) }
   return Sampling.read(&c, own, kind, node)
+}
+
+// An enum with payloads is of one tick, since its payload belongs to its tag.
+positional fn of_one_tick(one: Checking.Sample) -> Checking.Sample {
+  var own = one
+  if own.when == .between { own.when = .now }
+  own.stayed = Pir.nowhere
+  return own
+}
+
+/// The number of the variant that the snapshot [base] of an enum with payloads is.
+export positional fn variant(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
+  let own = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
+  used(&c, own, node)
+  var one = Sampling.placed(&c, of_one_tick(own))
+  one.type = c.plain(.u8)
+  var value = Sampling.read(&c, one, .u32, node)
+  value.range = Enums.numbers(&c, own.type)
+  if let known = &c.draft.about.items[value.value] { known.range = value.range }
+  return value
+}
+
+/// Whether the snapshot [base] of an optional value holds one.
+export positional fn is_there(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
+  let number = variant(&c, base, node)
+  let test = Operators.Made(op = .unequal, range = Bounds.full(.bool))
+  return if c.goes_on() then Operators.work(&c, test, number, c.number(.u32, 0, c.draft.here())) else number
+}
+
+/// What the snapshot [base] holds in the variant [own]: a struct or an enum with payloads as a snapshot, and anything
+/// else as a value.
+export positional fn held_in(
+  c: &Checking.Checking,
+  base: Checking.Found,
+  own: Types.Part,
+  node: u32,
+) -> Checking.Found {
+  let whole = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
+  var one = of_one_tick(whole)
+  sat(one.offset += c.row(one.type).room)
+  one.type = own.type
+  return taken(&c, record(&c, one), node)
+}
+
+/// Whether the value [node] is a snapshot, or a part of one with a name.
+export positional fn is_asked(c: &Checking.Checking, node: u32) -> bool {
+  if Shading.stage(&c) == .none { return false }
+  if c.kind(node) == .Invoke { return c.built_in(node).does == .snapshot }
+  var at = node
+  while c.kind(at) == .Select bound Pir.nowhere { at = c.first(at) }
+  return c.kind(at) == .Name and c.meant(at).means == .sampled
 }
 
 // A pass sees the tag as a word, even when the state stores a byte. Keep the names for comparisons with .variant.

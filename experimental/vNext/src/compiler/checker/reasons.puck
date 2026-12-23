@@ -30,9 +30,6 @@ export enum Reason: u16 {
   comparing_views_without_the_module_views = 238
   comparing_what_views_show = 25
   comparisons_of_optional_values = 26
-  compute_count = 383
-  compute_items = 382
-  compute_result = 384
   conditions_of_another_kind = 28
   constant_that_ends_well = 253
   constant_with_its_type = 29
@@ -42,7 +39,6 @@ export enum Reason: u16 {
   deep_statements = 38
   deep_types = 39
   depth_of_other_values = 41
-  draw_count = 362
   draw_from_the_source = 410
   elements_of_other_values = 44
   elements_that_a_constant_can_hold = 45
@@ -120,11 +116,9 @@ export enum Reason: u16 {
   recursion_in_both_ways_of_a_choice = 143
   result = 145
   sat_of_other_values = 150
-  screen_options = 361
   shaders = 152
   signed_number = 153
   snapshot_layout = 367
-  snapshot_member = 381
   snapshot_type = 369
   something_that_can_fail = 154
   stack_of_begun_values = 156
@@ -198,9 +192,6 @@ const rows: [Row] = [
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
   (.comparing_what_views_show, "comparing what views show", false),
   (.comparisons_of_optional_values, "comparisons of optional values", false),
-  (.compute_count, "not proved: a compute count of 1 to 4194240 and room for the preceding results", true),
-  (.compute_items, "not proved: one count and one kernel taking an element index", true),
-  (.compute_result, "not proved: a 32-bit or 64-bit number or vector returned by a kernel", true),
   (.conditions_of_another_kind, "conditions of another kind", false),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
@@ -210,7 +201,6 @@ const rows: [Row] = [
   (.deep_statements, "statements that are nested too deeply", false),
   (.deep_types, "types that are nested too deeply", false),
   (.depth_of_other_values, "a depth of other values", false),
-  (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
   (.earlier_state, "what the state before was", false),
   (.elements_of_other_values, "elements of other values", false),
@@ -292,11 +282,9 @@ const rows: [Row] = [
   (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
   (.result, "not proved: a result", true),
   (.sat_of_other_values, "`sat` of other values", false),
-  (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
   (.shaders, "shaders", false),
   (.signed_number, "not proved: a signed number", true),
   (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
-  (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
   (.snapshot_type, "the type or place of a shader read", false),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),

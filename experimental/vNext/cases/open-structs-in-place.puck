@@ -1,0 +1,37 @@
+// Structs with arrays that leave a type or their lanes open begin where they lie, as others do.
+module OpenStructsInPlace
+struct Ring { items: [T; 4] from: u32 = 0 } where T in any
+struct Rows { at: [fixed64xN; 4] count: u32 = 0 } where N in 1..=4
+struct Camp { ring: Ring(u8) size: u8 = 0 }
+state {
+  ring: Ring(u8)
+  rings: [Ring(u16); 3]
+  camp: Camp
+  rows: Rows(3)
+  many: [Rows(2); 3]
+  flock: [Ring(bool); ..=3]
+  i: u32 in 0..3 = 0
+  n: u32 = 0
+}
+tick {
+  ring.items[1] = 7
+  ring = Ring(from = 3)
+  rings[i] = Ring(from = 4)
+  rings = Ring(from = 5)
+  camp = Camp(ring = Ring(from = 9), size = 1)
+  rows.at[1] = (1, 2, 3)
+  rows = Rows(count = 4)
+  many[1] = Rows(count = 3)
+  let _ = flock.add(Ring(from = 1))
+  rings[n] = Ring(from = 6) else { return }
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.ring.from == 3 and own.ring.items[1] == 0
+  own.rings[1].from == 5 and own.rings[0].from == 6
+  own.camp.ring.from == 9 and own.camp.size == 1
+  own.rows.count == 4 and own.rows.at[1] == (0, 0, 0)
+  own.many[1].count == 3
+  own.flock.count == 1
+}

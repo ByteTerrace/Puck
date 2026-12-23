@@ -1,0 +1,9 @@
+module Refused
+enum Light { off beam(fixed64) }
+state { light: Light = .off }
+pass far: compute(3) {
+  kernel(i: element_index) -> float32 {
+    // says E007 "A shader opens the snapshot of an enum with payloads by a `match`"
+    return shown(light)
+  }
+}

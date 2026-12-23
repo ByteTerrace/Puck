@@ -40,6 +40,19 @@ In `where T in any`, a vector result fills one `T`. Passed blocks can read
 `shown` and earlier results. A void call can end a loop or branch.
 The stage must still produce its output.
 
+A graphics pass draws triangles on the screen.
+
+```puck
+pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    ((corner(i), 0, 1), (float32(n), 0.5, 0))
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = 2
+}
+```
+
+The options behind `screen` are `depth`, `blend = over` or `blend = add`, and `clear`, a constant color.
 Only the first graphics pass in a module may set `clear`. Draw opaque passes
 first, then blended passes back to front. See [blending](frame.md#4-the-frame-program)
 for premultiplied `over` and additive `add`.
@@ -63,8 +76,9 @@ reads agree during a shader run, so struct facts hold. With `shaderInt64`,
 `float32(latest(radius) * latest(zoom))` rounds and saturates before conversion.
 Sampled structs support comparison and calls when every member keeps its type.
 For mixed `u32x3` and `fixed64`, pass `latest(lights[i])` and interpolate
-individual members with `shown`. Enum and optional payloads use one tick
-(`latest` by default) and convert alike in `match` and `if let`.
+individual members with `shown`. Enums with payloads and optional values are read
+from one tick, the latest unless `shown_before` asks for the earlier one. Open them with
+`match`, `if let` or `else`. Their payloads convert as other members do.
 
 ## 2. Migration
 
@@ -818,6 +832,15 @@ See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroi
 ## 9. Interfaces
 
 Import interfaces by name; implement after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
+
+```puck
+interface Tides {
+  fn now() -> u64
+  fn height(at: u64) -> u32 in 0..=100 pure
+}
+```
+
+An implementation has these functions in this order, with the same ranges, and exports nothing else.
 Neither side exports types or constants; signatures exclude structs and enums. Functions default to node effect; `pure` impls may use scratch. Floating-point ops require a float type in the signature.
 
 ## 10. Exports, enums and flag sets
@@ -865,7 +888,7 @@ Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity
 
 ### Room from a source
 
-`room([T; n], &source)` returns a zeroed writable view `&[T]?` from a `Memory.Source` ([std](../src/std/README.md)), such as an arena's `source`:
+`room([T; n], &source)` is a zeroed writable view `&[T]` from a `Memory.Source` ([std](../src/std/README.md)), such as an arena's `source`. As it can fail, it stands before an `else` or in `if let`:
 
 ```puck
 module Doubles
@@ -909,7 +932,7 @@ a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops). Vector
 lanes still need proof except inside `sum`.
 
-`T?` holds a scalar, vector, view, enum or array-free struct. It defaults to
+`T?` holds a scalar, vector, read-only view, enum or array-free struct. A function can also give `&[T]?`, which its caller opens at once. It defaults to
 `none`. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Unwrap before `match` (`T032`).
 

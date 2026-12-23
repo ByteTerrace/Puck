@@ -114,6 +114,13 @@ export positional fn begins(c: &Checking.Checking, node: u32, invalid: bool) {
   if invalid {
     let part = if field then c.part(node, 1) else node
     let value = Telling.span(&c.tree, part)
+    if c.kind(part) == .Invoke and c.meant(c.part(part, 0)).means != .constant {
+      let say = "An array, or a struct that has one, begins here as its members say\nhelp: Leave the value out, and give the members defaults."
+      let equals = c.tree.tokens.token(sat(c.tree.node(part).first - 1))
+      b.tell(.A004, value.start, value.end, say, "", "")
+      b.more(equals.start, value.end, "\nplaceholder: ")
+      return
+    }
     b.tell(
       .A004,
       at.start,

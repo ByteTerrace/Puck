@@ -1393,6 +1393,19 @@ export positional fn not_in_memory(c: &Checking.Checking, node: u32) {
   )
 }
 
+// The interface that the module [name] implements, or nothing. The name of such a module says so where the checker gets the names of all.
+positional fn interface_of(c: &Checking.Checking, name: [u8]) -> [u8] {
+  let mark = " implements "
+  for one in c.shown {
+    let start = length(name)
+    if length(one.module) > length(mark) + u64(start) and one.module[0..start] == name {
+      let rest = one.module[start..]
+      if rest[0..length(mark)] == mark { return rest[length(mark)..] }
+    }
+  }
+  return ""
+}
+
 /// Tells `N004` when an `import` names a module that does not exist.
 export positional fn missing_module(c: &Checking.Checking, node: u32) {
   if not fault_here(&c, node) { return }
@@ -1400,7 +1413,11 @@ export positional fn missing_module(c: &Checking.Checking, node: u32) {
   let name = c.word(node, 1)
   let near = near_shown_module(&c, name)
   let stmt = Telling.span(&c.tree, node)
-  if near != "" {
+  let hidden = interface_of(&c, name)
+  if hidden != "" {
+    let say = "Module `{a}` implements an interface, and others call it by that\nhelp: Import `{b}` in its place.\nsuggestion: {b}"
+    c.told.book.tell(.N004, name_tok.start, name_tok.end, say, name, hidden)
+  } else if near != "" {
     c.told.book.tell(
       .N004,
       name_tok.start,
@@ -1677,7 +1694,14 @@ export positional fn field_or_input(c: &Checking.Checking, node: u32, what: Chec
       )
       b.more(at.start, at.start, "\nsuggestion: {b}.")
     } else {
-      let ft = qualified_type_name(&c, field_type(&c, name))
+      let type = field_type(&c, name)
+      let form = c.row(type).is.form
+      if form != .population and (form == .array or c.row(type).traits & .in_place != .none) {
+        let say = "Function cannot access state field `{a}` directly\nhelp: Take the parameter `own: &State` and write `own.{a}`. Callers in `tick` pass `own = &state`.\nplaceholder: 0"
+        b.tell(.N009, at.start, at.end, say, name, "")
+        return Checking.Found()
+      }
+      let ft = qualified_type_name(&c, type)
       b.tell(
         .N009,
         at.start,

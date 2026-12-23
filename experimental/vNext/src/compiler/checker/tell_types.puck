@@ -1661,7 +1661,7 @@ export positional fn room(c: &Checking.Checking, node: u32) -> Checking.Found {
     &c,
     node,
     .T032,
-    "This memory may not be given if the source has too little left\nhelp: Handle the case where the request fails.\nplaceholder: {} else { return 0 }",
+    "The source may have too little memory left for this\nhelp: Give it a name and say what happens then, as in `let made = room(...) else { return none }`, or open it with `if let`.\nplaceholder: {} else { return 0 }",
   )
 }
 
@@ -1711,7 +1711,7 @@ export positional fn optional_type(c: &Checking.Checking, node: u32) {
     .T032,
     at.start,
     at.end,
-    "This type cannot be kept as an optional value\nhelp: Remove the question mark.",
+    "This type cannot be kept as an optional value\nnote: What may be missing is a number, a vector, a read-only view, an enum or a struct without arrays.\nhelp: Remove the question mark.",
     "",
     "",
   )
@@ -2036,6 +2036,16 @@ export positional fn redundant(c: &Checking.Checking, node: u32, callee: u32) ->
     "",
   )
   return Checking.Found()
+}
+
+/// Tells that the struct with arrays which [node] makes depends on a type left open.
+export positional fn open_start(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T049,
+    "How the arrays of this struct begin depends on a type left open\nhelp: Set its members one by one, or make the struct in the caller.",
+  )
 }
 
 export positional fn packed(c: &Checking.Checking, node: u32) {
@@ -2432,6 +2442,9 @@ export positional fn not_list(c: &Checking.Checking, node: u32, found: Checking.
   let all = Telling.span(&c.tree, parent)
   let b = &c.told.book
   b.tell(.T020, at.start, at.end, "A value of type `{a}` has no elements", actual(&c, found), "")
+  if found.gives != .parts and found.kind == .ptr {
+    b.more(at.start, at.start, "\nhelp: Read what lies there with `load(u8, {})`, and write it with `store`.")
+  }
   if parent == Pir.nowhere or (c.kind(parent) != .Part and c.kind(parent) != .Element) {
     b.more(at.start, at.end, "\nplaceholder: \"\"")
     return
