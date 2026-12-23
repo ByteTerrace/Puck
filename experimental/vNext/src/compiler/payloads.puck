@@ -164,10 +164,11 @@ export positional fn filled(
   if not c.goes_on() { return Checking.Found() }
   let count = Records.count(found)
   let ease = if Records.is_eager(&c, found) then Checking.Ease.always else .asked
-  let is_known = not any(for nth in 0..count {
+  var is_known = true
+  for nth in 0..count {
     let one = Records.leaf(&c, found, nth)
-    one.gives != .number and not Operators.is_known(&c, one)
-  })
+    if one.gives != .number and not Operators.is_known(&c, one) { is_known = false }
+  }
   if is_known {
     let from = c.parts.count
     for nth in 0..words.count {

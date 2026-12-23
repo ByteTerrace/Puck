@@ -79,7 +79,7 @@ positional fn name_of(c: &Checking.Checking, node: u32) -> [u8] {
   return c.word(node, 0)
 }
 
-/// Where the source says the type of a population, or [Pir.nowhere], and what it is called, a run of [Checking.types].
+/// Where the source says the type of a population, or [Pir.nowhere], and what it is called, as [Checking.run] numbers it.
 export struct Told { type: u32 = nowhere name: u32 = 0 }
 
 /// The population of which [node] is the type of the names, as `flock.Id` and `Camp.army.Id` say it.

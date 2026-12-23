@@ -124,6 +124,7 @@ export enum Reason: u16 {
   in_other_places = 72
   index_of_0_or_more = 73
   index_within_its_view = 74
+  input_that_a_test_gives = 401
   isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
   largest_number_of_members = 372
@@ -266,6 +267,7 @@ export enum Reason: u16 {
   table_of_single_numbers = 167
   table_where_a_value_stands = 168
   tables_of_tables = 169
+  test_that_calls_it = 400
   two_sets_of_the_same_flags = 170
   type_for_a_sum_with_else = 171
   type_for_an_open_one = 172
@@ -377,7 +379,11 @@ const rows: [Row] = [
   (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
-  (.call_by_itself_where_a_block_changes_something, "not proved: a call by itself where a block changes something", true),
+  (
+    .call_by_itself_where_a_block_changes_something,
+    "not proved: a call by itself where a block changes something",
+    true
+  ),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
@@ -432,7 +438,11 @@ const rows: [Row] = [
   (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
   (.enum_to_match, "not proved: an enum to match", true),
   (.enums_that_hold_values, "enums that hold values", false),
-  (.exported_functions_that_are_handed_what_is_no_number, "exported functions that are handed what is no number", false),
+  (
+    .exported_functions_that_are_handed_what_is_no_number,
+    "exported functions that are handed what is no number",
+    false
+  ),
   (.exported_types_of_another_kind, "exported types of another kind", false),
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
@@ -471,6 +481,7 @@ const rows: [Row] = [
   (.in_other_places, "`&` in other places", false),
   (.index_of_0_or_more, "not proved: an index of 0 or more", true),
   (.index_within_its_view, "not proved: an index within its view", true),
+  (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
   (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
   (.largest_number_of_members, "not proved: a largest number of members", true),
@@ -490,7 +501,11 @@ const rows: [Row] = [
   (.loop_around_this, "not proved: a loop around this", true),
   (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
   (.loop_that_only_reads, "not proved: a loop with one name for each element, which it only reads", true),
-  (.loops_over_populations_that_nobody_sees_in_front_of_them, "loops over populations that nobody sees in front of them", false),
+  (
+    .loops_over_populations_that_nobody_sees_in_front_of_them,
+    "loops over populations that nobody sees in front of them",
+    false
+  ),
   (.loops_with_a_bound_as_values, "loops with a `bound` as values", false),
   (.loops_without_turns, "loops that take no turn", false),
   (.loops_without_turns_or_in_memory, "loops that take no turn, or over what stays in memory", false),
@@ -580,7 +595,11 @@ const rows: [Row] = [
   (.sat_of_other_values, "`sat` of other values", false),
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
   (.script_around_this_wait, "not proved: a script around this `wait`", true),
-  (.script_that_is_started_or_stopped, "not proved: a script that something starts or stops, and assigns nothing to", true),
+  (
+    .script_that_is_started_or_stopped,
+    "not proved: a script that something starts or stops, and assigns nothing to",
+    true
+  ),
   (.set_of_flags, "not proved: a set of flags", true),
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
   (.shaders, "shaders", false),
@@ -613,6 +632,7 @@ const rows: [Row] = [
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.table_where_a_value_stands, "a table where a value stands", false),
   (.tables_of_tables, "tables of tables", false),
+  (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.two_sets_of_the_same_flags, "not proved: two sets of the same flags", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
   (.type_for_an_open_one, "not proved: a type that can stand for an open one", true),
@@ -655,7 +675,11 @@ const rows: [Row] = [
   (.values_of_several_parts, "values of several parts", false),
   (.values_that_have_an_order, "not proved: values that have an order", true),
   (.variable_without_a_value, "a variable without a value", false),
-  (.variables_that_lead_to_another_member_of_a_population_later, "variables that lead to another member of a population later", false),
+  (
+    .variables_that_lead_to_another_member_of_a_population_later,
+    "variables that lead to another member of a population later",
+    false
+  ),
   (.variant_for_each_arm, "not proved: a variant for each arm", true),
   (.variant_of_a_type_that_is_known, "not proved: a variant of a type that is known", true),
   (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),
@@ -692,7 +716,11 @@ const rows: [Row] = [
   (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
   (.worlds, "worlds", false),
   (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false),
-  (.wrap_or_sat_of_whole_numbers, "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers", true)
+  (
+    .wrap_or_sat_of_whole_numbers,
+    "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
+    true
+  )
 ]
 
 /// The words of [why], or nothing for `none`.

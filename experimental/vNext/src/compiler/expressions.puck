@@ -4689,8 +4689,8 @@ positional fn starts(c: &Checking.Checking, type: u32, node: u32) -> bool {
   return false
 }
 
-// The address of [bytes] in the frame, which only code with [effect] has.
-positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64, used: [u32]) -> Checking.Found {
+/// The address of [bytes] in the frame, which only code with [effect] has.
+export positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64, used: [u32]) -> Checking.Found {
   let step = Pir.Step(op = .stack, number = bytes)
   let value = c.draft.put(step, used, Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   var at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
