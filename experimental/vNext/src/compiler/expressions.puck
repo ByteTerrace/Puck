@@ -102,6 +102,7 @@ positional fn nested(
   var want = asked
   if kind != .Name and kind != .Group and kind != .Binary { want.is_sum = false }
   if kind != .Group and kind != .Instead { want.is_place = false }
+  if kind != .Group and kind != .Conditional and not is_clamp(&c, node) { want.type = Lanes.bare(&c, want.type) }
   if kind == .Number { return literal(&c, node) }
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
@@ -124,6 +125,11 @@ positional fn nested(
   }
   if kind == .Instead { return instead(&c, node, want) }
   return never(&c, not_yet(kind), node)
+}
+
+// Whether [node] is `clamp(x)`, for which its place says the limits.
+positional fn is_clamp(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Invoke and c.built_in(node).does == .clamp and c.count(c.part(node, 1)) == 1
 }
 
 // What the checker cannot do yet, by the kind of the node that shows it.
@@ -435,27 +441,22 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     }
     return Checking.Said(type = type)
   }
-  if whole.next != named + 1 or whole.end != whole.first + 1 or kind == .none {
-    let vector = Versions.vector(&c, c.word(named, 0))
-    if vector.lanes == 1 or whole.next != named + 1 or whole.end != whole.first + 1 {
-      c.stop(.types_with_a_name, node)
-    } else if ranged {
-      c.stop(.vectors_with_limits, node)
-    } else if vector.kind.is_float() {
-      c.stop(.floats_and_addresses, node)
-    } else {
-      return Checking.Said(type = c.plain_of(vector))
-    }
+  let is_word = whole.next == named + 1 and whole.end == whole.first + 1
+  let of = if is_word and kind == .none then Versions.vector(&c, c.word(named, 0)) else Pir.single(kind = kind)
+  if not is_word or of.kind == .none {
+    c.stop(.types_with_a_name, node)
     return Checking.Said()
   }
-  let is_real = kind == .float32 and not ranged
-  if not kind.is_integer() and not kind.is_fixed() and not is_real and kind != .bool and (kind != .ptr or ranged) {
-    c.stop(.floats, node)
+  let is_real = of.kind == .float32 and not ranged and of.lanes == 1
+  let is_number = of.kind.is_integer() or of.kind.is_fixed() or of.kind == .bool or is_real
+  if not is_number and (of.kind != .ptr or ranged) { c.stop(.floats, node) }
+  var own = Types.Type(form = .plain, kind = of.kind, lanes = of.lanes)
+  if ranged {
+    let limits = ends(&c, node, of.kind)
+    own.low = c.limit(limits.low)
+    own.high = c.limit(limits.high)
   }
-  if not ranged { return Checking.Said(type = c.plain(kind), kind = kind, limits = Bounds.full(kind)) }
-  let limits = ends(&c, node, kind)
-  let own = Types.Type(form = .plain, kind = kind, lanes = 1, low = c.limit(limits.low), high = c.limit(limits.high))
-  return Checking.Said(type = c.entered(own), kind = kind, limits = limits)
+  return Records.said(&c, c.entered(own))
 }
 
 // The type of views, arrays or references that [node] says. Only a parameter can be a reference, or a view that says
@@ -696,11 +697,10 @@ positional fn by_lanes(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  Lanes.agree(&c, one, two, node)
+  Lanes.agree(&c, op, one, two, node)
   let a = Lanes.opened(&c, one)
   let b = Lanes.opened(&c, two)
   if not c.goes_on() { return Checking.Found() }
-  if a.kind.is_fixed() or b.kind.is_fixed() { return never(&c, .formulas, node) }
   // What fails in one lane fails for all, which no `else` asks yet.
   let fails = c.fails
   c.fails = false
@@ -736,7 +736,9 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   let first = c.given.count
   let outer = c.cuts
   c.cuts = false
-  let of = Records.said(&c, c.plain(kind))
+  var of = Records.said(&c, c.plain(kind))
+  // The limits of the place are asked of all lanes together, and here only a `clamp` looks for them.
+  if has_type and kind.is_fixed() { of.type = Lanes.of_one(&c, want.type).type }
   for k in 0..count {
     let part = c.part(node, k)
     var one = Checking.Found()
@@ -753,7 +755,9 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   let found = if kind.bytes() > 16 or kind == .ptr then beside_each_other(&c, of.type, first)
       else Lanes.gathered(&c, kind, first)
   c.given.count = min(c.given.count, first)
-  if c.goes_on() and has_type and found.type != want.type { return never(&c, .value_of_the_type_of_its_place, node) }
+  if c.goes_on() and has_type and found.type != Lanes.bare(&c, want.type) {
+    return never(&c, .value_of_the_type_of_its_place, node)
+  }
   return found
 }
 
@@ -1032,7 +1036,9 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
       return never(&c, .value_that_is_not_none, node)
     }
     if not Records.are_alike(&c, a, b.type) { return never(&c, .operands_of_one_type, node) }
-    return Records.choice(&c, ask, a, b, yes, no, if by_data(&c, ask, false) then .guessed else .learnt)
+    let all = Records.choice(&c, ask, a, b, yes, no, if by_data(&c, ask, false) then .guessed else .learnt)
+    let made = Lanes.opened(&c, all)
+    return if made.kind.is_fixed() then Lanes.closed(&c, Fixed.formula(made)) else all
   }
   let made = choice(&c, ask, a, b, yes, no, want, node)
   return if made.kind.is_fixed() then Fixed.formula(made) else made
@@ -3631,13 +3637,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   }
   if to.kind == .none {
     let found = valued(&c, node, expression(&c, node, Checking.Want(type = to.type, several = true)))
-    if not c.goes_on() or (found.gives == .parts and Records.are_alike(&c, found, to.type)) { return found }
-    if found.gives == .parts and c.row(to.type).is.form == .record and Records.stands_for(&c, found.type, to.type) {
-      var own = found
-      own.type = to.type
-      return own
-    }
-    return never(&c, .value_of_the_type_of_its_place, node)
+    return Records.placed(&c, found, to.type, node)
   }
   let want = Checking.Want(
     type = to.type,
@@ -3678,7 +3678,11 @@ positional fn optional(
     if c.goes_on() and Payloads.is_optional(&c, found.type) { found = Payloads.opened(&c, found) }
     if c.goes_on() and found.type == to.type { Claims.passes(&c, found, node) }
     if not c.goes_on() or found.type == to.type { return found }
-    if found.type != of.type { return never(&c, .value_of_the_type_of_its_place, node) }
+    if Records.is_vector(&c, of.type) {
+      found = Lanes.placed(&c, found, of.type, node)
+    } else if found.type != of.type {
+      return never(&c, .value_of_the_type_of_its_place, node)
+    }
     Claims.keep(&c, found, node)
     return Optionals.some(&c, to.type, found)
   }
@@ -3756,6 +3760,8 @@ positional fn nested_kept(
     if Numbers.is_bare(value) { value = Numbers.settled(&c, value, of.kind, node) }
     if c.goes_on() and value.kind != of.kind { return never(&c, .optional_value_of_another_type, node) }
     value = Numbers.placed(&c, value, of, node)
+  } else if Records.is_vector(&c, of.type) {
+    value = Lanes.placed(&c, value, of.type, node)
   } else if not Records.are_alike(&c, value, of.type) {
     return never(&c, .value_of_the_type_of_its_place, node)
   }
@@ -4022,9 +4028,9 @@ export positional fn taken(
   if not c.goes_on() { return found }
   if not Optionals.is_one(&c, found.type) {
     // A narrower number is converted where it is there: `load(u8, v) else 0` as a u32.
-    if to.type != 0 and to.kind == .none and c.row(to.type).is.form == .record {
-      let is_right = Records.are_alike(&c, found, to.type) or Records.stands_for(&c, found.type, to.type)
-      return if is_right then found else never(&c, .value_of_the_type_of_its_place, node)
+    let is_vector = Records.is_vector(&c, to.type)
+    if to.kind == .none and (is_vector or c.row(to.type).is.form == .record) {
+      return placed_again(&c, found, to.type, node)
     }
     let differs = found.kind != to.kind and found.kind.is_integer() and to.kind.is_integer()
     if not differs or c.row(found.type).is.form != .plain { return found }
@@ -4036,6 +4042,7 @@ export positional fn taken(
   }
   let own = Optionals.opened(&c, found)
   Elses.require(&c, own.there)
+  if Records.is_vector(&c, to.type) { return placed_again(&c, own.value, to.type, node) }
   if to.kind == .none {
     let is_shown = Records.is_view(&c, to.type) and Borrows.is_shown_as(&c, own.value.type, to.type)
     let is_right = to.type == 0 or is_shown or is_same(&c, own.value.type, to.type)
@@ -4050,6 +4057,15 @@ export positional fn taken(
   var one = own.value
   one.after = c.draft.here()
   let value = Numbers.placed(&c, one, to, node)
+  c.fails = fails
+  return value
+}
+
+// [found] in a place of [type], where an `else` is for what does not lie in its limits.
+positional fn placed_again(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) -> Checking.Found {
+  let fails = c.fails
+  c.fails = true
+  let value = Records.placed(&c, found, type, node)
   c.fails = fails
   return value
 }

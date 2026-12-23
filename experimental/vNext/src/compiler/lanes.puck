@@ -5,6 +5,7 @@
 module Lanes
 import Bounds
 import Checking
+import Elses
 import Evaluator
 import Kinds
 import Numbers
@@ -39,6 +40,21 @@ export positional fn nth(name: [u8]) -> u32 {
 export positional fn count(c: &Checking.Checking, type: u32) -> u32 {
   let is = c.row(type).is
   return if is.form == .plain then is.lanes else 0
+}
+
+/// [type] without limits if it is that of a vector, or [type].
+export positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  if is.form != .plain or is.lanes <= 1 or is.low == 0 { return type }
+  return c.plain_of(Pir.vector(kind = is.kind, lanes = clamp(is.lanes, 1, 32)))
+}
+
+/// What one lane of the vector type [type] takes. The limits of a vector are those of each lane.
+export positional fn of_one(c: &Checking.Checking, type: u32) -> Checking.Said {
+  var is = c.row(type).is
+  is.lanes = 1
+  let own = c.entered(is)
+  return Checking.Said(type = own, kind = is.kind, limits = c.limits(own))
 }
 
 /// Whether [found] is a vector.
@@ -80,6 +96,7 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
   let step = Pir.Step(op = .extract, number = nth)
   let value = c.draft.put(step, [one.value], Pir.single(kind = one.kind), c.range(one), c.labels.t)
   var own = c.value(value, c.plain(one.kind), c.draft.code.maker(value))
+  own.is_formula = one.is_formula
   own.ease = if one.ease == .always then .always else .asked
   return own
 }
@@ -108,6 +125,7 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
   var lanes: u32 = 0
   var is_known = true
   var is_always = true
+  var is_formula = false
   var range = Bounds.Range()
   for k in first..max(first, c.given.count) {
     let one = opened(&c, c.given.get(k) else Checking.Found())
@@ -119,6 +137,7 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
     }
     is_known = is_known and (one.gives == .number or known.count > 0)
     is_always = is_always and one.ease == .always
+    is_formula = is_formula or one.is_formula
     range = if k == first then c.range(one) else range.join(c.range(one))
     lanes = sat(lanes + (if one.gives == .value then c.draft.code.type(one.value).lanes else 1))
   }
@@ -131,6 +150,7 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
     let after = c.draft.vector_after(c.draft.here(), type, bits[0..lanes], c.labels.c)
     var own = c.value(c.draft.code.result(after), 0, after)
     own.fresh = true
+    own.is_formula = is_formula
     return closed(&c, own)
   }
   for k in first..max(first, c.given.count) {
@@ -154,17 +174,53 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
   c.args.count = min(c.args.count, from)
   var own = c.value(value, 0, c.draft.code.maker(value))
   own.ease = if is_always then .always else .asked
+  own.is_formula = is_formula
   return closed(&c, own)
 }
 
-/// Stops the checker unless [a] and [b], of which one is a vector, are of one kind and have as many lanes, where a
-/// single number has as many as the other.
-export positional fn agree(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) {
+/// The vector [found] in a place of the type [to], with each lane within its limits.
+export positional fn placed(c: &Checking.Checking, found: Checking.Found, to: u32, node: u32) -> Checking.Found {
+  if not c.goes_on() { return found }
+  if not is_one(&c, found) or found.type != bare(&c, to) {
+    c.stop(.value_of_the_type_of_its_place, node)
+    return found
+  }
+  if to == found.type { return found }
+  c.asked = true
+  let limits = c.limits(to)
+  var one = opened(&c, found)
+  let range = c.range(one)
+  if range.within(limits) { return found }
+  if not c.fails {
+    if not c.tries { c.stop(.value_within_limits, node) }
+    return found
+  }
+  for nth in 0..count(&c, to) {
+    let own = lane(&c, found, nth)
+    if range.low < limits.low {
+      Elses.compare(&c, .at_least, own, c.number(one.kind, limits.low, c.draft.here()))
+    }
+    if range.high > limits.high {
+      Elses.compare(&c, .at_most, own, c.number(one.kind, limits.high, c.draft.here()))
+    }
+  }
+  if not c.goes_on() { return found }
+  c.learned.refine(&c.draft, one.value, limits)
+  one.fresh = false
+  one.after = c.draft.here()
+  return closed(&c, one)
+}
+
+/// Stops the checker unless [op] takes [a] and [b], of which one is a vector: they are of one kind, or fixed-point
+/// numbers that are multiplied, and have as many lanes, where a single number has as many as the other.
+export positional fn agree(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found, node: u32) {
   let x = opened(&c, a)
   let y = opened(&c, b)
   if not c.goes_on() { return }
   if Numbers.is_bare(x) or Numbers.is_bare(y) { return }
-  if (is_one(&c, a) and is_one(&c, b) and a.type != b.type) or x.kind != y.kind {
+  let is_even = not is_one(&c, a) or not is_one(&c, b) or count(&c, a.type) == count(&c, b.type)
+  let scales = op == .multiply and x.kind.is_fixed() and y.kind.is_fixed()
+  if not is_even or (x.kind != y.kind and not scales) {
     c.stop(.operands_of_one_type, node)
   }
 }
@@ -178,7 +234,7 @@ export positional fn compared(
   every: bool,
   node: u32,
 ) -> Checking.Found {
-  agree(&c, a, b, node)
+  agree(&c, op, a, b, node)
   if not c.goes_on() { return Checking.Found() }
   let kind = if is_one(&c, a) then opened(&c, a).kind else opened(&c, b).kind
   let x = if Numbers.is_bare(a) then Numbers.settled(&c, a, kind, node) else a

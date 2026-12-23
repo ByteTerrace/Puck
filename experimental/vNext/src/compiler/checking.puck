@@ -944,6 +944,12 @@ export positional fn limit_of(c: &Checking, run: u32) -> i256 {
   return wrap(i256(bits))
 }
 
+/// Where a number of the type [type] lies, or each lane of a vector.
+export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
+  let is = c.row(type).is
+  return if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
+}
+
 /// Where [found] lies, by all that is known here.
 export positional fn range(c: &Checking, found: Found) -> Bounds.Range {
   return if found.gives == .value then c.learned.range(&c.draft, found.value) else found.range

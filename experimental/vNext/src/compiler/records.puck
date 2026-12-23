@@ -46,7 +46,9 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
   if is.form == .record {
     for one in c.members(type) { gather(&c, one.type) }
   } else if is.form == .plain and is.lanes > 1 {
-    let own = Checking.Said(type = type, kind = is.kind, lanes = clamp(is.lanes), limits = Bounds.full(is.kind))
+    var own = said(&c, type)
+    own.kind = is.kind
+    own.lanes = clamp(is.lanes)
     c.kept.push(&c.numbers, own)
   } else if is.form == .plain {
     c.kept.push(&c.numbers, said(&c, type))
@@ -111,9 +113,8 @@ export positional fn is_by_length(c: &Checking.Checking, type: u32) -> bool {
 /// The type [type] as a declaration says it.
 export positional fn said(c: &Checking.Checking, type: u32) -> Checking.Said {
   let is = c.row(type).is
-  if is.form != .plain or is.lanes > 1 { return Checking.Said(type = type) }
-  let limits = if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
-  return Checking.Said(type = type, kind = is.kind, limits = limits)
+  if is.form != .plain { return Checking.Said(type = type) }
+  return Checking.Said(type = type, kind = if is.lanes > 1 then .none else is.kind, limits = c.limits(type))
 }
 
 /// A member of a type, and which of the numbers of that it is.
@@ -156,11 +157,12 @@ export positional fn add(c: &Checking.Checking, found: Checking.Found) {
   for nth in 0..count(found) { c.kept.push(&c.parts, leaf(&c, found, nth)) }
 }
 
-/// The value of [type] whose numbers stand in [Checking.Checking.parts] from [from] on.
+/// The value of [type] whose numbers stand in [Checking.Checking.parts] from [from] on. That of a vector says nothing
+/// of limits, as that of a number: its range is known.
 export positional fn made(c: &Checking.Checking, type: u32, from: u32) -> Checking.Found {
   return Checking.Found(
     gives = .parts,
-    type = type,
+    type = Lanes.bare(&c, type),
     parts = Pir.Span(at = from, count = sat(c.parts.count - from)),
     after = c.draft.here(),
   )
@@ -180,7 +182,7 @@ export positional fn whole(c: &Checking.Checking, found: Checking.Found) -> Chec
 export positional fn part(c: &Checking.Checking, found: Checking.Found, of: Member) -> Checking.Found {
   if of.type.kind != .none { return leaf(&c, found, of.leaves.at) }
   var own = found
-  own.type = of.type.type
+  own.type = Lanes.bare(&c, of.type.type)
   own.parts = Pir.Span(at = wrap(found.parts.at + of.leaves.at), count = of.leaves.count)
   return own
 }
@@ -415,6 +417,19 @@ positional fn nested_read_only(c: &Checking.Checking, type: u32) -> u32 depth Ch
   return c.entered(is)
 }
 
+/// [found], a value of several numbers, in a place of [type].
+export positional fn placed(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) -> Checking.Found {
+  if not c.goes_on() { return found }
+  if is_vector(&c, type) { return Lanes.placed(&c, found, type, node) }
+  if are_alike(&c, found, type) { return found }
+  if found.gives != .parts or c.row(type).is.form != .record or not stands_for(&c, found.type, type) {
+    c.stop(.value_of_the_type_of_its_place, node)
+  }
+  var own = found
+  own.type = type
+  return own
+}
+
 /// Whether a value of the type [type] stands where one of the type [to] does: what can be written can be read.
 export positional fn stands_for(c: &Checking.Checking, type: u32, to: u32) -> bool {
   let same = c.row(to).same
@@ -520,8 +535,7 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
   if of.type.type == 0 { return of }
   let lane = Lanes.nth(selected(&c, node))
   if lane < Lanes.count(&c, of.type.type) and is_vector(&c, of.type.type) {
-    let kind = c.row(of.type.type).is.kind
-    return Place(type = said(&c, c.plain(kind)), locals = of.locals, changes = of.changes, lane = lane)
+    return Place(type = Lanes.of_one(&c, of.type.type), locals = of.locals, changes = of.changes, lane = lane)
   }
   let own = member(&c, of.type.type, selected(&c, node)) else { return Place() }
   return Place(
