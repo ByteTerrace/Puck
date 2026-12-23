@@ -686,6 +686,14 @@ export positional fn allows(s: &Session, program: u32, name: [u8]) -> bool {
   return false
 }
 
+/// Whether the module at [at] of [Session.parts] has a block of the kind [kind], such as its `tick`.
+export positional fn has_block(s: &Session, at: u32, kind: Grammar.SyntaxKind) -> bool {
+  let one = s.parts.get(at) else { return false }
+  if one.file == 0 { return false }
+  let tree = &file_at(one.file)[0].tree
+  return child(&tree, one_module(&tree), kind) != nowhere
+}
+
 /// The raw modules that the program of the module at [at] allows.
 export positional fn allowed(s: &Session, at: u32) -> [[u8]] {
   let all = stack(Lists.List([u8]))
