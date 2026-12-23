@@ -1100,7 +1100,8 @@ public sealed partial class Checker {
         foreach (var given in type is Ty.Record all ? all.Of : []) {
             Rests(given, span, what);
         }
-        var name = type switch { Ty.Record { Home: "" } r => r.Name, Ty.Enum { Home: "" } e => e.Name, _ => null };
+        // `Box(2)` is declared as `Box`.
+        var name = type switch { Ty.Record { Home: "" } r => r.Name.Split('(')[0], Ty.Enum { Home: "" } e => e.Name, _ => null };
         if (name is not null && module.Declarations.TryGetValue(name, out var s) && !s.Exported) {
             Error("T029", span, new($"Exported {what} uses private type `{name}`") {
                 Places = s.Span.Length > 0 ? [(s.Span, "private type declared here")] : [],
