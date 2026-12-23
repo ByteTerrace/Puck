@@ -535,6 +535,14 @@ positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
   return all.used()
 }
 
+/// Checks the module at [at] once more, with its blocks of `example`, `test` and `property`. Their calls would keep its
+/// code from others, so what others take has none of them. Returns the address of the [Checker.Checked], or null.
+export positional fn examined(s: &Session, at: u32) -> u64 {
+  let place = s.ask(at, s.asked | .tests)
+  if place != 0 { s.room.push(&s.extra, place) }
+  return place
+}
+
 // Checks the module at [at]. Returns where the answer lies, or null if the system gives no memory.
 positional fn ask(s: &Session, at: u32, asked: Checker.Asked) -> u64 {
   let one = s.parts.get(at) else { return 0 }
@@ -812,8 +820,6 @@ positional fn needs_body(form: Interfaces.Form) -> bool {
 
 // Tells that the module at [at] exports a function whose callers need its body, though none may take it.
 positional fn tell_open(s: &Session, at: u32) -> bool {
-  // An example may call what the exports of its module do not, and stays where it is.
-  if s.asked & .tests != .none { return false }
   let one = &s.parts.items[at] else { return false }
   let face = stack(Interfaces.Interface)
   if not s.read_face(one.shown, &face) { return false }

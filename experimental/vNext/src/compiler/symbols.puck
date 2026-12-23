@@ -354,7 +354,13 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
     var item = next_item(&tree, node, nowhere)
     var next = next_item(&tree, node, item)
     let lines = stack(Texts.Cursor)
-    lines.rest = References.write(&Sessions.checked_at(part.made)[0].checking)
+    var made = part.made
+    let has_tests = any(for n in node..tree.node(node).next { tree.kind(n) == .Example })
+    if has_tests {
+      let place = s.examined(k)
+      if place != 0 { made = place }
+    }
+    lines.rest = References.write(&Sessions.checked_at(made)[0].checking)
     while length(lines.rest) > 0 bound nowhere {
       let start = number(&lines)
       let end = number(&lines)
