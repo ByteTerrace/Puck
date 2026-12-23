@@ -88,7 +88,7 @@ public sealed class Cost(MachineCode code, Core core) {
     /// is that of the first call that was walked, with what its caller left in the pipeline, and belongs to the one function that was asked for. For <see cref="Own(string, out bool)"/> alone, and only where <see cref="Watched"/> is no more than <see cref="Deep"/>, as it
     /// would else depend on the loops around the call.
     /// </summary>
-    /// <remarks>Of 326 functions of the compiler that take 20 ns and more, 311 have the same time as without it to within a tenth, and the others 0.8 to 2 times that.</remarks>
+    /// <remarks>Of 326 functions of the compiler that take 20 ns and more, 311 have the same time as without it to within a tenth, and the other 15 have 0.67 to 2 times that.</remarks>
     public bool Shares { get; init; }
     readonly ConcurrentDictionary<(int, (Past, Past, Past, Past, Past, Past)), Lazy<(ulong Time, bool IsUnknown)>> shared = [];
     /// <summary>Whether the call that is walked on this thread met what makes a time unknown (<see cref="IsUnknown"/>).</summary>
