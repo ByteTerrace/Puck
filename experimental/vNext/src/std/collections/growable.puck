@@ -122,7 +122,8 @@ example {
 }
 
 /// Puts [item] at [index] of [to], and those from there on one place back. The list takes more memory from [from] if it
-/// is full. Returns `false`, and changes nothing, if [index] lies past the end or there is no memory.
+/// is full. Returns `false`, and changes nothing, if [index] lies before the start or past the end, or if there is no
+/// memory.
 export fn insert(to: &Lists.List(T), index: i64, item: T, from: &Memory.Source) -> bool where T in zeroed {
   if index < 0 or index > to.count or not reserve(of = &to, least = to.count + 1, from = &from) { return false }
   return to.insert(index = index, item = item)

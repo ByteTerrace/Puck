@@ -156,7 +156,7 @@ export fn swap_remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
 /// Takes out every entry that the rule [predicate] picks, and returns how many those were. It goes once over all
 /// entries, however many it takes out, and the others keep their order.
 ///
-///     prices.remove_where((it) { it.value == 0 })
+///     let gone = prices.remove_where((it) { it.value == 0 })
 export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool) -> u32 where K in any, V in any {
   let entries = from.entries.used()
   let index = &from.index

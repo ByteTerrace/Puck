@@ -2,7 +2,7 @@
 ///
 ///     let nodes = stack(Lists.List(memory = stack([Node; 4096])))
 ///     if not nodes.push(node) { return none }
-///     for node in nodes.used() { ... }
+///     for one in nodes.used() { ... }
 ///     let latest = nodes.get(nodes.count - 1) else { return none }
 ///
 /// To find, to sort or to reverse elements, call the functions of the modules Views and Sorts on [used]. To count, to
@@ -27,8 +27,8 @@ import Chance
 /// A copy of a list is a second list over the same memory, and each writes over what the other puts at its end. Hand on
 /// `&list` where it should stay one list, and [used] where someone only reads it.
 ///
-/// No list holds more than its memory: the checker wants that proved wherever [memory] or [count] changes, and nothing
-/// here fails for it. Where both change, write both at once: `list = Lists.List(memory = more, count = n)`.
+/// No list says that it holds more than its memory has room for: the checker wants that proved wherever [memory] or
+/// [count] is written. Where both change, write both at once: `list = Lists.List(memory = more, count = n)`.
 export struct List {
   /// The memory of the list, as long as its capacity. Past [count] lies whatever was there before, also elements that
   /// were taken away, so read the elements through [used]. For [Growable] the memory must be empty or come from the
@@ -38,9 +38,14 @@ export struct List {
   count: u32 = 0
 } where T in any where count <= length(memory)
 
-/// Returns the elements of the list, to read or to change in place. The view keeps its length and its place: it shows
-/// no element that comes later, and where one is taken away or put between, it shows what moved. Take a new one after
-/// such a change, and after each change by [Growable], which can give the memory back.
+/// Returns the elements of the list, to read or to change in place:
+///
+///     let unit = &units.used()[at] else { return }
+///     unit.health = 0
+///
+/// The view keeps its length and its place: it shows no element that comes later, and where one is taken away or put
+/// between, it shows what moved. Take a new one after such a change, and after each change by [Growable], which can
+/// give the memory back.
 export fn used(of: &List(T)) -> &[T] where T in any {
   // The copy, as the checker knows of a value that its count fits its memory, and not of what a reference leads to.
   let own = of
@@ -134,8 +139,14 @@ property(numbers: [u64; 40], from: u32 in 0..=40, n: u32 in 0..=40, used: u32 in
   }
 }
 
+// A word behind the others of a text.
+workload(used: u32 in 0..=100, n: u32 in 1..=16) {
+  let text = stack(List(memory = stack([u8; 128]), count = used))
+  push_all(to = &text, items = stack([u8; 16])[0..n])
+}
+
 /// Puts [item] at [index]. This costs more the more elements follow, as each from there on moves one place back.
-/// Returns `false`, and changes nothing, if the list is full or if [index] is none from 0 to [List.count].
+/// Returns `false`, and changes nothing, if the list is full, or if [index] is negative or greater than [List.count].
 export fn insert(to: &List(T), index: i64, item: T) -> bool where T in any {
   let own = to
   let count = own.count
@@ -144,6 +155,12 @@ export fn insert(to: &List(T), index: i64, item: T) -> bool where T in any {
   own.memory[index] = item
   to = List(memory = own.memory, count = count + 1)
   return true
+}
+
+// Somewhere in a short list.
+workload(used: u32 in 0..32, at: u32 in 0..32) {
+  let list = stack(List(memory = stack([u32; 32]), count = used))
+  insert(to = &list, index = min(at, used), item = 7)
 }
 
 /// Takes the last element away and returns it, or returns `none` if the list is empty.
@@ -166,6 +183,12 @@ export fn remove(from: &List(T), index: i64) -> T? where T in any {
   return gone
 }
 
+// Somewhere in a short list.
+workload(used: u32 in 1..=32, at: u32 in 0..32) {
+  let list = stack(List(memory = stack([u32; 32]), count = used))
+  remove(from = &list, index = min(at, used - 1))
+}
+
 /// Takes the element at [index] away and returns it, or returns `none` where the list has none. The last element takes
 /// its place, so this costs the same however long the list is, and the order changes.
 export fn swap_remove(from: &List(T), index: i64) -> T? where T in any {
@@ -181,7 +204,7 @@ export fn swap_remove(from: &List(T), index: i64) -> T? where T in any {
 /// elements, however many it takes away, and the others keep their order. The rule is asked once of each, from the
 /// first to the last, and may not change the list.
 ///
-///     orders.remove_where((it) { it.is_done })
+///     let done = orders.remove_where((it) { it.is_done })
 export fn remove_where(from: &List(T), predicate: fn(it: T) -> bool) -> u32 where T in any {
   let own = from
   let items = own.memory[0..own.count]
@@ -219,7 +242,15 @@ property(picked: u32 in 0..1024, n: u32 in 0..=10, spare: u32 in 0..=2) {
   for i in n..12 { memory[i] == 100 + i }
 }
 
-/// Takes elements away from the end until no more than [count] are left. A list that holds no more stays as it is.
+// About a quarter of a short list goes.
+workload(picked: u32x2, used: u32 in 1..=32) {
+  let list = stack(List(memory = stack([u32; 32]), count = used))
+  for i in 0..used { list.set(index = i, item = i) }
+  remove_where(from = &list, predicate = (it) { ((picked.x & picked.y) >> (it % 32)) & 1 != 0 })
+}
+
+/// Takes elements away from the end until no more than [count] are left. A list that holds no more stays as it is. This
+/// costs the same however many go.
 export fn truncate(of: &List(T), count: u32) where T in any {
   let own = of
   of = List(memory = own.memory, count = min(own.count, count))
