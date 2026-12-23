@@ -1,134 +1,135 @@
-raw module Scratch
+module T
+struct H { buffer: [u8; 64] = 0 buffered: u64 = 0 blocks: u64 = 0 }
+const block_bytes: u64 = 64
 // ---
-fn a1(a: u32 in 0..=4, b: u32 in 0..=3, v: [u8; 4]) -> u8 {
-  if a + b >= 4 { return 0 }
-  return v[a + b]
-}
-
-fn a2(a: u32 in 0..=4, b: u32 in 0..=3, v: [u8; 4]) -> u8 {
-  if a + b > 4 { return 0 }
-  return v[a + b]
-}
-
-fn a3(a: u32, b: u32 in 0..=3, v: [u8; 4]) -> u8 {
-  if a >= 4 { return 0 }
-  if a + b >= 4 { return 0 }
-  return v[a + b]
-}
-
-fn a4(a: u32 in 0..=9, v: [u8; 4]) -> u8 {
-  for b in 0..a {
-    if a + b >= 4 { break }
-    return v[a + b]
-  }
-  return 1
-}
-
-fn a5(v: [u8; 4], n: u32) -> u8 {
-  var a: u32 = 0
-  var s: u8 = 0
-  for k in 0..n {
-    for b in 0..n {
-      if a + b >= 4 { break }
-      s = v[a + b]
-    }
-    a = sat(a + n)
-  }
-  return s
-}
-
-fn a6(v: [u8; 4], a: u32, b: u32) -> u8 {
-  if u64(a) + u64(b) >= 4 { return 1 }
-  return v[a + b]
-}
-
-fn a7(v: [u8; 4], a: u32, b: u32) -> u8 {
-  if wrap(a + b) >= 4 { return 1 }
-  return v[a + b]
-}
-
-fn a8(v: [u8; 4], a: u32, b: u32) -> u8 {
-  if a + b >= 4 { return 1 }
-  return v[a + b]
-}
-
-fn a9(v: [u8; 4], a: u32, b: u32) -> u8 {
-  if a + b >= 4 { return 1 }
-  return v[a + b + 1]
-}
-
-fn b1(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
-  if a + b >= 4 { return 1 }
-  return v[a + b]
-}
-
-fn b2(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
-  if a + b >= 4 { return v[a + b] }
+fn a1(h: &H, text: [u8]) -> u64 {
+  let used = h.buffered % block_bytes
+  let room = h.buffer[used..]
+  let rest = text
+  if length(rest) < length(room) { return used + length(rest) }
   return 0
 }
 
-fn b3(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
-  if a + b < 4 { return v[b + a] }
-  return v[a + b]
+fn a2(h: &H, text: [u8]) -> u64 {
+  let used = h.buffered % 64
+  let room = &h.buffer[used..]
+  if length(text) < length(room) { h.buffered = used + length(text)  return h.buffered }
+  return 0
 }
 
-fn b4(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9, c: u32 in 0..=2) -> u8 {
-  if a + b + c >= 4 { return 0 }
-  return v[a + b]
+fn a3(h: &H, text: [u8]) -> u8 {
+  let used = h.buffered % 64
+  let room = h.buffer[used..]
+  if length(text) < length(room) { return h.buffer[used + length(text)] }
+  return 0
 }
 
-fn b5(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9, c: u32 in 0..=2) -> u8 {
-  if a + b >= 3 { return 0 }
-  return v[a + b + c]
+fn a4(h: &H, text: [u8]) -> u8 {
+  let used = h.buffered % 64
+  let room = h.buffer[used..]
+  if length(text) <= length(room) { return h.buffer[used + length(text)] }
+  return 0
 }
 
-fn b6(v: [u8; 4], a: u32 in 0..=9, b: i32 in -2..=9) -> u8 {
-  if i64(a) + b >= 4 { return 0 }
-  return v[a]
+fn a5(h: &H, used: u64 in 0..64, text: [u8]) -> u64 in 0..=64 {
+  let room = h.buffer[used..]
+  if length(text) <= length(room) { return used + length(text) }
+  return 0
 }
 
-fn b7(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
-  var x: u32 in 0..=9 = a
-  if x + b >= 4 { return 0 }
-  x = 9
-  return v[x + b]
+fn a6(h: &H, used: u64 in 0..64, text: [u8]) -> u64 in 0..64 {
+  let room = h.buffer[used..]
+  if length(text) <= length(room) { return used + length(text) }
+  return 0
 }
 
-fn b8(v: [u8; 4], a: u32 in 10..=19, b: u32 in 0..=9) -> u8 {
-  if a - b >= 4 { return 0 }
-  return v[a - b]
+fn a7(h: &H, used: u64 in 0..64, text: [u8]) -> u64 in 0..64 {
+  let room = h.buffer[used..]
+  if length(text) < length(room) { return used + length(text) }
+  return 0
 }
 
-fn b9(v: [u8; 4], a: u32 in 10..=19, b: u32 in 0..=9) -> u8 {
-  if a - b >= 4 { return 0 }
-  return v[a - 10]
+fn a8(h: &H, used: u64 in 0..64, n: u64) -> u64 in 0..64 {
+  let left = 64 - used
+  if n < left { return used + n }
+  return 0
 }
 
-fn c1(v: [u8; 8], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
-  if a + b >= 4 { return 0 }
-  return v[2 * a + 2 * b]
+fn a9(h: &H, used: u64 in 0..64, n: u64) -> u32 {
+  let left = 64 - used
+  if n < left { return u32(used + n) }
+  return 0
 }
 
-fn c2(v: [u8; 7], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
-  if a + b >= 4 { return 0 }
-  return v[2 * a + 2 * b + 1]
+fn b1(h: &H, used: u64 in 0..64, n: u64) -> u64 in 0..63 {
+  let left = 64 - used
+  if n < left { return used + n }
+  return 0
 }
 
-fn c3(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> [u8] {
-  if a + b > 4 { return v[0..1] }
-  return v[a..a + b]
-}
-
-fn c4(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> [u8] {
-  if a + b > 5 { return v[0..1] }
-  return v[a..a + b]
-}
-
-fn c5(v: [u8; 4], n: u32) -> u8 {
-  var a: u32 in 0..=9 = 0
-  for k in 0..n {
-    if a + k >= 4 { break }
-    a = 9
+fn b2(h: &H, text: [u8]) -> u64 {
+  let used = h.buffered % block_bytes
+  let room = &h.buffer[used..]
+  if length(text) < length(room) {
+    let all = used + length(text)
+    for i in 0..length(text) { room[i] = text[i] }
+    h.buffer[all] = 1
+    return all
   }
-  return v[a]
+  return 0
+}
+
+fn c1(used: u64 in 0..64, n: u64) -> u64 in 0..64 {
+  let left = 64 - used
+  if n < left { let all = n + used  return all }
+  return 0
+}
+
+fn c2(used: u64 in 0..64, n: u64) -> u64 in 0..64 {
+  let left = 64 - used
+  if n > left { let all = n + used  return all }
+  return 0
+}
+
+fn c3(used: u64 in 0..64, n: u64, m: u64 in 0..64) -> u64 in 0..64 {
+  let left = 64 - used
+  if n < left { return n + m }
+  return 0
+}
+
+fn c4(used: u64 in 0..64, n: u64) -> u64 in 0..64 {
+  let left = 64 - used
+  if n < left { return n + used + 1 }
+  return 0
+}
+
+fn c5(used: u64 in 0..64, n: u64) -> u64 in 0..=64 {
+  let left = 64 - used
+  if n < left { return n + used + 1 }
+  return 0
+}
+
+fn c6(used: u64 in 0..64, n: u64, top: u64 in 64..=80) -> u64 in 0..80 {
+  let left = top - used
+  if n < left { return n + used }
+  return 0
+}
+
+fn c7(used: u64 in 0..64, n: u64, top: u64 in 64..=80) -> u64 in 0..79 {
+  let left = top - used
+  if n < left { return n + used }
+  return 0
+}
+
+fn c8(used: u64, n: u64, top: u64 in 64..=80) -> u64 in 0..80 {
+  let left = wrap(top - used)
+  if n < left and n < 40 and used < 90 { return n + used }
+  return 0
+}
+
+fn c9(used: u64 in 0..64, n: u64) -> u64 in 0..64 {
+  var left = 64 - used
+  left += 1
+  if n < left { return n + used }
+  return 0
 }
