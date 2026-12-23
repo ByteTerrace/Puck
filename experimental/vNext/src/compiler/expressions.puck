@@ -2891,6 +2891,10 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       c.kept.push(&c.gives_over, Checking.Give(node = value, type = type.type, nth = nth))
       continue
     }
+    // A block could read and write fields while the function changes them.
+    if hands and c.plays and c.state != 0 and Leads.led(&c, type.type) == c.state {
+      return never(&c, .call_without_blocks_that_takes_the_state, one)
+    }
     // The value before the point is handed over as `&x` where that is what the function takes.
     let is_changed = is_first and Records.may_change(&c, type.type)
     let is_drawn = is_measured and nth < 64 and (c.test.drawn >> nth) & 1 != 0

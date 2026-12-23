@@ -1,0 +1,4 @@
+// edits mend it
+module Main
+// says R001 placeholder
+fn f(x: u128, low: i64 in -3..=3, high: u16 in 4..=9) -> i64 { return clamp(x, low, high) }

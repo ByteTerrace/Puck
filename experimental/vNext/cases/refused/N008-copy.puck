@@ -1,0 +1,5 @@
+// edits mend it
+raw module Main
+struct Row { a: u32 }
+// says N008 placeholder
+fn f(row: Row) { atomic_add(u32, address(row.a), 1) }

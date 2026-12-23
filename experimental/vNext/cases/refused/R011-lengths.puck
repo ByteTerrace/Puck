@@ -1,0 +1,6 @@
+// edits mend it
+module Main
+struct Row { id: [u8; 32] = 0 }
+positional fn size(v: [u8; 31]) -> u64 { return length(v) }
+// says R011 placeholder
+fn f(row: &Row) -> u64 { return size(row.id) }

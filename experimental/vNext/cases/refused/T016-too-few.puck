@@ -1,0 +1,8 @@
+// edits mend it
+module Main
+// says T016 placeholder
+struct Row { all: [u32; 4] = [1, 2, 3] n: u32 }
+fn f() -> u32 {
+  let row = stack(Row)
+  return row.all[2]
+}

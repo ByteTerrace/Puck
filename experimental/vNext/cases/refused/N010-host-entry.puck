@@ -1,0 +1,4 @@
+// edits mend it
+raw module Main
+// says N010 placeholder
+fn f(host: Host) -> u64 { return host.now() }
