@@ -486,7 +486,7 @@ positional fn read_by(r: &Edited.Room, a: &Area, text: [u8]) -> [u8] {
   fields.rest = text
   while length(fields.rest) > 0 bound nowhere {
     let one = stack(Texts.Cursor)
-    one.rest = fields.read_until(',') else ""
+    one.rest = up_to_comma(&fields)
     if (one.read_until(':') else "") != "-1" { continue }
     let nth = number(one.read_until(':') else "") else { continue }
     if all.count > 0 { r.push_all(&all, ", ") }
@@ -656,6 +656,14 @@ export positional fn wait_of(script: &Script, place_at: u32, at: u32, memory: [u
   return wait
 }
 
+// The next of several things with a comma between them.
+positional fn up_to_comma(r: &Texts.Cursor) -> [u8] {
+  let last = r.rest
+  if let one = r.read_until(',') { return one }
+  r.rest = ""
+  return last
+}
+
 /// Reads what the checker says of the scripts of a module ([Checker.Checked.waits]). [tree] is that of its source.
 export positional fn scripts(r: &Edited.Room, waits: [u8], tree: &Grammar.Tree) -> [Script] {
   let all = stack(Lists.List(Script))
@@ -669,12 +677,7 @@ export positional fn scripts(r: &Edited.Room, waits: [u8], tree: &Grammar.Tree) 
     one.node = number(line.read_until('\t') else "") else 0
     let places = stack(Lists.List(u32))
     while length(line.rest) > 0 bound nowhere {
-      let rest = line.rest
-      let word = line.read_until(',') else ""
-      // Behind the last one there is no comma.
-      let is_last = length(line.rest) == length(rest)
-      if is_last { line.rest = "" }
-      r.push(&places, number(if is_last then rest else word) else 0)
+      r.push(&places, number(up_to_comma(&line)) else 0)
     }
     one.waits = places.used()
     one.counters = counters(&r, &tree, one.node)
