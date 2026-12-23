@@ -962,6 +962,8 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
       if c.gives.type != 0 { c.stop(.result, node) }
       Stated.keep(&c, Stated.own(&c), node, "at this `return`")
       flag(&c, returns)
+    } else if c.gives.type == 0 {
+      TellResults.given(&c, c.first(node))
     } else {
       let answer = answer_of(&c, node)
       Stated.keep(&c, Stated.own(&c), node, "at this `return`")

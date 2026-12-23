@@ -304,7 +304,9 @@ public static class Cases {
             var root = Files.Root(found);
             var sources = found.Select(f => Files.Read(root, f)).ToList();
             var mine = sources[found.FindIndex(f => Path.GetFullPath(f) == file)];
-            var text = Say(mine, new Session().Check(sources).Said);
+            var session = new Session();
+            Run(mine.File, session);
+            var text = Say(mine, session.Check(sources).Said);
             if (text == mine.Text) continue;
             File.WriteAllText(file, text);
             changed.Add(file);

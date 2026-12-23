@@ -374,7 +374,10 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   }
   if what.means == .computed { return TellEffects.stage(&c, node) }
   if what.means == .later and what.hides == .field { return TellScripts.no_value(&c, node) }
-  if what.means == .later { return never(&c, what.why, node) }
+  if what.means == .later {
+    if what.why == .draw_from_the_source { return TellNames.source(&c, node) }
+    return never(&c, what.why, node)
+  }
   if what.means == .field or what.means == .input {
     return if Shading.stage(&c) != .none then TellEffects.field(&c, node) else TellNames.field_or_input(&c, node, what)
   }

@@ -21,8 +21,8 @@ import Kinds
 import Locals
 import Operators
 import Pir
-import TellEarlier
 import TellEffects
+import TellNames
 import Quotes
 import Records
 import Repeats
@@ -136,7 +136,7 @@ export positional fn index_type(c: &Checking.Checking, first: u32) -> Checking.S
 /// [first].
 export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Found, node: u32) -> Checking.Found {
   let says_index = index.gives != .nothing
-  if c.migrates { TellEarlier.source(&c, first) }
+  if c.migrates { let _ = TellNames.source(&c, first) }
   if not c.plays or c.in_constant() { TellEffects.draw(&c, node) }
   let nth = Counts.source_of(&c, first)
   let own = &c.sources.items[nth] else {

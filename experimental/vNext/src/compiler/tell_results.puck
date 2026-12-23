@@ -229,6 +229,21 @@ export positional fn unreachable(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// Tells `T022` where a `return` gives [value] and the function gives nothing.
+export positional fn given(c: &Checking.Checking, value: u32) {
+  if not c.fault(value) { return }
+  let at = Telling.span(&c.tree, value)
+  let own = c.functions.get(c.function) else Checking.Function(outside = "")
+  c.told.book.tell(
+    .T022,
+    at.start,
+    at.end,
+    "`{a}` does not return a value\nhelp: Remove the return expression, or declare a return type on the function.\nplaceholder: ",
+    c.names.text(own.name),
+    "",
+  )
+}
+
 export positional fn result(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
   let at = Telling.span(&c.tree, node)

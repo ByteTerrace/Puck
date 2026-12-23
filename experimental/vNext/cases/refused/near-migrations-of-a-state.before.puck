@@ -1,0 +1,61 @@
+/// The states that the modules of `near-migrations-of-a-state.puck` take over.
+module Uncovered
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module OneWay
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Few
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Gone
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Kinds
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Ranges
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Members
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Rows
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Written
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Removed
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Said
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Asked
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Handed
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+module Kept
+struct Dog { barks: u16 = 0 age: u8 = 3 }
+state { wide: u64 = 9 level: fixed64 = 0.5 n: u32 = 3 list: [u32; 6] pack: [Dog; ..=8] best: u32? }
+world Bay {
+  rate 60
+  Uncovered()
+  OneWay()
+  Few()
+  Gone()
+  Kinds()
+  Ranges()
+  Members()
+  Rows()
+  Written()
+  Removed()
+  Said()
+  Asked()
+  Handed()
+  Kept()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

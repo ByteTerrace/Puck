@@ -567,6 +567,7 @@ positional fn draft(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let calls = c.calls.count
   let count = c.module.functions.count
   let said = c.told.book.mistakes.count
+  let sets = c.sets.count
   function(&c, at, &to)
   if c.why == .earlier_state or Reasons.proves(c.why) {
     c.forget(meanings)
@@ -581,6 +582,7 @@ positional fn draft(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     let _ = c.functions.set(index = at, item = one)
   }
   c.module.functions.count = min(c.module.functions.count, count)
+  c.sets.count = min(c.sets.count, sets)
   let _ = c.is_done(one.name, false)
   c.forget(meanings)
 }

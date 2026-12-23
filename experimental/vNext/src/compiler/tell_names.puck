@@ -924,6 +924,15 @@ positional fn missing_import(c: &Checking.Checking, name: [u8]) -> bool {
       and not any(for one in c.shown { one.module == name })
 }
 
+/// Tells `N008` where the random source [node] stands for a value.
+export positional fn source(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let say = "Expected a value, but `{a}` is a random source\nplaceholder: 0"
+  c.told.book.tell(.N008, at.start, at.end, say, text_of(&c, node), "")
+  return Checking.Found()
+}
+
 /// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
 export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
