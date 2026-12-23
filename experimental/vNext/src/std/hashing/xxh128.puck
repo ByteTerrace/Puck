@@ -10,25 +10,36 @@ import Sha384
 const no_limit: u32 = greatest(u32)
 const low_half: u64 = greatest(u32)
 
-// Sizes in bytes. Long input is read in stripes. Each stripe moves on in the secret by one word, and the accumulators are
-// scrambled each time the secret is used up.
-const stripe: u64 = 64
-const word: u64 = 8
-const secret_size: u64 = 192
+// Sizes in bytes. Short input is mixed in chunks of two words, and from 17 bytes on in pairs of chunks. Long input is read
+// in stripes, a word for each of the eight accumulators. Each stripe moves on in the secret by one word, and the
+// accumulators are scrambled each time the secret is used up.
+const word: u64 = size(u64)
+const half_word: u64 = size(u32)
+const chunk: u64 = 2 * word
+const pair: u64 = 2 * chunk
+const stripe: u64 = 8 * word
+const half_stripe: u64 = stripe / 2
+const secret_size: u64 = 192  // the default secret of the specification
 const stripes_per_block: u64 = (secret_size - stripe) / word
-const longest_short: u64 = 240  // longer input is read in stripes
-const buffer: u64 = 4 * stripe  // what [update] keeps back
 
-// Where the last steps begin to read the secret. The specification chose offsets that are no multiple of a word, so that
-// these steps read other words than the steps before.
+// The longest input of [hash_17_to_128] and of [hash_129_to_240]. The specification gives no reason for these limits.
+const most_pairs: u64 = 4
+const longest_paired: u64 = most_pairs * pair
+const longest_short: u64 = 240
+// What [update] keeps back. [finish] reads short input whole, so it has to hold [longest_short].
+const buffer: u64 = 4 * stripe
+
+// Where the last steps begin to read the secret. The specification gives no reason for these offsets. None is a multiple
+// of a word, so that these steps read other words than the steps before.
 const secret_merge_low: u64 = 11
-const secret_merge_high: u64 = secret_size - stripe - 11
+const secret_merge_high: u64 = secret_size - stripe - secret_merge_low
 const secret_last_stripe: u64 = secret_size - stripe - 7
 const secret_medium: u64 = 3
-const secret_medium_last: u64 = 136 - 17 - 16  // 136 is the size of the smallest secret that XXH3 allows
+const smallest_secret: u64 = 136  // of all that XXH3 allows
+const secret_medium_last: u64 = smallest_secret - 17 - chunk
 
 /// Bytes of a hash.
-export const digest_bytes: u64 = 128 / 8
+export const digest_bytes: u64 = size(u128)
 
 /// Eight 64-bit accumulators and the number of stripes read in this block.
 export struct Accumulators {
@@ -42,14 +53,14 @@ export struct Hasher {
   sums: Accumulators
   total_bytes: u64          /// bytes given so far
   buffered: u64            /// bytes in [buffer] that wait to be read, after the first [stripe]
-  /// The last stripe that was read, and then up to [buffer] bytes that wait. The final step reads the last 64 bytes of
-  /// the input, which can begin in that stripe.
+  /// The last stripe that was read, and then up to [buffer] bytes that wait. The final step reads the last [stripe] of
+  /// the input, which can begin in the one that was read.
   buffer: [u8; stripe + buffer]
 }
 
 // The default secret: words 0..32 and 45..61 of the keys of FARSH, a hash library by Bulat Ziganshin (`farsh.c`), which
 // gives no source for them. A word has its most significant byte first.
-const secret_words: [u32; secret_size / 4] = [
+const secret_words: [u32; secret_size / half_word] = [
   0xb8fe6c39, 0x23a44bbe, 0x7c01812c, 0xf721ad1c, 0xded46de9, 0x839097db, 0x7240a4a4, 0xb7b3671f, 0xcb79e64e,
   0xccc0e578, 0x825ad07d, 0xccff7221, 0xb8084674, 0xf743248e, 0xe03590e6, 0x813a264c, 0x3c2852bb, 0x91c300cb,
   0x88d0658b, 0x1b532ea3, 0x71644897, 0xa20df94e, 0x3819ef46, 0xa9deacd8, 0xa8fa763f, 0xe39c343f, 0xf9dcbbc7,
@@ -57,14 +68,17 @@ const secret_words: [u32; secret_size / 4] = [
   0x170ddd51, 0xb7f0da49, 0xd3165526, 0x29d4689e, 0x2b16be58, 0x7d47a1fc, 0x8ff8b8d1, 0x7ad031ce, 0x45cb3a8f,
   0x95160428, 0xafd7fbca, 0xbb4b407e
 ]
-const secret: [u8; secret_size] = [for i in 0..secret_size { (secret_words[i / 4] >> (24 - 8 * (i % 4))) & 0xFF }]
+const secret: [u8; secret_size] = [
+  for i in 0..secret_size { wrap(u8(bswap(secret_words[i / half_word]) >> (bits(u8) * (i % half_word)))) }
+]
 
 fn prime_after(n: u64) -> u64 { return Primes.next_prime(n = n) else 0 }
+fn prime_after_both(high: u64, low: u64) -> u64 { return prime_after(n = (high << bits(u32)) | low) }
 
 // The first prime is the largest one below 2^32 divided by the golden ratio. The next three are the first primes after
 // multipliers of older hash functions: two of MurmurHash3, and one of Thomas Wang. The last is a prime that Bob Jenkins
 // used in a hash function for integers.
-const one: u128 = 1 << 32
+const one: u128 = 1 << bits(u32)
 const prime32_1: u64 = {
   let prime = Primes.previous_prime(n = (isqrt(5 * one * one) - one) / 2) else 0
   prime
@@ -75,11 +89,11 @@ const prime32_4: u64 = prime_after(n = 0x27D4EB2D)
 const prime32_5: u64 = 0x165667B1
 
 // Each 64-bit prime is the first one after two 32-bit primes side by side.
-const prime64_1: u64 = prime_after(n = (prime32_1 << 32) | prime32_2)
-const prime64_2: u64 = prime_after(n = (prime32_3 << 32) | prime32_4)
-const prime64_3: u64 = prime_after(n = (prime32_5 << 32) | prime32_1)
-const prime64_4: u64 = prime_after(n = (prime32_2 << 32) | prime32_3)
-const prime64_5: u64 = prime_after(n = (prime32_4 << 32) | prime32_5)
+const prime64_1: u64 = prime_after_both(high = prime32_1, low = prime32_2)
+const prime64_2: u64 = prime_after_both(high = prime32_3, low = prime32_4)
+const prime64_3: u64 = prime_after_both(high = prime32_5, low = prime32_1)
+const prime64_4: u64 = prime_after_both(high = prime32_2, low = prime32_3)
+const prime64_5: u64 = prime_after_both(high = prime32_4, low = prime32_5)
 
 // As in the specification.
 example {
@@ -100,15 +114,19 @@ example {
 const prime_mx1: u64 = prime64_3 ^ (1 << 37)
 const prime_mx2: u64 = 0x9FB21C651E98DF25
 
-// Returns the XOR of two words of the secret.
-fn xor_of_words(words: [u8; 16]) -> u64 { return load(u64, words) ^ load(u64, words[8..]) }
+// Returns the XOR of the two words of chunk [i] of the secret. Each length from 0 to 16 bytes takes chunks of its own.
+fn key(i: u64 in 0..secret_size / chunk) -> u64 {
+  let at = i * chunk
+  return load(u64, secret[at..]) ^ load(u64, secret[at + word..])
+}
 
 // Returns the XOR of the two halves of a * b.
 fn multiply_and_fold(a: u64, b: u64) -> u64 {
   let product = mul_wide(a, b)
-  return wrap(u64(product)) ^ u64(product >> 64)
+  return wrap(u64(product)) ^ u64(product >> bits(u64))
 }
 
+// The final mixing step of the specification. It gives no reason for the distances of its shifts, here and below.
 fn avalanche(value: u64) -> u64 {
   let x = wrap((value ^ (value >> 37)) * prime_mx1)
   return x ^ (x >> 32)
@@ -128,9 +146,9 @@ fn write_hash(out: &[u8; digest_bytes], low: u64, high: u64) { store(u64x2, out,
 
 // One function for each range of sizes keeps few values in registers at a time.
 fn hash_short(data: [u8], out: &[u8; digest_bytes]) {
-  if length(data) <= 16 {
+  if length(data) <= chunk {
     hash_0_to_16(data = data, out = out)
-  } else if length(data) <= 128 {
+  } else if length(data) <= longest_paired {
     hash_17_to_128(data = data, out = out)
   } else {
     hash_129_to_240(data = data, out = out)
@@ -139,55 +157,55 @@ fn hash_short(data: [u8], out: &[u8; digest_bytes]) {
 
 fn hash_0_to_16(data: [u8], out: &[u8; digest_bytes]) {
   let count = length(data)
-  if count > 16 { return }
-  if count > 8 {
-    let last = load(u64, data[count - 8..count])
-    let keyed_both = xor_of_words(words = secret[32..48]) ^ load(u64, data) ^ last
-    let keyed_last = xor_of_words(words = secret[48..64]) ^ last
+  if count > chunk { return }
+  if count > word {
+    let last = load(u64, data[count - word..count])
+    let keyed_both = key(i = 2) ^ load(u64, data) ^ last
+    let keyed_last = key(i = 3) ^ last
     let product = mul_wide(keyed_both, prime64_1)
-    let high = wrap(u64(product >> 64) + (keyed_last & ~low_half) + (keyed_last & low_half) * prime32_2)
+    let high = wrap(u64(product >> bits(u64)) + (keyed_last & ~low_half) + (keyed_last & low_half) * prime32_2)
     let low = wrap(u64(product) + ((count - 1) << 54)) ^ bswap(high)
     let again = mul_wide(low, prime64_2)
     write_hash(
       out = out,
       low = avalanche(value = wrap(again)),
-      high = avalanche(value = wrap(u64(again >> 64) + high * prime64_2)),
+      high = avalanche(value = wrap(u64(again >> bits(u64)) + high * prime64_2)),
     )
-  } else if count > 3 {
-    let value = xor_of_words(words = secret[16..32])
-        ^ (load(u32, data) | (u64(load(u32, data[count - 4..count])) << 32))
+  } else if count >= half_word {
+    let value = key(i = 1) ^ (load(u32, data) | (u64(load(u32, data[count - half_word..count])) << bits(u32)))
     let product = mul_wide(value, prime64_1 + count * 4)
     let first = wrap(u64(product))
-    let high = wrap(u64(product >> 64) + first * 2)
+    let high = wrap(u64(product >> bits(u64)) + first * 2)
     let low = first ^ (high >> 3)
     let mixed = wrap((low ^ (low >> 35)) * prime_mx2)
     write_hash(out = out, low = mixed ^ (mixed >> 28), high = avalanche(value = high))
   } else if count > 0 {
-    let all = data[count - 1] | (u32(count) << 8) | (u32(data[0]) << 16) | (u32(data[min(count >> 1, count - 1)]) << 24)
+    let all = data[count - 1]
+        | (u32(count) << bits(u8))
+        | (u32(data[0]) << (2 * bits(u8)))
+        | (u32(data[min(count / 2, count - 1)]) << (3 * bits(u8)))
     write_hash(
       out = out,
-      low = avalanche_xxh64(value = load(u32, secret) ^ load(u32, secret[4..]) ^ all),
-      high = avalanche_xxh64(value = u64(load(u32, secret[8..]) ^ load(u32, secret[12..]) ^ rotl(bswap(all), 13))),
+      low = avalanche_xxh64(value = load(u32, secret) ^ load(u32, secret[half_word..]) ^ all),
+      high = avalanche_xxh64(
+        value = u64(load(u32, secret[2 * half_word..]) ^ load(u32, secret[3 * half_word..]) ^ rotl(bswap(all), 13)),
+      ),
     )
   } else {
-    write_hash(
-      out = out,
-      low = avalanche_xxh64(value = xor_of_words(words = secret[64..80])),
-      high = avalanche_xxh64(value = xor_of_words(words = secret[80..96])),
-    )
+    write_hash(out = out, low = avalanche_xxh64(value = key(i = 4)), high = avalanche_xxh64(value = key(i = 5)))
   }
 }
 
-// Mixes 16 bytes and 16 bytes of the secret into [sum], and then the 16 bytes of the [other] chunk.
-fn mix_step(sum: u64, chunk: [u8; 16], other: [u8; 16], under: [u8; 16]) -> u64 {
-  let a = load(u64, chunk) ^ load(u64, under)
-  let b = load(u64, chunk[8..]) ^ load(u64, under[8..])
-  return wrap(sum + multiply_and_fold(a = a, b = b)) ^ wrap(load(u64, other) + load(u64, other[8..]))
+// Mixes the chunk [own] and a chunk of the secret into [sum], and then the [other] chunk.
+fn mix_step(sum: u64, own: [u8; chunk], other: [u8; chunk], under: [u8; chunk]) -> u64 {
+  let a = load(u64, own) ^ load(u64, under)
+  let b = load(u64, own[word..]) ^ load(u64, under[word..])
+  return wrap(sum + multiply_and_fold(a = a, b = b)) ^ wrap(load(u64, other) + load(u64, other[word..]))
 }
-fn mix_two_chunks(sums: u64x2, a: [u8; 16], b: [u8; 16], under: [u8; 32]) -> u64x2 {
+fn mix_two_chunks(sums: u64x2, a: [u8; chunk], b: [u8; chunk], under: [u8; pair]) -> u64x2 {
   return (
-    mix_step(sum = sums.x, chunk = a, other = b, under = under[0..16]),
-    mix_step(sum = sums.y, chunk = b, other = a, under = under[16..])
+    mix_step(sum = sums.x, own = a, other = b, under = under[0..chunk]),
+    mix_step(sum = sums.y, own = b, other = a, under = under[chunk..])
   )
 }
 
@@ -196,45 +214,65 @@ fn finish_medium(sums: u64x2, count: u64, out: &[u8; digest_bytes]) {
   write_hash(out = out, low = avalanche(value = wrap(sums.x + sums.y)), high = wrap(0 - avalanche(value = high)))
 }
 
-// Mixes pairs of 16 bytes, one from the front and one from the back, from the middle outwards.
+// Mixes pairs of chunks, one from the front and one from the back, from the middle outwards.
 fn hash_17_to_128(data: [u8], out: &[u8; digest_bytes]) {
   let count = length(data)
-  if count < 17 or count > 128 { return }
+  if count <= chunk or count > longest_paired { return }
   var sums: u64x2 = (wrap(count * prime64_1), 0)
-  if count > 96 {
-    sums = mix_two_chunks(sums = sums, a = data[48..64], b = data[count - 64..count - 48], under = secret[96..128])
+  if count > 3 * pair {
+    sums = mix_two_chunks(
+      sums = sums,
+      a = data[3 * chunk..4 * chunk],
+      b = data[count - 4 * chunk..count - 3 * chunk],
+      under = secret[3 * pair..4 * pair],
+    )
   }
-  if count > 64 {
-    sums = mix_two_chunks(sums = sums, a = data[32..48], b = data[count - 48..count - 32], under = secret[64..96])
+  if count > 2 * pair {
+    sums = mix_two_chunks(
+      sums = sums,
+      a = data[2 * chunk..3 * chunk],
+      b = data[count - 3 * chunk..count - 2 * chunk],
+      under = secret[2 * pair..3 * pair],
+    )
   }
-  if count > 32 {
-    sums = mix_two_chunks(sums = sums, a = data[16..32], b = data[count - 32..count - 16], under = secret[32..64])
+  if count > pair {
+    sums = mix_two_chunks(
+      sums = sums,
+      a = data[chunk..2 * chunk],
+      b = data[count - 2 * chunk..count - chunk],
+      under = secret[pair..2 * pair],
+    )
   }
-  sums = mix_two_chunks(sums = sums, a = data[0..16], b = data[count - 16..count], under = secret[0..32])
+  sums = mix_two_chunks(sums = sums, a = data[0..chunk], b = data[count - chunk..count], under = secret[0..pair])
   finish_medium(sums = sums, count = count, out = out)
 }
 
 fn hash_129_to_240(data: [u8], out: &[u8; digest_bytes]) {
   let count = length(data)
-  if count < 129 { return }
+  if count <= longest_paired { return }
   var sums: u64x2 = (wrap(count * prime64_1), 0)
-  for i in 0..4 {
-    let at = i * 32
-    sums = mix_two_chunks(sums = sums, a = data[at..at + 16], b = data[at + 16..at + 32], under = secret[at..at + 32])
+  for i in 0..most_pairs {
+    let at = i * pair
+    sums = mix_two_chunks(
+      sums = sums,
+      a = data[at..at + chunk],
+      b = data[at + chunk..at + pair],
+      under = secret[at..at + pair],
+    )
   }
   sums = (avalanche(value = sums.x), avalanche(value = sums.y))
-  var rest = data[128..]
-  for i in 0..3 {
-    if length(rest) < 32 { break }
-    let at = i * 32 + secret_medium
-    sums = mix_two_chunks(sums = sums, a = rest[0..16], b = rest[16..32], under = secret[at..at + 32])
-    rest = rest[32..]
+  var rest = data[longest_paired..]
+  for i in 0..(longest_short - longest_paired) / pair {
+    if length(rest) < pair { break }
+    let at = i * pair + secret_medium
+    sums = mix_two_chunks(sums = sums, a = rest[0..chunk], b = rest[chunk..pair], under = secret[at..at + pair])
+    rest = rest[pair..]
   }
   sums = mix_two_chunks(
     sums = sums,
-    a = data[count - 16..count],
-    b = data[count - 32..count - 16],
-    under = secret[secret_medium_last..secret_medium_last + 32],
+    a = data[count - chunk..count],
+    b = data[count - pair..count - chunk],
+    under = secret[secret_medium_last..secret_medium_last + pair],
   )
   finish_medium(sums = sums, count = count, out = out)
 }
@@ -243,12 +281,12 @@ fn hash_129_to_240(data: [u8], out: &[u8; digest_bytes]) {
 
 fn accumulate(sum: u64x4, data: u64x4, under: u64x4) -> u64x4 {
   let m = data ^ under
-  return wrap(sum + (data.y, data.x, data.w, data.z) + (m & low_half) * (m >> 32))
+  return wrap(sum + (data.y, data.x, data.w, data.z) + (m & low_half) * (m >> bits(u32)))
 }
 
 fn scramble(sum: u64x4, under: u64x4) -> u64x4 {
   let x = sum ^ (sum >> 47) ^ under
-  return wrap((x & low_half) * prime32_1 + (((x >> 32) * prime32_1) << 32))
+  return wrap((x & low_half) * prime32_1 + (((x >> bits(u32)) * prime32_1) << bits(u32)))
 }
 
 // Reads whole stripes as long as at least [least] bytes are left. Returns what is left.
@@ -261,11 +299,11 @@ fn read_stripes(sums: &Accumulators, data: [u8], least: u64) -> [u8] {
     let at = (stripes % stripes_per_block) * word
     let under = secret[at..at + stripe]
     low = accumulate(sum = low, data = load(u64x4, rest), under = load(u64x4, under))
-    high = accumulate(sum = high, data = load(u64x4, rest[32..]), under = load(u64x4, under[32..]))
+    high = accumulate(sum = high, data = load(u64x4, rest[half_stripe..]), under = load(u64x4, under[half_stripe..]))
     stripes = stripes % stripes_per_block + 1
     if stripes == stripes_per_block {
       low = scramble(sum = low, under = load(u64x4, secret[secret_size - stripe..]))
-      high = scramble(sum = high, under = load(u64x4, secret[secret_size - stripe / 2..]))
+      high = scramble(sum = high, under = load(u64x4, secret[secret_size - half_stripe..]))
     }
     rest = rest[stripe..]
   }
@@ -275,9 +313,9 @@ fn read_stripes(sums: &Accumulators, data: [u8], least: u64) -> [u8] {
   return rest
 }
 
-fn merge(low: u64x4, high: u64x4, start: u64, under: [u8; 64]) -> u64 {
+fn merge(low: u64x4, high: u64x4, start: u64, under: [u8; stripe]) -> u64 {
   let a = low ^ load(u64x4, under)
-  let b = high ^ load(u64x4, under[32..])
+  let b = high ^ load(u64x4, under[half_stripe..])
   return avalanche(
     value = wrap(start
         + multiply_and_fold(a = a.x, b = a.y)
@@ -287,13 +325,13 @@ fn merge(low: u64x4, high: u64x4, start: u64, under: [u8; 64]) -> u64 {
   )
 }
 
-// Reads the last 64 bytes, which can lie partly in the stripe before, and writes the hash.
-fn finish_long(sums: &Accumulators, last: [u8; 64], count: u64, out: &[u8; digest_bytes]) {
+// Reads the last stripe of the input, which can lie partly in the one before, and writes the hash.
+fn finish_long(sums: &Accumulators, last: [u8; stripe], count: u64, out: &[u8; digest_bytes]) {
   let low = accumulate(sum = sums.low, data = load(u64x4, last), under = load(u64x4, secret[secret_last_stripe..]))
   let high = accumulate(
     sum = sums.high,
-    data = load(u64x4, last[32..]),
-    under = load(u64x4, secret[secret_last_stripe + stripe / 2..]),
+    data = load(u64x4, last[half_stripe..]),
+    under = load(u64x4, secret[secret_last_stripe + half_stripe..]),
   )
   write_hash(
     out = out,
@@ -371,27 +409,31 @@ export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   h.begin()
 }
 
-// The input of xxHash's own tests, as long as [out]: the top bytes of 2654435761 and of what it becomes with each product.
+// The input of xxHash's own tests, as long as [out]: the top bytes of [prime32_1] and of what it becomes with each
+// product (XSUM_fillTestBuffer in cli/xsum_sanity_check.c). The factor is the first prime after [prime64_1].
 fn sequence(out: &[u8]) {
-  var g: u64 = 2654435761
+  var g: u64 = prime32_1
   for i in 0..length(out) {
-    out[i] = u8(g >> 56)
+    out[i] = u8(g >> (bits(u64) - bits(u8)))
     wrap(g *= 11400714785074694797)
   }
 }
 
+// The greatest length in `spec/vectors/xxh3-128/values.txt`: more than four blocks of [stripes_per_block].
+const longest_tested: u32 = 4160
+
 // Input in pieces of up to [most] bytes gives what the whole gives, whatever the hasher was used for before: a new one,
 // one that begins again in the middle, and one that is finished are alike.
-property(seed: u64, count: u32 in 0..=4160, most: u32 in 1..=2100) {
-  let data = stack([u8; 4160])
+property(seed: u64, count: u32 in 0..=longest_tested, most: u32 in 1..=longest_tested / 2) {
+  let data = stack([u8; longest_tested])
   sequence(out = data)
   let h = stack(Hasher)
   h.update(data[0..most])
   h.begin()
   h.update("")
   var at: u32 = 0
-  while at < count bound 4160 {
-    let next = min(at + 1 + (wrap(seed * (at + 1)) >> 40) % most, count)
+  while at < count bound longest_tested {
+    let next = min(at + 1 + (wrap(seed * (at + 1)) >> bits(u32)) % most, count)
     h.update(data[at..next])
     at = next
   }
@@ -429,26 +471,26 @@ const of_published: [u64; 6] = [
 ]
 
 example {
-  let data = stack([u8; 4160])
+  let data = stack([u8; longest_tested])
   let out = stack([u8; digest_bytes])
   sequence(out = data)
   for k in known {
     hash(data = data[0..k.length], out = out)
-    bswap(load(u64, out)) == k.high and bswap(load(u64, out[8..])) == k.low
+    bswap(load(u64, out)) == k.high and bswap(load(u64, out[word..])) == k.low
   }
 
   // The sequence begins with a zero, which says nothing of where the first of three bytes goes.
   hash(data = "abc", out = out)
-  bswap(load(u64, out)) == 0x06b05ab6733a6185 and bswap(load(u64, out[8..])) == 0x78af5f94892f3950
+  bswap(load(u64, out)) == 0x06b05ab6733a6185 and bswap(load(u64, out[word..])) == 0x78af5f94892f3950
 
   let all = stack(Sha384.Hasher)
   let digest = stack([u8; Sha384.digest_bytes])
   for part in published {
-    for n in part.x..part.y bound 377 {
+    for n in part.x..part.y bound longest_tested {
       hash(data = data[0..n], out = out)
       all.update(out)
     }
   }
   all.finish(digest)
-  for i in 0..6 { bswap(load(u64, digest[i * 8..])) == of_published[i] }
+  for i in 0..length(of_published) { bswap(load(u64, digest[i * word..])) == of_published[i] }
 }
