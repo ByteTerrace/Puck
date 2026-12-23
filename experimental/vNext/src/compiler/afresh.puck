@@ -24,6 +24,7 @@ import Operators
 import Orders
 import Pir
 import Places
+import Plays
 import Records
 import Scripts
 import Tables
@@ -57,9 +58,10 @@ export positional fn prepare(c: &Checking.Checking) -> u32 {
     if test.sort == .copy { continue }
     if holds(&c, test.node) { let _ = add(&c, "state'again", .again) }
     if not any(for node in test.node..max(test.node, c.tree.node(test.node).next) { is_made(&c, node) }) { continue }
-    // A state begins with what `begin` does, unless the test calls that itself.
-    if c.meaning(c.name("begin")).hides == .function and not calls_begin(&c, test.node) { continue }
-    if let own = &c.tests.items[k] { own.begins = add(&c, "state'kept", .kept) }
+    // A state begins with what `begin` does, unless the test calls that itself, or has to since that reads another one.
+    let begins = Plays.begins(&c) and not calls_begin(&c, test.node)
+    let made = if begins then add(&c, "state'begun", .begun) else add(&c, "state'kept", .kept)
+    if let own = &c.tests.items[k] { own.begins = made }
   }
   return first
 }
@@ -124,8 +126,10 @@ export positional fn write(c: &Checking.Checking, makes: Checking.Makes) {
   let bytes = Defaults.image(&c)
   if not c.goes_on() { return }
   let count = u32(min(length(bytes), greatest(u32)))
-  if makes == .kept {
-    copied(&c, into, bytes, 0, sat(length_of(bytes) + 7) / 8, "state'kept'defaults")
+  if makes == .kept or makes == .begun {
+    let name = if makes == .kept then "state'kept'defaults" else "state'begun'defaults"
+    copied(&c, into, bytes, 0, sat(length_of(bytes) + 7) / 8, name)
+    if makes == .begun { Plays.begun(&c, into, c.child(c.child(0, .Module), .Begin)) }
     return
   }
   // A loop counts from 0.

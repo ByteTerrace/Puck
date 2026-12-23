@@ -11,6 +11,7 @@ module Payloads
 import Bounds
 import Checking
 import Kinds
+import Lanes
 import Limbs
 import Operators
 import Optionals
@@ -149,15 +150,6 @@ export positional fn apart(c: &Checking.Checking, found: Checking.Found, range: 
 
 // ---- To words
 
-// Whether a value of [type] has a vector in it, whose lanes nobody puts into words yet.
-positional fn holds_vector(c: &Checking.Checking, type: u32) -> bool {
-  if type == 0 { return false }
-  let all = Records.leaves(&c, type)
-  let found = any(for nth in 0..all.count { (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).lanes > 1 })
-  if found { c.stop(.vectors_in_an_enum, 0) }
-  return found
-}
-
 /// The value of [type] that is the variant [own], which holds [found], or nothing.
 export positional fn filled(
   c: &Checking.Checking,
@@ -171,15 +163,20 @@ export positional fn filled(
   let number = c.limit_of(own.number)
   if not c.goes_on() { return Checking.Found() }
   let count = Records.count(found)
-  if holds_vector(&c, own.type) { return Checking.Found() }
   let ease = if Records.is_eager(&c, found) then Checking.Ease.always else .asked
-  if not any(for nth in 0..count { Records.leaf(&c, found, nth).gives != .number }) {
+  var is_known = true
+  for nth in 0..count {
+    let one = Records.leaf(&c, found, nth)
+    if one.gives != .number and not Operators.is_known(&c, one) { is_known = false }
+  }
+  if is_known {
     let from = c.parts.count
     for nth in 0..words.count {
       let bits = if nth == 0 then number | word(&c, own.type, found, room, 0, kind)
           else word(&c, own.type, found, room, nth, kind)
       c.kept.push(&c.parts, c.number(kind, bits, c.draft.here()))
     }
+    for nth in 0..count { Operators.forget(&c, Records.leaf(&c, found, nth)) }
     return Records.made(&c, type, from)
   }
   let values = Records.values(&c, found, false)
@@ -190,38 +187,15 @@ export positional fn filled(
   for nth in 0..count {
     let one = Records.leaf(&c, found, nth)
     let at: u32 = wrap(room + offset(&c, own.type, nth))
-    let bytes = one.kind.bytes()
-    let plain = unsigned(bytes)
     let held = c.args.get(wrap(values.at + nth)) else nowhere
-    if Limbs.is_wide(one.kind) {
-      for k in 0..Limbs.words {
-        let row = Pir.Step(op = .extract, number = k)
-        let part = c.draft.put(row, [held], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
-        join(&c, from, wrap(at + 8 * k), part, kind)
-      }
-      continue
-    }
-    var value = held
-    if one.kind == .bool {
-      let yes = constant(&c, plain, 1)
-      let no = constant(&c, plain, 0)
-      value = c.draft.put(
-        Pir.Step(op = .select),
-        [held, yes, no],
-        Pir.single(kind = plain),
-        Bounds.full(plain),
-        c.labels.t,
-      )
-    } else if one.kind.is_fixed() {
-      let whole = cast(&c, held, if one.kind == .fixed32 then .fixed64 else one.kind, .convert)
-      value = cast(&c, cast(&c, whole, .i64, .raw), plain, .wrap)
+    let of = c.draft.code.type(held).kind
+    let lanes = c.draft.code.type(held).lanes
+    if Limbs.is_wide(of) {
+      for k in 0..Limbs.words { join(&c, from, wrap(at + 8 * k), extracted(&c, held, k, .u64), kind) }
+    } else if lanes > 1 {
+      for k in 0..u32(lanes) { lay(&c, from, wrap(at + k * of.bytes()), extracted(&c, held, k, of), kind) }
     } else {
-      value = cast(&c, held, plain, .wrap)
-    }
-    join(&c, from, at, if bytes == 16 then cast(&c, value, .u64, .wrap) else value, kind)
-    if bytes == 16 {
-      let high = work(&c, .shift_right, value, constant(&c, plain, 64), plain)
-      join(&c, from, wrap(at + 8), cast(&c, high, .u64, .wrap), kind)
+      lay(&c, from, at, held, kind)
     }
   }
   let parts = c.parts.count
@@ -234,6 +208,35 @@ export positional fn filled(
   }
   c.args.count = min(c.args.count, values.at)
   return Records.made(&c, type, parts)
+}
+
+// Lane [nth] of [value], of [kind].
+positional fn extracted(c: &Checking.Checking, value: u32, nth: u32, kind: Kinds.Kind) -> u32 {
+  let row = Pir.Step(op = .extract, number = nth)
+  return c.draft.put(row, [value], Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+}
+
+// Puts the bits of the number [held] at the byte [at] into the words, as [join] does.
+positional fn lay(c: &Checking.Checking, from: u32, at: u32, held: u32, kind: Kinds.Kind) {
+  let of = c.draft.code.type(held).kind
+  let bytes = of.bytes()
+  let plain = unsigned(bytes)
+  var value = held
+  if of == .bool {
+    let yes = constant(&c, plain, 1)
+    let no = constant(&c, plain, 0)
+    let row = Pir.Step(op = .select)
+    value = c.draft.put(row, [held, yes, no], Pir.single(kind = plain), Bounds.full(plain), c.labels.t)
+  } else if of.is_fixed() {
+    let whole = cast(&c, held, if of == .fixed32 then .fixed64 else of, .convert)
+    value = cast(&c, cast(&c, whole, .i64, .raw), plain, .wrap)
+  } else {
+    value = cast(&c, held, plain, .wrap)
+  }
+  join(&c, from, at, if bytes == 16 then cast(&c, value, .u64, .wrap) else value, kind)
+  if bytes != 16 { return }
+  let high = work(&c, .shift_right, value, constant(&c, plain, 64), plain)
+  join(&c, from, wrap(at + 8), cast(&c, high, .u64, .wrap), kind)
 }
 
 // The bits of the word at [nth], of [kind], that a value of [type] behind [room] bytes has there. It is known.
@@ -249,6 +252,16 @@ positional fn word(
   for k in 0..Records.count(found) {
     let one = Records.leaf(&c, found, k)
     let at: u32 = wrap(room + offset(&c, type, k))
+    if one.gives == .value {
+      for nth_lane in 0..u32(c.draft.code.type(one.value).lanes) {
+        let own: u32 = wrap(at + nth_lane * one.kind.bytes())
+        let size = max(kind.bytes(), 1)
+        if own / size != nth { continue }
+        let part: u64 = wrap(u64(Bounds.bits(one.kind, Lanes.lane(&c, one, nth_lane).range.low)))
+        bits = bits | (part << ((8 * (own % size)) & 63))
+      }
+      continue
+    }
     let all = Bounds.bits(one.kind, one.range.low)
     let is_wide = Limbs.is_wide(one.kind)
     for half in 0..(if is_wide then Limbs.words else if one.kind.bytes() == 16 then 2u32 else 1) {
@@ -298,13 +311,13 @@ positional fn read(c: &Checking.Checking, value: u32, found: Checking.Found, typ
 export positional fn taken(c: &Checking.Checking, found: Checking.Found, own: Types.Part) -> Checking.Found {
   let room = c.row(found.type).room
   let all = Records.leaves(&c, own.type)
-  if holds_vector(&c, own.type) { return Checking.Found() }
   let words = held(&c, found)
   let from = c.parts.count
   for nth in 0..all.count {
     if not c.goes_on() { return Checking.Found() }
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
-    let value = number(&c, words, wrap(room + offset(&c, own.type, nth)), one.kind)
+    let at: u32 = wrap(room + offset(&c, own.type, nth))
+    let value = if one.lanes > 1 then vector(&c, words, at, one) else number(&c, words, at, one.kind)
     c.kept.push(&c.parts, read(&c, value, found, one))
   }
   if Records.said(&c, own.type).kind == .none { return Records.made(&c, own.type, from) }
@@ -319,6 +332,15 @@ positional fn bits(c: &Checking.Checking, found: Checking.Found, at: u32, kind: 
   let one = Records.leaf(&c, found, at / size)
   if at % size == 0 { return cast(&c, one.value, kind, .wrap) }
   return cast(&c, work(&c, .shift_right, one.value, constant(&c, one.kind, 8 * (at % size)), one.kind), kind, .wrap)
+}
+
+// The vector of the type [of] whose lanes lie from the byte [at] on in the words [found].
+positional fn vector(c: &Checking.Checking, found: Checking.Found, at: u32, of: Checking.Said) -> u32 {
+  let lanes = stack([u32; 32])
+  let count = clamp(of.lanes, 1, 32)
+  for k in 0..count { lanes[k] = number(&c, found, wrap(at + k * of.kind.bytes()), of.kind) }
+  let type = Pir.vector(kind = of.kind, lanes = count)
+  return c.draft.put(Pir.Step(op = .vector), lanes[0..count], type, Bounds.full(of.kind), c.labels.t)
 }
 
 // The number of [kind] at the byte [at] of the words [found].

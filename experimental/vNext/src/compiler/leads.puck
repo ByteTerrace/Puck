@@ -141,6 +141,12 @@ export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meanin
   return if leads(&c, type) then of(&c, type, Records.selected(&c, callee)) else Checking.Meaning()
 }
 
+/// Whether [node] is a call of the `tick` of the module, which a test makes.
+export positional fn is_tick(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name or c.word(node, 0) != "tick" { return false }
+  return c.called(c.name("tick")).hides == .function
+}
+
 /// The name of the function by which an input with the record [type] asks another world, such as `Tide_cast'ask`.
 export positional fn asking(c: &Checking.Checking, type: u32) -> u32 {
   let is = c.row(type).is

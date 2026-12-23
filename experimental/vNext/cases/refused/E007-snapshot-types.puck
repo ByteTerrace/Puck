@@ -1,0 +1,6 @@
+module Paint
+state { a: fixed64x2 = (0, 0) b: fixed64 = 0 }
+pass ink: compute(3) {
+  // says E007 placeholder
+  kernel(i: element_index) -> float32x2 { shown(a - b) }
+}
