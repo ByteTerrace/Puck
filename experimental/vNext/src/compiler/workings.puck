@@ -140,6 +140,7 @@ positional fn meet(c: &Checking.Checking, w: &Work, it: Next) {
     return
   }
   met[it.at] = true else { return }
+  if not is_function { if let row = &c.constants.items[it.at] { row.circle = .waits } }
   // What another module shows has no node.
   if node == 0 { return }
   let whole = c.tree.node(node)
@@ -156,6 +157,9 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
     let it = own.next
     if token >= own.end {
       let _ = w.stands.pop()
+      if it.task == .constant {
+        if let row = &c.constants.items[it.at] { if row.circle == .waits { row.circle = .none } }
+      }
       return it
     }
     wrap(own.token += 1)

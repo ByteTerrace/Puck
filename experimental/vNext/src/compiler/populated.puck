@@ -49,7 +49,6 @@ export positional fn change(c: &Checking.Checking, at: u32) {
     let people = crowd(&c, type)
     if people != 0 {
       let of = c.row(people).is.of
-      Rows.stop(&c, of, own.node)
       let is_apart = c.row(of).traits & .in_place != .none
       let each = if is_apart then of else Payloads.nested(&c, of)
       said = Records.said(&c, c.entered(Types.Type(form = .view, of = each)))
@@ -91,7 +90,7 @@ export positional fn fill(c: &Checking.Checking, param: Checking.Param, first: u
   }
   let people = crowd(&c, type)
   let count = max(c.row(people).is.count, 1)
-  let room = Expressions.frame(&c, .sim, c.row(people).bytes, c.draft.code.no_values())
+  let room = Expressions.frame(&c, .sim, Rows.room(&c, people), c.draft.code.no_values())
   let parts = c.parts.count
   c.kept.push(&c.parts, room)
   Locals.bind(&c, param.name, Records.said(&c, type), Records.made(&c, type, parts), false)
@@ -142,14 +141,14 @@ positional fn item(c: &Checking.Checking, at: Checking.Found, place: Checking.Fo
 
 // A loop over the first elements of a list, whose code comes between [open] and [close].
 struct Turn {
-  outer: u32 = 0    /// The region around the loop,
-  middle: u32 = 0   /// and the one that runs if there is any turn, which [asks] says.
+  outer: u32 = 0    // The region around the loop,
+  middle: u32 = 0   // and the one that runs if there is any turn, which [asks] says.
   asks: u32 = 0
   mark: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
   counter: u32 = 0
-  nth: u32 = 0      /// The counter as an u64.
-  many: u32 = 0     /// How many turns there are,
-  most: u32 = 1     /// and how many there can be.
+  nth: u32 = 0      // The counter as an u64.
+  many: u32 = 0     // How many turns there are,
+  most: u32 = 1     // and how many there can be.
 }
 
 positional fn open(c: &Checking.Checking, many: u32, most: u32) -> Turn {

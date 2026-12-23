@@ -8,27 +8,26 @@ namespace Puck.Laws;
 public static partial class FrontLaws {
     internal static Compiled Compile(string text) => new Session().Check([new Source("slice.puck", text)]);
 
-    internal sealed record Drawn(IReadOnlyList<Diagnostic> Diagnostics, Pir.Module? Pir = null, Pir.Module? Ranges = null) {
+    internal sealed record Drawn(IReadOnlyList<Diagnostic> Diagnostics, Pir.Module? Pir = null, Pir.Interpreter? Witness = null) {
         public bool Succeeded => Diagnostics.Count == 0;
     }
 
     // A generated module stands alone. Never supply a missing function or a message from a second checker.
-    internal static Drawn Checked(string text, bool ranges = false) {
+    internal static Drawn Checked(string text) {
         var source = new Source("slice.puck", text);
         var said = new Diagnostics();
         using var tree = Front.Parse(source, said);
         if (said.Any) return new(said.All);
-        Pir.Module? Read(bool claims) {
-            var result = Front.Checked(tree, [], asked: claims ? Front.Asked.Ranges : Front.Asked.None, said: said);
-            if (said.Any && !claims) return null;
+        Front.CheckResult Read(Front.Asked asked) {
+            var result = Front.Checked(tree, [], asked: asked, said: said);
+            if (said.Any && asked == Front.Asked.None) return result;
             if (result.Why is not null || said.Any) throw new LawFailure($"Puck stopped at {source.Position(tree.At(result.At)).Line}: {result.Why} {result.Stops}\n{string.Join('\n', said.All)}");
-            var pir = Both.Marked(Pir.Parser.Parse(result.Pir), result.Marks);
-            if (!claims) return Lowering.Passed(pir, new Stages());
-            Pir.Verifier.Verify(pir);
-            return pir;
+            return result;
         }
-        var module = Read(false);
-        return new(said.All, module, ranges && module is not null ? Read(true) : null);
+        var normal = Read(Front.Asked.None);
+        if (said.Any) return new(said.All);
+        var module = Lowering.Passed(Both.Marked(Pir.Parser.Parse(normal.Pir), normal.Marks), new Stages());
+        return new(said.All, module, WitnessPrograms.Standalone(Read(Front.Asked.Witness)));
     }
 
     // One module per file in dependency order. A test needs its private signatures and the bodies of the

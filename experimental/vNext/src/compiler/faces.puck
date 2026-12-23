@@ -201,6 +201,7 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
     bare[k] = Interfaces.Member(name = fields[k].name, type = fields[k].type, was = fields[k].was)
   }
   made.members = bare
+  made.gone = Lineages.names(&c, c.row(c.state).is.retired)
   made.facts = facts(&c, Claims.of(&c, c.state_claims), 0)
   c.kept.push(&f.types, made)
   f.it.types = f.types.items[0..f.types.count] else []
@@ -469,25 +470,58 @@ positional fn is_told(c: &Checking.Checking, f: &Face, one: Checking.Constant) -
   return if f.is_private then not one.is_exported and is_number(&c, one) else one.is_exported
 }
 
-// The constants that [f] tells of, in the order of their names: the exported ones, or the private ones of one number.
+// Whether [one] is a module number input that the world gave a single non-wide value to.
+positional fn is_given_number(c: &Checking.Checking, one: Checking.Input) -> bool {
+  if not one.is_number or not one.is_given or c.unfold_given or one.given == 0 { return false }
+  let is = c.row(one.type).is
+  if is.form == .choice { return length(c.text(one.given)) == 16 }
+  return is.form == .plain and is.lanes == 1 and not Limbs.is_wide(is.kind) and length(c.text(one.given)) == 16
+}
+
+// The constants that [f] tells of, in the order of their names: the exported ones, or the private ones of one number
+// together with single-lane world-given module numbers.
 positional fn constants(c: &Checking.Checking, f: &Face) {
-  let count = count(for one in c.constants.used() where is_told(&c, &f, one))
+  let extra = if f.is_private then count(for one in c.inputs.used() where is_given_number(&c, one)) else 0
+  let count = sat(count(for one in c.constants.used() where is_told(&c, &f, one)) + extra)
   let all: &[Interfaces.Constant] = c.kept.zeros(count)
   var last: [u8] = ""
   for k in 0..length(all) {
     var next = nowhere
+    var from_input = false
     var best: [u8] = ""
     for at in 0..c.constants.count {
       let one = c.constants.get(at) else { break }
       let name = c.names.text(one.name)
       if is_told(&c, &f, one) and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
         next = at
+        from_input = false
         best = name
       }
     }
-    let one = c.constants.get(next) else { return }
+    if f.is_private {
+      for at in 0..c.inputs.count {
+        let one = c.inputs.get(at) else { break }
+        let name = c.names.text(one.name)
+        if is_given_number(&c, one) and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
+          next = at
+          from_input = true
+          best = name
+        }
+      }
+    }
+    if next == nowhere { return }
     last = best
-    all[k] = constant(&c, &f, one)
+    if from_input {
+      let one = c.inputs.get(next) else { return }
+      all[k] = Interfaces.Constant(
+        name = c.names.text(one.name),
+        type = type(&c, &f, Records.bare_type(&c, one)),
+        lanes = lanes(&c, one.given),
+      )
+    } else {
+      let one = c.constants.get(next) else { return }
+      all[k] = constant(&c, &f, one)
+    }
   }
   f.it.constants = all
 }
@@ -706,11 +740,13 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.of = type(&c, &f, row.is.of)
   } else if row.is.form == .view or row.is.form == .reference or row.is.form == .array {
     made.of = type(&c, &f, row.is.of)
-    let is_read = row.is.form == .reference and row.is.marks & .one != .none
+    // A population is no struct, and what leads to one is marked like what only reads something where it lies.
+    let is_crowd = row.is.form == .reference and c.row(row.is.of).is.form == .population
+    let is_read = row.is.form == .reference and (row.is.marks & .one != .none or is_crowd)
     made.form = if row.is.form == .view or is_read then .view else if row.is.form == .array then .array else .reference
     made.count = if is_read then 1 else row.is.count
     if is_read {
-      made.marks = Interfaces.is_one
+      made.marks = Interfaces.is_one | (if row.is.marks & .one == .none then Interfaces.is_written else 0)
     } else if row.is.form == .view {
       let writes = if row.is.marks & .writes != .none then Interfaces.is_written else 0
       made.marks = writes | (if row.is.marks & .one != .none then Interfaces.is_one else 0)

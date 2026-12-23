@@ -473,6 +473,25 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
 
     /// <summary>Forgets the blocks and held values of the last run.</summary>
     public void Clear() => blocks.Clear();
+    /// <summary>Copies the drawn buffers, including pointers between them, before either witness changes a byte.</summary>
+    public (byte[] Memory, Func<ulong, int, int> Map) Copy() {
+        var offsets = new int[blocks.Count];
+        var bytes = new byte[blocks.Sum(b => b.Length)];
+        var next = 0;
+        for (var i = 0; i < blocks.Count; i++) {
+            offsets[i] = next;
+            blocks[i].CopyTo(bytes, next);
+            next += blocks[i].Length;
+        }
+        int Map(ulong address, int size) {
+            var block = (long)(address >> BlockBits) - FirstBuffer;
+            var offset = (uint)address;
+            if (block < 0 || block >= offsets.Length) throw new Uncovered("an address that no buffer gave");
+            if (offset + (long)size > blocks[(int)block].Length) throw new Underclaim($"access of {size} bytes at {offset} past the end of buffer {block}");
+            return offsets[block] + (int)offset;
+        }
+        return (bytes, Map);
+    }
     public BigInteger Place(byte[] bytes) {
         blocks.Add(bytes);
         return (BigInteger)(FirstBuffer + blocks.Count - 1) << BlockBits;

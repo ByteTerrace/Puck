@@ -6,6 +6,7 @@
 /// once at its end: [Checking.Found.plan] says which. What it was made of has a step already, as if it ended there, and
 /// [give_up] takes that out. So the last operator leaves one step behind, and [Endings] works that out.
 module Fixed
+import Witnesses
 import Bounds
 import Checking
 import Edited
@@ -456,7 +457,8 @@ positional fn take_choice(
     let maker = code.maker(own)
     if code.step(maker).op == .constant {
       if fresh & (1u32 << nth) != 0 { clear(&c, maker) }
-    } else if one.op == .select and code.step(maker).op != .nothing {
+    } else if (one.op == .select and code.step(maker).op != .nothing)
+        or (one.op == .lanes and code.step(maker).op == .vector) {
       let is_out = take_choice(&c, own, part) else false
       if not is_out { return false }
     } else if one.op != .read or one.value != own {
@@ -656,6 +658,7 @@ export positional fn operate(
   if known and c.goes_on() {
     let apart = c.learned.apart(&c.draft, a.value, b.value)
     if not a.is_formula and not b.is_formula and apart != Bounds.any {
+      if c.witness { Witnesses.pair(&c, .difference, a.value, b.value, apart) }
       c.plans.meet_steps(plan, apart, Planning.scale(kind))
     }
   }

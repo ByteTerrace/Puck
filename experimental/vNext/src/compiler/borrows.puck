@@ -8,6 +8,7 @@
 /// what the other knew ([Learned.wrote]), and [Escapes] follows the address through both.
 module Borrows
 import Checking
+import Heirs
 import Places
 import Records
 import TellNames
@@ -22,7 +23,8 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, node: u
     if is.marks & .writes == .none { let _ = TellNames.cannot_borrow_view(&c, node, found.type) }
     return found
   }
-  if found.gives != .place or (is.form != .record and is.form != .array) {
+  if found.gives != .place or (is.form == .plain and not c.is_raw) { return TellTypes.target(&c, node) }
+  if is.form != .record and is.form != .array {
     c.stop(.in_other_places, node)
     return found
   }
@@ -48,7 +50,7 @@ export positional fn is_steady(c: &Checking.Checking, type: u32) -> bool {
 
 /// Whether what shows elements of the type [type] shows them to somebody who only reads elements of the type [to].
 export positional fn shows(c: &Checking.Checking, type: u32, to: u32) -> bool {
-  let is_same = c.row(type).same == c.row(to).same
+  let is_same = Heirs.are_same(&c, type, to)
   return is_same or c.row(Records.read_only(&c, type)).same == c.row(Records.read_only(&c, to)).same
 }
 

@@ -399,6 +399,41 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         return numbers.SequenceEqual(p.Interface.Numbers.Select(n => n.Values)) ? p : versions[p.Name](p, numbers, i.Key);
     }
 
+    /// <summary>Returns deduplicated module specializations whose effective world-supplied numbers differ from declared defaults.</summary>
+    internal IReadOnlyList<(string World, string Instance, ModuleProduct Product, Seq<Seq<UInt128>> Numbers)> WorldVersions(Compiled made, IReadOnlyList<Source> sources) {
+        var worldNodes = new List<(string Name, Syntax Syntax)>();
+        foreach (var s in sources) {
+            if (!parsed.TryGetValue(s, out var known)) continue;
+            foreach (var n in known.Tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.World or SyntaxKind.Node)) {
+                if (n.Token(TokenKind.Name, 1) is { } tok) worldNodes.Add((n.TextOf(tok), n));
+            }
+        }
+        if (worldNodes.Count == 0) return [];
+        var faces = made.Modules.ToDictionary(p => p.Key, p => (ModuleInterface?)p.Value.Interface, StringComparer.Ordinal);
+        foreach (var (name, i) in made.Interfaces) faces.TryAdd(name, i.Face);
+        var around = new Surroundings(faces, worldNodes.Select(w => w.Syntax));
+        var seen = new HashSet<(string Module, string Given)>();
+        var list = new List<(string World, string Instance, ModuleProduct Product, Seq<Seq<UInt128>> Numbers)>();
+        foreach (var (worldName, syntax) in worldNodes) {
+            var d = new Diagnostics();
+            var read = around.Check(syntax, d);
+            try {
+                if (d.Any) continue;
+                foreach (var inst in read.Instances) {
+                    if (!made.Modules.TryGetValue(inst.Module, out var baseProduct) || baseProduct.Interface.Numbers.Count == 0) continue;
+                    var numbers = inst.Numbers.Zip(baseProduct.Interface.Numbers, (given, number) => given ?? number.Values).ToArray();
+                    if (numbers.SequenceEqual(baseProduct.Interface.Numbers.Select(n => n.Values))) continue;
+                    var givenKey = string.Join(' ', numbers.Select(n => string.Join(',', n)));
+                    if (!seen.Add((inst.Module, givenKey))) continue;
+                    list.Add((worldName, inst.Key, Given(inst, baseProduct), numbers));
+                }
+            } finally {
+                read.Read.Dispose();
+            }
+        }
+        return list;
+    }
+
     static Parsed Parse(Source s) {
         var d = new Diagnostics();
         return new(Front.Parse(s, d), d.All);
@@ -517,7 +552,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
         // Makes the product of what the checker in Puck hands over. It is found again only where all that it reaches is the same.
         ModuleProduct? Taken() {
-            versions[name] = (p, _, instance) => throw FromPuck.Lacking($"the code of `{p.Name}` for the numbers that the world gives `{instance}`");
+            versions[name] = TakenVersion;
             if (previous is not null) throw FromPuck.Lacking($"what the `migrate` of `{name}` makes of the state of a running world");
             var key = Builder.Key(default, text, [.. from, .. below.Values.Select(p => ($"all of {p.Name}", p.TextKey))]);
             if (!unbuilt && built.TryGetValue(key, out var stands) && stands.Source == source) {
@@ -549,7 +584,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                     [.. Checker.ImportsOf(syntax).Select(i => i.Name).Concat(pir.Externals.Where(e => e.Convention == Convention.Puck).Select(e => e.Library)).Distinct()],
                     face.Generics.FirstOrDefault() is { } several ? (several.Name, "generic function")
                         : face.Exports.FirstOrDefault(e => e.Parameters.Any(t => t is Ty.Behaviour || t.IsOpen)) is { } open ? (open.Name, open.Parameters.Any(t => t is Ty.Behaviour) ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
-                    () => syntax.Child(SyntaxKind.Pass) is null ? [] : throw FromPuck.Lacking($"what the passes of `{name}` read and draw")),
+                    () => made.Passes),
                     Face, stages, implemented, below, latest.GetValueOrDefault(name), shelf, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with {
                     Source = source, TextKey = key, BuildKey = key, Internals = tests?.Internals ?? made.Internals, Aside = aside, Migrated = migrate is { } own ? Builder.Tokens(own) : null,
                     LateNames = () => tests is null || tests.Names.Count == 0 ? made.Names : tests.Names,
@@ -562,6 +597,42 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
                 return null;
             }
+        }
+
+        // Specializes a trial module product with the numbers supplied by a world instance.
+        ModuleProduct TakenVersion(ModuleProduct p, Seq<Seq<UInt128>> numbers, string instance) {
+            var vkey = Builder.Key(default, p.BuildKey, [("given", Bodies.Hash(string.Join(' ', numbers.Select(n => string.Join(',', n)))))]);
+            if (built.Remove(vkey, out var cached)) {
+                built.Add(vkey, cached);
+                return cached;
+            }
+            var made = stages.Run("check", () => FromPuck.Of(source, name, products.Values, declared.Values, tests: false, given: numbers));
+            if (made.Said.Count > 0 && made.Stops.Count == 0) {
+                made = stages.Run("check", () => FromPuck.Of(source, name, products.Values, declared.Values, tests: false, given: numbers, unfolded: true));
+            }
+            if (made.Stops.Count > 0) {
+                throw FromPuck.Lacking($"the code of `{name}` for the numbers that the world gives `{instance}`:\n{string.Join('\n', made.Stops)}");
+            }
+            if (made.Pir is not { } pir) {
+                throw made.Said.Count > 0 ? new Refusal(made.Said[0].Code, made.Said[0].Problem)
+                    : FromPuck.Lacking($"the code of `{name}` for the numbers that the world gives `{instance}`");
+            }
+            var face = made.Face!;
+            var product = Builder.Build(new Checked(name, syntax, pir, () => face, made.State,
+                [.. implemented is not null && syntax.Child(SyntaxKind.Tick) is not null ? ["tick"] : Array.Empty<string>(), .. face.Exports.Select(e => e.Name)],
+                [.. face.Askable.Select(e => e.Name)], syntax.Child(SyntaxKind.Tick) is not null, syntax.Child(SyntaxKind.Begin) is not null, false,
+                [.. Checker.ImportsOf(syntax).Select(i => i.Name).Concat(pir.Externals.Where(e => e.Convention == Convention.Puck).Select(e => e.Library)).Distinct()],
+                face.Generics.FirstOrDefault() is { } several ? (several.Name, "generic function")
+                    : face.Exports.FirstOrDefault(e => e.Parameters.Any(t => t is Ty.Behaviour || t.IsOpen)) is { } open ? (open.Name, open.Parameters.Any(t => t is Ty.Behaviour) ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
+                () => made.Passes),
+                Face, stages, implemented, below, p, shelf, given: numbers, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with {
+                Source = source, TextKey = vkey, BuildKey = vkey, Migrated = p.Migrated, Internals = made.Internals,
+                LateNames = () => made.Names,
+                Inside = Inside.Of(syntax, pir, face, made.Internals!),
+            };
+            if (instance != name || !rebuilt.Contains(name)) rebuilt.Add(instance == name ? name : $"{name} of {instance}");
+            built.Add(vkey, product);
+            return product;
         }
 
         // Finds the interface of any module or declared interface that has been checked.
@@ -599,13 +670,15 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Key specializations by the base build and effective number inputs, so explicit defaults share the same code.
         ModuleProduct Version(ModuleProduct p, Seq<Seq<UInt128>> numbers, string instance) {
             var key = Builder.Key(default, p.BuildKey, [("given", Bodies.Hash(string.Join(' ', numbers.Select(n => string.Join(',', n)))))]);
-            if (!built.Remove(key, out var made) && shelf?.Take("module", key) is { } kept && Records.Product(kept, _ => true) is { } taken) {
+            if (!built.Remove(key, out var made) && !Uncoded && shelf?.Take("module", key) is { } kept && Records.Product(kept, _ => true) is { } taken) {
                 made = Builder.Coded(Marked(taken with { Source = source, TextKey = key, Migrated = p.Migrated }, numbers), below, stages, shelf, FunctionPieces);
             }
             if (made is null) {
-                made = Builder.Build(With(p.Symbol!, numbers), Face, stages, implemented, below, p, shelf, numbers, FunctionPieces) with { Source = source, TextKey = key, BuildKey = key, Migrated = p.Migrated };
-                shelf?.Keep("module", key, () => Records.Of(made));
-                shelf?.Keep("marks", Records.MarksOf(made), () => Records.Marks(made.Pir!));
+                made = Builder.Build(With(p.Symbol!, numbers), Face, stages, implemented, below, p, shelf, numbers, FunctionPieces, coded: !Uncoded) with { Source = source, TextKey = key, BuildKey = key, Migrated = p.Migrated };
+                if (!Uncoded) {
+                    shelf?.Keep("module", key, () => Records.Of(made));
+                    shelf?.Keep("marks", Records.MarksOf(made), () => Records.Marks(made.Pir!));
+                }
                 if (instance != name || !rebuilt.Contains(name)) rebuilt.Add(instance == name ? name : $"{name} of {instance}");
             }
             built.Add(key, made);

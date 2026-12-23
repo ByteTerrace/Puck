@@ -178,6 +178,39 @@ export positional fn before(c: &Checking.Checking, at: u32, bytes: i256) -> u32 
   return c.learned.new_spot(&c.draft, own)
 }
 
+/// The address [bytes] behind the place [at].
+export positional fn further(c: &Checking.Checking, at: Checking.Found, bytes: u32) -> Checking.Found {
+  let base = address(&c, at)
+  return address(&c, past(&c, base, bytes, c.plain(.u8)))
+}
+
+/// The address of the element [index] of [size] bytes from the address [from] on. Nothing is known of what lies there.
+export positional fn nth(
+  c: &Checking.Checking,
+  from: Checking.Found,
+  index: Checking.Found,
+  size: u32,
+) -> Checking.Found {
+  let step = Pir.Step(op = .index, number = size)
+  let value = c.draft.put(step, [from.value, index.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+/// The number of [kind] that lies [bytes] behind the address [from], for what no source can name.
+export positional fn load(c: &Checking.Checking, from: Checking.Found, bytes: u32, kind: Kinds.Kind) -> Checking.Found {
+  let step = Pir.Step(op = .load, number = bytes)
+  let value = c.draft.put(step, [from.value], Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+  var found = c.value(value, c.plain(kind), c.draft.code.maker(value))
+  found.ease = .asked
+  return found
+}
+
+/// Writes [value] [bytes] behind the address [to], where only [load] reads it.
+export positional fn store(c: &Checking.Checking, value: u32, to: Checking.Found, bytes: u32) {
+  let row = Pir.Step(op = .store, number = bytes)
+  let _ = c.draft.code.append(row, [value, to.value], c.draft.code.no_values(), c.draft.region)
+}
+
 /// Begins the strides of a place that lies further than [at] by an index, and returns where they stand. Whoever calls
 /// it adds those of the index, and has [step] end them.
 export positional fn begin(c: &Checking.Checking, at: Checking.Found) -> u32 {
@@ -244,6 +277,18 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8
     wrap(nth += 1)
   }
   return Checking.Found()
+}
+
+/// How many bytes behind the start of a [type] its member [name] lies, where nothing in that is open.
+export positional fn offset_of(c: &Checking.Checking, type: u32, name: [u8]) -> u32 {
+  let run = c.run(name)
+  var offset: u32 = 0
+  for one in c.members(type) {
+    offset = aligned(&c, offset, one.type)
+    if one.name == run { return offset }
+    offset = sat(offset + c.row(one.type).bytes)
+  }
+  return offset
 }
 
 /// The place of lane [nth] of the vector that lies at [found].
@@ -339,6 +384,18 @@ export positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
   c.ways.clear()
   c.path.clear()
   wander(&c, at) else { c.stop(.deep_types, 0) }
+}
+
+/// How many numbers [offsets] has for a place of [type]. An array is one, whatever it holds.
+export positional fn numbers(c: &Checking.Checking, type: u32) -> u32 { return nested_numbers(&c, type) else 0 }
+
+positional fn nested_numbers(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let form = c.row(type).is.form
+  if form == .array or form == .population { return 1 }
+  if form != .record { return Records.leaves(&c, type).count }
+  var all: u32 = 0
+  for one in c.members(type) { all = sat(all + nested_numbers(&c, one.type)) }
+  return all
 }
 
 // Whether something is known of the number that a place of [type] holds.

@@ -72,6 +72,13 @@ export positional fn gathered(
       }
       c.kept.push(&c.args, c.draft.value(Records.type_of(&c, own), range, if nth < all then label else there))
     }
+    if c.witness and says and other.gives == .nothing {
+      // A failed check yields zero placeholders. Only the way that kept the value claims its range.
+      let flag = c.args.get(wrap(results + all)) else nowhere
+      for v in Checking.args_of(&c, results, wrap(results + all)) {
+        if let known = &c.draft.about.items[v] { known.present = flag }
+      }
+    }
     step = c.draft.branch(one.ask, one.region, no, Checking.args_of(&c, results, c.args.count), .learnt)
     Counts.join(&c, step)
     made = results
@@ -173,7 +180,11 @@ export positional fn joined(c: &Checking.Checking, from: u32, found: Checking.Fo
     let results = c.args.count
     for nth in 0..count {
       let value = c.args.get(wrap(args + nth)) else nowhere
-      c.kept.push(&c.args, c.draft.value(c.draft.code.type(value), c.draft.known(value).range, kept))
+      let result = c.draft.value(c.draft.code.type(value), c.draft.known(value).range, kept)
+      if c.witness and nth > 0 and nth < plain {
+        if let known = &c.draft.about.items[result] { known.present = ask }
+      }
+      c.kept.push(&c.args, result)
     }
     let _ = c.draft.branch(ask, region, no, Checking.args_of(&c, results, c.args.count), .learnt)
     ask = c.args.get(results) else nowhere

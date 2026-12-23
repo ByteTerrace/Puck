@@ -295,6 +295,35 @@ export positional fn decimal(c: &Checking.Checking, node: u32, digits: u32) {
   )
 }
 
+/// The name [node] stands for a sum of more than 512 bits, of which only the low ones are there.
+export positional fn low_only(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .R001,
+    at.start,
+    at.end,
+    "Cannot prove that {a} fits `{b}`\nhelp: Narrow the numbers it is made of, or take its low bits.\nplaceholder: wrap({})",
+    TellRanges.quote(&c, at, "this value"),
+    kind.name(),
+  )
+}
+
+export positional fn too_long(c: &Checking.Checking, node: u32) {
+  let tell = c.fault(node)
+  if c.why == .fault and c.where == node { c.told.needs = .bits }
+  if not tell { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .R001,
+    at.start,
+    at.end,
+    "The bounds of {a} need more than 512 bits\nhelp: Narrow the numbers in it, or work out a part of it before.\nplaceholder: 0",
+    TellRanges.quote(&c, at, "this expression"),
+    "",
+  )
+}
+
 export positional fn wide(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)

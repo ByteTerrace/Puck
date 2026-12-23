@@ -1,0 +1,73 @@
+// A reference that is one of several ends where any of them may have been removed.
+module MatchFirst
+enum Way { one two }
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] others: [Unit; ..=8] list: [Unit; 3] }
+fn f(own: &State, id: units.Id, other: others.Id, way: Way, x: bool) {
+  let u = &own.units[id] else { return }
+  let o = &own.others[other] else { return }
+  let z = match way { one { &u } two { &o } }
+  own.units.remove(id)
+  // says E014
+  z.hp = 1
+}
+
+module MatchLast
+enum Way { one two }
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] others: [Unit; ..=8] list: [Unit; 3] }
+fn f(own: &State, id: units.Id, other: others.Id, way: Way, x: bool) {
+  let u = &own.units[id] else { return }
+  let o = &own.others[other] else { return }
+  let z = match way { one { &u } two { &o } }
+  own.others.remove(other)
+  // says E014
+  z.hp = 1
+}
+
+module IfFirst
+enum Way { one two }
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] others: [Unit; ..=8] list: [Unit; 3] }
+fn f(own: &State, id: units.Id, other: others.Id, way: Way, x: bool) {
+  let u = &own.units[id] else { return }
+  let o = &own.others[other] else { return }
+  let z = if x then &u else &o
+  own.units.remove(id)
+  // says E014
+  z.hp = 1
+}
+
+module ElseFirst
+enum Way { one two }
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] others: [Unit; ..=8] list: [Unit; 3] }
+fn f(own: &State, id: units.Id, other: others.Id, way: Way, x: bool) {
+  let z = &own.units[id] else &own.list[0]
+  own.units.remove(id)
+  // says E014
+  z.hp = 1
+}
+
+module ElseLast
+enum Way { one two }
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] others: [Unit; ..=8] list: [Unit; 3] }
+fn f(own: &State, id: units.Id, other: others.Id, way: Way, x: bool) {
+  let o = &own.others[other] else { return }
+  let z = &own.units[id] else &o
+  own.others.remove(other)
+  // says E014
+  z.hp = 1
+}
+
+module InAnArm
+enum Way { one two }
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] others: [Unit; ..=8] list: [Unit; 3] }
+fn f(own: &State, id: units.Id, other: others.Id, way: Way, x: bool) {
+  let z = if x then (&own.units[id] else &own.list[0]) else &own.list[1]
+  own.units.remove(id)
+  // says E014
+  z.hp = 1
+}

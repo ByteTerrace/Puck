@@ -1,0 +1,35 @@
+/// A state that had other fields before: `from` says what one was called, and `retired` keeps a name from being used
+/// again. Both are part of its layout, by which a later build finds what an earlier one saved. What the state says of
+/// its fields names them as code does.
+module Lineages
+
+export struct Tank {
+  litres: u32 in 0..=900 = 0 from volume
+  retired colour
+}
+export enum Phase: u8 { idle = 0 filling = 1 from pouring }
+
+export state {
+  vault: u32 = 9 from chest
+  purse: u32 = 0
+  phase: Phase = .idle
+  tank: Tank
+  tanks: [Tank; 3]
+  retired depth
+  retired width, height
+} where vault + purse == 9
+
+tick {
+  if vault > 0 {
+    vault -= 1
+    purse += 1
+  }
+  phase = if tank.litres > 0 then .filling else .idle
+}
+
+example {
+  let own = stack(State)
+  own.vault == 9 and own.purse == 0
+  tick(own = &own)
+  own.vault == 8 and own.purse == 1 and own.phase == .idle
+}

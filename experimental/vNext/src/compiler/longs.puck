@@ -22,7 +22,8 @@ const most_words: u32 = 8
 
 // Where a number lies: the least and the greatest that it can be, the lowest word first. Each has a word more than the
 // number, for its sign.
-const end_words: u64 = most_words + 1
+/// The words of each end in Draft.ends, including its sign.
+export const end_words: u64 = most_words + 1
 struct Ends { low: [u64; end_words] high: [u64; end_words] }
 
 /// Whether [a] is one.
@@ -146,7 +147,7 @@ export positional fn sum(
   let most = max(c.draft.known(x.value).words, c.draft.known(y.value).words)
   let words = max(sat(u32((bits + 63) / 64)), most)
   if words > most_words {
-    c.stop(.more_than_256_bits, node)
+    TellMath.too_long(&c, node)
     return Checking.Found()
   }
   let low = if has_sign then least(i256) else max(Bounds.result(op, own, other).low, 0)

@@ -20,6 +20,7 @@ import Pir
 import Planning
 import Reasons
 import Telling
+import Texts
 import Types
 
 /// In place of any number: there is none.
@@ -74,6 +75,9 @@ export struct Meaning {
   hides: Means = .nothing        /// What it is, if it is only there `later`.
   why: Reasons.Reason = .none    /// Why it is not there yet.
 }
+
+/// That `migrate` gave the field [field] its value, behind what the cover with the number [was] says.
+export struct Cover { field: u32 was: u32 }
 
 /// What an expression gives.
 export enum Gives: u8 {
@@ -136,6 +140,7 @@ export struct Found {
   plan: u32 = 0          /// Which one in [Planning.Plans.nodes], or 0 for one that nothing can be made of yet.
   // Of an address and of what lies there.
   spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
+  observed: u32 = nowhere  /// The address of an unread member whose value a witness may need.
   offset: u32 = 0
   over: Pir.Distance = Pir.Distance()  /// In place of [offset], if that hangs on an open type.
   writes: bool = false   /// Whether it can be written.
@@ -143,8 +148,9 @@ export struct Found {
   beside: u32 = 0
 }
 
-/// A member of a struct of [type] that says something of it: it lies [offset] bytes behind where the struct begins.
-export struct Beside { type: u32 offset: u32 }
+/// A member of the struct that lies at [whole] and says something of it: it lies [offset] bytes behind where that
+/// begins. The place of a member may go by an address of its own, which does not say where the struct is.
+export struct Beside { whole: Found offset: u32 }
 
 /// What a place asks of the expression that stands in it.
 export struct Want {
@@ -265,6 +271,8 @@ export struct Input {
   is_begun: bool = false   /// Whether the source says which number it is where the world says none.
   shows: u32 = 0           /// For an array of another world, the view of it that may be none, which reading it gives.
   start: u32 = 0           /// That number, as [Types.Part.start] has it.
+  given: u32 = 0           /// What the world gives this number, as [Types.Part.start] has it, or 0.
+  is_given: bool = false   /// Whether the world supplied a value for this number.
   value: u32 = nowhere     /// In `tick` and `begin`, the value that is the number or the address.
   ask: u32 = nowhere       /// The row that waits for the function by which it asks another world.
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
@@ -316,7 +324,9 @@ export struct Script {
   of: u32 = 0
   led: u32 = nowhere            /// Then the parameter that is the struct,
   named: u32 = nowhere          /// the one before it that is its name as a member of a population, if there is one,
-  many: u32 = 1                 /// and how many of them the state holds.
+  many: u32 = 1                 /// how many of them the state holds,
+  comes: bool = false           /// whether each of them is or lies in a member of a population,
+  within: u32 = 0               /// and of which one, if that lies in structs and they are its members.
 }
 
 /// What a name in a script stands for: a variable that says its type or one that does not, what a start gives, the
@@ -349,7 +359,12 @@ export struct Constant {
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
   is_begun: bool = false
+  circle: Circle = .none
 }
+
+/// Whether a function that runs for a constant asks for the same constant. [Workings] meets functions by the words of
+/// the source, of which some name a member, so what was only asked is no fault until the constant fails.
+export enum Circle { none waits asked closed }
 
 /// The numbers at one place in all elements of a table, which are a table of the module.
 export struct Column { name: u32 = 0 kind: Kinds.Kind = .none range: Bounds.Range = Bounds.Range() }
@@ -457,7 +472,7 @@ export struct Block {
 export struct Made { of: u32 row: Pir.Function }
 
 /// A state field read by one pass. The module itself precedes all owners, numbered from one.
-export struct Field { owner: u32 = 0 at: u32 = 0 type: u32 = 0 offset: u32 = 0 read: bool = false }
+export struct Field { owner: u32 = 0 at: u32 = 0 nth: u32 = 0 type: u32 = 0 offset: u32 = 0 read: bool = false }
 
 /// The settings shared by both stages. The clear colour is a run of four constant lanes.
 export struct Graphics {
@@ -734,6 +749,9 @@ export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
   kept: Edited.Room
+  witness: bool                  /// Whether to report the claims on which the steps of a function rely.
+  evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
+  original: &[u32]               /// Which change first narrowed a number on the current path, for Witnesses.
   tree: Grammar.Tree
   types: &[Types.Table]
   names: Names.Names
@@ -751,9 +769,20 @@ export struct Checking {
   structs: Lists.List(Struct)
   state: u32                     /// The type of the module's own state, or 0.
   starts: Lists.List(u32)        /// What each field of it begins with, as [Types.Part.start].
-  plays: bool                    /// Whether the function that is checked is `tick` or `begin`.
-  /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
+  /// Whether the function that is checked is `tick`, `begin` or `migrate`, which name the fields of the state.
+  plays: bool
+  /// In one of these the local that leads to the state, or [Pir.nowhere].
   played: u32
+  before: [u8]                   /// The layout of the state that came before, which `migrate` reads, or nothing.
+  older: u32                     /// The type of that state, or 0 where nobody knows it.
+  migrates: bool                 /// Whether the function that is checked is `migrate`,
+  earlier: u32                   /// the local there that leads to that state,
+  writing: u32                   /// the name of the field there that is written right now, or [Pir.nowhere],
+  covered: u32                   /// and the number of the last of [covers] that is so here, or 0.
+  covers: Lists.List(Cover)
+  given_up: u32                  /// The assignment there whose value stopped, though its field was found.
+  is_settled: bool               /// Whether nobody asks for `migrate`, as where all states went through it.
+  unseen: Reasons.Reason         /// What the checker could not do yet in a statement that it went past.
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
   sources: Lists.List(RandomSource)
   drawing: Drawing               /// In a block that draws, what its draws read.
@@ -795,6 +824,9 @@ export struct Checking {
   laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool
+  /// What says whether the way of a choice runs whose parts are worked out in front of the lanes, or nothing where they
+  /// run anyway.
+  runs: Found = Found()
   weighs: bool                   /// Whether only the type of what is checked counts, whatever a `wrap` in it loses.
   /// Whether an argument is asked which version of a function it means. Operands of two whole types say none then.
   chooses: bool
@@ -887,6 +919,7 @@ export struct Checking {
   is_alone: bool                 /// Whether that `wrap` stands where no place says its type.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
   fails: bool                    /// Whether what cannot be proved leads to an `else`.
+  nobody: bool                   /// Whether a member that is gone needs none: nobody has a script that runs.
   drops: u32 = nowhere           /// The call of `room` of which nobody asks whether it gave any.
   asked: bool                    /// Whether something was proved, or asked for, that an `else` is there for.
   checks: Lists.List(Check)      /// What was asked for that, of the values that are worked out now.
@@ -895,11 +928,12 @@ export struct Checking {
   tries: bool
   /// Whether `why` requested explanation marks (`'why'`, `'for'`, `'until'`, `'here`, reloads, no early speculation).
   explaining: bool
+  /// Whether world-given module numbers stay symbolic during checking and are substituted only in lowering.
+  unfold_given: bool
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
   telling: bool                  /// Only while revisiting a failed item.
-  check_ranges: bool             /// Ask the interpreter to check intermediate results, including those nobody uses.
   told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
   loop_counts: Lists.List(LoopCount)
 }
@@ -1008,10 +1042,26 @@ export positional fn leaves_tests(c: &Checking) {
   if let own = &c.functions.items[c.function] { own.is_beyond = true }
 }
 
-/// Notes for [f] if no shader has numbers of [kind], of which it has some.
-export positional fn shades(f: &Function, kind: Kinds.Kind) {
-  let is_narrow = kind.is_integer() and kind.bytes() < 4
-  if (is_narrow or kind == .fixed32 or kind == .ptr) and length(f.outside) == 0 { f.outside = kind.name() }
+/// Notes for the function [at] if no shader has values of [type], a number or a vector of [kind], of which it has some.
+/// It has numbers of 128 bits, but no vectors of them.
+export positional fn shades(c: &Checking, at: u32, type: u32, kind: Kinds.Kind) {
+  let is_common = kind == .bool or kind == .float32 or kind == .none or kind == .float16 or kind == .open
+  let bytes = kind.bytes()
+  if is_common or ((bytes == 4 or bytes == 8) and kind != .fixed32 and kind != .ptr) { return }
+  let own = &c.functions.items[at] else { return }
+  if own.outside != "" { return }
+  let lanes = max(c.row(type).is.lanes, 1)
+  if lanes == 1 {
+    if bytes != 16 { own.outside = kind.name() }
+    return
+  }
+  let word = stack(Texts.Writer)
+  let room: &[u8] = c.kept.zeros(16)
+  word.to = room
+  word.write(kind.name())
+  word.write("x")
+  word.write_u64(lanes)
+  own.outside = word.written() else kind.name()
 }
 
 /// The number of the name [name] in the module that is made.
@@ -1426,6 +1476,7 @@ export positional fn lying(c: &Checking, what: Meaning) -> u32 {
   }
   if what.means != .input or not c.plays { return 0 }
   let one = c.inputs.get(what.at) else Input()
+  if one.is_number and one.is_given and not c.unfold_given { return 0 }
   return if one.shows == 0 then one.type else 0
 }
 

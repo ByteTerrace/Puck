@@ -32,6 +32,8 @@ export struct Known {
   ends: u32x2 = u32x2(nowhere)
   fresh: u32 = 0
   counts: bool = false  /// Whether it is the counter of a loop.
+  partial: bool = false  /// Whether a join states a range only on the way that continues.
+  present: u32 = nowhere  /// For a witness, the tag of an optional value, or the length of an optional view.
   fits: bool = false    /// Whether its step wraps only since it may run where nobody asked for it.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
   width_node: u32 = nowhere  /// The operation whose width matters if a later use widens this value.
@@ -192,6 +194,12 @@ export positional fn set_lane(d: &Draft, of: u32, nth: u32, value: u32) {
     set_same(&d, value, first)
     return
   }
+  keep_lane(&d, of, nth, value)
+}
+
+/// Notes that the lane [nth] of the vector [of], of which nothing is known yet, is the number [value], which can be one
+/// of another vector.
+export positional fn keep_lane(d: &Draft, of: u32, nth: u32, value: u32) {
   let vector = &d.about.items[of] else { return }
   d.code.room.push(&d.lanes, Lane(nth = nth, value = value, next = vector.lanes))
   vector.lanes = d.lanes.count
@@ -610,31 +618,6 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
       }
     }
     walk = after
-  }
-}
-
-/// Keep the checker's bounds on each number where it is made. Walk the finished regions so a formula that
-/// replaced its operands, or an attempt that was withdrawn, leaves no claims about values that no longer exist.
-export positional fn check_ranges(d: &Draft) {
-  var walk = d.code.walk(0)
-  while walk.at != nowhere and not d.is_full() bound nowhere {
-    let at = walk.at
-    let done = walk.done
-    walk = d.code.next(walk)
-    let step = d.code.step(at)
-    if not done or step.op == .nothing or step.op == .constant or step.op == .prove { continue }
-    for k in 0..step.results.count {
-      let value = d.code.give_at(at, k)
-      let kind = d.code.type(value).kind
-      if (kind.is_integer() or kind.is_fixed()) and kind.bytes() <= 16 {
-        // Bounds.any has 256-bit endpoints. A PIR proof keeps only 128 bits.
-        let full = Bounds.full(kind)
-        let range = d.known(value).range.meet(full)
-        if not range.is_empty() and (range.nonzero or not full.within(range)) {
-          let _ = d.prove(value, range, true, at)
-        }
-      }
-    }
   }
 }
 

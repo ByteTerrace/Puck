@@ -884,6 +884,22 @@ positional fn header_end(c: &Checking.Checking) -> u32 {
 
 // ---- N001, N008, N004: names, uses, and modules
 
+/// A choice has one type, and `none` stands for no view in it.
+export positional fn view_or_none(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = Telling.span(&c.tree, node)
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "A choice between a view and `none` has no type\nhelp: Return each of the two from an `if`.\nplaceholder: none",
+      "",
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
 /// The error is on the missing name. A literal can replace the whole read, but cannot name a snapshot field.
 export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u32) -> Checking.Found {
   if c.fault(node) {
@@ -1364,6 +1380,8 @@ positional fn qualified_type_name(c: &Checking.Checking, type: u32) -> [u8] {
 
 positional fn state_param_name(c: &Checking.Checking) -> [u8] {
   if c.function == nowhere or c.state == 0 { return "" }
+  // The state that `migrate` makes has no name there, so what a function would call it stands for one.
+  if c.migrates { return "own" }
   let fn_info = c.functions.get(c.function) else { return "" }
   for param in c.params_of(fn_info.params) {
     let is = c.row(param.type.type).is

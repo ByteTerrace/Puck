@@ -178,6 +178,21 @@ example {
   let d = own.pack[own.b] else { return false }
   d.barks == 7
 }
+example {
+  // One script starts another of the same member again and again, which is not done before the first one stops.
+  let own = stack(State)
+  quiet(own = &own)
+  for i in 0..3 { tick(own = &own) }
+  own.herds[own.a].graze()
+  for i in 0..9 { tick(own = &own) }
+  let h = own.herds[own.a] else { return false }
+  h.size == 133 and h.dog.barks == 0
+  own.herds[own.a].graze.stop()
+  for i in 0..5 { tick(own = &own) }
+  let after = own.herds[own.a] else { return false }
+  after.size == 133 and after.dog.barks == 1
+  for (id, other) in own.herds { id == own.a or (other.size == id.slot and other.dog.barks == 0) }
+}
 fn place(own: &State, n: u32) -> pack.Id {
   for (id, d) in own.pack { if id.slot == n { return id } }
   return none
@@ -423,4 +438,17 @@ fn wake(of: &units, by: u32 in 0..=9) { for (id, u) in &of { u.live(by = by) } }
 property(of: &units, by: u32 in 0..=9) {
   wake(of = &of, by = by)
   for u in of { u.live.running }
+}
+example {
+  let own = stack(State)
+  for i in 0..70 { own.units.add(Unit()) }
+  for i in 0..3 { tick(own = &own) }
+  wake(of = &own.units, by = 7)
+  tick(own = &own)
+  for u in own.units { u.hp == 7 and u.live.running }
+  tick(own = &own)
+  for u in own.units { u.hp == 0 and not u.live.running }
+  // The numbers around the population are what they were.
+  for one in own.pad { one == 0 }
+  for one in own.more { one == 0 }
 }

@@ -17,7 +17,6 @@ import Peopled
 import Pir
 import Places
 import Records
-import Rows
 import Views
 
 /// Whether a population lies in the type [type].
@@ -86,7 +85,6 @@ positional fn nested_blank(
   if row.is.form == .population {
     var there = Places.past(&c, at, 0, type)
     there.writes = true
-    Rows.stop(&c, type, node)
     Peopled.empty(&c, there, node)
     if not c.goes_on() { return }
     c.kept.push(&c.stirs, Checking.Stir(type = type, adds = true))

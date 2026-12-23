@@ -41,6 +41,17 @@ export fn triangular_eight() -> u32 {
   return sum(for i in 0..8)
 }
 
+fn leaves(own: &State, id: boats.Id) -> bool {
+  own.boats.remove(id)
+  return true
+}
+
+// Sends all vessels in distress to the yard, and says how many there were. A query whose turns change the population that
+// it goes over has a turn for each member that was there when it began.
+fn sent_to_yard(own: &State) -> u32 in 0..=32 {
+  return count(for (id, b) in own.boats where b.distress and leaves(own = &own, id = id))
+}
+
 tick {
   moored_count = count(for b in boats where b.moored)
   moored_cargo = sum(for b in boats where b.moored { b.cargo })
@@ -77,4 +88,43 @@ example {
   let low = lowest_sounding(depths = own.channel) else 0
   low == 2
   positive_depth_sum(depths = own.channel) == 58
+}
+
+// What a tick leaves, also of a harbor with a place that nobody has any more in front of the others.
+example {
+  let own = stack(State)
+  let first = own.boats.add(Boat(draft = 9, cargo = 500, moored = true)) else { return false }
+  own.boats.add(Boat(draft = 3, cargo = 120, moored = true))
+  own.boats.add(Boat(draft = 7, cargo = 200, distress = true))
+  own.boats.add(Boat(draft = 5, cargo = 80, moored = true))
+  own.boats.remove(first)
+  own.channel[5] = 3
+  tick(own = &own)
+  own.moored_count == 2
+  own.moored_cargo == 200
+  own.alert
+  not own.channel_open
+  own.shallowest == 3
+  own.deepest_underway == 7
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.moored_count == 0
+  own.moored_cargo == 0
+  not own.alert
+  own.channel_open
+  own.shallowest == 8
+  own.deepest_underway == 0
+}
+
+example {
+  let own = stack(State)
+  own.boats.add(Boat(cargo = 10, distress = true))
+  own.boats.add(Boat(cargo = 20))
+  own.boats.add(Boat(cargo = 30, distress = true))
+  sent_to_yard(own = &own) == 2
+  own.boats.count == 1
+  sum(for b in own.boats { b.cargo }) == 20
 }

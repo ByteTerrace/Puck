@@ -9,8 +9,11 @@ module Feeds
 import Asks
 import Bounds
 import Checking
+import Enums
+import Evaluator
 import Expressions
 import Imports
+import Kinds
 import Lanes
 import Limbs
 import Locals
@@ -20,6 +23,7 @@ import Pir
 import Records
 import TellDeclared
 import TellNames
+import TellRanges
 import TellTypes
 import Types
 
@@ -169,6 +173,99 @@ positional fn number(c: &Checking.Checking, type: u32) -> Checking.Said {
   return c.numbers.get(Records.leaves(&c, type).at) else Checking.Said()
 }
 
+/// Applies world-supplied values to numeric inputs in declaration order (followed by `'rate` if present). Validates
+/// count, lane counts, ranges, enum membership, booleans, and finite floats.
+export positional fn give(c: &Checking.Checking, raw: [u8]) {
+  if length(raw) == 0 { return }
+  let head = raw[0..4] else { c.stop(.input_that_was_given, 0) return }
+  let total = load(u32, head)
+  var pos: u64 = 4
+  var seen: u32 = 0
+  for k in 0..c.inputs.count {
+    let one = &c.inputs.items[k] else { break }
+    if not one.is_number { continue }
+    if seen >= total {
+      c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
+      return
+    }
+    wrap(seen += 1)
+    let len_bytes = raw[pos..pos + 4] else {
+      c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
+      return
+    }
+    let lanes = load(u32, len_bytes)
+    sat(pos += 4)
+    let own = number(&c, one.type)
+    let expected = c.held_as(own.kind, own.type).lanes
+    let size = u64(lanes) * 16
+    let data = raw[pos..pos + size] else {
+      c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
+      return
+    }
+    sat(pos += size)
+    if lanes != expected {
+      c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
+      return
+    }
+    if not check_given(&c, if one.node == nowhere then 0 else one.node, one.type, own, data, lanes) {
+      if c.why == .fault {
+        let first = c.retell()
+        let _ = check_given(&c, if one.node == nowhere then 0 else one.node, one.type, own, data, lanes)
+        c.told_at(first)
+      }
+      return
+    }
+    one.given = c.run(data)
+    one.is_given = true
+  }
+  if seen != total or pos != length(raw) { c.stop(.input_that_was_given, 0) }
+}
+
+positional fn check_given(
+  c: &Checking.Checking,
+  node: u32,
+  type: u32,
+  own: Checking.Said,
+  data: [u8],
+  lanes: u32,
+) -> bool {
+  let row = c.row(type)
+  let is_enum = row.is.form == .choice
+  for i in 0..lanes {
+    let word = data[16 * u64(i)..16 * u64(i) + 16] else { return false }
+    let bits = load(u128, word)
+    if own.kind == .float32 {
+      let f = u32(bits & 0xFFFFFFFF)
+      if (f & 0x7F800000) == 0x7F800000 {
+        TellRanges.fit(&c, node, own.kind, Bounds.exactly(0), own.limits)
+        return false
+      }
+      continue
+    }
+    if own.kind == .bool {
+      if bits > 1 {
+        TellRanges.fit(&c, node, own.kind, Bounds.exactly(i256(bits)), own.limits)
+        return false
+      }
+      continue
+    }
+    if is_enum {
+      let val = Evaluator.number(own.kind, bits)
+      if not any(for v in c.variants(type) { i256(v.start) == val }) {
+        TellRanges.fit(&c, node, own.kind, Bounds.exactly(val), Enums.numbers(&c, type))
+        return false
+      }
+      continue
+    }
+    let val = Evaluator.number(own.kind, bits)
+    if val < own.limits.low or val > own.limits.high {
+      TellRanges.fit(&c, node, own.kind, Bounds.exactly(val), own.limits)
+      return false
+    }
+  }
+  return true
+}
+
 // ---- In `tick` and `begin`
 
 /// Has the names of the inputs stand for what the world gives, of which the address is [env].
@@ -187,6 +284,7 @@ export positional fn find(c: &Checking.Checking, env: u32) {
     if not c.goes_on() { return }
     let type = Records.said(&c, one.type)
     if one.is_number {
+      if one.is_given and not c.unfold_given { continue }
       // Until the code is there this is no constant: what is proved has to hold for each number of the type.
       let own = number(&c, one.type)
       one.value = c.draft.put(Pir.Step(op = .load), [env], c.held_as(own.kind, own.type), own.limits, one.name)
@@ -206,14 +304,15 @@ export positional fn find(c: &Checking.Checking, env: u32) {
   c.learned.outside.count = sat(c.learned.names - c.learned.outside.at)
 }
 
-/// Has each number be the constant that it is where the world says nothing. The code is finished.
+/// Has each number be the constant that it is where the world says nothing, or what the world gave it. The code is
+/// finished.
 export positional fn settle(c: &Checking.Checking) {
   if not c.plays { return }
   for one in c.inputs.used() {
-    if not one.is_number { continue }
+    if not one.is_number or (one.is_given and not c.unfold_given) { continue }
     let at = c.draft.code.maker(one.value)
     if at == nowhere or c.draft.code.place(at).region == nowhere { continue }
-    let bytes = c.text(one.start)
+    let bytes = c.text(if one.is_given then one.given else one.start)
     let first = c.draft.code.numbers.count
     for k in 0..u32(length(bytes) / 16) {
       let lane = bytes[16 * u64(k)..16 * u64(k) + 16] else { break }

@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// fixed point across loops (Kildall, 1973).
 /// </remarks>
 sealed class HeldPlaces {
-    readonly Dictionary<Variable, HashSet<HeldPlace>> holds = [];
+    Dictionary<Variable, HashSet<HeldPlace>> holds = [];
     readonly Action<Span, HeldPlace, string> refuse;
     readonly HashSet<Span> told = [];
     /// <summary>Variables currently invalidated; null on unreachable paths.</summary>
@@ -102,10 +102,13 @@ sealed class HeldPlaces {
 
     void Either(Action a, Action b) {
         var before = ended is null ? null : new HashSet<Variable>(ended);
+        var held = new Dictionary<Variable, HashSet<HeldPlace>>(holds);
         a();
-        (var one, ended) = (ended, before);
+        ((var one, ended), (var first, holds)) = ((ended, before), (holds, held));
         b();
         ended = Join(one, ended);
+        // What an `if`, an `else` or a `match` gives is stored on each way, from another place.
+        foreach (var (v, from) in first) holds[v] = holds.TryGetValue(v, out var others) && others != from ? [.. from, .. others] : from;
     }
 
     void Turns(Action body) {

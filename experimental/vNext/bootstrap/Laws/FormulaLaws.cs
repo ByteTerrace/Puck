@@ -579,7 +579,7 @@ public static class FormulaLaws {
     static (string Kind, string Words)? Wrong((string, string)[] constants, Case c, BigInteger[] args) {
         FrontLaws.Drawn made;
         try {
-            made = FrontLaws.Checked(Source(constants, [c], [args]), ranges: true);
+            made = FrontLaws.Checked(Source(constants, [c], [args]));
         } catch (Exception e) when (!Schedule.Told(e)) {
             return ("threw", $"the compiler threw {e.GetType().Name}: {e.Message}");
         }
@@ -602,26 +602,30 @@ public static class FormulaLaws {
     /// </summary>
     sealed class Ran : IDisposable {
         readonly Native native;
-        readonly Interpreter believed, proved;
+        readonly Pir.Interpreter witness;
+        readonly Interpreter proved;
 
         public Ran(FrontLaws.Drawn made, int count) {
             string[] roots = [.. Enumerable.Range(0, count).SelectMany(i => new[] { $"g{i}", $"h{i}" })];
             var run = Compiler.Inliner.Run(made.Pir!, roots);
             native = Native.Load(run, roots);
             proved = new(run, []);
-            believed = new(made.Ranges!, []);
+            witness = made.Witness!;
         }
 
         public string? Differs(int i, BigInteger[] args, int lane, BigInteger right, bool folded = true) {
             var code = native.Call($"g{i}", [.. args.Select(v => (long)v), lane]);
-            string Read(Interpreter by) {
+            BigInteger[][] given = [.. args.Select(v => new[] { v }), [lane]];
+            string Read(Func<string, BigInteger[][], BigInteger[][]> call) {
                 try {
-                    return $"{by.Call($"g{i}", [.. args.Select(v => new[] { v }), [lane]])[0][0]}";
+                    return $"{call($"g{i}", given)[0][0]}";
                 } catch (Refusal r) {
                     return $"a refusal, {r.Message}";
+                } catch (RangeWitness.Underclaim e) {
+                    return $"a false claim, {e.Message}";
                 }
             }
-            var (read, held) = (Read(believed), Read(proved));
+            var (read, held) = (Read(witness.Call), Read(proved.Call));
             var constant = folded && lane == 0 ? native.Call($"h{i}") : (long)right;
             return code == right && read == $"{right}" && held == read && constant == right ? null
                 : $"lane {lane} is {right} by the page; the code gives {code}, the interpreter {read}, and {held} for what the processor runs{(folded && lane == 0 ? $", a constant {constant}" : "")}";
@@ -629,7 +633,6 @@ public static class FormulaLaws {
 
         public void Dispose() {
             native.Dispose();
-            believed.Dispose();
             proved.Dispose();
         }
     }
@@ -761,7 +764,7 @@ public static class FormulaLaws {
             FrontLaws.Drawn made;
             while (true) {
                 try {
-                    made = FrontLaws.Checked(Source(constants, cases, folded), ranges: true);
+                    made = FrontLaws.Checked(Source(constants, cases, folded));
                 } catch (Exception e) when (!Schedule.Told(e)) {
                     var bad = Enumerable.Range(0, cases.Count).Select(i => (i, Wrong: Wrong(constants, cases[i], folded[i]))).First(x => x.Wrong is not null);
                     var (c, args, words) = Smallest(constants, cases[bad.i], folded[bad.i], bad.Wrong!.Value);

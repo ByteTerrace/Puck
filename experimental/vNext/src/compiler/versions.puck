@@ -525,6 +525,7 @@ export positional fn is_exact(c: &Checking.Checking) -> bool {
       or own.makes != .nothing
       or kind == .Tick
       or kind == .Begin
+      or kind == .Migrate
       or kind == .Script
 }
 
