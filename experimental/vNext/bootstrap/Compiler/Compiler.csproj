@@ -30,11 +30,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <!-- front/ranges-hold reads the bounds that the checker gives each part of a formula. -->
-        <InternalsVisibleTo Include="Puck.Laws" />
-    </ItemGroup>
-
-    <ItemGroup>
         <ProjectReference Include="../Pir/Pir.csproj" />
         <ProjectReference Include="../Formats/Formats.csproj" />
         <ProjectReference Include="../Crypto/Crypto.csproj" />

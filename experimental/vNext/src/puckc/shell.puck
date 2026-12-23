@@ -297,6 +297,14 @@ export positional fn own_path(m: &Shell) -> [u8] {
 /// Writes [text] to where the command says things.
 export positional fn say(text: [u8]) { let _ = Os.out(text = text) }
 
+/// Says [number] in digits.
+export positional fn say_number(number: u64) {
+  let told = stack(Texts.Writer)
+  told.to = stack([u8; 24])
+  told.write_u64(value = number)
+  say(told.written() else "")
+}
+
 /// Writes [text] to where the command says what went wrong.
 export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }
 
