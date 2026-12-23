@@ -404,7 +404,7 @@ positional fn wide_ones(c: &Checking.Checking, all: Pir.Span, behind: u32, count
   var wide: u32 = 0
   for nth in sat(end - count)..max(end, sat(end - count)) {
     let value = c.draft.code.listed(all)[nth] else nowhere
-    if Limbs.is_wide(kind(&c, value)) { sat(wide += 1) }
+    if Limbs.is_wide(Numerals.kind(&c, value)) { sat(wide += 1) }
   }
   return wide
 }
