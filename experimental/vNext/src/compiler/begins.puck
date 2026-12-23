@@ -17,8 +17,11 @@ import Records
 import Types
 import Views
 
-// The element [nth] of [of] from the address [at] on.
-struct Element { at: Checking.Found nth: Checking.Found of: u32 }
+// The element [nth] of [of] of those that lie [past] bytes behind the start of what is around it.
+struct Level { past: u32 = 0 nth: Checking.Found = Checking.Found() of: u32 = 0 }
+
+// What begins now: behind the address [at], the element of each loop around it, from the outermost on.
+struct Element { at: Checking.Found levels: [Level; 16] count: u32 in 0..=16 = 0 }
 
 // The most elements that are written one by one.
 const most_listed: u32 = 256
@@ -28,13 +31,14 @@ export positional fn elements(c: &Checking.Checking, at: Checking.Found, type: u
   if not c.goes_on() or count == 0 or c.row(type).traits & .begins_apart == .none { return }
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let _ = c.draft.constant(.u64, 0, c.labels.c)
-  turned(&c, at, type, count) else { c.stop(.deep_types, 0) }
+  let own = stack(Element(at = at))
+  turned(&c, &own, 0, type, count, 0) else { c.stop(.deep_types, 0) }
 }
 
 /// Writes the members of a zeroed struct at [at], using the defaults of [type] where [values] has nothing.
 export positional fn with_members(c: &Checking.Checking, at: Checking.Found, type: u32, values: [Checking.Found]) {
   if not c.goes_on() { return }
-  let own = stack(Element(at = at, nth = c.number(.u64, 0, c.draft.here()), of = type))
+  let own = stack(Element(at = at))
   var offset: u32 = 0
   let members = c.members(type)
   for k in 0..min(length(members), length(values)) {
@@ -49,20 +53,47 @@ export positional fn with_members(c: &Checking.Checking, at: Checking.Found, typ
   }
 }
 
-// Has a loop write what the [count] elements begin with.
+/// The same for the one value of [type] at the address [at].
+export positional fn one(c: &Checking.Checking, at: Checking.Found, type: u32) {
+  if not c.goes_on() or c.row(type).traits & .begins_apart == .none { return }
+  let own = stack(Element(at = at))
+  part(&c, &own, 0, type, 0) else { c.stop(.deep_types, 0) }
+}
+
+// Where what lies [offset] bytes behind the start of [own] is, for what has the type [type].
+positional fn place(c: &Checking.Checking, own: &Element, offset: u32, type: u32) -> Checking.Found {
+  var at = own.at
+  for one in own.levels[0..own.count] {
+    if one.past > 0 { at = Places.address(&c, Places.past(&c, at, one.past, one.of)) }
+    at = Places.step(&c, at, one.nth, one.of, 0, none)
+  }
+  return Places.past(&c, at, offset, type)
+}
+
+// Has a loop write what the [count] elements begin with that lie [offset] bytes behind the start of [own]: each the
+// numbers in the run [run], or what its type says.
 positional fn turned(
   c: &Checking.Checking,
-  at: Checking.Found,
+  own: &Element,
+  offset: u32,
   type: u32,
   count: u32,
+  run: u32,
 ) depth Checking.most_nested bound Views.most {
   let turns = Bounds.between(0, i256(count) - 1)
   let outer = c.draft.open()
   let mark = c.learned.mark()
   let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
   let step = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
-  let own = stack(Element(at = at, nth = c.value(step, c.plain(.u64), c.draft.code.maker(step)), of = type))
-  part(&c, &own, 0, type, 0)
+  let levels = own.count
+  own.count = clamp(levels + 1)
+  if levels < length(own.levels) {
+    own.levels[levels] = Level(past = offset, nth = c.value(step, c.plain(.u64), c.draft.code.maker(step)), of = type)
+    part(&c, &own, 0, type, run)
+  } else {
+    c.stop(.deep_types, 0)
+  }
+  own.count = levels
   c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
   let turn = c.draft.shut(outer)
   let _ = c.learned.leave(&c.draft, mark)
@@ -94,38 +125,41 @@ positional fn part(
   }
   if run == 0 and row.traits & .begins_apart == .none { return }
   if run != 0 and all(for byte in c.text(run) { byte == 0 }) { return }
-  if run != 0 and row.is.form == .array {
-    listed(&c, &own, offset, row.is, c.text(run)) else { c.stop(.deep_types, 0) }
+  if row.is.form == .array {
+    let cells = Records.cells(&c, type)
+    if run != 0 and length(c.text(run)) > Records.run_bytes(&c, cells.of) {
+      listed(&c, &own, offset, cells, c.text(run)) else { c.stop(.deep_types, 0) }
+      return
+    }
+    if not c.goes_on() { return }
+    turned(&c, &own, offset, cells.of, cells.count, run)
     return
   }
   if is_apart {
-    if run != 0 or row.is.form != .array { c.stop(.stack_of_begun_values, 0) }
-    if not c.goes_on() { return }
-    let first = Places.past(&c, Places.step(&c, own.at, own.nth, own.of, 0, none), offset, type)
-    turned(&c, Places.address(&c, first), row.is.of, row.is.count)
+    c.stop(.stack_of_begun_values, 0)
     return
   }
-  let at = Places.past(&c, Places.step(&c, own.at, own.nth, own.of, 0, none), offset, type)
+  let at = place(&c, &own, offset, type)
   let begun = if run != 0 then Records.begun(&c, Types.Part(type = type, start = run)) else Records.starts(&c, type)
   Places.write(&c, at, begun)
 }
 
-// The same for the array [is], which begins with the numbers of all its elements in [bytes].
+// The same for the [cells] of an array, which begins with the numbers of all of them in [bytes].
 positional fn listed(
   c: &Checking.Checking,
   own: &Element,
   offset: u32,
-  is: Types.Type,
+  cells: Records.Cells,
   bytes: [u8],
 ) depth Checking.most_nested bound Views.most {
-  let room = length(bytes) / max(is.count, 1)
-  if room < 16 or is.count > most_listed {
+  let room = length(bytes) / max(cells.count, 1)
+  if cells.count > most_listed {
     c.stop(.arrays_that_begin_with_values, 0)
     return
   }
-  let size = Records.stride(&c, is.of)
-  for nth in 0..is.count {
+  let size = Records.stride(&c, cells.of)
+  for nth in 0..cells.count {
     let run = c.run(bytes[nth * room..][0..room] else "")
-    part(&c, &own, sat(offset + sat(nth * size)), is.of, run)
+    part(&c, &own, sat(offset + sat(nth * size)), cells.of, run)
   }
 }

@@ -317,8 +317,8 @@ positional fn lies_in_field(c: &Checking.Checking, node: u32) -> bool {
   return c.lying(c.meant(at)) != 0
 }
 
-// Where the state lies that `tick` and `begin` have.
-positional fn played(c: &Checking.Checking) -> Checking.Found {
+/// Where the state lies that `tick` and `begin` have.
+export positional fn played(c: &Checking.Checking) -> Checking.Found {
   return behind_it(&c, local_named(&c, c.played, c.draft.here()))
 }
 
@@ -4340,6 +4340,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
     return if c.goes_on() then Places.view(&c, type, at, at, true) else at
   }
+  if c.meant(first).means == .state and c.kind(first) == .Name { return begun_state(&c, node) }
   let from = c.draft.here()
   var type = type_in(&c, first) else 0
   let is_type = type != 0
@@ -4374,6 +4375,21 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   let parts = c.parts.count
   c.kept.push(&c.parts, at)
   return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+// `stack(State)` in a test: room for the state of the module, which a function has begin as it is declared.
+positional fn begun_state(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let bytes = c.row(c.state).bytes
+  if not c.is_test_run() or c.is_raw or bytes > 1 << 20 { return never(&c, .state_that_a_test_makes, node) }
+  if c.test.begins == nowhere { return never(&c, .worlds, node) }
+  let at = frame(&c, .node, max(bytes, 8), c.draft.code.no_values())
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let from = c.args.count
+  c.kept.push(&c.args, at.value)
+  let _ = Handed.call(&c, c.test.begins, from, 0, nowhere, Pir.Span(), node)
+  let parts = c.parts.count
+  c.kept.push(&c.parts, at)
+  return Records.made(&c, c.entered(Types.Type(form = .reference, of = c.state)), parts)
 }
 
 // Zeroed room in the frame for [count] elements of [type], which only the code that runs knows. It takes as much of the

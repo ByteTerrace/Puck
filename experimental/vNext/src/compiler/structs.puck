@@ -4,6 +4,7 @@
 module Structs
 import Checking
 import Clauses
+import Defaults
 import Edited
 import Expressions
 import Families
@@ -89,6 +90,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     return
   }
   let is_state = c.kind(own.node) == .State
+  if is_state { c.starts.clear() }
   // Scripts keep where they are in members of their own, which no source writes.
   if has_scripts(&c, own) { c.stop(.what_scripts_go_on_in, own.node) }
   if is_state and c.child(own.node, .Fact) != nowhere { c.stop(.where_clauses, own.node) }
@@ -147,7 +149,7 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   if c.child(node, .Lineage) != nowhere { c.stop(.members_with_earlier_names, node) }
   if c.count(node) < 2 or not c.goes_on() { return Types.Part(name = name, type = type.type) }
   if c.row(type.type).is.form == .array {
-    return Types.Part(name = name, type = type.type, start = listed(&c, c.part(node, 1), c.row(type.type).is))
+    return Types.Part(name = name, type = type.type, start = Defaults.array(&c, c.part(node, 1), type.type))
   }
   let found = Expressions.fitted(&c, c.part(node, 1), type)
   // An interface has no place for the bytes of a text here.
@@ -157,12 +159,6 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let start = Records.constant(&c, found)
   if start == 0 { c.stop(.worked_out_constants, node) }
   return Types.Part(name = name, type = type.type, start = start)
-}
-
-// Whether [node] is only a `0`.
-positional fn is_zero(c: &Checking.Checking, node: u32) -> bool {
-  let value = c.tree.node(node)
-  return value.end == wrap(value.first + 1) and c.tree.tokens.text(value.first) == "0"
 }
 
 // Whether a script of the module goes on in the struct or the state [own].
@@ -200,32 +196,22 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   if row.traits & .in_place == .none {
     if not is_said and row.traits & .begins == .none { c.stop(.value_that_a_field_begins_with, node) }
     var own = member(&c, node)
+    c.kept.push(&c.starts, own.start)
     own.start = 0
     return own
   }
-  if is_said {
-    if Expressions.is_other_array(&c, Expressions.ungrouped(&c, c.part(node, 1)), type) {
-      c.stop(.value_of_the_type_of_its_place, c.part(node, 1))
-    }
-    // Of what stays in memory only zeros can be said yet, which it is anyway.
-    if not is_zero(&c, c.part(node, 1)) or is_bare_enum(&c, flat(&c, type)) {
-      c.stop(.arrays_that_begin_with_values, node)
-    }
-    if row.traits & .begins_apart != .none { c.stop(.value_that_a_field_begins_with, node) }
-  }
-  let is_enum = row.is.form == .array and is_bare_enum(&c, flat(&c, type))
+  let cell = Records.cells(&c, type).of
+  let is_array = row.is.form == .array
   let can_start = row.traits & .can_start != .none
-  let is_known = if is_enum then c.is_raw and can_start
-      else not is_unsaid(&c, type) and (can_start or row.is.form != .array)
-  if not is_known { c.stop(.value_that_a_field_begins_with, node) }
+  let is_zero = is_said and Defaults.is_zero(&c, c.part(node, 1))
+  let run = if is_said and is_array then Defaults.array(&c, c.part(node, 1), type) else 0
+  // Whatever else begins as its type says, which `0` may only say again.
+  let is_apart = is_said and run == 0 and (not is_zero or row.traits & .begins_apart != .none)
+  let is_known = if is_array and is_bare_enum(&c, cell) then is_said or (c.is_raw and can_start)
+      else not is_unsaid(&c, type) and (can_start or not is_array or (is_said and not is_zero))
+  if is_apart or not is_known { c.stop(.value_that_a_field_begins_with, node) }
+  c.kept.push(&c.starts, run)
   return Types.Part(name = c.run(c.word(node, 0)), type = type)
-}
-
-// What the elements of [type] are that are no arrays, or [type] itself.
-positional fn flat(c: &Checking.Checking, type: u32) -> u32 {
-  var at = type
-  while c.row(at).is.form == .array bound Checking.most_nested else { return at } { at = c.row(at).is.of }
-  return at
 }
 
 // Whether [type] is an enum of which somebody has to say with which variant a value begins.
@@ -242,7 +228,7 @@ positional fn nested_unsaid(c: &Checking.Checking, type: u32) -> bool depth Chec
   if is.form == .array { return is_unsaid(&c, is.of) }
   for part in c.members(type) {
     if part.start != 0 { continue }
-    let each = flat(&c, part.type)
+    let each = Records.cells(&c, part.type).of
     let row = c.row(each)
     let is_record = row.is.form == .record
     if is_record and is_unsaid(&c, each) { return true }
@@ -261,53 +247,6 @@ export positional fn gives_view(c: &Checking.Checking, type: u32) -> bool {
 /// Whether nobody but this module can name the type [type], which it declares.
 export positional fn is_private(c: &Checking.Checking, type: u32) -> bool {
   return any(for one in c.structs.used() { one.node != 0 and one.type == type and not one.is_exported })
-}
-
-// What the array [is] begins with, which [node] says: a constant or a list with all elements, or one value for each. The
-// run has the numbers of all of them, or those of one.
-positional fn listed(c: &Checking.Checking, node: u32, is: Types.Type) -> u32 {
-  let element = c.row(is.of)
-  let of = Records.said(&c, is.of)
-  if Expressions.is_other_array(&c, Expressions.ungrouped(&c, node), c.entered(is)) {
-    c.stop(.value_of_the_type_of_its_place, node)
-  }
-  // Elements that are no numbers begin with `0` as their type says, which they do anyway.
-  let is_several = element.is.form == .record or element.is.form == .array or element.is.form == .view
-  if is_several and is_zero(&c, node) and c.goes_on() {
-    if element.traits & .can_start == .none { c.stop(.arrays_that_begin_with_values, node) }
-    return 0
-  }
-  let is_plain = element.is.form == .plain or element.is.form == .choice or element.is.form == .record
-  if not is_plain or element.traits & (.in_place | .holds_view | .holds_address | .open | .floating) != .none {
-    c.stop(.arrays_that_begin_with_values, node)
-  }
-  let table = Expressions.table(&c, node)
-  if not c.goes_on() { return 0 }
-  let all = stack(Lists.List(u8))
-  if table != 0 {
-    let own = c.tables.get(wrap(table - 1)) else Checking.Table()
-    if own.of != is.of or own.count != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
-    let bytes = stack([u8; 16])
-    for one in own.values {
-      store(u128, bytes, one)
-      c.kept.push_all(&all, bytes)
-    }
-  } else if c.kind(node) == .List {
-    if c.count(node) != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
-    var at = c.first(node)
-    while at != nowhere and c.goes_on() bound nowhere {
-      let one = Records.constant(&c, Expressions.fitted(&c, at, of))
-      if one == 0 { c.stop(.worked_out_constants, at) }
-      c.kept.push_all(&all, c.text(one))
-      at = c.after(node, at)
-    }
-  } else {
-    if element.is.form == .record or element.is.marks & .set != .none { c.stop(.list, node) }
-    let one = Records.constant(&c, Expressions.fitted(&c, node, of))
-    if one == 0 { c.stop(.worked_out_constants, node) }
-    c.kept.push_all(&all, c.text(one))
-  }
-  return if c.goes_on() then c.run(all.used()) else 0
 }
 
 /// Stops the checker if others are shown [type] at [node] and it holds a struct that only this module can name.

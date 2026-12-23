@@ -5,6 +5,7 @@
 /// A function ends in one place. Where a `return` stands before other statements, the local `left` says that the
 /// function was left there, and what follows runs only if it was not: so a `return` is an assignment like others.
 module Statements
+import Afresh
 import Borrows
 import Bounds
 import Checking
@@ -1079,6 +1080,10 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
 
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
+  if Afresh.is_one(&c, node) {
+    Afresh.assign(&c, node)
+    return
+  }
   if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
