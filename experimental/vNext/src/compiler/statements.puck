@@ -37,6 +37,7 @@ import Repeats
 import Reports
 import Scripts
 import Operators
+import Paces
 import Payloads
 import Optionals
 import Quotes
@@ -1148,7 +1149,9 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
       return
     }
+    let step = Paces.step(&c, node)
     let found = fitted(&c, last, Records.said(&c, there.type))
+    c.step = step
     // What is written may have removed members.
     if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
     hand_over(&c)
@@ -2424,6 +2427,8 @@ positional fn asking(c: &Checking.Checking, node: u32) -> Rest {
 positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   hand_over(&c)
   if not c.goes_on() { return }
+  let paces = c.paces.count
+  Paces.enter(&c, &l)
   let from = c.merged.count
   let pairs = c.pairs.count
   if l.asks == nowhere {
@@ -2475,6 +2480,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
     Turns.pace(&c, &l, l.end.value, l.extra)
   }
   if l.leaves and c.goes_on() { left_behind(&c, &l) }
+  Paces.leave(&c, paces)
   c.merged.count = min(c.merged.count, from)
   c.pairs.count = min(c.pairs.count, pairs)
 }

@@ -376,6 +376,7 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
           and held.value >= c.inside
           and (maker == nowhere or c.draft.code.place(maker).region != nowhere) {
         c.draft.cut(from)
+        narrow(&c, place, held.value)
         var same = c.value(held.value, at.type, c.draft.here())
         same.ease = .asked
         return same
@@ -413,6 +414,7 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
   if is_known {
     // It is the same number as before, whose code is gone or may not have run.
     if before.name != 0 { tie(&c, before.value, found.value) }
+    narrow(&c, place, found.value)
     hold(&c, at, place, found.value, before.name)
   }
   return found
@@ -454,8 +456,39 @@ positional fn hold(c: &Checking.Checking, at: Checking.Found, place: Learned.Spo
   )
 }
 
-// Whether [place] lies in a field without arrays of the state that `tick` and `begin` have, or in an input without any.
-positional fn is_alone(c: &Checking.Checking, place: Learned.Spot) -> bool {
+/// Whether [a] and [b] are one place, without an index of an array.
+export positional fn is_same(a: Learned.Spot, b: Learned.Spot) -> bool {
+  return a.root != 0 and a.root == b.root and a.value == b.value and a.past == b.past and a.by.count + b.by.count == 0
+}
+
+/// Has the number that the place [spot] of the state holds now, which nobody has read yet, lie in [range].
+export positional fn expect(c: &Checking.Checking, spot: Learned.Spot, type: u32, range: Bounds.Range) {
+  let kind = c.row(type).is.kind
+  let value = c.draft.value(Pir.single(kind = kind), range.meet(Records.said(&c, type).limits), c.labels.t)
+  let own = Learned.Held(
+    spot = spot,
+    type = type,
+    bytes = c.row(type).bytes,
+    value = value,
+    name = c.learned.new_name(),
+    is_gone = true,
+    is_alone = is_alone(&c, spot),
+  )
+  c.learned.hold(&c.draft, own)
+}
+
+// Learns what the loops around this place say of the field [place], which holds [value].
+positional fn narrow(c: &Checking.Checking, place: Learned.Spot, value: u32) {
+  for one in c.paces.used() {
+    if not is_same(one.spot, place) { continue }
+    let by = if is_same(c.step.spot, place) then c.step.by else Bounds.exactly(0)
+    c.learned.refine(&c.draft, value, one.reach(by))
+  }
+}
+
+/// Whether [place] lies in a field without arrays of the state that `tick` and `begin` have, or in an input without
+/// any.
+export positional fn is_alone(c: &Checking.Checking, place: Learned.Spot) -> bool {
   if c.plays and place.root != 0 {
     for one in c.inputs.used() {
       if one.root == place.root { return c.row(one.type).traits & .in_place == .none }
@@ -561,7 +594,9 @@ export positional fn forget_in(c: &Checking.Checking, node: u32) {
 
 // The part of the state that [node] names as fields and members of these, or a larger one that holds it. It has no
 // bytes if [node] names something else.
-positional fn lies(c: &Checking.Checking, node: u32) -> Learned.Held { return nested_lies(&c, node) else state(&c) }
+export positional fn lies(c: &Checking.Checking, node: u32) -> Learned.Held {
+  return nested_lies(&c, node) else state(&c)
+}
 
 // All of the state.
 positional fn state(c: &Checking.Checking) -> Learned.Held {
