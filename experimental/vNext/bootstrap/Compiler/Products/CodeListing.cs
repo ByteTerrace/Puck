@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text.RegularExpressions;
 using Puck.Compiler.X64;
 using Puck.Formats;
 
@@ -29,9 +30,11 @@ public static class CodeListing {
         var (tier, core, end) = upper ? (Tier.Upper, Zen4.Core, "upper target") : (Tier.Low, Zen2.Core, "baseline target");
         var files = Files.Find(paths ?? [Programs.Standard!]);
         var root = paths is null ? home : Files.Root(files);
-        var made = new Session().Compile([.. files.Select(f => Files.Read(root, f))], true);
+        var (all, dot, standard) = (files.Select(f => Files.Read(root, f)).ToList(), asked.IndexOf('.'), new Session());
+        // A link in a comment can lead to a module that the function does not need.
+        var session = new Session { Beyond = name => all.Find(s => Regex.IsMatch(s.Text, $@"(?m)^(raw )?(module|interface) {name}\b")) ?? standard.Beyond(name) };
+        var made = session.Compile(Files.Needed(all, asked[..Math.Max(dot, 0)]), true);
         if (made.All.Count > 0) return made.All;
-        var dot = asked.IndexOf('.');
         if (dot < 0 || !made.Modules.TryGetValue(asked[..dot], out var m) || m.Machine is null) {
             say($"No {(paths is null ? "standard " : "")}module found in `{asked}`. Specify `Module.function`, for example `Bits.spread2` or `Integers.align_up'u64`{(paths is null ? ", and the paths of a program for a function of its own" : "")}.");
             return [];
@@ -56,9 +59,11 @@ public static class CodeListing {
             code = Alone(made.Modules, m, function, tier);
         }
         var placed = code.Function(function);
-        var cost = Cost.Of(code, core, made.Modules, tier, Cost.Few);
+        // The functions of the node and of the compiler run in no tick and have loops in calls in loops, where each loop multiplies the work of the estimate: a tenth more or less is near enough there.
+        var watched = m.Source!.Standard || all.Exists(s => Regex.IsMatch(s.Text, @"(?m)^world ")) ? 32 : 8;
+        var cost = Cost.Of(code, core, made.Modules, tier, Cost.Few, watched: watched);
         var spent = cost.Lines(function);
-        var (usual, longest) = Prices.Priced(made.Modules, m, code, function, core);
+        var (usual, longest) = Prices.Priced(made.Modules, m, code, function, core, watched);
         static string Said(CallTime time) => time.Text(n => string.Create(CultureInfo.InvariantCulture, $"{n:0.0} ns"));
         var instructions = Instruction.All(code.Text, placed.Offset, placed.Offset + placed.Size);
         say($"{m.Name}.{function} for the {end} ({core.Name}), compiled {(upper ? "standalone for this target" : "standalone as in timing baselines")}: {placed.Size} {(placed.Size == 1 ? "byte" : "bytes")}, " +

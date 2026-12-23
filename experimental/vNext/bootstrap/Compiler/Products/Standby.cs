@@ -61,9 +61,13 @@ static class Standby {
             to.Write(args.Length);
             foreach (var a in args) to.Write(a);
             to.Flush();
-            // Nothing is said before all is there, so that a command whose answer breaks off can begin again.
+            // Nothing is said before all is there, so that a command whose answer breaks off can begin again. What `ask` says is of use line by line, and may then be said twice.
             var said = new List<(TextWriter To, string Text)>();
-            while (from.ReadByte() is not 0 and var stream) said.Add((stream == 1 ? output : error, from.ReadString()));
+            while (from.ReadByte() is not 0 and var stream) {
+                var (writer, text) = (stream == 1 ? output : error, from.ReadString());
+                if (args[0] == "ask") writer.Write(text);
+                else said.Add((writer, text));
+            }
             var exit = from.ReadInt32();
             foreach (var (writer, text) in said) writer.Write(text);
             return exit;
@@ -199,6 +203,11 @@ static class Standby {
                 to.Write(value ?? "");
             }
         }
-        public override void WriteLine(string? value) => Write(value + NewLine);
+        public override void WriteLine(string? value) {
+            lock (to) {
+                Write(value + NewLine);
+                to.Flush();
+            }
+        }
     }
 }
