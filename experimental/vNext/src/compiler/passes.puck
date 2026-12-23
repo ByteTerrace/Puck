@@ -21,9 +21,9 @@ positional fn stage(c: &Checking.Checking, pass_node: u32, node: u32, which: Pir
   let own = Checking.Function(
     name = c.name(line.written() else ""),
     node = node,
+    effect = .gpu,
     stage = which,
     of_pass = pass_node,
-    effect = .gpu,
     outside = "",
   )
   c.kept.push(&c.functions, own)
@@ -59,8 +59,8 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function) {
 }
 
 /// Gives the function its stage and its result binding.
-export positional fn bind(c: &Checking.Checking, own: Checking.Function, row: &Pir.Function) {
-  row.stage = own.stage
+export positional fn bind(c: &Checking.Checking, which: Pir.Stage, row: &Pir.Function) {
+  row.stage = which
   let out = &c.module.outcomes.items[row.gives.at] else { c.no_room() return }
   out.binding = Pir.Binding(name = c.symbol(c.name("location")), numbered = true)
 }

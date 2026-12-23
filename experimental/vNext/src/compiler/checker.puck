@@ -911,7 +911,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
     for _ in 0..Limbs.count(one.kind) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
   }
   row.gives.count = sat(m.outcomes.count - row.gives.at)
-  if own.stage != .none { Passes.bind(&c, own, &row) }
+  if own.stage != .none { Passes.bind(&c, own.stage, &row) }
   let spare = stack(Handed.Spare(fillers = [], distances = []))
   if c.blocks.count > 0 {
     Handed.spare(&c, &spare)
