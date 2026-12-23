@@ -837,11 +837,9 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=600) {
   one.over(stack([u8; 262144]))
   two.over(stack([u8; 262144]))
   fast.source = source
-  fast.from = one.source
   slow.source = source
-  slow.from = two.source
-  prescan(source, &fast)
-  let _ = tell_scalars(source, &slow, 0, at)
+  fast.room.attempt(from = &one.source, work = () { prescan(source, &fast) })
+  slow.room.attempt(from = &two.source, work = () { let _ = tell_scalars(source, &slow, 0, at) })
   let said = fast.mistakes.used()
   let right = slow.mistakes.used()
   length(said) == length(right)
