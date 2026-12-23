@@ -873,7 +873,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if kind == .Call or kind == .Value {
     let is_step = is_step_for_all(&c, c.part(node, 0))
     let found = Expressions.expression(&c, c.part(node, 0), Checking.Want(several = is_step))
-    if found.gives != .nothing and not is_step { c.stop(.result_that_nobody_takes, node) }
+    if found.gives != .nothing and not is_step { TellTypes.unused(&c, node, found) }
   } else {
     c.stop(Expressions.not_yet(kind), node)
   }
@@ -1051,16 +1051,17 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
   if changes and found.is_shown_tag { TellEffects.immutable(&c, node, last) return }
-  if c.goes_on() and found.gives == .nothing { c.stop(.value, node) }
+  if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, last) }
   if not is_typed and Payloads.is_optional(&c, type.type) {
     // Only what nobody looks at may be none here.
-    if c.names.text(name) != "_" { c.stop(.value_that_is_not_none, node) }
+    if c.names.text(name) != "_" { let _ = TellTypes.missing(&c, last) }
     found = Payloads.opened(&c, found)
     type.type = found.type
   }
   if changes and not is_typed and Borrows.is_steady(&c, type.type) { TellTypes.steady(&c, node, type.type) }
   hand_over(&c)
   if not c.goes_on() { return }
+  if Optionals.is_one(&c, type.type) and c.names.text(name) != "_" { let _ = TellTypes.missing(&c, last) return }
   Locals.bind(&c, name, type, found, changes)
 }
 
@@ -1256,11 +1257,11 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   c.fails = true
   let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
   c.fails = fails
-  if found.gives != .nothing { c.stop(.result_that_nobody_takes, node) }
+  if found.gives != .nothing { TellTypes.unused(&c, node, found) }
   if c.checks.count > wrap(from + 1) { c.stop(.call_where_several_things_can_fail, node) }
   if not c.goes_on() { return }
   let check = c.checks.get(from) else {
-    c.stop(.something_that_can_fail, node)
+    let _ = TellTypes.sure(&c, node, c.first(node), true)
     return
   }
   let kept = c.learned.put_off(&c.draft, check.mark)
@@ -1439,7 +1440,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if not c.goes_on() { return }
   if own.there.gives == .place { c.draft.lower(first_step, own.there.value) }
   if c.checks.count == from {
-    if not c.asked and not c.turn.is_tried { c.stop(.something_that_can_fail, of) }
+    if not c.asked and not c.turn.is_tried { let _ = TellTypes.sure(&c, of, value, true) }
     unused(&c, node)
     if not c.goes_on() { return }
   }
@@ -1544,7 +1545,7 @@ positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Foun
   c.forget(meanings)
   let is_value = (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node == node
   if is_value and not c.dead and c.kind(Matches.last_of(&c, part)) != .Value {
-    c.stop(.value_at_the_end_of_each_arm, part)
+    TellTypes.empty_arm(&c, part)
   }
 }
 
@@ -1649,7 +1650,7 @@ positional fn asked_inside(
   of: u32,
   node: u32,
 ) -> Checking.Said depth Checking.most_nested bound Views.most {
-  if may_leave(&c, node) { c.stop(.match_that_is_all_of_its_statement, node) }
+  if may_leave(&c, node) { TellTypes.match_leaves(&c, node) }
   let end = c.tree.node(node).next
   if any(for k in 0..c.locals.count { writes(&c, k, node, end, nowhere) }) { c.stop(.match_in_an_expression, node) }
   if not c.goes_on() { return Checking.Said() }
@@ -1663,7 +1664,7 @@ positional fn asked_inside(
 // Works out the `match` [node], which stands in [of]. Its arms put their last values into a local. What [of] says of it
 // is [said].
 positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking.Valued) {
-  if Matches.valued(&c, node) == nowhere { c.stop(.value_of_some_arm, node) }
+  if Matches.valued(&c, node) == nowhere { TellTypes.no_arm(&c, node) }
   var own = said
   own.node = node
   own.is_said = own.type.type != 0
@@ -1803,7 +1804,7 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
     own.type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
     own.is_said = true
-    if Payloads.is_optional(&c, found.type) { c.stop(.value_that_is_not_none, value) }
+    if Payloads.is_optional(&c, found.type) { let _ = TellTypes.missing(&c, value) }
   }
   if own.into != nowhere { keep_in(&c, Locals.values_of(&c, own.into), found) }
 }

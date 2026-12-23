@@ -153,7 +153,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   if length(parts) == 0 and not is_state { c.stop(.structs_without_members, own.node) }
   // `Pair(p)` would be a `Pair` at the address `p`.
-  if length(parts) == 1 and own.is_positional { c.stop(.struct_with_two_members, own.node) }
+  if own.is_positional and takes_one(&c, parts) { c.stop(.struct_with_two_members, own.node) }
   let claims = if says == 0 then Pir.Span() else Clauses.beside(&c, own.node, parts)
   let facts = Tied.pack(&c, claims)
   let begins = Tied.marks(&c, Claims.of(&c, claims), parts)
@@ -339,4 +339,17 @@ positional fn nested_holds(
       or any(for given in types.types(is.given) { holds(&c, given, one) })
       or any(for part in c.members(type) { holds(&c, part.type, one) })
       or any(for part in c.variants(type) where part.type != 0 { holds(&c, part.type, one) })
+}
+
+// A single argument could name the address to read. More than one member does not prevent that reading
+// if the first is a pointer and the rest have starting values.
+positional fn takes_one(c: &Checking.Checking, parts: [Types.Part]) -> bool {
+  let first = parts[0] else { return false }
+  if length(parts) == 1 { return true }
+  let is = c.row(first.type).is
+  if is.form != .plain or is.kind != .ptr { return false }
+  for k in 1..length(parts) {
+    if parts[k].start == 0 and c.row(parts[k].type).traits & .begins == .none { return false }
+  }
+  return true
 }

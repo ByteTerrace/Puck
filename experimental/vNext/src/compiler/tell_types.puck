@@ -75,6 +75,10 @@ positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
 
 /// What a scalar, vector, enum or view has been asked to fit.
 export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.Found, to: u32) -> Checking.Found {
+  let is = c.row(found.type).is
+  if (is.form == .maybe or is.marks & .optional != .none) and c.row(to).is.form != .maybe {
+    return missing(&c, node)
+  }
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
@@ -125,6 +129,8 @@ export positional fn together(
   a: Checking.Found,
   b: Checking.Found,
 ) -> Checking.Found {
+  if c.row(a.type).is.form == .maybe { return missing(&c, c.first(node)) }
+  if c.row(b.type).is.form == .maybe { return missing(&c, c.part(node, 1)) }
   // A wrap tries the operands again in the width of its destination.
   if c.cuts { c.stop(.operands_of_one_type, node) return Checking.Found() }
   if not start(&c, node) { return Checking.Found() }
@@ -346,6 +352,12 @@ export positional fn single(
   found: Checking.Found,
   want: Checking.Want,
 ) -> Checking.Found {
+  if c.row(found.type).is.form == .maybe { return missing(&c, node) }
+  let statement = enclosing(&c, node)
+  if c.kind(statement) == .Call or c.kind(statement) == .Value {
+    unused(&c, statement, found)
+    return Checking.Found()
+  }
   if c.row(found.type).is.form == .choice and want.kind.is_integer() {
     return mismatch(&c, node, found, c.plain(want.kind))
   }
@@ -888,4 +900,254 @@ export positional fn empty_list(c: &Checking.Checking, node: u32) -> Checking.Fo
     .T011,
     "An empty list gives `stack` no element type\nhelp: Write the element type and length.\nplaceholder: [u8; 1]",
   )
+}
+
+// The generic function must still work for each of its types after the edit.
+positional fn width(c: &Checking.Checking, fallback: [u8]) -> [u8] {
+  let own = c.functions.get(c.function) else { return fallback }
+  let many = c.severals.get(own.several) else { return fallback }
+  let word = c.names.text(many.type)
+  return if word == "" then fallback else word
+}
+
+export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let type = width(&c, if kind.is_integer() then kind.name() else "u32")
+  c.told.book.tell(
+    .T039,
+    at.start,
+    at.end,
+    "The number of bits to invert depends on the type of `{b}`\nhelp: Give it a width, as in `{a}({b})`.\nplaceholder: ~{a}({b})",
+    type,
+    source(&c, c.first(node)),
+  )
+  return Checking.Found()
+}
+
+export positional fn untyped_root(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, c.first(c.first(c.part(node, 1))))
+  c.told.book.tell(
+    .T039,
+    at.start,
+    at.end,
+    "`sqrt` needs a fixed-point or floating-point argument\nhelp: Give the argument a type.\nplaceholder: {a}({})",
+    width(&c, "fixed64"),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn four(c: &Checking.Checking, node: u32, product: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let first = c.first(node)
+  let b = &c.told.book
+  let why = if product then "Multiplication of four `u64` lanes needs both factors below 2^32 in every lane"
+      else "This operation cannot run on four `u64` lanes at once"
+  b.tell(.T034, at.start, at.end, why, "", "")
+  if c.kind(node) == .Assign {
+    b.more(at.start, at.end, "\nhelp: Work on one lane at a time.\nplaceholder: ")
+  } else {
+    b.c = source(&c, first)
+    b.more(at.start, at.end, "\nhelp: Work on one lane at a time.\nplaceholder: {c}")
+  }
+}
+
+export positional fn unused(c: &Checking.Checking, node: u32, found: Checking.Found) {
+  let value = c.first(node)
+  if c.row(found.type).is.form == .maybe {
+    let _ = missing(&c, value)
+    return
+  }
+  if c.kind(value) == .Invoke {
+    let arg = c.first(c.first(c.part(value, 1)))
+    if c.row(found.type).is.lanes > 1 and arg != Pir.nowhere {
+      if not start(&c, node) { return }
+      let at = Telling.span(&c.tree, value)
+      c.told.book.tell(
+        .T022,
+        at.start,
+        at.end,
+        "This call leaves its result unused\nhelp: Save it, as in `{a} = {}`.\nplaceholder: {a} = {}",
+        source(&c, arg),
+        "",
+      )
+    } else {
+      stop(
+        &c,
+        value,
+        .T022,
+        "This call leaves its result unused\nhelp: Save the result or discard it explicitly.\nsuggestion: let _ = {}",
+      )
+    }
+  } else if c.gives.type != 0 {
+    stop(&c, value, .T022, "This value is unused\nhelp: Return the value.\nsuggestion: return {}")
+  } else {
+    stop(&c, value, .T022, "This value is unused\nhelp: Remove it or give it a name.\nplaceholder: ")
+  }
+}
+
+export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T022, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0")
+}
+
+export positional fn missing(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T032,
+    "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+  )
+}
+
+export positional fn sure(c: &Checking.Checking, node: u32, value: u32, block: bool) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let end = Telling.span(&c.tree, value).end
+  let b = &c.told.book
+  b.tell(.T032, at.start, at.end, "The value before `else` cannot be missing\nhelp: Remove the `else` branch.", "", "")
+  b.more(end, at.end, if block then "\nplaceholder: " else "\nsuggestion: ")
+  return Checking.Found()
+}
+
+export positional fn room(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T032,
+    "This memory may not be given if the source has too little left\nhelp: Handle the case where the request fails.\nplaceholder: {} else { return 0 }",
+  )
+}
+
+export positional fn payload(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T039, "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}(0)")
+}
+
+export positional fn match_leaves(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T022,
+    "An arm can leave before the rest of this expression runs\nhelp: Give the match its own statement.\nplaceholder: 0",
+  )
+}
+
+export positional fn no_arm(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T022, "Every arm leaves, so this match cannot give a value\nplaceholder: 0")
+}
+
+export positional fn empty_arm(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T022, "This arm ends without a value\nhelp: End it with the value to use.\nplaceholder: { 0 }")
+}
+
+export positional fn optional_type(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T032,
+    at.start,
+    at.end,
+    "This type cannot be kept as an optional value\nhelp: Remove the question mark.",
+    "",
+    "",
+  )
+  b.more(sat(at.end - 1), at.end, "\nplaceholder: ")
+}
+
+export positional fn float_argument(c: &Checking.Checking, value: u32) {
+  stop(
+    &c,
+    value,
+    .T039,
+    "This argument could be fixed-point or floating-point\nhelp: Give it a type to choose which function to call.\nplaceholder: float32({})",
+  )
+}
+
+export positional fn brackets(c: &Checking.Checking, node: u32) {
+  if c.kind(node) != .Group or c.count(node) < 2 { c.stop(.worked_out_constants, node) return }
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(.T016, at.start, at.end, "A table needs square brackets around its elements", "", "")
+  b.more(at.start, sat(at.start + 1), "\nfix: [")
+  b.more(sat(at.end - 1), at.end, "\nfix: ]")
+}
+
+// Keep the supplied elements. Pad a short list with its last element so a row remains a row.
+// Limit the repair to the space for the declaration. Large tables still get both counts.
+export positional fn elements(c: &Checking.Checking, node: u32, need: u32, given: u64, bytes: bool) {
+  if need == 0 and given == 0 {
+    stop(&c, node, .T016, "A table needs at least one element\nplaceholder: [0]")
+    return
+  }
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.number = need
+  let count = stack(Texts.Writer)
+  count.to = c.kept.zeros(20)
+  count.write_u64(given)
+  let unit = if bytes then "bytes" else "elements"
+  let reason = if given == need and bytes then "Text supplies bytes, but this row needs a list in square brackets"
+      else "This table needs {number} {a}, but the list supplies {b}"
+  b.tell(.T016, at.start, at.end, reason, unit, count.written() else "")
+  let list = stack(Texts.Writer)
+  // A byte and its separator take at most five characters. A repeated row may take the whole source list.
+  let room = max(length(source(&c, node)), 5)
+  list.to = c.kept.zeros(sat(room * 5))
+  // Even one digit per element needs a comma and a space between each pair and two brackets.
+  if u64(need) * 3 > length(list.to) { return }
+  let text = if bytes then c.tree.tokens.value(c.tree.node(node).first) else ""
+  let first = c.first(node)
+  list.write("[")
+  for n in 0..need {
+    if n > 0 { list.write(", ") }
+    if bytes {
+      list.write_u64(text[n] else 0)
+    } else if given == 0 or c.kind(first) == .For {
+      list.write("0")
+    } else {
+      list.write(source(&c, c.part(node, min(n, sat(c.count(node) - 1)))))
+    }
+  }
+  list.write("]")
+  b.c = list.written() else { return }
+  b.more(at.start, at.end, "\nplaceholder: {c}")
+}
+
+export positional fn room_type(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T016,
+    "`room` needs an element type and a count\nhelp: Give both in brackets.\nplaceholder: [{}; 1]",
+  )
+}
+
+export positional fn layout(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T016,
+    "`layout` needs a seat record and a table of 32 bytes\nhelp: Choose a record whose fields can all start at zero.\nplaceholder: [for i in 0..32 { 0 }]",
+  )
+}
+
+export positional fn constant_block(c: &Checking.Checking, value: u32) {
+  if not start(&c, value) { return }
+  let at = Telling.span(&c.tree, value)
+  let b = &c.told.book
+  b.tell(
+    .T022,
+    at.start,
+    at.end,
+    "A constant made by a block needs a type\nhelp: Give its type after the name.",
+    "",
+    "",
+  )
+  let end = c.tree.tokens.token(sat(c.tree.node(value).first - 2)).end
+  b.more(end, end, "\nplaceholder: : u32")
 }

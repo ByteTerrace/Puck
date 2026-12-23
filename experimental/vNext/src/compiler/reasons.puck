@@ -86,8 +86,6 @@ export enum Reason: u16 {
   in_other_places = 72
   index_of_a_timeless_draw = 413
   input_that_a_test_gives = 401
-  lanes_below_2_to_32 = 302
-  layout_of_what_a_seat_gives = 434
   lengths_of_another_kind = 76
   limit_for_the_turns_of_a_loop = 77
   limits_without_numbers = 79
@@ -103,7 +101,6 @@ export enum Reason: u16 {
   loops_without_turns_or_in_memory = 92
   match_in_an_expression = 294
   match_of_one_arm_that_leaves = 93
-  match_that_is_all_of_its_statement = 295
   member_of_a_population = 323
   member_that_there_is = 95
   members_in_their_order = 96
@@ -130,7 +127,6 @@ export enum Reason: u16 {
   number_of_its_type = 120
   number_of_seconds = 376
   number_of_the_type_u64 = 121
-  number_that_has_a_type = 305
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
   one_number = 125
@@ -140,7 +136,6 @@ export enum Reason: u16 {
   one_way_to_draw = 414
   operand_without_a_value = 129
   operands_of_one_type = 130
-  operation_on_all_lanes = 307
   operator_of_its_type = 131
   operators_of_256_bits = 132
   operators_of_another_kind = 133
@@ -154,7 +149,6 @@ export enum Reason: u16 {
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
   result = 145
-  result_that_nobody_takes = 147
   root_of_a_number_below_zero = 333
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
@@ -196,14 +190,9 @@ export enum Reason: u16 {
   type_whose_size_is_known = 183
   type_with_operators = 184
   types_of_another_kind = 186
-  value = 189
   value_at_each_end_of_a_block = 248
-  value_at_the_end_of_each_arm = 190
   value_for_each_member = 191
-  value_for_the_variant_to_hold = 192
-  value_of_some_arm = 193
   value_that_can_be_kept = 195
-  value_that_is_not_none = 198
   value_that_may_be_none = 199
   value_where_nothing_gets_to = 200
   values_in_memory = 202
@@ -230,7 +219,6 @@ export enum Reason: u16 {
   worlds = 229
   wrap_of_numbers_without_a_type = 232
   wrap_or_sat_of_whole_numbers = 231
-  call_that_says_which_types_it_means = 438
   versions_that_a_call_can_tell_apart = 439
 }
 
@@ -239,7 +227,6 @@ export enum Reason: u16 {
 positional struct Row { why: Reason words: [u8] proves: bool }
 
 const rows: [Row] = [
-  (.call_that_says_which_types_it_means, "not proved: a call that says which types it means", true),
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.names_of_the_function_before, "not proved: the names of parameters of the function before", true),
   (.none, "", false),
@@ -325,8 +312,6 @@ const rows: [Row] = [
   (.in_other_places, "`&` in other places", false),
   (.index_of_a_timeless_draw, "not proved: an index for a draw from a timeless source", true),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
-  (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
-  (.layout_of_what_a_seat_gives, "not proved: a `[u8; 32]` for the layout of what a seat can give", true),
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
   (.limits_without_numbers, "limits of a type that are no numbers", false),
@@ -346,7 +331,6 @@ const rows: [Row] = [
   (.loops_without_turns_or_in_memory, "loops that take no turn, or over what stays in memory", false),
   (.match_in_an_expression, "a `match` in an expression", false),
   (.match_of_one_arm_that_leaves, "a `match` of one arm that leaves", false),
-  (.match_that_is_all_of_its_statement, "not proved: a `match` that is all of its statement", true),
   (.member_of_a_population, "not proved: a member of a population", true),
   (.member_that_there_is, "not proved: a member that there is", true),
   (.members_in_their_order, "not proved: members in their order", true),
@@ -372,7 +356,6 @@ const rows: [Row] = [
   (.number_of_its_type, "not proved: a number of its type", true),
   (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
-  (.number_that_has_a_type, "not proved: a number that has a type", true),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
   (.one_number, "not proved: one number", true),
@@ -382,7 +365,6 @@ const rows: [Row] = [
   (.one_way_to_draw, "not proved: one of `next_random` and `random_at` for all draws from a source", true),
   (.operand_without_a_value, "an operand without a value", false),
   (.operands_of_one_type, "not proved: operands of one type", true),
-  (.operation_on_all_lanes, "not proved: an operation that takes all lanes at once", true),
   (.operator_of_its_type, "not proved: an operator of its type", true),
   (.operators_of_256_bits, "operators of 256 bits", false),
   (.operators_of_another_kind, "operators of another kind", false),
@@ -396,7 +378,6 @@ const rows: [Row] = [
   (.raw_modules, "raw modules", false),
   (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
   (.result, "not proved: a result", true),
-  (.result_that_nobody_takes, "a result that nobody takes", false),
   (.root_of_a_number_below_zero, "not proved: a number with a root", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
@@ -438,14 +419,9 @@ const rows: [Row] = [
   (.type_whose_size_is_known, "not proved: a type whose size is known", true),
   (.type_with_operators, "not proved: a type with operators", true),
   (.types_of_another_kind, "types of another kind", false),
-  (.value, "not proved: a value", true),
   (.value_at_each_end_of_a_block, "not proved: a value at each end of a block", true),
-  (.value_at_the_end_of_each_arm, "not proved: a value at the end of each arm", true),
   (.value_for_each_member, "not proved: a value for each member", true),
-  (.value_for_the_variant_to_hold, "not proved: a value for the variant to hold", true),
-  (.value_of_some_arm, "not proved: a value of some arm", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
-  (.value_that_is_not_none, "not proved: a value that is not none", true),
   (.value_that_may_be_none, "not proved: a value that may be none", true),
   (.value_where_nothing_gets_to, "a value where nothing gets to", false),
   (.values_in_memory, "arrays and other values that stay in memory", false),
