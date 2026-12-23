@@ -43,7 +43,7 @@ export positional fn number(
 
 // Whether both are of one such type.
 positional fn agree(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> bool {
-  if a.kind != .float32 or b.kind != .float32 { c.stop(.operands_of_one_type, node) }
+  if a.kind != .float32 or b.kind != .float32 { let _ = TellTypes.together(&c, node, a, b) }
   return c.goes_on()
 }
 
