@@ -36,7 +36,7 @@ export struct Pairs {
 
 /// The part of [text] before the first [at], without blanks around it, and what comes after it in [rest].
 export positional fn cut(text: [u8], at: u8, rest: &[[u8]; 1]) -> [u8] {
-  let end = Views.find_index(items = text, predicate = (c) { c == at }) else {
+  let end = first_position(for c in text where c == at) else {
     rest[0] = ""
     return text
   }

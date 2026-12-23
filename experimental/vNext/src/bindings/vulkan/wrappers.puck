@@ -391,15 +391,12 @@ positional fn zero(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, one: Re
 positional fn structures(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
   for item in b.items {
     if item.kind != "unions" { continue }
-    let dot = Views.find_index(items = item.name, predicate = (c) { c == '.' }) else {
+    let dot = first_position(for c in item.name where c == '.') else {
       r.fail("the union `", item.name, "` needs one member")
       return
     }
     let name = item.name[0..dot]
-    let one = Views.find(
-      items = Registry.members(&m, &r, name),
-      predicate = (it) { it.name == item.name[dot + 1..] },
-    ) else {
+    let one = first(for it in Registry.members(&m, &r, name) where it.name == item.name[dot + 1..]) else {
       r.fail("`", item.name, "` is no member of a union")
       return
     }
@@ -564,8 +561,7 @@ positional fn wrapper(
   let owner = if is_instance then "VkInstance" else "VkDevice"
   let c = stack(Registry.Command)
   Registry.command(&m, &r, name, &c)
-  let read = Views.find(items = c.parameters, predicate = (p) { p.is_constant and is_reference(&b, &r, p) })
-      else Registry.Declared()
+  let read = first(for p in c.parameters where p.is_constant and is_reference(&b, &r, p)) else Registry.Declared()
   Phrases.add(
     &m,
     &s,

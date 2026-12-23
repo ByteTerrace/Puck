@@ -85,7 +85,7 @@ export positional fn number(text: [u8]) -> i128? {
 export positional fn next_term(rest: &[[u8]; 1]) -> [u8] {
   while rest[0] != "" bound 256 {
     let all = rest[0]
-    let end = Views.find_index(items = all, predicate = (c) { c == '|' or c == '+' }) else {
+    let end = first_position(for c in all where c == '|' or c == '+') else {
       rest[0] = ""
       return Phrases.trimmed(all)
     }
@@ -116,7 +116,7 @@ export positional fn want_sum(m: &Shell.Shell, w: &Wanted, text: [u8]) {
       want(&m, &w.records, of)
       continue
     }
-    let dot = Views.find_index(items = term, predicate = (c) { c == '.' }) else {
+    let dot = first_position(for c in term where c == '.') else {
       want(&m, &w.constants, term)
       continue
     }
@@ -126,7 +126,7 @@ export positional fn want_sum(m: &Shell.Shell, w: &Wanted, text: [u8]) {
 
 /// Writes the member [path] of the structure [of] to [to]. Returns `false` if the source does not have it.
 export positional fn member(s: &Model, of: [u8], path: [u8], to: &Member) -> bool {
-  to = Views.find(items = s.members.used(), predicate = (it) { it.of == of and it.path == path }) else { return false }
+  to = first(for it in s.members.used() where it.of == of and it.path == path) else { return false }
   return true
 }
 
@@ -151,14 +151,14 @@ positional fn worth_of(s: &Model, term: [u8]) -> i128? {
   if let own = number(term) { return own }
   let of = sized(term)
   if of != "" {
-    let one = Views.find(items = s.records.used(), predicate = (it) { it.name == of }) else { return none }
+    let one = first(for it in s.records.used() where it.name == of) else { return none }
     return i128(one.bytes)
   }
-  if let dot = Views.find_index(items = term, predicate = (c) { c == '.' }) {
+  if let dot = first_position(for c in term where c == '.') {
     let one = stack(Member)
     return if member(&s, term[0..dot], term[dot + 1..], &one) then i128(one.offset) else none
   }
-  let one = Views.find(items = s.constants.used(), predicate = (it) { it.name == term }) else { return none }
+  let one = first(for it in s.constants.used() where it.name == term) else { return none }
   return one.number
 }
 

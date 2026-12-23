@@ -165,7 +165,7 @@ positional fn certify(m: &Shell.Shell, secret_path: [u8], key_path: [u8], channe
   let root = stack([u8; P384.key_bytes])
   if not Keys.public_key(secret, root) { return refuse("`", secret_path, "` is no private key of P-384") }
   let file = m.read(key_path) else { return unreadable(key_path) }
-  let end = Views.find_index(items = file, predicate = (c) { c <= ' ' }) else wrap(u32(length(file)))
+  let end = first_position(for c in file where c <= ' ') else wrap(u32(length(file)))
   let digits = file[0..end] else file
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, "puck-cert 1\nkey ecdsa-p384-sha384 ")

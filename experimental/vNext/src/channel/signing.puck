@@ -41,7 +41,7 @@ export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
   var has_title = false
   while length(r.rest) > 0 bound 65536 {
     var line = r.rest
-    let end = Views.find_index(items = line, predicate = (c) { c == '\n' }) else wrap(u32(length(line)))
+    let end = first_position(for c in line where c == '\n') else wrap(u32(length(line)))
     line = line[0..end] else ""
     let _ = r.read_bytes(min(length(r.rest), u64(end) + 1))
     if (line[sat(length(line) - 1)] else 0) == '\r' { line = line[0..sat(length(line) - 1)] }

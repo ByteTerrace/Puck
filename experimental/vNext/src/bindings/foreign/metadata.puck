@@ -155,7 +155,7 @@ export positional fn open(m: &Shell.Shell, d: &Metadata, bytes: [u8]) -> bool {
     if Phrases.begins(name, "#~\0") { tables = from }
     if Phrases.begins(name, "#Strings\0") { one.strings = from }
     if Phrases.begins(name, "#Blob\0") { one.blobs = from }
-    let end = Views.find_index(items = name, predicate = (c) { c == 0 }) else 15
+    let end = first_position(for c in name where c == 0) else 15
     at = sat(at + (8 + (u64(end) / 4 + 1) * 4))
   }
   if tables == 0 { return false }
@@ -242,7 +242,7 @@ positional fn string_rest(d: &Metadata, file: u32, at: u32) -> [u8] {
 
 positional fn string(d: &Metadata, file: u32, at: u32) -> [u8] {
   let rest = string_rest(&d, file, at)
-  let end = Views.find_index(items = rest, predicate = (c) { c == 0 }) else 0
+  let end = first_position(for c in rest where c == 0) else 0
   return rest[0..end] else ""
 }
 
@@ -544,7 +544,7 @@ export positional fn read(m: &Shell.Shell, d: &Metadata, wanted: &Models.Wanted,
 // Notes the member that [wanted] says. Headers derive some structures where the metadata nests them, so a path may leave
 // out what comes before it, if one member alone has it. It may end with the number of an element.
 positional fn read_member(m: &Shell.Shell, wanted: Models.Member, all: [Found], s: &Models.Model) {
-  let open = Views.find_index(items = wanted.path, predicate = (c) { c == '[' }) else u32(length(wanted.path))
+  let open = first_position(for c in wanted.path where c == '[') else u32(length(wanted.path))
   let plain = wanted.path[0..open] else ""
   let index = Models.number(wanted.path[u64(open) + 1..sat(length(wanted.path) - 1)] else "") else 0
   let tail = m.joined(".", plain)

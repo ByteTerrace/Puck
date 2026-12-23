@@ -204,7 +204,7 @@ positional fn numbers(m: &Shell.Shell, text: [u8], to: &Lists.List(i128)) {
     at = Phrases.find(text, sign, at) else { break }
     at = sat(at + length(sign))
     let rest = text[at..] else ""
-    let end = Views.find_index(items = rest, predicate = (c) { c != '-' and not Texts.is_digit(c = c) }) else 0
+    let end = first_position(for c in rest where c != '-' and not Texts.is_digit(c = c)) else 0
     let number = Models.number(rest[0..end] else "") else { continue }
     m.room.push(&to, number)
   }
@@ -212,7 +212,7 @@ positional fn numbers(m: &Shell.Shell, text: [u8], to: &Lists.List(i128)) {
   var many: u64 = 2
   let middle = " x i64] zeroinitializer"
   if let end = Phrases.find(text, middle, 0) {
-    let open = Views.find_index(items = text, predicate = (c) { c == '[' }) else 0
+    let open = first_position(for c in text where c == '[') else 0
     many = Texts.parse_u64(text = text[open + 1..end] else "") else 2
   }
   for _ in 0..min(many, 64) { m.room.push(&to, 0) }

@@ -233,7 +233,7 @@ positional fn next_part(r: &Texts.Cursor) -> [u8] {
     if c != ' ' and c != '(' and c != ',' and c != '\t' { break }
     let _ = r.read_bytes(1)
   }
-  let end = Views.find_index(items = r.rest, predicate = (c) { c == ' ' or c == ',' or c == ')' }) else { return "" }
+  let end = first_position(for c in r.rest where c == ' ' or c == ',' or c == ')') else { return "" }
   let word = r.read_bytes(end) else { return "" }
   return word
 }
@@ -265,7 +265,7 @@ positional fn read_version(m: &Shell.Shell, r: &Registry) {
   }
   var rest = Phrases.trimmed(Markup.value(&m, &r.tree, node))
   while true bound 256 {
-    let blank = Views.find_index(items = rest, predicate = (c) { c <= ' ' }) else { break }
+    let blank = first_position(for c in rest where c <= ' ') else { break }
     rest = rest[blank + 1..]
   }
   r.version = Phrases.joined(&m, [own.major, ".", own.minor, ".", rest])
@@ -282,7 +282,7 @@ export positional fn constant(m: &Shell.Shell, r: &Registry, name: [u8]) -> Numb
   }
   var text = name
   for _ in 0..8 {
-    let one = Views.find(items = r.constants.used(), predicate = (it) { it.name == text }) else {
+    let one = first(for it in r.constants.used() where it.name == text) else {
       r.fail("unknown constant `", text, "`")
       return Number()
     }

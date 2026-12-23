@@ -196,7 +196,7 @@ positional fn read_metadata(m: &Shell.Shell, wanted: &Models.Wanted, s: &Models.
   let cache = if said != "" then said else m.joined(own, "/.nuget/packages")
   let d = stack(Metadata.Metadata)
   for part in packages {
-    let middle = Views.find_index(items = part, predicate = (c) { c == '/' }) else { continue }
+    let middle = first_position(for c in part where c == '/') else { continue }
     let package = Phrases.joined(&m, [cache, "/microsoft.windows.", part[0..middle]])
     let path = newest(&m, package, part[middle..])
     if path == "" { continue }
@@ -448,7 +448,7 @@ positional fn compare_function(
   f: Ours.Function,
   sought: Ours.Sought,
 ) -> bool {
-  let theirs = Views.find(items = s.functions.used(), predicate = (it) { it.name == sought.name }) else { return false }
+  let theirs = first(for it in s.functions.used() where it.name == sought.name) else { return false }
   let mine = f.said
   let at = Phrases.joined(
     &m,
@@ -521,7 +521,7 @@ positional fn compare_record(
   bytes: u32,
   members: [Ours.Member],
 ) -> bool {
-  let theirs = Views.find(items = s.records.used(), predicate = (it) { it.name == twin.theirs }) else { return false }
+  let theirs = first(for it in s.records.used() where it.name == twin.theirs) else { return false }
   let at = Phrases.joined(&m, [place, ": ", twin.ours, " = ", twin.theirs, " [", s.source, "]"])
   if bytes < theirs.bytes or (bytes > theirs.bytes and not twin.longer) {
     find(
@@ -537,7 +537,7 @@ positional fn compare_record(
   rest[0] = twin.members
   while rest[0] != "" bound 1024 {
     let name = Pairs.cut(Pairs.cut(rest[0], ' ', rest), '=', path)
-    let a = Views.find(items = members, predicate = (it) { it.name == name }) else {
+    let a = first(for it in members where it.name == name) else {
       find(&m, &w, .differs, at, ["pairs.txt names `", name, "`, which our struct does not have"])
       continue
     }

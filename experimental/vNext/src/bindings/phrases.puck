@@ -50,13 +50,13 @@ export positional fn hexadecimal(m: &Shell.Shell, number: u128) -> [u8] {
 
 /// The word [nth] of [line], from 0, or an empty one behind the last. A `#` ends the words.
 export positional fn words(line: [u8], nth: u32) -> [u8] {
-  let end = Views.find_index(items = line, predicate = (c) { c == '#' }) else wrap(u32(length(line)))
+  let end = first_position(for c in line where c == '#') else wrap(u32(length(line)))
   var rest = line[0..end] else ""
   var left = nth
   while length(rest) > 0 bound greatest(u32) {
-    let from = Views.find_index(items = rest, predicate = (c) { c > ' ' }) else { break }
+    let from = first_position(for c in rest where c > ' ') else { break }
     rest = rest[from..]
-    let to = Views.find_index(items = rest, predicate = (c) { c <= ' ' }) else wrap(u32(length(rest)))
+    let to = first_position(for c in rest where c <= ' ') else wrap(u32(length(rest)))
     if left == 0 { return rest[0..to] else "" }
     left -= 1
     rest = rest[to..] else ""
@@ -66,7 +66,7 @@ export positional fn words(line: [u8], nth: u32) -> [u8] {
 
 /// The first line of [text], and what comes after it in [rest].
 export positional fn line(text: [u8], rest: &[[u8]; 1]) -> [u8] {
-  let end = Views.find_index(items = text, predicate = (c) { c == '\n' }) else {
+  let end = first_position(for c in text where c == '\n') else {
     rest[0] = ""
     return text
   }
@@ -91,7 +91,7 @@ export positional fn begins(text: [u8], front: [u8]) -> bool {
 
 /// [text] without the blanks at both ends.
 export positional fn trimmed(text: [u8]) -> [u8] {
-  let from = Views.find_index(items = text, predicate = (c) { c > ' ' }) else { return "" }
+  let from = first_position(for c in text where c > ' ') else { return "" }
   var end = length(text)
   while end > from bound greatest(u32) {
     if text[end - 1] > ' ' { break }
@@ -102,8 +102,7 @@ export positional fn trimmed(text: [u8]) -> [u8] {
 
 /// Reads and advances [r] past a decimal number, or returns `none` without advancing if none begins here.
 export positional fn next_number(r: &Texts.Cursor) -> u32? {
-  let digits = Views.find_index(items = r.rest, predicate = (c) { not Texts.is_digit(c = c) })
-      else wrap(u32(length(r.rest)))
+  let digits = first_position(for c in r.rest where not Texts.is_digit(c = c)) else wrap(u32(length(r.rest)))
   let number = Texts.parse_u64(text = r.rest[0..digits] else "") else { return none }
   let _ = r.read_bytes(digits)
   return u32(min(number, greatest(u32)))

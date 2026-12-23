@@ -83,7 +83,7 @@ positional fn word(o: &Ours, node: u32, nth: u32) -> [u8] {
 positional fn quoted(o: &Ours, node: u32) -> [u8] {
   let at = o.parsed.tree.own_token_of(id = node, kind = .String, nth = 0) else { return "" }
   let whole = o.parsed.tree.tokens.value(at)
-  let end = Views.find_index(items = whole, predicate = (c) { c == 0 }) else { return whole }
+  let end = first_position(for c in whole where c == 0) else { return whole }
   return whole[0..end]
 }
 
@@ -398,9 +398,10 @@ export positional fn written(o: &Ours, piece: [u8], to: &Written) -> bool {
       let rest = flat[at + length(front)..] else ""
       let is_less = (rest[0] else 0) == '-'
       let tail = if is_less then (rest[1..] else "") else rest
-      let digits = Views.find_index(items = tail, predicate = (c) {
-        not Texts.is_digit(c = c) and (c < 'a' or c > 'z') and (c < 'A' or c > 'Z')
-      }) else 0
+      let digits = first_position(for c in tail where not Texts.is_digit(c = c)
+          and (c < 'a' or c > 'z')
+          and (c < 'A' or c > 'Z'))
+          else 0
       let text = rest[0..u64(digits) + (if is_less then 1 else 0)] else ""
       let has_back = Phrases.begins(rest[length(text)..] else "", back)
       if has_back and Models.number(text) != none {

@@ -23,7 +23,7 @@ export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
   var at: u64 = 0
   while at < length(text) bound greatest(u32) {
     let rest = text[at..]
-    let to = Views.find_index(items = rest, predicate = (c) { c == '<' }) else wrap(u32(length(rest)))
+    let to = first_position(for c in rest where c == '<') else wrap(u32(length(rest)))
     if to > 0 { m.room.push(&t.nodes, Node(text = rest[0..to] else "", end = sat(t.nodes.count + 1))) }
     at = sat(at + to)
     let tag = text[at..] else { break }
@@ -45,7 +45,7 @@ export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
     }
     let is_whole = inner[length(inner) - 1] == '/'
     let bare = if is_whole then inner[0..length(inner) - 1] else inner
-    let name_end = Views.find_index(items = bare, predicate = (c) { c <= ' ' }) else wrap(u32(length(bare)))
+    let name_end = first_position(for c in bare where c <= ' ') else wrap(u32(length(bare)))
     let number = t.nodes.count
     m.room.push(
       &t.nodes,
@@ -80,12 +80,12 @@ positional fn find(t: &Tree, node: u32, key: [u8]) -> [u8]? {
   var rest = one.text
   while true bound 256 {
     rest = Phrases.trimmed(rest)
-    let sign = Views.find_index(items = rest, predicate = (c) { c == '=' }) else { return none }
+    let sign = first_position(for c in rest where c == '=') else { return none }
     let own = Phrases.trimmed(rest[0..sign])
     rest = Phrases.trimmed(rest[sign + 1..])
     let quote = rest[0] else { return none }
     let inner = rest[1..]
-    let to = Views.find_index(items = inner, predicate = (c) { c == quote }) else { return none }
+    let to = first_position(for c in inner where c == quote) else { return none }
     if own == key { return inner[0..to] }
     rest = inner[to + 1..]
   }
