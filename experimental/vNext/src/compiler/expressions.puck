@@ -225,7 +225,6 @@ const later: [Later] = [
   Later(kind = .Fact, what = .where_clauses),
   Later(kind = .Input, what = .worlds),
   Later(kind = .Script, what = .worlds),
-  Later(kind = .Entry, what = .worlds),
   Later(kind = .Migrate, what = .worlds),
   Later(kind = .Lineage, what = .worlds),
   Later(kind = .Platform, what = .worlds)
@@ -1428,6 +1427,22 @@ positional fn maybe_equal(
     if not c.goes_on() { return Checking.Found() }
     return both_say(&c, op, Numbers.met(&c, .bits_and, own.there, same, region))
   }
+  if c.explaining {
+    var same = Checking.Found()
+    if Records.is_view(&c, of.type) and Records.is_view(&c, two.type) and Records.is_eager(&c, two) {
+      let a = stack(Alike.Side(seen = seen_in(&c, of, from, node)))
+      let b = stack(Alike.Side)
+      b = shown_by(&c, right, two, from)
+      same = Operators.held(&c, Alike.same(&c, &a, &b, node))
+    } else if two.ease != .asked {
+      let paired = Natives.pair(&c, of, two, true, node)
+      same = Operators.held(&c, Numbers.compared(&c, .equal, paired.a, paired.b, node))
+    }
+    let region = Counts.shut(&c, outer)
+    c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
+    if not c.goes_on() { return Checking.Found() }
+    return both_say(&c, op, Numbers.met(&c, .bits_and, own.there, same, region))
+  }
   c.draft.hoist(drawless(&c, Counts.shut(&c, outer), node))
   if not c.goes_on() { return Checking.Found() }
   if Records.is_view(&c, of.type) and Records.is_view(&c, two.type) and Records.is_eager(&c, two) {
@@ -1710,7 +1725,7 @@ export positional fn choice(
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
   let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
-  if a.ease != .asked and b.ease != .asked and not draws {
+  if not c.explaining and a.ease != .asked and b.ease != .asked and not draws {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     var made = Operators.put(
@@ -6425,7 +6440,7 @@ positional fn checked(
   var other = following(&c, node, nth, want, said_of(one))
   let no = Counts.shut(&c, was)
   if not c.goes_on() { return Checking.Found() }
-  if Records.is_early(&c, other) and not Counts.is_drawn(&c, no) {
+  if not c.explaining and Records.is_early(&c, other) and not Counts.is_drawn(&c, no) {
     c.draft.hoist(no)
     // The variable for the answer begins with zeros, behind what it is where a check fails.
     let count = Records.count(one)

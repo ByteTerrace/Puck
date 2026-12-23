@@ -1,4 +1,6 @@
+using System.Numerics;
 using Puck.Formats;
+using Puck.Pir;
 
 namespace Puck.Compiler;
 
@@ -35,7 +37,49 @@ sealed record Instance(string Key, string Module, Syntax Syntax, Seq<Seq<UInt128
         if (!modules.TryGetValue(Module, out var face) || face.Numbers.Count == 0) return this;
         var given = (Syntax.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []).Where(a => a.Token(TokenKind.Assign) is not null).DistinctBy(a => a.Name()).ToList();
         return this with { Numbers = face.Numbers.Select(n => n.Name == ScriptSymbol.Rate ? new UInt128[] { rate }
-            : given.FindIndex(a => a.Name() == n.Name) is >= 0 and var at ? Checker.NumberOf(given[at].Nodes[^1], n.Type, n.Name, modules, d) : null).ToArray() };
+            : given.FindIndex(a => a.Name() == n.Name) is >= 0 and var at ? NumberOf(given[at].Nodes[^1], n.Type, n.Name, modules, d) : null).ToArray() };
+    }
+
+    /// <summary>Evaluates a world-supplied module number argument using Puck's checker, or returns null after reporting an error.</summary>
+    static Seq<UInt128>? NumberOf(Syntax value, Ty type, string name, IReadOnlyDictionary<string, ModuleInterface> modules, Diagnostics diagnostics) {
+        var host = "_Number";
+        while (modules.ContainsKey(host)) host += "_";
+        var bare = type is Ty.Plain p ? p.Bare : type;
+        var used = new SortedSet<string>(StringComparer.Ordinal);
+        if (bare is Ty.Enum { Home: { Length: > 0 } home } && modules.ContainsKey(home)) used.Add(home);
+        for (var i = value.First; i < value.End; i++) {
+            var t = value.Tree.TokenAt(i);
+            if (t.Kind == TokenKind.Name && modules.ContainsKey(value.TextOf(t))) used.Add(value.TextOf(t));
+        }
+        var imports = string.Concat(used.Select(m => $"import {m}\n"));
+        var prefix = $"module {host}\n{imports}export const {name}: {bare} = ";
+        var synthetic = new Source(value.Tree.Source.Path, $"{prefix}{value.Text}\n");
+        var local = new Diagnostics();
+        using var tree = Front.Parse(synthetic, local);
+        var res = local.Any ? null : Front.Checked(tree, [.. modules.Values], said: local);
+        if (res is { Why: null, Interface.Length: > 0 } && !local.Any && ModuleInterface.Decode(res.Interface).Constant(name) is { } found) {
+            var lanes = found.Values;
+            if (type is Ty.Plain { Limits: { } within } of && Literals.Numbers(of.Type, lanes).Where(n => n < within.Low || n > within.High).Select(n => (BigInteger?)n).FirstOrDefault() is { } outside) {
+                string Said(BigInteger n) => Bounds.Spell(of.Type.Kind, n);
+                var lane = of.Domain.ExcludesZero ? Said(within.Low) : "0";
+                var replacement = of.Type.IsVector ? $"({string.Join(", ", Enumerable.Repeat(lane, of.Type.Lanes))})" : Said(outside < within.Low ? within.Low : within.High);
+                diagnostics.Add("T002", value.Tree.Source, value.Span, new($"Value `{Said(outside)}` for `{name}` is outside `{Said(within.Low)}..={Said(within.High)}`") { Help = $"Pass a value in `{Said(within.Low)}..={Said(within.High)}`." }, new Edit(value.Span, replacement, Trust: Trust.Placeholder));
+                return null;
+            }
+            return lanes;
+        }
+        Span Map(Span s) {
+            var start = s.Start >= prefix.Length && s.Start <= prefix.Length + value.Span.Length ? value.Span.Start + (s.Start - prefix.Length) : value.Span.Start;
+            var end = s.End >= prefix.Length && s.End <= prefix.Length + value.Span.Length ? value.Span.Start + (s.End - prefix.Length) : start;
+            return new(start, Math.Max(start, end));
+        }
+        diagnostics.AddRange([.. local.All.Select(one => new Diagnostic(one.Code, value.Tree.Source, Map(one.Span), one.Message with {
+            Places = [.. one.Message.Places.Select(p => (Map(p.Span), p.Label))],
+        }, [.. one.Fix.Select(e => e with { Span = Map(e.Span) })]))]);
+        if (!local.Any && res?.Why is { Length: > 0 } why) {
+            diagnostics.Add("T002", value.Tree.Source, value.Span, new($"Cannot evaluate `{value.Text}` for `{name}`: {why}"));
+        }
+        return null;
     }
 }
 
