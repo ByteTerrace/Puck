@@ -1971,13 +1971,14 @@ positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not is_whole and span.kind != .fixed64 { c.stop(.number_of_seconds, says) }
   if c.goes_on() and c.range(span).low < 1 { c.stop(.wait_of_at_least_one_tick, says) }
   let rate = Scripts.ticks_of_a_second(&c)
-  // A fraction counts in parts of a second of which there are 2^32. The nearest tick is the one that half of them more
-  // would reach, and every `wait` lasts one.
-  let half: i256 = if is_whole then 0 else 1i256 << 31
+  // A fixed-point number counts parts of a second. The nearest tick is the one that half a second's more would reach, and
+  // every `wait` lasts one.
+  let places = Kinds.fraction(of = .fixed64)
+  let half: i256 = if is_whole then 0 else 1i256 << (places - 1)
   let least = sat(c.range(span).low * c.range(rate).low)
   let most = sat(c.range(span).high * c.range(rate).high)
   let last = sat(most + half)
-  if c.goes_on() and (if is_whole then last else last >> 32) > greatest(u32) {
+  if c.goes_on() and (if is_whole then last else last >> places) > greatest(u32) {
     c.stop(.wait_that_fits_its_count, says)
   }
   if not c.goes_on() { return Checking.Found() }
@@ -1987,10 +1988,10 @@ positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
   if is_whole { return ticks }
   let more = Operators.Made(op = .add, range = Bounds.between(sat(least + half), last))
   let raised = Operators.work(&c, more, ticks, c.number(.u64, half, c.draft.here()))
-  let first = sat(least + half) >> 32
-  let down = Operators.Made(op = .shift_right, range = Bounds.between(first, last >> 32))
-  let whole = Operators.work(&c, down, raised, c.number(.u64, 32, c.draft.here()))
-  let one = Operators.Made(op = .greatest, range = Bounds.between(max(first, 1), max(last >> 32, 1)))
+  let first = sat(least + half) >> places
+  let down = Operators.Made(op = .shift_right, range = Bounds.between(first, last >> places))
+  let whole = Operators.work(&c, down, raised, c.number(.u64, places, c.draft.here()))
+  let one = Operators.Made(op = .greatest, range = Bounds.between(max(first, 1), max(last >> places, 1)))
   return Operators.work(&c, one, whole, c.number(.u64, 1, c.draft.here()))
 }
 
@@ -1998,6 +1999,10 @@ positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
 export positional fn go_on(c: &Checking.Checking) {
   if c.scripts.count == 0 or not c.goes_on() { return }
   c.dead = false
+  if Scripts.shows_left(&c) {
+    let now = Operators.convert(&c, .wrap, Scripts.clock(&c), .u32, Bounds.full(.u32))
+    Places.write(&c, Places.member(&c, Expressions.played(&c), Scripts.clock_name), now)
+  }
   for script in c.scripts.used() {
     let state = Expressions.played(&c)
     let is_due = Operators.held(&c, Scripts.is_due(&c, Places.member(&c, state, c.names.text(script.name))))
