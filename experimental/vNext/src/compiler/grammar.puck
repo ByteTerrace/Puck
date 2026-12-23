@@ -10,7 +10,7 @@ import Said
 import Views
 import Words
 
-/// The kinds of nodes, in the order of [SyntaxKind] in `bootstrap/Compiler/Front/Syntax.cs`.
+/// The kinds of nodes.
 export enum SyntaxKind {
   File Module Raw Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
   Migrate Script Function Parameters Parameter Foreign ForeignFunction Cell Entry Random Pass Vertex Fragment Draw
@@ -365,7 +365,7 @@ positional fn close(p: &Parser, from: Mark, kind: SyntaxKind) {
 
 // The node that closed [back] nodes before the last one.
 positional fn closed(p: &Parser, back: u32) -> Made {
-  return p.made.get(wrap(p.made.count - 1 - back)) else Made(.Error, 0, 0, 0)
+  return p.made.get(p.made.count - 1 - back) else Made(.Error, 0, 0, 0)
 }
 
 // ---- what can begin here
@@ -2395,7 +2395,7 @@ fn settle(made: [Made], to: &Tree, supply: &Supplies.Supply) -> bool {
   return true
 }
 
-// ---- laws & examples
+// ---- Examples
 
 example {
   // The parser finishes the nodes of (a + b) + c from the inside out.

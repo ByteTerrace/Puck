@@ -1,5 +1,5 @@
 /// Runs a module of PIR step by step, to learn what its code gives and what it does on the way (`spec/pir.md`). The
-/// compiler works out constants with it and counts what worlds do, and the laws hold machine code against it.
+/// compiler works out constants with it and counts what worlds do, and the trials hold machine code against it.
 ///
 /// [open] makes a [Run] of the tables of a module. [enter] begins a call, whose arguments the caller put into
 /// [arguments], and [go] runs it up to a [Stop]. Each value lies as bits in one list, a number for each lane, in the
@@ -153,6 +153,9 @@ export struct Run {
   splits: bool
   /// The steps that may still run.
   left: u64
+  /// When each byte of [memory] was last written, if the caller gave room for it: a store there has it say [time].
+  times: &[u64]
+  time: u64
   /// What a [Stop] speaks of, the step of the module's list that it stands at, and the values that it hands over.
   asked: u64
   step: u32
@@ -181,12 +184,12 @@ export struct Run {
 export fn open(r: &Run, from: &Memory.Source) -> bool {
   let m = &r.module
   // What another module left here lay in room that is gone.
-  r.lanes = Lists.List(items = [])
-  r.frames = Lists.List(items = [])
-  r.bindings = Lists.List(items = [])
-  r.held = Lists.List(items = [])
-  r.buffers = Lists.List(items = [])
-  r.sources = Lists.List(items = [])
+  r.lanes = Lists.List(memory = [])
+  r.frames = Lists.List(memory = [])
+  r.bindings = Lists.List(memory = [])
+  r.held = Lists.List(memory = [])
+  r.buffers = Lists.List(memory = [])
+  r.sources = Lists.List(memory = [])
   let none_open = stack(Frame)
   r.now = none_open
   r.end = 0
@@ -468,7 +471,7 @@ positional fn number_cycles(r: &Run, proved: bool, from: &Memory.Source) -> bool
   for k in 0..length(names) {
     let f = m.functions.get(k) else { return false }
     names[k] = named(&m, f.name)
-    let steps = Pir.rows(of = m.steps.items, span = f.steps) else { return false }
+    let steps = Pir.rows(of = m.steps.used(), span = f.steps) else { return false }
     for step in steps {
       if step.op != .call and step.op != .split { continue }
       let callee = r.called(r.addresses[step.symbol] else 0) else { continue }
@@ -517,7 +520,7 @@ export positional fn arguments(r: &Run, count: u32, from: &Memory.Source) -> &[u
 export positional fn stack_on(r: &Run, count: u32, from: &Memory.Source) -> &[u8]? {
   if not Growable.reserve(of = &r.buffers, least = u64(count) + 1, from = &from) { return none }
   r.top = count
-  let open = &r.buffers.items[0..count] else { return none }
+  let open = &r.buffers.memory[0..count] else { return none }
   return open
 }
 
@@ -529,7 +532,7 @@ export positional fn stacked(r: &Run) -> u32 { return r.top }
 
 /// The values that the run hands over ([Stop]).
 export positional fn handed(r: &Run) -> &[u128] {
-  return r.lanes.items[r.given.at..u64(r.given.at) + r.given.count] else r.lanes.items[0..0]
+  return r.lanes.memory[r.given.at..u64(r.given.at) + r.given.count] else r.lanes.memory[0..0]
 }
 
 /// Begins a call of the function [function] of the module with the arguments in [arguments]. It can begin while another
@@ -552,11 +555,11 @@ export positional fn answer(r: &Run, stop: Stop, from: &Memory.Source) -> Stop {
 export positional fn unwind(r: &Run, frames: u32) {
   if frames >= r.frames.count { return }
   let first = r.frames.get(frames) else { return }
-  r.frames.count = frames
+  r.frames.truncate(frames)
   r.end = first.low
   r.top = first.buffers
-  r.bindings.count = min(r.bindings.count, first.outer)
-  r.held.count = min(r.held.count, first.kept)
+  r.bindings.truncate(first.outer)
+  r.held.truncate(first.kept)
   let _ = r.goes_back()
 }
 
@@ -564,9 +567,9 @@ export positional fn unwind(r: &Run, frames: u32) {
 export positional fn bytes(r: &Run, at: u64, count: u64) -> &[u8]? {
   if at >= functions_at { return none }
   if at >= cells_at { return part(r.cells, at - cells_at, count) }
-  if at >= tables_at { return part(r.module.data.items, at - tables_at, count) }
+  if at >= tables_at { return part(r.module.data.used(), at - tables_at, count) }
   if at >= buffers_at {
-    let own = &r.buffers.items[0..r.top] else { return none }
+    let own = &r.buffers.memory[0..r.top] else { return none }
     return part(own, at - buffers_at, count)
   }
   return part(r.memory, wrap(at - r.base), count)
@@ -596,7 +599,7 @@ positional fn first(r: &Run) -> u32 { return (r.module.functions.get(r.now.funct
 
 // The lanes of the current call, and those behind them.
 positional fn own(r: &Run) -> &[u128] {
-  return r.lanes.items[r.now.low..length(r.lanes.items)] else r.lanes.items[0..0]
+  return r.lanes.memory[r.now.low..length(r.lanes.memory)] else r.lanes.memory[0..0]
 }
 
 positional fn known(r: &Run, step: Pir.Step, nth: u32, to: &Evaluator.Known) {
@@ -616,7 +619,7 @@ positional fn copy(lanes: &[u128], sources: [u32], from: Pir.Span, to: u32) {
 positional fn hand(r: &Run, but: u32) {
   let row = &r.rows[r.now.at] else { return }
   let from = Pir.Span(at = wrap(row.sources.at + but), count = sat(row.sources.count - but))
-  copy(r.own(), r.sources.items, from, wrap(r.end - r.now.low))
+  copy(r.own(), r.sources.used(), from, wrap(r.end - r.now.low))
   r.given = Pir.Span(at = r.end, count = from.count)
 }
 
@@ -640,7 +643,7 @@ positional fn saw(r: &Run, at: u32, part: u64) {
 // is asked of [short] itself, which has no answer for others.
 positional fn runs(r: &Run) -> Stop {
   let rows = r.rows
-  let sources = r.sources.items
+  let sources = r.sources.used()
   let lanes = r.own()
   let spare = sat(r.end - r.now.low)
   var at = r.now.at
@@ -807,7 +810,7 @@ positional fn reaches(r: &Run, step: Pir.Step) -> Stop {
     lanes[row.to] = at else { return .unknown }
   } else if op == .disjoint {
     let other = lanes[row.c] else 0
-    let last = r.sources.items[u64(row.sources.at) + 3] else { return .unknown }
+    let last = r.sources.used()[u64(row.sources.at) + 3] else { return .unknown }
     let other_count = lanes[last] else 0
     let is_apart = wrap(x + y) <= other or wrap(other + other_count) <= x
     lanes[row.to] = if is_apart then 1 else 0 else { return .unknown }
@@ -847,6 +850,11 @@ positional fn reads(r: &Run, at: u64, row: &Row, to: &[u128]) -> bool {
 positional fn writes(r: &Run, at: u64, row: &Row, lanes: [u128]) -> bool {
   let each = row.each
   let to = r.bytes(at, length(lanes) * each) else { return false }
+  if length(r.times) != 0 {
+    if let some = &r.times[wrap(at - r.base)..][0..length(lanes) * each] {
+      for k in 0..length(some) { some[k] = r.time }
+    }
+  }
   for k in 0..length(lanes) {
     let part = &to[k * each..] else { return false }
     let bits = lanes[k]
@@ -886,7 +894,7 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
   }
   if op != .split { return .unknown }
   if r.splits { return .asks_split }
-  let to = &r.lanes.items[r.end..u64(r.end) + 4] else { return .full }
+  let to = &r.lanes.memory[r.end..u64(r.end) + 4] else { return .full }
   let count = to[1]
   if count == 0 {
     r.given.count = 1
@@ -908,7 +916,7 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
 // Which of [Run.bindings] stands for the function [symbol] in the current call, or [Pir.nowhere].
 positional fn handed_over(r: &Run, symbol: u32) -> u32 {
   for k in 0..r.now.bindings.count {
-    let at = wrap(r.now.bindings.at + k)
+    let at: u32 = wrap(r.now.bindings.at + k)
     if (r.bindings.get(at) else Binding()).opening == symbol { return at }
   }
   return Pir.nowhere
@@ -920,7 +928,7 @@ positional fn calls_handed(r: &Run, handed: u32, from: &Memory.Source) -> Stop {
   let own = r.given.count
   let more = u32(wrap(it.changes + it.reads))
   if not Growable.reserve(of = &r.lanes, least = u64(r.end) + own + more, from = &from) { return .full }
-  for k in 0..more { r.lanes.items[u64(r.end) + own + k] = r.held.get(wrap(it.held + k)) else 0 else { return .full } }
+  for k in 0..more { r.lanes.memory[u64(r.end) + own + k] = r.held.get(it.held + k) else 0 else { return .full } }
   r.given.count = wrap(own + more)
   let function = r.function_at(r.addresses[it.target] else 0) else { return .asks_pointer }
   let is_watched = r.watched[function] else false
@@ -950,7 +958,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
   r.given.count = sat(r.given.count - wrap(changes + reads))
   let behind = u64(r.given.at) + r.given.count
   for k in 0..wrap(changes + reads) {
-    if not Growable.push(to = &r.held, item = r.lanes.items[behind + k] else 0, from = &from) { return .full }
+    if not Growable.push(to = &r.held, item = r.lanes.memory[behind + k] else 0, from = &from) { return .full }
   }
   let function = r.function_at(r.addresses[step.symbol] else 0) else { return .asks_pointer }
   let callee = r.module.functions.get(function) else { return .unknown }
@@ -963,7 +971,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
   if around == 0 and all(for one in steps { one.op == .constant or one.op == .leave }) {
     var copies = true
     for k in 0..step.extra.count {
-      let opening = r.module.openings.get(wrap(callee.takes.at + k)) else { return .unknown }
+      let opening = r.module.openings.get(callee.takes.at + k) else { return .unknown }
       let filler = fillers[wrap(step.extra.at + k)] else { return .unknown }
       let shape = r.module.shapes.get(filler.shape) else Pir.Shape()
       if not opening.is_type
@@ -977,7 +985,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
     if copies { return r.begin(function, &from) }
   }
   for k in 0..step.extra.count {
-    let opening = r.module.openings.get(wrap(callee.takes.at + k)) else { return .unknown }
+    let opening = r.module.openings.get(callee.takes.at + k) else { return .unknown }
     let filler = fillers[wrap(step.extra.at + k)] else { return .unknown }
     // The lanes of a type that is left open are not known in the code.
     if opening.is_type or filler.symbol == 0 { return .unknown }
@@ -996,7 +1004,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
   r.now.kept = kept
   r.now.held = kept
   r.now.changes = changes
-  if let last = &r.frames.items[sat(r.frames.count - 1)] {
+  if let last = &r.frames.used()[r.frames.count - 1] {
     last.outer = outer
     last.kept = kept
   }
@@ -1032,7 +1040,7 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
   if length(r.calls) != 0 { r.calls[function] = wrap(calls + 1) else { return .unknown } }
   let depth = r.frames.count
   var caller = r.now
-  if let last = &r.frames.items[wrap(depth - 1)] {
+  if let last = &r.frames.used()[depth - 1] {
     caller.calls = last.calls
     last = caller
   }
@@ -1074,7 +1082,7 @@ positional fn deepens(r: &Run, f: Pir.Function, size: Size, caller: Frame, new: 
   if size.proved != 0 {
     new.proved = if same and outer.proved == size.proved and not f.counted then wrap(caller.proved + 1) else 1
   }
-  let entry = &r.frames.items[new.entry] else { return .full }
+  let entry = &r.frames.used()[new.entry] else { return .full }
   wrap(entry.calls += 1)
   if f.depth == 0 { return .none }
   r.asked = f.depth
@@ -1091,8 +1099,8 @@ positional fn returns(r: &Run, from: &Memory.Source) -> Stop {
     let values = if own.is_handed then sat(r.given.count - own.changes) else r.given.count
     let end = u64(r.given.at) + values + own.changes
     if not Growable.reserve(of = &r.lanes, least = end, from = &from) { return .full }
-    let changed = &r.lanes.items[u64(r.given.at) + values..length(r.lanes.items)] else { return .unknown }
-    let held = &r.held.items[own.held..u64(own.held) + own.changes] else { return .unknown }
+    let changed = &r.lanes.memory[u64(r.given.at) + values..length(r.lanes.memory)] else { return .unknown }
+    let held = &r.held.used()[own.held..u64(own.held) + own.changes] else { return .unknown }
     for k in 0..length(held) {
       if own.is_handed {
         held[k] = changed[k] else { return .unknown }
@@ -1102,8 +1110,8 @@ positional fn returns(r: &Run, from: &Memory.Source) -> Stop {
     }
     r.given.count = if own.is_handed then values else wrap(values + own.changes)
   }
-  r.bindings.count = min(r.bindings.count, own.outer)
-  r.held.count = min(r.held.count, own.kept)
+  r.bindings.truncate(own.outer)
+  r.held.truncate(own.kept)
   let _ = r.frames.pop()
   let is_right = r.goes_back()
   if own.is_outer { return .done }
@@ -1115,7 +1123,7 @@ positional fn returns(r: &Run, from: &Memory.Source) -> Stop {
 
 // Goes on with the last of the open calls, if there is one.
 positional fn goes_back(r: &Run) -> bool {
-  r.now = r.frames.get(sat(r.frames.count - 1)) else { return false }
+  r.now = r.frames.get(r.frames.count - 1) else { return false }
   return r.shows()
 }
 

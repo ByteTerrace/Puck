@@ -3,6 +3,7 @@ module TellNames
 import Checking
 import Grammar
 import Kinds
+import Lists
 import Pir
 import Records
 import Said
@@ -124,8 +125,7 @@ export positional fn copied_from(c: &Checking.Checking, node: u32) -> u32 {
 
 positional fn field_type(c: &Checking.Checking, name: [u8]) -> u32 {
   if c.state == 0 { return 0 }
-  for one in c.members(c.state) { if c.text(one.name) == name { return one.type } }
-  return 0
+  return first(for one in c.members(c.state) where c.text(one.name) == name { one.type }) else 0
 }
 
 positional fn over_type(c: &Checking.Checking, over: u32) -> u32 {
@@ -681,6 +681,8 @@ const common_builtins: [[u8]] = [
   "count",
   "any",
   "all",
+  "first",
+  "first_position",
   "length",
   "isqrt",
   "round",
@@ -1104,6 +1106,35 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
   return Checking.Found()
 }
 
+/// Whether [name] is what others call `first_position`.
+export positional fn is_position(name: [u8]) -> bool {
+  return name == "find_index" or name == "first_index" or name == "index_of" or name == "position"
+}
+
+/// Tells `N001` for the call [node] over a loop of such a name, which [callee] is.
+export positional fn unknown_position(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  return if fault_here(&c, node) then no_position(&c, node, callee) else Checking.Found()
+}
+
+positional fn no_position(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  let whole = Telling.span(&c.tree, node)
+  let at = Telling.span(&c.tree, callee)
+  c.told.book.tell(
+    .N001,
+    at.start,
+    at.end,
+    "Cannot find function `{a}`\nhelp: `first_position(for it in items where it == one)` gives the place of the first match, or `none`.",
+    text_of(&c, callee),
+    "",
+  )
+  if c.is_query(node) {
+    c.told.book.more(at.start, at.end, "\nsuggestion: first_position")
+  } else {
+    c.told.book.more(whole.start, whole.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
 /// Tells `N001` when calling an unknown function or `State()` / `random(...)`.
 export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
@@ -1161,6 +1192,7 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
     c.told.book.more(call_span.start, call_span.end, "\nhelp: Leave out the parentheses.\nplaceholder: {a}")
     return Checking.Found()
   }
+  if is_position(name) { return no_position(&c, node, callee) }
   let near = near_callable(&c, name)
   if near != "" {
     c.told.book.tell(
@@ -1362,6 +1394,7 @@ export positional fn not_module_function(c: &Checking.Checking, node: u32, calle
     let mod_name = text_of(&c, c.part(callee, 0))
     if missing_import(&c, mod_name) { return Checking.Found() }
     let fn_name = Records.selected(&c, callee)
+    if is_position(fn_name) { return no_position(&c, node, callee) }
     c.told.book.tell(
       .N010,
       at.start,
@@ -1628,13 +1661,13 @@ example {
   let c = stack(Checking.Checking)
   let types = stack([Types.Table; 1])
   c.types = types
-  types[0].runs.items = stack(["", "flash'script", "flash'scripts", "script"])
-  types[0].rows.items = stack([
-    Types.Row(is = Types.Type()),
-    Types.Row(is = Types.Type(form = .record, name = 1)),
-    Types.Row(is = Types.Type(form = .record, name = 2)),
-    Types.Row(is = Types.Type(form = .record, name = 3))
-  ])
+  types[0].runs = Lists.List(memory = stack(["", "flash'script", "flash'scripts", "script"]), count = 4)
+  types[0].rows = Lists.List(memory = stack([
+      Types.Row(is = Types.Type()),
+      Types.Row(is = Types.Type(form = .record, name = 1)),
+      Types.Row(is = Types.Type(form = .record, name = 2)),
+      Types.Row(is = Types.Type(form = .record, name = 3))
+    ]), count = 4)
   is_script_struct_name(&c, 1)
   not is_script_struct_name(&c, 2) and not is_script_struct_name(&c, 3)
 }
@@ -2196,7 +2229,7 @@ export positional fn missing_owner_field(c: &Checking.Checking, owner_id: u32, n
   let mtok = select_member_token(&c, node)
   let whole = Telling.span(&c.tree, node)
   let name = Records.selected(&c, node)
-  let inp = c.inputs.get(sat(owner_id - 1)) else Checking.Input()
+  let inp = c.inputs.get(owner_id - 1) else Checking.Input()
   let mod_name = c.text(c.row(inp.type).is.name)
   let state_key = join_dot(&c, mod_name, "State")
   let what = c.meaning(c.name(state_key))

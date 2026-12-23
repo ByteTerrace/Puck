@@ -166,7 +166,7 @@ const refusals: [Refusal] = [
     "requires argument count `{x}`, one common `float32` scalar or vector type and a result of that type"
   ),
   (.convert, .raw, "n", "cannot convert `{a}` to `{r}`. See `spec/pir.md` §3 for supported conversions."),
-  (.prove, .prove, "a", "needs matching integer or fixed-point input and result types, found `{a}` and `{r}`"),
+  (.prove, .prove, "ar", "needs matching integer or fixed-point input and result types, found `{a}` and `{r}`"),
   (
     .vector,
     .vector,
@@ -378,8 +378,7 @@ positional fn tell(c: &Check, text: [u8]) {
 // ---- what is known of a step
 
 positional fn sort_of(op: Pir.Op) -> Sort {
-  for k in 0..length(sorts) { if u8(op) <= u8(sorts[k].last) { return sorts[k] } }
-  return sorts[0]
+  return first(for it in sorts where u8(op) <= u8(it.last)) else sorts[0]
 }
 
 positional fn place(c: &Check, symbol: u32) -> Place { return c.places[symbol] else Place() }
@@ -534,11 +533,11 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
   if op == .vector { return step.operands.count == c.result().lanes }
   let named = c.place(step.symbol)
   if op == .lookup {
-    let table = c.module.tables.get(wrap(named.table - 1)) else { return false }
+    let table = c.module.tables.get(named.table - 1) else { return false }
     return table.type == c.result()
   }
   if op == .address {
-    let function = c.module.functions.get(wrap(named.function - 1)) else { return named.table != 0 or named.cell }
+    let function = c.module.functions.get(named.function - 1) else { return named.table != 0 or named.cell }
     return function.stage == .none and function.effect != .gpu
   }
   return op != .call_pointer or step.convention != .puck or not c.has(.variadic)
@@ -585,6 +584,7 @@ positional fn check_types(c: &Check) {
       }
     }
   }
+  if c.told.used == 0 { c.tell("PIR04 {F} `{i}` cannot give `{r}` for these operands") }
 }
 
 // ---- numbers that are proved
@@ -659,7 +659,7 @@ positional fn check_numbers(c: &Check) {
     )
   }
   if op == .lookup {
-    let table = c.module.tables.get(wrap(c.place(c.step.symbol).table - 1)) else Pir.Table()
+    let table = c.module.tables.get(c.place(c.step.symbol).table - 1) else Pir.Table()
     c.name = c.step.symbol
     c.x = i256(table.count) - 1
     c.must(
@@ -698,7 +698,7 @@ positional fn want_parts(c: &Check, number: u32) depth 64 bound 1048576 {
   if shape.type.kind != .none { c.supply.push(&c.want, shape.type) }
   let parts = shape.parts
   for k in 0..parts.count {
-    want_parts(&c, c.module.parts.get(wrap(parts.at + k)) else 0) else { return }
+    want_parts(&c, c.module.parts.get(parts.at + k) else 0) else { return }
   }
 }
 
@@ -725,12 +725,12 @@ positional fn want_given(c: &Check, type: Pir.Type) {
 
 // Adds the types of the module that [span] says to [to] as they are.
 positional fn add_types(c: &Check, to: &Lists.List(Pir.Type), span: Pir.Span) {
-  for k in 0..span.count { c.supply.push(&to, c.module.types.get(wrap(span.at + k)) else Pir.Type()) }
+  for k in 0..span.count { c.supply.push(&to, c.module.types.get(span.at + k) else Pir.Type()) }
 }
 
 // Wants the types of the module that [span] says, as the call has them.
 positional fn want_types(c: &Check, span: Pir.Span) {
-  for k in 0..span.count { c.want_given(c.module.types.get(wrap(span.at + k)) else Pir.Type()) }
+  for k in 0..span.count { c.want_given(c.module.types.get(span.at + k) else Pir.Type()) }
 }
 
 positional fn want_params(c: &Check, of: Pir.Function) {
@@ -739,7 +739,7 @@ positional fn want_params(c: &Check, of: Pir.Function) {
 }
 
 positional fn want_outcomes(c: &Check, of: Pir.Function) {
-  for k in 0..of.gives.count { c.want_given((c.module.outcomes.get(wrap(of.gives.at + k)) else Pir.Outcome()).type) }
+  for k in 0..of.gives.count { c.want_given((c.module.outcomes.get(of.gives.at + k) else Pir.Outcome()).type) }
 }
 
 positional fn is_same(c: &Check) -> bool { return c.have.used() == c.want.used() }
@@ -810,7 +810,7 @@ positional fn check_call(c: &Check) {
     return
   }
   c.must(place.function != 0, "PIR09 Function @{f}: callee @{s} is not defined in this module.")
-  let g = c.module.functions.get(wrap(place.function - 1)) else Pir.Function()
+  let g = c.module.functions.get(place.function - 1) else Pir.Function()
   c.what = PirText.effect_name(g.effect)
   c.must(g.stage == .none, "PIR09 Function @{f}: cannot call shader stage entry @{s} directly.")
   c.must(
@@ -827,7 +827,7 @@ positional fn check_call(c: &Check) {
   c.must(c.x == c.y, "PIR09 Function @{f}: call gives @{s} {x} of the {y} things that it leaves open.")
   for k in 0..min(step.extra.count, g.takes.count) {
     let filler = c.body.fillers[u64(step.extra.at) + k] else Pir.Filler()
-    let opening = c.module.openings.get(wrap(g.takes.at + k)) else Pir.Opening()
+    let opening = c.module.openings.get(g.takes.at + k) else Pir.Opening()
     c.second = g.name
     c.name = opening.name
     c.must(opening.is_type == (filler.shape != 0), "PIR04 Function @{f}: what fills @{s} of @{z} is of another kind.")
@@ -863,7 +863,7 @@ positional fn check_filler(c: &Check, g: Pir.Function, asks: Pir.Opening, symbol
   }
   c.name = g.name
   c.must(place.function != 0, "PIR09 Function @{f}: @{z}, given to @{s}, is not defined in this module.")
-  let block = c.module.functions.get(wrap(place.function - 1)) else Pir.Function()
+  let block = c.module.functions.get(place.function - 1) else Pir.Function()
   let open = c.open_types(block)
   c.x = open
   c.y = c.types
@@ -880,7 +880,7 @@ positional fn check_filler(c: &Check, g: Pir.Function, asks: Pir.Opening, symbol
   let takes_well = c.is_same()
   c.forget()
   for k in 0..block.gives.count {
-    c.supply.push(&c.have, (c.module.outcomes.get(wrap(block.gives.at + k)) else Pir.Outcome()).type)
+    c.supply.push(&c.have, (c.module.outcomes.get(block.gives.at + k) else Pir.Outcome()).type)
   }
   c.want_types(asks.gives)
   c.want_operands(changed, behind)
@@ -899,7 +899,7 @@ positional fn check_split(c: &Check) {
   )
   let place = c.place(c.step.symbol)
   c.must(place.function != 0, "PIR09 Function @{f}: `split` body @{s} is not defined in this module.")
-  let steps = c.module.functions.get(wrap(place.function - 1)) else Pir.Function()
+  let steps = c.module.functions.get(place.function - 1) else Pir.Function()
   c.what = PirText.effect_name(steps.effect)
   c.must(
     steps.stage == .none and steps.inbound == .puck and allows(c.effect, steps.effect),
@@ -961,10 +961,9 @@ positional fn check_effect(c: &Check) {
 
 // The member of push block [block] that has the name [name], or `none`.
 positional fn member(c: &Check, block: u32, name: [u8]) -> Pir.Member? {
-  let push = c.module.pushes.get(wrap(c.place(block).push - 1)) else { return none }
+  let push = c.module.pushes.get(c.place(block).push - 1) else { return none }
   let members = Pir.rows(of = c.module.members.used(), span = push.members) else []
-  for member in members { if Pir.text(of = &c.module, symbol = member.name) == name { return member } }
-  return none
+  return first(for member in members where Pir.text(of = &c.module, symbol = member.name) == name)
 }
 
 positional fn check_push(c: &Check) {
@@ -1035,7 +1034,7 @@ positional fn check_shape(c: &Check, number: u32) depth 64 bound 1048576 {
   c.must(shape.type.kind != .open or shape.type.open < c.types, "PIR04 {F} the shape `{t}` is not open here.")
   if shape.each != 0 { check_shape(&c, shape.each) else { return } }
   for k in 0..shape.parts.count {
-    check_shape(&c, c.module.parts.get(wrap(shape.parts.at + k)) else 0) else { return }
+    check_shape(&c, c.module.parts.get(shape.parts.at + k) else 0) else { return }
   }
 }
 
@@ -1075,7 +1074,7 @@ positional fn check_end(c: &Check) {
   for k in 0..count { c.have_value(c.read(k)) }
   if ending.op == .leave {
     for k in 0..c.function.gives.count {
-      c.supply.push(&c.want, (c.module.outcomes.get(wrap(c.function.gives.at + k)) else Pir.Outcome()).type)
+      c.supply.push(&c.want, (c.module.outcomes.get(c.function.gives.at + k) else Pir.Outcome()).type)
     }
     c.match_lists("the function's results")
   } else if ending.op == .yield {

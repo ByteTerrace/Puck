@@ -439,7 +439,7 @@ positional fn by_turns(c: &Edited.Code, m: &Made, bits: u32, mask: u32, up: bool
   let loop_at = c.append(repeat, [zero.value, mask, zero.value], [result, second, third], m.region)
   let body = c.region(loop_at)
   c.set_params(body, [sum.value, left.value, rank.value])
-  if let step = &c.steps.items[loop_at] { step.region = body }
+  if let step = &c.steps.used()[loop_at] { step.region = body }
   m.region = body
   let low = both(&c, &m, .bits_and, left, both(&c, &m, .subtract, zero, left))
   // A shift is always by less than the width, which is known only from the number of turns.

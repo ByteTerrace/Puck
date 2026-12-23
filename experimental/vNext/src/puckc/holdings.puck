@@ -1,0 +1,291 @@
+/// Says what a world holds: each value of its state by the names that lead to it, from a save (`spec/input.md` §4).
+raw module Holdings
+import Blueprints
+import Edited
+import Fingerprints
+import Identities
+import Layouts
+import Lists
+import Pens
+import Reader
+import Sessions
+import Sha256
+import Shell
+import Texts
+import Views
+import Xxh128
+
+/// The bytes of a fingerprint of a state.
+export const fingerprint_bytes: u64 = Xxh128.digest_bytes
+
+// How many lines of one array or population the terminal shows.
+const most_lines: u32 = 16
+const nothing: u32 = greatest(u32)
+
+/// The text of what is said, for a file, and on the terminal, where it is said too if asked, no more than some lines of
+/// each array.
+export struct Told { room: Edited.Room text: Lists.List(u8) }
+
+/// The arena in the snapshot [bytes] of a checkpoint, behind its head.
+export positional fn arena_of(bytes: [u8]) -> [u8] { return bytes[Identities.snapshot_head_bytes..] else "" }
+
+/// Says what the arena [arena] of a world with the plan [plan] holds, a line for each value: all in [to], and on the
+/// terminal the beginning of each array if [shows]. Returns whether something was left out there.
+export positional fn say(
+  m: &Shell.Shell,
+  plan: &Blueprints.Plan,
+  layouts: [Sessions.Layout],
+  arena: [u8],
+  to: &Lists.List(u8),
+  shows: bool,
+) -> bool {
+  let blocks = plan.blocks
+  var hides = false
+  for one in blocks {
+    if one.key == "" { continue }
+    let at = first_position(for it in layouts where it.name == one.layout) else { continue }
+    let text = (layouts[at]).text
+    let block = arena[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
+    if say_block(&m, one.key, text, block, &to, shows) { hides = true }
+  }
+  return hides
+}
+
+positional fn say_block(
+  m: &Shell.Shell,
+  name: [u8],
+  text: [u8],
+  block: [u8],
+  to: &Lists.List(u8),
+  shows: bool,
+) -> bool {
+  let v = stack(Layouts.Layout)
+  let types: &[Layouts.Type] = m.room.zeros(length(text) / 4)
+  if v.open(types = &types, text = text) != .none { return false }
+  let w = stack(Layouts.Walk)
+  w.begin(types = v.types, text = text, block = block)
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 4096])
+  var lines: u32 = 0
+  var last: [u8] = ""
+  var left_out: u32 = 0
+  var hides = false
+  while w.advance() bound nothing {
+    line.used = 0
+    line.write(name)
+    let is_many = write_way(&w, &line)
+    line.write(" = ")
+    if not write_value(&w, &line) { continue }
+    line.write("\n")
+    let all = line.written() else "\n"
+    m.room.push_all(&to, all)
+    if not shows { continue }
+    let key = w.levels[0].key
+    if key != last {
+      say_rest(last, left_out)
+      last = key
+      lines = 0
+      left_out = 0
+    }
+    sat(lines += 1)
+    if is_many and lines > most_lines {
+      sat(left_out += 1)
+      hides = true
+    } else {
+      Shell.say(all)
+    }
+  }
+  say_rest(last, left_out)
+  return hides
+}
+
+positional fn say_rest(key: [u8], count: u32) {
+  if count == 0 { return }
+  Shell.say("  and ")
+  Shell.say_number(count)
+  Shell.say(" more lines of ")
+  Shell.say(key)
+  Shell.say(" are in state.txt\n")
+}
+
+// Writes the names that lead to the value under [w]. Returns whether it lies in an array or a population.
+positional fn write_way(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
+  let types = w.types
+  var is_many = false
+  let is_own = is_entered(&w)
+  for k in 0..sat(w.depth + 1) {
+    if is_own and k == w.depth { break }
+    let level = w.levels[k] else { break }
+    let whole = types[level.type] else { break }
+    if whole.kind == .record {
+      line.write(".")
+      line.write(level.key)
+    } else if whole.kind == .array or whole.kind == .pool {
+      line.write("[")
+      line.write_u64(sat(sat(whole.count - level.left) - 1))
+      line.write("]")
+      is_many = true
+    } else if whole.kind == .named {
+      let one = variant(&w, whole, number_in(&w, level.at, 1))
+      if one.form != optional_form {
+        line.write(".")
+        line.write(one.name)
+      }
+    }
+  }
+  return is_many
+}
+
+// Whether the walk has gone into what it gave out last.
+positional fn is_entered(w: &Layouts.Walk) -> bool {
+  let one = w.types[w.type] else { return false }
+  return one.held != 0 or one.kind == .pool
+}
+
+const optional_form: u32 = 3
+const flag_form: u32 = 1
+
+struct Variant { name: [u8] form: u32 }
+
+// The value [number] of the enum [of].
+positional fn variant(w: &Layouts.Walk, of: Layouts.Type, number: u64) -> Variant {
+  let r = stack(Reader.Cursor)
+  r.open(w.text[of.from..] else "")
+  let _ = r.word()
+  let form = r.word()
+  for list in 0..2 {
+    for _ in 0..r.entries() {
+      let name = r.string()
+      if r.long() == number and form != flag_form { return Variant(name = name, form = form) }
+      for _ in 0..r.half() { r.skip_string() }
+      if form < 2 or list != 0 { continue }
+      let type = r.word()
+      if type != nothing {
+        r.skip(size(u32))
+        r.skip(r.word())
+      }
+      for _ in 0..r.half() { r.skip_string() }
+    }
+  }
+  return Variant(name = "", form = form)
+}
+
+// The [bytes] bytes at [at], lowest first, of which at most 8 count.
+positional fn number_in(w: &Layouts.Walk, at: u32, bytes: u32) -> u64 {
+  let whole = stack([u8; 8])
+  for k in 0..min(bytes, 8) { whole[k] = w.block[sat(at + k)] else 0 }
+  return load(u64, whole)
+}
+
+positional fn write_value(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
+  let types = w.types
+  let of = types[w.type] else { return false }
+  match of.kind {
+    named {
+      let bytes = if of.held != 0 then 1 else of.bytes
+      let number = number_in(&w, w.at, bytes)
+      let one = variant(&w, of, number)
+      if one.form == optional_form {
+        if number != 0 { return false }
+        line.write("none")
+      } else if one.name == "" {
+        line.write_u64(number)
+      } else {
+        line.write(one.name)
+      }
+    }
+    pool {
+      var count: u32 = 0
+      for k in 0..of.count {
+        let part = w.block[sat(w.at + k / 8)] else 0
+        if (part >> (k & 7)) & 1 != 0 { sat(count += 1) }
+      }
+      line.write_u64(count)
+      line.write(if count == 1 then " place is taken" else " places are taken")
+    }
+    handle {
+      let generation = number_in(&w, sat(w.at + 4), 4)
+      if generation == 0 {
+        line.write("nobody")
+        return true
+      }
+      let r = stack(Reader.Cursor)
+      r.open(w.text[of.from..] else "")
+      line.write(r.string())
+      line.write("[")
+      line.write_u64(number_in(&w, w.at, 4))
+      line.write("], generation ")
+      line.write_u64(generation)
+    }
+    vector {
+      let lane = types[of.of] else { return false }
+      line.write("(")
+      for k in 0..of.count {
+        if k > 0 { line.write(", ") }
+        write_number(&w, &line, lane, sat(w.at + sat(k * lane.bytes)))
+      }
+      line.write(")")
+    }
+    truth, n8, s8, n16, s16, n32, s32, n64, s64, n128, s128, unit64, n256, s256, fixed64, fixed32, snorm16 {
+      write_number(&w, &line, of, w.at)
+    }
+    none, float16, float32, array, record { return false }
+  }
+  return true
+}
+
+positional fn write_number(w: &Layouts.Walk, line: &Texts.Writer, of: Layouts.Type, at: u32) {
+  let low = number_in(&w, at, of.bytes)
+  match of.kind {
+    truth { line.write(if low != 0 then "true" else "false") }
+    fixed64 { line.write_fixed64(value = fixed64_of(low)) }
+    fixed32 { line.write_fixed64(value = fixed64_of(wrap(u64(i64(i32_of(low))) << 16))) }
+    s8, s16, s32, s64, snorm16 {
+      let shift: u32 in 0..=56 = clamp(64 - 8 * i64(of.bytes))
+      let signed: i64 = i64_of(low << shift) >> shift
+      if signed < 0 { line.write("-") }
+      line.write_u64(if signed < 0 then wrap(~u64_of(signed) + 1) else u64_of(signed))
+    }
+    none, n8, n16, n32, n64, n128, s128, unit64, n256, s256, float16, float32, vector, array, record, pool, handle, named {
+      var is_large = false
+      for k in 8..max(of.bytes, 8) { if (w.block[sat(at + k)] else 0) != 0 { is_large = true } }
+      if not is_large {
+        line.write_u64(low)
+        return
+      }
+      line.write("0x")
+      let bytes = stack([u8; 32])
+      let count = min(of.bytes, 32)
+      for k in 0..count { bytes[k] = w.block[sat(sat(at + count) - 1 - k)] else 0 }
+      line.write_hex(bytes[0..count])
+    }
+  }
+}
+
+positional fn i64_of(bits: u64) -> i64 { return wrap(bits) }
+positional fn u64_of(bits: i64) -> u64 { return wrap(bits) }
+positional fn i32_of(bits: u64) -> i32 { return wrap(bits) }
+
+positional fn fixed64_of(bits: u64) -> fixed64 {
+  return from_raw(i64_of(bits))
+}
+
+/// The digest of the simulation of the plan with the text [plan], as a node takes it (`spec/plan.md` §3).
+export positional fn computes(plan: [u8], to: &[u8; 32]) {
+  let sizes = plan[8..20] else { return }
+  let end = 32 + u64(load(u32, sizes[8..12]))
+  let h = stack(Sha256.Hasher)
+  h.update("puck.simplan.v1\0")
+  h.update(sizes[0..8])
+  h.update(plan[32..end] else "")
+  h.finish(to)
+}
+
+/// The fingerprint of [arena] in the world [id] at [tick], with the digest [simulation] of what computes it.
+export positional fn fingerprint(m: &Shell.Shell, id: [u8; 32], tick: u64, simulation: [u8; 32], arena: [u8]) -> [u8] {
+  let made: &[u8] = m.room.zeros(fingerprint_bytes)
+  if let out = &made[0..fingerprint_bytes] {
+    Fingerprints.of_state(world = id, t = tick, simulation = simulation, arena = arena, out = out)
+  }
+  return made
+}

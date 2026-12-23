@@ -1,6 +1,6 @@
 # ABI
 
-Windows and Linux share the [Puck ABI](../bootstrap/Formats/Abi.cs) for each instruction set.
+Windows and Linux share the [Puck ABI](../src/compiler/conventions.puck) for each instruction set.
 
 ## 1. The Puck ABI
 
@@ -23,7 +23,7 @@ Report the first missing baseline feature and exit 1.
 | Wide integers | Pass and return 128 and 256 bits as two and four `u64` words respectively, low word first. |
 | [Views](lang.md#11-views) | Pass and return an address followed by the length. Fixed-length views use only the address. |
 | Optional results | A view length of 2^64 − 1 means `none`. Other results append a `bool` presence flag after the last integer word. `float32?` cannot cross modules. |
-| Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
+| Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry. These slots and those of the results are the callee's to write until it returns. |
 | Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |
@@ -67,7 +67,7 @@ MigrateEnv, 8-aligned
 28        u32 0
 ```
 
-The stub’s [boot record](../bootstrap/Formats/Boot.cs) stays read-only until `run` returns.
+The stub’s [boot record](../src/std/contracts/boots.puck) stays read-only until `run` returns.
 [Boots](../src/std/contracts/boots.puck) requires nonempty families and nonzero starting
 and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5.
 
@@ -128,9 +128,9 @@ optional presence flag last. Foreign signatures start with the convention
 and one space. Variadic lists end in `...` (`sysv fn(ptr,...)->i32`).
 
 For Puck alone, append ` = <arguments> ; <results> ; <preserved registers>`
-using [§1 locations](vectors/abi/locate.txt) separated by single spaces,
+using [§1 locations](#1-the-puck-abi) separated by single spaces,
 `-` for an empty list. Hash the resulting text as
-[`SHA-256(tag("puck.sig.v2") ‖ ASCII text)`](vectors/abi/signatures.txt).
+`SHA-256(tag("puck.sig.v2") ‖ ASCII text)`.
 A mismatch [prevents linking](image.md#6-what-the-stub-refuses) (`PKM23`).
 
 ## 5. The HostTable, v1
@@ -149,7 +149,7 @@ off        field
 56 + 8i    ptr  entry i
 ```
 
-Hash the [entries](../bootstrap/Formats/Abi.cs) below as ASCII including
+Hash the entries below as ASCII including
 the final LF. The [checker](../src/compiler/checker/hosts.puck) and
 [stub](../src/stub/host.puck) use this order. Before calling even `log`,
 compare the digest to `host_interface_hash`. Return 5 on mismatch (`ABI01`).

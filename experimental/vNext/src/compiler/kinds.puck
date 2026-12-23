@@ -1,5 +1,5 @@
 /// The kinds of single values: what one lane of a value can be, with the name that sources and PIR give it, its bytes
-/// and what may be done with it. The numbers are those of Kind in bootstrap/Formats, which a layout holds too.
+/// and what may be done with it. The numbers are part of a layout too.
 module Kinds
 
 /// The kind of one lane.
@@ -79,8 +79,7 @@ export fn name(of: Kind) -> [u8] { return of.row().name }
 
 /// The kind that [text] names, or `none`.
 export fn named(text: [u8]) -> Kind? {
-  for r in 1..length(rows) { if rows[r].name == text { return rows[r].kind } }
-  return none
+  return first(for r in 1..length(rows) where rows[r].name == text { rows[r].kind })
 }
 
 /// Whether [text] stands before a type in brackets for the one beside it, as in `wide(T)`.
@@ -97,8 +96,7 @@ export fn beside(text: [u8], of: Kind) -> Kind? {
   if not of.is_integer() { return none }
   let bytes = if text == "wide" then 2 * of.bytes() else of.bytes()
   let wanted: Sort = if text == "signed" or (text == "wide" and of.is_signed()) then .signed else .unsigned
-  for r in 1..length(rows) { if rows[r].sort == wanted and rows[r].bytes == bytes { return rows[r].kind } }
-  return none
+  return first(for r in 1..length(rows) where rows[r].sort == wanted and rows[r].bytes == bytes { rows[r].kind })
 }
 
 example {

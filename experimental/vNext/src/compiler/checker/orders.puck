@@ -28,7 +28,7 @@ export positional fn param_place(c: &Checking.Checking, params: Pir.Span, led: u
   if node == nowhere or c.tree.own_token(node) == none { return nowhere }
   let named = c.word(node, 0)
   for nth in led..params.count {
-    let param = c.params.get(wrap(params.at + nth)) else { break }
+    let param = c.params.get(params.at + nth) else { break }
     if c.names.text(param.name) == named { return nth }
   }
   return nowhere
@@ -67,7 +67,7 @@ export positional fn params_cross(c: &Checking.Checking, params: Pir.Span, led: 
 /// The argument node in [all] for parameter [nth] (from [led] on) of [params], or [Pir.nowhere].
 export positional fn arg_for(c: &Checking.Checking, params: Pir.Span, led: u32, all: u32, nth: u32) -> u32 {
   let at = c.part(all, sat(nth - led))
-  let param = c.params.get(wrap(params.at + nth)) else { return at }
+  let param = c.params.get(params.at + nth) else { return at }
   if at != nowhere and (c.tree.own_token(at) == none or c.word(at, 0) == c.names.text(param.name)) { return at }
   var one = c.first(all)
   while one != nowhere bound nowhere {

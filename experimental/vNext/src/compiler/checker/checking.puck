@@ -54,7 +54,7 @@ export enum Means: u8 {
   lanes = 19     /// How many lanes the version of a function has that is being checked: the number itself.
 }
 
-/// How code uses a name. The numbers behind [none] are those of `Uses` in bootstrap/Compiler, each one more.
+/// How code uses a name.
 export enum Uses: u8 { none = 0 calls = 1 addresses = 2 reads = 3 writes = 4 types = 5 }
 
 /// What the name at a token stands for: [name] of the module [home], which is empty for this one, or its [member].
@@ -1041,13 +1041,13 @@ export positional fn in_constant(c: &Checking) -> bool {
 
 /// Notes that no shader can run this function for [what], which says that it is about its body. The first counts.
 export positional fn outside(c: &Checking, what: [u8]) {
-  let own = &c.functions.items[c.function] else { return }
+  let own = &c.functions.used()[c.function] else { return }
   if length(own.outside) == 0 { own.outside = what }
 }
 
 /// Notes that the function that is checked does what only code outside of a simulation may do.
 export positional fn leaves_simulation(c: &Checking) {
-  if let own = &c.functions.items[c.function] { own.effect = .node }
+  if let own = &c.functions.used()[c.function] { own.effect = .node }
 }
 
 /// Notes that the function that is checked works with addresses, or names one.
@@ -1058,12 +1058,12 @@ export positional fn reaches(c: &Checking) {
 
 /// Notes that the function that is checked holds an address by itself, whatever it does with that.
 export positional fn bears(c: &Checking) {
-  if let own = &c.functions.items[c.function] { own.is_bare = true }
+  if let own = &c.functions.used()[c.function] { own.is_bare = true }
 }
 
 /// Notes that the function that is checked does what no test can.
 export positional fn leaves_tests(c: &Checking) {
-  if let own = &c.functions.items[c.function] { own.is_beyond = true }
+  if let own = &c.functions.used()[c.function] { own.is_beyond = true }
 }
 
 /// Notes for the function [at] if no shader has values of [type], a number or a vector of [kind], of which it has some.
@@ -1072,7 +1072,7 @@ export positional fn shades(c: &Checking, at: u32, type: u32, kind: Kinds.Kind) 
   let is_common = kind == .bool or kind == .float32 or kind == .none or kind == .float16 or kind == .open
   let bytes = kind.bytes()
   if is_common or ((bytes == 4 or bytes == 8) and kind != .fixed32 and kind != .ptr) { return }
-  let own = &c.functions.items[at] else { return }
+  let own = &c.functions.used()[at] else { return }
   if own.outside != "" { return }
   let lanes = max(c.row(type).is.lanes, 1)
   if lanes == 1 {
@@ -1133,22 +1133,22 @@ export positional fn goes_on(c: &Checking) -> bool {
 
 /// The parameters [Function.params] of a function.
 export positional fn params_of(c: &Checking, span: Pir.Span) -> [Param] {
-  return Pir.rows(of = c.params.items, span = span) else c.params.items[0..0]
+  return Pir.rows(of = c.params.used(), span = span) else []
 }
 
 /// The functions [Function.calls] of the module that one calls, as often as it does.
 export positional fn calls_of(c: &Checking, span: Pir.Span) -> [u32] {
-  return Pir.rows(of = c.calls.items, span = span) else c.calls.items[0..0]
+  return Pir.rows(of = c.calls.used(), span = span) else []
 }
 
 /// The [Checking.args] from [first] to before [end].
 export positional fn args_of(c: &Checking, first: u32, end: u32) -> [u32] {
-  return c.args.items[first..max(first, end)] else c.args.items[0..0]
+  return c.args.used()[first..max(first, end)] else []
 }
 
 /// The pairs of a loop.
 export positional fn pairs_of(c: &Checking, span: Pir.Span) -> [Pair] {
-  return Pir.rows(of = c.pairs.items, span = span) else c.pairs.items[0..0]
+  return Pir.rows(of = c.pairs.used(), span = span) else []
 }
 
 // ---- The tree

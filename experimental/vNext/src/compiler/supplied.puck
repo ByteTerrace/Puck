@@ -1,0 +1,549 @@
+/// Makes a version of a function for what each of its calls hands over (`spec/pir.md` §3.7). For a function handed
+/// over, the version calls it directly, takes the values that it uses and hands back those that it changes.
+///
+/// A function leaves only at its end, so a changed value is carried through the regions around each call as a loop
+/// carries its own. Afterwards no call hands anything over, and what remains of a function that left something open is
+/// an empty one of its name.
+module Supplied
+import Closed
+import Edited
+import Lists
+import Merged
+import Pir
+import PirText
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+const deepest: u32 = 256
+const most_regions: u64 = 1 << 24
+
+// The function [target] stands for what a version calls by [name].
+struct Into { name: u32 target: u32 }
+
+// What a version is given: what stands for each behaviour, in [Supplier.into], and the types of the values that all of
+// them change and share, in [Supplier.types].
+struct Given { into: Pir.Span = Pir.Span() carried: Pir.Span = Pir.Span() shared: Pir.Span = Pir.Span() }
+
+// A version that is to be made: of the function in row [of]. For a block, [own] of its parameters are its own and the
+// [changed] after them those that it changes. The values of the function around go after each kind.
+struct Job { of: u32 name: u32 given: Given is_block: bool = false own: u32 = 0 changed: u32 = 0 }
+
+struct Supplier {
+  rows: &[u32]                     // The place of each function by its symbol, counted from 1.
+  named: &[bool]                   // The symbols by which functions call what they are given.
+  asks: &[u8]                      // Whether a function asks for what is around it: 0 while nobody looked, 1 for no.
+  jobs: Lists.List(Job)
+  effects: Lists.List(Pir.Effect)  // Of each version, by its symbol.
+  there: Lists.List(u8)            // The versions that are to be made or are there, by their symbols.
+  into: Lists.List(Into)
+  types: Lists.List(Pir.Type)
+  text: Lists.List(u8)
+  now: Given                       // What the version in work is given.
+  shared: Pir.Span                 // The values that it shares, in [Edited.Code.operands].
+  made: u32
+}
+
+positional fn hands(row: Pir.Step) -> bool { return row.op == .call and row.extra.count != 0 }
+
+positional fn target(s: &Supplier, symbol: u32) -> u32 {
+  for one in Pir.each(s.into.used(), s.now.into) { if one.name == symbol { return one.target } }
+  return 0
+}
+
+// ---- What asks
+
+// Whether the call [row] calls or hands on what the function around it is given.
+positional fn is_asking(
+  m: &Pir.Module,
+  s: &Supplier,
+  row: Pir.Step,
+  fillers: [Pir.Filler],
+) -> bool depth deepest bound most_regions {
+  if row.op != .call { return false }
+  if (s.named[row.symbol] else false) { return true }
+  for one in Pir.each(fillers, row.extra) {
+    if one.symbol == 0 { continue }
+    if (s.named[one.symbol] else false) { return true }
+    if is_open(&m, &s, one.symbol) { return true }
+  }
+  return false
+}
+
+positional fn is_open(m: &Pir.Module, s: &Supplier, symbol: u32) -> bool depth deepest bound most_regions {
+  let row = s.rows[symbol] else 0
+  if row == 0 { return false }
+  let known = s.asks[symbol] else 1
+  if known != 0 { return known == 2 }
+  s.asks[symbol] = 1 else { return false }
+  let f = m.functions.used()[row - 1] else { return false }
+  let fillers = Pir.each(m.fillers.used(), f.fillers)
+  for k in 0..f.steps.count {
+    let step = Pir.each(m.steps.used(), f.steps)[k] else { break }
+    if is_asking(&m, &s, step, fillers) {
+      s.asks[symbol] = 2 else { return true }
+      return true
+    }
+  }
+  return false
+}
+
+// ---- What is to be made
+
+positional fn is_there(c: &Edited.Code, s: &Supplier, symbol: u32) -> bool {
+  while s.there.count <= symbol and not c.room.full bound nowhere {
+    c.room.push(&s.there, 0)
+    c.room.push(&s.effects, .pure)
+  }
+  let was = s.there.get(symbol) else 1
+  let _ = s.there.set(index = symbol, item = 1)
+  return was != 0
+}
+
+positional fn effect_of(m: &Pir.Module, s: &Supplier, symbol: u32) -> Pir.Effect {
+  let row = s.rows[symbol] else 0
+  if row != 0 { if let f = m.functions.used()[row - 1] { return f.effect } }
+  return s.effects.get(symbol) else .pure
+}
+
+positional fn both(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
+  // The bits of an effect say what it may do.
+  let bits = u8(a) | u8(b)
+  return Pir.Effect(bits) else if bits & 8 != 0 then .gpu else .node
+}
+
+positional fn effects(m: &Pir.Module, s: &Supplier, own: Pir.Effect, given: Given) -> Pir.Effect {
+  var all = own
+  for k in 0..given.into.count {
+    let one = Pir.each(s.into.used(), given.into)[k] else { break }
+    all = both(all, effect_of(&m, &s, one.target))
+  }
+  return all
+}
+
+positional fn ask(c: &Edited.Code, m: &Pir.Module, s: &Supplier, job: Job) {
+  if is_there(&c, &s, job.name) { return }
+  let f = m.functions.used()[job.of - 1] else { return }
+  let _ = s.effects.set(index = job.name, item = effects(&m, &s, f.effect, job.given))
+  c.room.push(&s.jobs, job)
+}
+
+// The symbol of the name [first] with the names of what [given] says stands for behaviours.
+positional fn named_for(c: &Edited.Code, m: &Pir.Module, s: &Supplier, first: u32, given: Given) -> u32 {
+  Edited.empty(&s.text, true)
+  c.room.push_all(&s.text, Pir.text(of = &m, symbol = first))
+  if given.into.count == 0 { c.room.push_all(&s.text, "'") }
+  for k in 0..given.into.count {
+    let one = Pir.each(s.into.used(), given.into)[k] else { break }
+    c.room.push_all(&s.text, "'")
+    c.room.push_all(&s.text, Pir.text(of = &m, symbol = one.target))
+  }
+  return Merged.symbol_in(&c.room, &m, s.text.used())
+}
+
+positional fn write_types(c: &Edited.Code, s: &Supplier, types: Pir.Span) {
+  for k in 0..types.count {
+    let type = Pir.each(s.types.used(), types)[k] else { break }
+    let w = stack(Texts.Writer)
+    let room = stack([u8; 32])
+    w.to = room
+    PirText.write_type(&w, type)
+    c.room.push_all(&s.text, "_")
+    c.room.push_all(&s.text, w.written() else "")
+  }
+}
+
+// ---- Between two that are given
+
+// Rows of a function that is written here from its start: values one after another.
+positional fn values(c: &Edited.Code, m: &Pir.Module, s: &Supplier, types: Pir.Span, step: u32) -> Pir.Span {
+  let at = s.made
+  for k in 0..types.count {
+    let type = Pir.each(s.types.used(), types)[k] else { break }
+    c.room.push(&m.values, Pir.Value(type = type, step = step))
+    wrap(s.made += 1)
+  }
+  return Pir.Span(at = at, count = wrap(s.made - at))
+}
+
+positional fn put_outcomes(c: &Edited.Code, m: &Pir.Module, s: &Supplier, types: Pir.Span) {
+  for one in Pir.each(s.types.used(), types) { c.room.push(&m.outcomes, Pir.Outcome(type = one)) }
+}
+
+positional fn put_run(c: &Edited.Code, m: &Pir.Module, run: Pir.Span) {
+  for k in 0..run.count { c.room.push(&m.operands, wrap(run.at + k)) }
+}
+
+// A function that stands for [target] among given functions with more values: it hands back unchanged what is not the
+// target's.
+positional fn beside(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  s: &Supplier,
+  target: u32,
+  opening: Pir.Opening,
+  before: Pir.Span,
+  beside: Pir.Span,
+) -> u32 {
+  if before.count + beside.count == 0 { return target }
+  Edited.empty(&s.text, true)
+  c.room.push_all(&s.text, Pir.text(of = &m, symbol = target))
+  c.room.push_all(&s.text, "'beside_")
+  c.room.put_number(&s.text, before.count)
+  write_types(&c, &s, before)
+  write_types(&c, &s, beside)
+  let name = Merged.symbol_in(&c.room, &m, s.text.used())
+  if is_there(&c, &s, name) { return name }
+  let effect = effect_of(&m, &s, target)
+  let _ = s.effects.set(index = name, item = effect)
+  let takes = c.room.put_all(&s.types, Pir.each(m.types.used(), opening.takes))
+  let gives = c.room.put_all(&s.types, Pir.each(m.types.used(), opening.gives))
+  let f = stack(Pir.Function)
+  f = Pir.begin(of = &m)
+  f.name = name
+  f.effect = effect
+  s.made = 0
+  let own = values(&c, &m, &s, takes, nowhere)
+  let others = values(&c, &m, &s, before, nowhere)
+  let mine = values(&c, &m, &s, s.now.carried, nowhere)
+  let read = values(&c, &m, &s, beside, nowhere)
+  let seen = values(&c, &m, &s, s.now.shared, nowhere)
+  let params = s.made
+  let results = values(&c, &m, &s, gives, 0)
+  let last = values(&c, &m, &s, s.now.carried, 0)
+  // Their names are their numbers.
+  for k in 0..s.made {
+    let at = wrap(m.names.count - f.names.at)
+    c.room.push_all(&m.names, "v")
+    c.room.put_number(&m.names, k)
+    let count = wrap(m.names.count - f.names.at - at)
+    if let value = &m.values.used()[wrap(f.values.at + k)] { value.name = Pir.Span(at = at, count = count) }
+  }
+  let _ = read
+  put_run(&c, &m, own)
+  put_run(&c, &m, mine)
+  put_run(&c, &m, seen)
+  let handed = Pir.Span(at = 0, count = wrap(m.operands.count - f.operands.at))
+  let call = Pir.Step(
+    op = .call,
+    results = Pir.Span(at = params, count = wrap(s.made - params)),
+    operands = handed,
+    symbol = target,
+  )
+  c.room.push(&m.steps, call)
+  put_run(&c, &m, results)
+  put_run(&c, &m, others)
+  put_run(&c, &m, last)
+  let left = wrap(m.operands.count - f.operands.at - handed.count)
+  c.room.push(&m.steps, Pir.Step(op = .leave, operands = Pir.Span(at = handed.count, count = left)))
+  c.room.push(&m.regions, Pir.Region(params = Pir.Span(at = 0, count = params), end = 2, owner = nowhere))
+  for _ in 0..params { c.room.push(&m.params, Pir.Param()) }
+  f.params.count = params
+  put_outcomes(&c, &m, &s, gives)
+  put_outcomes(&c, &m, &s, before)
+  put_outcomes(&c, &m, &s, s.now.carried)
+  f.gives.count = wrap(m.outcomes.count - f.gives.at)
+  Pir.finish(of = &m, function = &f)
+  c.room.push(&m.functions, f)
+  return name
+}
+
+// ---- One version
+
+// New values like those of [types], as a list.
+positional fn fresh(c: &Edited.Code, s: &Supplier, types: Pir.Span) -> Pir.Span {
+  let at = c.operands.count
+  for k in 0..types.count {
+    wrap(s.made += 1)
+    let one = c.fresh(Pir.each(s.types.used(), types)[k] else Pir.Type(), nowhere, "with.", s.made)
+    c.room.push(&c.operands, one)
+  }
+  return Pir.Span(at = at, count = wrap(c.operands.count - at))
+}
+
+positional fn put_list(c: &Edited.Code, span: Pir.Span) {
+  for k in 0..span.count { c.room.push(&c.operands, c.listed(span)[k] else 0) }
+}
+
+// The lists [a], [b] and [d] as one.
+positional fn joined(c: &Edited.Code, a: Pir.Span, b: Pir.Span, d: Pir.Span) -> Pir.Span {
+  let at = c.operands.count
+  put_list(&c, a)
+  put_list(&c, b)
+  put_list(&c, d)
+  return Pir.Span(at = at, count = wrap(c.operands.count - at))
+}
+
+positional fn types_of(c: &Edited.Code, s: &Supplier, a: Pir.Span, b: Pir.Span) -> Pir.Span {
+  let at = s.types.count
+  for v in c.listed(a) { c.room.push(&s.types, c.type(v)) }
+  for v in c.listed(b) { c.room.push(&s.types, c.type(v)) }
+  return Pir.Span(at = at, count = wrap(s.types.count - at))
+}
+
+positional fn region_asks(c: &Edited.Code, m: &Pir.Module, s: &Supplier, body: &Pir.Body, region: u32) -> bool {
+  if region == 0 { return false }
+  for at in c.order(region) { if is_asking(&m, &s, c.step(at), body.fillers) { return true } }
+  return false
+}
+
+positional fn region_hands(c: &Edited.Code, region: u32) -> bool {
+  return region != 0 and any(for at in c.order(region) { hands(c.step(at)) })
+}
+
+// Goes over the steps of [region], where the changed values are `now`, and returns the last ones. The step that ends it
+// hands them on if [carries] says so.
+positional fn thread(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  s: &Supplier,
+  body: &Pir.Body,
+  region: u32,
+  before: Pir.Span,
+  carries: bool,
+) -> Pir.Span depth deepest bound most_regions {
+  var now = before
+  var at = c.ends(region).first
+  while at != nowhere bound nowhere {
+    let after = c.place(at).after
+    let row = c.step(at)
+    let none_of = Pir.Span(at = 0, count = 0)
+    if row.op == .call {
+      let target = target(&s, row.symbol)
+      if target != 0 {
+        let next = fresh(&c, &s, s.now.carried)
+        let reads = joined(&c, row.operands, now, s.shared)
+        let gives = joined(&c, row.results, next, none_of)
+        if let step = &c.steps.used()[at] { step.symbol = target }
+        c.set_reads(at, c.listed(reads))
+        c.set_gives(at, c.listed(gives))
+        now = next
+      } else if hands(row) and (s.rows[row.symbol] else 0) != 0 {
+        now = supply(&c, &m, &s, &body, at, now)
+      }
+    } else if row.op == .branch
+        and (region_asks(&c, &m, &s, &body, row.region) or region_asks(&c, &m, &s, &body, row.other)) {
+      let next = fresh(&c, &s, s.now.carried)
+      let _ = thread(&c, &m, &s, &body, row.region, now, true)
+      if row.other != 0 {
+        let _ = thread(&c, &m, &s, &body, row.other, now, true)
+      } else if now.count != 0 {
+        let other = c.region(at)
+        let _ = c.append(Pir.Step(op = .yield, mark = row.mark), c.listed(now), [], other)
+        if let step = &c.steps.used()[at] { step.other = other }
+      }
+      let gives = joined(&c, row.results, next, none_of)
+      c.set_gives(at, c.listed(gives))
+      now = next
+    } else if row.op == .loop and region_asks(&c, &m, &s, &body, row.region) {
+      let turn = fresh(&c, &s, s.now.carried)
+      let next = fresh(&c, &s, s.now.carried)
+      let params = joined(&c, (c.regions.get(row.region) else Pir.Region()).params, turn, none_of)
+      c.set_params(row.region, c.listed(params))
+      let _ = thread(&c, &m, &s, &body, row.region, turn, true)
+      let starts = joined(&c, row.operands, now, none_of)
+      let gives = joined(&c, row.results, next, none_of)
+      c.set_reads(at, c.listed(starts))
+      c.set_gives(at, c.listed(gives))
+      now = next
+    } else if row.region != 0 and (region_hands(&c, row.region) or region_hands(&c, row.other)) {
+      let _ = thread(&c, &m, &s, &body, row.region, now, false)
+      if row.other != 0 { let _ = thread(&c, &m, &s, &body, row.other, now, false) }
+    } else if now.count != 0 and (row.op == .leave or (carries and (row.op == .yield or row.op == .next))) {
+      // The condition of a turn stays the last.
+      let asks: u32 = if row.op == .next and row.traits & .optional == .optional then 1 else 0
+      let count: u32 = sat(row.operands.count - asks)
+      let handed = Pir.Span(at = row.operands.at, count = count)
+      let condition = Pir.Span(at = wrap(row.operands.at + count), count = asks)
+      let reads = joined(&c, handed, now, condition)
+      c.set_reads(at, c.listed(reads))
+    }
+    at = after
+  }
+  return now
+}
+
+// Has the call at [at] go to a version for what it hands over. What this function is given may run inside the callee
+// too. Then the callee carries its values as well.
+positional fn supply(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  s: &Supplier,
+  body: &Pir.Body,
+  at: u32,
+  now: Pir.Span,
+) -> Pir.Span {
+  let row = c.step(at)
+  let of = s.rows[row.symbol] else 0
+  let callee = m.functions.used()[of - 1] else { return now }
+  let asks = is_asking(&m, &s, row, body.fillers)
+  let handed: u32 = sat(sat(row.operands.count - row.carried) - row.shared)
+  let args = Pir.Span(at = row.operands.at, count = handed)
+  let carried = Pir.Span(at = wrap(args.at + handed), count = row.carried)
+  let shared = Pir.Span(at = wrap(carried.at + row.carried), count = row.shared)
+  let nothing = Pir.Span()
+  let next = if asks then fresh(&c, &s, s.now.carried) else nothing
+  let more = if asks then now else nothing
+  let seen = if asks then s.shared else nothing
+  // What stands for each behaviour, of which some only come to be here.
+  let found = stack([Into; 16])
+  var count: u32 in 0..=16 = 0
+  var nth: u32 = 0
+  for k in 0..callee.takes.count {
+    let opening = Pir.each(m.openings.used(), callee.takes)[k] else { break }
+    if opening.is_type { continue }
+    let filler = Pir.each(body.fillers, row.extra)[nth] else { break }
+    wrap(nth += 1)
+    var stands = filler.symbol
+    if asks {
+      let own = target(&s, stands)
+      if own != 0 {
+        let before = types_of(&c, &s, carried, nothing)
+        let beside_them = types_of(&c, &s, shared, nothing)
+        stands = beside(&c, &m, &s, own, opening, before, beside_them)
+      } else {
+        let name = named_for(&c, &m, &s, stands, s.now)
+        ask(
+          &c,
+          &m,
+          &s,
+          Job(
+            of = s.rows[stands] else 0,
+            name = name,
+            given = s.now,
+            is_block = true,
+            own = opening.takes.count,
+            changed = row.carried,
+          ),
+        )
+        stands = name
+      }
+    }
+    found[count] = Into(name = opening.name, target = stands) else { break }
+    count = clamp(count + 1)
+  }
+  let inner = Given(
+    into = c.room.put_all(&s.into, found[0..count]),
+    carried = types_of(&c, &s, carried, more),
+    shared = types_of(&c, &s, shared, seen),
+  )
+  let name = named_for(&c, &m, &s, row.symbol, inner)
+  ask(&c, &m, &s, Job(of = of, name = name, given = inner))
+  let first = joined(&c, args, carried, more)
+  let reads = joined(&c, first, shared, seen)
+  let gives = joined(&c, row.results, next, nothing)
+  if let step = &c.steps.used()[at] {
+    step.symbol = name
+    step.extra = nothing
+    step.carried = 0
+    step.shared = 0
+  }
+  c.set_reads(at, c.listed(reads))
+  c.set_gives(at, c.listed(gives))
+  return if asks then next else now
+}
+
+positional fn version(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  s: &Supplier,
+  f: Pir.Function,
+  job: Job,
+) -> Pir.Function {
+  let nothing = job.given.into.count + job.given.carried.count + job.given.shared.count == 0
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return f }
+  if nothing and not any(for one in body.steps { hands(one) }) {
+    var same = f
+    same.name = job.name
+    return same
+  }
+  c.forget(&to, true)
+  c.read(&body)
+  s.now = job.given
+  s.made = 0
+  let carried = fresh(&c, &s, job.given.carried)
+  s.shared = fresh(&c, &s, job.given.shared)
+  let shared = s.shared
+  let _ = thread(&c, &m, &s, &body, 0, carried, true)
+  let made = stack(Pir.Function)
+  made = f
+  made.name = job.name
+  made.effect = effects(&m, &s, f.effect, job.given)
+  made.takes = Pir.Span()
+  if not nothing {
+    let params = (c.regions.get(0) else Pir.Region()).params
+    let at: u32 = min(if job.is_block then wrap(job.own + job.changed) else params.count, params.count)
+    let first = Pir.Span(at = params.at, count = at)
+    let rest = Pir.Span(at = wrap(params.at + at), count = sat(params.count - at))
+    let start = joined(&c, first, carried, rest)
+    let all = joined(&c, start, shared, Pir.Span())
+    c.set_params(0, c.listed(all))
+    made.params.at = m.params.count
+    for k in 0..all.count {
+      var was = k
+      if k >= at { was = if k < at + carried.count then nowhere else k - carried.count }
+      if was >= f.params.count { was = nowhere }
+      var param = body.params[was] else Pir.Param()
+      if f.stage == .none { param.binding = Pir.Binding() }
+      if param.times != nowhere and param.times >= at { param.times = wrap(param.times + carried.count) }
+      c.room.push(&m.params, param)
+    }
+    made.params.count = all.count
+    made.gives = c.room.put_all(&m.outcomes, Pir.each(m.outcomes.used(), f.gives))
+    for k in 0..job.given.carried.count {
+      let type = Pir.each(s.types.used(), job.given.carried)[k] else { break }
+      c.room.push(&m.outcomes, Pir.Outcome(type = type))
+    }
+    made.gives.count = wrap(m.outcomes.count - made.gives.at)
+  }
+  let rows = stack(Pir.Function)
+  rows = Pir.begin(of = &m)
+  if not Edited.write(&c, 0, &to) { return f }
+  Edited.put_into(&to, &m, &c, &c.room)
+  Pir.finish(of = &m, function = &rows)
+  made.steps = rows.steps
+  made.values = rows.values
+  made.regions = rows.regions
+  made.operands = rows.operands
+  made.numbers = rows.numbers
+  made.names = rows.names
+  made.distances = rows.distances
+  made.fillers = rows.fillers
+  return made
+}
+
+/// Leaves no call in [m] that hands something over, as [Closed.run] leaves no open type, which comes first. Calls of
+/// functions that are not there stay.
+export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
+  Closed.run(&c, &to, &m)
+  if m.openings.count == 0 or not any(for f in m.functions.used() { f.takes.count != 0 }) { return }
+  let s = stack(Supplier)
+  s.rows = Merged.by_symbol(&c.room, &m)
+  s.named = c.room.zeros(m.symbols.count)
+  s.asks = c.room.zeros(m.symbols.count)
+  for one in m.functions.used() {
+    for each in Pir.each(m.openings.used(), one.takes) { s.named[each.name] = true else { break } }
+  }
+  let written_count = m.functions.count
+  let written = c.room.put_copy(&m.functions)
+  let own = stack(Lists.List(Pir.Function))
+  for k in 0..m.functions.count {
+    let f = written[k] else { break }
+    if f.takes.count != 0 {
+      c.room.push(&own, Closed.hollow(&c.room, &m, f))
+    } else if not is_open(&m, &s, f.name) {
+      c.room.push(&own, version(&c, &to, &m, &s, f, Job(of = k + 1, name = f.name, given = Given())))
+    }
+  }
+  var next: u32 = 0
+  while next < s.jobs.count and not c.room.full bound nowhere {
+    let job = s.jobs.used()[next] else { break }
+    next += 1
+    let f = written[job.of - 1] else { continue }
+    c.room.push(&own, version(&c, &to, &m, &s, f, job))
+  }
+  // What [beside] made stands behind those that were there.
+  for k in written_count..m.functions.count { c.room.push(&own, m.functions.used()[k] else Pir.Function()) }
+  m.functions = own
+}

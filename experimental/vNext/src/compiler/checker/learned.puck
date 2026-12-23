@@ -288,7 +288,7 @@ positional fn is_sum(op: Pir.Op) -> bool {
 
 // Has [value] lie in [range], until the condition that says so ends.
 positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
-  let known = &d.about.items[value] else { return }
+  let known = &d.about.used()[value] else { return }
   // A contrary guard makes its path impossible. It cannot change the bits of a constant. Wides
   // reads all four words of a constant from this very range after the walk.
   if range.is_empty() and d.code.step(d.code.maker(value)).op == .constant { return }
@@ -301,7 +301,7 @@ positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range)
 
 // Notes that [value] lies in [range] by what was made of it.
 positional fn bind(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
-  let known = &d.about.items[value] else { return }
+  let known = &d.about.used()[value] else { return }
   let now = Draft.kept(&d, value, known.proved.meet(range))
   if now == known.proved { return }
   d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
@@ -433,7 +433,7 @@ const patience: u32 = 400
 
 // Notes that [value] is at least [far] above where the question began.
 positional fn reach(l: &Learned, d: &Draft.Draft, value: u32, far: i256) {
-  let known = &d.about.items[value] else { return }
+  let known = &d.about.used()[value] else { return }
   if known.turn == l.turn and known.way >= far { return }
   known.turn = l.turn
   known.way = far
@@ -511,7 +511,7 @@ positional fn below(l: &Learned, d: &Draft.Draft, b: u32, to: &[Term; most_below
     }
     var row = Draft.known(&d, at.of).down
     while row != 0 bound nowhere {
-      let fact = l.facts.get(wrap(row - 1)) else { break }
+      let fact = l.facts.get(row - 1) else { break }
       count = add_below(&to, count, fact.low, sat(at.plus + fact.gap))
       row = fact.down
     }
@@ -585,7 +585,7 @@ positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
   let known = Draft.known(&d, at)
   var row = known.up
   while row != 0 bound nowhere {
-    let fact = l.facts.get(wrap(row - 1)) else { break }
+    let fact = l.facts.get(row - 1) else { break }
     l.reach(&d, fact.high, sat(known.way + fact.gap))
     row = fact.up
   }
@@ -597,7 +597,7 @@ positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
     if f.plus > 0 {
       var frow = Draft.known(&d, f.of).up
       while frow != 0 bound nowhere {
-        let fact = l.facts.get(wrap(frow - 1)) else { break }
+        let fact = l.facts.get(frow - 1) else { break }
         if fact.gap >= 0 {
           if let q = quotient(&d, fact.high) {
             if f.plus <= q.plus { l.climb_to(&d, known.way, Term(q.of, sat(fact.gap * f.plus))) }
@@ -621,7 +621,7 @@ positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
       if f.plus >= q.plus { continue }
       var arow = Draft.known(&d, plain(&d, right)).up
       while arow != 0 bound nowhere {
-        let fact = l.facts.get(wrap(arow - 1)) else { break }
+        let fact = l.facts.get(arow - 1) else { break }
         if fact.gap >= 0 and plain(&d, fact.high) == plain(&d, f.of) {
           l.climb_to(&d, known.way, Term(q.of, fact.gap))
         }
@@ -755,16 +755,16 @@ positional fn know(l: &Learned, d: &Draft.Draft, low: u32, high: u32, gap: i256)
   let up = Draft.known(&d, low).up
   let down = Draft.known(&d, high).down
   d.code.room.push(&l.facts, (low, high, gap, up, down))
-  if let own = &d.about.items[low] { own.up = l.facts.count }
-  if let own = &d.about.items[high] { own.down = l.facts.count }
+  if let own = &d.about.used()[low] { own.up = l.facts.count }
+  if let own = &d.about.used()[high] { own.down = l.facts.count }
 }
 
 // Forgets all facts but the first [count].
 positional fn drop(l: &Learned, d: &Draft.Draft, count: u32) {
   while l.facts.count > count bound nowhere {
     let fact = l.facts.pop() else { break }
-    if let own = &d.about.items[fact.low] { own.up = fact.up }
-    if let own = &d.about.items[fact.high] { own.down = fact.down }
+    if let own = &d.about.used()[fact.low] { own.up = fact.up }
+    if let own = &d.about.used()[fact.high] { own.down = fact.down }
   }
 }
 
@@ -788,13 +788,13 @@ positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
   )
   let room = &d.code.room
   for k in to.sums..max(l.known.count, to.sums) { room.push(&l.kept_sums, l.known.get(k) else 0) }
-  l.known.count = min(l.known.count, to.sums)
+  l.known.truncate(to.sums)
   for k in to.memory..max(l.memory.count, to.memory) {
     var held = l.memory.get(k) else { break }
     held.is_gone = held.is_gone or (goes and held.since > to.names)
     room.push(&l.kept_memory, held)
   }
-  l.memory.count = min(l.memory.count, to.memory)
+  l.memory.truncate(to.memory)
   for k in to.facts..max(l.facts.count, to.facts) {
     let fact = l.facts.get(k) else { break }
     room.push(&l.kept_facts, Fact(fact.low, fact.high, fact.gap))
@@ -802,7 +802,7 @@ positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
   l.drop(&d, to.facts)
   while l.changed.count > to.changed bound nowhere {
     let was = l.changed.pop() else { break }
-    let known = &d.about.items[was.value] else { break }
+    let known = &d.about.used()[was.value] else { break }
     // The last of the changes comes first here, so that is the one that counts.
     room.push(&l.kept_ranges, Was(was.value, known.range, known.proved, known.seen))
     known.range = was.range
@@ -819,16 +819,16 @@ positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
 /// Learns again what [leave] took back.
 export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.facts.count {
-    let fact = l.kept_facts.get(wrap(kept.facts.at + k)) else { break }
+    let fact = l.kept_facts.get(kept.facts.at + k) else { break }
     l.know(&d, fact.low, fact.high, fact.gap)
   }
   for k in 0..kept.ranges.count {
-    let one = l.kept_ranges.get(wrap(kept.ranges.at + k)) else { break }
+    let one = l.kept_ranges.get(kept.ranges.at + k) else { break }
     l.meet(&d, one.value, one.range)
     l.bind(&d, one.value, one.proved)
   }
   for k in 0..kept.sums.count {
-    let sum = l.kept_sums.get(wrap(kept.sums.at + k)) else { break }
+    let sum = l.kept_sums.get(kept.sums.at + k) else { break }
     d.code.room.push(&l.known, sum)
   }
   l.recall(&d, kept)
@@ -838,18 +838,18 @@ export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
 /// Learns what both of [a] and [b] say, one of which was taken back on each of two ways that lead here.
 export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
   for k in 0..a.facts.count {
-    let fact = l.kept_facts.get(wrap(a.facts.at + k)) else { break }
+    let fact = l.kept_facts.get(a.facts.at + k) else { break }
     for m in 0..b.facts.count {
-      let other = l.kept_facts.get(wrap(b.facts.at + m)) else { break }
+      let other = l.kept_facts.get(b.facts.at + m) else { break }
       if other.low == fact.low and other.high == fact.high {
         l.know(&d, fact.low, fact.high, min(fact.gap, other.gap))
       }
     }
   }
   for k in 0..a.ranges.count {
-    let one = l.kept_ranges.get(wrap(a.ranges.at + k)) else { break }
+    let one = l.kept_ranges.get(a.ranges.at + k) else { break }
     for m in 0..b.ranges.count {
-      let other = l.kept_ranges.get(wrap(b.ranges.at + m)) else { break }
+      let other = l.kept_ranges.get(b.ranges.at + m) else { break }
       if other.value == one.value {
         l.meet(&d, one.value, one.range.join(other.range))
         l.bind(&d, one.value, one.proved.join(other.proved))
@@ -857,8 +857,8 @@ export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
     }
   }
   for k in 0..a.sums.count {
-    let sum = l.kept_sums.get(wrap(a.sums.at + k)) else { break }
-    let is_both = any(for m in 0..b.sums.count { (l.kept_sums.get(wrap(b.sums.at + m)) else nowhere) == sum })
+    let sum = l.kept_sums.get(a.sums.at + k) else { break }
+    let is_both = any(for m in 0..b.sums.count { (l.kept_sums.get(b.sums.at + m) else nowhere) == sum })
     if is_both { d.code.room.push(&l.known, sum) }
   }
   l.either_memory(&d, a, b)
@@ -1047,21 +1047,21 @@ positional fn dividing(all: Bounds.Range, by: i256 in 1.., rest: Bounds.Range) -
 /// Makes [value] known as the condition [op] of [a] and [b].
 export positional fn ask(l: &Learned, d: &Draft.Draft, value: u32, op: Pir.Op, a: u32, b: u32) {
   if l.asks.count == 0 { d.code.room.push(&l.asks, (.nothing, 0, 0, 0)) }
-  let known = &d.about.items[value] else { return }
+  let known = &d.about.used()[value] else { return }
   known.ask = d.code.room.put(&l.asks, (op, a, b, 0))
 }
 
 /// Records that the integer choice result [value] lies in [yes] when [ask] holds and in [no] otherwise.
 export positional fn tell(l: &Learned, d: &Draft.Draft, value: u32, ask: u32, yes: Bounds.Range, no: Bounds.Range) {
   if l.tells.count == 0 { d.code.room.push(&l.tells, Tell(0, Bounds.any, Bounds.any)) }
-  let known = &d.about.items[value] else { return }
+  let known = &d.about.used()[value] else { return }
   known.tell = d.code.room.put(&l.tells, Tell(ask, yes, no))
 }
 
 /// Has [at_most] known where the condition [value] holds.
 export positional fn promise(l: &Learned, d: &Draft.Draft, value: u32, a: u32, more: i256, b: u32) {
   l.ask(&d, value, .prove, a, b)
-  if let own = &l.asks.items[Draft.known(&d, value).ask] { own.more = more }
+  if let own = &l.asks.used()[Draft.known(&d, value).ask] { own.more = more }
 }
 
 /// Notes that [parts] and [plus] may be at most 0 together, and returns its number in [Learned.sums].
@@ -1074,7 +1074,7 @@ export positional fn new_sum(l: &Learned, d: &Draft.Draft, parts: [Part], plus: 
 /// Has it known that the sum [nth] is at most 0 where the condition [value] holds.
 export positional fn promise_sum(l: &Learned, d: &Draft.Draft, value: u32, nth: u32) {
   l.ask(&d, value, .prove, nowhere, nowhere)
-  if let own = &l.asks.items[Draft.known(&d, value).ask] { own.more = nth }
+  if let own = &l.asks.used()[Draft.known(&d, value).ask] { own.more = nth }
 }
 
 /// Learns that the sum [nth] is at most 0, and what that leaves of the range of each value that counts once.
@@ -1083,12 +1083,12 @@ export positional fn low_sum(l: &Learned, d: &Draft.Draft, nth: u32) {
   d.code.room.push(&l.known, nth)
   wrap(l.changes += 1)
   for k in 0..sum.parts.count {
-    let one = l.parts.get(wrap(sum.parts.at + k)) else { break }
+    let one = l.parts.get(sum.parts.at + k) else { break }
     if one.times != 1 and one.times != -1 { continue }
     // The least that all others are together.
     var rest = sum.plus
     for m in 0..sum.parts.count {
-      let other = l.parts.get(wrap(sum.parts.at + m)) else { break }
+      let other = l.parts.get(sum.parts.at + m) else { break }
       let range = l.range(&d, other.of)
       if m != k { rest = sat(rest + sat(other.times * (if other.times > 0 then range.low else range.high))) }
     }
@@ -1103,7 +1103,7 @@ export positional fn low_sum(l: &Learned, d: &Draft.Draft, nth: u32) {
 
 /// Has the condition [value], which joins others, say [told] too where it says how all of them are.
 export positional fn add_to(l: &Learned, d: &Draft.Draft, value: u32, told: u32) {
-  let own = &l.asks.items[Draft.known(&d, value).ask] else { return }
+  let own = &l.asks.used()[Draft.known(&d, value).ask] else { return }
   if own.op == .bits_and or own.op == .bits_or { own.more = i256(told) + 1 }
 }
 
@@ -1299,12 +1299,11 @@ export positional fn end_life(l: &Learned, d: &Draft.Draft, value: u32) {
 // The rows of [Learned.memory] from the last write on.
 positional fn seen(l: &Learned) -> [Held] {
   let all = l.memory.used()
-  for k in 0..length(all) { if all[length(all) - 1 - k].name == 0 { return all[length(all) - 1 - k..] } }
-  return all
+  return first(for k in 0..length(all) where all[length(all) - 1 - k].name == 0 { all[length(all) - 1 - k..] }) else all
 }
 
 positional fn strides_of(l: &Learned, spot: Spot) -> [Stride] {
-  return Pir.rows(of = l.strides.items, span = spot.by) else l.strides.items[0..0]
+  return Pir.rows(of = l.strides.used(), span = spot.by) else []
 }
 
 /// What the place [spot] of a [type] is known to hold.
@@ -1401,7 +1400,7 @@ positional fn are_apart(l: &Learned, d: &Draft.Draft, a: Spot, size: u32, b: Spo
 /// says that the value read later is the same number went with [kept].
 export positional fn recall(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.memory.count {
-    let one = l.kept_memory.get(wrap(kept.memory.at + k)) else { break }
+    let one = l.kept_memory.get(kept.memory.at + k) else { break }
     if one.name != 0 and any(for had in l.seen() { had.name == one.name and not had.is_gone }) { continue }
     d.code.room.push(&l.memory, one)
   }
@@ -1409,13 +1408,13 @@ export positional fn recall(l: &Learned, d: &Draft.Draft, kept: Kept) {
 
 /// Whether a place was written before [kept] was taken back.
 export positional fn writes(l: &Learned, kept: Kept) -> bool {
-  let rows = Pir.rows(of = l.kept_memory.items, span = kept.memory) else l.kept_memory.items[0..0]
+  let rows = Pir.rows(of = l.kept_memory.used(), span = kept.memory) else []
   return any(for one in rows { one.name == 0 })
 }
 
 // Whether what goes by [name] was still known where [kept] was taken back.
 positional fn is_left(l: &Learned, kept: Kept, name: u32) -> bool {
-  let rows = Pir.rows(of = l.kept_memory.items, span = kept.memory) else l.kept_memory.items[0..0]
+  let rows = Pir.rows(of = l.kept_memory.used(), span = kept.memory) else []
   var is_left = true
   for one in rows { if one.name == 0 { is_left = false } else if one.name == name { is_left = true } }
   return is_left
@@ -1447,7 +1446,7 @@ export positional fn either_memory(l: &Learned, d: &Draft.Draft, a: Kept, b: Kep
 // Knows that the members live which did where [kept] was taken back, but for those that the rows of [Learned.memory]
 // from [from] to before [end] knew before that way began.
 positional fn live_on(l: &Learned, d: &Draft.Draft, kept: Kept, from: u32, end: u32) {
-  let rows = Pir.rows(of = l.kept_memory.items, span = kept.memory) else l.kept_memory.items[0..0]
+  let rows = Pir.rows(of = l.kept_memory.used(), span = kept.memory) else []
   for one in rows {
     if not one.lives or not l.is_left(kept, one.name) or l.is_alive(one.value) { continue }
     var is_older = false

@@ -25,11 +25,11 @@ export positional fn kept(c: &Checking.Checking, at: Checking.Found) -> u32 {
 /// and there is none of the same text.
 export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 {
   let data = &c.module.data
-  let bytes = data.items[from..max(from, data.count)] else { return 0 }
+  let bytes = data.used()[from..max(from, data.count)] else { return 0 }
   let symbol = c.symbol(name_of(&c, "'text", bytes))
   let type = Pir.single(kind = .u8)
   if not keeps or any(for table in c.module.tables.used() { table.name == symbol }) {
-    data.count = from
+    data.truncate(from)
   } else {
     c.kept.push(
       &c.module.tables,

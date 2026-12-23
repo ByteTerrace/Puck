@@ -28,8 +28,7 @@ export positional fn is_choice(c: &Checking.Checking, type: u32) -> bool { retur
 /// The variant [name] of the enum [type], or none.
 export positional fn find(c: &Checking.Checking, type: u32, name: [u8]) -> Types.Part? {
   let run = c.run(name)
-  for one in c.variants(type) { if one.name == run { return one } }
-  return none
+  return first(for one in c.variants(type) where one.name == run)
 }
 
 /// The value of [type] that the number [one] is.

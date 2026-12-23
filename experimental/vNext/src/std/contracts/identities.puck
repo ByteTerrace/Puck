@@ -153,10 +153,7 @@ export fn keyed(key: [u8], out: &[u8; 16]) {
 
 /// Returns [of.family] before its first zero byte (all 64 bytes if unpadded).
 export fn family(of: &Identity) -> [u8] {
-  for i in 0..length(of.family) {
-    if of.family[i] == 0 { return of.family[0..i] }
-  }
-  return of.family
+  return first(for i in 0..length(of.family) where of.family[i] == 0 { of.family[0..i] }) else of.family
 }
 
 /// Returns `true` if [a] sorts before [b] by [a.family], then [a.nonce].

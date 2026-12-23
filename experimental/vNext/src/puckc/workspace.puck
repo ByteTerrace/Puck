@@ -1,0 +1,234 @@
+/// The sources that a command works on: the files of its paths, and those of the standard library that these ask for.
+raw module Workspace
+import Comments
+import Files
+import Lists
+import Shell
+import Sessions
+import Views
+
+/// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
+/// command runs in, or above the program.
+export positional fn home(m: &Shell.Shell) -> [u8] {
+  if let there = above(&m, m.here) { return there }
+  if let there = above(&m, Shell.folder_of(m.own_path())) { return there }
+  return ""
+}
+
+const sign: [u8] = "/src/std/memory/memory.puck"
+
+positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
+  var at = from
+  for _ in 0..64 {
+    if Shell.is_file(m.joined(at, sign)) { return at }
+    let inner = m.joined(at, "/experimental/vNext")
+    if Shell.is_file(m.joined(inner, sign)) { return inner }
+    if at == "" { break }
+    at = Shell.folder_of(at)
+  }
+  return none
+}
+
+/// Puts the paths of the sources that [paths] name behind [to], from the root on and each once. Returns the first path
+/// that names nothing, or an empty one.
+export positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> [u8] {
+  let all = stack(Lists.List(Shell.Path))
+  for one in paths {
+    let path = m.whole(one.text)
+    if Shell.is_folder(path) {
+      m.list_all(path, ".puck", &all)
+    } else if Shell.is_file(path) {
+      m.room.push(&all, Shell.Path(text = path))
+    } else {
+      return one.text
+    }
+  }
+  for one in all.used() {
+    if any(for other in to.used() { other.text == one.text }) { continue }
+    m.room.push(&to, one)
+  }
+  return ""
+}
+
+/// Says that the command cannot go on, and why. Returns the exit code of that.
+export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
+  Shell.warn("puckc: ")
+  Shell.warn(first)
+  Shell.warn(second)
+  Shell.warn(third)
+  Shell.warn("\n")
+  return 1
+}
+
+/// A module of the standard library, and the file that has it.
+export struct Volume { name: [u8] = "" path: [u8] = "" }
+
+/// The standard library: its modules by name, and the text of each file that was read.
+export struct Library { volumes: Lists.List(Volume) texts: Lists.List(Text) }
+
+/// What the file at [path] holds.
+export struct Text { path: [u8] = "" text: [u8] = "" }
+
+// The word of [line] that follows [from], or nothing.
+positional fn word_after(line: [u8], from: [u8]) -> [u8] {
+  if (line[0..length(from)] else "") != from { return "" }
+  let rest = line[length(from)..] else ""
+  let end = first_position(for c in rest where not is_name(c)) else wrap(u32(length(rest)))
+  return rest[0..end] else rest
+}
+
+positional fn is_name(c: u8) -> bool {
+  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+}
+
+// The rest of [text] behind its first line, whose blanks are left out in [line].
+positional fn split_line(text: &[[u8]; 1], line: &[[u8]; 1]) -> bool {
+  let all = text[0]
+  if length(all) == 0 { return false }
+  let end = u64(first_position(for c in all where c == '\n') else wrap(u32(length(all))))
+  var from: u64 = 0
+  while from < end bound greatest(u32) {
+    let c = all[from] else { break }
+    if c != ' ' { break }
+    from += 1
+  }
+  line[0] = all[from..end] else ""
+  text[0] = all[sat(end + 1)..] else ""
+  return true
+}
+
+/// Finds the modules of the standard library.
+export positional fn open_library(m: &Shell.Shell, l: &Library) {
+  let root = home(&m)
+  if root == "" { return }
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(m.joined(root, "/src/std"), ".puck", &files)
+  for file in files.used() {
+    let text = text_at(&m, &l, file.text) else { continue }
+    list_modules(&m, file.text, text, &l.volumes)
+  }
+}
+
+// Puts the modules and interfaces of [text], the file at [path], behind [to].
+positional fn list_modules(m: &Shell.Shell, path: [u8], text: [u8], to: &Lists.List(Volume)) {
+  let rest = stack([[u8]; 1])
+  let line = stack([[u8]; 1])
+  rest[0] = text
+  while split_line(&rest, &line) bound greatest(u32) {
+    let one = line[0]
+    var name = word_after(one, "module ")
+    if name == "" { name = word_after(one, "raw module ") }
+    if name == "" { name = word_after(one, "interface ") }
+    if name != "" { m.room.push(&to, Volume(name = name, path = path)) }
+  }
+}
+
+/// The text of the file at [path], which is read once.
+export positional fn text_at(m: &Shell.Shell, l: &Library, path: [u8]) -> [u8]? {
+  for one in l.texts.used() { if one.path == path { return one.text } }
+  let text = m.read(path) else { return none }
+  m.room.push(&l.texts, Text(path = path, text = text))
+  return text
+}
+
+/// Puts the files of [paths] behind [files], and those of the standard library whose modules they import. Returns how
+/// many of the first are, or `none` once it said which path names nothing.
+export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], files: &Lists.List(Shell.Path)) -> u32? {
+  let missing = list(&m, paths, &files)
+  if missing != "" {
+    let _ = refuse(first = "path not found: `", second = missing, third = "`")
+    return none
+  }
+  let sorted = &files.used()
+  m.sort_paths(&sorted)
+  let count = files.count
+  let own = stack(Lists.List(Volume))
+  for file in files.used() { list_modules(&m, file.text, text_at(&m, &l, file.text) else "", &own) }
+  // What code uses without an import.
+  for name in Sessions.uncalled { ask_for(&m, &l, own.used(), &files, name) }
+  var next: u32 = 0
+  while next < files.count bound greatest(u32) {
+    let path = (files.used()[next] else Shell.Path()).text
+    next += 1
+    let rest = stack([[u8]; 1])
+    let line = stack([[u8]; 1])
+    rest[0] = text_at(&m, &l, path) else {
+      let _ = refuse(first = "cannot read `", second = m.shown(path), third = "`")
+      return none
+    }
+    while split_line(&rest, &line) bound greatest(u32) {
+      let one = line[0]
+      ask_for(&m, &l, own.used(), &files, word_after(one, "import "))
+    }
+  }
+  return count
+}
+
+/// Whether the file at [path] is of the standard library.
+export positional fn is_standard(l: &Library, path: [u8]) -> bool {
+  return any(for one in l.volumes.used() { one.path == path })
+}
+
+/// Gives [s] the files of [paths], and those of the standard library whose modules they import. Returns `false` once it
+/// said why not.
+export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, paths: [Shell.Path]) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  let count = gather(&m, &l, paths, &files) else { return false }
+  let own = stack(Lists.List(Volume))
+  for k in 0..files.count {
+    let path = (files.used()[k] else Shell.Path()).text
+    let shown = m.shown(path)
+    let text = text_at(&m, &l, path) else ""
+    if k < count { list_modules(&m, path, text, &own) }
+    if not s.give(path = shown, text = text, standard = is_standard(&l, path), named = k < count) {
+      let _ = refuse(first = "the system gives no memory to read `", second = shown, third = "`")
+      return false
+    }
+  }
+  // Of the others the names are known, and a link in a comment may lead into one.
+  for one in l.volumes.used() {
+    let is_there = any(for file in files.used() { file.text == one.path })
+    if is_there or any(for other in own.used() { other.name == one.name }) { continue }
+    let top = if is_linked(&m, &l, files.used()[0..count] else [], one.name) then top_of(&m, &l, one)
+        else Comments.Top(name = one.name)
+    s.room.push(&s.beyond, top)
+  }
+  return true
+}
+
+// Whether a comment of [files] may have a link to the module [name].
+positional fn is_linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], name: [u8]) -> bool {
+  for file in files {
+    let text = text_at(&m, &l, file.text) else { continue }
+    for k in 0..length(text) {
+      if text[k] != '[' { continue }
+      let rest = text[k + 1..]
+      if (rest[0..length(name)] else "") == name and not is_name(rest[length(name)] else ' ') { return true }
+    }
+  }
+  return false
+}
+
+// The module of [one], whose file is read.
+positional fn top_of(m: &Shell.Shell, l: &Library, one: Volume) -> Comments.Top {
+  let text = text_at(&m, &l, one.path) else { return Comments.Top(name = one.name) }
+  let at = u64(Files.read(source = text, asked = .tree, by = &m.system))
+  if at == 0 { return Comments.Top(name = one.name) }
+  return Comments.Top(name = one.name, file = at, node = Comments.node_of(at, one.name))
+}
+
+// Puts the file that has the module [name] of the standard library behind [files], if it is not there.
+positional fn ask_for(m: &Shell.Shell, l: &Library, own: [Volume], files: &Lists.List(Shell.Path), name: [u8]) {
+  if name == "" or any(for one in own { one.name == name }) { return }
+  for one in l.volumes.used() {
+    if one.name != name or any(for file in files.used() { file.text == one.path }) { continue }
+    m.room.push(&files, Shell.Path(text = one.path))
+  }
+}
+
+/// Has [text] stand for what the file at [path] holds.
+export positional fn replace(l: &Library, path: [u8], text: [u8]) {
+  for k in 0..l.texts.count {
+    if let one = &l.texts.used()[k] { if one.path == path { one.text = text } }
+  }
+}

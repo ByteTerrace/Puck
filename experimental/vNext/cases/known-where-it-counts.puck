@@ -1,5 +1,4 @@
-// What these programs rest on is known where they need it. The checker in C# refuses them, so they lie here until it is
-// gone, and belong in `cases/` then.
+// What these programs rest on is known where they need it.
 
 // The `else` of a struct knows that its fact failed.
 module Spans

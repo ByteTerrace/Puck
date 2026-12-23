@@ -187,7 +187,7 @@ export positional fn filled(
   for nth in 0..count {
     let one = Records.leaf(&c, found, nth)
     let at: u32 = wrap(room + offset(&c, own.type, nth))
-    let held = c.args.get(wrap(values.at + nth)) else nowhere
+    let held = c.args.get(values.at + nth) else nowhere
     let of = c.draft.code.type(held).kind
     let lanes = c.draft.code.type(held).lanes
     if Limbs.is_wide(of) {
@@ -200,13 +200,13 @@ export positional fn filled(
   }
   let parts = c.parts.count
   for nth in 0..words.count {
-    let value = c.args.get(wrap(from + nth)) else nowhere
+    let value = c.args.get(from + nth) else nowhere
     var one = if value == nowhere then c.number(kind, 0, c.draft.here())
         else c.value(value, c.plain(kind), c.draft.here())
     one.ease = if value == nowhere then .always else ease
     c.kept.push(&c.parts, one)
   }
-  c.args.count = min(c.args.count, values.at)
+  c.args.truncate(values.at)
   return Records.made(&c, type, parts)
 }
 
@@ -315,7 +315,7 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, own: Ty
   let from = c.parts.count
   for nth in 0..all.count {
     if not c.goes_on() { return Checking.Found() }
-    let one = c.numbers.get(wrap(all.at + nth)) else { break }
+    let one = c.numbers.get(all.at + nth) else { break }
     let at: u32 = wrap(room + offset(&c, own.type, nth))
     let value = if one.lanes > 1 then vector(&c, words, at, one) else number(&c, words, at, one.kind)
     c.kept.push(&c.parts, read(&c, value, found, one))
@@ -349,7 +349,7 @@ positional fn number(c: &Checking.Checking, found: Checking.Found, at: u32, kind
   if kind.is_fixed() {
     let raw = cast(&c, bits(&c, found, at, if kind == .fixed32 then .i32 else .i64), .i64, .convert)
     let proved = c.draft.prove(raw, Bounds.full(kind), true, nowhere)
-    if let known = &c.draft.about.items[proved] { known.label = c.name("held") }
+    if let known = &c.draft.about.used()[proved] { known.label = c.name("held") }
     if kind == .fixed32 { return cast(&c, cast(&c, proved, .fixed64, .raw), kind, .narrow) }
     return cast(&c, proved, kind, .raw)
   }

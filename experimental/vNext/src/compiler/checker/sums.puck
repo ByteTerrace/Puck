@@ -109,8 +109,7 @@ positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u
 
 // How often [of] is in [all].
 positional fn times_of(all: &Sum, of: u32) -> i256 {
-  for k in 0..all.count { if all.parts[k].of == of { return all.parts[k].times } }
-  return 0
+  return first(for k in 0..all.count where all.parts[k].of == of { all.parts[k].times }) else 0
 }
 
 // Whether [sum] is at most 0.
@@ -218,7 +217,7 @@ positional fn claim(l: &Learned.Learned, d: &Draft.Draft, nth: u32, known: &Sum)
 // Adds the values and the number of [sum].
 positional fn put(l: &Learned.Learned, d: &Draft.Draft, to: &Sum, sum: Learned.Sum) {
   for k in 0..sum.parts.count {
-    let part = l.parts.get(wrap(sum.parts.at + k)) else { break }
+    let part = l.parts.get(sum.parts.at + k) else { break }
     gather(&d, &to, part.of, part.times)
   }
   add_number(&to, sum.plus)
@@ -288,8 +287,8 @@ export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more
 }
 
 /// Between which numbers [a] lies together with [times] times [b], which is 1 or -1, or alone if [b] is `nowhere`, by
-/// what the claims say that are known. As in C# the end counts, and not only whether it is low enough: it says how wide
-/// a number has to be.
+/// what the claims say that are known. The end counts, and not only whether it is low enough: it says how wide a number
+/// has to be.
 export positional fn total(l: &Learned.Learned, d: &Draft.Draft, a: u32, b: u32, times: i256) -> Bounds.Range {
   let ends = stack([i256; 2])
   for side in 0..2 {
@@ -355,7 +354,7 @@ positional fn most(
 export positional fn is_told(l: &Learned.Learned, d: &Draft.Draft, nth: u32) -> bool {
   let own = l.sums.get(nth) else { return false }
   for k in 0..own.parts.count {
-    let part = l.parts.get(wrap(own.parts.at + k)) else { break }
+    let part = l.parts.get(own.parts.at + k) else { break }
     let maker = d.code.maker(part.of)
     if maker != nowhere and d.code.step(maker).op == .constant { return false }
   }

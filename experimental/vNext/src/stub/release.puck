@@ -48,6 +48,18 @@ export struct Certificate {
   signed: [u8] signature: [u8; P384.signature_bytes]
 }
 
+/// Which files of the store a build gave (`spec/channel.md` §5).
+export struct Association {
+  channel: [u8]
+  key: [u8; 32]
+  /// The lines of the image, the interface and the shaders, for [next_listed].
+  listed: [u8]
+  signer: [u8; 32]
+  /// Text that [signature] is for.
+  signed: [u8]
+  signature: [u8; P384.signature_bytes]
+}
+
 // The lines of a text, read in their order. Once one is refused, refused keeps the first reason, and what is read is
 // worth nothing.
 struct Lines { after: Texts.Cursor line: Texts.Cursor refused: Refusal }
@@ -244,6 +256,43 @@ export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   return l.signature(&c.signature)
 }
 
+/// Parses a build association from [text] into [b], or one that has no signature yet if [is_body]. Returned views
+/// borrow from [text].
+export fn association(text: [u8], is_body: bool, b: &Association) -> Refusal {
+  let l = stack(Lines)
+  l.open(text = text, title = "puck-build 1")
+  b.channel = l.one("channel ")
+  if not Http.is_channel(text = b.channel) { l.refuse(.channel) }
+  let key = l.one("key ")
+  if not unhex(key, b.key) { l.refuse(.hash) }
+  let lines = l.after.rest
+  let _ = l.product("image ")
+  let _ = l.product("interface ")
+  var previous: [u8] = ""
+  while l.is_next("shader ") bound 1048576 {
+    let digits = l.product("shader ")
+    if not Views.is_less(a = previous, b = digits) { l.refuse(.unsorted) }
+    previous = digits
+  }
+  b.listed = l.so_far(lines)
+  let signer = l.one("signer ")
+  if not unhex(signer, b.signer) { l.refuse(.hash) }
+  b.signed = l.so_far(text)
+  if not is_body { return l.signature(&b.signature) }
+  if length(l.after.rest) > 0 { l.refuse(.form) }
+  return l.refused
+}
+
+// Reads a "<key> <hash> <size>" line and returns the hash as it is written.
+positional fn product(l: &Lines, key: [u8]) -> [u8] {
+  l.take(key)
+  let digits = l.word()
+  let bytes = l.last()
+  if not unhex(digits, stack([u8; 32])) { l.refuse(.hash) }
+  let _ = l.number(bytes)
+  return digits
+}
+
 positional fn next_channel(r: &Texts.Cursor) -> [u8] {
   let names = r.rest
   let name = r.read_until(',') else {
@@ -263,16 +312,17 @@ export fn may_sign(c: &Certificate, channel: [u8]) -> bool {
   return false
 }
 
-// The words of a role or object line. An object has no name.
-struct Listed { kind: [u8] name: [u8] digits: [u8] size: [u8] }
+/// The words of a line that lists a product. Only a role has a [name].
+export struct Listed { kind: [u8] name: [u8] digits: [u8] size: [u8] }
 
-// Reads the next line of an accepted manifest, "" for each word that it lacks. Returns false after the last line.
-fn next_listed(r: &Texts.Cursor, to: &Listed) -> bool {
+/// Reads the next line of an accepted text into [to], `""` for each word that it lacks. Returns `false` after the last
+/// line.
+export fn next_listed(r: &Texts.Cursor, to: &Listed) -> bool {
   let line = stack(Texts.Cursor)
   line.rest = r.read_until('\n') else { return false }
   to.kind = line.read_until(' ') else ""
   to.name = ""
-  if to.kind != "object" { to.name = line.read_until(' ') else "" }
+  if to.kind == "stub" or to.kind == "node" or to.kind == "world" { to.name = line.read_until(' ') else "" }
   to.digits = line.read_until(' ') else ""
   to.size = line.rest
   return true

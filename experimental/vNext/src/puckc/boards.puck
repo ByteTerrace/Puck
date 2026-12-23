@@ -1,0 +1,158 @@
+/// `spec/prices.txt`: what calls and ticks take, a line for each, in the order of their names.
+raw module Boards
+import CallTimes
+import Edited
+import Excerpts
+import Lists
+import Sorts
+import Texts
+import Views
+
+// The elements at which two times are compared.
+const compared: u64 = 100
+const usual_width: u64 = 18
+
+/// The lines above those of the functions.
+export const head: [u8] = "# nanoseconds on the Steam Deck: usually, then at the longest\n# where nobody knows how often a loop turns: `each` element or `turn` of it, `at 100 each` for such loops in each other, or `no limit known`\n"
+
+/// A line. [said] is what stands behind the times, such as the shares of a `workload`.
+export struct Line {
+  name: [u8] = ""
+  usual: CallTimes.Time = CallTimes.Time()
+  longest: CallTimes.Time = CallTimes.Time()
+  said: [u8] = ""
+}
+
+positional fn trimmed(text: [u8]) -> [u8] {
+  var from: u64 = 0
+  var end = length(text)
+  while from < end bound greatest(u32) {
+    if text[from] != ' ' { break }
+    from += 1
+  }
+  while end > from bound greatest(u32) {
+    let last = text[end - 1]
+    if last != ' ' and last != '\r' { break }
+    end -= 1
+  }
+  return text[from..end]
+}
+
+// The first field of [text], which ends at two spaces, and where the next one begins.
+positional fn field(text: [u8]) -> u64 {
+  for k in 0..length(text) { if (text[k..k + 2] else "") == "  " { return k } }
+  return length(text)
+}
+
+/// Reads the lines of [text] into [to].
+export positional fn read(r: &Edited.Room, text: [u8], to: &Lists.List(Line)) {
+  let lines = stack(Texts.Cursor)
+  lines.rest = text
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_until('\n') else lines.rest
+    if (line[0] else '#') == '#' { continue }
+    let end = field(line)
+    if end == length(line) { continue }
+    let rest = trimmed(line[end..] else "")
+    let usual = field(rest)
+    let behind = trimmed(rest[usual..] else "")
+    let longest = field(behind)
+    let one = CallTimes.read(rest[0..usual] else "")
+    r.push(
+      &to,
+      Line(
+        name = line[0..end] else "",
+        usual = one,
+        longest = if behind == "" then one else CallTimes.read(behind[0..longest] else ""),
+        said = trimmed(behind[longest..] else ""),
+      ),
+    )
+  }
+}
+
+/// Puts [lines] into the order of their names.
+export positional fn sort(r: &Edited.Room, lines: &Lists.List(Line)) {
+  let scratch: &[u32] = r.zeros(2 * u64(lines.count))
+  let all = &lines.used()[0..lines.count] else { return }
+  let _ = Sorts.sort_with_scratch(items = &all, scratch = &scratch, less = (a, b) {
+    Views.is_less(a = a.name, b = b.name)
+  })
+}
+
+/// The line [name] of [lines], which are in order, or `none`.
+export positional fn find(lines: [Line], name: [u8]) -> u32? {
+  for k in 0..length(lines) { if lines[k].name == name { return sat(u32(k)) } }
+  return none
+}
+
+/// The characters of the longest name.
+export positional fn width(lines: [Line]) -> u64 {
+  var most: u64 = 0
+  for one in lines { most = max(most, length(one.name)) }
+  return most
+}
+
+/// Puts [text] and spaces up to [width] behind [p].
+export positional fn pad(p: &Excerpts.Page, text: [u8], width: u64) {
+  p.write(text)
+  for _ in 0..min(sat(width - length(text)), 256) { p.write(" ") }
+}
+
+/// Puts the two times behind [p] as a line has them.
+export positional fn write_times(p: &Excerpts.Page, usual: CallTimes.Time, longest: CallTimes.Time) {
+  let from = p.text.count
+  CallTimes.write(&p, usual, "")
+  let count: u64 = sat(p.text.count - from)
+  for _ in count..max(count, usual_width) { p.write(" ") }
+  p.write("  ")
+  CallTimes.write(&p, longest, "")
+}
+
+/// Puts [lines] behind [p] as the file has them.
+export positional fn write(p: &Excerpts.Page, lines: [Line]) {
+  p.write(head)
+  let most = width(lines)
+  for one in lines {
+    pad(&p, one.name, most)
+    p.write("  ")
+    write_times(&p, one.usual, one.longest)
+    if one.said != "" { p.write("  ") }
+    p.write(one.said)
+    p.write("\n")
+  }
+}
+
+/// A change by so many thousandths, or 0 for a time without a limit, which is none to compare with.
+export positional fn dearer(now: CallTimes.Time, was: CallTimes.Time) -> i64 {
+  if now.sort == .endless or was.sort == .endless { return 0 }
+  let before = max(CallTimes.at(was, compared), 100)
+  let after = CallTimes.at(now, compared)
+  return clamp(i128(after) * 1000000 / before - 1000000, -(1 << 60), 1 << 60)
+}
+
+/// Puts [by], such as `+12 %`, in brackets behind [p], or nothing for 0.
+export positional fn write_change(p: &Excerpts.Page, by: i64) {
+  if by == 0 { return }
+  let percent = u64((abs(i128(by)) + 5000) / 10000)
+  p.write(" (")
+  if percent > 0 { p.write(if by < 0 then "-" else "+") }
+  p.write_number(percent)
+  p.write(" %)")
+}
+
+example {
+  let room = stack(Edited.Room)
+  let memory = stack([u8; 4096])
+  room.arena.over(memory)
+  let lines = stack(Lists.List(Line))
+  read(&room, "# head\nBits.a for u64   0.7  0.8\nA.b   7.5 + 1.4 a turn    no limit known  jumps 0.02\n", &lines)
+  lines.count == 2
+  let first = lines.get(0) else { return }
+  first.name == "Bits.a for u64"
+  first.usual == CallTimes.Time(call = 700)
+  first.longest == CallTimes.Time(call = 800)
+  let second = lines.get(1) else { return }
+  second.usual == CallTimes.Time(call = 7500, each = 1400, sort = .turns)
+  second.longest == CallTimes.endless
+  second.said == "jumps 0.02"
+}

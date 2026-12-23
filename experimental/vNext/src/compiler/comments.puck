@@ -1,0 +1,705 @@
+/// Checks comments: where `///` may stand, and that each link `[Module.name]` leads to a declaration (`spec/lang.md`,
+/// "Documentation"). It is `raw` because the trees of other files lie at addresses.
+raw module Comments
+import Builtins
+import Edited
+import Files
+import Grammar
+import Kinds
+import Lists
+import Near
+import Pir
+import Said
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+/// A module or an interface: its name, the address of the [Files.File] that has it, and its node there.
+export struct Top { name: [u8] = "" file: u64 = 0 node: u32 = 0 }
+
+// What a name leads to: the node [item] in the module or interface [top] of a file, which is that itself where it leads to
+// the module. It is [away] in another module than the comment.
+struct Goal { file: u64 = 0 top: u32 = nowhere item: u32 = 0 away: bool = false }
+
+struct Offer { name: [u8] = "" to: Goal = Goal() }
+
+struct Check {
+  book: Said.Book
+  file: u64
+  tops: [Top]
+  offers: Lists.List(Offer)
+  // The offers for the comments of one token, which often has several links.
+  here: Lists.List(Offer)
+  here_for: u32
+  // What each name of the links leads to, and where the path begins that [lead] follows, or 0 if nobody asks for them.
+  links: Lists.List(Linked)
+  path_at: u32
+}
+
+/// A name in a link: its bytes, and the node [item] that it names in the module or interface [top] of the [Files.File]
+/// at the address [file]. The [last] one is what the link leads to, and the others are on the way there.
+export struct Linked { start: u32 = 0 end: u32 = 0 file: u64 = 0 top: u32 = 0 item: u32 = 0 last: bool = false }
+
+positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr(at), 1)
+}
+
+positional fn named(tree: &Grammar.Tree, node: u32, nth: u32) -> [u8] {
+  let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
+  return tree.tokens.text(token)
+}
+
+positional fn is_exported(tree: &Grammar.Tree, node: u32) -> bool { return named(&tree, node, 0) == "export" }
+
+// The name that an item of a module declares.
+positional fn declared(tree: &Grammar.Tree, node: u32) -> [u8] {
+  if tree.kind(node) == .State { return "State" }
+  let first: u32 = if is_exported(&tree, node) then 2 else 1
+  let is_positional = named(&tree, node, first - 1) == "positional"
+  return named(&tree, node, if is_positional then first + 1 else first)
+}
+
+positional fn is_seen(tree: &Grammar.Tree, top: u32, node: u32) -> bool {
+  let kind = tree.kind(top)
+  if kind == .Module { return is_exported(&tree, node) }
+  if kind == .Interface { return tree.kind(node) == .InterfaceFunction }
+  return tree.kind(node) == .Export
+}
+
+positional fn is_member(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Member or kind == .EnumValue or kind == .Field
+}
+
+positional fn has_members(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Struct or kind == .Enum or kind == .State
+}
+
+/// The node of the module or interface [name] in the [Files.File] at the address [file].
+export positional fn node_of(file: u64, name: [u8]) -> u32 {
+  let tree = &tree_at(file)[0].tree
+  let end = tree.node(0).next
+  var at: u32 = 1
+  while at < end bound nowhere {
+    if named(&tree, at, 1) == name { return at }
+    at = tree.node(at).next
+  }
+  return 0
+}
+
+// ---- Links
+
+// Puts the parameters of [item] behind [to], and those of the blocks that it takes.
+positional fn put_params(
+  c: &Check,
+  room: &Edited.Room,
+  tree: &Grammar.Tree,
+  item: u32,
+  to: &Lists.List(Offer),
+  goal: Goal,
+) {
+  let whole = tree.node(item)
+  for at in wrap(item + 1)..whole.next {
+    if tree.kind(at) != .Parameter { continue }
+    var own = goal
+    own.item = at
+    room.push(&to, Offer(name = named(&tree, at, 0), to = own))
+  }
+}
+
+positional fn put_members(
+  c: &Check,
+  room: &Edited.Room,
+  tree: &Grammar.Tree,
+  item: u32,
+  to: &Lists.List(Offer),
+  goal: Goal,
+) {
+  if not has_members(tree.kind(item)) { return }
+  let end = tree.node(item).next
+  var at = wrap(item + 1)
+  while at < end bound nowhere {
+    if is_member(tree.kind(at)) {
+      var own = goal
+      own.item = at
+      room.push(&to, Offer(name = named(&tree, at, 0), to = own))
+    }
+    at = tree.node(at).next
+  }
+}
+
+// Puts what the module of [goal] declares behind [to], or only what others may name of it.
+positional fn put_items(
+  c: &Check,
+  room: &Edited.Room,
+  tree: &Grammar.Tree,
+  to: &Lists.List(Offer),
+  goal: Goal,
+  all: bool,
+) {
+  let kind = tree.kind(goal.top)
+  if kind != .Module and kind != .Interface { return }
+  let end = tree.node(goal.top).next
+  var at = wrap(goal.top + 1)
+  while at < end bound nowhere {
+    let own = tree.kind(at)
+    let next = tree.node(at).next
+    if own == .Foreign and all {
+      at = wrap(at + 1)
+      continue
+    }
+    let is_left_out = own == .Import or own == .Takes or own == .Raw or own == .Example
+    if not is_left_out and (all or is_seen(&tree, goal.top, at)) {
+      var one = goal
+      one.item = at
+      let name = if own == .ForeignFunction then named(&tree, at, 1) else declared(&tree, at)
+      if name != "" { room.push(&to, Offer(name = name, to = one)) }
+    }
+    at = next
+  }
+}
+
+positional fn find(c: &Check, name: [u8]) -> Goal? {
+  for one in c.tops {
+    if one.name == name { return Goal(file = one.file, top = one.node, item = one.node, away = true) }
+  }
+  return none
+}
+
+positional fn is_host(goal: Goal) -> bool {
+  let tree = &tree_at(goal.file)[0].tree
+  let type = wrap(goal.item + 1)
+  return tree.kind(goal.item) == .Parameter and tree.kind(type) == .NamedType and named(&tree, type, 0) == "Host"
+}
+
+// Puts what may stand behind the dot after [goal] into [Check.offers].
+positional fn put_within(c: &Check, room: &Edited.Room, goal: Goal, to: &Lists.List(Offer)) {
+  let tree = &tree_at(goal.file)[0].tree
+  if goal.item == goal.top {
+    put_items(&c, &room, &tree, &to, goal, not goal.away)
+    return
+  }
+  let kind = tree.kind(goal.item)
+  if kind != .Parameter and kind != .Member and kind != .Field {
+    put_members(&c, &room, &tree, goal.item, &to, goal)
+    return
+  }
+  // What the type of it has.
+  var type = wrap(goal.item + 1)
+  if type < tree.node(goal.item).next and tree.kind(type) == .ReferenceType { type = wrap(type + 1) }
+  if type >= tree.node(goal.item).next or tree.kind(type) != .NamedType { return }
+  let first = named(&tree, type, 0)
+  let second = named(&tree, type, 1)
+  var home = goal
+  if second != "" { home = c.find(first) else { return } }
+  let other = &tree_at(home.file)[0].tree
+  let wanted = if second != "" then second else first
+  let end = other.node(home.top).next
+  var at = wrap(home.top + 1)
+  while at < end bound nowhere {
+    if has_members(other.kind(at)) and declared(&other, at) == wanted {
+      home.item = at
+      put_members(&c, &room, &other, at, &to, home)
+      return
+    }
+    at = other.node(at).next
+  }
+}
+
+// The module that a comment before a token stands in or above, and the item there, or [nowhere].
+struct Around { top: u32 item: u32 }
+
+positional fn part_at(tree: &Grammar.Tree, of: u32, token: u32) -> u32 {
+  let end = tree.node(of).next
+  var at = wrap(of + 1)
+  while at < end bound nowhere {
+    let one = tree.node(at)
+    if token < one.end { return if one.first <= token or of == 0 then at else nowhere }
+    at = one.next
+  }
+  return nowhere
+}
+
+positional fn around(tree: &Grammar.Tree, token: u32) -> Around {
+  let top = part_at(&tree, 0, token)
+  if top == nowhere or token < tree.node(top).first { return Around(top = top, item = nowhere) }
+  var item = part_at(&tree, top, token)
+  if item != nowhere and tree.kind(item) == .Foreign {
+    let inner = part_at(&tree, item, token)
+    if inner != nowhere { item = inner }
+  }
+  return Around(top = top, item = item)
+}
+
+// Puts the bare names at [token] into [Check.here]: parameters or members of its item, and what the module declares.
+positional fn put_here(c: &Check, room: &Edited.Room, token: u32) {
+  if c.here_for == token { return }
+  c.here_for = token
+  Edited.empty(&c.here, true)
+  let tree = &tree_at(c.file)[0].tree
+  let at = around(&tree, token)
+  if at.top == nowhere { return }
+  let own = Goal(file = c.file, top = at.top, item = at.top)
+  if at.item != nowhere {
+    put_params(&c, &room, &tree, at.item, &c.here, own)
+    put_members(&c, &room, &tree, at.item, &c.here, own)
+  }
+  put_items(&c, &room, &tree, &c.here, own, true)
+  let end = tree.node(at.top).next
+  var k = wrap(at.top + 1)
+  while k < end bound nowhere {
+    if tree.kind(k) == .State { put_members(&c, &room, &tree, k, &c.here, own) }
+    k = tree.node(k).next
+  }
+}
+
+struct Led {
+  found: bool = false
+  from: u32 = 0        // Where the name in the path begins that is not found,
+  to: u32 = 0          // and where it ends.
+  near: [u8] = ""      // The nearest name in its place.
+  hidden: [u8] = ""    // The module that declares the name for itself alone.
+}
+
+// Whether [path] leads somewhere from a comment that belongs to [token].
+positional fn lead(c: &Check, room: &Edited.Room, token: u32, path: [u8]) -> Led {
+  put_here(&c, &room, token)
+  var goal = Goal()
+  var home: [u8] = ""
+  var at: u32 = 0
+  while at <= length(path) bound nowhere {
+    let rest = path[at..]
+    var end = wrap(at + wrap(u32(length(rest))))
+    for k in 0..length(rest) {
+      if rest[k] == '.' {
+        end = wrap(at + wrap(u32(k)))
+        break
+      }
+    }
+    let part = path[at..end] else ""
+    let is_first = at == 0
+    if not is_first {
+      // What the host offers is in no module.
+      if is_host(goal) { return Led(found = true) }
+      Edited.empty(&c.offers, true)
+      put_within(&c, &room, goal, &c.offers)
+    }
+    let offered = if is_first then c.here.used() else c.offers.used()
+    var next: Goal? = none
+    for one in offered {
+      if one.name == part {
+        next = one.to
+        break
+      }
+    }
+    if next == none and is_first {
+      next = c.find(part)
+      if let to = next {
+        home = part
+        // A module may name what it declares for itself alone also by its own name.
+        if to.file == c.file and to.top == around(&tree_at(c.file)[0].tree, token).top {
+          var own = to
+          own.away = false
+          next = own
+        }
+      }
+    }
+    if let to = next {
+      goal = to
+      if c.path_at > 0 {
+        let linked = Linked(
+          start = wrap(c.path_at + at),
+          end = wrap(c.path_at + end),
+          file = to.file,
+          top = to.top,
+          item = to.item,
+          last = end >= length(path),
+        )
+        room.push(&c.links, linked)
+      }
+    } else {
+      var led = Led(from = at, to = end)
+      if length(part) > 1 {
+        for one in offered { if Near.closer(part, one.name, led.near) { led.near = one.name } }
+        if is_first { for one in c.tops { if Near.closer(part, one.name, led.near) { led.near = one.name } } }
+      }
+      if home != "" and goal.item == goal.top {
+        Edited.empty(&c.offers, true)
+        put_items(&c, &room, &tree_at(goal.file)[0].tree, &c.offers, goal, true)
+        if any(for one in c.offers.used() { one.name == part }) { led.hidden = home }
+      }
+      return led
+    }
+    if end >= length(path) { return Led(found = true) }
+    at = wrap(end + 1)
+  }
+  return Led(found = true)
+}
+
+/// Whether [name] is a word of the language.
+export positional fn is_word(name: [u8]) -> bool {
+  if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == name }) { return true }
+  if any(for k in 0..length(Grammar.items) { Grammar.items[k] == name }) { return true }
+  if Near.holds("Host State none timeless screen_size", name) { return true }
+  var plain = name
+  if length(name) > 3 and name[length(name) - 2] == 'x' { plain = name[0..length(name) - 2] }
+  if Kinds.named(text = plain) != none { return true }
+  return any(for k in 1..length(Builtins.rows) {
+    Builtins.rows[k].text == name or Near.holds(Builtins.rows[k].words, name)
+  })
+}
+
+const no_link: [u8] = "Link `[{}]` leads to no declaration\nnote: "
+const names_what: [u8] = "A link names a parameter, a member or a declaration of this module, or a module and what it exports."
+
+positional fn follow(c: &Check, room: &Edited.Room, token: u32, start: u32, path: [u8]) {
+  let before = c.links.count
+  c.path_at = start
+  let led = lead(&c, &room, token, path)
+  c.path_at = 0
+  if led.found { return }
+  c.links.truncate(before)
+  let b = &c.book
+  let word = is_word(path)
+  let end = wrap(start + wrap(u32(length(path))))
+  let whole = stack(Texts.Writer)
+  whole.to = room.zeros(length(path) + length(led.near) + 1)
+  whole.write(path[0..led.from] else "")
+  whole.write(led.near)
+  b.tell(.D002, start, end, no_link, led.hidden, "")
+  if not b.told { return }
+  b.a = if led.hidden != "" then led.hidden else path
+  b.more(
+    start,
+    end,
+    if led.hidden != "" then "\nnote: `{a}` declares it without `export`."
+        else if word then "\nnote: `{a}` is a word of the language."
+        else "\nnote: A link names a parameter, a member or a declaration of this module, or a module and what it exports.",
+  )
+  b.b = path[led.to..] else ""
+  if led.near != "" {
+    b.a = whole.written() else ""
+    b.b = ""
+    b.more(start, end, "\nhelp: Did you mean `[{a}]`?")
+    b.more(start, end, "\nsuggestion: {a}")
+    return
+  }
+  b.a = path
+  b.more(
+    start,
+    end,
+    if word then "\nhelp: Write it in backticks: `` `{a}` ``."
+        else "\nhelp: Correct the name, or write it in backticks if it only shows code.",
+  )
+  b.more(sat(start - 1), wrap(end + 1), if word then "\nfix: `{a}`" else "\nplaceholder: `{a}`")
+}
+
+positional fn is_letter(b: u8) -> bool { return (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or b == '_' }
+positional fn is_part(b: u8) -> bool { return is_letter(b) or (b >= '0' and b <= '9') }
+
+// Where the path that begins at [from] of [text] ends: names with a dot between them.
+positional fn path_end(text: [u8], from: u32) -> u32 {
+  var at = from
+  while at < length(text) bound nowhere {
+    if not is_letter(text[at]) { break }
+    while at < length(text) and is_part(text[at]) bound nowhere { at = wrap(at + 1) }
+    if at >= length(text) or text[at] != '.' or not is_letter(text[sat(at + 1)] else 0) { break }
+    at = wrap(at + 1)
+  }
+  return at
+}
+
+// A name in a doc comment that only an underscore shows to be code.
+positional fn bare(c: &Check, room: &Edited.Room, token: u32, start: u32, name: [u8]) {
+  let end = wrap(start + wrap(u32(length(name))))
+  let known = lead(&c, &room, token, name).found
+  let word = is_word(name)
+  let plain: &[u8] = room.zeros(length(name))
+  for k in 0..length(plain) {
+    let b = name[k] else 0
+    plain[k] = if b == '_' then ' ' else b
+  }
+  let b = &c.book
+  b.tell(.D003, start, end, "Possible code identifier `{}` lacks brackets or backticks in doc comment", name, plain)
+  b.more(
+    start,
+    end,
+    if known then "\nhelp: Write `[{a}]`, a link that the compiler checks."
+        else if word then "\nhelp: Wrap `{a}` in backticks."
+        else "\nhelp: Wrap `{a}` in backticks if it is code, or write it in plain words.",
+  )
+  b.more(start, end, if known then "\nfix: [{a}]" else if word then "\nfix: `{a}`" else "\nsuggestion: {b}")
+}
+
+// Follows the links in the comments [text] before the token [i], which begin at the byte [start].
+positional fn read(c: &Check, room: &Edited.Room, i: u32, text: [u8], start: u32) {
+  var at: u32 = 0
+  // A comment on the line of the token before speaks of that one.
+  var token = if i > 0 then i - 1 else i
+  var in_comment = false
+  var is_doc = false
+  while at < length(text) bound nowhere {
+    let b = text[at]
+    let rest = text[at..]
+    if b == '\n' {
+      token = i
+      in_comment = false
+      is_doc = false
+      at = wrap(at + 1)
+      continue
+    }
+    if not in_comment {
+      if (rest[0..2] else "") == "//" {
+        in_comment = true
+        is_doc = (rest[0..3] else "") == "///"
+        let is_code = (rest[0..8] else "") == "///     " or (rest[0..7] else "") == "///    "
+        let is_case = (rest[0..8] else "") == "// says " and is_upper(rest[8] else 0) and is_digit(rest[9] else 0)
+        if is_code or is_case { at = wrap(at + skip_line(rest)) } else { at = sat(at + (if is_doc then 3 else 2)) }
+        continue
+      }
+      at = wrap(at + 1)
+      continue
+    }
+    if b == '`' {
+      // Code may go on in the next line of the comment.
+      if let end = code_end(rest) {
+        let code = rest[0..end] else ""
+        if any(for one in code { one == '\n' }) { token = i }
+        at = sat(at + end)
+        continue
+      }
+    }
+    if b == '[' {
+      let end = path_end(text, wrap(at + 1))
+      if end > at + 1 and (text[end] else 0) == ']' and (text[sat(end + 1)] else 0) != '(' {
+        follow(&c, &room, token, wrap(start + at + 1), text[at + 1..end] else "")
+        at = wrap(end + 1)
+        continue
+      }
+    }
+    if is_letter(b) {
+      let end = path_end(text, at)
+      let before = text[at - 1] else ' '
+      let after = text[end] else ' '
+      let name = text[at..end] else ""
+      let is_apart = not (is_part(before)
+          or before == '/'
+          or before == ':'
+          or before == '.'
+          or before == '`'
+          or before == '-')
+          and not (is_part(after) or after == '/' or after == '`')
+      if is_doc and is_apart and is_code_name(name) { bare(&c, &room, token, wrap(start + at), name) }
+      at = max(end, sat(at + 1))
+      continue
+    }
+    if is_part(b) {
+      while at < length(text) and is_part(text[at]) bound nowhere { at = wrap(at + 1) }
+      continue
+    }
+    at = wrap(at + 1)
+  }
+}
+
+positional fn is_upper(b: u8) -> bool { return b >= 'A' and b <= 'Z' }
+positional fn is_digit(b: u8) -> bool { return b >= '0' and b <= '9' }
+
+positional fn skip_line(text: [u8]) -> u32 {
+  for k in 0..length(text) { if text[k] == '\n' { return wrap(u32(k)) } }
+  return wrap(u32(length(text)))
+}
+
+// Where the code in backticks ends that [text] begins with, or `none` where that is not closed.
+positional fn code_end(text: [u8]) -> u32? {
+  var at: u32 = 1
+  while at < length(text) bound nowhere {
+    let b = text[at]
+    at = wrap(at + 1)
+    if b == '`' { return at }
+    if b != '\n' { continue }
+    while (text[at] else 0) == ' ' or (text[at] else 0) == '\t' bound nowhere { at = wrap(at + 1) }
+    if (text[at..at + 2] else "") != "//" { return none }
+  }
+  return none
+}
+
+// Whether the last name of [name] has an underscore inside, and [name] a small letter.
+positional fn is_code_name(name: [u8]) -> bool {
+  var last: u64 = 0
+  for k in 0..length(name) { if name[k] == '.' { last = k + 1 } }
+  let own = name[last..]
+  var has_line = false
+  for k in 1..length(own) { if own[k] == '_' and k + 1 < length(own) { has_line = true } }
+  return has_line and (own[0] else '_') != '_' and any(for b in name { b >= 'a' and b <= 'z' })
+}
+
+// ---- Where `///` may stand
+
+struct Lines { start: u32 = 0 end: u32 = 0 count: u32 = 0 }
+
+positional fn stands(of: [bool], at: u32) -> bool { return of[at] else false }
+
+// Tells of the lines [of] of `///` before the token [i], if nothing that they could speak of begins or ends there.
+positional fn place(
+  c: &Check,
+  room: &Edited.Room,
+  above: &[bool],
+  beside: &[bool],
+  i: u32,
+  is_beside: bool,
+  of: Lines,
+) {
+  if of.count == 0 { return }
+  let fits = if is_beside then stands(beside, sat(i - 1)) else stands(above, i)
+  if fits { return }
+  let tree = &tree_at(c.file)[0].tree
+  if length(tree.lost) > 0 { return }
+  let b = &c.book
+  b.tell(
+    .D001,
+    of.start,
+    of.end,
+    "Doc comment `///` does not document an export, module, interface, or member\nhelp: Use `//` for implementation comments.",
+    "",
+    "",
+  )
+  let text = tree.tokens.source
+  var at = of.start
+  while at < of.end bound nowhere {
+    if (text[at..at + 3] else "") == "///" {
+      b.more(at, sat(at + 3), "\nfix: //")
+      at = sat(at + skip_line(text[at..] else ""))
+    }
+    at = wrap(at + 1)
+  }
+}
+
+positional fn place_all(
+  c: &Check,
+  room: &Edited.Room,
+  above: &[bool],
+  beside: &[bool],
+  i: u32,
+  text: [u8],
+  start: u32,
+) {
+  var at: u32 = 0
+  var is_beside = i > 0
+  var now = Lines()
+  while at < length(text) bound nowhere {
+    let line = text[at..]
+    let end = wrap(at + skip_line(line))
+    var comment = nowhere
+    for k in at..end {
+      if (text[k..k + 2] else "") == "//" {
+        comment = k
+        break
+      }
+    }
+    if comment != nowhere and (text[comment..comment + 3] else "") == "///" {
+      if now.count == 0 { now.start = wrap(start + comment) }
+      now.end = wrap(start + end)
+      now.count += 1 else { return }
+    }
+    if now.count > 0 and (is_beside or comment == nowhere) {
+      place(&c, &room, &above, &beside, i, is_beside, now)
+      now = Lines()
+    }
+    is_beside = false
+    at = wrap(end + 1)
+  }
+  place(&c, &room, &above, &beside, i, false, now)
+}
+
+// Marks the tokens that a comment may stand before or behind.
+positional fn mark(tree: &Grammar.Tree, above: &[bool], beside: &[bool]) {
+  let end = tree.node(0).next
+  var top: u32 = 1
+  while top < end bound nowhere {
+    let whole = tree.node(top)
+    let kind = tree.kind(top)
+    if kind == .Module or kind == .Interface {
+      put(&above, whole.first)
+      // The header of a module ends before its first item.
+      var head = whole.end
+      if kind == .Module {
+        var at = wrap(top + 1)
+        while at < whole.next bound nowhere {
+          if tree.kind(at) != .Raw and tree.kind(at) != .Takes {
+            head = tree.node(at).first
+            break
+          }
+          at = tree.node(at).next
+        }
+      }
+      put(&beside, wrap(head - 1))
+    }
+    var item = wrap(top + 1)
+    while item < whole.next bound nowhere {
+      let own = tree.node(item)
+      if is_seen(&tree, top, item) {
+        put(&above, own.first)
+        put(&beside, wrap(own.end - 1))
+        if has_members(tree.kind(item)) {
+          var at = wrap(item + 1)
+          while at < own.next bound nowhere {
+            let part = tree.node(at)
+            if is_member(tree.kind(at)) {
+              put(&above, part.first)
+              put(&beside, wrap(part.end - 1))
+            }
+            at = part.next
+          }
+        }
+      }
+      item = own.next
+    }
+    top = whole.next
+  }
+}
+
+positional fn put(to: &[bool], at: u32) { to[at] = true else { return } }
+
+/// Checks the comments of the [Files.File] at the address [file], and tells what is wrong with them in [book]. [tops]
+/// are all modules and interfaces that a link may name.
+export fn check(room: &Edited.Room, file: u64, tops: [Top], book: &Said.Book) {
+  let tree = &tree_at(file)[0].tree
+  let c = stack(Check)
+  c.file = file
+  c.tops = tops
+  c.here_for = nowhere
+  let empty = stack(Said.Book)
+  c.book = empty
+  c.book.source = tree.tokens.source
+  let count = length(tree.tokens.kinds)
+  let _ = c.book.supply.run(from = &room.arena.source, work = () {
+    let above: &[bool] = room.zeros(count)
+    let beside: &[bool] = room.zeros(count)
+    mark(&tree, &above, &beside)
+    for i in 0..count {
+      let text = tree.tokens.trivia(i)
+      if length(text) < 3 { continue }
+      let start = tree.tokens.gap(i)
+      place_all(&c, &room, &above, &beside, i, text, start)
+      if length(tree.lost) == 0 { read(&c, &room, i, text, start) }
+    }
+  })
+  book = c.book
+}
+
+/// The names in the links of all comments of the [Files.File] at the address [file], in the order of the text, without
+/// those of a link that leads nowhere. [tops] are all modules and interfaces that a link may name.
+export fn links(room: &Edited.Room, file: u64, tops: [Top]) -> [Linked] {
+  let tree = &tree_at(file)[0].tree
+  let c = stack(Check)
+  c.file = file
+  c.tops = tops
+  c.here_for = nowhere
+  c.book.source = tree.tokens.source
+  let _ = c.book.supply.run(from = &room.arena.source, work = () {
+    for i in 0..length(tree.tokens.kinds) {
+      let text = tree.tokens.trivia(i)
+      if length(text) >= 3 { read(&c, &room, i, text, tree.tokens.gap(i)) }
+    }
+  })
+  return c.links.used()
+}

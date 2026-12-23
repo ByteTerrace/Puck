@@ -82,8 +82,8 @@ positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Ends) {
   if is_one(&c, a) {
     let from = u64(c.draft.known(a.value).far)
     for k in 0..end_words {
-      to.low[k] = c.draft.ends.items[from + k] else 0
-      to.high[k] = c.draft.ends.items[from + end_words + k] else 0
+      to.low[k] = c.draft.ends.used()[from + k] else 0
+      to.high[k] = c.draft.ends.used()[from + end_words + k] else 0
     }
     return
   }
@@ -155,7 +155,7 @@ export positional fn sum(
   let kind: Kinds.Kind = if has_sign then .i256 else .u256
   let value = c.draft.put(Pir.Step(op = op), [x.value, y.value], Pir.single(kind = kind), range, c.labels.t)
   read(&c, value, own, other)
-  if let known = &c.draft.about.items[value] {
+  if let known = &c.draft.about.used()[value] {
     known.words = words
     known.far = c.draft.ends.count
   }
@@ -205,7 +205,7 @@ export positional fn fitted(c: &Checking.Checking, a: Checking.Found, kind: Kind
     return a
   }
   var low = Operators.convert(&c, .wrap, a, kind, Bounds.full(kind))
-  if let known = &c.draft.about.items[low.value] { known.placed = true }
+  if let known = &c.draft.about.used()[low.value] { known.placed = true }
   Elses.require(&c, compared(&c, .equal, a, low))
   low.fresh = false
   low.after = c.draft.here()

@@ -528,7 +528,7 @@ positional fn report(host: Host, w: &World, plan: [u8; 32], form: [u8], n: u64, 
   // this result: after a failure, w.report names a missing object.
   let failed = host.store(bytes = address(text), length = length(text), digest = address(w.report))
   wrap(w.reports += 1)
-  // The composer reads this line (bootstrap/Compiler/Products/Runs.cs) to compose the next edit for what runs.
+  // The composer reads this line (`src/puckc/running.puck`) to compose the next edit for what runs.
   say(host, &w, "plan % $", 0, 0, plan[0..4], text_of(&outcome), "")
 }
 
@@ -584,8 +584,7 @@ positional fn opened(host: Host, node: &State, name: [u8]) -> [u8]? {
 // Returns the index in node.objects of the object of this name that is open, or none.
 positional fn object_of(node: &State, name: [u8]) -> u32 in 0..objects_most? {
   if length(name) != 32 { return none }
-  for i in 0..node.objects_used { if node.objects[i].users != 0 and node.objects[i].name[..] == name { return i } }
-  return none
+  return first(for i in 0..node.objects_used where node.objects[i].users != 0 and node.objects[i].name[..] == name)
 }
 
 // Gives back what [product] opened.
@@ -685,8 +684,7 @@ positional fn prepare(
 
 // Returns the index in node.maps of the code of plan name, or none if no generation of the node has it mapped.
 positional fn mapping_of(node: &State, name: [u8; 32]) -> u32 in 0..maps_most? {
-  for i in 0..node.maps_used { if node.maps[i].users != 0 and node.maps[i].plan == name { return i } }
-  return none
+  return first(for i in 0..node.maps_used where node.maps[i].users != 0 and node.maps[i].plan == name)
 }
 
 // Gives back what g holds, and its mapped code if no other generation runs it.
@@ -2186,7 +2184,7 @@ positional fn report_stop(host: Host, node: &State, w: &World) {
   let name = stack([u8; 32])
   let kept = w.input.bytes != 0
       and host.store(bytes = ptr(w.input.at), length = w.input.bytes, digest = address(name)) == 0
-  // `puckc` reads this line (bootstrap/Compiler/Products/Why.Stop.cs).
+  // `puckc` reads this line.
   let form = if kept then "stopped after tick #: tick # of plan % failed: $; its input is %"
       else "stopped after tick #: tick # of plan % failed: $"
   say(host, &w, form, w.tick, wrap(w.tick + 1), w.generations[w.failed].plan[0..4], why, name)

@@ -28,7 +28,7 @@ import Words
 // - `once`: no operation below the outermost has a result that something else uses.
 // - [fits]: all operations claim that their results fit.
 //
-// They are tried from the first on. The law `x86/rules` tries each by itself, for every type and with drawn values.
+// They are tried from the first on.
 
 /// The rules of the compiler.
 export const table: [u8] = """

@@ -101,7 +101,7 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
   var made = Checking.Several(name = own.name, node = node, type = many.type, lanes = many.lanes)
   made.versions = Pir.Span(at = c.versions.count)
   for k in 0..many.versions.count {
-    var one = c.versions.get(wrap(many.versions.at + k)) else { break }
+    var one = c.versions.get(many.versions.at + k) else { break }
     if one.why != .none or one.kind == .float32 { continue }
     let of = c.functions.get(one.function) else { break }
     let name = numbered(&c, of.name, own.properties, "'property")
@@ -172,7 +172,7 @@ positional fn add(c: &Checking.Checking, test: Checking.Test, name: u32, of: Che
 export positional fn begin(c: &Checking.Checking, test: Checking.Test) {
   c.test = test
   for k in 0..test.opens.count {
-    let type = c.opens.get(wrap(test.opens.at + k)) else 0
+    let type = c.opens.get(test.opens.at + k) else 0
     c.mean(c.name(c.text(c.row(type).is.name)), .kind, Kinds.number(.u32))
   }
   if test.sort == .example and test.asks.means != .nothing { c.mean(c.name("property"), test.asks.means, test.asks.at) }
@@ -180,7 +180,7 @@ export positional fn begin(c: &Checking.Checking, test: Checking.Test) {
 
 /// Says what the function of [test] gives, and asks whether what it takes can be drawn.
 export positional fn complete(c: &Checking.Checking, test: Checking.Test) {
-  let own = &c.functions.items[test.function] else { return }
+  let own = &c.functions.used()[test.function] else { return }
   own.gives = Records.said(&c, c.plain(.u32))
   if test.sort == .property { Populated.change(&c, test.function) }
   let params_node = c.child(test.node, .Parameters)
@@ -198,9 +198,9 @@ positional fn is_number(c: &Checking.Checking, type: u32) -> bool {
   return is.form == .plain and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .bool)
 }
 
-// Whether a value of [type] can be drawn: numbers, `bool`, enums, what is made of them, and views that are only read. Of
-// what [lies] in memory nothing is a view.
-positional fn is_drawn(
+/// Whether a value of [type] can be drawn: numbers, `bool`, enums, what is made of them, and views that are only read.
+/// Of what [lies] in memory nothing is a view.
+export positional fn is_drawn(
   c: &Checking.Checking,
   type: u32,
   lies: bool,
@@ -233,7 +233,7 @@ export positional fn spread(c: &Checking.Checking, count: u32) {
     for k in 0..count {
       let own = c.functions.get(k) else { break }
       if own.is_beyond or not reaches(&c, k) { continue }
-      if let row = &c.functions.items[k] { row.is_beyond = true }
+      if let row = &c.functions.used()[k] { row.is_beyond = true }
       changed = true
     }
   }

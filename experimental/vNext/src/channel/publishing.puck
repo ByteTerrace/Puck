@@ -1,0 +1,331 @@
+/// Publishes a release to a channel: it uploads the objects that the server lacks, signs a manifest that follows the
+/// head, and puts it in the place of that head (`spec/release.md`, `spec/channel.md`). If another release came first,
+/// it starts over from that one. The module is raw because [Signing] and the connection are.
+raw module Publishing
+import Connections
+import Keys
+import Lists
+import P384
+import Papers
+import Pe
+import Release
+import Sha256
+import Shell
+import Signing
+import Texts
+import Views
+
+/// A file of a release: the [kind] `stub`, `node`, `world` or `object`, with a [name] unless it is an `object`.
+/// [publish] works out the [digits] of its hash.
+export struct Product { kind: [u8] = "" name: [u8] = "" bytes: [u8] = "" digits: [u8] = "" }
+
+/// How the Windows stub gets the version of its release: not at all unless [stamps], and signed if [signs].
+export struct Stamping { stamps: bool = false signs: bool = false by: Signing.Settings }
+
+/// Who publishes where.
+export struct Publisher {
+  server: [u8]
+  channel: [u8]
+  secret: [u8; Keys.secret_bytes]
+  /// The text of the certificate of [secret].
+  certificate: [u8]
+  connection: Connections.Connection
+}
+
+struct Answer { status: u64 tag: [u8] body: [u8] }
+
+// Asks the server once, over the connection that is open or a new one. Returns false once it said why it got no answer.
+fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8], body: [u8], to: &Answer) -> bool {
+  let text = stack(Lists.List(u8))
+  m.room.push_all(&text, method)
+  m.room.push_all(&text, " ")
+  m.room.push_all(&text, target)
+  m.room.push_all(&text, " HTTP/1.1\r\nHost: ")
+  m.room.push_all(&text, p.server)
+  m.room.push_all(&text, "\r\n")
+  m.room.push_all(&text, headers)
+  if method == "PUT" {
+    m.room.push_all(&text, "Content-Length: ")
+    Papers.put_number(&m, &text, length(body))
+    m.room.push_all(&text, "\r\n")
+  }
+  m.room.push_all(&text, "\r\n")
+  for _ in 0..2 {
+    // A server may close a connection that waited for long, and then the first try fails.
+    if p.connection.socket == 0 and not p.connection.open(p.server) { continue }
+    if p.connection.send(text.used()) and p.connection.send(body) and p.read_answer(&m, method, &to) { return true }
+    p.connection.close()
+  }
+  Shell.warn("puck-channel: no answer from `")
+  Shell.warn(p.server)
+  Shell.warn("`\n")
+  return false
+}
+
+positional fn read_answer(p: &Publisher, m: &Shell.Shell, method: [u8], to: &Answer) -> bool {
+  let h = stack(Connections.Head)
+  if p.connection.read_head(&m, &h) != .none or h.is_request { return false }
+  to.status = Texts.parse_u64(text = h.second) else 0
+  to.tag = h.header("ETag") else ""
+  to.body = ""
+  let count = h.length else 0
+  if method != "HEAD" and count > 0 {
+    to.body = p.connection.read_body(&m, count) else { return false }
+  }
+  if h.says("Connection", "close") { p.connection.close() }
+  return true
+}
+
+// Says which request failed, and how.
+positional fn failed(m: &Shell.Shell, method: [u8], target: [u8], a: &Answer) -> bool {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, "puck-channel: `")
+  m.room.push_all(&to, method)
+  m.room.push_all(&to, " ")
+  m.room.push_all(&to, target)
+  m.room.push_all(&to, "` failed with ")
+  Papers.put_number(&m, &to, a.status)
+  m.room.push_all(&to, "\n")
+  m.room.push_all(&to, a.body)
+  Shell.warn(to.used())
+  return false
+}
+
+positional fn refused(why: [u8]) -> bool {
+  Shell.warn("puck-channel: ")
+  Shell.warn(why)
+  Shell.warn("\n")
+  return false
+}
+
+/// Publishes [products] and says the new head. Returns `false` once it said why it did not.
+export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product], stamping: &Stamping) -> bool {
+  let signer = stack(Release.Certificate)
+  let parsed = Release.certificate(text = p.certificate, c = &signer)
+  if parsed != .none { return refused(Papers.told(parsed)) }
+  let key = stack([u8; P384.key_bytes])
+  if not Keys.public_key(p.secret, key) or key != signer.key { return refused("the certificate is for another key") }
+  let head_path = m.joined(m.joined("/c/", p.channel), "/head")
+  // The stubs as they were given: the version of each try goes into them anew.
+  let given: &[Product] = m.room.zeros(length(products))
+  for i in 0..length(products) { given[i] = products[i] else { break } }
+  for _ in 0..8 {
+    let head = stack(Answer)
+    if not p.ask(m = &m, method = "GET", target = head_path, headers = "", body = "", to = &head) { return false }
+    let parent = stack(Release.Manifest)
+    let parent_name = stack([u8; 32])
+    if head.status == 200 {
+      let wrong = Release.manifest(text = head.body, m = &parent)
+      if wrong != .none { return refused(Papers.told(wrong)) }
+      Sha256.hash(data = head.body, out = parent_name)
+    } else if head.status != 404 {
+      return failed(&m, "GET", head_path, &head)
+    }
+    for i in 0..length(products) {
+      let one = &products[i] else { break }
+      if stamping.stamps and one.kind == "stub" and one.name == "win" {
+        let was = given[i] else { break }
+        one.bytes = p.stub(&m, &parent, parent_name, was.bytes, &stamping) else { return false }
+      }
+      let hash = stack([u8; 32])
+      Sha256.hash(data = one.bytes, out = hash)
+      one.digits = Papers.hex(&m, hash)
+    }
+    let text = p.manifest(&m, &parent, parent_name, products) else { return refused("the system makes no signature") }
+    let own = stack(Release.Manifest)
+    let wrong = Release.manifest(text = text, m = &own)
+    if wrong != .none { return refused(Papers.told(wrong)) }
+    for i in 0..length(products) { if not p.upload(&m, products[i].digits, products[i].bytes) { return false } }
+    if not p.upload(&m, Papers.hex(&m, own.signer), p.certificate) { return false }
+
+    let condition = if head.status == 404 then "If-None-Match: *\r\n"
+        else m.joined("If-Match: \"", m.joined(Papers.hex(&m, parent_name), "\"\r\n"))
+    let headers = m.joined("Content-Type: text/plain; charset=us-ascii\r\n", condition)
+    let swap = stack(Answer)
+    if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
+      return false
+    }
+    let name = stack([u8; 32])
+    Sha256.hash(data = text, out = name)
+    let digits = Papers.hex(&m, name)
+    // It can be there although an earlier answer got lost.
+    let is_there = swap.status == 412 and swap.tag == m.joined(m.joined("\"", digits), "\"")
+    if swap.status == 200 or swap.status == 201 or is_there {
+      let to = stack(Lists.List(u8))
+      m.room.push_all(&to, "channel ")
+      m.room.push_all(&to, p.channel)
+      m.room.push_all(&to, " head ")
+      Papers.put_number(&m, &to, own.sequence)
+      m.room.push_all(&to, " ")
+      m.room.push_all(&to, digits)
+      m.room.push_all(&to, "\n")
+      Shell.say(to.used())
+      return true
+    }
+    if swap.status != 412 and swap.status != 409 { return failed(&m, "PUT", head_path, &swap) }
+  }
+  return refused("others changed the head eight times in a row")
+}
+
+// Gives the server an object unless it has it.
+positional fn upload(p: &Publisher, m: &Shell.Shell, digits: [u8], bytes: [u8]) -> bool {
+  let path = m.joined("/o/", digits)
+  let there = stack(Answer)
+  if not p.ask(m = &m, method = "HEAD", target = path, headers = "", body = "", to = &there) { return false }
+  if there.status != 404 { return true }
+  let put = stack(Answer)
+  let kind = "Content-Type: application/octet-stream\r\n"
+  if not p.ask(m = &m, method = "PUT", target = path, headers = kind, body = bytes, to = &put) { return false }
+  return put.status == 200 or put.status == 201 or failed(&m, "PUT", path, &put)
+}
+
+const kinds: [[u8]] = ["stub", "node", "world"]
+
+// Writes the signed manifest of [products] behind [parent], whose sequence is zero if there is none.
+positional fn manifest(
+  p: &Publisher,
+  m: &Shell.Shell,
+  parent: &Release.Manifest,
+  parent_name: [u8; 32],
+  products: &[Product],
+) -> [u8]? {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, "puck-release 1\nchannel ")
+  m.room.push_all(&to, p.channel)
+  m.room.push_all(&to, "\nsequence ")
+  Papers.put_number(&m, &to, sat(parent.sequence + 1))
+  m.room.push_all(&to, "\nparent ")
+  m.room.push_all(&to, Papers.hex(&m, parent_name))
+  m.room.push_all(&to, "\n")
+  for kind in kinds {
+    // A line sorts as its name does, since a space sorts before all that a name can have.
+    let lines = stack(Lists.List(Shell.Path))
+    for i in 0..length(products) {
+      let one = &products[i]
+      if one.kind != kind { continue }
+      let line = stack(Lists.List(u8))
+      m.room.push_all(&line, one.name)
+      put_product(&m, &line, &one)
+      m.room.push(&lines, Shell.Path(text = line.used()))
+    }
+    let sorted = &lines.used()
+    m.sort_paths(&sorted)
+    for one in sorted {
+      m.room.push_all(&to, kind)
+      m.room.push_all(&to, " ")
+      m.room.push_all(&to, one.text)
+    }
+  }
+  let lines = stack(Lists.List(Shell.Path))
+  for i in 0..length(products) {
+    let one = &products[i]
+    if one.kind != "object"
+        or any(for k in 0..length(products) { products[k].kind != "object" and products[k].digits == one.digits }) {
+      continue
+    }
+    let line = stack(Lists.List(u8))
+    put_product(&m, &line, &one)
+    m.room.push(&lines, Shell.Path(text = line.used()))
+  }
+  let sorted = &lines.used()
+  m.sort_paths(&sorted)
+  var last: [u8] = ""
+  for one in sorted {
+    if one.text == last { continue }
+    last = one.text
+    m.room.push_all(&to, "object")
+    m.room.push_all(&to, one.text)
+  }
+  let signer = stack([u8; 32])
+  Sha256.hash(data = p.certificate, out = signer)
+  m.room.push_all(&to, "signer ")
+  m.room.push_all(&to, Papers.hex(&m, signer))
+  m.room.push_all(&to, "\n")
+  return Papers.signed_text(&m, to.used(), p.secret)
+}
+
+positional fn put_product(m: &Shell.Shell, to: &Lists.List(u8), one: &Product) {
+  m.room.push_all(&to, " ")
+  m.room.push_all(&to, one.digits)
+  m.room.push_all(&to, " ")
+  Papers.put_number(&m, &to, length(one.bytes))
+  m.room.push_all(&to, "\n")
+}
+
+// ---- The Windows stub
+
+/// Whether [stub] may be released for [platform]: it must not have the test root, whose private key is no secret, and
+/// one for Windows needs a manifest and a version to stamp. Says why not.
+export positional fn may_release(m: &Shell.Shell, platform: [u8], stub: [u8]) -> bool {
+  if Keys.has_test_root(stub) {
+    return refused("REL22 the stub has the public test root. Link it with the owner's root (`src/stub/root.puck`)")
+  }
+  if platform == "win" and stamped(&m, stub, "", "") == none {
+    return refused("REL24 the stub is no program of `puckc link` with `--product`, `--company` and `--version`")
+  }
+  return true
+}
+
+/// [stub] without a signature, and with [version] and [text] unless [version] is empty.
+export positional fn stamped(m: &Shell.Shell, stub: [u8], version: [u8], text: [u8]) -> [u8]? {
+  let told = stack(Texts.Writer)
+  let made = Pe.stamp(file = stub, version = version, text = text, from = &m.room.arena.source, told = &told) else {
+    return none
+  }
+  return made
+}
+
+// The Windows stub for the release behind [parent]. If only the version and the signature would differ from the one
+// before, that one stays, since a new one has every player start anew.
+positional fn stub(
+  p: &Publisher,
+  m: &Shell.Shell,
+  parent: &Release.Manifest,
+  parent_name: [u8; 32],
+  given: [u8],
+  stamping: &Stamping,
+) -> [u8]? {
+  let last = stack([u8; 32])
+  if Release.plan_of(text = parent.listed, kind = "stub", name = "win", plan = last) {
+    let path = m.joined("/o/", Papers.hex(&m, last))
+    let held = stack(Answer)
+    if not p.ask(m = &m, method = "GET", target = path, headers = "", body = "", to = &held) { return none }
+    let name = stack([u8; 32])
+    Sha256.hash(data = held.body, out = name)
+    if held.status != 200 or name != last {
+      let _ = refused("REL26 the server does not give the Windows stub of the release before")
+      return none
+    }
+    let is_signed = Pe.is_signed(file = held.body)
+    if let was = stamped(&m, held.body, "0.0.0.0", "0.0.0.0") {
+      let now = stamped(&m, given, "0.0.0.0", "0.0.0.0") else ""
+      if was == now and (not stamping.signs or (is_signed and Signing.is_trusted(&m, held.body))) { return held.body }
+    }
+    if is_signed and not stamping.signs {
+      let _ = refused("REL30 the Windows stub before is signed, so this one needs `signing=<settings-file>`")
+      return none
+    }
+  }
+  let sequence = sat(parent.sequence + 1)
+  if sequence > greatest(u32) {
+    let _ = refused("REL25 the sequence does not fit in a version of Windows. Begin a new channel")
+    return none
+  }
+  let version = stack(Lists.List(u8))
+  m.room.push_all(&version, "0.0.")
+  Papers.put_number(&m, &version, sequence >> 16)
+  m.room.push_all(&version, ".")
+  Papers.put_number(&m, &version, sequence & 0xFFFF)
+  let text = stack(Lists.List(u8))
+  m.room.push_all(&text, "sequence ")
+  Papers.put_number(&m, &text, sequence)
+  m.room.push_all(&text, ", parent ")
+  m.room.push_all(&text, Papers.hex(&m, parent_name[0..8]))
+  let made = stamped(&m, given, version.used(), text.used()) else {
+    let _ = refused("REL24 the Windows stub takes no version")
+    return none
+  }
+  if not stamping.signs { return made }
+  let signed = Signing.sign(&m, "stub win", made, &stamping.by) else { return none }
+  return signed
+}

@@ -16,7 +16,7 @@ positional fn root(c: &Checking.Checking, of: u32, label: [u8]) -> u32 {
 
 positional fn proved(c: &Checking.Checking, value: u32, range: Bounds.Range, label: [u8]) -> u32 {
   let own = c.draft.prove(value, range, true, Pir.nowhere)
-  if let known = &c.draft.about.items[own] { known.label = c.name(label) }
+  if let known = &c.draft.about.used()[own] { known.label = c.name(label) }
   return own
 }
 

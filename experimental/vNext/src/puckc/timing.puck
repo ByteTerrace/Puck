@@ -1,0 +1,320 @@
+/// `puckc times`: how long the compiler takes for the standard library, the node and each world, with nothing kept from
+/// before and then with what the first build kept, beside the times in `spec/times.txt`. The least of several builds
+/// counts, as other work on the computer only makes one longer.
+raw module Timing
+import Builds
+import Lists
+import Messages
+import Sessions
+import Shell
+import Texts
+import Twice
+import Workspace
+
+// Reading the sources, checking them, making the code of the modules, composing the worlds, and all of it.
+const stages: [[u8]; 5] = ["read", "check", "make", "compose", "total"]
+// A line is slower if it takes more than half as long again and this many microseconds more.
+const floor: u64 = 5000
+const whole: u32 = 4
+
+// Something to build: its paths, and the edit that is made in one file between the two builds, if there is one.
+struct Job { name: [u8] paths: [Shell.Path] file: [u8] = "" was: [u8] = "" now: [u8] = "" }
+
+// An edit of the program [program], of the kind that an author makes: of a function of the standard library, of a tick,
+// of a line and a constant that the modules of Night Shift use, and of a range that others are checked with.
+positional struct Edit { name: [u8] program: [u8] file: [u8] was: [u8] now: [u8] }
+
+const node_parts: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
+
+const edits: [Edit] = [
+  (
+    "edit-body",
+    "std",
+    "/src/std/physics/segments.puck",
+    "return a.p * b.q > b.p * a.q",
+    "return a.p * b.q >= b.p * a.q"
+  ),
+  (
+    "edit-tick",
+    "slice",
+    "/worlds/slice/slice.puck",
+    "pos = clamp(pos + vel, (-1, -1), (1, 1))",
+    "pos = clamp(pos + vel, (-1, -1), (1, 0.5))"
+  ),
+  ("edit-line", "nightshift", "/worlds/nightshift/moths.puck", "inertia = 0.4,", "inertia = 0.41,"),
+  (
+    "edit-const",
+    "nightshift",
+    "/worlds/nightshift/greenhouse.puck",
+    "export const radius = 0.3",
+    "export const radius = 0.31"
+  ),
+  (
+    "edit-sentence",
+    "node",
+    "/src/std/contracts/presentslots.puck",
+    "-> u64 in 0..=greatest(u32) + 7 {",
+    "-> u64 in 0..=greatest(u32) + 8 {"
+  )
+]
+
+/// `puckc times`.
+export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  var keep = false
+  var runs: u32 = 7
+  var at: u64 = 0
+  while at < length(words) bound 4096 {
+    let word = words[at].text
+    at += 1
+    if word == "--keep" {
+      keep = true
+      continue
+    }
+    let number = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else 0
+    if word != "--runs" or number == 0 or number > 1000 {
+      let _ = Workspace.refuse(first = "times takes `--keep` and `--runs <n>`, not `", second = word, third = "`")
+      return 2
+    }
+    runs = u32(number)
+    at += 1
+  }
+  let home = Workspace.home(&m)
+  if home == "" {
+    return Workspace.refuse(
+      first = "times needs the checkout, of which it builds the programs",
+      second = "",
+      third = "",
+    )
+  }
+  let file = m.joined(home, "/spec/times.txt")
+  let board = m.read(file) else ""
+  let written = stack(Lists.List(u8))
+  m.room.push_all(&written, "# milliseconds to compile: the least of ")
+  put_number(&m, &written, runs)
+  m.room.push_all(&written, " builds with nothing kept from before, then with what that build kept\n")
+  m.room.push_all(&written, "# a line is slower if one of its numbers is more than half as large again and 5 ms more\n")
+  m.room.push_all(
+    &written,
+    "# each edit-... is the program before the edit, then the program with it and what was kept before\n",
+  )
+  let jobs = stack(Lists.List(Job))
+  list_jobs(&m, home, &jobs)
+  var slower: u32 = 0
+  for job in jobs.used() {
+    let cold: &[u64] = m.room.zeros(length(stages))
+    let warm: &[u64] = m.room.zeros(length(stages))
+    for k in 0..length(stages) {
+      cold[k] = greatest(u64) else { break }
+      warm[k] = greatest(u64) else { break }
+    }
+    let out = m.joined(home, "/out/times")
+    for _ in 0..runs {
+      let mark = m.room.arena.mark()
+      Twice.clear(&m, out)
+      let is_built = build(&m, job, false, out, &cold) and build(&m, job, true, out, &warm)
+      m.room.arena.reset(mark)
+      if not is_built { return 1 }
+    }
+    Twice.clear(&m, out)
+    for k in 0..length(stages) {
+      let first = cold[k] else 0
+      let second = warm[k] else 0
+      let line = stack(Lists.List(u8))
+      put_padded(&m, &line, job.name, 14, false)
+      put_padded(&m, &line, stages[k], 8, false)
+      put_padded(&m, &line, milliseconds(&m, first), 9, true)
+      put_padded(&m, &line, milliseconds(&m, second), 9, true)
+      m.room.push_all(&written, line.used())
+      m.room.push(&written, '\n')
+      Shell.say(line.used())
+      let before = stack([u64; 2])
+      if find(board, job.name, stages[k], &before) {
+        Shell.say("   before ")
+        Shell.say(milliseconds(&m, before[0]))
+        Shell.say(" ")
+        Shell.say(milliseconds(&m, before[1]))
+        if is_slower(first, before[0]) or is_slower(second, before[1]) {
+          Shell.say("   SLOWER")
+          wrap(slower += 1)
+        }
+      } else {
+        Shell.say("   new")
+      }
+      Shell.say("\n")
+    }
+  }
+  if not keep { return if slower == 0 then 0 else 1 }
+  if not m.write(file, written.used(), false) {
+    return Workspace.refuse(first = "cannot write `", second = file, third = "`")
+  }
+  return 0
+}
+
+positional fn is_slower(now: u64, before: u64) -> bool {
+  return now > sat(before + before / 2) and now - min(before, now) > floor
+}
+
+// The programs: the standard library, the node, each world, and the edits of them.
+positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
+  m.room.push(&to, Job(name = "std", paths = one_path(&m, m.joined(home, "/src/std"))))
+  let node = stack(Lists.List(Shell.Path))
+  for part in node_parts { m.room.push(&node, Shell.Path(text = m.joined(home, part))) }
+  m.room.push(&to, Job(name = "node", paths = node.used()))
+  let worlds = stack(Lists.List(Shell.Path))
+  m.list(m.joined(home, "/worlds"), true, &worlds)
+  m.sort_paths(&worlds.used())
+  for one in worlds.used() {
+    m.room.push(&to, Job(name = Shell.name_of(one.text), paths = one_path(&m, one.text)))
+  }
+  let count = to.count
+  for one in edits {
+    for k in 0..count {
+      let job = to.used()[k] else { break }
+      if job.name != one.program { continue }
+      m.room.push(
+        &to,
+        Job(name = one.name, paths = job.paths, file = m.joined(home, one.file), was = one.was, now = one.now),
+      )
+    }
+  }
+}
+
+positional fn one_path(m: &Shell.Shell, path: [u8]) -> [Shell.Path] {
+  let all = stack(Lists.List(Shell.Path))
+  m.room.push(&all, Shell.Path(text = path))
+  return all.used()
+}
+
+// Builds [job] once, with its edit if it is the [second] build, and keeps the times that are less than those in [to],
+// in microseconds. Returns `false` once it said what is wrong.
+positional fn build(m: &Shell.Shell, job: Job, second: bool, out: [u8], to: &[u64]) -> bool {
+  let begun = Shell.now()
+  let l = stack(Workspace.Library)
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  if not s.open(by = &m.system) or not b.open(&m, out, m.joined(out, "/o")) {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return false
+  }
+  Workspace.open_library(&m, &l)
+  if second and job.file != "" {
+    let text = Workspace.text_at(&m, &l, job.file) else ""
+    let edited = with_edit(&m, text, job.was, job.now)
+    if edited == "" {
+      let _ = Workspace.refuse(first = "the text that `", second = job.name, third = "` changes is not there once")
+      return false
+    }
+    Workspace.replace(&l, job.file, edited)
+  }
+  if not Workspace.give(&m, &l, &s, job.paths) { return false }
+  let read = Shell.now()
+  s.makes = true
+  if not s.check() {
+    let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return false
+  }
+  let checked = Shell.now()
+  if Messages.say(&m, &s) { return false }
+  var is_done = true
+  for k in 0..s.parts.count {
+    if (s.parts.get(k) else Sessions.Part()).sort != .module { continue }
+    if b.product(&s, k, "") == none {
+      is_done = false
+      break
+    }
+  }
+  let made = Shell.now()
+  if is_done {
+    for k in 0..s.parts.count {
+      let sort = (s.parts.get(k) else Sessions.Part()).sort
+      if sort != .world and sort != .node { continue }
+      if not b.compose(&s, k, false, stack(Builds.World)) {
+        let _ = Messages.say(&m, &s)
+        is_done = false
+        break
+      }
+    }
+  }
+  let composed = Shell.now()
+  Shell.warn(b.told.used())
+  b.close()
+  s.close()
+  let spans = stack([
+    read - min(begun, read), checked - min(read, checked), made - min(checked, made), composed - min(made, composed),
+    composed - min(begun, composed)
+  ])
+  for k in 0..length(spans) {
+    let before = to[k] else { break }
+    to[k] = min(before, spans[k] / 1000)
+  }
+  return is_done
+}
+
+// [text] with [now] in the place of [was], or nothing if that does not stand there once.
+positional fn with_edit(m: &Shell.Shell, text: [u8], was: [u8], now: [u8]) -> [u8] {
+  var place = length(text)
+  for k in 0..length(text) {
+    if (text[k..sat(k + length(was))] else "") != was { continue }
+    if place != length(text) { return "" }
+    place = k
+  }
+  if place == length(text) { return "" }
+  return m.joined(m.joined(text[0..place], now), text[sat(place + length(was))..] else "")
+}
+
+// The two times of the line of [board] for [stage] of [name], in microseconds.
+positional fn find(board: [u8], name: [u8], stage: [u8], to: &[u64; 2]) -> bool {
+  let rest = stack(Texts.Cursor)
+  rest.rest = board
+  while true bound greatest(u32) {
+    let line = stack(Texts.Cursor)
+    line.rest = rest.read_until('\n') else { break }
+    if word_of(&line) != name or word_of(&line) != stage { continue }
+    for k in 0..2 {
+      let word = stack(Texts.Cursor)
+      word.rest = word_of(&line)
+      let whole_ones = word.read_until('.') else { return false }
+      to[k] = sat(sat((Texts.parse_u64(text = whole_ones) else 0) * 1000)
+          + sat((Texts.parse_u64(text = word.rest) else 0) * 100))
+    }
+    return true
+  }
+  return false
+}
+
+// The next word of [line] between blanks.
+positional fn word_of(line: &Texts.Cursor) -> [u8] {
+  while (line.rest[0] else '.') == ' ' bound 4096 { line.rest = line.rest[1..] else "" }
+  if let word = line.read_until(' ') { return word }
+  let word = line.rest
+  line.rest = ""
+  return word
+}
+
+// ---- Text
+
+positional fn put_number(m: &Shell.Shell, to: &Lists.List(u8), number: u64) {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 24])
+  w.write_u64(number)
+  m.room.push_all(&to, w.written() else "")
+}
+
+// So many microseconds in milliseconds with one digit behind the point.
+positional fn milliseconds(m: &Shell.Shell, time: u64) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let tenths = sat(time + 50) / 100
+  put_number(&m, &all, tenths / 10)
+  m.room.push(&all, '.')
+  put_number(&m, &all, tenths % 10)
+  return all.used()
+}
+
+// Puts [text] and a blank behind [to], with blanks up to [wide] letters behind it, or [before] it.
+positional fn put_padded(m: &Shell.Shell, to: &Lists.List(u8), text: [u8], wide: u64 in 0..=100, before: bool) {
+  let blanks = wide - min(length(text), wide)
+  if before { for _ in 0..blanks { m.room.push(&to, ' ') } }
+  m.room.push_all(&to, text)
+  if not before { for _ in 0..blanks { m.room.push(&to, ' ') } }
+  m.room.push(&to, ' ')
+}

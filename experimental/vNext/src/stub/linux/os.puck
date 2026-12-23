@@ -21,6 +21,8 @@ foreign sysv "libc.so.6" {
   fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
   fn sys_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
   fn sys_readdir(directory: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
+  fn sys_getcwd(buffer: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
+  fn sys_getenv(name: ptr) -> ptr as "getenv" version "GLIBC_2.2.5"
   fn sys_closedir(directory: ptr) as "closedir" version "GLIBC_2.2.5"
   fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
   fn sys_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
@@ -47,6 +49,13 @@ foreign sysv "libc.so.6" {
   fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
   fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
   fn sys_recv(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "recv" version "GLIBC_2.2.5"
+  fn sys_bind(s: i32, address: ptr, length: u32) -> i32 as "bind" version "GLIBC_2.2.5"
+  fn sys_listen(s: i32, waiting: i32) -> i32 as "listen" version "GLIBC_2.2.5"
+  fn sys_getsockname(s: i32, address: ptr, length: ptr) -> i32 as "getsockname" version "GLIBC_2.2.5"
+  fn sys_accept4(s: i32, address: ptr, length: ptr, flags: i32) -> i32 as "accept4" version "GLIBC_2.10"
+  fn sys_shutdown(s: i32, how: i32) -> i32 as "shutdown" version "GLIBC_2.2.5"
+  fn sys_setsockopt(s: i32, level: i32, name: i32, value: ptr, length: u32) -> i32 as "setsockopt" version "GLIBC_2.2.5"
+  fn sys_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
   fn sys_poll(fds: ptr, count: u64, timeout: i32) -> i32 as "poll" version "GLIBC_2.2.5"
   fn sys_getsockopt(s: i32, level: i32, name: i32, value: ptr, length: ptr) -> i32 as "getsockopt" version "GLIBC_2.2.5"
   fn sys_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
@@ -101,6 +110,9 @@ fn write_all(descriptor: i32, bytes: [u8]) -> bool {
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = text) }
 
+/// Writes [text] to standard error.
+export fn warn(text: [u8]) -> bool { return write_all(descriptor = 2, bytes = text) }
+
 /// Writes [text] to standard output, falling back to standard error if stdout fails.
 export fn report(text: [u8]) {
   if not out(text = text) { let _ = write_all(descriptor = 2, bytes = text) }
@@ -139,6 +151,11 @@ export fn write(file: u64, bytes: [u8]) -> bool { return write_all(descriptor = 
 export fn sync(file: u64) -> bool { return sys_fsync(fd = fd(of = file)) == 0 }
 
 export fn close(file: u64) { sys_close(fd = fd(of = file)) }
+
+/// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
+export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
+  return sys_lseek(fd = fd(of = file), offset = i64(at), whence = 0) >= 0
+}
 
 /// Renames [from] over [to], returning `false` on failure. Call [sync_dir] on the directory for durability.
 export fn rename(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
@@ -236,9 +253,9 @@ export fn remove(path: ptr) -> bool { return sys_unlink(path = path) == 0 }
 
 foreign puck { fn visit_file(given: ptr, name: ptr) }
 
-/// Calls [visit] with [given] and the name of each entry in [path] that is not a directory. [visit] may delete the
-/// file. Returns `false` if the names could not all be read. A directory that is not there has none.
-export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
+// Calls [does] with the name of each entry in [path] and whether it is a directory. Returns `false` if the names could
+// not all be read. A directory that is not there has none.
+fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
   let directory = sys_opendir(path = path)
   if directory == null { return absent() }
   // Only errno, which nothing resets, tells an error from the end.
@@ -246,11 +263,62 @@ export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
     store(i32, sys_errno(), 0)
     let found = sys_readdir(directory = directory)      // Linux dirent: d_type at 18 (DT_DIR = 4), d_name at 19.
     if found == null { break }
-    if load(u8, found + 18) != 4 { visit_file(at = visit, given = given, name = found + 19) }
+    does(name = found + 19, is_directory = load(u8, found + 18) == 4)
   }
   let whole = errno() == 0
   sys_closedir(directory = directory)
   return whole
+}
+
+/// Calls [visit] with [given] and the name of each entry in [path] that is not a directory. [visit] may delete the
+/// file. Returns `false` if the names could not all be read. A directory that is not there has none.
+export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path = path, does = (name, is_directory) {
+    if not is_directory { visit_file(at = visit, given = given, name = name) }
+  })
+}
+
+/// Calls [visit] with [given] and the name of each directory in [path], but for `.` and `..`. Returns as [each_file]
+/// does.
+export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path = path, does = (name, is_directory) {
+    let text = Bytes.borrow_c_string(p = name)
+    if is_directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
+  })
+}
+
+/// Whether [path] is a directory.
+export fn is_directory(path: ptr) -> bool {
+  let directory = sys_open(path, 0x90000)      // O_DIRECTORY | O_CLOEXEC
+  if directory < 0 { return false }
+  sys_close(fd = directory)
+  return true
+}
+
+/// Writes the directory that this process works in to [to], with a NUL behind it. Returns it without the NUL, or `none`
+/// if it is too long.
+export fn working_directory(to: &[u8; 1024]) -> [u8]? {
+  if sys_getcwd(buffer = address(to), size = 1024) == null { return none }
+  return Bytes.borrow_c_string(p = address(to))
+}
+
+/// Writes the environment variable [name] to [to], with a NUL behind it. Returns it without the NUL, or `none` if there
+/// is none or it is too long.
+export fn variable(name: ptr, to: &[u8; 1024]) -> [u8]? {
+  let value = sys_getenv(name = name)
+  if value == null or load(u8, value) == 0 { return none }
+  let n = Bytes.c_string_length(text = value, limit = 1023)
+  if n >= 1023 { return none }
+  let _ = Bytes.append_c_string(to = address(to), at = 0, text = value)
+  return to[0..n]
+}
+
+/// The functions that give and take memory, in the order in which `Pages.linux` takes them.
+export fn memory_functions(to: &[ptr; 4]) {
+  to[0] = symbol(library = "libc.so.6", name = "mmap")
+  to[1] = symbol(library = "libc.so.6", name = "mprotect")
+  to[2] = symbol(library = "libc.so.6", name = "madvise")
+  to[3] = symbol(library = "libc.so.6", name = "munmap")
 }
 
 export fn create_dir(path: ptr) -> bool { return sys_mkdir(path = path, mode = 493) == 0 }
@@ -291,6 +359,12 @@ export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 /// Forks and execs [path] with [arguments], each NUL-terminated, inheriting standard streams, and waits for exit.
 /// Returns the exit code, `0xFFFFFFFF` on signal termination, or `none` if spawn failed.
 export fn run_program(path: ptr, arguments: [u8]) -> u32? {
+  return run_program_into(path = path, arguments = arguments, to = 0)
+}
+
+/// Does what [run_program] does, and has the program write its output and its errors to the file [to], unless that is
+/// `0`.
+export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
   let argv = stack(528)
   store(ptr, argv, path)
   var rest = arguments
@@ -307,6 +381,10 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   let writer = load(i32, ends + 4)
   let pid = sys_fork()
   if pid == 0 {
+    if to != 0 {
+      let _ = sys_dup2(from = fd(of = to), to = 1)
+      let _ = sys_dup2(from = fd(of = to), to = 2)
+    }
     sys_execv(path = path, argv = argv)
     let _ = sys_write(fd = writer, bytes = ends, count = 1)
     sys_exit_now(code = 127)
@@ -407,6 +485,41 @@ export fn receive(s: u64, to: &[u8]) -> i64 {
 }
 
 export fn close_socket(s: u64) { close(file = s) }
+
+/// Has [s] send small pieces at once and not wait for an answer to those before (`TCP_NODELAY`).
+export fn send_at_once(s: u64) {
+  let yes = stack(8)
+  store(u32, yes, 1)
+  let _ = sys_setsockopt(s = fd(of = s), level = 6, name = 1, value = yes, length = 4)
+}
+
+/// Tells the other end of [s] that nothing more comes. It can still send.
+export fn end_sending(s: u64) { let _ = sys_shutdown(s = fd(of = s), how = 1) }
+
+/// Opens a TCP socket that others can connect to at the IPv4 address at [at], and writes to [at] which port it got.
+/// Returns `0` on failure.
+export fn listen(at: ptr) -> u64 {
+  let s = open_socket()
+  if s == 0 { return 0 }
+  let yes = stack(8)
+  store(u32, yes, 1)
+  // SO_REUSEADDR: a server that starts again takes its port back at once.
+  let _ = sys_setsockopt(s = fd(of = s), level = 1, name = 2, value = yes, length = 4)
+  let length = stack(8)
+  store(u32, length, 16)
+  if sys_bind(s = fd(of = s), address = at, length = 16) == 0
+      and sys_listen(s = fd(of = s), waiting = 128) == 0
+      and sys_getsockname(s = fd(of = s), address = at, length = length) == 0 {
+    return s
+  }
+  close(file = s)
+  return 0
+}
+
+/// Takes the next connection that waits at [s], whose calls never wait either. Returns `0` if there is none.
+export fn accept(s: u64) -> u64 {
+  return handle(descriptor = sys_accept4(s = fd(of = s), address = null, length = null, flags = 0x80800))
+}
 
 /// Returns `CLOCK_MONOTONIC` time in nanoseconds (for pacing and timeouts, never simulation).
 export fn now_ns() -> u64 {

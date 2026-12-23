@@ -75,7 +75,7 @@ positional fn word(c: &Checking.Checking, node: u32) -> [u8] {
   return if one.end == one.first + 1 then c.word(node, 0) else ""
 }
 
-// Draw counts fit u32. A vertex or instance index in the shader is an i32 (Checker.Statements.cs, Pass).
+// Draw counts fit u32. A vertex or instance index in the shader is an i32.
 positional fn count(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) == .Group and c.count(node) != 1 {
     TellResults.count(&c, node, greatest(u32), true)
@@ -235,7 +235,7 @@ positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &C
 /// Checks stages in order. A fragment can omit trailing outputs of the vertex stage.
 export positional fn signature(c: &Checking.Checking, own: &Checking.Function, at: u32) {
   let node = own.node
-  let drawing = &c.graphics.items[own.of_pass] else { c.no_room() return }
+  let drawing = &c.graphics.used()[own.of_pass] else { c.no_room() return }
   if own.of_pass > 0 {
     let previous = c.graphics.get(own.of_pass - 1) else { c.no_room() return }
     let word = u64(previous.first_word) + u64(previous.elements) * previous.words
@@ -252,13 +252,13 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
   var given: u32 = 0
   let four = Records.said(&c, c.plain_of(Pir.vector(kind = .float32, lanes = 4)))
   if vertex {
-    let earlier = c.graphics.items[0..own.of_pass] else { c.no_room() return }
+    let earlier = c.graphics.used()[0..own.of_pass] else { c.no_room() return }
     settings(&c, &drawing, all(for item in earlier { item.kernel != nowhere }), four)
     if keyword(&c, node, 1) != "position" { TellDeclared.bad_stage_binding(&c, node, "position") }
     if not c.goes_on() { return }
     own.gives = outputs(&c, node, four)
   } else {
-    let before = c.functions.get(sat(at - 1)) else { c.no_room() return }
+    let before = c.functions.get(at - 1) else { c.no_room() return }
     if before.is_unsaid { c.stop(.fault, node) return }
     given = before.gives.type
     if keyword(&c, node, 1) != "color0" { TellDeclared.bad_stage_binding(&c, node, "color0") }
@@ -321,8 +321,8 @@ export positional fn bind(c: &Checking.Checking, which: Pir.Stage, node: u32, ro
   if which == .compute {
     let own = c.functions.get(c.function) else { c.no_room() return }
     let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
-    let param = &c.module.params.items[row.params.at] else { c.no_room() return }
-    let out = &c.module.outcomes.items[row.gives.at] else { c.no_room() return }
+    let param = &c.module.params.used()[row.params.at] else { c.no_room() return }
+    let out = &c.module.outcomes.used()[row.gives.at] else { c.no_room() return }
     param.binding = Pir.Binding(name = c.symbol(c.name("global_id")))
     out.binding = Pir.Binding(name = c.symbol(c.name("element")), number = drawing.elements, numbered = true)
     row.local = (group, 1, 1)
@@ -331,7 +331,7 @@ export positional fn bind(c: &Checking.Checking, which: Pir.Stage, node: u32, ro
   let params = c.child(node, .Parameters)
   var p = if params == nowhere then nowhere else c.first(params)
   for nth in 0..row.params.count {
-    let param = &c.module.params.items[wrap(row.params.at + nth)] else { c.no_room() return }
+    let param = &c.module.params.used()[row.params.at + nth] else { c.no_room() return }
     param.binding = if which == .fragment then location(&c, nth)
         else Pir.Binding(name = c.symbol(c.name(word(&c, c.first(p)))))
     p = c.after(params, p)
@@ -342,7 +342,7 @@ export positional fn bind(c: &Checking.Checking, which: Pir.Stage, node: u32, ro
     wrap(row.params.count += 1)
   }
   for nth in 0..row.gives.count {
-    let out = &c.module.outcomes.items[wrap(row.gives.at + nth)] else { c.no_room() return }
+    let out = &c.module.outcomes.used()[row.gives.at + nth] else { c.no_room() return }
     if which == .fragment and nth == 1 {
       out.type = Pir.single(kind = .float32)
       out.binding = Pir.Binding(name = c.symbol(c.name("frag_depth")))
@@ -360,6 +360,6 @@ export positional fn frames(c: &Checking.Checking, count: u32) {
   for k in 0..count {
     let own = c.functions.get(k) else { break }
     let drawing = c.graphics.get(own.of_pass) else { continue }
-    if let row = &c.module.functions.items[k] { row.push = drawing.push }
+    if let row = &c.module.functions.used()[k] { row.push = drawing.push }
   }
 }

@@ -10,6 +10,6 @@ expand on the baseline target. In [timing comparisons](../../../../experimental/
 repeating inputs can train the branch predictor and hide misses.
 
 The [budget model](../../../../experimental/vNext/spec/budget.md#2-the-plans-budget-section)
-explains the estimates. See [compiler queries](../../../../experimental/vNext/bootstrap/Compiler/README.md#what-a-program-uses)
+explains the estimates. See [compiler queries](../../../../experimental/vNext/src/puckc/README.md#what-a-program-uses)
 for the limits of execution counts and constant annotations. For [parallel loops](../../../../experimental/vNext/spec/plan.md#loops-on-several-cores),
 `puckc ask Module.function <world>` reports the grain or the reason the loop stays on one core.

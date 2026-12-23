@@ -1,0 +1,449 @@
+/// How often each place of the sources runs: each world plays its own ticks alone, from its beginning and without
+/// input, in the interpreter ([Replays]). Nothing is estimated, and a place that no world reaches has no number.
+///
+/// The code that plays has each call where the source has it. A step knows the statement that it was made of, and the
+/// steps of a region run as often as it does.
+raw module Often
+import Answers
+import Blueprints
+import Builds
+import Checkout
+import Edited
+import Grammar
+import Identities
+import Interpreter
+import Lists
+import Merged
+import Pens
+import Pir
+import Replays
+import Sessions
+import Sha256
+import Shell
+import Slices
+import Symbols
+import Texts
+import Views
+import Workspace
+
+const nowhere: u32 = Pir.nowhere
+
+/// The ticks that a world plays: two seconds.
+export const ticks: u64 = 120
+
+/// Runs are counted in thousandths of one in a tick.
+export const unit: u64 = 1000
+
+/// The runs of what nobody counted.
+export const uncounted: u64 = greatest(u64)
+
+/// What is known of a node: how often the statement runs, how many turns it makes if it is a loop, and how often it is
+/// called if it is a function.
+export struct Counted {
+  runs: u64
+  turns: u64
+  calls: u64
+  first: u32           // The first of its rows in [Counts.called], from 1.
+  turn: u32            // Which function was counted when it was last met.
+  is_there: bool
+  is_function: bool
+}
+
+// How often a statement calls a function.
+export struct Called { callee: [u8] = "" runs: u64 = 0 next: u32 = 0 }
+
+/// How often the node and what it calls called a function of the library.
+export struct Outside { name: [u8] = "" runs: u64 = 0 }
+
+export struct Tally { nodes: &[Counted] }
+
+/// What all worlds did together.
+export struct Counts {
+  room: Edited.Room
+  tallies: &[Tally]                /// By source.
+  called: Lists.List(Called)
+  worlds: Lists.List([u8])         /// Those that played.
+  silent: Lists.List([u8])         /// Why others did not.
+  outside: Lists.List(Outside)
+  turn: u32
+  keeps: bool                      /// Whether [histories] is wanted. Set it before [count_all].
+  histories: Lists.List(u64)       /// The address of the [Replays.History] of each world that played.
+  until: u64 = ticks               /// How many ticks the worlds play.
+}
+
+/// The number of rows that the word behind `--most` asks for, or `none`.
+export positional fn rows_of(word: [u8]) -> u32? {
+  let wanted = Texts.parse_u64(text = word) else { return none }
+  if wanted == 0 { return none }
+  return sat(u32(wanted))
+}
+
+// ---- Playing
+
+/// Checks all programs of [t] and plays their worlds. Returns `false` once it said what is wrong with a program.
+export positional fn count_all(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) -> bool {
+  if not c.room.arena.open(by = &m.system, most = 1 << 36) {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return false
+  }
+  c.tallies = c.room.zeros(t.sources.count)
+  for k in 0..t.programs.count {
+    if not Checkout.check(&m, &t, k, [], true) { return false }
+    let program = t.programs.get(k) else { break }
+    let s = &Symbols.session_at(program.session)[0]
+    if any(for one in s.parts.used() { one.sort == .world }) { play_all(&c, &m, &t, &s) }
+  }
+  t.settle(links = false)
+  let root = Workspace.home(&m)
+  if root != "" { read_records(&c, &m, m.joined(root, "/spec/records")) }
+  return true
+}
+
+// Zeros for something that is too large for the stack.
+positional fn large(c: &Counts, bytes: u64) -> ptr {
+  let made: &[u64] = c.room.zeros(sat(bytes / 8 + 1))
+  return address(made)
+}
+
+positional fn play_all(c: &Counts, m: &Shell.Shell, t: &Symbols.Table, s: &Sessions.Session) {
+  let build = stack(Builds.Build)
+  if not build.open(&m, "out", "out/o") { return }
+  let pages: &[u32] = c.room.zeros(s.parts.count)
+  for k in 0..length(pages) {
+    let part = s.parts.get(k) else { break }
+    let path = (s.sources.get(part.source) else Sessions.Source()).path
+    pages[k] = nowhere
+    for n in 0..t.pages.count {
+      let one = t.pages.get(n) else { break }
+      if one.name == part.name and (t.sources.get(one.source) else Symbols.Source()).path == path { pages[k] = n }
+    }
+  }
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    // Two programs can have one world.
+    if part.sort != .world or any(for name in c.worlds.used() { name == part.name }) { continue }
+    build.told.count = 0
+    let h = &view_from_pointer(&[Replays.History], large(&c, size(Replays.History)), 1)[0]
+    let why = play(&c, &m, &s, &build, k, &h)
+    if why == "" {
+      c.room.push(&c.worlds, part.name)
+      for n in 0..h.count { if let code = &h.codes[n] { add_code(&c, &t, &s, pages, &code) } }
+    } else {
+      let all = stack(Lists.List(u8))
+      for text in stack([part.name, ": ", why]) { c.room.push_all(&all, text) }
+      c.room.push(&c.silent, all.used())
+    }
+    if c.keeps and why == "" { c.room.push(&c.histories, u64(address(h))) } else { h.close() }
+  }
+  build.close()
+}
+
+// What a history refers to.
+struct Show { world: Builds.World plan: Blueprints.Plan pen: Pens.Pen identity: Identities.Identity }
+
+// Plays the world at [at] in [h]. Returns why that cannot be, or nothing.
+positional fn play(
+  c: &Counts,
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  build: &Builds.Build,
+  at: u32,
+  h: &Replays.History,
+) -> [u8] {
+  let show = &view_from_pointer(&[Show], large(&c, size(Show)), 1)[0]
+  let world = &show.world
+  let pen = &show.pen
+  let plan = &show.plan
+  let identity = &show.identity
+  if not build.compose(&s, at, true, &world) { return "no plan could be made of it" }
+  pen.read(world.plan, &m.room.arena.source)
+  if not Blueprints.pass(&pen, &plan) { return "its plan cannot be read" }
+  // Any world of the family will do, but always the same.
+  if let room = &identity.family[0..length(plan.family)] { Views.copy(to = &room, from = plan.family) }
+  let seed = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = plan.family, out = seed)
+  identity.nonce = seed[0..16]
+  h.counts = true
+  if not h.open(&s, at, &plan, build.layouts(&plan), &identity, c.until, &m.system) { return h.trouble }
+  let went = h.play_to(c.until)
+  if went == .on { return "" }
+  return if went == .failed then h.fault else h.trouble
+}
+
+// ---- What the code did
+
+positional fn scaled(runs: u64, of: u64) -> u64 { return sat(u64((u128(runs) * unit + of / 2) / max(of, 1))) }
+
+// The name of the module in the name of a function in the code of several, or nothing. The types of a version, such as
+// `kept'u32.u32`, have points too.
+positional fn home_of(name: [u8]) -> [u8] {
+  for k in 0..length(name) {
+    if name[k] == '\'' { return "" }
+    if name[k] == '.' { return name[0..k] }
+  }
+  return ""
+}
+
+positional fn nodes_of(c: &Counts, t: &Symbols.Table, source: u32) -> &[Counted] {
+  let one = &c.tallies[source] else { return [] }
+  if length(one.nodes) == 0 { one.nodes = c.room.zeros(length(t.tree(source)[0].tree.nodes)) }
+  return one.nodes
+}
+
+/// The function or the block [name] of the page [page], or [Pir.nowhere].
+export positional fn item_of(t: &Symbols.Table, page: u32, name: [u8]) -> u32 {
+  let of = t.pages.get(page) else { return nowhere }
+  let tree = &t.tree(of.source)[0].tree
+  var item = Symbols.next_item(&tree, of.node, nowhere)
+  while item != nowhere bound nowhere {
+    if Symbols.titled(&tree, item) == name { return item }
+    item = Symbols.next_item(&tree, of.node, item)
+  }
+  return nowhere
+}
+
+positional fn fill(of: &[u64], b: &Pir.Body, region: u32, runs: u64) {
+  if region == 0 { return }
+  let one = b.regions[region] else { return }
+  if let some = &of[one.first..one.end] { for k in 0..length(some) { some[k] = runs } }
+}
+
+positional fn add_code(c: &Counts, t: &Symbols.Table, s: &Sessions.Session, pages: [u32], code: &Slices.Code) {
+  let m = &code.merge.to
+  let own = (s.parts.get(code.part) else Sessions.Part()).name
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let calls = code.run.calls[k] else 0
+    let name = Pir.text(of = &m, symbol = f.name)
+    let home = home_of(name)
+    let part = if home == "" then code.part else (s.find(home) else nowhere)
+    let own_page = pages[part] else nowhere
+    let page = t.pages.get(own_page) else { continue }
+    let short = if home == "" then name else (name[length(home) + 1..] else "")
+    let item = item_of(&t, own_page, Symbols.written(short))
+    if let one = &nodes_of(&c, &t, page.source)[item] {
+      one.is_function = true
+      one.calls = sat(one.calls + scaled(calls, c.until))
+    }
+    let b = stack(Pir.Body)
+    if calls == 0 or not Pir.show(of = &m, function = f, to = &b) { continue }
+    wrap(c.turn += 1)
+    let runs: &[u64] = c.room.zeros(length(b.steps))
+    for n in 0..length(runs) { runs[n] = calls }
+    let steps = b.steps
+    for n in 0..length(steps) {
+      let step = steps[n]
+      let often = runs[n] else { break }
+      let seen = code.run.seen[u64(f.steps.at) + n] else Interpreter.Seen()
+      let mark = m.marks.get(step.mark) else Pir.Mark()
+      let origin = code.merge.origins.get(mark.step) else Merged.Origin()
+      let place = t.pages.get(pages[origin.module] else nowhere) else Symbols.Page()
+      let nodes = nodes_of(&c, &t, place.source)
+      if origin.mark != 0 {
+        if let one = &nodes[origin.mark] {
+          // The first step of a statement stands in its region. The others may stand in a branch of it.
+          one.is_there = true
+          if one.turn != c.turn { one.runs = sat(one.runs + scaled(often, c.until)) }
+          one.turn = c.turn
+          if step.op == .loop { one.turns = sat(one.turns + scaled(seen.part, c.until)) }
+        }
+      }
+      if step.op == .branch {
+        fill(&runs, &b, step.region, seen.part)
+        fill(&runs, &b, step.other, sat(often - seen.part))
+      } else if step.op == .loop {
+        fill(&runs, &b, step.region, seen.part)
+      } else if step.op == .call and origin.mark != 0 {
+        let called = Pir.text(of = &m, symbol = step.symbol)
+        let whole = stack(Lists.List(u8))
+        if home_of(called) == "" {
+          c.room.push_all(&whole, own)
+          c.room.push(&whole, '.')
+        }
+        c.room.push_all(&whole, Symbols.written(called))
+        if let one = &nodes[origin.mark] { add_call(&c, &one, whole.used(), scaled(often, c.until)) }
+      }
+    }
+  }
+}
+
+positional fn add_call(c: &Counts, at: &Counted, callee: [u8], runs: u64) {
+  var next = at.first
+  while next != 0 bound nowhere {
+    let one = &c.called.used()[next - 1] else { break }
+    if one.callee == callee {
+      one.runs = sat(one.runs + runs)
+      return
+    }
+    next = one.next
+  }
+  c.room.push(&c.called, Called(callee = callee, runs = runs, next = at.first))
+  at.first = c.called.count
+}
+
+// ---- What the node called
+
+// Takes from the records of the worlds that played what the node called of the library while it ran them.
+positional fn read_records(c: &Counts, m: &Shell.Shell, folder: [u8]) {
+  let files = stack(Lists.List(Shell.Path))
+  m.list(folder, false, &files)
+  for file in files.used() {
+    let lines = stack(Texts.Cursor)
+    lines.rest = m.read(file.text) else ""
+    var is_ours = false
+    var is_node = false
+    var each: u64 = 0
+    while length(lines.rest) > 0 bound nowhere {
+      let line = lines.read_until('\n') else { break }
+      let words = stack(Texts.Cursor)
+      words.rest = line
+      let first = words.read_until(' ') else { continue }
+      if first == "world" {
+        let name = words.read_until(',') else { continue }
+        is_ours = any(for x in c.worlds.used() { x == name })
+      } else if first == "by" {
+        is_node = (words.rest[0..9] else "") == "NodeHost,"
+        each = number_before(line, " ticks")
+      } else if is_ours and is_node and first != "" and first != "#" {
+        let runs = scaled(number_before(line, " calls"), each)
+        if runs != 0 { add_outside(&c, Symbols.written(first), runs) }
+      }
+    }
+  }
+}
+
+positional fn number_before(line: [u8], word: [u8]) -> u64 {
+  for k in 0..length(line) {
+    if (line[k..k + length(word)] else "") != word { continue }
+    var from = k
+    while from > 0 bound 20 {
+      let digit = line[from - 1]
+      if digit < '0' or digit > '9' { break }
+      from -= 1
+    }
+    return Texts.parse_u64(text = line[from..k]) else 0
+  }
+  return 0
+}
+
+positional fn add_outside(c: &Counts, name: [u8], runs: u64) {
+  for k in 0..c.outside.count {
+    let one = &c.outside.used()[k] else { break }
+    if one.name == name {
+      one.runs = sat(one.runs + runs)
+      return
+    }
+  }
+  c.room.push(&c.outside, Outside(name = name, runs = runs))
+}
+
+// ---- Asking
+
+// The innermost statement around the byte `at` in `item` that made code, and whether that stands in the block of it.
+struct Around { node: u32 is_inside: bool }
+
+positional fn around(nodes: [Counted], tree: &Grammar.Tree, item: u32, at: u32) -> Around {
+  var found = Around(node = nowhere, is_inside = false)
+  var node = item
+  while true bound nowhere {
+    let some = nodes[node..u64(node) + 1] else nodes[0..0]
+    let is_there = any(for x in some { x.is_there })
+    if is_there { found = Around(node = node, is_inside = false) }
+    var one = wrap(node + 1)
+    var inner = nowhere
+    while one < tree.node(node).next bound nowhere {
+      let span = Symbols.span_of(&tree, one)
+      if span.start <= at and at < span.end {
+        inner = one
+        break
+      }
+      one = tree.node(one).next
+    }
+    if inner == nowhere { return found }
+    if is_there and tree.kind(inner) == .Block { found.is_inside = true }
+    node = inner
+  }
+  return found
+}
+
+/// The statement around the byte [at] of [item], in the page [from], whose runs were counted, or [Pir.nowhere].
+export positional fn place(c: &Counts, t: &Symbols.Table, from: u32, item: u32, at: u32) -> u32 {
+  let source = (t.pages.get(from) else Symbols.Page()).source
+  let one = c.tallies[source] else { return nowhere }
+  return around(one.nodes, &t.tree(source)[0].tree, item, at).node
+}
+
+/// How often the byte [at] of [item], in the page [from], runs, in thousandths of a time in a tick, or [uncounted]. A
+/// declaration never runs, and what checks code not in a tick. With a [callee], a function called there such as
+/// `Bits.spread2`, it is how often the statement there calls that.
+export positional fn runs(c: &Counts, t: &Symbols.Table, from: u32, item: u32, at: u32, callee: [u8]) -> u64 {
+  if c.worlds.count == 0 { return uncounted }
+  let page = t.pages.get(from) else { return uncounted }
+  let tree = &t.tree(page.source)[0].tree
+  let kind = tree.kind(item)
+  if kind == .Pass or kind == .Draw or kind == .Vertex or kind == .Fragment or kind == .Kernel { return uncounted }
+  if kind == .Example or item == page.node { return 0 }
+  var block = wrap(item + 1)
+  while block < tree.node(item).next and tree.kind(block) != .Block bound nowhere { block = tree.node(block).next }
+  if block >= tree.node(item).next or at < Symbols.span_of(&tree, block).start { return 0 }
+  let nodes: [Counted] = (c.tallies[page.source] else Tally(nodes = [])).nodes
+  if let one = nodes[item] {
+    if one.is_function {
+      let there = around(nodes, &tree, item, at)
+      let statement = nodes[there.node] else { return one.calls }
+      var next = if callee == "" then 0 else statement.first
+      while next != 0 bound nowhere {
+        let call = c.called.get(next - 1) else { break }
+        if call.callee == callee { return call.runs }
+        next = call.next
+      }
+      let is_while = tree.kind(there.node) == .While
+      let is_turn = is_while or (there.is_inside and tree.kind(there.node) == .For)
+      return if is_turn then statement.turns else statement.runs
+    }
+  }
+  // A function that no world reaches does not run. One that only shaders or frames call was not looked for.
+  let is_standard = (t.sources.get(page.source) else Symbols.Source()).standard
+  if (length(nodes) == 0 and not is_standard) or page.made == 0 or kind == .Tick or kind == .Begin { return uncounted }
+  let code = &Sessions.checked_at(page.made)[0].checking.module
+  let name = Symbols.titled(&tree, item)
+  for f in code.functions.used() {
+    if Symbols.written(Pir.text(of = &code, symbol = f.name)) != name { continue }
+    return if u8(f.effect) & 2 != 0 then uncounted else 0
+  }
+  return uncounted
+}
+
+// ---- Telling
+
+/// Says what was counted and what was not. [ranked] begins the sentence, and nobody counted [unknown] uses.
+export positional fn say_how(c: &Counts, a: &Answers.Answer, ranked: [u8], unknown: u64) {
+  let worlds = c.worlds.used()
+  if length(worlds) == 0 {
+    a.say("No world among these programs played, so nobody counted how often anything runs.\n")
+  } else {
+    a.say(ranked)
+    a.say_count(" in a tick: ", length(worlds), if length(worlds) == 1 then " world" else " worlds")
+    a.say_count(" played ", ticks, " ticks")
+    a.say(if length(worlds) == 1 then "" else " each")
+    a.say(", alone, from the beginning and without input, and the runs of all are added (")
+    for k in 0..length(worlds) {
+      a.say(if k == 0 then "" else ", ")
+      a.say(worlds[k])
+    }
+    a.say(").\n")
+  }
+  if c.outside.count > 0 {
+    a.say("\"the node\" is what the node, and the library for it, called of the library while it ran them, by ")
+    a.say("`spec/records`. What those functions did inside is not in it.\n")
+  }
+  for why in c.silent.used() {
+    a.say("Did not play: ")
+    a.say(why)
+    a.say("\n")
+  }
+  if unknown > 0 and length(worlds) > 0 {
+    a.say_count("Nobody counted ", unknown, " uses: those in shaders, in what a frame works out, and in the code of ")
+    a.say("the node, the launcher and the compiler. A dash says that this is so of all uses of one thing.\n")
+  }
+}

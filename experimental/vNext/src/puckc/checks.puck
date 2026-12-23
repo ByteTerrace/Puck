@@ -1,0 +1,149 @@
+/// `puckc check`: checks sources and tries their `example` and `property` blocks.
+raw module Checks
+import Cases
+import Lists
+import Messages
+import Sessions
+import Shell
+import Texts
+import Tried
+import Usage
+import Workspace
+
+struct Options { fix: bool json: bool each: bool say: bool }
+
+const most_rounds: u32 = 20
+
+positional fn count_of(number: u64, one: [u8], many: [u8]) {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 24])
+  w.write_u64(number)
+  Shell.say(w.written() else "")
+  Shell.say(" ")
+  Shell.say(if number == 1 then one else many)
+}
+
+positional fn praise(told: Tried.Told) {
+  Shell.say("All checks passed.")
+  if told.examples == 0 and told.properties == 0 {
+    Shell.say(" No tests to run.\n")
+    return
+  }
+  if told.examples > 0 {
+    Shell.say(" Ran ")
+    count_of(told.examples, "example", "examples")
+  }
+  if told.properties > 0 {
+    Shell.say(if told.examples > 0 then ", tried " else " Tried ")
+    count_of(told.properties, "`property` test on ", "`property` tests on ")
+    count_of(told.inputs, "input", "inputs")
+    if told.whole > 0 {
+      Shell.say(", all there are for ")
+      count_of(told.whole, "of them", "of them")
+    }
+  }
+  Shell.say(".")
+  let all = sat(told.examples + told.properties)
+  if told.coded == 0 {
+    Shell.say(" They ran in the interpreter alone.\n")
+    return
+  }
+  if told.coded >= all {
+    Shell.say(" All ran in the interpreter and")
+  } else {
+    Shell.say(" ")
+    count_of(told.coded, "of them ran", "of them ran")
+    Shell.say(" not only in the interpreter but")
+  }
+  Shell.say(if told.upper then " as machine code for ISA 1 and ISA 2.\n" else " as machine code for ISA 1.\n")
+}
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  let options = stack(Options)
+  for one in words {
+    let word = one.text
+    if word == "--fix" {
+      options.fix = true
+    } else if word == "--json" {
+      options.json = true
+    } else if word == "--each" {
+      options.each = true
+    } else if word == "--say" {
+      options.say = true
+    } else if (word[0..2] else "") == "--" {
+      return Usage.unknown(command = "check", option = word)
+    } else {
+      m.room.push(&paths, one)
+    }
+  }
+  if paths.count == 0 { return Usage.tell("check") }
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  if options.say { return Cases.say_each(&m, &library, paths.used()) }
+  if options.each { return Cases.check_each(&m, &library, paths.used()) }
+  if options.fix and not fix_all(&m, &library, options, paths.used()) { return 2 }
+  return check_together(&m, &library, options, paths.used())
+}
+
+// Writes what the fixes make of the files until they change nothing more: one can show the next mistake.
+positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> bool {
+  for _ in 0..most_rounds {
+    let s = stack(Sessions.Session)
+    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
+    if not s.check() { return false }
+    s.check_comments()
+    s.settle()
+    var is_changed = false
+    for k in 0..s.sources.count {
+      let from = s.sources.get(k) else { break }
+      // A case says what is wrong with it, and keeps that.
+      if not from.named or Cases.speaks(from.text) { continue }
+      let now = m.copied(Messages.applied(&m, &s, k, false))
+      if now == from.text { continue }
+      let path = m.whole(from.path)
+      if not m.write(path, now, false) {
+        let _ = Workspace.refuse(first = "cannot write `", second = from.path, third = "`")
+        return false
+      }
+      Workspace.replace(&l, path, now)
+      is_changed = true
+      if not options.json {
+        Shell.say("applied fixes to ")
+        Shell.say(from.path)
+        Shell.say("\n")
+      }
+    }
+    s.close()
+    if not is_changed { break }
+  }
+  return true
+}
+
+positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &l, &s, paths) { return 2 }
+  if length(paths) == 1 and not Cases.recall(&m, &l, &s, (paths[0]).text) {
+    return Workspace.refuse(first = "cannot compose the program before this one", second = "", third = "")
+  }
+  let told = stack(Tried.Told)
+  if not Cases.try_all(&s, &told) {
+    return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
+  }
+  if any(for one in s.sources.used() { one.named and Cases.speaks(one.text) }) {
+    let said = stack(Lists.List(u8))
+    Cases.differences(&m, &s, &said)
+    Shell.say(said.used())
+    if said.count > 0 { return 1 }
+    if not options.json { Shell.say("All checks passed. The case says what the check says of it.\n") }
+    return 0
+  }
+  let is_wrong = if options.json then Messages.say_lines(&m, &s) else Messages.say(&m, &s)
+  if is_wrong { return 1 }
+  if not options.json { praise(told) }
+  return 0
+}

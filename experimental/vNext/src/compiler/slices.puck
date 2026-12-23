@@ -1,0 +1,1630 @@
+/// What the values of one tick come from. The tick runs in the interpreter step by step, and each value gets a [Cause]:
+/// what an author would be told of it, and the causes of what it was made of (a dynamic dependence graph, Agrawal and
+/// Horgan, PLDI 1990). A cause is of an occurrence and not of a step, for a loop can give one name another parent in
+/// each turn.
+///
+/// The code comes from the checker with marks for this ([Checker.Asked.explained]): a `select` labelled `'why'name` for
+/// what is assigned or returned, `'for'name` for a counter, and `'until` and `'here` for the tests of scripts.
+module Slices
+import Edited
+import Grammar
+import Interfaces
+import Interpreter
+import Kinds
+import Lines
+import Lists
+import Located
+import Measures
+import Memory
+import Merged
+import Pir
+import Views
+
+const nowhere: u32 = Pir.nowhere
+/// The address of the first byte of the arena.
+export const base: u64 = 4096
+// Where the interpreter has the buffers of a function.
+const buffers_at: u64 = 1 << 30
+const buffers_end: u64 = 3 << 29
+const wide_words: u32 = 4
+const quote: u8 = 39
+
+/// A module: its source, where the lines of that begin, and what it says of its functions.
+export struct Unit {
+  name: [u8]
+  path: [u8]
+  text: [u8]
+  tree: Grammar.Tree
+  lines: [u32]
+  shown: Interfaces.Interface
+  own: Interfaces.Interface
+}
+
+/// A number of what a function gives: the way to it, the kind of a wide number of which it is a word, and whether it
+/// says that there is something.
+export struct Leaf { label: [u8] wide: Kinds.Kind word: u32 is_presence: bool }
+
+/// A function of [Code] as its author knows it.
+export struct Way {
+  is_known: bool
+  unit: u32
+  name: [u8]           // as it is told
+  local: [u8]          // without its module
+  is_said: bool        // whether [face] is what it says of itself
+  face: Interfaces.Function
+  types: [Interfaces.Type]
+  leaves: [Leaf]
+  enters: bool         // whether it only enters another one, which is told instead
+}
+
+/// The code of an instance's module with all that it calls. It is large and stays where it is.
+export struct Code {
+  part: u32
+  given: [u8]
+  merge: Merged.Merge
+  code: Edited.Code
+  written: Edited.Written
+  run: Interpreter.Run
+  ways: &[Way]
+}
+
+/// Where something was written, and the kind of step there. The number 0 of [line] says that there is no such place.
+export struct Site { unit: u32 line: u32 function: [u8] op: Pir.Op }
+
+/// Why something has the value that it has. The cause 0 is none.
+export struct Cause {
+  text: [u8]
+  parents: Pir.Span    /// in [Slice.links]
+  parts: Pir.Span      /// for a vector the causes of its lanes, or nothing
+  tick: u64            /// the earlier tick that wrote what this read at the byte [at] of the arena, or 0
+  at: u32
+  series: u32          /// the series of writes to which this belongs, or 0
+  ordinal: u64         /// and which of them it is
+  site: Site
+  held: u8             /// for a condition 1 where it did not hold and 2 where it did
+  is_peer: bool        /// whether it came from another world
+  place: u32           /// the variable that this writes, or 0
+  passed: u32          /// the value that a branch passed on, where this adds only its condition
+  test: u64            // the branch whose condition this is
+  // What was read, for a text that is made once somebody asks for it.
+  is_read: bool
+  read: u32
+  kind: Kinds.Kind
+  bits: u256
+  past: u32
+}
+
+/// How often a condition held, in all turns of a loop.
+export struct Count { turns: u32 test: u64 next: u32 yes: u64 no: u64 }
+
+/// The writes of one place by one assignment while a loop runs, with the loops inside it. Each has its own value and
+/// its own causes: that they belong together only changes how they are told.
+export struct Series { by: u64 count: u64 before: u32 within: u32 last: u32 next: u32 counted: u32 }
+
+// A loop that runs. [around] is the one around it, and [depth] how many those are.
+export struct Turns {
+  by: u64 frame: u32 around: u32 depth: u32 carried: Pir.Span turn: u64 counter: [u8] counts: u32 start: u32
+}
+
+export struct Frame {
+  id: u32
+  function: u32
+  low: u32             // where the causes of its values begin
+  invoked: Site
+  script: u32          // the number of its script in the state of the instance, or [nowhere]
+  script_at: u32       // where in the arena the state of that lies
+  seeking: u32         // the wait that it goes on at, until it comes there
+}
+
+export struct Scope { frame: u32 guard: u32 at: u32 }
+export struct Compared { frame: u32 name: [u8] text: [u8] }
+// A wide number that is written word by word: where it lies, what wrote it, what was there, and which words are there.
+export struct Wide { at: u32 site: Site turn: [u8] was: u256 words: u32 cause: u32 }
+/// The test of an `until` that waits, and the state of its script.
+export struct Test { at: u32 cause: u32 }
+
+/// One tick with the causes of its values. It is large and stays where it is while it is open.
+export struct Slice {
+  room: Edited.Room
+  is_on: bool
+  units: &[Unit]
+  map: Located.Map
+  times: [u64]         /// When each byte of the arena was last written.
+  tick: u64
+  start: u64           /// The tick of the save that this began with.
+  removed: Located.Member        /// The member of whose end is asked, if one is.
+  removed_in: u32
+  is_failing: bool               /// Whether the values of comparisons are kept, to tell of a fault.
+  causes: Lists.List(Cause)
+  links: Lists.List(u32)
+  series: Lists.List(Series)
+  places: Lists.List(u32)        // for each place its first series
+  counts: Lists.List(Count)
+  writes: &[u32]                 /// The cause of each byte that the tick wrote.
+  placed: &[u32]                 // The place that each byte is.
+  tests: Lists.List(Test)
+  removal: u32                   /// What ended the member [removed].
+  failed: Site                   /// Where it stopped with a fault.
+  failed_with: [u8]              /// The values of the names there.
+
+  area: u32
+  stacked: Lists.List(u32)
+  frames: Lists.List(Frame)
+  scopes: Lists.List(Scope)
+  turns: Lists.List(Turns)
+  loops: Lists.List(u32)
+  values: Lists.List(u32)
+  said: Lists.List(Text)
+  words: Lists.List(u32)
+  wides: Lists.List(Wide)
+  compared: Lists.List(Compared)
+  given: Lists.List(u32)         // the causes that a step hands on
+  guard: u32
+  ids: u32
+}
+export struct Text { text: [u8] = "" }
+
+/// Begins the slice of [tick] over [memory] bytes, of which [times] are the arena.
+export positional fn begin(
+  s: &Slice,
+  units: &[Unit],
+  map: &Located.Map,
+  times: [u64],
+  memory: u64,
+  tick: u64,
+  start: u64,
+) {
+  s.room.arena.reset(0)
+  s.room.full = false
+  s.is_on = true
+  s.units = units
+  s.map = map
+  s.times = times
+  s.tick = tick
+  s.start = start
+  s.removal = 0
+  s.failed = Site(unit = 0, line = 0, function = "", op = .nothing)
+  s.failed_with = ""
+  s.guard = 0
+  s.ids = 0
+  Edited.empty(&s.causes, false)
+  Edited.empty(&s.links, false)
+  Edited.empty(&s.series, false)
+  Edited.empty(&s.places, false)
+  Edited.empty(&s.counts, false)
+  Edited.empty(&s.tests, false)
+  Edited.empty(&s.stacked, false)
+  Edited.empty(&s.frames, false)
+  Edited.empty(&s.scopes, false)
+  Edited.empty(&s.turns, false)
+  Edited.empty(&s.loops, false)
+  Edited.empty(&s.values, false)
+  Edited.empty(&s.said, false)
+  Edited.empty(&s.words, false)
+  Edited.empty(&s.wides, false)
+  Edited.empty(&s.compared, false)
+  Edited.empty(&s.given, false)
+  s.writes = s.room.zeros(memory)
+  s.placed = s.room.zeros(memory)
+  // The number 0 of each says that there is none.
+  let none_there = stack(Cause)
+  s.room.push(&s.causes, none_there)
+  let no_series = stack(Series)
+  s.room.push(&s.series, no_series)
+  let no_turns = stack(Turns)
+  s.room.push(&s.turns, no_turns)
+  let no_count = stack(Count)
+  s.room.push(&s.counts, no_count)
+  s.room.push(&s.places, 0)
+}
+
+/// Leaves the slice as it is: what runs from here on has no causes.
+export positional fn end(s: &Slice) { s.is_on = false }
+
+// ---- Causes
+
+/// Puts the cause numbered [at] into [made], or for one that is not there the one that says nothing.
+export positional fn find(s: &Slice, at: u32, made: &Cause) { made = s.cause(at) }
+
+positional fn cause(s: &Slice, at: u32) -> Cause {
+  let none_there = stack(Cause)
+  return s.causes.get(at) else none_there
+}
+
+/// The causes behind [span].
+export positional fn linked(s: &Slice, span: Pir.Span) -> [u32] { return Pir.each(s.links.used(), span) }
+
+/// The series numbered [at].
+export positional fn series_at(s: &Slice, at: u32) -> Series {
+  let none_there = stack(Series)
+  return s.series.get(at) else none_there
+}
+
+// Puts [all] behind the links, but for those that are none and those that are there already.
+positional fn link(s: &Slice, all: [u32]) -> Pir.Span {
+  let at = s.links.count
+  for one in all {
+    if one == 0 { continue }
+    let there = s.links.used()[at..s.links.count] else []
+    if any(for x in there { x == one }) { continue }
+    s.room.push(&s.links, one)
+  }
+  return Pir.Span(at = at, count = wrap(s.links.count - at))
+}
+
+positional fn add(s: &Slice, one: Cause) -> u32 {
+  let at = s.room.put(&s.causes, one)
+  return if at == nowhere then 0 else at
+}
+
+// One cause for all that [all] say.
+positional fn join(s: &Slice, all: [u32]) -> u32 {
+  var first: u32 = 0
+  var is_one = true
+  for one in all {
+    if one == 0 or one == first { continue }
+    if first == 0 { first = one } else { is_one = false }
+  }
+  if is_one { return first }
+  let made = stack(Cause)
+  made.parents = s.link(all)
+  return s.add(made)
+}
+
+/// The cause [at] without the conditions of the branches that passed it on.
+export positional fn bare(s: &Slice, at: u32) -> u32 {
+  var now = at
+  while true bound nowhere {
+    let next = s.cause(now).passed
+    if next == 0 { break }
+    now = next
+  }
+  return now
+}
+
+// The cause of a vector whose lanes have those of [all].
+positional fn vector(s: &Slice, all: [u32]) -> u32 {
+  let first = all[0] else { return 0 }
+  if not any(for x in all { x != first }) { return first }
+  let made = stack(Cause)
+  made.parts = s.room.put_all(&s.links, all)
+  made.parents = s.link(all)
+  return s.add(made)
+}
+
+// The cause [value] together with the [condition] under which it was passed on.
+positional fn guarded(s: &Slice, value: u32, condition: u32) -> u32 depth 8 bound 4096 {
+  if value == 0 { return condition }
+  if condition == 0 or value == condition { return value }
+  let of = s.cause(value)
+  if of.parts.count > 0 {
+    let all = stack([u32; 64])
+    let count = min(of.parts.count, 64)
+    for k in 0..count { all[k] = s.links.get(wrap(of.parts.at + k)) else 0 }
+    for k in 0..count { all[k] = s.guarded(all[k], condition) }
+    let made = s.vector(all[0..count])
+    if made != condition { if let one = &s.causes.used()[made] { one.passed = value } }
+    return made
+  }
+  let made = stack(Cause)
+  made.parents = s.link([value, condition])
+  made.passed = value
+  return s.add(made)
+}
+
+/// A cause that says [text], received from outside in this tick.
+export positional fn outside(s: &Slice, text: [u8], is_peer: bool) -> u32 {
+  let made = stack(Cause)
+  made.text = text
+  made.is_peer = is_peer
+  return s.add(made)
+}
+
+// ---- Where things stand
+
+/// Where the lines of [text] begin.
+export positional fn lines_of(r: &Edited.Room, text: [u8]) -> [u32] {
+  let all = stack(Lists.List(u32))
+  r.push(&all, 0)
+  for k in 0..length(text) bound nowhere { if text[k] == '\n' { r.push(&all, wrap(u32(k + 1))) } }
+  return all.used()
+}
+
+/// The number of the line of [unit] in which the byte [at] stands, from 1 on.
+export positional fn line_at(unit: &Unit, at: u32) -> u32 {
+  return wrap(u32(Views.partition_point(items = unit.lines, before = (it) { it <= at })))
+}
+
+/// The line numbered [line] of [unit], without the blanks around it.
+export positional fn code_of(unit: &Unit, line: u32) -> [u8] {
+  if line == 0 { return "" }
+  let from = u64(unit.lines[line - 1] else 0)
+  let end = u64(unit.lines[line] else wrap(u32(length(unit.text) + 1)))
+  var text = unit.text[from..sat(end - 1)] else ""
+  while length(text) > 0 bound nowhere {
+    let c = text[0]
+    if c != ' ' and c != '\t' { break }
+    text = text[1..]
+  }
+  while length(text) > 0 bound nowhere {
+    let last = length(text) - 1
+    let c = text[last]
+    if c != ' ' and c != '\r' { break }
+    text = text[0..last]
+  }
+  return text
+}
+
+positional fn name_of(path: [u8]) -> [u8] {
+  var from: u64 = 0
+  for k in 0..length(path) { if path[k] == '/' or path[k] == '\\' { from = k + 1 } }
+  return path[min(from, length(path))..]
+}
+
+/// A place in a source as it is told: the file, the line, and what stands there.
+export positional fn told(r: &Edited.Room, units: &[Unit], site: &Site) -> [u8] {
+  let unit = &units[site.unit] else { return "" }
+  return Lines.joined(&r, [name_of(unit.path), ":", Lines.number(&r, site.line), "  ", code_of(&unit, site.line)])
+}
+
+/// Puts the place of the byte [at] of [unit] into [site].
+export positional fn find_site(units: &[Unit], unit: u32, at: u32, site: &Site) {
+  site = site_at(units, unit, at, "", .nothing)
+}
+
+positional fn site_at(units: &[Unit], unit: u32, at: u32, function: [u8], op: Pir.Op) -> Site {
+  let of = &units[unit] else { return Site(unit = 0, line = 0, function = "", op = op) }
+  return Site(unit = unit, line = line_at(&of, at), function = function, op = op)
+}
+
+positional fn is_same(a: Site, b: Site) -> bool {
+  return a.unit == b.unit and a.line == b.line and a.op == b.op and a.function == b.function
+}
+
+struct Mark { unit: u32 at: u32 }
+
+// The byte of a source from which [step] comes.
+positional fn mark_of(s: &Slice, c: &Code, step: Pir.Step) -> Mark {
+  let mark = c.merge.to.marks.get(step.mark) else Pir.Mark()
+  let origin = c.merge.origins.get(mark.step) else Merged.Origin()
+  let unit = &s.units[origin.module] else { return Mark(unit = 0, at = 0) }
+  return Mark(unit = origin.module, at = Located.start_of(&unit.tree, origin.mark))
+}
+
+positional fn top(s: &Slice) -> &[Frame] {
+  return s.frames.used()[sat(s.frames.count - 1)..s.frames.count] else s.frames.used()[0..0]
+}
+
+positional fn frame(s: &Slice) -> Frame {
+  let none_there = stack(Frame)
+  return s.frames.get(s.frames.count - 1) else none_there
+}
+
+positional fn way(s: &Slice, c: &Code, function: u32) -> Way {
+  let none_there = stack(Way)
+  let one = &c.ways[function] else { return none_there }
+  if not one.is_known { s.learn(&c, function, &one) }
+  return one
+}
+
+positional fn site(s: &Slice, c: &Code, step: Pir.Step) -> Site {
+  let mark = s.mark_of(&c, step)
+  return site_at(s.units, mark.unit, mark.at, s.way(&c, s.frame().function).name, step.op)
+}
+
+// What [name] is before its first quotation mark.
+positional fn before_quote(name: [u8]) -> [u8] {
+  let end = first_position(for it in name where it == quote) else { return name }
+  return name[0..end]
+}
+
+const recursive: [u8] = "'recursive"
+
+positional fn holds(text: [u8], part: [u8]) -> bool {
+  for k in 0..length(text) { if (text[k..k + length(part)] else "") == part { return true } }
+  return false
+}
+
+// Finds out what the author knows the function [at] of [c] as.
+positional fn learn(s: &Slice, c: &Code, at: u32, to: &Way) {
+  let m = &c.merge.to
+  let whole = Pir.text(of = &m, symbol = (m.functions.get(at) else Pir.Function()).name)
+  let name = before_quote(whole)
+  let dot = u64(first_position(for it in name where it == '.') else wrap(u32(length(name))))
+  to.is_known = true
+  to.name = name
+  to.local = if dot < length(name) then name[dot + 1..] else name
+  to.unit = c.part
+  if dot < length(name) {
+    let owner = name[0..dot]
+    let units = s.units
+    for k in 0..length(units) { if units[k].name == owner { to.unit = k } }
+  }
+  to.enters = holds(whole, "'beside_")
+  if not holds(whole, recursive) {
+    let inner = Lines.joined(&c.merge.room, [name, recursive])
+    if any(for f in m.functions.used() { Pir.text(of = &m, symbol = f.name) == inner }) { to.enters = true }
+  }
+  let unit = &s.units[to.unit] else { return }
+  let shown = unit.shown.functions
+  let own = unit.own.functions
+  for f in shown {
+    if f.name != to.local or to.is_said { continue }
+    to.face = f
+    to.types = unit.shown.types
+    to.is_said = true
+  }
+  for f in own {
+    if f.name != to.local or to.is_said { continue }
+    to.face = f
+    to.types = unit.own.types
+    to.is_said = true
+  }
+  if not to.is_said { return }
+  let leaves = stack(Lists.List(Leaf))
+  list_leaves(&c.merge.room, to.types, to.face.gives, "", &leaves)
+  to.leaves = leaves.used()
+}
+
+// The numbers that a value of the type [at] is, in the order in which functions pass them.
+positional fn list_leaves(
+  r: &Edited.Room,
+  types: [Interfaces.Type],
+  at: u32,
+  label: [u8],
+  to: &Lists.List(Leaf),
+) depth 40 bound nowhere {
+  let of = types[at] else { return }
+  let plain = Leaf(label = label, wide = .none, word = 0, is_presence = false)
+  if Interfaces.is_record(of.form) {
+    for one in of.members {
+      list_leaves(&r, types, one.type, if label == "" then one.name else Lines.joined(&r, [label, ".", one.name]), &to)
+    }
+    return
+  }
+  if of.form == .optional {
+    list_leaves(&r, types, of.of, label, &to)
+    if not is_open_view(types, of.of) { r.push(&to, Leaf(label = label, wide = .none, word = 0, is_presence = true)) }
+    return
+  }
+  if of.form == .named {
+    r.push(&to, plain)
+    for one in of.variants { if one.type != 0 { list_leaves(&r, types, one.type - 1, label, &to) } }
+    return
+  }
+  if of.form == .member {
+    for _ in 0..3 { r.push(&to, plain) }
+    return
+  }
+  if of.form == .view {
+    r.push(&to, plain)
+    if is_open_view(types, at) { r.push(&to, plain) }
+    return
+  }
+  let kind = Kinds.Kind(of.kind) else .none
+  if (of.form == .number or of.form == .ranged) and kind.bytes() == 32 {
+    for k in 0..wide_words { r.push(&to, Leaf(label = label, wide = kind, word = k, is_presence = false)) }
+    return
+  }
+  if of.form == .number and of.kind == 0 { return }
+  if of.form == .none { return }
+  r.push(&to, plain)
+}
+
+// Whether the type [at] is a view that carries its length.
+positional fn is_open_view(types: [Interfaces.Type], at: u32) -> bool {
+  let of = types[at] else { return false }
+  return of.form == .view and of.count == 0 and of.marks & Interfaces.is_one == 0
+}
+
+// ---- Values of the run
+
+positional fn value_type(c: &Code, value: u32) -> Pir.Type { return (c.run.body.values[value] else Pir.Value()).type }
+
+positional fn lane_at(c: &Code, value: u32, lane: u32) -> u128 {
+  let at = u64(c.run.now.low) + (c.run.places[value] else 0) + lane
+  return c.run.lanes.used()[at] else 0
+}
+
+positional fn label(c: &Code, value: u32) -> [u8] {
+  return Pir.each(c.run.body.names, (c.run.body.values[value] else Pir.Value()).name)
+}
+
+// Numbers of one kind as an author reads it, with the steps behind it that a fixed-point one counts.
+positional fn shown(r: &Edited.Room, type: Pir.Type, lanes: [u128]) -> [u8] {
+  let raw: Kinds.Kind = if type.kind.bytes() == 4 then .i32 else .i64
+  let all = stack(Lists.List(u8))
+  for turn in 0..2 {
+    if turn == 1 {
+      if not type.kind.is_fixed() { break }
+      r.push_all(&all, " (raw ")
+    }
+    if length(lanes) > 1 { r.push(&all, '(') }
+    for k in 0..length(lanes) {
+      if k > 0 { r.push_all(&all, ", ") }
+      r.push_all(&all, Lines.value(&r, if turn == 0 then type.kind else raw, lanes[k]))
+    }
+    if length(lanes) > 1 { r.push(&all, ')') }
+    if turn == 1 { r.push(&all, ')') }
+  }
+  return all.used()
+}
+
+positional fn shown_value(s: &Slice, c: &Code, value: u32) -> [u8] {
+  let type = value_type(&c, value)
+  let lanes = stack([u128; 64])
+  let count = min(u32(type.lanes), 64)
+  for k in 0..count { lanes[k] = c.lane_at(value, k) }
+  return shown(&s.room, type, lanes[0..count])
+}
+
+// ---- Causes of the values of the current call
+
+positional fn cause_of(s: &Slice, value: u32) -> u32 { return s.values.get(wrap(s.frame().low + value)) else 0 }
+
+positional fn set(s: &Slice, value: u32, to: u32) {
+  s.values.used()[wrap(s.frame().low + value)] = to else { return }
+}
+
+positional fn text_of(s: &Slice, value: u32) -> [u8] {
+  return (s.said.get(wrap(s.frame().low + value)) else Text()).text
+}
+
+positional fn say_of(s: &Slice, value: u32, text: [u8]) {
+  let one = &s.said.used()[wrap(s.frame().low + value)] else { return }
+  one.text = text
+}
+
+// The loop that runs innermost in the current call, or 0.
+positional fn inner(s: &Slice) -> u32 {
+  let at = s.loops.get(s.loops.count - 1) else 0
+  if at == 0 or (s.turns.get(at) else s.turn_none()).frame != s.frame().id { return 0 }
+  return at
+}
+
+positional fn turn_none(s: &Slice) -> Turns {
+  let none_there = stack(Turns)
+  return none_there
+}
+
+positional fn turns_at(s: &Slice, at: u32) -> Turns { return s.turns.get(at) else s.turn_none() }
+
+// The turn of each loop of the current call, from the outermost on.
+positional fn turn(s: &Slice) -> [u8] {
+  var at = s.inner()
+  if at == 0 { return "" }
+  let id = s.frame().id
+  var text: [u8] = ""
+  while at != 0 bound nowhere {
+    let one = s.turns_at(at)
+    if one.frame != id { break }
+    at = one.around
+    if s.is_counter(one.start) { continue }
+    let said = if one.counter != "" then one.counter
+        else Lines.joined(&s.room, ["iteration ", Lines.number(&s.room, one.turn)])
+    text = Lines.joined(&s.room, [", ", said, text])
+  }
+  return text
+}
+
+// Whether at the byte [start] a loop of the current script begins that the compiler counts by tests of its own.
+positional fn is_counter(s: &Slice, start: u32) -> bool {
+  let now = s.frame()
+  if now.script == nowhere { return false }
+  let area = &s.map.areas.used()[s.area] else { return false }
+  let script = area.scripts[now.script] else { return false }
+  return any(for x in script.counters { x == start })
+}
+
+// The innermost loop that runs around both [a] and [b], or 0.
+positional fn shared(s: &Slice, a: u32, b: u32) -> u32 {
+  var x = a
+  var y = b
+  while x != y bound nowhere {
+    if x == 0 or y == 0 { return 0 }
+    let one = s.turns_at(x)
+    let two = s.turns_at(y)
+    if one.depth >= two.depth { x = one.around }
+    if two.depth >= one.depth { y = two.around }
+  }
+  return x
+}
+
+positional fn key(s: &Slice, at: u32) -> u64 { return ((u64(s.frame().function) + 1) << 32) | at }
+
+struct Grouped { series: u32 ordinal: u64 }
+
+// Notes a write of [place] by the step at [at], and finds the series that it belongs to.
+positional fn write_place(s: &Slice, place: u32, at: u32, turns: u32, before: u32) -> Grouped {
+  // A write outside an inner loop begins the place anew for the next time that this loop runs.
+  var last: u32 = 0
+  var now = s.places.get(place) else 0
+  var found: u32 = 0
+  let by = s.key(at)
+  while now != 0 bound nowhere {
+    let one = s.series_at(now)
+    let is_over = one.last != turns and (turns == 0 or s.shared(one.last, turns) == turns)
+    if is_over {
+      if last == 0 {
+        s.places.used()[place] = one.next else { break }
+      } else if let ahead = &s.series.used()[last] {
+        ahead.next = one.next
+      }
+    } else {
+      last = now
+      if found == 0 and one.by == by and turns != 0 and s.shared(one.within, turns) != 0 { found = now }
+    }
+    now = one.next
+  }
+  if turns == 0 { return Grouped(series = 0, ordinal = 0) }
+  if found == 0 {
+    let made = Series(by = by, count = 0, before = before, within = turns, last = turns, next = 0, counted = 0)
+    found = s.room.put(&s.series, made)
+    if last == 0 {
+      s.places.used()[place] = found else { return Grouped(series = 0, ordinal = 0) }
+    } else if let ahead = &s.series.used()[last] {
+      ahead.next = found
+    }
+  }
+  let within = s.shared(s.series_at(found).within, turns)
+  let one = &s.series.used()[found] else { return Grouped(series = 0, ordinal = 0) }
+  one.within = within
+  one.last = turns
+  one.count = wrap(one.count + 1)
+  return Grouped(series = found, ordinal = one.count)
+}
+
+// Notes [text] of the place of [step], with what it follows from.
+positional fn note(s: &Slice, c: &Code, step: Pir.Step, text: [u8], why: [u32]) -> u32 {
+  let made = stack(Cause)
+  made.site = s.site(&c, step)
+  made.text = Lines.joined(&s.room, [told(&s.room, s.units, &made.site), "  ", text])
+  made.parents = s.link(why)
+  return s.add(made)
+}
+
+// Notes an assignment to a local, whose marker [step] has as its last operand what was there before.
+positional fn assigned(s: &Slice, c: &Code, step: Pir.Step, text: [u8], why: [u32]) -> u32 {
+  let was = s.bare(s.cause_of(read_at(&c, step, 2)))
+  var place = s.cause(was).place
+  if place == 0 { place = s.room.put(&s.places, 0) }
+  let group = s.write_place(place, c.run.now.at, s.inner(), was)
+  let made = stack(Cause)
+  made.site = s.site(&c, step)
+  made.text = Lines.joined(&s.room, [told(&s.room, s.units, &made.site), "  ", text, s.turn()])
+  made.parents = s.link(why)
+  made.place = place
+  made.series = group.series
+  made.ordinal = group.ordinal
+  return s.add(made)
+}
+
+positional fn read_at(c: &Code, step: Pir.Step, nth: u32) -> u32 {
+  return Pir.reads(of = &c.run.body, step = step)[nth] else nowhere
+}
+positional fn result_at(step: Pir.Step, nth: u32) -> u32 { return wrap(step.results.at + nth) }
+
+// ---- Memory
+
+positional fn is_arena(s: &Slice, at: u64) -> bool { return at >= base and at - base < length(s.times) }
+
+positional fn writer(s: &Slice, at: u64) -> u32 {
+  if at >= buffers_at { return s.stacked.get(clamp(sat(at - buffers_at))) else 0 }
+  return s.writes[sat(at - base)] else 0
+}
+
+positional fn set_writer(s: &Slice, at: u64, bytes: u32, to: u32) {
+  if at < buffers_at {
+    for k in 0..bytes { s.writes[sat(at - base) + k] = to else { break } }
+    return
+  }
+  if at >= buffers_end { return }
+  let from: u32 = clamp(sat(at - buffers_at))
+  while s.stacked.count < sat(from + bytes) and to != 0 and not s.room.full bound nowhere { s.room.push(&s.stacked, 0) }
+  for k in 0..bytes { s.stacked.used()[wrap(from + k)] = to else { break } }
+}
+
+/// Has [bytes] bytes from the byte [at] of the memory on come from [cause].
+export positional fn give(s: &Slice, at: u64, bytes: u64, cause: u32) {
+  for k in 0..bytes bound nowhere { s.writes[wrap(at + k)] = cause else { break } }
+}
+
+// The wide number at the byte [at] of the arena. With a word in [past] that one is [word].
+positional fn whole(s: &Slice, c: &Code, at: u32, past: u32, word: u128) -> u256 {
+  var made = Located.read(c.run.memory, at, 32)
+  if past < 32 {
+    made = (made & ~(u256(greatest(u64)) << (8 * past))) | (u256(word & greatest(u64)) << (8 * past))
+  }
+  return made
+}
+
+positional fn load(s: &Slice, c: &Code, step: Pir.Step) {
+  let to = result_at(step, 0)
+  let type = value_type(&c, to)
+  if type.kind == .ptr { return }
+  let address = read_at(&c, step, 0)
+  let from = s.cause_of(address)
+  let at: u64 = wrap(u64(c.lane_at(address, 0)) + wrap(u64(step.number)))
+  let all = stack([u32; 64])
+  let count = min(u32(type.lanes), 64)
+  // The lanes of a vector can have been written one by one, even in the same tick.
+  for k in 0..count { all[k] = s.load_one(&c, type.kind, wrap(at + k * type.kind.bytes()), c.lane_at(to, k), from) }
+  s.set(to, s.vector(all[0..count]))
+}
+
+positional fn load_one(s: &Slice, c: &Code, kind: Kinds.Kind, at: u64, bits: u128, from: u32) -> u32 {
+  let write = s.writer(at)
+  if write != 0 { return s.join([write, from]) }
+  if not s.is_arena(at) { return from }
+  let offset: u32 = clamp(sat(at - base))
+  let prior = s.times[offset] else 0
+  let made = stack(Cause)
+  made.is_read = true
+  made.read = offset
+  made.kind = kind
+  made.bits = bits
+  if kind == .u64 {
+    let name = stack(Located.Named)
+    Located.name_at(&s.room, &s.map, offset, true, &name)
+    if name.wide != .none {
+      let start = wrap(offset - name.past)
+      made.kind = name.wide
+      made.bits = s.whole(&c, start, 32, 0)
+      made.past = name.past
+      // The words of a number that a line reads have one cause.
+      for back in 1..9 {
+        let one = &s.causes.used()[wrap(s.causes.count - back)] else { break }
+        if one.is_read
+            and one.kind == made.kind
+            and wrap(one.read - one.past) == start
+            and one.bits == made.bits
+            and (s.linked(one.parents)[0] else 0) == from {
+          return wrap(s.causes.count - back)
+        }
+      }
+    }
+  }
+  made.parents = s.link([from])
+  if prior > 0 and prior < s.tick {
+    made.tick = prior
+    made.at = offset
+  }
+  return s.add(made)
+}
+
+/// What the cause [at] says, or nothing.
+export positional fn text(s: &Slice, at: u32) -> [u8] {
+  let one = s.cause(at)
+  if not one.is_read { return one.text }
+  let r = &s.room
+  let name = stack(Located.Named)
+  Located.name_at(&r, &s.map, one.read, true, &name)
+  let prior = s.times_then(one)
+  let when = if prior != 0 then Lines.joined(&r, [" from tick ", Lines.number(&r, prior)])
+      else if s.start != 0 then Lines.joined(&r, [" in the save at tick ", Lines.number(&r, s.start)])
+      else " at the start"
+  let value = if one.kind.bytes() > 16 then Lines.value(&r, one.kind, one.bits)
+      else shown(&r, Pir.single(kind = one.kind), [wrap(u128(one.bits))])
+  let made = if name.kept then Lines.joined(&r, [name.text, " position and locals", when])
+      else Lines.joined(&r, [name.text, " was ", value, when])
+  if let there = &s.causes.used()[at] {
+    there.text = made
+    there.is_read = false
+  }
+  return made
+}
+
+positional fn times_then(s: &Slice, one: Cause) -> u64 { return one.tick }
+
+positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
+  let r = &s.room
+  let from = read_at(&c, step, 0)
+  let to = read_at(&c, step, 1)
+  let type = value_type(&c, from)
+  let address: u64 = wrap(u64(c.lane_at(to, 0)) + wrap(u64(step.number)))
+  let each = type.kind.bytes()
+  let count = min(u32(type.lanes), 64)
+  let bytes = each * count
+  let stored = s.cause_of(from)
+  if not s.is_arena(address) {
+    // Nothing tells of a buffer by itself: what is written there is told where it is read.
+    let made = s.note(
+      &c,
+      step,
+      Lines.joined(&r, ["= ", s.shown_value(&c, from), s.turn()]),
+      [stored, s.guard, s.cause_of(to)],
+    )
+    s.set_writer(address, bytes, made)
+    return
+  }
+  let offset: u32 = clamp(sat(address - base))
+  let own = stack(Site)
+  own = s.site(&c, step)
+  let turn = s.turn()
+  let name = stack(Located.Named)
+  Located.name_at(&r, &s.map, offset, count == 1, &name)
+  let where_ = told(&r, s.units, &own)
+  let now = Lines.joined(&r, [", tick ", Lines.number(&r, s.tick), turn, ")"])
+  let place = s.placed[offset] else 0
+  if place == 0 { s.placed[offset] = s.room.put(&s.places, 0) else { return } }
+  let group = s.write_place(s.placed[offset] else 0, at, s.loops.get(s.loops.count - 1) else 0, s.writer(address))
+  if group.series != 0 { s.count_condition(&c, group.series, to) }
+  let start = wrap(offset - name.past)
+  let first = c.lane_at(from, 0)
+  if name.wide != .none {
+    let bit = 1u32 << ((name.past / 8) & 31)
+    var k = s.wides.count
+    while k > 0 bound nowhere {
+      k -= 1
+      let one = &s.wides.used()[k] else { break }
+      if one.at != start { continue }
+      if not is_same(one.site, own) or one.turn != turn or one.words & bit != 0 { break }
+      one.words = one.words | bit
+      let number = s.whole(&c, start, name.past, first)
+      let was = one.was
+      let which = one.cause
+      let before = s.cause(which).parents
+      let more = stack([u32; 16])
+      let had = min(before.count, 15)
+      for j in 0..had { more[j] = s.links.get(wrap(before.at + j)) else 0 }
+      more[had] = stored
+      let parents = s.link(more[0..had + 1])
+      if let made = &s.causes.used()[which] {
+        made.parents = parents
+        made.text = wide_text(&r, where_, name.text, name.wide, number, was, now)
+      }
+      s.set_writer(address, bytes, which)
+      return
+    }
+  }
+  let was = stack([u128; 64])
+  for k in 0..count { was[k] = wrap(u128(Located.read(c.run.memory, wrap(offset + k * each), each))) }
+  let made = stack(Cause)
+  let rest = now[2..] else ""
+  made.site = own
+  let old_wide = if name.wide != .none then s.whole(&c, start, 32, 0) else 0
+  made.text = if name.kept then Lines.joined(&r, [where_, "  ", name.text, " position and locals (", rest])
+      else if name.wide != .none
+      then wide_text(&r, where_, name.text, name.wide, s.whole(&c, start, name.past, first), old_wide, now)
+      else Lines.joined(
+        &r,
+        [where_, "  ", name.text, " = ", s.shown_value(&c, from), " (was ", shown(&r, type, was[0..count]), now],
+      )
+  made.series = group.series
+  made.ordinal = group.ordinal
+  var caller: u32 = 0
+  let invoked = stack(Site)
+  invoked = s.frame().invoked
+  if invoked.line != 0 {
+    let one = stack(Cause)
+    one.site = invoked
+    one.text = told(&r, s.units, &invoked)
+    caller = s.add(one)
+  }
+  // In a sum the value that is carried has the condition of the turn before. The one of this turn comes first, so that
+  // it is told with the write that is shown.
+  let condition = s.guard
+  made.parents = if group.series == 0 then s.link([caller, stored, condition, s.cause_of(to)])
+      else s.link([caller, condition, stored, s.cause_of(to)])
+  let own_cause = s.add(made)
+  // One that is born later can have this very place again in the same tick.
+  let m = &s.removed
+  if m.is_there and offset == Located.word_of(&m) {
+    let bit = Located.bit_of(&m)
+    let area = &s.map.areas.used()[s.removed_in] else { return }
+    if wrap(u64(was[0])) & bit != 0
+        and wrap(u64(first)) & bit == 0
+        and Located.given(&area, &m, c.run.memory) == m.generation {
+      s.removal = own_cause
+    }
+  }
+  if name.wide != .none {
+    s.room.push(
+      &s.wides,
+      Wide(
+        at = start,
+        site = own,
+        turn = turn,
+        was = old_wide,
+        words = 1u32 << ((name.past / 8) & 31),
+        cause = own_cause,
+      ),
+    )
+  }
+  s.set_writer(address, bytes, own_cause)
+}
+
+positional fn wide_text(
+  r: &Edited.Room,
+  where_: [u8],
+  name: [u8],
+  kind: Kinds.Kind,
+  number: u256,
+  was: u256,
+  now: [u8],
+) -> [u8] {
+  return Lines.joined(
+    &r,
+    [where_, "  ", name, " = ", Lines.value(&r, kind, number), " (was ", Lines.value(&r, kind, was), now],
+  )
+}
+
+// How often the condition around a write held, over the loop that has all writes of the [series]. A turn that skips
+// the write says no address: only a fixed distance from a parameter is known to be the same place.
+positional fn count_condition(s: &Slice, c: &Code, series: u32, address: u32) {
+  let one = s.series_at(series)
+  let test = s.cause(s.guard).test
+  var counted: u32 = 0
+  let params = (c.run.body.regions[0] else Pir.Region()).params
+  if test != 0
+      and address - params.at < params.count
+      and address >= params.at
+      and s.turns_at(one.within).frame == s.frame().id {
+    counted = s.count_of(one.within, test)
+  }
+  if let made = &s.series.used()[series] { made.counted = counted }
+}
+
+positional fn count_of(s: &Slice, turns: u32, test: u64) -> u32 {
+  var at = s.turns_at(turns).counts
+  while at != 0 bound nowhere {
+    let one = &s.counts.used()[at] else { break }
+    if one.test == test { return at }
+    at = one.next
+  }
+  return 0
+}
+
+/// How often the condition of the [series] held, or `none` where nobody counts it.
+export positional fn counted(s: &Slice, series: u32) -> Count? {
+  let at = s.series_at(series).counted
+  if at == 0 { return none }
+  return s.counts.get(at)
+}
+
+// ---- What a function says of its numbers
+
+positional fn leaves_in(r: &Edited.Room, types: [Interfaces.Type], type: u32) -> [Leaf] {
+  let all = stack(Lists.List(Leaf))
+  list_leaves(&r, types, type, "", &all)
+  return all.used()
+}
+
+// What the callee says that holds, with the numbers of this call. The checker can take such a relation for granted
+// where there is no branch.
+positional fn facts(s: &Slice, c: &Code, callee: Way, step: Pir.Step) -> u32 {
+  let face = callee.face
+  if not callee.is_said or length(face.facts) == 0 { return 0 }
+  let r = &s.room
+  let takes = Pir.reads(of = &c.run.body, step = step)
+  let types = callee.types
+  let given = stack(Lists.List(u32))
+  var absent = false
+  if length(callee.leaves) > 0 and length(callee.leaves) <= step.results.count {
+    let last = callee.leaves[length(callee.leaves) - 1]
+    absent = last.is_presence and c.lane_at(result_at(step, wrap(u32(length(callee.leaves) - 1))), 0) == 0
+  }
+  for k in 0..length(face.facts) {
+    let fact = face.facts[k]
+    if any(for j in 0..k { face.facts[j].said == fact.said }) { continue }
+    let inputs = stack(Lists.List(u8))
+    var is_of_absent = false
+    for j in k..length(face.facts) {
+      if face.facts[j].said != fact.said { continue }
+      let terms = face.facts[j].terms
+      for term in terms {
+        if term.of == 0 and absent { is_of_absent = true }
+        var at = term.leaf
+        for p in 0..sat(term.of - 1) { at = wrap(at + u32(length(leaves_in(&r, types, face.takes[p] else 0)))) }
+        let value = if term.of == 0 then result_at(step, at) else (takes[at] else nowhere)
+        if term.of == 0 and at >= step.results.count { continue }
+        let type = value_type(&c, value)
+        if type.kind == .ptr or type.kind == .none { continue }
+        let of = if term.of == 0 then face.gives else (face.takes[sat(term.of - 1)] else 0)
+        var name = if term.of == 0 then "result" else (face.names[sat(term.of - 1)] else "")
+        let leaves = leaves_in(&r, types, of)
+        let part = (leaves[term.leaf] else Leaf(label = "", wide = .none, word = 0, is_presence = false)).label
+        if part != "" { name = Lines.joined(&r, [name, ".", part]) }
+        let whole = types[of] else { continue }
+        let is_length = term.leaf == 1 and (is_open_view(types, of) or is_open_view(types, whole.of))
+        let lane = "xyzw"[sat(term.lane - 1)..term.lane] else ""
+        if is_length { name = Lines.joined(&r, ["length(", name, ")"]) }
+        let said = if term.lane == 0 then Lines.joined(&r, [name, " = ", s.shown_value(&c, value)])
+            else Lines.joined(
+              &r,
+              [name, ".", lane, " = ", shown(&r, Pir.lane(of = type), [c.lane_at(value, term.lane - 1)])],
+            )
+        if holds(inputs.used(), said) { continue }
+        if inputs.count > 0 { r.push_all(&inputs, ", ") }
+        r.push_all(&inputs, said)
+      }
+    }
+    if is_of_absent { continue }
+    let made = stack(Cause)
+    let unit = &s.units[callee.unit] else { continue }
+    let line = fact_line(&unit, callee.local, fact.said)
+    made.text = Lines.joined(
+      &r,
+      [name_of(unit.path), ":", Lines.number(&r, line), "  where ", fact.said, "  ", inputs.used()],
+    )
+    r.push(&given, s.add(made))
+  }
+  return s.join(given.used())
+}
+
+// The line in which the function [name] says [said].
+positional fn fact_line(unit: &Unit, name: [u8], said: [u8]) -> u32 {
+  let tree = &unit.tree
+  let end = tree.node(0).next
+  for at in 0..end {
+    if tree.kind(at) != .Function { continue }
+    // The words before `fn` are such tokens too.
+    var is_it = false
+    for nth in 1..5 {
+      let own = tree.own_token_of(id = at, kind = .Name, nth = nth) else { break }
+      if tree.tokens.text(own) == name { is_it = true }
+    }
+    if not is_it { continue }
+    let from = Located.start_of(&tree, at)
+    let last = tree.tokens.token(sat(tree.node(at).end - 1)).end
+    for k in from..last { if (unit.text[k..k + length(said)] else "") == said { return line_at(&unit, k) } }
+    return line_at(&unit, from)
+  }
+  return 1
+}
+
+// ---- A call of the program
+
+/// Runs the call that [Interpreter.enter] began in [c], with the causes of all that it does. It is of the instance
+/// whose state is the area [area] of the map.
+export positional fn run(s: &Slice, c: &Code, area: u32, from: &Memory.Source) -> Interpreter.Stop {
+  // Only the arena goes from one instance to the next.
+  Edited.empty(&s.stacked, true)
+  if let rest = &s.writes[length(s.times)..] {
+    for k in 0..length(rest) { if not s.cause(rest[k]).is_peer { rest[k] = 0 } }
+  }
+  s.area = area
+  s.guard = 0
+  Edited.empty(&s.frames, true)
+  Edited.empty(&s.scopes, true)
+  Edited.empty(&s.loops, true)
+  Edited.empty(&s.values, true)
+  Edited.empty(&s.said, true)
+  let nobody = Site(unit = 0, line = 0, function = "", op = .nothing)
+  s.open_frame(&c, nobody)
+  var stop = Interpreter.Stop.tired
+  while stop == .tired unbounded {
+    let at = c.run.now.at
+    let step = c.run.body.steps[at] else { return .unknown }
+    s.before(&c, step, at)
+    c.run.left = 1
+    stop = c.run.go(&from)
+    if stop == .tired { s.after(&c, step, at) }
+    if s.room.full { return .full }
+  }
+  return stop
+}
+
+// Begins what is known of the call that the run has just entered.
+positional fn open_frame(s: &Slice, c: &Code, invoked: Site) {
+  wrap(s.ids += 1)
+  let made = stack(Frame)
+  made.id = s.ids
+  made.function = c.run.now.function
+  made.low = s.values.count
+  made.invoked = invoked
+  made.script = nowhere
+  made.seeking = nowhere
+  let count = wrap(u32(length(c.run.body.values)))
+  for _ in 0..count {
+    s.room.push(&s.values, 0)
+    s.room.push(&s.said, Text())
+  }
+  s.room.push(&s.frames, made)
+}
+
+positional fn params_of(c: &Code, region: u32) -> Pir.Span {
+  return (c.run.body.regions[region] else Pir.Region()).params
+}
+
+// Gives the values from [first] on the causes that [Slice.given] has.
+positional fn bind(s: &Slice, first: u32, count: u32) {
+  for k in 0..count { s.set(wrap(first + k), s.given.get(k) else 0) }
+}
+
+positional fn hand(s: &Slice, one: u32) { s.room.push(&s.given, one) }
+
+positional fn note_test(s: &Slice, at: u32, cause: u32) {
+  for k in 0..s.tests.count {
+    let one = &s.tests.used()[k] else { break }
+    if one.at == at {
+      one.cause = cause
+      return
+    }
+  }
+  s.room.push(&s.tests, Test(at = at, cause = cause))
+}
+
+positional fn before(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
+  let op = step.op
+  if op == .store {
+    s.store(&c, step, at)
+    return
+  }
+  if op == .fault {
+    s.fail(&c, step)
+    return
+  }
+  if op == .call or op == .split {
+    Edited.empty(&s.given, true)
+    let reads = Pir.reads(of = &c.run.body, step = step)
+    if op == .split { s.hand(s.cause_of(reads[0] else nowhere)) } else { for v in reads { s.hand(s.cause_of(v)) } }
+    s.room.push(&s.scopes, Scope(frame = s.frame().id, guard = s.guard, at = at))
+    return
+  }
+  if op == .branch {
+    s.room.push(&s.scopes, Scope(frame = s.frame().id, guard = s.guard, at = at))
+    s.choose(&c, step, at)
+    return
+  }
+  if op == .loop {
+    s.room.push(&s.scopes, Scope(frame = s.frame().id, guard = s.guard, at = at))
+    Edited.empty(&s.given, true)
+    for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.cause_of(v)) }
+    let around = s.loops.get(s.loops.count - 1) else 0
+    let made = stack(Turns)
+    made.by = s.key(at)
+    made.frame = s.frame().id
+    made.around = around
+    made.depth = wrap(s.turns_at(around).depth + 1)
+    made.carried = s.room.put_all(&s.links, s.given.used())
+    made.start = s.mark_of(&c, step).at
+    let own = s.room.put(&s.turns, made)
+    s.room.push(&s.loops, own)
+    return
+  }
+  if op == .next {
+    let now = s.loops.get(s.loops.count - 1) else 0
+    let was = s.turns_at(now).carried
+    Edited.empty(&s.given, true)
+    let reads = Pir.reads(of = &c.run.body, step = step)
+    for k in 0..min(length(reads), was.count) {
+      let one = s.cause_of(reads[k])
+      let before = s.links.get(wrap(was.at + k)) else 0
+      // A turn that wrote nothing to a variable is no cause of its value.
+      s.hand(if one != 0 and s.bare(one) == s.bare(before) then before else one)
+    }
+    let carried = s.room.put_all(&s.links, s.given.used())
+    if let turns = &s.turns.used()[now] {
+      turns.turn = wrap(turns.turn + 1)
+      turns.counter = ""
+      turns.carried = carried
+    }
+    return
+  }
+  if op == .yield {
+    Edited.empty(&s.given, true)
+    for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.guarded(s.cause_of(v), s.guard)) }
+    return
+  }
+  if op == .leave {
+    Edited.empty(&s.given, true)
+    for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.cause_of(v)) }
+  }
+}
+
+// Notes which way the branch [step] goes, and why.
+positional fn choose(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
+  let condition = read_at(&c, step, 0)
+  let is_held = c.lane_at(condition, 0) != 0
+  let start = s.mark_of(&c, step).at
+  let why = s.cause_of(condition)
+  let now = s.frame()
+  let name = label(&c, condition)
+  // A script that goes on enters the branch that it waits in, whose own condition is not asked again. What the
+  // compiler tests to get there is no question of the author.
+  if now.seeking != nowhere {
+    if is_held and start == now.seeking { if let own = &s.top()[0] { own.seeking = nowhere } }
+    s.guard = s.join([why, s.guard])
+    return
+  }
+  if (name[0..5] else "") == "'here" or s.is_counter(start) {
+    s.guard = s.join([why, s.guard])
+    return
+  }
+  let text = Lines.joined(&s.room, [s.text_of(condition), if is_held then "was true" else "was false", s.turn()])
+  let made = s.note(&c, step, text, [why, s.guard])
+  s.guard = made
+  if now.script != nowhere and (name[0..6] else "") == "'until" { s.note_test(now.script_at, made) }
+  let test = s.key(at)
+  var turns = s.inner()
+  if let one = &s.causes.used()[made] {
+    one.held = if is_held then 2 else 1
+    if turns != 0 { one.test = test }
+  }
+  while turns != 0 bound nowhere {
+    let loop_ = s.turns_at(turns)
+    if loop_.frame != now.id { break }
+    var there = s.count_of(turns, test)
+    if there == 0 {
+      there = s.room.put(&s.counts, Count(turns = turns, test = test, next = loop_.counts, yes = 0, no = 0))
+      if let own = &s.turns.used()[turns] { own.counts = there }
+    }
+    if let one = &s.counts.used()[there] {
+      if is_held { one.yes = wrap(one.yes + 1) } else { one.no = wrap(one.no + 1) }
+    }
+    turns = loop_.around
+  }
+}
+
+// Ends the innermost branch, loop or call, and gives its results what [Slice.given] has.
+positional fn leave_scope(s: &Slice) -> Scope {
+  let last = s.scopes.get(s.scopes.count - 1) else Scope(frame = 0, guard = 0, at = 0)
+  s.scopes.count = sat(s.scopes.count - 1)
+  s.guard = last.guard
+  return last
+}
+
+positional fn after(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
+  let op = step.op
+  let results = step.results
+  if op == .store { return }
+  if op == .call or op == .split {
+    s.called(&c, step)
+    return
+  }
+  if op == .leave {
+    s.returned(&c)
+    return
+  }
+  if op == .branch {
+    // One without a region on this side is over at once.
+    if c.run.now.at == Pir.after(of = &c.run.body, at = at) { let _ = s.leave_scope() }
+    return
+  }
+  if op == .loop {
+    let region = params_of(&c, step.region)
+    let skipped: u32 = if step.traits & .indexed == .indexed then 1 else 0
+    s.bind(wrap(region.at + skipped), sat(region.count - skipped))
+    return
+  }
+  if op == .next or op == .yield {
+    let scope = s.scopes.get(s.scopes.count - 1) else Scope(frame = 0, guard = 0, at = 0)
+    let own = c.run.body.steps[scope.at] else { return }
+    if op == .next and c.run.now.at != Pir.after(of = &c.run.body, at = scope.at) {
+      let region = params_of(&c, own.region)
+      let skipped: u32 = if own.traits & .indexed == .indexed then 1 else 0
+      s.bind(wrap(region.at + skipped), sat(region.count - skipped))
+      // What stood in the turn before is gone, with the guard of that turn.
+      return
+    }
+    if op == .next { s.loops.count = sat(s.loops.count - 1) }
+    let _ = s.leave_scope()
+    s.bind(own.results.at, own.results.count)
+    return
+  }
+  let to = result_at(step, 0)
+  if op.is_comparison() {
+    let a = read_at(&c, step, 0)
+    let b = read_at(&c, step, 1)
+    let left = s.shown_value(&c, a)
+    let right = s.shown_value(&c, b)
+    if s.is_failing {
+      let id = s.frame().id
+      s.room.push(&s.compared, Compared(frame = id, name = plain_name(label(&c, a)), text = left))
+      s.room.push(&s.compared, Compared(frame = id, name = plain_name(label(&c, b)), text = right))
+    }
+    let sign: [u8] = if op == .less then " < "
+        else if op == .at_most then " <= "
+        else if op == .greater then " > "
+        else if op == .at_least then " >= "
+        else if op == .equal then " == "
+        else " != "
+    s.say_of(to, Lines.joined(&s.room, [left, sign, right, " "]))
+    s.set(to, s.join([s.cause_of(a), s.cause_of(b)]))
+    return
+  }
+  if op == .load {
+    s.load(&c, step)
+    return
+  }
+  if op == .extract {
+    let from = s.cause_of(read_at(&c, step, 0))
+    let parts = s.cause(from).parts
+    let lane: u32 = clamp(step.number)
+    s.set(to, if parts.count == 0 then from else (s.linked(parts)[lane] else 0))
+    return
+  }
+  if op == .insert or (op == .vector and step.operands.count == value_type(&c, to).lanes) {
+    let all = stack([u32; 64])
+    let count = min(u32(value_type(&c, to).lanes), 64)
+    if op == .insert {
+      let from = s.cause_of(read_at(&c, step, 0))
+      let parts = s.cause(from).parts
+      for k in 0..count { all[k] = if parts.count == 0 then from else (s.linked(parts)[k] else 0) }
+      let lane: u32 = clamp(step.number)
+      if lane < length(all) { all[lane] = s.cause_of(read_at(&c, step, 1)) }
+    } else {
+      for k in 0..count { all[k] = s.cause_of(read_at(&c, step, k)) }
+    }
+    s.set(to, s.vector(all[0..count]))
+    return
+  }
+  if op == .stack {
+    s.set_writer(wrap(u64(c.lane_at(to, 0))), sat(u32(step.number)), 0)
+    s.set(to, 0)
+    return
+  }
+  if op == .select {
+    s.select(&c, step, at)
+    return
+  }
+  Edited.empty(&s.given, true)
+  for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.cause_of(v)) }
+  let all = s.join(s.given.used())
+  for k in 0..results.count { s.set(result_at(step, k), all) }
+}
+
+// The word numbered [nth] of [text], whose words quotation marks divide, up to a dot.
+positional fn word(text: [u8], nth: u32) -> [u8] {
+  var from: u64 = 0
+  var count: u32 = 0
+  for k in 0..length(text) {
+    let c = text[k]
+    if c != quote and c != '.' { continue }
+    if count == nth { return text[min(from, k)..k] }
+    if c == '.' { return "" }
+    count = wrap(count + 1)
+    from = k + 1
+  }
+  return if count == nth then text[min(from, length(text))..] else ""
+}
+
+positional fn digit(text: [u8]) -> u32 {
+  var made: u32 = 0
+  for c in text { if c >= '0' and c <= '9' { made = sat(sat(made * 10) + (c - '0')) } }
+  return made
+}
+
+// What stands before the value that a `return` gives as its number [nth].
+positional fn result_name(s: &Slice, c: &Code, nth: u32) -> [u8] {
+  let own = s.way(&c, s.frame().function)
+  let leaf = own.leaves[nth] else { return "" }
+  return if leaf.label == "" then "" else Lines.joined(&s.room, [leaf.label, " = "])
+}
+
+positional fn select(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
+  let to = result_at(step, 0)
+  let name = label(&c, to)
+  let condition = read_at(&c, step, 0)
+  let from = read_at(&c, step, 1)
+  if (name[0..5] else "") == "'for'" {
+    let text = Lines.joined(&s.room, [word(name, 2), " = ", s.shown_value(&c, to)])
+    let now = s.loops.get(s.loops.count - 1) else nowhere
+    if let turns = &s.turns.used()[now] { turns.counter = text }
+    s.set(to, s.cause_of(from))
+    return
+  }
+  if (name[0..6] else "") == "'until" {
+    s.say_of(to, s.text_of(condition))
+    s.set(to, s.cause_of(condition))
+    return
+  }
+  if (name[0..5] else "") != "'why'" {
+    let picked = if c.lane_at(condition, 0) != 0 then from else read_at(&c, step, 2)
+    s.set(to, s.join([s.cause_of(condition), s.cause_of(picked)]))
+    return
+  }
+  let place = word(name, 2)
+  let is_return = place == "return"
+  let is_script = s.frame().script != nowhere
+  let nth = word(name, 3)
+  let wide = Kinds.named(text = word(name, 4)) else .none
+  if wide.bytes() == 32 {
+    s.room.push(&s.words, to)
+    s.set(to, s.cause_of(from))
+    if digit(word(name, 5)) != wide_words - 1 { return }
+    var number: u256 = 0
+    Edited.empty(&s.given, true)
+    for k in 0..min(s.words.count, wide_words) {
+      let value = s.words.get(k) else 0
+      number = number | (u256(c.lane_at(value, 0)) << (64 * k))
+      s.hand(s.cause_of(value))
+    }
+    s.hand(s.guard)
+    let called = if is_return then s.result_name(&c, digit(nth))
+        else if is_script then Lines.joined(&s.room, [place, " = "])
+        else ""
+    let text = Lines.joined(&s.room, [if called == "" then "= " else called, Lines.value(&s.room, wide, number)])
+    let made = if is_return then s.note(&c, step, text, s.given.used()) else s.assigned(&c, step, text, s.given.used())
+    for k in 0..s.words.count { s.set(s.words.get(k) else 0, made) }
+    Edited.empty(&s.words, true)
+    return
+  }
+  let member = if is_script then Lines.joined(&s.room, [place, " = "])
+      else if is_return and nth != "" then s.result_name(&c, digit(nth))
+      else ""
+  let text = Lines.joined(&s.room, [if member == "" then "= " else member, s.shown_value(&c, to)])
+  let why = stack([s.cause_of(from), s.guard])
+  s.set(to, if is_return then s.note(&c, step, text, why) else s.assigned(&c, step, text, why))
+}
+
+// Begins the call that [step] made of a function.
+positional fn called(s: &Slice, c: &Code, step: Pir.Step) {
+  let around = s.frame()
+  let outer = s.way(&c, around.function)
+  // The step belongs to the caller, whose name it is told by.
+  let mark = s.mark_of(&c, step)
+  let site = if outer.enters then around.invoked else site_at(s.units, mark.unit, mark.at, outer.name, step.op)
+  s.open_frame(&c, site)
+  let params = params_of(&c, 0)
+  s.bind(params.at, params.count)
+  let own = s.way(&c, c.run.now.function)
+  if own.unit != c.part { return }
+  let area = &s.map.areas.used()[s.area] else { return }
+  let scripts = area.scripts
+  for k in 0..length(scripts) {
+    if scripts[k].name != own.local { continue }
+    let held = Located.script_in(&area, own.local) else { return }
+    // A script of the state gets that first, and one of a member gets this third.
+    let address: u64 = wrap(u64(c.lane_at(wrap(params.at + (if held.is_own then 0 else 2)), 0)))
+    s.start_script(&c, k, held, wrap(u32(sat(address - base)) + held.at))
+    return
+  }
+}
+
+// Begins what is known of a script, whose state lies at [at] of the arena.
+positional fn start_script(s: &Slice, c: &Code, script: u32, held: Located.Held, at: u32) {
+  let area = &s.map.areas.used()[s.area] else { return }
+  let of = stack(Located.Script)
+  of = area.scripts[script] else { return }
+  let wait = Located.wait_of(&of, held.place_at, at, c.run.memory) else nowhere
+  let nobody = Site(unit = 0, line = 0, function = "", op = .nothing)
+  if let own = &s.top()[0] {
+    own.script = script
+    own.script_at = at
+    own.seeking = wait
+    own.invoked = nobody
+  }
+  let prior = s.times[at] else 0
+  // In the place of what the compiler tests stands what started the script, or how long it waited.
+  let started = s.writer(base + at)
+  if started != 0 {
+    s.guard = started
+    return
+  }
+  if wait == nowhere { return }
+  let r = &s.room
+  let made = stack(Cause)
+  made.site = site_at(s.units, area.part, wait, of.name, .nothing)
+  let unit = &s.units[area.part] else { return }
+  let is_until = (unit.text[wait..u64(wait) + 5] else "") == "until"
+  let due: u64 = wrap(u64(Located.read(c.run.memory, at, 8)))
+  made.text = Lines.joined(
+    &r,
+    [
+      told(&r, s.units, &made.site),
+      if prior > 0 then "  since tick " else "  already waiting at the save at tick ",
+      Lines.number(&r, if prior > 0 then prior else s.start),
+      if is_until then ", checked at tick " else ", due at tick ",
+      Lines.number(&r, if is_until then s.tick else due)
+    ],
+  )
+  if prior > 0 {
+    made.tick = prior
+    made.at = at
+  }
+  s.guard = s.add(made)
+}
+
+// Ends the current call, and says in the one around it what came of it.
+positional fn returned(s: &Slice, c: &Code) {
+  let ended = s.frame()
+  s.values.truncate(ended.low)
+  s.said.truncate(ended.low)
+  s.frames.count = sat(s.frames.count - 1)
+  let scope = s.leave_scope()
+  let callee = s.way(&c, ended.function)
+  let step = c.run.body.steps[scope.at] else { return }
+  let results = step.results
+  if s.way(&c, s.frame().function).enters {
+    s.bind(results.at, results.count)
+    return
+  }
+  let outputs = s.room.put_all(&s.links, s.given.used())
+  let facts = s.facts(&c, callee, step)
+  let is_told = length(callee.leaves) > 0 and length(callee.leaves) <= results.count
+  let own = if is_told then wrap(u32(length(callee.leaves))) else results.count
+  let r = &s.room
+  for k in 0..results.count {
+    let to = result_at(step, k)
+    let from = s.links.get(wrap(outputs.at + k)) else 0
+    if is_told and k < own {
+      let leaf = callee.leaves[k] else { continue }
+      if leaf.wide != .none {
+        // The first word speaks for the whole number.
+        if leaf.word != 0 { continue }
+        var number: u256 = 0
+        let why = stack([facts, 0, 0, 0, 0])
+        for w in 0..wide_words {
+          number = number | (u256(c.lane_at(wrap(to + w), 0)) << (64 * w))
+          why[w + 1] = s.links.get(wrap(outputs.at + k + w)) else 0
+        }
+        let text = Lines.joined(
+          &r,
+          [
+            callee.name,
+            " returned ",
+            leaf.label,
+            if leaf.label == "" then "" else " = ",
+            Lines.value(&r, leaf.wide, number)
+          ],
+        )
+        let made = s.note(&c, step, text, why)
+        for w in 0..wide_words { s.set(wrap(to + w), made) }
+        continue
+      }
+      let what = if leaf.is_presence then (if c.lane_at(to, 0) == 0 then "none" else "a value")
+          else if leaf.label == "" then s.shown_value(&c, to)
+          else Lines.joined(&r, [leaf.label, " = ", s.shown_value(&c, to)])
+      s.set(to, s.note(&c, step, Lines.joined(&r, [callee.name, " returned ", what]), [facts, from]))
+      continue
+    }
+    let action: [u8] = if k < own then " returned " else " passed back "
+    s.set(to, s.note(&c, step, Lines.joined(&r, [callee.name, action, s.shown_value(&c, to)]), [facts, from]))
+  }
+}
+
+// ---- A fault
+
+// The name that the author gave a value, without what the compiler put before and behind it.
+positional fn plain_name(name: [u8]) -> [u8] {
+  var text = name
+  if (text[0] else 0) == quote {
+    let end = first_position(for it in (text[1..] else "") where it == quote) else { return text }
+    text = text[u64(end) + 2..] else ""
+  }
+  return word(text, 0)
+}
+
+positional fn is_letter(c: u8) -> bool {
+  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+}
+
+// Notes where the program stops, with the values that the names there had in the last comparison.
+positional fn fail(s: &Slice, c: &Code, step: Pir.Step) {
+  s.failed = s.site(&c, step)
+  let unit = &s.units[s.failed.unit] else { return }
+  let code = code_of(&unit, s.failed.line)
+  let id = s.frame().id
+  let all = stack(Lists.List(u8))
+  let there = stack(Lists.List(Text))
+  var at: u64 = 0
+  while at < length(code) bound nowhere {
+    if not is_letter(code[at]) {
+      at += 1
+      continue
+    }
+    var end = at
+    while end < length(code) bound nowhere {
+      if not is_letter(code[end]) { break }
+      end += 1
+    }
+    let name = code[at..end]
+    at = max(end, at + 1)
+    if any(for x in there.used() { x.text == name }) { continue }
+    s.room.push(&there, Text(text = name))
+    var k = s.compared.count
+    while k > 0 bound nowhere {
+      k -= 1
+      let one = s.compared.get(k) else { break }
+      if one.frame != id or one.name != name { continue }
+      if all.count > 0 { s.room.push_all(&all, ", ") }
+      s.room.push_all(&all, name)
+      s.room.push_all(&all, " = ")
+      s.room.push_all(&all, one.text)
+      break
+    }
+  }
+  s.failed_with = all.used()
+}

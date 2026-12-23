@@ -1,23 +1,13 @@
 # The seed
 
-`front.code` contains baseline machine code for [Front](../../src/compiler/front.puck)
-and its dependencies, with Linux and Windows entry conventions in one file.
-Behind it stands [ShaderMath](../../src/compiler/shader_math.puck) as PIR text: what
-shaders have no instruction for, found by the word of the step and the kinds.
-Change [`Mark`](../Compiler/Front/Front.cs) with the format.
+`puckc.exe` and `puckc` are the compiler for Windows and Linux, as `puckc` made
+them from [its sources](../../src/puckc/README.md). They need nothing but the system.
+On a checkout they are the compiler that you call.
 
-The checker in the seed checks the sources of the next one. `puckc seed` replaces
-the seed only when the new code reads and checks the same sources and reproduces
-itself byte for byte.
+After a change to `src/compiler`, `src/puckc`, `src/std` or `src/stub`, `puckc seed`
+makes the compiler of those sources, has it make itself, and puts both programs
+here once the bytes repeat. The programs for both systems come from either one.
+Each step lies in `out/seed`, so that a mistake can be looked at there.
 
-If the seed is already right, `puckc seed` also has the compiler's own code for
-the upper target make it, in another process and without the build cache. That runs
-only on a processor with that target. The bytes must be the same. If they are not,
-it names the first function that differs and leaves both seeds in `out/seed`. It
-says which functions have other code there. Making a seed need not run all of them.
-That process first runs [each instruction on 64 bytes](../Compiler/Products/Halves.cs)
-beside its form on 32, on both halves.
-
-To recover, restore a matching compiler and seed from a known good revision.
-If C# needs a new entry, first build the revision that can produce it,
-then build the one that calls it.
+A new form of the language needs two seeds: one that takes it, and after that one
+whose own sources use it. To recover, restore the seed of a known good revision.

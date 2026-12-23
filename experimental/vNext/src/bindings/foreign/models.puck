@@ -1,0 +1,176 @@
+/// What a source says of the functions, structures and constants of an operating system. Every reader fills a [Model],
+/// and nothing behind it knows which one that was. The module is raw because [Shell] is.
+raw module Models
+import Lists
+import Phrases
+import Shell
+import Texts
+import Views
+
+/// What a value is to a call: the class of its register.
+export enum Shape { nothing integer real pointer record }
+
+/// A type as a call sees it. The [name] is what its source calls it, for messages.
+export struct Kind { shape: Shape = .nothing bytes: u32 = 0 signed: bool = false name: [u8] = "" }
+
+export struct Parameter { name: [u8] = "" type: Kind = Kind() }
+
+/// A function. Its [library] is empty where the source does not say it.
+export struct Function {
+  name: [u8] = ""
+  library: [u8] = ""
+  parameters: [Parameter] = []
+  result: Kind = Kind()
+  variadic: bool = false
+}
+
+export struct Record { name: [u8] = "" bytes: u32 = 0 }
+
+/// A member of the structure [of] by its path, as `rcMonitor.left`. It has 0 [bytes] where its size is not known.
+export struct Member { of: [u8] = "" path: [u8] = "" offset: u32 = 0 bytes: u32 = 0 }
+
+export struct Constant { name: [u8] = "" number: i128 = 0 }
+
+/// What one source has of what was asked.
+export struct Model {
+  source: [u8]
+  functions: Lists.List(Function)
+  records: Lists.List(Record)
+  members: Lists.List(Member)
+  constants: Lists.List(Constant)
+}
+
+/// The names that a reader is asked for. A source has a hundred thousand more.
+export struct Wanted {
+  functions: Lists.List(Shell.Path)
+  constants: Lists.List(Shell.Path)
+  records: Lists.List(Shell.Path)
+  members: Lists.List(Member)
+}
+
+/// Tells [parts] as an error.
+export positional fn told(m: &Shell.Shell, parts: [[u8]]) {
+  Shell.warn("puck-bindings: ")
+  Shell.warn(Phrases.joined(&m, parts))
+  Shell.warn("\n")
+}
+
+/// Puts [name] into [all] unless it is there.
+export positional fn want(m: &Shell.Shell, all: &Lists.List(Shell.Path), name: [u8]) {
+  if any(for one in all.used() { one.text == name }) { return }
+  m.room.push(&all, Shell.Path(text = name))
+}
+
+/// Asks for the member [path] of the structure [of].
+export positional fn want_member(m: &Shell.Shell, w: &Wanted, of: [u8], path: [u8]) {
+  want(&m, &w.records, of)
+  if any(for one in w.members.used() { one.of == of and one.path == path }) { return }
+  m.room.push(&w.members, Member(of = of, path = path))
+}
+
+const beyond: u128 = greatest(u128)
+
+/// A number as C and our code write it.
+export positional fn number(text: [u8]) -> i128? {
+  let is_less = (text[0] else 0) == '-'
+  let digits = if is_less then (text[1..] else "") else text
+  if not Texts.is_digit(c = digits[0] else 0) { return none }
+  let whole = if Phrases.begins(digits, "0x") then (Texts.parse_hexadecimal(text = digits[2..] else "") else beyond)
+      else (Texts.parse_u128(text = digits) else beyond)
+  if whole > u128(greatest(u64)) { return none }
+  return if is_less then -i128(whole) else i128(whole)
+}
+
+/// The next term of a sum such as `MEM_COMMIT | sizeof(X) + X.member`, or an empty text behind the last.
+export positional fn next_term(rest: &[[u8]; 1]) -> [u8] {
+  while rest[0] != "" bound 256 {
+    let all = rest[0]
+    let end = first_position(for c in all where c == '|' or c == '+') else {
+      rest[0] = ""
+      return Phrases.trimmed(all)
+    }
+    rest[0] = all[end + 1..]
+    let term = Phrases.trimmed(all[0..end])
+    if term != "" { return term }
+  }
+  return ""
+}
+
+// The structure in `sizeof(X)`, or an empty text.
+positional fn sized(term: [u8]) -> [u8] {
+  let front = "sizeof("
+  if not Phrases.begins(term, front) { return "" }
+  return term[length(front)..sat(length(term) - 1)] else ""
+}
+
+/// Asks for all that the sum [text] names.
+export positional fn want_sum(m: &Shell.Shell, w: &Wanted, text: [u8]) {
+  let rest = stack([[u8]; 1])
+  rest[0] = text
+  while true bound 256 {
+    let term = next_term(rest)
+    if term == "" { return }
+    if number(term) != none { continue }
+    let of = sized(term)
+    if of != "" {
+      want(&m, &w.records, of)
+      continue
+    }
+    let dot = first_position(for c in term where c == '.') else {
+      want(&m, &w.constants, term)
+      continue
+    }
+    want_member(&m, &w, term[0..dot], term[dot + 1..])
+  }
+}
+
+/// Writes the member [path] of the structure [of] to [to]. Returns `false` if the source does not have it.
+export positional fn member(s: &Model, of: [u8], path: [u8], to: &Member) -> bool {
+  to = first(for it in s.members.used() where it.of == of and it.path == path) else { return false }
+  return true
+}
+
+/// What the sum [text] is worth, or `none` and the term that the source does not have in [missing].
+export positional fn worth(s: &Model, text: [u8], missing: &[[u8]; 1]) -> i128? {
+  let rest = stack([[u8]; 1])
+  rest[0] = text
+  var whole: i128 = 0
+  while true bound 256 {
+    let term = next_term(rest)
+    if term == "" { return whole }
+    let value = s.worth_of(term) else {
+      missing[0] = term
+      return none
+    }
+    whole = sat(whole + value)
+  }
+  return none
+}
+
+positional fn worth_of(s: &Model, term: [u8]) -> i128? {
+  if let own = number(term) { return own }
+  let of = sized(term)
+  if of != "" {
+    let one = first(for it in s.records.used() where it.name == of) else { return none }
+    return i128(one.bytes)
+  }
+  if let dot = first_position(for c in term where c == '.') {
+    let one = stack(Member)
+    return if member(&s, term[0..dot], term[dot + 1..], &one) then i128(one.offset) else none
+  }
+  let one = first(for it in s.constants.used() where it.name == term) else { return none }
+  return one.number
+}
+
+/// How messages name a type of this [shape], as many [bytes], a sign if it is [signed], and this [name].
+export positional fn shown(m: &Shell.Shell, shape: Shape, bytes: u32, signed: bool, name: [u8]) -> [u8] {
+  let bits = Phrases.decimal(&m, i128(bytes) * 8)
+  let form = match shape {
+    nothing { "nothing" }
+    integer { m.joined(if signed then "i" else "u", bits) }
+    real { m.joined("float", bits) }
+    pointer { "ptr" }
+    record { m.joined(Phrases.decimal(&m, bytes), " bytes") }
+  }
+  return if name == "" or name == form then form else Phrases.joined(&m, [form, " (", name, ")"])
+}

@@ -1,0 +1,227 @@
+/// Says what a check found, in the order of the files and the places in them, and each missing name once.
+raw module Messages
+import Excerpts
+import Lists
+import Said
+import Sessions
+import Shell
+import Sorts
+import Views
+
+positional fn text_of(one: Sessions.Message, run: Said.Run) -> [u8] {
+  let from = one.words[run.start..] else ""
+  return from[0..run.length] else from
+}
+
+positional fn path_of(s: &Sessions.Session, one: Sessions.Message) -> [u8] {
+  return (s.sources.get(one.source) else Sessions.Source()).path
+}
+
+positional fn is_same(a: Sessions.Message, b: Sessions.Message) -> bool {
+  let name = text_of(a, a.said.name)
+  return name != "" and name == text_of(b, b.said.name) and (a.said.code == .N002) == (b.said.code == .N002)
+}
+
+// Whether the message at [other] says the same of the same place as [one].
+positional fn is_again(all: [Sessions.Message], one: Sessions.Message, other: u32) -> bool {
+  let it = all[other] else { return false }
+  return it.source == one.source and it.said.code == one.said.code and it.said.start == one.said.start
+}
+
+/// The messages of [s] by path and place, each once.
+export positional fn sorted(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
+  let kept = stack(Lists.List(u32))
+  let all = s.messages.used()
+  for k in 0..s.messages.count {
+    let one = all[k] else { break }
+    let is_there = any(for other in kept.used() { is_again(all, one, other) })
+    if not is_there { m.room.push(&kept, k) }
+  }
+  let order = &kept.used()
+  let scratch: &[u32] = m.room.zeros(2 * length(order))
+  let sources = s.sources.used()
+  let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(all, sources, a, b) })
+  return kept.used()
+}
+
+positional fn is_before(all: [Sessions.Message], sources: [Sessions.Source], a: u32, b: u32) -> bool {
+  let x = all[a] else { return false }
+  let y = all[b] else { return false }
+  if x.source == y.source { return x.said.start < y.said.start }
+  let first = sources[x.source] else { return false }
+  let second = sources[y.source] else { return false }
+  return Views.is_less(a = first.path, b = second.path)
+}
+
+/// The words of [run] in the message [at] of [s].
+export positional fn part(s: &Sessions.Session, at: u32, run: Said.Run) -> [u8] {
+  let one = s.messages.get(at) else { return "" }
+  return text_of(one, run)
+}
+
+/// How the edits of the message [at] of [s] are trusted, by the word for it.
+export positional fn trust(m: &Shell.Shell, s: &Sessions.Session, at: u32) -> [u8] {
+  let one = s.messages.get(at) else { return "" }
+  let mends = Excerpts.mends(&m.room, one.said, one.edits)
+  if length(mends) == 0 { return "no edit" }
+  let least = Excerpts.trust(mends)
+  return if least == .fix then "fix" else if least == .suggestion then "suggestion" else "placeholder"
+}
+
+/// The text of the source [at] of [s] with the edits of its messages, or only of those that are fixes.
+export positional fn applied(m: &Shell.Shell, s: &Sessions.Session, at: u32, stand_ins: bool) -> [u8] {
+  let taken = stack(Lists.List(u32))
+  for k in sorted(&m, &s) {
+    let one = s.messages.get(k) else { break }
+    if one.source != at { continue }
+    let mends = Excerpts.mends(&m.room, one.said, one.edits)
+    if length(mends) > 0 and (stand_ins or Excerpts.trust(mends) == .fix) { m.room.push(&taken, k) }
+  }
+  return Sessions.with_edits(&s, at, taken.used())
+}
+
+/// Writes the message at [at] of [s] behind [p], with the others of [also].
+export positional fn write(p: &Excerpts.Page, s: &Sessions.Session, at: u32, also: [u32]) {
+  let one = s.messages.get(at) else { return }
+  let from = s.sources.get(one.source) else { return }
+  let others = stack(Lists.List(Excerpts.Also))
+  for k in also {
+    let other = s.messages.get(k) else { break }
+    let there = s.sources.get(other.source) else { break }
+    p.room.push(
+      &others,
+      Excerpts.Also(
+        path = there.path,
+        source = there.text,
+        start = other.said.start,
+        edits = other.edits,
+        words = other.words,
+      ),
+    )
+  }
+  let shown = stack(Excerpts.Shown(
+    path = from.path,
+    source = from.text,
+    said = one.said,
+    edits = one.edits,
+    words = one.words,
+    remark = one.remark,
+  ))
+  Excerpts.show(&p, &shown, others.used())
+}
+
+positional fn write_text(p: &Excerpts.Page, text: [u8]) {
+  p.write("\"")
+  for c in text {
+    if c == '"' or c == '\\' {
+      p.write("\\")
+      p.write([c])
+    } else if c == '\n' {
+      p.write("\\n")
+    } else if c == '\t' {
+      p.write("\\t")
+    } else if c < 32 {
+      p.write("\\u00")
+      p.write(['0' + c / 16, if c % 16 < 10 then '0' + c % 16 else 'a' + c % 16 - 10])
+    } else {
+      p.write([c])
+    }
+  }
+  p.write("\"")
+}
+
+positional fn write_member(p: &Excerpts.Page, name: [u8], text: [u8]) {
+  p.write("\"")
+  p.write(name)
+  p.write("\":")
+  write_text(&p, text)
+  p.write(",")
+}
+
+positional fn write_where(p: &Excerpts.Page, source: [u8], start: u32, end: u32) {
+  let at = Excerpts.position(source, start)
+  p.write("\"line\":")
+  p.write_number(at.line)
+  p.write(",\"column\":")
+  p.write_number(at.column)
+  p.write(",\"start\":")
+  p.write_number(start)
+  p.write(",\"end\":")
+  p.write_number(end)
+  p.write(",")
+}
+
+/// Says each message of [s] as one line of JSON. Places are bytes of UTF-8. Returns whether something is wrong.
+export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
+  let p = stack(Excerpts.Page)
+  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return true }
+  var is_wrong = false
+  for k in sorted(&m, &s) {
+    let one = s.messages.get(k) else { break }
+    let from = s.sources.get(one.source) else { break }
+    if not one.remark { is_wrong = true }
+    p.write("{")
+    write_member(&p, "code", Said.name_of(one.said.code))
+    write_member(&p, "path", from.path)
+    write_where(&p, from.text, one.said.start, one.said.end)
+    write_member(&p, "problem", text_of(one, one.said.problem))
+    if one.said.note.length > 0 { write_member(&p, "note", text_of(one, one.said.note)) }
+    if one.said.help.length > 0 { write_member(&p, "help", text_of(one, one.said.help)) }
+    write_member(&p, "severity", if one.remark then "info" else "error")
+    write_member(&p, "trust", trust(&m, &s, k))
+    p.write("\"fix\":[")
+    var is_first = true
+    for e in Excerpts.mends(&m.room, one.said, one.edits) {
+      p.write(if is_first then "{" else ",{")
+      is_first = false
+      write_where(&p, from.text, e.start, e.end)
+      p.write("\"text\":")
+      write_text(&p, text_of(one, e.text))
+      p.write("}")
+    }
+    p.write("]}\n")
+  }
+  Shell.say(p.text.used())
+  p.room.arena.close()
+  // What stops behind a mistake of the program may follow from it.
+  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
+    Shell.warn("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
+    Shell.warn(s.stops.used())
+  }
+  return is_wrong or s.stops.count > 0
+}
+
+/// Says all messages of [s] and where the checker stopped. Returns whether something is wrong.
+export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
+  let p = stack(Excerpts.Page)
+  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return true }
+  let order = sorted(&m, &s)
+  let all = s.messages.used()
+  let told: &[bool] = m.room.zeros(length(all))
+  var is_wrong = s.stops.count > 0
+  for remarks in 0..2 {
+    for k in order {
+      let one = all[k] else { break }
+      let was = told[k] else true
+      if was or one.remark != (remarks == 1) { continue }
+      if not one.remark { is_wrong = true }
+      let also = stack(Lists.List(u32))
+      for other in order {
+        let it = all[other] else { break }
+        let is_told = told[other] else true
+        if other == k or is_told or it.remark != one.remark or not is_same(one, it) { continue }
+        m.room.push(&also, other)
+        told[other] = true else { break }
+      }
+      write(&p, &s, k, also.used())
+    }
+  }
+  // What stops behind a mistake of the program may follow from it.
+  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
+    p.write("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
+    p.write(s.stops.used())
+  }
+  Shell.say(p.text.used())
+  p.room.arena.close()
+  return is_wrong
+}

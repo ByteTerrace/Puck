@@ -177,7 +177,7 @@ A range has two inclusive ends and may exclude zero. Vectors share one range acr
 | `if c then a else b` | union of branch ranges under each condition |
 | conversion, `floor`, `round`, `raw` | converted endpoints |
 | `wrap`, `sat` | unchanged if in range; else type range (`wrap`) or clamped ends (`sat`) |
-| `x * x` | nonnegative for identical [stable expressions](../bootstrap/Compiler/Front/Checker.Expressions.cs), including casts of tracked reads, and fixed-point polynomials |
+| `x * x` | nonnegative for identical [stable expressions](../src/compiler/checker/expressions.puck), including casts of tracked reads, and fixed-point polynomials |
 | `a + (b - a) * t` (fixed, `a` name, `t` in `0..=1`) | union of ranges of `a` and `b` |
 
 Other expressions take their type's range.
@@ -230,7 +230,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
 - Compound assignments evaluate the destination once, read it, then evaluate
   the right side. `+=`, `-=`, `*=`, `/=`, `wrap(x += e)` and `sat(x += e)` are statements.
 - Name arguments and struct members in declaration order (`T033`).
-  Evaluation follows written order. The [checker](../bootstrap/Compiler/Front/Checker.Calls.cs)
+  Evaluation follows written order. The [checker](../src/compiler/checker/orders.puck)
   permits some calls out of order when reordering could change the result,
   as in `Part(was = r.names(), key = r.string())`. If the checker refuses the
   call, bind the arguments that must run first.
@@ -441,12 +441,17 @@ Calls specialize even in shaders and across modules whose
 `where T in any` accepts any value type without knowing its members, order, or size (`T049`):
 
 ```puck
-export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T in any {
-  for i in 0..length(items) { if predicate(it = items[i]) { return i } }
-  return none
+export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any {
+  var low: u64 = 0
+  var high = length(items)
+  while low < high bound bits(u64) {
+    let middle = low + (high - low) / 2
+    if before(it = items[middle]) { low = middle + 1 } else { high = middle }
+  }
+  return low
 }
 
-let slot = Views.find_index(items = units, predicate = (it) { it.owner == 0 }) else { return }
+let low = Views.partition_point(items = keys, before = (it) { it < key })
 ```
 
 - Allowed ops on `T`: move, store, return, pass, `==`/`!=`, and [`hash`](#built-ins). Pass behaviour for ordering/fields and `room: &[T]` for storage.
@@ -462,7 +467,7 @@ let slot = Views.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
-  A property uses `T = u32`. Equal [memory shapes](../bootstrap/Pir/Closed.cs)
+  A property uses `T = u32`. Equal [memory shapes](../src/compiler/closed.puck)
   share one version, including in shaders.
 - Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`). `raw` modules cannot export open-type functions.
 
@@ -486,7 +491,7 @@ return match shape {
 
 ### Queries
 
-`count`, `sum`, `any`, `all`, `min`, and `max` fold a loop (range, array, view, or population) with optional `where` and block:
+`count`, `sum`, `any`, `all`, `min`, `max`, `first` and `first_position` take a loop (range, array, view, or population) with optional `where` and block:
 
 ```puck
 let moored = count(for b in boats where b.moored)
@@ -494,10 +499,15 @@ let tonnage = sum(for b in boats where b.moored { b.cargo })
 let alert = any(for b in boats where b.distress)
 let open = all(for d in depths { d >= 4 })
 let deepest = max(for (id, b) in boats where not b.moored { b.draft }) else 0
+let boat = first(for b in boats where b.moored) else { return }
+let at = first_position(for k in keys where k == key) else { return }
+let name = first(for r in known where r.text == text { r.meant }) else ""
 ```
 
 - Without a block, the step value is the loop item (`sum(for i in 0..8)` is 28).
 - `count` yields `u32` up to max steps and takes no block (`T018`). `any` defaults `false`, `all` defaults `true` (and requires a block). `sum` requires the max-step total to fit its element type (`R001`). `min`/`max` yield `T?` (`none` if empty).
+- `first` stops at the first item that `where` picks and yields `T?` (`none` if there is none). The block runs once, for that item. `where` is required, since a condition in the block would be the result (`T018`). The result cannot itself be `none` (`T032`) or stay in memory, as members with arrays do: give their ID or index (`T011`). A counter keeps its bounds, so for `at` from `first(for i in 0..length(keys) where ...)`, `keys[at]` needs no check.
+- `first_position` stops there too and yields the item's position in the list as `u32?`, or as the integer type of its destination. It counts from the start of the list that the loop names: in `keys[10..]`, a match at `keys[10]` has position 0. `keys[at]` above needs no check, and a function that promises `where result < length(keys)` can return the position. `where` is required and a block is not allowed (`T018`). It needs an array or view: a range gives its number through `first`, and a population its ID, `first(for (id, b) in boats where b.moored { id })` (`T018`).
 - `where` facts hold inside the block. Queries are forbidden in constants and shaders (`E002`).
 
 ### Operators and loops
@@ -564,7 +574,7 @@ See [arithmetic](arithmetic.md) for numeric results, including
 
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
 without views. It ignores struct padding. `hash(x, seed)` overrides the
-zero seed. The bootstrap compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
+zero seed. The compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
 Shaders cannot hash (`E003`). Use `Sha256` for cryptographic digests.
 
 `clamp(x)` uses the destination's inclusive lane bounds or the type limits.
@@ -601,7 +611,7 @@ const largest: u32 = {
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
   Unequal fixed lengths give `R011`. For a variable length or more than
-  [32 bytes](../bootstrap/Compiler/Front/Checker.Views.cs), comparison needs
+  [32 bytes](../src/compiler/checker/wordwise.puck), comparison needs
   `Views.equal` from std even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
@@ -979,7 +989,7 @@ Backticks or a following `(` suppress resolution. Unresolved links give `D002`.
 In `///`, names containing `_` need links or backticks unless they are all capitals (`D003`).
 `puckc rename`, `change` and `move` update links. `puckc ask` lists them.
 
-For built-ins, [ask](../bootstrap/Compiler/Products/Ask.cs) quotes prose
+For built-ins, `puckc ask` quotes prose
 from this page and [arithmetic](arithmetic.md). It skips paragraphs starting
 with a table, dash or code fence. See [pages](../cases/README.md#pages)
 for the meaning of a `puck` fence.
@@ -1006,10 +1016,10 @@ modules, including node code. Host calls, libraries, cells, unbounded loops
 and optional CPU instructions are unavailable (`X002`).
 
 A property accepts whole and fixed-point numbers, vectors, booleans, enums, structs, optionals,
-read-only views and [populations](#populations). The [generator](../bootstrap/Compiler/Products/Trials.cs)
+read-only views and [populations](#populations). The [generator](../src/compiler/tried.puck)
 uses repeatable boundary and seeded cases. Interpreter steps limit
 exhaustive searches so coverage is independent of machine speed.
-[Machine trials](../bootstrap/Compiler/Products/MachineTrials.cs) run
+[Machine trials](../src/compiler/trial_code.puck) run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
 

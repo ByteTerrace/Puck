@@ -770,8 +770,7 @@ positional fn operand(text: [u8]) -> u8 {
             else vector_temp + (sat(c - 'x') & 3))
   }
   if own == "xmm0" { return 16 }
-  for k: u8 in 0..8 { if part("rax rcx rdx rbx rsp rbp rsi rdi", ' ', k) == own { return k } }
-  return nothing
+  return first(for k: u8 in 0..8 where part("rax rcx rdx rbx rsp rbp rsi rdi", ' ', k) == own) else nothing
 }
 
 // The line [of] with the address [text], which stands in brackets.

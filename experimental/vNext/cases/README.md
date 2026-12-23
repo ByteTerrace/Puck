@@ -4,20 +4,9 @@
 imports. Without expectations, the program and its tests must pass.
 Put refusals under `refused/` by code.
 The files `near-*` there hold many small modules on one subject instead. Each
-module must be refused by itself; `puckc both` judges each apart.
+module must be refused by itself.
 Keep a reproducer of a missing rule in `missing/` until the compiler accepts
 it, then move it out and remove the expectations.
-`puckc both cases/refused` asks the checker in Puck about each refused case.
-It fails if that checker takes one. The separate `says` count compares the
-messages and repairs that Puck supplies with the expectations below.
-It includes parsing and world declarations even when the module checker
-has no part in the refusal.
-`puckc both cases/refused says` lists the differences with both reports.
-For `refuses`, a stop decides whether Puck refused the module. Each message
-with the same code and line as a C# error accounts for one occurrence.
-An error without a matching message is compared with the stop itself.
-Name a file to see both reports even when the case passes. An edited case
-that still stops the checker has not been mended.
 
 ## What a case says
 
@@ -42,9 +31,7 @@ fn left(bag: u32, taken: u32) -> u32 {
 
 `NAME.before.puck` is the program whose worlds ran before `NAME.puck`. A
 `migrate` is then checked against its state. Both need the same `world`, by
-which the two states find each other. `puckc both --run` plays the program
-before and compares what both checkers' `migrate`s make of its state after
-each tick.
+which the two states find each other.
 
 ## Pages
 

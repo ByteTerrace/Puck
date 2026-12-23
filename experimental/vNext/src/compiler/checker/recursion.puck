@@ -22,7 +22,7 @@ const most_open: i256 = 65536
 
 /// Reads the depth that [node] states for the function [at], whose parameters are known.
 export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
-  let own = &c.functions.items[at] else { return }
+  let own = &c.functions.used()[at] else { return }
   let end = c.tree.node(node).next
   own.terms.at = c.terms.count
   var range = Bounds.exactly(0)
@@ -82,7 +82,7 @@ positional fn takes(c: &Checking.Checking, whole: u32, at: u32) -> bool {
 
 /// Reads the most calls in all that [node] states for the function [at].
 export positional fn state_total(c: &Checking.Checking, at: u32, node: u32) {
-  let own = &c.functions.items[at] else { return }
+  let own = &c.functions.used()[at] else { return }
   let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
   let is_number = (found.gives == .whole or found.gives == .number) and not found.kind.is_fixed()
   if not is_number or not found.range.is_one() or not found.range.within(Bounds.between(1, greatest(u32))) {
@@ -106,7 +106,7 @@ export positional fn all(c: &Checking.Checking, count: u32) {
 positional fn leave(c: &Checking.Checking, cycle: u32, count: u32) {
   if any(for one in c.functions.used() { one.cycle == cycle and (one.counts or one.total != 0) }) { return }
   for k in 0..count {
-    let own = &c.functions.items[k] else { return }
+    let own = &c.functions.used()[k] else { return }
     if own.cycle == cycle and not (Rounds.circle(&c, k, count, cycle)[k] else false) { own.cycle = 0 }
   }
 }
@@ -151,7 +151,7 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
       TellRecursion.shared(&c, k, most, total)
     }
     for nth in 0..own.calls.count {
-      let call = wrap(own.calls.at + nth)
+      let call: u32 = wrap(own.calls.at + nth)
       let to = c.calls.get(call) else { break }
       if (parts[k] else 0) == 0 or (parts[to] else 0) != (parts[k] else 0) { continue }
       if own.depth == 0 or at(&c, to).depth == 0 {
@@ -181,10 +181,10 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
   if bounded == 0 and calls > greatest(u32) { TellRecursion.total(&c, node) }
   if bounded != 0 { calls = if bounded == members then u64(total) else sat(calls * (u64(total) + 1)) }
   for k in 0..count {
-    let own = &c.functions.items[k] else { break }
+    let own = &c.functions.used()[k] else { break }
     if own.cycle != cycle { continue }
     if own.outside == "" { own.outside = TellEffects.recursive }
-    let row = &c.module.functions.items[k] else { break }
+    let row = &c.module.functions.used()[k] else { break }
     row.depth = if own.counts then own.depth else deepest(&c, parts, parts[k] else 0)
     row.counted = own.counts
     row.calls = if row.depth == 0 then 0 else calls

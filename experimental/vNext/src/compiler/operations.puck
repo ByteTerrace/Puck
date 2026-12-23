@@ -130,25 +130,25 @@ export const outside: i32 = -6        /// What lies at a symbol.
 
 /// An operation.
 export struct Operation {
-  turns: u64           /// The most turns of the loop that begins at a label, or 0.
-  first: u32           /// Its operands stand from here on, the values that it defines first.
-  defines: u32
-  uses: u32
-  number: i32          /// The label, the buffer, the lane, or what else its code says.
-  bits: i32            /// The usual bits of a quotient, or 0 if nothing says so.
-  call: u32            /// The number of the call that a [Code.call], the start or a return is like.
-  at: u32              /// Where in the source its statement begins, or 0.
-  origin: u32          /// Which operation it was before the passes, or [Machine.nothing] for one that they made.
+  turns: u64 = 0       /// The most turns of the loop that begins at a label, or 0.
+  first: u32 = 0       /// Its operands stand from here on, the values that it defines first.
+  defines: u32 = 0
+  uses: u32 = 0
+  number: i32 = 0      /// The label, the buffer, the lane, or what else its code says.
+  bits: i32 = 0        /// The usual bits of a quotient, or 0 if nothing says so.
+  call: u32 = 0        /// The number of the call that a [Code.call], the start or a return is like.
+  at: u32 = 0          /// Where in the source its statement begins, or 0.
+  origin: u32 = 0      /// Which operation it was before the passes, or [Machine.nothing] for one that they made.
   /// How often a comparison holds, or a jump goes, in [always] runs, or [unknown]. Only the estimate of time asks.
-  share: u32
-  traits: Trait
-  code: Code
-  kind: Kinds.Kind
-  from: Kinds.Kind     /// What it converts, or what a [Code.select] compares.
-  op: Pir.Op
-  vector: Vector
-  mode: Pir.Mode
-  fits: Fits
+  share: u32 = greatest(u32)
+  traits: Trait = .none
+  code: Code = .label
+  kind: Kinds.Kind = .none
+  from: Kinds.Kind = .none  /// What it converts, or what a [Code.select] compares.
+  op: Pir.Op = .nothing
+  vector: Vector = .constant
+  mode: Pir.Mode = .proved
+  fits: Fits = .nothing
 }
 
 /// Where the convention of calls has a value: a register as in [Machine], or a slot of 8 bytes.
@@ -157,11 +157,11 @@ export struct Place { number: u32 in_register: bool }
 /// Whom a [Code.call] calls, and where it leaves the operands and takes the results.
 export struct Call {
   /// Those of the operands, in [Function.places], and of the results. A pointer to call comes last.
-  arguments: Pir.Span
-  results: Pir.Span
-  target: u32          /// The symbol to call, or [Machine.nothing] for a pointer,
-  thunk: u32           /// or one to call with that in r11.
-  through: bool        /// Whether the address of the target lies at the symbol.
+  arguments: Pir.Span = Pir.Span()
+  results: Pir.Span = Pir.Span()
+  target: u32 = Machine.nothing  /// The symbol to call, or [Machine.nothing] for a pointer,
+  thunk: u32 = Machine.nothing   /// or one to call with that in r11.
+  through: bool = false          /// Whether the address of the target lies at the symbol.
 }
 
 /// A function: its operations with their operands, the shapes of its values, and what these speak of by number.

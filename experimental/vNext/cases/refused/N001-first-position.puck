@@ -1,0 +1,12 @@
+// Other names of `first_position`.
+module Main
+import Views
+fn over_a_loop(all: [u8]) -> u32 {
+  return index_of(for b in all where b == 0) else 0  // says N001 suggestion "`first_position(for it in items where it == one)`"
+}
+fn with_a_block(all: [u8]) -> u32 {
+  return find_index(items = all, predicate = (it) { it == 0 }) else 0  // says N001 placeholder "`first_position(for it in items where it == one)`"
+}
+fn of_a_module(all: [u8]) -> u32 {
+  return Views.position(items = all, one = 0) else 0  // says N001 placeholder "`first_position(for it in items where it == one)`"
+}

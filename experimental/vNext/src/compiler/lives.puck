@@ -18,7 +18,8 @@ export struct Life {
   start: u32 = 0       /// The point at which that begins,
   end: u32 = 0         /// and the one behind its last range.
   uses: u64 = 0        /// Its reads and writes, each 8 times as heavy in every loop around it.
-  calls: bool = false  /// Whether it is needed across a call.
+  calls: bool = false  /// Whether it is needed across a call,
+  stacked: u32 = 0     /// and the most slots that such a call may write to, as [Machine.stacked].
 }
 
 /// The lives of the values of a function. They stay with their places in `each` when more are added behind them.
@@ -36,7 +37,7 @@ export positional fn open(l: &Lives, v: u32, from: u32, to: u32, supply: &Suppli
   let own = &l.each[v] else { return }
   own.end = max(own.end, to)
   if own.first != 0 and own.start <= to {
-    let head = &l.ranges.items[own.first] else { return }
+    let head = &l.ranges.used()[own.first] else { return }
     own.start = min(own.start, from)
     head.from = own.start
     head.to = max(head.to, to)
@@ -48,7 +49,7 @@ export positional fn open(l: &Lives, v: u32, from: u32, to: u32, supply: &Suppli
 }
 
 /// The range with this number.
-export positional fn at(l: &Lives, number: u32) -> Range { return l.ranges.items[number] else Range() }
+export positional fn at(l: &Lives, number: u32) -> Range { return l.ranges.used()[number] else Range() }
 
 /// Whether the values `a` and `b` are ever needed at once.
 export positional fn meet(l: &Lives, a: Life, b: Life) -> bool {
@@ -74,6 +75,7 @@ export positional fn join(l: &Lives, a: u32, b: u32) {
   own.end = max(own.end, gone.end)
   own.uses = sat(own.uses + gone.uses)
   own.calls = own.calls or gone.calls
+  own.stacked = max(own.stacked, gone.stacked)
   // The ranges of both in their order, each hung onto the one before it.
   var last: u32 = 0
   while x != 0 or y != 0 bound greatest(u32) {
@@ -84,7 +86,7 @@ export positional fn join(l: &Lives, a: u32, b: u32) {
     if own.first == 0 {
       own.first = number
     } else {
-      let before = &l.ranges.items[last] else { return }
+      let before = &l.ranges.used()[last] else { return }
       if before.to == r.from {
         before.to = r.to
         continue
@@ -93,7 +95,7 @@ export positional fn join(l: &Lives, a: u32, b: u32) {
     }
     last = number
   }
-  if let end = &l.ranges.items[last] { end.next = 0 }
+  if let end = &l.ranges.used()[last] { end.next = 0 }
 }
 
 /// The blocks of a function, and which values are still read where each begins.
@@ -106,7 +108,7 @@ export struct Flow {
 }
 
 /// The first step of `block`.
-export positional fn start(b: &Flow, block: u32) -> u32 { return b.starts.items[block] else 0 }
+export positional fn start(b: &Flow, block: u32) -> u32 { return b.starts.used()[block] else 0 }
 
 /// The blocks that may run behind `block`: that of a label and the next one, each `Machine.nothing` if there is none.
 export positional fn next(b: &Flow, steps: [Machine.Step], block: u32) -> u32x2 {
@@ -207,7 +209,10 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
         BitSets.remove(from = live, number = d.value)
         l.begin(d.value, sat(2 * i + 1), weight, &supply)
       }
-      if s.what == .call { BitSets.each(of = live, do = (v) { l.cross(v) }) }
+      if s.what == .call {
+        let stacked = s.stacked(&f)
+        BitSets.each(of = live, do = (v) { l.cross(v, stacked) })
+      }
       for u in s.used(&f) {
         if u.value == Machine.nothing { continue }
         BitSets.add(to = live, number = u.value)
@@ -228,7 +233,7 @@ positional fn read(l: &Lives, v: u32, from: u32, to: u32, weight: u64, supply: &
 positional fn begin(l: &Lives, v: u32, at: u32, weight: u64, supply: &Supplies.Supply) {
   let own = &l.each[v] else { return }
   own.uses = sat(own.uses + weight)
-  let head = &l.ranges.items[own.first] else { return }
+  let head = &l.ranges.used()[own.first] else { return }
   if own.start <= at and at < head.to {
     own.start = at
     head.from = at
@@ -237,4 +242,8 @@ positional fn begin(l: &Lives, v: u32, at: u32, weight: u64, supply: &Supplies.S
   }
 }
 
-positional fn cross(l: &Lives, v: u32) { if let own = &l.each[v] { own.calls = true } }
+positional fn cross(l: &Lives, v: u32, stacked: u32) {
+  let own = &l.each[v] else { return }
+  own.calls = true
+  own.stacked = max(own.stacked, stacked)
+}

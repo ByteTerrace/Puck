@@ -1,4 +1,4 @@
-/// Why the checker stops at something. `puckc both` groups what is not taken yet by the words of these.
+/// Why the checker stops at something.
 ///
 /// Add reasons only for unfinished work or lack of room. A proved fault belongs to its subject, which tells it on the
 /// second walk. Remove an old reason when the last place that uses it can tell its fault.
@@ -329,13 +329,11 @@ const rows: [Row] = [
 /// The words of [why], or nothing for `none`.
 export positional fn words(why: Reason) -> [u8] {
   if why == .fault { return "not proved" }
-  for one in rows { if one.why == why { return one.words } }
-  return ""
+  return first(for one in rows where one.why == why { one.words }) else ""
 }
 
 /// Whether [why] is that something is not proved.
 export positional fn proves(why: Reason) -> bool {
   if why == .fault { return true }
-  for one in rows { if one.why == why { return one.proves } }
-  return false
+  return first(for one in rows where one.why == why { one.proves }) else false
 }

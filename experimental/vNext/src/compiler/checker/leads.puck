@@ -32,8 +32,7 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   if kind == .Select and Heirs.is_state(&c, c.part(node, 0)) { return Heirs.field(&c, Records.selected(&c, node)) }
   if kind == .Select {
     let run = c.run(Records.selected(&c, node))
-    for one in c.members(led(&c, before(&c, c.part(node, 0)))) { if one.name == run { return one.type } }
-    return 0
+    return first(for one in c.members(led(&c, before(&c, c.part(node, 0)))) where one.name == run { one.type }) else 0
   }
   if kind == .Element {
     let is = c.row(led(&c, before(&c, c.part(node, 0)))).is
@@ -70,7 +69,7 @@ positional fn shared(c: &Checking.Checking, at: u32) -> u32 {
   let many = c.severals.get(at) else { return 0 }
   var type: u32 = 0
   for k in 0..many.versions.count {
-    let it = c.versions.get(wrap(many.versions.at + k)) else { break }
+    let it = c.versions.get(many.versions.at + k) else { break }
     let own = (c.functions.get(it.function) else Checking.Function(outside = "")).gives.type
     if type != 0 and own != type { return 0 }
     type = own
@@ -123,7 +122,7 @@ export positional fn leader(c: &Checking.Checking, node: u32) -> u32 {
   let many = c.severals.get(what.at) else { return 0 }
   var type: u32 = 0
   for k in 0..many.versions.count {
-    let it = c.versions.get(wrap(many.versions.at + k)) else { break }
+    let it = c.versions.get(many.versions.at + k) else { break }
     let gives = (c.functions.get(it.function) else Checking.Function(outside = "")).gives.type
     if type != 0 and gives != type and not Families.are_kin(&c, type, gives) { return 0 }
     type = gives

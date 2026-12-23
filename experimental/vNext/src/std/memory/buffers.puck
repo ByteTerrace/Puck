@@ -133,7 +133,7 @@ example {
   let list = stack(Lists.List(u32))
   for i in 0..16u32 { Growable.push(to = &list, item = i, from = &buffer.source) }
   // The list fills the buffer, and nothing else was asked for memory.
-  length(list.items) == 16 and next.in_use() == 0
+  length(list.memory) == 16 and next.in_use() == 0
 
   // One more has no place there, and all of them move on. The buffer is empty again.
   Growable.push(to = &list, item = 16, from = &buffer.source)
@@ -147,7 +147,7 @@ example {
   full == 24 and list.count == full and list.get(16) == 16
 
   // Freed through the same source, wherever the block lies.
-  buffer.resize(at = address(list.items), had = 96, bytes = 0) != null
+  buffer.resize(at = address(list.memory), had = 96, bytes = 0) != null
   next.in_use() == 0
 }
 
@@ -178,4 +178,16 @@ fn watched_take(of: &Watch, bytes: u64) -> ptr { return of.arena.take(bytes) }
 fn watched_resize(of: &Watch, at: ptr, had: u64, bytes: u64) -> ptr {
   if wrap(u64(at) - u64(of.buffer)) < of.length { of.saw = true }
   return of.arena.resize(at = at, had = had, bytes = bytes)
+}
+
+// A list put at its own end while it moves from the full buffer to the arena behind it.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let buffer = stack(Buffer)
+  buffer.over(room = stack([u8; 8]), next = &arena.source)
+  let text = stack(Lists.List(u8))
+  Growable.push_all(to = &text, items = "abcdefgh", from = &buffer.source)
+  Growable.push_all(to = &text, items = text.used(), from = &buffer.source)
+  text.used() == "abcdefghabcdefgh"
 }

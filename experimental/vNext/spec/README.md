@@ -1,6 +1,6 @@
 # vNext spec
 
-[Make a world](author.md) · [Language](lang.md) · [Build](../README.md#build-and-laws)
+[Make a world](author.md) · [Language](lang.md) · [Build](../README.md#build)
 · [Reference tables](vectors/README.md) · [Cases](../cases/README.md) · [Messages](words.md)
 
 | Boundary | Contracts |
@@ -13,7 +13,7 @@
 
 ## Conventions
 
-[Binary records](../bootstrap/Formats/Core.cs) use little-endian integers and
+[Binary records](../src/std/pens.puck) use little-endian integers and
 two's complement for signed values unless specified. Pack fields without
 implicit padding. Padding and reserved bytes are zero.
 
