@@ -1700,6 +1700,55 @@ export positional fn return_bound(c: &Checking.Checking, node: u32, bound_node: 
   b.more(range.start, range.end, "\nplaceholder: {a}")
 }
 
+/// Show both widths at the operation that chose the narrower one, even when a local carries it to the use.
+export positional fn widen(c: &Checking.Checking, node: u32, from: Kinds.Kind, to: Kinds.Kind) {
+  if node == Pir.nowhere and c.telling { c.stop(.type_of_a_wrap, 0) return }
+  if not start(&c, if node == Pir.nowhere then 0 else node) or node == Pir.nowhere { return }
+  let call = c.kind(node) == .Invoke
+  let word = if call then c.word(node, 0) else c.own(node)
+  var first = if call then c.first(c.first(c.part(node, 1))) else node
+  while first != Pir.nowhere bound Views.most {
+    let kind = c.kind(first)
+    if kind != .Binary and kind != .Unary and kind != .Group { break }
+    let left = c.first(first)
+    first = if kind == .Binary and c.kind(left) == .Number then c.part(first, 1) else left
+  }
+  let at = Telling.span(&c.tree, node)
+  let part = Telling.span(&c.tree, first)
+  let b = &c.told.book
+  b.c = to.name()
+  b.tell(.T050, at.start, at.end, "`{a}` works in `{b}` before its result becomes `{c}`", word, from.name())
+  if word == "sat" {
+    b.more(0, 0, "\nnote: It stops at the ends of `{b}`, not at those of `{c}`.")
+  } else if word == "~" {
+    b.more(0, 0, "\nnote: The bits above `{b}` stay 0.")
+  } else {
+    b.more(0, 0, "\nnote: The bits above `{b}` are lost.")
+  }
+  let wide = if from.is_signed() and not to.is_signed() then signed_width(to) else to
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(sat(length(source(&c, node)) + length(wide.name()) + 2))
+  w.write(b.source[at.start..part.start] else "")
+  w.write(wide.name())
+  w.write("(")
+  w.write(source(&c, first))
+  w.write(")")
+  w.write(b.source[part.end..at.end] else "")
+  b.d = w.written() else { return }
+  b.more(at.start, at.end, "\nhelp: Write `{d}` to widen the operand, or `{c}({})` if `{b}` is meant.")
+  b.a = wide.name()
+  b.c = source(&c, first)
+  b.more(part.start, part.end, "\nsuggestion: {a}({c})")
+}
+
+positional fn signed_width(to: Kinds.Kind) -> Kinds.Kind {
+  if to == .u16 { return .i16 }
+  if to == .u32 { return .i32 }
+  if to == .u64 { return .i64 }
+  if to == .u128 { return .i128 }
+  return .i256
+}
+
 export positional fn unsigned_abs(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.kind(node) != .Invoke or c.built_in(node).does != .absolute {
     c.stop(.signed_number, node)
