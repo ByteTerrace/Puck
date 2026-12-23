@@ -92,7 +92,7 @@ fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   }
   // Prior pre-launch refusals did not block execution; any stub refusal is reported by the stub itself.
   Terminal.forget()
-  w.used = 0
+  w.clear()
   w.write("the launcher ended with ")
   w.write_number(code)
   w.write("\n")

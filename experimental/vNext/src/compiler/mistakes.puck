@@ -167,10 +167,15 @@ positional fn put_near(room: &Edited.Room, l: &Listing, to: &Lists.List(Mistake)
 }
 
 // [number] with at least [places] digits between [front] and [end].
-positional fn numbered(room: &Edited.Room, front: [u8], number: u64, places: u32, end: [u8]) -> [u8] {
-  let own = room.decimal(number)
-  let zeros = "00000000000000000000"
-  return room.joined([front, (zeros[0..sat(places - length(own))] else ""), own, end])
+positional fn numbered(
+  room: &Edited.Room,
+  front: [u8],
+  number: u64,
+  places: u32 in 1..=Texts.longest_number - 1,
+  end: [u8],
+) -> [u8] {
+  let digits = stack([u8; Texts.longest_number])
+  return room.joined([front, Texts.padded(number, places, digits), end])
 }
 
 // The part of the loop [node] that is its limit, which says how often it may turn: one more or less changes nothing.

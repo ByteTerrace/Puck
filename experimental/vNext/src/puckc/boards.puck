@@ -32,8 +32,8 @@ positional fn field(text: [u8]) -> u64 {
 /// Reads the lines of [text] into [to].
 export positional fn read(r: &Edited.Room, text: [u8], to: &Lists.List(Line)) {
   let lines = stack(Texts.Cursor(rest = text))
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_until('\n') else lines.rest
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     if (line[0] else '#') == '#' { continue }
     let end = field(line)
     if end == length(line) { continue }

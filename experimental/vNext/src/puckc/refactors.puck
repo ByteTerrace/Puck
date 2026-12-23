@@ -54,15 +54,6 @@ export positional fn put(w: &Work, at: u32, start: u32, end: u32, text: [u8]) {
   let _ = Alterations.put(&w.table, &w.edits, page(&w, at).source, start, end, text)
 }
 
-/// [first], [second] and [third] as one text that stays.
-export positional fn joined(w: &Work, first: [u8], second: [u8], third: [u8]) -> [u8] {
-  let made = stack(Lists.List(u8))
-  w.table.room.push_all(&made, first)
-  w.table.room.push_all(&made, second)
-  w.table.room.push_all(&made, third)
-  return made.used()
-}
-
 /// Says [first], [second] and [third] in a line.
 export positional fn say(first: [u8], second: [u8], third: [u8]) {
   Shell.say(first)
@@ -71,31 +62,15 @@ export positional fn say(first: [u8], second: [u8], third: [u8]) {
   Shell.say("\n")
 }
 
-/// The number [number] as a text that stays.
-export positional fn number(w: &Work, number: u64) -> [u8] {
-  let made = stack(Lists.List(u8))
-  let digits = stack([u8; 20])
-  var left = number
-  var at: u32 = 20
-  while at > 0 bound 20 {
-    at -= 1
-    digits[at] = '0' + u8(left % 10)
-    left /= 10
-    if left == 0 { break }
-  }
-  w.table.room.push_all(&made, digits[at..])
-  return made.used()
-}
-
 /// Where the byte [at] of the page [of] stands, as `path:line`.
 export positional fn line(w: &Work, of: u32, at: u32) -> [u8] {
   let from = w.table.sources.get(page(&w, of).source) else Symbols.Source()
-  return joined(&w, from.path, ":", number(&w, Excerpts.position(from.text, at).line))
+  return w.table.room.joined([from.path, ":", w.table.room.decimal(Excerpts.position(from.text, at).line)])
 }
 
 /// Notes that the author should look at the byte [at] of the page [of], and why.
 export positional fn look_at(w: &Work, of: u32, at: u32, why: [u8]) {
-  let text = joined(&w, line(&w, of, at), ": ", why)
+  let text = w.table.room.joined([line(&w, of, at), ": ", why])
   if any(for one in w.look.used() { one.text == text }) { return }
   w.table.room.push(&w.look, Shell.Path(text = text))
 }
@@ -103,8 +78,8 @@ export positional fn look_at(w: &Work, of: u32, at: u32, why: [u8]) {
 /// The name of [n] with that of its module.
 export positional fn text_of(w: &Work, n: &Symbols.Name) -> [u8] {
   var made = page(&w, n.page).name
-  if n.of != "" { made = joined(&w, made, ".", n.of) }
-  return if n.member != "" then joined(&w, made, ".", n.member) else made
+  if n.of != "" { made = w.table.room.joined([made, ".", n.of]) }
+  return if n.member != "" then w.table.room.joined([made, ".", n.member]) else made
 }
 
 positional fn ends(text: [u8], asked: [u8]) -> bool {
@@ -195,7 +170,7 @@ export positional fn referred(w: &Work, from: u32, x: u32, type: [u8]) -> [u8] {
   let text = Alterations.slice(&w.table, &w.edits, page(&w, from).source, span.start, span.end)
   let kind = own.kind(x)
   let is_place = kind == .Name or kind == .Select or kind == .Element or kind == .Part
-  return if is_place and (type[0] else ' ') == '&' then joined(&w, "&", text, "") else text
+  return if is_place and (type[0] else ' ') == '&' then w.table.room.joined(["&", text]) else text
 }
 
 /// Whether the function [item] of the page [of] takes its arguments without names.
@@ -224,7 +199,7 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
     if other == name { return }
     if Views.is_less(a = name, b = other) {
       let start = Symbols.span_of(&of, one).start
-      put(&w, at, start, start, joined(&w, "import ", name, "\n"))
+      put(&w, at, start, start, w.table.room.joined(["import ", name, "\n"]))
       return
     }
     last = one
@@ -234,7 +209,7 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
       else 0).end
   if last == nowhere { last = Alterations.child(&of, own.node, .Takes) }
   if last != nowhere { end = Symbols.span_of(&of, last).end }
-  put(&w, at, end, end, joined(&w, "\nimport ", name, ""))
+  put(&w, at, end, end, w.table.room.joined(["\nimport ", name]))
 }
 
 // ---- Checking
@@ -367,7 +342,7 @@ export positional fn finish(w: &Work, m: &Shell.Shell) -> u32 {
     let made = Files.read(source = text, asked = .text, by = &m.system)
     if u64(made) != 0 {
       let file = &view_from_pointer(&[Files.File], made, 1)[0]
-      if length(file.mistakes) == 0 { text = joined(&w, file.text, "", "") }
+      if length(file.mistakes) == 0 { text = w.table.room.joined([file.text]) }
       file.arena.close()
     }
     if let to = &w.next[k] { to.text = text }

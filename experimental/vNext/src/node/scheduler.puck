@@ -520,13 +520,7 @@ positional fn report(host: Host, w: &World, plan: [u8; 32], form: [u8], n: u64, 
 // Logs each line of notes.
 positional fn log_notes(host: Host, w: &World, notes: [u8]) {
   let r = stack(Texts.Cursor(rest = notes))
-  while length(r.rest) > 0 bound 257 else { return } {
-    let line = r.read_until('\n') else {
-      log_world(host, &w, r.rest)
-      return
-    }
-    log_world(host, &w, line)
-  }
+  while r.rest != "" bound 257 else { return } { log_world(host, &w, r.read_part('\n')) }
 }
 
 // Plan preparation on the worker thread (`spec/input.md` §6).

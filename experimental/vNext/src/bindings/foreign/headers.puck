@@ -159,12 +159,11 @@ positional fn run(m: &Shell.Shell, clang: &Clang, before: [u8], all: [Question])
 // Leaves out the questions that clang has refused.
 positional fn refuse(m: &Shell.Shell, clang: &Clang, all: &Lists.List(Question), before: [u8]) -> bool {
   let first: u64 = u64(count(for c in before where c == '\n')) + length(asks) + 1
-  let lines = stack([[u8]; 1])
-  lines[0] = m.read(file(&m, &clang, "ask.txt")) else ""
-  let errors = lines[0]
+  let errors = m.read(file(&m, &clang, "ask.txt")) else ""
+  let lines = stack(Texts.Cursor(rest = errors))
   var refused: u32 = 0
-  while lines[0] != "" bound greatest(u32) {
-    let line = Phrases.line(lines[0], lines)
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     let r = stack(Texts.Cursor(rest = line))
     if not r.consume_prefix("ask.cpp:") { continue }
     let number = Phrases.next_number(&r) else { continue }
@@ -181,10 +180,9 @@ positional fn refuse(m: &Shell.Shell, clang: &Clang, all: &Lists.List(Question),
 const front: [u8] = "@puck_"
 
 positional fn answer(m: &Shell.Shell, all: &Lists.List(Question), said: [u8], s: &Models.Model) {
-  let lines = stack([[u8]; 1])
-  lines[0] = said
-  while lines[0] != "" bound greatest(u32) {
-    let line = Phrases.line(lines[0], lines)
+  let lines = stack(Texts.Cursor(rest = said))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     let r = stack(Texts.Cursor(rest = line))
     if not r.consume_prefix(front) { continue }
     let question = all.get(Phrases.next_number(&r) else greatest(u32)) else { continue }
@@ -200,11 +198,10 @@ positional fn answer(m: &Shell.Shell, all: &Lists.List(Question), said: [u8], s:
 // length `zeroinitializer`.
 positional fn numbers(m: &Shell.Shell, text: [u8], to: &Lists.List(i128)) {
   let sign = "i64 "
-  var at: u64 = 0
+  var rest = text
   while true bound greatest(u32) {
-    at = Phrases.find(text, sign, at) else { break }
-    at = sat(at + length(sign))
-    let rest = text[at..] else ""
+    let at = Texts.find(text = rest, part = sign) else { break }
+    rest = rest[at + length(sign)..]
     let end = first_position(for c in rest where c != '-' and not Texts.is_digit(c = c)) else 0
     let number = Models.number(rest[0..end] else "") else { continue }
     m.room.push(&to, number)

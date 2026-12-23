@@ -207,10 +207,9 @@ positional fn read_metadata(m: &Shell.Shell, wanted: &Models.Wanted, s: &Models.
 positional fn clang_path(m: &Shell.Shell) -> [u8] {
   let is_windows = Shell.system == "win"
   let name = if is_windows then "/clang.exe" else "/clang"
-  let rest = stack([[u8]; 1])
-  rest[0] = m.variable("PATH")
-  while rest[0] != "" bound 4096 {
-    let one = Pairs.cut(rest[0], if is_windows then ';' else ':', rest)
+  let rest = stack(Texts.Cursor(rest = m.variable("PATH")))
+  while rest.rest != "" bound 4096 {
+    let one = Pairs.cut(&rest, if is_windows then ';' else ':')
     let path = m.room.joined([one, name])
     if one != "" and Shell.is_file(path) { return path }
   }
@@ -263,17 +262,16 @@ positional fn read_headers(
     option(&m, &c, vulkan)
   }
   let before = stack(Lists.List(u8))
-  let rest = stack([[u8]; 1])
-  rest[0] = headers.words
-  while rest[0] != "" bound 1024 {
-    let one = Pairs.cut(rest[0], ' ', rest)
+  let rest = stack(Texts.Cursor(rest = headers.words))
+  while rest.rest != "" bound 1024 {
+    let one = Pairs.cut(&rest, ' ')
     if not Texts.starts_with(text = one, front = "-") {
       Phrases.add(&m, &before, ["#include <", one, ">\n"])
       continue
     }
-    let value = stack([[u8]; 1])
-    let name = Pairs.cut(one[1..] else "", '=', value)
-    Phrases.add(&m, &before, ["#define ", name, " ", value[0], "\n"])
+    let value = stack(Texts.Cursor(rest = one[1..] else ""))
+    let name = Pairs.cut(&value, '=')
+    Phrases.add(&m, &before, ["#define ", name, " ", value.rest, "\n"])
   }
   s.source = "headers"
   return Headers.read(&m, &c, before.used(), &wanted, &s)
@@ -295,10 +293,9 @@ positional fn meant(m: &Shell.Shell, w: &Work, file: u32, f: Ours.Function, to: 
     if one.file != file or one.ours != f.said.name { continue }
     to.why = one.why
     let all = stack(Lists.List(Ours.Sought))
-    let rest = stack([[u8]; 1])
-    rest[0] = one.real
-    while rest[0] != "" bound 64 {
-      m.room.push(&all, Ours.Sought(name = Pairs.cut(rest[0], ';', rest)))
+    let rest = stack(Texts.Cursor(rest = one.real))
+    while rest.rest != "" bound 64 {
+      m.room.push(&all, Ours.Sought(name = Pairs.cut(&rest, ';')))
     }
     to.real = all.used()
     return
@@ -317,16 +314,14 @@ positional fn ask(m: &Shell.Shell, w: &Work, o: &Ours.Ours, file: u32, wanted: &
     meant(&m, &w, file, f, &own)
     for one in own.real { Models.want(&m, &wanted.functions, one.name) }
   }
-  let rest = stack([[u8]; 1])
   for one in w.pairs.twins.used() {
     if one.file != file { continue }
     Models.want(&m, &wanted.records, one.theirs)
-    rest[0] = one.members
-    while rest[0] != "" bound 1024 {
-      let pair = Pairs.cut(rest[0], ' ', rest)
-      let path = stack([[u8]; 1])
-      let _ = Pairs.cut(pair, '=', path)
-      Models.want_member(&m, &wanted, one.theirs, path[0])
+    let rest = stack(Texts.Cursor(rest = one.members))
+    while rest.rest != "" bound 1024 {
+      let path = stack(Texts.Cursor(rest = Pairs.cut(&rest, ' ')))
+      let _ = Pairs.cut(&path, '=')
+      Models.want_member(&m, &wanted, one.theirs, path.rest)
     }
   }
   for one in w.pairs.numbers.used() { if one.file == file { Models.want_sum(&m, &wanted, one.sum) } }
@@ -390,10 +385,11 @@ positional fn placed(m: &Shell.Shell, o: &Ours.Ours, line: u32) -> [u8] {
 }
 
 positional fn has_pair(members: [u8], name: [u8]) -> bool {
-  let rest = stack([[u8]; 1])
-  let path = stack([[u8]; 1])
-  rest[0] = members
-  while rest[0] != "" bound 1024 { if Pairs.cut(Pairs.cut(rest[0], ' ', rest), '=', path) == name { return true } }
+  let rest = stack(Texts.Cursor(rest = members))
+  while rest.rest != "" bound 1024 {
+    let pair = stack(Texts.Cursor(rest = Pairs.cut(&rest, ' ')))
+    if Pairs.cut(&pair, '=') == name { return true }
+  }
   return false
 }
 
@@ -516,18 +512,17 @@ positional fn compare_record(
   if bytes < theirs.bytes or (bytes > theirs.bytes and not twin.longer) {
     find(&m, &w, .differs, at, ["ours has ", m.room.decimal(bytes), " bytes, theirs ", m.room.decimal(theirs.bytes)])
   }
-  let rest = stack([[u8]; 1])
-  let path = stack([[u8]; 1])
-  rest[0] = twin.members
-  while rest[0] != "" bound 1024 {
-    let name = Pairs.cut(Pairs.cut(rest[0], ' ', rest), '=', path)
+  let rest = stack(Texts.Cursor(rest = twin.members))
+  while rest.rest != "" bound 1024 {
+    let path = stack(Texts.Cursor(rest = Pairs.cut(&rest, ' ')))
+    let name = Pairs.cut(&path, '=')
     let a = first(for it in members where it.name == name) else {
       find(&m, &w, .differs, at, ["pairs.txt names `", name, "`, which our struct does not have"])
       continue
     }
     let b = stack(Models.Member)
-    if not Models.member(&s, twin.theirs, path[0], &b) {
-      find(&m, &w, .open, at, ["the source has no member `", path[0], "`"])
+    if not Models.member(&s, twin.theirs, path.rest, &b) {
+      find(&m, &w, .open, at, ["the source has no member `", path.rest, "`"])
       continue
     }
     if a.offset != b.offset {
@@ -536,7 +531,7 @@ positional fn compare_record(
         &w,
         .differs,
         at,
-        [name, " is at ", m.room.decimal(a.offset), ", ", path[0], " at ", m.room.decimal(b.offset)],
+        [name, " is at ", m.room.decimal(a.offset), ", ", path.rest, " at ", m.room.decimal(b.offset)],
       )
     } else if a.whole and b.bytes != 0 and a.bytes != b.bytes {
       find(
@@ -544,7 +539,7 @@ positional fn compare_record(
         &w,
         .differs,
         at,
-        [name, " has ", m.room.decimal(a.bytes), " bytes, ", path[0], " ", m.room.decimal(b.bytes)],
+        [name, " has ", m.room.decimal(a.bytes), " bytes, ", path.rest, " ", m.room.decimal(b.bytes)],
       )
     }
   }

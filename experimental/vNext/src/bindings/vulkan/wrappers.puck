@@ -37,16 +37,17 @@ const kinds: [[u8]] = [
 
 /// Reads the list in [text]. Returns `false` once it said what is wrong with it.
 export positional fn list(m: &Shell.Shell, text: [u8], to: &Lists.List(Item)) -> bool {
-  let rest = stack([[u8]; 1])
-  rest[0] = text
-  while rest[0] != "" bound greatest(u32) {
-    let line = Phrases.line(rest[0], rest)
-    let kind = Phrases.words(line, 0)
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let words = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    // A `#` ends the words.
+    words.rest = Texts.trimmed(words.read_part('#'))
+    let kind = words.read_part(' ')
     if kind == "" { continue }
     if all(for one in kinds { one != kind }) { return wrong("unknown kind `", kind) }
-    for nth in 1..1024 {
-      let name = Phrases.words(line, nth)
-      if name == "" { break }
+    while words.rest != "" bound greatest(u32) {
+      words.rest = Texts.trimmed(words.rest)
+      let name = words.read_part(' ')
       if any(for one in to.used() { one.name == name }) { return wrong("twice in the list: `", name) }
       m.room.push(&to, Item(kind = kind, name = name))
     }

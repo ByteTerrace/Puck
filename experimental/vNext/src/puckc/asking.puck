@@ -108,8 +108,6 @@ positional fn is_letter(c: u8) -> bool {
   return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
 }
 
-positional fn lower(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + 32 else c }
-
 // Whether [text] has the word [word], also with an `s` behind it.
 positional fn has_word(text: [u8], word: [u8]) -> bool {
   for k in 0..length(text) {
@@ -117,7 +115,7 @@ positional fn has_word(text: [u8], word: [u8]) -> bool {
     if is_letter(if k == 0 then ' ' else text[k - 1]) { continue }
     let end = sat(k + length(word))
     let next = text[end] else ' '
-    if not is_letter(next) or (lower(next) == 's' and not is_letter(text[sat(end + 1)] else ' ')) { return true }
+    if not is_letter(next) or ((next | 32) == 's' and not is_letter(text[sat(end + 1)] else ' ')) { return true }
   }
   return false
 }

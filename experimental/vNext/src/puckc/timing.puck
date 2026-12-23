@@ -90,7 +90,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let board = m.read(file) else ""
   let written = stack(Lists.List(u8))
   m.room.push_all(&written, "# milliseconds to compile: the least of ")
-  put_number(&m, &written, runs)
+  m.room.push_number(&written, runs)
   m.room.push_all(&written, " builds with nothing kept from before, then with what that build kept\n")
   m.room.push_all(&written, "# a line is slower if one of its numbers is more than half as large again and 5 ms more\n")
   m.room.push_all(
@@ -252,22 +252,16 @@ positional fn build(m: &Shell.Shell, job: Job, second: bool, out: [u8], to: &[u6
 
 // [text] with [now] in the place of [was], or nothing if that does not stand there once.
 positional fn with_edit(m: &Shell.Shell, text: [u8], was: [u8], now: [u8]) -> [u8] {
-  var place = length(text)
-  for k in 0..length(text) {
-    if (text[k..sat(k + length(was))] else "") != was { continue }
-    if place != length(text) { return "" }
-    place = k
-  }
-  if place == length(text) { return "" }
-  return m.room.joined([text[0..place], now, (text[sat(place + length(was))..] else "")])
+  let place = Texts.find(text = text, part = was) else { return "" }
+  if Texts.find(text = text[place + 1..] else "", part = was) != none { return "" }
+  return m.room.joined([text[0..place], now, text[place + length(was)..]])
 }
 
 // The two times of the line of [board] for [stage] of [name], in microseconds.
 positional fn find(board: [u8], name: [u8], stage: [u8], to: &[u64; 2]) -> bool {
-  let rest = stack(Texts.Cursor(rest = board))
-  while true bound greatest(u32) {
-    let line = stack(Texts.Cursor)
-    line.rest = rest.read_until('\n') else { break }
+  let lines = stack(Texts.Cursor(rest = board))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
     if word_of(&line) != name or word_of(&line) != stage { continue }
     for k in 0..2 {
       let word = stack(Texts.Cursor(rest = word_of(&line)))
@@ -282,26 +276,19 @@ positional fn find(board: [u8], name: [u8], stage: [u8], to: &[u64; 2]) -> bool 
 
 // The next word of [line] between blanks.
 positional fn word_of(line: &Texts.Cursor) -> [u8] {
-  while (line.rest[0] else '.') == ' ' bound 4096 { line.rest = line.rest[1..] else "" }
-  if let word = line.read_until(' ') { return word }
-  let word = line.rest
-  line.rest = ""
-  return word
+  line.rest = Texts.trimmed(line.rest)
+  return line.read_part(' ')
 }
 
 // ---- Text
-
-positional fn put_number(m: &Shell.Shell, to: &Lists.List(u8), number: u64) {
-  m.room.push_number(&to, number)
-}
 
 // So many microseconds in milliseconds with one digit behind the point.
 positional fn milliseconds(m: &Shell.Shell, time: u64) -> [u8] {
   let all = stack(Lists.List(u8))
   let tenths = sat(time + 50) / 100
-  put_number(&m, &all, tenths / 10)
+  m.room.push_number(&all, tenths / 10)
   m.room.push(&all, '.')
-  put_number(&m, &all, tenths % 10)
+  m.room.push_number(&all, tenths % 10)
   return all.used()
 }
 

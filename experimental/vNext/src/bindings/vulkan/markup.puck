@@ -2,7 +2,6 @@
 /// takes what such a file has, checks no names, and leaves entities such as `&lt;` as they are. The module is raw
 /// because [Shell] is.
 raw module Markup
-import Phrases
 import Lists
 import Shell
 import Texts
@@ -31,9 +30,10 @@ export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
     let end = if Texts.starts_with(text = tag, front = "<!--") then "-->"
         else if Texts.starts_with(text = tag, front = "<?") then "?>"
         else ">"
-    let past = Phrases.find(tag, end, 1) else { return false }
-    let inner = tag[1..past] else { return false }
-    at = sat(at + past + length(end))
+    let behind = tag[1..] else { return false }
+    let past = Texts.find(text = behind, part = end) else { return false }
+    let inner = behind[0..past]
+    at = sat(at + 1 + past + length(end))
     let first = inner[0] else { return false }
     if first == '!' or first == '?' { continue }
     if first == '/' {

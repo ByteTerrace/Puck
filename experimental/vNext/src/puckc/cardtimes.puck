@@ -44,9 +44,8 @@ export positional fn know(m: &Shell.Shell, s: &Sessions.Session, at: u32, bytes:
     let part = s.parts.get(module_of(&s, at, key)) else { continue }
     if part.made == 0 { continue }
     let rest = stack(Texts.Cursor(rest = Sessions.checked_at(part.made)[0].passes.used()))
-    while true bound greatest(u32) {
-      let line = stack(Texts.Cursor)
-      line.rest = rest.read_until('\n') else { break }
+    while rest.rest != "" bound greatest(u32) {
+      let line = stack(Texts.Cursor(rest = rest.read_part('\n')))
       let name = line.read_until('\t') else { break }
       m.room.push(&names, Shell.Path(text = m.room.joined([key, ".", name])))
     }
@@ -84,9 +83,8 @@ export positional fn say(m: &Shell.Shell, log: [u8], known: [Known]) {
   let schemas = stack(Lists.List(Shell.Path))
   let frames = stack(Lists.List(u64))
   let lines = stack(Texts.Cursor(rest = log))
-  while true bound greatest(u32) {
-    let line = stack(Texts.Cursor)
-    line.rest = lines.read_until('\n') else { break }
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
     read(&m, &line, known, &all, &schemas, &frames)
   }
   if schemas.count == 0 { return }
@@ -107,9 +105,9 @@ export positional fn say(m: &Shell.Shell, log: [u8], known: [Known]) {
   let wide: u64 in 0..=4096 = clamp(longest_name, 14, 4096)
   put_padded(&m, &head, "us on the card", wide, false)
   m.room.push_all(&head, "   middle     mean    least greatest  longest   of ")
-  put_number(&m, &head, length(reports))
+  m.room.push_number(&head, length(reports))
   m.room.push_all(&head, " reports, ")
-  put_number(&m, &head, drawn)
+  m.room.push_number(&head, drawn)
   m.room.push_all(&head, " frames\n")
   Shell.say(head.used())
   for pass in passes.used() {
@@ -198,20 +196,16 @@ positional fn put_in_order(m: &Shell.Shell, to: &Lists.List(u64), number: u64) {
   }
 }
 
-positional fn put_number(m: &Shell.Shell, to: &Lists.List(u8), number: u64) {
-  m.room.push_number(&to, number)
-}
-
 // So many hundredths, with as many digits behind the point as are worth it.
 positional fn put_time(m: &Shell.Shell, to: &Lists.List(u8), time: u64) {
   if time >= 100000 {
-    put_number(&m, &to, sat(time + 50) / 100)
+    m.room.push_number(&to, sat(time + 50) / 100)
     return
   }
-  put_number(&m, &to, time / 100)
+  m.room.push_number(&to, time / 100)
   m.room.push(&to, '.')
-  put_number(&m, &to, time / 10 % 10)
-  if time < 10000 { put_number(&m, &to, time % 10) }
+  m.room.push_number(&to, time / 10 % 10)
+  if time < 10000 { m.room.push_number(&to, time % 10) }
 }
 
 positional fn put_padded(m: &Shell.Shell, to: &Lists.List(u8), text: [u8], wide: u64 in 0..=4096, before: bool) {

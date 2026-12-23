@@ -12,53 +12,8 @@ export positional fn add(m: &Shell.Shell, to: &Lists.List(u8), parts: [[u8]]) {
 
 /// [number] with `0x` and capital digits.
 export positional fn hexadecimal(m: &Shell.Shell, number: u128) -> [u8] {
-  let digits = stack([u8; 32])
-  var left = number
-  var at: u32 in 0..=32 = 32
-  for _ in 0..32 {
-    if at == 0 { break }
-    at -= 1
-    digits[at] = "0123456789ABCDEF"[left & 15]
-    left = left >> 4
-    if left == 0 { break }
-  }
-  return m.room.joined(["0x", digits[at..]])
-}
-
-/// The word [nth] of [line], from 0, or an empty one behind the last. A `#` ends the words.
-export positional fn words(line: [u8], nth: u32) -> [u8] {
-  let end = first_position(for c in line where c == '#') else wrap(u32(length(line)))
-  var rest = line[0..end] else ""
-  var left = nth
-  while length(rest) > 0 bound greatest(u32) {
-    let from = first_position(for c in rest where c > ' ') else { break }
-    rest = rest[from..]
-    let to = first_position(for c in rest where c <= ' ') else wrap(u32(length(rest)))
-    if left == 0 { return rest[0..to] else "" }
-    left -= 1
-    rest = rest[to..] else ""
-  }
-  return ""
-}
-
-/// The first line of [text], and what comes after it in [rest].
-export positional fn line(text: [u8], rest: &[[u8]; 1]) -> [u8] {
-  let end = first_position(for c in text where c == '\n') else {
-    rest[0] = ""
-    return text
-  }
-  rest[0] = text[end + 1..]
-  return text[0..end]
-}
-
-/// Where [part] begins in [text] from [from] on.
-export positional fn find(text: [u8], part: [u8], from: u64) -> u64? {
-  var at = from
-  while sat(at + length(part)) <= length(text) bound greatest(u32) {
-    if (text[at..at + length(part)] else "") == part { return at }
-    at = sat(at + 1)
-  }
-  return none
+  let digits = stack([u8; Texts.longest_number])
+  return m.room.joined(["0x", Texts.hexadecimal(value = number, least = 1, capitals = true, to = digits)])
 }
 
 /// Reads and advances [r] past a decimal number, or returns `none` without advancing if none begins here.

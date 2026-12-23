@@ -153,16 +153,9 @@ positional fn open_history(
 
 positional fn digits_of(seed: [u8], to: &[u8; 16]) -> bool {
   if length(seed) == 0 or length(seed) > 32 { return false }
-  for k in 0..length(seed) {
-    let c = seed[k]
-    let digit: u8 = if c >= '0' and c <= '9' then c - '0'
-        else if c >= 'a' and c <= 'f' then c - 'a' + 10
-        else if c >= 'A' and c <= 'F' then c - 'A' + 10
-        else 255
-    if digit > 15 { return false }
-    to[k / 2] = to[k / 2] | (if k & 1 == 0 then wrap(digit << 4) else digit)
-  }
-  return true
+  let all = stack([u8; 32])
+  for k in 0..32 { all[k] = seed[k] else '0' }
+  return Texts.read_hex(text = all, to = to)
 }
 
 // The identity that a local world of [family] with this [seed] has.
@@ -854,8 +847,8 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   let rest = stack(Texts.Cursor(rest = log))
   let stop = stack(Stopped)
   var is_there = false
-  while true bound nowhere {
-    let line = rest.read_until('\n') else { break }
+  while rest.rest != "" bound nowhere {
+    let line = rest.read_part('\n')
     let one = stack(Stopped)
     if read_stop(line, &one) and one.world == p.plan.family {
       stop = one
@@ -896,27 +889,25 @@ export positional fn heard(m: &Shell.Shell, line: [u8], path: [u8], out: [u8], r
   let r = stack(Texts.Cursor(rest = line))
   if not r.consume_prefix("world ") { return false }
   let world = r.read_until(' ') else { return false }
-  let front: [u8] = "its `migrate` failed: "
-  for k in 0..length(r.rest) {
-    if (r.rest[k..k + length(front)] else "") != front { continue }
-    let cause = r.rest[sat(k + length(front))..] else ""
-    say(
-      &m,
-      [
-        "World `",
-        world,
-        "` keeps the code from before this edit, because its `migrate` did not end: ",
-        what(&m, cause),
-        "."
-      ],
-    )
-    let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
-    if not compile(&m, path, out, &p) { return true }
-    let at = line_of(&m, &p, cause)
-    if at != "" { say(&m, ["  ", at]) }
-    return true
-  }
-  return false
+  let front = "its `migrate` failed: "
+  let said = r.rest
+  let failed = Texts.find(text = said, part = front) else { return false }
+  let cause = said[failed + length(front)..]
+  say(
+    &m,
+    [
+      "World `",
+      world,
+      "` keeps the code from before this edit, because its `migrate` did not end: ",
+      what(&m, cause),
+      "."
+    ],
+  )
+  let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
+  if not compile(&m, path, out, &p) { return true }
+  let at = line_of(&m, &p, cause)
+  if at != "" { say(&m, ["  ", at]) }
+  return true
 }
 
 // ---- The command

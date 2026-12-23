@@ -101,7 +101,7 @@ positional fn upper(m: &Shell.Shell, text: [u8]) -> [u8] {
 
 positional fn first_line(text: [u8]) -> [u8] {
   let r = stack(Texts.Cursor(rest = text))
-  return r.read_until('\n') else text
+  return r.read_part('\n')
 }
 
 positional fn entries(m: &Shell.Shell, text: [u8]) -> [Entry] {

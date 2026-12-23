@@ -291,11 +291,11 @@ fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
   if a.tally.counted < report_every and not a.is_done() { return }
   let line = stack(Texts.Writer(to = stack([u8; 1500])))
   report(w = &line, g = &a.gpu, t = &a.tally, region = region, present = present)
-  host.log(text = address(line.to), length = line.used)
-  line.used = 0
+  host.log(text = address(line.shortened()), length = length(line.shortened()))
+  line.clear()
   let program = &a.gpu.drawing.programs[a.drawing & 1]
   if a.gpu.drawing.times.report(w = &line, schema = program.schema) {
-    host.log(text = address(line.to), length = line.used)
+    host.log(text = address(line.shortened()), length = length(line.shortened()))
   }
   a.tally.counted = 0
   a.tally.longest = 0

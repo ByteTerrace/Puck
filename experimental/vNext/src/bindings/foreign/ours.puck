@@ -5,7 +5,6 @@ import Excerpts
 import Grammar
 import Lists
 import Models
-import Phrases
 import Shell
 import Texts
 import Words
@@ -380,37 +379,40 @@ export positional fn written(o: &Ours, piece: [u8], to: &Written) -> bool {
   // The mark is the first `<` with a number up to a `>`.
   var open: u64 = 0
   while true bound 4096 {
-    open = Phrases.find(piece, "<", open) else { return false }
-    let close = Phrases.find(piece, ">", open) else { return false }
-    let marked = piece[open + 1..close] else { return false }
-    if Models.number(marked) == none {
-      open = sat(open + 1)
-      continue
-    }
-    let front = piece[0..open] else { return false }
-    let back = piece[close + 1..] else ""
-    var at: u64 = 0
-    var is_found = false
-    while true bound greatest(u32) {
-      at = Phrases.find(o.flat.used(), front, at) else { return is_found }
-      let flat: [u8] = o.flat.used()
-      let rest = flat[at + length(front)..] else ""
-      let is_less = (rest[0] else 0) == '-'
-      let tail = if is_less then (rest[1..] else "") else rest
-      let digits = first_position(for c in tail where not Texts.is_digit(c = c)
-          and (c < 'a' or c > 'z')
-          and (c < 'A' or c > 'Z'))
-          else 0
-      let text = rest[0..u64(digits) + (if is_less then 1 else 0)] else ""
-      let has_back = Texts.starts_with(text = rest[length(text)..] else "", front = back)
-      if has_back and Models.number(text) != none {
-        let place = o.places.used()[sat(at + length(front))] else 0
-        if text == marked or not is_found { to = Written(text = text, line = Excerpts.position(o.source, place).line) }
-        if text == marked { return true }
-        is_found = true
-      }
-      at = sat(at + 1)
-    }
+    let mark = Texts.find(text = piece[open..] else "", part = "<") else { return false }
+    let front = sat(open + mark)
+    let marked = stack(Texts.Cursor(rest = piece[front + 1..] else ""))
+    let number = marked.read_until('>') else { return false }
+    if Models.number(number) != none { return find(&o, piece[0..front] else "", number, marked.rest, &to) }
+    open = sat(front + 1)
   }
   return false
+}
+
+// Finds the number that stands between [front] and [back]: the first one that is [marked], or else the first of all.
+positional fn find(o: &Ours, front: [u8], marked: [u8], back: [u8], to: &Written) -> bool {
+  let flat: [u8] = o.flat.used()
+  var from: u64 = 0
+  var is_found = false
+  while true bound greatest(u32) {
+    let next = Texts.find(text = flat[from..] else "", part = front) else { return is_found }
+    let at = sat(from + next)
+    let rest = flat[at + length(front)..] else ""
+    let is_less = (rest[0] else 0) == '-'
+    let tail = if is_less then (rest[1..] else "") else rest
+    let digits = first_position(for c in tail where not Texts.is_digit(c = c)
+        and (c < 'a' or c > 'z')
+        and (c < 'A' or c > 'Z'))
+        else 0
+    let text = rest[0..u64(digits) + (if is_less then 1 else 0)] else ""
+    let has_back = Texts.starts_with(text = rest[length(text)..] else "", front = back)
+    if has_back and Models.number(text) != none {
+      let place = o.places.used()[sat(at + length(front))] else 0
+      if text == marked or not is_found { to = Written(text = text, line = Excerpts.position(o.source, place).line) }
+      if text == marked { return true }
+      is_found = true
+    }
+    from = sat(at + 1)
+  }
+  return is_found
 }

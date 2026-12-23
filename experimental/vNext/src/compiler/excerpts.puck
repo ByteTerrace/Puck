@@ -71,17 +71,7 @@ export struct Page { room: Edited.Room text: Lists.List(u8) }
 export positional fn write(p: &Page, text: [u8]) { p.room.push_all(&p.text, text) }
 
 export positional fn write_number(p: &Page, number: u64) {
-  let digits = stack([u8; 20])
-  var left = number
-  var from: u32 in 0..=20 = 20
-  for _ in 0..20 {
-    if from == 0 { break }
-    from -= 1
-    digits[from] = '0' + left % 10
-    left /= 10
-    if left == 0 { break }
-  }
-  p.write(digits[from..])
+  p.write(Texts.decimal(number, stack([u8; Texts.longest_number])))
 }
 
 // The number of a line in five columns, with a bar behind it.

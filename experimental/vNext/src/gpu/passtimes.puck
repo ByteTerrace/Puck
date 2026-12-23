@@ -148,8 +148,8 @@ fn write_entry(t: &Block, w: &Texts.Writer, e: u32 in 0..entries) {
 // Microseconds with two decimals.
 fn write_us(w: &Texts.Writer, ns: u32) {
   w.write_number(ns / 1000)
-  w.write(if ns % 1000 < 100 then ".0" else ".")
-  w.write_number(ns % 1000 / 10)
+  w.write(".")
+  w.write_padded(value = ns % 1000 / 10, least = 2)
 }
 
 example {
