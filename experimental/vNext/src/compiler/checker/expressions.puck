@@ -3657,6 +3657,13 @@ positional fn low_of(
   }
   if not own.kind.is_integer() { return TellTypes.no_cut(&c, at) }
   if place == .none or place == own.kind { return low(&c, node, own.kind) }
+  // In wrap(i128(n)) the author has widened n explicitly, even when n names an earlier wrap.
+  // A sum in the same position still needs its low bits worked out in the wider type.
+  let inner = ungrouped(&c, node)
+  if own.kind.bytes() < place.bytes() and c.kind_named(at) == place
+      and (c.kind(inner) == .Name or c.kind(inner) == .Select or is_wrap(&c, inner)) {
+    return Numbers.converted(&c, strict(&c, inner, Checking.Want()), place, .wrap, at)
+  }
   if own.kind.bytes() < place.bytes() { return low(&c, node, place) }
   return cut(&c, low(&c, node, own.kind), place)
 }
