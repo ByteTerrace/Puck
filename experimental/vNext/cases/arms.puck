@@ -20,8 +20,30 @@ fn text(parts: [Part], index: u32) -> [u8] {
   return part.text
 }
 
+struct Queue { asked: u32 }
+
+// The place of the next one in [queue].
+fn next(queue: &Queue) -> u32 {
+  queue.asked = min(queue.asked + 1, 3)
+  return queue.asked
+}
+
+// What one side asks is asked only where that side is taken, also in front of an `else`.
+fn picked(items: [u8], queue: &Queue, goes_on: bool) -> u8 {
+  let item = items[if goes_on then next(queue = &queue) else 0] else { return 9 }
+  return item
+}
+
+fn asked(goes_on: bool) -> u32 {
+  let queue = stack(Queue)
+  let item = picked(items = stack([4u8, 5]), queue = &queue, goes_on = goes_on)
+  return 10 * u32(item) + min(queue.asked, 9)
+}
+
 example {
   digit(x = 7) == 7
+  asked(goes_on = true) == 51
+  asked(goes_on = false) == 40
   not (digit(x = 12) == 12)
   larger(a = 2, b = 5) == 5
   not (larger(a = 4, b = 4) == 4)
