@@ -151,7 +151,9 @@ export positional fn entered(c: &Checking.Checking, at: u32) {
 export positional fn crosses(c: &Checking.Checking, to: Checking.Said, comes: bool) -> bool {
   let is = c.row(to.type).is
   let is_plain = is.form == .plain and is.lanes == 1
-  let is_other = is.form == .reference or (is.form == .choice and is.marks & .optional == .none)
+  let is_other = is.form == .reference
+      or is.form == .special
+      or (is.form == .choice and is.marks & .optional == .none)
   if not is_plain and (comes or not is_other) { return false }
   let all = Records.leaves(&c, to.type)
   let kind = (c.numbers.get(all.at) else to).kind

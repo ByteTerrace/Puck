@@ -76,7 +76,7 @@ fn b3(own: &Own, from: &Memory.Source, k: u32) {
 }
 
 fn b4(v: [u64], from: &Memory.Source, k: u32) {
-  let _ = room([u64; v[k] else 0], &from)
+  let _ = room([u64; (v[k] else 0)], &from)
 }
 
 fn b5(from: &Memory.Source, k: u64) -> u64 {

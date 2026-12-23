@@ -174,7 +174,6 @@ export enum Reason: u16 {
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
   number_that_has_an_opposite = 122
-  numbers_of_256_bits_that_a_block_takes_or_gives = 247
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
   one_depth_and_bound = 260
@@ -494,7 +493,6 @@ const rows: [Row] = [
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_a_type, "not proved: a number that has a type", true),
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
-  (.numbers_of_256_bits_that_a_block_takes_or_gives, "numbers of 256 bits that a block takes or gives", false),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
   (.one_depth_and_bound, "not proved: one depth and one bound for calls that go in circles", true),

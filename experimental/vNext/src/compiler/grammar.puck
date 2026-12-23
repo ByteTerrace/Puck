@@ -5,6 +5,7 @@ import Arenas
 import Lists
 import Memory
 import Near
+import Rooms
 import Said
 import Views
 import Words
@@ -336,7 +337,7 @@ positional fn take(p: &Parser) {
   if wrong and p.astray == none and (p.kind == .Unknown or p.kind == .String or worthless) {
     p.stray_from(p.questioned())
   }
-  if p.kind == .Number and (wrong or worthless) { Said.add(&p.lost, Span(p.start, p.end), &p.book) }
+  if p.kind == .Number and (wrong or worthless) { p.book.room.push(&p.lost, Span(p.start, p.end)) }
   if p.kind == .End { return }
   p.before = p.end
   wrap(p.at += 1)
@@ -359,7 +360,7 @@ positional fn mark(p: &Parser) -> Mark { return (p.at, p.made.count) }
 
 // Makes one node of all that was read since [from].
 positional fn close(p: &Parser, from: Mark, kind: SyntaxKind) {
-  Said.add(&p.made, Made(kind, from.made, from.at, p.at), &p.book)
+  p.book.room.push(&p.made, Made(kind, from.made, from.at, p.at))
 }
 
 // The node that closed [back] nodes before the last one.
@@ -523,7 +524,7 @@ positional fn stray_from(p: &Parser, first: u32) {
 
 positional fn find_way(p: &Parser) {
   let from = p.astray else { return }
-  Said.add(&p.lost, Span(from, max(p.before, from)), &p.book)
+  p.book.room.push(&p.lost, Span(from, max(p.before, from)))
   p.astray = none
 }
 
@@ -605,7 +606,7 @@ positional fn drop(p: &Parser, sure: bool) {
   } else {
     p.tell(.S002, p.start, p.end, say, "", "")
   }
-  Said.add(&p.doubled, p.at, &p.book)
+  p.book.room.push(&p.doubled, p.at)
   p.take()
 }
 
@@ -690,7 +691,7 @@ positional fn mean(p: &Parser, meant: [u8], what: [u8]) {
   p.tell(.S004, p.start, p.end, "Expected {a}, found `{}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", what, meant)
   let start = p.book.words.count
   p.book.put(meant)
-  Said.add(&p.meant, Meant(p.start, (start, wrap(p.book.words.count - start))), &p.book)
+  p.book.room.push(&p.meant, Meant(p.start, (start, wrap(p.book.words.count - start))))
   p.word = meant
 }
 
@@ -813,7 +814,7 @@ positional fn deep(p: &Parser) {
 // Notes that the operand `start..end` needs brackets, if it is joined by [other] and stands beside [op].
 positional fn note_unclear(p: &Parser, op: Operator, other: Operator, start: u32, end: u32) {
   let mixed = (op.level == 1 and other.level == 2) or (op.level > compares and op.level < 9 and other.level > compares)
-  if mixed and op != other { Said.add(&p.unclear, Span(min(start, end), end), &p.book) }
+  if mixed and op != other { p.book.room.push(&p.unclear, Span(min(start, end), end)) }
 }
 
 positional fn tell_unclear(p: &Parser) {
@@ -1441,7 +1442,7 @@ positional fn muddle(p: &Parser, began: u32) {
   var to = p.at
   while to + 1 < p.count and not p.begins_line(wrap(to + 1)) bound Views.most { to += 1 }
   let one = Span(p.token(from).start, p.token(to).end)
-  if all(for it in p.muddled.used() { it != one }) { Said.add(&p.muddled, one, &p.book) }
+  if all(for it in p.muddled.used() { it != one }) { p.book.room.push(&p.muddled, one) }
 }
 
 positional fn while_statement(p: &Parser) {
@@ -2291,15 +2292,10 @@ positional fn interface_block(p: &Parser) {
   p.close(from, .Interface)
 }
 
-/// Parses the tokens of [scanned] into [to], whose book then has the mistakes of both. Returns `false` if there is too
-/// little room.
-export fn parse(scanned: &Words.Scanned, to: &Parsed) -> bool {
-  let p = stack(Parser)
-  p.tokens = scanned.tokens
-  p.count = u32(length(p.tokens.kinds))
-  p.book = scanned.book
+// Goes over all tokens.
+positional fn parse_all(p: &Parser) {
   for one in p.book.mistakes.used() {
-    if one.code == .L001 or one.code == .L002 or one.code == .L003 { Said.add(&p.wrong, one.start, &p.book) }
+    if one.code == .L001 or one.code == .L002 or one.code == .L003 { p.book.room.push(&p.wrong, one.start) }
   }
   p.next_fresh = p.begins_line(0)
   p.look()
@@ -2331,23 +2327,37 @@ export fn parse(scanned: &Words.Scanned, to: &Parsed) -> bool {
   // The file holds all tokens, with the one that ends it.
   wrap(p.at += 1)
   p.close((0, 0), .File)
+}
+
+/// Parses the tokens of [scanned] into [to], whose book then has the mistakes of both, in room from [from]. Returns
+/// `false` if that has too little.
+export fn parse(scanned: &Words.Scanned, to: &Parsed, from: &Memory.Source) -> bool {
+  let p = stack(Parser)
+  p.tokens = scanned.tokens
+  p.count = u32(length(p.tokens.kinds))
+  p.book = scanned.book
+  var whole = false
+  let fits = p.book.room.attempt(from = &from, work = () {
+    p.parse_all()
+    whole = settle(made = p.made.used(), to = &to.tree, room = &p.book.room)
+  })
   to.tree.tokens = p.tokens
   to.tree.doubled = p.doubled.used()
   to.tree.lost = p.lost.used()
   to.tree.muddled = p.muddled.used()
   to.tree.meant = p.meant.used()
-  let whole = settle(made = p.made.used(), to = &to.tree, from = &p.book.from)
   to.book = p.book
-  return whole and not p.book.full
+  return fits and whole
 }
 
 // Puts the nodes, which closed after their parts, in the order of the tree, each before its parts.
-fn settle(made: [Made], to: &Tree, from: &Memory.Source) -> bool {
+fn settle(made: [Made], to: &Tree, room: &Rooms.Room) -> bool {
   let n = u32(length(made))
-  let kinds = room([SyntaxKind; n], &from) else { return false }
-  let nodes = room([Node; n], &from) else { return false }
+  let kinds: &[SyntaxKind] = room.zeros(n)
+  let nodes: &[Node] = room.zeros(n)
   // How many of the nodes that were met begin with each one.
-  let begun = room([u32; n], &from) else { return false }
+  let begun: &[u32] = room.zeros(n)
+  if length(begun) != n { return false }
   // From the last back: `depth` nodes hold the one that is met. In the tree they stand before it, and so do the nodes
   // that closed before the first of its parts.
   var depth: u32 = 0
@@ -2372,7 +2382,7 @@ fn settle(made: [Made], to: &Tree, from: &Memory.Source) -> bool {
 /// [from] has too little room.
 export fn read(source: [u8], to: &Parsed, from: &Memory.Source) -> bool {
   let scanned = stack(Words.Scanned)
-  return Words.scan(source = source, to = &scanned, from = &from) and parse(scanned = &scanned, to = &to)
+  return Words.scan(source = source, to = &scanned, from = &from) and parse(scanned = &scanned, to = &to, from = &from)
 }
 
 // Whether the nodes of [tree] are one tree over all its tokens: the parts of each lie in it, one after another, by their

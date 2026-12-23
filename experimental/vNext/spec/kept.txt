@@ -11,6 +11,7 @@ Choices.buffer
 Choices.tested
 Claims.known
 Composer.need
+Devices.put
 Edited.claimed
 Edited.known
 Elf.put_needs
@@ -36,6 +37,7 @@ Front.rested
 Grammar.check_tree
 Growable.moved_ring
 Held.join
+Http.parse
 Imports.function
 Imports.kind_of
 Imports.show
@@ -43,6 +45,7 @@ Inliner.list
 Instructions.number
 Interpreter.number_cycles
 Layouts.unfit
+Linux.normalize
 Literals.read_float
 Lives.behind
 Lives.flow
@@ -53,6 +56,7 @@ Pieces.part_of
 Pieces.write
 PirText.function
 PirText.use
+Players.player_of
 Records.nested_place'recursive
 Resources.next_text
 Revisions.at
@@ -65,6 +69,7 @@ Rings.past_end
 Rounds.leads
 Rules.one
 Rules.worked
+Saves.promote_once
 Scheduler.answer_to  # A branch on whether bytes are the same counts as one that the processor learns, and a proof stands before a load.
 Scheduler.ask_all  # A branch on whether bytes are the same counts as one that the processor learns.
 Scheduler.ask_keyed  # A proof stands in front of a call that it has nothing to do with.
@@ -85,6 +90,7 @@ Scheduler.release  # A difference that nobody reads is not worked out.
 Scheduler.restore_states  # A proof stands in front of a call that it has nothing to do with.
 Scheduler.take  # An address or a proved number is worked out a step earlier or later, with the same result.
 Schedules.reorder
+Selector.try_stub
 Sha256.compress_sha_ni
 ShaderWords.unique
 Shortcuts.follow
@@ -104,6 +110,7 @@ Statements.put_turns'recursive
 Statements.whole_loop'recursive
 Types.pool
 Types.tagged
+Updates.publish
 Utf8.agrees
 Values.visit
 Words.gap

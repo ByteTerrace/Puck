@@ -3,10 +3,10 @@
 /// needs them.
 module Words
 import Arenas
-import Growable
 import Lists
 import Memory
 import Near
+import Rooms
 import Said
 import StateMachines
 import Utf8
@@ -354,7 +354,7 @@ positional fn number(s: &State) {
 
 // ---- strings and letters
 
-positional fn push(s: &State, byte: u8) { Said.add(&s.pool, byte, &s.book) }
+positional fn push(s: &State, byte: u8) { s.book.room.push(&s.pool, byte) }
 
 positional fn push_scalar(s: &State, scalar: u32 in 0..=0x10FFFF) {
   let made = Utf8.encode(scalar = scalar)
@@ -837,11 +837,9 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=600) {
   one.over(stack([u8; 262144]))
   two.over(stack([u8; 262144]))
   fast.source = source
-  fast.from = one.source
   slow.source = source
-  slow.from = two.source
-  prescan(source, &fast)
-  let _ = tell_scalars(source, &slow, 0, at)
+  fast.room.attempt(from = &one.source, work = () { prescan(source, &fast) })
+  slow.room.attempt(from = &two.source, work = () { let _ = tell_scalars(source, &slow, 0, at) })
   let said = fast.mistakes.used()
   let right = slow.mistakes.used()
   length(said) == length(right)
@@ -877,36 +875,41 @@ positional fn put(s: &State, kind: TokenKind, start: u32) {
   wrap(s.count += 1)
 }
 
-/// Scans [source] into [to], in room from [from], and ends the tokens with one of the kind [TokenKind.End]. Returns
-/// `false` if [from] has too little room.
-export fn scan(source: [u8], to: &Scanned, from: &Memory.Source) -> bool {
-  let s = stack(State)
-  s.source = source
-  s.book.source = source
-  s.book.from = from
-  s.kinds = room([TokenKind; length(source) + 1], &from) else { return false }
-  s.places = room([Place; length(source) + 1], &from) else { return false }
-  prescan(source, &s.book)
+positional fn scan_all(s: &State) {
+  let count = length(s.source) + 1
+  s.kinds = s.book.room.zeros(count)
+  s.places = s.book.room.zeros(count)
+  if s.book.room.full { return }
+  prescan(s.source, &s.book)
   while s.finds_token() bound Views.most {
     let start = s.at
     let first = s.byte(0)
     if first == '"' or first == '\'' {
       let worth = s.pool.count
-      if (source[start..start + 3] else "") == "\"\"\"" { s.lines() } else { s.quoted() }
-      Said.add(&s.values, Value(s.count, worth, wrap(s.pool.count - worth)), &s.book)
+      if (s.source[start..start + 3] else "") == "\"\"\"" { s.lines() } else { s.quoted() }
+      s.book.room.push(&s.values, Value(s.count, worth, wrap(s.pool.count - worth)))
       s.put(if first == '"' then .String else .Number, start)
     } else {
       s.put(s.sign_or_name(), start)
     }
   }
   s.put(.End, s.at)
+}
+
+/// Scans [source] into [to], in room from [from], and ends the tokens with one of the kind [TokenKind.End]. Returns
+/// `false` if [from] has too little room.
+export fn scan(source: [u8], to: &Scanned, from: &Memory.Source) -> bool {
+  let s = stack(State)
+  s.source = source
+  s.book.source = source
+  if not s.book.room.attempt(from = &from, work = () { s.scan_all() }) { return false }
   to.tokens.source = source
   to.tokens.kinds = s.kinds[0..s.count] else { return false }
   to.tokens.places = s.places[0..s.count] else { return false }
   to.tokens.values = s.values.used()
   to.tokens.pool = s.pool.used()
   to.book = s.book
-  return not s.book.full
+  return true
 }
 
 /// The bytes of room that the examples of the front end work in.

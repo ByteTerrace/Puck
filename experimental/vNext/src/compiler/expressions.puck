@@ -519,7 +519,9 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   let inner = if c.kind(node) == .ReferenceType then c.part(node, 0) else node
   let is_sized = c.kind(inner) == .ArrayType
   let is_one = c.kind(inner) != .ViewType and not is_sized
-  let is_part = is_sized and inner == node and (around == .Member or around == .Field or around == .ArrayType)
+  let is_part = is_sized
+      and inner == node
+      and (around == .Member or around == .Field or around == .ArrayType or around == .ViewType)
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
     return Checking.Said()
@@ -860,6 +862,10 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   let optional = max(kept_type(&c, left), kept_type(&c, right))
   if optional != 0 {
     if not want.several { return never(&c, .values_that_have_an_order, node) }
+    // What a call gives that may give none is asked for first.
+    if missing_type(&c, ungrouped(&c, left)) != 0 or missing_type(&c, ungrouped(&c, right)) != 0 {
+      return never(&c, .value_that_is_not_none, node)
+    }
     let one = kept(&c, left, optional, false)
     let two = kept(&c, right, optional, false)
     return if c.goes_on() then Records.compared(&c, op, one, two) else Checking.Found()
@@ -871,6 +877,15 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
     if not Optionals.is_one(&c, found.type) { return never(&c, .value_that_may_be_none, node) }
     let there = Optionals.kept(&c, Optionals.opened(&c, found).there)
     return if op == .unequal then there else Numbers.joined(&c, .complement, there, Checking.Found())
+  }
+  if want.several and (stays(&c, left) or stays(&c, right)) {
+    let a = stack(Alike.Side)
+    let b = stack(Alike.Side)
+    a = lying_by(&c, left)
+    b = lying_by(&c, right)
+    if c.goes_on() and is_struct(&c, &a) != is_struct(&c, &b) { return never(&c, .operands_of_one_type, node) }
+    let same = Alike.same(&c, &a, &b, node)
+    return if op == .equal or not c.goes_on() then same else Numbers.joined(&c, .complement, same, Checking.Found())
   }
   // A variant without the name of its enum is one of the type on the other side.
   let is_turned = c.kind(ungrouped(&c, left)) == .Dotted
@@ -932,6 +947,41 @@ positional fn named_once(c: &Checking.Checking, found: Checking.Found) {
   for nth in 0..found.parts.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
 }
 
+// Whether [node] names an array in memory, or a struct that stays there.
+positional fn stays(c: &Checking.Checking, node: u32) -> bool {
+  let row = c.row(Leads.led(&c, Leads.before(&c, ungrouped(&c, node))))
+  return row.is.form == .array or (row.is.form == .record and row.traits & .in_place != .none)
+}
+
+positional fn is_struct(c: &Checking.Checking, side: &Alike.Side) -> bool {
+  let row = c.row(side.seen.of)
+  return row.is.form == .record and row.traits & .in_place != .none and not side.seen.is_array
+}
+
+// What [node] names as one of two that are compared: a view, an array in memory, or a struct there, which stands for a
+// view of one.
+positional fn lying_by(c: &Checking.Checking, node: u32) -> Alike.Side {
+  let from = c.draft.here()
+  let found = located(&c, node)
+  let row = c.row(found.type)
+  var own = Alike.Side()
+  if found.gives == .place and row.is.form == .record and c.goes_on() {
+    own.seen = Places.Seen(
+      at = Places.address(&c, found),
+      length = c.number(.u64, 1, 0),
+      of = found.type,
+      is_sized = true,
+    )
+  } else {
+    own = shown_by(&c, node, found, from)
+  }
+  if found.gives == .place or own.seen.is_sized {
+    let _ = c.draft.constant(.ptr, 0, c.labels.c)
+    own.seen.length.after = c.draft.here()
+  }
+  return own
+}
+
 // The run of the text that the constant [node] is, or 0.
 positional fn text_of(c: &Checking.Checking, node: u32) -> u32 {
   let what = c.meant(node)
@@ -980,7 +1030,21 @@ positional fn maybe_equal(
   let own = Optionals.opened(&c, found)
   let of = own.value
   let from = c.draft.here()
+  // Two that both may be none have no answer that a `==` between them could mean.
+  if may_miss(&c, ungrouped(&c, right)) { return never(&c, .value_that_is_not_none, node) }
+  let outer = c.draft.open()
   let two = expression(&c, right, beside(&c, Checking.Want(exact = true, several = of.gives == .parts), of))
+  let is_asked = c.goes_on() and two.ease == .asked and of.gives != .parts and two.gives != .parts
+  if is_asked {
+    // It is worked out only where there is one to compare it with.
+    let paired = Natives.pair(&c, of, two, true, node)
+    let same = Operators.held(&c, Numbers.compared(&c, .equal, paired.a, paired.b, node))
+    let region = c.draft.shut(outer)
+    if not c.goes_on() { return Checking.Found() }
+    let all = Optionals.kept(&c, Numbers.met(&c, .bits_and, own.there, same, region))
+    return if op == .equal then all else Numbers.joined(&c, .complement, all, Checking.Found())
+  }
+  c.draft.hoist(c.draft.shut(outer))
   if not c.goes_on() { return Checking.Found() }
   if Records.is_view(&c, of.type) and Records.is_view(&c, two.type) and Records.is_eager(&c, two) {
     let a = stack(Alike.Side(seen = seen_in(&c, of, from, node)))
@@ -1166,7 +1230,8 @@ export positional fn choice(
     b = paired.b
   }
   if want.exact and a.kind.is_integer() and b.kind.is_integer() {
-    let kind = Numbers.meeting(&c, a, b, want)
+    // Each way knows more of its number than is known behind both.
+    let kind = Numbers.meeting_in(a, b, known_as(one, a), known_as(two, b), want)
     if kind == .none { return never(&c, .more_than_128_bits, node) }
     let same = Operators.beside(&c, a, b, kind)
     a = same.a
@@ -2142,7 +2207,6 @@ positional fn address(c: &Checking.Checking, first: u32, node: u32) -> Checking.
     let what = c.meaning(c.name(c.word(first, 0)))
     if what.means == .function { return Addresses.of_function(&c, what.at, node) }
     if what.means == .cell { return Raws.cell(&c, what.at) }
-    if what.means == .constant { return never(&c, .addresses_of_tables, node) }
   }
   let from = c.draft.here()
   let found = located(&c, first)
@@ -3395,6 +3459,7 @@ positional fn is_linear(c: &Checking.Checking, value: u32) -> bool {
       return code.step(maker).region != 0
           or step.op == .nothing
           or step.op == .call
+          or step.op == .call_pointer
           or step.op == .load
           or step.op == .constant
     }
@@ -4066,7 +4131,8 @@ positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64, used:
 positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: bool) -> Checking.Found {
   let inner = ungrouped(&c, node)
   let has_sign = c.kind(inner) == .Unary and c.word(inner, 0) == "&"
-  let is_led = has_sign or leads
+  // The room that a call makes is there for whoever is handed it.
+  let is_led = has_sign or leads or (c.kind(inner) == .Invoke and c.built_in(inner).does == .stack)
   let own = if has_sign then c.part(inner, 0) else inner
   let want = c.row(to.type).is
   if c.kind(own) == .List {
@@ -4113,7 +4179,8 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     return never(&c, .view_of_the_type_of_its_place, node)
   }
   if writes and not all.at.writes { return never(&c, .view_that_can_be_written, node) }
-  if want.marks & .sized != .none and c.range(all.length) != Bounds.exactly(want.count) {
+  let long = c.proved(all.length)
+  if want.marks & .sized != .none and not (long.is_one() and long.low == want.count) {
     return never(&c, .view_of_as_many_elements, node)
   }
   var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
@@ -4218,9 +4285,16 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     exact = to.kind.is_integer(),
     is_wide = to.kind.bytes() > 16,
     is_sum = c.fails,
+    several = to.kind == .ptr,
     is_place = true,
   )
   var found = expression(&c, node, want)
+  if c.goes_on() and found.gives == .parts and to.kind == .ptr {
+    if not Hosts.is_one(&c, found.type) { return never(&c, .structs_where_numbers_stand, node) }
+    // The table of the host lies at an address.
+    found = Records.leaf(&c, found, 0)
+    found.type = c.plain(.ptr)
+  }
   if to.kind == .ptr { found = Addresses.bare(&c, found, node) }
   // Numbers differ in nothing but where they lie, which the place asks for.
   let are_plain = c.row(found.type).is.form == .plain and c.row(to.type).is.form == .plain

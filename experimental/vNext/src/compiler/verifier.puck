@@ -1474,11 +1474,11 @@ positional fn note_edge(c: &Check, from: u32, symbol: u32, is_called: bool) {
   c.room.push(&c.edges, edge)
 }
 
-// Says that the calls could not be searched, for want of memory or since they are too many. A cycle that nobody looked
-// for has to stop the module as one that was found does.
+// Says that the calls could not be searched. A cycle that nobody looked for has to stop the module as one that was found
+// does. If they are not too many, there was no memory.
 positional fn tell_unsearched(c: &Check) {
   if c.module.functions.count <= Cycles.most_names and c.edges.count <= Cycles.most_calls {
-    c.room.run_out()
+    c.room.mark_full()
     return
   }
   c.x = Cycles.most_names
@@ -1511,10 +1511,8 @@ positional fn function_at(c: &Check, at: u32) -> Pir.Function { return c.module.
 fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> u32? {
   let edges = c.edges.used()
   let names: &[Cycles.Name] = c.room.zeros(length(cycle))
-  let calls = room([Cycles.Call; length(edges)], &c.room.from) else {
-    c.room.run_out()
-    return none
-  }
+  let calls: &[Cycles.Call] = c.room.zeros(length(edges))
+  if length(calls) != length(edges) or c.room.full { return none }
   for k in 0..length(names) {
     let span = c.module.symbols.get(c.function_at(wrap(u32(k))).name) else Pir.Span()
     names[k] = Cycles.Name(start = span.at, end = wrap(span.at + span.count))
@@ -1536,14 +1534,9 @@ fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
   let edges = c.edges.used()
   let count = c.module.functions.count
   // One more than the function from which the search reached each, and the functions in the order in which it did.
-  let before = room([u32; count], &c.room.from) else {
-    c.room.run_out()
-    return
-  }
-  let waiting = room([u32; u64(count) + 1], &c.room.from) else {
-    c.room.run_out()
-    return
-  }
+  let before: &[u32] = c.room.zeros(count)
+  let waiting: &[u32] = c.room.zeros(u64(count) + 1)
+  if length(waiting) != u64(count) + 1 { return }
   waiting[0] = from
   var known: u64 = 1
   for k in 0..u64(count) + 1 {
@@ -1575,14 +1568,9 @@ fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
 // Holds every cycle of calls to a known depth, and shaders to have none (`spec/pir.md` §3.11).
 positional fn check_cycles(c: &Check) {
   let count = c.module.functions.count
-  let cycle = room([u32; count], &c.room.from) else {
-    c.room.run_out()
-    return
-  }
-  let proved = room([u32; count], &c.room.from) else {
-    c.room.run_out()
-    return
-  }
+  let cycle: &[u32] = c.room.zeros(count)
+  let proved: &[u32] = c.room.zeros(count)
+  if length(cycle) != count or length(proved) != count { return }
   let found = number_cycles(c = &c, cycle = &cycle, counts = (_) { true }) else {
     c.tell_unsearched()
     return

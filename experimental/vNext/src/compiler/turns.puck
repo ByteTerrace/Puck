@@ -278,12 +278,13 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
     if any(for k in 0..written { beside[k] == at }) or own.root == 0 or not is_whole(&c, own) { continue }
     if any(for k in written..count { beside[k] == own.value }) { continue }
     var is_beside = is_asked(&c, &loop_, at) or is_known(&c, own.value)
-    // `var high = length(all)` begins as what `all` has.
+    // `var high = length(all)` begins as what `all` has, and one that begins as the lesser of two lies below both.
     for k in 0..written {
       if is_beside { break }
       let other = c.locals.get(beside[k]) else { break }
-      is_beside = Learned.term(&c.draft, other.value).of == Learned.term(&c.draft, own.value).of
-          and other.value != nowhere
+      let of = Learned.term(&c.draft, own.value).of
+      is_beside = other.value != nowhere
+          and (Learned.term(&c.draft, other.value).of == of or begins_beside(&c, other.value, of))
     }
     if is_beside {
       beside[count] = own.value
@@ -302,6 +303,16 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
     }
   }
   loop_.pairs.count = sat(c.pairs.count - loop_.pairs.at)
+}
+
+// Whether the step that makes [value], with which a variable begins, says that it is at most or at least [of], as
+// `min(length(all), 9)` does.
+positional fn begins_beside(c: &Checking.Checking, value: u32, of: u32) -> bool {
+  for k in 0..u32(4) {
+    let one = Learned.beside(&c.draft, value, k & 1, k > 1) else { continue }
+    if Learned.term(&c.draft, one.of).of == of { return true }
+  }
+  return false
 }
 
 // Whether a condition of the loop names the local [at].

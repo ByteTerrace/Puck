@@ -201,7 +201,11 @@ positional fn nested_crosses(c: &Checking.Checking, type: u32) -> bool depth Che
         and not any(for one in c.members(type) { not crosses(&c, one.type) })
   }
   if row.is.form == .maybe { return crosses(&c, row.is.of) }
-  return row.is.form == .none or row.is.form == .choice or row.is.form == .view or row.is.form == .reference
+  return row.is.form == .none
+      or row.is.form == .special
+      or row.is.form == .choice
+      or row.is.form == .view
+      or row.is.form == .reference
 }
 
 // The whole numbers whose bits a number of [kind] is handed over as.
@@ -400,9 +404,9 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
   // What lies behind such an address is nobody else's business.
   let is_address = row.is.form == .reference and row.is.marks & .one == .none and Structs.is_private(&c, row.is.of)
   if is_address { return type(&c, &f, c.plain(.ptr)) }
-  if row.is.form == .none {
+  if row.is.form == .none or row.is.form == .special {
     made.form = .special
-    made.name = "nothing"
+    made.name = if row.is.form == .none then "nothing" else c.text(row.is.name)
   } else if row.is.form == .plain {
     made.form = if row.is.low == 0 then .number else .ranged
     made.kind = u8(row.is.kind)

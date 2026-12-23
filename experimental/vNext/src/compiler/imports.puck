@@ -224,6 +224,9 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   }
   // A function that gives nothing gives this.
   if it.form == .special and it.name == "nothing" { return Known() }
+  if it.form == .special and it.name == "Host" {
+    return Known(type = c.entered(Types.Type(form = .special, name = c.run("Host"))))
+  }
   for one in forms { if one.form == it.form { return Known(why = one.what) } }
   return Known(why = .types_of_another_kind)
 }
