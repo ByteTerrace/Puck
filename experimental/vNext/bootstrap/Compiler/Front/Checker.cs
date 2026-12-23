@@ -52,9 +52,9 @@ public sealed partial class Checker {
     /// <summary>True for a program, native library importer, or platform implementation; these may use fixed calling conventions and <c>host.sym</c>.</summary>
     bool reachesOs;
 
-    readonly IReadOnlyDictionary<string, bool>? interfaces;
+    readonly IReadOnlyDictionary<string, DeclaredInterface>? interfaces;
 
-    Checker(Syntax syntax, Diagnostics diagnostics, Doors doors, LayoutDescriptor? previous, IReadOnlyDictionary<string, bool>? interfaces, IReadOnlyCollection<string>? broken) {
+    Checker(Syntax syntax, Diagnostics diagnostics, Doors doors, LayoutDescriptor? previous, IReadOnlyDictionary<string, DeclaredInterface>? interfaces, IReadOnlyCollection<string>? broken) {
         this.diagnostics = diagnostics;
         this.doors = doors;
         this.interfaces = interfaces;
@@ -67,8 +67,8 @@ public sealed partial class Checker {
         if (syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } i) {
             var name = syntax.TextOf(i);
             if (interfaces is not null && interfaces.TryGetValue(name, out var p)) {
-                module.Implements = name;
-                platform = p;
+                module.Declared = p;
+                platform = p.Platform;
                 if (platform) {
                     NeedsRaw(i.Span, "implementing a platform interface", "import the interface instead");
                 }
@@ -86,7 +86,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks a module and returns its typed symbol tree.</summary>
     /// <param name="previous">Layout for <c>old</c>. Without it the checker discards the migration after checking what it can.</param>
-    /// <param name="interfaces">Declared interfaces mapped to whether each is a platform interface; null skips implementation checks.</param>
+    /// <param name="interfaces">Declared interfaces by their names; null skips implementation checks.</param>
     /// <param name="broken">Modules in this compilation that failed to check.</param>
     /// <param name="known">Names of every module and interface in the source set.</param>
     /// <param name="below">Built dependency modules available for compile-time constant evaluation.</param>
@@ -96,7 +96,7 @@ public sealed partial class Checker {
     /// <param name="given">Concrete module number inputs supplied by the world; null leaves them symbolic.</param>
     /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
     /// <param name="beyond">Finds the interface of a module that is not imported, for a call through a value of its types.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, Func<string, ModuleInterface?>? beyond = null) {
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, DeclaredInterface>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, Func<string, ModuleInterface?>? beyond = null) {
         var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below, beyond), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
         c.Module();
         if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {

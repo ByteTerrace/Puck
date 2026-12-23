@@ -511,7 +511,9 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     /// <summary>Resolved symbol references inside this module.</summary>
     public IReadOnlyList<Reference> References { get; set; } = [];
     /// <summary>Name of the declared interface implemented by this module, or null.</summary>
-    public string? Implements { get; set; }
+    public string? Implements => Declared?.Name;
+    /// <summary>The declared interface that this module implements, or null.</summary>
+    public DeclaredInterface? Declared { get; set; }
     /// <summary>Declared structs keyed by name, used for <c>Name(p)</c> and <c>size(Name)</c>.</summary>
     public Dictionary<string, Ty.Record> Structs { get; } = new(StringComparer.Ordinal);
     /// <summary>Syntax nodes for declared structs, enums, and flag sets keyed by name.</summary>

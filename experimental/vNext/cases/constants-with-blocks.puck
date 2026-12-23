@@ -1,0 +1,45 @@
+// Constants whose value takes a block that is handed over: one that reads or changes what is around it, one that is
+// handed on, and one that calls another.
+module ConstantsWithBlocks
+
+const diagonal: u64 = around(that = (column, row) { column == row })
+const third: u64 = column_of(at = 2)
+const sum: u64 = summed(to = 5)
+const two: u64 = twice(by = 3)
+const rows: [u64; 4] = [for k in 0..4 { column_of(at = k) }]
+
+positional fn set_of(that: fn(column: u32, row: u32) -> bool) -> u64 {
+  var bits: u64 = 0
+  for i in 0..64 { if that(column = i % 8, row = i / 8) { bits = bits | (1u64 << i) } }
+  return bits
+}
+
+fn around(that: fn(column: u32, row: u32) -> bool) -> u64 {
+  return set_of(that) ^ set_of((column, row) { that(column = row, row = column) and column > 2 })
+}
+
+fn column_of(at: u32) -> u64 { return set_of((column, _) { column == at }) }
+
+fn each(do: fn(n: u32)) { for i in 0..10 { do(n = i) } }
+
+fn summed(to: u32) -> u64 {
+  var all: u64 = 0
+  each(do = (n) { if n < to { wrap(all += n) } })
+  return all
+}
+
+fn both(first: fn(n: u32), second: fn(n: u32) -> u32) { for i in 0..4 { first(n = second(n = i)) } }
+
+// Both blocks change `times`, so each finds what the other left there.
+fn twice(by: u32) -> u64 {
+  var all: u64 = 0
+  var times: u32 = 0
+  both(first = (n) { wrap(all += n) wrap(times += 1) }, second = (n) { wrap(times += 10) wrap(n * by) })
+  return wrap(all * 1000 + times)
+}
+
+example { diagonal == 0x40201 }
+example { third == 0x0404040404040404 }
+example { sum == 10 }
+example { two == 18044 }
+example { rows[1] == 0x0202020202020202 and rows[3] == 0x0808080808080808 }

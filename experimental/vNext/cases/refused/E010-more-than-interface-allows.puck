@@ -1,0 +1,9 @@
+// says E010 no edit
+raw module Door implements Way
+foreign c { fn knock(times: u32) -> u32 }
+export fn opens(at: ptr) -> bool { return u64(at) != 0 }
+export fn waits(at: ptr) -> u32 { return knock(at = at, times = 2) }
+interface Way platform {
+  fn opens(at: ptr) -> bool
+  fn waits(at: ptr) -> u32 pure
+}

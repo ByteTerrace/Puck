@@ -17,16 +17,19 @@ public static unsafe partial class Front {
     /// What the checker written in Puck (<c>src/compiler/checker.puck</c>) says of <paramref name="tree"/>, which has no mistakes: the module as the text of PIR before any
     /// pass with the bytes of its interface. What stopped it first and the byte where that was, and a line for each item that stopped it: then the text has the other functions. <paramref name="shown"/> has the interface of every module that it imports, and
     /// of those that declare a type in these, and <paramref name="lend"/> gives the text of a module with the functions of others that the constants take, and with all that these call.
+    /// <paramref name="interfaces"/> are those that the module can implement.
     /// With <paramref name="tests"/> the text has a function for each `example`, `property` and `workload` too.
     /// </summary>
-    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null) {
+    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null, IEnumerable<DeclaredInterface>? interfaces = null) {
         if (Entered("check") == 0) throw Older("checker.puck");
         var pins = new List<GCHandle>();
         Tree.View Pinned(byte[] bytes) {
             pins.Add(GCHandle.Alloc(bytes, GCHandleType.Pinned));
             return new((void*)pins[^1].AddrOfPinnedObject(), bytes.Length);
         }
-        var others = shown.Select(m => new Shown { Module = Pinned(Encoding.UTF8.GetBytes(m.Module)), Interface = Pinned(m.Encoded) }).ToArray();
+        Shown Seen(string name, ModuleInterface of) => new() { Module = Pinned(Encoding.UTF8.GetBytes(name)), Interface = Pinned(of.Encoded) };
+        // `Conforms.mark` tells a declared interface from a module.
+        Shown[] others = [.. shown.Select(m => Seen(m.Module, m)), .. (interfaces ?? []).Select(i => Seen($"interface {i.Name}", i.Face))];
         var answers = new Answer[1];
         nint all = 0;
         Exception? wrong = null;
@@ -54,7 +57,7 @@ public static unsafe partial class Front {
         } finally {
             Close(all);
         }
-        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), tests, said);
+        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), tests, said, interfaces);
         return answer;
     }
 }

@@ -114,6 +114,8 @@ export positional fn enter(c: &Checking.Checking, w: &Work, lent: [u8]) {
     let empty = stack(Pir.Module)
     c.module = empty
     if not PirText.read(source = text, to = &c.module, told = &told, from = &c.kept.arena.source) { c.no_room() }
+    c.done_fillers = c.module.fillers.count
+    c.done_distances = c.module.distances.count
     again(&c)
     w.flows = c.flows.count
     w.seen = c.origins.count

@@ -14,6 +14,8 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     /// <summary>Gets non-blocking informational diagnostics (such as completed migrations or misplaced doc comments).</summary>
     public required IReadOnlyList<Diagnostic> Remarks { get; init; }
     public IReadOnlyList<Diagnostic> Said => [.. All, .. Remarks];
+    /// <summary>Gets the declared interfaces, which modules can implement.</summary>
+    public required IReadOnlyDictionary<string, DeclaredInterface> Interfaces { get; init; }
 
     /// <summary>Gets all encoded module and world artifacts keyed by content digest.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
@@ -352,7 +354,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
         static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
         var said = Diagnostic.Once(Placed(errors).Concat(Placed(words))).ToLookup(d => errors.All.Contains(d with { Also = [] }));
-        return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false].Where(d => !d.Remark)], Remarks = [.. said[false].Where(d => d.Remark), .. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
+        return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Interfaces = declared, Words = [.. said[false].Where(d => !d.Remark)], Remarks = [.. said[false].Where(d => d.Remark), .. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
     }
 
     /// <summary>The kind of the products in the build cache that have no code.</summary>
@@ -434,7 +436,6 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Follow transitive dependencies because images and shaders can include imported bodies.
         var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name).Append(Checker.ViewsIn).Append(Hashing.In), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
         if (below.ContainsKey(Checker.PlacesIn) && faces.GetValueOrDefault(Checker.PlacesIn) is { } places) imports.TryAdd(Checker.PlacesIn, places);
-        var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrate = syntax.Child(SyntaxKind.Migrate);
         var text = Builder.Source(syntax, name);
         var (previous, two, done) = migrate is { } own ? Previous(name, worlds, Builder.Tokens(own)) : default;
@@ -510,7 +511,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
         // Checks this module, taking what the session kept of its functions.
         ModuleSymbol Checked(string stage, Diagnostics to, IReadOnlyDictionary<(Digest, string), System.Numerics.BigInteger[][]>? answers, bool examples = false, Seq<Seq<UInt128>>? given = null) {
-            ModuleSymbol With(Diagnostics to, Pieces? pieces) => Checker.Check(syntax, to, imports, previous, platforms, failed, names, examples, settled, below, answers, given, pieces, Face);
+            ModuleSymbol With(Diagnostics to, Pieces? pieces) => Checker.Check(syntax, to, imports, previous, declared, failed, names, examples, settled, below, answers, given, pieces, Face);
             var before = to.All.Count;
             var made = stages.Run(stage, () => With(to, FunctionPieces));
             Rechecks?.Invoke(made, [.. to.All.Skip(before)], () => {
@@ -586,7 +587,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         ModuleProduct Marked(ModuleProduct p, Seq<Seq<UInt128>>? given = null) => !X64.Emitter.Keeps.Value ? p : p with {
             LatePir = Builder.Once(() => {
                 if (shelf!.Take("marks", Records.MarksOf(p)) is { } marks && Records.Marked(p.Pir!, marks) is { } marked) return marked;
-                ModuleSymbol Afresh(Diagnostics to, Seq<Seq<UInt128>>? numbers) => Checker.Check(syntax, to, imports, previous, platforms, failed, names, false, settled, below, p.Answers, numbers, null, Face);
+                ModuleSymbol Afresh(Diagnostics to, Seq<Seq<UInt128>>? numbers) => Checker.Check(syntax, to, imports, previous, declared, failed, names, false, settled, below, p.Answers, numbers, null, Face);
                 var symbol = Afresh(new Diagnostics(), null);
                 if (symbol.Numbers.Count > 0) {
                     var refused = new Diagnostics();
