@@ -36,7 +36,9 @@ public readonly record struct Compared(Past Left, Past Right, bool Wide) {
 /// </summary>
 public sealed class Known {
     const int Rsp = (int)Gpr.Rsp;
-    const long Stack = 1 + Rsp, Words = 1L << 40;
+    const long Words = 1L << 40;
+    /// <summary>The ID of what rsp is when a function begins.</summary>
+    public const long Stack = 1 + Rsp;
     readonly Past[] registers;
     ImmutableDictionary<long, Past> words;
     /// <summary>The most that an unknown value can be, as the comparisons on the way here have it, by its ID.</summary>

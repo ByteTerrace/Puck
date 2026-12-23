@@ -61,8 +61,8 @@ public sealed class Pipeline {
 
     /// <summary>Makes this pipeline, of the same core, a copy of <paramref name="o"/>.</summary>
     void Fill(Pipeline o) {
-        (Slot, Known, fooled, taken, judged, Past, now, retired, started, filled, order, writes, stores, owed, top, copied) =
-            (o.Slot, o.Known.Copy(), o.fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.filled, o.order, o.writes, o.stores, o.owed, o.top, true);
+        (Slot, Known, fooled, taken, judged, Past, now, retired, given, started, filled, order, writes, stores, owed, top, copied) =
+            (o.Slot, o.Known.Copy(), o.fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.given, o.started, o.filled, o.order, o.writes, o.stores, o.owed, o.top, true);
         o.ready.CopyTo(ready);
         o.ended.CopyTo(ended);
         o.wrote.CopyTo(wrote);
@@ -162,6 +162,30 @@ public sealed class Pipeline {
         Past = Saturated(Past, cycles);
         Next(retired, 0);
         Array.Fill(ready, retired);
+    }
+
+    /// <summary>The cycles at which the arguments on the stack of a call that follows another (<see cref="Follow"/>) are there; empty for any other call.</summary>
+    long[] given = [];
+
+    /// <summary>
+    /// Begins a call of <paramref name="arguments"/> words that wait for the answer in rax of the call that has just returned. Nothing drains: its instructions are
+    /// dispatched behind those before it, and what needs no argument runs ahead.
+    /// </summary>
+    /// <remarks>A clock's loop loads every argument from a place that the answer names, and takes away the time of a loop that loads one. So the first
+    /// is there with the answer, and the others as soon as the core's load units give them.</remarks>
+    public void Follow(int arguments) {
+        var (stack, answer) = (ready[4], ready[0]);
+        Array.Fill(ready, answer);
+        ready[4] = stack;
+        ReadOnlySpan<int> registers = [7, 6, 2, 1, 8, 9];  // rdi, rsi, rdx, rcx, r8, r9: Convention.Puck
+        given = new long[Math.Max(0, arguments - registers.Length)];
+        for (var k = 0; k < arguments; k++) {
+            var at = Free(Core.Loads, answer, 1);
+            if (k < registers.Length) ready[registers[k]] = at;
+            else given[k - registers.Length] = at;
+        }
+        // What the calls before stored has names that this one gives to other places.
+        (Known, stores) = (new(), 0);
     }
 
     /// <summary>Reserves the earliest cycle &gt;= <paramref name="from"/> with a unit in <paramref name="places"/> free for <paramref name="holds"/> cycles.</summary>
@@ -380,6 +404,10 @@ public sealed class Pipeline {
         var (load, forward) = (Core.Load, Core.Forward);
         // Zen 4 loads 64 bytes in two steps, one each cycle and a cycle later than 32 (design/zen4/evex): of its three load units two take vectors.
         var full = p.Size == 64;
+        // The arguments that no register took lie above the return address. The clock's loop has loaded them (Follow).
+        if (p.Where.Of == Known.Stack && p.Where.At >= 8 && p.Where.At / 8 <= given.Length) {
+            return Math.Max(from, given[p.Where.At / 8 - 1]);
+        }
         var at = Free(Core.Loads, from, full ? 3 : 1) + (vector ? load.Vector : slower ? load.Scaled : load.Plain) + (full ? 1 : 0);
         for (var k = stores - 1; k >= Math.Max(0, stores - kept.Length); k--) {
             var (s, there) = kept[k % kept.Length];

@@ -1,0 +1,5 @@
+module Palette
+struct Color { channels: [float32; 4] slot: u32 }
+fn make() {
+  let ink = stack(Color()) // says T021 placeholder "slot"
+}

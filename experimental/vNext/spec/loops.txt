@@ -40,31 +40,31 @@
     ; add rcx,r15; mov [rdi+0],r12; add rdx,r15; add r9,r15; add r10,r15; mov [rdi+8],r12; add r11,r15; add r14,r15; add rsi,r15; mov [rdi+16],r12; add r8,r15; add rcx,r15; mov [rdi+24],r12; add rdx,r15; add r9,r15; add r10,r15; mov [rdi+32],r12; add r11,r15; add r14,r15; mov [rdi+0],r12; add rsi,r15; add r8,r15; add rcx,r15; mov [rdi+8],r12; add rdx,r15; add r9,r15; add r10,r15; mov [rdi+16],r12; add r11,r15
 
 ## pclmulqdq holds its unit for 2 cycles, and 2 of them add 2 cycles to 16 adds, as if nothing else were dispatched with one.
-2.10 3.00 2.12 2.00 1 pclmul
+2.10 2.00 2.12 2.00 1 pclmul
     c4e37944c800488d7f2883eb0175f1
     ; vpclmulqdq xmm1,xmm0,xmm0,0
-4.10 6.00 4.11 4.00 2 pclmul
+4.10 4.00 4.11 4.00 2 pclmul
     c4e37944c800c4e37944d000488d7f2883eb0175eb
     ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0
-8.08 12.00 8.12 8.00 4 pclmul
+8.08 8.00 8.12 8.00 4 pclmul
     c4e37944c800c4e37944d000c4e37944d800c4e37944e000488d7f2883eb0175df
     ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0; vpclmulqdq xmm3,xmm0,xmm0,0; vpclmulqdq xmm4,xmm0,xmm0,0
-16.08 24.00 16.12 16.00 8 pclmul
+16.08 16.00 16.12 16.00 8 pclmul
     c4e37944c800c4e37944d000c4e37944d800c4e37944e000c4e37944e800c4e37944f000c4e37944c800c4e37944d000488d7f2883eb0175c7
     ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0; vpclmulqdq xmm3,xmm0,xmm0,0; vpclmulqdq xmm4,xmm0,xmm0,0; vpclmulqdq xmm5,xmm0,xmm0,0; vpclmulqdq xmm6,xmm0,xmm0,0; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0
-7.10 6.00 7.13 6.00 2 pclmul, 16 add
+7.10 5.00 7.13 6.00 2 pclmul, 16 add
     c4e37944c800c4e37944d0004c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f8488d7f2883eb0175bb
     ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15
-8.09 12.00 8.75 8.00 4 pclmul, 16 nop
+8.09 8.00 8.75 8.00 4 pclmul, 16 nop
     c4e37944c800c4e37944d000c4e37944d800c4e37944e00090909090909090909090909090909090488d7f2883eb0175cf
     ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0; vpclmulqdq xmm3,xmm0,xmm0,0; vpclmulqdq xmm4,xmm0,xmm0,0; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop
 11.06 11.00 10.00 10.00 2 pclmul and movq in a chain
     66480f6ec1660f3a44c00066480f7ec1488d7f2883eb0175e7
     ; movq xmm0,rcx; pclmulqdq xmm0,xmm0,0; movq rcx,xmm0
-5.10 6.00 5.61 5.00 encode2
+5.10 4.00 5.61 5.00 encode2
     4c89e64c89ea81f60000008066480f6ec6660f3a44c00066480f7ec181f20000008066480f6ec2660f3a44c00066480f7ec248c1e2024809d1488d7f2883eb0175be
     ; mov rsi,r12; mov rdx,r13; xor esi,0x80000000; movq xmm0,rsi; pclmulqdq xmm0,xmm0,0; movq rcx,xmm0; xor edx,0x80000000; movq xmm0,rdx; pclmulqdq xmm0,xmm0,0; movq rdx,xmm0; shl rdx,2; or rcx,rdx
-5.09 6.00 6.17 6.00 encode2 and a store
+5.09 4.00 6.17 6.00 encode2 and a store
     4c89e64c89ea81f60000008066480f6ec6660f3a44c00066480f7ec181f20000008066480f6ec2660f3a44c00066480f7ec248c1e2024809d148890f488d7f2883eb0175bb
     ; mov rsi,r12; mov rdx,r13; xor esi,0x80000000; movq xmm0,rsi; pclmulqdq xmm0,xmm0,0; movq rcx,xmm0; xor edx,0x80000000; movq xmm0,rdx; pclmulqdq xmm0,xmm0,0; movq rdx,xmm0; shl rdx,2; or rcx,rdx; mov [rdi],rcx
 12.09 12.00 11.55 11.00 2 pclmul, each in a chain of its own
@@ -315,7 +315,7 @@
 6.27 5.16 7.33 6.73 moving, with cmovs in the clamp
     488b37480377104c8b47084c0347184989f149f7d94885f64c0f49ce4981f9000001007e0b4c8b4f1049f7d94c894f104d89c149f7d94d85c04d0f49c84981f9000001007e0b4c8b4f1049f7d94c894f104881fe0000ffff49c7c10000ffff490f48f14981f80000ffff4d0f48c14881fe0000010041b900000100490f48f14981f8000001004d0f48c14889374c894708488d7f2883eb010f8562ffffff
     ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; mov r9,rsi; neg r9; test rsi,rsi; cmovns r9,rsi; cmp r9,0x10000; jle 1f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 1:; mov r9,r8; neg r9; test r8,r8; cmovns r9,r8; cmp r9,0x10000; jle 2f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 2:; cmp rsi,-0x10000; mov r9,-0x10000; cmovs rsi,r9; cmp r8,-0x10000; cmovs r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovs rsi,r9; cmp r8,0x10000; cmovs r8,r9; mov [rdi],rsi; mov [rdi+8],r8
-6.09 6.00 7.12 7.00 making the keys
+6.09 5.00 7.12 7.00 making the keys
     4c8b074981c00000010049c1f80b4c8b4f084981c10000010049c1f90b4181f00000008066490f6ec0660f3a44c00066490f7ec04181f10000008066490f6ec1660f3a44c00066490f7ec149c1e1024d09c84c89471044897718488d7f2883eb01759d
     ; mov r8,[rdi]; add r8,0x10000; sar r8,11; mov r9,[rdi+8]; add r9,0x10000; sar r9,11; xor r8d,0x80000000; movq xmm0,r8; pclmulqdq xmm0,xmm0,0; movq r8,xmm0; xor r9d,0x80000000; movq xmm0,r9; pclmulqdq xmm0,xmm0,0; movq r9,xmm0; shl r9,2; or r8,r9; mov [rdi+0x10],r8; mov [rdi+0x18],r14d
 5.13 3.34 5.37 3.84 keys without the products

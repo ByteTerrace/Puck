@@ -1,0 +1,6 @@
+module Palette
+struct Color { channels: [float32; 4] }
+state {
+  // says E001 placeholder
+  ink: Color
+}

@@ -148,10 +148,21 @@ public sealed class Cost(MachineCode code, Core core) {
     /// estimated <c>Rotations.rotate_vector</c> at 78 cycles from one slot and 84 from another. Averages full runs across all dispatch slots in parallel, adds
     /// <see cref="Wrong"/>% of any extra cycles with all guesses wrong, and truncates the share, clock ratio, and mean.
     /// </remarks>
-    public ulong Time(string function, bool longest) {
+    public ulong Time(string function, bool longest) => Mean(slot => Once(function, longest, slot, null));
+
+    /// <summary>
+    /// The usual picoseconds from the answer of one call to that of the next, as <see cref="Time"/> takes them, where each call waits for the answer of the one before:
+    /// how a clock times a function in a loop. A call alone waits until its last instruction is dispatched; here the core has dispatched the next call before the answer is there.
+    /// </summary>
+    /// <param name="arguments">The words that the function takes. Each waits for the answer, and what takes none of them does not.</param>
+    public ulong Chained(string function, int arguments) => Mean(slot => Once(function, false, slot, arguments)) is not ulong.MaxValue and var all ? all / Followed : ulong.MaxValue;
+    /// <summary>The calls that fill the core before those that are timed, and those that are.</summary>
+    const int Before = 8, Followed = 24;
+
+    ulong Mean(Func<int, ulong> once) {
         Resolve();
         var each = new ulong[Core.Dispatch];
-        Parallel.For(0, each.Length, slot => each[slot] = Once(function, longest, slot));
+        Parallel.For(0, each.Length, slot => each[slot] = once(slot));
         return each.Contains(ulong.MaxValue) ? ulong.MaxValue : (ulong)(each.Aggregate(UInt128.Zero, (sum, x) => sum + x) / (uint)each.Length);
     }
 
@@ -172,11 +183,12 @@ public sealed class Cost(MachineCode code, Core core) {
         return Core.Picoseconds(took) is not ulong.MaxValue and var time ? time : null;
     }
 
-    /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group.</summary>
-    ulong Once(string function, bool longest, int slot) {
+    /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group, or of the <see cref="Followed"/> calls of a chain (<see cref="Chained"/>).</summary>
+    ulong Once(string function, bool longest, int slot, int? chained) {
+        ulong Took(bool fooled, Flip? flipped, HashSet<int>? met) => chained is { } arguments ? Chain(function, arguments, fooled, slot, flipped, met) : Run(function, longest, fooled, slot, flipped, met: met).At.Cycles;
         // A way of the code costs what it takes with every guess right, and the core's share of what more it takes with every guess wrong.
         ulong Guessed(Flip? flipped, HashSet<int>? met) {
-            var (right, wrong) = (Run(function, longest, false, slot, flipped, met: met).At.Cycles, Run(function, longest, true, slot, flipped).At.Cycles);
+            var (right, wrong) = (Took(false, flipped, met), Took(true, flipped, null));
             return wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
         }
         if (longest) return Core.Picoseconds(Guessed(null, null));
@@ -210,6 +222,18 @@ public sealed class Cost(MachineCode code, Core core) {
 
     Way Run(string function, bool longest, bool fooled, int slot, Flip? flipped = null, bool logs = false, HashSet<int>? met = null) =>
         Whole(Function(function).Offset, new(new(Core, slot) { Fooled = fooled }, null, longest, flipped, logs, met), null);
+
+    /// <summary>The cycles of <see cref="Followed"/> calls, all of which go the same way, after the first <see cref="Before"/>.</summary>
+    ulong Chain(string function, int arguments, bool fooled, int slot, Flip? flipped, HashSet<int>? met) {
+        var way = Run(function, false, fooled, slot, flipped, met: met);
+        var begun = 0UL;
+        for (var k = 1; k < Before + Followed; k++) {
+            if (k == Before) begun = way.At.Cycles;
+            way.At.Follow(arguments);
+            way = Whole(Function(function).Offset, way, null);
+        }
+        return way.At.Cycles == ulong.MaxValue ? ulong.MaxValue : way.At.Cycles - begun;
+    }
 
     /// <summary>The cost of an import, resolved once by <see cref="Others"/>.</summary>
     Cost? Resolved(External e) => resolved.TryGetValue(e.Name, out var other) ? other : resolved.GetOrAdd(e.Name, _ => Others(e));

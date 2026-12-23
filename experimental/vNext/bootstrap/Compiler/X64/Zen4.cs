@@ -189,7 +189,8 @@ public static class Zen4 {
         // Measured here (design/zen4/evex): vpternlogd and vpternlogq take a cycle through each input, four each cycle, and two of 64 bytes.
         (3, 0x25) => new(1, Float, Both | Uses.FirstIn | Uses.Vectors, i.Size == 64 ? 2 : 1),
         (3, 0x4C) => new(1, F01, Packs),  // vpblendvb also reads the mask that its immediate names, which no row can say.
-        (3, 0x44) => new(4, F01, Packs, 6, 4),
+        // Measured on the Steam Machine: pclmulqdq and vpclmulqdq 4 cycles in a chain, one each 2 cycles side by side.
+        (3, 0x44) => new(4, F01, Packs, 4, 4),
         // uops.info: rorx on ALU1 or ALU2.
         (3, 0xF0) => new(1, One | Two, Into),
         _ => throw new InvalidOperationException($"Missing Zen 4 timing entry for opcode {i.Map}/0x{i.Opcode:x2}; add a case to {nameof(Zen4)}.{nameof(Rows)}."),
