@@ -26,7 +26,7 @@
 ///     ring.drop_first(went)
 ///
 /// Either may be under way while the other end of the ring goes on: what leaves does not move the free places, and what
-/// comes does not move the elements.
+/// comes does not move the elements. Only [Growable.push_ring] does, where it takes more memory.
 ///
 /// A ring belongs to one thread, or to those that share a lock. It holds a view, so no world has one: in a state a
 /// queue of the module Queues waits in line.
@@ -49,8 +49,8 @@ import Views
 /// What does not fit stays behind, so `more` has to be at least as long as [count].
 export struct Ring {
   /// The memory of the ring, as long as its capacity. Read the elements through [used], as they begin anywhere and
-  /// others lie between them. For [Growable] the memory must be empty or come from the source that the ring grows from,
-  /// so never a `stack` array.
+  /// others lie between them. For [Growable] in a heap the memory must be empty or come from that heap, so never a
+  /// `stack` array. An arena goes on from any memory.
   memory: &[T]
   /// The place of the oldest element, or of the next one to come if there is none. A ring may begin anywhere. The
   /// functions here keep [head] before the end of [memory], and 0 where that is empty. Given the end itself, they take
@@ -100,6 +100,9 @@ export fn used(of: &Ring(T)) -> Parts(T) where T in any {
 /// Returns the free places in the order in which they are filled. What is written there belongs to the ring after a
 /// call of [extend]. They stay the next to be filled, whatever leaves meanwhile, until something else is put in or
 /// [clear] is called.
+///
+/// A full ring has none. To read a file into no places gives 0 bytes, which looks like the end of the file, so look
+/// before.
 ///
 /// To have them in one part, and so all of the memory, let an empty ring begin at the start again before:
 ///
