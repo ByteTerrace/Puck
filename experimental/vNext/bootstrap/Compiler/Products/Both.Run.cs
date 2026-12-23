@@ -149,14 +149,14 @@ static partial class Both {
             Parallel.ForEach(with.SelectMany(w => w.Blocks.Select(b => (w, b))), x => {
                 var code = x.w.Linked(x.b.Name);
                 var block = Trials.Block(code, x.b.Name, [.. x.b.Parameters]);
-                var runner = new Trials.Runner(code, block.Name, block.Takes, _ => true, (f, _) => called.TryAdd(code.Functions.First(g => g.Name == f).Name.Contains('.') ? f : $"{x.w.Face.Name}.{f}", true)) { Most = MostSteps };
+                var runner = new Trials.Runner(code, block.Name, block.Takes, _ => true, (f, _) => called.TryAdd(code.Functions.First(g => g.Name == f).Name.Contains('.') ? f : $"{x.w.Pir.Name}.{f}", true)) { Most = MostSteps };
                 for (var n = 0; n < Math.Min(MostDrawn, block.Drawn) && runner.Spent < MostSteps; n++) runner.Fails(block.Input(n));
             });
 
             var judged = new ConcurrentBag<(string Function, bool Test, Judged How, string Said)>();
             Parallel.ForEach(plain.Zip(with).SelectMany(m => Others(m.First, m.Second).Select(f => (m.First, m.Second, f))), new() { MaxDegreeOfParallelism = Together }, x => {
                 var (one, two, f) = x;
-                var name = $"{one.Face.Name}.{f}";
+                var name = $"{one.Pir.Name}.{f}";
                 var symbol = one.Signature(f);
                 var (how, said) = Judge(one, two, f, symbol, called.Keys);
                 judged.Add((name, IsTest(f), how, said));
@@ -223,7 +223,7 @@ static partial class Both {
             var (reads, more) = (Reads(one, f), Reads(two, f));
             return (Judged.Inputs, $"{drawn} drawn, {asks.Count} of tests{(one.Face.Raw && more > reads ? $"; reads memory in {more} places, and in C# in {reads}" : "")}");
         }
-        var name = $"{one.Face.Name}.{f}";
+        var name = $"{one.Pir.Name}.{f}";
         return called.Any(c => Whole(c) == name || isOpen && c.StartsWith($"{name}'", StringComparison.Ordinal)) ? (Judged.Tests, "") : (Judged.Unreached, "");
     }
 
