@@ -48,7 +48,7 @@ public sealed partial class Lowering {
         if (Both.Mixes && others is not null) {
             // What the default module lacks is told by `both` itself. Nobody else sees what one with a world's numbers does.
             Action<string, string>? stays = given is null ? null : (f, why) => Both.Unmixed[$"{made.Name}.{f}"] = why;
-            made = Both.Mixed(module.Syntax.Tree, module.Declared, module.Functions.Any(f => f.Test is not null), made, others, stays, stays, stays, given);
+            made = Both.Mixed(module.Syntax.Tree, module.Declared, module.Functions.Any(f => f.Test is not null), made, others, stays, stays, stays, given, module.Previous);
         }
         return Passed(made, stages);
     }

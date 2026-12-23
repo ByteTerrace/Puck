@@ -5,14 +5,14 @@
 On a branch from before the enum: commit, `git merge origin/next`, and with the conflicts still there run it with
 --add. It merges each file with conflicts again from its three sides, all with variants, so that only conflicts about
 other things are left, which it names. Then `git add` and commit. A text without a variant gets one and a row in
-src/compiler/reasons.puck, and a conflict in that file needs no hands either: it gets the rows of both sides.
+src/compiler/checker/reasons.puck, and a conflict in that file needs no hands either: it gets the rows of both sides.
 
 Without --add it changes only the texts that it knows, names the others, and exits with 1. If the branch does not have
 reasons.puck yet, it reads that file from origin/next or origin/tables. It can be run again at any time.
 """
 import argparse, os, re, subprocess, sys, tempfile
 
-FILE = 'src/compiler/reasons.puck'
+FILE = 'src/compiler/checker/reasons.puck'
 # What said the same as another reason, and which one stands for both.
 JOINED = {
     'not proved: a divisor that is not 0': 'not proved: a divisor other than zero',
@@ -221,13 +221,13 @@ def merged(tree, file, turned):
         got = subprocess.run(['git', '-C', tree, *args], capture_output=True)
         return got.stdout.decode('utf-8') if got.returncode == 0 else None
 
-    name = f'experimental/vNext/src/compiler/{file}'
+    name = f'experimental/vNext/src/compiler/checker/{file}'
     # Two branches that merged each other have several bases, and git's own one of them can have conflicts itself.
     bases = [f'{one}:{name}' for one in (git('merge-base', '--all', 'HEAD', 'MERGE_HEAD') or '').split()]
     sides = [git('show', one) for one in (f':2:{name}', f':3:{name}', *bases)]
     if len(sides) < 3 or None in sides:
         # Without a base, only what both sides now say in the same words is no conflict.
-        path = os.path.join(tree, 'src', 'compiler', file)
+        path = os.path.join(tree, 'src', 'compiler', 'checker', file)
         text = turned.turn(file, read(path))
         text = re.sub(r'^<<<<<<< [^\n]*\n(.*?)^=======\n\1>>>>>>> [^\n]*\n', r'\1', text, flags=re.S | re.M)
         write(path, text)
@@ -242,7 +242,7 @@ def merged(tree, file, turned):
             got = subprocess.run(['git', 'merge-file', '-p', '-L', 'ours', '-L', 'base', '-L', 'theirs', paths[0], base, paths[1]], capture_output=True)
             if best is None or got.returncode < best.returncode:
                 best = got
-    write(os.path.join(tree, 'src', 'compiler', file), best.stdout.decode('utf-8'))
+    write(os.path.join(tree, 'src', 'compiler', 'checker', file), best.stdout.decode('utf-8'))
     return best.returncode != 0
 
 
@@ -257,7 +257,7 @@ def main():
     if args.add and not is_here:
         raise SystemExit(f'reasons.py: --add needs {FILE}, so merge next first')
     turned, files, left = Turned(reasons, args.add), 0, []
-    folder = os.path.join(tree, 'src', 'compiler')
+    folder = os.path.join(tree, 'src', 'compiler', 'checker')
     for file in sorted(os.listdir(folder)):
         path = os.path.join(folder, file)
         if not file.endswith('.puck') or file == 'reasons.puck':
@@ -273,16 +273,16 @@ def main():
             files += 1
             write(path, new)
     if is_here:
-        reasons.drop('\n'.join(read(os.path.join(folder, x)) for x in os.listdir(folder) if x.endswith('.puck') and x != 'reasons.puck'))
+        reasons.drop('\n'.join(read(os.path.join(at, x)) for at, _, names in os.walk(os.path.dirname(folder)) for x in names if x.endswith('.puck') and x != 'reasons.puck'))
         made = reasons.made()
         if made != reasons.text:
             write(os.path.join(tree, FILE), made)
     unknown = sorted(set(turned.unknown))
     print(f'{turned.count} texts turned, {files} files written, {len(unknown)} texts without a variant')
     for file, line, words in unknown:
-        print(f'  src/compiler/{file}:{line}: "{words}"  (--add makes `.{variant(words)}`)')
+        print(f'  src/compiler/checker/{file}:{line}: "{words}"  (--add makes `.{variant(words)}`)')
     for file in left:
-        print(f'  src/compiler/{file}: has conflicts that are not about reasons')
+        print(f'  src/compiler/checker/{file}: has conflicts that are not about reasons')
     if files and not left:
         shaped(tree, os.path.join('src', 'compiler'))
     return 1 if unknown or left else 0

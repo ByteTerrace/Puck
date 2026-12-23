@@ -1,0 +1,16 @@
+/// Populations that private functions take: whole, by the way to one in a struct, and to change them.
+module HandedHerds
+struct Unit { hp: u32 in 0..=9 = 0 }
+struct Camp { army: [Unit; ..=9] gold: u32 = 0 }
+state { units: [Unit; ..=70] camp: Camp camps: [Camp; 2] n: u32 = 0 }
+fn wake(of: &units, by: u32 in 0..=9) { for (id, u) in &of { u.hp = by } }
+fn many(of: units) -> u32 { return of.count }
+fn drill(of: &Camp.army) { for (id, u) in &of { u.hp = 1 } }
+fn first(of: Camp.army, id: Camp.army.Id) -> u32 { if let u = of[id] { return u.hp } return 0 }
+fn both(a: &units, b: &Camp.army) { wake(of = &a, by = 2) drill(of = &b) }
+tick {
+  both(a = &units, b = &camp.army)
+  drill(of = &camps[1].army)
+  n = many(of = units)
+  if let id = camp.army.add(Unit()) { n = first(of = camp.army, id = id) }
+}

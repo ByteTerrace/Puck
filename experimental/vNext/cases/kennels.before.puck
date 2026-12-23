@@ -1,0 +1,31 @@
+/// The state that `kennels.puck` takes over.
+module Kennels
+
+export enum Mood: u8 { calm = 0 wild = 1 }
+export struct Dog { barks: u16 = 0 mood: Mood = .calm age: u8 = 3 }
+struct Yard { grass: u32 = 7 size: u32x2 = (2, 3) }
+
+state {
+  litres: u32 = 0
+  day: u32 = 1
+  level: fixed64 = 0.5
+  is_open: bool = false
+  bowls: [u16; 6]
+  yard: Yard
+  pack: [Dog; ..=8]
+  strays: [Dog; ..=4]
+  best: pack.Id
+}
+
+tick {
+  sat(litres += 3)
+  sat(day += 1)
+  bowls[day % 6] = 9
+  if day < 6 { pack.add(Dog(barks = 5, mood = .wild)) }
+}
+
+world Bay {
+  rate 60
+  Kennels()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

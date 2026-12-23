@@ -195,7 +195,7 @@ cover a partial sum starting at the last saturation. An integer gaining at most
 one per step keeps its bound relative to the counter, including for a final slice.
 
 **Polynomials.** For repeated fixed-point names the checker intersects
-intervals with Bernstein bounds. The [limits](../src/compiler/formulas.puck) are 16 names, degree 15 per
+intervals with Bernstein bounds. The [limits](../src/compiler/checker/formulas.puck) are 16 names, degree 15 per
 name and 1,024 coefficients (multiply each name's degree plus one). Sums, differences, negations,
 products and constant divisions expand. Other subexpressions become
 variables, shared for identical pure parts without branches or calls.
@@ -594,7 +594,7 @@ const largest: u32 = {
   can differ in length across rows.
 - Constants can call local simulation functions and imports with
   [traveling bodies](plan.md#1-products-and-their-keys), passing tables as
-  views or blocks. The [limit](../src/compiler/workings.puck) is 4,194,304 steps per call.
+  views or blocks. The [limit](../src/compiler/checker/workings.puck) is 4,194,304 steps per call.
 
 Shader functions run lane-wise: `sqrt` (0 below 0), `fract`, `smoothstep(from, to, x)`, `pow(x, y)` (`x >= 0`), `exp`, `sin_turns`, `cos_turns`, `angle_turns` (device rounding, angles in turns), and saturating `floor`/`round` returning `i32`/`u32`.
 A floating-point overload immediately follows its fixed-point function with identical names and `float32` replacing fixed-point types.

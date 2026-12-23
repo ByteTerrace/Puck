@@ -1,0 +1,242 @@
+// What a `migrate` cannot do, whatever the state before was. Nobody knows here what `old` holds, so what comes from it
+// is right, and the rest is told all the same.
+module Calls
+state { n: u32 = 0 }
+fn f(own: &State) { own.n = 1 }
+// says N001 placeholder
+migrate { f(own = &state) }
+
+module Draw
+random sea
+state { n: u32 = 0 }
+// says N008 placeholder
+migrate { n = sea.below(3) }
+
+module InLoop
+struct Dog { barks: u32 = 0 }
+state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
+// says A002 placeholder
+migrate { for i in 0..3 { n = i } }
+
+module Input
+input keys: u32
+state { n: u32 = 0 }
+// says N009 placeholder
+migrate { n = keys }
+
+module LocalBad
+struct Dog { barks: u32 = 0 }
+state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
+// says T001 placeholder
+migrate { let x: u32 = old.n let y: bool = 5 n = x }
+
+module OldAlone
+struct Dog { barks: u32 = 0 }
+state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
+// says N007 placeholder
+migrate { n = old }
+
+module OldOut
+struct Dog { barks: u32 = 0 }
+state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
+// says N007 placeholder
+fn f() -> u32 { return old.n }
+
+module Overs
+state { n: u32 = 0 }
+// says A002 placeholder
+migrate { n = old.a + old.b let k = old.a n = sat(k * 2) }
+
+module Part
+struct V { a: u32 = 0 b: u32 = 0 }
+state { v: V }
+// says A002 placeholder
+migrate { v.a = 3 }
+
+module Plus
+state { n: u32 = 0 }
+// says N009 placeholder
+migrate { n += 3 }
+
+module Reads
+struct Dog { barks: u32 = 0 }
+state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
+// says N009 placeholder
+migrate { n = height_of(n = n) }
+fn height_of(n: u32) -> u32 { return n }
+
+module ReadsArr
+struct Dog { barks: u32 = 0 }
+state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
+// says N009 placeholder
+migrate { n = list[0] }
+
+module Ret
+state { n: u32 = 0 }
+// says T022 placeholder
+migrate { return 5 }
+
+module Starts
+state { n: u32 = 0 }
+script go() { wait 3 n = 1 }
+// says N009 placeholder
+migrate { go() }
+
+module Twice
+struct Dog { barks: u32 = 0 }
+state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
+// says A002 placeholder
+migrate { n = 1 n = 2 }
+
+module Unknown
+struct Dog { barks: u32 = 0 }
+state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
+// says N001 placeholder
+migrate { m = 3 }
+
+module Where
+state { vault: u32 = 9 purse: u32 = 0 } where vault + purse == 9
+// says R021 placeholder
+migrate { vault = 5 purse = 5 }
+
+module WhereRet
+state { vault: u32 = 9 purse: u32 = 0 } where vault + purse == 9
+// says R021 placeholder
+migrate { vault = 5 if old.x { return } purse = 4 }
+
+module BoxRead
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N009 placeholder
+migrate { k = box.n }
+
+module BoxWrite
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N009 placeholder
+migrate { box.n = 3 box.sums = 0 box = Box() box.sums[0] = box.n }
+
+module LetInput
+input keys: u32
+state { n: u32 = 0 }
+// says N002 placeholder
+migrate { let keys = 3 n = keys }
+
+module LetName
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N002 placeholder
+migrate { let n = 1 k = n }
+
+module PackRead
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+migrate {
+  k = pack.count
+  if let one = pack.add(Dog()) { pack[one] = Dog(barks = 3) else { return } }
+  // says A002 placeholder
+  for (id, d) in pack { k = d.barks }
+}
+
+module PlusArr
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N009 placeholder
+migrate { list[0] += 1 }
+
+module Unk1
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N001 placeholder
+migrate { k = old.a + bogus }
+
+module Unk2
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+migrate { if old.a > 3 { bogus = 3 } }
+
+module Unk3
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+migrate { for (id, was) in old.pack { pack.add(Dog(barks = was.barks)) bogus = 3 } }
+
+module Unk4
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+migrate { match old.kind { a { k = 1 } b(x) { k = x } } n = bogus }
+
+module Unk5
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+migrate { if let was = old.x { n = was } else { n = bogus } }
+
+module Unk6
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+migrate { let x: u32 = old.a else { bogus = 1 return } n = x }
+
+module Unk7
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N001 placeholder
+migrate { k = nofn(old.a) }
+
+module Unk8
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says T001 placeholder
+migrate { let x: bool = old.a let y: u32 = x }
+
+module Unk9
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says T001 placeholder
+migrate { let x: u32 = old.a let y: bool = x }
+
+module UnkA
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N009 placeholder
+migrate { k = old.a + n }
+
+module UnkC
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+migrate { while old.a > 3 bound 4 { bogus = 1 } }
+
+module Unused
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says T022 placeholder
+migrate { old.a }
+
+module Wait
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says E015 placeholder
+migrate { wait 3 }
+
+module WriteOld
+struct Dog { barks: u32 = 0 }
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N011 placeholder
+migrate { old.n = 3 }

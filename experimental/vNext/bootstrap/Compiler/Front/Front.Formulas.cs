@@ -18,7 +18,7 @@ public static unsafe partial class Front {
     /// <summary>The step and the bounds of <paramref name="f"/>, which has only its parts, and what is known of these (<see cref="Formula.Known"/>).</summary>
     internal static (Step Unit, StepRange Bounds, int Known) Finished(Formula f) => Desk.For(f).Finish();
 
-    /// <summary>Lays formulas out for <c>src/compiler/formulas.puck</c>. Each thread keeps one, with its memory.</summary>
+    /// <summary>Lays formulas out for <c>src/compiler/checker/formulas.puck</c>. Each thread keeps one, with its memory.</summary>
     sealed class Desk {
         [ThreadStatic] static Desk? own;
         readonly List<object> names = [];

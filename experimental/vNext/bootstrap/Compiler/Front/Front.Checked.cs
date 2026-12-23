@@ -50,7 +50,7 @@ public static unsafe partial class Front {
     static readonly Lazy<nint> types = new(() => ((delegate* unmanaged<nint, nint>)Entered("types"))(made!.Value.System) is not 0 and var all ? all : throw new OutOfMemoryException("the system gives no memory for types"));
 
     /// <summary>
-    /// What the checker written in Puck (<c>src/compiler/checker.puck</c>) says of <paramref name="tree"/>, which has no mistakes: the module as the text of PIR before any
+    /// What the checker written in Puck (<c>src/compiler/checker/checker.puck</c>) says of <paramref name="tree"/>, which has no mistakes: the module as the text of PIR before any
     /// pass with the bytes of its interface. What stopped it first and the byte where that was, and a line for each item that stopped it: then the text has the other functions. <paramref name="shown"/> has the interface of every module that it imports, and
     /// of those that declare a type in these, and <paramref name="lend"/> gives the text of a module with the functions of others that the constants take, and with all that these call.
     /// <c>Marks</c> has for each step, in the order of the text, where in the source the statement begins that it was written for.
