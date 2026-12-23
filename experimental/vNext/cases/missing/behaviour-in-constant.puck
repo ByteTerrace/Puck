@@ -1,4 +1,5 @@
-// Missing: a constant cannot hand a table or a block to a function of another module.
+// Missing: a constant cannot hand a table or a block to a function of another module. Its value
+// is 0x0101010101010101, which the checker in Puck works out.
 module Board
 import Files
 // says A004 placeholder

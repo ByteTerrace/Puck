@@ -601,7 +601,7 @@ public static class CallRecords {
 
     /// <summary>Plays a world with the identity <paramref name="id"/> in the interpreter, as <see cref="Ticked"/> says, and also returns its arena after the last tick.</summary>
     internal static (Part Calls, byte[] Arena) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, Digest id, ulong ticks) {
-        var standard = modules.Values.Where(m => m.Symbol?.Source.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        var standard = modules.Values.Where(m => m.Source?.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
         var tally = new Tally();
         var written = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         var ran = new List<(Interpreter, Dictionary<Instr, (string Function, What What, int At, int Nth)>)>();

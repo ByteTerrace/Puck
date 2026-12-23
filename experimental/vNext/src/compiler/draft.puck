@@ -34,6 +34,7 @@ export struct Known {
   counts: bool = false  /// Whether it is the counter of a loop.
   fits: bool = false    /// Whether its step wraps only since it may run where nobody asked for it.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
+  width_node: u32 = nowhere  /// The operation whose width matters if a later use widens this value.
   is_free: bool = false  /// Whether it is a sum that a `wrap` asks nothing of, also where it is known to fit.
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
   words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it,

@@ -32,6 +32,19 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool OnGpu => Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.I64 or Kind.U64 or Kind.Fixed64 or Kind.Unit64 || Width == 128 && !IsVector && IsInt;
     /// <summary>Gets the width of one scalar lane, in bits.</summary>
     public int Width => Kind.Size * 8;
+    /// <summary>Gets the ABI scalar kind of this type (<c>spec/abi.md</c> §4), or <see langword="null"/> if it has none.</summary>
+    public Kind? Abi => Kind switch {
+        Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16,
+        Kind.I128 or Kind.U128 or Kind.I256 or Kind.U256 or Kind.Float16 or Kind.Open => null,
+        Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Float32 or Kind.Ptr => Kind,
+    };
+    /// <summary>Gets the registers of this number in a signature: one for each lane, and for an integer of more than 64 bits one for each word, the lowest first. Null for what cannot cross.</summary>
+    public Kind[]? Words {
+        get {
+            Kind[]? lane = Kind.IsInt && Kind.Size > Kind.U64.Size ? [.. Enumerable.Repeat(Kind.U64, Kind.Size / Kind.U64.Size)] : Abi is { } k ? [k] : null;
+            return lane is null ? null : [.. Enumerable.Repeat(lane, Lanes).SelectMany(l => l)];
+        }
+    }
 
     public override string ToString() => IsOpen ? $"{Kind.Name}{At}" : Lanes == 1 ? Kind.Name : $"{Kind.Name}x{Lanes}";
 }

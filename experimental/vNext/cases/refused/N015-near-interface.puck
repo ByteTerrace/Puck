@@ -1,0 +1,6 @@
+// says N015 suggestion
+module Door implements Weay
+export fn opens(key: u32) -> bool { return key == 3 }
+interface Way {
+  fn opens(key: u32) -> bool
+}

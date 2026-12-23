@@ -111,12 +111,12 @@ static partial class Both {
     static IEnumerable<KeyValuePair<string, string>> Read(byte[] known) => Encoding.UTF8.GetString(known).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(t => t.Split('\n', 2)).Select(t => KeyValuePair.Create(t[0], t[1]));
 
     /// <summary>
-    /// The file <paramref name="source"/> with the module <paramref name="name"/> as its only one, which is all that the checker in Puck looks at. Only blanks stand in the
+    /// The file <paramref name="source"/> with the module or interface <paramref name="name"/> as its only one, which is all that the checker in Puck looks at. Only blanks stand in the
     /// place of the others, so that each byte stays where it is.
     /// </summary>
     internal static Tree Only(Source source, string name) {
         var whole = Front.Parse(source, new Diagnostics());
-        var others = whole.Root.All(SyntaxKind.Module).Where(n => Checker.NameOf(n, 1) != name).Select(n => n.Span).ToArray();
+        var others = whole.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.Interface && Checker.NameOf(n, 1) != name).Select(n => n.Span).ToArray();
         if (others.Length == 0) return whole;
         var text = source.Text.ToCharArray();
         foreach (var span in others) for (var i = span.Start; i < span.End; i++) if (text[i] is not ('\n' or '\r')) text[i] = ' ';
@@ -163,13 +163,13 @@ static partial class Both {
         var together = new ConcurrentBag<(Heading Says, string[]? Fields)>();
         // Before the clock runs, or threads that begin together each write all of them.
         Parallel.ForEach(programs.SelectMany(p => p.All.Values), m => _ = m.Interface.Encoded);
-        Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => (p.All, name))), one => {
-            var (all, name) = one;
+        Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => (p.Made, name))), one => {
+            var (all, name) = (one.Made.Modules, one.name);
             var m = all[name];
             using var tree = Only(m.Source!, name);
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, where, stops, layout, marks) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
+            var (text, face, why, where, stops, layout, marks) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, interfaces: one.Made.Interfaces.Values);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{stops}\n{why}")}");
             var (theirs, beside) = (Theirs(m, shelf), ForTests(m, shelf));
@@ -238,6 +238,15 @@ static partial class Both {
                 say($"MARKS {module}.{function}  {other.Length} steps: {string.Join("; ", other.Take(4))}");
             say($"of {marked.Sum(o => o.Marks.Steps)} steps in {marked.Count} functions with the same code, {marked.Sum(o => o.Marks.Other.Length)} in {marked.Count(o => o.Marks.Other.Length > 0)} functions stand for another statement than in C#");
         }
+        // The interfaces that these modules implement, each as a file on its own.
+        var declared = programs.SelectMany(p => p.Ours.Select(name => p.All[name].Implements).OfType<string>().Select(name => p.Made.Interfaces[name])).DistinctBy(i => i.Name).ToArray();
+        foreach (var i in declared) {
+            using var tree = Only(i.Syntax.Tree.Source, i.Name);
+            var (_, face, why, where, _, _, _) = Front.Checked(tree, []);
+            var at = $"{i.Syntax.Tree.Source.Shown}:{i.Syntax.Tree.Source.Position(tree.At(where)).Line}";
+            if (why is not null) rows.Add(new(i.Name, "", Sort.Stopped, why, at));
+            else if (!i.Face.Encoded.AsSpan().SequenceEqual(face)) rows.Add(new(i.Name, "", Sort.Other, $"the interface differs {Apart(i.Face, face)}", at));
+        }
         var functions = rows.Where(r => r.Function.Length > 0 && !IsTest(r.Function)).ToArray();
         var tests = rows.Where(r => IsTest(r.Function)).ToArray();
         if (asked.Contains("whole")) say($"whole (* with functions of spec/kept.txt): {string.Join(", ", whole.Select(w => w.Keeps ? $"{w.Name}*" : w.Name).Order(StringComparer.Ordinal))}");
@@ -259,6 +268,7 @@ static partial class Both {
         string[] differing = [.. compared.SelectMany(t => t.Fields!).GroupBy(t => t.Split(':')[0]).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Key} of {g.Count()}")];
         say($"effect, inbound, depth, counted and calls are compared of {compared.Length} functions, of which foreign code enters {compared.Count(t => t.Says.Inbound != "puck")} and {compared.Count(t => t.Says.Depth > 0)} call themselves; other are {(differing.Length > 0 ? string.Join(", ", differing) : "none")}. Not compared: {apart.Count(t => t.Says.Depth > 0)} that call themselves in a module that is not taken whole, and {apart.Count(t => t.Says.Depth == 0)} that call what is not taken");
         say($"it takes {tests.Count(r => r.Sort != Sort.Stopped)} of {tests.Length} tests, of which {tests.Count(r => r.Sort == Sort.Other)} are other");
+        if (declared.Length > 0) say($"it reads {declared.Length - declared.Count(i => rows.Any(r => r.Module == i.Name))} of {declared.Length} declared interfaces as C# does");
         if (!lays.IsEmpty) say($"it lays out {lays.Count(isLaid => isLaid)} of {lays.Count} states as C# does");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");

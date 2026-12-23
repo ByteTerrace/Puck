@@ -1,0 +1,7 @@
+// edits mend it
+module Masked
+// The mask can be negative, so it can keep the sign bits of a widened product.
+fn masked(a: i32, b: i32) -> i64 {
+  // says T050 suggestion
+  return wrap(a * b) & b
+}

@@ -370,7 +370,7 @@ public static class Linker {
     public static Signature SignatureOf(Function f) => f.Types > 0 ? Signature.Of([], []) : SignatureOf(f.Params.Select(p => p.Type), f.Results);
 
     static Signature SignatureOf(IEnumerable<PType> args, IEnumerable<PType> results) {
-        static IEnumerable<Kind> Lanes(PType t) => Checker.Words(t)
+        static IEnumerable<Kind> Lanes(PType t) => t.Words
             ?? throw new Refusal("ABI03", $"`{t}` cannot cross a module boundary; pass a pointer instead");
         return Signature.Of([.. args.SelectMany(Lanes)], [.. results.SelectMany(Lanes)]);
     }

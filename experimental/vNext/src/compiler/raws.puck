@@ -38,8 +38,7 @@ export positional fn declare_cell(c: &Checking.Checking, name: u32, node: u32) {
 /// what an interface asks of each system.
 export positional fn reaches_os(c: &Checking.Checking, node: u32) -> bool {
   if c.child(node, .Entry) != nowhere { return true }
-  // Whether an interface is one for systems nobody says here, so such a module has been stopped.
-  if c.word(node, if c.word(node, 0) == "module" then 2 else 3) == "implements" { return true }
+  if c.is_platform { return true }
   var one = c.first(node)
   while one != nowhere bound Views.most {
     if c.kind(one) == .Foreign and has_library(&c, one) { return true }

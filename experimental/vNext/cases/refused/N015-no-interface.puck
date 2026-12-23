@@ -1,0 +1,3 @@
+// says N015 placeholder
+module Door implements Threshold
+export fn opens(key: u32) -> bool { return key == 3 }

@@ -625,7 +625,8 @@ positional fn edit_distance(a: [u8], b: [u8]) -> u32 {
   return cur[m]
 }
 
-positional fn is_near(a: [u8], b: [u8]) -> u32 {
+/// How far the name [a] is from [b], or 99 where nobody would take one for the other.
+export positional fn is_near(a: [u8], b: [u8]) -> u32 {
   if a == b { return 99 }
   let d = edit_distance(a, b)
   let small = min(length(a), length(b))

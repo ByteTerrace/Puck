@@ -1,0 +1,15 @@
+// A module that implements an interface which is not for systems: others see what the interface declares.
+module Door implements Way
+struct Lock { key: u32 = 3 }
+export positional fn opens(key: u32) -> bool { return key == Lock().key }
+export fn part(whole: [u8], many: u32) -> [u8] { return whole[0..many] else [] }
+export fn half(of: float32) -> float32 { return of * 0.5 }
+example { opens(3) }
+example { length(part(whole = "door", many = 2)) == 2 }
+example { half(of = 3.0) == 1.5 }
+
+interface Way {
+  positional fn opens(key: u32) -> bool pure
+  fn part(whole: [u8], many: u32) -> [u8] pure
+  fn half(of: float32) -> float32 pure
+}
