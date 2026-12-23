@@ -7,6 +7,7 @@ raw module Cases
 import Lists
 import Excerpts
 import Messages
+import Runs
 import Sessions
 import Shell
 import Said
@@ -222,6 +223,7 @@ export positional fn try_all(s: &Sessions.Session, told: &Tried.Told) -> bool {
   if not s.check() { return false }
   let is_wrong = s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
   if not is_wrong {
+    let _ = Runs.host(to = &s.host, stack = Shell.stack_bytes)
     for k in s.order.used() {
       let part = s.parts.get(k) else { continue }
       let from = s.sources.get(part.source) else { continue }

@@ -64,7 +64,11 @@ export fn close(w: &Work) {
 }
 
 /// Begins with the name of the module that the image is of.
-export positional fn begin(w: &Work, name: [u8]) { Merged.begin(&w.merge, name) }
+export positional fn begin(w: &Work, name: [u8]) {
+  // [make] takes out again what only the card runs.
+  w.merge.stages = true
+  Merged.begin(&w.merge, name)
+}
 
 /// Says that the code of the module [name] goes into the image too.
 export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
