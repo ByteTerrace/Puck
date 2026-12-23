@@ -1,0 +1,4 @@
+module Repro
+
+// says R015 placeholder
+fn placed(x: fixed64 in 0..=1, b: bool) -> fixed64 in 0..=4 { return x + (if b then 3 else x * 4) }
