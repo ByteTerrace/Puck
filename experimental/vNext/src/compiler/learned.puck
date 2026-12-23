@@ -1064,7 +1064,7 @@ export positional fn at_most(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b
   }
   l.learn(&d, a, more, b)
   let low = l.range(&d, a).low
-  l.refine(&d, a, Bounds.between(least(i256), l.range(&d, b).plus(sat(0 - more), d.code.type(b).kind).high))
+  l.refine(&d, a, Bounds.up_to(l.range(&d, b).plus(sat(0 - more), d.code.type(b).kind)))
   l.refine(&d, b, Bounds.between(sat(low + more), greatest(i256)))
 }
 

@@ -88,7 +88,7 @@ positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Ends) {
   write(to.low, range.low)
   write(to.high, range.high)
   // The ranges end before the numbers of this type do.
-  if a.kind == .u256 and range.high == greatest(i256) { to.high[Limbs.words - 1] = greatest(u64) }
+  if range.goes_on(a.kind) { to.high[Limbs.words - 1] = greatest(u64) }
 }
 
 // Writes where the numbers lie that [op] makes of those between [a] and [b].

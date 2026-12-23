@@ -6100,7 +6100,9 @@ positional fn rather(
   let is_alone = c.checks.count == from
   let is_there = is_alone and not (is_cut and found.kind != place.kind)
   if is_there and not Optionals.is_one(&c, found.type) {
-    return if c.turn.is_tried then Records.anything(&c, found) else TellTypes.sure(&c, node, own_node, false)
+    if not c.turn.is_tried { return TellTypes.sure(&c, node, own_node, false) }
+    c.turn.is_sure = true
+    return Records.anything(&c, found)
   }
   let to = if Optionals.is_one(&c, found.type) then Optionals.inner(&c, found.type) else said_of(found)
   if c.fails and place.type == 0 and may_miss(&c, ungrouped(&c, c.part(node, 1))) {
@@ -6177,7 +6179,10 @@ positional fn checked(
   if is_sure and not c.turn.is_tried { return TellTypes.sure(&c, node, alternative(&c, node, nth), false) }
   let is_whole = Optionals.is_one(&c, want.type)
   var one = if is_whole then Optionals.some(&c, want.type, value) else value
-  if is_sure { return one }
+  if is_sure {
+    c.turn.is_sure = true
+    return one
+  }
   one.range = c.range(one)
   Records.reach(&c, one)
   let kept = Elses.back(&c, from)

@@ -3303,7 +3303,10 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   }
   if l.asks != nowhere {
     let from = c.draft.here()
-    Expressions.learn(&c, Operators.held(&c, Expressions.condition(&c, l.asks)), true)
+    let asked = Operators.held(&c, Expressions.condition(&c, l.asks))
+    // Where a pair leaves an `else` in it nothing to do, the turn has to do without what it says: a pair that stands all
+    // the same makes the `else` wrong, and one that falls gives it something to do.
+    if not c.turn.is_sure { Expressions.learn(&c, asked, true) }
     Counts.cut(&c, from)
     if how != .gains and l.is_limited() { Turns.reach(&c, &l, l.limit - 1) }
   } else {

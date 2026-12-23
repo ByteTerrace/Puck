@@ -218,8 +218,9 @@ export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.
       continue
     }
     if step.mode == .saturate {
-      // What stops at 0 stops there in each type without a sign.
+      // What stops at 0 stops there in each type without a sign, whatever its operands are.
       if step.op != .subtract or a.kind.is_signed() or to.is_signed() { return true }
+      continue
     }
     if step.op == .bits_and {
       // The low bits are the same in each type.
@@ -313,7 +314,9 @@ export positional fn convert(
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let type = Pir.vector(kind = kind, lanes = c.draft.code.type(x.value).lanes)
-  let value = c.draft.value(type, range, c.labels.t)
+  // A number that has a sign and is not negative is not among those of `u256` that no range tells apart.
+  let ends = kind == .u256 and a.kind != .u256 and own.low >= 0
+  let value = c.draft.value(type, if ends then range.ended() else range, c.labels.t)
   c.asked = true
   let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
   if a.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }
