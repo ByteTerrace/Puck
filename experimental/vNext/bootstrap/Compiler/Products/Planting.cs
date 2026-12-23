@@ -125,6 +125,8 @@ static partial class Planting {
     internal sealed class Made {
         public Compiled All { get; }
         public ModuleSymbol Examples { get; }
+        public ModuleInterface Face { get; }
+        public ModuleInterface Internals { get; }
         public Module Pir { get; }
         public Dictionary<string, Digest> Bodies { get; }
         /// <summary>The names of the functions that are there for the blocks alone: private ones without a block of their own, which only blocks reach.</summary>
@@ -132,7 +134,8 @@ static partial class Planting {
 
         public Made(Compiled all, string name) {
             var product = all.Modules[name];
-            (All, Examples) = (all, product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!);
+            (All, Examples, Face) = (all, product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!, product.Interface);
+            Internals = Builder.PrivateFaceOf(Examples);
             Pir = Lowering.Lower(Examples, others: all.Modules.Values);
             versions = new(() => {
                 var from = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -145,11 +148,18 @@ static partial class Planting {
                 return (made, from, empty);
             });
             Bodies = Compiler.Bodies.Of(Pir, e => all.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null);
+            var blocks = Blocks.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
             var own = Blocks.Select(b => Written(b.Name)).ToHashSet(StringComparer.Ordinal);
-            var asked = Examples.Functions.Except(Blocks).Where(f => f.Syntax.Exported || own.Contains(Written(f.Name))).Select(f => f.Name).ToArray();
+            var asked = WrittenFunctions.Where(f => IsExported(f.Name) || own.Contains(Written(f.Name))).Select(f => f.Name).ToArray();
             HashSet<string> Reached(IEnumerable<string> roots) => [.. Linked([.. roots]).Functions.Select(f => f.Name)];
-            Helpers = [.. Reached(Blocks.Select(b => b.Name)).Except(Reached(asked)).Intersect(Examples.Functions.Except(Blocks).Select(f => f.Name)).Select(Written)];
+            Helpers = [.. Reached(blocks).Except(Reached(asked)).Intersect(WrittenFunctions.Select(f => f.Name)).Select(Written)];
         }
+
+        public bool IsExported(string name) => Face.Exports.Any(e => e.Name == name) || Face.Generics.Any(g => g.Versions.Any(v => v.As.Name == name));
+        public InterfaceExport? Signature(string name) => Face.Exports.FirstOrDefault(e => e.Name == name)
+            ?? Face.Generics.SelectMany(g => g.Versions).Select(v => v.As).FirstOrDefault(e => e.Name == name)
+            ?? Internals.Exports.FirstOrDefault(e => e.Name == name);
+        internal IReadOnlyList<string> ParamNames(InterfaceExport f) => f.Names ?? [.. Examples.Functions.First(x => x.Name == f.Name).Parameters.Select(p => p.Name)];
 
         /// <summary>Whether <paramref name="with"/> has other code than this in a function that is not there for the blocks alone.</summary>
         public bool Differs(Made with) {
@@ -157,7 +167,9 @@ static partial class Planting {
             return with.Bodies.Any(b => !blocks.Contains(b.Key) && !Helpers.Contains(Written(b.Key)) && Bodies.GetValueOrDefault(b.Key) != b.Value);
         }
 
-        public IEnumerable<FunctionSymbol> Blocks => Examples.Functions.Where(f => f.Test is not null);
+        public IEnumerable<InterfaceExport> Blocks => Internals.Exports.Where(e => Trials.IsTestBlock(e.Name));
+        public IEnumerable<InterfaceExport> WrittenFunctions => Face.Exports.Concat(Face.Generics.SelectMany(g => g.Versions).Select(v => v.As))
+            .Concat(Internals.Exports.Where(e => !Trials.IsTestBlock(e.Name) && !Usuals.IsBlock(e.Name)));
         public Module Linked(params string[] roots) => All.Linked(Pir, roots);
         /// <summary>
         /// The module with a function for each version that its own functions ask for, by the name of each version that of the function it is made from, and the names
@@ -172,11 +184,11 @@ static partial class Planting {
         /// What the blocks call <paramref name="f"/> with, as the interpreter sees it over the cases that `check` draws: at most <see cref="MostAsked"/>
         /// inputs, each once, with what their references and views point at.
         /// </summary>
-        public List<BigInteger[][]> Asked(FunctionSymbol f) {
+        public List<BigInteger[][]> Asked(InterfaceExport f) {
             lock (asked) {
                 if (asked.TryGetValue(f.Name, out var known)) return known;
                 var (seen, all, steps) = (new HashSet<string>(StringComparer.Ordinal), new List<BigInteger[][]>(), MostSteps);
-                var takes = new Arguments(f.Parameters.Select(p => p.Type));
+                var takes = new Arguments(f.Parameters);
                 var most = Math.Min(MostAsked, MostNumbers / Math.Max(1, takes.Items.Count));
                 Trials.Runner? runner = null;
                 void Calling(BigInteger[][] args) {
@@ -185,7 +197,7 @@ static partial class Planting {
                 foreach (var b in Blocks) {
                     var code = Linked(b.Name);
                     if (!code.Functions.Any(x => x.Name == f.Name)) continue;
-                    var block = Trials.Block(code, b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)]);
+                    var block = Trials.Block(code, b.Name, [.. b.Parameters]);
                     runner = new Trials.Runner(code, block.Name, block.Takes, f.Name, Calling) { Most = FirstSteps };
                     for (var n = 0; n < block.Drawn && runner.Spent < MostSteps / 8 && steps - runner.Spent > 0; n++) runner.Fails(block.Input(n));
                     steps -= runner.Spent;
@@ -195,12 +207,15 @@ static partial class Planting {
         }
 
         /// <summary>The sentences right after <paramref name="f"/> that take what it takes, by the same names. A number may be of a narrower range there.</summary>
-        public Sentences Sentences(FunctionSymbol f) => new(this, f, [.. Blocks.Where(b => b.Test?.Function == f.Name && b.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal)
-            && f.Parameters.All(p => b.Parameters.Any(q => q.Name == p.Name && (q.Type == p.Type || (q.Type is Ty.Plain && q.Type.Pir == p.Type.Pir)))))]);
+        public Sentences Sentences(InterfaceExport f) {
+            var names = ParamNames(f);
+            return new(this, f, [.. Blocks.Where(b => Trials.TestOf(b.Name).Function == f.Name && b.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal)
+                && f.Parameters.Select((t, i) => (Name: names[i], Type: t)).All(p => b.Names!.Zip(b.Parameters).Any(q => q.First == p.Name && (q.Second == p.Type || (q.Second is Ty.Plain && q.Second.Pir == p.Type.Pir)))))]);
+        }
     }
 
     /// <summary>The sentences about one function that are drawn from the inputs it takes, and so can pass over some of them.</summary>
-    internal sealed class Sentences(Made home, FunctionSymbol f, List<FunctionSymbol> all) {
+    internal sealed class Sentences(Made home, InterfaceExport f, List<InterfaceExport> all) {
         /// <summary>Draws of what a sentence takes besides the function's own arguments.</summary>
         const int Draws = 8;
 
@@ -212,20 +227,21 @@ static partial class Planting {
         /// </summary>
         public bool PassOver(BigInteger[][] input) {
             if (all.Count == 0) return false;
+            var names = home.ParamNames(f);
             foreach (var s in all) {
                 var code = home.Linked(s.Name);
-                var takes = s.Parameters.SkipLast(1).Select(p => p.Type).ToList();
+                var takes = s.Parameters.ToList();
                 var block = Trials.Block(code, s.Name, takes);
                 var asks = false;
                 var runner = new Trials.Runner(code, s.Name, takes, f.Name, _ => asks = true) { Most = FirstSteps };
                 for (var n = 0; n < Draws; n++) {
                     var drawn = block.Input(n);
                     var at = 0;
-                    foreach (var p in s.Parameters.SkipLast(1)) {
-                        var parts = Edges.Parts([p.Type], []);
+                    for (var i = 0; i < s.Parameters.Count; i++) {
+                        var parts = Edges.Parts([s.Parameters[i]], []);
                         var count = parts.Count;
-                        if (f.Parameters.FindIndex(q => q.Name == p.Name) is >= 0 and var place) {
-                            Array.Copy(input, f.Parameters.Take(place).Sum(q => Edges.Parts([q.Type], []).Count), drawn, at, count);
+                        if (names.ToList().IndexOf(s.Names![i]) is >= 0 and var place) {
+                            Array.Copy(input, f.Parameters.Take(place).Sum(t => Edges.Parts([t], []).Count), drawn, at, count);
                             if (parts.Where((q, k) => q is Edges.Number { Domain: var d } && (drawn[at + k][0] < d.Low || drawn[at + k][0] > d.High)).Any()) return false;
                         }
                         at += count;
@@ -246,7 +262,7 @@ static partial class Planting {
         public string Name { get; } = function.TextOf(function.Declared!.Value);
         public End How;
         public Made? With;
-        public List<FunctionSymbol> Reached = [];
+        public List<InterfaceExport> Reached = [];
         public string? Shown;
         /// <summary>Whether a function that would show the difference takes or gives what cannot be drawn or compared.</summary>
         public bool Hidden;
@@ -364,7 +380,7 @@ static partial class Planting {
         }
         foreach (var b in c.Reached) {
             var code = with.Linked(b.Name);
-            var block = Trials.Block(code, b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)]);
+            var block = Trials.Block(code, b.Name, [.. b.Parameters]);
             var runner = new Trials.Runner(code, block.Name, block.Takes) { Most = FirstSteps };
             for (var n = 0; n < Math.Min(First, block.Drawn); n++) {
                 if (runner.Fails(block.Input(n)) is null) continue;
@@ -379,7 +395,7 @@ static partial class Planting {
     /// <summary>Tries the blocks that a mistake reaches as machine code, on every input that `check` would try.</summary>
     static void Machine(Case c) {
         var code = c.With!.Linked([.. c.Reached.Select(b => b.Name)]);
-        var ended = MachineTrials.Try([.. c.Reached.Select(b => (code, Trials.Block(c.With.Linked(b.Name), b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)])))], Silence, true);
+        var ended = MachineTrials.Try([.. c.Reached.Select(b => (code, Trials.Block(c.With.Linked(b.Name), b.Name, [.. b.Parameters])))], Silence, true);
         c.How = ended.All(e => e.How == MachineTrials.Ending.Held) ? End.Unnoticed : End.Noticed;
     }
 
@@ -393,8 +409,8 @@ static partial class Planting {
         c.How = End.Undecided;
         var with = c.With!;
         var own = home.Blocks.Select(b => Written(b.Name)).ToHashSet(StringComparer.Ordinal);
-        bool Asked(FunctionSymbol f) => f.Exported || f.Syntax.Exported || own.Contains(f.Name.Split(Function.Made)[0]);
-        var written = home.Examples.Functions.Where(f => !home.Blocks.Contains(f)).ToList();
+        bool Asked(InterfaceExport f) => home.IsExported(f.Name) || own.Contains(f.Name.Split(Function.Made)[0]);
+        var written = home.WrittenFunctions.ToList();
         var changed = written.Where(f => with.Bodies.TryGetValue(f.Name, out var now) && now != home.Bodies.GetValueOrDefault(f.Name) && Asked(f)).OrderBy(f => Written(f.Name) != c.Name).ToList();
         if (changed.Any(f => Written(f.Name) == c.Name)) changed.RemoveAll(f => Written(f.Name) != c.Name);
         var (hidden, compared) = (false, false);
@@ -444,7 +460,8 @@ static partial class Planting {
     /// <summary>A function beside itself with the mistake: both get the same input, each with memory of its own for what it may write.</summary>
     internal sealed class Pair {
         const string Beside = "planted", Name = "differs";
-        readonly FunctionSymbol f;
+        readonly InterfaceExport f;
+        readonly IReadOnlyList<string> names;
         readonly List<Ty> takes;
         /// <summary>The parameters through which the function may write, and the first item of each parameter in an input.</summary>
         readonly List<int> writes;
@@ -457,15 +474,16 @@ static partial class Planting {
         static bool Writes(Ty t) => t is Ty.Ref or Ty.View { Writes: true };
 
         /// <summary>Whether inputs for a function can be drawn and its answers compared.</summary>
-        public static bool Runs(FunctionSymbol f) => f.Parameters.Count > 0 && f.Parameters.All(p => Edges.Draws(p.Type))
-            && (f.Result == Ty.None ? f.Parameters.Any(p => Writes(p.Type)) : f.Result is not Ty.Ref && Edges.Draws(Held(f.Result)));
+        public static bool Runs(InterfaceExport f) => f.Parameters.Count > 0 && f.Parameters.All(Edges.Draws)
+            && (f.Result == Ty.None ? f.Parameters.Any(Writes) : f.Result is not Ty.Ref && Edges.Draws(Held(f.Result)));
 
         /// <summary>The view that an optional one holds, whose registers say by the length that it is not there; else the type itself.</summary>
         static Ty Held(Ty t) => t is Ty.Maybe { Of: Ty.View v } ? v : t;
 
-        public Pair(FunctionSymbol f, Made home, Made with) {
+        public Pair(InterfaceExport f, Made home, Made with) {
             this.f = f;
-            takes = [.. f.Parameters.Select(p => p.Type)];
+            names = home.ParamNames(f);
+            takes = [.. f.Parameters];
             writes = [.. Enumerable.Range(0, takes.Count).Where(i => Writes(takes[i]))];
             items = [.. Enumerable.Range(0, takes.Count + 1).Select(i => new Arguments(takes.Take(i)).Items.Count)];
             List<Ty> twice = [.. takes, .. writes.Select(i => takes[i])];
@@ -531,21 +549,21 @@ static partial class Planting {
         }
 
         /// <summary>The call with an input, as the language writes it.</summary>
-        public string Asked(BigInteger[][] input) => $"`{Written(f.Name)}({Edges.Said(f.Parameters, input)})`";
+        public string Asked(BigInteger[][] input) => $"`{Written(f.Name)}({Edges.Said(names.Zip(f.Parameters), input)})`";
 
         /// <summary>The call with an input that shows the difference, and that difference.</summary>
         public string Said(BigInteger[][] input) {
             const int Long = 200;
             var version = f.Name.Contains(Function.Made, StringComparison.Ordinal) ? $" as `{f.Name[(f.Name.IndexOf(Function.Made, StringComparison.Ordinal) + 1)..]}`" : "";
             var (one, two, asked) = (Of(false, input), Of(true, input), Asked(input) + version);
-            string Whole(Answer a) => a.Stops ? "nothing: it stops" : f.Result == Ty.None ? "done" : a.Gives.Length == 0 ? "none" : Edges.Said([new Variable("it", Held(f.Result), VariableKind.Local, default)], a.Gives)["it = ".Length..];
+            string Whole(Answer a) => a.Stops ? "nothing: it stops" : f.Result == Ty.None ? "done" : a.Gives.Length == 0 ? "none" : Edges.Said([("it", Held(f.Result))], a.Gives)["it = ".Length..];
             string Both(string first, string second) => $"`{first}`, and with the mistake `{second}`";
             if (one.Stops || two.Stops || !Same(one.Gives, two.Gives)) {
                 var (first, second) = (Whole(one), Whole(two));
                 return one.Stops || two.Stops || Math.Max(first.Length, second.Length) <= Long ? $"{asked} is {Both(first, second)}" : $"{asked} gives {Part("", Held(f.Result), one.Gives, two.Gives)}";
             }
             var p = writes.First(i => !Same(one.Left[items[i]..items[i + 1]], two.Left[items[i]..items[i + 1]]));
-            return $"{asked} leaves {Part(f.Parameters[p].Name, takes[p], one.Left[items[p]..items[p + 1]], two.Left[items[p]..items[p + 1]])}";
+            return $"{asked} leaves {Part(names[p], takes[p], one.Left[items[p]..items[p + 1]], two.Left[items[p]..items[p + 1]])}";
 
             // The first number in which two values differ, by its place.
             string Part(string name, Ty t, BigInteger[][] first, BigInteger[][] second) {

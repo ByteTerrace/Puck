@@ -11,6 +11,7 @@ import Checking
 import Places
 import Records
 import TellNames
+import TellTypes
 import Types
 
 /// What `&` makes of [found], the place or the view behind it in [node].
@@ -26,7 +27,7 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, node: u
     return found
   }
   if not found.writes {
-    TellNames.cannot_borrow_place(&c, node)
+    if not TellTypes.borrowed_input(&c, node) { TellNames.cannot_borrow_place(&c, node) }
     return found
   }
   let at = Places.address(&c, found)
