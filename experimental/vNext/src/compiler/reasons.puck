@@ -249,12 +249,12 @@ export enum Reason: u16 {
   shader_table = 370
   shaders = 152
   signed_number = 153
-  snapshot_difference = 419
-  snapshot_enum = 420
-  snapshot_keeps_type = 418
+  snapshot_difference = 425
+  snapshot_enum = 426
+  snapshot_keeps_type = 427
   snapshot_layout = 367
   snapshot_member = 381
-  snapshot_owner = 421
+  snapshot_owner = 428
   snapshot_place = 422
   snapshot_record = 423
   snapshot_type = 369
