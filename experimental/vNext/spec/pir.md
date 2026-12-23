@@ -1,8 +1,9 @@
 # PIR
 
 [PIR](../bootstrap/Pir) is the structured SSA form shared by x86-64 and SPIR-V.
-[Pir](../src/compiler/pir.puck) has its tables, and [Steps](../src/compiler/steps.puck) one row for each step: its word, how its operands stand in the text, and the types they have.
-[PirText](../src/compiler/pir_text.puck) reads and writes the text by them, and [Verifier](../src/compiler/verifier.puck) checks a module.
+[Steps](../src/compiler/steps.puck) defines the spelling, operands and result
+of each instruction in [Pir](../src/compiler/pir.puck). [PirText](../src/compiler/pir_text.puck)
+and the [verifier](../src/compiler/verifier.puck) share that table.
 
 ## 1. Modules, functions, regions
 
@@ -20,86 +21,68 @@ Each region ends with one terminator: `return` (functions), `yield` (`if`), or `
 | `float16 float32` | IEEE floats (§4). `float16` is unavailable in interpreter, x86-64 ABI (`PIR04`), and target 1 (`PIR11`). |
 | `ptr` | CPU address (§4, [layout](layout.md#2-sizes-and-alignment)) |
 | `Tx2 Tx3 Tx4` | 2-, 3-, or 4-lane vectors of non-`ptr` scalars |
-| `u8x32`, `u16x16`, `u32x8`, `u64x4` | 32-byte CPU vectors (`u8x32`, `u16x16`, `u32x8` compiler-internal; `u64x4` normal 4-lane): `const`, `load`, `store`, `add.wrap`, `sub.wrap`, `add.sat`, `sub.sat`, `min`, `max`, `and`, `or`, `xor`, `lanes.eq`, `lanes.blend`, `lanes.sum`, `lanes.bits`, `lanes.least`. `u16x16`/`u32x8` add `mul.wrap` and constant `shl.wrap`/`shr`; `u32x8` omits `add.sat`/`sub.sat`. `u64x4` supports `add.sat`/`sub.sat` and is excluded from packed `mul.wrap` by `Abreast`. |
+| `u8x32`, `u16x16`, `u32x8`, `u64x4` | 32-byte CPU vectors. Only `u64x4` is also a source type. |
 
 ## 3. Instructions and the text form
 
-Header order: `module name` (no braces), `push name size N { <off> <name>: <type> ... }`, module items (§3.2), then functions.
-Function header: `fn @name(params) -> (results) effect <eff> [stage <stage> [local(x, y, z)]] [push <block>] [inbound <conv>] [depth N [counted] calls M] [takes ...] { ... }`.
+Write `module name` without braces, then push blocks, CPU items (§3.2)
+and functions. A push block has the form `push name size N { <off> <name>: <type> ... }`.
+A function starts with `fn @name(params) -> (results) effect <eff>`.
+Optional clauses follow in order, `stage` (with `local` for compute),
+`push`, `inbound`, `depth` with `calls`, and `takes`.
+
 Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
 
 - `%own: ptr 777` gives known backing bytes; `%of: ptr 8 by %n` gives `8 × %n` bytes (`%n: u64 < 2^32`). `%q = offset %p + 0 holds 8 by %n` and `load ptr 777, %c + 8` propagate sizes. In `split` bodies, `load ptr 777 buffer 2, %c + 8` marks disjoint numbered buffers.
 - Comments start with `#`; apostrophes distinguish generated names; dots separate module and member.
 - Print one instruction per line, 2 spaces per region depth, blank line between top-level items, decimal integers, `(a, b)` vectors, and shortest exact-bit fixed/float literals.
 
-| Text | Meaning |
-|---|---|
-| `%x = const T lit` | literal (per lane); `const ptr null` is the only address |
-| `%x = add %a, %b` (`sub mul div rem min max and or xor shl shr`) | [arithmetic](arithmetic.md); scalars broadcast. Integer `add sub mul shl` and `unit64` `add sub` take `.wrap`; integer `add sub mul` take `.sat`. Unmarked requires proof (§3.3). |
-| `%x = mul.wide %a, %b` / `clmul %a, %b` | exact `u64×u64→u128` / `i64×i64→i128`; carryless `u64×u64→u128` (§3.5) |
-| `%x = crc32 %h, %a` | CRC-32C of `u32` state + 8 bytes `u64` (§3.5) |
-| `%x = bits.deposit %a, %m` / `bits.extract %a, %m` | scatter/gather bits under mask (`u32` or `u64`, §3.5) |
-| `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `u64` step with `bool` carry/borrow in and out (§3.5) |
-| `%x = rotl %a, %n`, `rotr %a, %n` | scalar `u32`/`u64` rotate mod width (same type) |
-| `%x = neg %a`, `abs`, `not` | negation, absolute value, bitwise/logical complement |
-| `%x = sqrt %a` | nearest fixed-point root (prove ≥ 0, `PIR13`), `u128` nearest root capped at `i64.MAX`, or `float32` sqrt (CPU or GPU) |
-| `%x = isqrt %a` | floor square root on scalar `u64` |
-| `%x = direction %a` | [unit direction](arithmetic.md#vectors) of `unit64` vector |
-| `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | byte swap (`u16`, `u32`, `u64`, CPU `u32x4` by lane); bit counts (`u32`, `u64`) |
-| `%c = eq %a, %b` (`ne lt le gt ge`) | scalar comparison → `bool` (no `ptr`; target 1 forbids `bool` ordering, `PIR11`) |
-| `%h = hash %a, … from %s` | [`hash`](arithmetic.md#3-integers) → `u64` (seed 0 if `from` omitted); requires at least one `open` operand (`PIR04`) |
-| `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
-| `%m = lanes.eq %a, %b` | CPU 32B: all-1s per equal lane, else 0 |
-| `%x = lanes.blend %m, %a, %b` | CPU 32B: select each lane of `%a` where every bit of `%m`'s lane is 1 and of `%b` where all are 0 (mixed bits fail with `PIR07`) |
-| `%x = lanes.sum %a` | CPU 32B: lane sums per 8-byte chunk → `u64x4` |
-| `%x = lanes.bits %a` | CPU 32B: top bit of each byte → `u32` |
-| `%x = lanes.least %a` | CPU 32B: least lane (`u8`, `u16`, `u32`, or `u64`) |
-| `%c = disjoint %a, %n, %b, %m` | CPU: whether byte ranges `(%a, %n)` and `(%b, %m)` do not overlap (`u64` sizes) |
-| `%x = clamp %v, %lo, %hi` | `min(max(v, lo), hi)` per lane |
-| `%x = convert T, %a` | int widen, `fixed32 → fixed64`, `fixed64 → unit64` (saturate), `unit64 → fixed64` (round nearest even), `snorm16 → fixed64`/`fixed32`, saturating int → fixed, numeric/`snorm16` → float |
-| `%x = raw T, %a` | `fixed64`/`unit64` ↔ `i64` (clamping `MIN` on entry to `fixed64`), or `float32` bits → `u32` on CPU |
-| `%x = round T, %a`, `floor T, %a` | [fixed → int `T`](arithmetic.md#conversions) |
-| `%x = narrow T, %a`, `wrap T, %a` | `narrow` saturates `fixed64 → fixed32` or int narrowing/sign change; `wrap` truncates mod target width |
-| `%x = shade op : T %a, …` | `gpu` `float32` ops: `sqrt sin cos atan2 pow exp fract smoothstep` (`GLSL.std.450`, radians); saturating `floor`/`nearest` → `i32`/`u32` (NaN → least) |
-| `%v = vec TxN, %a, …` / `extract %v, k` / `insert %v, k, %x` | vector construct, read lane, replace lane |
-| `%x = load T, %p + off` / `store %x, %p + off` / `%q = offset %p + off` | CPU memory at constant byte offset |
-| `%x = push block.member : T` | read push-block member |
-| `%x = computed T, %i` | read `T` starting at word `%i` (`u32`) of binding 1 |
-| `%x = shown %i` | read word `%i` (`u32`) of [snapshot](frame.md#3-what-a-shader-reads) |
-| `%r = call @f(%a) -> (T)` | call ([GPU restrictions](frame.md#2-the-gpu-subset)) |
-| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | branch; `else` optional only without results. Timing hints: `if guessed %c` (data-dependent), `if mostly %c` (rare `else`). |
-| `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | bounded loop (§3.1) |
-| `discard` | fragment exit (alone before `yield` in resultless `if` without `else`, `PIR05`) |
+See [arithmetic](arithmetic.md) for numeric results and conversions.
+Scalars can broadcast in arithmetic. Integer `add sub mul shl` and `unit64`
+`add sub` accept `.wrap`. Integer `add sub mul` also accept `.sat`.
+Only `const ptr null` denotes a literal address.
+
+- `sqrt` on `u128` rounds to nearest and caps at `i64.MAX`. `isqrt` on
+  `u64` rounds down. `direction` takes a `unit64` vector.
+- `hash` requires an open operand (`PIR04`). CPU `raw` also exposes
+  `float32` bits as `u32`.
+- `lanes.eq` gives all ones for equal lanes and zero otherwise.
+  `lanes.blend` selects the first data lane for all ones and the second
+  for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
+  eight-byte group into `u64x4`. `lanes.bits` packs the top bit of each
+  byte into `u32`. `lanes.least` returns the smallest lane.
+- `disjoint` tests byte ranges given as two address and `u64` size pairs.
+- `shade` uses `float32` and radians. `floor` and `nearest` saturate to
+  `i32` or `u32` and map NaN to the least value.
+- `if` may omit `else` only without results. `guessed` marks a
+  data-dependent branch and `mostly` a rare `else`. A fragment `discard`
+  stands alone before `yield` in a resultless `if` without `else` (`PIR05`).
 
 ### 3.1 Loops
 
-Runs at least once with optional `u32` index from 0 and `carry` values; returns carries when `while` is false or after `N` iterations.
-`bound N` allows `1..=2³² − 1`; `ends` allows `N = 2³²` with a promise that `while` exits by iteration `N` (checked by interpreter, `PIR07`).
-`loop unbounded` requires `node`.
+`%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }`
+runs at least once. The optional `u32` index starts at zero. Return the
+carried values when `while` is false or after `N` iterations.
+
+`bound N` allows `1..=2³² − 1`. With `ends`, `N` may reach 2³² and `while`
+must exit by iteration `N` (interpreter check `PIR07`). `loop unbounded`
+requires `node`.
 
 ### 3.2 CPU-only forms
 
-Module items appear after push blocks and before functions in this order:
+Declare immutable `table` data, [cells](abi.md#7-the-data-import-cell) and
+`extern` functions in that order. Puck imports use [binding slots](image.md#4-mapped-bindings).
+Only [executables](executables.md) can import OS symbols directly. An
+`inbound` convention selects a [thunk](abi.md#2-foreign-thunks).
 
-| Text | Meaning |
-|---|---|
-| `table @k u32 [1, 2]` | read-only scalar array in image const section |
-| `cell @c` | stub-owned 64B zeroed writable cell per binding (`spec/abi.md` §7) |
-| `extern @f puck "Module" "export" (u32) -> (u32) effect pure` | cross-module import via binding slot (`spec/image.md` §3) |
-| `extern @f win64 "kernel32.dll" "ExitProcess" (u32) -> () effect node` | OS import (`version`, trailing `...`; executables only, `spec/image.md` §1) |
-| `fn @f(…) -> (…) effect node inbound win64 { … }` | Puck fn entered via inbound thunk (`spec/abi.md` §2) |
+`lookup` reads a proved table index. `index %p, %i, s` computes
+`%p + %i × s` modulo 2⁶⁴ with `s ≥ 1`. `stack N[, %u]` reserves `N` bytes
+at 16-byte alignment and clears all or the first `%u` bytes. `fault %p`
+uses `ud1` with a zero-terminated location string.
 
-| Text | Effects | Meaning |
-|---|---|---|
-| `%x = lookup u32, @k, %i` | non-`gpu` | element `%i` of `@k`, proved in bounds |
-| `%q = index %p, %i, s` | memory | `%p + %i × s` mod `2^64` (`s ≥ 1`) |
-| `%p = address @k` | `node`; table: memory | address of table, cell, or CPU fn (inbound thunk if `inbound`) |
-| `%p = stack N[, %u]` | memory | `N` zeroed 16-aligned frame bytes (only first `%u` cleared if given) |
-| `fault %p` | memory | terminates via `ud1` with zero-terminated location string |
-| `%n = convert u64, %p` / `%p = convert ptr, %n` | memory / `node` | pointer ↔ integer (world code uses `u64` only for overlap tests, §3.9) |
-| `%w = atomic.exchange`/`atomic.add`/`atomic.swap_if` | `node` | aligned `u32`/`u64` RMW (§3.4) |
-| `%s = split @f, %c, %n, g` | `sim`, `present` | run `0..%n` across cores (§3.9) |
-| `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `node` | indirect call (`puck`, `c`, `sysv`, `win64`) |
+World code converts pointers to `u64` for overlap checks. Conversion back,
+cell and function addresses, atomics and indirect `callptr` calls require
+`node`. `split` is available to `sim` and `present` (§3.9).
 
 ### 3.3 Proved facts
 
@@ -212,7 +195,15 @@ Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/out
 - `clamp` emits `max` then `min` rather than `Clamp` to avoid poison.
 - Float `ne` emits `OpFUnordNotEqual`.
 - Function calls are always inlined.
-- `@element(n)` and `computed` read/store `work + global_id.x × words(T)` in set 0 binding 1 (`StorageBuffer`), guarded by `global_id.x < n`.
+- [Compute output](../src/compiler/shaders.puck) at `@element(n)` starts at
+  word `work + global_id.x × words(T)` in set 0 binding 1. Guard the kernel
+  with `global_id.x < n`. A later `computed T, %i` reads at word `%i` of
+  that buffer. [Lowering](../bootstrap/Compiler/Lower/Lowering.cs) uses the
+  source pass's offset and the requested index.
 - `shown` reads a `NonWritable` `u32[]` `StorageBuffer` at set 0 binding 0.
 
-**Floating-point precision:** `+ - ×` and int→float use device rounding; `/` within 2.5 ulp for `|d| ∈ [2^-126, 2^126]`; `neg`/`abs`/`min`/`max`/compares exact; subnormals may flush; inf/NaN unspecified; no `NoContraction` (devices may fuse/reassociate).
+Device rounding applies to `+ - ×` and integer conversion to float.
+Division is within 2.5 ulp for `|d| ∈ [2^-126, 2^126]`.
+Negation, absolute value, minimum, maximum and comparisons are exact.
+Subnormals may flush. Infinity and NaN results are unspecified.
+Without `NoContraction`, devices may fuse or reassociate operations.
