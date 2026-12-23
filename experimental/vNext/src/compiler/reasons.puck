@@ -100,6 +100,7 @@ export enum Reason: u16 {
   function_of_the_value = 65
   function_of_this_module = 66
   function_or_constant_before_its_tests = 271
+  function_that_a_population_has = 321
   function_that_another_world_can_ask_for = 315
   function_that_gives_a_value = 241
   function_that_puck_can_call = 281
@@ -121,6 +122,7 @@ export enum Reason: u16 {
   isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
   lanes_of_other_values = 263
+  largest_number_of_members = 372
   lengths_of_another_kind = 76
   let_for_a_place = 245
   limit_for_the_turns_of_a_loop = 77
@@ -137,6 +139,7 @@ export enum Reason: u16 {
   loop_around_this = 87
   loop_that_counts_in_one_type = 88
   loop_that_only_reads = 303
+  loops_over_populations_that_nobody_sees_in_front_of_them = 328
   loops_with_a_bound_as_values = 89
   loops_without_a_limit = 90
   loops_without_turns = 91
@@ -144,7 +147,10 @@ export enum Reason: u16 {
   match_in_an_expression = 294
   match_of_one_arm_that_leaves = 93
   match_that_is_all_of_its_statement = 295
+  member_of_a_population = 373
+  members_that_stay_in_memory = 325
   member_of_the_open_type = 94
+  member_that_is_still_there = 324
   member_that_there_is = 95
   members_in_their_order = 96
   members_of_constants = 97
@@ -178,7 +184,7 @@ export enum Reason: u16 {
   number_of_32_or_64_bits = 118
   number_of_bytes = 119
   number_of_its_type = 120
-  number_of_lanes_that_there_is = 321
+  number_of_lanes_that_there_is = 374
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
   number_that_has_an_opposite = 122
@@ -204,6 +210,7 @@ export enum Reason: u16 {
   parts_up_to_an_element = 139
   place_that_can_be_written = 140
   populations = 292
+  populations_without_their_module = 326
   property_before_the_example_that_asks_it = 274
   raw_module_around_an_address = 141
   raw_modules = 142
@@ -299,6 +306,7 @@ export enum Reason: u16 {
   values_with_views_that_are_only_read_here = 249
   values_without_names = 205
   variable_without_a_value = 206
+  variables_that_lead_to_another_member_of_a_population_later = 327
   variant_for_each_arm = 207
   variant_of_a_type_that_is_known = 208
   variant_that_holds_a_value = 209
@@ -327,6 +335,7 @@ export enum Reason: u16 {
   where_clauses = 225
   where_of_other_sums = 256
   whole_number_as_an_index = 226
+  whole_numbers_beside_fixed_point_ones = 334
   words_of_256_bits = 227
   worked_out_constants = 228
   workload_behind_all_other_tests = 277
@@ -368,11 +377,7 @@ const rows: [Row] = [
   (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
-  (
-    .call_by_itself_where_a_block_changes_something,
-    "not proved: a call by itself where a block changes something",
-    true
-  ),
+  (.call_by_itself_where_a_block_changes_something, "not proved: a call by itself where a block changes something", true),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
@@ -423,11 +428,7 @@ const rows: [Row] = [
   (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
   (.enum_to_match, "not proved: an enum to match", true),
   (.enums_that_hold_values, "enums that hold values", false),
-  (
-    .exported_functions_that_are_handed_what_is_no_number,
-    "exported functions that are handed what is no number",
-    false
-  ),
+  (.exported_functions_that_are_handed_what_is_no_number, "exported functions that are handed what is no number", false),
   (.exported_types_of_another_kind, "exported types of another kind", false),
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
@@ -445,6 +446,7 @@ const rows: [Row] = [
   (.function_of_the_value, "not proved: a function that takes the value before the point", true),
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_or_constant_before_its_tests, "not proved: a function or a constant before its tests", true),
+  (.function_that_a_population_has, "not proved: a function that a population has", true),
   (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
   (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
@@ -466,6 +468,7 @@ const rows: [Row] = [
   (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
   (.lanes_of_other_values, "lanes of other values", false),
+  (.largest_number_of_members, "not proved: a largest number of members", true),
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.let_for_a_place, "not proved: a `let` for a place", true),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
@@ -482,6 +485,7 @@ const rows: [Row] = [
   (.loop_around_this, "not proved: a loop around this", true),
   (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
   (.loop_that_only_reads, "not proved: a loop with one name for each element, which it only reads", true),
+  (.loops_over_populations_that_nobody_sees_in_front_of_them, "loops over populations that nobody sees in front of them", false),
   (.loops_with_a_bound_as_values, "loops with a `bound` as values", false),
   (.loops_without_a_limit, "loops without a limit", false),
   (.loops_without_turns, "loops that take no turn", false),
@@ -489,7 +493,10 @@ const rows: [Row] = [
   (.match_in_an_expression, "a `match` in an expression", false),
   (.match_of_one_arm_that_leaves, "a `match` of one arm that leaves", false),
   (.match_that_is_all_of_its_statement, "not proved: a `match` that is all of its statement", true),
+  (.member_of_a_population, "not proved: a member of a population", true),
+  (.members_that_stay_in_memory, "members that stay in memory", false),
   (.member_of_the_open_type, "not proved: a member of the open type", true),
+  (.member_that_is_still_there, "not proved: a member that is still there", true),
   (.member_that_there_is, "not proved: a member that there is", true),
   (.members_in_their_order, "not proved: members in their order", true),
   (.members_of_constants, "members of constants", false),
@@ -549,6 +556,7 @@ const rows: [Row] = [
   (.parts_up_to_an_element, "parts up to an element", false),
   (.place_that_can_be_written, "not proved: a place that can be written", true),
   (.populations, "populations", false),
+  (.populations_without_their_module, "populations without their module", false),
   (.property_before_the_example_that_asks_it, "not proved: a `property` before the `example` that asks it", true),
   (.raw_module_around_an_address, "not proved: a raw module around an address", true),
   (.raw_modules, "raw modules", false),
@@ -644,6 +652,7 @@ const rows: [Row] = [
   (.values_with_views_that_are_only_read_here, "values with views that are only read here", false),
   (.values_without_names, "not proved: values without names", true),
   (.variable_without_a_value, "a variable without a value", false),
+  (.variables_that_lead_to_another_member_of_a_population_later, "variables that lead to another member of a population later", false),
   (.variant_for_each_arm, "not proved: a variant for each arm", true),
   (.variant_of_a_type_that_is_known, "not proved: a variant of a type that is known", true),
   (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),
@@ -672,6 +681,7 @@ const rows: [Row] = [
   (.where_clauses, "`where`", false),
   (.where_of_other_sums, "`where` of other sums", false),
   (.whole_number_as_an_index, "not proved: a whole number as an index", true),
+  (.whole_numbers_beside_fixed_point_ones, "not proved: a whole number that fits beside a fixed-point one", true),
   (.words_of_256_bits, "a number of 256 bits before its words", false),
   (.worked_out_constants, "constants that have to be worked out", false),
   (.workload_behind_all_other_tests, "not proved: a `workload` behind all other tests", true),
