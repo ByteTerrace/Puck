@@ -1171,7 +1171,14 @@ export positional fn whole(
 ) -> Checking.Found {
   if not Limbs.is_wide(kind) { return narrow(&c, op, a, kind, mode, node) }
   var own = narrow(&c, op, a, .i128, .proved, node)
-  if c.goes_on() and kind == .u256 and c.range(own).low < 0 { own = TellMath.rounded(&c, node, kind, own, true) }
+  if c.goes_on() and kind == .u256 and c.range(own).low < 0 {
+    if mode != .saturate { return TellMath.rounded(&c, node, kind, own, true) }
+    // Stop at zero while the sign is still there. The widening conversion alone cannot do that.
+    if own.gives == .number { return c.number(kind, 0, own.after) }
+    let ends = c.range(own).saturate(Bounds.full(kind))
+    let zero = c.number(.i128, 0, own.after)
+    own = Operators.work(&c, Operators.Made(op = .greatest, range = ends), own, zero)
+  }
   if not c.goes_on() { return own }
   let range = c.range(own).meet(Bounds.full(kind))
   if own.gives == .number { return c.number(kind, range.low, own.after) }
