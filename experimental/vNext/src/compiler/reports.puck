@@ -10,7 +10,9 @@
 module Reports
 import Checking
 import Handed
+import Peopled
 import Pir
+import Scripts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -30,7 +32,9 @@ export positional fn is_on(c: &Checking.Checking) -> bool { return c.test.report
 export positional fn is_claim(c: &Checking.Checking, at: u32) -> bool {
   if c.test.sort == .none or (c.kind(at) != .Value and c.kind(at) != .Call) or c.count(at) != 1 { return false }
   if c.test.sort == .workload and at == c.test.last { return false }
-  return is_property(&c, c.first(at)) or Handed.gives(&c, c.first(at))
+  let said = c.first(at)
+  if Scripts.is_started(&c, said) or Peopled.change(&c, said) == .clear { return false }
+  return is_property(&c, said) or Handed.gives(&c, said)
 }
 
 /// Whether [node] is `property(...)`, which asks the `property` before an `example` for some values.

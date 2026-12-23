@@ -882,6 +882,7 @@ positional fn claim(c: &Checking.Checking, node: u32) {
 
 // The condition [node] of a line. `property(...)` holds for these values if it gives 0.
 positional fn asked_line(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if Peopled.change(&c, node) == .add { return Operators.held(&c, Expressions.arrived(&c, node)) }
   if not Reports.is_property(&c, node) { return Operators.held(&c, Expressions.condition(&c, node)) }
   if c.test.asks.means == .nothing { c.stop(.property_before_the_example_that_asks_it, node) }
   let gives = Expressions.expression(&c, node, Checking.Want())

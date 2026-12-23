@@ -293,6 +293,14 @@ export positional fn is_named(c: &Checking.Checking, node: u32) -> bool {
   return c.state != 0 and Leads.led(&c, Leads.before(&c, base)) == c.state
 }
 
+/// Whether the call [node] starts or stops a script.
+export positional fn is_started(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke { return false }
+  let callee = c.part(node, 0)
+  let stops = c.kind(callee) == .Select and Records.selected(&c, callee) == "stop"
+  return is_named(&c, callee) or (stops and is_named(&c, c.part(callee, 0)))
+}
+
 // ---- What code does with one
 
 // What lies [bytes] behind the start of the field [there].

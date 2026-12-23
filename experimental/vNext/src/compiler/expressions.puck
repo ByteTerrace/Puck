@@ -951,6 +951,12 @@ positional fn filled(c: &Checking.Checking, type: Pir.Type, node: u32) -> Checki
   return Lanes.filled(&c, one, type.lanes)
 }
 
+/// Whether the population of the test line [node], `flock.add(...)`, had room.
+export positional fn arrived(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let found = changed(&c, node, true)
+  return if c.goes_on() then Optionals.kept(&c, Optionals.opened(&c, found).there) else found
+}
+
 positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32, node: u32) -> Checking.Found {
   var want = Checking.Want(exact = true, is_sum = true, several = op == .equal or op == .unequal)
   let optional = max(kept_type(&c, left), kept_type(&c, right))
@@ -4468,6 +4474,13 @@ export positional fn initial(c: &Checking.Checking, type: u32, node: u32) -> [Ch
   return values
 }
 
+// The type of what asks for the function that [node] names, or 0.
+positional fn asking_type(c: &Checking.Checking, node: u32) -> u32 {
+  let kind = c.kind(node)
+  if (kind != .Name and kind != .Select and kind != .NamedType) or c.meant(node).means != .function { return 0 }
+  return Asks.named(&c, node)
+}
+
 // `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.
 positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
   if c.count(c.part(node, 1)) != 1 { return never(&c, .one_thing_to_make_room_for, node) }
@@ -4487,7 +4500,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     return laid(&c, first, type, of, is_alone)
   }
   if c.kind(first) == .ArrayType {
-    let of = said(&c, c.part(first, 0))
+    let asks = asking_type(&c, c.part(first, 0))
+    let of = if asks != 0 then Records.said(&c, asks) else said(&c, c.part(first, 0))
     if not c.goes_on() { return Checking.Found() }
     if Opens.is_open(&c, of.type) { c.stop(.type_whose_size_is_known, node) }
     let size = Records.stride(&c, of.type)
@@ -4507,7 +4521,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   }
   if c.meant(first).means == .state and c.kind(first) == .Name { return begun_state(&c, node) }
   let from = c.draft.here()
-  var type = type_in(&c, first) else 0
+  var type = max(asking_type(&c, first), type_in(&c, first) else 0)
   let is_type = type != 0
   let constructed = initial_type(&c, first)
   if constructed != 0 { type = constructed }
