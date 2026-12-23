@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 public static unsafe partial class Front {
     /// <summary><c>Front.Checked</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words; }
+    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Signatures; }
     /// <summary><c>Checking.Shown</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Shown { public Tree.View Module, Interface; }
@@ -18,8 +18,9 @@ public static unsafe partial class Front {
     /// pass with the bytes of its interface. What stopped it first and the byte where that was, and a line for each item that stopped it: then the text has the other functions. <paramref name="shown"/> has the interface of every module that it imports, and
     /// of those that declare a type in these, and <paramref name="lend"/> gives the text of a module with the functions of others that the constants take, and with all that these call.
     /// With <paramref name="tests"/> the text has a function for each `example`, `property` and `workload` too.
+    /// With <paramref name="signatures"/> it also writes the signatures of private functions and tests in interface form.
     /// </summary>
-    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null) {
+    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout, byte[] Signatures) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null, bool signatures = false) {
         if (Entered("check") == 0) throw Older("checker.puck");
         var pins = new List<GCHandle>();
         Tree.View Pinned(byte[] bytes) {
@@ -36,7 +37,7 @@ public static unsafe partial class Front {
             try {
                 fixed (byte* code = lent)
                 fixed (Shown* first = others)
-                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, byte, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (byte)(tests ? 1 : 0));
+                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, byte, byte, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (byte)(tests ? 1 : 0), (byte)(signatures ? 1 : 0));
             } catch (Exception e) { wrong = e; }
         }, (int)X64.Linker.ForeignStack);
         walk.Start();
@@ -46,7 +47,7 @@ public static unsafe partial class Front {
         pins.ForEach(p => p.Free());
         if (all == 0) throw new OutOfMemoryException("the system gives no memory to check a module");
         var why = Encoding.UTF8.GetString(to.Why.Of<byte>());
-        var answer = (Encoding.UTF8.GetString(to.Text.Of<byte>()), to.Interface.Of<byte>().ToArray(), why.Length > 0 ? why : null, (int)to.At, Encoding.UTF8.GetString(to.Stops.Of<byte>()), to.Layout.Of<byte>().ToArray());
+        var answer = (Encoding.UTF8.GetString(to.Text.Of<byte>()), to.Interface.Of<byte>().ToArray(), why.Length > 0 ? why : null, (int)to.At, Encoding.UTF8.GetString(to.Stops.Of<byte>()), to.Layout.Of<byte>().ToArray(), to.Signatures.Length > 0 ? to.Signatures.Of<byte>().ToArray() : []);
         var asks = Encoding.UTF8.GetString(to.Asks.Of<byte>());
         var again = asks.Length > 0 && lent is null;
         try {
@@ -54,7 +55,7 @@ public static unsafe partial class Front {
         } finally {
             Close(all);
         }
-        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), tests, said);
+        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), tests, said, signatures);
         return answer;
     }
 }

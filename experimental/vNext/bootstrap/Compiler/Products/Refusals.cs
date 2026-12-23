@@ -145,7 +145,7 @@ static class Refusals {
         using var tree = Both.Only(source, name);
         var local = new Diagnostics();
         var shown = repaired?.Values.AsEnumerable() ?? made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface);
-        var (_, face, why, at, stops, _) = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, said: local);
+        var (_, face, why, at, stops, _, _) = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, said: local);
         // Only blanked the other modules. Convert byte offsets with that tree, but group and edit the original source.
         words.AddRange([.. local.All.Select(d => d with { Source = source })]);
         if (repaired is not null && why is null) repaired[name] = ModuleInterface.Decode(face);

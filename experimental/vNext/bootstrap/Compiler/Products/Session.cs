@@ -624,7 +624,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Cache passing example runs until the module text, build key, or queried dependencies change.
         ModuleProduct Shown(ModuleProduct p) {
             p = p with { Examples = null, Reached = null, TestsCached = false, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p),
-                LateExamples = () => Examples(new Diagnostics(), p.Answers) };
+                LateExamples = () => Examples(new Diagnostics(), p.Answers),
+                Internals = null, LateInternals = Builder.Once<ModuleInterface?>(() => (p.Examples ?? p.LateExamples?.Invoke() ?? p.Symbol) is { } s ? Builder.PrivateFaceOf(s) : null) };
             // Who asks for the back end's notes asks nothing of the blocks.
             if (syntax.Child(SyntaxKind.Example) is null || X64.Emitter.Keeps.Value) {
                 return p;
@@ -634,7 +635,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 return p with { ExamplesAsked = asked, Reached = reach, TestsCached = (ours || !source.Standard) && syntax.All(SyntaxKind.Example).Any(s => !Checker.IsUsual(s)) };
             }
             var examples = Examples(wrong, p.Answers);
-            p = p with { Examples = examples, Reached = Reach.Of(examples!), ExamplesAsked = examples!.Asked, Aside = wrong.All };
+            p = p with { Examples = examples, Reached = Reach.Of(examples!), ExamplesAsked = examples!.Asked, Aside = wrong.All,
+                Internals = null, LateInternals = Builder.Once<ModuleInterface?>(() => Builder.PrivateFaceOf(examples!)) };
             if (wrong.Any || shelf is null) {
                 return p;
             }

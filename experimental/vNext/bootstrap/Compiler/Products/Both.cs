@@ -156,6 +156,8 @@ static partial class Both {
         var unasked = new ConcurrentBag<string>();
         // Of each module with a `state`, whether both lay it out alike.
         var lays = new ConcurrentBag<bool>();
+        // Of each whole module, whether private and test signatures agree byte-for-byte.
+        var privates = new ConcurrentBag<bool>();
         var answers = new ConcurrentBag<string>();
         // Of each function that is no test, what C# says of it as a whole, and the fields that are other in Puck, or null where they are not known.
         var together = new ConcurrentBag<(Heading Says, string[]? Fields)>();
@@ -167,9 +169,9 @@ static partial class Both {
             using var tree = Only(m.Source!, name);
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, where, stops, layout) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
+            var (text, face, why, where, stops, layout, signatures) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, signatures: true);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
-            answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{stops}\n{why}")}");
+            answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{Convert.ToHexString(signatures)}\n{stops}\n{why}")}");
             var (theirs, beside) = (Theirs(m, shelf), ForTests(m, shelf));
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
             // The blocks written in a function are functions of their own, which stand behind it.
@@ -225,6 +227,12 @@ static partial class Both {
                 if (m.Interface.Encode().AsSpan().SequenceEqual(face)) whole.Add((name, keeps));
                 else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
             }
+            if (why is null && stopped.Length == 0) {
+                var expectedPrivate = Builder.PrivateFaceOf(m.Examples ?? m.LateExamples?.Invoke() ?? m.Symbol!);
+                var samePrivate = expectedPrivate.Encode().AsSpan().SequenceEqual(signatures);
+                privates.Add(samePrivate);
+                if (!samePrivate) rows.Add(new(name, "", Sort.Other, $"the private and test signatures differ {Apart(expectedPrivate, signatures)}", m.Source!.Path));
+            }
         });
         var functions = rows.Where(r => r.Function.Length > 0 && !IsTest(r.Function)).ToArray();
         var tests = rows.Where(r => IsTest(r.Function)).ToArray();
@@ -248,6 +256,7 @@ static partial class Both {
         say($"effect, inbound, depth, counted and calls are compared of {compared.Length} functions, of which foreign code enters {compared.Count(t => t.Says.Inbound != "puck")} and {compared.Count(t => t.Says.Depth > 0)} call themselves; other are {(differing.Length > 0 ? string.Join(", ", differing) : "none")}. Not compared: {apart.Count(t => t.Says.Depth > 0)} that call themselves in a module that is not taken whole, and {apart.Count(t => t.Says.Depth == 0)} that call what is not taken");
         say($"it takes {tests.Count(r => r.Sort != Sort.Stopped)} of {tests.Length} tests, of which {tests.Count(r => r.Sort == Sort.Other)} are other");
         if (!lays.IsEmpty) say($"it lays out {lays.Count(isLaid => isLaid)} of {lays.Count} states as C# does");
+        if (!privates.IsEmpty) say($"it agrees on private and test signatures of {privates.Count(ok => ok)} of {privates.Count} modules");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
@@ -277,9 +286,11 @@ static partial class Both {
             foreach (var one in wanted.Exports) {
                 if (got.Exports.FirstOrDefault(e => e.Name == one.Name) is not { } other) return $"in `{one.Name}`, which is missing";
                 if ($"{one.Signature} {string.Join(", ", one.Parameters)} {one.Result} {one.Effect}" != $"{other.Signature} {string.Join(", ", other.Parameters)} {other.Result} {other.Effect}") return $"in how `{one.Name}` is called";
+                if (one.Names is not null && (other.Names is null || !one.Names.SequenceEqual(other.Names))) return $"in the parameter names of `{one.Name}`";
                 static string Kept(InterfaceExport e) => e.Keeps is { } keeps ? $"({string.Join(") (", keeps)})" : "all";
                 if (Kept(one) != Kept(other)) return $"in what `{one.Name}` keeps: C# {Kept(one)}, Puck {Kept(other)}";
             }
+            if (got.Exports.FirstOrDefault(e => wanted.Exports.All(w => w.Name != e.Name)) is { } extra) return $"in `{extra.Name}`, which is extra in Puck";
             if (!wanted.Types.Select(t => $"{t}").SequenceEqual(got.Types.Select(t => $"{t}"))) return "in its types";
             foreach (var one in wanted.Constants) {
                 if (got.Constants.FirstOrDefault(c => c.Name == one.Name) is not { } other) return $"in `{one.Name}`, which is missing";

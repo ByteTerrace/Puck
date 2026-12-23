@@ -9,6 +9,7 @@ import Bounds
 import Checking
 import Imports
 import Kinds
+import Opens
 import Operators
 import Pir
 import Records
@@ -137,6 +138,7 @@ export positional fn of(
   var made: u32 = Pir.nowhere
   let is_open = any(for value in Checking.args_of(&c, first, c.args.count) { c.draft.code.type(value).kind == .open })
   if is_open {
+    let _ = Opens.compared(&c, c.function, found.type)
     if has_seed { c.kept.push(&c.args, by) }
     let step = Pir.Step(op = .hash_values, traits = if has_seed then .optional else .none)
     let reads = Checking.args_of(&c, first, c.args.count)
