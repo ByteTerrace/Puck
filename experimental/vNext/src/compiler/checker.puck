@@ -154,7 +154,7 @@ export flags Asked: u32 {
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
 /// constants take, or nothing before somebody knows of these. [asked] chooses optional outputs (`tests`, `signatures`,
-/// `names`, `explained`, `waits`, `starts`). [of] is empty, but for the arena that it lies in, and [tree] and [shown]
+/// `names`, `explained`, `waits`, `starts`, `witness`). [of] is empty, but for the arena that it lies in, and [tree] and [shown]
 /// have to stay for as long as it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
@@ -177,6 +177,7 @@ export fn check(
   c.chosen = nowhere
   c.span = Checking.Span()
   c.explaining = asked & .explained != .none
+  c.witness = asked & .witness != .none
   // The book grows on the first message. Its memory belongs to the module even after the draft is gone.
   let fits = c.told.book.supply.run(from = &c.kept.arena.source, work = () {
     of.asks = module(&c, lent)

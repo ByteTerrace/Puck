@@ -153,7 +153,6 @@ export fn check(
   if u64(place) == 0 { return null }
   let made = &view_from_pointer(&[Checker.Checked], place, 1)[0]
   let c = &made.checking
-  c.witness = asked & .witness != .none
   let m = &c.module
   let told = stack(Texts.Writer)
   var is_done = Checker.check(
