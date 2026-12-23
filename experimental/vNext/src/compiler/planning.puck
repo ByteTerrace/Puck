@@ -3,7 +3,7 @@
 /// these it lies. [Formulas] finds both, for one part after the other.
 ///
 /// All numbers here have 256 bits at most, as those of a formula must. [Plans.full] says that one had more.
-module Plans
+module Planning
 import Bounds
 import Edited
 import Formulas

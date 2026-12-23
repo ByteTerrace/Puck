@@ -1,0 +1,10 @@
+// Both loops have a part in the index, but a row of 5 begins 4 after the one before it.
+module Tiles
+random sea
+state { d: [u32; 16] }
+tick {
+  for y in 0..3 {
+    // says R019 placeholder
+    for x in 0..5 { d[(y * 4 + x) & 15] = random_at(sea, u32(y * 4 + x)) }
+  }
+}

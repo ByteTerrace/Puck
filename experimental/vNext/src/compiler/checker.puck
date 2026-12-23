@@ -26,7 +26,7 @@
 /// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
 ///
 /// [Passes] links vertex outputs to fragment inputs. Each stage is checked like a function. [Shading] emits the steps
-/// that depend on the device and [Snapshots] chooses among constant rows without a memory read.
+/// that depend on the device and [SnapshotReads] chooses among constant rows without a memory read.
 ///
 /// A struct is no value of its own in the code: it is the numbers that it is made of, one behind the other, and
 /// [Records] makes it of them and takes them out. What an expression gives is one number or a row of `Checking.parts`
@@ -56,6 +56,8 @@ import Checking
 import Claims
 import Clauses
 import Draft
+import Draws
+import Drawn
 import Edited
 import Endings
 import Escapes
@@ -75,13 +77,14 @@ import Pages
 import Opens
 import Passes
 import Shading
-import Snapshots
+import SnapshotReads
 import Pir
 import Plays
 import Places
 import Reasons
 import Raws
 import Records
+import Repeats
 import Recursion
 import Rounds
 import Scripts
@@ -237,7 +240,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
       if called < functions and (c.functions.get(called) else done).several != nowhere { is_asked(&c, called) }
     }
   }
-  if Snapshots.repack(&c) {
+  if SnapshotReads.repack(&c) {
     for k in 0..functions {
       let one = c.functions.get(k) else { break }
       let drawing = c.graphics.get(one.of_pass) else { continue }
@@ -446,6 +449,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     if is_new(&c, node, text) { Scripts.declare(&c, c.name(text), node) }
     return
   }
+  if kind == .Random {
+    let text = c.word(node, 1)
+    if is_new(&c, node, text) { Draws.declare(&c, c.name(text), node) }
+    return
+  }
   if kind == .Input {
     let text = c.word(node, 1)
     if is_new(&c, node, text) {
@@ -647,19 +655,6 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
   let _ = c.is_done(own.name, true)
 }
 
-// How the parameter [node] of the type [said] is handed over: a struct that holds arrays is read where it lies, and so
-// is a population.
-positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
-  let row = c.row(said.type)
-  if row.traits & .in_place == .none or not c.goes_on() { return said }
-  let is_struct = row.is.form == .record and row.traits & .holds_view == .none and row.is.marks & .asks == .none
-  if not is_struct and row.is.form != .population {
-    c.stop(.functions_that_take_what_stays_in_memory, node)
-    return said
-  }
-  return Records.said(&c, c.entered(Types.Type(form = .reference, marks = .one, of = said.type)))
-}
-
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
@@ -685,7 +680,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     if kind == .Parameters {
       var one = c.first(part)
       while one != nowhere and c.goes_on() bound nowhere {
-        let type = in_its_place(&c, Expressions.said(&c, c.part(one, 0)), one)
+        let type = Expressions.in_its_place(&c, Expressions.said(&c, c.part(one, 0)), one)
         let param = Checking.Param(name = c.name(c.word(one, 0)), type = type)
         c.kept.push(&c.params, param)
         Records.shades(&c, at, param.type.type)
@@ -803,7 +798,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.ticks = nowhere
   if own.is_test { Plays.begin(&c, own.node) }
   if own.stage != .none {
-    Snapshots.prepare(&c, own.of_pass)
+    SnapshotReads.prepare(&c, own.of_pass)
     let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
     if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
   }
@@ -825,6 +820,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       }
       if nth == 1 {
         c.world = values[0] else nowhere
+        Draws.begin(&c, own.node, c.world)
         Feeds.find(&c, c.world)
       }
       next_at = next
@@ -837,12 +833,13 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     if own.stage == .compute {
       let id = Shading.element_index(&c, values[0] else nowhere, param.type.limits)
       c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, [id], false))
-    } else {
+    } else if param.fills == 0 {
       c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
     }
     next_at = next
   }
   Claims.begin(&c)
+  if own.is_test { fill(&c, own) }
   if own.makes == .tick {
     Statements.go_on(&c)
   } else if own.makes != .nothing {
@@ -871,6 +868,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   Escapes.note(&c)
+  Repeats.check(&c)
   Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
@@ -881,6 +879,18 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
   let name = if Rounds.is_counted(Rounds.of(&c, at)) then Rounds.again(&c, own.name) else own.name
   put(&c, own, &to, name)
+}
+
+// Makes what the block of the test [own] has for the parameters for which something else was drawn.
+positional fn fill(c: &Checking.Checking, own: Checking.Function) {
+  var next: u32 = 0
+  for nth in 0..own.params.count {
+    let param = c.params.get(wrap(own.params.at + nth)) else { return }
+    let first = c.args.get(next) else nowhere
+    let second = c.args.get(wrap(next + 1)) else nowhere
+    if param.fills != 0 and c.goes_on() { Drawn.fill(&c, param, first, second, own.node) }
+    next = sat(next + Records.leaves(&c, param.type.type).count)
+  }
 }
 
 // Makes the function [at], which no source writes.
@@ -937,6 +947,10 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.homes.count = 0
   c.stirs.count = 0
   c.sites.count = 0
+  c.indices.count = 0
+  c.laps.count = 0
+  c.counts = Pir.Span()
+  c.stretch = c.draft.region
   c.returned.count = 0
   c.valued.count = 0
   c.checks.count = 0

@@ -9,11 +9,13 @@ import Begins
 import Borrows
 import Bounds
 import Builtins
+import Bulk
 import Checking
 import Claims
 import Draft
 import Edited
 import Elses
+import Draws
 import Enums
 import Families
 import Fixed
@@ -41,7 +43,7 @@ import Pir
 import Places
 import Reals
 import Shading
-import Snapshots
+import SnapshotReads
 import Raws
 import Records
 import Operators
@@ -141,7 +143,8 @@ positional fn nested(
   if kind == .Text and want.kind == .ptr and c.function != nowhere { return ended(&c, node) }
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
     let from = c.draft.here()
-    return Places.read(&c, if kind == .Select then selected(&c, node, want) else located(&c, node), from)
+    let found = Peopled.shown(&c, if kind == .Select then selected(&c, node, want) else located(&c, node))
+    return Places.read(&c, found, from)
   }
   if kind == .Dotted { return Enums.named(&c, want.type, c.word(node, 1), node) }
   if kind == .Unary { return unary(&c, node, want) }
@@ -177,7 +180,6 @@ const later: [Later] = [
   Later(kind = .Fact, what = .where_clauses),
   Later(kind = .Input, what = .worlds),
   Later(kind = .Script, what = .worlds),
-  Later(kind = .Random, what = .worlds),
   Later(kind = .Entry, what = .worlds),
   Later(kind = .Migrate, what = .worlds),
   Later(kind = .Lineage, what = .worlds),
@@ -236,7 +238,7 @@ positional fn number_end(text: [u8]) -> u32 where result <= length(text) {
 positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let what = c.meant(node)
   let after = c.draft.here()
-  if what.means == .sampled { return Snapshots.named(&c, what.at) }
+  if what.means == .sampled { return SnapshotReads.named(&c, what.at) }
   if what.means == .local {
     let local = c.locals.get(what.at) else { return Checking.Found() }
     if local.parts.count == 0 and local.value == nowhere { return never(&c, .name_before_its_value, node) }
@@ -461,8 +463,12 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   if says {
     if c.kind(c.part(type, 0)) == .ArrayType {
       let inner = c.first(type)
-      if it.is_exported or c.kind(type) != .ViewType or said(&c, c.first(inner)).type != c.plain(.u8) {
+      if it.is_exported or said(&c, c.first(inner)).type != c.plain(.u8) {
         c.stop(.tables_of_tables, it.node)
+        return 0
+      }
+      if c.kind(type) == .ArrayType and count_of(&c, c.part(type, 1), Tables.most) != c.count(value) {
+        c.stop(.as_many_elements_as_the_table_has, value)
         return 0
       }
       let across = count_of(&c, c.part(inner, 1), Tables.most)
@@ -622,7 +628,8 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
       or around == .Input
       or around == .ViewType
       or is_port
-  let is_part = is_sized and inner == node and is_kept
+  let is_crowd = around == .Var and Peopled.is_said(&c, inner)
+  let is_part = is_sized and inner == node and (is_kept or is_crowd)
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
     return Checking.Said()
@@ -637,7 +644,7 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   var own = Types.Type(form = .view, of = of.type)
   if is_sized {
     if Peopled.is_said(&c, inner) {
-      if around != .Field and around != .Member { c.stop(.populations, node) }
+      if around != .Field and around != .Member and not is_crowd { c.stop(.populations, node) }
       let most = count_of(&c, c.part(inner, 1), Measures.most_slots)
       return Checking.Said(type = Peopled.type_of(&c, of.type, most, node))
     }
@@ -664,9 +671,10 @@ positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Said {
   if is_lent(&c, gives.type) { c.stop(.function_that_gives_a_value, node) }
   for k in 0..length(parts) {
     let one = c.part(all, wrap(u32(k)))
-    let own = nested_said(&c, c.part(one, 0)) else Checking.Said()
+    let said = nested_said(&c, c.part(one, 0)) else Checking.Said()
+    let own = in_its_place(&c, said, node)
     if not c.goes_on() { return Checking.Said() }
-    if is_lent(&c, own.type) { c.stop(.functions_that_take_what_stays_in_memory, node) }
+    if own.type == said.type and is_lent(&c, own.type) { c.stop(.functions_that_take_what_stays_in_memory, node) }
     parts[k] = Types.Part(name = c.run(c.word(one, 0)), type = own.type)
   }
   return Checking.Said(
@@ -2004,9 +2012,9 @@ positional fn native(
     }
     snapshot {
       if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
-      let when = Snapshots.moment(c.word(node, 0))
+      let when = SnapshotReads.moment(c.word(node, 0))
       let found = snapshot(&c, first, when, want.asks_member) else never(&c, .deep_expressions, first)
-      return Snapshots.taken(&c, found, first)
+      return SnapshotReads.taken(&c, found, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
     wrap { return lost(wrapped(&c, first, .none, want, true, node)) }
@@ -2087,6 +2095,11 @@ positional fn native(
       let at = fitted(&c, argument(&c, node, 1), an_address(&c))
       let was = fitted(&c, argument(&c, node, 2), type)
       return Addresses.shared(&c, of.op, type, at, was, fitted(&c, argument(&c, node, 3), type), node)
+    }
+    draw { return Draws.drawn(&c, first, Checking.Found(), node) }
+    draw_at {
+      let index = fitted(&c, argument(&c, node, 1), Draws.index_type(&c, first))
+      return if c.goes_on() then Draws.drawn(&c, first, index, node) else index
     }
     hash {
       if c.count(c.part(node, 1)) > 2 { return never(&c, .as_many_values_as_it_takes, node) }
@@ -3164,10 +3177,47 @@ export positional fn changed(c: &Checking.Checking, node: u32, is_told: bool) ->
     return Checking.Found()
   }
   if c.tree.own_token(c.part(all, 0)) != none { return never(&c, .name_for_each_argument, node) }
+  if does == .add { return peopled(&c, at, argument(&c, node, 0), is_told, node) }
   let value = fitted(&c, argument(&c, node, 0), Peopled.taken(&c, at.type, does))
   if not c.goes_on() { return value }
-  let found = if does == .add then Peopled.add(&c, at, value, is_told, node) else Peopled.remove(&c, at, value, node)
+  let found = Peopled.remove(&c, at, value, node)
   return if is_told then found else Checking.Found()
+}
+
+// `flock.add(...)`. A member that holds arrays is made in its place, or copied from another.
+positional fn peopled(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  given: u32,
+  is_told: bool,
+  node: u32,
+) -> Checking.Found {
+  let of = c.row(at.type).is.of
+  let made = ungrouped(&c, given)
+  if c.row(of).traits & .in_place == .none {
+    let value = fitted(&c, given, Records.said(&c, of))
+    if not c.goes_on() { return value }
+    let first = Peopled.member_of(&c, value)
+    let one = Peopled.coming(&c, at, node)
+    if c.goes_on() { Places.fill(&c, Places.past(&c, one.there, 0, of), first) }
+    return Peopled.come(&c, one, is_told, node)
+  }
+  if initial_type(&c, made) == of {
+    let values = initial(&c, of, made)
+    if not c.goes_on() { return Checking.Found() }
+    let one = Peopled.coming(&c, at, node)
+    Begins.with_members(&c, one.there, of, 1, values)
+    return Peopled.come(&c, one, is_told, node)
+  }
+  let from = located(&c, given)
+  if not c.goes_on() { return from }
+  if from.gives != .place or from.type != of { return never(&c, .value_of_the_type_of_its_place, given) }
+  let first = Places.address(&c, from).value
+  let bytes: u32 = c.row(of).bytes
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let one = Peopled.coming(&c, at, node)
+  if c.goes_on() { Bulk.copy(&c, one.there.value, first, bytes) }
+  return Peopled.come(&c, one, is_told, node)
 }
 
 // Which version of the function [of] with several the call [node] calls, or [nowhere]. [x] stands before the point.
@@ -3708,23 +3758,10 @@ positional fn snapshot(
   if c.kind(node) == .Binary and c.own(node) == "-" and when != .latest {
     let a = snapshot(&c, c.first(node), when, false)
     let b = snapshot(&c, c.part(node, 1), when, false)
-    return Snapshots.apart(&c, a, b, node)
+    return SnapshotReads.apart(&c, a, b, node)
   }
   if c.kind(node) == .Element {
-    let near = c.first(node)
-    if c.kind(near) == .Element {
-      let table = any_table(&c, c.first(near))
-      let width = Tables.across(&c, table)
-      if width != 0 {
-        let row = shader_index(&c, c.part(near, 1), Tables.count(&c, table) / width)
-        if not c.goes_on() { return Checking.Found() }
-        let start = Snapshots.start_of(&c, row, width)
-        let col = shader_index(&c, c.part(node, 1), width)
-        if not c.goes_on() { return Checking.Found() }
-        let index = Snapshots.cell(&c, start, col)
-        return Snapshots.element(&c, table, index, when, node)
-      }
-    }
+    if let cell = text_cell(&c, node, when) { return cell }
     let table = table(&c, c.first(node))
     if table != 0 {
       return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), when)
@@ -3738,31 +3775,31 @@ positional fn snapshot(
       let nth = subscript(&c, c.part(node, 1), is.count)
       c.fails = fails
       if not c.goes_on() or c.checks.count != from { return never(&c, .snapshot_type, node) }
-      return Snapshots.present(&c, base, nth, node)
+      return SnapshotReads.present(&c, base, nth, node)
     }
     if base.gives != .sampled or is.form != .array { return never(&c, .snapshot_type, node) }
     let nth = shader_index(&c, c.part(node, 1), is.count)
-    return if c.goes_on() then Snapshots.indexed(&c, base, nth, node) else Checking.Found()
+    return if c.goes_on() then SnapshotReads.indexed(&c, base, nth, node) else Checking.Found()
   }
   if c.kind(node) == .Name or c.kind(node) == .Select {
     let what = c.meant(node)
     if what.means == .field or (c.kind(node) == .Select and c.meant(c.first(node)).means == .input) {
-      return Snapshots.root(&c, node, when)
+      return SnapshotReads.root(&c, node, when)
     }
     if what.means == .constant and table(&c, node) == 0 {
       let it = c.constants.get(what.at) else { return never(&c, .snapshot_type, node) }
       if c.row(it.type.type).is.form == .record and it.start != 0 {
-        return Snapshots.record(&c, Checking.Sample(type = it.type.type, start = it.start, when = when))
+        return SnapshotReads.record(&c, Checking.Sample(type = it.type.type, start = it.start, when = when))
       }
       var found = constant(&c, what.at)
       found.after = c.draft.here()
-      return Snapshots.constant(&c, found, when, node)
+      return SnapshotReads.constant(&c, found, when, node)
     }
     if what.means == .local or what.means == .sampled { return never(&c, .snapshot_type, node) }
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when, false)
       if not c.goes_on() { return Checking.Found() }
-      if base.gives == .sampled { return Snapshots.inside(&c, base, node) }
+      if base.gives == .sampled { return SnapshotReads.inside(&c, base, node) }
       if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }
       return never(&c, .snapshot_type, node)
     }
@@ -3796,7 +3833,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own, .direct) }
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
-  if found.gives == .sampled { return Snapshots.taken(&c, Snapshots.inside(&c, found, node), node) }
+  if found.gives == .sampled { return SnapshotReads.taken(&c, SnapshotReads.inside(&c, found, node), node) }
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
   if found.gives == .place and Peopled.is_one(&c, found.type) {
     return if name == "count" then Peopled.count(&c, found, node) else never(&c, .function_that_a_population_has, node)
@@ -4110,15 +4147,33 @@ positional fn element_of(
   }
   nth = Elses.within(&c, nth, ends)
   if not c.goes_on() { return Checking.Found() }
-  if Shading.stage(&c) != .none { return Snapshots.element(&c, table, nth, when, node) }
+  if Shading.stage(&c) != .none { return SnapshotReads.element(&c, table, nth, when, node) }
   var own = Tables.element(&c, table, nth, part)
   // What takes work for its index has a name, by which it is known how long a text is.
   if own.gives == .parts and is_named { own.fresh = true }
   return own
 }
 
+// Both indices into a fixed-length row must fit before the row and column become one table index.
+positional fn text_cell(c: &Checking.Checking, node: u32, when: Checking.Moment) -> Checking.Found? {
+  let near = c.first(node)
+  if c.kind(near) != .Element { return none }
+  let table = any_table(&c, c.first(near))
+  let width = Tables.across(&c, table)
+  if width == 0 { return none }
+  let row = shader_index(&c, c.part(near, 1), Tables.count(&c, table) / width)
+  if not c.goes_on() { return Checking.Found() }
+  let start = Tables.start_of(&c, row, width)
+  let col = shader_index(&c, c.part(node, 1), width)
+  if not c.goes_on() { return Checking.Found() }
+  let index = Tables.cell(&c, start, col)
+  if Shading.stage(&c) != .none { return SnapshotReads.element(&c, table, index, when, node) }
+  return Tables.element(&c, table, index, Tables.whole(&c, table))
+}
+
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if let cell = text_cell(&c, node, .direct) { return cell }
   if Peopled.is_named(&c, node) { return of_people(&c, node, false) }
   if c.kind(c.first(node)) == .Name and Shading.stage(&c) != .none {
     let what = c.meant(c.first(node))
@@ -4555,15 +4610,21 @@ export positional fn initial_type(c: &Checking.Checking, node: u32) -> u32 {
   return if row.is.form == .record and row.traits & .in_place != .none then type else 0
 }
 
-/// Values written over the start values of [type]. Read them all before zeroing the destination, since an argument can
-/// read the very member being replaced.
-export positional fn initial(c: &Checking.Checking, type: u32, node: u32) -> [Checking.Found] {
+/// The members that [node] gives to a new struct of [type], in their order. One that it leaves out is nothing, and one
+/// that holds arrays has its own members in turn. All are worked out before the place is zeroed, since an argument can
+/// read the very member that is replaced.
+export positional fn initial(c: &Checking.Checking, type: u32, node: u32) -> Checking.Found {
+  return nested_initial(&c, type, node) else never(&c, .deep_types, node)
+}
+
+positional fn nested_initial(
+  c: &Checking.Checking,
+  type: u32,
+  node: u32,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
   let row = c.row(type)
-  if row.is.facts != 0
-      or row.traits & (.open | .peopled | .holds_view) != .none
-      or row.is.marks & .positional != .none {
-    c.stop(.values_in_memory, node)
-    return []
+  if row.is.facts != 0 or row.traits & (.open | .holds_view) != .none or row.is.marks & .positional != .none {
+    return never(&c, .values_in_memory, node)
   }
   let members = c.members(type)
   let values: &[Checking.Found] = c.kept.zeros(length(members))
@@ -4572,14 +4633,17 @@ export positional fn initial(c: &Checking.Checking, type: u32, node: u32) -> [Ch
   while part != nowhere and c.goes_on() bound nowhere {
     let nth = Orders.place(&c, type, part)
     if nth >= length(members) or nth >= length(values) or values[nth].gives != .nothing {
-      c.stop(.members_in_their_order, part)
-      return []
+      return never(&c, .members_in_their_order, part)
     }
     let of = members[nth].type
-    if c.row(of).traits & .in_place != .none { c.stop(.values_in_memory, part) }
-    let one = strict_fitted(&c, c.first(part), Records.said(&c, of))
-    if not c.goes_on() { return [] }
-    values[nth] = if one.gives == .parts then Records.held(&c, one) else Operators.held(&c, one)
+    let value = c.first(part)
+    if c.row(of).traits & .in_place != .none {
+      values[nth] = started(&c, of, value)
+    } else {
+      let one = strict_fitted(&c, value, Records.said(&c, of))
+      if not c.goes_on() { return Checking.Found() }
+      values[nth] = if one.gives == .parts then Records.held(&c, one) else Operators.held(&c, one)
+    }
     part = c.after(all, part)
   }
   for k in 0..min(length(values), length(members)) {
@@ -4588,7 +4652,101 @@ export positional fn initial(c: &Checking.Checking, type: u32, node: u32) -> [Ch
     let needs: Types.Traits = if traits & .in_place != .none then .can_start else .begins
     if traits & needs == .none { c.stop(.value_for_each_member, node) }
   }
-  return values
+  if not c.goes_on() { return Checking.Found() }
+  let from = c.parts.count
+  for one in values { c.kept.push(&c.parts, one) }
+  return Records.made(&c, type, from)
+}
+
+/// The room for the population that [node] declares, which begins without members. Its number is 0, and its names are
+/// of a type of their own, so that no name leads out of it or into it.
+export positional fn crowd(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let type = said(&c, c.first(node)).type
+  if not c.goes_on() { return Checking.Found() }
+  let row = c.row(type)
+  // It would give the populations in its members numbers that others have too.
+  if c.row(row.is.of).traits & .peopled != .none { return never(&c, .population_whose_members_hold_none, node) }
+  if row.bytes > 1 << 20 { return never(&c, .lengths_of_another_kind, node) }
+  let at = frame(&c, .sim, row.bytes, c.draft.code.no_values())
+  let parts = c.parts.count
+  c.kept.push(&c.parts, at)
+  return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+/// What a place of [type], which holds arrays, is to hold as [node] says: the members of a new struct, as [initial] has
+/// them, one value for each element of an array, or a copy of what lies elsewhere. The copy is in the frame, since the
+/// place may lie in what it is copied from.
+export positional fn started(c: &Checking.Checking, type: u32, node: u32) -> Checking.Found {
+  let inner = ungrouped(&c, node)
+  let row = c.row(type)
+  if row.is.form == .population { return never(&c, .population_that_starts_without_members, node) }
+  if row.is.form == .record and initial_type(&c, inner) == type { return initial(&c, type, inner) }
+  if row.is.form == .array {
+    let of = Records.cells(&c, type).of
+    if c.row(of).traits & .in_place != .none {
+      if initial_type(&c, inner) == of { return initial(&c, of, inner) }
+    } else if is_each(&c, type, node) {
+      let one = strict_fitted(&c, node, Records.said(&c, of))
+      if not c.goes_on() { return one }
+      return if one.gives == .parts then Records.held(&c, one) else Operators.held(&c, one)
+    }
+  }
+  if row.traits & .peopled != .none {
+    return never(&c, .value_without_a_population_which_is_not_copied_whole, node)
+  }
+  if row.traits & (.holds_view | .holds_address | .open) != .none { return never(&c, .values_in_memory, node) }
+  let room = frame(&c, if row.traits & .floating == .none then .sim else .node, row.bytes, c.draft.code.no_values())
+  let from = if row.is.form == .array then array_at(&c, row.is, node) else struct_at(&c, type, Checking.Found(), node)
+  if not c.goes_on() { return Checking.Found() }
+  Bulk.copy(&c, room.value, from, row.bytes)
+  return Places.past(&c, room, 0, type)
+}
+
+/// Whether [node] is one value for every element of an array of [type], and not another array.
+export positional fn is_each(c: &Checking.Checking, type: u32, node: u32) -> bool {
+  let row = c.row(type)
+  if row.is.form != .array or c.row(row.is.of).traits & .in_place != .none { return false }
+  let own = Leads.before(&c, ungrouped(&c, node))
+  if table(&c, node) != 0 or not c.goes_on() { return false }
+  if own != 0 {
+    let form = c.row(own).is.form
+    return form != .array and form != .view and form != .reference
+  }
+  let kind = c.kind(node)
+  return kind != .Part and kind != .Text and kind != .List and kind != .Invoke
+}
+
+/// The address of the elements that [node] shows, if they are as many as the array [is] has and of its type.
+export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) -> u32 {
+  let from = seen(&c, node)
+  if not c.goes_on() { return Pir.nowhere }
+  let long = c.proved(from.length)
+  let is_as_long = long.is_one() and long.low == is.count
+  if from.of != is.of or not is_as_long or from.at.gives != .value { c.stop(.values_in_memory, node) }
+  return from.at.value
+}
+
+/// The address of the struct of the type [type] that [node] names, or that was [found].
+export positional fn struct_at(c: &Checking.Checking, type: u32, found: Checking.Found, node: u32) -> u32 {
+  let from = if found.gives != .nothing then found else located(&c, node)
+  if c.goes_on() and from.gives == .place and from.type != type and Peopled.is_one(&c, type) {
+    c.stop(.value_of_the_type_of_its_place, node)
+  }
+  if c.goes_on() and (from.gives != .place or from.type != type) { c.stop(.values_in_memory, node) }
+  return if c.goes_on() then Places.address(&c, from).value else Pir.nowhere
+}
+
+/// How a parameter of the type [said] is handed over: a struct that holds arrays is read where it lies, and so is a
+/// population.
+export positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
+  let row = c.row(said.type)
+  if row.traits & .in_place == .none or not c.goes_on() { return said }
+  let is_struct = row.is.form == .record and row.traits & .holds_view == .none and row.is.marks & .asks == .none
+  if not is_struct and row.is.form != .population {
+    c.stop(.functions_that_take_what_stays_in_memory, node)
+    return said
+  }
+  return Records.said(&c, c.entered(Types.Type(form = .reference, marks = .one, of = said.type)))
 }
 
 // The type of what asks for the function that [node] names, or 0.
@@ -4611,7 +4769,6 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     let place = c.row(want.type).is
     let is_alone = place.form != .view or Opens.is_open(&c, place.of)
     let of = Records.said(&c, if is_alone then element_type(&c, first) else place.of)
-    if c.goes_on() and c.row(of.type).traits & .in_place != .none { c.stop(.lists_of_what_stays_in_memory, node) }
     if not c.goes_on() { return Checking.Found() }
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = c.count(first)))
     return laid(&c, first, type, of, is_alone)
@@ -4662,7 +4819,9 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
   if is_type { Begins.elements(&c, at, type, 1) }
   if constructed != 0 {
-    Begins.with_members(&c, at, type, initial(&c, type, first))
+    // Nobody has given its populations their numbers.
+    if c.row(type).traits & .peopled != .none { c.stop(.populations, node) }
+    Begins.with_members(&c, at, type, 1, initial(&c, type, first))
   } else if not is_type {
     let _ = c.draft.constant(.ptr, 0, c.labels.c)
     let value = lying(&c, expression(&c, first, Checking.Want(several = true)))
@@ -4891,7 +5050,6 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   if want.marks & .sized != .none and want.count != count {
     return never(&c, .view_of_as_many_elements, node)
   }
-  if c.row(want.of).traits & .in_place != .none { return never(&c, .lists_of_what_stays_in_memory, node) }
   let of = Records.said(&c, want.of)
   let here = c.draft.here()
   let calls = c.calls.count
@@ -4926,10 +5084,24 @@ positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Sai
   let bytes = u64(count) * size
   if bytes > 1 << 20 { return never(&c, .list_that_has_room_in_a_frame, node) }
   let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
+  let is_apart = c.row(of.type).traits & .in_place != .none
+  let values: &[Checking.Found] = c.kept.zeros(if is_apart then count else 0)
+  if is_apart {
+    var each = c.first(node)
+    for nth in 0..count {
+      values[nth] = started(&c, of.type, each) else { return Checking.Found() }
+      each = c.after(node, each)
+    }
+    if not c.goes_on() { return Checking.Found() }
+  }
   let room = frame(&c, if is_plain then .sim else .node, i64(bytes), c.draft.code.no_values())
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var at = c.first(node)
   for nth in 0..count {
+    if let value = values[nth] {
+      Begins.given(&c, room, sat(nth * size), of.type, value)
+      continue
+    }
     let is_named = is_alone and nth == 0 and Enums.is_choice(&c, of.type)
     let value = if is_named then expression(&c, at, Checking.Want(several = true)) else element_passed(&c, at, of)
     if not c.goes_on() { return value }

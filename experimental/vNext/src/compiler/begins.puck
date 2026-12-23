@@ -10,6 +10,7 @@
 /// Nobody asked for these writes by name, so nothing is learned from them.
 module Begins
 import Bounds
+import Bulk
 import Checking
 import Pir
 import Places
@@ -32,22 +33,74 @@ export positional fn elements(c: &Checking.Checking, at: Checking.Found, type: u
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let _ = c.draft.constant(.u64, 0, c.labels.c)
   let own = stack(Element(at = at))
-  turned(&c, &own, 0, type, count, 0) else { c.stop(.deep_types, 0) }
+  turned(&c, &own, 0, type, count, 0, Checking.Found()) else { c.stop(.deep_types, 0) }
 }
 
-/// Writes the members of a zeroed struct at [at], using the defaults of [type] where [values] has nothing.
-export positional fn with_members(c: &Checking.Checking, at: Checking.Found, type: u32, values: [Checking.Found]) {
+/// Has the [count] zeroed structs of [type] from the address [at] on begin with the members in [given], as
+/// `Expressions.initial` has them, and as [type] says where one is missing. More than one take a loop.
+export positional fn with_members(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  type: u32,
+  count: u32,
+  given: Checking.Found,
+) {
   if not c.goes_on() { return }
   let own = stack(Element(at = at))
-  var offset: u32 = 0
-  let members = c.members(type)
-  for k in 0..min(length(members), length(values)) {
-    let one = members[k]
+  if count == 1 {
+    members(&c, &own, 0, type, given) else { c.stop(.deep_types, 0) }
+  } else {
+    let _ = c.draft.constant(.u64, 0, c.labels.c)
+    turned(&c, &own, 0, type, count, 0, given) else { c.stop(.deep_types, 0) }
+  }
+}
+
+/// Has zeroed memory of [type], which lies [past] bytes behind the address [at], be what [value] says, as
+/// `Expressions.started` has it.
+export positional fn given(c: &Checking.Checking, at: Checking.Found, past: u32, type: u32, value: Checking.Found) {
+  if not c.goes_on() { return }
+  let own = stack(Element(at = at))
+  one_given(&c, &own, past, type, value) else { c.stop(.deep_types, 0) }
+}
+
+positional fn one_given(
+  c: &Checking.Checking,
+  own: &Element,
+  offset: u32,
+  type: u32,
+  value: Checking.Found,
+) depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if row.traits & .in_place == .none {
+    Places.fill(&c, place(&c, &own, offset, type), value)
+  } else if value.gives == .place {
+    let to = Places.address(&c, place(&c, &own, offset, type)).value
+    Bulk.copy(&c, to, Places.address(&c, value).value, row.bytes)
+  } else if row.is.form == .array {
+    let cells = Records.cells(&c, type)
+    turned(&c, &own, offset, cells.of, cells.count, 0, value)
+  } else {
+    members(&c, &own, offset, type, value)
+  }
+}
+
+positional fn members(
+  c: &Checking.Checking,
+  own: &Element,
+  past: u32,
+  type: u32,
+  given: Checking.Found,
+) depth Checking.most_nested bound Views.most {
+  var offset = past
+  let all = c.members(type)
+  for k in 0..length(all) {
+    let one = all[k]
     offset = Places.aligned(&c, offset, one.type)
-    if values[k].gives == .nothing {
-      part(&c, &own, offset, one.type, one.start) else { c.stop(.deep_types, 0) }
+    let value = Records.leaf(&c, given, u32(k))
+    if value.gives == .nothing {
+      part(&c, &own, offset, one.type, one.start)
     } else {
-      Places.write(&c, Places.past(&c, at, offset, one.type), values[k])
+      one_given(&c, &own, offset, one.type, value)
     }
     offset = sat(offset + c.row(one.type).bytes)
   }
@@ -71,7 +124,7 @@ positional fn place(c: &Checking.Checking, own: &Element, offset: u32, type: u32
 }
 
 // Has a loop write what the [count] elements begin with that lie [offset] bytes behind the start of [own]: each the
-// numbers in the run [run], or what its type says.
+// members in [given], the numbers in the run [run], or what its type says.
 positional fn turned(
   c: &Checking.Checking,
   own: &Element,
@@ -79,6 +132,7 @@ positional fn turned(
   type: u32,
   count: u32,
   run: u32,
+  given: Checking.Found,
 ) depth Checking.most_nested bound Views.most {
   let turns = Bounds.between(0, i256(count) - 1)
   let outer = c.draft.open()
@@ -89,7 +143,7 @@ positional fn turned(
   own.count = clamp(levels + 1)
   if levels < length(own.levels) {
     own.levels[levels] = Level(past = offset, nth = c.value(step, c.plain(.u64), c.draft.code.maker(step)), of = type)
-    part(&c, &own, 0, type, run)
+    if given.gives == .nothing { part(&c, &own, 0, type, run) } else { one_given(&c, &own, 0, type, given) }
   } else {
     c.stop(.deep_types, 0)
   }
@@ -132,7 +186,7 @@ positional fn part(
       return
     }
     if not c.goes_on() { return }
-    turned(&c, &own, offset, cells.of, cells.count, run)
+    turned(&c, &own, offset, cells.of, cells.count, run, Checking.Found())
     return
   }
   if is_apart {
@@ -141,7 +195,7 @@ positional fn part(
   }
   let at = place(&c, &own, offset, type)
   let begun = if run != 0 then Records.begun(&c, Types.Part(type = type, start = run)) else Records.starts(&c, type)
-  Places.write(&c, at, begun)
+  Places.fill(&c, at, begun)
 }
 
 // The same for the [cells] of an array, which begins with the numbers of all of them in [bytes].

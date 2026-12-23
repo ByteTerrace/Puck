@@ -48,7 +48,9 @@ export enum Does: u8 {
   corner = 33    /// Makes one corner of a triangle.
   snapshot = 34  /// Reads a place as it was shown.
   shade = 35     /// Computes with floating-point numbers in a shader.
-  direction = 36  /// Gives the vector of length 1 that points the same way.
+  draw = 36      /// Draws the next number from a random source.
+  draw_at = 37   /// Draws the number at an index of one.
+  direction = 38  /// Gives the vector of length 1 that points the same way.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -144,6 +146,8 @@ export const rows: [Row] = [
   Row(text = "sha256_rnds2", words = "hgdc feba words", is = BuiltIn(does = .ask, op = .sha_rounds, takes = 3)),
   Row(text = "sha256_msg1", words = "words next", is = BuiltIn(does = .ask, op = .sha_first, takes = 2)),
   Row(text = "sha256_msg2", words = "words last", is = BuiltIn(does = .ask, op = .sha_second, takes = 2)),
+  Row(text = "next_random", is = BuiltIn(does = .draw)),
+  Row(text = "random_at", is = BuiltIn(does = .draw_at, takes = 2)),
   Row(text = "hash", is = BuiltIn(does = .hash, more = true)),
   Row(text = "rotl", is = BuiltIn(does = .turn, op = .rotate_left, takes = 2)),
   Row(text = "rotr", is = BuiltIn(does = .turn, op = .rotate_right, takes = 2)),
