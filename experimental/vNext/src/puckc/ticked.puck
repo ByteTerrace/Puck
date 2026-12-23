@@ -5,6 +5,7 @@ import Answers
 import Boards
 import CallTimes
 import Edited
+import Grains
 import Lists
 import Often
 import Pages
@@ -82,7 +83,9 @@ positional fn price(r: &Edited.Room, by: &Pages.System, h: &Replays.History, cor
     let b = stack(Priced.Bench)
     let roots = stack([u32; 1])
     roots[0] = symbol
-    let is_there = b.open(&by, false) and b.make(&by, &own, roots, false)
+    let is_open = b.open(&by, false)
+    if is_open and cores > 0 { Grains.split(&b.code, &b.made, &own, &by) }
+    let is_there = is_open and b.make(&by, &own, roots, false)
     if is_there {
       if b.linked.splits { shares = true }
       usual = sat(usual + sat(b.counted(symbol, false, cores) * times))

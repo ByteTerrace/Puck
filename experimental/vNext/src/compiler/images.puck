@@ -16,6 +16,7 @@ import Closed
 import Composer
 import Conventions
 import Edited
+import Grains
 import Linker
 import Lists
 import Merged
@@ -25,7 +26,6 @@ import Programs
 import Rooms
 import Selection
 import Sha256
-import Shares
 import Supplied
 import Texts
 import Views
@@ -49,10 +49,12 @@ export struct Work {
   upper: Linker.Linked
   roots: Lists.List(u32)
   is_two: bool         /// Whether the code for the upper instructions is another one.
+  by: Pages.System
 }
 
 /// Opens [w] for images. Returns `false` if the system gives no memory.
 export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
+  w.by = by
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
   return Rooms.open(room = &w.merge.room, by = &by, most = 1 << 36)
       and Rooms.open(room = &w.code.room, by = &by, most = 1 << 36)
@@ -96,7 +98,7 @@ export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool 
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for name in names { name == "tick" }) {
-    Shares.run(&w.code, &w.made, &m, false, stack(Lists.List(Shares.Decision)))
+    Grains.split(&w.code, &w.made, &m, &w.by)
   }
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &told) { return false }
   let l = &w.linker

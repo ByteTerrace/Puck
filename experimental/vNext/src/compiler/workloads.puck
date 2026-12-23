@@ -197,22 +197,7 @@ positional fn measure(m: &Pir.Module, r: &Edited.Room, f: u32, from: &Cases, to:
 /// where it lies.
 export positional fn put_noted(r: &Edited.Room, from: &Pir.Module, seen: [Interpreter.Seen], to: &Pir.Module) {
   to = from
-  r.take_in(&to.externals)
-  r.take_in(&to.functions)
-  r.take_in(&to.params)
-  r.take_in(&to.outcomes)
-  r.take_in(&to.openings)
-  r.take_in(&to.steps)
-  r.take_in(&to.values)
-  r.take_in(&to.regions)
-  r.take_in(&to.operands)
-  r.take_in(&to.numbers)
-  r.take_in(&to.distances)
-  r.take_in(&to.fillers)
-  r.take_in(&to.names)
-  r.take_in(&to.marks)
-  r.take_in(&to.symbols)
-  r.take_in(&to.text)
+  r.own_rows(&to)
   note(&to, seen)
 }
 
