@@ -115,6 +115,17 @@ export positional fn tie(c: &Checking.Checking, a: Checking.Found, more: i256, b
 /// Has the code of the function that is checked know what it asks of its parameters.
 export positional fn begin(c: &Checking.Checking) {
   let own = c.functions.get(c.function) else { return }
+  if c.telling and own.claims.count != 0 {
+    let before = c.learned.mark()
+    take(&c, own.claims, own.params, own.node)
+    // An impossible condition proves nothing about the body. Check it with the declared parameter ranges.
+    if c.why == .fault {
+      let _ = c.learned.leave(&c.draft, before)
+      c.why = .none
+      if let row = &c.functions.items[c.function] { row.claims.count = 0 }
+    }
+    return
+  }
   take(&c, own.claims, own.params, own.node)
 }
 

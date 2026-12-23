@@ -794,15 +794,23 @@ positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Said {
   var gives = Checking.Said()
   if last != all { gives = nested_said(&c, last) else Checking.Said() }
   if c.kind(wrap(node - 1)) != .Parameter { c.stop(.type_for_this_place, node) }
-  if is_lent(&c, gives.type) { c.stop(.function_that_gives_a_value, node) }
+  let bad_result = is_lent(&c, gives.type)
+  var bad_parameter = false
   for k in 0..length(parts) {
     let one = c.part(all, wrap(u32(k)))
     let said = nested_said(&c, c.part(one, 0)) else Checking.Said()
     let own = in_its_place(&c, said, node)
     if not c.goes_on() { return Checking.Said() }
-    if own.type == said.type and is_lent(&c, own.type) { c.stop(.functions_that_take_what_stays_in_memory, node) }
+    if own.type == said.type and is_lent(&c, own.type) {
+      TellTypes.lent(&c, c.part(one, 0))
+      if c.tries { return Checking.Said() }
+      let _ = c.is_done(0, false)
+      bad_parameter = true
+    }
     parts[k] = Types.Part(name = c.run(c.word(one, 0)), type = own.type)
   }
+  if bad_result { TellTypes.lent(&c, last) }
+  if bad_parameter { c.stop(.fault, node) }
   return Checking.Said(
     type = c.entered(Types.Type(form = .behaviour, of = gives.type, parts = types.enter_parts(parts))),
   )
@@ -3062,7 +3070,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     if Numbers.is_bare(a) or not a.kind.is_integer() { return never(&c, .sat_of_other_values, node) }
     let zero = c.number(a.kind, 0, from)
     if not a.kind.is_signed() {
-      return if is_less then Numbers.extreme(&c, .least, a, zero, node) else never(&c, .signed_number, node)
+      return if is_less then Numbers.extreme(&c, .least, a, zero, node) else TellTypes.unsigned_abs(&c, inner)
     }
     // The least number has no opposite, so the one above it stands for it.
     let full = Bounds.full(a.kind)
