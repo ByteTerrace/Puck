@@ -1,0 +1,13 @@
+// Members that nothing has.
+module One
+// says N010 placeholder
+fn f(n: u32) -> u32 where result.x <= n { return n }
+
+module Lane
+// says N010 placeholder
+fn f(n: u32) -> u32x2 where result.z <= n { return (n, n) }
+
+module Member
+struct P { a: u32 }
+// says N010 placeholder
+fn f(v: P) -> u32 where v.b <= 6 { return v.a }

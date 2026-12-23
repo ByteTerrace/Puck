@@ -72,6 +72,7 @@ import Types
 import Versions
 import Views
 import Wordwise
+import Stated
 
 const nowhere: u32 = Pir.nowhere
 
@@ -3826,6 +3827,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   var writes = false
   var is_near = false
   var is_lent = false
+  var state_at = Checking.Found()
   // Whether there is room for the call is asked before anything is worked out for it alone.
   let asks = c.fails and (to.counts or to.total > 0)
   let first = c.given.count
@@ -3861,7 +3863,10 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
         writes = true
       } else if Places.can_write(&c, type.type) {
         is_near = true
-        if Records.is_owned(&c, type.type) { is_lent = true }
+        if Records.is_owned(&c, type.type) {
+          is_lent = true
+          state_at = Stated.led(&c, found)
+        }
       }
       if let slot = &c.given.items[wrap(first + nth)] { slot = found }
       for k in 0..to.terms.count {
@@ -3904,7 +3909,10 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
         writes = true
       } else if Places.can_write(&c, type.type) {
         is_near = true
-        if Records.is_owned(&c, type.type) { is_lent = true }
+        if Records.is_owned(&c, type.type) {
+          is_lent = true
+          state_at = Stated.led(&c, found)
+        }
       }
       if asks { c.kept.push(&c.given, found) } else { hand(&c, found, type, hands) }
       for k in 0..to.terms.count {
@@ -3935,7 +3943,9 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   if c.fails { c.draft.sink(mark, Checking.args_of(&c, from, c.args.count)) }
   let changed = if hands then Handed.touch(&c, handed, node) else Pir.Span()
   if is_lent {
+    if not c.is_script { Stated.keep(&c, state_at, node, "before this call") }
     Places.forget_all(&c)
+    Stated.know(&c, state_at)
   } else if is_near or (hands and Handed.may_write(&c, handed)) {
     Places.forget(&c)
   } else if writes {
@@ -4418,7 +4428,16 @@ positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32, node:
   if nth >= Lanes.count(&c, found.type) {
     return TellNames.missing_member(&c, found.type, Records.selected(&c, node), node)
   }
-  if found.gives == .place { return Places.lane(&c, found, nth) }
+  if found.gives == .place {
+    var there = Places.lane(&c, found, nth)
+    // What the struct around it says of the lane is known of what is read there.
+    if found.beside != 0 {
+      var one = c.besides.get(wrap(found.beside - 1)) else { return there }
+      one.offset = sat(one.offset + sat(there.offset - found.offset))
+      there.beside = wrap(c.kept.put(&c.besides, one) + 1)
+    }
+    return there
+  }
   let own = Lanes.lane(&c, found, nth)
   if Lanes.is_known(&c, found) { Lanes.forget(&c, found) }
   return own
@@ -6029,7 +6048,7 @@ positional fn nested_kept(
   if c.kind(node) == .Conditional { return kept_choice(&c, node, type, open) }
   let outer = c.cuts
   c.cuts = false
-  let found = found_at(&c, node, Checking.Want(type = of.type, kind = of.kind, several = true))
+  let found = valued(&c, node, found_at(&c, node, Checking.Want(type = of.type, kind = of.kind, several = true)))
   c.cuts = outer
   if not c.goes_on() { return found }
   if is_same(&c, found.type, type) { return if open then Payloads.opened(&c, found) else found }

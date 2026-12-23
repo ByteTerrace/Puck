@@ -126,10 +126,26 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
   }
   let step = Pir.Step(op = .extract, number = nth)
   let value = c.draft.put(step, [one.value], Pir.single(kind = one.kind), c.range(one), c.labels.t)
+  c.draft.set_lane(one.value, nth, value)
   var own = c.value(value, c.plain(one.kind), c.draft.code.maker(value))
   own.is_formula = one.is_formula and one.plan == 0
   own.ease = if one.ease == .always then .always else .asked
   return own
+}
+
+/// The same where nothing reads it, and only what is known of it counts: no step gives it.
+export positional fn told(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
+  let one = opened(&c, found)
+  if one.gives != .value or c.draft.code.type(one.value).lanes <= 1 or nth < numbers(&c, one).count {
+    return lane(&c, one, nth)
+  }
+  let maker = c.draft.code.maker(one.value)
+  let is_made = c.draft.code.step(maker).op == .vector
+  let value = if is_made then c.draft.code.read_at(maker, nth) else (c.draft.lane(one.value, nth) else nowhere)
+  if value != nowhere { return c.value(value, c.plain(one.kind), nowhere) }
+  let made = c.draft.value(Pir.single(kind = one.kind), c.range(one), c.labels.t)
+  c.draft.set_lane(one.value, nth, made)
+  return c.value(made, c.plain(one.kind), nowhere)
 }
 
 /// One lane by a checked index, as in Checker.Lanes.cs (LaneOf). Evaluate the vector and the index once. The last lane

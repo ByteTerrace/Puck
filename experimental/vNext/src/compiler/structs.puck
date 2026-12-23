@@ -25,6 +25,8 @@ import Tied
 import Types
 import Variants
 import Views
+import Stated
+import TellInvariants
 
 const nowhere: u32 = Pir.nowhere
 
@@ -110,7 +112,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   // Scripts keep where they are in members of their own, which no source writes.
   let has_others = if is_state then c.scripts_stopped else has_scripts(&c, own)
   if has_others { c.stop(.what_scripts_go_on_in, own.node) }
-  if is_state and not is_bare and c.child(own.node, .Fact) != nowhere { c.stop(.where_clauses, own.node) }
+  let clause = if is_state and not is_bare then c.child(own.node, .Fact) else nowhere
+  if clause != nowhere and c.is_raw { TellInvariants.raw_state(&c, clause) }
   if not c.goes_on() { return }
   let meanings = c.meanings.count
   let from = c.opens.count
@@ -154,10 +157,13 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if length(parts) == 0 and not is_state { TellTypes.empty(&c, own.node, false, false) }
   // `Pair(p)` would be a `Pair` at the address `p`.
   if own.is_positional and takes_one(&c, parts) { TellTypes.positional_member(&c, own) }
-  let claims = if says == 0 then Pir.Span() else Clauses.beside(&c, own.node, parts)
-  let facts = Tied.pack(&c, claims)
-  let begins = Tied.marks(&c, Claims.of(&c, claims), parts)
-  if says != 0 { c.is_tied = true }
+  let claims = if says == 0 then Pir.Span()
+      else Clauses.beside(&c, own.node, parts, if is_state then .fields else .members)
+  // What the state says holds between the functions of the module, and what a struct says after each write.
+  if clause != nowhere { Stated.declare(&c, clause, claims, parts) }
+  let facts = if is_state then 0 else Tied.pack(&c, claims)
+  let begins = if is_state then Types.Marks.none else Tied.marks(&c, Claims.of(&c, claims), parts)
+  if says != 0 and not is_state { c.is_tied = true }
   let types = &c.types[0] else { return }
   let type = c.entered(Types.Type(
     form = .record,

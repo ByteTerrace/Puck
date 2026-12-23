@@ -1,0 +1,94 @@
+// Where two ways meet, or a loop ends, only what each of them knew outright of the state is still known.
+module Numbers
+state { a: u32 in 0..=100 = 100 b: u32 in 0..=100 = 0 c: u32 in 0..=100 = 0 } where a + b + c == 100
+fn go(own: &State) { }
+tick {
+  if a >= 3 {
+    a = 100
+    b = 0
+    c = 0
+  }
+  // says R021 placeholder
+  go(own = &state)
+}
+
+module Turns
+state { a: u32 in 0..=100 = 100 b: u32 in 0..=100 = 0 c: u32 in 0..=100 = 0 } where a + b + c == 100
+fn go(own: &State) { }
+tick {
+  for i in 0..4 {
+    if a >= 3 and c <= 97 {
+      a = a - 3
+      c = c + 3
+    }
+  }
+  // says R021 placeholder
+  go(own = &state)
+}
+
+module In_a_Turn
+state { a: u32 in 0..=100 = 100 b: u32 in 0..=100 = 0 c: u32 in 0..=100 = 0 } where a + b + c == 100
+fn go(own: &State) { }
+tick {
+  for i in 0..4 {
+    // says R021 placeholder
+    go(own = &state)
+  }
+  a = 100
+  b = 0
+  c = 0
+}
+
+module Lowest
+state { a: u32 in 0..=100 = 1 b: u32 in 0..=100 = 5 } where a <= b
+fn go(own: &State) { }
+tick {
+  if b <= 97 { a = 0 }
+  // says R021 placeholder
+  go(own = &state)
+}
+
+module Highest
+state { a: u32 in 0..=100 = 1 b: u32 in 0..=100 = 5 } where a <= b
+fn go(own: &State) { }
+tick {
+  if b <= 97 { b = 100 }
+  // says R021 placeholder
+  go(own = &state)
+}
+
+module Many
+state { a: u32 in 0..=100 = 1 b: u32 in 0..=100 = 5 } where a <= b
+fn go(own: &State) { }
+tick {
+  if b == 1 { a = 0 } else if b == 2 { b = 100 }
+  // says R021 placeholder
+  go(own = &state)
+}
+
+module More
+state { a: u32 in 0..=100 = 1 b: u32 in 0..=100 = 5 } where a + b <= 60
+fn go(own: &State) { }
+tick {
+  if b <= 20 and a <= 20 { a = a + 3 }
+  // says R021 placeholder
+  go(own = &state)
+}
+
+module None_Left
+state { a: u32 in 0..=100 = 1 b: u32 in 0..=100 = 5 } where a + b <= 60
+fn go(own: &State) { }
+tick {
+  if b >= 5 { b = 0 }
+  // says R021 placeholder
+  go(own = &state)
+}
+
+module Half
+state { a: u32 in 0..=100 = 1 b: u32 in 0..=100 = 5 } where a + b <= 60
+fn go(own: &State) { }
+tick {
+  if b >= 5 { b = b / 2 }
+  // says R021 placeholder
+  go(own = &state)
+}

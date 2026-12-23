@@ -459,15 +459,23 @@ positional fn script(c: &Checking.Checking, name: u32, it: Interfaces.Function, 
 positional fn claims(c: &Checking.Checking, all: [Interfaces.Fact]) -> Pir.Span {
   let at = c.claims.count
   for one in all {
-    var made = Checking.Claim(said = c.run(one.said), gap = number_of(one.plus))
-    var is_one = length(one.terms) <= 2
-    for name in one.terms {
-      let of = Checking.Claimed(of = if name.of == 0 then Claims.result else name.of - 1, leaf = name.leaf)
-      let taken = if name.times == "1" then made.low.of else made.high.of
-      is_one = is_one and taken == Checking.nowhere and name.lane == 0 and (name.times == "1" or name.times == "-1")
-      if name.times == "1" { made.low = of } else { made.high = of }
+    let made = stack(Checking.Claim)
+    made.said = c.run(one.said)
+    made.plus = number_of(one.plus)
+    for k in 0..length(one.terms) {
+      let name = one.terms[k]
+      Checking.claim_name(
+        &made,
+        u32(min(k, Checking.most_claimed)),
+        Checking.Claimed(
+          of = if name.of == 0 then Claims.result else name.of - 1,
+          leaf = name.leaf,
+          lane = name.lane,
+          times = clamp(number_of(name.times)),
+        ),
+      )
     }
-    if is_one { c.kept.push(&c.claims, made) }
+    if length(one.terms) <= Checking.most_claimed { c.kept.push(&c.claims, made) }
   }
   return Pir.Span(at = at, count = sat(c.claims.count - at))
 }

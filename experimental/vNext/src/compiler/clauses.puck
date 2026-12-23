@@ -1,25 +1,75 @@
-/// Reads the `where` of a function that says something of its numbers, as the [Claims] that it is.
+/// Reads what a `where` says of the numbers of a function, a struct or a state beside each other, as [Claims] has it.
+///
+///     where taken + 1 <= bag and result <= length(words)
+///
+/// Each side of a comparison is a sum of names and numbers. The one less the other is at most 0: that is the claim, and
+/// `==` makes two.
 module Clauses
+import Bounds
 import Checking
 import Claims
 import Expressions
+import Fixed
+import Kinds
+import Lanes
 import Optionals
 import Pir
+import Planning
 import Records
+import TellInvariants
+import TellNames
+import TellRanges
 import TellTypes
 import Texts
 import Types
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
-// One side of a comparison: a name and a number.
-struct Side { of: Checking.Claimed = Checking.Claimed() plus: i256 = 0 }
+// The most names of a sum before those that it has twice are one.
+const most_read: u32 = 16
+
+// The greatest number of a claim: with it and what the names are together no sum leaves 128 bits.
+const most_plus: i256 = 1 << 96
+
+// What a comparison is about: the names of a function, the members of a struct, or the fields of a state.
+export enum Whose { function members fields }
+
+// One side of a comparison less the other: names, each as often as it counts, and a number.
+struct Sum {
+  names: [Checking.Claimed; most_read]
+  limits: [Bounds.Range; most_read]
+  is_fixed: [bool; most_read]
+  count: u32 in 0..=most_read
+  plus: i256
+  kind: Kinds.Kind   // The fixed-point type of which it counts steps, or none.
+  has_whole: bool    // Whether some name is a whole number.
+  whose: Whose
+  ask: u32           // The comparison.
+  lane: u32          // One more than the lane of each vector that it is about, or 0.
+  is_bare: bool      // Whether it compares a name alone, so that a number beside that has the type of the name.
+  ends: bool         // Whether it is the end of a result, which can have more than 64 bits.
+  turns: bool        // Whether the source gives a whole number the fixed-point type.
+  fails: bool        // Whether something of it has too many names.
+}
 
 /// Adds what the clause [node] says to the function [own], whose parameters and result are known.
 export positional fn read(c: &Checking.Checking, own: &Checking.Function, node: u32) {
+  if own.gives.type != 0 {
+    for param in c.params_of(own.params) {
+      if c.names.text(param.name) == "result" {
+        TellInvariants.named_result(&c, own.node)
+        return
+      }
+    }
+  }
+  read_of(&c, &own, node, .function)
+}
+
+positional fn read_of(c: &Checking.Checking, own: &Checking.Function, node: u32, whose: Whose) {
   if own.claims.count == 0 { own.claims.at = c.claims.count }
   // What is joined by `and`, the first on top.
-  let left = stack([u32; 16])
+  let left = stack([u32; most_read])
   left[0] = c.part(node, 0)
   var count: u32 = 1
   while count > 0 and c.goes_on() bound nowhere {
@@ -32,15 +82,19 @@ export positional fn read(c: &Checking.Checking, own: &Checking.Function, node: 
         break
       }
       count = sat(count + 2)
+    } else if c.kind(one) == .Invoke and c.built_in(one).way == .any {
+      TellInvariants.no_fact(&c, one)
+    } else if c.kind(one) == .Invoke and c.built_in(one).way == .all {
+      by_lane(&c, &own, one, whose)
     } else {
-      compared(&c, &own, one)
+      compared(&c, &own, one, one, 0, whose)
     }
   }
   own.claims.count = sat(c.claims.count - own.claims.at)
 }
 
-/// What the struct [node] with the members [parts] says of them, in [Checking.Checking.claims].
-export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part]) -> Pir.Span {
+/// What the struct or the state [node] with the members [parts] says of them, in [Checking.Checking.claims].
+export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part], whose: Whose) -> Pir.Span {
   var own = Checking.Function(params = Pir.Span(at = c.params.count), outside = "")
   for one in parts {
     c.kept.push(&c.params, Checking.Param(name = c.name(c.text(one.name)), type = Records.said(&c, one.type)))
@@ -49,67 +103,60 @@ export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part
   let asks = stack(own)
   var part = c.first(node)
   while part != nowhere and c.goes_on() bound nowhere {
-    if c.kind(part) == .Fact {
-      let one = ungrouped(&c, c.first(part))
-      if c.kind(one) == .Invoke and c.built_in(one).way == .all {
-        by_lane(&c, &asks, one)
-      } else {
-        read(&c, &asks, part)
-      }
-    }
+    if c.kind(part) == .Fact { read_of(&c, &asks, part, whose) }
     part = c.after(node, part)
-  }
-  for one in Claims.of(&c, asks.claims) {
-    for side in 0..2 {
-      let name = if side == 0 then one.low else one.high
-      let type = (parts[name.of] else Types.Part()).type
-      // Whoever writes a struct in this one alone could not know of it.
-      if name.of != nowhere and not Records.is_view(&c, type) and c.row(type).is.form != .plain {
-        c.stop(.where_of_other_sums, node)
-      }
-    }
   }
   return asks.claims
 }
 
-// Checker.Facts.cs collects one comparison for each lane. As in a scalar fact, each name must
-// be a member of this struct. The terms in the interface count lanes from one.
-positional fn by_lane(c: &Checking.Checking, own: &Checking.Function, node: u32) {
-  let args = c.part(node, 1)
-  let arg = c.first(args)
-  if c.count(args) != 1 or c.tree.own_token(arg) != none { c.stop(.where_of_other_sums, node) return }
-  let pair = ungrouped(&c, c.first(arg))
-  if c.kind(pair) != .Binary { c.stop(.where_of_other_sums, node) return }
-  let params = c.params_of(own.params)
-  let names = stack([u32; 2])
-  for side in 0..2 {
-    let part = c.part(pair, side)
-    if c.kind(part) != .Name { c.stop(.where_of_other_sums, node) return }
-    names[side] = nowhere
-    for k in 0..min(length(params), Claims.result) {
-      if c.names.text(params[k].name) == c.word(part, 0) { names[side] = wrap(u32(k)) }
+// How many lanes the vectors have that [node] names, or 0 where it names none.
+positional fn lanes_in(c: &Checking.Checking, own: Checking.Function, node: u32) -> u32 {
+  var lanes: u32 = 0
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Name { continue }
+    for param in c.params_of(own.params) {
+      if param.name != c.name(c.word(at, 0)) { continue }
+      var type = param.type.type
+      var around = TellRanges.parent(&c, at)
+      while c.kind(around) == .Select bound nowhere {
+        // A lane of a vector is one number.
+        if let one = Records.member(&c, type, Records.selected(&c, around)) {
+          type = one.type.type
+        } else {
+          type = 0
+        }
+        around = TellRanges.parent(&c, around)
+      }
+      let count = Lanes.count(&c, type)
+      if count < 2 { continue }
+      if lanes != 0 and lanes != count {
+        TellTypes.stop(&c, at, .T001, "`{}` has another number of lanes than the vector before it\nplaceholder: 0")
+        return 0
+      }
+      lanes = count
     }
   }
-  let a = params[names[0]] else { c.stop(.where_of_other_sums, node) return }
-  let b = params[names[1]] else { c.stop(.where_of_other_sums, node) return }
-  let left = c.row(a.type.type).is
-  let right = c.row(b.type.type).is
-  if names[0] == names[1]
-      or left.form != .plain
-      or right.form != .plain
-      or left.kind != right.kind
-      or not left.kind.is_integer()
-      or left.kind.bytes() > 8
-      or left.lanes < 2
-      or left.lanes != right.lanes {
-    c.stop(.where_of_other_sums, node)
+  return lanes
+}
+
+// Reads `all(a <= b)`, which says for each lane what it says of the vectors.
+positional fn by_lane(c: &Checking.Checking, own: &Checking.Function, node: u32, whose: Whose) {
+  let args = c.part(node, 1)
+  let arg = c.first(args)
+  let pair = ungrouped(&c, c.first(arg))
+  if c.count(args) != 1 or c.tree.own_token(arg) != none or c.kind(pair) != .Binary {
+    TellTypes.stop(
+      &c,
+      node,
+      .T007,
+      "`all` needs a comparison of vectors in a `where`\nhelp: Write each comparison in an `all` of its own.\nplaceholder: true",
+    )
     return
   }
-  if own.claims.count == 0 { own.claims.at = c.claims.count }
-  let x = Side(of = Checking.Claimed(of = names[0]))
-  let y = Side(of = Checking.Claimed(of = names[1]))
-  for k in 0..left.lanes { add(&c, node, c.own(pair), x, y, wrap(k + 1)) }
-  own.claims.count = sat(c.claims.count - own.claims.at)
+  let lanes = lanes_in(&c, own, pair)
+  if not c.goes_on() { return }
+  if lanes < 2 { TellInvariants.no_fact(&c, node) }
+  for k in 0..lanes { compared(&c, &own, pair, node, k + 1, whose) }
 }
 
 /// Whether the type [written] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or
@@ -125,8 +172,13 @@ export positional fn ended(c: &Checking.Checking, own: &Checking.Function, writt
   let name = c.name(c.word(named, 0))
   if not any(for param in c.params_of(own.params) { param.name == name }) { return false }
   own.gives = Expressions.begins_at(&c, node)
-  let high = atom(&c, &own, last)
-  let param = c.params.get(wrap(own.params.at + high.of.of)) else Checking.Param()
+  let sum = stack(Sum)
+  sum.ask = last
+  sum.ends = true
+  gather_in(&c, own, &sum, last, -1, true)
+  if not c.goes_on() { return true }
+  let high = sum.names[0]
+  let param = c.params.get(wrap(own.params.at + high.of)) else Checking.Param()
   if (is_length and own.gives.kind != .u64) or (not is_length and param.type.kind != own.gives.kind) {
     TellTypes.return_bound(&c, node, last, own.gives.kind)
   }
@@ -141,11 +193,10 @@ export positional fn ended(c: &Checking.Checking, own: &Checking.Function, writt
   text.write(if is_in then "result <= " else "result < ")
   text.write(said)
   if own.claims.count == 0 { own.claims.at = c.claims.count }
-  let low = Checking.Claimed(of = Claims.result)
   let one = Checking.Claim(
-    low = low,
-    high = high.of,
-    gap = if is_in then 0 else 1,
+    first = Checking.Claimed(of = Claims.result, times = 1),
+    second = high,
+    plus = if is_in then 0 else 1,
     said = c.run(text.written() else ""),
   )
   c.kept.push(&c.claims, one)
@@ -159,88 +210,346 @@ positional fn ungrouped(c: &Checking.Checking, node: u32) -> u32 {
   return at
 }
 
-positional fn compared(c: &Checking.Checking, own: &Checking.Function, node: u32) {
-  if c.kind(node) != .Binary {
-    c.stop(.where_of_other_sums, node)
+// Reads the comparison [node], which [ask] says, of the lane before [lane] if that is not 0.
+positional fn compared(c: &Checking.Checking, own: &Checking.Function, node: u32, ask: u32, lane: u32, whose: Whose) {
+  let op: [u8] = if c.kind(node) == .Binary then c.own(node) else ""
+  let is_less = op == "<" or op == "<="
+  let is_more = op == ">" or op == ">="
+  if not is_less and not is_more and op != "==" {
+    if c.kind(node) == .Number {
+      TellTypes.stop(&c, node, .T001, "A `where` needs a comparison, and `{}` is a number\nplaceholder: true")
+    } else {
+      TellInvariants.no_fact(&c, ask)
+    }
     return
   }
-  let op = c.own(node)
-  let a = side(&c, &own, c.part(node, 0))
-  let b = side(&c, &own, c.part(node, 1))
+  let sum = stack(Sum)
+  sum.whose = whose
+  sum.ask = ask
+  sum.lane = lane
+  for side in 0..2 {
+    let alone = c.kind(ungrouped(&c, c.part(node, side)))
+    let other = c.part(node, 1 - side)
+    sum.is_bare = sum.is_bare or ((alone == .Name or alone == .Select) and not has_name(&c, own, other))
+  }
+  // The names come first: they say in which steps the numbers count.
+  for side in 0..2 { gather_in(&c, own, &sum, c.part(node, side), if side == 0 then 1 else -1, true) }
+  if c.goes_on() and sum.count == 0 { TellInvariants.no_fact(&c, ask) }
   if not c.goes_on() { return }
-  add(&c, node, op, a, b, 0)
+  if sum.kind != .none and sum.has_whole { in_steps(&c, &sum) }
+  for side in 0..2 { gather_in(&c, own, &sum, c.part(node, side), if side == 0 then 1 else -1, false) }
+  let less: i256 = if op == "<" or op == ">" then 1 else 0
+  if not is_more { add(&c, &sum, 1, less) }
+  if not is_less { add(&c, &sum, -1, less) }
 }
 
-positional fn add(c: &Checking.Checking, node: u32, op: [u8], a: Side, b: Side, lane: u32) {
-  let is_same = a.of.of == b.of.of and a.of.leaf == b.of.leaf
-  let tokens = &c.tree.tokens
-  let all = c.tree.node(node)
-  let end = tokens.token(sat(all.end - 1)).end
-  let said = c.run(tokens.source[tokens.token(all.first).start..end] else "")
-  let apart = sat(a.plus - b.plus)
-  let less: i256 = if op == "<" or op == ">" then 1 else 0
-  if is_same or (op != "<" and op != ">" and op != "<=" and op != ">=" and op != "==") {
-    c.stop(.where_of_other_sums, node)
+// Notes that [sum] and [less] are at most 0 together, or its opposite if [sign] is -1.
+positional fn add(c: &Checking.Checking, sum: &Sum, sign: i64, less: i256) {
+  if not c.goes_on() { return }
+  let own = stack(Checking.Claim)
+  own.plus = sat(sat(sum.plus * sign) + less)
+  own.said = c.run(c.tree.tokens.source[c.start(sum.ask)..c.tree.tokens.token(sat(c.tree.node(sum.ask).end - 1)).end]
+      else "")
+  var count: u32 = 0
+  var is_far = sum.fails or own.plus > most_plus or own.plus < -most_plus
+  // In the order of the parameters, behind the result, whose number is less than any with one more.
+  var last = Checking.Claimed()
+  for _ in 0..most_read {
+    var next = Checking.Claimed()
+    for one in sum.names[0..sum.count] {
+      if one.times == 0 or (count != 0 and not is_before(last, one)) { continue }
+      if next.times == 0 or is_before(one, next) { next = one }
+    }
+    if next.times == 0 { break }
+    is_far = is_far or count == Checking.most_claimed or abs(next.times) > Checking.most_times
+    last = next
+    next.times = sat(next.times * sign)
+    Checking.claim_name(&own, count, next)
+    count = sat(count + 1)
+  }
+  if is_far { TellInvariants.far_fact(&c, sum.ask) }
+  if c.goes_on() { c.kept.push(&c.claims, own) }
+}
+
+// Whether [a] stands before [b] in a claim.
+positional fn is_before(a: Checking.Claimed, b: Checking.Claimed) -> bool {
+  let x = if a.of == Claims.result then 0 else sat(a.of + 1)
+  let y = if b.of == Claims.result then 0 else sat(b.of + 1)
+  return x < y or (x == y and (a.leaf < b.leaf or (a.leaf == b.leaf and a.lane < b.lane)))
+}
+
+// Has the names of [sum] that are whole numbers count the steps of the fixed-point type of the others.
+positional fn in_steps(c: &Checking.Checking, sum: &Sum) {
+  let one = Planning.scale(sum.kind)
+  let full = Bounds.full(sum.kind)
+  for k in 0..sum.count {
+    if sum.is_fixed[k] { continue }
+    let range = sum.limits[k]
+    if (sum.kind != .fixed64 and not sum.turns)
+        or sat(range.low * one) < full.low
+        or sat(range.high * one) > full.high {
+      TellInvariants.no_fact(&c, sum.ask)
+      return
+    }
+    sum.names[k].times = clamp(sat(i256(sum.names[k].times) * one))
+  }
+}
+
+// Adds the expression [node], which counts [times], to [sum]: only its [names], or only its numbers.
+positional fn gather_in(c: &Checking.Checking, own: Checking.Function, sum: &Sum, node: u32, times: i256, names: bool) {
+  if not c.goes_on() { return }
+  let _ = gather(&c, own, &sum, node, times, names) else {
+    c.stop(.deep_expressions, node)
     return
   }
-  if op != ">" and op != ">=" {
-    c.kept.push(&c.claims, Checking.Claim(low = a.of, high = b.of, gap = sat(apart + less), said = said, lane = lane))
-  }
-  if op != "<" and op != "<=" {
-    c.kept.push(&c.claims, Checking.Claim(low = b.of, high = a.of, gap = sat(less - apart), said = said, lane = lane))
-  }
 }
 
-// A name, a number, or one more or less than the other.
-positional fn side(c: &Checking.Checking, own: &Checking.Function, node: u32) -> Side {
+// Returns whether what it adds is a fixed-point number, which only a walk over the names tells.
+positional fn gather(
+  c: &Checking.Checking,
+  own: Checking.Function,
+  sum: &Sum,
+  node: u32,
+  times: i256,
+  names: bool,
+) -> bool depth Checking.most_nested bound Views.most {
   let whole = ungrouped(&c, node)
-  let op: [u8] = if c.kind(whole) == .Binary then c.own(whole) else ""
-  if op != "+" and op != "-" { return atom(&c, &own, whole) }
-  let a = atom(&c, &own, ungrouped(&c, c.part(whole, 0)))
-  let b = atom(&c, &own, ungrouped(&c, c.part(whole, 1)))
-  if b.of.of != nowhere and (a.of.of != nowhere or op == "-") { c.stop(.where_of_other_sums, node) }
-  return Side(
-    of = if b.of.of != nowhere then b.of else a.of,
-    plus = if op == "+" then sat(a.plus + b.plus) else sat(a.plus - b.plus),
-  )
-}
-
-positional fn atom(c: &Checking.Checking, own: &Checking.Function, node: u32) -> Side {
-  if not c.goes_on() { return Side() }
-  let is_length = c.kind(node) == .Invoke and c.word(c.part(node, 0), 0) == "length" and c.count(c.part(node, 1)) == 1
-  let at = if is_length then c.part(c.part(c.part(node, 1), 0), 0) else node
-  let base = if c.kind(at) == .Select then c.part(at, 0) else at
-  var of = nowhere
-  var type: u32 = 0
-  if c.kind(base) == .Name {
-    let name = c.word(base, 0)
-    let params = c.params_of(own.params)
-    for k in 0..min(length(params), Claims.result) {
-      if c.names.text(params[k].name) == name {
-        of = wrap(u32(k))
-        type = params[k].type.type
+  if not c.goes_on() { return false }
+  if not has_name(&c, own, whole) {
+    if not names { sum.plus = sat(sum.plus + sat(number(&c, &sum, whole, sum.kind) * times)) }
+    return false
+  }
+  let kind = c.kind(whole)
+  let op: [u8] = if kind == .Binary or kind == .Unary then c.own(whole) else ""
+  if kind == .Unary and op == "-" {
+    if gather(&c, own, &sum, c.first(whole), sat(0 - times), names) { TellInvariants.no_fact(&c, sum.ask) }
+  } else if kind == .Binary and (op == "+" or op == "-" or op == "*") {
+    let a = c.part(whole, 0)
+    let b = c.part(whole, 1)
+    let is_left = has_name(&c, own, a)
+    var is_fixed = false
+    if op != "*" {
+      let is_first = gather(&c, own, &sum, a, times, names)
+      let is_second = gather(&c, own, &sum, b, if op == "+" then times else sat(0 - times), names)
+      is_fixed = is_first or is_second
+    } else if is_left and has_name(&c, own, b) {
+      TellInvariants.no_fact(&c, sum.ask)
+    } else {
+      let by = number(&c, &sum, if is_left then b else a, .none)
+      is_fixed = gather(&c, own, &sum, if is_left then a else b, sat(times * by), names)
+    }
+    if is_fixed and sum.kind == .fixed32 { TellTypes.fixed32_op(&c, whole) }
+    if is_fixed and op == "*" { TellInvariants.no_fact(&c, sum.ask) }
+    return is_fixed
+  } else if kind == .Invoke and c.built_in(whole).way == .sum {
+    let args = c.part(whole, 1)
+    let of = c.first(c.first(args))
+    let lanes = if c.count(args) == 1 then lanes_in(&c, own, of) else 0
+    if c.goes_on() and lanes < 2 { TellInvariants.no_fact(&c, sum.ask) }
+    let lane = sum.lane
+    var is_fixed = false
+    for k in 0..lanes {
+      sum.lane = k + 1
+      is_fixed = gather(&c, own, &sum, of, times, names)
+    }
+    sum.lane = lane
+    return is_fixed
+  } else if kind == .Invoke and c.word(whole, 0) != "length" {
+    let args = c.part(whole, 1)
+    let inner = ungrouped(&c, c.first(c.first(args)))
+    let to = c.kind_named(whole)
+    if c.count(args) == 1 and to.is_fixed() and (c.kind(inner) == .Name or c.kind(inner) == .Select) {
+      if not names { return true }
+      if sum.kind != .none and sum.kind != to { TellInvariants.no_fact(&c, sum.ask) }
+      sum.kind = to
+      sum.turns = true
+      // One that is a fixed-point number already may lie between two steps of the other type.
+      if add_name(&c, own, &sum, inner, times) { TellInvariants.no_fact(&c, sum.ask) }
+      return true
+    }
+    let is_same = c.built_in(whole).does == .wrap and c.kind(inner) != .Binary and c.kind(inner) != .Unary
+    if c.count(args) != 1 or (not is_same and not to.is_integer()) {
+      TellInvariants.no_fact(&c, sum.ask)
+      return false
+    }
+    // The conversion keeps the number, or is refused.
+    if names and not is_same {
+      let all = stack(Sum)
+      all.ask = sum.ask
+      all.whose = sum.whose
+      all.lane = sum.lane
+      let _ = gather(&c, own, &all, inner, 1, true)
+      let _ = gather(&c, own, &all, inner, 1, false)
+      if c.goes_on() and (all.kind != .none or not reach(&all).within(Bounds.full(to))) {
+        TellTypes.stop(
+          &c,
+          whole,
+          .R001,
+          "Cannot prove that the number fits the type in `{}`\nhelp: Compare the number as it is.\nplaceholder: 0",
+        )
       }
     }
-    if of == nowhere and name == "result" {
-      of = Claims.result
-      type = if Optionals.is_one(&c, own.gives.type) then Optionals.inner(&c, own.gives.type).type else own.gives.type
+    return gather(&c, own, &sum, inner, times, names)
+  } else if kind == .Name or kind == .Select or kind == .Invoke {
+    return names and add_name(&c, own, &sum, whole, times)
+  } else {
+    TellInvariants.no_fact(&c, sum.ask)
+  }
+  return false
+}
+
+// Between which numbers [sum] lies.
+positional fn reach(sum: &Sum) -> Bounds.Range {
+  var low = sum.plus
+  var high = sum.plus
+  for k in 0..sum.count {
+    let times = i256(sum.names[k].times)
+    let range = sum.limits[k]
+    low = sat(low + sat(times * (if times > 0 then range.low else range.high)))
+    high = sat(high + sat(times * (if times > 0 then range.high else range.low)))
+  }
+  return Bounds.between(low, high)
+}
+
+// Whether [node] has a name of what [own] is about in it.
+positional fn has_name(c: &Checking.Checking, own: Checking.Function, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) {
+    c.kind(at) == .Name and place_of(&c, own, c.word(at, 0)) != nowhere
+  })
+}
+
+// Which parameter of [own] has the [name], or [Claims.result], or [nowhere] for none.
+positional fn place_of(c: &Checking.Checking, own: Checking.Function, name: [u8]) -> u32 {
+  let params = c.params_of(own.params)
+  for k in 0..min(length(params), Claims.result) {
+    if c.names.text(params[k].name) == name { return wrap(u32(k)) }
+  }
+  return if name == "result" and own.gives.type != 0 then Claims.result else nowhere
+}
+
+// The number that [node] is, which has no name of the claim in it, in the steps of [kind] if that is not none.
+positional fn number(c: &Checking.Checking, sum: &Sum, node: u32, kind: Kinds.Kind) -> i256 {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) == .Element { TellInvariants.no_fact(&c, sum.ask) }
+    let is_plain = c.kind(at) != .Invoke
+        or c.kind_named(at) != .none
+        or c.word(at, 0) == "greatest"
+        or c.word(at, 0) == "least"
+    if not is_plain { c.stop(.where_of_other_sums, at) }
+  }
+  if not c.goes_on() { return 0 }
+  let found = Expressions.expression(&c, node, Checking.Want())
+  if not c.goes_on() { return 0 }
+  let is_whole = found.gives == .whole or (found.gives == .number and found.kind.is_integer())
+  if kind == .none {
+    if not is_whole {
+      TellTypes.stop(&c, node, .T001, "Whole numbers are compared here, and `{}` is none\nplaceholder: 0")
+    }
+    return found.range.low
+  }
+  if is_whole { return sat(found.range.low * Planning.scale(kind)) }
+  if found.gives == .number and found.kind == kind { return found.range.low }
+  // One between two steps is no number of the type.
+  var near = if found.gives == .fraction then Fixed.number(&c, found, kind, node) else found
+  // Beside a name alone it is the nearest one, and in a sum it is refused.
+  if near.gives == .number and near.kind == kind and near.is_formula {
+    if not sum.is_bare { TellInvariants.no_fact(&c, sum.ask) }
+    near.is_formula = false
+    near.plan = 0
+  }
+  if near.gives != .number or near.kind != kind or near.is_formula or near.plan != 0 {
+    TellInvariants.no_fact(&c, sum.ask)
+  }
+  return near.range.low
+}
+
+// Adds the number that [node] names to [sum], which counts it [times], and returns whether it is a fixed-point one.
+positional fn add_name(c: &Checking.Checking, own: Checking.Function, sum: &Sum, node: u32, times: i256) -> bool {
+  let is_length = c.kind(node) == .Invoke
+  let args = c.part(node, 1)
+  if is_length and c.count(args) != 1 { TellInvariants.no_fact(&c, sum.ask) }
+  // The members that lead there, the last one first.
+  let path = stack([u32; most_read])
+  var count: u32 = 0
+  var at = if is_length then ungrouped(&c, c.first(c.first(args))) else node
+  while c.kind(at) == .Select and count < most_read bound most_read {
+    path[count] = at
+    count = sat(count + 1)
+    at = ungrouped(&c, c.first(at))
+  }
+  if c.kind(at) != .Name {
+    TellInvariants.no_fact(&c, sum.ask)
+  }
+  if not c.goes_on() { return false }
+  let of = place_of(&c, own, c.word(at, 0))
+  if of == nowhere { TellInvariants.no_fact(&c, sum.ask) }
+  var type = if of != Claims.result then (c.params_of(own.params)[of] else Checking.Param()).type
+      else if Optionals.is_one(&c, own.gives.type) then Optionals.inner(&c, own.gives.type)
+      else own.gives
+  if sum.whose == .members and c.row(type.type).is.form == .record { TellInvariants.inner_fact(&c, sum.ask) }
+  var name = Checking.Claimed(of = of, times = clamp(times))
+  while count > 0 and c.goes_on() bound most_read {
+    count = sat(count - 1)
+    let text = Records.selected(&c, path[count] else nowhere)
+    if c.row(type.type).is.form == .reference {
+      TellInvariants.memory_fact(&c, sum.ask)
+    } else if let one = Records.member(&c, type.type, text) {
+      type = one.type
+      name.leaf = sat(name.leaf + one.leaves.at)
+    } else if count == 0 and Lanes.count(&c, type.type) > 1 and Lanes.nth(text) < Lanes.count(&c, type.type) {
+      name.lane = sat(Lanes.nth(text) + 1)
+      type = Lanes.of_one(&c, type.type)
+    } else if c.row(type.type).is.form == .record or Lanes.count(&c, type.type) > 1 {
+      let _ = TellNames.missing_member(&c, type.type, text, path[count] else node)
+    } else {
+      let _ = TellNames.not_member_base(&c, Checking.Found(type = type.type), path[count] else node)
     }
   }
-  if of == nowhere {
-    let found = Expressions.expression(&c, node, Checking.Want())
-    if (found.gives != .whole and found.gives != .number) or found.kind.is_fixed() {
-      c.stop(.where_of_other_sums, node)
+  if not c.goes_on() { return false }
+  if is_length {
+    let is = c.row(type.type).is
+    if sum.whose == .function and (is.form == .array or (is.form == .view and is.marks & .sized != .none)) {
+      if sum.kind != .none { TellInvariants.no_fact(&c, sum.ask) }
+      sum.plus = sat(sum.plus + sat(times * i256(is.count)))
+      return false
     }
-    return Side(plus = found.range.low)
+    if is.form != .view or is.marks & .sized != .none {
+      TellTypes.stop(&c, node, .T001, "`{}` is no length of a view\nplaceholder: 0")
+    }
+    wrap(name.leaf += 1)
+    type = Records.said(&c, c.plain(.u64))
+  } else if sum.lane != 0 and Lanes.count(&c, type.type) > 1 {
+    name.lane = sum.lane
+    type = Lanes.of_one(&c, type.type)
   }
-  var leaf: u32 = 0
-  if base != at {
-    let one = Records.member(&c, type, Records.selected(&c, at)) else Records.Member()
-    type = one.type.type
-    leaf = one.leaves.at
+  let is_fixed = type.kind.is_fixed()
+  if not is_fixed and not type.kind.is_integer() {
+    TellInvariants.no_fact(&c, sum.ask)
+  } else if type.kind.bytes() > 8 and not sum.ends {
+    TellInvariants.wide_fact(&c, sum.ask)
+  } else if is_fixed and sum.kind != .none and sum.kind != type.kind {
+    if sum.turns {
+      TellInvariants.no_fact(&c, sum.ask)
+    } else {
+      TellTypes.stop(&c, node, .T005, "`{}` has another fixed-point type than what it is compared with\nplaceholder: 0")
+    }
   }
-  let kind = Records.said(&c, type).kind
-  let is_right = if is_length then Records.is_view(&c, type) else kind.is_integer()
-  if not is_right { c.stop(.where_of_other_sums, node) }
-  return Side(of = Checking.Claimed(of = of, leaf = sat(leaf + (if is_length then 1 else 0))))
+  if not c.goes_on() { return false }
+  if is_fixed { sum.kind = type.kind } else { sum.has_whole = true }
+  if times > greatest(i64) or times < -greatest(i64) { sum.fails = true }
+  for k in 0..sum.count {
+    let one = &sum.names[k]
+    if one.of != name.of or one.leaf != name.leaf or one.lane != name.lane { continue }
+    one.times = sat(one.times + name.times)
+    return is_fixed
+  }
+  let nth = sum.count
+  sum.names[nth] = name else {
+    sum.fails = true
+    return is_fixed
+  }
+  sum.limits[nth] = type.limits
+  sum.is_fixed[nth] = is_fixed
+  sum.count = min(nth, most_read - 1) + 1
+  return is_fixed
 }

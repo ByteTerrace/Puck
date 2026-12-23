@@ -447,9 +447,8 @@ export positional fn unread(c: &Checking.Checking, at: Checking.Found, own: Chec
 
 // Has [value] be the same number as [was].
 positional fn tie(c: &Checking.Checking, was: u32, value: u32) {
-  c.learned.learn(&c.draft, was, 0, value)
-  c.learned.learn(&c.draft, value, 0, was)
   c.draft.set_range(value, c.draft.known(was).range)
+  c.draft.set_same(value, was)
 }
 
 // Whether a place of [type] holds a length behind an address. That is read each time, but it stays the same number.

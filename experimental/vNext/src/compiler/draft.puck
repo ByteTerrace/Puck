@@ -46,7 +46,16 @@ export struct Known {
   turn: u32 = 0   /// and in which search.
   up: u32 = 0     /// The last fact of `Learned` that says what is above it, by its place there and 1 more, or 0,
   down: u32 = 0   /// and the last that says what is below it.
+  lanes: u32 = 0  /// Of a vector, the last of [Draft.lanes] that is its own, by its place there and 1 more, or 0.
+  vector: u32 = 0  /// Of a lane, 1 more than the vector that it is of, or 0,
+  nth: u32 = 0    /// and which it is.
+  /// Of a lane, and of what a place holds, 1 more than the first value that stood for it, or 0 for that one.
+  same: u32 = 0
 }
+
+/// The value [value] that stands for the lane [nth] of a vector, and the one of [Draft.lanes] before it as in
+/// [Known.lanes].
+export struct Lane { nth: u32 value: u32 next: u32 }
 
 /// A constant that a step gives, as long as the region that it stands in lasts.
 export struct Constant { type: Pir.Type at: u32 value: u32 }
@@ -73,6 +82,7 @@ export struct Draft {
   given: Lists.List(Given)
   // What `Wides` needs, which takes numbers of 256 bits apart, and `Endings`, which works formulas out.
   reaches: Lists.List(Reach)  /// For each step that reads such numbers.
+  lanes: Lists.List(Lane)     /// What stands for the lanes of vectors.
   ends: Lists.List(u64)       /// The words of the least and the greatest that each number can be that no type holds.
   terms: Lists.List(Number)   /// The numbers of formulas, lane behind lane.
   words: Lists.List(u32)      /// The words of all of them,
@@ -131,6 +141,7 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   empty(&d.around)
   empty(&d.given)
   empty(&d.reaches)
+  empty(&d.lanes)
   empty(&d.ends)
   empty(&d.terms)
   empty(&d.words)
@@ -159,6 +170,39 @@ export positional fn value(d: &Draft, type: Pir.Type, range: Bounds.Range, label
 
 /// What is known of [value].
 export positional fn known(d: &Draft, value: u32) -> Known { return d.about.get(value) else Known() }
+
+/// The value that stands for the lane [nth] of the vector [of], if one does.
+export positional fn lane(d: &Draft, of: u32, nth: u32) -> u32? {
+  var at = d.known(of).lanes
+  while at != 0 bound nowhere {
+    let own = d.lanes.get(wrap(at - 1)) else { break }
+    if own.nth == nth { return own.value }
+    at = own.next
+  }
+  return none
+}
+
+/// Has [value] stand for the lane [nth] of the vector [of], or be the same as what does already.
+export positional fn set_lane(d: &Draft, of: u32, nth: u32, value: u32) {
+  if let own = &d.about.items[value] {
+    own.vector = sat(of + 1)
+    own.nth = nth
+  }
+  if let first = d.lane(of, nth) {
+    set_same(&d, value, first)
+    return
+  }
+  let vector = &d.about.items[of] else { return }
+  d.code.room.push(&d.lanes, Lane(nth = nth, value = value, next = vector.lanes))
+  vector.lanes = d.lanes.count
+}
+
+/// Notes that [value] is the same number as [first].
+export positional fn set_same(d: &Draft, value: u32, first: u32) {
+  if value == first { return }
+  let was = known(&d, first).same
+  if let own = &d.about.items[value] { own.same = if was != 0 then was else sat(first + 1) }
+}
 
 /// Where the numbers that the step [step] reads lay when it was put there.
 export positional fn reach(d: &Draft, step: u32) -> Reach {

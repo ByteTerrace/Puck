@@ -145,7 +145,7 @@ struct Turn {
   outer: u32 = 0    /// The region around the loop,
   middle: u32 = 0   /// and the one that runs if there is any turn, which [asks] says.
   asks: u32 = 0
-  mark: Learned.Mark = Learned.Mark(0, 0, 0, 0)
+  mark: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
   counter: u32 = 0
   nth: u32 = 0      /// The counter as an u64.
   many: u32 = 0     /// How many turns there are,

@@ -55,9 +55,9 @@ export struct Query {
   ask: u32 = nowhere         /// Whether there is any turn, unless that is known.
   outer: u32 = nowhere       /// The region around the loop,
   middle: u32 = nowhere      /// and the one that runs if there is any turn.
-  before: Learned.Mark = Learned.Mark(0, 0, 0, 0)
-  mark: Learned.Mark = Learned.Mark(0, 0, 0, 0)
-  picked: Learned.Mark = Learned.Mark(0, 0, 0, 0)
+  before: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
+  mark: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
+  picked: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
   picks: Checking.Found = Checking.Found()  /// What `where` asks.
   drawn: Pir.Span = Pir.Span()  /// The counts of random draws that a turn changes, in [Checking.Checking.turning].
   inner: u32 = nowhere       /// The region of a turn, around what `where` picks.
