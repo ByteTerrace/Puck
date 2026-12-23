@@ -76,7 +76,7 @@ positional fn is_own(c: &Checking.Checking, node: u32) -> bool {
   let is_led = given != nowhere
       and any(for one in given..max(given, c.tree.node(given).next) { c.kind(one) == .ReferenceType })
   // No other world can ask for the script of a struct.
-  if is_led and c.word(node, 0) == "export" { c.stop(.function_that_another_world_can_ask_for, node) }
+  if is_led and c.word(node, 0) == "export" { TellTypes.for_script(&c, node) }
   return not is_led
 }
 

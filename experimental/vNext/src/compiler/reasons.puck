@@ -44,7 +44,6 @@ export enum Reason: u16 {
   conditions_of_another_kind = 28
   constant_that_ends_well = 253
   constant_with_its_type = 29
-  constant_without_open_types = 301
   conversion_that_there_is = 31
   conversions_of_256_bits = 32
   conversions_of_other_values = 33
@@ -59,8 +58,6 @@ export enum Reason: u16 {
   else_in_another_type = 47
   else_that_leaves = 48
   ends_of_other_types = 51
-  enum_to_match = 53
-  exported_functions_that_are_handed_what_is_no_number = 267
   exported_types_of_another_kind = 56
   far_places = 57
   far_steps = 58
@@ -84,7 +81,6 @@ export enum Reason: u16 {
   hashing_without_the_module_hashes = 268
   imports = 71
   in_other_places = 72
-  index_of_a_timeless_draw = 413
   input_that_a_test_gives = 401
   lengths_of_another_kind = 76
   limit_for_the_turns_of_a_loop = 77
@@ -121,7 +117,6 @@ export enum Reason: u16 {
   needless_way_out_of_a_loop = 114
   no_room = 115
   nothing_known = 116
-  number_behind_an_input = 298
   number_of_32_or_64_bits = 118
   number_of_bytes = 119
   number_of_its_type = 120
@@ -133,7 +128,6 @@ export enum Reason: u16 {
   one_thing_to_make_room_for = 126
   one_value_without_a_name = 127
   one_variant_that_holds_a_value = 128
-  one_way_to_draw = 414
   operand_without_a_value = 129
   operands_of_one_type = 130
   operator_of_its_type = 131
@@ -167,10 +161,7 @@ export enum Reason: u16 {
   statement_that_starts_or_stops = 329
   states_of_other_modules_in_tests = 313
   states_of_other_types = 389
-  struct_with_two_members = 161
-  struct_without_views = 162
   structs_where_numbers_stand = 163
-  structs_without_members = 164
   sum_min_and_max_of_other_values = 166
   table_of_single_numbers = 167
   table_where_a_value_stands = 168
@@ -183,10 +174,7 @@ export enum Reason: u16 {
   type_of_a_view = 176
   type_of_a_wrap = 177
   type_or_thing_in_memory = 179
-  type_that_all_bits_are_a_value_of = 180
-  type_that_an_input_can_have = 299
   type_that_foreign_code_knows = 284
-  type_to_count_in = 182
   type_whose_size_is_known = 183
   type_with_operators = 184
   types_of_another_kind = 186
@@ -202,7 +190,6 @@ export enum Reason: u16 {
   variables_that_a_script_did_not_keep = 406
   variables_that_lead_to_another_member_of_a_population_later = 327
   variant_that_holds_a_value = 209
-  variant_without_its_enum = 211
   vectors = 213
   view_of_whole_numbers = 218
   views = 222
@@ -266,7 +253,6 @@ const rows: [Row] = [
   (.conditions_of_another_kind, "conditions of another kind", false),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
-  (.constant_without_open_types, "not proved: a constant that calls no function with an open type", true),
   (.conversion_that_there_is, "not proved: a conversion that there is", true),
   (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
   (.conversions_of_other_values, "conversions of other values", false),
@@ -281,12 +267,6 @@ const rows: [Row] = [
   (.else_in_another_type, "a value with `else` in a place of another type", false),
   (.else_that_leaves, "not proved: an `else` that leaves", true),
   (.ends_of_other_types, "ends of other types", false),
-  (.enum_to_match, "not proved: an enum to match", true),
-  (
-    .exported_functions_that_are_handed_what_is_no_number,
-    "exported functions that are handed what is no number",
-    false
-  ),
   (.exported_types_of_another_kind, "exported types of another kind", false),
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
@@ -310,7 +290,6 @@ const rows: [Row] = [
   (.hashing_without_the_module_hashes, "`hash` without the module `Hashes`", false),
   (.imports, "imports", false),
   (.in_other_places, "`&` in other places", false),
-  (.index_of_a_timeless_draw, "not proved: an index for a draw from a timeless source", true),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
@@ -350,7 +329,6 @@ const rows: [Row] = [
   (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
   (.no_room, "no room", false),
   (.nothing_known, "what no part of the checker knows yet", false),
-  (.number_behind_an_input, "not proved: a value only behind an input that is a number", true),
   (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
   (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
@@ -362,7 +340,6 @@ const rows: [Row] = [
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
   (.one_value_without_a_name, "not proved: one value without a name", true),
   (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
-  (.one_way_to_draw, "not proved: one of `next_random` and `random_at` for all draws from a source", true),
   (.operand_without_a_value, "an operand without a value", false),
   (.operands_of_one_type, "not proved: operands of one type", true),
   (.operator_of_its_type, "not proved: an operator of its type", true),
@@ -396,10 +373,7 @@ const rows: [Row] = [
   (.statement_that_starts_or_stops, "not proved: a statement of its own that starts or stops a script", true),
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.states_of_other_types, "states of other types", false),
-  (.struct_with_two_members, "not proved: a struct with two members", true),
-  (.struct_without_views, "not proved: a struct without views", true),
   (.structs_where_numbers_stand, "structs where numbers stand", false),
-  (.structs_without_members, "structs without members", false),
   (.sum_min_and_max_of_other_values, "`sum`, `min` and `max` of other values", false),
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.table_where_a_value_stands, "a table where a value stands", false),
@@ -412,10 +386,7 @@ const rows: [Row] = [
   (.type_of_a_view, "not proved: the type of a view", true),
   (.type_of_a_wrap, "not proved: a `wrap` or `sat` in a type that is written there", true),
   (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
-  (.type_that_all_bits_are_a_value_of, "not proved: a type that all bits are a value of", true),
-  (.type_that_an_input_can_have, "not proved: a type that an input can have", true),
   (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
-  (.type_to_count_in, "not proved: a type to count in", true),
   (.type_whose_size_is_known, "not proved: a type whose size is known", true),
   (.type_with_operators, "not proved: a type with operators", true),
   (.types_of_another_kind, "types of another kind", false),
@@ -435,7 +406,6 @@ const rows: [Row] = [
     false
   ),
   (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),
-  (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
   (.vectors, "vectors", false),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
   (.views, "views", false),

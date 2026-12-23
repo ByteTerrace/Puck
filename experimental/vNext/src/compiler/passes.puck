@@ -103,7 +103,7 @@ positional fn settings(c: &Checking.Checking, drawing: &Checking.Graphics, first
       drawing.clear = Records.constant(&c, found)
       if drawing.clear == 0 { c.stop(.screen_options, value) }
     } else {
-      c.stop(.screen_options, at)
+      TellCalls.option(&c, at)
     }
     at = c.after(args, at)
   }
@@ -178,7 +178,7 @@ positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &C
     return
   }
   let n = count(&c, c.first(c.first(args)))
-  if n > most_elements { c.stop(.compute_count, args) return }
+  if n > most_elements { TellCalls.elements(&c, c.first(c.first(args)), most_elements) return }
   let type = Expressions.said(&c, c.part(own.node, 1))
   let is = c.row(type.type).is
   if is.form != .plain
@@ -229,7 +229,8 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
     let second = keyword(&c, node, 2)
     own.gives = four
     if second != "" {
-      if second != "position" or not drawing.depth {
+      if second == "position" and not drawing.depth { TellCalls.depth_buffer(&c, node, drawing.node) return }
+      if second != "position" {
         TellDeclared.bad_stage_binding(&c, node, "position")
         return
       }

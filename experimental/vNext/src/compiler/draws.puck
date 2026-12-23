@@ -26,6 +26,7 @@ import Quotes
 import Records
 import Repeats
 import Sha256
+import TellTypes
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -135,8 +136,11 @@ export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Fo
     return Checking.Found()
   }
   let how: Checking.Drawn = if says_index then .at else .next
-  if own.is_timeless and not says_index { c.stop(.index_of_a_timeless_draw, node) }
-  if own.drawn != .nowhere and own.drawn != how { c.stop(.one_way_to_draw, node) }
+  if own.is_timeless and not says_index { TellTypes.indexed(&c, node, true) }
+  if own.drawn != .nowhere and own.drawn != how {
+    TellTypes.indexed(&c, node, false)
+    return Checking.Found()
+  }
   own.drawn = how
   let source = own
   let at = if says_index then Operators.held(&c, index).value else next(&c, source)

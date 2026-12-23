@@ -1151,3 +1151,303 @@ export positional fn constant_block(c: &Checking.Checking, value: u32) {
   let end = c.tree.tokens.token(sat(c.tree.node(value).first - 2)).end
   b.more(end, end, "\nplaceholder: : u32")
 }
+
+export positional fn positional_member(c: &Checking.Checking, own: Checking.Struct) {
+  if not start(&c, own.node) { return }
+  let node = c.tree.node(own.node)
+  let word = c.tree.tokens.token(sat(node.first + (if own.is_exported then 1 else 0)))
+  let b = &c.told.book
+  b.tell(
+    .T010,
+    word.start,
+    word.end,
+    "`{a}` can be made with one value\nnote: `{a}(p)` reads a `{a}` at the address `p`.\nhelp: Leave out `positional` and name the members when you make a value.\nplaceholder: ",
+    c.names.text(own.name),
+    "",
+  )
+}
+
+export positional fn input_type(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T009,
+    "This input type cannot come from a seat or a port\nhelp: Use a number, a seat record that starts at zero, or an optional port value.\nplaceholder: u32",
+  )
+}
+
+export positional fn count_type(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T027, "A variant number needs an integer type of at most 64 bits without a range\nplaceholder: u32")
+}
+
+export positional fn duplicate(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T028, "This variant reuses a number\nhelp: Choose a number no other variant uses.\nplaceholder: ")
+}
+
+export positional fn constant_open(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T049,
+    "A constant cannot call a function with an open type\nhelp: Call a function with concrete parameter types.\nplaceholder: 0",
+  )
+}
+
+export positional fn foreign_type(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T012,
+    "This type cannot cross the foreign calling convention\nhelp: Pass a number or a pointer.\nplaceholder: u64",
+  )
+}
+
+export positional fn foreign_parameter(c: &Checking.Checking, node: u32, key: u32) {
+  let params = c.child(node, .Parameters)
+  var param = c.first(params)
+  while param != Pir.nowhere bound Views.most {
+    if c.word(param, 0) == c.names.text(key) { foreign_type(&c, c.first(param)) return }
+    param = c.after(params, param)
+  }
+  c.stop(.type_that_foreign_code_knows, node)
+}
+
+export positional fn raw_bits(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T031,
+    at.start,
+    at.end,
+    "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it.",
+    name(&c, type),
+    "",
+  )
+  b.more(at.start, at.end, if c.row(type).is.kind == .bool then "\nplaceholder: false" else "\nplaceholder: {a}(0)")
+}
+
+export positional fn raw_record(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T031,
+    at.start,
+    at.end,
+    "`{a}` contains a view, so it cannot be read directly at an address\nhelp: Pass the struct itself.\nplaceholder: stack({a})",
+    name(&c, type),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn unnumbered(c: &Checking.Checking, node: u32, value: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, value)
+  let first = c.tree.tokens.token(c.tree.node(node).first)
+  let b = &c.told.book
+  b.tell(
+    .T028,
+    at.start,
+    at.end,
+    "This enum has no type for explicit variant numbers\nhelp: Remove the number or give the enum an integer type.",
+    "",
+    "",
+  )
+  b.more(first.end, at.end, "\nplaceholder: ")
+}
+
+// A declaration without members has room for the first one just before its closing brace.
+export positional fn empty(c: &Checking.Checking, node: u32, variant: bool, counts: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T010,
+    at.start,
+    at.end,
+    if variant then "An enum or flag set needs a variant" else "A struct needs at least one member",
+    "",
+    "",
+  )
+  let end = sat(at.end - 1)
+  b.more(
+    end,
+    end,
+    if not variant then "\nplaceholder:  value: u32 "
+        else if counts then "\nplaceholder:  first = 1 "
+        else "\nplaceholder:  first ",
+  )
+}
+
+export positional fn field_type(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let type = source(&c, c.first(node))
+  b.tell(
+    .T008,
+    at.start,
+    at.end,
+    "A state cannot keep `{a}` because it contains an address or a view\nhelp: Store the data itself, using whole or fixed-point numbers.\nplaceholder: {b}: u32 = 0",
+    type,
+    c.word(node, 0),
+  )
+}
+
+export positional fn input_default(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(.T009, at.start, at.end, "Only a numeric input can have a default value\nhelp: Remove the default.", "", "")
+  b.more(Telling.span(&c.tree, c.first(node)).end, at.end, "\nplaceholder: ")
+}
+
+export positional fn hide(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.tokens.token(c.tree.node(node).first)
+  c.told.book.tell(
+    .T017,
+    at.start,
+    at.end,
+    "This function takes or gives a type that other modules cannot use here\nhelp: Keep the function within this module.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+export positional fn matched(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T030,
+    at.start,
+    at.end,
+    "`match` needs an enum, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
+    name(&c, type),
+    "",
+  )
+}
+
+export positional fn redundant(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let qualifier = c.first(callee)
+  let at = Telling.span(&c.tree, qualifier)
+  c.told.book.tell(
+    .T037,
+    at.start,
+    at.end,
+    "Redundant enum qualifier `{}`\nhelp: This place already gives the enum type.\nfix: ",
+    "",
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn optional_open(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T049,
+    at.start,
+    at.end,
+    "The size of `{a}` is unknown, so its optional value cannot be stored\nhelp: Use a concrete type for the parameter.\nplaceholder: {a}",
+    source(&c, c.first(node)),
+    "",
+  )
+}
+
+export positional fn indexed(c: &Checking.Checking, node: u32, timeless: bool) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let source_name = source(&c, c.first(c.first(c.part(node, 1))))
+  if timeless {
+    c.told.book.tell(
+      .T042,
+      at.start,
+      at.end,
+      "A timeless source needs an index for each draw\nplaceholder: random_at({a}, 0)",
+      source_name,
+      "",
+    )
+  } else {
+    let from = c.word(node, 0) == "random_at"
+    let b = &c.told.book
+    b.tell(
+      .T042,
+      at.start,
+      at.end,
+      "The draws from `{a}` mix `next_random` with `random_at`\nhelp: Choose one way to draw from this source.",
+      source_name,
+      "",
+    )
+    b.more(at.start, at.end, if from then "\nplaceholder: next_random({a})" else "\nplaceholder: random_at({a}, 0)")
+  }
+}
+
+// Offer a qualifier only when this module has exactly one enum with the variant.
+export positional fn qualify(c: &Checking.Checking, node: u32, variant: [u8]) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  var which: u32 = 0
+  for one in c.structs.used() {
+    if one.type == 0 or c.row(one.type).is.form != .choice { continue }
+    if not any(for part in c.variants(one.type) { c.text(part.name) == variant }) { continue }
+    if which != 0 { which = 0 break }
+    which = one.type
+  }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .T037,
+    at.start,
+    at.end,
+    "This place does not say which enum `{}` belongs to\nhelp: Name the enum before the dot.",
+    name(&c, which),
+    "",
+  )
+  if which != 0 { b.more(at.start, at.start, "\nfix: {a}") }
+  return Checking.Found()
+}
+
+export positional fn variadic(c: &Checking.Checking, node: u32) {
+  if not start(&c, node) { return }
+  let end = c.tree.node(c.child(node, .Parameters)).end
+  let dots = c.tree.tokens.token(sat(end - 2))
+  let before = sat(end - 3)
+  let b = &c.told.book
+  b.tell(
+    .T012,
+    dots.start,
+    dots.end,
+    "`foreign puck` needs a fixed number of arguments\nhelp: Give each argument a parameter.",
+    "",
+    "",
+  )
+  let from = if c.tree.tokens.text(before) == "," then c.tree.tokens.token(before).start else dots.start
+  b.more(from, dots.end, "\nplaceholder: ")
+}
+
+export positional fn zeroed(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let key = c.text(c.row(type).is.name)
+  let b = &c.told.book
+  b.tell(
+    .T049,
+    at.start,
+    at.end,
+    "`room` fills its elements with zeros, but `{a}` stands for every type\nhelp: Require `where {a} in zeroed` so zero is a value of the type.",
+    key,
+    "",
+  )
+  let own = c.functions.get(c.function) else { return }
+  var part = c.child(own.node, .Where)
+  while part != Pir.nowhere bound Views.most {
+    if c.kind(part) == .Where and c.word(part, 1) == key {
+      let end = Telling.span(&c.tree, part).end
+      b.more(c.start(c.first(part)), end, "\nplaceholder: zeroed")
+      return
+    }
+    part = c.after(own.node, part)
+  }
+}

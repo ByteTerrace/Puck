@@ -124,7 +124,7 @@ export positional fn note_script(c: &Checking.Checking, own: &Checking.Script) {
   if who != nowhere and not own.is_exported { c.stop(.function_that_another_world_can_ask_for, own.node) }
   if not own.is_exported { return }
   // Its answer tells the others that it has ended.
-  if own.gives.type == 0 { c.stop(.function_that_another_world_can_ask_for, own.node) }
+  if own.gives.type == 0 { TellTypes.for_script(&c, own.node) }
   for nth in 0..length(params) {
     let one = c.part(all, wrap(u32(nth)))
     let type = c.part(one, 0)
