@@ -42,20 +42,23 @@ export positional fn corner(c: &Checking.Checking, index: Checking.Found) -> Che
 }
 
 // The frame holds two snapshot offsets, the tick fraction and the two dimensions, one word each.
-const fields: [[u8]] = ["now", "before", "between", "width", "height"]
+// With compute, the last word tells where this pass starts in the shared result buffer.
+const fields: [[u8]] = ["now", "before", "between", "width", "height", "work"]
 const word_bytes: u32 = 4
 
 positional fn frame(c: &Checking.Checking) -> u32 {
   let name = c.symbol(c.name("frame"))
   if c.module.pushes.count > 0 { return name }
   let first = c.module.members.count
-  for k in 0..length(fields) {
-    let type = Pir.single(kind = if k < 2 then .u32 else .float32)
+  let work = any(for pass in c.graphics.used() { pass.kernel != Pir.nowhere })
+  let count = if work then length(fields) else length(fields) - 1
+  for k in 0..count {
+    let type = Pir.single(kind = if k < 2 or fields[k] == "work" then .u32 else .float32)
     let member = Pir.Member(name = c.symbol(c.name(fields[k])), offset = u32(k) * word_bytes, type = type)
     c.kept.push(&c.module.members, member)
   }
-  let span = Pir.Span(at = first, count = u32(length(fields)))
-  c.kept.push(&c.module.pushes, Pir.Push(name = name, size = u32(length(fields)) * word_bytes, members = span))
+  let span = Pir.Span(at = first, count = u32(count))
+  c.kept.push(&c.module.pushes, Pir.Push(name = name, size = u32(count) * word_bytes, members = span))
   return name
 }
 
@@ -63,6 +66,46 @@ positional fn dimension(c: &Checking.Checking, block: u32, name: [u8]) -> u32 {
   let label = c.name(name)
   let row = Pir.Step(op = .push, symbol = block, member = c.symbol(label))
   return c.draft.put(row, [], Pir.single(kind = .float32), Bounds.any, label)
+}
+
+/// Vulkan supplies a global invocation ID. Only active invocations reach the body (spec/frame.md §3).
+export positional fn element_index(c: &Checking.Checking, id: u32, limits: Bounds.Range) -> u32 {
+  let d = &c.draft
+  let x = d.put(Pir.Step(op = .extract, number = 0), [id], Pir.single(kind = .u32), limits, c.labels.t)
+  return d.put(Pir.Step(op = .wrap), [x], Pir.single(kind = .i32), limits, c.name("convert"))
+}
+
+positional fn term(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  let step = Pir.Step(op = op, mode = .wrap)
+  return c.draft.put(step, [a, b], Pir.single(kind = .u32), Bounds.full(.u32), c.name("term"))
+}
+
+/// Only the distance between passes is known before the composer places the instances.
+export positional fn computed(c: &Checking.Checking, at: u32, index: Checking.Found, node: u32) -> Checking.Found {
+  let own = c.functions.get(c.function) else { c.stop(.in_a_stage, node) return Checking.Found() }
+  let here = c.graphics.get(own.of_pass) else { c.stop(.in_a_stage, node) return Checking.Found() }
+  let from = c.graphics.get(at) else { c.no_room() return Checking.Found() }
+  let kernel = c.functions.get(from.kernel) else { c.stop(.compute_order, node) return Checking.Found() }
+  if at >= own.of_pass or kernel.is_unsaid or here.first_word < from.first_word {
+    c.stop(.compute_order, node)
+    return Checking.Found()
+  }
+  let block = require_frame(&c, node)
+  let d = &c.draft
+  let type = Pir.single(kind = .u32)
+  let work = Pir.Step(op = .push, symbol = block, member = c.symbol(c.name("work")))
+  let start = d.put(work, [], type, Bounds.full(.u32), c.name("work"))
+  let held = Operators.held(&c, index).value
+  let nth = if index.kind == .u32 then held
+      else d.put(Pir.Step(op = .wrap), [held], type, c.range(index), c.name("convert"))
+  let back = d.constant(.u32, here.first_word - from.first_word, c.labels.c)
+  let base = term(&c, .subtract, start, back)
+  let width = d.constant(.u32, from.words, c.labels.c)
+  let offset = term(&c, .multiply, nth, width)
+  let word = term(&c, .add, base, offset)
+  let is = c.row(kernel.gives.type).is
+  let of = Pir.vector(kind = is.kind, lanes = clamp(is.lanes))
+  return result(&c, d.put(Pir.Step(op = .computed), [word], of, c.limits(kernel.gives.type), c.name("element")))
 }
 
 /// Both stages name the frame even if only one reads the dimensions or a snapshot.

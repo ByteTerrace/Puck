@@ -38,6 +38,9 @@ export struct Node {
   /// How many registers it takes to work it out, where its parts ask for them one behind the other.
   need: u32 = 0
   value: u32 = 0              /// The value that it reads, or the condition that it chooses by.
+  /// The regions of a choice in which its ways have code, such as a call, or 0 for a way that only names numbers.
+  yes: u32 = 0
+  no: u32 = 0
   after: u32 = 0              /// The step behind which it is read.
   step: Step = Step()
   low: i256 = 0
@@ -550,9 +553,13 @@ positional fn meet(p: &Plans, at: u32, range: Bounds.Range) {
   f.nonzero = both.nonzero
 }
 
-/// One of [a] and [b], as the condition [value] says.
-export positional fn select(p: &Plans, room: &Edited.Room, value: u32, a: u32, b: u32) -> u32 {
-  return if p.full then 0 else p.made(&room, Node(op = .select, count = 2, a = a, b = b, value = value))
+/// The choice between [a] and [b] by the condition and with the regions that [as] has.
+export positional fn select(p: &Plans, room: &Edited.Room, as: Node, a: u32, b: u32) -> u32 {
+  if p.full { return 0 }
+  return p.made(
+    &room,
+    Node(op = .select, count = 2, a = a, b = b, value = as.value, yes = as.yes, no = as.no, after = as.after),
+  )
 }
 
 // Lane [nth] of the constant [f], or [f] itself if it is one number.

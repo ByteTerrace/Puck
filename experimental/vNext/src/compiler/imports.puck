@@ -17,6 +17,7 @@ import Families
 import Interfaces
 import Kinds
 import Limbs
+import Lineages
 import Loans
 import Opens
 import Optionals
@@ -263,9 +264,6 @@ positional fn end(c: &Checking.Checking, kind: Kinds.Kind, bytes: [u8]) -> u32 {
 }
 
 positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
-  if length(it.gone) > 0 or any(for one in it.members { length(one.was) > 0 }) {
-    return Known(why = .members_with_earlier_names)
-  }
   if it.home == "" { return Known(why = .types_of_another_kind) }
   let parts: &[Types.Part] = c.kept.zeros(length(it.members))
   for k in 0..min(length(parts), length(it.members)) {
@@ -273,7 +271,7 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
     let own = before[one.type] else Known()
     if own.why != .none { return own }
     let start = if one.begins == 0 then 0 else run(&c, one.lanes)
-    parts[k] = Types.Part(name = c.run(one.name), type = own.type, start = start)
+    parts[k] = Types.Part(name = c.run(one.name), type = own.type, was = Lineages.listed(&c, one.was), start = start)
   }
   let given: &[u32] = c.kept.zeros(length(it.given))
   for k in 0..min(length(given), length(it.given)) {
@@ -295,6 +293,7 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
       name = c.run(it.name),
       home = c.run(it.home),
       parts = types.enter_parts(parts),
+      retired = Lineages.listed(&c, it.gone),
     )),
   )
   return if Tied.begins_right(&c, made.type) then made else Known(why = .where_clauses)
@@ -310,7 +309,6 @@ positional fn kept(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
 
 // An enum or a set of flags.
 positional fn choice(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
-  if any(for one in it.variants { length(one.was) > 0 }) { return Known(why = .variants_with_earlier_names) }
   if it.home == "" { return Known(why = .types_of_another_kind) }
   for one in it.variants {
     if one.type == 0 { continue }
@@ -340,7 +338,13 @@ positional fn variants(c: &Checking.Checking, all: [Interfaces.Variant], before:
   let parts: &[Types.Part] = c.kept.zeros(length(all))
   for k in 0..min(length(parts), length(all)) {
     let type = if all[k].type == 0 then 0 else (before[wrap(all[k].type - 1)] else Known()).type
-    let own = Types.Part(name = c.run(all[k].name), number = c.limit(all[k].number), type = type)
+    let own = Types.Part(
+      name = c.run(all[k].name),
+      type = type,
+      was = Lineages.listed(&c, all[k].was),
+      bare = Lineages.listed(&c, all[k].bare),
+      number = c.limit(all[k].number),
+    )
     parts[k] = if type == 0 then own else Payloads.begins(&c, own)
   }
   return parts
@@ -525,14 +529,16 @@ positional fn begun(c: &Checking.Checking, type: u32, lanes: [Interfaces.Lane]) 
 // 1 more than the number of the table [name] of the type [is], or 0 if it holds what no table does.
 positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, lanes: [Interfaces.Lane]) -> u32 {
   if is_listed(&c, is.of) { return 0 }
-  let element = c.row(is.of).is
-  if element.form == .plain and element.lanes > 1 {
-    let count = u64(is.count) * element.lanes
+  let leaves = Records.leaves(&c, is.of)
+  let width = Tables.width(&c, leaves)
+  if width > leaves.count {
+    let count = u64(is.count) * width
+    if c.row(is.of).traits & .holds_view != .none { c.stop(.vector_table, 0) return 0 }
     if length(lanes) != count { c.stop(.vector_table, 0) return 0 }
     let own = Checking.Table(name = name, of = is.of, count = is.count, values = numbers(&c, lanes, count))
     return wrap(c.kept.put(&c.tables, own) + 1)
   }
-  let count = u64(is.count) * Records.leaves(&c, is.of).count
+  let count = u64(is.count) * leaves.count
   return Tables.add(&c, name, is.of, is.count, numbers(&c, lanes, count), texts(&c, lanes, count))
 }
 

@@ -240,7 +240,7 @@ export positional fn selected(
   let x = plan_of(&c, a, node)
   let y = plan_of(&c, b, node)
   if not c.goes_on() { return 0 }
-  let plan = c.plans.select(&c.kept, value, x, y)
+  let plan = c.plans.select(&c.kept, Plans.Node(value = value, after = c.draft.code.maker(value)), x, y)
   return if fits(&c, plan, Plans.scale(a.kind), node) then plan else 0
 }
 
@@ -255,13 +255,6 @@ export positional fn has_operators(c: &Checking.Checking, a: Checking.Found, b: 
 // How many lanes [a] has.
 positional fn lanes_of(c: &Checking.Checking, a: Checking.Found) -> u32 in 1..=4 {
   return if a.gives == .value then clamp(u32(c.draft.code.type(a.value).lanes), 1, 4) else 1
-}
-
-// The formula that [a] is, for a larger one.
-positional fn part_of(c: &Checking.Checking, a: Checking.Found, node: u32) -> u32 {
-  let plan = plan_of(&c, a, node)
-  if c.plans.node(plan).op == .select { c.stop(.formulas, node) }
-  return plan
 }
 
 /// The formula that [a] is. A number or a value that is stored is one that only reads that.
@@ -406,22 +399,81 @@ positional fn divides(c: &Checking.Checking, a: Checking.Found) -> bool {
 positional fn give_up(c: &Checking.Checking, a: Checking.Found, plan: u32) {
   if a.gives != .value { return }
   if not a.is_formula and (not a.fresh or c.plans.node(plan).value == a.value) { return }
-  let code = &c.draft.code
-  let at = code.maker(a.value)
-  if code.step(at).op == .vector {
-    // Its lanes ended by themselves.
-    let fresh = c.draft.known(a.value).fresh
-    for nth in 0..code.step(at).operands.count {
-      if fresh & (1u32 << min(nth, 31)) != 0 { take_out(&c, code.read_at(at, nth)) }
-    }
-    clear(&c, at)
-  } else {
+  if c.plans.node(plan).op != .select {
     take_out(&c, a.value)
+    return
   }
+  let is_out = take_choice(&c, a.value, plan) else false
+  if not is_out { c.stop(.deep_expressions, 0) }
+}
+
+// Takes out the choice that gives [value] and is the formula [plan]. A larger one chooses between the numbers of its two
+// ways, so that these may only name what stands before it.
+positional fn take_choice(
+  c: &Checking.Checking,
+  value: u32,
+  plan: u32,
+) -> bool depth Checking.most_nested bound nowhere {
+  let code = &c.draft.code
+  let at = code.maker(value)
+  let step = code.step(at)
+  let f = &c.plans.nodes.items[plan] else { return true }
+  if step.op != .select and step.op != .branch {
+    c.stop(.formulas, 0)
+    return true
+  }
+  let fresh = c.draft.known(value).fresh
+  for nth in 0..u32(2) {
+    let region = if nth == 0 then step.region else step.other
+    let own = if step.op == .select then code.read_at(at, nth + 1) else code.read_at(code.ends(region).last, 0)
+    let part = if nth == 0 then f.a else f.b
+    let one = c.plans.node(part)
+    let maker = code.maker(own)
+    if code.step(maker).op == .constant {
+      if fresh & (1u32 << nth) != 0 { clear(&c, maker) }
+    } else if one.op == .select and code.step(maker).op != .nothing {
+      let is_out = take_choice(&c, own, part) else false
+      if not is_out { return false }
+    } else if one.op != .read or one.value != own {
+      take_out(&c, own)
+    }
+    if step.op == .select { continue }
+    // The larger formula ends the way by itself.
+    code.remove(code.ends(region).last)
+    var is_idle = true
+    var here = code.ends(region).first
+    while here != nowhere bound nowhere {
+      let row = code.step(here)
+      if row.op != .constant and (row.op != .nothing or row.results.count > 0) { is_idle = false }
+      here = code.place(here).after
+    }
+    if is_idle { continue }
+    if nth == 0 { f.yes = region } else { f.no = region }
+  }
+  // A choice of ways begins with zero.
+  let before = code.place(at).before
+  if step.op == .branch and code.step(before).op == .constant { clear(&c, before) }
+  clear(&c, at)
+  return true
+}
+
+// Takes out the step that gives [value], or those of its lanes, if these ended by themselves.
+positional fn take_out(c: &Checking.Checking, value: u32) {
+  let code = &c.draft.code
+  let at = code.maker(value)
+  if code.step(at).op != .vector {
+    take_one(&c, value)
+    return
+  }
+  let fresh = c.draft.known(value).fresh
+  for nth in 0..code.step(at).operands.count {
+    if fresh & (1u32 << min(nth, 31)) != 0 { take_one(&c, code.read_at(at, nth)) }
+  }
+  clear(&c, at)
 }
 
 // Takes out the step that gives [value], and what says where its operands lie.
-positional fn take_out(c: &Checking.Checking, value: u32) {
+positional fn take_one(c: &Checking.Checking, value: u32) {
   let code = &c.draft.code
   let at = code.maker(value)
   let known = c.draft.known(value)
@@ -540,7 +592,7 @@ export positional fn operate(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  if want.mode != .proved { c.stop(.wrap_of_fixed_point_numbers, node) }
+  if want.mode == .saturate { c.stop(.wrap_or_sat_of_whole_numbers, node) }
   if not has_operators(&c, left, right, node) { return left }
   let beside: Kinds.Kind = if not left.kind.is_fixed() then right.kind else left.kind
   // The type of the place is that of a whole number beside a `unit64`.
@@ -552,8 +604,8 @@ export positional fn operate(
   if a.kind != b.kind and op != .multiply { c.stop(.operands_of_one_type, node) }
   if op != .add and op != .subtract and op != .multiply and op != .divide { c.stop(.operator_of_its_type, node) }
   if op == .divide and not c.range(b).excludes_zero() { return c.unproved(.divisor_other_than_zero, a, node) }
-  let x = part_of(&c, a, node)
-  let y = part_of(&c, b, node)
+  let x = plan_of(&c, a, node)
+  let y = plan_of(&c, b, node)
   if not c.goes_on() { return a }
   if op == .divide and not c.plans.node(y).constant { return quotient(&c, a, b, x, y, node) }
   let what: Formulas.Op = if op == .add then .add else if op == .subtract then .subtract else .multiply
@@ -679,7 +731,7 @@ positional fn quotient(
 /// [a] with its sign changed, or without one, by [op].
 export positional fn signed(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, node: u32) -> Checking.Found {
   if not has_operators(&c, a, a, node) { return a }
-  let x = part_of(&c, a, node)
+  let x = plan_of(&c, a, node)
   if not c.goes_on() { return a }
   let plan = c.plans.unary(&c.kept, if op == .absolute then .absolute else .negate, x)
   if a.is_formula or a.gives == .number or c.plans.node(x).constant {
@@ -704,8 +756,8 @@ export positional fn extreme(
   let a = if left.kind.is_fixed() then left else lifted(&c, left, right.kind, node)
   let b = if right.kind.is_fixed() then right else lifted(&c, right, left.kind, node)
   if a.kind != b.kind { c.stop(.operands_of_one_type, node) }
-  let x = part_of(&c, a, node)
-  let y = part_of(&c, b, node)
+  let x = plan_of(&c, a, node)
+  let y = plan_of(&c, b, node)
   if not c.goes_on() { return a }
   let plan = c.plans.binary(&c.kept, if op == .least then .least else .greatest, x, y)
   if a.is_formula or b.is_formula or c.plans.node(plan).constant {
@@ -733,9 +785,9 @@ export positional fn limited(
   let low = if from.kind.is_fixed() then from else lifted(&c, from, value.kind, node)
   let high = if to.kind.is_fixed() then to else lifted(&c, to, value.kind, node)
   if low.kind != value.kind or high.kind != value.kind { c.stop(.clamp_of_other_types, node) }
-  let f = part_of(&c, value, node)
-  let a = part_of(&c, low, node)
-  let b = part_of(&c, high, node)
+  let f = plan_of(&c, value, node)
+  let a = plan_of(&c, low, node)
+  let b = plan_of(&c, high, node)
   if not c.goes_on() { return value }
   if c.plans.order(&c.kept, a, b) == 0 {
     let is_stored = not low.is_formula and not high.is_formula and low.gives == .value and high.gives == .value
@@ -758,7 +810,7 @@ export positional fn limited(
 /// The root of [a], which is not negative.
 export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   if not has_operators(&c, a, a, node) { return a }
-  let x = part_of(&c, a, node)
+  let x = plan_of(&c, a, node)
   if not c.goes_on() { return a }
   let f = c.plans.node(x)
   if f.low < 0 { return c.unproved(.root_of_a_number_below_zero, a, node) }
@@ -796,8 +848,8 @@ export positional fn compared(
   // Beside a stored number a constant is what storing it gives.
   if is_first and b.gives == .number { b.is_formula = false }
   if is_second and a.gives == .number { a.is_formula = false }
-  let x = part_of(&c, a, node)
-  let y = part_of(&c, b, node)
+  let x = plan_of(&c, a, node)
+  let y = plan_of(&c, b, node)
   if not c.goes_on() { return a }
   let p = &c.plans
   let f = p.node(x)
@@ -900,9 +952,9 @@ export positional fn tell_apart(
   is_far: bool,
   other: Checking.Found,
 ) {
-  var gap = c.plans.binary(&c.kept, .subtract, part_of(&c, a, 0), part_of(&c, b, 0))
+  var gap = c.plans.binary(&c.kept, .subtract, plan_of(&c, a, 0), plan_of(&c, b, 0))
   if is_far { gap = c.plans.unary(&c.kept, .absolute, gap) }
-  let by = part_of(&c, other, 0)
+  let by = plan_of(&c, other, 0)
   if c.goes_on() { tell(&c, op, found, a.kind, gap, by) }
 }
 
@@ -950,6 +1002,9 @@ export positional fn converted(
   if a.kind.is_integer() and kind != .unit64 {
     let near = x.meet(Bounds.between(-(1i256 << 64), 1i256 << 64))
     range = Bounds.between(sat(near.low * 65536), sat(near.high * 65536)).saturate(full)
+  } else if a.kind.is_integer() {
+    if not takes(kind, x) { return c.unproved(.converted_number_that_fits, a, node) }
+    range = Bounds.result(.multiply, x, Bounds.exactly(Plans.scale(kind)))
   } else if a.kind == .unit64 and kind == .fixed64 {
     range = Bounds.between(Plans.nearest(x.low, 1i256 << 46), Plans.nearest(x.high, 1i256 << 46))
   } else if a.kind == .fixed64 and kind == .unit64 {
@@ -976,7 +1031,7 @@ export positional fn converted(
 
 // The formula [a] as a number of the other type [kind], for which it is rounded only once.
 positional fn turned(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
-  let x = part_of(&c, a, node)
+  let x = plan_of(&c, a, node)
   if not fits(&c, x, Plans.scale(kind), node) { return a }
   let f = c.plans.node(x)
   let range = c.plans.rounded(f, Plans.scale(kind), .nearest)
@@ -997,6 +1052,36 @@ positional fn stored(
   let found = ended(&c, own, range, if own.kind == .unit64 then .asked else .always, a, Checking.Found(ease = .always))
   if c.goes_on() { give_up(&c, a, plan) }
   return found
+}
+
+/// The low bits of the steps that the formula [a] is as a `unit64`, or [a] itself if it is stored.
+export positional fn wrapped(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  var own = a
+  own.is_formula = false
+  if not a.is_formula or not c.goes_on() { return own }
+  let plan = plan_of(&c, a, node)
+  if not fits(&c, plan, Plans.scale(.unit64), node) { return a }
+  let f = c.plans.node(plan)
+  if f.constant and f.op != .lanes { return c.number(.unit64, low_bits(&c, plan), a.after) }
+  if f.constant {
+    let bits = stack([u128; 4])
+    for k in 0..f.count { bits[k] = Bounds.bits(.unit64, low_bits(&c, Plans.part(f, k))) }
+    let type = Pir.vector(kind = .unit64, lanes = clamp(f.count, 1, 4))
+    let after = c.draft.vector_after(c.draft.here(), type, bits[0..f.count], c.labels.c)
+    own = c.value(c.draft.code.result(after), 0, after)
+    own.fresh = true
+    give_up(&c, a, plan)
+    return own
+  }
+  let end = Plans.End(f = plan, mode = .wrap, kind = .unit64, lanes = f.lanes)
+  own = ended(&c, end, Bounds.full(.unit64), .asked, a, Checking.Found(ease = .always))
+  if c.goes_on() { give_up(&c, a, plan) }
+  return own
+}
+
+// The steps of the constant [plan] as a `unit64`, of which only the low bits count.
+positional fn low_bits(c: &Checking.Checking, plan: u32) -> i256 {
+  return Bounds.cyclic(.unit64, c.plans.rounded(c.plans.node(plan), Plans.scale(.unit64), .nearest).low)
 }
 
 /// The steps of [a] as a number, or a number as steps of [kind].
@@ -1034,7 +1119,6 @@ export positional fn whole(
   }
   if a.is_formula {
     let own = c.plans.node(plan)
-    if own.op == .select { c.stop(.formulas, node) }
     return stored(&c, a, plan, Plans.End(f = plan, how = how, kind = kind, lanes = own.lanes), range)
   }
   if a.gives == .number { return c.number(kind, range.low, a.after) }
