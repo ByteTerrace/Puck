@@ -911,3 +911,60 @@ example {
   parse_fixed64(text = ".5") == none and parse_fixed64(text = "1.") == none
   parse_fixed64(text = "1.2.3") == none and parse_fixed64(text = "1e5") == none
 }
+
+// The most fractional digits that [parse_unit64] reads, and the powers of 10 up to them. A step of `unit64` is a
+// little more than 2 × 10^-19.
+const most_unit: u32 = 18
+const unit_tens: [u64; most_unit + 1] = [for k in 0..=most_unit {
+    var power: u64 = 1
+    for _ in 0..k { wrap(power *= 10) }
+    power
+  }]
+const unit_bits = 62
+
+/// Returns the `unit64` nearest to the decimal [text], which is written as [parse_fixed64] takes a number, with 1 to 18
+/// digits behind a point if it has one. Returns `none` for anything else, and for a number outside `unit64`, which
+/// begins at -2 and ends below 2.
+export fn parse_unit64(text: [u8]) -> unit64? {
+  let r = stack(Cursor(rest = text))
+  let is_below = r.consume_prefix("-")
+  var before = r.rest
+  var part: u64 = 0
+  var scale: u64 in 1..=unit_tens[most_unit] = 1
+  if let front = r.read_until('.') {
+    before = front
+    part = digits_of(text = r.rest, zero = 0u64) else { return none }
+    scale = unit_tens[length(r.rest)] else { return none }
+  }
+  let whole = parse_u64(text = before) else { return none }
+  // The nearest step to `part / scale`. A decimal that lies halfway between two has 63 digits, so rounding half up
+  // rounds as a literal does.
+  let near = ((u128(part) << (unit_bits + 1)) + scale) / (scale << 1)
+  let size: i128 = (u128(whole) << unit_bits) + near else { return none }
+  let steps: i64 = (if is_below then -size else size) else { return none }
+  return unit_from_raw(steps)
+}
+
+// Each decimal of 18 digits is read as the step that lies nearest to it.
+property(part: u64 in 0..unit_tens[most_unit], whole: bool, negative: bool) {
+  let w = stack(Writer(to = stack([u8; 24])))
+  w.write(if negative then "-" else "")
+  w.write(if whole then "1." else "0.")
+  w.write_padded(value = part, least = most_unit)
+  let read = parse_unit64(text = w.written() else "") else { return false }
+  let size = (if whole then i256(unit_tens[most_unit]) else 0) + part
+  let exact = (if negative then -size else size) << unit_bits
+  abs(i256(raw(read)) * unit_tens[most_unit] - exact) * 2 <= unit_tens[most_unit]
+}
+
+example {
+  parse_unit64(text = "1") == 1unit64
+      and parse_unit64(text = "-0") == 0unit64
+      and parse_unit64(text = "0.5") == 0.5unit64
+  parse_unit64(text = "-2") == unit_from_raw(least(i64)) and parse_unit64(text = "2") == none
+  parse_unit64(text = "1.999999999999999999") == unit_from_raw(9223372036854775803)
+  parse_unit64(text = "-0.25") == -0.25unit64 and parse_unit64(text = "-2.000000000000000001") == none
+  parse_unit64(text = "0.1234567890123456789") == none and parse_unit64(text = "01") == none
+  parse_unit64(text = "") == none and parse_unit64(text = ".5") == none and parse_unit64(text = "1.") == none
+  parse_unit64(text = "3") == none and parse_unit64(text = "1e1") == none
+}
