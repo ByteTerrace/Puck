@@ -709,6 +709,11 @@ public sealed partial class Checker {
     /// <summary>The members that addresses lead into, and the addresses that locals refer to.</summary>
     readonly Dictionary<Expr, (MemoryRead Crowd, Ty.Population Of, Expr Place)> members = new(ReferenceEqualityComparer.Instance);
     readonly Dictionary<Variable, Expr> refers = [];
+    /// <summary>
+    /// Of a reference that is one of several, which an <c>if</c>, an <c>else</c> or a <c>match</c> gives, nobody knows the member while compiling. The variable that takes it has
+    /// another one beside it: the address of the tick of the member's row, or of a word that nobody reads where it leads into no member.
+    /// </summary>
+    readonly Dictionary<Variable, Variable> several = [];
     /// <summary>The calls whose answers are kept while it is seen to when members are due.</summary>
     readonly Dictionary<Expr, Expr> answers = new(ReferenceEqualityComparer.Instance);
 
@@ -729,10 +734,17 @@ public sealed partial class Checker {
     }
     static Expr RowAt(MemoryRead crowd, long rows, Expr place) => new Advance(Past(crowd.At, rows), new Operate(Ty.U32, Arith.Shr, Mode.Proved, new Retyped(Ty.U32, place) { Range = place.Range }, Constant(Ty.U32, 6)) { Range = new(place.Range.Low >> 6, place.Range.High >> 6) }, 8);
 
-    /// <summary>The member of a population that an address leads into, or null for any other, also for a reference that a function was given.</summary>
-    (MemoryRead Crowd, Ty.Population Of, Expr Place)? Into(Expr at) {
+    /// <summary>The member of a population that an address leads into, or null for any other, also for a reference that a function was given and for one of several.</summary>
+    (MemoryRead Crowd, Ty.Population Of, Expr Place)? Into(Expr at) => Origin(at) is { } from && members.TryGetValue(from, out var member) ? member : null;
+
+    /// <summary>The address of the tick of the row of the member that an address leads into, or null if it leads into none.</summary>
+    Expr? RowOf(Expr at) => Origin(at) is not { } from ? null : members.TryGetValue(from, out var member) ? ToRows(member.Of) is { } rows ? RowAt(member.Crowd, rows, member.Place) : null
+        : new Read(Whole(several[((Read)from).Place.Root]));
+
+    /// <summary>What an address was made from: an entry of <see cref="members"/>, or the name of one that <see cref="several"/> knows, or null.</summary>
+    Expr? Origin(Expr at) {
         for (var next = at; ;) {
-            if (members.TryGetValue(next, out var member)) return member;
+            if (members.ContainsKey(next) || next is Read { Place.Root: var one } && several.ContainsKey(one)) return next;
             switch (next) {
                 case Advance a: next = a.From; break;
                 case HeldPlace h: next = h.Address; break;
@@ -743,6 +755,25 @@ public sealed partial class Checker {
                 default: return null;
             }
         }
+    }
+
+    /// <summary>A variable for the row beside one of several references. What begins it says that there is no member.</summary>
+    (Statement Begin, Variable Row) NoRow() {
+        var row = new Variable("row", Ty.Ptr, VariableKind.Local, current.Syntax.Span) { Mutable = true };
+        return (new Store(Whole(row), new Buffer(8)), row);
+    }
+
+    /// <summary>The choice between two references. If one of them leads into a member, a variable takes the one that it gives, with the row beside it.</summary>
+    Expr Either(Choose choice) {
+        if (choice.Type is not (Ty.Ref or Ty.View { One: true })) return choice;
+        var (a, b) = (RowOf(choice.A), RowOf(choice.B));
+        if (a is null && b is null) return choice;
+        var into = new Variable("chosen", choice.Type, VariableKind.Local, current.Syntax.Span) { Mutable = true };
+        (var begin, several[into]) = NoRow();
+        // The names in a way are there only in that.
+        Statement[] Way(Expr e, Expr? row) => row is null ? [new Store(Whole(into), e)] : [new Store(Whole(into), e), new Store(Whole(several[into]), row)];
+        flow.Assign(into);
+        return new Sequence(new[] { new Declare(into), begin, new Branch(choice.Condition, Way(choice.A, a), Way(choice.B, b)) { Guessed = Branch.ByData(choice.Condition) } }, ReadPlace(Whole(into)));
     }
 
     /// <summary>Where the scripts of a value without arrays lie in it.</summary>
@@ -764,8 +795,11 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>The same for the member that an address leads into. Of one of several only the row is known, and a tick that is too early does no harm.</summary>
+    IEnumerable<Statement> Stirs(Expr at) => Into(at) is { } member ? Stirs(member) : RowOf(at) is { } row ? [new MemoryWrite(Ty.U64, row, Constant(Ty.U64, 0))] : [];
+
     /// <summary>Sees after a value is written into a member, or over it, to when the scripts are due that came with it.</summary>
-    Statement? Stirring(Statement? write, MemoryRead place) => write is not null && Waiting(place.Type) && Into(place.At) is { } member && Stirs(member).ToArray() is { Length: > 0 } stirs
+    Statement? Stirring(Statement? write, MemoryRead place) => write is not null && Waiting(place.Type) && Stirs(place.At).ToArray() is { Length: > 0 } stirs
         ? new Branch(Constant(Ty.Bool, 1), stirs.Prepend(write).ToArray(), Seq<Statement>.Empty) : write;
 
     /// <summary>Marks a place as given just now, so that a pass that is under way does not take the member for the one that was due there.</summary>
@@ -778,7 +812,7 @@ public sealed partial class Checker {
 
     /// <summary>Sees after a call to when the scripts of each member are due that it was given to change.</summary>
     Expr Stirred(Expr call, Seq<Expr> args) {
-        var stirs = call.Type.IsUnknown ? [] : args.Where(a => a.Type is Ty.Ref { Target: var of } && Waiting(of) || a.Type is Ty.View { Writes: true, Element: Ty.Record one } && Waiting(one)).Select(Into).OfType<(MemoryRead, Ty.Population, Expr)>().SelectMany(Stirs).ToList();
+        var stirs = call.Type.IsUnknown ? [] : args.Where(a => a.Type is Ty.Ref { Target: var of } && Waiting(of) || a.Type is Ty.View { Writes: true, Element: Ty.Record one } && Waiting(one)).SelectMany(Stirs).ToList();
         if (stirs.Count == 0) {
             return call;
         }
@@ -951,7 +985,7 @@ public sealed partial class Checker {
             flow.Wrote(SpotOf(m.At), script.Type);
             current.Effect |= Effect.Sim;
             // One that is started is due at once.
-            Statement[] starts = !stops && Into(m.At) is var (crowd, among, nth) && ToRows(among) is { } rows ? [new MemoryWrite(Ty.U64, RowAt(crowd, rows, nth), Constant(Ty.U64, 0))] : [];
+            Statement[] starts = !stops && RowOf(m.At) is { } row ? [new MemoryWrite(Ty.U64, row, Constant(Ty.U64, 0))] : [];
             if (there.Count == 0) return starts.Length == 0 ? new MemoryWrite(script.Type!, m.At, value) : new Branch(Constant(Ty.Bool, 1), starts.Prepend(new MemoryWrite(script.Type!, m.At, value)).ToArray(), Seq<Statement>.Empty);
             // What it is given is worked out first, since that may remove the member.
             var (first, given) = Keep(value);

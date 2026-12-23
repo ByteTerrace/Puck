@@ -2862,7 +2862,7 @@ public sealed partial class Checker {
         var chosen = new Choose(a.Type, condition, a, b);
         if (a.Type.Pir is { IsFixed: true }) return LongNumber(a, b)
             ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), (SecondFirst(a, b) ? r : l).Span, a.Type);
-        return a.Type.Pir is null ? chosen : chosen with { Range = a.Range.Join(b.Range) };
+        return Either(a.Type.Pir is null ? chosen : chosen with { Range = a.Range.Join(b.Range) });
     }
 
     /// <summary>
@@ -2928,11 +2928,16 @@ public sealed partial class Checker {
         var kept = Changing("kept", value.Type);
         var there = other.Eager ? null : Changing("there", Ty.Bool);
         var statements = new List<Statement> { there is null ? new Store(Whole(kept), other) : new Declare(kept) };
+        var (row, instead) = value.Type is Ty.Ref or Ty.View { One: true } ? (RowOf(value), there is null ? RowOf(other) : null) : (null, null);
+        if (row is not null || instead is not null) {
+            (var begin, several[kept]) = NoRow();
+            statements.Add(instead is null ? begin : new Store(Whole(several[kept]), instead));
+        }
         if (there is not null) statements.Add(new Store(Whole(there), Constant(Ty.Bool, 0)));
         statements.AddRange(Guarded(0));
         if (value.Type.Pir is { IsFloat: false }) flow.Become(Whole(kept), both);
         var taken = ReadPlace(Whole(kept));
-        var made = there is null ? taken : new Choose(value.Type, ReadPlace(Whole(there)), taken, other);
+        var made = there is null ? taken : Either(new Choose(value.Type, ReadPlace(Whole(there)), taken, other));
         return new Sequence(statements.ToArray(), value.Type.Pir is null ? made : made with { Range = both }) { Range = value.Type.Pir is null ? made.Range : both };
 
         // The alternatives after this one: a value of `type`, or an optional one if the last may be `none`.
@@ -3000,6 +3005,7 @@ public sealed partial class Checker {
                 list.Add(steps[i]);
             }
             list.Add(new Store(Whole(kept), value));
+            if (row is not null) list.Add(new Store(Whole(several[kept]), row));
             if (there is not null) list.Add(new Store(Whole(there), Constant(Ty.Bool, 1)));
             return list;
         }

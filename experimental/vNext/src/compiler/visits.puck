@@ -1,0 +1,335 @@
+/// Going on with the scripts of the members of a population behind a tick. Who is due is settled before the first of
+/// them goes on, a bit for each place, and a place that is given meanwhile is passed over: so no free place that a
+/// member takes says in which tick its script begins.
+///
+///     for each row whose tick has come { turns[row] = the bits of the members whose script is due }
+///     for each bit in turns, in the order of the places { go on, if the place was not given since }
+///
+/// Once all scripts of the module have gone on, [settle] says anew for each row that has come when the first one there
+/// goes on. A script that asks in every tick keeps its row, and nothing is written.
+module Visits
+import Bounds
+import Checking
+import Crowds
+import Expressions
+import Handed
+import Lists
+import Operators
+import Peopled
+import Pir
+import Places
+import Records
+import Rows
+import Scripts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// What the code that goes on with a script has at hand: the state and the script. One that takes the name of a member
+/// of a population in a struct is told where that population lies, and the place.
+export struct Turn {
+  state: Checking.Found
+  own: Checking.Script
+  crowd: Checking.Found = Checking.Found()
+  place: Checking.Found = Checking.Found()
+}
+
+/// Goes on with the script of the struct at [at] if it is due, which is the one with this [number].
+export positional fn one(c: &Checking.Checking, t: Turn, at: Checking.Found, number: Checking.Found) {
+  let script = Places.member(&c, at, c.names.text(t.own.name))
+  let is_due = Operators.held(&c, Scripts.is_due(&c, script))
+  let way = Rows.when(&c, is_due.value)
+  let there = Places.address(&c, at)
+  let nth = Operators.held(&c, number)
+  let from = c.args.count
+  c.kept.push(&c.args, t.state.value)
+  c.kept.push(&c.args, c.world)
+  c.kept.push(&c.args, there.value)
+  c.kept.push(&c.args, nth.value)
+  if t.crowd.gives != .nothing {
+    c.kept.push(&c.args, t.crowd.value)
+    c.kept.push(&c.args, t.place.value)
+  }
+  let _ = Handed.call(&c, t.own.function, from, 0, nowhere, Pir.Span(), t.own.node)
+  Rows.over(&c, way)
+  Places.forget_all(&c)
+}
+
+// A loop over the bits of a word, from the lowest up, whose code comes between [bits] and [last]. It can carry one more
+// value.
+struct Bits {
+  first: u32                    /// The word in front of it,
+  started: u32 = nowhere        /// and what it carries there, if that is anything.
+  outer: u32 = 0                /// The region around it, and the one that runs if there is any bit.
+  middle: u32 = 0
+  left: u32 = 0                 /// The bits that are left,
+  carried: u32 = nowhere        /// and what is carried, at the beginning of a turn.
+  own: Peopled.Lowest           // The place whose turn it is.
+}
+
+// Begins to go over the bits [first], which are of the row [word] of the population [type].
+positional fn bits(c: &Checking.Checking, first: u32, word: u32, type: u32, started: u32) -> Bits {
+  let wide = Pir.single(kind = .u64)
+  let outer = c.draft.open()
+  let middle = c.draft.region
+  let _ = c.draft.open()
+  let left = c.draft.value(wide, Bounds.full(.u64), c.labels.left)
+  let carried = if started == nowhere then nowhere else c.draft.value(wide, Bounds.full(.u64), c.labels.t)
+  return Bits(
+    first = first,
+    started = started,
+    outer = outer,
+    middle = middle,
+    left = left,
+    carried = carried,
+    own = Peopled.lowest(&c, left, word, type),
+  )
+}
+
+// Ends the loop [b], whose turn carries [value] on, and returns what is carried behind it.
+positional fn last(c: &Checking.Checking, b: Bits, value: u32) -> u32 {
+  if not c.goes_on() { return b.started }
+  let wide = Pir.single(kind = .u64)
+  let ends = Pir.Step(op = .next, traits = .optional)
+  let row = Pir.Step(op = .loop, traits = .ends, number = Rows.places)
+  let none = c.draft.code.no_values()
+  let more = has_any(&c, b.own.left)
+  let is_plain = b.started == nowhere
+  if is_plain {
+    c.draft.end(c.draft.region, ends, [b.own.left, more])
+  } else {
+    c.draft.end(c.draft.region, ends, [b.own.left, value, more])
+  }
+  let body = c.draft.shut(b.middle)
+  let end = c.draft.value(wide, Bounds.full(.u64), c.labels.left)
+  if is_plain {
+    let _ = c.draft.loop(row, [b.first], body, [b.left], [end])
+    let yes = c.draft.shut(b.outer)
+    c.draft.end(yes, Pir.Step(op = .yield), none)
+    let _ = c.draft.branch(has_any(&c, b.first), yes, nowhere, none, .learnt)
+    return nowhere
+  }
+  let made = c.draft.value(wide, Bounds.full(.u64), c.labels.t)
+  let _ = c.draft.loop(row, [b.first, b.started], body, [b.left, b.carried], [end, made])
+  let yes = c.draft.shut(b.outer)
+  let _ = c.draft.open()
+  let no = c.draft.shut(b.outer)
+  c.draft.end(yes, Pir.Step(op = .yield), [made])
+  c.draft.end(no, Pir.Step(op = .yield), [b.started])
+  let given = c.draft.value(wide, Bounds.full(.u64), c.labels.t)
+  let _ = c.draft.branch(has_any(&c, b.first), yes, no, [given], .learnt)
+  return given
+}
+
+positional fn has_any(c: &Checking.Checking, word: u32) -> u32 {
+  return Rows.ask(&c, .unequal, word, c.draft.constant(.u64, 0, c.labels.c))
+}
+
+// The address of the script in the member at [there] whose struct lies [from] bytes behind the beginning of that.
+positional fn within(c: &Checking.Checking, t: Turn, there: Checking.Found, from: u32) -> Checking.Found {
+  var own = Places.past(&c, there, from, (c.structs.get(c.meaning(t.own.of).at) else Checking.Struct()).type)
+  own.writes = true
+  return own
+}
+
+// Puts behind the others in [to] where in a member of [type], from the byte [at] on, each struct [of] lies.
+positional fn spots(
+  c: &Checking.Checking,
+  type: u32,
+  of: u32,
+  at: u32,
+  to: &Lists.List(u32),
+) depth Checking.most_nested bound Views.most {
+  if type == of {
+    c.kept.push(&to, at)
+    return
+  }
+  if c.row(type).is.form != .record { return }
+  var next = at
+  for part in c.members(type) {
+    next = Places.aligned(&c, next, part.type)
+    spots(&c, part.type, of, next, &to) else { c.stop(.deep_types, 0) }
+    next = sat(next + c.row(part.type).bytes)
+  }
+}
+
+/// Goes on with the script of [t] in each member of the population at [at] in which it is due. The first of these
+/// structs is the one with this [number].
+export positional fn go_on(c: &Checking.Checking, t: Turn, at: Checking.Found, number: Checking.Found) {
+  let type = at.type
+  let rows = Rows.of(&c, type)
+  let far = Rows.behind(&c, type)
+  if far == 0 { c.stop(.what_scripts_go_on_in, t.own.node) }
+  if not c.goes_on() { return }
+  let all = stack(Lists.List(u32))
+  let of = (c.structs.get(c.meaning(t.own.of).at) else Checking.Struct()).type
+  spots(&c, c.row(type).is.of, of, 0, &all)
+  let each = all.count
+  let words = c.plain(.u64)
+  let base = Places.address(&c, at)
+  let ticks = Places.further(&c, base, far)
+  let marks = Places.further(&c, base, sat(far + sat(8 * rows)))
+  // A word for each row and struct, and one that has the bits of all of them.
+  let any_at = sat(8 * sat(rows * each))
+  let turns = Expressions.frame(&c, .sim, i64(any_at) + 8, c.draft.code.no_values())
+  let zero = c.draft.constant(.u64, 0, c.labels.c)
+  Places.store(&c, zero, turns, any_at)
+  let now = Operators.held(&c, Scripts.clock(&c)).value
+  let known = c.learned.mark()
+  let look = Crowds.open(&c, base, words, rows)
+  let nth = c.value(look.nth, words, c.draft.here())
+  let own = Places.nth(&c, turns, nth, sat(8 * each))
+  for k in 0..each { Places.store(&c, zero, own, sat(8 * k)) }
+  let mark = Places.nth(&c, marks, nth, 8)
+  let was_given = Rows.when(&c, has_any(&c, Places.load(&c, mark, 0, .u64).value))
+  Places.store(&c, zero, mark, 0)
+  Rows.over(&c, was_given)
+  let tick = Places.load(&c, Places.nth(&c, ticks, nth, 8), 0, .u64).value
+  let has_come = Rows.when(&c, Rows.ask(&c, .at_most, tick, now))
+  let b = bits(&c, Places.load(&c, look.there, 0, .u64).value, look.counter, type, nowhere)
+  let there = Peopled.member(&c, at, b.own.place)
+  let bit = Rows.bit(&c, b.own.place)
+  for k in 0..each {
+    let script = Places.member(&c, within(&c, t, there, all.get(k) else 0), c.names.text(t.own.name))
+    let is_due = Rows.when(&c, Operators.held(&c, Scripts.is_due(&c, script)).value)
+    let place = sat(8 * k)
+    Places.store(&c, Rows.both(&c, .bits_or, Places.load(&c, own, place, .u64).value, bit), own, place)
+    Places.store(&c, Rows.both(&c, .bits_or, Places.load(&c, turns, any_at, .u64).value, bit), turns, any_at)
+    Rows.over(&c, is_due)
+  }
+  let _ = last(&c, b, nowhere)
+  Rows.over(&c, has_come)
+  Crowds.close(&c, look)
+  let _ = c.learned.leave(&c.draft, known)
+  if not c.goes_on() { return }
+  let has_turns = Rows.when(&c, has_any(&c, Places.load(&c, turns, any_at, .u64).value))
+  let go = Crowds.open(&c, base, words, rows)
+  turn(&c, t, at, number, go, turns, marks, &all)
+  Crowds.close(&c, go)
+  Rows.over(&c, has_turns)
+}
+
+// Has each member of the row [go] whose bit [turns] has go on, unless its place was given since then.
+positional fn turn(
+  c: &Checking.Checking,
+  t: Turn,
+  at: Checking.Found,
+  number: Checking.Found,
+  go: Crowds.Turn,
+  turns: Checking.Found,
+  marks: Checking.Found,
+  all: &Lists.List(u32),
+) {
+  let each = all.count
+  let nth = c.value(go.nth, c.plain(.u64), c.draft.here())
+  let own = Places.nth(&c, turns, nth, sat(8 * each))
+  var left = Places.load(&c, own, 0, .u64).value
+  for k in 1..max(each, 1) { left = Rows.both(&c, .bits_or, left, Places.load(&c, own, sat(8 * k), .u64).value) }
+  let b = bits(&c, left, go.counter, at.type, nowhere)
+  let there = Peopled.member(&c, at, b.own.place)
+  let bit = Rows.bit(&c, b.own.place)
+  let given = Places.load(&c, Places.nth(&c, marks, nth, 8), 0, .u64).value
+  let is_new = Rows.both(&c, .bits_and, given, bit)
+  let is_there = Rows.when(&c, Rows.ask(&c, .equal, is_new, c.draft.constant(.u64, 0, c.labels.c)))
+  var now = t
+  if t.own.within != 0 and t.own.named != nowhere {
+    now.crowd = Places.address(&c, at)
+    now.place = b.own.place
+  }
+  for k in 0..each {
+    let struct_at = within(&c, t, there, all.get(k) else 0)
+    let times = Operators.Made(op = .multiply, mode = .wrap, range = Bounds.full(.u32))
+    let before = Operators.work(&c, times, b.own.place, c.number(.u32, each, c.draft.here()))
+    let which = further(&c, number, further(&c, before, c.number(.u32, k, c.draft.here())))
+    if each == 1 {
+      one(&c, now, struct_at, which)
+      continue
+    }
+    let has = Rows.both(&c, .bits_and, Places.load(&c, own, sat(8 * k), .u64).value, bit)
+    let is_its = Rows.when(&c, has_any(&c, has))
+    one(&c, now, struct_at, which)
+    Rows.over(&c, is_its)
+  }
+  Rows.over(&c, is_there)
+  let _ = last(&c, b, nowhere)
+}
+
+/// The sum of the numbers of two structs.
+export positional fn further(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  return Operators.work(&c, Operators.Made(op = .add, mode = .wrap, range = Bounds.full(.u32)), a, b)
+}
+
+/// Settles the rows of each population in the state whose members have scripts, once all of these went on.
+export positional fn settle_all(c: &Checking.Checking) {
+  if not c.has_rows { return }
+  let state = Expressions.played(&c)
+  for part in c.members(c.state) {
+    if has_rows(&c, part.type) {
+      settle(&c, Places.member(&c, state, c.text(part.name)))
+    }
+  }
+}
+
+// Whether a population whose members have scripts lies in [type].
+positional fn has_rows(c: &Checking.Checking, type: u32) -> bool { return nested_rows(&c, type) else true }
+
+positional fn nested_rows(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .population { return Rows.of(&c, type) > 0 }
+  return (is.form == .array and has_rows(&c, is.of)) or any(for part in c.members(type) { has_rows(&c, part.type) })
+}
+
+positional fn settle(c: &Checking.Checking, at: Checking.Found) depth Checking.most_nested bound Views.most {
+  if not c.goes_on() { return }
+  let is = c.row(at.type).is
+  if is.form == .population {
+    settled(&c, at)
+    return
+  }
+  if is.form == .array {
+    let cells = Records.cells(&c, at.type)
+    let turn = Crowds.open(&c, Places.address(&c, at), cells.of, cells.count)
+    settle(&c, Places.past(&c, turn.there, 0, cells.of)) else { c.stop(.deep_types, 0) }
+    Crowds.close(&c, turn)
+    return
+  }
+  for part in c.members(at.type) {
+    if has_rows(&c, part.type) {
+      settle(&c, Places.member(&c, at, c.text(part.name))) else { c.stop(.deep_types, 0) }
+    }
+  }
+}
+
+positional fn settled(c: &Checking.Checking, at: Checking.Found) {
+  let far = Rows.behind(&c, at.type)
+  if far == 0 { return }
+  let words = c.plain(.u64)
+  let base = Places.address(&c, at)
+  let ticks = Places.further(&c, base, far)
+  let now = Operators.held(&c, Scripts.clock(&c)).value
+  let look = Crowds.open(&c, base, words, Rows.of(&c, at.type))
+  let row = Places.nth(&c, ticks, c.value(look.nth, words, c.draft.here()), 8)
+  let before = Places.load(&c, row, 0, .u64).value
+  let has_come = Rows.when(&c, Rows.ask(&c, .at_most, before, now))
+  let never = c.draft.constant(.u64, greatest(u64), c.labels.c)
+  let b = bits(&c, Places.load(&c, look.there, 0, .u64).value, look.counter, at.type, never)
+  let there = Places.address(&c, Peopled.member(&c, at, b.own.place))
+  let all = stack(Lists.List(u32))
+  Rows.scripts(&c, c.row(at.type).is.of, 0, &all)
+  var first = b.carried
+  for from in all.used() {
+    let due = Places.load(&c, there, sat(from + Rows.due), .u64).value
+    let stands = Places.load(&c, there, sat(from + Rows.stands), .u8).value
+    let runs = Rows.ask(&c, .unequal, stands, c.draft.constant(.u8, 0, c.labels.c))
+    let sooner = Rows.both(&c, .least, first, due)
+    let choice = Pir.Step(op = .select)
+    first = c.draft.put(choice, [runs, sooner, first], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
+  }
+  let next = last(&c, b, first)
+  if not c.goes_on() { return }
+  let is_other = Rows.when(&c, Rows.ask(&c, .unequal, next, before))
+  Places.store(&c, next, row, 0)
+  Rows.over(&c, is_other)
+  Rows.over(&c, has_come)
+  Crowds.close(&c, look)
+}

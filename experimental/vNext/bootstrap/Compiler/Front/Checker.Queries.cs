@@ -137,6 +137,8 @@ public sealed partial class Checker {
         public Ty? Want { get; set; } = want;
         public Variable? Into;
         public Range? Each;
+        /// <summary>What begins the row beside <see cref="Into"/>, if an arm gives a reference to a member (<see cref="NoRow"/>).</summary>
+        public Statement? Begin;
     }
 
     Valuing? valuing;
@@ -178,7 +180,7 @@ public sealed partial class Checker {
         }
         flow.Assign(v.Into);
         var value = new Read(Whole(v.Into)) { Range = v.Each ?? v.Into.Type.Domain };
-        List<Statement> all = [.. first, new Declare(v.Into), .. steps];
+        List<Statement> all = [.. first, new Declare(v.Into), .. v.Begin is { } begin ? [begin] : Array.Empty<Statement>(), .. steps];
         if (!all.Any(Lowering.MayLeave)) return new Sequence(all.ToArray(), value) { Range = value.Range };
         // What follows an arm that leaves must not run, and only a statement can be passed over: the match runs as one, ahead of this one.
         if (!alone) {
@@ -199,6 +201,9 @@ public sealed partial class Checker {
         if (value.Type.Bare != v.Want.Bare) value = Fit(written, v.Want);
         v.Into ??= new Variable(Unwritten("match", s), v.Want, VariableKind.Local, s.Span) { Mutable = true };
         v.Each = v.Each is { } known ? known.Join(value.Range) : value.Range;
-        return new Store(Whole(v.Into), value);
+        var store = new Store(Whole(v.Into), value);
+        if (value.Type is not (Ty.Ref or Ty.View { One: true }) || RowOf(value) is not { } row) return store;
+        if (v.Begin is null) (v.Begin, several[v.Into]) = NoRow();
+        return new Branch(Constant(Ty.Bool, 1), new Statement[] { store, new Store(Whole(several[v.Into]), row) }, Seq<Statement>.Empty);
     }
 }

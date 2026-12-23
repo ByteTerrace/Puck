@@ -176,6 +176,17 @@ public sealed partial class Checker {
         return member;
     }
 
+    /// <summary>
+    /// The place of a population for code that finds it again later. An index on the way there can be another number by then, as in <c>&amp;yards[i].pack[id]</c>
+    /// before <c>i = 0</c>, so its address is worked out now, by the statement that comes with it.
+    /// </summary>
+    (Statement? First, MemoryRead At) Staying(MemoryRead at) {
+        static bool Moves(Expr e) => e is MemoryRead or Read { Place.Root.Mutable: true } || Escapes.Children(e).Any(Moves);
+        if (!Moves(at.At)) return (null, at);
+        var (store, address) = Keep(new Retyped(Ty.Ptr, at.At));
+        return (store, at with { At = address });
+    }
+
     /// <summary>The population that an expression names, bound without a trace, or null.</summary>
     Ty.Population? PopulationAt(Syntax s) => s.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().BindPlace(s, null).Type is Ty.Population p ? p : null;
 
@@ -220,13 +231,18 @@ public sealed partial class Checker {
         }
         var (store, name) = Keep(id);
         sought = (s, at, p, name);
+        var stays = at;
         if (failing is null || ahead is null) {
             nobody!.Add((store, Lives(s, at, p, name)));
         } else {
             ahead.Add(store);
+            if (Waiting(p.Element) && Staying(at) is ({ } first, var there)) {
+                ahead.Add(first);
+                stays = there;
+            }
             Fail(Lives(s, at, p, name));
         }
-        return Through(p.Element, MemberAt(at, p, Part(name, p.Name.Members[0].Type, 0, 1, -1)), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
+        return Through(p.Element, MemberAt(stays, p, Part(name, p.Name.Members[0].Type, 0, 1, -1)), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
     }
 
     /// <summary>
@@ -583,6 +599,8 @@ public sealed partial class Checker {
         if (idName is not null) Introduce(id);
         Introduce(member);
         var place = new Read(Whole(new Variable("place", Ty.U32, VariableKind.Local, s.Span))) { Range = new(0, p.Count - 1) };
+        // The body can change an index on the way to the population.
+        (var first, at) = Staying(at);
         if (writes) refers[member] = MemberAt(at, p, place);
         var before = flow;
         flow = before.Clone();
@@ -598,18 +616,18 @@ public sealed partial class Checker {
 
         bool Among(List<Ty> list, int from) => list.Skip(from).Any(t => HeldPlaces.May(t, p));
         var called = Among(stirred, calling);
-        return Turns(s, over, at, p, id, member, place, writes, called || Among(adds, adding), called || Among(removes, removing), statements);
+        return Turns(s, over, first, at, p, id, member, place, writes, called || Among(adds, adding), called || Among(removes, removing), statements);
     }
 
     /// <summary>
     /// The loop itself. Where nothing is added meanwhile, a turn takes the next bit of the places that are taken. Else the names of all are written down
     /// first, since what is added may stand before or behind the one at hand. Both cost what the living cost, beside a look at a word for each 64 places.
     /// </summary>
-    Statement Turns(Syntax s, Syntax over, MemoryRead at, Ty.Population p, Variable id, Variable member, Read place, bool writes, bool adding, bool removing, Seq<Statement> body) {
+    Statement Turns(Syntax s, Syntax over, Statement? before, MemoryRead at, Ty.Population p, Variable id, Variable member, Read place, bool writes, bool adding, bool removing, Seq<Statement> body) {
         Read Local(string name, Ty type, Range? of = null) => new(Whole(new Variable(name, type, VariableKind.Local, s.Span))) { Range = of ?? Range.Of(type.Pir!) };
         static Expr Op(Ty type, Arith op, Expr a, Expr b, Range of) => new Operate(type, op, Mode.Proved, a, b) { Range = of };
         var u64 = Range.Of(PType.Of(Kind.U64));
-        var (first, turn) = (new List<Statement>(), new List<Statement>());
+        var (first, turn) = (new List<Statement>(before is null ? [] : [before]), new List<Statement>());
         var (age, counter) = (Local("age", Ty.U32), Local("turn", Ty.U32, new(0, p.Count - 1)));
         Expr last = Constant(Ty.U32, p.Count);
         var number = Local("number", Ty.U64);

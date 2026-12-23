@@ -224,32 +224,10 @@ export positional fn parts_of(c: &Checking.Checking, type: u32) -> Parts {
   )
 }
 
-// The address [bytes] behind the beginning of the population at [at].
-positional fn past(c: &Checking.Checking, at: Checking.Found, bytes: u32) -> Checking.Found {
-  let base = Places.address(&c, at)
-  return Places.address(&c, Places.past(&c, base, bytes, c.plain(.u8)))
-}
-
-// The address of the element [nth] of [size] bytes from the address [from] on.
-positional fn index(c: &Checking.Checking, from: Checking.Found, nth: Checking.Found, size: u32) -> Checking.Found {
-  let step = Pir.Step(op = .index, number = size)
-  let value = c.draft.put(step, [from.value, nth.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
-  return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
-}
-
-// The number of [kind] that lies [bytes] behind the address [from].
-positional fn load(c: &Checking.Checking, from: Checking.Found, bytes: u32, kind: Kinds.Kind) -> Checking.Found {
-  let step = Pir.Step(op = .load, number = bytes)
-  let value = c.draft.put(step, [from.value], Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
-  var found = c.value(value, c.plain(kind), c.draft.code.maker(value))
-  found.ease = .asked
-  return found
-}
-
 /// The member in [place] of the population at [at], where it lies.
 export positional fn member(c: &Checking.Checking, at: Checking.Found, place: Checking.Found) -> Checking.Found {
   let own = parts_of(&c, at.type)
-  let there = index(&c, past(&c, at, own.first), place, own.step)
+  let there = Places.nth(&c, Places.further(&c, at, own.first), place, own.step)
   var found = Places.past(&c, there, 0, c.row(at.type).is.of)
   found.writes = at.writes
   return found
@@ -276,7 +254,7 @@ positional fn call(c: &Checking.Checking, name: [u8], from: u32, node: u32) -> C
 export positional fn count(c: &Checking.Checking, at: Checking.Found, node: u32) -> Checking.Found {
   let own = parts_of(&c, at.type)
   let from = c.args.count
-  show(&c, past(&c, at, 0), own.rows, .u64, false)
+  show(&c, Places.further(&c, at, 0), own.rows, .u64, false)
   var found = call(&c, "count", from, node)
   if not c.goes_on() { return found }
   found.range = Bounds.between(0, c.row(at.type).is.count)
@@ -297,8 +275,8 @@ export positional fn clear(c: &Checking.Checking, at: Checking.Found, node: u32)
 export positional fn empty(c: &Checking.Checking, at: Checking.Found, node: u32) {
   let own = parts_of(&c, at.type)
   let from = c.args.count
-  show(&c, past(&c, at, 0), own.rows, .u64, true)
-  show(&c, past(&c, at, own.first), sat(c.row(at.type).is.count * own.step), .u8, true)
+  show(&c, Places.further(&c, at, 0), own.rows, .u64, true)
+  show(&c, Places.further(&c, at, own.first), sat(c.row(at.type).is.count * own.step), .u8, true)
   c.kept.push(&c.args, c.draft.constant(.u64, own.step, c.labels.c))
   let _ = call(&c, "clear", from, node)
   c.kept.push(&c.stirs, Checking.Stir(type = at.type))
@@ -312,12 +290,12 @@ positional fn lives(
   name: Checking.Found,
   node: u32,
 ) -> Checking.Found {
-  let number = load(&c, Places.address(&c, at), own.number, .u64)
+  let number = Places.load(&c, Places.address(&c, at), own.number, .u64)
   let is_same = Numbers.compared(&c, .equal, Records.leaf(&c, name, 2), number, node)
   let was = c.draft.open()
   let from = c.args.count
-  show(&c, past(&c, at, 0), own.rows, .u64, false)
-  show(&c, past(&c, at, own.ages), c.row(at.type).is.count, .u32, false)
+  show(&c, Places.further(&c, at, 0), own.rows, .u64, false)
+  show(&c, Places.further(&c, at, own.ages), c.row(at.type).is.count, .u32, false)
   c.kept.push(&c.args, slot(&c, name))
   c.kept.push(&c.args, Operators.held(&c, Records.leaf(&c, name, 1)).value)
   var there = call(&c, "is_live", from, node)
@@ -346,8 +324,6 @@ export struct New {
 /// now, and is written there before [come].
 export positional fn coming(c: &Checking.Checking, at: Checking.Found, node: u32) -> New {
   var one = New(at = at)
-  Rows.stop(&c, c.row(at.type).is.of, node)
-  if not c.goes_on() { return one }
   let own = parts_of(&c, at.type)
   let count = c.row(at.type).is.count
   one.taken = Optionals.opened(&c, allocated(&c, at, own, node))
@@ -355,10 +331,10 @@ export positional fn coming(c: &Checking.Checking, at: Checking.Found, node: u32
   c.kept.push(&c.stirs, Checking.Stir(type = at.type, adds = true))
   one.none_yet = c.draft.constant(.u32, 0, c.labels.c)
   one.was = c.draft.open()
-  let ages = past(&c, at, own.ages)
-  one.age = load(&c, index(&c, ages, place(&c, one.taken.value, count), 4), 0, .u32).value
-  let to = past(&c, at, own.first)
-  one.there = index(&c, to, place(&c, one.taken.value, count), own.step)
+  let ages = Places.further(&c, at, own.ages)
+  one.age = Places.load(&c, Places.nth(&c, ages, place(&c, one.taken.value, count), 4), 0, .u32).value
+  let to = Places.further(&c, at, own.first)
+  one.there = Places.nth(&c, to, place(&c, one.taken.value, count), own.step)
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   return one
 }
@@ -369,6 +345,7 @@ export positional fn come(c: &Checking.Checking, one: New, is_told: bool, node: 
   let own = parts_of(&c, one.at.type)
   let is = c.row(one.at.type).is
   numbered(&c, one.at, own, one.there, is.of, 0) else { c.stop(.deep_types, node) }
+  if Rows.of(&c, one.at.type) > 0 { Rows.came(&c, one.at, place(&c, one.taken.value, is.count), one.there) }
   let yes = c.draft.shut(one.was)
   let _ = c.draft.open()
   let no = c.draft.shut(one.was)
@@ -382,7 +359,7 @@ export positional fn come(c: &Checking.Checking, one: New, is_told: bool, node: 
   let parts = c.parts.count
   c.kept.push(&c.parts, place(&c, one.taken.value, is.count))
   c.kept.push(&c.parts, c.value(given, c.plain(.u32), c.draft.here()))
-  c.kept.push(&c.parts, load(&c, Places.address(&c, one.at), own.number, .u64))
+  c.kept.push(&c.parts, Places.load(&c, Places.address(&c, one.at), own.number, .u64))
   c.kept.push(&c.parts, one.taken.there)
   return Records.made(&c, Optionals.type_of(&c, names_of(&c, one.at.type)), parts)
 }
@@ -403,7 +380,7 @@ positional fn allocated(c: &Checking.Checking, at: Checking.Found, own: Parts, n
   if many == 0 { return taking(&c, at, own, node) }
   let none_there = c.draft.constant(.u64, 0, c.labels.c)
   let never = c.draft.constant(.bool, 0, c.labels.c)
-  let made = load(&c, Places.address(&c, at), sat(own.number + 8), .u64)
+  let made = Places.load(&c, Places.address(&c, at), sat(own.number + 8), .u64)
   let last = c.draft.constant(.u64, i256(greatest(u32)) - many, c.labels.c)
   let has_room = ask(&c, .at_most, made.value, last)
   let was = c.draft.open()
@@ -426,8 +403,8 @@ positional fn allocated(c: &Checking.Checking, at: Checking.Found, own: Parts, n
 
 positional fn taking(c: &Checking.Checking, at: Checking.Found, own: Parts, node: u32) -> Checking.Found {
   let from = c.args.count
-  show(&c, past(&c, at, 0), own.rows, .u64, true)
-  show(&c, past(&c, at, own.ages), c.row(at.type).is.count, .u32, true)
+  show(&c, Places.further(&c, at, 0), own.rows, .u64, true)
+  show(&c, Places.further(&c, at, own.ages), c.row(at.type).is.count, .u32, true)
   return call(&c, "allocate", from, node)
 }
 
@@ -474,12 +451,12 @@ positional fn numbered(
   if row.traits & .peopled == .none or not c.goes_on() { return }
   if row.is.form == .population {
     let base = Places.address(&c, at)
-    let made = load(&c, base, sat(own.number + 8), .u64)
+    let made = Places.load(&c, base, sat(own.number + 8), .u64)
     let next = more(&c, made.value, c.draft.constant(.u64, 1, c.labels.c))
-    stored(&c, next, base, sat(own.number + 8))
-    let number = load(&c, base, own.number, .u64)
-    let again = load(&c, base, sat(own.number + 8), .u64)
-    stored(&c, more(&c, number.value, again.value), there, sat(offset + parts_of(&c, type).number))
+    Places.store(&c, next, base, sat(own.number + 8))
+    let number = Places.load(&c, base, own.number, .u64)
+    let again = Places.load(&c, base, sat(own.number + 8), .u64)
+    Places.store(&c, more(&c, number.value, again.value), there, sat(offset + parts_of(&c, type).number))
     return
   }
   if row.is.form == .array {
@@ -502,11 +479,6 @@ positional fn more(c: &Checking.Checking, a: u32, b: u32) -> u32 {
   return c.draft.put(row, [a, b], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
 }
 
-positional fn stored(c: &Checking.Checking, value: u32, to: Checking.Found, bytes: u32) {
-  let row = Pir.Step(op = .store, number = bytes)
-  let _ = c.draft.code.append(row, [value, to.value], c.draft.code.no_values(), c.draft.region)
-}
-
 // The place [of], which `allocate` gave, as the u32 that a name has.
 positional fn place(c: &Checking.Checking, of: Checking.Found, count: u32) -> Checking.Found {
   var own = of
@@ -515,8 +487,8 @@ positional fn place(c: &Checking.Checking, of: Checking.Found, count: u32) -> Ch
   return Operators.convert(&c, .wrap, own, .u32, Bounds.between(0, i256(count) - 1))
 }
 
-/// The member that [name] names in the population at [at], where it lies. With an `else` around, all code behind it
-/// runs only where it lives.
+/// The member that [name] names in the population at [at], where it lies. With an `else` around, or where nobody may be
+/// meant, all code behind it runs only where it lives.
 export positional fn found(
   c: &Checking.Checking,
   at: Checking.Found,
@@ -526,7 +498,7 @@ export positional fn found(
   let own = parts_of(&c, at.type)
   let id = Records.held(&c, name)
   for nth in 0..Records.count(id) { Records.zero(&c, Records.leaf(&c, id, nth)) }
-  if c.fails { Elses.require(&c, lives(&c, at, own, id, node)) }
+  if c.fails or c.nobody { Elses.require(&c, lives(&c, at, own, id, node)) }
   if not c.goes_on() { return Checking.Found() }
   let there = member(&c, at, Records.leaf(&c, id, 0))
   c.kept.push(&c.homes, Checking.Home(value = there.value, type = at.type, at = at, name = id))
@@ -547,11 +519,11 @@ export positional fn shown(c: &Checking.Checking, found: Checking.Found) -> Chec
 }
 
 /// Asks again whether the member lives that [there] leads to, which [found] gave, where it may have been removed since.
-/// Without an `else` around it nothing is asked.
+/// Without an `else` around it nothing is asked, and neither for one that a script goes on in, which has no name there.
 export positional fn again(c: &Checking.Checking, there: Checking.Found, node: u32) {
   if not c.fails or not c.goes_on() or not is_past(&c, there) { return }
   for one in c.homes.used() {
-    if not is_from(&c, there.value, one.value) { continue }
+    if one.at.gives != .place or not is_from(&c, there.value, one.value) { continue }
     Elses.require(&c, lives(&c, one.at, parts_of(&c, one.type), one.name, node))
     c.learned.begin_life(&c.draft, one.value)
     return
@@ -592,9 +564,9 @@ export positional fn take(c: &Checking.Checking, at: Checking.Found, node: u32) 
 export positional fn free(c: &Checking.Checking, at: Checking.Found, place: Checking.Found, node: u32) {
   let own = parts_of(&c, at.type)
   let from = c.args.count
-  show(&c, past(&c, at, 0), own.rows, .u64, true)
+  show(&c, Places.further(&c, at, 0), own.rows, .u64, true)
   c.kept.push(&c.args, Operators.proved(&c, place, false, c.draft.here()))
-  let gone = index(&c, past(&c, at, own.first), place, own.step)
+  let gone = Places.nth(&c, Places.further(&c, at, own.first), place, own.step)
   show(&c, gone, own.step, .u8, true)
   let _ = call(&c, "free", from, node)
 }
@@ -961,11 +933,11 @@ export positional fn told(c: &Checking.Checking, node: u32) -> [u8] {
 /// that.
 export positional fn enter(c: &Checking.Checking, own: &Round, node: u32) -> Checking.Found {
   let parts = parts_of(&c, own.at.type)
-  let number = load(&c, Places.address(&c, own.at), parts.number, .u64)
+  let number = Places.load(&c, Places.address(&c, own.at), parts.number, .u64)
   own.number = number.value
   let _ = c.draft.constant(.u64, 0, c.labels.c)
   if own.adds { return written_down(&c, &own, parts, node) }
-  let first = load(&c, past(&c, own.at, 0), 0, .u64)
+  let first = Places.load(&c, Places.further(&c, own.at, 0), 0, .u64)
   let wide = Checking.Said(type = c.plain(.u64), kind = .u64, limits = Bounds.full(.u64))
   own.left = Locals.hide(&c, c.labels.left, wide, first.value)
   if parts.rows == 1 { return Checking.Found() }
@@ -991,8 +963,8 @@ positional fn written_down(c: &Checking.Checking, own: &Round, parts: Parts, nod
   let numbers = times(&c, many.value, 2, most)
   c.kept.push(&c.args, own.names)
   c.kept.push(&c.args, c.draft.prove(numbers, Bounds.between(0, i256(most) * 2), false, nowhere))
-  show(&c, past(&c, own.at, 0), parts.rows, .u64, false)
-  show(&c, past(&c, own.at, parts.ages), most, .u32, false)
+  show(&c, Places.further(&c, own.at, 0), parts.rows, .u64, false)
+  show(&c, Places.further(&c, own.at, parts.ages), most, .u32, false)
   let _ = call(&c, "snapshot_ids", from, node)
   return many
 }
@@ -1058,8 +1030,8 @@ positional fn next_word(c: &Checking.Checking, own: &Round) {
     Bounds.between(1, last),
     c.labels.t,
   )
-  let there = index(&c, past(&c, own.at, 0), c.value(next, c.plain(.u32), c.draft.here()), 8)
-  let bits = load(&c, there, 0, .u64).value
+  let there = Places.nth(&c, Places.further(&c, own.at, 0), c.value(next, c.plain(.u32), c.draft.here()), 8)
+  let bits = Places.load(&c, there, 0, .u64).value
   let again = goes_further(&c, bits, next, last)
   let body = c.draft.shut(outer)
   c.draft.end(body, Pir.Step(op = .next, traits = .optional), [bits, next, again])
@@ -1088,7 +1060,12 @@ positional fn next_word(c: &Checking.Checking, own: &Round) {
 export positional fn next(c: &Checking.Checking, own: &Round, turn: u32) -> Checking.Found {
   let place = if own.adds then nth_place(&c, own, turn) else next_place(&c, &own)
   let age = if own.adds then listed(&c, own, 4, turn)
-      else load(&c, index(&c, past(&c, own.at, parts_of(&c, own.at.type).ages), place, 4), 0, .u32)
+      else Places.load(
+        &c,
+        Places.nth(&c, Places.further(&c, own.at, parts_of(&c, own.at.type).ages), place, 4),
+        0,
+        .u32,
+      )
   let from = c.parts.count
   c.kept.push(&c.parts, place)
   c.kept.push(&c.parts, age)
@@ -1096,11 +1073,23 @@ export positional fn next(c: &Checking.Checking, own: &Round, turn: u32) -> Chec
   return Records.made(&c, names_of(&c, own.at.type), from)
 }
 
+/// The name of the member that lives in [place] of the population at [at].
+export positional fn name_at(c: &Checking.Checking, at: Checking.Found, place: Checking.Found) -> Checking.Found {
+  let own = parts_of(&c, at.type)
+  let age = Places.load(&c, Places.nth(&c, Places.further(&c, at, own.ages), place, 4), 0, .u32)
+  let number = Places.load(&c, Places.address(&c, at), own.number, .u64)
+  let from = c.parts.count
+  c.kept.push(&c.parts, place)
+  c.kept.push(&c.parts, age)
+  c.kept.push(&c.parts, number)
+  return Records.made(&c, names_of(&c, at.type), from)
+}
+
 // The number [bytes] behind the beginning of the name that was written down for the turn [turn].
 positional fn listed(c: &Checking.Checking, own: Round, bytes: u32, turn: u32) -> Checking.Found {
   let names = c.value(own.names, c.plain(.ptr), c.draft.here())
   let from = if bytes == 0 then names else Places.address(&c, Places.past(&c, names, bytes, c.plain(.u8)))
-  return load(&c, index(&c, from, c.value(turn, c.plain(.u32), c.draft.here()), name_bytes), 0, .u32)
+  return Places.load(&c, Places.nth(&c, from, c.value(turn, c.plain(.u32), c.draft.here()), name_bytes), 0, .u32)
 }
 
 positional fn nth_place(c: &Checking.Checking, own: Round, turn: u32) -> Checking.Found {
@@ -1117,16 +1106,25 @@ positional fn within(c: &Checking.Checking, place: Checking.Found, type: u32) ->
 
 // The lowest place that is left, which is taken out of those.
 positional fn next_place(c: &Checking.Checking, own: &Round) -> Checking.Found {
-  let left = now(&c, own.left)
+  let one = lowest(&c, now(&c, own.left), if own.word == nowhere then nowhere else now(&c, own.word), own.at.type)
+  put(&c, own.left, one.left)
+  return one.place
+}
+
+/// The first of the places that a word has, and that word without it.
+export struct Lowest { place: Checking.Found left: u32 }
+
+/// The lowest place in the bits [left] for the population [type]. They are those of its row [word], or of its only one
+/// if that is [Pir.nowhere].
+export positional fn lowest(c: &Checking.Checking, left: u32, word: u32, type: u32) -> Lowest {
   let small = Pir.single(kind = .u32)
   let wide = Pir.single(kind = .u64)
   let bits = Bounds.between(0, 63)
-  let last = i256(parts_of(&c, own.at.type).rows) - 1
-  let word = own.word
+  let last = i256(parts_of(&c, type).rows) - 1
   let before = if word == nowhere then nowhere
       else c.draft.put(
         Pir.Step(op = .multiply, mode = .proved),
-        [now(&c, word), c.draft.constant(.u32, 64, c.labels.c)],
+        [word, c.draft.constant(.u32, 64, c.labels.c)],
         small,
         Bounds.between(0, 64 * last),
         c.labels.t,
@@ -1139,8 +1137,8 @@ positional fn next_place(c: &Checking.Checking, own: &Round) -> Checking.Found {
       else c.draft.put(sum, [before, low], small, Bounds.between(0, 64 * last + 63), c.labels.t)
   let one = c.draft.constant(.u64, 1, c.labels.c)
   let less = c.draft.put(Pir.Step(op = .subtract, mode = .wrap), [left, one], wide, Bounds.full(.u64), c.labels.t)
-  put(&c, own.left, c.draft.put(Pir.Step(op = .bits_and), [left, less], wide, Bounds.full(.u64), c.labels.t))
-  return within(&c, c.value(place, c.plain(.u32), c.draft.here()), own.at.type)
+  let rest = c.draft.put(Pir.Step(op = .bits_and), [left, less], wide, Bounds.full(.u64), c.labels.t)
+  return Lowest(place = within(&c, c.value(place, c.plain(.u32), c.draft.here()), type), left = rest)
 }
 
 /// Whether the member lives that [name] names in the population of the loop [own].

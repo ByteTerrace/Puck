@@ -61,6 +61,7 @@ import Types
 import Views
 import Stated
 import TellInvariants
+import Visits
 
 const nowhere: u32 = Pir.nowhere
 
@@ -1261,7 +1262,6 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if lane != nowhere and lane >= Lanes.count(&c, into.type) { c.stop(.member_that_there_is, target) return }
     let there = if lane == nowhere then into else Places.lane(&c, into, lane)
     if there.gives != .place or not there.writes { TellNames.cannot_write_place(&c, node, target, there) }
-    if there.type != c.state { Rows.stop(&c, there.type, node) }
     if not c.goes_on() { return }
     if is_tied {
       let found = fitted(&c, last, Records.said(&c, there.type))
@@ -1273,6 +1273,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     }
     if not is_located and Copies.is_anew(&c, there, last) {
       Copies.anew(&c, there, last)
+      stirred(&c, there)
       return
     }
     if not is_located and Expressions.is_each(&c, there.type, last) {
@@ -1282,6 +1283,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
       if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
+      stirred(&c, there)
       return
     }
     let step = Paces.step(&c, node)
@@ -1291,6 +1293,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
     hand_over(&c)
     Places.write(&c, there, found)
+    stirred(&c, there)
     return
   }
   if not to.changes {
@@ -1316,6 +1319,11 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   let was = Lanes.closed(&c, c.value(whole.value, whole.type, c.draft.here()))
   keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.limits, whole.label))
   if is_tied { Tied.prove(&c, Expressions.expression(&c, base, Checking.Want(several = true)), node) }
+}
+
+// Notes that a whole value was written to [there], whose script came with it if it has one.
+positional fn stirred(c: &Checking.Checking, there: Checking.Found) {
+  if there.type != c.state { Rows.stirred(&c, there.value, there.type) }
 }
 
 // Whether [node] is a member that its struct says something of beside others, so that it holds after each write.
@@ -1520,6 +1528,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
       c.fails = true
       found = if found.gives == .parts then Records.held(&c, found) else Operators.held(&c, found)
       Peopled.again(&c, own.there, of)
+      if Peopled.is_past(&c, own.there) { let _ = TellFlow.gone(&c, of) }
       c.fails = fails
     }
   }
@@ -2129,6 +2138,7 @@ export positional fn script(c: &Checking.Checking, node: u32) {
   let own = c.scripts.get(c.script) else { return }
   c.gives = own.gives
   c.reached = c.kept.zeros(sat(c.tree.node(node).next - node))
+  Carriers.known(&c, own)
   let there = script_of(&c)
   let place = Operators.held(&c, Scripts.stands(&c, there))
   let block = c.child(node, .Block)
@@ -2836,6 +2846,7 @@ export positional fn go_on(c: &Checking.Checking) {
     let other = begin(&c)
     meet(&c, is_due.value, nothing, yes, finish(&c, other, nothing), .learnt)
   }
+  Visits.settle_all(&c)
 }
 
 // ---- Loops

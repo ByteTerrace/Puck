@@ -1385,14 +1385,34 @@ export positional fn recall_since(l: &Learned, d: &Draft.Draft, kept: Kept, to: 
   l.recall(&d, kept)
 }
 
-/// Knows only what every place held on both of the ways [a] and [b] that lead here.
+/// Knows only what every place held on both of the ways [a] and [b] that lead here. A member of a population that only
+/// one of them looked for can still be what they give, as in `if any then (&pack[id] else &one) else &one`. It lives
+/// here if it did where that way ended.
 export positional fn either_memory(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
-  if not l.writes(a) and not l.writes(b) { return }
   let end = l.memory.count
   let from = end - min(u32(min(length(l.seen()), greatest(u32))), end)
-  d.code.room.push(&l.memory, Held())
-  for k in from..end {
-    let one = l.memory.get(k) else { break }
-    if one.name != 0 and l.is_left(a, one.name) and l.is_left(b, one.name) { d.code.room.push(&l.memory, one) }
+  if l.writes(a) or l.writes(b) {
+    d.code.room.push(&l.memory, Held())
+    for k in from..end {
+      let one = l.memory.get(k) else { break }
+      if one.name != 0 and l.is_left(a, one.name) and l.is_left(b, one.name) { d.code.room.push(&l.memory, one) }
+    }
+  }
+  live_on(&l, &d, a, from, end)
+  live_on(&l, &d, b, from, end)
+}
+
+// Knows that the members live which did where [kept] was taken back, but for those that the rows of [Learned.memory]
+// from [from] to before [end] knew before that way began.
+positional fn live_on(l: &Learned, d: &Draft.Draft, kept: Kept, from: u32, end: u32) {
+  let rows = Pir.rows(of = l.kept_memory.items, span = kept.memory) else l.kept_memory.items[0..0]
+  for one in rows {
+    if not one.lives or not l.is_left(kept, one.name) or l.is_alive(one.value) { continue }
+    var is_older = false
+    for k in from..end {
+      let before = l.memory.get(k) else { break }
+      if before.lives and before.value == one.value { is_older = true }
+    }
+    if not is_older { d.code.room.push(&l.memory, one) }
   }
 }
