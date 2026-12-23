@@ -1291,6 +1291,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if c.migrates { c.kept.push(&c.args, d.constant(.u32, 0, c.labels.c)) }
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
+  if c.learned.is_surprised { c.stop(.write_that_a_turn_did_not_say, 0) }
   Escapes.note(&c)
   Repeats.check(&c)
   if c.witness and c.goes_on() { Witnesses.write(&c) }
@@ -1339,6 +1340,7 @@ positional fn unwritten(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if not c.goes_on() { return }
   let params = Checking.args_of(&c, 0, end)
   c.draft.code.set_params(0, params)
+  if c.learned.is_surprised { c.stop(.write_that_a_turn_did_not_say, 0) }
   Escapes.note(&c)
   Wides.split(&c)
   if not c.goes_on() { return }

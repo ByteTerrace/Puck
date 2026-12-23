@@ -9,6 +9,8 @@
 module Borrows
 import Checking
 import Heirs
+import Insides
+import Payloads
 import Places
 import Records
 import TellNames
@@ -24,6 +26,10 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, node: u
     return found
   }
   if found.gives != .place or (is.form == .plain and not c.is_raw) { return TellTypes.target(&c, node) }
+  if is.form == .choice {
+    if Payloads.is_optional(&c, found.type) { return Insides.maybe(&c, found, node) }
+    return if Payloads.is_one(&c, found.type) then TellTypes.held_variant(&c, node) else TellTypes.target(&c, node)
+  }
   if is.form != .record and is.form != .array {
     c.stop(.in_other_places, node)
     return found

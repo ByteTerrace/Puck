@@ -24,6 +24,7 @@ import Gathers
 import Grammar
 import Handed
 import Heirs
+import Insides
 import Kinds
 import Leads
 import Limbs
@@ -1687,7 +1688,13 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
 
 positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
   let asked = c.first(node)
-  let found = Expressions.expression(&c, asked, Checking.Want(several = true))
+  let whole = Expressions.ungrouped(&c, asked)
+  let is_there = c.kind(whole) == .Unary and c.word(whole, 0) == "&"
+  var lies = if is_there then Expressions.located(&c, c.part(whole, 0)) else Checking.Found()
+  if Peopled.is_past(&c, lies) { lies = TellFlow.gone(&c, whole) }
+  if is_there { lies = Insides.asked(&c, lies, whole) }
+  var found = lies
+  if is_there { found.gives = .parts } else { found = Expressions.expression(&c, asked, Checking.Want(several = true)) }
   hand_over(&c)
   Matches.verify(&c, node, found)
   // What stands behind the `match` would stand behind what leaves in that arm.
@@ -1695,8 +1702,9 @@ positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nest
   if not c.goes_on() { return }
   // What is no variable is worked out once, before all arms.
   let is_named = Records.place(&c, Expressions.ungrouped(&c, asked)).locals.count > 0
-  let of = if is_named then found else stored(&c, found)
-  let one = Records.leaf(&c, if Payloads.is_one(&c, of.type) then stored(&c, Payloads.tag(&c, of)) else of, 0)
+  let of = if is_there then lies else if is_named then found else stored(&c, found)
+  let tag = if is_there then Insides.tag(&c, of) else if Payloads.is_one(&c, of.type) then Payloads.tag(&c, of) else of
+  let one = Records.leaf(&c, if is_there or Payloads.is_one(&c, of.type) then stored(&c, tag) else of, 0)
   if length(c.variants(of.type)) <= Matches.most_tried {
     tried(&c, node, c.after(node, asked), of, one)
   } else {
@@ -1750,7 +1758,12 @@ positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Foun
   if name != 0 {
     let holds = Enums.find(&c, of.type, c.word(c.first(part), 0)) else { return }
     if not c.is_free(name) { TellDeclared.duplicate_name(&c, part, c.names.text(name)) }
-    if c.goes_on() { Locals.bind(&c, name, Records.said(&c, holds.type), Payloads.taken(&c, of, holds), false) }
+    if c.goes_on() and of.gives == .place {
+      let own = Insides.taken(&c, of, holds)
+      Locals.bind(&c, name, Records.said(&c, own.type), own, false)
+    } else if c.goes_on() {
+      Locals.bind(&c, name, Records.said(&c, holds.type), Payloads.taken(&c, of, holds), false)
+    }
   }
   nested_block(&c, c.child(part, .Block)) else { c.stop(.deep_statements, part) }
   c.forget(meanings)
@@ -2259,6 +2272,8 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   c.test = Checking.Test()
   let returned = c.returned.count
   c.inside = c.draft.code.values.count
+  let before = c.learned.outer
+  c.learned.outer = c.inside
   c.turn = Checking.Turn()
   c.cuts = false
   c.keeps = false
@@ -2290,6 +2305,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   c.leaves = outer.leaves
   c.left = outer.left
   c.inside = outer.inside
+  c.learned.outer = before
   c.alone = outer.alone
   c.hands.count = min(c.hands.count, outer.hands)
   c.turn = outer.turn
@@ -3515,8 +3531,10 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   }
   // The condition of a `while` runs in each turn too.
   let turn = if l.asks == nowhere then l.body else l.node
-  if Places.may_write(&c, turn) { Places.forget_in(&c, turn) }
+  if Places.may_write(&c, turn) { Insides.forget_in(&c, turn) }
   Peopled.end_in(&c, turn)
+  let outer = c.learned.outer
+  c.learned.outer = c.draft.code.values.count
   l.known = c.learned.memory.count
   let is_visit = l.people.at.type != 0
   let begins = if l.asks == nowhere and not is_visit then l.body else l.node
@@ -3559,6 +3577,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
     Turns.pace(&c, &l, l.end.value, l.extra)
   }
   if l.leaves and c.goes_on() { left_behind(&c, &l) }
+  c.learned.outer = outer
   Paces.leave(&c, paces)
   c.merged.count = min(c.merged.count, from)
   c.pairs.count = min(c.pairs.count, pairs)

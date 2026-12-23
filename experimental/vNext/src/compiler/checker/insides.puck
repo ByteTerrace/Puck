@@ -1,0 +1,210 @@
+/// References into what an optional or an enum holds, where it lies:
+///
+///     if let u = &units[k] { u.hp = 1 }                  // `units` holds `Unit?`.
+///     match &doors[k].at { open(way) { way.n = 1 } shut { } }
+///
+/// Whoever writes the whole optional or enum may leave another variant there, or none, and then the bytes are no longer
+/// what the reference says. So such a reference has a life ([Learned.begin_inside]), and any write ends it: also one
+/// from code that knows nothing of these references. A write goes past it only where its type says that nothing of the
+/// type of the optional or enum can lie there ([Writes.before]). No index counts, since nobody knows which of two is
+/// the same.
+///
+/// What runs again and again ends them in front of the first time ([forget_in]), by what its words may write. Should
+/// such a write come up in a turn that its words did not say, the checker stops ([Learned.Learned.is_surprised]).
+module Insides
+import Checking
+import Leads
+import Opens
+import Payloads
+import Pir
+import Places
+import Records
+import TellNames
+import TellTypes
+import Types
+import Views
+import Writes
+
+const nowhere: u32 = Pir.nowhere
+
+// ---- How they begin
+
+/// What `&x` gives for the optional [found] in [node]: a reference to what it holds, and whether it holds one.
+export positional fn maybe(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  let some = Payloads.some(&c, found.type)
+  if c.row(some.type).is.form != .record { return TellTypes.held_number(&c, node) }
+  if not leads(&c, found, node) { return Checking.Found() }
+  let at = lying(&c, found)
+  let there = Records.compared(&c, .unequal, tag(&c, at), c.number(.u8, 0, c.draft.here()))
+  let one = held(&c, at, some.type)
+  if not c.goes_on() { return Checking.Found() }
+  let from = c.parts.count
+  Records.add(&c, one)
+  c.kept.push(&c.parts, there)
+  return Records.made(&c, c.entered(Types.Type(form = .maybe, of = one.type)), from)
+}
+
+/// The place of the enum [found] behind the `&` of [node], which a `match` asks.
+export positional fn asked(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  if found.gives != .place or not Payloads.is_one(&c, found.type) { return TellTypes.target(&c, node) }
+  if not leads(&c, found, node) { return Checking.Found() }
+  return lying(&c, found)
+}
+
+/// Which variant the enum at the place [at] is, as a number.
+export positional fn tag(c: &Checking.Checking, at: Checking.Found) -> Checking.Found {
+  return Places.load(&c, Places.address(&c, at), 0, .u8)
+}
+
+/// What the enum at the place [at] holds in the variant [own], for an arm of a `match`: a struct by a reference, and
+/// anything else by its value.
+export positional fn taken(c: &Checking.Checking, at: Checking.Found, own: Types.Part) -> Checking.Found {
+  if c.row(own.type).is.form == .record { return held(&c, at, own.type) }
+  return Places.read(&c, Places.past(&c, at, c.row(at.type).room, own.type), c.draft.here())
+}
+
+// Whether `&` can give what [found] holds.
+positional fn leads(c: &Checking.Checking, found: Checking.Found, node: u32) -> bool {
+  if not found.writes and not TellTypes.borrowed_input(&c, node) { TellNames.cannot_borrow_place(&c, node) }
+  return found.writes and c.goes_on()
+}
+
+// The place [found] by an address, so that all that is read of it goes by one.
+positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  return Places.past(&c, Places.address(&c, found), 0, found.type)
+}
+
+// A reference to the struct [type] in the optional or enum at the place [at]. Its address is a value of its own each
+// time, since another that leads to the same bytes can have another life.
+positional fn held(c: &Checking.Checking, at: Checking.Found, type: u32) -> Checking.Found {
+  let room = c.row(at.type).room
+  if room == 0 { c.stop(.in_other_places, 0) }
+  let there = Places.address(&c, Places.past(&c, at, room, type))
+  if not c.goes_on() { return Checking.Found() }
+  c.kept.push(&c.homes, Checking.Home(value = there.value, type = at.type, is_inside = true))
+  c.learned.begin_inside(&c.draft, there.value)
+  let parts = c.parts.count
+  c.kept.push(&c.parts, there)
+  return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+// ---- What ends them
+
+/// Ends all that the call of a function with the parameters [params] may write, which gets the types of the run [with]
+/// for those that it leaves open, and the blocks from [handed] on.
+export positional fn called(c: &Checking.Checking, params: Pir.Span, with: u32, handed: u32) {
+  if not is_any(&c) { return }
+  for k in handed..max(handed, c.gives_over.count) {
+    let node = (c.gives_over.get(k) else Checking.Give()).node
+    // A block that this function was given itself may write whatever its caller can reach.
+    if c.kind(node) == .Handed { end_in(&c, node) } else { end_all(&c) }
+  }
+  for param in c.params_of(params) {
+    reached(&c, if with == 0 then param.type.type else Opens.closed(&c, param.type.type, with))
+  }
+}
+
+/// Forgets what [node] may write, before it runs again and again.
+export positional fn forget_in(c: &Checking.Checking, node: u32) {
+  end_in(&c, node)
+  c.learned.is_told = true
+  Places.forget_in(&c, node)
+  c.learned.is_told = false
+}
+
+// Ends all that [node] may write.
+positional fn end_in(c: &Checking.Checking, node: u32) {
+  if not is_any(&c) { return }
+  for at in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(at)
+    if kind == .Assign { assigned(&c, node, c.target(at)) }
+    if kind == .Wait { end_all(&c) }
+    if kind == .Invoke { invoked(&c, at) }
+  }
+}
+
+positional fn end_all(c: &Checking.Checking) {
+  for one in c.homes.used() { if one.is_inside { c.learned.end_inside(&c.draft, one.value) } }
+}
+
+positional fn is_any(c: &Checking.Checking) -> bool { return any(for one in c.homes.used() { one.is_inside }) }
+
+// Ends all that whoever is given a value of [type] can write.
+positional fn reached(c: &Checking.Checking, type: u32) {
+  let is = c.row(type).is
+  let is_unknown = is.form == .owner or is.form == .open or (is.form == .plain and is.kind == .ptr)
+  if is_unknown or Places.can_write(&c, type) { Writes.before(&c, type) }
+}
+
+// Ends what the assignment to [to] in [node] may write.
+positional fn assigned(c: &Checking.Checking, node: u32, to: u32) {
+  var root = to
+  while c.kind(root) == .Select or c.kind(root) == .Element or c.kind(root) == .Part bound nowhere {
+    root = c.part(root, 0)
+  }
+  if c.kind(root) == .Name and Records.place(&c, to).locals.count != 0 { return }
+  if c.kind(root) == .Name and c.word(root, 0) == "state" and c.plays {
+    end_all(&c)
+    return
+  }
+  let type = Leads.led(&c, Leads.before(&c, to))
+  if type != 0 {
+    Writes.before(&c, type)
+  } else if c.kind(to) == .Name and is_made(&c, node, c.word(to, 0)) {
+    // A variable of the turn itself lies nowhere.
+    return
+  } else if c.kind(to) == .Select {
+    member(&c, Records.selected(&c, to))
+  } else {
+    end_all(&c)
+  }
+}
+
+// Whether [node] makes a variable [name] that is no reference.
+positional fn is_made(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Var or c.word(at, 1) != name { continue }
+    let end = c.tree.node(at).next
+    return not any(for part in at..max(at, end) { c.kind(part) == .Unary and c.word(part, 0) == "&" })
+  }
+  return false
+}
+
+// Ends what a write to a member [name] of some struct may reach. The names of a turn stand for nothing in front of it, so
+// it can be any struct with such a member.
+positional fn member(c: &Checking.Checking, name: [u8]) {
+  let types = &c.types[0] else { return }
+  let run = c.run(name)
+  for type in 0..types.rows.count {
+    for one in c.members(type) { if one.name == run { Writes.before(&c, one.type) } }
+  }
+}
+
+// Ends what the call [node] in a turn may write. Its blocks stand in the turn too.
+positional fn invoked(c: &Checking.Checking, node: u32) {
+  let by = c.built_in(node)
+  if by.stays or by.does == .stack { return }
+  if by.does != .nothing {
+    end_all(&c)
+    return
+  }
+  let to = Leads.target(&c, node)
+  if to.means == .type or to.means == .family { return }
+  if to.means == .function {
+    run(&c, to.at)
+  } else if to.means == .several {
+    let all = (c.severals.get(to.at) else Checking.Several()).versions
+    for k in 0..all.count { run(&c, (c.versions.get(wrap(all.at + k)) else Checking.Version()).function) }
+  } else {
+    end_all(&c)
+  }
+}
+
+positional fn run(c: &Checking.Checking, at: u32) {
+  let to = c.functions.get(at) else {
+    end_all(&c)
+    return
+  }
+  for param in c.params_of(to.params) { reached(&c, param.type.type) }
+}

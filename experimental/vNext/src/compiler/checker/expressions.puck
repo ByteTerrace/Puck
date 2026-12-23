@@ -30,6 +30,7 @@ import Handed
 import HashSteps
 import Hosts
 import Imports
+import Insides
 import Kinds
 import Lanes
 import Lanewise
@@ -632,7 +633,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   if c.goes_on() and not Tables.can_be(&c, of.type) { c.stop(.elements_that_a_constant_can_hold, it.node) }
   let is_text = c.kind(value) == .Text
   if c.kind(value) != .List and not is_text {
-    if c.kind(value) == .Number and c.kind(type) == .ViewType {
+    if c.kind(value) != .Group and c.kind(value) != .Invoke and c.kind(type) == .ViewType {
       TellTypes.constant_type(&c, type)
     } else {
       TellTypes.brackets(&c, value)
@@ -1014,6 +1015,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let from = c.draft.here()
     let found = located(&c, inner)
     let is_view = found.gives == .place and found.writes and c.row(found.type).is.form == .view
+    if c.row(found.type).is.form == .choice and Peopled.is_past(&c, found) { return TellFlow.gone(&c, node) }
     return Borrows.taken(&c, if is_view then Places.read(&c, found, from) else found, node)
   }
   var own = want
@@ -2867,7 +2869,9 @@ positional fn query(c: &Checking.Checking, by: Builtins.BuiltIn, of: u32, node: 
   let cuts = c.cuts
   c.cuts = false
   let q = stack(Queries.Query(way = by.way, text = c.name(c.word(node, 0)), node = of))
+  let before = c.learned.outer
   let found = turned(&c, &q)
+  c.learned.outer = before
   Elses.rejoin(&c, outer)
   c.cuts = cuts
   return found
@@ -2889,8 +2893,9 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   q.from = c.draft.here()
   spans(&c, &q, last)
   if not c.goes_on() { return Checking.Found() }
-  if Places.may_write(&c, q.node) { Places.forget_in(&c, q.node) }
+  if Places.may_write(&c, q.node) { Insides.forget_in(&c, q.node) }
   Peopled.end_in(&c, q.node)
+  c.learned.outer = c.draft.code.values.count
   Queries.open(&c, &q)
   if q.walks.of != 0 {
     let again = q.over_again != nowhere and q.table == 0
@@ -4299,6 +4304,8 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   c.given.count = min(c.given.count, first)
   if c.fails { c.draft.sink(mark, Checking.args_of(&c, from, c.args.count)) }
   let changed = if hands then Handed.touch(&c, handed, node) else Pir.Span()
+  Insides.called(&c, to.params, with, if hands then handed else c.gives_over.count)
+  c.learned.is_told = true
   if is_lent {
     if not c.is_script { Stated.keep(&c, state_at, node, "before this call") }
     Places.forget_all(&c)
@@ -4308,6 +4315,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   } else if writes {
     Places.forget_outside(&c)
   }
+  c.learned.is_told = false
   if hands {
     Handed.forget(&c, handed)
     for k in handed..max(handed, c.gives_over.count) {

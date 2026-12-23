@@ -20,6 +20,7 @@ import Claims
 import Draft
 import Edited
 import Imports
+import Insides
 import Leads
 import Lists
 import Locals
@@ -112,7 +113,7 @@ export positional fn may_write(c: &Checking.Checking, from: u32) -> bool {
 export positional fn forget(c: &Checking.Checking, from: u32) {
   for k in from..max(from, c.gives_over.count) {
     let one = c.gives_over.get(k) else { break }
-    if c.kind(one.node) == .Handed and Places.may_write(&c, one.node) { Places.forget_in(&c, one.node) }
+    if c.kind(one.node) == .Handed and Places.may_write(&c, one.node) { Insides.forget_in(&c, one.node) }
   }
 }
 
