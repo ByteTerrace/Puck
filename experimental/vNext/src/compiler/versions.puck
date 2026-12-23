@@ -17,6 +17,7 @@ import Payloads
 import Optionals
 import Pir
 import Records
+import TellCalls
 import TellTypes
 import Texts
 import Views
@@ -98,7 +99,7 @@ struct Listed { kinds: [Kinds.Kind; 16] count: u32 = 0 }
 /// Declares the function [name] at [node] with a version for each type and number of lanes that it lists.
 export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exported: bool, is_positional: bool) {
   // Whoever calls it makes code of it, and a raw module shows none.
-  if is_exported and c.is_raw { c.stop(.module_that_shows_its_code, node) }
+  if is_exported and c.is_raw { TellCalls.raw(&c, node) }
   let all = stack(Listed)
   var low: u32 = 0
   var high: u32 = 0
@@ -111,19 +112,19 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
     }
     let word = named(&c, part)
     is_free(&c, word, part)
-    if not is_told(&c, node, word) { c.stop(.use_of_the_open_type, part) }
+    if not is_told(&c, node, word) { TellCalls.unused(&c, node, name, word) }
     let first = c.part(part, 0)
     let sign = c.tree.tokens.text(c.tree.node(first).end)
-    if not chooses(&c, part) { c.stop(.types_or_lanes_that_a_where_can_list, part) }
+    if not chooses(&c, part) { TellCalls.choices(&c, part, .open) }
     if sign == ".." or sign == "..=" {
       low = Families.lanes(&c, first)
       high = Families.lanes(&c, c.part(part, 1))
       if sign == ".." { high = sat(high - 1) }
-      if many.lanes != 0 { c.stop(.types_or_lanes_that_a_where_can_list, part) }
+      if many.lanes != 0 { TellCalls.choices(&c, part, .lanes) }
       if low < 1 or high > Families.most or low > high { Families.beyond(&c, part) }
       many.lanes = c.name(word)
     } else {
-      if many.type != 0 { c.stop(.types_or_lanes_that_a_where_can_list, part) }
+      if many.type != 0 { TellCalls.choices(&c, part, .types) }
       many.type = c.name(word)
       let takes = c.child(node, .Parameters)
       let is_ranged = takes != nowhere and has(&c, takes, word, true)
@@ -146,7 +147,7 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
         let is_known = any(for k in 0..length(wholes) { wholes[k] == kind })
             or any(for k in 0..length(fractions) { fractions[k] == kind })
         if not is_known or any(for k in 0..min(all.count, 16) { all.kinds[k] == kind }) {
-          c.stop(.types_or_lanes_that_a_where_can_list, part)
+          TellCalls.choices(&c, part, if is_known then .repeated else if c.count(part) > 1 then .group else .list)
         }
         add(&all, kind)
         one = c.after(part, one)
@@ -298,7 +299,7 @@ export positional fn differ(c: &Checking.Checking, many: Checking.Several) {
     for k in j + 1..max(j + 1, all) {
       let other = at(&c, of.at, k)
       if other.why == .none and are_alike(&c, one, other) {
-        c.stop(.versions_that_a_call_can_tell_apart, many.node)
+        TellCalls.choices(&c, c.child(many.node, .Where), .same)
         let _ = c.is_done(many.name, true)
         return
       }
@@ -467,7 +468,7 @@ export positional fn done(c: &Checking.Checking, by: Choice, node: u32) -> u32 {
     let to = c.row(type_at(&c, at(&c, by.of, tzcnt(by.left)), by.wrong)).is
     let given = c.row(by.wrong_type).is
     let are_whole = to.form == .plain and given.form == .plain and to.kind.is_integer() and given.kind.is_integer()
-    if not is_done(by) or are_whole { TellTypes.chosen(&c, node, by.wrong, to.kind, is_done(by)) }
+    if not is_done(by) { unsettled(&c, node, by) } else if are_whole { TellTypes.chosen(&c, node, by.wrong, to.kind) }
   }
   if not is_done(by) {
     // One that stopped takes part in what is left, and nobody knows whether it should.
@@ -475,7 +476,7 @@ export positional fn done(c: &Checking.Checking, by: Choice, node: u32) -> u32 {
       let why = at(&c, by.of, k).why
       if (by.left >> k) & 1 != 0 and why != .none { c.stop(why, node) }
     }
-    c.stop(.call_that_says_which_types_it_means, node)
+    unsettled(&c, node, by)
   }
   let it = at(&c, by.of, tzcnt(by.left))
   if it.why != .none { c.stop(it.why, node) }
@@ -497,4 +498,14 @@ export positional fn awaits(c: &Checking.Checking, of: u32, has_type: u64) -> bo
     last = kind
   }
   return false
+}
+
+positional fn unsettled(c: &Checking.Checking, node: u32, by: Choice) {
+  if not c.goes_on() { return }
+  let it = at(&c, by.of, tzcnt(by.left))
+  let types: &[u32] = c.kept.zeros(c.count(c.part(node, 1)))
+  for k in 0..length(types) {
+    if tells(&c, by.of, wrap(u32(k))) { types[k] = type_at(&c, it, wrap(u32(k))) }
+  }
+  TellCalls.choose(&c, node, types, type_at(&c, it, nowhere), by.wrong == nowhere)
 }

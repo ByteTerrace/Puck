@@ -57,6 +57,7 @@ import Reasons
 import Rounds
 import Scripts
 import Tables
+import TellCalls
 import TellRanges
 import TellTypes
 import Tied
@@ -627,7 +628,7 @@ positional fn beside_type(c: &Checking.Checking, node: u32, named: u32) -> Check
   let last = c.tree.tokens.text(max(c.tree.node(named).end, 1) - 1)
   let lanes = if last == ")" then 1 else Versions.lanes(&c, last)
   if kind == .none or lanes == 0 or (lanes > 1 and kind.bytes() > 16) {
-    c.stop(.number_that_such_a_type_stands_beside, named)
+    let _ = TellCalls.beside(&c, named)
     return Checking.Said()
   }
   return plain_type(
@@ -2103,7 +2104,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if script != nowhere { return begun(&c, script, node) }
   if c.is_beside(callee) {
     let kind = c.number_named(callee)
-    if kind == .none { return never(&c, .number_that_such_a_type_stands_beside, callee) }
+    if kind == .none { return TellCalls.beside(&c, callee) }
     let is_one = c.count(c.part(node, 1)) == 1
     return if is_one then conversion(&c, argument(&c, node, 0), kind, .proved, node)
         else never(&c, .as_many_values_as_it_takes, node)
@@ -2183,7 +2184,7 @@ positional fn given_to(c: &Checking.Checking, own: Checking.Script, all: u32, no
     let param = c.params.get(wrap(own.takes.at + nth)) else { break }
     let one = c.part(all, nth)
     let named: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
-    if named != c.names.text(param.name) { return never(&c, .name_for_each_argument, one) }
+    if named != c.names.text(param.name) { return TellCalls.names(&c, all, own.takes, 0, one, c.names.text(param.name)) }
     let found = standing(&c, passed(&c, c.part(one, 0), param.type))
     if not c.goes_on() { return found }
     c.kept.push(&c.given, found)
@@ -3361,8 +3362,8 @@ positional fn of_family(c: &Checking.Checking, name: u32, want: Checking.Want, n
     }
   }
   let left = count(for one in types where one != 0)
-  if left == 0 { return never(&c, .arguments_that_agree_on_a_type, node) }
-  if left != 1 { return never(&c, .call_that_says_which_types_it_means, node) }
+  if left == 0 { return TellCalls.family(&c, node, name, Families.some(&c, name), false) }
+  if left != 1 { return TellCalls.family(&c, node, name, Families.some(&c, name), true) }
   for one in types { if one != 0 { return made(&c, one, all, true, node) } }
   return Checking.Found()
 }
@@ -3403,7 +3404,7 @@ positional fn given_type(c: &Checking.Checking, node: u32) -> u32 depth Checking
     return if vector.lanes == 1 then 0 else c.plain_of(vector)
   }
   if own != 0 and (kind == .Name or kind == .Select) and Opens.is_open(&c, own) and c.row(own).is.form != .open {
-    c.stop(.type_for_each_that_is_left_open, node)
+    TellCalls.arity(&c, node, own, length(Opens.list(&c, c.row(own).is.given)), 0)
   }
   return own
 }
@@ -3648,7 +3649,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   let first = c.given.count
   let is_apart = not to.is_positional and not is_alone and Orders.params_apart(&c, to.params, led, all)
   if is_apart and (hands or is_measured or not Orders.params_cross(&c, to.params, led, all)) {
-    return never(&c, .name_for_each_argument, all)
+    return TellCalls.order(&c, all, 0, to.params, led)
   }
   let mark = c.draft.here()
   let steps = c.draft.code.steps.count
@@ -3667,7 +3668,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
       if with != 0 and Opens.is_flagged(&c, param.type.type, type.type) { return never(&c, .optional_views, one) }
       if c.plays and c.state != 0 and Leads.led(&c, type.type) == c.state {
-        return never(&c, .name_for_each_argument, one)
+        return TellCalls.order(&c, all, 0, to.params, led)
       }
       let is_changed = is_first and Records.may_change(&c, type.type)
       let found = standing(&c, if is_changed then lent(&c, value, type, true) else passed(&c, value, type))
@@ -3694,7 +3695,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       let named: [u8] = if is_first or c.tree.own_token(one) == none then "" else c.word(one, 0)
       let name = if is_first or to.is_positional then "" else c.names.text(param.name)
       if named != name and (named != "" or not is_alone or lacks_sign(&c, value, name)) {
-        return never(&c, .name_for_each_argument, one)
+        return TellCalls.names(&c, all, to.params, led, one, name)
       }
       let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
       if with != 0 and Opens.is_flagged(&c, param.type.type, type.type) { return never(&c, .optional_views, one) }
@@ -3903,7 +3904,7 @@ positional fn hosted(c: &Checking.Checking, callee: u32, node: u32) -> Checking.
     let name = Hosts.param(at, nth)
     let named: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
     if named != name and (named != "" or c.count(all) != 1 or lacks_sign(&c, value, name)) {
-      return never(&c, .name_for_each_argument, one)
+      return TellCalls.named(&c, one, name)
     }
     let found = passed(&c, value, Records.said(&c, c.plain(Hosts.takes(at, nth))))
     if not c.goes_on() { return found }
@@ -3926,7 +3927,7 @@ positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Check
   for nth in 0..length(takes) {
     let one = c.part(all, wrap(u32(nth)))
     let named: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
-    if named != c.text(takes[nth].name) { return never(&c, .name_for_each_argument, one) }
+    if named != c.text(takes[nth].name) { return TellCalls.named(&c, one, c.text(takes[nth].name)) }
     let to = Records.said(&c, takes[nth].type)
     let found = fitted(&c, c.part(one, 0), to)
     if not c.goes_on() { return found }
@@ -4017,7 +4018,7 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   var part = c.first(all)
   let is_apart = argued and not is_by_order(&c, type) and Orders.are_apart(&c, type, all)
   if is_apart {
-    if not Orders.crosses(&c, type, all) { return never(&c, .members_in_their_order, all) }
+    if not Orders.crosses(&c, type, all) { return TellCalls.order(&c, all, type, Pir.Span(), 0) }
     as_written(&c, type, all)
     if not c.goes_on() { return Checking.Found() }
     part = nowhere
@@ -5204,7 +5205,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     type = like.type
   }
   if c.row(type).is.form != .record { return never(&c, .stack_of_other_values, node) }
-  if Opens.is_open(&c, type) { c.stop(.type_whose_size_is_known, node) }
+  if Opens.is_open(&c, type) { TellCalls.arity(&c, first, type, length(Opens.list(&c, c.row(type).is.given)), 0) }
   // Its module works out what it begins with, and the interface does not say that there is something.
   if is_type and is_state(&c, first, type) { c.stop(.states_of_other_modules_in_tests, node) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }

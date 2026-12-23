@@ -31,7 +31,6 @@ export enum Reason: u16 {
   bswap_of_other_values = 17
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
-  call_that_says_which_types_it_means = 418
   call_where_several_things_can_fail = 254
   call_without_blocks_that_takes_the_state = 320
   calls_of_a_function_that_nothing_says = 265
@@ -158,7 +157,6 @@ export enum Reason: u16 {
   match_that_is_all_of_its_statement = 295
   matching_stages = 364
   member_of_a_population = 323
-  member_of_the_open_type = 94
   member_that_is_still_there = 375
   member_that_there_is = 95
   members_in_their_order = 96
@@ -168,7 +166,6 @@ export enum Reason: u16 {
   members_that_stay_in_memory = 325
   members_that_stay_while_a_block_runs = 387
   module_that_reaches_the_system = 283
-  module_that_shows_its_code = 304
   module_with_a_state = 296
   more_than_128_bits = 101
   more_than_256_bits = 102
@@ -195,12 +192,10 @@ export enum Reason: u16 {
   number_of_32_or_64_bits = 118
   number_of_bytes = 119
   number_of_its_type = 120
-  number_of_lanes_that_there_is = 374
   number_of_seconds = 376
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
   number_that_has_an_opposite = 122
-  number_that_such_a_type_stands_beside = 421
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
   on_gpu = 365
@@ -305,9 +300,7 @@ export enum Reason: u16 {
   type_with_operators = 184
   type_without_views = 185
   types_of_another_kind = 186
-  types_or_lanes_that_a_where_can_list = 419
   types_with_a_name = 187
-  use_of_the_open_type = 188
   value = 189
   value_at_each_end_of_a_block = 248
   value_at_the_end_of_each_arm = 190
@@ -334,7 +327,6 @@ export enum Reason: u16 {
   variant_that_no_other_arm_names = 210
   variant_without_its_enum = 211
   vectors = 213
-  versions_that_a_call_can_tell_apart = 308
   view_of_as_many_elements = 216
   view_of_whole_numbers = 218
   view_that_can_be_written = 219
@@ -395,7 +387,6 @@ const rows: [Row] = [
     "not proved: a call by itself where a block changes something",
     true
   ),
-  (.call_that_says_which_types_it_means, "not proved: a call that says which types it means", true),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
@@ -530,7 +521,6 @@ const rows: [Row] = [
   (.match_that_is_all_of_its_statement, "not proved: a `match` that is all of its statement", true),
   (.matching_stages, "not proved: fragment inputs matching the vertex outputs in order, name and type", true),
   (.member_of_a_population, "not proved: a member of a population", true),
-  (.member_of_the_open_type, "not proved: a member of the open type", true),
   (.member_that_is_still_there, "not proved: a member that is still there", true),
   (.member_that_there_is, "not proved: a member that there is", true),
   (.members_in_their_order, "not proved: members in their order", true),
@@ -540,7 +530,6 @@ const rows: [Row] = [
   (.members_that_stay_in_memory, "members that stay in memory", false),
   (.members_that_stay_while_a_block_runs, "not proved: members that stay while a block runs", true),
   (.module_that_reaches_the_system, "not proved: a module that reaches the system", true),
-  (.module_that_shows_its_code, "not proved: a module that shows others its code", true),
   (.module_with_a_state, "not proved: a module that shows its state, or a function that takes it", true),
   (.more_than_128_bits, "numbers of more than 128 bits", false),
   (.more_than_256_bits, "numbers of more than 256 bits", false),
@@ -567,12 +556,10 @@ const rows: [Row] = [
   (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
   (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
-  (.number_of_lanes_that_there_is, "not proved: a number of lanes that the struct has", true),
   (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_a_type, "not proved: a number that has a type", true),
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
-  (.number_that_such_a_type_stands_beside, "not proved: a number that such a type stands beside", true),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
   (.on_gpu, "not proved: code a shader can run", true),
@@ -681,9 +668,7 @@ const rows: [Row] = [
   (.type_with_operators, "not proved: a type with operators", true),
   (.type_without_views, "not proved: a type without views", true),
   (.types_of_another_kind, "types of another kind", false),
-  (.types_or_lanes_that_a_where_can_list, "not proved: types or lanes that a `where` can list", true),
   (.types_with_a_name, "types with a name", false),
-  (.use_of_the_open_type, "not proved: a parameter or a result of the open type", true),
   (.value, "not proved: a value", true),
   (.value_at_each_end_of_a_block, "not proved: a value at each end of a block", true),
   (.value_at_the_end_of_each_arm, "not proved: a value at the end of each arm", true),
@@ -718,7 +703,6 @@ const rows: [Row] = [
   (.variant_that_no_other_arm_names, "not proved: a variant that no other arm names", true),
   (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
   (.vectors, "vectors", false),
-  (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.view_of_as_many_elements, "not proved: a view of as many elements", true),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
   (.view_that_can_be_written, "not proved: a view that can be written", true),

@@ -280,8 +280,7 @@ export positional fn reference(c: &Checking.Checking, node: u32, found: Checking
   return Checking.Found()
 }
 
-export positional fn chosen(c: &Checking.Checking, node: u32, nth: u32, kind: Kinds.Kind, unique: bool) {
-  if not unique { c.stop(.arguments_that_agree_on_a_type, node) return }
+export positional fn chosen(c: &Checking.Checking, node: u32, nth: u32, kind: Kinds.Kind) {
   let arg = c.first(c.part(c.part(node, 1), nth))
   if not start(&c, arg) { return }
   let at = Telling.span(&c.tree, arg)

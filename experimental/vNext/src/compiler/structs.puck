@@ -15,6 +15,7 @@ import Pir
 import Records
 import Scripts
 import Stands
+import TellCalls
 import Tied
 import Types
 import Variants
@@ -139,7 +140,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let retired = Lineages.retired(&c, own.node, if is_state then .Field else .Member)
   for open in Opens.list(&c, given) {
     if not any(for one in parts { Opens.has(&c, one.type, open) }) {
-      c.stop(.member_of_the_open_type, own.node)
+      TellCalls.unused_member(&c, own.node)
     }
   }
   if length(parts) == 0 and not is_state { c.stop(.structs_without_members, own.node) }

@@ -32,6 +32,7 @@ import Plays
 import Records
 import Scripts
 import Tables
+import TellCalls
 import TellTypes
 import Texts
 import Types
@@ -280,7 +281,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
   let into = Operators.held(&c, Places.address(&c, there))
   let all = c.part(made, 1)
   if Orders.are_apart(&c, c.state, all) and not Orders.crosses(&c, c.state, all) {
-    c.stop(.members_in_their_order, all)
+    let _ = TellCalls.order(&c, all, c.state, Pir.Span(), 0)
     return
   }
   let given: &[Checking.Found] = c.kept.zeros(c.count(all))
