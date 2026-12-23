@@ -2,8 +2,9 @@
 
 [Make a world](spec/author.md) · [Language reference](spec/lang.md) · [Engine contracts](spec/README.md)
 
-From here, [set up puckc](spec/author.md#set-up). `puckc reference` writes
-`out/index.md` by module and `out/types.md` by input or result.
+[Set up puckc](spec/author.md#set-up) here. Use `puckc ask Gamepads` for a
+module's exports or `puckc ask clamp` for a built-in. For a browsable index,
+`puckc reference` writes `out/index.md` and `out/types.md`.
 
 The [compiler](bootstrap/Compiler/README.md) builds the [standard modules](src/std/README.md)
 and the runtime. The [selector](src/selector/selector.puck) chooses a [stub](src/stub/README.md).
@@ -18,8 +19,7 @@ From `experimental/vNext` with the pinned SDK, run
 dotnet build vNext.slnx -c Release
 ```
 
-The solution build also runs [`puckc ahead`](bootstrap/Compiler/README.md#what-the-next-process-finds).
-A project build skips it. If preparation fails, the first run builds what it needs.
+The solution also [prepares the first run](bootstrap/Compiler/README.md#what-the-next-process-finds).
 
 See [Tests](../../.claude/skills/puck-vnext/SKILL.md#tests) for what to run.
 The [reference tables](spec/vectors/README.md) supply arithmetic and format examples.
