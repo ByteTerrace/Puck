@@ -1,4 +1,4 @@
-/// Graphics passes, in declaration order. A stage is a function with a name that cannot be called from source.
+/// Graphics and compute passes, in declaration order. A stage has a name that cannot be called from source.
 /// Its bindings belong to that function in PIR (spec/pir.md §5).
 module Passes
 import Checking
@@ -33,6 +33,15 @@ positional fn stage(c: &Checking.Checking, pass_node: u32, node: u32, which: Pir
 
 /// Records a pass before the types of its inputs are known.
 export positional fn declare(c: &Checking.Checking, node: u32) {
+  if c.word(node, 3) == "compute" {
+    let k = c.child(node, .Kernel)
+    if k == nowhere or c.count(node) != 2 { c.stop(.compute_items, node) return }
+    c.mean(c.name(c.word(node, 1)), .computed, c.graphics.count)
+    let at = c.functions.count
+    stage(&c, node, k, .compute)
+    c.kept.push(&c.graphics, Checking.Graphics(node = node, kernel = at))
+    return
+  }
   c.miss(c.name(c.word(node, 1)), .nothing, .shaders)
   if c.word(node, 3) != "graphics" { c.stop(.shaders, node) return }
   let v = c.child(node, .Vertex)
@@ -144,15 +153,56 @@ positional fn outputs(c: &Checking.Checking, node: u32, position: Checking.Said)
   )))
 }
 
-/// Checks both stages in order. A fragment can omit trailing outputs of the vertex stage.
+// A workgroup covers 64 elements (spec/frame.md §3). Vulkan guarantees 65535 groups along X.
+const group: u32 = 64
+const most_elements: u32 = 65535 * group
+
+positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &Checking.Graphics) {
+  let args = c.child(drawing.node, .Arguments)
+  let params = c.child(own.node, .Parameters)
+  if args == nowhere or params == nowhere or c.count(args) != 1 or c.own(c.first(args)) != ""
+      or c.count(params) != 1 or word(&c, c.first(c.first(params))) != "element_index" {
+    c.stop(.compute_items, own.node)
+    return
+  }
+  let n = count(&c, c.first(c.first(args)))
+  if n > most_elements { c.stop(.compute_count, args) return }
+  let type = Expressions.said(&c, c.part(own.node, 1))
+  let is = c.row(type.type).is
+  if is.form != .plain or is.lanes < 1 or is.lanes > 4 or (is.kind.bytes() != 4 and is.kind.bytes() != 8)
+      or not (is.kind.is_integer() or is.kind == .float32 or is.kind == .fixed64 or is.kind == .unit64) {
+    c.stop(.compute_result, own.node)
+    return
+  }
+  drawing.words = sat(is.lanes * (is.kind.bytes() / 4))
+  drawing.elements = n
+  own.gives = type
+  let last = c.limit(i256(n) - 1)
+  let id = c.entered(Types.Type(form = .plain, kind = .i32, lanes = 1, low = c.limit(0), high = last))
+  own.params = Pir.Span(at = c.params.count, count = 1)
+  c.kept.push(&c.params, Checking.Param(name = c.name(c.word(c.first(params), 0)), type = Records.said(&c, id)))
+}
+
+/// Checks stages in order. A fragment can omit trailing outputs of the vertex stage.
 export positional fn signature(c: &Checking.Checking, own: &Checking.Function, at: u32) {
   let node = own.node
   let drawing = &c.graphics.items[own.of_pass] else { c.no_room() return }
+  if own.of_pass > 0 {
+    let previous = c.graphics.get(own.of_pass - 1) else { c.no_room() return }
+    let word = u64(previous.first_word) + u64(previous.elements) * previous.words
+    if word > greatest(i32) or (previous.kernel != nowhere and previous.elements == 0) {
+      c.stop(.compute_count, node)
+      return
+    }
+    drawing.first_word = u32(word)
+  }
+  if own.stage == .compute { kernel(&c, &own, &drawing) return }
   let vertex = own.stage == .vertex
   var given: u32 = 0
   let four = Records.said(&c, c.plain_of(Pir.vector(kind = .float32, lanes = 4)))
   if vertex {
-    settings(&c, &drawing, own.of_pass == 0, four)
+    let earlier = c.graphics.items[0..own.of_pass] else { c.no_room() return }
+    settings(&c, &drawing, all(for item in earlier { item.kernel != nowhere }), four)
     if keyword(&c, node, 1) != "position" { c.stop(.stage_binding, node) }
     if not c.goes_on() { return }
     own.gives = outputs(&c, node, four)
@@ -211,6 +261,16 @@ export positional fn discard_if_set(c: &Checking.Checking) {
 /// Gives the function its stage and bindings, in the order its parameters and results were declared.
 export positional fn bind(c: &Checking.Checking, which: Pir.Stage, node: u32, row: &Pir.Function) {
   row.stage = which
+  if which == .compute {
+    let own = c.functions.get(c.function) else { c.no_room() return }
+    let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
+    let param = &c.module.params.items[row.params.at] else { c.no_room() return }
+    let out = &c.module.outcomes.items[row.gives.at] else { c.no_room() return }
+    param.binding = Pir.Binding(name = c.symbol(c.name("global_id")))
+    out.binding = Pir.Binding(name = c.symbol(c.name("element")), number = drawing.elements, numbered = true)
+    row.local = (group, 1, 1)
+    return
+  }
   let params = c.child(node, .Parameters)
   var p = if params == nowhere then nowhere else c.first(params)
   for nth in 0..row.params.count {

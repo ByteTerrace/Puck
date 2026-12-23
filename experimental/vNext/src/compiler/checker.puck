@@ -748,7 +748,13 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Opens.again(&c, own.opens)
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
-  for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  for param in c.params_of(own.params) {
+    if own.stage == .compute {
+      c.kept.push(&c.args, d.value(Pir.vector(kind = .u32, lanes = 3), Bounds.any, param.name))
+    } else {
+      let _ = Records.fresh(&c, param.type, param.name, true)
+    }
+  }
   if own.is_test {
     c.test.report = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.name("example.report"))
     c.kept.push(&c.args, c.test.report)
@@ -760,6 +766,10 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     c.kept.push(&c.args, coord)
   }
   Rounds.begin(&c)
+  if own.stage != .none {
+    let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
+    if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
+  }
   let end = c.args.count
   c.played = nowhere
   c.plays = false
@@ -783,7 +793,12 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       c.stop(.name_of_its_own, own.node)
       return
     }
-    c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
+    if own.stage == .compute {
+      let id = Shading.element_index(&c, values[0] else nowhere, param.type.limits)
+      c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, [id], false))
+    } else {
+      c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
+    }
     next_at = next
   }
   Claims.begin(&c)

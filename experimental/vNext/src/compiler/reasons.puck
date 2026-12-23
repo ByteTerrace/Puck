@@ -233,6 +233,10 @@ export enum Reason: u16 {
   shader_table = 370
   vector_table = 371
   snapshot_member = 372
+  compute_items = 373
+  compute_count = 374
+  compute_result = 375
+  compute_order = 376
   signed_number = 153
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
@@ -581,6 +585,10 @@ const rows: [Row] = [
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
   (.vector_table, "a vector table outside a shader or without constant lanes", false),
   (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
+  (.compute_items, "not proved: one count and one kernel taking an element index", true),
+  (.compute_count, "not proved: a compute count of 1 to 4194240 and room for the preceding results", true),
+  (.compute_result, "not proved: a 32-bit or 64-bit number or vector returned by a kernel", true),
+  (.compute_order, "not proved: a read from an earlier compute pass", true),
   (.signed_number, "not proved: a signed number", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),

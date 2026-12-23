@@ -47,6 +47,7 @@ export enum Means: u8 {
   input = 14     /// [Checking.inputs]. Only `tick` and `begin` name one.
   family = 15    /// Structs with a number of lanes ([Families]).
   sampled = 16   /// A record in a shader. Its members are read where they are used.
+  computed = 17  /// A compute pass in [Checking.graphics].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -337,6 +338,10 @@ export struct Graphics {
   depth: bool = false
   blend: Blend = .none
   push: u32 = 0
+  kernel: u32 = nowhere
+  elements: u32 = 0
+  first_word: u32 = 0
+  words: u32 = 0
 }
 
 export enum Blend: u8 { none = 0 over = 1 add = 2 }

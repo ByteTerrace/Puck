@@ -3845,14 +3845,8 @@ positional fn nested_strides(
   return none
 }
 
-// `rows[i]`: the [part] of an element of the table with the number [table] - 1.
-positional fn element_of(
-  c: &Checking.Checking,
-  table: u32,
-  node: u32,
-  part: Records.Member,
-  when: Snapshots.Moment,
-) -> Checking.Found {
+// Indices into tables, compute output and snapshots all need the same proof.
+positional fn subscript(c: &Checking.Checking, node: u32, count: u32) -> Checking.Found {
   let outer = c.cuts
   c.cuts = false
   var nth = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32, exact = true))
@@ -3861,12 +3855,33 @@ positional fn element_of(
   if nth.gives == .whole and nth.range.low >= 0 { nth = Numbers.settled(&c, nth, .u32, node) }
   if not nth.kind.is_integer() { return never(&c, .whole_number_as_an_index, node) }
   c.asked = true
-  let ends = Bounds.between(0, i256(Tables.count(&c, table)) - 1)
+  let ends = Bounds.between(0, i256(count) - 1)
   if not c.range(nth).within(ends) and not c.fails {
     let _ = c.unproved(.index_within_its_view, nth, node)
     if not c.goes_on() { return Checking.Found() }
   }
   if Operators.width(nth.kind) > 64 { nth = Operators.turn(&c, nth, .u64) }
+  return nth
+}
+
+positional fn shader_index(c: &Checking.Checking, node: u32, count: u32) -> Checking.Found {
+  let nth = subscript(&c, node, count)
+  if not c.goes_on() { return Checking.Found() }
+  return Elses.within(&c, nth, Bounds.between(0, i256(count) - 1))
+}
+
+// `rows[i]`: the [part] of an element of the table with the number [table] - 1.
+positional fn element_of(
+  c: &Checking.Checking,
+  table: u32,
+  node: u32,
+  part: Records.Member,
+  when: Snapshots.Moment,
+) -> Checking.Found {
+  let count = Tables.count(&c, table)
+  var nth = subscript(&c, node, count)
+  if not c.goes_on() { return nth }
+  let ends = Bounds.between(0, i256(count) - 1)
   let is_named = nth.gives != .value or nth.ease == .always
   // Each column is read with the same number.
   if nth.gives == .value and (nth.ease != .always or not c.range(nth).within(ends)) {
@@ -3885,6 +3900,16 @@ positional fn element_of(
 
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.kind(c.first(node)) == .Name and Shading.stage(&c) != .none {
+    let what = c.meant(c.first(node))
+    if what.means == .computed {
+      let from = c.graphics.get(what.at) else { return never(&c, .compute_order, node) }
+      let own = c.functions.get(c.function) else { return never(&c, .compute_order, node) }
+      if what.at >= own.of_pass or from.elements == 0 { return never(&c, .compute_order, node) }
+      let nth = shader_index(&c, c.part(node, 1), from.elements)
+      return if c.goes_on() then Shading.computed(&c, what.at, nth, node) else Checking.Found()
+    }
+  }
   let table = table(&c, c.part(node, 0))
   if table != 0 { return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), .direct) }
   let all = seen(&c, c.part(node, 0))
