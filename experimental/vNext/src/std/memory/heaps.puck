@@ -37,17 +37,24 @@ import Memory
 import Pages
 import Views
 
-/// The largest block in bytes that shares a page with others (1 MiB). Each larger one gets its own reservation.
-export const largest: u64 = 1 << 20
+/// The largest block in bytes that shares a page with others (1 MiB, a quarter of a segment). Each larger one gets its
+/// own reservation.
+export const largest: u64 = segment / 4
 
-/// The heap keeps up to 4 MiB committed in free pages. It can also keep one empty page per small class.
+/// The heap keeps up to 4 MiB committed in free pages, which is a choice. It can also keep one empty page per small
+/// class.
 export const kept: u64 = 1 << 22
 
 // Block sizes and addresses are multiples of [Memory.aligned].
 const aligned: u64 = Memory.aligned
 
-// Up to this many bytes there is a size class for each multiple of [aligned], and a plain loop clears a block.
-const short: u64 = 128
+// How many size classes lie between one power of two and the next.
+const per_doubling: u32 = 4
+const per_doubling_log2: u32 = tzcnt(per_doubling)
+
+// Up to this many bytes there is a size class for each multiple of [aligned], and a plain loop clears a block. Above it
+// the classes lie further apart.
+const short: u64 = 2 * per_doubling * aligned
 
 // Segment size and alignment (4 MiB).
 const segment: u64 = 1 << 22
@@ -55,22 +62,39 @@ const segment: u64 = 1 << 22
 // Since [Pages.reserve] aligns to [Pages.step], at most [segment] - [Pages.step] bytes precede the aligned segment.
 const segment_range: u64 = 2 * segment - Pages.step
 
-// Segment metadata layout: [Segment] at 0, [slots] (64) [Page] headers at [pages_at], blocks from [area] (64 KiB).
+// Two cores that write to one cache line wait for each other, so what they write lies on lines of its own.
+const cache_line: u64 = 64
+
+// Segment metadata layout: [Segment] at 0, [slots] (64) [Page] headers at [pages_at], blocks from [area] (64 KiB). A
+// [Page] fills two cache lines, and [Segment] takes as much room as one [Page].
 const area: u64 = Pages.step
-const pages_at: u64 = 128
-const page_bytes: u64 = 128
+const page_bytes: u64 = 2 * cache_line
+const pages_at: u64 = page_bytes
 const slots: u64 = segment / area
 const header: u64 = (pages_at + slots * page_bytes + (Pages.page - 1)) / Pages.page * Pages.page
 
-// Pages commit in [commit_step] (64 KiB) chunks and carve [ahead] bytes (at least 1 block) onto [Page.free].
+// Pages commit in [commit_step] (64 KiB) chunks and carve [ahead] bytes (at least 1 block) onto [Page.free]. Both are
+// choices.
 const commit_step: u64 = Pages.step
-const ahead: u64 = 4096
+const ahead: u64 = Pages.page
 
 // Three page sizes by block class: 64 KiB (<= 8 KiB, 32 classes), 512 KiB (<= 64 KiB, 12 classes), 4 MiB (16 classes).
-const classes: u32 = 60
-const small_classes: u32 = 32
-const middle_classes: u32 = 44
+// Each is [growth] times the one before. A page of the first two is [fewest] times as long as its largest block, and one
+// of the third four times.
 const kinds: u32 = 3
+const growth: u64 = 8
+const fewest: u64 = 8
+const small: u64 = area / fewest
+const middle: u64 = growth * area / fewest
+const small_classes: u32 = classes_up_to(size = small)
+const middle_classes: u32 = classes_up_to(size = middle)
+const classes: u32 = classes_up_to(size = largest)
+
+// Returns how many classes the blocks of up to [size] bytes have, a power of two. The first [per_doubling] classes are
+// the multiples of [aligned], and each doubling after them adds as many.
+fn classes_up_to(size: u64 in per_doubling * aligned..) -> u32 {
+  return per_doubling * (tzcnt(size / (per_doubling * aligned)) + 1)
+}
 
 // No aligned block address can equal this marker in [Page.shared].
 const sleeping: u64 = 1
@@ -94,7 +118,7 @@ struct Page {
   told: ptr          // Next link on the owning heap's [Heap.woken] stack.
   ready: u64         // Committed bytes starting from [base].
   soiled: u64        // High-water mark of bytes from [base] that may be non-zero from prior use.
-  rest: [u64; 4]
+  rest: [u64; 4]     // Fills the second cache line.
 }
 
 // Header at the 4 MiB segment boundary; [link] and [unlink] rely on [next] and [prev] coming first.
@@ -139,7 +163,7 @@ export struct Heap {
   /// This sentinel has no free blocks, so [take] needs no separate check for an empty ring.
   nothing: [u64; page_bytes / size(u64)]
   /// Cache-line padding separating owner-hot and atomic fields.
-  before: [u64; 8]
+  before: [u64; cache_line / size(u64)]
   /// This counts all bytes committed to the heap, including metadata and unused space.
   held: u64
   /// Lock-free stack of woken sleeping pages (linked via [Page.told]).
@@ -147,7 +171,7 @@ export struct Heap {
   /// Cross-thread freed large blocks awaiting release via [Large.told]; only headers remain committed.
   returned: u64
   /// Padding separates the shared fields from the next heap.
-  after: [u64; 8]
+  after: [u64; cache_line / size(u64)]
 }
 
 /// Opens [of] as an empty heap without reserving any memory. Keep [by] at a fixed address until [close].
@@ -176,16 +200,17 @@ fn empty(of: &Heap) {
 // Returns the size class for [last] + 1 bytes: 16, 32, 48, 64, then four classes per doubling up to [largest].
 fn class_of(last: u64 in 0..largest) -> u32 in 0..classes {
   let units = u32(last / aligned)
-  if units < 4 { return units }
-  let top = clamp(31 - lzcnt(units), 2, 15)
-  return (top - 1) * 4 + ((units >> (top - 2)) & 3)
+  if units < per_doubling { return units }
+  // The place of the highest bit names the power of two, and the next two bits the class above it.
+  let top = clamp(bits(u32) - 1 - lzcnt(units), per_doubling_log2, tzcnt(largest / aligned) - 1)
+  return (top - (per_doubling_log2 - 1)) * per_doubling + ((units >> (top - per_doubling_log2)) & (per_doubling - 1))
 }
 
 property(last: u64 in 0..short) { class_of(last = last) == last / aligned }
 
-fn size_of(class: u32 in 0..classes) -> u32 in 16..=largest {
-  if class < 4 { return (class + 1) * 16 }
-  return (5 + class % 4) << (class / 4 + 3)
+fn size_of(class: u32 in 0..classes) -> u32 in aligned..=largest {
+  if class < per_doubling { return (class + 1) * u32(aligned) }
+  return (per_doubling + 1 + class % per_doubling) << (class / per_doubling + (tzcnt(aligned) - 1))
 }
 
 property(last: u64 in 0..largest) {
@@ -201,7 +226,7 @@ example {
   slots == bits(u64)
   size(Page) == page_bytes and size(Segment) <= pages_at and header <= area
   class_of(last = 47) == 2 and size_of(class = 2) == 48
-  size_of(class = small_classes - 1) == 8192 and size_of(class = middle_classes - 1) == 65536
+  size_of(class = small_classes - 1) == small and size_of(class = middle_classes - 1) == middle
   class_of(last = largest - 1) == classes - 1 and size_of(class = classes - 1) == largest
 }
 
@@ -210,10 +235,12 @@ fn kind_of(class: u32 in 0..classes) -> u32 in 0..kinds {
 }
 
 // Log2 of the page size for [kind]: 64 KiB, 512 KiB or 4 MiB.
-fn shift_of(kind: u32 in 0..kinds) -> u32 in 16..=22 { return 16 + 3 * kind }
+fn shift_of(kind: u32 in 0..kinds) -> u32 in tzcnt(area)..=tzcnt(segment) { return tzcnt(area) + tzcnt(growth) * kind }
 
 // Bitmask of usable page slots for [kind]; bit 0 is excluded for 64 KiB pages because the segment header occupies it.
-fn pages_of(kind: u32 in 0..kinds) -> u64 { return if kind == 0 then ~1u64 else if kind == 1 then 255 else 1 }
+fn pages_of(kind: u32 in 0..kinds) -> u64 {
+  return if kind == 0 then ~1u64 else if kind == 1 then (1 << (slots / growth)) - 1 else 1
+}
 
 fn segment_of(at: ptr) -> ptr { return ptr(u64(at) & ~(segment - 1)) }
 

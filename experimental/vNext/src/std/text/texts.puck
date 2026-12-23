@@ -4,6 +4,9 @@
 module Texts
 import Views
 
+/// The most decimal digits of a `u64`, as 18,446,744,073,709,551,615 has.
+export const most_digits: u32 = 20
+
 // ---- Reading
 
 /// Read cursor holding remaining unread bytes.
