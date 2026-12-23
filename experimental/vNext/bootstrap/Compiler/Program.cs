@@ -63,8 +63,10 @@ public static class Program {
         puckc both [--upper] [<Module>|"<reason>"|other|kept|same|<path>]...
                                                   Run the checker written in Puck beside the one in C# over the compiler's source, or over the
                                                   modules under the paths (worlds, src/node). `other` lists the functions with other code but
-                                                  those that spec/kept.txt names, and `kept` lists these. --upper runs
-                                                  its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
+                                                  those that spec/kept.txt names, and `kept` lists these. Other files, such as cases/refused, are
+                                                  programs of their own: it says what the checker in Puck does with those that C# refuses, and
+                                                  fails if it takes one. `misses`, `stops`, `refuses` and `beside` list the programs of each sort.
+                                                  --upper runs its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
         puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
                                                   and name those that end in another state than spec/states.txt says. --keep writes it.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,

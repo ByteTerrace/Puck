@@ -55,6 +55,9 @@ static class Both {
         return all;
     }
 
+    /// <summary>The files under <paramref name="paths"/> that no program of the checkout has. Each is a program of its own, such as a case.</summary>
+    static string[] Alone(string home, string[] paths) => paths.Length == 0 ? [] : [.. Files.Given(paths).Except(Programs.All(home).SelectMany(Files.Given))];
+
     /// <summary>The functions that somebody looked at and that stay other than in C#, since what Puck makes of them is right and as good or better.</summary>
     static HashSet<string> Kept(string home) => [.. File.ReadLines(Path.Combine(home, "spec", "kept.txt")).Select(l => l.Split('#')[0].Trim()).Where(l => l.Length > 0)];
 
@@ -86,11 +89,18 @@ static class Both {
         return true;
     }
 
-    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ but those of <c>spec/kept.txt</c>, `kept` for these, `same` for those that do not differ, or `whole` for the modules of which all is the same. Nothing asks for the sums. Files and directories are what to compare instead of the compiler.</param>
+    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ but those of <c>spec/kept.txt</c>, `kept` for these, `same` for those that do not differ, or `whole` for the modules of which all is the same. Nothing asks for the sums. Files and directories are what to compare instead of the compiler. Of files that are programs of their own and that C# refuses, <see cref="Refusals"/> says what Puck does.</param>
+    /// <returns>Whether C# takes the modules to compare, and Puck no program that C# refuses.</returns>
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var paths = Paths(home, asked);
         if (Checked(home, paths, shelf, say) is not { } programs) return false;
         asked = [.. asked.Where(a => char.IsUpper(a[0]) || !Path.Exists(Path.GetFullPath(a, home)))];
+        var safe = true;
+        if (Alone(home, paths) is { Length: > 0 } alone) {
+            (var taken, safe) = Refusals.Say(home, alone, [.. paths.Where(File.Exists).Select(p => Path.GetRelativePath(home, p).Replace('\\', '/'))], asked, say);
+            programs.AddRange(taken.Select(t => new Compared(new(t.All, StringComparer.Ordinal), [.. t.Own])));
+            if (programs.Count == 0) return safe;
+        }
         var kept = Kept(home);
         var rows = new ConcurrentBag<Row>();
         var whole = new ConcurrentBag<string>();
@@ -163,7 +173,7 @@ static class Both {
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
-        return true;
+        return safe;
     }
 
     /// <summary>The first thing that two interfaces say otherwise.</summary>

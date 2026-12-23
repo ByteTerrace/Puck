@@ -1,0 +1,114 @@
+using System.Collections.Concurrent;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// What the checker written in Puck does with programs that the one in C# refuses, for `puckc both` with files that no program of the checkout has, such as those of
+/// <c>cases/refused</c>: each is a program of its own. A checker that takes a wrong program is worse than one that cannot do it yet, so that the command fails then.
+/// </summary>
+/// <remarks>It judges each mistake that C# finds by the item in which it stands. What stopped the checker in Puck at another item says nothing of the mistake.</remarks>
+static class Refusals {
+    /// <summary>From the best to the worst that the checker in Puck can do with a mistake.</summary>
+    enum Does { Refuses, Stops, Misses, Takes }
+    /// <summary>A mistake that C# finds, and what Puck does with it, or null where no checker of a module looks for it, which <paramref name="Why"/> then explains.</summary>
+    sealed record Mistake(string File, int Line, string Said, Does? Does, string Why, int At = 0);
+
+    /// <summary>What stopped the checker in Puck: the place in the source, the words, and whether they say that the module is wrong.</summary>
+    readonly record struct Stop(int At, string Why) {
+        public bool Refuses => Why.StartsWith("not proved", StringComparison.Ordinal);
+    }
+
+    const string Parser = "found by the parser, which both checkers have", Word = "in a comment", Import = "in a module that imports one with mistakes",
+        Around = "between modules, or in the code that is made of one";
+
+    /// <summary>Whether <paramref name="session"/> or what follows it finds the mistakes of a module's code, and which.</summary>
+    sealed class Heard {
+        readonly HashSet<(Source, string, int)> all = [];
+        readonly HashSet<string> silent = new(StringComparer.Ordinal);
+        public void Note(ModuleSymbol module, IReadOnlyList<Diagnostic> said) {
+            foreach (var d in said) all.Add((d.Source, d.Code, d.Span.Start));
+            if (module.Silent is not null) silent.Add(module.Name);
+        }
+        public bool Has(Diagnostic d, string module) => silent.Contains(module) || all.Contains((d.Source, d.Code, d.Span.Start));
+    }
+
+    /// <summary>
+    /// Checks each of <paramref name="files"/> as a program with the standard modules that it needs, and says what Puck does with those that C# refuses. Gives those that C# takes,
+    /// with the names of their own modules, and whether Puck takes none of the others. <paramref name="named"/> are files to tell all of, and <paramref name="asked"/> has reasons
+    /// or `refuses`, `stops`, `misses`, `takes` or `beside`, to list the places of.
+    /// </summary>
+    public static (List<(IReadOnlyDictionary<string, ModuleProduct> All, string[] Own)> Taken, bool Good) Say(string home, IReadOnlyList<string> files, IReadOnlyCollection<string> named, IReadOnlyList<string> asked, Action<string> say) {
+        var programs = files.Select(f => Files.Find([f]).Select(x => Files.Read(home, x)).ToArray()).ToArray();
+        // What they share is checked once.
+        var shared = new Session { Uncoded = true };
+        shared.Check([.. programs.SelectMany(p => p).Where(s => s.Standard).Distinct()]);
+        var taken = new ConcurrentBag<(IReadOnlyDictionary<string, ModuleProduct>, string[])>();
+        var mistakes = new ConcurrentBag<Mistake>();
+        Parallel.For(0, programs.Length, i => {
+            var source = programs[i].First(s => s.Path == Path.GetRelativePath(home, files[i]).Replace('\\', '/'));
+            var heard = new Heard();
+            var session = new Session { Uncoded = true, Rechecks = (module, said, _) => heard.Note(module, said) };
+            session.Follow(shared);
+            var made = session.Check(programs[i]);
+            // Some mistakes only show where code is made.
+            if (made.All.Count == 0 && Cases.Speaks(source)) made = new Session().Check(programs[i]);
+            using var tree = Front.Parse(source, new Diagnostics());
+            if (made.All.Count == 0) taken.Add((made.Modules, [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]));
+            else foreach (var m in Judged(source, made, heard)) mistakes.Add(m);
+        });
+        // A program is as bad as the worst that happens to one of its mistakes, and beside this if there is none that a checker of modules finds.
+        var all = mistakes.GroupBy(m => m.File).Select(g => (File: g.Key, Worst: g.OrderByDescending(m => m.Does ?? (Does)(-1)).ThenBy(m => m.Line).First(), Of: g.OrderBy(m => m.Line).ToArray())).OrderBy(p => p.File, StringComparer.Ordinal).ToArray();
+        bool Wanted(Mistake m) => named.Contains(m.File) || asked.Contains(m.Why) || asked.Contains(m.Does?.ToString().ToLowerInvariant() ?? "beside");
+        foreach (var m in all.SelectMany(p => p.Of).Where(m => m.Does == Does.Takes || Wanted(m)))
+            say($"{(m.Does switch { Does.Takes => "TAKES  ", Does.Misses => "misses ", Does.Stops => "stops  ", Does.Refuses => "refuses", _ => "beside " })} {m.File}:{m.Line}  {m.Said}{(m.Why.Length > 0 ? $"  |  {(m.At > 0 && m.At != m.Line ? $"line {m.At}: " : "")}{m.Why}" : "")}");
+        if (all.Length == 0) return ([.. taken], true);
+        (string File, Mistake Worst, Mistake[] Of)[] With(Does? does) => [.. all.Where(p => p.Worst.Does == does)];
+        string Reasons(Does? does) => string.Concat(With(does).GroupBy(p => p.Worst.Why).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => $"\n{g.Count(),5}  {g.Key}  ({string.Join(", ", g.Take(3).Select(p => Path.GetFileNameWithoutExtension(p.File)))})"));
+        say($"C# refuses {all.Length} of {files.Count} programs. The checker in Puck");
+        say($"  refuses {With(Does.Refuses).Length}, of which {With(Does.Refuses).Count(p => p.Of.Any(m => m.Does == Does.Refuses && m.At != m.Line))} at another line (`puckc both <path> refuses`)");
+        say($"  cannot do {With(Does.Stops).Length} yet:{Reasons(Does.Stops)}");
+        say($"  stops at something else in {With(Does.Misses).Length}, and says nothing of what is wrong:{Reasons(Does.Misses)}");
+        say($"  TAKES {With(Does.Takes).Length}");
+        say($"{With(null).Length} are not for a checker of modules, and nobody asked what Puck does with them. What is wrong in them is{Reasons(null)}");
+        return ([.. taken], With(Does.Takes).Length == 0);
+    }
+
+    static IEnumerable<Mistake> Judged(Source source, Compiled made, Heard heard) {
+        var wrong = new Diagnostics();
+        using var tree = Front.Parse(source, wrong);
+        var items = tree.Root.Nodes;
+        var stops = new Dictionary<int, List<Stop>>();
+        foreach (var d in made.All.SelectMany(d => d.Also.Prepend(d))) {
+            var line = d.Source.Position(d.Span.Start).Line;
+            Mistake Told(Does? does, string why, int at = 0) => new(source.Path, line, $"{d.Code} {d.Problem}", does, why, at);
+            if (wrong.Any) { yield return Told(null, Parser); continue; }
+            var on = items.FindLastIndex(n => n.Span.Start <= d.Span.Start);
+            if (d.Source != source || on < 0) { yield return Told(null, Around); continue; }
+            var item = items[on];
+            if (item.Kind != SyntaxKind.Module) { yield return Told(null, $"in a `{source.Slice(item.Span).Split(' ')[0]}`, which is no module"); continue; }
+            var name = Checker.NameOf(item, 1)!;
+            if (!heard.Has(d, name)) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
+            if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && Checker.NameOf(o, 1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
+            if (!stops.TryGetValue(on, out var all)) stops.Add(on, all = Stops(source, item, name, made));
+            if (all.Count == 0) { yield return Told(Does.Takes, ""); continue; }
+            var part = item.Nodes.FindLastIndex(n => n.Span.Start <= d.Span.Start);
+            // What stands outside of the items, or the whole module, is wrong wherever it stops.
+            var here = part < 0 ? all : [.. all.Where(s => item.Nodes.FindLastIndex(n => n.Span.Start <= s.At) == part)];
+            // A module that is refused is not taken, whichever item it is that shows it.
+            var by = here.Concat(all).Where(s => s.Refuses).Concat(here).Concat(all).First();
+            yield return Told(by.Refuses ? Does.Refuses : here.Count > 0 ? Does.Stops : Does.Misses, by.Why, source.Position(Math.Min(by.At, source.Text.Length)).Line);
+        }
+    }
+
+    /// <summary>All that stops the checker in Puck in the module <paramref name="item"/> with its tests, or nothing if it takes that.</summary>
+    static List<Stop> Stops(Source source, Syntax item, string name, Compiled made) {
+        // Others in the file are none of its business: only blanks stand in their place, so that each byte stays where it is.
+        var text = source.Text.ToCharArray();
+        for (var i = 0; i < text.Length; i++) if ((i < item.Span.Start || i >= item.Span.End) && text[i] is not ('\n' or '\r')) text[i] = ' ';
+        using var tree = Front.Parse(source.WithText(new string(text)), new Diagnostics());
+        var (_, _, why, at, stops) = Front.Checked(tree, [.. made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface)], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
+        List<Stop> all = [.. stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(s => new Stop(tree.At(int.Parse(s[1])), s[2]))];
+        if (all.Count == 0 && why is not null) all.Add(new(tree.At(at), why));
+        return all;
+    }
+}
