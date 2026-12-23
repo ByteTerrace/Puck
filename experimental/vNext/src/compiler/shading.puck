@@ -1,0 +1,99 @@
+/// Expressions of a shader which make their own steps, and the frame shared by its two stages.
+/// See bootstrap/Compiler/Lower/Lowering.cs (Shader, Behind and Shaded) and spec/frame.md.
+module Shading
+import Bounds
+import Checking
+import Lanes
+import Operators
+import Pir
+
+/// The entry stage of the current function, if it has one.
+export positional fn stage(c: &Checking.Checking) -> Pir.Stage {
+  return (c.functions.get(c.function) else Checking.Function(outside = "")).stage
+}
+
+// A shader vector stays one value in PIR.
+positional fn result(c: &Checking.Checking, value: u32) -> Checking.Found {
+  let type = c.plain_of(c.draft.code.type(value))
+  return Lanes.closed(&c, c.value(value, type, c.draft.code.maker(value)))
+}
+
+positional fn pair(c: &Checking.Checking, a: u32, b: u32, label: [u8]) -> Checking.Found {
+  let type = Pir.vector(kind = .float32, lanes = 2)
+  return result(&c, c.draft.put(Pir.Step(op = .vector), [a, b], type, Bounds.any, c.name(label)))
+}
+
+/// The three corners are (-1/2, -1/2), (0, 1/2) and (1/2, -1/2). The subtraction wraps for any i32.
+export positional fn corner(c: &Checking.Checking, index: Checking.Found) -> Checking.Found {
+  let d = &c.draft
+  let i = Operators.held(&c, index).value
+  let real = Pir.single(kind = .float32)
+  let one = d.constant(.i32, 1, c.labels.c)
+  let half = d.constant(.float32, 0x3F000000, c.labels.c)
+  let minus = Pir.Step(op = .subtract, mode = .wrap)
+  let from = d.put(minus, [i, one], Pir.single(kind = .i32), Bounds.full(.i32), c.labels.t)
+  let x = d.put(Pir.Step(op = .convert), [from], real, Bounds.any, c.labels.t)
+  let across = d.put(Pir.Step(op = .multiply), [x, half], real, Bounds.any, c.name("x"))
+  let top = d.put(Pir.Step(op = .equal), [i, one], Pir.single(kind = .bool), Bounds.full(.bool), c.name("top"))
+  let bottom = d.constant(.float32, 0xBF000000, c.labels.c)
+  let up = d.put(Pir.Step(op = .select), [top, half, bottom], real, Bounds.any, c.name("y"))
+  return pair(&c, across, up, "corner")
+}
+
+// The frame holds two snapshot offsets, the tick fraction and the two dimensions, one word each.
+const fields: [[u8]] = ["now", "before", "between", "width", "height"]
+const word_bytes: u32 = 4
+
+positional fn frame(c: &Checking.Checking) -> u32 {
+  let name = c.symbol(c.name("frame"))
+  if c.module.pushes.count > 0 { return name }
+  let first = c.module.members.count
+  for k in 0..length(fields) {
+    let type = Pir.single(kind = if k < 2 then .u32 else .float32)
+    let member = Pir.Member(name = c.symbol(c.name(fields[k])), offset = u32(k) * word_bytes, type = type)
+    c.kept.push(&c.module.members, member)
+  }
+  let span = Pir.Span(at = first, count = u32(length(fields)))
+  c.kept.push(&c.module.pushes, Pir.Push(name = name, size = u32(length(fields)) * word_bytes, members = span))
+  return name
+}
+
+positional fn dimension(c: &Checking.Checking, block: u32, name: [u8]) -> u32 {
+  let label = c.name(name)
+  let row = Pir.Step(op = .push, symbol = block, member = c.symbol(label))
+  return c.draft.put(row, [], Pir.single(kind = .float32), Bounds.any, label)
+}
+
+/// Both stages name the frame even if only one reads the dimensions.
+export positional fn screen(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let own = c.functions.get(c.function) else { c.stop(.on_gpu, node) return Checking.Found() }
+  let drawing = &c.graphics.items[own.of_pass] else { c.stop(.on_gpu, node) return Checking.Found() }
+  let block = frame(&c)
+  drawing.push = block
+  let width = dimension(&c, block, "width")
+  return pair(&c, width, dimension(&c, block, "height"), "size")
+}
+
+positional fn component(c: &Checking.Checking, vector: u32, nth: u32) -> u32 {
+  let row = Pir.Step(op = .extract, number = nth)
+  return c.draft.put(row, [vector], Pir.single(kind = .float32), Bounds.any, c.labels.t)
+}
+
+// Reverse Z. A fragment may move only behind the rasterized point. Keep the divisor at least 1e-20f.
+const smallest_w: u32 = 0x1E3CE508
+
+/// Converts the position returned by the fragment to a depth that still permits early depth testing.
+export positional fn behind(c: &Checking.Checking, place: u32, own: u32) -> u32 {
+  let d = &c.draft
+  let type = Pir.single(kind = .float32)
+  let label = c.name("near")
+  let z = component(&c, place, 2)
+  let w = component(&c, place, 3)
+  let least = d.constant(.float32, smallest_w, c.labels.c)
+  let divisor = d.put(Pir.Step(op = .greatest), [w, least], type, Bounds.any, label)
+  let near = d.put(Pir.Step(op = .divide), [z, divisor], type, Bounds.any, label)
+  let limit = component(&c, own, 2)
+  let far = d.put(Pir.Step(op = .least), [near, limit], type, Bounds.any, label)
+  let zero = d.constant(.float32, 0, c.labels.c)
+  return d.put(Pir.Step(op = .greatest), [far, zero], type, Bounds.any, label)
+}

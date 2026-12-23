@@ -67,6 +67,7 @@ import Locals
 import Pages
 import Opens
 import Passes
+import Shading
 import Pir
 import Places
 import Reasons
@@ -223,6 +224,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     if c.goes_on() { Escapes.all(&c) }
     if c.stops.count == 0 and c.goes_on() { effects(&c, functions) }
   }
+  Passes.frames(&c, functions)
   enter_all(&c)
   Handed.place(&c)
   return ""
@@ -761,12 +763,20 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
   if own.stage == .fragment { Passes.discard_if_set(&c) }
-  let params = Checking.args_of(&c, 0, end)
+  let depth = own.stage == .fragment and gives.count == 2
+  var coord = nowhere
+  if depth {
+    coord = d.value(Pir.vector(kind = .float32, lanes = 4), Bounds.any, c.name("own"))
+    c.kept.push(&c.args, coord)
+  }
+  let after = if depth then c.args.count else end
+  let params = Checking.args_of(&c, 0, after)
   let results = Locals.values_of(&c, c.result)
   for nth in 0..gives.count {
-    c.kept.push(&c.args, (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value)
+    let value = (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value
+    c.kept.push(&c.args, if nth == 1 and depth then Shading.behind(&c, value, coord) else value)
   }
-  d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
+  d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, after, c.args.count))
   d.code.set_params(0, params)
   Escapes.note(&c)
   Wides.split(&c)

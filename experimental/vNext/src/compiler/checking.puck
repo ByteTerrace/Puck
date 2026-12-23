@@ -314,6 +314,7 @@ export struct Graphics {
   clear: u32 = 0
   depth: bool = false
   blend: Blend = .none
+  push: u32 = 0
 }
 
 export enum Blend: u8 { none = 0 over = 1 add = 2 }

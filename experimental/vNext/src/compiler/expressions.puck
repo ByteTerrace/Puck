@@ -36,6 +36,7 @@ import Opens
 import Pir
 import Places
 import Reals
+import Shading
 import Raws
 import Records
 import Operators
@@ -240,6 +241,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .later { return never(&c, what.why, node) }
   if what.means == .field or what.means == .input { return never(&c, .field_or_input_in_tick, node) }
   let text = c.word(node, 0)
+  if text == "screen_size" { return Shading.screen(&c, node) }
   if text == "true" or text == "false" { return c.number(.bool, if text == "true" then 1 else 0, after) }
   if text == "null" {
     c.reaches()
@@ -1744,6 +1746,14 @@ positional fn native(
   want: Checking.Want,
 ) -> Checking.Found {
   match of.does {
+    corner {
+      if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
+      let index = fitted(&c, first, Records.said(&c, c.plain(.i32)))
+      return if c.goes_on() then Shading.corner(&c, index) else Checking.Found()
+    }
+    snapshot {
+      return never(&c, if Shading.stage(&c) == .none then .in_a_stage else .snapshot_layout, node)
+    }
     convert { return conversion(&c, first, of.kind, .proved, node) }
     wrap { return lost(wrapped(&c, first, .none, true, node)) }
     sat { return saturated(&c, first, want, node) }

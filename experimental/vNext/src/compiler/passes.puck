@@ -162,14 +162,24 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
     given = before.gives.type
     if keyword(&c, node, 1) != "color0" { c.stop(.stage_binding, node) }
     let second = keyword(&c, node, 2)
-    if second != "" {
-      if second != "position" or not drawing.depth { c.stop(.stage_binding, node) }
-      c.stop(.depth_output, node)
-    }
     own.gives = four
+    if second != "" {
+      if second != "position" or not drawing.depth { c.stop(.stage_binding, node) return }
+      let types = &c.types[0] else { return }
+      let colour = Types.Part(name = c.run("color0"), type = four.type)
+      let place = Types.Part(name = c.run("position"), type = four.type)
+      own.gives = Checking.Said(type = c.entered(Types.Type(
+        form = .record,
+        marks = .positional,
+        name = c.run("a fragment's values"),
+        home = c.run(""),
+        parts = types.enter_parts([colour, place]),
+      )))
+    }
   }
   own.params.at = c.params.count
   let params = c.child(node, .Parameters)
+  if params == nowhere { return }
   var p = c.first(params)
   while p != nowhere and c.goes_on() bound nowhere {
     let name = c.word(p, 0)
@@ -202,16 +212,36 @@ export positional fn discard_if_set(c: &Checking.Checking) {
 export positional fn bind(c: &Checking.Checking, which: Pir.Stage, node: u32, row: &Pir.Function) {
   row.stage = which
   let params = c.child(node, .Parameters)
-  var p = c.first(params)
+  var p = if params == nowhere then nowhere else c.first(params)
   for nth in 0..row.params.count {
     let param = &c.module.params.items[wrap(row.params.at + nth)] else { c.no_room() return }
     param.binding = if which == .fragment then location(&c, nth)
         else Pir.Binding(name = c.symbol(c.name(word(&c, c.first(p)))))
     p = c.after(params, p)
   }
+  if which == .fragment and row.gives.count == 2 {
+    let coord = Pir.Binding(name = c.symbol(c.name("frag_coord")))
+    c.kept.push(&c.module.params, Pir.Param(binding = coord))
+    wrap(row.params.count += 1)
+  }
   for nth in 0..row.gives.count {
     let out = &c.module.outcomes.items[wrap(row.gives.at + nth)] else { c.no_room() return }
+    if which == .fragment and nth == 1 {
+      out.type = Pir.single(kind = .float32)
+      out.binding = Pir.Binding(name = c.symbol(c.name("frag_depth")))
+      continue
+    }
     out.binding = if which == .fragment then location(&c, nth)
         else if nth == 0 then Pir.Binding(name = c.symbol(c.name("position"))) else location(&c, sat(nth - 1))
+  }
+}
+
+/// Only after checking both bodies do we know if the pass needs the frame.
+export positional fn frames(c: &Checking.Checking, count: u32) {
+  if c.module.pushes.count == 0 { return }
+  for k in 0..count {
+    let own = c.functions.get(k) else { break }
+    let drawing = c.graphics.get(own.of_pass) else { continue }
+    if let row = &c.module.functions.items[k] { row.push = drawing.push }
   }
 }
