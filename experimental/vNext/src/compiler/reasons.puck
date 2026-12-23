@@ -232,6 +232,7 @@ export enum Reason: u16 {
   snapshot_type = 369
   shader_table = 370
   vector_table = 371
+  snapshot_member = 372
   signed_number = 153
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
@@ -579,6 +580,7 @@ const rows: [Row] = [
   (.snapshot_type, "the type or place of a shader read", false),
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
   (.vector_table, "a vector table outside a shader or without constant lanes", false),
+  (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
   (.signed_number, "not proved: a signed number", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),

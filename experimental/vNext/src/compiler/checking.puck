@@ -46,6 +46,7 @@ export enum Means: u8 {
   field = 13     /// A field of that state: the member with this number.
   input = 14     /// [Checking.inputs]. Only `tick` and `begin` name one.
   family = 15    /// Structs with a number of lanes ([Families]).
+  sampled = 16   /// A record in a shader. Its members are read where they are used.
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -67,6 +68,17 @@ export enum Gives: u8 {
   value = 4      /// A value of the code.
   parts = 5      /// Several numbers, which stand at [Found.parts].
   place = 6      /// What lies in memory [Found.offset] bytes behind the address [Found.value]. `Places` reads it.
+  sampled = 7    /// [Found.value] names a row of [Checking.samples].
+}
+
+/// A record read through a shader table or a constant. Its index is evaluated once, before any member is read.
+export struct Sample {
+  type: u32
+  table: u32 = 0
+  index: u32 = nowhere
+  start: u32 = 0
+  offset: u32 = 0
+  latest: bool = false
 }
 
 /// Whether what an expression runs can run where nobody asks for it.
@@ -555,6 +567,7 @@ export struct Checking {
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
+  samples: Lists.List(Sample)
   functions: Lists.List(Function)
   graphics: Lists.List(Graphics)
   severals: Lists.List(Several)
@@ -944,7 +957,8 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
 /// What [name] stands for before a `(`, where no variable, constant or field can stand.
 export positional fn called(c: &Checking, name: u32) -> Meaning {
   var what = c.meaning(name)
-  while what.means == .local or what.means == .constant or what.means == .field or what.means == .input bound nowhere {
+  while what.means == .local or what.means == .sampled
+      or what.means == .constant or what.means == .field or what.means == .input bound nowhere {
     what = c.meanings.get(what.was) else Meaning()
   }
   return what
