@@ -1,12 +1,17 @@
 /// Checks who signed a message, by ECDSA on the curve P-384, and never on secret data, since its time depends on it.
 ///
-/// This is FIPS 186-5 with SHA-384. A key has the uncompressed form of SEC1 (0x04 ‖ x ‖ y), and a signature is r ‖ s.
-/// Each of these four integers has its most significant byte first.
+/// This is FIPS 186-5 with SHA-384. A key has the uncompressed form of SEC1 (the byte 4, then x ‖ y), and a signature
+/// is r ‖ s. Each of these four integers has its most significant byte first.
 module P384
 import Sha384
 
 const bits_of_number: u32 = 384
-const number_bytes: u64 = bits_of_number / 8
+const number_bytes: u64 = bits_of_number / bits(u8)
+const limbs: u32 = bits_of_number / bits(u64)  // Words of 64 bits in a number.
+const last = limbs - 1
+
+// The byte with which SEC1 (2.3.3) begins a key that has both coordinates.
+const uncompressed: u8 = 4
 
 /// Bytes of a public key.
 export const key_bytes: u64 = 1 + 2 * number_bytes
@@ -45,51 +50,66 @@ const low_half = greatest(u32)
 
 // p = 2^384 - 2^128 - 2^96 + 2^32 - 1
 const p_words: [u64] = [low_half, all - low_half, all - 1, all, all, all]
-const n_words: [u64; 6] = [for i in 0..6 { order[5 - i] }]
+const n_words: [u64; limbs] = [for i in 0..limbs { order[last - i] }]
 const unit: [u64] = [1, 0, 0, 0, 0, 0]
 
-const n_half: [u64; 6] = [for i in 0..6 { (n_words[i] >> 1) | (if i < 5 then n_words[min(i + 1, 5)] << 63 else 0) }]
+const n_half: [u64; limbs] = [
+  for i in 0..limbs { (n_words[i] >> 1) | (if i < last then n_words[min(i + 1, last)] << (bits(u64) - 1) else 0) }
+]
 
-// Montgomery multiplication works on x * 2^384 modulo m in place of x. Doubling a number 384 times brings it there, and
+// Montgomery multiplication works on x * 2^384 modulo m in place of x. Doubling a number as often as it has bits brings it there, and
 // doubling 1 as often again gives the factor that brings any other number there by one multiplication.
 
 // Returns word [i] of [number], whose most significant word stands first, times 2^times modulo [m].
-fn doubled(number: [u64; 6], times: u32 in 0..=2 * bits_of_number, m: [u64; 6], i: u32 in 0..6) -> u64 {
-  let now = stack([u64; 6])
-  let twice = stack([u64; 6])
-  for k in 0..6 { now[k] = number[5 - k] }
+fn doubled(number: [u64; limbs], times: u32 in 0..=2 * bits_of_number, m: [u64; limbs], i: u32 in 0..limbs) -> u64 {
+  let now = stack([u64; limbs])
+  let twice = stack([u64; limbs])
+  for k in 0..limbs { now[k] = number[last - k] }
   for _ in 0..times {
     let over = sum(a = now, b = now, out = twice)
     reduce(t = twice, over = over, m = m, out = now)
   }
   return now[i]
 }
-const p_one: [u64; 6] = [for i in 0..6 { doubled(number = one_first, times = bits_of_number, m = p_words, i = i) }]
-const b_m: [u64; 6] = [for i in 0..6 { doubled(number = curve_b, times = bits_of_number, m = p_words, i = i) }]
-const gx_m: [u64; 6] = [for i in 0..6 { doubled(number = base_x, times = bits_of_number, m = p_words, i = i) }]
-const gy_m: [u64; 6] = [for i in 0..6 { doubled(number = base_y, times = bits_of_number, m = p_words, i = i) }]
-const p_r2: [u64; 6] = [for i in 0..6 { doubled(number = one_first, times = 2 * bits_of_number, m = p_words, i = i) }]
-const n_one: [u64; 6] = [for i in 0..6 { doubled(number = one_first, times = bits_of_number, m = n_words, i = i) }]
-const n_r2: [u64; 6] = [for i in 0..6 { doubled(number = one_first, times = 2 * bits_of_number, m = n_words, i = i) }]
+const p_one: [u64; limbs] = [
+  for i in 0..limbs { doubled(number = one_first, times = bits_of_number, m = p_words, i = i) }
+]
+const b_m: [u64; limbs] = [for i in 0..limbs { doubled(number = curve_b, times = bits_of_number, m = p_words, i = i) }]
+const gx_m: [u64; limbs] = [for i in 0..limbs { doubled(number = base_x, times = bits_of_number, m = p_words, i = i) }]
+const gy_m: [u64; limbs] = [for i in 0..limbs { doubled(number = base_y, times = bits_of_number, m = p_words, i = i) }]
+const p_r2: [u64; limbs] = [
+  for i in 0..limbs { doubled(number = one_first, times = 2 * bits_of_number, m = p_words, i = i) }
+]
+const n_one: [u64; limbs] = [
+  for i in 0..limbs { doubled(number = one_first, times = bits_of_number, m = n_words, i = i) }
+]
+const n_r2: [u64; limbs] = [
+  for i in 0..limbs { doubled(number = one_first, times = 2 * bits_of_number, m = n_words, i = i) }
+]
 
-const p_minus2: [u64; 6] = [for i in 0..6 { wrap(p_words[i] - (if i == 0 then 2 else 0)) }]
-const n_minus2: [u64; 6] = [for i in 0..6 { wrap(n_words[i] - (if i == 0 then 2 else 0)) }]
+const p_minus2: [u64; limbs] = [for i in 0..limbs { wrap(p_words[i] - (if i == 0 then 2 else 0)) }]
+const n_minus2: [u64; limbs] = [for i in 0..limbs { wrap(n_words[i] - (if i == 0 then 2 else 0)) }]
 
-// Newton's method doubles correct bits each iteration (6 iterations for 64 bits). Its negative cancels t[0] in mont.
+// Newton's method: 1 is right in the last bit, since [of] is odd, and each turn doubles how many are right. The negative
+// cancels t[0] in [mont].
 fn minus_inverse(of: u64) -> u64 {
   var x: u64 = 1
-  for i in 0..6 { wrap(x *= 2 - of * x) }
+  for _ in 0..tzcnt(bits(u64)) { wrap(x *= 2 - of * x) }
   return wrap(0 - x)
 }
 const p_inverse: u64 = minus_inverse(of = p_words[0])
 const n_inverse: u64 = minus_inverse(of = n_words[0])
 
-fn zero(a: [u64; 6]) -> bool { return a[0] | a[1] | a[2] | a[3] | a[4] | a[5] == 0 }
+fn zero(a: [u64; limbs]) -> bool {
+  var any: u64 = 0
+  for word in a { any = any | word }
+  return any == 0
+}
 
 // Writes a - b to out and returns the borrow.
-fn subtract(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
+fn subtract(a: [u64; limbs], b: [u64; limbs], out: &[u64; limbs]) -> bool {
   var borrow = false
-  for i in 0..6 {
+  for i in 0..limbs {
     let s = sub_borrow(a = a[i], b = b[i], borrow = borrow)
     out[i] = s.difference
     borrow = s.borrow
@@ -98,9 +118,9 @@ fn subtract(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
 }
 
 // Writes a + b to out and returns the carry.
-fn sum(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
+fn sum(a: [u64; limbs], b: [u64; limbs], out: &[u64; limbs]) -> bool {
   var carry = false
-  for i in 0..6 {
+  for i in 0..limbs {
     let s = add_carry(a = a[i], b = b[i], carry = carry)
     out[i] = s.sum
     carry = s.carry
@@ -108,77 +128,80 @@ fn sum(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
   return carry
 }
 
-fn below(a: [u64; 6], b: [u64; 6]) -> bool { return subtract(a = a, b = b, out = stack([u64; 6])) }
+fn below(a: [u64; limbs], b: [u64; limbs]) -> bool { return subtract(a = a, b = b, out = stack([u64; limbs])) }
 
 // Subtracts m once from t (or 2^384 + t if over) when >= m; input is < 2*m.
-fn reduce(t: [u64; 6], over: bool, m: [u64; 6], out: &[u64; 6]) {
-  let less = stack([u64; 6])
+fn reduce(t: [u64; limbs], over: bool, m: [u64; limbs], out: &[u64; limbs]) {
+  let less = stack([u64; limbs])
   let under = subtract(a = t, b = m, out = less)
-  if over or not under { for i in 0..6 { out[i] = less[i] } } else { for i in 0..6 { out[i] = t[i] } }
+  if over or not under { for i in 0..limbs { out[i] = less[i] } } else { for i in 0..limbs { out[i] = t[i] } }
 }
 
 // Computes a * b * 2^-384 mod m (CIOS Montgomery multiplication).
-fn mont(a: [u64; 6], b: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64) {
-  let t = stack([u64; 8])
-  for i in 0..6 {
+fn mont(a: [u64; limbs], b: [u64; limbs], out: &[u64; limbs], m: [u64; limbs], inverse: u64) {
+  // The sum so far, with two words above it for what does not fit.
+  let t = stack([u64; limbs + 2])
+  for i in 0..limbs {
     var carry: u64 = 0
-    for j in 0..6 {
+    for j in 0..limbs {
       let part = mul_wide(a[j], b[i]) + t[j] + carry
       t[j] = wrap(part)
-      carry = part >> 64
+      carry = part >> bits(u64)
     }
-    let top = add_carry(a = t[6], b = carry, carry = false)
-    t[6] = top.sum
-    t[7] = if top.carry then 1 else 0
+    let top = add_carry(a = t[limbs], b = carry, carry = false)
+    t[limbs] = top.sum
+    t[limbs + 1] = if top.carry then 1 else 0
     let q = wrap(t[0] * inverse)
     let first = mul_wide(q, m[0]) + t[0]
-    carry = first >> 64
-    for j in 1..6 {
+    carry = first >> bits(u64)
+    for j in 1..limbs {
       let part = mul_wide(q, m[j]) + t[j] + carry
       t[j - 1] = wrap(part)
-      carry = part >> 64
+      carry = part >> bits(u64)
     }
-    let last = add_carry(a = t[6], b = carry, carry = false)
-    t[5] = last.sum
-    t[6] = wrap(t[7] + (if last.carry then 1 else 0))
+    let rest = add_carry(a = t[limbs], b = carry, carry = false)
+    t[limbs - 1] = rest.sum
+    t[limbs] = wrap(t[limbs + 1] + (if rest.carry then 1 else 0))
   }
-  reduce(t = t[0..6], over = t[6] != 0, m = m, out = out)
+  reduce(t = t[0..limbs], over = t[limbs] != 0, m = m, out = out)
 }
 
 // Arithmetic modulo p: a * b, a + b and a - b. The answer goes into the last one, which may be one of the others.
-positional fn multiply(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
+positional fn multiply(a: [u64; limbs], b: [u64; limbs], out: &[u64; limbs]) {
   mont(a = a, b = b, out = out, m = p_words, inverse = p_inverse)
 }
 
-positional fn add(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
-  let s = stack([u64; 6])
+positional fn add(a: [u64; limbs], b: [u64; limbs], out: &[u64; limbs]) {
+  let s = stack([u64; limbs])
   let over = sum(a = a, b = b, out = s)
   reduce(t = s, over = over, m = p_words, out = out)
 }
 
-positional fn take(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
+positional fn take(a: [u64; limbs], b: [u64; limbs], out: &[u64; limbs]) {
   if subtract(a = a, b = b, out = out) { let _ = sum(a = out, b = p_words, out = out) }
 }
 
 // Computes a^e mod m in Montgomery form (left-to-right square-and-multiply).
-fn power(a: [u64; 6], e: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64, one: [u64; 6]) {
-  let r = stack([u64; 6])
+fn power(a: [u64; limbs], e: [u64; limbs], out: &[u64; limbs], m: [u64; limbs], inverse: u64, one: [u64; limbs]) {
+  let r = stack([u64; limbs])
   r = one
-  for step in 0..384 {
+  for step in 0..bits_of_number {
     mont(a = r, b = r, out = r, m = m, inverse = inverse)
-    if bit(k = e, i = 383 - step) { mont(a = r, b = a, out = r, m = m, inverse = inverse) }
+    if bit(k = e, i = bits_of_number - 1 - step) { mont(a = r, b = a, out = r, m = m, inverse = inverse) }
   }
   out = r
 }
 
-fn bit(k: [u64; 6], i: u32 in 0..384) -> bool { return (k[i / 64] >> (i % 64)) & 1 != 0 }
+fn bit(k: [u64; limbs], i: u32 in 0..bits_of_number) -> bool {
+  return (k[i / bits(u64)] >> (i % bits(u64))) & 1 != 0
+}
 
-fn read(bytes: [u8; number_bytes], out: &[u64; 6]) {
-  for i in 0..6 { out[5 - i] = bswap(load(u64, bytes[i * 8..])) }
+fn read(bytes: [u8; number_bytes], out: &[u64; limbs]) {
+  for i in 0..limbs { out[last - i] = bswap(load(u64, bytes[i * size(u64)..])) }
 }
 
 // Jacobian point (x/z^2, y/z^3) to avoid field inversions; z = 0 is infinity.
-struct Point { x: [u64; 6] y: [u64; 6] z: [u64; 6] }
+struct Point { x: [u64; limbs] y: [u64; limbs] z: [u64; limbs] }
 
 fn place(to: &Point, from: &Point) {
   to.x = from.x
@@ -188,12 +211,12 @@ fn place(to: &Point, from: &Point) {
 
 // dbl-2001-b (a = -3) and add-2007-bl from Bernstein & Lange's Explicit-Formulas Database. out may alias inputs.
 fn double(p: &Point, out: &Point) {
-  let delta = stack([u64; 6])
-  let gamma = stack([u64; 6])
-  let beta = stack([u64; 6])
-  let alpha = stack([u64; 6])
-  let t1 = stack([u64; 6])
-  let t2 = stack([u64; 6])
+  let delta = stack([u64; limbs])
+  let gamma = stack([u64; limbs])
+  let beta = stack([u64; limbs])
+  let alpha = stack([u64; limbs])
+  let t1 = stack([u64; limbs])
+  let t2 = stack([u64; limbs])
   let r = stack(Point)
   multiply(p.z, p.z, delta)
   multiply(p.y, p.y, gamma)
@@ -231,15 +254,15 @@ fn join(a: &Point, b: &Point, out: &Point) {
     out.place(&a)
     return
   }
-  let z1z1 = stack([u64; 6])
-  let z2z2 = stack([u64; 6])
-  let u1 = stack([u64; 6])
-  let u2 = stack([u64; 6])
-  let s1 = stack([u64; 6])
-  let s2 = stack([u64; 6])
-  let h = stack([u64; 6])
-  let r = stack([u64; 6])
-  let t = stack([u64; 6])
+  let z1z1 = stack([u64; limbs])
+  let z2z2 = stack([u64; limbs])
+  let u1 = stack([u64; limbs])
+  let u2 = stack([u64; limbs])
+  let s1 = stack([u64; limbs])
+  let s2 = stack([u64; limbs])
+  let h = stack([u64; limbs])
+  let r = stack([u64; limbs])
+  let t = stack([u64; limbs])
   multiply(a.z, a.z, z1z1)
   multiply(b.z, b.z, z2z2)
   multiply(a.x, z2z2, u1)
@@ -258,13 +281,13 @@ fn join(a: &Point, b: &Point, out: &Point) {
     } else {
       out.x = p_one
       out.y = p_one
-      out.z = stack([u64; 6])
+      out.z = stack([u64; limbs])
     }
     return
   }
-  let i = stack([u64; 6])
-  let j = stack([u64; 6])
-  let v = stack([u64; 6])
+  let i = stack([u64; limbs])
+  let j = stack([u64; limbs])
+  let v = stack([u64; limbs])
   let q = stack(Point)
   add(h, h, i)
   multiply(i, i, i)
@@ -291,13 +314,13 @@ fn join(a: &Point, b: &Point, out: &Point) {
 fn point(key: [u8; key_bytes], out: &Point) -> bool {
   read(bytes = key[1..1 + number_bytes], out = out.x)
   read(bytes = key[1 + number_bytes..key_bytes], out = out.y)
-  if key[0] != 4 or not below(a = out.x, b = p_words) or not below(a = out.y, b = p_words) { return false }
+  if key[0] != uncompressed or not below(a = out.x, b = p_words) or not below(a = out.y, b = p_words) { return false }
   multiply(out.x, p_r2, out.x)
   multiply(out.y, p_r2, out.y)
   out.z = p_one
-  let left = stack([u64; 6])
-  let right = stack([u64; 6])
-  let t = stack([u64; 6])
+  let left = stack([u64; limbs])
+  let right = stack([u64; limbs])
+  let t = stack([u64; limbs])
   multiply(out.y, out.y, left)
   multiply(out.x, out.x, right)
   multiply(right, out.x, right)
@@ -315,8 +338,8 @@ export fn on_curve(key: [u8; key_bytes]) -> bool { return point(key = key, out =
 /// zero or at least the curve order. Otherwise returns [SignatureForm.high_s] if the second scalar exceeds half the
 /// order, or [SignatureForm.valid].
 export fn signature_form(signature: [u8; signature_bytes]) -> SignatureForm {
-  let r = stack([u64; 6])
-  let s = stack([u64; 6])
+  let r = stack([u64; limbs])
+  let s = stack([u64; limbs])
   read(bytes = signature[0..number_bytes], out = r)
   read(bytes = signature[number_bytes..signature_bytes], out = s)
   if zero(a = r) or zero(a = s) or not below(a = r, b = n_words) or not below(a = s, b = n_words) {
@@ -331,17 +354,17 @@ export fn verify(message: [u8], signature: [u8; signature_bytes], key: [u8; key_
   if signature_form(signature = signature) != .valid or not point(key = key, out = &q) { return false }
   let digest = stack([u8; Sha384.digest_bytes])
   Sha384.hash(data = message, out = digest)
-  let e = stack([u64; 6])
-  let r = stack([u64; 6])
-  let s = stack([u64; 6])
+  let e = stack([u64; limbs])
+  let r = stack([u64; limbs])
+  let s = stack([u64; limbs])
   read(bytes = digest, out = e)
   reduce(t = e, over = false, m = n_words, out = e)
   read(bytes = signature[0..number_bytes], out = r)
   read(bytes = signature[number_bytes..signature_bytes], out = s)
   // u1 = e / s and u2 = r / s mod n via Fermat's little theorem (s^(n - 2)).
-  let w = stack([u64; 6])
-  let u1 = stack([u64; 6])
-  let u2 = stack([u64; 6])
+  let w = stack([u64; limbs])
+  let u1 = stack([u64; limbs])
+  let u2 = stack([u64; limbs])
   mont(a = s, b = n_r2, out = w, m = n_words, inverse = n_inverse)
   power(a = w, e = n_minus2, out = w, m = n_words, inverse = n_inverse, one = n_one)
   mont(a = e, b = w, out = u1, m = n_words, inverse = n_inverse)
@@ -354,10 +377,10 @@ export fn verify(message: [u8], signature: [u8; signature_bytes], key: [u8; key_
   g.y = gy_m
   g.z = p_one
   g.join(b = &q, out = &both)
-  for step in 0..384 {
+  for step in 0..bits_of_number {
     at.double(&at)
-    let first = bit(k = u1, i = 383 - step)
-    let second = bit(k = u2, i = 383 - step)
+    let first = bit(k = u1, i = bits_of_number - 1 - step)
+    let second = bit(k = u2, i = bits_of_number - 1 - step)
     if first and second {
       at.join(b = &both, out = &at)
     } else if first {
@@ -368,7 +391,7 @@ export fn verify(message: [u8], signature: [u8; signature_bytes], key: [u8; key_
   }
   if zero(a = at.z) { return false }
   // Convert Jacobian x to affine, leave Montgomery form, reduce mod n, and compare with r.
-  let x = stack([u64; 6])
+  let x = stack([u64; limbs])
   power(a = at.z, e = p_minus2, out = x, m = p_words, inverse = p_inverse, one = p_one)
   multiply(x, x, x)
   multiply(at.x, x, x)
