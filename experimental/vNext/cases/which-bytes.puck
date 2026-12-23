@@ -75,8 +75,54 @@ fn first_special_back(of: [u8], at: u32) -> u64 {
   return found
 }
 
+fn is_word(c: u8) -> bool { return (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' }
+
+// The bytes of 32 that lie in one of two ranges or are one more.
+fn words(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 {
+    let c = of[i]
+    if (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' { bits = bits | (u32(1) << i) }
+  }
+  return bits
+}
+
+fn words_back(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if is_word(c = of[31 - i]) { bits = bits | (u32(1) << (31 - i)) } }
+  return bits
+}
+
+// The bytes of 32 that are not written in plain text.
+fn strange(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[i] < 0x20 or of[i] > 0x7E { bits = bits | (u32(1) << i) } }
+  return bits
+}
+
+fn strange_back(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[31 - i] < 0x20 or of[31 - i] > 0x7E { bits = bits | (u32(1) << (31 - i)) } }
+  return bits
+}
+
+// The first byte that belongs to a word, or the length of [of].
+fn first_word(of: [u8]) -> u64 {
+  for i in 0..length(of) {
+    let c = of[i]
+    if (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' { return i }
+  }
+  return length(of)
+}
+
+fn first_word_back(of: [u8]) -> u64 {
+  var found = length(of)
+  for i in 0..length(of) { if is_word(c = of[length(of) - 1 - i]) { found = length(of) - 1 - i } }
+  return found
+}
+
 // Bytes that matter: the ends of each range that is asked about, and the least and the greatest.
-const near: [u8; 16] = [0, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x2F, 0x30, 0x39, 0x3A, 0x5B, 0x5C, 0x5D, 0x7F, 0x80, 0xFF]
+const near: [u8; 16] = [0, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x2F, 0x30, 0x39, 0x3A, 0x5B, 0x5C, 0x5D, 0x7E, 0x7F, 0xFF]
 
 // Fills [to] with such bytes, or as [drawn] has them.
 fn draw(to: &[u8], drawn: [u8], plain: bool) {
@@ -92,6 +138,8 @@ property(drawn: [u8], plain: bool, at: u32 in 0..=64) {
   let some = text[at..at + 32]
   let that = text[at + 17]
   same(of = some, that = that) == same_back(of = some, that = that)
+  words(of = some) == words_back(of = some)
+  strange(of = some) == strange_back(of = some)
   special(of = text[at..at + 64]) == special_back(of = text[at..at + 64])
   digits(of = text[at..at + 40], before = 1u64 << (at % 64)) == digits_back(
         of = text[at..at + 40],
@@ -104,6 +152,7 @@ property(drawn: [u8], plain: bool, at: u32 in 0..=63, count: u32 in 0..=65, than
   draw(to = text, drawn = drawn, plain = plain)
   let some = text[at..at + count]
   above(of = some, than = than) == above_back(of = some, than = than)
+  first_word(of = some) == first_word_back(of = some)
   first_special(of = some, at = min(at, count)) == first_special_back(of = some, at = min(at, count))
 }
 

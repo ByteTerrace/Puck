@@ -96,6 +96,24 @@ property(drawn: [i64], plain: bool, from: u32 in 0..=80, to: u32 in 0..=80, coun
   one == two
 }
 
+// Numbers between two others become [n], and those a bit outside them 1.
+fn between(to: &[T], a: [T], n: T) where T in i8, i16, i32, i64 {
+  if length(a) != length(to) { return }
+  for i in 0..length(to) {
+    let one = a[i]
+    to[i] = if one >= -2 and one <= 99 then n else if one < -127 or one > 126 then 1 else one
+  }
+}
+
+fn between_back(to: &[T], a: [T], n: T) where T in i8, i16, i32, i64 {
+  if length(a) != length(to) { return }
+  for i in 0..length(to) {
+    let k = length(to) - 1 - i
+    let one = a[k]
+    to[k] = if one >= -2 and one <= 99 then n else if one < -127 or one > 126 then 1 else one
+  }
+}
+
 // Whether each of the loops leaves what the one that begins at the end leaves, on [count] numbers from [at] on.
 fn agree(
   drawn: [i64],
@@ -121,6 +139,9 @@ fn agree(
   mixed(to = one[at..at + count], a = a[at..at + count], b = b[1..1 + count], n = n)
   mixed_back(to = two[at..at + count], a = a[at..at + count], b = b[1..1 + count], n = n)
   if one != two or total(row = a[at..at + count]) != total_back(row = a[at..at + count]) { return false }
+  between(to = one[at..at + count], a = b[at..at + count], n = n)
+  between_back(to = two[at..at + count], a = b[at..at + count], n = n)
+  if one != two { return false }
   let first = mark(row = one[at..at + count], n = one[at + count / 2], by = n)
   return first == mark_back(row = two[at..at + count], n = two[at + count / 2], by = n) and one == two
 }
