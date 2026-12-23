@@ -350,7 +350,12 @@ export struct Constant {
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
   is_begun: bool = false
+  circle: Circle = .none
 }
+
+/// Whether a function that runs for a constant asks for the same constant. [Workings] meets functions by the words of
+/// the source, of which some name a member, so what was only asked is no fault until the constant fails.
+export enum Circle { none waits asked closed }
 
 /// The numbers at one place in all elements of a table, which are a table of the module.
 export struct Column { name: u32 = 0 kind: Kinds.Kind = .none range: Bounds.Range = Bounds.Range() }

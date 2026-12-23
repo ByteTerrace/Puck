@@ -672,6 +672,14 @@ positional fn work_out(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: 
       if next.at != at { let _ = c.is_done(own.name, true) }
     }
   }
+  if let own = &c.constants.items[at] {
+    if own.circle == .asked and not own.is_worked and c.why != .fault {
+      own.circle = .closed
+      c.retry()
+      constant(&c, at)
+      return
+    }
+  }
   // Who was met before was stopped then.
   if c.goes_on() and not (c.constants.get(at) else Checking.Constant()).is_worked { c.stop(first.why, first.where) }
 }

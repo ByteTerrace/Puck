@@ -1,0 +1,30 @@
+// A `match` that says which element is read or written, or how much is added there.
+module MatchInAPlace
+enum Kind { one two three }
+struct Row { a: u32 in 0..=9 = 0 }
+
+fn add(row: &Row, kind: Kind) {
+  if row.a <= 6 { row.a += match kind { one { 1 } two { 2 } three { 3 } } }
+}
+
+fn pick(kind: Kind, v: [u8], n: u32) -> u8 {
+  if length(v) < 4 { return 0 }
+  return v[match kind { one { 1 } two { 2 } three { min(n, 3) } }]
+}
+
+fn part(kind: Kind, rows: &[Row; 4], n: u32) -> u32 {
+  rows[match kind { one { 0u32 } two { 1 } three { n % 4 } }].a = 7
+  return 1 + rows[match kind { one { 1u32 } two { 0 } three { n % 3 } }].a
+}
+
+example {
+  let row = stack(Row)
+  add(row = &row, kind = .three)
+  add(row = &row, kind = .two)
+  row.a == 5
+  pick(kind = .two, v = "abcd", n = 9) == 'c'
+  pick(kind = .three, v = "abcd", n = 9) == 'd'
+  let rows = stack([Row; 4])
+  part(kind = .one, rows = &rows, n = 3) == 1
+  part(kind = .three, rows = &rows, n = 0) == 8
+}

@@ -22,7 +22,8 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, node: u
     if is.marks & .writes == .none { let _ = TellNames.cannot_borrow_view(&c, node, found.type) }
     return found
   }
-  if found.gives != .place or (is.form != .record and is.form != .array) {
+  if found.gives != .place or (is.form == .plain and not c.is_raw) { return TellTypes.target(&c, node) }
+  if is.form != .record and is.form != .array {
     c.stop(.in_other_places, node)
     return found
   }

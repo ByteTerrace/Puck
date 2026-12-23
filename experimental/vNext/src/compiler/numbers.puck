@@ -104,7 +104,7 @@ export positional fn operate(
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   if left.gives == .nothing or right.gives == .nothing {
-    c.stop(.operand_without_a_value, node)
+    TellTypes.no_number(&c, node, if left.gives == .nothing then left else right)
     return Checking.Found()
   }
   if left.kind.is_float() or right.kind.is_float() {
@@ -473,6 +473,7 @@ export positional fn compared(
   var a = left
   var b = right
   if not c.goes_on() { return Checking.Found() }
+  if a.gives == .nothing or b.gives == .nothing { return TellTypes.no_comparison(&c, node) }
   if a.kind.is_float() or b.kind.is_float() { return Reals.compared(&c, op, a, b, node) }
   if Longs.is_one(&c, a) or Longs.is_one(&c, b) {
     if not a.kind.is_integer() or not b.kind.is_integer() { c.stop(.comparisons_of_other_values, node) }
@@ -674,6 +675,7 @@ export positional fn converted(
     let x = Operators.held(&c, a)
     return Operators.put(&c, what, [x.value, one, zero], x, Checking.Found())
   }
+  if a.gives == .nothing { return TellTypes.no_value(&c, node) }
   if not a.kind.is_integer() or not kind.is_integer() {
     c.stop(.conversions_of_other_values, node)
     return a

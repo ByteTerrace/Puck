@@ -1,0 +1,35 @@
+// `sat` around one operation of vectors, and of each lane apart from the others.
+module SatOfLanes
+
+fn sums(a: u8x4, b: u8x4) -> u8x4 { return sat(a + b) }
+fn less(a: i16x4, b: i16x4) -> i16x4 { return sat(a - b) }
+fn times(a: u16x3, b: u16x3) -> u16x3 { return sat(a * b) }
+fn more(a: u32x4) -> u32x4 { return sat(a + 1) }
+fn turned(a: i32x4) -> i32x4 { return sat(-a) }
+fn far(a: i8x4) -> i8x4 { return sat(abs(a)) }
+fn none_below(a: u32x2) -> u32x2 { return sat(-a) }
+
+example {
+  sums(a = (250, 1, 0, 9), b = (9, 1, 0, 246)) == (255, 2, 0, 255)
+  less(a = (-32768, 32767, 5, 0), b = (1, -1, 6, 0)) == (-32768, 32767, -1, 0)
+  times(a = (300, 255, 0), b = (300, 257, 7)) == (65535, 65535, 0)
+  more(a = (0, 4294967295, 7, 4294967294)) == (1, 4294967295, 8, 4294967295)
+  turned(a = (-2147483648, 2147483647, 0, 5)) == (2147483647, -2147483647, 0, -5)
+  far(a = (-128, 127, -5, 0)) == (127, 127, 5, 0)
+  none_below(a = (0, 9)) == (0, 0)
+}
+
+// The name of a sum that may leave its type has all of it.
+module SatOfNames
+
+fn less(a: u32, b: u32) -> u32 { let r = a - b return sat(r) }
+fn times(a: i64, b: i64) -> i64 { let r = a * b return sat(r) }
+fn more(a: u8, b: u8, c: u8) -> u8 { let r = a + b + c return sat(r) }
+
+example {
+  less(a = 3, b = 9) == 0
+  less(a = 9, b = 3) == 6
+  times(a = -9223372036854775807, b = 9) == -9223372036854775808
+  times(a = -3, b = 9) == -27
+  more(a = 100, b = 100, c = 100) == 255
+}
