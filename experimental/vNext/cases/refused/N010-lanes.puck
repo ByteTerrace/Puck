@@ -1,0 +1,5 @@
+module Main
+// says N010 placeholder "Write several lanes in parentheses"
+fn a(v: fixed64x3) -> fixed64x2 { return v.yx }
+// says N010 placeholder "Vector `fixed64x3` has no lane `w`"
+fn b(v: fixed64x3) -> fixed64 { return v.w }

@@ -2055,7 +2055,10 @@ positional fn over_lanes(
     if c.kind(of) == .Binary and c.own(of) == (if way == .all then "==" else "!=") {
       TellTypes.shorter(&c, node, of, way == .all)
     }
-    return lanes_hold(&c, ungrouped(&c, of), way == .all, Checking.Found())
+    let asked = ungrouped(&c, of)
+    // Of one condition both are what it is.
+    if not is_compared(&c, asked) { return condition(&c, asked) }
+    return lanes_hold(&c, asked, way == .all, Checking.Found())
   }
   if way != .sum { return never(&c, .built_ins, node) }
   // Of the sum only the low bits may count, but what is converted in a lane has to fit there.
@@ -2111,10 +2114,13 @@ positional fn behind_front(c: &Checking.Checking, found: Checking.Found, kept: u
   return own
 }
 
+positional fn is_compared(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Binary and compares(find(c.own(node)))
+}
+
 // Whether the comparison [node] holds in [every] lane, or in one, and with it the condition [start], if it is one.
 positional fn lanes_hold(c: &Checking.Checking, node: u32, every: bool, start: Checking.Found) -> Checking.Found {
-  let op = if c.kind(node) == .Binary then find(c.own(node)) else .nothing
-  if not compares(op) { return never(&c, .conditions_of_another_kind, node) }
+  let op = find(c.own(node))
   let left = c.part(node, 0)
   let right = c.part(node, 1)
   spread(&c, left, right, Checking.Want(exact = true, is_aside = true, several = true))
@@ -6726,7 +6732,7 @@ positional fn optional(
   let of = Optionals.inner(&c, to.type)
   if misses(&c, node) and Records.is_view(&c, of.type) { return TellNames.view_or_none(&c, node) }
   if misses(&c, node) { return kept(&c, node, Payloads.optional_type(&c, of.type, node), true) }
-  if c.kind(node) == .Instead and may_miss(&c, ungrouped(&c, c.part(node, 1))) {
+  if ends_open(&c, node) {
     return instead(&c, node, Checking.Want(type = to.type, several = true))
   }
   let names_one = c.kind(node) == .Invoke and Enums.is_choice(&c, of.type) and Leads.target(&c, node).means == .type
@@ -6769,6 +6775,13 @@ positional fn nested_misses(c: &Checking.Checking, node: u32) -> bool depth Chec
   return first or second
 }
 
+// Whether [node] is `a else b` whose last value may be none too, so that all of it may.
+positional fn ends_open(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Instead { return false }
+  let last = ungrouped(&c, c.part(node, 1))
+  return may_miss(&c, last) or (nested_misses(&c, last) else false)
+}
+
 // The type of the optional value that [node] names if a variable, a member of one or a constant keeps it, or 0.
 positional fn kept_type(c: &Checking.Checking, node: u32) -> u32 {
   let inner = ungrouped(&c, node)
@@ -6795,6 +6808,10 @@ positional fn nested_kept(
   let whole = if open then Optionals.type_of(&c, own.type) else type
   if Optionals.is_none(&c, node) { return missing(&c, whole, open) }
   if c.kind(node) == .Conditional { return kept_choice(&c, node, type, open) }
+  if ends_open(&c, node) {
+    let all = instead(&c, node, Checking.Want(type = Optionals.type_of(&c, own.type), several = true))
+    return if c.goes_on() and not open then Payloads.repacked(&c, all, type) else all
+  }
   let outer = c.cuts
   c.cuts = false
   let found = valued(&c, node, found_at(&c, node, Checking.Want(type = of.type, kind = of.kind, several = true)))

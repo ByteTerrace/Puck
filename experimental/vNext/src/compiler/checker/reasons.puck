@@ -17,7 +17,6 @@ export enum Reason: u16 {
   bit_counts_of_other_types = 12
   bits_of_numbers_of_another_type = 14
   block_of_one_value = 15
-  blocks_that_are_values = 252
   bswap_of_other_values = 17
   built_ins = 18
   call_where_several_things_can_fail = 254
@@ -30,7 +29,6 @@ export enum Reason: u16 {
   comparing_views_without_the_module_views = 238
   comparing_what_views_show = 25
   comparisons_of_optional_values = 26
-  conditions_of_another_kind = 28
   constant_that_ends_well = 253
   constant_with_its_type = 29
   conversions_of_256_bits = 32
@@ -138,7 +136,6 @@ export enum Reason: u16 {
   type_that_foreign_code_knows = 284
   type_whose_size_is_known = 183
   types_of_another_kind = 186
-  value_at_each_end_of_a_block = 248
   value_for_each_member = 191
   value_that_can_be_kept = 195
   values_in_memory = 202
@@ -179,7 +176,6 @@ const rows: [Row] = [
   (.bit_counts_of_other_types, "bit counts of other types", false),
   (.bits_of_numbers_of_another_type, "bits of numbers of another type", false),
   (.block_of_one_value, "not proved: a block of one value", true),
-  (.blocks_that_are_values, "blocks that are values", false),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
@@ -192,7 +188,6 @@ const rows: [Row] = [
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
   (.comparing_what_views_show, "comparing what views show", false),
   (.comparisons_of_optional_values, "comparisons of optional values", false),
-  (.conditions_of_another_kind, "conditions of another kind", false),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
   (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
@@ -304,7 +299,6 @@ const rows: [Row] = [
   (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
   (.type_whose_size_is_known, "not proved: a type whose size is known", true),
   (.types_of_another_kind, "types of another kind", false),
-  (.value_at_each_end_of_a_block, "not proved: a value at each end of a block", true),
   (.value_for_each_member, "not proved: a value for each member", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
   (.values_in_memory, "arrays and other values that stay in memory", false),

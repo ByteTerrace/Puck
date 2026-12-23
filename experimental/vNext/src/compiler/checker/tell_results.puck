@@ -286,6 +286,20 @@ export positional fn result(c: &Checking.Checking, node: u32) {
   b.more(end, end, "\nplaceholder:  return 0 ")
 }
 
+/// Tells `A007` where the block [node] is to give a value, and some way through it ends with none.
+export positional fn no_value(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let end = Telling.span(&c.tree, node).end
+  c.told.book.tell(
+    .A007,
+    sat(end - 1),
+    end,
+    "This block can end without a value\nhelp: End it with a value on every path.\nplaceholder:  0 }",
+    "",
+    "",
+  )
+}
+
 export positional fn condition(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)

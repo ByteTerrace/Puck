@@ -464,7 +464,8 @@ export positional fn fraction(c: &Checking.Checking, node: u32, kind: Kinds.Kind
 }
 
 // Whether [name] ends as that of a vector does: `u32x4`.
-positional fn names_lanes(name: [u8]) -> bool {
+/// Whether [name] is one like `fixed64x3`.
+export positional fn names_lanes(name: [u8]) -> bool {
   var at = length(name)
   while at > 0 and name[at - 1] >= '0' and name[at - 1] <= '9' bound Views.most { at -= 1 }
   return at > 1 and at < length(name) and name[at - 1] == 'x'
@@ -2731,7 +2732,7 @@ export positional fn comparison(c: &Checking.Checking, node: u32, found: Checkin
       &c,
       node,
       .T007,
-      "Vectors cannot be ordered as a whole\nhelp: Compare the lanes separately.\nplaceholder: false",
+      "Vectors cannot be ordered as a whole\nhelp: Write each comparison of lanes in an `all(...)` or `any(...)` of its own.\nplaceholder: false",
     )
   }
   no_number(&c, node, found)

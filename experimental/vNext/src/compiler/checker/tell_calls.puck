@@ -549,12 +549,24 @@ export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) 
   } else if need == 0 {
     b.tell(.T018, at.start, at.end, "`{a}` takes no arguments\nplaceholder: ()", name, "")
   } else {
-    b.number = c.count(args)
+    let count = c.count(args)
+    b.number = count
+    if need == 1 and count > 1 and TellTypes.names_lanes(name) {
+      let say = "`{a}` repeats one number and has {number}\nhelp: Lanes stand in parentheses where the type is known, as in `let v: {a} = (...)`."
+      b.tell(.T018, at.start, at.end, say, name, "")
+      let whole = Telling.span(&c.tree, node)
+      b.more(whole.start, at.start, "\nplaceholder: ")
+      return Checking.Found()
+    }
     let say = if need == 1 then "`{a}` needs {b} argument and has {number}"
         else "`{a}` needs {b} arguments and has {number}"
     b.tell(.T018, at.start, at.end, say, name, decimal(&c, need))
     let end = sat(at.end - 1)
-    b.more(end, end, if c.count(args) == 0 then "\nplaceholder: 0" else "\nplaceholder: , 0")
+    if count > need {
+      b.more(Telling.span(&c.tree, c.part(args, sat(need - 1))).end, end, "\nplaceholder: ")
+    } else {
+      b.more(end, end, if count == 0 then "\nplaceholder: 0" else "\nplaceholder: , 0")
+    }
   }
   return Checking.Found()
 }

@@ -595,10 +595,10 @@ export positional fn block(c: &Checking.Checking, node: u32) {
 /// Has the result of the function be the value [node], which is an expression or a block that ends with one.
 export positional fn value(c: &Checking.Checking, node: u32) {
   if c.kind(node) == .Block {
-    c.kept.push(&c.valued, Checking.Valued(node = node, into = c.result, type = c.gives, is_said = true))
-    if not Matches.is_end(&c, node, c.part(node, max(c.count(node), 1) - 1)) { c.stop(.blocks_that_are_values, node) }
+    // As in a block that is handed over, the last expression on each way is the value.
+    Handed.ends(&c, node)
     block(&c, node)
-    let _ = c.valued.pop()
+    if c.goes_on() and not c.telling and not c.dead { TellResults.no_value(&c, node) }
     return
   }
   c.draft.stands(node)
@@ -2345,7 +2345,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   if gives.type != 0 { Handed.ends(&c, body) }
   nested_block(&c, body) else { c.stop(.deep_statements, body) }
   let answers = Records.leaves(&c, gives.type).count
-  if answers > 0 and not c.dead { c.stop(.value_at_each_end_of_a_block, body) }
+  if answers > 0 and c.goes_on() and not c.telling and not c.dead { TellResults.no_value(&c, body) }
   let results = Locals.values_of(&c, c.result)
   for k in 0..answers {
     c.kept.push(&c.args, (c.locals.get(wrap(results.at + k)) else Checking.Local()).value)

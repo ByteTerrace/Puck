@@ -335,7 +335,9 @@ export positional fn cannot_assign_name(c: &Checking.Checking, node: u32, target
     let rhs_span = Telling.span(&c.tree, rhs)
     let rhs_text = text_of(&c, rhs)
     let b = &c.told.book
-    if c.kind(rhs) == .Element and target != root {
+    // `let s = Seat(p)` copies what lies at the address too.
+    let is_there = c.kind(rhs) == .Element or is_at(&c, rhs)
+    if is_there and target != root {
       b.tell(
         .N011,
         root_span.start,
@@ -1198,6 +1200,15 @@ export positional fn state_as_value(c: &Checking.Checking, node: u32) {
   c.told.book.more(at.start, at.start, "\nsuggestion: &")
 }
 
+// Whether [node] is the struct at an address, as in `Seat(p)`.
+positional fn is_at(c: &Checking.Checking, node: u32) -> bool {
+  if not c.is_raw or c.kind(node) != .Invoke { return false }
+  let args = c.part(node, 1)
+  return c.count(args) == 1
+      and c.tree.own_token(c.part(args, 0)) == none
+      and c.meaning(c.name(TellTypes.source(&c, c.first(node)))).means == .type
+}
+
 /// Tells `N001` or `N010` when a type name is unknown, unimported, or not exported.
 export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) {
   if not fault_here(&c, node) { return }
@@ -1846,7 +1857,18 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
   let is = c.row(type).is
   if is.form == .plain and is.lanes > 1 {
     let owner = qualified_type_name(&c, type)
-    b.tell(.N010, mtok.start, mtok.end, "Vector `{a}` has no lane `{b}`\nplaceholder: x", owner, name)
+    let picks = length(name) > 1
+        and all(for one in name { any(for lane in "xyzw"[0..min(is.lanes, 4)] { lane == one }) })
+    b.tell(
+      .N010,
+      mtok.start,
+      mtok.end,
+      if picks
+          then "Vector `{a}` has no lane `{b}`\nhelp: Write several lanes in parentheses, as in `(v.y, v.x)`.\nplaceholder: x"
+          else "Vector `{a}` has no lane `{b}`\nplaceholder: x",
+      owner,
+      name,
+    )
     return Checking.Found()
   }
   let owner = qualified_type_name(&c, type)

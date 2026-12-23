@@ -1,0 +1,23 @@
+// The block of a constant gives the last expression on each way through it.
+module ConstantWays
+const largest: u32 = 7
+enum Hue { red blue }
+fn twice(n: u32) -> u32 { return wrap(n * 2) }
+const sign: i32 = { if largest > 6 { -1 } else { 2 } }
+const early: i32 = {
+  if largest > 6 { return -1 }
+  2
+}
+const called: u32 = {
+  let k = 3u32
+  twice(n = k)
+}
+const steps: [i32; 3] = [for i in 0..3 { if i > 1 { 7 } else if i > 0 { -1 } else { 2 } }]
+const hue: Hue = { if largest > 8 { .red } else { .blue } }
+fn is_blue(h: Hue) -> bool { return h == .blue }
+example { sign == -1 and early == -1 and called == 6 and steps[0] == 2 and steps[1] == -1 and steps[2] == 7 and is_blue(h = hue) }
+// `all` and `any` of one condition are that condition.
+fn both(x: bool, y: bool) -> bool { return all(x) and any(y) }
+fn either(x: bool, y: bool) -> bool { return any(x or y) and all(not x) }
+example { both(x = true, y = true) and not both(x = false, y = true) }
+example { either(x = false, y = true) and not either(x = true, y = true) }
