@@ -82,6 +82,7 @@ import Raws
 import Records
 import Recursion
 import Rounds
+import Scripts
 import Sketches
 import Statements
 import Structs
@@ -186,6 +187,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   }
   Afresh.declare(&c, own)
   Asks.place(&c)
+  Scripts.place(&c)
   // The functions of other modules stand behind these.
   let functions = c.functions.count
   Raws.place(&c)
@@ -206,6 +208,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   for k in 0..functions { head(&c, k) }
   for k in 0..c.foreigns.count { foreign_head(&c, k) }
   Feeds.others(&c)
+  Scripts.count_seconds(&c)
   Asks.enter(&c, functions)
   for one in c.severals.used() { Versions.differ(&c, one) }
   Rounds.find(&c, functions)
@@ -425,6 +428,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     let _ = c.kept.put(&c.functions, Checking.Function(name = c.name(text), node = node, effect = .sim, outside = ""))
     // Only an example can call it.
     c.miss(c.name(text), .function, .worlds)
+    return
+  }
+  if kind == .Script {
+    let text = c.word(node, if c.word(node, 0) == "export" then 2 else 1)
+    if is_new(&c, node, text) { Scripts.declare(&c, c.name(text), node) }
     return
   }
   if kind == .Input {
@@ -711,9 +719,10 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   c.forget(meanings)
 }
 
-// Whether [own] is the `tick` or the `begin` of the module.
+// Whether [own] is the `tick` or the `begin` of the module, or goes on with a script.
 positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
-  return not own.is_test and (c.kind(own.node) == .Tick or c.kind(own.node) == .Begin)
+  let kind = c.kind(own.node)
+  return not own.is_test and (kind == .Tick or kind == .Begin or kind == .Script)
 }
 
 // What the `tick` or `begin` [node] takes: the state, and what the world has besides. The source names neither.
@@ -722,7 +731,7 @@ positional fn play(c: &Checking.Checking, node: u32) {
   if what.means == .later { c.stop(what.why, node) }
   if c.kind(node) == .Tick {
     // Scripts go on in it, and it hands over what the passes show.
-    if c.child(c.child(0, .Module), .Script) != nowhere { c.stop(.what_scripts_go_on_in, node) }
+    if c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
     if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.snapshot_layout, node) }
   }
   let bare = Records.said(&c, c.plain(.ptr))
@@ -770,6 +779,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let end = c.args.count
   c.played = nowhere
   c.plays = false
+  c.is_script = c.kind(own.node) == .Script
   var next_at: u32 = 0
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
@@ -782,7 +792,10 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
         c.learned.state = lies.own
         c.learned.state_at = lies.value
       }
-      if nth == 1 { Feeds.find(&c, values[0] else nowhere) }
+      if nth == 1 {
+        c.world = values[0] else nowhere
+        Feeds.find(&c, c.world)
+      }
       next_at = next
       continue
     }
@@ -800,8 +813,11 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     Statements.copied(&c)
   } else if is_value {
     Statements.value(&c, body)
+  } else if c.is_script {
+    Statements.script(&c, own.node)
   } else {
     Statements.block(&c, body)
+    if c.kind(own.node) == .Tick { Statements.go_on(&c) }
   }
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }

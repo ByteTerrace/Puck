@@ -132,7 +132,7 @@ static partial class Both {
         return true;
     }
 
-    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ but those of <c>spec/kept.txt</c>, `kept` for these, `same` for those that do not differ, or `whole` for the modules of which all is the same. Nothing asks for the sums. Files and directories are what to compare instead of the compiler. Of files that are programs of their own and that C# refuses, <see cref="Refusals"/> says what Puck does.</param>
+    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ but those of <c>spec/kept.txt</c>, `kept` for these, `same` for those that do not differ, or `whole` for the modules of which all is the same or stands in <c>spec/kept.txt</c>. Nothing asks for the sums. Files and directories are what to compare instead of the compiler. Of files that are programs of their own and that C# refuses, <see cref="Refusals"/> says what Puck does.</param>
     /// <returns>Whether C# takes the modules to compare, and Puck gives only valid PIR and takes no program that C# refuses.</returns>
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var paths = Paths(home, asked);
@@ -150,7 +150,8 @@ static partial class Both {
         }
         var kept = Kept(home);
         var rows = new ConcurrentBag<Row>();
-        var whole = new ConcurrentBag<string>();
+        // The modules of which all is the same or stands in spec/kept.txt, and whether something of that is there.
+        var whole = new ConcurrentBag<(string Name, bool Keeps)>();
         var times = new ConcurrentDictionary<string, TimeSpan>(StringComparer.Ordinal);
         var unasked = new ConcurrentBag<string>();
         // Of each module with a `state`, whether both lay it out alike.
@@ -182,7 +183,7 @@ static partial class Both {
             // A module is whole by its functions, whatever its tests do.
             if (stopped.Length > 0 && stopped.All(s => IsTest(s[0]))) why = null;
             foreach (var other in tree.Root.Nodes.Where(n => n.Kind != SyntaxKind.Module)) unasked.Add(m.Source!.Slice(other.Span).Split(' ')[0]);
-            var good = true;
+            var (good, keeps) = (true, false);
             if (tree.Root.All(SyntaxKind.Module).First().Child(SyntaxKind.State) is not null) {
                 // The layout says what the state begins with too.
                 var isLaid = layout.AsSpan().SequenceEqual(m.State.Encode());
@@ -206,7 +207,10 @@ static partial class Both {
                 string[]? fields = !said.TryGetValue(f, out var ours) || why is not null && his.Depth > 0 ? null : [.. his.Unlike(ours)];
                 if (!IsTest(f)) together.Add((his, fields));
                 var differs = string.Join("\n", new[] { fields is { Length: > 0 } ? string.Join(", ", fields) : null, Differs(bare, own) }.OfType<string>()) is { Length: > 0 } both ? both : null;
-                if (differs is not null && !IsTest(f)) good = false;
+                if (differs is not null && !IsTest(f)) {
+                    if (kept.Contains($"{name}.{f}")) keeps = true;
+                    else good = false;
+                }
                 rows.Add(new(name, f, differs is null ? Sort.Same : Sort.Other, differs ?? "", m.Source!.Path));
             }
             foreach (var (f, code) in theirs.Where(t => IsTest(t.Key) && !taken.ContainsKey(t.Key) && !stopped.Any(s => s[0] == t.Key))) {
@@ -217,13 +221,13 @@ static partial class Both {
             var told = taken.Keys.Concat(stopped.Select(s => s[0])).ToHashSet(StringComparer.Ordinal);
             foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, OfItem, m.Source!.Path));
             if (why is null && good) {
-                if (m.Interface.Encode().AsSpan().SequenceEqual(face)) whole.Add(name);
+                if (m.Interface.Encode().AsSpan().SequenceEqual(face)) whole.Add((name, keeps));
                 else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
             }
         });
         var functions = rows.Where(r => r.Function.Length > 0 && !IsTest(r.Function)).ToArray();
         var tests = rows.Where(r => IsTest(r.Function)).ToArray();
-        if (asked.Contains("whole")) say($"whole: {string.Join(", ", whole.Order(StringComparer.Ordinal))}");
+        if (asked.Contains("whole")) say($"whole (* with functions of spec/kept.txt): {string.Join(", ", whole.Select(w => w.Keeps ? $"{w.Name}*" : w.Name).Order(StringComparer.Ordinal))}");
         if (asked.Count > 0) {
             foreach (var r in rows.Where(r => r.Sort != Sort.Wrong && (asked.Contains(r.Module) || asked.Any(a => r.Sort == Sort.Stopped && r.Why == a) || r.Sort == Sort.Other && asked.Contains(kept.Contains($"{r.Module}.{r.Function}") ? "kept" : "other") || asked.Contains("same") && r.Sort == Sort.Same)).OrderBy(r => r.At, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal))
                 say($"{(r.Sort == Sort.Same ? "same " : r.Sort == Sort.Other ? "OTHER" : "stops")} {r.Module}.{r.Function}  {(r.Sort == Sort.Same ? "" : $"{r.At}  {r.Why}")}");
@@ -233,11 +237,11 @@ static partial class Both {
         }
         foreach (var r in rows.Where(r => r.Sort == Sort.Wrong).OrderBy(r => r.Module, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal)) say(NoPir(r.Module, r.Function, r.Why));
         var others = rows.Where(r => r.Sort == Sort.Other).Select(r => $"{r.Module}.{r.Function}").ToHashSet(StringComparer.Ordinal);
-        if (paths.Length + Named(asked).Count == 0 && kept.Where(k => !others.Contains(k)).Order(StringComparer.Ordinal).ToArray() is { Length: > 0 } past) say($"spec/kept.txt names what is not other than in C#: {string.Join(", ", past)}");
+        if (paths.Length + Named(asked).Count == 0 && kept.Where(k => !others.Contains(k) && programs.Any(p => p.Ours.Contains(k.Split('.')[0]))).Order(StringComparer.Ordinal).ToArray() is { Length: > 0 } past) say($"spec/kept.txt names what is not other than in C#: {string.Join(", ", past)}");
         var seed = Front.Seed;
         say($"the checker that did this is {Digest.Of(seed).ToString()[..12]}, {(seed.AsSpan().SequenceEqual(Front.Built()) ? "the seed that puckc was built with" : "grown for this and not the seed of puckc")}");
         say($"all that it says of these modules is {Bodies.Hash(string.Join('\n', answers.Order(StringComparer.Ordinal))).ToString()[..12]}");
-        say($"the checker in Puck takes {functions.Count(r => r.Sort != Sort.Stopped)} of {functions.Length} functions and {whole.Count} of {programs.Sum(p => p.Ours.Count)} modules; {rows.Count(r => r.Sort == Sort.Other && !IsTest(r.Function))} are other than in C# (`puckc both other`), and {others.Count(kept.Contains)} of them stay so (spec/kept.txt)");
+        say($"the checker in Puck takes {functions.Count(r => r.Sort != Sort.Stopped)} of {functions.Length} functions and {whole.Count} of {programs.Sum(p => p.Ours.Count)} modules, {whole.Count(w => !w.Keeps)} of them the same and {whole.Count(w => w.Keeps)} with functions of spec/kept.txt; {rows.Count(r => r.Sort == Sort.Other && !IsTest(r.Function))} are other than in C# (`puckc both other`), and {others.Count(kept.Contains)} of them stay so (spec/kept.txt)");
         var (compared, apart) = (together.Where(t => t.Fields is not null).ToArray(), together.Where(t => t.Fields is null).ToArray());
         string[] differing = [.. compared.SelectMany(t => t.Fields!).GroupBy(t => t.Split(':')[0]).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Key} of {g.Count()}")];
         say($"effect, inbound, depth, counted and calls are compared of {compared.Length} functions, of which foreign code enters {compared.Count(t => t.Says.Inbound != "puck")} and {compared.Count(t => t.Says.Depth > 0)} call themselves; other are {(differing.Length > 0 ? string.Join(", ", differing) : "none")}. Not compared: {apart.Count(t => t.Says.Depth > 0)} that call themselves in a module that is not taken whole, and {apart.Count(t => t.Says.Depth == 0)} that call what is not taken");

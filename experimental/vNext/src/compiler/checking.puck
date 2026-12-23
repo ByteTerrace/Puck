@@ -223,6 +223,14 @@ export struct Input {
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
 }
 
+/// A script of the module. The state has a field of its name for it, behind those that the source has there.
+export struct Script {
+  name: u32 = 0
+  node: u32 = 0
+  function: u32 = nowhere  /// What goes on with it up to its next `wait`, in [Checking.functions].
+  type: u32 = 0            /// What the field is, once the state is known.
+}
+
 /// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
 
@@ -558,6 +566,12 @@ export struct Checking {
   /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
   played: u32
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
+  world: u32                     /// There, the value that leads to what the world has besides the state.
+  scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
+  scripts_stopped: bool          /// Whether there are others, which the checker cannot do yet.
+  /// Whether the function that is checked goes on with a script, and whether that runs to its end from here.
+  is_script: bool
+  is_last: bool
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
