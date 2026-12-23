@@ -10,6 +10,7 @@ import Elses
 import Fixed
 import Kinds
 import Learned
+import Limbs
 import Longs
 import Names
 import Pir
@@ -792,9 +793,9 @@ export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
   let range = c.range(a)
   let most = i256(Operators.width(a.kind))
   let some = range.excludes_zero()
-  let least_bits = bit_length(if some then max(range.low, 1) else range.low)
+  let least_bits = i256(Limbs.length_of(if some then max(range.low, 1) else max(range.low, 0)))
   // The greatest of `u256` stands for all that are more than is worked with here.
-  let most_bits = if range.high == greatest(i256) then most else bit_length(range.high)
+  let most_bits = if range.high == greatest(i256) then most else i256(Limbs.length_of(max(range.high, 0)))
   let made = if op == .count_ones then Bounds.between(if some then 1 else 0, most_bits)
       else if op == .leading_zeros then Bounds.between(most - most_bits, most - least_bits)
       else Bounds.between(0, if some then most_bits - 1 else most)
@@ -893,5 +894,3 @@ export positional fn as_made(
   found.ease = a.ease
   return found
 }
-
-positional fn bit_length(of: i256) -> i256 in 0..=256 { return 256 - i256(lzcnt(wrap(u256(max(of, 0))))) }

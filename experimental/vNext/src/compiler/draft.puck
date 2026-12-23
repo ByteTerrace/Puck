@@ -54,6 +54,10 @@ export struct Reach { step: u32 = nowhere a: Bounds.Range = Bounds.any b: Bounds
 /// A region that [finish] walks in, and how many constants there were before it.
 export struct Around { region: u32 constants: u32 }
 
+/// A whole number of one value, or of several words from [at] on in [Draft.words]. The top one is read with a sign,
+/// unless it is known that the number is not negative.
+export struct Number { at: u32 = 0 count: u32 = 0 is_positive: bool = false }
+
 /// How many values of the function [turn] go by one label.
 export struct Given { turn: u32 count: u32 }
 
@@ -64,8 +68,9 @@ export struct Draft {
   constants: Lists.List(Constant)
   around: Lists.List(Around)
   given: Lists.List(Given)
-  // What `Wides` needs, which takes numbers of 256 bits apart.
+  // What `Wides` needs, which takes numbers of 256 bits apart, and `Endings`, which works formulas out.
   reaches: Lists.List(Reach)  /// For each step that reads such numbers.
+  terms: Lists.List(Number)   /// The numbers of formulas, lane behind lane.
   words: Lists.List(u32)      /// The words of all of them,
   apart: Lists.List(u32)      /// and one more than where they stand there, by the numbers of the values, or 0.
   before: u32                 /// The step before which others are put, or [nowhere] for the end of [region].
@@ -96,6 +101,7 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   empty(&d.around)
   empty(&d.given)
   empty(&d.reaches)
+  empty(&d.terms)
   empty(&d.words)
   empty(&d.apart)
   empty(&d.early)
@@ -475,7 +481,10 @@ export positional fn loop(d: &Draft, row: Pir.Step, first: [u32], body: u32, par
   return made
 }
 
-positional fn owned(d: &Draft, region: u32, by: u32) { if let own = &d.code.regions.items[region] { own.owner = by } }
+/// Has the region [region] be one of the step [by].
+export positional fn owned(d: &Draft, region: u32, by: u32) {
+  if let own = &d.code.regions.items[region] { own.owner = by }
+}
 
 // ---- The end
 

@@ -1,11 +1,12 @@
-/// The steps that work with whole numbers of up to 512 bits, of which PIR has no value past 128 bits. A [Number] is one
-/// value of 64 or 128 bits, or its words of 64 bits, the lowest first. [Wides] takes numbers of 256 bits apart with
-/// them.
+/// The steps that work with whole numbers of up to 512 bits, of which PIR has no value past 128 bits. A [Draft.Number]
+/// is one value of 64 or 128 bits, or its words of 64 bits, the lowest first. [Wides] takes numbers of 256 bits apart
+/// with them.
 ///
 /// Each step goes before the step [Draft.Draft.before], or behind all others.
 module Numerals
 import Bounds
 import Checking
+import Draft
 import Kinds
 import Limbs
 import Pir
@@ -17,29 +18,25 @@ const most_words: u32 = 8
 
 // ---- Numbers
 
-/// A whole number of one value, or of several words from [at] on in [Draft.Draft.words]. The top one is read with a
-/// sign, unless it is known that the number is not negative.
-export struct Number { at: u32 = 0 count: u32 = 0 is_positive: bool = false }
-
 /// The number that [all] are the words of, or the one value of 64 or 128 bits.
-export positional fn of(c: &Checking.Checking, all: [u32]) -> Number {
+export positional fn of(c: &Checking.Checking, all: [u32]) -> Draft.Number {
   let at = c.draft.words.count
   for one in all { c.draft.code.room.push(&c.draft.words, one) }
-  return Number(at = at, count = sat(c.draft.words.count - at))
+  return Draft.Number(at = at, count = sat(c.draft.words.count - at))
 }
 
-export positional fn word(c: &Checking.Checking, number: Number, nth: u32) -> u32 {
+export positional fn word(c: &Checking.Checking, number: Draft.Number, nth: u32) -> u32 {
   return c.draft.words.get(wrap(number.at + nth)) else nowhere
 }
 
-export positional fn top(c: &Checking.Checking, number: Number) -> u32 {
+export positional fn top(c: &Checking.Checking, number: Draft.Number) -> u32 {
   return word(&c, number, sat(number.count - 1))
 }
 
 export positional fn kind(c: &Checking.Checking, value: u32) -> Kinds.Kind { return c.draft.code.type(value).kind }
 
 /// How many bits [number] has: those of its value or of its words.
-export positional fn width(c: &Checking.Checking, number: Number) -> u32 {
+export positional fn width(c: &Checking.Checking, number: Draft.Number) -> u32 {
   return 64 * max(min(number.count, most_words), kind(&c, word(&c, number, 0)).bytes() / 8)
 }
 
@@ -47,7 +44,7 @@ export positional fn width(c: &Checking.Checking, number: Number) -> u32 {
 export positional fn size(bits: u32) -> u32 { return 64 * max((min(bits, 64 * most_words) + 63) / 64, 1) }
 
 /// The number [value], which has at most [bits] of them with its sign.
-export positional fn number(c: &Checking.Checking, value: i256, bits: u32) -> Number {
+export positional fn number(c: &Checking.Checking, value: i256, bits: u32) -> Draft.Number {
   if bits <= 128 { return of(&c, [constant(&c, if bits <= 64 then .i64 else .i128, value)]) }
   let all = stack([u32; 8])
   let count = min(size(bits) / 64, most_words)
@@ -144,6 +141,38 @@ export positional fn carried(c: &Checking.Checking, takes: bool, a: u32, b: u32,
   return (word, next)
 }
 
+/// Begins the code of one way of a choice, and returns what [shut] goes back to. Until then steps go there.
+export positional struct Way { region: u32 before: u32 }
+
+export positional fn open(c: &Checking.Checking) -> Way {
+  let before = c.draft.before
+  c.draft.before = nowhere
+  return (c.draft.open(), before)
+}
+
+/// Ends the way that [value] comes of, and returns its region.
+export positional fn shut(c: &Checking.Checking, was: Way, value: u32) -> u32 {
+  put(&c, Pir.Step(op = .yield), [value], c.draft.code.no_values())
+  c.draft.before = was.before
+  return c.draft.shut(was.region)
+}
+
+/// What the way [yes] gives where [ask] holds, and else the way [no].
+export positional fn branch(
+  c: &Checking.Checking,
+  ask: u32,
+  yes: u32,
+  no: u32,
+  kind: Kinds.Kind,
+  answers: Pir.Answers,
+) -> u32 {
+  let made = emit(&c, Pir.Step(op = .branch, answers = answers, region = yes, other = no), [ask], kind, "t")
+  let at = c.draft.code.maker(made)
+  c.draft.owned(yes, at)
+  c.draft.owned(no, at)
+  return made
+}
+
 // ---- Words
 
 /// The word that all above [value], which has 64 or 128 bits, are.
@@ -154,7 +183,7 @@ export positional fn fill(c: &Checking.Checking, value: u32) -> u32 {
 }
 
 /// All bits as the sign of [a], a number of words.
-export positional fn sign_of(c: &Checking.Checking, a: Number) -> u32 {
+export positional fn sign_of(c: &Checking.Checking, a: Draft.Number) -> u32 {
   return cast(&c, with(&c, .shift_right, cast(&c, top(&c, a), .i64), 63), .u64)
 }
 
@@ -166,9 +195,9 @@ export positional fn pair(c: &Checking.Checking, low: u32, high: u32, kind: Kind
 }
 
 // The words of a number, and whether the top one has a sign.
-positional struct Words { all: Number is_signed: bool }
+positional struct Words { all: Draft.Number is_signed: bool }
 
-positional fn words_of(c: &Checking.Checking, a: Number) -> Words {
+positional fn words_of(c: &Checking.Checking, a: Draft.Number) -> Words {
   if a.count > 1 { return (a, not a.is_positive) }
   let value = word(&c, a, 0)
   let signed = kind(&c, value).is_signed()
@@ -179,7 +208,7 @@ positional fn words_of(c: &Checking.Checking, a: Number) -> Words {
 }
 
 /// [a] as a number of [bits], which holds it or of which only the low bits count.
-export positional fn resized(c: &Checking.Checking, a: Number, bits: u32) -> Number {
+export positional fn resized(c: &Checking.Checking, a: Draft.Number, bits: u32) -> Draft.Number {
   if width(&c, a) == size(bits) { return a }
   let low = word(&c, a, 0)
   if bits <= 64 { return of(&c, [cast(&c, low, .i64)]) }
@@ -204,7 +233,7 @@ export positional fn resized(c: &Checking.Checking, a: Number, bits: u32) -> Num
 // ---- What is made of numbers
 
 /// Adds or subtracts numbers of as many words, from the lowest one up. A word that is [Pir.nowhere] is zero.
-export positional fn chain(c: &Checking.Checking, a: Number, b: Number, takes: bool) -> Number {
+export positional fn chain(c: &Checking.Checking, a: Draft.Number, b: Draft.Number, takes: bool) -> Draft.Number {
   var carry = constant(&c, .bool, 0)
   let all = stack([u32; 8])
   var still = true
@@ -226,7 +255,13 @@ export positional fn chain(c: &Checking.Checking, a: Number, b: Number, takes: b
 
 /// The sum of [a] and [b], or their difference if it [takes] the second from the first. [mode] is what becomes of one
 /// that a single value does not hold.
-export positional fn sum(c: &Checking.Checking, a: Number, b: Number, takes: bool, mode: Pir.Mode) -> Number {
+export positional fn sum(
+  c: &Checking.Checking,
+  a: Draft.Number,
+  b: Draft.Number,
+  takes: bool,
+  mode: Pir.Mode,
+) -> Draft.Number {
   if a.count == 1 and b.count == 1 {
     let x = word(&c, a, 0)
     // Of numbers with a sign and without one only the low bits are asked for, which are the same for both.
@@ -239,19 +274,19 @@ export positional fn sum(c: &Checking.Checking, a: Number, b: Number, takes: boo
   return chain(&c, x, resized(&c, b, bits), takes)
 }
 
-export positional fn negative(c: &Checking.Checking, a: Number) -> Number {
+export positional fn negative(c: &Checking.Checking, a: Draft.Number) -> Draft.Number {
   let zero = number(&c, 0, width(&c, a))
   return sum(&c, zero, a, true, .wrap)
 }
 
-export positional fn below_zero(c: &Checking.Checking, a: Number) -> u32 {
+export positional fn below_zero(c: &Checking.Checking, a: Draft.Number) -> u32 {
   let high = if a.count > 1 then cast(&c, top(&c, a), .i64) else word(&c, a, 0)
   let zero = constant(&c, kind(&c, high), 0)
   return test(&c, .less, high, zero)
 }
 
 /// [a] where [ask] holds, and [b] where not.
-export positional fn choose(c: &Checking.Checking, ask: u32, a: Number, b: Number) -> Number {
+export positional fn choose(c: &Checking.Checking, ask: u32, a: Draft.Number, b: Draft.Number) -> Draft.Number {
   let bits = max(width(&c, a), width(&c, b))
   let is_single = a.count == 1 and b.count == 1
   let x = if is_single then a else resized(&c, a, bits)
@@ -265,7 +300,7 @@ export positional fn choose(c: &Checking.Checking, ask: u32, a: Number, b: Numbe
 }
 
 /// [a] without its sign, which [below] says.
-export positional fn magnitude(c: &Checking.Checking, a: Number, below: u32) -> Number {
+export positional fn magnitude(c: &Checking.Checking, a: Draft.Number, below: u32) -> Draft.Number {
   let turned = negative(&c, a)
   return choose(&c, below, turned, a)
 }
@@ -274,8 +309,8 @@ export positional fn magnitude(c: &Checking.Checking, a: Number, below: u32) -> 
 export positional fn compare(
   c: &Checking.Checking,
   op: Pir.Op,
-  a: Number,
-  b: Number,
+  a: Draft.Number,
+  b: Draft.Number,
   a_signed: bool,
   b_signed: bool,
 ) -> u32 {
@@ -352,12 +387,12 @@ positional fn is_zero(c: &Checking.Checking, value: u32) -> bool {
 /// the end.
 export positional fn product(
   c: &Checking.Checking,
-  a: Number,
-  b: Number,
+  a: Draft.Number,
+  b: Draft.Number,
   count: u32 in 1..=8,
   a_signed: bool,
   b_signed: bool,
-) -> Number {
+) -> Draft.Number {
   let x_count = min(a.count, count, 4)
   let y_count = min(b.count, count, 4)
   let x_top = if a_signed and a.count <= count then sat(a.count - 1) else nowhere
@@ -467,12 +502,12 @@ export positional fn product(
 /// The product of [a] and [b], which has at most [bits]. Each can be negative if that is so.
 export positional fn times(
   c: &Checking.Checking,
-  a: Number,
-  b: Number,
+  a: Draft.Number,
+  b: Draft.Number,
   bits: u32,
   a_signed: bool,
   b_signed: bool,
-) -> Number {
+) -> Draft.Number {
   let low = word(&c, a, 0)
   let is_even = width(&c, a) == 64 and width(&c, b) == 64 and kind(&c, low) == kind(&c, word(&c, b, 0))
   if bits > 64 and is_even { return resized(&c, of(&c, [twice(&c, low, word(&c, b, 0))]), bits) }
@@ -501,9 +536,9 @@ export positional fn times(
 }
 
 /// [a] times the number [by], which has at most [bits].
-export positional fn scaled(c: &Checking.Checking, a: Number, by: i256, bits: u32) -> Number {
+export positional fn scaled(c: &Checking.Checking, a: Draft.Number, by: i256, bits: u32) -> Draft.Number {
   if by == 1 { return resized(&c, a, bits) }
-  let length = length_of(by)
+  let length = Limbs.length_of(by)
   if by > 0 and by & (by - 1) == 0 and length <= bits {
     let places = i256(length) - 1
     if bits <= 128 { return of(&c, [with(&c, .shift_left, word(&c, resized(&c, a, bits), 0), places)]) }
@@ -518,16 +553,10 @@ export positional fn scaled(c: &Checking.Checking, a: Number, by: i256, bits: u3
   return times(&c, a, number(&c, by, length + 1), bits, not a.is_positive, by < 0)
 }
 
-/// How many bits [number] has without its sign: those of the greatest number below its magnitude if it is negative.
-export positional fn length_of(number: i256) -> u32 in 0..=256 {
-  let bits: u256 = wrap(u256(if number < 0 then ~number else number))
-  return 256 - u32(lzcnt(bits))
-}
-
 // ---- Quotients
 
 /// A quotient and what is left.
-export positional struct Divided { quotient: Number rest: Number }
+export positional struct Divided { quotient: Draft.Number rest: Draft.Number }
 
 positional fn divided(c: &Checking.Checking, a: u32, b: u32, to: &[u32; 2]) {
   to[0] = term(&c, .divide, a, b)
@@ -536,14 +565,20 @@ positional fn divided(c: &Checking.Checking, a: u32, b: u32, to: &[u32; 2]) {
 }
 
 // The divisor [d] as one value of [kind], which has no sign. It is [most] if that is [known].
-positional fn divisor(c: &Checking.Checking, d: Number, known: bool, most: i256, kind: Kinds.Kind) -> u32 {
+positional fn divisor(c: &Checking.Checking, d: Draft.Number, known: bool, most: i256, kind: Kinds.Kind) -> u32 {
   if known { return constant(&c, kind, most) }
   let highest = if kind == .u64 or d.count > 1 then i256(greatest(u64)) else i256(greatest(u128))
   return proved(&c, cast(&c, word(&c, d, 0), kind), Bounds.between(1, highest), "den")
 }
 
 /// The quotient of two numbers without a sign, of which the second is at most [most], and is that if it is [known].
-export positional fn quotient(c: &Checking.Checking, n: Number, d: Number, known: bool, most: i256) -> Divided {
+export positional fn quotient(
+  c: &Checking.Checking,
+  n: Draft.Number,
+  d: Draft.Number,
+  known: bool,
+  most: i256,
+) -> Divided {
   let both = stack([u32; 2])
   if n.count == 1 {
     let own = kind(&c, word(&c, n, 0))
@@ -573,7 +608,7 @@ export positional fn quotient(c: &Checking.Checking, n: Number, d: Number, known
 }
 
 // The word [low] as a number of [count] of them.
-positional fn alone(c: &Checking.Checking, low: u32, count: u32 in 2..=4) -> Number {
+positional fn alone(c: &Checking.Checking, low: u32, count: u32 in 2..=4) -> Draft.Number {
   let all = stack([u32; 4])
   all[0] = low
   for k in 1..count { all[k] = constant(&c, .u64, 0) }
@@ -581,7 +616,7 @@ positional fn alone(c: &Checking.Checking, low: u32, count: u32 in 2..=4) -> Num
 }
 
 // The same bit by bit, for a divisor of several words.
-positional fn by_bits(c: &Checking.Checking, n: Number, d: Number) -> Divided {
+positional fn by_bits(c: &Checking.Checking, n: Draft.Number, d: Draft.Number) -> Divided {
   let code = &c.draft.code
   let count = clamp(n.count, 2, 4)
   let zero = number(&c, 0, 64 * count)
