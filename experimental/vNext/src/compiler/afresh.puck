@@ -41,6 +41,7 @@ import TellTypes
 import Texts
 import Types
 import Views
+import Stated
 
 const nowhere: u32 = Pir.nowhere
 
@@ -348,6 +349,8 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
   let what = c.meaning(c.name("state'again"))
   if what.means == .later { c.stop(what.why, node) }
   if not c.goes_on() { return }
+  // C# takes the state here for one of which nothing is known, so that no function can prove what it says of it.
+  if not is_named { Stated.unproved(&c, made, "before this call") }
   let from = c.args.count
   c.kept.push(&c.args, into.value)
   let _ = Handed.call(&c, what.at, from, 0, nowhere, Pir.Span(), node)

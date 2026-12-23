@@ -1,0 +1,5 @@
+// A state says something of whole fields that are numbers.
+// What it says holds there, and nobody else can write them.
+module Part
+// says T047 placeholder
+state { x: i32x2 = (1, 2) y: i32 = 5 } where x.x <= y

@@ -1,8 +1,11 @@
-/// What a function says of its numbers beside each other in a `where`: that one and a gap are at most another. Whoever
-/// calls it proves what it asks of the parameters, and knows what it promises of the result. Its own code knows the
-/// first and proves the second at each `return`.
+/// What a function says of its numbers beside each other in a `where`: that a sum of them is at most 0. Whoever calls
+/// it proves what it asks of the parameters, and knows what it promises of the result. Its own code knows the first and
+/// proves the second at each `return`.
 ///
 ///     fn end_of(words: [u8], from: u64) -> u64 where from <= length(words) and result <= length(words)
+///
+/// Most claims are of two numbers, one of which and a gap are at most the other: for these [Learned] has a way of its
+/// own, and all others are sums there.
 ///
 /// [Clauses] reads them, and [Faces] and [Imports] take them from module to module.
 module Claims
@@ -11,6 +14,8 @@ import Bounds
 import Checking
 import Elses
 import Kinds
+import Lanes
+import Learned
 import Numbers
 import Operators
 import Optionals
@@ -18,6 +23,7 @@ import Pir
 import TellResults
 import Places
 import Records
+import Sums
 import TellRanges
 import TellTypes
 
@@ -39,12 +45,235 @@ export positional fn of(c: &Checking.Checking, all: Pir.Span) -> [Checking.Claim
   return Pir.rows(of = c.claims.items, span = all) else []
 }
 
-/// Whether [one] says something of the result.
-export positional fn promises(one: Checking.Claim) -> bool { return one.low.of == result or one.high.of == result }
+/// Whether [one] says something of the result, whose name stands first.
+export positional fn promises(one: Checking.Claim) -> bool { return one.first.times != 0 and one.first.of == result }
 
-// The number that [name] is, where [answer] is the result.
-positional fn number(c: &Checking.Checking, of: Of, name: Checking.Claimed, answer: Checking.Found) -> Checking.Found {
-  if name.of == nowhere { return c.number(.i64, 0, nowhere) }
+// ---- A claim of values
+
+// Which two names a claim sets beside each other: the one that counts 1, and the one that counts -1. Either can be
+// missing, for the number 0.
+struct Pair { low: u32 = nowhere high: u32 = nowhere }
+
+// Has [names] be the pair with the one at [nth] too, which counts [times], and returns whether there is room for it.
+positional fn joins(names: &Pair, nth: u32, times: i256) -> bool {
+  if times == 1 and names.low == nowhere {
+    names.low = nth
+    return true
+  }
+  if times != -1 or names.high != nowhere { return false }
+  names.high = nth
+  return true
+}
+
+positional fn pair(one: Checking.Claim) -> Pair? {
+  let names = stack(Pair)
+  for nth in 0..Checking.most_claimed {
+    let times = Checking.claimed(one, nth).times
+    if times != 0 and not joins(&names, nth, times) { return none }
+  }
+  if names.low == nowhere and names.high == nowhere { return none }
+  return names
+}
+
+// The one of [values] at [nth], or the number 0 for [nowhere].
+positional fn side(c: &Checking.Checking, values: [Checking.Found], nth: u32) -> Checking.Found {
+  return values[nth] else c.number(.i64, 0, c.draft.here())
+}
+
+// A claim of some values, without those of which the number is known.
+struct Reduced {
+  parts: [Learned.Part; Checking.most_claimed]
+  count: u32 in 0..=Checking.most_claimed
+  names: Pair   // The two that it is of, if it [is_pair].
+  is_pair: bool
+  plus: i256
+}
+
+// Whether all of [values] are there.
+positional fn reduce(one: Checking.Claim, values: [Checking.Found], to: &Reduced) -> bool {
+  to.plus = one.plus
+  to.is_pair = true
+  for nth in 0..Checking.most_claimed {
+    let times = i256(Checking.claimed(one, nth).times)
+    if times == 0 { continue }
+    let value = values[nth] else { return false }
+    if value.gives == .number {
+      to.plus = sat(to.plus + sat(times * value.range.low))
+      continue
+    }
+    if value.gives != .value { return false }
+    to.is_pair = to.is_pair and joins(&to.names, nth, times)
+    to.parts[to.count] = Learned.Part(value.value, times) else { return false }
+    to.count = min(to.count, Checking.most_claimed - 1) + 1
+  }
+  return true
+}
+
+/// Whether the claim [one] is proved where [values] are its names, in their order.
+export positional fn shows(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
+  if not proved(&c, one, values) { return false }
+  if c.witness { Witnesses.fact(&c, one, values, nowhere) }
+  return true
+}
+
+positional fn proved(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
+  let own = stack(Reduced)
+  if not reduce(one, values, &own) { return false }
+  if own.count == 0 { return own.plus <= 0 }
+  if own.is_pair {
+    return Places.is_inside(&c, side(&c, values, own.names.low), own.plus, side(&c, values, own.names.high))
+  }
+  return Sums.is_low_sum(&c.learned, &c.draft, c.learned.new_sum(&c.draft, own.parts[0..own.count], own.plus))
+}
+
+/// Whether the claim [one] of [values] is known outright, so that it is still where this way meets another. As in C# a
+/// proof takes more steps than that. Two numbers are beside each other also where each has got an end of its own.
+export positional fn is_told(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
+  let own = stack(Reduced)
+  if not reduce(one, values, &own) { return false }
+  if not own.is_pair {
+    return Sums.is_told(&c.learned, &c.draft, c.learned.new_sum(&c.draft, own.parts[0..own.count], own.plus))
+  }
+  if not shows(&c, one, values) { return false }
+  if own.names.low == nowhere or own.names.high == nowhere { return true }
+  let low = side(&c, values, own.names.low)
+  let high = side(&c, values, own.names.high)
+  if c.learned.leads(&c.draft, low.value, own.plus, high.value) { return true }
+  let ours = c.learned.range(&c.draft, low.value)
+  let theirs = c.learned.range(&c.draft, high.value)
+  return (ours.is_one() or ours.high < Records.said(&c, low.type).limits.high)
+      and (theirs.is_one() or theirs.low > Records.said(&c, high.type).limits.low)
+}
+
+/// Takes the claim [one] of [values] as known, or only where [there] holds if that is a value.
+export positional fn tell(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found], there: u32) {
+  let own = stack(Reduced)
+  if not reduce(one, values, &own) or own.count == 0 { return }
+  if c.witness { Witnesses.fact(&c, one, values, there) }
+  if own.is_pair {
+    let low = if own.names.low == nowhere then nowhere else side(&c, values, own.names.low).value
+    let high = if own.names.high == nowhere then nowhere else side(&c, values, own.names.high).value
+    if there == nowhere {
+      c.learned.at_most(&c.draft, low, own.plus, high)
+    } else {
+      c.learned.promise(&c.draft, there, low, own.plus, high)
+    }
+    return
+  }
+  let sum = c.learned.new_sum(&c.draft, own.parts[0..own.count], own.plus)
+  if there == nowhere { c.learned.low_sum(&c.draft, sum) } else { c.learned.promise_sum(&c.draft, there, sum) }
+}
+
+// The claim that holds where [one] does not: among whole numbers a sum that is not at most 0 is at least 1.
+positional fn opposite(one: Checking.Claim) -> Checking.Claim {
+  let own = stack(Checking.Claim)
+  own = one
+  for nth in 0..Checking.most_claimed {
+    var name = Checking.claimed(one, nth)
+    name.times = sat(0 - name.times)
+    Checking.claim_name(&own, nth, name)
+  }
+  own.plus = sat(1 - one.plus)
+  return own
+}
+
+// [op] of two whole numbers in a type that holds both and what it makes of them.
+positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  let range = Bounds.made(op, c.range(a), a.kind, c.range(b), b.kind)
+  let kind = holding(c.range(a).join(c.range(b)).join(range))
+  return Operators.work(
+    &c,
+    Operators.Made(op = op, range = range, ease = .asked),
+    Operators.turn(&c, a, kind),
+    Operators.turn(&c, b, kind),
+  )
+}
+
+// The first type with a sign that holds all of [range], or the widest.
+positional fn holding(range: Bounds.Range) -> Kinds.Kind {
+  return if range.within(Bounds.full(.i64)) then .i64 else if range.within(Bounds.full(.i128)) then .i128 else .i256
+}
+
+// The sum of the [values] that [one] counts more than 0 times, or of the others and -1 times that, and [plus].
+positional fn summed(
+  c: &Checking.Checking,
+  one: Checking.Claim,
+  values: [Checking.Found],
+  sign: i64,
+  plus: i256,
+) -> Checking.Found {
+  var all = Checking.Found()
+  for nth in 0..Checking.most_claimed {
+    let times = sat(i256(Checking.claimed(one, nth).times) * sign)
+    if times <= 0 { continue }
+    var value = values[nth] else { return Checking.Found() }
+    value.after = c.draft.here()
+    if value.kind.is_fixed() {
+      let raw = Operators.Made(op = .raw, kind = .i64, range = c.range(value))
+      value = Operators.work(&c, raw, value, Checking.Found())
+    }
+    if times > 1 { value = exactly(&c, .multiply, value, c.number(.i128, times, c.draft.here())) }
+    all = if all.gives == .nothing then value else exactly(&c, .add, all, value)
+  }
+  if all.gives == .nothing { return c.number(.i128, plus, c.draft.here()) }
+  return if plus == 0 then all else exactly(&c, .add, all, c.number(.i128, plus, c.draft.here()))
+}
+
+// A comparison that code makes.
+positional struct Compared { op: Pir.Op a: Checking.Found b: Checking.Found }
+
+// The comparison that says whether the claim [one] of [values] holds.
+positional fn compared(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> Compared? {
+  let names = pair(one) else Pair()
+  if names.low != nowhere and names.high != nowhere and (one.plus == 0 or one.plus == 1) {
+    var low = side(&c, values, names.low)
+    var high = side(&c, values, names.high)
+    low.after = c.draft.here()
+    high.after = low.after
+    let (x, y) = Numbers.common(&c, low, high)
+    if x.gives == .nothing or y.gives == .nothing { return none }
+    if x.kind == y.kind { return Compared(if one.plus == 0 then .at_most else .less, x, y) }
+  }
+  let a = summed(&c, one, values, 1, one.plus)
+  let b = summed(&c, one, values, -1, 0)
+  if a.gives == .nothing or b.gives == .nothing { return none }
+  let kind = if a.kind == b.kind then a.kind else holding(c.range(a).join(c.range(b)))
+  return Compared(.at_most, Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
+}
+
+/// Asks where the program runs whether the claim [one] of [values] holds, for the `else` around, and returns whether it
+/// can.
+export positional fn put(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
+  if not c.fails { return false }
+  let ask = compared(&c, one, values) else { return false }
+  Elses.compare(&c, ask.op, ask.a, ask.b)
+  if ask.op == .at_most and c.goes_on() { tell(&c, one, values, nowhere) }
+  return true
+}
+
+// ---- The names of a function
+
+// The number that [name] is, where [answer] is the result. Code can only read it if it [runs].
+positional fn number(
+  c: &Checking.Checking,
+  of: Of,
+  name: Checking.Claimed,
+  answer: Checking.Found,
+  runs: bool,
+) -> Checking.Found {
+  if name.times == 0 { return Checking.Found() }
+  let one = whole_number(&c, of, name, answer)
+  return if name.lane == 0 then one
+      else if runs then Lanes.lane(&c, one, name.lane - 1)
+      else Lanes.told(&c, one, name.lane - 1)
+}
+
+positional fn whole_number(
+  c: &Checking.Checking,
+  of: Of,
+  name: Checking.Claimed,
+  answer: Checking.Found,
+) -> Checking.Found {
   if name.of == result { return Records.leaf(&c, answer, name.leaf) }
   if of.from == nowhere {
     let param = c.params.get(wrap(of.params.at + name.of)) else Checking.Param()
@@ -61,7 +290,26 @@ positional fn number(c: &Checking.Checking, of: Of, name: Checking.Claimed, answ
   }
   let value = c.args.get(at) else nowhere
   if at >= of.end or value == nowhere { return Checking.Found() }
+  let own = c.draft.known(value).range
+  let type = c.draft.code.type(value)
+  if c.draft.code.step(c.draft.code.maker(value)).op == .constant and type.lanes == 1 and own.is_one() {
+    return c.number(type.kind, own.low, nowhere)
+  }
   return c.value(value, c.plain_of(c.draft.code.type(value)), nowhere)
+}
+
+// Puts what the names of [one] are, where [answer] is the result, in [values].
+positional fn fill(
+  c: &Checking.Checking,
+  of: Of,
+  one: Checking.Claim,
+  answer: Checking.Found,
+  values: &[Checking.Found],
+  runs: bool,
+) {
+  for nth in 0..Checking.most_claimed {
+    if let slot = &values[nth] { slot = number(&c, of, Checking.claimed(one, nth), answer, runs) }
+  }
 }
 
 /// What the function that says [all] asks of the parameters [drawn], a bit for each, as a function asks it that has
@@ -69,53 +317,41 @@ positional fn number(c: &Checking.Checking, of: Of, name: Checking.Claimed, answ
 export positional fn asked_of(c: &Checking.Checking, all: Pir.Span, drawn: u64) -> Pir.Span {
   let from = c.claims.count
   for nth in 0..all.count {
-    var one = c.claims.get(wrap(all.at + nth)) else { break }
-    if promises(one) or not is_drawn(one.low, drawn) or not is_drawn(one.high, drawn) { continue }
-    one.low = moved(one.low, drawn)
-    one.high = moved(one.high, drawn)
-    c.kept.push(&c.claims, one)
+    let one = c.claims.get(wrap(all.at + nth)) else { break }
+    let own = stack(one)
+    var is_all = not promises(one)
+    for k in 0..Checking.most_claimed {
+      let name = Checking.claimed(one, k)
+      is_all = is_all and is_drawn(name, drawn)
+      Checking.claim_name(&own, k, moved(name, drawn))
+    }
+    if is_all { c.kept.push(&c.claims, own) }
   }
   return Pir.Span(at = from, count = sat(c.claims.count - from))
 }
 
 positional fn is_drawn(name: Checking.Claimed, drawn: u64) -> bool {
-  return name.of == nowhere or (name.of < 64 and (drawn >> name.of) & 1 != 0)
+  return name.times == 0 or (name.of < 64 and (drawn >> name.of) & 1 != 0)
 }
 
 positional fn moved(name: Checking.Claimed, drawn: u64) -> Checking.Claimed {
   if name.of >= 64 { return name }
-  return Checking.Claimed(of = popcount(drawn & ((1u64 << name.of) - 1)), leaf = name.leaf)
+  var own = name
+  own.of = popcount(drawn & ((1u64 << name.of) - 1))
+  return own
 }
 
 positional fn holds(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: Checking.Found) -> bool {
-  let a = number(&c, of, one.low, answer)
-  let b = number(&c, of, one.high, answer)
-  if a.gives == .nothing or b.gives == .nothing { return false }
-  if not Places.is_inside(&c, a, one.gap, b) { return false }
-  if c.witness { Witnesses.order(&c, a, one.gap, b) }
-  return true
+  let values = stack([Checking.Found; Checking.most_claimed])
+  fill(&c, of, one, answer, &values, false)
+  return shows(&c, one, values)
 }
 
 // Takes [one] as known, or only where [there] holds if that is a value.
 positional fn learn(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: Checking.Found, there: u32) {
-  let a = number(&c, of, one.low, answer)
-  let b = number(&c, of, one.high, answer)
-  if c.witness and there == nowhere { Witnesses.order(&c, a, one.gap, b) }
-  tie(&c, a, one.gap, b, there)
-}
-
-/// Takes it as known that [a] and [more] are at most [b], or only where [there] holds if that is a value.
-export positional fn tie(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found, there: u32) {
-  if a.gives != .value and b.gives != .value { return }
-  let low = if a.gives == .value then a.value else nowhere
-  let high = if b.gives == .value then b.value else nowhere
-  // Of a number that is written the range of the other says all.
-  let gap = sat(sat(more + (if low == nowhere then a.range.low else 0)) - (if high == nowhere then b.range.low else 0))
-  if there == nowhere {
-    c.learned.at_most(&c.draft, low, gap, high)
-  } else {
-    c.learned.promise(&c.draft, there, low, gap, high)
-  }
+  let values = stack([Checking.Found; Checking.most_claimed])
+  fill(&c, of, one, answer, &values, false)
+  tell(&c, one, values, there)
 }
 
 /// Has the code of the function that is checked know what it asks of its parameters.
@@ -141,12 +377,13 @@ export positional fn take(c: &Checking.Checking, claims: Pir.Span, params: Pir.S
     if promises(one) { continue }
     let all = Of(claims = claims, params = params)
     // If those before it prove its opposite, nothing can call the function.
-    let low = number(&c, all, one.high, Checking.Found())
-    if Places.is_inside(&c, low, sat(1 - one.gap), number(&c, all, one.low, Checking.Found())) {
+    let values = stack([Checking.Found; Checking.most_claimed])
+    fill(&c, all, one, Checking.Found(), &values, false)
+    if shows(&c, opposite(one), values) {
       TellTypes.clause(&c, node, false)
       return
     }
-    learn(&c, all, one, Checking.Found(), nowhere)
+    tell(&c, one, values, nowhere)
   }
 }
 
@@ -157,46 +394,30 @@ export positional fn asked(c: &Checking.Checking, claims: Pir.Span, params: Pir.
   var answer = Checking.Found()
   for one in of(&c, claims) {
     if holds(&c, all, one, Checking.Found()) { continue }
-    var low = number(&c, all, one.low, Checking.Found())
-    var high = number(&c, all, one.high, Checking.Found())
-    var more = one.gap
-    // The number beside a name takes the gap, in the type of that.
-    if one.low.of == nowhere {
-      low = c.number(high.kind, more, c.draft.here())
-      more = 0
-    } else if one.high.of == nowhere {
-      high = c.number(low.kind, sat(0 - more), c.draft.here())
-      more = 0
-    }
-    let (a, b) = Numbers.common(&c, low, high)
-    if more < 0 or more > 1 or a.gives == .nothing or b.gives == .nothing or a.kind != b.kind {
+    let values = stack([Checking.Found; Checking.most_claimed])
+    fill(&c, all, one, Checking.Found(), &values, true)
+    let ask = compared(&c, one, values) else {
       c.stop(.where_of_other_sums, node)
       return nowhere
     }
-    let is_so = Operators.Made(op = if more == 0 then .at_most else .less, range = Bounds.full(.bool))
-    let next = Operators.work(&c, is_so, a, b)
+    let next = Operators.work(&c, Operators.Made(op = ask.op, range = Bounds.full(.bool)), ask.a, ask.b)
     let both = Operators.Made(op = .bits_and, range = Bounds.full(.bool))
     answer = if answer.gives == .nothing then next else Operators.work(&c, both, answer, next)
   }
   return if answer.gives == .nothing then nowhere else Operators.held(&c, answer).value
 }
 
-/// Asks where the program runs whether [a] and [more] are at most [b], for the `else` around, and returns whether it
-/// can.
-export positional fn put(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
-  if not c.fails or more < 0 or more > 1 { return false }
-  let (x, y) = Numbers.common(&c, a, b)
-  if x.gives == .nothing or y.gives == .nothing or x.kind != y.kind { return false }
-  Elses.compare(&c, if more == 0 then .at_most else .less, x, y)
-  return true
-}
-
 /// Proves for a call that its arguments are as the function asks. Where an `else` is around, it is asked.
 export positional fn ask(c: &Checking.Checking, args: Of, node: u32) {
   for one in of(&c, args.claims) {
-    if promises(one) or holds(&c, args, one, Checking.Found()) { continue }
-    let low = number(&c, args, one.low, Checking.Found())
-    if c.tries or put(&c, low, one.gap, number(&c, args, one.high, Checking.Found())) { continue }
+    if promises(one) { continue }
+    let values = stack([Checking.Found; Checking.most_claimed])
+    fill(&c, args, one, Checking.Found(), &values, false)
+    if shows(&c, one, values) or c.tries { continue }
+    if c.fails {
+      fill(&c, args, one, Checking.Found(), &values, true)
+      if put(&c, one, values) { continue }
+    }
     TellResults.promise(&c, node, one, false)
   }
 }
@@ -254,25 +475,29 @@ positional fn bound_of(
   found: &Checking.Found,
   node: u32,
 ) -> bool {
-  if one.low.of != result or one.low.leaf != 0 or (one.gap != 0 and one.gap != 1) { return false }
+  let names = pair(one) else { return false }
+  let low_name = Checking.claimed(one, names.low)
+  let high_name = Checking.claimed(one, names.high)
+  if low_name.of != result or low_name.leaf != 0 or low_name.lane != 0 { return false }
+  if one.plus != 0 and one.plus != 1 { return false }
   let optional = Optionals.is_one(&c, own.gives.type)
   let of = if optional then Optionals.inner(&c, own.gives.type) else own.gives
-  let param = c.params_of(own.params)[one.high.of] else { return false }
+  let param = c.params_of(own.params)[high_name.of] else { return false }
   let view = Records.is_view(&c, param.type.type)
   if not of.kind.is_integer() or (if view then of.kind != .u64 else of.kind != param.type.kind) { return false }
   if optional and found.type == own.gives.type {
     TellRanges.callee(&c, node, own.name)
     return true
   }
-  let high = number(&c, Of(claims = own.claims, params = own.params), one.high, found)
+  let high = number(&c, Of(claims = own.claims, params = own.params), high_name, found, true)
   let low = of.limits.low
-  let room = Places.is_inside(&c, c.number(of.kind, low, nowhere), one.gap, high)
+  let room = Places.is_inside(&c, c.number(of.kind, low, nowhere), one.plus, high)
   // The place took care of the lower end. Only here do we know its other end and that the two are in order.
   var at = node
   while c.kind(at) == .Group and c.count(at) == 1 bound nowhere { at = c.first(at) }
   if room and c.kind(at) == .Invoke and c.built_in(at).does == .clamp and c.count(c.part(at, 1)) == 1 {
     var end = high
-    if one.gap == 1 {
+    if one.plus == 1 {
       let range = Bounds.between(low, sat(c.range(high).high - 1))
       let less = Operators.Made(op = .subtract, range = range)
       end = Operators.work(&c, less, high, c.number(of.kind, 1, c.draft.here()))
@@ -282,7 +507,19 @@ positional fn bound_of(
   }
   let ranged = c.child(own.node, .RangedType)
   let typed = if ranged != nowhere then ranged else c.child(own.node, .NamedType)
-  TellRanges.result_range(&c, node, of.kind, c.range(found), low, param.name, view, one.gap == 1, room, optional, typed)
+  TellRanges.result_range(
+    &c,
+    node,
+    of.kind,
+    c.range(found),
+    low,
+    param.name,
+    view,
+    one.plus == 1,
+    room,
+    optional,
+    typed,
+  )
   return true
 }
 

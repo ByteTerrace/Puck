@@ -1,11 +1,15 @@
 /// The names of a function while it is checked. A name stands for a value, or for one of each number that its type is,
 /// and a variable that changes stands for another one from there on. [Checking.Checking.locals] holds them.
 module Locals
+import Bounds
 import Checking
 import Draft
+import Kinds
+import Limbs
 import Optionals
 import Pir
 import Records
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 const none: Pir.Span = Pir.Span()
@@ -68,7 +72,69 @@ export positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said,
   }
   if c.names.text(name) != "_" {
     let all = Pir.rows(of = c.args.items, span = values) else c.args.items[0..0]
-    c.mean(name, .local, declare(&c, name, type, all, changes))
+    if c.explaining and (values.count == 1 or Limbs.is_wide(type.kind)) and is_source_name(c.names.text(name)) {
+      let wrapped = stack([u32; 1])
+      let value = all[0] else nowhere
+      let zero = c.draft.constant(c.draft.code.type(value).kind, 0, c.labels.c)
+      wrapped[0] = why_wrap(&c, value, zero, c.names.text(name), 0, 1, false)
+      c.mean(name, .local, declare(&c, name, type, wrapped, changes))
+    } else {
+      c.mean(name, .local, declare(&c, name, type, all, changes))
+    }
   }
   c.args.count = min(c.args.count, values.at)
+}
+
+/// Whether [name] is a source variable name eligible for `'why'` labels.
+export positional fn is_source_name(name: [u8]) -> bool {
+  if length(name) == 0 or name == "_" { return false }
+  for b in name { if b == 39 { return false } }
+  return true
+}
+
+/// Builds a `'for'<name>` or `'why'<name>...` label in `c.names`.
+export positional fn prefixed_label(c: &Checking.Checking, prefix: [u8], name: [u8]) -> u32 {
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(length(prefix) + length(name) + 1)
+  w.write(prefix)
+  w.write(name)
+  return c.name(w.written() else "")
+}
+
+/// When `c.explaining` is true, wraps [value] in `select(true, value, old)` labeled `'why'<name>...`.
+export positional fn why_wrap(
+  c: &Checking.Checking,
+  value: u32,
+  old_: u32,
+  name: [u8],
+  nth: u32,
+  total: u32,
+  is_return: bool,
+) -> u32 {
+  if not c.explaining or value == nowhere { return value }
+  let type = c.draft.code.type(value)
+  if type.kind == .ptr or type.kind == .none { return value }
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(length(name) + 32)
+  w.write("'why'")
+  w.write(name)
+  if Limbs.is_wide(type.kind) {
+    w.write("'")
+    w.write_u64(nth)
+    w.write("'")
+    w.write(type.kind.name())
+  } else if total > 1 or is_return {
+    if total > 1 {
+      w.write("'")
+      w.write_u64(nth)
+    }
+  }
+  let label = c.name(w.written() else "")
+  let yes = c.draft.constant(.bool, 1, c.labels.c)
+  let fallback = if old_ != nowhere and c.draft.code.type(old_) == type then old_ else value
+  let range = c.draft.known(value).range
+  let made = c.draft.put(Pir.Step(op = .select), [yes, value, fallback], type, range, label)
+  c.learned.learn(&c.draft, made, 0, value)
+  c.learned.learn(&c.draft, value, 0, made)
+  return made
 }

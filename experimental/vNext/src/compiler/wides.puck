@@ -23,6 +23,7 @@ import Limbs
 import Numerals
 import Pir
 import Records
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -524,13 +525,24 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     let a = parts(&c, two)
     let b = parts(&c, code.read_at(at, 2))
     let to = stack([u32; 4])
+    let base = c.names.text(c.draft.known(made).label)
+    let is_why = c.explaining and length(base) >= 5 and base[0..5] == "'why'"
     for k in 0..4 {
+      var label: [u8] = "t"
+      if is_why {
+        let w = stack(Texts.Writer)
+        w.to = c.kept.zeros(length(base) + 8)
+        w.write(base)
+        w.write("'")
+        w.write_u64(k)
+        label = w.written() else "t"
+      }
       to[k] = Numerals.emit(
         &c,
         Pir.Step(op = .select),
         [one, Numerals.word(&c, a, k), Numerals.word(&c, b, k)],
         .u64,
-        "t",
+        label,
       )
     }
     stand(&c, made, Numerals.of(&c, to))

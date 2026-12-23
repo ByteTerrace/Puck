@@ -371,7 +371,10 @@ public static class Builder {
                     Names = ps.Select(p => p.Name).ToArray(),
                 };
             }).ToArray();
-        return new ModuleInterface(symbol.Name, Seq<(string, Ty)>.Empty, exports, Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, symbol.Raw);
+        Ty[] types = symbol.Fields.Count > 0 || symbol.Retired.Count > 0 || symbol.Syntax.Child(SyntaxKind.State) is not null
+            ? [new Ty.Record("State", symbol.Fields.Select(f => new Ty.Member(f.Variable.Name, f.Variable.Type.Homed(symbol.Name), f.Was)).ToArray(), symbol.Retired.Select(r => r.Name).ToArray(), symbol.Name) { Facts = symbol.StateFacts }]
+            : [];
+        return new ModuleInterface(symbol.Name, Seq<(string, Ty)>.Empty, exports, types, Seq<InterfaceConstant>.Empty, symbol.Raw);
     }
 
     static Seq<InterfaceConstant> NumbersOf(ModuleSymbol symbol) => symbol.Numbers.Select(n => new InterfaceConstant(n.Variable.Name, n.Variable.Type.Homed(symbol.Name), n.Start ?? Seq<UInt128>.Empty)).ToArray();

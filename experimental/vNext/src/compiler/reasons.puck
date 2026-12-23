@@ -132,6 +132,7 @@ export enum Reason: u16 {
   populations = 292
   populations_without_their_module = 326
   property_before_the_example_that_asks_it = 274
+  queries_that_change_what_they_go_over = 440
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
   result = 145
@@ -203,6 +204,7 @@ export enum Reason: u16 {
 positional struct Row { why: Reason words: [u8] proves: bool }
 
 const rows: [Row] = [
+  (.queries_that_change_what_they_go_over, "queries that change the population that they go over", false),
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.none, "", false),
   (.abs_in_a_wider_type, "`abs` in a wider type", false),

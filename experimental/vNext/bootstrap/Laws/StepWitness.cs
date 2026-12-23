@@ -14,7 +14,7 @@ sealed class StepWitness {
     enum Op {
         Formula, Constant, Add, Subtract, Multiply, Divide, Remainder, Min, Max, Left = 12, Right, Negate = 30, Abs,
         Equal = 45, Unequal, Less, AtMost, Greater, AtLeast, Convert = 64, Round, Floor, Narrow, Wrap,
-        Stored = 201, Guard, Sum, Difference, Order, Index, Turns, Continues, Present,
+        Stored = 201, Guard, Sum, Difference, Order, Index, Turns, Continues, Present, Linear,
     }
     enum Form { Number, Read, Add, Subtract, Multiply, Negate, Abs, Min, Max, Select, Lanes }
     enum Rounding { Nearest, Floor, Root }
@@ -35,6 +35,9 @@ sealed class StepWitness {
         readonly Limits limits;
         readonly Kind[] inputs;
         readonly Formula? formula;
+        readonly BigInteger plus;
+        readonly BigInteger[]? coefficients;
+        readonly bool conditional;
 
         public Claim(ulong[] words, int at) {
             int Word() => checked((int)words[at++]);
@@ -54,6 +57,27 @@ sealed class StepWitness {
             }
             site = Word();
             op = (Op)Word();
+            if (op == Op.Linear) {
+                conditional = Word() != 0;
+                plus = Wide();
+                List<Kind> kinds = [];
+                List<int> sizes = [];
+                List<BigInteger> times = [];
+                for (var n = Wide(); !n.IsZero; n = Wide()) {
+                    var (type, size) = Type();
+                    if ((int)type == 0) {
+                        plus += n * Wide();
+                        continue;
+                    }
+                    kinds.Add(type);
+                    sizes.Add(size);
+                    times.Add(n);
+                }
+                inputs = [.. kinds];
+                widths = [.. sizes];
+                coefficients = [.. times];
+                return;
+            }
             mode = (Mode)Word();
             (kind, width) = Type();
             limits = Span();
@@ -176,6 +200,14 @@ sealed class StepWitness {
 
         public void Hold(StepWitness w, BigInteger[][] given, Dictionary<int, BigInteger[]>? reads) {
             var at = 0;
+            if (coefficients is not null) {
+                if (conditional && given[at++][0].IsZero) return;
+                var sum = plus;
+                for (var i = 0; i < inputs.Length; i++) sum += coefficients[i] * Take(inputs[i], widths[i], given, ref at).Single();
+                w.Held++;
+                if (sum.Sign > 0) throw new RangeWitness.Underclaim($"node {site}, the sum in the where clause exceeds zero by {sum}");
+                return;
+            }
             var made = Take(kind, width, given, ref at);
             BigInteger[][] args = inputs.Length == 0 ? [] : new BigInteger[inputs.Length][];
             for (var i = 0; i < inputs.Length; i++) {

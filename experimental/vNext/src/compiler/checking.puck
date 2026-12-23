@@ -136,6 +136,7 @@ export struct Found {
   plan: u32 = 0          /// Which one in [Planning.Plans.nodes], or 0 for one that nothing can be made of yet.
   // Of an address and of what lies there.
   spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
+  observed: u32 = nowhere  /// The address of an unread member whose value a witness may need.
   offset: u32 = 0
   over: Pir.Distance = Pir.Distance()  /// In place of [offset], if that hangs on an open type.
   writes: bool = false   /// Whether it can be written.
@@ -613,16 +614,42 @@ export struct Version {
   span: u32 = 0                  /// and that of the number of lanes, or 0.
 }
 
-/// A number that a [Claim] names: which parameter it is of, or [Pir.nowhere] for none, and which of its numbers it is.
-export struct Claimed { of: u32 = nowhere leaf: u32 = 0 }
+/// A number that a [Claim] names, and how often it counts there: which parameter it is of, which of its numbers it is,
+/// and one more than its lane if it is one of a vector. One that counts 0 times is none.
+export struct Claimed { of: u32 = nowhere leaf: u32 = 0 lane: u32 = 0 times: i64 = 0 }
 
-/// That [low] and [gap] are at most [high], as [said] in [Checking.types] writes it.
+/// The most names of a [Claim]: with [most_times] any sum of so many numbers of 64 bits fits 128 bits.
+export const most_claimed: u32 = 4
+
+/// How often a [Claim] can count a name at most.
+export const most_times: i64 = greatest(i32)
+
+/// That the numbers it names, each as often as it counts, and [plus] are at most 0 together, as [said] in
+/// [Checking.types] writes it. The names stand in the order of the parameters, behind the result, and first of all.
 export struct Claim {
-  low: Claimed = Claimed()
-  high: Claimed = Claimed()
-  gap: i256 = 0
+  first: Claimed = Claimed()
+  second: Claimed = Claimed()
+  third: Claimed = Claimed()
+  fourth: Claimed = Claimed()
+  plus: i256 = 0
   said: u32 = 0
-  lane: u32 = 0  /// In a struct's `all(a <= b)`, one more than the lane of both members.
+}
+
+/// The name at [nth] of the claim [one], which counts 0 times if it has fewer.
+export positional fn claimed(one: Claim, nth: u32) -> Claimed {
+  return if nth == 0 then one.first
+      else if nth == 1 then one.second
+      else if nth == 2 then one.third
+      else if nth == 3 then one.fourth
+      else Claimed()
+}
+
+/// Has [name] be the one at [nth] of the claim [one].
+export positional fn claim_name(one: &Claim, nth: u32, name: Claimed) {
+  if nth == 0 { one.first = name }
+  if nth == 1 { one.second = name }
+  if nth == 2 { one.third = name }
+  if nth == 3 { one.fourth = name }
 }
 
 /// Functions that call each other: how many calls of those that count theirs can be open, and how many calls there can
@@ -807,6 +834,9 @@ export struct Checking {
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
   test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
+  /// What the state says of its fields beside each other, in [claims]. A name is that of the field with this number.
+  state_claims: Pir.Span
+  state_handed: bool             /// Whether the statement that failed handed the state on without them.
   has_claims: bool               /// Whether the result can have a bound given by a parameter.
   result: u32                    /// The local for that, or [nowhere].
   discarded: u32                 /// The flag a fragment sets to discard, or [nowhere].
@@ -867,6 +897,8 @@ export struct Checking {
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
   tries: bool
+  /// Whether `why` requested explanation marks (`'why'`, `'for'`, `'until'`, `'here`, reloads, no early speculation).
+  explaining: bool
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.

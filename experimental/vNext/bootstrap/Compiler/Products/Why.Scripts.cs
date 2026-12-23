@@ -5,11 +5,12 @@ namespace Puck.Compiler;
 
 internal static partial class Why {
     // The tag can share a word with kept locals. Only its first byte selects a wait.
-    sealed record ScriptPlace(ScriptSymbol Script, int Tag, string Member = "") {
-        public static ScriptSymbol? Named(WorldProduct world, Block block, string name, StructType type) =>
+    sealed record ScriptPlace(Front.ScriptWait Script, Source Source, int Tag, string Member = "") {
+        public static Front.ScriptWait? Named(Compiled made, WorldProduct world, Block block, string name, StructType type, Dictionary<string, Dictionary<string, Front.ScriptWait>> waits) =>
             type.Fields is [{ Key: Scripts.Due }, { Key: Scripts.At }, ..] &&
-            world.Made.GetValueOrDefault(block.Key)?.Symbol?.Functions.FirstOrDefault(f => f.Name == name)?.Script is { } script &&
-            script.Type!.ToLayout() == type ? script : null;
+            world.Made.GetValueOrDefault(block.Key) is { } product &&
+            waits.TryGetValue(product.Name, out var byName) &&
+            byName.TryGetValue(name, out var script) ? script : null;
 
         public ulong Due(byte[] memory, int at) => BinaryPrimitives.ReadUInt64LittleEndian(memory.AsSpan(at));
         public string Value(byte[] memory, int at, ulong tick) {
@@ -21,27 +22,34 @@ internal static partial class Why {
                 _ => tag switch { 0 => "idle", 1 => "started", _ => "waiting" },
             };
         }
-        public Syntax? Wait(byte[] memory, int at) {
+        public int? Wait(byte[] memory, int at) {
             var nth = memory[at + Tag] - ScriptSymbol.First;
-            return (uint)nth < Script.Stands.Count ? Script.Stands[nth].Wait : null;
+            return (uint)nth < Script.Waits.Length ? Script.Waits[nth] : null;
         }
 
-        public static ScriptPlace Of(ScriptSymbol script) =>
-            new(script, Measure.Struct((StructType)script.Type!.ToLayout(), LayoutRule.State).Offsets[1]);
+        public static bool IsUntil(Source source, int waitAt) =>
+            source.Text.AsSpan(waitAt).StartsWith("until", StringComparison.Ordinal);
+
+        public static ScriptPlace Of(Front.ScriptWait script, Source source, StructType type) =>
+            new(script, source, Measure.Struct(type, LayoutRule.State).Offsets[1]);
 
         // A for that can wait is implemented by a loop with explicit tests for
         // its first turn and its saved end. Neither is an authored condition.
-        public HashSet<int> Counters { get; } = [.. CountersIn(Script.Syntax)];
-        static IEnumerable<int> CountersIn(Syntax s) {
-            if (s.Kind == SyntaxKind.For && s.Holds(SyntaxKind.Wait)) yield return s.Span.Start;
-            foreach (var child in s.Nodes)
-                foreach (var counter in CountersIn(child)) yield return counter;
+        public HashSet<int> Counters { get; } = [.. CountersIn(sourceOf: Source, nodeAt: Script.NodeAt)];
+        static IEnumerable<int> CountersIn(Source sourceOf, int nodeAt) {
+            using var tree = Front.Parse(sourceOf, new Diagnostics());
+            var script = tree.Root.All(SyntaxKind.Script).FirstOrDefault(s => s.Span.Start == nodeAt);
+            if (script.Tree is null) return [];
+            return [.. Walk(script)];
+            static IEnumerable<int> Walk(Syntax s) {
+                if (s.Kind == SyntaxKind.For && s.Holds(SyntaxKind.Wait)) yield return s.Span.Start;
+                foreach (var child in s.Nodes)
+                    foreach (var counter in Walk(child)) yield return counter;
+            }
         }
 
-        public static Site SiteOf(Syntax wait, string name) {
-            var source = wait.Tree.Source;
-            return new(source, source.Position(wait.Span.Start).Line, name, typeof(ScriptSymbol));
-        }
+        public static Site SiteOf(Source source, int waitAt, string name) =>
+            new(source, source.Position(waitAt).Line, name, typeof(Front.ScriptWait));
     }
 
     sealed partial record Location {
@@ -50,30 +58,29 @@ internal static partial class Why {
 
     sealed partial class Slice {
         public readonly Dictionary<int, Cause> WaitTests = [];
-        readonly Dictionary<ScriptSymbol, (ScriptPlace Place, int Offset)> scripts = [];
+        readonly Dictionary<(string Module, string Name), (ScriptPlace Place, int Offset)> scripts = [];
 
-        void Start(ScriptSymbol script, int owner) {
-            if (!scripts.TryGetValue(script, out var field)) {
-                var record = script.Of is null ? made.Modules[module].State.Root
-                    : (StructType)((Ty.Ref)script.Step.Parameters[0].Type).Target.ToLayout();
-                int member = record.Fields.ToList().FindIndex(f => f.Name == script.Name);
-                field = (ScriptPlace.Of(script), Measure.Struct(record, LayoutRule.State).Offsets[member]);
-                scripts.Add(script, field);
+        void Start(Front.ScriptWait script, Source source, StructType ownerType, StructType scriptType, int owner) {
+            var key = (module, script.Name);
+            if (!scripts.TryGetValue(key, out var field)) {
+                int member = ownerType.Fields.ToList().FindIndex(f => f.Name == script.Name);
+                field = (ScriptPlace.Of(script, source, scriptType), Measure.Struct(ownerType, LayoutRule.State).Offsets[member]);
+                scripts.Add(key, field);
             }
             var at = owner + field.Offset;
             frame.ScriptAt = at;
             frame.Script = field.Place;
             var resume = field.Place.Wait(run.Memory, at);
-            frame.Seeking = resume?.Span.Start;
+            frame.Seeking = resume;
             frame.Invoked = null;
             var prior = last[at];
             // Replace compiler-generated dispatch tests with the actual start or deadline.
             if (Writes.TryGetValue(CallRecords.Begins + at, out var start)) {
                 guard = start;
             } else if (resume is { } wait) {
-                var site = ScriptPlace.SiteOf(wait, script.Name);
+                var site = ScriptPlace.SiteOf(source, wait, script.Name);
                 var since = prior > 0 ? $"since tick {prior}" : $"already waiting at the save at tick {startTick}";
-                var due = wait.Has("until") ? $"checked at tick {tick}" : $"due at tick {field.Place.Due(run.Memory, at)}";
+                var due = ScriptPlace.IsUntil(source, wait) ? $"checked at tick {tick}" : $"due at tick {field.Place.Due(run.Memory, at)}";
                 guard = new Cause($"{site}  {since}, {due}", []) {
                     Where = site, Earlier = prior > 0 ? (prior, at) : null,
                 };

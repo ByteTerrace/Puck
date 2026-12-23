@@ -98,7 +98,7 @@ internal static partial class Why {
         public Origin(Function f) : this(f.Name, f.Results.Count, null, null) { }
     }
 
-    sealed partial class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins) {
+    sealed partial class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins, Dictionary<string, Dictionary<string, Front.ScriptWait>> scriptWaits) {
         public Cause? Removal { get; private set; }
         sealed class Frame(Source source, string name, string[] results, Function body) {
             public Function Body { get; } = body;
@@ -273,7 +273,7 @@ internal static partial class Why {
             if (!InArena(at)) return from;
             var prior = last[offset];
             var when = prior != 0 ? $" from tick {prior}" : startTick != 0 ? $" in the save at tick {startTick}" : " at the start";
-            var name = Name(world, offset, scalar: true, out var kept, out var wide);
+            var name = Name(made, world, offset, scalar: true, scriptWaits, out var kept, out var wide);
             if (wide is var (kind, past)) {
                 var (start, text) = (at - past, $"{name} was {Whole(kind, at - past)}{when}");
                 if (seen.TryGetValue(start, out var one) && one.Text == text && one.From == from) return one.Cause;
@@ -300,7 +300,7 @@ internal static partial class Why {
             }
             var kept = false;
             (Kind Kind, int Past)? wide = null;
-            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1, out kept, out wide) + " " : "";
+            var name = InArena(address) ? Name(made, world, address - CallRecords.Begins, type.Lanes == 1, scriptWaits, out kept, out wide) + " " : "";
             var stored = frame.Of(s.Stored);
             if (wide is var (kind, past)) {
                 var (start, line, bit) = (address - past, $"{At(s)}{Turn}", 1 << (past / sizeof(ulong)));
@@ -386,9 +386,15 @@ internal static partial class Why {
                         frame = NewFrame(c.Callee);
                         frame.Invoked = site;
                         frame.Bind(current[c.Callee].Params, args);
-                        if (frame.Declared?.Script is { } script) {
-                            // The scheduler passes self, env, then the individual struct if there is one.
-                            Start(script, Address(c.Args[script.Of is null ? 0 : 2], 0) - CallRecords.Begins);
+                        var local = Cycle.Written(frame.Function.Contains('.') ? frame.Function[(frame.Function.IndexOf('.') + 1)..] : frame.Function);
+                        if (scriptWaits.TryGetValue(module, out var byName) && byName.TryGetValue(local, out var script)) {
+                            // State script passes (self, env); member script passes (self, env, member).
+                            var stateField = made.Modules[module].State?.Root.Fields.FirstOrDefault(f => f.Name == script.Name);
+                            if (stateField is { Type: StructType st }) {
+                                Start(script, frame.Source, made.Modules[module].State!.Root, st, Address(c.Args[0], 0) - CallRecords.Begins);
+                            } else if (frame.Declared?.Script is { } csScript) {
+                                Start(script, frame.Source, (StructType)((Ty.Ref)csScript.Step.Parameters[0].Type).Target.ToLayout(), (StructType)csScript.Type!.ToLayout(), Address(c.Args[2], 0) - CallRecords.Begins);
+                            }
                         }
                         break;
                     case If b:

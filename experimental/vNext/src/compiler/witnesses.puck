@@ -82,7 +82,41 @@ positional fn row(c: &Checking.Checking, first: u32, what: [u8]) -> Pir.Step {
 // through a tentative expression, so withdrawing the expression takes its proofs back too.
 export enum Proof: u8 {
   stored = 201 guard = 202 sum = 203 difference = 204 order = 205 index = 206 turns = 207
-  continues = 208 present = 209
+  continues = 208 present = 209 linear = 210
+}
+
+/// A function, struct or state requires that the weighted sum of the names and the constant be at most zero.
+/// Keep the original coefficients. Substituting a range that the checker thinks exact could conceal its mistake.
+export positional fn fact(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found], there: u32) {
+  if c.tries or not c.goes_on() { return }
+  let first = c.evidence.count
+  let from = c.args.count
+  word(&c, c.draft.standing())
+  word(&c, u8(Proof.linear))
+  word(&c, if there == nowhere then 0 else 1)
+  wide(&c, one.plus)
+  if there != nowhere { c.kept.push(&c.args, there) }
+  for nth in 0..Checking.most_claimed {
+    let name = Checking.claimed(one, nth)
+    if name.times == 0 { continue }
+    let a = values[nth] else { return }
+    wide(&c, name.times)
+    if a.gives == .number {
+      word(&c, 0)
+      wide(&c, a.range.low)
+    } else {
+      var v = a.value
+      if a.observed != nowhere {
+        let row = Pir.Step(op = .load, number = a.offset)
+        v = c.draft.put(row, [a.observed], Pir.single(kind = a.kind), Bounds.full(a.kind), c.labels.t)
+      }
+      type_of(&c, v)
+      c.kept.push(&c.args, v)
+    }
+  }
+  wide(&c, 0)
+  c.draft.end(c.draft.region, Pir.Step(number = -1 - i64(first)), Checking.args_of(&c, from, c.args.count))
+  c.args.count = min(c.args.count, from)
 }
 
 positional fn mark(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: Bounds.Range) {
