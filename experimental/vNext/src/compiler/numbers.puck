@@ -16,6 +16,7 @@ import Names
 import Pir
 import Operators
 import Reals
+import Sums
 
 const nowhere: u32 = Pir.nowhere
 
@@ -512,6 +513,14 @@ export positional fn chosen(
   return found
 }
 
+// Whether the sums that [found] is made of say that it lies in [limits]: `had + min(2 - had, more)` is at most 2.
+positional fn lies_in(c: &Checking.Checking, found: Checking.Found, limits: Bounds.Range) -> bool {
+  if found.gives != .value or not found.kind.is_integer() or limits.is_empty() { return false }
+  let range = c.range(found)
+  let is_low = range.low >= limits.low or Sums.is_reached(&c.learned, &c.draft, limits.low, found.value)
+  return is_low and (range.high <= limits.high or Sums.is_at_most(&c.learned, &c.draft, found.value, limits.high))
+}
+
 /// [found] in a place of the type [to], within its limits.
 export positional fn placed(
   c: &Checking.Checking,
@@ -540,7 +549,8 @@ export positional fn placed(
     return Elses.within(&c, Operators.into(&c, own, to.kind), to.limits)
   }
   if not range.within(to.limits) and not c.tries {
-    return c.unproved(.value_within_limits, own, node)
+    if not lies_in(&c, own, to.limits) { return c.unproved(.value_within_limits, own, node) }
+    own.range = range.meet(to.limits)
   }
   return Operators.into(&c, own, to.kind)
 }

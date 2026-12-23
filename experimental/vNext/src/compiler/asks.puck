@@ -161,25 +161,29 @@ export positional fn record(c: &Checking.Checking, at: u32, home: [u8], name: [u
   ))
 }
 
+/// The type of what asks for the function that [node] names, `Tide.cast` or `cast` of this module, or 0 if it names
+/// none.
+export positional fn named(c: &Checking.Checking, node: u32) -> u32 {
+  let what = c.meant(node)
+  if what.means == .later { c.stop(what.why, node) }
+  if what.means != .function or not c.goes_on() { return 0 }
+  let to = c.functions.get(what.at) else { return 0 }
+  if to.is_unsaid { c.stop(.functions_that_stopped, node) }
+  if to.asker == 0 { c.stop(.function_that_another_world_can_ask_for, node) }
+  if not c.goes_on() { return 0 }
+  let text = c.names.text(to.name)
+  var point = length(text)
+  for k in 0..length(text) { if text[k] == '.' { point = k } }
+  if point == length(text) { return record(&c, what.at, "", text) }
+  return record(&c, what.at, text[0..point], text[point + 1..])
+}
+
 /// The type of the input [one] if it asks for a function, or 0. The function that asks gets its row.
 export positional fn input(c: &Checking.Checking, one: Checking.Input) -> u32 {
   let node = asked_in(&c, one.node)
   if c.kind(node) != .NamedType { return 0 }
-  let what = c.meant(node)
-  if what.means == .later { c.stop(what.why, one.node) }
-  if what.means != .function or not c.goes_on() { return 0 }
-  let to = c.functions.get(what.at) else { return 0 }
-  if to.is_unsaid { c.stop(.functions_that_stopped, one.node) }
-  if to.asker == 0 { c.stop(.function_that_another_world_can_ask_for, one.node) }
-  if not c.goes_on() { return 0 }
-  // `Tide.cast`, or `cast` of this module.
-  let text = c.names.text(to.name)
-  var point = length(text)
-  for k in 0..length(text) { if text[k] == '.' { point = k } }
-  let is_own = point == length(text)
-  let home = if is_own then "" else text[0..point]
-  let name = if is_own then text else text[point + 1..]
-  let type = record(&c, what.at, home, name)
+  let type = named(&c, node)
+  if type == 0 { return 0 }
   let row = &c.functions.items[one.ask] else { return type }
   let asks = Leads.asking(&c, type)
   // Two inputs that ask for the same function share it.
