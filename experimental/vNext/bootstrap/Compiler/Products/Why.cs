@@ -6,14 +6,21 @@ namespace Puck.Compiler;
 /// <summary>Answers questions about the state after a tick by replaying the checked source.</summary>
 internal static partial class Why {
     internal static (Module Pir, Dictionary<string, Front.ScriptWait> Waits) ExplainedOf(Compiled made, ModuleProduct product) {
-        var symbol = product.Symbol!;
-        if (!Both.Mixes || product.Given is not null || product.Source is not { } source)
+        if (!Both.Mixes || product.Source is not { } source) {
+            var symbol = product.Symbol!;
             return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
+        }
         using var only = Both.Only(source, product.Name);
         ModuleInterface[] others = [.. made.Modules.Values.Where(o => o.Name != product.Name).Select(o => o.Interface)];
-        var res = Front.Checked(only, others, names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: made.Interfaces.Values);
-        if (res.Why is not null || res.Stops.Length > 0)
+        string Lend(string[] names) => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null);
+        var res = Front.Checked(only, others, Lend, asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: made.Interfaces.Values, given: product.Given);
+        if ((res.Why is not null || res.Stops.Length > 0) && product.Given is not null) {
+            res = Front.Checked(only, others, Lend, asked: Front.Asked.Explained | Front.Asked.Waits | Front.Asked.Unfolded, interfaces: made.Interfaces.Values, given: product.Given);
+        }
+        if (res.Why is not null || res.Stops.Length > 0) {
+            var symbol = product.Symbol!;
             return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
+        }
         var pir = Both.Marked(Pir.Parser.Parse(res.Pir), res.Marks);
         Verifier.Verify(pir);
         return (pir, res.Waits.ToDictionary(w => w.Name, StringComparer.Ordinal));

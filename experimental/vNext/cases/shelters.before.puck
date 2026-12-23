@@ -1,4 +1,5 @@
-/// The state that `shelters.puck` takes over: members with scripts, populations in a struct, and values that may be none.
+/// The state that `shelters.puck` takes over: members with scripts, populations in a struct, and values that may be
+/// none.
 module Shelters
 
 enum Mood { calm angry(u16) }

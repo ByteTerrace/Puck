@@ -1,0 +1,8 @@
+module SubtractedBound
+struct Span { low: unit64 high: unit64 } where low <= high
+
+// Equal ends give a difference of zero. At -2 the new high end is -1.
+fn changed(s: Span, top: unit64) -> Span {
+  // says R021 placeholder
+  return Span(low = s.low - s.high, high = top + 1)
+}

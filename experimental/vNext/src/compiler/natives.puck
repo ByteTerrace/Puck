@@ -137,7 +137,7 @@ export positional fn extreme(
     want.exact,
     node,
   )
-  if want.exact {
+  if want.exact and paired.a.kind.is_integer() and paired.b.kind.is_integer() {
     let kind = Numbers.meeting(&c, paired.a, paired.b, want)
     if kind == .none { return TellMath.together(&c, node) }
     paired = Operators.beside(&c, paired.a, paired.b, kind)
@@ -161,6 +161,9 @@ export positional fn clamped(
   if value.gives == .whole and low.gives == .whole and high.gives == .whole {
     let least = operated(&c, .greatest, value, low, want, node)
     return operated(&c, .least, least, high, want, node)
+  }
+  if Numbers.is_bare(value) and Numbers.is_bare(low) and Numbers.is_bare(high) {
+    return Fixed.bare_clamp(&c, value, low, high, node)
   }
   var own = if value.kind != .none then value.kind else if low.kind != .none then low.kind else high.kind
   if Numbers.is_bare(value) { value = Numbers.settled(&c, value, own, node) }

@@ -14,6 +14,13 @@ Add new front-end exports to the seed before [C#](Front/Front.cs) calls them.
 functions where the Puck checker supplies no compatible replacement. A
 passing run alone cannot establish which checker supplied a function.
 
+The laws use the checker named by `PUCK_BOTH` when set, otherwise the embedded seed.
+The [formula law](../Laws/FormulaLaws.cs) uses `Front.check` for machine code and
+requests `Asked.Witness` for a separate run of the original operands and bounds.
+It shares the [exact arithmetic](../Laws/StepWitness.cs) of `front/ranges-hold`.
+The checker records claims before it splits wide numbers, on the paths where they hold.
+A stopped check cannot supply code from C# to make the law pass.
+
 Keep a build that still has the C# checker. Use it to write the answers
 for the sources you are about to compare. Writing uses that build's parser
 and does not run the checker in those sources. For example, run

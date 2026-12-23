@@ -160,6 +160,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
       if is_state { c.kept.push(&c.starts, 0) }
       if any(for before in 0..k { parts[before].name == parts[k].name }) {
         TellScripts.member_of_its_name(&c, own.node, c.text(parts[k].name))
+        // Keep the script's storage for checking its body. A selection still names the written member.
+        if c.why == .fault { let _ = c.is_done(own.name, false) }
       }
       if not c.goes_on() { return }
       continue

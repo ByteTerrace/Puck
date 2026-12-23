@@ -279,6 +279,18 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8
   return Checking.Found()
 }
 
+/// How many bytes behind the start of a [type] its member [name] lies, where nothing in that is open.
+export positional fn offset_of(c: &Checking.Checking, type: u32, name: [u8]) -> u32 {
+  let run = c.run(name)
+  var offset: u32 = 0
+  for one in c.members(type) {
+    offset = aligned(&c, offset, one.type)
+    if one.name == run { return offset }
+    offset = sat(offset + c.row(one.type).bytes)
+  }
+  return offset
+}
+
 /// The place of lane [nth] of the vector that lies at [found].
 export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
   let of = Lanes.of_one(&c, found.type)
@@ -372,6 +384,18 @@ export positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
   c.ways.clear()
   c.path.clear()
   wander(&c, at) else { c.stop(.deep_types, 0) }
+}
+
+/// How many numbers [offsets] has for a place of [type]. An array is one, whatever it holds.
+export positional fn numbers(c: &Checking.Checking, type: u32) -> u32 { return nested_numbers(&c, type) else 0 }
+
+positional fn nested_numbers(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let form = c.row(type).is.form
+  if form == .array or form == .population { return 1 }
+  if form != .record { return Records.leaves(&c, type).count }
+  var all: u32 = 0
+  for one in c.members(type) { all = sat(all + nested_numbers(&c, one.type)) }
+  return all
 }
 
 // Whether something is known of the number that a place of [type] holds.

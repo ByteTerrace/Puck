@@ -41,7 +41,7 @@ static partial class Both {
             var row = text.Split('\t');
             if (row.Length >= 2 && row.Length == (row[1] switch {
                 "source" or "module" or "code" or "world" => 4,
-                "object" or "report" => 3, "interface" => 6, "error" => 9, _ => 0,
+                "object" or "report" => 3, "interface" => 6, "version" => 7, "error" => 9, _ => 0,
             })) return row;
             throw new IOException($"Invalid entry in {ListName}. Write the comparison again.");
         }
@@ -104,9 +104,22 @@ static partial class Both {
                 }
                 modules.Add(m.Name, m);
             }
+            var versions = rows.Where(r => r[1] == "version").Select(r => {
+                var source = files[r[2]];
+                var numbers = r[5].Length == 0 ? Seq<Seq<UInt128>>.Empty : r[5].Split(' ').Select(entry => (Seq<UInt128>)entry.Split(',').Select(UInt128.Parse).ToArray()).ToArray();
+                var stem = r[6];
+                var m = products.GetOrAdd(stem, file => Records.Product(Bytes(file + ".product"), _ => true, coded: false)!) with {
+                    Source = source,
+                    Given = numbers,
+                    LateInternals = Builder.Once<ModuleInterface?>(() => ModuleInterface.Decode(Bytes(stem + ".signatures"))),
+                };
+                var name = m.Name;
+                var orig = code.GetOrAdd(stem, _ => new(() => OriginalOf(stem, name, tests: false)));
+                return new Version(r[3], r[4], m, numbers, orig);
+            }).ToArray();
             var errors = rows.Where(r => r[1] == "error").Select(r => new Fault(files[r[2]], new(int.Parse(r[5]), int.Parse(r[6])), r[3], Uri.UnescapeDataString(r[8]), bool.Parse(r[7]))).ToArray();
             var report = rows.FirstOrDefault(r => r[1] == "report") is { } said ? File.ReadAllText(FileAt(said[2])) : "  (nothing)";
-            return new(new Compiled([], modules, [], [], new Stages()) { Words = [], Remarks = [], Interfaces = declarations }, originals, errors, report) {
+            return new(new Compiled([], modules, [], [], new Stages()) { Words = [], Remarks = [], Interfaces = declarations }, originals, errors, report, versions) {
                 Earlier = States(Cases.SourcesBefore(alone?.File) is { } before ? Check(before).Modules : null),
             };
         }

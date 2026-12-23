@@ -27,7 +27,6 @@ export enum Reason: u16 {
   calls_of_other_things = 19
   calls_with_blocks_that_are_counted_while_they_run = 235
   calls_with_other_arguments = 20
-  choices_of_optional_views = 236
   chosen_types = 21
   clamp_of_other_types = 22
   comparing_views_without_the_module_views = 238
@@ -63,7 +62,6 @@ export enum Reason: u16 {
   floats = 61
   formulas = 63
   from_1_to_256_variants = 64
-  function_of_the_type_that_is_asked_for = 240
   function_of_this_module = 66
   function_that_a_population_has = 321
   function_that_another_world_can_ask_for = 315
@@ -77,6 +75,7 @@ export enum Reason: u16 {
   imports = 71
   in_other_places = 72
   input_that_a_test_gives = 401
+  input_that_was_given = 441
   lengths_of_another_kind = 76
   limit_for_the_turns_of_a_loop = 77
   limits_without_numbers = 79
@@ -121,7 +120,6 @@ export enum Reason: u16 {
   one_thing_to_make_room_for = 126
   one_value_without_a_name = 127
   one_variant_that_holds_a_value = 128
-  operand_without_a_value = 129
   operands_of_one_type = 130
   operator_of_its_type = 131
   operators_of_256_bits = 132
@@ -133,7 +131,6 @@ export enum Reason: u16 {
   populations = 292
   populations_without_their_module = 326
   property_before_the_example_that_asks_it = 274
-  queries_that_change_what_they_go_over = 440
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
   result = 145
@@ -155,7 +152,6 @@ export enum Reason: u16 {
   states_of_other_modules_in_tests = 313
   states_of_other_types = 389
   structs_where_numbers_stand = 163
-  sum_min_and_max_of_other_values = 166
   table_of_single_numbers = 167
   test_that_calls_it = 400
   type_for_a_sum_with_else = 171
@@ -204,7 +200,6 @@ export enum Reason: u16 {
 positional struct Row { why: Reason words: [u8] proves: bool }
 
 const rows: [Row] = [
-  (.queries_that_change_what_they_go_over, "queries that change the population that they go over", false),
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.none, "", false),
   (.abs_in_a_wider_type, "`abs` in a wider type", false),
@@ -226,7 +221,6 @@ const rows: [Row] = [
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
   (.calls_with_other_arguments, "calls with other arguments", false),
-  (.choices_of_optional_views, "choices of optional views", false),
   (.chosen_types, "types that are chosen", false),
   (.clamp_of_other_types, "`clamp` between limits of other types", false),
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
@@ -262,7 +256,6 @@ const rows: [Row] = [
   (.floats, "floating-point numbers", false),
   (.formulas, "formulas", false),
   (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
-  (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_that_a_population_has, "not proved: a function that a population has", true),
   (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
@@ -276,6 +269,7 @@ const rows: [Row] = [
   (.imports, "imports", false),
   (.in_other_places, "`&` in other places", false),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
+  (.input_that_was_given, "not proved: a value for each numeric input that the world gives", true),
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
   (.limits_without_numbers, "limits of a type that are no numbers", false),
@@ -324,7 +318,6 @@ const rows: [Row] = [
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
   (.one_value_without_a_name, "not proved: one value without a name", true),
   (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
-  (.operand_without_a_value, "an operand without a value", false),
   (.operands_of_one_type, "not proved: operands of one type", true),
   (.operator_of_its_type, "not proved: an operator of its type", true),
   (.operators_of_256_bits, "operators of 256 bits", false),
@@ -357,7 +350,6 @@ const rows: [Row] = [
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.states_of_other_types, "states of other types", false),
   (.structs_where_numbers_stand, "structs where numbers stand", false),
-  (.sum_min_and_max_of_other_values, "`sum`, `min` and `max` of other values", false),
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),

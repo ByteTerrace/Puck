@@ -143,24 +143,31 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
 ///       ...
 ///       next %left.3, %left.6, %count'20.3 while %stays
 ///     }
+///
+/// Where a turn may change the population, the names of all members are written down in front of the loop, and it has a
+/// turn for each. One that was removed by then counts for nothing. Nothing has to say then whether a member is left.
 export positional fn meets(c: &Checking.Checking, q: &Query, round: Peopled.Round) {
   let type = round.at.type
   let does = Peopled.moves(&c, q.node, type)
-  // The names of all would have to be written down in front of the loop.
-  if does.adds or does.removes { c.stop(.queries_that_change_what_they_go_over, q.node) }
-  if not c.leaves { c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, q.node) }
+  let writes_down = does.adds or does.removes
+  if not writes_down and not c.leaves {
+    c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, q.node)
+  }
   if not c.goes_on() { return }
   q.people = round
+  q.people.adds = writes_down
+  q.people.removes = does.removes
   q.locals = c.locals.count
-  let _ = Peopled.enter(&c, &q.people, q.node)
+  let many = Peopled.enter(&c, &q.people, q.node)
+  if not c.goes_on() { return }
   q.from = c.draft.here()
   q.turns = clamp(c.row(type).is.count, 1, most_turns)
   q.name = c.name("turn")
   q.type = Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32))
   q.range = Bounds.between(0, q.turns - 1)
   q.first = c.number(.u32, 0, c.draft.here())
-  q.end = c.number(.u32, q.turns, c.draft.here())
-  q.is_indexed = true
+  q.end = if writes_down then many else c.number(.u32, q.turns, c.draft.here())
+  q.is_indexed = not writes_down
 }
 
 // What the locals that say where the loop is stand for.
@@ -185,11 +192,21 @@ positional fn set(c: &Checking.Checking, local: u32, value: u32) {
 
 /// Goes on where the turn has a member, whose names stand for it.
 export positional fn visit(c: &Checking.Checking, q: &Query) {
+  q.stirs = c.stirs.count
+  if q.people.adds {
+    let name = Peopled.next(&c, &q.people, q.counter)
+    if q.people.removes {
+      q.has_member = Peopled.is_there(&c, q.people, name, q.node)
+      q.ends = c.draft.open()
+      q.known = c.learned.mark()
+    }
+    meet(&c, &q, name)
+    return
+  }
   q.firsts = carried(&c, &q)
   q.begins.left = fresh(&c, c.left)
   q.begins.places = fresh(&c, q.people.left)
   q.begins.word = fresh(&c, q.people.word)
-  q.stirs = c.stirs.count
   let is_over = Peopled.is_over(&c, &q.people)
   let outer = c.draft.open()
   let two = c.draft.constant(.u32, breaks, c.labels.c)
@@ -208,14 +225,18 @@ export positional fn visit(c: &Checking.Checking, q: &Query) {
   q.nexts = carried(&c, &q)
   q.ends = c.draft.open()
   q.known = c.learned.mark()
-  let name = Peopled.next(&c, &q.people, q.counter)
+  meet(&c, &q, Peopled.next(&c, &q.people, q.counter))
+}
+
+// Gives the names of the loop to the member that [name] names.
+positional fn meet(c: &Checking.Checking, q: &Query, name: Checking.Found) {
   if not c.goes_on() { return }
   let one = Peopled.visited(&c, q.people, name)
   let id = c.name(Peopled.told(&c, q.node))
   let each = c.name(Peopled.each(&c, q.node))
   if not c.is_free(id) { TellDeclared.duplicate_name(&c, q.node, c.names.text(id)) }
-  if not c.is_free(each) { TellDeclared.duplicate_name(&c, q.node, c.names.text(each)) }
   Locals.bind(&c, id, Records.said(&c, name.type), name, false)
+  if not c.is_free(each) { TellDeclared.duplicate_name(&c, q.node, c.names.text(each)) }
   Locals.bind(&c, each, Records.said(&c, one.type), one, false)
   q.one = one
 }
@@ -225,7 +246,10 @@ struct Come { answer: u32 seen: u32 }
 
 // Ends what a turn does with its member, which comes to [come]. Returns what the turn comes to.
 positional fn part(c: &Checking.Checking, q: &Query, come: Come) -> Come {
-  if Peopled.is_more(&c, q.people, q.stirs) { c.stop(.queries_that_change_what_they_go_over, q.node) }
+  if Peopled.is_more(&c, q.people, q.stirs) {
+    c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, q.node)
+  }
+  if q.has_member == nowhere { return come }
   let places = now(&c, q.people.left)
   let yes = Counts.shut(&c, q.ends)
   let _ = c.learned.leave(&c.draft, q.known)
@@ -233,7 +257,9 @@ positional fn part(c: &Checking.Checking, q: &Query, come: Come) -> Come {
   let no = c.draft.shut(q.ends)
   c.draft.end(yes, Pir.Step(op = .yield), rows(&c, [places, come.answer, come.seen]))
   c.draft.end(no, Pir.Step(op = .yield), rows(&c, [q.nexts.places, q.into.value, q.seen.value]))
-  q.nexts.places = c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), c.labels.left)
+  if places != nowhere {
+    q.nexts.places = c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), c.labels.left)
+  }
   let made = Come(
     answer = c.draft.value(Pir.single(kind = q.into.kind), Bounds.full(q.into.kind), named_so(&c, &q, q.text)),
     seen = if come.seen == nowhere then nowhere
@@ -367,11 +393,13 @@ export positional fn close(
     Counts.join(&c, c.draft.branch(q.picks.value, yes, no, rows(&c, [now, saw]), .learnt))
   }
   var last = nowhere
-  let is_visit = q.people.at.type != 0
-  if is_visit {
+  if q.people.at.type != 0 {
     let come = part(&c, &q, Come(answer = now, seen = saw))
     now = come.answer
     saw = come.seen
+  }
+  let is_visit = q.begins.left != nowhere
+  if is_visit {
     let stays = Pir.Step(op = .less)
     let two = c.draft.constant(.u32, breaks, c.labels.c)
     last = c.draft.put(stays, [q.nexts.left, two], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.stays)

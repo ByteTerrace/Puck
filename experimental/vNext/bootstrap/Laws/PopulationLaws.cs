@@ -194,13 +194,13 @@ static class PopulationLaws {
             return (Todo: todo, model.Log);
         }).ToList();
         var text = Program(size, lie) + "\n" + string.Join('\n', all.Select(x => $"example {{\n  let own = stack(State)\n  run(own = &own, todo = \"{string.Concat(x.Todo.Select(b => (char)b))}\") == {x.Log}\n}}")) + "\n";
-        var made = new Session().Check([new Source("cells.puck", text), Standard("populations"), Standard("views")]);
-        Assert.True(made.All.Count == 0, $"the program at size {size} is refused: {string.Join('\n', made.All.Take(3))}");
-        // As machine code, where the interpreter explains a failure.
-        if (new Trials().Try(made).FirstOrDefault() is { } wrong) return $"{size} members, as machine code: {wrong}";
+        var made = FrontLaws.Modules([Standard("views"), Standard("populations"), new Source("cells.puck", text)], tests: true);
         var product = made.Modules["Cells"];
-        var linked = made.Linked(Lowering.Lower(product.Symbol!), ["run"]);
-        var state = product.Symbol!.State!;
+        var tested = new Planting.Made(made, "Cells", product.Pir!);
+        Assert.Equal(all.Count, tested.Blocks.Count(), $"examples for {size} members");
+        if (Trials.Failures(made, [tested]).FirstOrDefault() is { } wrong) return $"{size} members, as machine code: {wrong}";
+        var linked = made.Linked(product.Pir!, ["run"]);
+        var state = product.State;
         const int home = 4096;
         foreach (var (todo, log) in all) {
             var memory = new byte[Measure.Round(state.Size, 64) + todo.Length];
@@ -364,7 +364,7 @@ static class PopulationLaws {
 
     /// <summary>The node's own check of a state: 1 if a block of the layout that the text describes can be loaded, else 0, and 10 more if zeros are a value of it. 2 or 3 where the text is no layout.</summary>
     internal static Func<byte[], byte[], uint> Judge() {
-        var judge = new Session().Check([new Source("judge.puck", """
+        var judge = FrontLaws.Modules([.. new[] { "views", "integers", "reader", "measures", "layouts" }.Select(Standard), new Source("judge.puck", """
             raw module Judge
             import Layouts
             export fn loads(text: [u8], block: [u8], room: &[u8]) -> u32 {
@@ -374,9 +374,8 @@ static class PopulationLaws {
               let root = v.types[v.root] else { return 3 }
               return (if Layouts.holds(v = &v, block = block) then 1 else 0) + (if root.zeros then 10 else 0)
             }
-            """), .. new[] { "layouts", "views", "integers", "reader", "measures" }.Select(Standard)]);
-        Assert.True(judge.All.Count == 0, $"the judge is refused: {string.Join('\n', judge.All.Take(3))}");
-        var linked = judge.Linked(Lowering.Lower(judge.Modules["Judge"].Symbol!), ["loads"]);
+            """)]);
+        var linked = judge.Linked(judge.Modules["Judge"].Pir!, ["loads"]);
         return (text, block) => {
             const int home = 4096, room = 4096;
             var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
@@ -421,8 +420,8 @@ static class PopulationLaws {
         Assert.True(seen.All(n => n > 50), $"of the states, {seen[0]} are refused and {seen[1]} loaded");
 
         // Ships that made their crews: the node loads that state, and refuses it once the count of crews says fewer.
-        var fleet = session.Compile([new Source("fleets.puck", File.ReadAllText(Path.Combine(Paths.Root, "cases", "fleets.puck")).ReplaceLineEndings("\n")), Standard("populations"), Standard("views")], true);
-        var own = fleet.Modules["Fleet"].Symbol!.State!;
+        var fleet = FrontLaws.Modules([Standard("views"), Standard("populations"), new Source("fleets.puck", File.ReadAllText(Path.Combine(Paths.Root, "cases", "fleets.puck")).ReplaceLineEndings("\n"))]);
+        var own = fleet.Modules["Fleet"].State;
         var ships = new byte[Measure.Round(own.Size, 64)];
         own.Defaults.CopyTo(ships, 0);
         for (var i = 0; i < 3; i++) new Interpreter(fleet.Linked(fleet.Modules["Fleet"].Pir!, ["tick"]), ships).Call("tick", [0], [0]);

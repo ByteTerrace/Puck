@@ -38,8 +38,13 @@ static partial class Both {
         }
     }
 
+    /// <summary>A module specialized with the numbers that a world instance gives it.</summary>
+    internal sealed record Version(string World, string Instance, ModuleProduct Product, Seq<Seq<UInt128>> Numbers, Lazy<Original> Original) {
+        public string GivenKey => string.Join(' ', Numbers.Select(n => string.Join(',', n)));
+    }
+
     internal sealed record Fault(Source Source, Span Span, string Code, string Problem, bool InModule);
-    internal sealed record Answer(Compiled Product, IReadOnlyDictionary<string, Lazy<Original>> Originals, Fault[] Errors, string Report) {
+    internal sealed record Answer(Compiled Product, IReadOnlyDictionary<string, Lazy<Original>> Originals, Fault[] Errors, string Report, Version[] Versions) {
         /// <summary>The states of the modules of the program that ran before this one, for a <c>migrate</c> (<see cref="Cases.Before"/>).</summary>
         public IReadOnlyDictionary<string, LayoutDescriptor> Earlier { get; init; } = new Dictionary<string, LayoutDescriptor>();
         public LayoutDescriptor? Before(string name) => Earlier.GetValueOrDefault(name);

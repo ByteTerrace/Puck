@@ -5,6 +5,7 @@
 /// A function ends in one place. Where a `return` stands before other statements, the local `left` says that the
 /// function was left there, and what follows runs only if it was not: so a `return` is an assignment like others.
 module Statements
+import Witnesses
 import Afresh
 import Borrows
 import Bounds
@@ -234,12 +235,30 @@ positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
 // ---- Ways
 
 // Where a way began.
-struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool covered: u32 }
+struct Way {
+  was: u32
+  mark: Learned.Mark
+  saved: u32
+  meanings: u32
+  locals: u32
+  dead: bool
+  first: u32
+  covered: u32
+}
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
 // stood for there is in [Checking.Checking.ended], from [ended] on. What it still knew of the state is [told], and the
 // fields that a `migrate` gave values there are [covered].
-struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 told: u64 covered: u32 }
+struct Went {
+  region: u32
+  kept: Learned.Kept
+  dead: bool
+  ended: u32
+  told: u64
+  covered: u32
+  left: u32 = nowhere
+  first: u32 = 0
+}
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
@@ -248,6 +267,7 @@ positional fn begin(c: &Checking.Checking) -> Way {
 
 positional fn save(c: &Checking.Checking, was: u32) -> Way {
   let way = Way(
+    first = c.draft.code.values.count,
     was = was,
     mark = c.learned.mark(),
     saved = c.saved.count,
@@ -270,6 +290,8 @@ positional fn finish(c: &Checking.Checking, way: Way, merged: Pir.Span) -> Went 
     c.kept.push(&c.ended, end)
   }
   let went = Went(
+    first = way.first,
+    left = if c.witness and c.leaves then (c.locals.get(c.left) else Checking.Local()).value else nowhere,
     region = c.draft.shut(way.was),
     kept = c.learned.leave(&c.draft, way.mark),
     dead = c.dead,
@@ -372,6 +394,13 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
     let range = if yes.dead then b else if no.dead then a else a.join(b)
     set(&c, at, c.draft.value(c.draft.code.type(local.value), range, local.label))
     let value = (c.locals.get(at) else local).value
+    let hidden = (c.leaves and at == c.left) or is_result(&c, at)
+    if c.witness and (yes.dead or no.dead or hidden or c.leaves) {
+      // The other way leaves. Its slot can still hold a zero, or a code such as return or break.
+      if let known = &c.draft.about.items[value] { known.partial = true }
+      if not hidden and not yes.dead { Witnesses.join(&c, yes.region, ended(&c, yes, k).value, yes.left, range) }
+      if not hidden and not no.dead { Witnesses.join(&c, no.region, ended(&c, no, k).value, no.left, range) }
+    }
     c.kept.push(&c.args, value)
     if c.tries {
       Turns.meet(
@@ -501,6 +530,9 @@ positional fn relate(c: &Checking.Checking, value: u32, before: u32, yes: Went, 
   c.learned.beside_all(&c.draft, yes.kept, a, others[0..count], &one)
   c.learned.beside_all(&c.draft, no.kept, b, others[0..count], &two)
   for k in 0..count {
+    // Only a name that already stood before the choice has a value on both ways. For instance,
+    // the minimum made inside `if low < top` may have a higher lower bound than top has outside.
+    if others[k] >= min(yes.first, no.first) { continue }
     c.learned.learn(&c.draft, others[k], min(one[k].low, two[k].low), value)
     c.learned.learn(&c.draft, value, min(one[k].high, two[k].high), others[k])
   }
@@ -1282,9 +1314,17 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   if c.why == .fault and c.told.needs == .neither { return false }
   c.retry()
   let kind = Expressions.kind_of_all(&c, node, Expressions.widest(&c, node).kind)
-  let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
+  let begun = c.draft.here()
+  var all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
+  if c.why == .fault and c.told.needs == .bits {
+    // Nobody can have all of it, but its low bits are there for a `wrap`.
+    c.retry()
+    let _ = c.learned.leave(&c.draft, mark)
+    Counts.cut(&c, begun)
+    all = Checking.Found(value = nowhere)
+  }
   if not c.goes_on() or not kind.is_integer() { return false }
-  let _ = c.draft.constant(all.kind, 0, c.labels.c)
+  if all.value != nowhere { let _ = c.draft.constant(all.kind, 0, c.labels.c) }
   let low = Expressions.low(&c, node, kind)
   let _ = c.draft.constant(kind, 0, c.labels.c)
   let own = Checking.Local(label = name, type = c.plain(kind), value = all.value, low = low.value)
@@ -1338,8 +1378,9 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       Places.write(&c, there, found)
       return
     }
-    if not is_located and Copies.is_anew(&c, there, last) {
-      Copies.anew(&c, there, last)
+    let value = if is_located then c.part(node, sat(c.count(node) - 2)) else last
+    if Copies.is_anew(&c, there, value) {
+      Copies.anew(&c, there, if is_located then own.found else Checking.Found(), value)
       stirred(&c, there)
       return
     }
@@ -1366,7 +1407,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   if not to.changes {
     let is = c.row(to.type.type).is
     if is.form == .view and is.marks & (.sized | .writes) == (.sized | .writes) and to.lane == nowhere {
-      Copies.shown(&c, Expressions.located(&c, c.target(node)), last)
+      Copies.shown(&c, Expressions.target(&c, c.target(node)), last)
       return
     }
     TellNames.cannot_assign_name(&c, node, c.target(node))
@@ -1585,7 +1626,8 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if Copies.takes(&c, own.there) {
     let fails = c.fails
     c.fails = true
-    found = Expressions.located(&c, value)
+    let type = if Copies.is_anew(&c, own.there, value) then Expressions.initial_type(&c, value) else 0
+    found = if type != 0 then Expressions.initial(&c, type, value) else Expressions.located(&c, value)
     c.fails = fails
   } else {
     found = Expressions.taken(&c, Expressions.failing(&c, value, own.type), own.type, value)
@@ -1797,7 +1839,7 @@ positional fn said_by(c: &Checking.Checking, of: u32) -> Checking.Valued {
     own.type = Records.place(&c, c.target(of)).type
     if own.type.type == 0 {
       // The place is worked out before the arms run.
-      own.there = Expressions.located(&c, c.target(of))
+      own.there = Expressions.target(&c, c.target(of))
       own.type = Records.said(&c, own.there.type)
       if Copies.takes(&c, own.there) { c.stop(.values_in_memory, of) }
     }
@@ -1907,6 +1949,16 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
     let split_names = not assigned and c.kind(all) == .Bindings
     let list = c.tree.node(all)
     let names = if split_names then sat(sat(list.end - list.first) - 1) / 2 else 1
+    // A bad initializer leaves a written scalar type in force, with no facts about its value.
+    if not assigned and c.kind(all) == .NamedType and c.count(all) == 0 {
+      let written = c.kind_named(all)
+      let name = c.name(c.word(node, 1))
+      if written != .none and name != c.name("_") {
+        let value = c.draft.value(Pir.single(kind = written), Bounds.full(written), name)
+        c.mean(name, .local, Locals.declare(&c, name, Records.said(&c, c.plain(written)), [value], kind == .Var))
+        return Rest()
+      }
+    }
     let type = c.entered(Types.Type(form = .special, name = c.run("unknown")))
     for k in 0..names {
       let word = if assigned then c.word(c.target(node), 0)
@@ -2977,6 +3029,9 @@ positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
     TellRanges.ticks(&c, says, if is_whole then last else last >> places, c.range(rate).high)
   }
   if not c.goes_on() { return Checking.Found() }
+  let low_ticks = max(if is_whole then least else sat(least + half) >> places, 1)
+  let high_ticks = max(if is_whole then last else last >> places, 1)
+  if low_ticks == high_ticks { return c.number(.u64, low_ticks, c.draft.here()) }
   let steps = if is_whole then span else Operators.convert(&c, .raw, span, .i64, c.range(span))
   let product = Operators.Made(op = .multiply, range = Bounds.between(least, most))
   let ticks = Operators.work(&c, product, Operators.turn(&c, steps, .u64), Operators.turn(&c, rate, .u64))
@@ -3093,8 +3148,8 @@ positional fn meet_one(c: &Checking.Checking, l: &Turns.Loop, name: Checking.Fou
   let id = c.name(Peopled.told(&c, l.node))
   let each = c.name(Peopled.each(&c, l.node))
   if not c.is_free(id) { TellDeclared.duplicate_name(&c, l.node, c.names.text(id)) }
-  if not c.is_free(each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(each)) }
   Locals.bind(&c, id, Records.said(&c, name.type), name, false)
+  if not c.is_free(each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(each)) }
   Locals.bind(&c, each, Records.said(&c, one.type), one, false)
   block(&c, l.body)
 }
@@ -3537,6 +3592,10 @@ positional fn fresh(c: &Checking.Checking, merged: Pir.Span) {
     let local = c.locals.get(at) else { return }
     let type = c.draft.code.type(local.value)
     let value = c.draft.value(type, local.limits.meet(Bounds.full(type.kind)), local.label)
+    if c.witness and (is_result(&c, at) or at == c.left) {
+      // The unfilled return slots travel through a turn too. They are checked where they are filled.
+      if let known = &c.draft.about.items[value] { known.partial = true }
+    }
     c.kept.push(&c.args, value)
     set(&c, at, value)
   }
@@ -3629,7 +3688,6 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     // the same makes the `else` wrong, and one that falls gives it something to do.
     if not c.turn.is_sure { Expressions.learn(&c, asked, true) }
     Counts.cut(&c, from)
-    if how != .gains and l.is_limited() { Turns.reach(&c, &l, l.limit - 1) }
   } else {
     if l.end.gives == .value {
       c.learned.learn(&c.draft, counter, 1 - l.extra, l.end.value)
@@ -3666,7 +3724,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   } else if l.asks == nowhere and l.count == nowhere {
     block(&c, l.body)
   } else {
-    counts_turn(&c, &l)
+    counts_turn(&c, &l, how != .gains and l.asks != nowhere)
   }
   Reports.place(&c, told)
   if not c.dead { Turns.note(&c) }
@@ -3690,7 +3748,7 @@ positional fn counted(c: &Checking.Checking, l: &Turns.Loop, index: u32, turns: 
 }
 
 // The body of a loop that asks how many turns there were, if it has a limit. One that counts has begun one more then.
-positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
+positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop, reaches: bool) {
   if not l.is_limited() {
     block(&c, l.body)
     return
@@ -3712,7 +3770,9 @@ positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
   let yes = finish(&c, one, merged)
   let two = begin(&c)
   meet(&c, ask, merged, yes, finish(&c, two, merged), .learnt)
+  // The last condition may still be true after all turns. Only the body knows another turn remains.
   if l.over == nowhere {
+    if reaches { Turns.reach(&c, &l, l.limit - 1) }
     let single = c.draft.constant(.u32, 1, c.labels.c)
     set(&c, l.count, c.draft.put(next, [turns, single], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t))
     block(&c, l.body)
@@ -3723,6 +3783,7 @@ positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
   let rest = written(&c, l.body, c.tree.node(l.body).next, nowhere)
   c.kept.push(&c.merged, l.count)
   let guard = enter(&c, Pir.Span(at = rest.at, count = sat(rest.count + 1)))
+  if reaches { Turns.reach(&c, &l, l.limit - 1) }
   let single = c.draft.constant(.u32, 1, c.labels.c)
   set(&c, l.count, c.draft.put(next, [turns, single], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t))
   block(&c, l.body)

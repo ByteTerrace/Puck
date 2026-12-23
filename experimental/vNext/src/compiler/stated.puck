@@ -99,6 +99,7 @@ export positional fn led(c: &Checking.Checking, found: Checking.Found) -> Checki
 /// Has it known of the state that lies at [at] what the state says. Nothing is read for that.
 export positional fn know(c: &Checking.Checking, at: Checking.Found) {
   if at.gives == .nothing or not c.goes_on() { return }
+  Places.offsets(&c, at)
   for one in Claims.of(&c, c.state_claims) {
     let values = stack([Checking.Found; Checking.most_claimed])
     Tied.hold(&c, at, one, &values)
@@ -111,6 +112,7 @@ export positional fn told(c: &Checking.Checking) -> u64 {
   if c.played == nowhere or c.dead { return 0 }
   let at = own(&c)
   if at.gives == .nothing { return 0 }
+  Places.offsets(&c, at)
   var all: u64 = 0
   for nth in 0..min(c.state_claims.count, 64) {
     let one = Claims.of(&c, c.state_claims)[nth] else { break }
@@ -125,6 +127,7 @@ export positional fn told(c: &Checking.Checking) -> u64 {
 export positional fn still(c: &Checking.Checking, told: u64) {
   if told == 0 or not c.goes_on() { return }
   let at = own(&c)
+  Places.offsets(&c, at)
   for nth in 0..min(c.state_claims.count, 64) {
     if (told >> nth) & 1 == 0 { continue }
     let one = Claims.of(&c, c.state_claims)[nth] else { break }
@@ -136,6 +139,7 @@ export positional fn still(c: &Checking.Checking, told: u64) {
 
 // The first claim that is not proved of the state that lies at [at].
 positional fn broken(c: &Checking.Checking, at: Checking.Found) -> Checking.Claim? {
+  Places.offsets(&c, at)
   for one in Claims.of(&c, c.state_claims) {
     let values = stack([Checking.Found; Checking.most_claimed])
     Tied.hold(&c, at, one, &values)

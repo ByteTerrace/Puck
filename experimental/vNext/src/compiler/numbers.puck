@@ -2,6 +2,7 @@
 /// that is proved to fit. All of it is about numbers that were found already, so nothing here looks at the tree.
 /// `Fixed` has the operators of fixed-point numbers.
 module Numbers
+import Witnesses
 import Bounds
 import Checking
 import Counts
@@ -104,7 +105,7 @@ export positional fn operate(
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   if left.gives == .nothing or right.gives == .nothing {
-    c.stop(.operand_without_a_value, node)
+    TellTypes.no_number(&c, node, if left.gives == .nothing then left else right)
     return Checking.Found()
   }
   if left.kind.is_float() or right.kind.is_float() {
@@ -199,6 +200,7 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   if op == .add and a.gives == .value and b.gives == .value {
     let one = c.learned.filled(&c.draft, a.value, b.value, is_named(&c, a))
     let all = one.meet(c.learned.filled(&c.draft, b.value, a.value, is_named(&c, b)))
+    if c.witness { Witnesses.pair(&c, .sum, a.value, b.value, all) }
     let near = made.meet(all)
     if not near.is_empty() { made = near }
   }
@@ -215,12 +217,17 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   }
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and Operators.is_same(&c, a.value, b.value) { return made.meet(Bounds.between(0, greatest(i256))) }
-  if op == .subtract { return made.meet(c.learned.apart(&c.draft, a.value, b.value)) }
+  if op == .subtract {
+    let apart = c.learned.apart(&c.draft, a.value, b.value)
+    if c.witness { Witnesses.pair(&c, .difference, a.value, b.value, apart) }
+    return made.meet(apart)
+  }
   if op != .add { return made }
   let is_plain = made.within(Bounds.full(a.kind))
   let both = made.meet(
     if is_plain then c.learned.narrowed(&c.draft, a.value, b.value) else c.learned.together(&c.draft, a.value, b.value),
   )
+  if c.witness and not both.is_empty() { Witnesses.pair(&c, .sum, a.value, b.value, both) }
   return if both.is_empty() then made else both
 }
 
@@ -336,6 +343,10 @@ positional fn worked(
   let full = Bounds.full(kind)
   let x = c.range(a)
   let y = c.range(b)
+  if c.witness {
+    Witnesses.within(&c, .guard, a, x)
+    Witnesses.within(&c, .guard, b, y)
+  }
   if own.shifts and not y.within(Bounds.between(0, i256(Operators.width(kind)) - 1)) {
     return TellMath.shift(&c, node, a, b, Operators.width(kind))
   }
@@ -473,6 +484,7 @@ export positional fn compared(
   var a = left
   var b = right
   if not c.goes_on() { return Checking.Found() }
+  if a.gives == .nothing or b.gives == .nothing { return TellTypes.no_comparison(&c, node) }
   if a.kind.is_float() or b.kind.is_float() { return Reals.compared(&c, op, a, b, node) }
   if Longs.is_one(&c, a) or Longs.is_one(&c, b) {
     if not a.kind.is_integer() or not b.kind.is_integer() { c.stop(.comparisons_of_other_values, node) }
@@ -538,7 +550,7 @@ export positional fn met(
   b: Checking.Found,
   own: u32,
 ) -> Checking.Found {
-  if not c.explaining and b.ease != .asked and not Counts.is_drawn(&c, own) {
+  if not c.explaining and not c.witness and b.ease != .asked and not Counts.is_drawn(&c, own) {
     c.draft.hoist(own)
     return joined(&c, op, a, b)
   }
@@ -603,6 +615,7 @@ export positional fn placed(
     TellRanges.fit(&c, node, to.kind, range, to.limits)
     return own
   }
+  if c.witness { Witnesses.within(&c, .stored, own, to.limits) }
   return Operators.into(&c, own, to.kind)
 }
 
@@ -674,6 +687,7 @@ export positional fn converted(
     let x = Operators.held(&c, a)
     return Operators.put(&c, what, [x.value, one, zero], x, Checking.Found())
   }
+  if a.gives == .nothing { return TellTypes.no_value(&c, node) }
   if not a.kind.is_integer() or not kind.is_integer() {
     c.stop(.conversions_of_other_values, node)
     return a
@@ -685,7 +699,7 @@ export positional fn converted(
     if is_held or mode == .wrap { return c.number(kind, Bounds.cyclic(kind, a.range.low), a.after) }
   }
   if Bounds.takes(kind, a.kind, Bounds.full(a.kind)) { return Operators.convert(&c, .convert, a, kind, range) }
-  if is_held { return Operators.convert(&c, .wrap, a, kind, range) }
+  if is_held { return Operators.fitting(&c, .wrap, a, kind, range) }
   if mode == .wrap { return Operators.convert(&c, .wrap, a, kind, full) }
   if mode == .saturate { return Operators.convert(&c, .narrow, a, kind, range.saturate(full)) }
   var fits = a

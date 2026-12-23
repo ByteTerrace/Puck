@@ -38,7 +38,7 @@ migrate {
     if u.steps > 2 { loose.remove(id) continue }
     match u.mood {
       angry(by) { sat(seen.angry += u32(by)) }
-      calm {}
+      calm { }
     }
     if u.hp < 10 { u.march.stop() }
     weigh(&u)

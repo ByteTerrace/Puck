@@ -1,0 +1,13 @@
+module BareClamp
+
+const third = 1.0 / 3
+const top = clamp(third * 12, -1, 2.5)
+const between = clamp(third, 0, 1)
+const low = clamp(-third, -0.25, 2)
+
+fn value(x: fixed64) -> fixed64 { return x }
+example {
+  value(x = top) == 2.5
+  value(x = between * 3) == 1
+  value(x = low) == -0.25
+}

@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 public static unsafe partial class Front {
     /// <summary><c>Front.Checked</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks, Signatures, Names, Waits, Starts, Passes; }
+    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks, Signatures, Names, Waits, Starts, Passes, Evidence, Given; }
     /// <summary><c>Checking.Shown</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Shown { public Tree.View Module, Interface; }
@@ -23,7 +23,9 @@ public static unsafe partial class Front {
         Waits = 16,
         Starts = 32,
         Passes = 64,
+        Witness = 128,
         Settled = 256,
+        Unfolded = 512,
     }
 
     /// <summary>A script's declaration offset and the source offsets of its <c>wait</c>/<c>until</c> stands.</summary>
@@ -42,7 +44,8 @@ public static unsafe partial class Front {
         IReadOnlyList<Reference> Names,
         ScriptWait[] Waits,
         (string From, string[] To)[] Starts,
-        PassShape[] Passes);
+        PassShape[] Passes,
+        ulong[] Evidence);
 
     static readonly Lazy<nint> types = new(() => ((delegate* unmanaged<nint, nint>)Entered("types"))(made!.Value.System) is not 0 and var all ? all : throw new OutOfMemoryException("the system gives no memory for types"));
 
@@ -52,7 +55,7 @@ public static unsafe partial class Front {
     /// of those that declare a type in these, and <paramref name="lend"/> gives the text of a module with the functions of others that the constants take, and with all that these call.
     /// <c>Marks</c> has for each step, in the order of the text, where in the source the statement begins that it was written for.
     /// <paramref name="interfaces"/> are those that the module can implement.
-    /// <paramref name="asked"/> selects optional outputs (<c>Tests</c>, <c>Signatures</c>, <c>Names</c>, <c>Explained</c>, <c>Waits</c>, <c>Starts</c>), and with <c>Settled</c> passes over `migrate`.
+    /// <paramref name="asked"/> selects optional outputs (<c>Tests</c>, <c>Signatures</c>, <c>Names</c>, <c>Explained</c>, <c>Waits</c>, <c>Starts</c>, <c>Passes</c>, <c>Witness</c>), and with <c>Settled</c> passes over `migrate`.
     /// <paramref name="before"/> is the state that `migrate` reads as `old`: then <c>Pir</c> has the function <c>migrate</c>, unless the state is laid out as it was. Without it that block is only checked.
     /// </summary>
     internal static CheckResult Checked(
@@ -63,6 +66,7 @@ public static unsafe partial class Front {
         Asked asked = Asked.None,
         Diagnostics? said = null,
         IEnumerable<DeclaredInterface>? interfaces = null,
+        Seq<Seq<UInt128>>? given = null,
         LayoutDescriptor? before = null) {
         if (Entered("check") == 0) throw Older("checker.puck");
         var pins = new List<GCHandle>();
@@ -74,6 +78,9 @@ public static unsafe partial class Front {
         // `Conforms.mark` tells a declared interface from a module.
         Shown[] others = [.. shown.Select(m => Seen(m.Module, m)), .. (interfaces ?? []).Select(i => Seen($"interface {i.Name}", i.Face))];
         var answers = new Answer[1];
+        if (given is { Count: > 0 }) {
+            answers[0].Given = Pinned(EncodeGiven(given));
+        }
         nint all = 0;
         Exception? wrong = null;
         // Its walk may go 100 expressions deep, for a constant within a constant again, which needs more than the 1 MiB that Windows gives a thread. An
@@ -92,6 +99,10 @@ public static unsafe partial class Front {
         var to = answers[0];
         pins.ForEach(p => p.Free());
         if (all == 0) throw new OutOfMemoryException("the system gives no memory to check a module");
+        if (given is { Count: > 0 } && to.Given.Length > 0) {
+            Close(all);
+            throw Older("checker.puck");
+        }
         var asks = Encoding.UTF8.GetString(to.Asks.Of<byte>());
         var again = asks.Length > 0 && lent is null;
         CheckResult answer;
@@ -113,13 +124,28 @@ public static unsafe partial class Front {
                 references,
                 scriptWaits,
                 scriptStarts,
-                passes);
+                passes,
+                !again && (asked & Asked.Witness) != 0 ? to.Evidence.Of<ulong>().ToArray() : []);
             if (!again && said is not null) tree.Tell(said, to.Mistakes, to.Edits, to.Words);
         } finally {
             Close(all);
         }
-        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), asked, said, interfaces, before);
+        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), asked, said, interfaces, given, before: before);
         return answer;
+    }
+
+    static byte[] EncodeGiven(Seq<Seq<UInt128>> given) {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write((uint)given.Count);
+        foreach (var entry in given) {
+            writer.Write((uint)entry.Count);
+            foreach (var lane in entry) {
+                writer.Write((ulong)(lane & ulong.MaxValue));
+                writer.Write((ulong)(lane >> 64));
+            }
+        }
+        return stream.ToArray();
     }
 
     static ScriptWait[] ParseWaits(Tree tree, string text) {

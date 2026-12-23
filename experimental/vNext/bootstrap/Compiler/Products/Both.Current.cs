@@ -49,9 +49,16 @@ static partial class Both {
                         try { return Lowering.Explained(m.Symbol!, m.Given); } catch (Refusal) { return null; }
                     });
             }), StringComparer.Ordinal);
+            Version[] versions = !made.Succeeded ? [] : [.. session.WorldVersions(made, sources).Select(v => new Version(v.World, v.Instance, v.Product, v.Numbers, new Lazy<Original>(() => {
+                var sym = v.Product.Symbol!;
+                return new(Lowering.Unpassed(sym, v.Numbers), null, [.. sym.References],
+                    new(WaitsOf(sym), Reach.StartsOf(sym)), () => {
+                        try { return Lowering.Explained(sym, v.Numbers); } catch (Refusal) { return null; }
+                    });
+            })))];
             var errors = made.All.SelectMany(d => d.Also.Prepend(d)).Select(d => new Fault(d.Source, d.Span, d.Code, d.Problem,
                 heard.Contains((d.Source, d.Code, d.Span.Start)) || silent.Any(s => s.Item1 == d.Source && s.Item2.Start <= d.Span.Start && d.Span.Start < s.Item2.End))).ToArray();
-            return new(made, modules, errors, made.Said.Count == 0 ? "  (nothing)" : string.Join("\n", made.Said)) { Earlier = States(before?.Modules) };
+            return new(made, modules, errors, made.Said.Count == 0 ? "  (nothing)" : string.Join("\n", made.Said), versions) { Earlier = States(before?.Modules) };
         }
     }
 }

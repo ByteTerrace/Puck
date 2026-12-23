@@ -45,7 +45,11 @@ public sealed partial class Lowering {
     public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null, IEnumerable<ModuleProduct>? others = null) {
         stages ??= new Stages();
         var made = stages.Run("lower", () => new Lowering(module, given).Module());
-        if (Both.Mixes && given is null && others is not null) made = Both.Mixed(module.Syntax.Tree, module.Declared, module.Functions.Any(f => f.Test is not null), made, others, module.Previous);
+        if (Both.Mixes && others is not null) {
+            // What the default module lacks is told by `both` itself. Nobody else sees what one with a world's numbers does.
+            Action<string, string>? stays = given is null ? null : (f, why) => Both.Unmixed[$"{made.Name}.{f}"] = why;
+            made = Both.Mixed(module.Syntax.Tree, module.Declared, module.Functions.Any(f => f.Test is not null), made, others, stays, stays, stays, given, module.Previous);
+        }
         return Passed(made, stages);
     }
 

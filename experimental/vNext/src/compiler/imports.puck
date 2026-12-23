@@ -203,10 +203,15 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   if it.form == .reference or it.form == .array or (it.form == .view and not is_read(it)) {
     return beside(&c, it, before)
   }
-  if is_read(it) and it.marks & Interfaces.is_written == 0 {
+  if is_read(it) {
     let of = before[it.of] else Known()
-    let is_struct = of.why == .none and c.row(of.type).is.form == .record
     if of.why != .none { return of }
+    let is_written = it.marks & Interfaces.is_written != 0
+    let is_struct = c.row(of.type).is.form == .record and not is_written
+    if c.row(of.type).is.form == .population {
+      let marks: Types.Marks = if is_written then .none else .one
+      return Known(type = c.entered(Types.Type(form = .reference, marks = marks, of = of.type)))
+    }
     if is_struct { return Known(type = c.entered(Types.Type(form = .reference, marks = .one, of = of.type))) }
   }
   let is_compared = it.form == .compared or it.form == .zeroed_and_compared
