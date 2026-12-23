@@ -25,6 +25,7 @@ const vector: u32 = 16
 /// The kinds of a [Part] that is an array, or a struct.
 export const array_kind: u32 = 17
 export const record_kind: u32 = 18
+const pool: u32 = 19
 const handle: u32 = 20
 const named: u32 = 24
 const bounded: u32 = 26
@@ -287,6 +288,21 @@ positional fn one(
     return d.done(vector, of.kind, all)
   }
   if of.form == .array { return d.array(made[of.of] else Part(), of.count) }
+  if of.form == .population {
+    // One of another module does not say as what its members begin, and another world takes none.
+    let member = made[of.of] else Part()
+    if length(of.low) != member.bytes { d.wrong = true }
+    d.put(pool)
+    d.put(member.number)
+    d.put(of.count)
+    d.put(member.bytes)
+    let _ = d.pen.raw_bytes(of.low)
+    let count: u32 in 0..=Measures.most_slots = min(of.count, Measures.most_slots)
+    let laid = extent(of = member).pool(slots = count, makes = types[of.of].makes else false) else {
+      return d.done(pool, 0, none)
+    }
+    return d.done(pool, 0, laid.all)
+  }
   if of.form == .member {
     // The layout says the name of the field alone, and not in which struct it stands.
     var from: u64 = 0
@@ -301,7 +317,7 @@ positional fn one(
     return d.done(named, 0, all)
   }
   if not Interfaces.is_record(of.form) {
-    // Another world takes no population, and nothing else has a layout.
+    // Nothing else has a layout.
     d.wrong = true
     return Part()
   }
