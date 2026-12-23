@@ -101,12 +101,16 @@ export struct Size {
   places: &[u32]       // the lane at which each value begins
 }
 
+/// A handed-over function binding active within a call frame.
+export struct Binding { opening: u32 target: u32 }
+
 /// A call that is open, and where it goes on.
 export struct Frame {
   function: u32
   at: u32
   low: u32             // where its values begin
   buffers: u32         // where its buffers begin
+  bindings: Pir.Span   // its active function-opening bindings
   is_outer: bool       // whether [enter] began it
   // For a call on a cycle: the open calls of functions that count them, those of a proved depth since, and the frame of
   // the call that entered the cycle, which counts all of them.
@@ -144,6 +148,7 @@ export struct Run {
   addresses: &[u64]    // what each symbol stands for, or 0
   lanes: Lists.List(u128)
   frames: Lists.List(Frame)
+  bindings: Lists.List(Binding)
   buffers: Lists.List(u8)
   cells: &[u8]
   // The current call: its code, and what its [Size] has.
@@ -162,6 +167,7 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   // What another module left here lay in room that is gone.
   r.lanes = Lists.List(items = [])
   r.frames = Lists.List(items = [])
+  r.bindings = Lists.List(items = [])
   r.buffers = Lists.List(items = [])
   r.sources = Lists.List(items = [])
   let none_open = stack(Frame)
@@ -505,7 +511,7 @@ export positional fn handed(r: &Run) -> &[u128] {
 /// Begins a call of the function [function] of the module with the arguments in [arguments]. It can begin while another
 /// stands still, and ends before that goes on.
 export positional fn enter(r: &Run, function: u32, from: &Memory.Source) -> Stop {
-  let stop = r.begin(function, &from)
+  let stop = r.begin(function, Pir.Span(), &from)
   r.now.is_outer = true
   return stop
 }
@@ -513,7 +519,7 @@ export positional fn enter(r: &Run, function: u32, from: &Memory.Source) -> Stop
 /// Goes on after a question, for which [arguments] has the values that the step gives. After [Stop.asks_call] nothing
 /// is asked for.
 export positional fn answer(r: &Run, stop: Stop, from: &Memory.Source) -> Stop {
-  if stop == .asks_call { return r.begin(wrap(u32(r.asked)), &from) }
+  if stop == .asks_call { return r.begin(wrap(u32(r.asked)), Pir.Span(), &from) }
   r.settle()
   return .none
 }
@@ -840,8 +846,8 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
   let row = &r.rows[r.now.at] else { return .unknown }
   let first = r.own()[row.a] else 0
   r.hand(if op == .call_pointer then 1 else 0)
-  if op == .call { return r.calls_to(r.addresses[step.symbol] else 0, &from) }
-  if op == .call_pointer { return r.calls_to(wrap(u64(first)), &from) }
+  if op == .call { return r.calls_to(r.addresses[r.resolve(step.symbol)] else 0, step.extra, &from) }
+  if op == .call_pointer { return r.calls_to(wrap(u64(first)), Pir.Span(), &from) }
   if op == .leave { return r.returns() }
   if op == .fault {
     r.asked = wrap(u64(first))
@@ -861,12 +867,18 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
   to[1] = 0
   to[2] = count
   to[3] = 0
-  return r.calls_to(r.addresses[step.symbol] else 0, &from)
+  return r.calls_to(r.addresses[r.resolve(step.symbol)] else 0, step.extra, &from)
 }
 
 // ---- Calls
 
-positional fn calls_to(r: &Run, address: u64, from: &Memory.Source) -> Stop {
+positional fn resolve(r: &Run, symbol: u32) -> u32 {
+  let all = Pir.rows(of = r.bindings.items, span = r.now.bindings) else { return symbol }
+  for one in all { if one.opening == symbol { return one.target } }
+  return symbol
+}
+
+positional fn calls_to(r: &Run, address: u64, extra: Pir.Span, from: &Memory.Source) -> Stop {
   let function: u32 = address - functions_at else {
     r.asked = address
     return .asks_pointer
@@ -880,11 +892,11 @@ positional fn calls_to(r: &Run, address: u64, from: &Memory.Source) -> Stop {
     r.asked = function
     return .asks_call
   }
-  return r.begin(function, &from)
+  return r.begin(function, extra, &from)
 }
 
 // Begins a call with what was handed on, which lies where its first values do.
-positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
+positional fn begin(r: &Run, function: u32, extra: Pir.Span, from: &Memory.Source) -> Stop {
   let f = r.module.functions.get(function) else { return .unknown }
   let own = &r.sizes[function] else { return .unknown }
   if length(own.rows) == 0 and not r.prepare(f, &own, &from) { return .full }
@@ -902,6 +914,19 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
   new.low = r.end
   new.buffers = r.top
   new.entry = depth
+  new.bindings = Pir.Span(at = r.bindings.count)
+  if extra.count > 0 and f.takes.count > 0 {
+    let caller_fillers = r.body.fillers
+    for k in 0..min(extra.count, f.takes.count) {
+      let opening = r.module.openings.get(wrap(f.takes.at + k)) else { break }
+      if opening.is_type { continue }
+      let filler = caller_fillers[wrap(extra.at + k)] else { break }
+      if filler.symbol == 0 { continue }
+      let binding = Binding(opening = opening.name, target = r.resolve(filler.symbol))
+      if not Growable.push(to = &r.bindings, item = binding, from = &from) { return .full }
+    }
+    new.bindings.count = sat(r.bindings.count - new.bindings.at)
+  }
   let end: u32 = r.end + size.lanes else { return .full }
   let top: u32 = r.top + size.buffers else { return .full }
   if not Growable.reserve(of = &r.lanes, least = u64(end) + size.widest + 4, from = &from) { return .full }
@@ -942,6 +967,7 @@ positional fn returns(r: &Run) -> Stop {
   let own = r.now
   r.end = own.low
   r.top = own.buffers
+  r.bindings.count = min(r.bindings.count, own.bindings.at)
   let _ = r.frames.pop()
   let is_right = r.goes_back()
   if own.is_outer { return .done }
