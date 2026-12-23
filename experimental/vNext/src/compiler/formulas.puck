@@ -575,6 +575,11 @@ example {
   desk.pool.value(desk.node(2).range.high) == 4
   desk.pool.value(desk.node(4).range.low) == 0
   desk.pool.value(desk.node(4).range.high) == 4
+  // Both reads of x give one name of degree two, with one coefficient for each power.
+  desk.reach(0) == 0
+  desk.name_parts() and desk.named == 1 and desk.total == 3
+  let right = desk.side(2, 0, desk.node(4))
+  desk.pool.value(right.low) == 0 and desk.pool.value(right.high) == 4
 }
 
 example {
@@ -593,4 +598,6 @@ example {
   desk.finish() == 1
   desk.pool.value(desk.node(2).under) == 6
   desk.pool.value(desk.node(2).range.low) == 1
+  let half = desk.side(0, 0, desk.node(2))
+  desk.pool.value(half.low) == 3 and desk.pool.value(half.high) == 3
 }
