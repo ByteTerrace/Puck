@@ -96,14 +96,14 @@ export positional fn note(c: &Checking.Checking, at: u32) {
   // Nobody proves what a question says, so the function cannot ask for it.
   let is_open = own.opens.count != 0 or own.claims.count != 0
   if who == 0 or not own.is_exported or own.is_positional or not is_owned or is_open {
-    TellTypes.asker(&c, own.node)
+    if own.claims.count != 0 { TellTypes.clause(&c, own.node, true) } else { TellTypes.asker(&c, own.node) }
   }
   for nth in 0..length(params) {
     let one = c.part(all, wrap(u32(nth)))
     let type = c.part(one, 0)
     if is_asker(&c, type) {
       let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == 0
-      if nth != who or not is_whole { c.stop(.askers_from_0_up, one) }
+      if nth != who or not is_whole { TellTypes.range_of_asker(&c, one, nth != who) }
     } else if nth != 0 {
       given(&c, params[nth].type.type, one)
     }
@@ -124,13 +124,13 @@ export positional fn note_script(c: &Checking.Checking, own: &Checking.Script) {
   if who != nowhere and not own.is_exported { c.stop(.function_that_another_world_can_ask_for, own.node) }
   if not own.is_exported { return }
   // Its answer tells the others that it has ended.
-  if own.gives.type == 0 { c.stop(.function_that_another_world_can_ask_for, own.node) }
+  if own.gives.type == 0 { TellTypes.for_script(&c, own.node) }
   for nth in 0..length(params) {
     let one = c.part(all, wrap(u32(nth)))
     let type = c.part(one, 0)
     if is_asker(&c, type) {
       let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == 0
-      if nth != who or not is_whole { c.stop(.askers_from_0_up, one) }
+      if nth != who or not is_whole { TellTypes.range_of_asker(&c, one, nth != who) }
     } else {
       given(&c, params[nth].type.type, one)
     }

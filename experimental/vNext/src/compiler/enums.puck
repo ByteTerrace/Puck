@@ -41,6 +41,7 @@ export positional fn made(c: &Checking.Checking, type: u32, one: Checking.Found)
 /// The variant [name] of the enum [type], written alone.
 export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
   let own = find(&c, type, name) else {
+    if type == 0 and c.kind(node) == .Dotted { return TellTypes.qualify(&c, node, name) }
     return TellNames.unknown_variant(&c, type, name, node)
   }
   if own.type != 0 {
@@ -55,7 +56,7 @@ export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u
 export positional fn number(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   let is = c.row(found.type).is
   if is.form != .choice or is.marks & (.set | .numbered) == .none {
-    TellTypes.as_number(&c, node)
+    if is.form == .choice { TellTypes.enum_number(&c, node, found.type, false) } else { TellTypes.as_number(&c, node) }
     return Checking.Found()
   }
   let one = Records.leaf(&c, found, 0)

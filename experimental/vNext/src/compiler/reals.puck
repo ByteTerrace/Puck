@@ -9,6 +9,7 @@ import Kinds
 import Literals
 import Operators
 import Pir
+import TellTypes
 
 /// The number without a type [found] as a [kind], which is the nearest one.
 export positional fn number(
@@ -57,7 +58,7 @@ export positional fn operate(
   if not agree(&c, a, b, node) { return a }
   let is_early = op == .add or op == .subtract or op == .multiply or op == .least or op == .greatest
   if not is_early and op != .divide {
-    c.stop(.operators_of_other_values, node)
+    if op == .remainder { TellTypes.no_remainder(&c, node) } else { c.stop(.operators_of_other_values, node) }
     return a
   }
   // A division stays on the side that asks for it, even when both its operands already have names.
