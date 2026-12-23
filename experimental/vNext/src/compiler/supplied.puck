@@ -108,8 +108,7 @@ positional fn effect_of(m: &Pir.Module, s: &Supplier, symbol: u32) -> Pir.Effect
 positional fn both(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
   // The bits of an effect say what it may do.
   let bits = u8(a) | u8(b)
-  for one in [Pir.Effect.pure, .sim, .floats, .present, .node, .gpu] { if u8(one) == bits { return one } }
-  return if bits & 8 != 0 then .gpu else .node
+  return Pir.Effect(bits) else if bits & 8 != 0 then .gpu else .node
 }
 
 positional fn effects(m: &Pir.Module, s: &Supplier, own: Pir.Effect, given: Given) -> Pir.Effect {
@@ -146,7 +145,7 @@ positional fn write_types(c: &Edited.Code, s: &Supplier, types: Pir.Span) {
     let type = Pir.each(s.types.items, types)[k] else { break }
     let w = stack(Texts.Writer)
     let room = stack([u8; 32])
-    w.out = room
+    w.to = room
     PirText.write_type(&w, type)
     c.room.push_all(&s.text, "_")
     c.room.push_all(&s.text, w.written() else "")
@@ -164,6 +163,10 @@ positional fn values(c: &Edited.Code, m: &Pir.Module, s: &Supplier, types: Pir.S
     wrap(s.made += 1)
   }
   return Pir.Span(at = at, count = wrap(s.made - at))
+}
+
+positional fn put_outcomes(c: &Edited.Code, m: &Pir.Module, s: &Supplier, types: Pir.Span) {
+  for one in Pir.each(s.types.items, types) { c.room.push(&m.outcomes, Pir.Outcome(type = one)) }
 }
 
 positional fn put_run(c: &Edited.Code, m: &Pir.Module, run: Pir.Span) {
@@ -222,9 +225,9 @@ positional fn beside(
   let handed = Pir.Span(at = 0, count = wrap(m.operands.count - f.operands.at))
   let call = Pir.Step(
     op = .call,
-    symbol = target,
-    results = Pir.Span(at = params, count = s.made - params),
+    results = Pir.Span(at = params, count = wrap(s.made - params)),
     operands = handed,
+    symbol = target,
   )
   c.room.push(&m.steps, call)
   put_run(&c, &m, results)
@@ -235,11 +238,9 @@ positional fn beside(
   c.room.push(&m.regions, Pir.Region(params = Pir.Span(at = 0, count = params), end = 2, owner = nowhere))
   for _ in 0..params { c.room.push(&m.params, Pir.Param()) }
   f.params.count = params
-  for types in [gives, before, s.now.carried] {
-    for k in 0..types.count {
-      c.room.push(&m.outcomes, Pir.Outcome(type = Pir.each(s.types.items, types)[k] else Pir.Type()))
-    }
-  }
+  put_outcomes(&c, &m, &s, gives)
+  put_outcomes(&c, &m, &s, before)
+  put_outcomes(&c, &m, &s, s.now.carried)
   f.gives.count = wrap(m.outcomes.count - f.gives.at)
   Pir.finish(of = &m, function = &f)
   c.room.push(&m.functions, f)
@@ -274,7 +275,8 @@ positional fn joined(c: &Edited.Code, a: Pir.Span, b: Pir.Span, d: Pir.Span) -> 
 
 positional fn types_of(c: &Edited.Code, s: &Supplier, a: Pir.Span, b: Pir.Span) -> Pir.Span {
   let at = s.types.count
-  for span in [a, b] { for v in c.listed(span) { c.room.push(&s.types, c.type(v)) } }
+  for v in c.listed(a) { c.room.push(&s.types, c.type(v)) }
+  for v in c.listed(b) { c.room.push(&s.types, c.type(v)) }
   return Pir.Span(at = at, count = wrap(s.types.count - at))
 }
 
@@ -288,7 +290,7 @@ positional fn region_hands(c: &Edited.Code, region: u32) -> bool {
   return region != 0 and any(for at in c.order(region) { hands(c.step(at)) })
 }
 
-// Goes over the steps of [region], where the changed values are [now], and returns the last ones. The step that ends it
+// Goes over the steps of [region], where the changed values are `now`, and returns the last ones. The step that ends it
 // hands them on if [carries] says so.
 positional fn thread(
   c: &Edited.Code,
@@ -374,7 +376,7 @@ positional fn supply(
   let of = s.rows[row.symbol] else 0
   let callee = m.functions.items[of - 1] else { return now }
   let asks = is_asking(&m, &s, row, body.fillers)
-  let handed: u32 = sat(row.operands.count - row.carried - row.shared)
+  let handed: u32 = sat(sat(row.operands.count - row.carried) - row.shared)
   let args = Pir.Span(at = row.operands.at, count = handed)
   let carried = Pir.Span(at = wrap(args.at + handed), count = row.carried)
   let shared = Pir.Span(at = wrap(carried.at + row.carried), count = row.shared)
@@ -523,6 +525,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   for one in m.functions.used() {
     for each in Pir.each(m.openings.items, one.takes) { s.named[each.name] = true else { break } }
   }
+  let written_count = m.functions.count
   let written = c.room.put_copy(&m.functions)
   let own = stack(Lists.List(Pir.Function))
   for k in 0..m.functions.count {
@@ -541,6 +544,6 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
     c.room.push(&own, version(&c, &to, &m, &s, f, job))
   }
   // What [beside] made stands behind those that were there.
-  for k in length(written)..m.functions.count { c.room.push(&own, m.functions.items[wrap(u32(k))] else Pir.Function()) }
+  for k in written_count..m.functions.count { c.room.push(&own, m.functions.items[k] else Pir.Function()) }
   m.functions = own
 }

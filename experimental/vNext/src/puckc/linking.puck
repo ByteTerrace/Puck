@@ -1,0 +1,116 @@
+/// `puckc link`: an entry module and all that it imports as a program for Windows or Linux.
+raw module Linking
+import Lists
+import Messages
+import Pir
+import Shell
+import Programs
+import Resources
+import Sessions
+import Texts
+import Workspace
+
+/// Does the command with these arguments and returns its exit code.
+export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  var platform: [u8] = ""
+  var out: [u8] = ""
+  var window = false
+  let who = stack(Resources.Identity)
+  var at: u64 = 0
+  while at < length(arguments) bound 4096 {
+    let word = arguments[at].text
+    let next = (arguments[at + 1] else Shell.Path()).text
+    at += 1
+    if (word[0..2] else "") != "--" {
+      m.room.push(&paths, Shell.Path(text = word))
+      continue
+    }
+    at = sat(at + 1)
+    if word == "--platform" {
+      platform = next
+    } else if word == "--out" {
+      out = next
+    } else if word == "--subsystem" {
+      window = next == "gui"
+    } else if word == "--product" {
+      who.product = next
+    } else if word == "--company" {
+      who.company = next
+    } else if word == "--description" {
+      who.description = next
+    } else if word == "--version" {
+      who.version = next
+    } else if word == "--version-text" {
+      who.text = next
+    } else {
+      let _ = Workspace.refuse(first = "unknown option `", second = word, third = "` for `link`")
+      return 2
+    }
+  }
+  if paths.count == 0 or (platform != "windows" and platform != "linux") {
+    let _ = Workspace.refuse(
+      first = "link takes a path and --platform windows or --platform linux",
+      second = "",
+      third = "",
+    )
+    return 2
+  }
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &s, paths.used()) { return 1 }
+  if not s.check() {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  let is_wrong = Messages.say(&m, &s)
+  var main: u32 = 0xFFFFFFFF
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort != .module or one.state != .checked { continue }
+    let made = &Sessions.checked_at(one.made)[0].checking.module
+    let entry = Pir.find(of = &made, name = "entry") else { continue }
+    if any(for f in made.functions.used() { f.name == entry }) {
+      if main != 0xFFFFFFFF {
+        return Workspace.refuse(
+          first = "more than one module has an `entry`: name the paths of one program",
+          second = "",
+          third = "",
+        )
+      }
+      main = k
+    }
+  }
+  if is_wrong { return 1 }
+  let first = s.parts.get(main) else {
+    return Workspace.refuse(first = "no module of these paths has an `entry`", second = "", third = "")
+  }
+  let reached = stack(Lists.List(u32))
+  s.reached(first = main, to = &reached)
+  let w = stack(Programs.Work)
+  let windows = platform == "windows"
+  if not w.open(system = if windows then .windows else .linux, by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  w.begin(first.name)
+  let others = reached.used()[1..] else []
+  for k in others { w.join((s.parts.get(k) else first).name) }
+  for k in reached.used() {
+    w.add(&Sessions.checked_at((s.parts.get(k) else first).made)[0].checking.module, k == main)
+  }
+  let told = stack(Texts.Writer)
+  told.to = stack([u8; 4096])
+  if out == "" { out = m.joined(first.name, if windows then ".exe" else "") }
+  if who.product != "" { who.file = Shell.name_of(out) }
+  if who.text == "" { who.text = who.version }
+  let file = w.write(who = &who, window = window, told = &told) else {
+    return Workspace.refuse(first = told.written() else "", second = "", third = "")
+  }
+  if not m.write(out, file, true) { return Workspace.refuse(first = "cannot write `", second = out, third = "`") }
+  Shell.say(out)
+  Shell.say("\n")
+  w.close()
+  s.close()
+  return 0
+}

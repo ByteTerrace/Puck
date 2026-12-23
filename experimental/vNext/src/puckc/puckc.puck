@@ -1,0 +1,23 @@
+/// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
+raw module Puckc takes Arenas, Bytes, Cpu, Derivation, Elf, Faults, Files, Floats, Gates, Linking, Memory, Messages, Os, Pages, Pe, Programs, Sessions, Shell, Types, Workspace
+import Linking
+import Shell
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) {
+    Shell.say("puckc: the system gives no memory\n")
+    return 1
+  }
+  let all = m.arguments()
+  let first = all[0] else Shell.Path(text = "help")
+  let rest = all[1..] else all[0..0]
+  let word = first.text
+  if word == "link" { return Linking.link(&m, rest) }
+  Shell.say("puckc: there is no command `")
+  Shell.say(word)
+  Shell.say("`\n")
+  return 2
+}

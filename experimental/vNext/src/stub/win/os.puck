@@ -21,6 +21,9 @@ foreign win64 "kernel32.dll" {
   fn FindFirstFileW(pattern: ptr, found: ptr) -> ptr
   fn FindNextFileW(search: ptr, found: ptr) -> i32
   fn FindClose(search: ptr)
+  fn GetFileAttributesW(path: ptr) -> u32
+  fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+  fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
   fn RemoveDirectoryW(path: ptr) -> i32
   fn GetLastError() -> u32
@@ -298,9 +301,9 @@ foreign puck { fn visit_file(given: ptr, name: ptr) }
 // WIN32_FIND_DATAW.
 struct FoundFile { attributes: u32 times: [u32; 6] sizes: [u32; 4] name: [u16; 260] short_name: [u16; 14] }
 
-/// Calls [visit] with [given] and the name of each entry in [path] (up to 700 bytes) that is not a directory. [visit]
-/// may delete the file. Returns `false` if the names could not all be read. A directory that is not there has none.
-export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
+// Calls [does] with the name of each entry in [path] (up to 700 bytes) and whether it is a directory. Returns `false` if
+// the names could not all be read. A directory that is not there has none.
+fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
   let name = stack([u8; 1024])
   let n = min(Bytes.append_c_string(to = address(name), at = 0, text = path), 700)
   let _ = Bytes.append_c_string(to = address(name), at = n, text = "/*")
@@ -310,14 +313,66 @@ export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
   let search = FindFirstFileW(pattern = address(pattern), found = address(found))
   if u64(search) == greatest(u64) { return absent() }
   while true unbounded {
-    if found.attributes & 0x10 == 0 and narrow(address(found.name), name) != none {
-      visit_file(at = visit, given = given, name = address(name))
+    if narrow(address(found.name), name) != none {
+      does(name = address(name), is_directory = found.attributes & 0x10 != 0)
     }
     if FindNextFileW(search = search, found = address(found)) == 0 { break }
   }
   let whole = GetLastError() == 18      // ERROR_NO_MORE_FILES
   FindClose(search = search)
   return whole
+}
+
+/// Calls [visit] with [given] and the name of each entry in [path] (up to 700 bytes) that is not a directory. [visit]
+/// may delete the file. Returns `false` if the names could not all be read. A directory that is not there has none.
+export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path = path, does = (name, is_directory) {
+    if not is_directory { visit_file(at = visit, given = given, name = name) }
+  })
+}
+
+/// Calls [visit] with [given] and the name of each directory in [path] (up to 700 bytes), but for `.` and `..`. Returns
+/// as [each_file] does.
+export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path = path, does = (name, is_directory) {
+    let text = Bytes.borrow_c_string(p = name)
+    if is_directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
+  })
+}
+
+/// Whether [path] is a directory.
+export fn is_directory(path: ptr) -> bool {
+  let name = stack([u16; 1024])
+  if path_units(path, name) == 0 { return false }
+  let attributes = GetFileAttributesW(path = address(name))
+  return attributes != 0xFFFFFFFF and attributes & 0x10 != 0
+}
+
+/// Writes the directory that this process works in to [to], with a NUL behind it and `/` between its parts. Returns it
+/// without the NUL, or `none` if it is too long.
+export fn working_directory(to: &[u8; 1024]) -> [u8]? {
+  let name = stack([u16; 1024])
+  let units = GetCurrentDirectoryW(size = 1024, path = address(name))
+  if units == 0 or units >= 1024 { return none }
+  for i in 0..1024 { if name[i] == '\\' { name[i] = '/' } }
+  return narrow(address(name), &to)
+}
+
+/// Writes the environment variable [name] to [to], with a NUL behind it. Returns it without the NUL, or `none` if there
+/// is none or it is too long.
+export fn variable(name: ptr, to: &[u8; 1024]) -> [u8]? {
+  let wanted = stack([u16; 256])
+  if wide(name, wanted) == null { return none }
+  let value = stack([u16; 1024])
+  let units = GetEnvironmentVariableW(name = address(wanted), value = address(value), size = 1024)
+  if units == 0 or units >= 1024 { return none }
+  return narrow(address(value), &to)
+}
+
+/// The functions that give and take memory, in the order in which `Pages.windows` takes them.
+export fn memory_functions(to: &[ptr; 4]) {
+  to[0] = symbol(library = "kernel32.dll", name = "VirtualAlloc")
+  to[1] = symbol(library = "kernel32.dll", name = "VirtualFree")
 }
 
 export fn create_dir(path: ptr) -> bool {

@@ -121,7 +121,7 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, made: &Emitter.Ma
   locate(.puck, takes, &own)
   locate(s.convention, takes, &theirs)
   let windows = s.convention == .win64
-  let outgoing = aligned(8 * stacked(own))
+  let outgoing: u32 in 0..=1 << 24 = min(aligned(8 * stacked(own)), 1 << 24)
   // Windows preserves rsi, rdi and xmm6 to xmm15.
   let saved: u32 = if windows then (1 << 6) | (1 << 7) else 0
   let bytes = outgoing + (if windows then 176 else 16)
@@ -199,7 +199,8 @@ example {
   made.code.fault == .none
   length(made.code.unwind) != 0
   made.code.fixups.count == 1
-  make_start(windows = true, entry = 1, exit = 2, made = &made, from = &arena.source)
-  made.code.fault == .none
-  made.code.fixups.count == 2
+  let begun = stack(Emitter.Made)
+  make_start(windows = true, entry = 1, exit = 2, made = &begun, from = &arena.source)
+  begun.code.fault == .none
+  begun.code.fixups.count == 2
 }

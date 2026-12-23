@@ -39,6 +39,18 @@ export struct Merge {
 // What the names of a module are in the whole: those that its steps call, and those of its tables and cells.
 struct Names { calls: &[u32] tables: &[u32] shapes: &[u32] }
 
+/// Has [g] hold nothing, as it did when its room was opened.
+export positional fn clear(g: &Merge) {
+  let empty = stack(Pir.Module)
+  g.room.arena.reset(0)
+  g.room.full = false
+  g.to = empty
+  Edited.empty(&g.linked, false)
+  Edited.empty(&g.origins, false)
+  Edited.empty(&g.text, false)
+  Edited.empty(&g.parts, false)
+}
+
 /// Has [g] hold nothing but the name of its first module.
 export positional fn begin(g: &Merge, name: [u8]) {
   g.main = g.symbol(name)
@@ -182,9 +194,11 @@ positional fn shape(g: &Merge, m: &Pir.Module, n: &Names, like: Pir.Shape) -> u3
   for part in Pir.each(m.parts.items, like.parts) {
     g.room.push(&g.parts, n.shapes[part] else 0)
   }
-  let number = Pir.shape(of = &g.to, like = made, parts = g.parts.used(), from = &g.room.arena.source)
-  if number == none { g.room.full = true }
-  return number else 0
+  let number = Pir.shape(of = &g.to, like = made, parts = g.parts.used(), from = &g.room.arena.source) else {
+    g.room.full = true
+    return 0
+  }
+  return number
 }
 
 positional fn binding(g: &Merge, m: &Pir.Module, of: Pir.Binding) -> Pir.Binding {
@@ -295,7 +309,7 @@ export positional fn put_named(
 /// The function [name] of `Hashes`, by its bare name where [m] is that module.
 export positional fn hashes(room: &Edited.Room, m: &Pir.Module, name: [u8]) -> u32 {
   if let there = Pir.find(of = &m, name = name) { return there }
-  let bare = name[7..]
+  let bare = name[7..] else name
   if Pir.text(of = &m, symbol = m.name) == "Hashes" { return symbol_in(&room, &m, bare) }
   return symbol_in(&room, &m, name)
 }
@@ -324,10 +338,9 @@ export positional fn keep(room: &Edited.Room, m: &Pir.Module, roots: [u32], near
   while next < waiting.count bound nowhere {
     let symbol = waiting.items[next] else { break }
     next += 1
-    let place = &places[symbol] else { continue }
-    if place != 0 { continue }
+    if (places[symbol] else 1) != 0 { continue }
     room.push(&found, symbol)
-    place = found.count
+    places[symbol] = found.count else { continue }
     let row = rows[symbol] else 0
     if row == 0 { continue }
     let f = m.functions.items[row - 1] else { break }

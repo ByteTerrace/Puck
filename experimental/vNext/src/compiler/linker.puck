@@ -208,12 +208,14 @@ positional fn read_kinds(room: &Edited.Room, text: [u8], end: u8, to: &Conventio
   return text[from..] else ""
 }
 
+const conventions: [[u8]] = ["win64 ", "sysv ", "c "]
+
 /// Reads what [Conventions.write] wrote.
 export positional fn read_signature(room: &Edited.Room, text: [u8], s: &Conventions.Signature) {
   s.convention = .puck
   s.variadic = false
   var rest = text
-  for one in ["win64 ", "sysv ", "c "] {
+  for one in conventions {
     if (rest[0..length(one)] else "") != one { continue }
     s.convention = if length(one) == 6 then .win64 else if length(one) == 5 then .sysv else .c
     rest = rest[length(one)..] else ""
@@ -406,9 +408,9 @@ positional fn piece(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) 
   }
   let made = l.make(&m, name, &told) else { return none }
   if low != 0 {
-    enter(&l.room, &l.upper_at, name, l.room.put(&l.upper, made) + 1)
+    enter(&l.room, &l.upper_at, name, wrap(l.room.put(&l.upper, made) + 1))
   } else {
-    enter(&l.room, &l.low_at, name, l.room.put(&l.low, made) + 1)
+    enter(&l.room, &l.low_at, name, wrap(l.room.put(&l.low, made) + 1))
   }
   return made
 }
@@ -448,7 +450,7 @@ positional fn gather(l: &Linker, m: &Pir.Module, p: &Plan, from: u32, told: &Tex
     next += 1
     if entry(&p.at, name) != 0 { continue }
     let one = l.piece(&m, name, &told) else { return none }
-    enter(&l.room, &p.at, name, l.room.put(&p.order, one) + 1)
+    enter(&l.room, &p.at, name, wrap(l.room.put(&p.order, one) + 1))
     let fixups = one.fixups
     for x in fixups { if x.sort == .function { l.room.push(&p.waiting, x.symbol) } }
     for x in fixups {
@@ -456,6 +458,11 @@ positional fn gather(l: &Linker, m: &Pir.Module, p: &Plan, from: u32, told: &Tex
     }
   }
   return next
+}
+
+// The name of the function at [place] in a text of 4 bytes for each.
+positional fn place_name(place: u32) -> Cycles.Name {
+  return Cycles.Name(start = wrap(4 * place), end = wrap(4 * place + 4))
 }
 
 // The cycles of calls among the placed functions, which [Cycles] tells by names: here the places, in 4 bytes each.
@@ -466,7 +473,7 @@ positional fn find_cycles(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
   for k in 0..count {
     let own = &text[4 * u64(k)..4 * u64(k) + 4] else { return false }
     store(u32, own, k)
-    names[k] = Cycles.Name(start = 4 * k, end = 4 * k + 4)
+    names[k] = place_name(k) else { return false }
   }
   p.cycle = l.room.zeros(count)
   p.proved = l.room.zeros(count)
@@ -478,24 +485,20 @@ positional fn find_cycles(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
     for x in fixups {
       let to = if x.called then entry(&p.at, x.symbol) else 0
       if to == 0 { continue }
-      let call = Cycles.Call(
-        caller = Cycles.Name(start = 4 * k, end = 4 * k + 4),
-        callee = Cycles.Name(start = 4 * (to - 1), end = 4 * (to - 1) + 4),
-      )
+      let call = Cycles.Call(caller = place_name(k), callee = place_name(to - 1))
       l.room.push(&calls, call)
       if not function_at(&m, &p, to - 1).counted and not function_at(&m, &p, k).counted {
         l.room.push(&without, call)
       }
     }
   }
-  let found = Cycles.number(
+  let _ = Cycles.number(
     text = text,
     names = names,
     calls = calls.used(),
     cycle = &p.cycle,
     from = &l.room.arena.source,
-  )
-  if found == none { return false }
+  ) else { return false }
   return Cycles.number(
     text = text,
     names = names,
@@ -591,7 +594,7 @@ positional fn join(l: &Linker, m: &Pir.Module, p: &Plan) {
 // ---- Stack
 
 const deepest: u32 = 4096
-const most_calls: u64 = 1 << 40
+const most_calls: u32 = nowhere
 
 positional fn put_outside(l: &Linker, to: &Lists.List(Outside), symbol: u32, bytes: u64) {
   for k in 0..to.count {
@@ -672,7 +675,7 @@ positional fn under(
     let theirs = p.outside[callee - 1] else Pir.Span()
     for k in 0..theirs.count {
       let other = to.outside.get(wrap(theirs.at + k)) else { break }
-      l.put_outside(&outside, other.symbol, sat(frame + above + other.stack))
+      l.put_outside(&outside, other.symbol, sat(sat(frame + above) + other.stack))
     }
   }
   if one.row != 0
@@ -694,7 +697,7 @@ positional fn open_on(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 {
     if depth == 0 { depth = function_at(&m, &p, k).depth }
   }
   let own: u64 = if function_at(&m, &p, place).counted then 1 else 0
-  return sat(l.way(&m, &p, place) + counted * sat(u64(depth - own)))
+  return sat(l.way(&m, &p, place) + sat(counted * sat(depth - own)))
 }
 
 // The most bytes until the next call of a function that counts its calls. Without those, a cycle has a proved depth.
@@ -719,7 +722,7 @@ positional fn way(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 depth
     }
   }
   let times: u64 = if part == 0 then 1 else function_at(&m, &p, place).depth
-  let all = sat(widest * times + further)
+  let all = sat(sat(widest * times) + further)
   for k in 0..p.order.count {
     let is_in = if part == 0 then k == place else (p.proved[k] else 0) == part
     if is_in { p.ways[k] = all else { break } }
@@ -787,11 +790,11 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
       stack = p.stacks[k] else 0,
       outside = p.outside[k] else Pir.Span(),
     )
-    enter(&l.room, &to.placed_at, one.name, l.room.put(&to.functions, place) + 1)
+    enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
   }
   for table in m.tables.used() {
     align(&l.room, &to.tables, 16, 0)
-    enter(&l.room, &to.tables_at, table.name, to.tables.count + 1)
+    enter(&l.room, &to.tables_at, table.name, wrap(to.tables.count + 1))
     let bytes = Pir.Span(at = table.at, count = sat(table.count * table.type.kind.bytes()))
     l.room.push_all(&to.tables, Pir.each(m.data.items, bytes))
   }
@@ -810,12 +813,12 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
   let spans = m.symbols.used()
   let sorted: &[u32] = l.room.zeros(2 * length(all))
   let _ = Sorts.sort_with_scratch(items = &all, scratch = &sorted, less = (a, b) {
-    Views.is_less(name_in(texts, spans, a.symbol), name_in(texts, spans, b.symbol))
+    Views.is_less(a = name_in(texts, spans, a.symbol), b = name_in(texts, spans, b.symbol))
   })
   for x in all {
     if entry(&to.tables_at, x.symbol) != 0 { continue }
     align(&l.room, &to.tables, length(x.bytes), 0)
-    enter(&l.room, &to.tables_at, x.symbol, to.tables.count + 1)
+    enter(&l.room, &to.tables_at, x.symbol, wrap(to.tables.count + 1))
     l.room.push_all(&to.tables, x.bytes)
   }
   if l.room.full { told.write("room") }

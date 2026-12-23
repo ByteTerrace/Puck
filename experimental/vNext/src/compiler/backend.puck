@@ -33,7 +33,7 @@ export struct Target {
 }
 
 // A name that steps read by, and the number that it has for [Values].
-struct Member { op: Pir.Op symbol: u32 member: u32 }
+export struct Member { op: Pir.Op = .nothing symbol: u32 = 0 member: u32 = 0 }
 
 /// Where functions are made, one after the other: each takes the place of the one before.
 export struct Bench {
@@ -68,12 +68,12 @@ positional fn member(b: &Bench, m: &Pir.Module, names: [Selection.Entry], row: P
   for one in b.members.used() { if one.op == row.op and one.symbol == row.symbol { return one.member } }
   let c = &b.code
   let entry = names[row.symbol] else Selection.Entry()
-  var made = b.members.count + 1
+  var made = wrap(b.members.count + 1)
   if row.op == .lookup {
     // Its numbers are known to the passes.
     let at = c.numbers.count
     if entry.what == .table { if let table = m.tables.items[entry.row] { put_numbers(&c, &m, table) } }
-    c.room.push(&b.tables, Pir.Span(at = at, count = c.numbers.count - at))
+    c.room.push(&b.tables, Pir.Span(at = at, count = wrap(c.numbers.count - at)))
     made = b.tables.count
   }
   if row.op == .call {
@@ -100,7 +100,7 @@ export positional fn number_of(m: &Pir.Module, table: Pir.Table, nth: u32) -> u1
 
 // Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its
 // answer is known, drops the checks that hold anyway and hoists what each turn would work out again.
-positional fn turn_loops(b: &Bench, terms: [Rules.Term], params: [Pir.Param]) {
+positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param]) {
   let c = &b.code
   if not Abreast.may_run(&c) { return }
   let l = &b.loop
@@ -124,7 +124,7 @@ positional fn pass(
   b: &Bench,
   m: &Pir.Module,
   names: [Selection.Entry],
-  terms: [Rules.Term],
+  terms: &[Rules.Term],
   upper: bool,
   body: &Pir.Body,
 ) -> bool {
@@ -177,7 +177,7 @@ export positional fn make(
   b: &Bench,
   m: &Pir.Module,
   names: [Selection.Entry],
-  terms: [Rules.Term],
+  terms: &[Rules.Term],
   f: Pir.Function,
   target: Target,
 ) {

@@ -107,10 +107,12 @@ positional fn close(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u32) ->
     c.room.push(&s.shapes, one)
   }
   let parts = Pir.each(s.shapes.items, Pir.Span(at = start, count = shape.parts.count))
-  let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.room.arena.source)
+  let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.room.arena.source) else {
+    c.room.full = true
+    return 0
+  }
   s.shapes.count = start
-  if closed == none { c.room.full = true }
-  return closed else 0
+  return closed
 }
 
 // Puts the values that hold one of the shape [number], which begins at [at], behind [Closer.leaves].
@@ -145,8 +147,8 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
     let leaf = s.leaves.items[k] else { break }
     let align: u64 = max(leaf.type.kind.bytes(), 1)
     let room = stack([u8; 64])
-    w.out = room
-    w.count = 0
+    w.to = room
+    w.used = 0
     if k != start { w.write(".") }
     PirText.write_type(&w, leaf.type)
     if leaf.at != up(end, align) {
@@ -160,8 +162,8 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
   s.leaves.count = start
   if whole.align != most or whole.bytes != up(end, most) {
     let room = stack([u8; 64])
-    w.out = room
-    w.count = 0
+    w.to = room
+    w.used = 0
     w.write("_")
     w.write_u64(whole.bytes)
     w.write("_")
@@ -216,7 +218,7 @@ positional fn listed(c: &Edited.Code, s: &Closer, span: Pir.Span, defines: bool)
   if defines {
     for k in 0..span.count {
       let v = c.listed(span)[k] else { break }
-      if c.type(v).kind == .open { let _ = c.define(&s, v) }
+      if c.type(v).kind == .open { let _ = define(&c, &s, v) }
     }
   }
   let at = c.operands.count
@@ -226,7 +228,7 @@ positional fn listed(c: &Edited.Code, s: &Closer, span: Pir.Span, defines: bool)
       c.room.push(&c.operands, v)
       continue
     }
-    let now = c.parts(&s, v)
+    let now = parts(&c, &s, v)
     for n in 0..now.count { c.room.push(&c.operands, c.listed(now)[n] else 0) }
   }
   return Pir.Span(at = at, count = wrap(c.operands.count - at))
@@ -234,7 +236,7 @@ positional fn listed(c: &Edited.Code, s: &Closer, span: Pir.Span, defines: bool)
 
 positional fn params(c: &Edited.Code, s: &Closer, region: u32) {
   let span = (c.regions.get(region) else Pir.Region()).params
-  let now = c.listed(&s, span, true)
+  let now = listed(&c, &s, span, true)
   if now != span { c.set_params(region, c.listed(now)) }
 }
 
@@ -249,7 +251,7 @@ positional fn beyond(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bod
     let bytes = if one.part then i128(offset(&m, shape, one.nth)) else i128(one.nth) * stride(&m, shape)
     all = sat(all + bytes)
   }
-  return sat(all)
+  return i64(clamp(all, least(i64), greatest(i64)))
 }
 
 positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body, at: u32) {
@@ -257,7 +259,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
   let result = if row.results.count == 0 then nowhere else c.result(at)
   let opens = result != nowhere and c.type(result).kind == .open
   if row.op == .constant and opens {
-    let now = c.define(&s, result)
+    let now = define(&c, &s, result)
     for k in 0..now.count {
       let v = c.listed(now)[k] else { break }
       let _ = c.add(Pir.Step(op = .constant, extra = c.lanes_of(0, c.type(v)), mark = row.mark), [], [v], at)
@@ -280,12 +282,12 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     }
     let number = if row.op == .store then stored else result
     let type = c.type(number)
-    let now = if row.op == .store then c.parts(&s, stored) else c.define(&s, result)
+    let now = if row.op == .store then parts(&c, &s, stored) else define(&c, &s, result)
     let leaves = s.own.get(type.open) else Pir.Span()
     for k in 0..now.count {
       let v = c.listed(now)[k] else { break }
       let leaf = s.leaves.get(wrap(leaves.at + k)) else { break }
-      let made = Pir.Step(op = row.op, number = sat(bytes + i64(sat(leaf.at))), mark = row.mark)
+      let made = Pir.Step(op = row.op, mark = row.mark, number = sat(bytes + i64(min(leaf.at, 1 << 62))))
       if row.op == .store {
         let _ = c.add(made, [v, c.read_at(at, 1)], [], at)
       } else {
@@ -299,16 +301,16 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     if row.shape != 0 {
       let shape = close(&c, &m, &s, row.shape)
       if let step = &c.steps.items[at] {
-        step.number = sat(stride(&m, shape))
+        step.number = i64(min(stride(&m, shape), greatest(i64)))
         step.shape = 0
       }
     }
     return
   }
   if row.op == .select and opens {
-    let now = c.define(&s, result)
-    let one = c.parts(&s, c.read_at(at, 1))
-    let other = c.parts(&s, c.read_at(at, 2))
+    let now = define(&c, &s, result)
+    let one = parts(&c, &s, c.read_at(at, 1))
+    let other = parts(&c, &s, c.read_at(at, 2))
     for k in 0..now.count {
       let v = c.listed(now)[k] else { break }
       let a = c.listed(one)[k] else { break }
@@ -326,11 +328,11 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     compare(&c, &s, at)
     return
   }
-  let made = c.listed(&s, row.results, true)
+  let made = listed(&c, &s, row.results, true)
   if row.op == .call {
     call(&c, &m, &s, &body, at)
   } else {
-    let reads = c.listed(&s, row.operands, false)
+    let reads = listed(&c, &s, row.operands, false)
     if reads != row.operands { c.set_reads(at, c.listed(reads)) }
   }
   if made != row.results { c.set_gives(at, c.listed(made)) }
@@ -340,8 +342,8 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
 positional fn compare(c: &Edited.Code, s: &Closer, at: u32) {
   let row = c.step(at)
   let result = c.result(at)
-  let one = c.parts(&s, c.read_at(at, 0))
-  let other = c.parts(&s, c.read_at(at, 1))
+  let one = parts(&c, &s, c.read_at(at, 0))
+  let other = parts(&c, &s, c.read_at(at, 1))
   var count: u32 = 0
   for v in c.listed(one) { wrap(count += c.type(v).lanes) }
   var all = nowhere
@@ -356,8 +358,8 @@ positional fn compare(c: &Edited.Code, s: &Closer, at: u32) {
       if type.lanes > 1 {
         x = c.fresh_lane(a, lane, "", 0)
         y = c.fresh_lane(b, lane, "", 0)
-        let _ = c.add(Pir.Step(op = .extract, number = lane, mark = row.mark), [a], [x], at)
-        let _ = c.add(Pir.Step(op = .extract, number = lane, mark = row.mark), [b], [y], at)
+        let _ = c.add(Pir.Step(op = .extract, mark = row.mark, number = lane), [a], [x], at)
+        let _ = c.add(Pir.Step(op = .extract, mark = row.mark, number = lane), [b], [y], at)
       }
       wrap(nth += 1)
       var is = if count == 1 then result else c.fresh(Pir.single(kind = .bool), result, ".is", nth)
@@ -390,23 +392,23 @@ positional fn put(c: &Edited.Code, h: &Hash, row: Pir.Step, reads: [u32], type: 
 }
 
 positional fn number(c: &Edited.Code, h: &Hash, value: u64, type: Pir.Type) -> u32 {
-  return c.put(&h, Pir.Step(op = .constant, extra = c.lanes_of(value, type)), [], type)
+  return put(&c, &h, Pir.Step(op = .constant, extra = c.lanes_of(value, type)), [], type)
 }
 
 positional fn fold(c: &Edited.Code, h: &Hash) {
-  h.now = c.put(&h, Pir.Step(op = .call, symbol = h.fold), [h.now, h.word, h.seed], word)
+  h.now = put(&c, &h, Pir.Step(op = .call, symbol = h.fold), [h.now, h.word, h.seed], word)
 }
 
 // Puts [bytes] bytes, which are the number [bits], behind those before.
 positional fn piece(c: &Edited.Code, h: &Hash, bits: u32, bytes: u32) {
   if h.word != nowhere and h.filled + bytes <= 8 {
-    let by = c.number(&h, 8 * h.filled, word)
-    let high = c.put(&h, Pir.Step(op = .shift_left, mode = .wrap), [bits, by], word)
-    h.word = c.put(&h, Pir.Step(op = .bits_or), [h.word, high], word)
+    let by = number(&c, &h, 8 * h.filled, word)
+    let high = put(&c, &h, Pir.Step(op = .shift_left, mode = .wrap), [bits, by], word)
+    h.word = put(&c, &h, Pir.Step(op = .bits_or), [h.word, high], word)
     wrap(h.filled += bytes)
     return
   }
-  if h.word != nowhere { c.fold(&h) }
+  if h.word != nowhere { fold(&c, &h) }
   h.word = bits
   h.filled = bytes
 }
@@ -415,60 +417,60 @@ positional fn pieces(c: &Edited.Code, h: &Hash, value: u32) {
   let type = c.type(value)
   for lane in 0..type.lanes {
     var v = value
-    if type.lanes > 1 { v = c.put(&h, Pir.Step(op = .extract, number = lane), [value], Pir.lane(of = type)) }
+    if type.lanes > 1 { v = put(&c, &h, Pir.Step(op = .extract, number = lane), [value], Pir.lane(of = type)) }
     var kind = type.kind
     if kind == .bool {
-      let yes = c.number(&h, 1, word)
-      let no = c.number(&h, 0, word)
-      c.piece(&h, c.put(&h, Pir.Step(op = .select), [v, yes, no], word), 1)
+      let yes = number(&c, &h, 1, word)
+      let no = number(&c, &h, 0, word)
+      piece(&c, &h, put(&c, &h, Pir.Step(op = .select), [v, yes, no], word), 1)
       continue
     }
     if kind == .u128 or kind == .i128 {
-      let all = if kind == .u128 then v else c.put(&h, Pir.Step(op = .wrap), [v], wide)
-      c.piece(&h, c.put(&h, Pir.Step(op = .wrap), [all], word), 8)
-      let by = c.number(&h, 64, wide)
-      let high = c.put(&h, Pir.Step(op = .shift_right), [all, by], wide)
-      c.piece(&h, c.put(&h, Pir.Step(op = .wrap), [high], word), 8)
+      let all = if kind == .u128 then v else put(&c, &h, Pir.Step(op = .wrap), [v], wide)
+      piece(&c, &h, put(&c, &h, Pir.Step(op = .wrap), [all], word), 8)
+      let by = number(&c, &h, 64, wide)
+      let high = put(&c, &h, Pir.Step(op = .shift_right), [all, by], wide)
+      piece(&c, &h, put(&c, &h, Pir.Step(op = .wrap), [high], word), 8)
       continue
     }
     if kind == .float16 {
-      v = c.put(&h, Pir.Step(op = .convert), [v], Pir.single(kind = .float32))
+      v = put(&c, &h, Pir.Step(op = .convert), [v], Pir.single(kind = .float32))
       kind = .float32
     }
     if kind == .float32 {
       // `-0.0 == 0.0`, so both are read as zero.
-      let zero = c.number(&h, 0, Pir.single(kind = .float32))
-      let is = c.put(&h, Pir.Step(op = .equal), [v, zero], Pir.single(kind = .bool))
-      let one = c.put(&h, Pir.Step(op = .select), [is, zero, v], Pir.single(kind = .float32))
-      v = c.put(&h, Pir.Step(op = .raw), [one], Pir.single(kind = .u32))
+      let zero = number(&c, &h, 0, Pir.single(kind = .float32))
+      let is = put(&c, &h, Pir.Step(op = .equal), [v, zero], Pir.single(kind = .bool))
+      let one = put(&c, &h, Pir.Step(op = .select), [is, zero, v], Pir.single(kind = .float32))
+      v = put(&c, &h, Pir.Step(op = .raw), [one], Pir.single(kind = .u32))
       kind = .u32
     }
     let short = kind == .fixed32 or kind == .snorm16
     if short {
-      v = c.put(&h, Pir.Step(op = .convert), [v], Pir.single(kind = .fixed64))
+      v = put(&c, &h, Pir.Step(op = .convert), [v], Pir.single(kind = .fixed64))
       kind = .fixed64
     }
     if kind == .fixed64 or kind == .unit64 {
-      v = c.put(&h, Pir.Step(op = .raw), [v], Pir.single(kind = .i64))
+      v = put(&c, &h, Pir.Step(op = .raw), [v], Pir.single(kind = .i64))
       kind = .i64
     }
     let bytes = kind.bytes()
     if kind.is_signed() {
       let plain: Kinds.Kind = if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
-      v = c.put(&h, Pir.Step(op = .wrap), [v], Pir.single(kind = plain))
+      v = put(&c, &h, Pir.Step(op = .wrap), [v], Pir.single(kind = plain))
     }
     if short {
-      let low = c.number(&h, 0xFFFFFFFF, word)
-      c.piece(&h, c.put(&h, Pir.Step(op = .bits_and), [v, low], word), 4)
+      let low = number(&c, &h, 0xFFFFFFFF, word)
+      piece(&c, &h, put(&c, &h, Pir.Step(op = .bits_and), [v, low], word), 4)
     } else {
-      c.piece(&h, if bytes == 8 then v else c.put(&h, Pir.Step(op = .convert), [v], word), bytes)
+      piece(&c, &h, if bytes == 8 then v else put(&c, &h, Pir.Step(op = .convert), [v], word), bytes)
     }
   }
 }
 
 positional fn hash(c: &Edited.Code, m: &Pir.Module, s: &Closer, at: u32) {
   let row = c.step(at)
-  let reads = c.listed(&s, row.operands, false)
+  let reads = listed(&c, &s, row.operands, false)
   let h = stack(Hash)
   h.at = at
   h.mark = row.mark
@@ -481,15 +483,15 @@ positional fn hash(c: &Edited.Code, m: &Pir.Module, s: &Closer, at: u32) {
     count = sat(count - 1)
     h.seed = c.listed(reads)[count] else nowhere
   } else {
-    h.seed = c.number(&h, 0, word)
+    h.seed = number(&c, &h, 0, word)
   }
-  h.now = c.put(&h, Pir.Step(op = .call, symbol = start), [h.seed], word)
+  h.now = put(&c, &h, Pir.Step(op = .call, symbol = start), [h.seed], word)
   for k in 0..count {
     let v = c.listed(reads)[k] else { break }
-    c.pieces(&h, v)
+    pieces(&c, &h, v)
   }
-  if h.word == nowhere { h.word = c.number(&h, 0, word) }
-  c.fold(&h)
+  if h.word == nowhere { h.word = number(&c, &h, 0, word) }
+  fold(&c, &h)
   // The last call gives what the step gave.
   let last = c.maker(h.now)
   c.set_gives(last, [c.result(at)])
@@ -500,18 +502,18 @@ positional fn hash(c: &Edited.Code, m: &Pir.Module, s: &Closer, at: u32) {
 
 positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body, at: u32) {
   let row = c.step(at)
-  let handed = sat(row.operands.count - row.carried - row.shared)
+  let handed = sat(sat(row.operands.count - row.carried) - row.shared)
   let first = Pir.Span(at = row.operands.at, count = u32(handed))
   let carried = Pir.Span(at = wrap(first.at + first.count), count = row.carried)
   let shared = Pir.Span(at = wrap(carried.at + carried.count), count = row.shared)
-  let a = c.listed(&s, first, false)
-  let b = c.listed(&s, carried, false)
-  let d = c.listed(&s, shared, false)
+  let a = listed(&c, &s, first, false)
+  let b = listed(&c, &s, carried, false)
+  let d = listed(&c, &s, shared, false)
   if a != first or b != carried or d != shared {
     let at_all = c.operands.count
-    for span in [a, b, d] {
-      for k in 0..span.count { c.room.push(&c.operands, c.listed(span)[k] else 0) }
-    }
+    for k in 0..a.count { c.room.push(&c.operands, c.listed(a)[k] else 0) }
+    for k in 0..b.count { c.room.push(&c.operands, c.listed(b)[k] else 0) }
+    for k in 0..d.count { c.room.push(&c.operands, c.listed(d)[k] else 0) }
     let all = Pir.Span(at = at_all, count = wrap(c.operands.count - at_all))
     c.set_reads(at, c.listed(all))
   }
@@ -643,20 +645,20 @@ positional fn version(
     for k in 0..f.params.count {
       let type = (body.values[k] else Pir.Value()).type
       places[k] = next else { break }
-      let own = s.own.get(type.open) else Pir.Span()
-      wrap(next += if type.kind == .open then own.count else 1)
+      let now = s.own.get(type.open) else Pir.Span()
+      wrap(next += if type.kind == .open then now.count else 1)
     }
     for k in 0..f.params.count {
       let type = (body.values[k] else Pir.Value()).type
       var param = body.params[k] else Pir.Param()
       param.binding = Pir.Binding()
       if type.kind == .open {
-        let own = s.own.get(type.open) else Pir.Span()
-        for _ in 0..own.count { c.room.push(&m.params, Pir.Param()) }
+        let now = s.own.get(type.open) else Pir.Span()
+        for _ in 0..now.count { c.room.push(&m.params, Pir.Param()) }
         continue
       }
       if param.behind != 0 {
-        param.holds = sat(measure(&m, close(&c, &m, &s, param.behind)).bytes)
+        param.holds = u32(min(measure(&m, close(&c, &m, &s, param.behind)).bytes, greatest(u32)))
         param.behind = 0
       }
       if param.times != nowhere { param.times = places[param.times] else nowhere }
@@ -680,7 +682,7 @@ positional fn version(
     openings(&c, &m, &s, f, &made)
   }
   if floats { made.effect = with_floats(f.effect) }
-  c.params(&s, 0)
+  params(&c, &s, 0)
   var walk = c.walk(0)
   while walk.at != nowhere bound nowhere {
     let at = walk.at
@@ -688,8 +690,8 @@ positional fn version(
     let first = step.region == 0 or not walk.done
     let next = c.next(walk)
     if first {
-      if step.region != 0 { c.params(&s, step.region) }
-      if step.other != 0 { c.params(&s, step.other) }
+      if step.region != 0 { params(&c, &s, step.region) }
+      if step.other != 0 { params(&c, &s, step.other) }
       rewrite(&c, &m, &s, &body, at)
     }
     walk = next

@@ -1,0 +1,334 @@
+/// What a command of `puckc` takes from the system that it runs on: memory, files, folders and a thread with a stack
+/// that the checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of
+/// the command until it ends. The module is raw because the system takes and gives addresses.
+raw module Shell
+import Bytes
+import Edited
+import Lists
+import Os
+import Pages
+import Sorts
+import Texts
+import Views
+
+/// The longest path that a command takes.
+export const longest: u64 = 1000
+
+// The stack of the thread that a command runs on. The checker walks 200 expressions deep and again for the constants
+// in them.
+const stack_bytes: u64 = 256 << 20
+
+/// A path. Views of views can live in no struct of their own.
+export struct Path { text: [u8] = "" }
+
+/// What a command works with.
+export struct Shell {
+  system: Pages.System
+  room: Edited.Room
+  here: [u8]      /// The folder that the command runs in.
+  start: ptr      // Where the system put the arguments.
+}
+
+/// Opens [m] for the process that began with [start].
+export fn open(m: &Shell, start: ptr) -> bool {
+  let from = stack([ptr; 4])
+  Os.memory_functions(to = &from)
+  if Os.system == "win" {
+    m.system.windows(virtual_alloc = from[0], virtual_free = from[1])
+  } else {
+    m.system.linux(map = from[0], protect = from[1], advise = from[2], unmap = from[3])
+  }
+  let word = stack([u8; 1024])
+  let number = Os.variable(name = "PUCK_HASHES", to = &word) else ""
+  m.system.secret = Texts.parse_u64(text = number) else 0
+  let strict = Os.variable(name = "PUCK_STRICT_MEMORY", to = &word) else ""
+  m.system.strict = strict == "1"
+  m.start = start
+  if not m.room.arena.open(by = &m.system, most = 1 << 36) { return false }
+  let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
+  m.here = m.copied(here)
+  return true
+}
+
+/// [text] in the room of [m].
+export positional fn copied(m: &Shell, text: [u8]) -> [u8] {
+  let made: &[u8] = m.room.zeros(length(text))
+  Views.copy(to = &made, from = text)
+  return made
+}
+
+/// [first] and [second] in one text.
+export positional fn joined(m: &Shell, first: [u8], second: [u8]) -> [u8] {
+  let made: &[u8] = m.room.zeros(sat(length(first) + length(second)))
+  let head = &made[0..length(first)] else { return "" }
+  Views.copy(to = &head, from = first)
+  let tail = &made[length(first)..] else { return "" }
+  Views.copy(to = &tail, from = second)
+  return made
+}
+
+/// The arguments of the command behind the name of the program.
+export positional fn arguments(m: &Shell) -> [Path] {
+  let all = stack(Lists.List(Path))
+  let word = stack([u8; 1024])
+  for index in 1..1024 {
+    let one = Os.argument(start = m.start, index = index, to = &word) else { break }
+    m.room.push(&all, Path(text = m.copied(one)))
+  }
+  return all.used()
+}
+
+/// The value of the variable [name] of the environment, or nothing.
+export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
+  let word = stack([u8; 1024])
+  let there = Os.variable(name = ended(name, stack([u8; 1024])), to = &word) else { return "" }
+  return m.copied(there)
+}
+
+// [text] with the NUL that the system wants behind it. A text that is too long becomes an empty one, which names nothing.
+positional fn ended(text: [u8], to: &[u8; 1024]) -> ptr {
+  let n = if length(text) > longest then 0 else length(text)
+  for i in 0..n { to[i] = text[i] else { break } }
+  to[n] = 0 else { return address(to) }
+  return address(to)
+}
+
+/// Whether there is a file at [path].
+export positional fn is_file(path: [u8]) -> bool {
+  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if file == 0 { return false }
+  Os.close(file = file)
+  return not is_folder(path)
+}
+
+/// Whether there is a folder at [path].
+export positional fn is_folder(path: [u8]) -> bool {
+  return Os.is_directory(path = ended(if path == "" then "." else path, stack([u8; 1024])))
+}
+
+/// What the file at [path] holds, or `none` if it cannot be read.
+export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
+  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if file == 0 { return none }
+  let bytes = Os.file_size(file = file) else {
+    Os.close(file = file)
+    return none
+  }
+  let made: &[u8] = m.room.zeros(bytes)
+  var at: u64 = 0
+  while at < length(made) bound greatest(u32) {
+    let rest = &made[at..] else { break }
+    let got = Os.read(file = file, to = &rest) else 0
+    if got == 0 { break }
+    at = sat(at + got)
+  }
+  Os.close(file = file)
+  if at < bytes { return none }
+  return made
+}
+
+/// Makes the folders that [path] names on its way to its last part.
+export positional fn make_folders(path: [u8]) {
+  for i in 1..length(path) {
+    if path[i] == '/' {
+      let above = path[0..i] else { break }
+      let _ = Os.make_dir(path = ended(above, stack([u8; 1024])))
+    }
+  }
+}
+
+/// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
+export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
+  make_folders(path)
+  let name = stack([u8; 32])
+  let w = stack(Texts.Writer)
+  w.to = name
+  w.write(".")
+  w.write_u64(Os.now_ns())
+  w.write(".new")
+  let draft = m.joined(path, w.written() else "")
+  let at = ended(draft, stack([u8; 1024]))
+  let file = Os.open_new(path = at)
+  if file == 0 { return false }
+  let whole = Os.write(file = file, bytes = bytes)
+  Os.close(file = file)
+  if runs { let _ = Os.make_executable(path = at) }
+  if whole and Os.rename(from = at, to = ended(path, stack([u8; 1024]))) { return true }
+  let _ = Os.remove(path = at)
+  return false
+}
+
+/// Takes the file at [path] away.
+export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, stack([u8; 1024]))) }
+
+// Where the names of a folder go.
+struct Names { shell: ptr folder: ptr to: ptr }
+
+fn put_name(given: ptr, name: ptr) {
+  let n = &view_from_pointer(&[Names], given, 1)[0]
+  let m = &view_from_pointer(&[Shell], n.shell, 1)[0]
+  let to = &view_from_pointer(&[Lists.List(Path)], n.to, 1)[0]
+  let folder = view_from_pointer([Path], n.folder, 1)[0].text
+  let front = if folder == "" then "" else m.joined(folder, "/")
+  m.room.push(&to, Path(text = m.joined(front, Bytes.borrow_c_string(p = name))))
+}
+
+/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to].
+export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.List(Path)) {
+  let named = stack([Path; 1])
+  named[0] = Path(text = folder)
+  let n = stack(Names)
+  n.shell = address(m)
+  n.folder = address(named)
+  n.to = address(to)
+  let at = ended(if folder == "" then "." else folder, stack([u8; 1024]))
+  let _ = if folders then Os.each_directory(path = at, given = address(n), visit = address(put_name))
+      else Os.each_file(path = at, given = address(n), visit = address(put_name))
+}
+
+/// Whether [text] ends with [end].
+export positional fn ends_with(text: [u8], end: [u8]) -> bool {
+  if length(end) > length(text) { return false }
+  return text[length(text) - length(end)..] == end
+}
+
+/// Puts the paths of all files under [folder] whose names end with [end] behind [to], in the order of their paths.
+export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) {
+  let from = to.count
+  let waiting = stack(Lists.List(Path))
+  m.room.push(&waiting, Path(text = folder))
+  let files = stack(Lists.List(Path))
+  var next: u32 = 0
+  while next < waiting.count bound greatest(u32) {
+    let one = waiting.items[next] else { break }
+    next += 1
+    m.list(one.text, true, &waiting)
+    m.list(one.text, false, &files)
+  }
+  for one in files.used() { if ends_with(one.text, end) { m.room.push(&to, one) } }
+  let found = &to.items[from..to.count] else { return }
+  sort_paths(&m, &found)
+}
+
+/// Sorts [paths] by their bytes.
+export positional fn sort_paths(m: &Shell, paths: &[Path]) {
+  let scratch: &[u32] = m.room.zeros(2 * length(paths))
+  let _ = Sorts.sort_with_scratch(
+    items = &paths,
+    scratch = &scratch,
+    less = (a, b) { Views.is_less(a = a.text, b = b.text) },
+  )
+}
+
+/// Whether [path] begins at the root of a disk.
+export positional fn is_whole(path: [u8]) -> bool {
+  let first = path[0] else { return false }
+  return first == '/' or (path[1] else ' ') == ':'
+}
+
+/// [path] from the root on, without `.` and `..`, with `/` between its parts.
+export positional fn whole(m: &Shell, path: [u8]) -> [u8] {
+  let all = if is_whole(path) then path else m.joined(m.joined(m.here, "/"), path)
+  let made: &[u8] = m.room.zeros(sat(length(all) + 1))
+  let begins = (all[0] else ' ') == '/'
+  var used: u64 = 0
+  var at: u64 = 0
+  while at <= length(all) bound 1 << 20 {
+    let rest = all[at..] else { break }
+    var n: u64 = 0
+    while n < length(rest) bound 1 << 20 {
+      let c = rest[n]
+      if c == '/' or c == '\\' { break }
+      n += 1
+    }
+    let part = rest[0..n] else { break }
+    let is_first = at == 0
+    at = sat(sat(at + n) + 1)
+    if part == ".." {
+      while used > 0 bound 1 << 20 {
+        used -= 1
+        let c = made[used] else { break }
+        if c == '/' { break }
+      }
+      continue
+    }
+    if part == "." or (part == "" and not is_first) { continue }
+    if used > 0 or (part != "" and begins) { used = put_byte(&made, used, '/') }
+    for c in part { used = put_byte(&made, used, c) }
+  }
+  return made[0..used] else ""
+}
+
+positional fn put_byte(to: &[u8], at: u64, c: u8) -> u64 {
+  to[at] = c else { return at }
+  return sat(at + 1)
+}
+
+/// [path] as one opens it from the folder that the command runs in: without that folder if it lies in it.
+export positional fn shown(m: &Shell, path: [u8]) -> [u8] {
+  let all = m.whole(path)
+  if all == m.here { return "." }
+  let n = length(m.here)
+  let is_in = (all[0..n] else "") == m.here and (all[n] else ' ') == '/'
+  if not is_in { return all }
+  return all[n + 1..] else all
+}
+
+/// The part of [path] before its last `/`, or an empty one.
+export positional fn folder_of(path: [u8]) -> [u8] {
+  for back in 1..=length(path) { if path[length(path) - back] == '/' { return path[0..length(path) - back] } }
+  return ""
+}
+
+/// The part of [path] behind its last `/`.
+export positional fn name_of(path: [u8]) -> [u8] {
+  for back in 1..=length(path) {
+    if path[length(path) - back] == '/' { return path[length(path) - back + 1..] }
+  }
+  return path
+}
+
+/// The path of the program that runs.
+export positional fn own_path(m: &Shell) -> [u8] {
+  let there = Os.own_path(to = stack([u8; 1024])) else { return "" }
+  return m.whole(there)
+}
+
+/// Writes [text] to where the command says things.
+export positional fn say(text: [u8]) { let _ = Os.out(text = text) }
+
+/// The nanoseconds of a clock that only goes forward.
+export fn now() -> u64 { return Os.now_ns() }
+
+/// The name of this system: `win` or `linux`.
+export const system = Os.system
+
+/// What the names of programs end in here.
+export const suffix = Os.suffix
+
+// ---- The thread
+
+foreign puck { fn work(start: ptr) -> u32 }
+
+struct Task { work: ptr start: ptr code: u32 done: u32 }
+
+fn run_task(given: ptr) -> u32 {
+  let t = &view_from_pointer(&[Task], given, 1)[0]
+  t.code = work(at = t.work, start = t.start)
+  atomic_exchange(u32, address(t.done), 1)
+  Os.wake(at = address(t.done), count = 1)
+  return 0
+}
+
+/// Runs the function at [work], which takes [start] and gives an exit code, on a thread with a deep stack, and waits
+/// for it.
+export fn run(work: ptr, start: ptr) -> u32 {
+  let t = stack(Task)
+  t.work = work
+  t.start = start
+  if not Os.thread(start = address(run_task), given = address(t), stack = stack_bytes) { return 1 }
+  while atomic_add(u32, address(t.done), 0) == 0 unbounded {
+    let _ = Os.wait_u32(at = address(t.done), expected = 0, timeout = greatest(u64))
+  }
+  return t.code
+}

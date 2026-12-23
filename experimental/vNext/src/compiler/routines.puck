@@ -424,13 +424,15 @@ positional fn put(k: &Assembly.Labels, e: &Emitter.Walk, text: [u8], lane: u8) {
   if not k.write(&e.w.notes, text, lane) { e.w.short = 1 }
 }
 
-example {
-  // Every line is an instruction, and every jump leads somewhere.
+fn is_whole(name: [u8]) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 262144]))
-  all(for name in names {
-    let made = stack(Emitter.Made)
-    make(name = name, called = 0, made = &made, from = &arena.source)
-    made.code.fault == .none and made.code.step == 0
-  })
+  let made = stack(Emitter.Made)
+  make(name = name, called = 0, made = &made, from = &arena.source)
+  return made.code.fault == .none and made.code.step == 0
+}
+
+example {
+  // Every line is an instruction, and every jump leads somewhere.
+  all(for name in names { is_whole(name = name) })
 }

@@ -1,0 +1,345 @@
+/// Shows a message to the author as a terminal does: where and what is wrong, the line with a mark under the place, and
+/// what the note, the help and the edits say. Columns count UTF-16 units, as editors do.
+module Excerpts
+import Edited
+import Lists
+import Said
+import Sorts
+import Views
+
+const most_lines: u64 = 6
+const columns: u64 = 120
+const most_listed: u32 = 8
+
+/// A message of the file [path] with the text [source]: the edits and the words are those of its book.
+export struct Shown {
+  path: [u8] = ""
+  source: [u8] = ""
+  said: Said.Mistake
+  edits: [Said.Edit]
+  words: [u8] = ""
+  remark: bool = false
+}
+
+/// Another place of the same message.
+export struct Also { path: [u8] = "" source: [u8] = "" start: u32 = 0 edits: [Said.Edit] words: [u8] = "" }
+
+/// A place in a text, from 1.
+export struct Position { line: u32 column: u32 }
+
+/// The line and the column of the byte [at].
+export positional fn position(source: [u8], at: u32) -> Position {
+  let above = source[0..at] else source
+  var line: u32 = 1
+  var column: u32 = 1
+  for c in above {
+    if c == '\n' {
+      sat(line += 1)
+      column = 1
+    } else if c & 0xC0 != 0x80 {
+      sat(column += if c >= 0xF0 then 2 else 1)
+    }
+  }
+  return Position(line = line, column = column)
+}
+
+// Where the line begins that has the byte `at`, and where it ends.
+struct Line { start: u64 end: u64 }
+
+positional fn line_of(source: [u8], at: u64) -> Line {
+  var start = min(at, length(source))
+  while start > 0 bound greatest(u32) {
+    if source[start - 1] == '\n' { break }
+    start -= 1
+  }
+  var end = start
+  while end < length(source) bound greatest(u32) {
+    if source[end] == '\n' { break }
+    end += 1
+  }
+  while end > start bound greatest(u32) {
+    if source[end - 1] != '\r' { break }
+    end -= 1
+  }
+  return Line(start = start, end = end)
+}
+
+/// Text that grows.
+export struct Page { room: Edited.Room text: Lists.List(u8) }
+
+export positional fn write(p: &Page, text: [u8]) { p.room.push_all(&p.text, text) }
+
+export positional fn write_number(p: &Page, number: u64) {
+  let digits = stack([u8; 20])
+  var left = number
+  var from: u32 in 0..=20 = 20
+  for _ in 0..20 {
+    if from == 0 { break }
+    from -= 1
+    digits[from] = '0' + left % 10
+    left /= 10
+    if left == 0 { break }
+  }
+  p.write(digits[from..])
+}
+
+// The number of a line in five columns, with a bar behind it.
+positional fn write_line_number(p: &Page, line: u64) {
+  p.write("\n")
+  var bound_of: u64 = 10000
+  while bound_of > 1 and line < bound_of bound 5 {
+    p.write(" ")
+    bound_of /= 10
+  }
+  p.write_number(line)
+  p.write(" | ")
+}
+
+// How many UTF-16 units [text] has.
+positional fn units(text: [u8]) -> u64 {
+  var n: u64 = 0
+  for c in text { if c & 0xC0 != 0x80 { sat(n += if c >= 0xF0 then 2 else 1) } }
+  return n
+}
+
+// The byte at which [count] units of [text] end.
+positional fn byte_at(text: [u8], count: u64) -> u64 {
+  var n: u64 = 0
+  for k in 0..length(text) {
+    let c = text[k]
+    if c & 0xC0 == 0x80 { continue }
+    if n >= count { return k }
+    sat(n += if c >= 0xF0 then 2 else 1)
+  }
+  return length(text)
+}
+
+// Writes the part of a line that is shown from its unit [from] on, without the blanks at its end.
+positional fn cut(p: &Page, line: [u8], from: u64) {
+  let first = byte_at(line, from)
+  let rest = line[first..] else ""
+  let end = byte_at(rest, columns)
+  let shown = rest[0..end] else rest
+  if from > 0 { p.write("…") }
+  var n = length(shown)
+  let is_cut = end < length(rest)
+  if not is_cut {
+    while n > 0 bound greatest(u32) {
+      let c = shown[n - 1]
+      if c != ' ' and c != '\t' and c != '\r' { break }
+      n -= 1
+    }
+  }
+  let left = shown[0..n]
+  for c in left { p.room.push(&p.text, if c == '\t' then ' ' else c) }
+  if is_cut { p.write("…") }
+}
+
+// The unit from which a long line is shown, so that [column] can be seen.
+positional fn begin_of(count: u64, column: u64, length: u64) -> u64 {
+  if count <= columns or sat(column + length) <= columns { return 0 }
+  return min(sat(column - columns / 3), sat(count - columns))
+}
+
+/// Writes the first line of the bytes [start]..[end] and marks them.
+export positional fn show_span(p: &Page, source: [u8], start: u32, end: u32) {
+  let at = position(source, start)
+  let line = line_of(source, start)
+  let text = source[line.start..line.end] else ""
+  let count = units(text)
+  let inside = units(source[start..end] else "")
+  let left = sat(sat(count - at.column) + 1)
+  let marked = max(min(inside, left), 1)
+  let from = begin_of(count, at.column - min(at.column, 1), marked)
+  p.write_line_number(at.line)
+  cut(&p, text, from)
+  p.write("\n      | ")
+  let blanks = sat(sat(at.column - 1) - from)
+  for _ in 0..min(if from > 0 then sat(blanks + 1) else blanks, 2 * columns) { p.write(" ") }
+  for _ in 0..min(marked, columns) { p.write("^") }
+}
+
+positional fn text_of(words: [u8], run: Said.Run) -> [u8] {
+  let from = words[run.start..] else ""
+  return from[0..run.length] else from
+}
+
+positional fn trimmed(text: [u8]) -> [u8] {
+  var first: u64 = 0
+  var end = length(text)
+  while first < end bound greatest(u32) {
+    let c = text[first] else { break }
+    if c != ' ' and c != '\n' and c != '\r' and c != '\t' { break }
+    first += 1
+  }
+  while end > first bound greatest(u32) {
+    let c = text[end - 1] else { break }
+    if c != ' ' and c != '\n' and c != '\r' and c != '\t' { break }
+    end -= 1
+  }
+  return text[first..end]
+}
+
+/// The edits of [said] in [edits], without the words on other places.
+export positional fn mends(room: &Edited.Room, said: Said.Mistake, edits: [Said.Edit]) -> [Said.Edit] {
+  let all = stack(Lists.List(Said.Edit))
+  let from = edits[said.edits.start..] else edits[0..0]
+  let own = from[0..said.edits.length] else from
+  for one in own { if one.trust != .place { room.push(&all, one) } }
+  return all.used()
+}
+
+/// How far all of [mends] are trusted.
+export positional fn trust(mends: [Said.Edit]) -> Said.Trust {
+  var least_of = Said.Trust.fix
+  for one in mends { if u8(one.trust) < u8(least_of) { least_of = one.trust } }
+  return if length(mends) == 0 then .placeholder else least_of
+}
+
+/// [source] once each of [mends] has put its text in the place of what is wrong. They must not overlap.
+export positional fn mended(room: &Edited.Room, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
+  let order: &[Said.Edit] = room.zeros(length(mends))
+  let _ = Views.copy_items(to = &order, from = mends)
+  let scratch: &[u32] = room.zeros(2 * length(mends))
+  let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) {
+    a.start < b.start or (a.start == b.start and a.end < b.end)
+  })
+  let made = stack(Lists.List(u8))
+  var at: u64 = 0
+  for one in order {
+    room.push_all(&made, source[at..max(one.start, at)] else "")
+    room.push_all(&made, text_of(words, one.text))
+    at = max(at, one.end)
+  }
+  room.push_all(&made, source[at..] else "")
+  return made.used()
+}
+
+// Shows up to six lines as the edits leave them, or lists edits that lie further apart.
+positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]) {
+  var start = greatest(u32)
+  var end: u32 = 0
+  for one in mends {
+    start = min(start, one.start)
+    end = max(end, one.end)
+  }
+  let first = position(source, start)
+  let last = position(source, end)
+  let above = line_of(source, start)
+  let below = line_of(source, end)
+  let first_line = trimmed(source[above.start..above.end] else "")
+  var is_removed = false
+  if let one = mends[0] {
+    is_removed = length(mends) == 1
+        and one.text.length == 0
+        and trimmed(source[one.start..one.end] else "") == first_line
+  }
+  if u64(sat(last.line - first.line)) >= most_lines or is_removed {
+    for one in mends {
+      let at = position(source, one.start)
+      if one.text.length == 0 {
+        p.write("\n    remove `")
+        let gone = source[one.start..one.end] else ""
+        let n = Views.find_index(items = gone, predicate = (c) { c == '\n' }) else wrap(u32(length(gone)))
+        p.write(gone[0..n] else gone)
+      } else {
+        p.write("\n    write `")
+        p.write(trimmed(text_of(words, one.text)))
+      }
+      p.write("` at ")
+      p.write_number(at.line)
+      p.write(":")
+      p.write_number(at.column)
+    }
+    return
+  }
+  // The lines that the edits touch, as they are then.
+  let whole = mended(&p.room, source, mends, words)
+  let below_all = sat(length(source) - below.end)
+  var rest = whole[above.start..sat(length(whole) - below_all)] else ""
+  var line: u64 = first.line
+  var shown: u64 = 0
+  let changed = units(source[above.start..start] else "")
+  var is_first = true
+  while shown < most_lines bound 4096 {
+    let n = u64(Views.find_index(items = rest, predicate = (c) { c == '\n' }) else wrap(u32(length(rest))))
+    let text = rest[0..n] else rest
+    if trimmed(text) != "" {
+      p.write_line_number(line)
+      let count = units(text)
+      cut(&p, text, if is_first then begin_of(count, min(changed, count), 1) else 0)
+      shown += 1
+    }
+    is_first = false
+    sat(line += 1)
+    if n >= length(rest) { break }
+    rest = rest[n + 1..]
+  }
+}
+
+positional fn write_place(p: &Page, path: [u8], at: Position) {
+  p.write(path)
+  p.write(":")
+  p.write_number(at.line)
+  p.write(":")
+  p.write_number(at.column)
+}
+
+/// Writes the message [of], and in [also] where it holds again.
+export positional fn show(p: &Page, of: &Shown, also: [Also]) {
+  let said = of.said
+  write_place(&p, of.path, position(of.source, said.start))
+  p.write(if of.remark then ": info " else ": error ")
+  p.write(Said.name_of(said.code))
+  p.write(": ")
+  p.write(text_of(of.words, said.problem))
+  show_span(&p, of.source, said.start, said.end)
+  let all = of.edits[said.edits.start..] else of.edits[0..0]
+  let own = all[0..said.edits.length] else all
+  for one in own {
+    if one.trust != .place { continue }
+    let at = position(of.source, one.start)
+    p.write("\n  ")
+    p.write_number(at.line)
+    p.write(":")
+    p.write_number(at.column)
+    p.write(": ")
+    p.write(text_of(of.words, one.text))
+    show_span(&p, of.source, one.start, one.end)
+  }
+  if said.note.length > 0 {
+    p.write("\n  note: ")
+    p.write(text_of(of.words, said.note))
+  }
+  if length(also) > 0 {
+    p.write("\n  note: Also at ")
+    for k in 0..min(length(also), most_listed) {
+      let one = also[k] else { break }
+      if k > 0 { p.write(", ") }
+      let at = position(one.source, one.start)
+      if one.path == of.path {
+        p.write_number(at.line)
+        p.write(":")
+        p.write_number(at.column)
+      } else {
+        write_place(&p, one.path, at)
+      }
+    }
+    if length(also) > most_listed {
+      p.write(" and ")
+      p.write_number(length(also) - most_listed)
+      p.write(" more")
+    }
+  }
+  if said.help.length > 0 {
+    p.write("\n  help: ")
+    p.write(text_of(of.words, said.help))
+  }
+  let edits = mends(&p.room, said, of.edits)
+  let how = trust(edits)
+  if how != .placeholder {
+    p.write(if how == .fix then "\n  fix:" else "\n  suggestion:")
+    show_mends(&p, of.source, edits, of.words)
+  }
+  p.write("\n")
+}
