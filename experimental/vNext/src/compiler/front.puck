@@ -123,12 +123,15 @@ export struct Checked {
   /// For each step of the functions in [text], in their order, the byte where the statement begins that it was written
   /// for.
   marks: [u32]
+  /// The signatures of private functions and test blocks in interface form, when requested.
+  signatures: [u8]
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
 /// one table that [types] made, [shown], what other modules show, and [lent], the code of those that [Checked.asks]
 /// asked for, or nothing at first. With [tests] the text has a function for each `example`, `property` and `workload`
-/// too. Returns the address of what [close] ends, or null if the system gives no memory.
+/// too. With [signatures] it also writes signatures for private functions and tests in interface form. Returns the
+/// address of what [close] ends, or null if the system gives no memory.
 export fn check(
   file: &Files.File,
   types: &[Types.Table],
@@ -137,6 +140,7 @@ export fn check(
   by: &Pages.System,
   lent: [u8],
   tests: bool,
+  signatures: bool,
 ) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
   if u64(place) == 0 { return null }
@@ -152,6 +156,7 @@ export fn check(
     lent = lent,
     tests = tests,
     by = &by,
+    signatures = signatures,
   )
   if is_done {
     // A step takes one line, with a name and a number for each value.
@@ -194,6 +199,7 @@ export fn check(
   to.mistakes = c.told.book.mistakes.used()
   to.edits = c.told.book.edits.used()
   to.words = c.told.book.words.used()
+  to.signatures = made.signatures.used()
   return place
 }
 
