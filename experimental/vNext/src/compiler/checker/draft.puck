@@ -454,7 +454,7 @@ positional fn is_for(d: &Draft, at: u32, own: u32, value: u32, all: [u32]) -> bo
   return asks
 }
 
-// Whether the checker written in C# gives what the step [at] makes a name where an `else` stands around.
+// Whether what the step [at] makes has a name of its own where an `else` stands around.
 export positional fn is_kept(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
   if step.op == .add or step.op == .subtract or step.op == .multiply {

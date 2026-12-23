@@ -1,4 +1,4 @@
-# probe.py: what the Zen 4 price model (bootstrap/Compiler/X64/Zen4.cs) guesses, beside what the Steam Machine's core takes, in its own cycles.
+# probe.py: what the Zen 4 price model (src/compiler/cores.puck) guesses, beside what the Steam Machine's core takes, in its own cycles.
 # Runs on the Deck's clock (branch deck-clock, experimental/vNext/design/clock): copy this file into that folder and run it there. README.md says how.
 # Each chain row is 48 copies against 16 of the same body, so what the ends of the chain cost goes out; a flood row is the same with nothing waiting.
 from clock import *

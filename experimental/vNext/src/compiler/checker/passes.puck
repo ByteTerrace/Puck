@@ -75,7 +75,7 @@ positional fn word(c: &Checking.Checking, node: u32) -> [u8] {
   return if one.end == one.first + 1 then c.word(node, 0) else ""
 }
 
-// Draw counts fit u32. A vertex or instance index in the shader is an i32 (Checker.Statements.cs, Pass).
+// Draw counts fit u32. A vertex or instance index in the shader is an i32.
 positional fn count(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) == .Group and c.count(node) != 1 {
     TellResults.count(&c, node, greatest(u32), true)

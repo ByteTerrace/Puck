@@ -1,5 +1,5 @@
 /// The fields and constant tables a pass reads. On Vulkan a dynamically indexed constant array can cost local memory
-/// per invocation. Like Checker.Calls.cs (Among), split at the middle and choose between two values.
+/// per invocation. Split at the middle and choose between two values.
 module SnapshotReads
 import Bounds
 import Checking
@@ -61,8 +61,7 @@ positional fn real(kind: Kinds.Kind, bits: u128) -> u128 {
   return made
 }
 
-// Fits in Checker.Expressions.cs checks the whole row against PType.OnGpu. ShownAt in Checker.Calls.cs
-// converts only the selected leaf, even for a table written without `shown`.
+// The whole row has to fit the card. Only the selected leaf is converted, even for a table written without `shown`.
 positional fn fits(leaf: Checking.Said) -> bool {
   let kind = leaf.kind
   return kind == .bool
@@ -164,7 +163,7 @@ export positional fn record(c: &Checking.Checking, own: Checking.Sample) -> Chec
 }
 
 /// A choice, comparison or argument needs all the members. The index already belongs to the binding. Keep the struct
-/// type only if each leaf keeps its stored type (Checker.Expressions.cs, Whole).
+/// type only if each leaf keeps its stored type.
 export positional fn whole(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
   let one = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
   if Payloads.is_optional(&c, one.type) {
@@ -326,8 +325,7 @@ export positional fn apart(c: &Checking.Checking, a: Checking.Found, b: Checking
   return record(&c, one)
 }
 
-// The frame contains just the fields read by this pass, packed in input and declaration order
-// (Bound.cs, PassSymbol.Shown). A reference to an array or to a member includes its entire state field.
+// The frame contains just the fields read by this pass, packed in input and declaration order. A reference to an array or to a member includes its entire state field.
 // The state layout supplies the order, size and alignment. There is no separate shader layout of a record.
 positional fn field(c: &Checking.Checking, node: u32) -> Checking.Field {
   var at = node
@@ -521,7 +519,7 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
 }
 
 /// Ask about a population only after checking the index. The resulting branch protects the generation and member loads
-/// too. See Checker.Populations.cs (Met). The slot number itself is computed outside both branches.
+/// too. The slot number itself is computed outside both branches.
 export positional fn present(
   c: &Checking.Checking,
   base: Checking.Found,

@@ -29,7 +29,7 @@ uses stored endpoints. Clamping before or after one rounding gives the same resu
 
 A lane stays exact through sums, products, negation, `abs`, `min`, `max`,
 `clamp`, either branch of `if`, constant division and the `sum` of lanes.
-[Formula limits](../bootstrap/Compiler/Front/Formula.cs) include the rounding
+[Formula limits](../src/compiler/checker/formulas.puck) include the rounding
 step. At the finest common scale, the largest magnitude allowed by the
 ranges must fit 256 bits. For `floor` and `round`, include 1 as well.
 
@@ -96,7 +96,7 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
 | `raw` / `unit_from_raw` | `unit64` ↔ `i64` unchanged |
 | stored `fixed64` → `unit64` / reverse | [Source](../src/compiler/checker/fixed.puck) must prove `−131072 ≤ raw ≤ 131071`. [PIR](../src/compiler/evaluator.puck) shifts left 46 and saturates. The reverse gives `RNE(raw / 2^46)`. |
-| integer `i` → `unit64` | [Source](../bootstrap/Compiler/Front/Checker.Calls.cs) requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../bootstrap/Formats/Fixed.cs) clamps `i × 2^62` to signed 64 bits. |
+| integer `i` → `unit64` | [Source](../src/compiler/checker/numbers.puck) requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../src/compiler/evaluator.puck) clamps `i × 2^62` to signed 64 bits. |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
@@ -157,7 +157,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `mul.wide a b` | PIR multiplies matching 64-bit integers exactly in 128 bits. |
 | `clmul a b` | The carryless `u64 × u64 → u128` product is the XOR of `a × 2^i` for each set bit `i` of `b`. It is below `2^127`. |
 | `crc32 h x` | Update raw `u32` CRC-32C state with `u64 x`, low byte first, without inversion. Start at `r = x xor h`. Repeat `r = (r >> 1) xor (if (r & 1) != 0 then 0x82F63B78 else 0)` 64 times. |
-| `hash a … s` | [Pack](../bootstrap/Pir/Hashing.cs) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From [`start(s)`](../src/std/hashing/hashes.puck), apply `h = fold_word(h, word, s)` per word, including one zero word for empty input. The default seed is zero. |
+| `hash a … s` | [Pack](../src/compiler/checker/hash_steps.puck) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From [`start(s)`](../src/std/hashing/hashes.puck), apply `h = fold_word(h, word, s)` per word, including one zero word for empty input. The default seed is zero. |
 | `bits.deposit a m`, `bits.extract a m` | For matching `u32` or `u64`, deposit sends bit `k` to the `k`th lowest set bit of `m`. Extract reverses the mapping. Other bits are zero. |
 | `add.carry a b c`, `sub.borrow a b c` | Return the low 64 bits of `a + b + c` or `a − b − c` and whether the result falls outside `u64`. Carry and borrow are `bool` in both directions. |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
@@ -189,14 +189,14 @@ timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
 
 The [node](../src/node/origins.puck) uses the [WorldId](input.md#1-identities)
 and the instance's oldest [plan key](plan.md#the-sim-section-in-order).
-The [compiler](../bootstrap/Compiler/Lower/Draws.cs) uses the source's oldest
+The [compiler](../src/compiler/drawn.puck) uses the source's oldest
 name and `begin`, `tick` or the script's oldest name. For a timeless source
 the block name is empty. The tick comes from [TickEnv](abi.md#entry-points).
 Examples use `SHA-256("example")` and the module name.
 
-The [sequential counter](../bootstrap/Compiler/Front/Checker.Draws.cs) faults
+The [sequential counter](../src/compiler/checker/draws.puck) faults
 before incrementing 2³² − 1. Receiver scripts partition the index by struct
 number `k`, giving `j = 65536 k + count`. Count 65535 faults. This permits
 65,536 receivers with independent per-tick draws. Timeless draws remain indexed.
 
-See [Philox](../bootstrap/Formats/Draws.cs).
+The draws themselves are Philox, by [Drawn](../src/compiler/drawn.puck).

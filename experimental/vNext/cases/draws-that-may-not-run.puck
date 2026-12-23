@@ -1,7 +1,4 @@
-// Missing: a draw of `next_random` in a part of an expression that may not run has to count, if that part ran.
-//
-// The checker in C# forgets such a draw, so that the next one gives the same number again. The checker in Puck has all
-// of these programs right. When C# is gone, take `is_forgotten` out and move them to `cases/draws-in-parts.puck`.
+// A draw of `next_random` in a part of an expression that may not run counts if that part ran.
 module DrawsAside
 
 random sea
@@ -12,9 +9,6 @@ random heaven from sky
 enum Side { left middle right }
 
 const programs = 18
-
-// Whether some of these programs may be wrong, as in C#.
-const is_forgotten = true
 
 state {
   which: u32 = 0
@@ -285,7 +279,7 @@ example {
       own.side = if i % 3 == 0 then .left else if i % 3 == 1 then .middle else .right
       for k in 0..8 { own.v[k] = k * 7 + i }
       tick(own = &own)
-      own.was_right or is_forgotten
+      own.was_right
     }
   }
 }

@@ -1,5 +1,5 @@
 /// The kinds of single values: what one lane of a value can be, with the name that sources and PIR give it, its bytes
-/// and what may be done with it. The numbers are those of Kind in bootstrap/Formats, which a layout holds too.
+/// and what may be done with it. The numbers are part of a layout too.
 module Kinds
 
 /// The kind of one lane.

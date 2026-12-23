@@ -177,7 +177,7 @@ A range has two inclusive ends and may exclude zero. Vectors share one range acr
 | `if c then a else b` | union of branch ranges under each condition |
 | conversion, `floor`, `round`, `raw` | converted endpoints |
 | `wrap`, `sat` | unchanged if in range; else type range (`wrap`) or clamped ends (`sat`) |
-| `x * x` | nonnegative for identical [stable expressions](../bootstrap/Compiler/Front/Checker.Expressions.cs), including casts of tracked reads, and fixed-point polynomials |
+| `x * x` | nonnegative for identical [stable expressions](../src/compiler/checker/expressions.puck), including casts of tracked reads, and fixed-point polynomials |
 | `a + (b - a) * t` (fixed, `a` name, `t` in `0..=1`) | union of ranges of `a` and `b` |
 
 Other expressions take their type's range.
@@ -230,7 +230,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
 - Compound assignments evaluate the destination once, read it, then evaluate
   the right side. `+=`, `-=`, `*=`, `/=`, `wrap(x += e)` and `sat(x += e)` are statements.
 - Name arguments and struct members in declaration order (`T033`).
-  Evaluation follows written order. The [checker](../bootstrap/Compiler/Front/Checker.Calls.cs)
+  Evaluation follows written order. The [checker](../src/compiler/checker/orders.puck)
   permits some calls out of order when reordering could change the result,
   as in `Part(was = r.names(), key = r.string())`. If the checker refuses the
   call, bind the arguments that must run first.
@@ -467,7 +467,7 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
-  A property uses `T = u32`. Equal [memory shapes](../bootstrap/Pir/Closed.cs)
+  A property uses `T = u32`. Equal [memory shapes](../src/compiler/closed.puck)
   share one version, including in shaders.
 - Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`). `raw` modules cannot export open-type functions.
 
@@ -573,7 +573,7 @@ See [arithmetic](arithmetic.md) for numeric results, including
 
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
 without views. It ignores struct padding. `hash(x, seed)` overrides the
-zero seed. The bootstrap compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
+zero seed. The compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
 Shaders cannot hash (`E003`). Use `Sha256` for cryptographic digests.
 
 `clamp(x)` uses the destination's inclusive lane bounds or the type limits.
@@ -610,7 +610,7 @@ const largest: u32 = {
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
   Unequal fixed lengths give `R011`. For a variable length or more than
-  [32 bytes](../bootstrap/Compiler/Front/Checker.Views.cs), comparison needs
+  [32 bytes](../src/compiler/checker/wordwise.puck), comparison needs
   `Views.equal` from std even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
@@ -988,7 +988,7 @@ Backticks or a following `(` suppress resolution. Unresolved links give `D002`.
 In `///`, names containing `_` need links or backticks unless they are all capitals (`D003`).
 `puckc rename`, `change` and `move` update links. `puckc ask` lists them.
 
-For built-ins, [ask](../bootstrap/Compiler/Products/Ask.cs) quotes prose
+For built-ins, `puckc ask` quotes prose
 from this page and [arithmetic](arithmetic.md). It skips paragraphs starting
 with a table, dash or code fence. See [pages](../cases/README.md#pages)
 for the meaning of a `puck` fence.
@@ -1015,10 +1015,10 @@ modules, including node code. Host calls, libraries, cells, unbounded loops
 and optional CPU instructions are unavailable (`X002`).
 
 A property accepts whole and fixed-point numbers, vectors, booleans, enums, structs, optionals,
-read-only views and [populations](#populations). The [generator](../bootstrap/Compiler/Products/Trials.cs)
+read-only views and [populations](#populations). The [generator](../src/compiler/tried.puck)
 uses repeatable boundary and seeded cases. Interpreter steps limit
 exhaustive searches so coverage is independent of machine speed.
-[Machine trials](../bootstrap/Compiler/Products/MachineTrials.cs) run
+[Machine trials](../src/compiler/trial_code.puck) run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
 

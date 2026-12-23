@@ -41,7 +41,7 @@ struct Options {
   low: bool
 }
 
-/// What plays: its store, and the program that runs it on a thread of its own.
+// What plays: its store, and the program that runs it on a thread of its own.
 struct Play {
   root: [u8]
   objects: [u8]

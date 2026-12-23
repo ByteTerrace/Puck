@@ -528,7 +528,7 @@ positional fn report(host: Host, w: &World, plan: [u8; 32], form: [u8], n: u64, 
   // this result: after a failure, w.report names a missing object.
   let failed = host.store(bytes = address(text), length = length(text), digest = address(w.report))
   wrap(w.reports += 1)
-  // The composer reads this line (bootstrap/Compiler/Products/Runs.cs) to compose the next edit for what runs.
+  // The composer reads this line (`src/puckc/running.puck`) to compose the next edit for what runs.
   say(host, &w, "plan % $", 0, 0, plan[0..4], text_of(&outcome), "")
 }
 
@@ -2184,7 +2184,7 @@ positional fn report_stop(host: Host, node: &State, w: &World) {
   let name = stack([u8; 32])
   let kept = w.input.bytes != 0
       and host.store(bytes = ptr(w.input.at), length = w.input.bytes, digest = address(name)) == 0
-  // `puckc` reads this line (bootstrap/Compiler/Products/Why.Stop.cs).
+  // `puckc` reads this line.
   let form = if kept then "stopped after tick #: tick # of plan % failed: $; its input is %"
       else "stopped after tick #: tick # of plan % failed: $"
   say(host, &w, form, w.tick, wrap(w.tick + 1), w.generations[w.failed].plan[0..4], why, name)

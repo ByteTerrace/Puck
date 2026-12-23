@@ -287,8 +287,8 @@ export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more
 }
 
 /// Between which numbers [a] lies together with [times] times [b], which is 1 or -1, or alone if [b] is `nowhere`, by
-/// what the claims say that are known. As in C# the end counts, and not only whether it is low enough: it says how wide
-/// a number has to be.
+/// what the claims say that are known. The end counts, and not only whether it is low enough: it says how wide a number
+/// has to be.
 export positional fn total(l: &Learned.Learned, d: &Draft.Draft, a: u32, b: u32, times: i256) -> Bounds.Range {
   let ends = stack([i256; 2])
   for side in 0..2 {

@@ -126,8 +126,8 @@ positional fn proved(c: &Checking.Checking, one: Checking.Claim, values: [Checki
   return Sums.is_low_sum(&c.learned, &c.draft, c.learned.new_sum(&c.draft, own.parts[0..own.count], own.plus))
 }
 
-/// Whether the claim [one] of [values] is known outright, so that it is still where this way meets another. As in C# a
-/// proof takes more steps than that. Two numbers are beside each other also where each has got an end of its own.
+/// Whether the claim [one] of [values] is known outright, so that it is still where this way meets another. A proof
+/// takes more steps than that. Two numbers are beside each other also where each has got an end of its own.
 export positional fn is_told(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
   let own = stack(Reduced)
   if not reduce(one, values, &own) { return false }
