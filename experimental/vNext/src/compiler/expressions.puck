@@ -531,6 +531,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     c.stop(.types_of_another_kind, node)
     return Checking.Said()
   }
+  let crowd = if ranged then 0 else Peopled.crowd(&c, named)
+  if crowd != 0 or not c.goes_on() { return Checking.Said(type = crowd) }
   let whole = c.tree.node(named)
   let kind = if Asks.is_asker(&c, node) then .u32 else c.kind_named(named)
   let what = c.meant(named)
@@ -567,10 +569,10 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     }
     return Checking.Said(type = type)
   }
-  let people = if ranged then nowhere else Peopled.named(&c, named)
-  if people != nowhere {
-    let count = count_of(&c, c.part(people, 1), Measures.most_slots)
-    return Checking.Said(type = Peopled.name_type(&c, c.run(c.word(named, 0)), count))
+  let people = if ranged then Peopled.Told() else Peopled.named(&c, named)
+  if people.type != nowhere {
+    let count = count_of(&c, c.part(people.type, 1), Measures.most_slots)
+    return Checking.Said(type = Peopled.name_type(&c, people.name, count))
   }
   let is_word = whole.next == named + 1 and whole.end == whole.first + 1
   let of = if is_word and kind == .none then Versions.vector(&c, c.word(named, 0)) else Pir.single(kind = kind)
@@ -613,13 +615,13 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   if not c.goes_on() { return Checking.Said() }
   let row = c.row(of.type)
   if is_one {
-    if row.is.form != .record { c.stop(.references_to_other_values, node) }
+    if row.is.form != .record and row.is.form != .population { c.stop(.references_to_other_values, node) }
     return Checking.Said(type = c.entered(Types.Type(form = .reference, of = of.type)))
   }
   var own = Types.Type(form = .view, of = of.type)
   if is_sized {
     if Peopled.is_said(&c, inner) {
-      if around != .Field { c.stop(.populations, node) }
+      if around != .Field and around != .Member { c.stop(.populations, node) }
       let most = count_of(&c, c.part(inner, 1), Measures.most_slots)
       return Checking.Said(type = Peopled.type_of(&c, of.type, most, node))
     }

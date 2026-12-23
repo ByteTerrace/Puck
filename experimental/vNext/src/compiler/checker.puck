@@ -628,11 +628,13 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
   let _ = c.is_done(own.name, true)
 }
 
-// How the parameter [node] of the type [said] is handed over: a struct that holds arrays is read where it lies.
+// How the parameter [node] of the type [said] is handed over: a struct that holds arrays is read where it lies, and so
+// is a population.
 positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
   let row = c.row(said.type)
   if row.traits & .in_place == .none or not c.goes_on() { return said }
-  if row.is.form != .record or row.traits & .holds_view != .none or row.is.marks & .asks != .none {
+  let is_struct = row.is.form == .record and row.traits & .holds_view == .none and row.is.marks & .asks == .none
+  if not is_struct and row.is.form != .population {
     c.stop(.functions_that_take_what_stays_in_memory, node)
     return said
   }

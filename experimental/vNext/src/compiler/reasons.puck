@@ -161,6 +161,7 @@ export enum Reason: u16 {
   members_of_other_values = 98
   members_that_begin_with_a_text = 99
   members_that_stay_in_memory = 325
+  members_that_stay_while_a_block_runs = 375
   members_with_earlier_names = 100
   module_that_reaches_the_system = 283
   module_that_shows_its_code = 304
@@ -378,7 +379,11 @@ const rows: [Row] = [
   (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
-  (.call_by_itself_where_a_block_changes_something, "not proved: a call by itself where a block changes something", true),
+  (
+    .call_by_itself_where_a_block_changes_something,
+    "not proved: a call by itself where a block changes something",
+    true
+  ),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
@@ -430,7 +435,11 @@ const rows: [Row] = [
   (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
   (.enum_to_match, "not proved: an enum to match", true),
   (.enums_that_hold_values, "enums that hold values", false),
-  (.exported_functions_that_are_handed_what_is_no_number, "exported functions that are handed what is no number", false),
+  (
+    .exported_functions_that_are_handed_what_is_no_number,
+    "exported functions that are handed what is no number",
+    false
+  ),
   (.exported_types_of_another_kind, "exported types of another kind", false),
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
@@ -490,7 +499,11 @@ const rows: [Row] = [
   (.loop_around_this, "not proved: a loop around this", true),
   (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
   (.loop_that_only_reads, "not proved: a loop with one name for each element, which it only reads", true),
-  (.loops_over_populations_that_nobody_sees_in_front_of_them, "loops over populations that nobody sees in front of them", false),
+  (
+    .loops_over_populations_that_nobody_sees_in_front_of_them,
+    "loops over populations that nobody sees in front of them",
+    false
+  ),
   (.loops_with_a_bound_as_values, "loops with a `bound` as values", false),
   (.loops_without_a_limit, "loops without a limit", false),
   (.loops_without_turns, "loops that take no turn", false),
@@ -508,6 +521,7 @@ const rows: [Row] = [
   (.members_of_other_values, "members of other values", false),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_that_stay_in_memory, "members that stay in memory", false),
+  (.members_that_stay_while_a_block_runs, "not proved: members that stay while a block runs", true),
   (.members_with_earlier_names, "members with earlier names", false),
   (.module_that_reaches_the_system, "not proved: a module that reaches the system", true),
   (.module_that_shows_its_code, "not proved: a module that shows others its code", true),
@@ -653,7 +667,11 @@ const rows: [Row] = [
   (.values_with_views_that_are_only_read_here, "values with views that are only read here", false),
   (.values_without_names, "not proved: values without names", true),
   (.variable_without_a_value, "a variable without a value", false),
-  (.variables_that_lead_to_another_member_of_a_population_later, "variables that lead to another member of a population later", false),
+  (
+    .variables_that_lead_to_another_member_of_a_population_later,
+    "variables that lead to another member of a population later",
+    false
+  ),
   (.variant_for_each_arm, "not proved: a variant for each arm", true),
   (.variant_of_a_type_that_is_known, "not proved: a variant of a type that is known", true),
   (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),

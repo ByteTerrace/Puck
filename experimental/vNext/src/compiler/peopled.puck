@@ -23,6 +23,7 @@ import Leads
 import Locals
 import Measures
 import Numbers
+import Opens
 import Operators
 import Optionals
 import Pir
@@ -58,31 +59,78 @@ export positional fn is_said(c: &Checking.Checking, node: u32) -> bool {
   return sign == "..=" or sign == ".."
 }
 
-/// The type of the field [node] of the state that is a population of members of the type [of], at most [count].
+/// The type that [node] says for a field of the state or for a member of a struct, which is a population of members of
+/// the type [of], at most [count].
 export positional fn type_of(c: &Checking.Checking, of: u32, count: u32, node: u32) -> u32 {
   if c.row(of).traits & .lodges == .none { c.stop(.member_of_a_population, node) }
   let sign = c.tree.tokens.text(wrap(c.tree.node(c.part(node, 0)).end + 1))
   if sign != "..=" { c.stop(.largest_number_of_members, node) }
   if not c.goes_on() { return 0 }
-  let name = c.run(c.word(wrap(node - 1), 0))
+  let name = c.run(name_of(&c, wrap(node - 1)))
   return c.entered(Types.Type(form = .population, of = of, count = count, name = name, home = c.run("")))
 }
 
-/// Where the source says the type of the population that [node] calls by the name of its field, as `flock.Id` does, or
-/// [Pir.nowhere].
-export positional fn named(c: &Checking.Checking, node: u32) -> u32 {
+// What the population is called that the field or the member [node] holds: `flock`, or `Camp.army`.
+positional fn name_of(c: &Checking.Checking, node: u32) -> [u8] {
+  for one in c.structs.used() {
+    if c.kind(one.node) != .Struct or node < one.node or node >= c.tree.node(one.node).next { continue }
+    return c.names.text(Imports.under(&c, c.names.text(one.name), c.word(node, 0)))
+  }
+  return c.word(node, 0)
+}
+
+/// Where the source says the type of a population, or [Pir.nowhere], and what it is called, a run of [Checking.types].
+export struct Told { type: u32 = nowhere name: u32 = 0 }
+
+/// The population of which [node] is the type of the names, as `flock.Id` and `Camp.army.Id` say it.
+export positional fn named(c: &Checking.Checking, node: u32) -> Told {
   let whole = c.tree.node(node)
-  if whole.end != whole.first + 3 or c.tree.tokens.text(whole.first + 2) != "Id" { return nowhere }
-  let module = c.child(0, .Module)
-  let state = c.child(module, .State)
-  if module == nowhere or state == nowhere { return nowhere }
-  var one = c.first(state)
+  let words = wrap(whole.end - whole.first)
+  if (words != 3 and words != 5) or c.word(node, wrap(words - 1)) != "Id" { return Told() }
+  return written(&c, node, words == 5)
+}
+
+// The population that the words of [node] begin with: a field of the state, or [is_within] a struct.
+positional fn written(c: &Checking.Checking, node: u32, is_within: bool) -> Told {
+  let around = if is_within then struct_named(&c, c.word(node, 0)) else c.child(c.child(0, .Module), .State)
+  let key = c.word(node, if is_within then 2 else 0)
+  if around == nowhere { return Told() }
+  var one = c.first(around)
   while one != nowhere bound nowhere {
     let type = c.part(one, 0)
-    if c.kind(one) == .Field and is_said(&c, type) and c.word(one, 0) == c.word(node, 0) { return type }
-    one = c.after(state, one)
+    let is_field = c.kind(one) == .Field or c.kind(one) == .Member
+    if is_field and is_said(&c, type) and c.word(one, 0) == key {
+      return Told(type = type, name = c.run(name_of(&c, one)))
+    }
+    one = c.after(around, one)
   }
-  return nowhere
+  return Told()
+}
+
+// Where this module declares the struct [name], or [Pir.nowhere].
+positional fn struct_named(c: &Checking.Checking, name: [u8]) -> u32 {
+  let what = c.meaning(c.name(name))
+  if what.means != .type { return nowhere }
+  let node = (c.structs.get(what.at) else Checking.Struct()).node
+  return if c.kind(node) == .Struct then node else nowhere
+}
+
+/// The population that a parameter is of where [node] says its type, as `of: flock` does and `of: &Camp.army`, or 0. It
+/// goes by the name of what holds it, and is handed over by its address.
+export positional fn crowd(c: &Checking.Checking, node: u32) -> u32 {
+  let around = c.kind(wrap(node - 1))
+  let is_param = around == .Parameter or (around == .ReferenceType and c.kind(wrap(node - 2)) == .Parameter)
+  let whole = c.tree.node(node)
+  let words = wrap(whole.end - whole.first)
+  if not is_param or c.kind(node) != .NamedType or c.count(node) != 0 or (words != 1 and words != 3) { return 0 }
+  let told = written(&c, node, words == 3)
+  if told.type == nowhere { return 0 }
+  let holder = if words == 1 then c.state
+      else (c.structs.get(c.meaning(c.name(c.word(node, 0))).at) else Checking.Struct()).type
+  let key = c.run(c.word(node, sat(words - 1)))
+  for one in c.members(holder) { if one.name == key and is_one(&c, one.type) { return one.type } }
+  c.stop(.populations, node)
+  return 0
 }
 
 /// The type of the names of the members of the population [name], of which there are at most [count].
@@ -408,6 +456,41 @@ export positional fn remove(
   found.fresh = false
   found.after = c.draft.here()
   return found
+}
+
+/// Whether what the blocks of the call at the step [step] did, from [from] on, may add or remove members of a
+/// population that the function was given, which may be going over them.
+export positional fn is_moved(c: &Checking.Checking, step: u32, from: u32) -> bool {
+  if from >= c.stirs.count { return false }
+  for one in c.calling.used() {
+    if one.step != step { continue }
+    let to = c.functions.get(one.at) else { return true }
+    return any(for param in c.params_of(to.params) {
+      moves_in(&c, if one.with == 0 then param.type.type else Opens.closed(&c, param.type.type, one.with), from)
+    })
+  }
+  return true
+}
+
+positional fn moves_in(c: &Checking.Checking, type: u32, from: u32) -> bool {
+  return nested_moves(&c, type, from) else true
+}
+
+positional fn nested_moves(
+  c: &Checking.Checking,
+  type: u32,
+  from: u32,
+) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .population {
+    for k in from..max(from, c.stirs.count) {
+      let one = c.stirs.get(k) else { return true }
+      if one.type == type or (one.by != nowhere and may_move(&c, one.by, type)) { return true }
+    }
+    return false
+  }
+  if is.form == .reference or is.form == .view or is.form == .array { return moves_in(&c, is.of, from) }
+  return any(for one in c.members(type) { moves_in(&c, one.type, from) })
 }
 
 // ---- References to members
