@@ -11,7 +11,11 @@ namespace Puck.Laws;
 /// </summary>
 sealed class StepWitness {
     // Pir.Op and Formulas.Op in src/compiler. Other operations (parameters, loads, joins, ...) just hand over a value.
-    enum Op { Formula, Constant, Add, Subtract, Multiply, Divide, Remainder, Min, Max, Left = 12, Right, Negate = 30, Abs, Equal = 45, Unequal, Less, AtMost, Greater, AtLeast, Convert = 64, Round, Floor, Narrow, Wrap }
+    enum Op {
+        Formula, Constant, Add, Subtract, Multiply, Divide, Remainder, Min, Max, Left = 12, Right, Negate = 30, Abs,
+        Equal = 45, Unequal, Less, AtMost, Greater, AtLeast, Convert = 64, Round, Floor, Narrow, Wrap,
+        Stored = 201, Guard, Sum, Difference, Order, Index,
+    }
     enum Form { Number, Read, Add, Subtract, Multiply, Negate, Abs, Min, Max, Select, Lanes }
     enum Rounding { Nearest, Floor, Root }
 
@@ -166,6 +170,10 @@ sealed class StepWitness {
             if (at != given.Length) throw new LawFailure($"node {site} expected {at} arguments and got {given.Length}");
             for (var i = 0; i < made.Length; i++) {
                 BigInteger Arg(int n) => n < args.Length ? args[n][i % args[n].Length] : 0;
+                if (op >= Op.Stored) {
+                    Check(w, limits, op == Op.Sum ? made[i] + Arg(0) : made[i] - Arg(0));
+                    continue;
+                }
                 var x = formula is not null ? End(w, formula, args, i) : args.Length == 0 ? made[i] : Calculate(Arg(0), Arg(1));
                 Check(w, limits, x);
                 if (x != made[i]) throw new RangeWitness.Underclaim($"node {site}, {op} of {kind} gives {x} and PIR gives {made[i]}");

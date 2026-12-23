@@ -59,7 +59,7 @@ positional fn formula(c: &Checking.Checking, end: Planning.End) {
   part(&c, end.other)
 }
 
-positional fn call(c: &Checking.Checking, first: u32, before: u32, values: [u32]) {
+positional fn row(c: &Checking.Checking, first: u32) -> Pir.Step {
   let home = Pir.text(of = &c.module, symbol = c.module.name)
   let name = stack(Texts.Writer)
   // Ten decimal places hold a u32.
@@ -67,9 +67,49 @@ positional fn call(c: &Checking.Checking, first: u32, before: u32, values: [u32]
   name.write(home)
   name.write("'hold'")
   name.write_u64(first)
-  let row = Pir.Step(op = .call, symbol = c.symbol(c.name(name.written() else "")))
-  let code = &c.draft.code
-  let _ = code.add(row, values, code.no_values(), before)
+  return Pir.Step(op = .call, symbol = c.symbol(c.name(name.written() else "")))
+}
+
+// Above the operations of Pir.Op. A proof has no result of its own. A negative number on a mark keeps its place
+// through a tentative expression, so withdrawing the expression takes its proofs back too.
+export enum Proof: u8 { stored = 201 guard = 202 sum = 203 difference = 204 order = 205 index = 206 }
+
+positional fn mark(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: Bounds.Range) {
+  let d = &c.draft
+  let first = c.evidence.count
+  word(&c, d.standing())
+  word(&c, u8(proof))
+  word(&c, 0)
+  word(&c, u8(d.code.type(a).kind))
+  limits(&c, range)
+  word(&c, if b == nowhere then 0 else 1)
+  if b != nowhere { word(&c, u8(d.code.type(b).kind)) }
+  let step = Pir.Step(number = -1 - i64(first))
+  if b == nowhere { d.end(d.region, step, [a]) } else { d.end(d.region, step, [a, b]) }
+}
+
+/// The limits of a place, or those that a guard proved at this use.
+export positional fn within(c: &Checking.Checking, proof: Proof, a: Checking.Found, range: Bounds.Range) {
+  if not c.witness or c.tries or not c.goes_on() or a.gives != .value { return }
+  if a.kind.is_integer() or a.kind.is_fixed() { mark(&c, proof, a.value, nowhere, range) }
+}
+
+/// The bounds of the exact sum or difference, before applying any mode.
+export positional fn pair(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: Bounds.Range) {
+  if not c.witness or c.tries or not c.goes_on() or range == Bounds.any { return }
+  mark(&c, proof, a, b, range)
+}
+
+/// The fact that a + gap is at most b. One end may be a constant.
+export positional fn order(c: &Checking.Checking, a: Checking.Found, gap: i256, b: Checking.Found) {
+  if not c.witness or c.tries or not c.goes_on() { return }
+  if a.gives == .value and b.gives == .value {
+    mark(&c, .order, a.value, b.value, Bounds.between(least(i256), sat(0 - gap)))
+  } else if a.gives == .value and b.gives == .number {
+    within(&c, .order, a, Bounds.between(least(i256), sat(b.range.low - gap)))
+  } else if a.gives == .number and b.gives == .value {
+    within(&c, .order, b, Bounds.between(sat(a.range.low + gap), greatest(i256)))
+  }
 }
 
 // The first words of every claim give its site, operation, mode, kind and range. The result comes first in the
@@ -101,7 +141,7 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
     let end = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
     formula(&c, end)
   }
-  call(&c, first, before, Checking.args_of(&c, start, c.args.count))
+  let _ = code.add(row(&c, first), Checking.args_of(&c, start, c.args.count), code.no_values(), before)
   c.args.count = min(c.args.count, start)
 }
 
@@ -116,6 +156,10 @@ positional fn body(c: &Checking.Checking, region: u32) {
   parameters(&c, region)
   for at in code.order(region) {
     let step = code.step(at)
+    if step.op == .nothing and step.number < 0 {
+      code.become(at, row(&c, sat(u32(-1 - step.number))), code.reads(at))
+      continue
+    }
     if step.op == .loop { parameters(&c, step.region) }
     let before = code.place(at).after
     for v in code.gives(at) { value(&c, at, before, v) }

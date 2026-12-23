@@ -6,6 +6,7 @@
 ///
 /// [Clauses] reads them, and [Faces] and [Imports] take them from module to module.
 module Claims
+import Witnesses
 import Bounds
 import Checking
 import Elses
@@ -90,12 +91,17 @@ positional fn holds(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: 
   let a = number(&c, of, one.low, answer)
   let b = number(&c, of, one.high, answer)
   if a.gives == .nothing or b.gives == .nothing { return false }
-  return Places.is_inside(&c, a, one.gap, b)
+  if not Places.is_inside(&c, a, one.gap, b) { return false }
+  if c.witness { Witnesses.order(&c, a, one.gap, b) }
+  return true
 }
 
 // Takes [one] as known, or only where [there] holds if that is a value.
 positional fn learn(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: Checking.Found, there: u32) {
-  tie(&c, number(&c, of, one.low, answer), one.gap, number(&c, of, one.high, answer), there)
+  let a = number(&c, of, one.low, answer)
+  let b = number(&c, of, one.high, answer)
+  if c.witness and there == nowhere { Witnesses.order(&c, a, one.gap, b) }
+  tie(&c, a, one.gap, b, there)
 }
 
 /// Takes it as known that [a] and [more] are at most [b], or only where [there] holds if that is a value.

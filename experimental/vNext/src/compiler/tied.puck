@@ -6,6 +6,7 @@
 /// member that it names is written alone. In [Types.Type.facts] stand the claims as bytes, 40 for each, in which a
 /// member goes by its number.
 module Tied
+import Witnesses
 import Checking
 import Claims
 import Lanes
@@ -111,7 +112,10 @@ export positional fn prove(c: &Checking.Checking, whole: Checking.Found, node: u
     let one = at(&c, whole.type, nth)
     let a = number(&c, whole, one.low, one.lane)
     let b = number(&c, whole, one.high, one.lane)
-    if a.gives != .nothing and b.gives != .nothing and Places.is_inside(&c, a, one.gap, b) { continue }
+    if a.gives != .nothing and b.gives != .nothing and Places.is_inside(&c, a, one.gap, b) {
+      if c.witness { Witnesses.order(&c, a, one.gap, b) }
+      continue
+    }
     if not Claims.put(&c, a, one.gap, b) {
       TellInvariants.relation(&c, node, whole.type, one)
       return
@@ -127,7 +131,7 @@ export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
   let whole = around(&c, place, own)
   for nth in 0..count(&c, own.type) {
     let one = at(&c, own.type, nth)
-    Claims.tie(&c, held(&c, whole, one.low, one.lane), one.gap, held(&c, whole, one.high, one.lane), nowhere)
+    Claims.tie(&c, held(&c, whole, one.low, one.lane, false), one.gap, held(&c, whole, one.high, one.lane, false), nowhere)
   }
 }
 
@@ -149,20 +153,24 @@ export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u3
     // A claim counts lanes from one. A write to one lane leaves all the others as they were.
     if lane != nowhere and one.lane != lane + 1 { continue }
     let sides = stack([Checking.Found; 2])
+    let seen = stack([Checking.Found; 2])
     for k in 0..2 {
       let name = if k == 0 then one.low else one.high
       let leaf = if name.of == nowhere then nowhere else leaf_of(&c, own.type, name)
       if leaf >= first and leaf < end {
         let value = Records.leaf(&c, found, leaf - first)
         sides[k] = if lane != nowhere or one.lane == 0 then value else Lanes.lane(&c, value, one.lane - 1)
+        if c.witness { seen[k] = sides[k] }
       } else {
-        sides[k] = held(&c, whole, name, one.lane)
+        sides[k] = held(&c, whole, name, one.lane, false)
+        if c.witness { seen[k] = held(&c, whole, name, one.lane, true) }
       }
     }
     if not Places.is_inside(&c, sides[0], one.gap, sides[1]) {
       TellInvariants.relation(&c, node, own.type, one)
       return
     }
+    if c.witness { Witnesses.order(&c, seen[0], one.gap, seen[1]) }
   }
 }
 
@@ -177,10 +185,16 @@ positional fn around(c: &Checking.Checking, place: Checking.Found, own: Checking
 }
 
 // The number that [name] is in the struct that lies at [whole], as [around] gives it.
-positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed, lane: u32) -> Checking.Found {
+positional fn held(
+  c: &Checking.Checking,
+  whole: Checking.Found,
+  name: Checking.Claimed,
+  lane: u32,
+  read: bool,
+) -> Checking.Found {
   if name.of == nowhere { return c.number(.i64, 0, c.draft.here()) }
   let nth = leaf_of(&c, whole.type, name)
-  let own = c.numbers.get(wrap(Records.leaves(&c, whole.type).at + nth)) else Checking.Said()
+  var own = c.numbers.get(wrap(Records.leaves(&c, whole.type).at + nth)) else Checking.Said()
   var place = whole
   place.type = own.type
   place.offset = (c.ways.get(nth) else Checking.Way()).offset
@@ -188,7 +202,13 @@ positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.
     let scalar = Lanes.of_one(&c, own.type)
     place.offset = sat(place.offset + sat((lane - 1) * scalar.kind.bytes()))
     place.type = scalar.type
-    return Places.unread(&c, place, scalar)
+    own = scalar
+  }
+  // A name without a load suffices for a proof. Its witness needs the bytes as they stood at this write.
+  if read {
+    let row = Pir.Step(op = .load, number = place.offset)
+    let value = c.draft.put(row, [place.value], c.held_as(own.kind, own.type), own.limits, c.labels.t)
+    return c.value(value, own.type, c.draft.code.maker(value))
   }
   return Places.unread(&c, place, own)
 }
@@ -205,7 +225,10 @@ positional fn leaf_of(c: &Checking.Checking, type: u32, name: Checking.Claimed) 
 export positional fn tell(c: &Checking.Checking, whole: Checking.Found) {
   for nth in 0..count(&c, whole.type) {
     let one = at(&c, whole.type, nth)
-    Claims.tie(&c, number(&c, whole, one.low, one.lane), one.gap, number(&c, whole, one.high, one.lane), nowhere)
+    let a = number(&c, whole, one.low, one.lane)
+    let b = number(&c, whole, one.high, one.lane)
+    if c.witness { Witnesses.order(&c, a, one.gap, b) }
+    Claims.tie(&c, a, one.gap, b, nowhere)
   }
 }
 

@@ -2,6 +2,7 @@
 /// kind of a node who does that. All that is about numbers stands in [Numbers], and all that is about what is known in
 /// [Learned]. What a part of the language still lacks stands in `later`, with the words by which the checker says so.
 module Expressions
+import Witnesses
 import Addresses
 import Alike
 import Asks
@@ -1709,7 +1710,7 @@ export positional fn choice(
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
   let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
-  if a.ease != .asked and b.ease != .asked and not draws {
+  if a.ease != .asked and b.ease != .asked and not draws and (not c.witness or is_formula) {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     var made = Operators.put(
@@ -4855,6 +4856,7 @@ positional fn element_of(
     nth.fresh = false
   }
   nth = Elses.within(&c, nth, ends)
+  if c.witness { Witnesses.within(&c, .index, nth, ends) }
   if not c.goes_on() { return Checking.Found() }
   if Shading.stage(&c) != .none { return SnapshotReads.element(&c, table, nth, when, node) }
   var own = Tables.element(&c, table, nth, part)
@@ -4937,6 +4939,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
       TellRanges.outside(&c, index, nth, c.range(all.length), 1, false)
     }
   }
+  if c.witness { Witnesses.order(&c, nth, 1, all.length) }
   let own = stepped(&c, all, nth, index)
   return if all.is_kept then Places.past(&c, Places.address(&c, own), 0, all.of) else own
 }

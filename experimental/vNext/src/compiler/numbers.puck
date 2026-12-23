@@ -2,6 +2,7 @@
 /// that is proved to fit. All of it is about numbers that were found already, so nothing here looks at the tree.
 /// `Fixed` has the operators of fixed-point numbers.
 module Numbers
+import Witnesses
 import Bounds
 import Checking
 import Counts
@@ -198,6 +199,7 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   if op == .add and a.gives == .value and b.gives == .value {
     let one = c.learned.filled(&c.draft, a.value, b.value, is_named(&c, a))
     let all = one.meet(c.learned.filled(&c.draft, b.value, a.value, is_named(&c, b)))
+    if c.witness { Witnesses.pair(&c, .sum, a.value, b.value, all) }
     let near = made.meet(all)
     if not near.is_empty() { made = near }
   }
@@ -214,7 +216,11 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   }
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and Operators.is_same(&c, a.value, b.value) { return made.meet(Bounds.between(0, greatest(i256))) }
-  if op == .subtract { return made.meet(c.learned.apart(&c.draft, a.value, b.value)) }
+  if op == .subtract {
+    let apart = c.learned.apart(&c.draft, a.value, b.value)
+    if c.witness { Witnesses.pair(&c, .difference, a.value, b.value, apart) }
+    return made.meet(apart)
+  }
   if op != .add { return made }
   let is_plain = made.within(Bounds.full(a.kind))
   let both = made.meet(
@@ -321,6 +327,10 @@ positional fn worked(
   let full = Bounds.full(kind)
   let x = c.range(a)
   let y = c.range(b)
+  if c.witness {
+    Witnesses.within(&c, .guard, a, x)
+    Witnesses.within(&c, .guard, b, y)
+  }
   if own.shifts and not y.within(Bounds.between(0, i256(Operators.width(kind)) - 1)) {
     return TellMath.shift(&c, node, a, b, Operators.width(kind))
   }
@@ -523,7 +533,7 @@ export positional fn met(
   b: Checking.Found,
   own: u32,
 ) -> Checking.Found {
-  if b.ease != .asked and not Counts.is_drawn(&c, own) {
+  if b.ease != .asked and not Counts.is_drawn(&c, own) and not c.witness {
     c.draft.hoist(own)
     return joined(&c, op, a, b)
   }
@@ -588,6 +598,7 @@ export positional fn placed(
     TellRanges.fit(&c, node, to.kind, range, to.limits)
     return own
   }
+  if c.witness { Witnesses.within(&c, .stored, own, to.limits) }
   return Operators.into(&c, own, to.kind)
 }
 
