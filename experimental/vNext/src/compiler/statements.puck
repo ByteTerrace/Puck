@@ -782,7 +782,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     if c.count(node) == 0 {
       if c.gives.type != 0 { c.stop(.result, node) }
       // Behind the last `wait` all that ends the script has it rest.
-      if c.is_script and not c.is_last { Scripts.set(&c, script_of(&c), false) }
+      if c.is_script and not c.is_last { stand(&c, c.number(.u64, 0, c.draft.here()), Scripts.idle) }
       flag(&c, returns)
     } else {
       let answer = fitted(&c, c.part(node, 0), c.gives)
@@ -882,6 +882,7 @@ positional fn claim(c: &Checking.Checking, node: u32) {
 
 // The condition [node] of a line. `property(...)` holds for these values if it gives 0.
 positional fn asked_line(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if Peopled.change(&c, node) == .add { return Operators.held(&c, Expressions.arrived(&c, node)) }
   if not Reports.is_property(&c, node) { return Operators.held(&c, Expressions.condition(&c, node)) }
   if c.test.asks.means == .nothing { c.stop(.property_before_the_example_that_asks_it, node) }
   let gives = Expressions.expression(&c, node, Checking.Want())
@@ -958,13 +959,19 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     return
   }
   let is_typed = c.kind(first) != .Missing and Expressions.is_type(c.kind(first))
-  if first == nowhere or (is_typed and first == last) {
+  let is_crowd = Peopled.is_crowd(&c, node)
+  if first == nowhere or (is_typed and first == last and not is_crowd) {
     c.stop(.variable_without_a_value, node)
     return
   }
   let name = c.name(c.word(node, 1))
   if not c.is_free(name) {
     c.stop(.name_of_its_own, node)
+    return
+  }
+  if is_crowd {
+    let made = Expressions.crowd(&c, node)
+    if c.goes_on() { Locals.bind(&c, name, Records.said(&c, made.type), made, false) }
     return
   }
   let inner = Expressions.ungrouped(&c, last)
@@ -992,6 +999,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     }
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
+  if changes and found.is_shown_tag { c.stop(.snapshot_member, last) return }
   if c.goes_on() and found.gives == .nothing { c.stop(.value, node) }
   if not is_typed and Payloads.is_optional(&c, type.type) {
     // Only what nobody looks at may be none here.
@@ -1246,7 +1254,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
   var own = Asked()
   if Expressions.is_type(c.kind(first)) and first != last { own.type = Expressions.said(&c, first) }
   let from = c.checks.count
-  var found = Expressions.failing(&c, last, own.type)
+  var found = Expressions.asked_for(&c, last, own.type)
   if not c.goes_on() { return own }
   if own.type.type == 0 and c.checks.count == from and Optionals.is_one(&c, found.type) {
     let opened = Optionals.opened(&c, found)
@@ -1255,7 +1263,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
     own.type = Expressions.said_of(own.value)
     return own
   }
-  found = Expressions.taken(&c, found, own.type, last)
+  if found.gives != .sampled { found = Expressions.taken(&c, found, own.type, last) }
   if c.goes_on() and c.checks.count == from { c.stop(.something_that_can_fail, node) }
   if own.type.type == 0 {
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, last) }
@@ -1287,6 +1295,10 @@ positional fn bind_asked(c: &Checking.Checking, node: u32, own: Asked) {
   let name = c.name(c.word(node, 1))
   if not c.is_free(name) { c.stop(.name_of_its_own, node) }
   if not c.goes_on() { return }
+  if own.value.gives == .sampled {
+    if name != c.name("_") { c.mean(name, .sampled, own.value.value) }
+    return
+  }
   Locals.bind(&c, name, own.type, own.value, false)
 }
 
@@ -1879,10 +1891,10 @@ positional fn take_given(c: &Checking.Checking, give: Checking.Give) {
 ///
 ///     if at == 1 { due = clock + 180  at = 2 }     // `wait 3 seconds`
 ///     if at == 2 { phase = .working  at = 0 }
+///
+/// Where the module starts its state over, each part first marks the script as its own. What comes last is then written
+/// only if the mark is still there, so that a script which begins anew meanwhile does.
 export positional fn script(c: &Checking.Checking, node: u32) {
-  // One that starts the state over is not known from the one that this begins.
-  if c.meaning(c.name("state'again")).means != .nothing { c.stop(.what_scripts_go_on_in, node) }
-  if not c.goes_on() { return }
   let place = Operators.held(&c, Scripts.stands(&c, script_of(&c)))
   let block = c.child(node, .Block)
   let meanings = c.meanings.count
@@ -1893,11 +1905,12 @@ export positional fn script(c: &Checking.Checking, node: u32) {
     let is_here = test(&c, .equal, place.value, c.draft.constant(.u8, nth, c.labels.c), c.labels.t)
     let way = begin(&c)
     c.is_last = end == nowhere
+    if starts_over(&c) { Scripts.mark(&c, script_of(&c)) }
     run(&c, block, from, Rest())
     if not c.goes_on() { return }
     if c.is_last {
       c.dead = false
-      Scripts.set(&c, script_of(&c), false)
+      stand(&c, c.number(.u64, 0, c.draft.here()), Scripts.idle)
     }
     let yes = finish(&c, way, nothing)
     let other = begin(&c)
@@ -1951,8 +1964,29 @@ positional fn wait(c: &Checking.Checking, node: u32) {
   }
   if one == nowhere { c.stop(.what_scripts_go_on_in, node) }
   if not c.goes_on() { return }
-  Scripts.goes(&c, script_of(&c), when, nth)
+  stand(&c, when, nth)
   c.dead = true
+}
+
+// Whether some code of the module starts its state over.
+positional fn starts_over(c: &Checking.Checking) -> bool { return c.meaning(c.name("state'again")).means != .nothing }
+
+// Has the script that is checked go on from the place [nth] at the tick [when].
+positional fn stand(c: &Checking.Checking, when: Checking.Found, nth: u32) {
+  if not c.goes_on() { return }
+  let there = script_of(&c)
+  if not starts_over(&c) {
+    Scripts.goes(&c, there, when, nth)
+    return
+  }
+  let held = Operators.held(&c, when)
+  let is_marked = Operators.held(&c, Scripts.is_marked(&c, there))
+  let nothing = Pir.Span(at = c.merged.count)
+  let way = begin(&c)
+  Scripts.goes(&c, there, held, nth)
+  let yes = finish(&c, way, nothing)
+  let other = begin(&c)
+  meet(&c, is_marked.value, nothing, yes, finish(&c, other, nothing), .learnt)
 }
 
 // The number of ticks that the `wait` [node] lasts, at least one, as a value of the type u64.
@@ -2034,7 +2068,7 @@ positional fn peopled(c: &Checking.Checking, node: u32, over: u32, type: u32) {
   let of = c.row(c.row(type).is.of)
   if at.gives != .place or at.type != type { c.stop(.populations, node) }
   if writes and (not at.writes or of.is.form != .record) { c.stop(.place_that_can_be_written, node) }
-  if of.traits & (.in_place | .peopled) != .none { c.stop(.members_that_stay_in_memory, node) }
+  if of.traits & .holds_view != .none { c.stop(.members_that_stay_in_memory, node) }
   let does = Peopled.moves(&c, body(&c, node), type)
   // The function has a local for how a turn is left only if it was seen in front of it that one is.
   if (does.removes or not does.adds) and not c.leaves {

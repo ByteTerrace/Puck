@@ -25,6 +25,7 @@ const vector: u32 = 16
 /// The kinds of a [Part] that is an array, or a struct.
 export const array_kind: u32 = 17
 export const record_kind: u32 = 18
+const pool: u32 = 19
 const handle: u32 = 20
 const named: u32 = 24
 const bounded: u32 = 26
@@ -37,7 +38,9 @@ export const byte: u32 = 2
 export const word: u32 = 6
 export const long: u32 = 8
 
-export struct Draft { pen: Pens.Pen count: u32 wrong: bool }
+/// A draft that grows. [starts] says for each population among the types of an interface what a member of it begins as,
+/// or nothing if that is zeros. Only the layout of a state has populations.
+export struct Draft { pen: Pens.Pen count: u32 wrong: bool starts: [[u8]] }
 
 /// A type of a draft: the number of its record, its kind, and what it takes. One without a kind is none.
 export struct Part {
@@ -56,6 +59,7 @@ export positional fn begin(d: &Draft, from: &Memory.Source) {
   d.pen.write(&from)
   d.count = 0
   d.wrong = false
+  d.starts = []
 }
 
 /// Returns whether every type had a layout and room. The text of the pen is then the draft, with [Draft.count] records.
@@ -287,6 +291,13 @@ positional fn one(
     return d.done(vector, of.kind, all)
   }
   if of.form == .array { return d.array(made[of.of] else Part(), of.count) }
+  if of.form == .population {
+    d.put(pool)
+    d.put((made[of.of] else Part()).number)
+    d.put(of.count)
+    let _ = d.pen.long_text(d.starts[type] else "")
+    return d.done(pool, 0, all)
+  }
   if of.form == .member {
     // The layout says the name of the field alone, and not in which struct it stands.
     var from: u64 = 0
@@ -301,7 +312,6 @@ positional fn one(
     return d.done(named, 0, all)
   }
   if not Interfaces.is_record(of.form) {
-    // Another world takes no population, and nothing else has a layout.
     d.wrong = true
     return Part()
   }

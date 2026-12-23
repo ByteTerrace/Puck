@@ -1,0 +1,10 @@
+module Paint
+struct Dot { x: u32 }
+state { dots: [Dot; ..=3] }
+pass spots: compute(3) {
+  kernel(i: element_index) -> u32 {
+    // says T048 placeholder
+    let dot = shown(dots[i])
+    return 0
+  }
+}

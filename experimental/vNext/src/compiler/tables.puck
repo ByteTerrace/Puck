@@ -172,6 +172,50 @@ export positional fn listed(c: &Checking.Checking, of: u32, values: &[u128]) -> 
 
 // ---- Texts
 
+/// The rows of a local byte table. A row is a string literal of exactly [across] bytes. The PIR table is flat, but the
+/// two source indices must be checked separately (Checker.Expressions.cs, CellIndex).
+export positional fn lines(c: &Checking.Checking, name: u32, value: u32, across: u32) -> u32 {
+  let count = c.count(value)
+  let bytes = u64(count) * across
+  if c.kind(value) != .List or bytes == 0 or bytes > most { c.stop(.tables_of_tables, value) return 0 }
+  let all: &[u128] = c.kept.zeros(bytes)
+  var next = c.first(value)
+  for k in 0..count {
+    if c.kind(next) != .Text { c.stop(.tables_of_tables, next) return 0 }
+    let text = c.tree.tokens.value(c.tree.node(next).first)
+    if length(text) != across { c.stop(.as_many_elements_as_the_table_has, next) return 0 }
+    for j in 0..length(text) {
+      let at = u64(k) * across + j
+      if at < length(all) { all[at] = text[j] }
+    }
+    next = c.after(value, next)
+  }
+  let table = add(&c, name, c.plain(.u8), u32(bytes), all, "")
+  if let own = &c.tables.items[wrap(table - 1)] { own.across = across }
+  return table
+}
+
+/// A flattened table cannot exceed [most]. Finish the row index before evaluating the column index.
+export positional fn start_of(c: &Checking.Checking, row: Checking.Found, width: u32) -> Checking.Found {
+  let a = Operators.turn(&c, row, .u32)
+  let base = Operators.Made(op = .multiply, range = Bounds.result(.multiply, c.range(a), Bounds.exactly(width)))
+  if a.gives == .number { return c.number(.u32, base.range.low, c.draft.here()) }
+  return Operators.work(&c, base, a, c.number(.u32, width, c.draft.here()))
+}
+
+/// Both indices have been checked against their own dimension.
+export positional fn cell(c: &Checking.Checking, start: Checking.Found, col: Checking.Found) -> Checking.Found {
+  let b = Operators.turn(&c, col, .u32)
+  let sum = Operators.Made(op = .add, range = Bounds.result(.add, c.range(start), c.range(b)))
+  if start.gives == .number and b.gives == .number { return c.number(.u32, sum.range.low, c.draft.here()) }
+  return Operators.work(&c, sum, start, b)
+}
+
+/// Number of bytes per row, or zero if the table has one index.
+export positional fn across(c: &Checking.Checking, table: u32) -> u32 {
+  return (c.tables.get(wrap(table - 1)) else Checking.Table()).across
+}
+
 struct Text { run: u32 = 0 at: u32 = 0 }
 
 /// Puts all texts in [values], which are elements of the type [of], behind each other, and has the numbers there say
@@ -413,7 +457,11 @@ export positional fn bytes(c: &Checking.Checking, table: u32) -> [u8] {
 /// The length of the table with the number [table] - 1, which has the type of its place. What asks one of single
 /// numbers counts as code that has its address.
 export positional fn size(c: &Checking.Checking, table: u32) -> Checking.Found {
-  if is_number(&c, (c.tables.get(wrap(table - 1)) else Checking.Table()).of) { reaches(&c) }
+  let width = across(&c, table)
+  if width != 0 { return c.number(.none, count(&c, table) / width, c.draft.here()) }
+  // In a shader the table is a tree of constants. Its length needs no address.
+  let own = c.functions.get(c.function) else { return c.number(.none, count(&c, table), c.draft.here()) }
+  if own.stage == .none and is_number(&c, (c.tables.get(wrap(table - 1)) else Checking.Table()).of) { reaches(&c) }
   return c.number(.none, count(&c, table), c.draft.here())
 }
 

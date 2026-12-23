@@ -1,0 +1,17 @@
+module Routes
+import Steps
+const turns: [i32x2] = [(1, -2), (-3, 4)]
+fn local(i: u32 in 0..2) -> i32x2 { return turns[i] }
+fn other(i: u32 in 0..2) -> i32 { return Steps.path[i].delta.y }
+fn weight(i: u32 in 0..2) -> u32 { return Steps.path[i].cost }
+example {
+  local(i = 1).x == -3
+  other(i = 0) == 6
+  weight(i = 1) == 8
+}
+module Steps
+export struct Step { delta: i32x2 cost: u32 }
+export const path: [Step] = [
+  Step(delta = (-2, 6), cost = 4),
+  Step(delta = (7, -5), cost = 8),
+]

@@ -3,16 +3,21 @@
 module Snapshots
 import Bounds
 import Checking
+import Elses
+import Enums
 import Evaluator
+import Gathers
 import Kinds
 import Lanes
 import Leads
 import Lists
 import Operators
+import Peopled
 import Pir
 import Places
 import Records
 import Sampling
+import Scripts
 import Shading
 import Tables
 
@@ -267,8 +272,7 @@ positional fn earlier(a: Checking.Field, b: Checking.Field) -> bool {
   return a.owner < b.owner or (a.owner == b.owner and a.at < b.at)
 }
 
-positional fn include(c: &Checking.Checking, all: &Lists.List(Checking.Field), node: u32) {
-  let one = field(&c, node)
+positional fn include(c: &Checking.Checking, all: &Lists.List(Checking.Field), one: Checking.Field) {
   if one.type == 0 { return }
   for other in all.used() {
     if other.owner == one.owner and other.at == one.at { return }
@@ -284,6 +288,12 @@ positional fn include(c: &Checking.Checking, all: &Lists.List(Checking.Field), n
   let _ = all.set(index = at, item = one)
 }
 
+// The tick stores this word once, even when several passes ask how long a script waits.
+positional fn clock(c: &Checking.Checking) -> Checking.Field {
+  let part = Places.member(&c, Checking.Found(type = c.state), Scripts.clock_name)
+  return Checking.Field(at = part.offset, type = part.type)
+}
+
 /// Look at both stages before emitting a read. A field used only in the fragment may precede a vertex field.
 export positional fn prepare(c: &Checking.Checking, pass: u32) {
   let drawing = &c.graphics.items[pass] else { c.no_room() return }
@@ -297,10 +307,15 @@ export positional fn prepare(c: &Checking.Checking, pass: u32) {
     if args == Pir.nowhere or c.count(args) != 1 { continue }
     let place = c.first(c.first(args))
     if c.kind(place) == .Binary {
-      include(&c, &all, c.first(place))
-      include(&c, &all, c.part(place, 1))
+      include(&c, &all, field(&c, c.first(place)))
+      include(&c, &all, field(&c, c.part(place, 1)))
     } else {
-      include(&c, &all, place)
+      include(&c, &all, field(&c, place))
+      if c.kind(place) == .Select
+          and Records.selected(&c, place) == "ticks_left"
+          and Scripts.is_named(&c, c.first(place)) {
+        include(&c, &all, clock(&c))
+      }
     }
   }
   drawing.fields = all.used()
@@ -335,7 +350,10 @@ export positional fn repack(c: &Checking.Checking) -> bool {
 
 /// The top field of a state read. Use the same member lookup as a tick.
 export positional fn root(c: &Checking.Checking, node: u32, when: Checking.Moment) -> Checking.Found {
-  let one = field(&c, node)
+  return packed(&c, field(&c, node), node, when)
+}
+
+positional fn packed(c: &Checking.Checking, one: Checking.Field, node: u32, when: Checking.Moment) -> Checking.Found {
   let own = c.functions.get(c.function) else { c.stop(.in_a_stage, node) return Checking.Found() }
   let drawing = c.graphics.get(own.of_pass) else { c.no_room() return Checking.Found() }
   for k in 0..length(drawing.fields) {
@@ -356,6 +374,34 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
   if not own.state { return member(&c, base, node) }
   let name = Records.selected(&c, node)
   let place = Checking.Found(type = own.type)
+  if Scripts.is_one(&c, own.type) {
+    if (name != "running" and name != "ticks_left") or not Scripts.is_named(&c, c.first(node)) {
+      c.stop(.member_that_there_is, node)
+      return Checking.Found()
+    }
+    var ahead = Pir.nowhere
+    if name == "ticks_left" {
+      let due = Places.member(&c, place, "due")
+      let time = packed(&c, clock(&c), node, own.when)
+      if due.gives != .place or time.gives != .sampled { c.stop(.snapshot_layout, node) return Checking.Found() }
+      let now = c.samples.get(time.value) else { c.no_room() return Checking.Found() }
+      used(&c, now, node)
+      var low = own
+      low.type = c.plain(.u32)
+      sat(low.offset += due.offset)
+      ahead = Sampling.ahead(&c, low, now, node)
+    }
+    // A stopped script has tag zero.
+    let tag = Places.member(&c, place, "at")
+    if tag.gives != .place { c.stop(.snapshot_layout, node) return Checking.Found() }
+    sat(own.offset += tag.offset)
+    own.type = c.plain(c.row(tag.type).is.kind)
+    used(&c, own, node)
+    let value = Sampling.read(&c, own, .u32, node)
+    let test = Operators.Made(op = .unequal, range = Bounds.full(.bool))
+    let runs = Operators.work(&c, test, value, c.number(.u32, Scripts.idle, c.draft.here()))
+    return if ahead == Pir.nowhere then runs else Sampling.left(&c, runs.value, ahead)
+  }
   var part = Checking.Found()
   if Lanes.count(&c, own.type) > 1 {
     let nth = Lanes.nth(name)
@@ -368,6 +414,69 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
   own.type = part.type
   sat(own.offset += part.offset)
   return record(&c, own)
+}
+
+/// Ask about a population only after checking the index. The resulting branch protects the generation and member loads
+/// too. See Checker.Populations.cs (Met). The slot number itself is computed outside both branches.
+export positional fn present(
+  c: &Checking.Checking,
+  base: Checking.Found,
+  nth: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  var one = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
+  let pool = c.row(one.type).is
+  if not one.state or c.row(pool.of).is.form != .record or pool.count == 0 {
+    c.stop(.snapshot_type, node)
+    return Checking.Found()
+  }
+  let parts = Peopled.parts_of(&c, one.type)
+  used(&c, one, node)
+  one = Sampling.placed(&c, one)
+  let index = Operators.held(&c, nth)
+  one.index = index.value
+  let from = c.checks.count
+  let ends = Bounds.between(0, i256(pool.count) - 1)
+  if not c.range(index).within(ends) {
+    let _ = c.draft.constant(index.kind, 0, c.labels.c)
+    let _ = c.draft.constant(.bool, 0, c.labels.c)
+  }
+  let fails = c.fails
+  c.fails = true
+  let _ = Elses.within(&c, index, ends)
+  c.fails = fails
+  if not c.goes_on() { return Checking.Found() }
+  var live = Sampling.live(&c, one)
+  let checked = c.checks.count
+  if checked != from and one.when == .between {
+    // When some instances have no slot, the first branch must return all the values needed by the body.
+    // Read the generations inside the occupancy check, then carry the result with the index and presence bit.
+    Elses.require(&c, live)
+    let same = Shading.read(&c, Sampling.stayed(&c, one, parts.ages))
+    let _ = Elses.back(&c, checked)
+    let kept = c.name("kept")
+    let member = Gathers.gathered(&c, checked, same, Checking.Found(), true, kept)
+    let first = c.parts.count
+    c.kept.push(&c.parts, index)
+    c.kept.push(&c.parts, member.value)
+    c.kept.push(&c.parts, member.there)
+    let values = Records.made(&c, 0, first)
+    let _ = Elses.back(&c, from)
+    let all = Gathers.gathered(&c, from, values, Checking.Found(), false, kept).value
+    one.index = Records.leaf(&c, all, 0).value
+    one.stayed = Records.leaf(&c, all, 1).value
+    live = Records.leaf(&c, all, 2)
+  } else if checked != from {
+    let _ = Elses.back(&c, from)
+    live = Gathers.gathered(&c, from, live, Checking.Found(), false, c.labels.t).value
+  }
+  Elses.require(&c, live)
+  if not c.goes_on() { return Checking.Found() }
+  if one.when == .between and checked == from { one.stayed = Sampling.stayed(&c, one, parts.ages) }
+  one.type = pool.of
+  one.stride = parts.step
+  sat(one.offset += parts.first)
+  return record(&c, one)
 }
 
 /// Successive indices contribute byte offsets. Their values have already been checked against the array extents.
@@ -402,6 +511,7 @@ export positional fn taken(c: &Checking.Checking, base: Checking.Found, node: u3
   var own = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
   let stored = c.row(own.type).is
   if stored.form == .record { return base }
+  if own.state and stored.form == .choice { return tag(&c, own, node) }
   if not own.state or stored.form != .plain or stored.lanes < 1 or stored.lanes > 4 {
     c.stop(.snapshot_type, node)
     return Checking.Found()
@@ -410,5 +520,26 @@ export positional fn taken(c: &Checking.Checking, base: Checking.Found, node: u3
   if not c.goes_on() { return Checking.Found() }
   used(&c, own, node)
   if let other = c.samples.get(own.less) { used(&c, other, node) }
-  return Sampling.read(&c, Sampling.placed(&c, own), kind, node)
+  return Sampling.read(&c, own, kind, node)
+}
+
+// A pass sees the tag as a word, even when the state stores a byte. Keep the names for comparisons with .variant.
+positional fn tag(c: &Checking.Checking, sample: Checking.Sample, node: u32) -> Checking.Found {
+  let row = c.row(sample.type)
+  var is = row.is
+  if row.traits & .holds != .none or is.marks & .set != .none or is.kind.bytes() > 4 {
+    c.stop(.snapshot_type, node)
+    return Checking.Found()
+  }
+  used(&c, sample, node)
+  var one = Sampling.placed(&c, sample)
+  one.type = c.plain(is.kind)
+  is.kind = kind_of(&c, is.kind, one.when, node)
+  let type = c.entered(is)
+  var value = Sampling.read(&c, one, is.kind, node)
+  value.range = Enums.numbers(&c, type)
+  if let known = &c.draft.about.items[value.value] { known.range = value.range }
+  var result = Enums.made(&c, type, value)
+  result.is_shown_tag = true
+  return result
 }

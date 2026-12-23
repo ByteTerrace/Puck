@@ -86,6 +86,7 @@ export struct Sample {
   when: Moment = .direct
   past: u32 = nowhere
   stride: u32 = 0
+  stayed: u32 = nowhere  /// The same member occupied this population slot in both snapshots.
   less: u32 = nowhere
 }
 
@@ -101,6 +102,7 @@ export struct Found {
   gives: Gives = .nothing
   ease: Ease = .always
   fresh: bool = false    /// Whether it is a number or an operator of its own, and no name.
+  is_shown_tag: bool = false  /// A sampled enum keeps its location and can only be named by let.
   kind: Kinds.Kind = .none  /// What the one number of [type] is, or none for a type of several.
   type: u32 = 0          /// In [Checking.types].
   value: u32 = nowhere   /// In the code, for [Gives.value].
@@ -147,6 +149,7 @@ export struct Want {
   is_factor: bool = false
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
+  asks_member: bool = false  /// Directly inside an untyped if let in a shader.
   /// Whether each value around an `else` goes into a place of [kind] by itself, so that one that does not fit takes the
   /// `else`. In `(v[i] else 0) & 31` the place gets the whole, and `v[i]` keeps its type.
   is_place: bool = false
@@ -274,6 +277,7 @@ export struct Table {
   name: u32 = 0
   of: u32 = 0              /// The type of an element.
   count: u32 = 0           /// How many there are.
+  across: u32 = 0          /// Bytes in a fixed-length row of text, or zero for a single index.
   /// The bits of each number of the first element, then those of the second one and so on. The address of a text is
   /// where it begins in [pool].
   values: [u128] = []

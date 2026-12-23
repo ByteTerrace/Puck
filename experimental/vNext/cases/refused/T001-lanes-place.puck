@@ -1,0 +1,14 @@
+// A place with lanes of `fixed64` takes a product with a number beside `unit64`, and no sum of these.
+module Added
+fn pushed(v: fixed64x2, n: unit64x2) -> fixed64x2 {
+  var w = v
+  // says T001 placeholder
+  w += n + n
+  return w
+}
+
+module Nearest
+fn pushed(n: unit64x2) -> fixed64x2 in -4..=4 {
+  // says T001 placeholder
+  return clamp(n + n)
+}

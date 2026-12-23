@@ -1,0 +1,160 @@
+/// The populations that lie in a state, all at once: each gets a number of its own where a test makes the state, and
+/// loses its members where the state starts over.
+///
+///     state { flock: [Sheep; ..=8] camps: [Camp; 3] }      // 4 populations if a camp has one
+///
+/// A world numbers those of its instances by their names. In a test the numbers go from 0 on in the order of the
+/// fields. They stand in the upper half of 64 bits, as those of a world do. A population that starts over keeps its
+/// number and its generations, so that the name of a member from before leads to nobody.
+module Crowds
+import Bounds
+import Bulk
+import Checking
+import Kinds
+import Measures
+import Operators
+import Peopled
+import Pir
+import Places
+import Records
+import Views
+
+/// Whether a population lies in the type [type].
+export positional fn are_in(c: &Checking.Checking, type: u32) -> bool { return c.row(type).traits & .peopled != .none }
+
+// How many lie in the type [type], without those in the members of others.
+positional fn count(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound 65536 {
+  if not are_in(&c, type) { return 0 }
+  if Peopled.is_one(&c, type) { return 1 }
+  let is = c.row(type).is
+  if is.form == .array { return sat(is.count * count(&c, is.of)) }
+  var all: u32 = 0
+  for member in c.members(type) { all = sat(all + count(&c, member.type)) }
+  return all
+}
+
+/// A loop over the elements of an array, whose code comes between [open] and [close].
+export struct Turn {
+  outer: u32 = 0
+  counter: u32 = 0
+  nth: u32 = 0                              /// the counter as an u64
+  count: u32 = 0
+  there: Checking.Found = Checking.Found()  /// where the element lies whose turn it is
+}
+
+/// Begins to go over the [count] elements of the type [of] from the address [from] on.
+export positional fn open(c: &Checking.Checking, from: Checking.Found, of: u32, count: u32) -> Turn {
+  // The loop counts from here.
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+  let outer = c.draft.open()
+  let turns = Bounds.between(0, max(i256(count) - 1, 0))
+  let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
+  let nth = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
+  let step = Pir.Step(op = .index, number = Records.stride(&c, of))
+  let there = c.draft.put(step, [from.value, nth], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let at = c.value(there, c.plain(.ptr), c.draft.here())
+  return Turn(outer = outer, counter = counter, nth = nth, count = count, there = at)
+}
+
+/// Ends the loop [turn].
+export positional fn close(c: &Checking.Checking, turn: Turn) {
+  c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+  let body = c.draft.shut(turn.outer)
+  let row = Pir.Step(op = .loop, traits = .indexed, number = turn.count)
+  let _ = c.draft.loop(row, c.draft.code.no_values(), body, [turn.counter], c.draft.code.no_values())
+}
+
+/// Clears what lies at the address [at], a value of [type]. A population in it loses its members, and keeps its number
+/// and the generations, so that a name from before leads to nobody.
+export positional fn blank(c: &Checking.Checking, at: Checking.Found, type: u32, node: u32) {
+  nested_blank(&c, at, type, node) else { c.stop(.deep_types, node) }
+}
+
+positional fn nested_blank(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  type: u32,
+  node: u32,
+) depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if not c.goes_on() { return }
+  if row.traits & .peopled == .none {
+    Bulk.clear(&c, at.value, 0, row.bytes)
+    return
+  }
+  if row.is.form == .population {
+    var there = Places.past(&c, at, 0, type)
+    there.writes = true
+    Peopled.empty(&c, there, node)
+    if not c.goes_on() { return }
+    c.kept.push(&c.stirs, Checking.Stir(type = type, adds = true))
+    Peopled.end(&c, type)
+    return
+  }
+  if row.is.form == .array {
+    let cells = Records.cells(&c, type)
+    let turn = open(&c, at, cells.of, cells.count)
+    nested_blank(&c, turn.there, cells.of, node) else { c.stop(.deep_types, node) }
+    close(&c, turn)
+    return
+  }
+  var from: u32 = 0
+  var next: u32 = 0
+  for one in c.members(type) {
+    next = Places.aligned(&c, next, one.type)
+    let bytes = c.row(one.type).bytes
+    if c.row(one.type).traits & .peopled != .none {
+      if next > from { Bulk.clear(&c, at.value, from, sat(next - from)) }
+      let there = if next == 0 then at else Places.address(&c, Places.past(&c, at, next, c.plain(.u8)))
+      nested_blank(&c, there, one.type, node) else { c.stop(.deep_types, node) }
+      from = sat(next + bytes)
+    }
+    next = sat(next + bytes)
+  }
+  if row.bytes > from { Bulk.clear(&c, at.value, from, sat(row.bytes - from)) }
+}
+
+/// Gives each population in the type [type], which lies [past] bytes behind the address [into], its number: the first
+/// has [first] in the upper half, and [more] on top of that if there is a value.
+export positional fn number(
+  c: &Checking.Checking,
+  into: Checking.Found,
+  past: u32,
+  type: u32,
+  first: u32,
+  more: Checking.Found,
+) depth Checking.most_nested bound 65536 {
+  if not are_in(&c, type) or not c.goes_on() { return }
+  let is = c.row(type).is
+  if Peopled.is_one(&c, type) {
+    let lies = Measures.numbered(slots = clamp(is.count, 0, Measures.most_slots))
+    var own = c.number(.u64, i256(first) << 32, c.draft.here())
+    if more.gives != .nothing { own = sum(&c, more, own) }
+    Places.write(&c, Places.past(&c, into, sat(past + lies), c.plain(.u64)), own)
+    return
+  }
+  if is.form == .array {
+    let from = Places.address(&c, Places.past(&c, into, past, c.plain(.u8)))
+    let each = c.number(.u64, i256(count(&c, is.of)) << 32, c.draft.here())
+    let turn = open(&c, from, is.of, is.count)
+    let nth = c.value(turn.nth, c.plain(.u64), c.draft.here())
+    let far = Operators.Made(op = .multiply, mode = .wrap, range = Bounds.full(.u64))
+    var own = Operators.work(&c, far, nth, each)
+    if more.gives != .nothing { own = sum(&c, more, own) }
+    number(&c, turn.there, 0, is.of, first, own)
+    close(&c, turn)
+    return
+  }
+  var at = past
+  var before = first
+  for member in c.members(type) {
+    at = Places.aligned(&c, at, member.type)
+    number(&c, into, at, member.type, before, more)
+    before = sat(before + count(&c, member.type))
+    at = sat(at + c.row(member.type).bytes)
+  }
+}
+
+positional fn sum(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  return Operators.work(&c, Operators.Made(op = .add, mode = .wrap, range = Bounds.full(.u64)), a, b)
+}
