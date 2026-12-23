@@ -14,6 +14,9 @@ static partial class Both {
     /// <summary>Whether <see cref="Lowering.Lower"/> takes what the checker in Puck gives. It is set before anything is compiled.</summary>
     public static bool Mixes { get; set; }
 
+    /// <summary>How a line begins with which a world on trial says that it plays code of C#.</summary>
+    internal const string OfNumbers = "not run, since C# makes the code of";
+
     /// <summary>The variable that names a script, as <c>Module.function</c>, whose steps do nothing in a world that is played to see whether it notices.</summary>
     internal const string IdlesBy = "PUCK_BOTH_IDLES";
     internal static string? Idles { get; } = Environment.GetEnvironmentVariable(IdlesBy) is { Length: > 0 } name ? name : null;
