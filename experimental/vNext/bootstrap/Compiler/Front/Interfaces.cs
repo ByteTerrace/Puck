@@ -12,6 +12,7 @@ public sealed record DeclaredInterface(string Name, bool Platform, ModuleInterfa
 
 public static class InterfaceChecker {
     public static DeclaredInterface? Check(Syntax s, Diagnostics d) {
+        if (Session.ByPuck) throw FromPuck.Lacking($"the interface `{s.Name(1)}` in all that this command asks");
         var source = s.Tree.Source;
         if (s.Token(TokenKind.Name, 1) is not { } nameToken) {
             return null;
