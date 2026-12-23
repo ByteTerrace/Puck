@@ -1070,7 +1070,7 @@ export positional fn converted(
   } else if a.kind == .fixed64 and kind == .fixed32 {
     range = x.saturate(full)
   } else if a.kind != .fixed32 or kind != .fixed64 {
-    c.stop(.conversion_that_there_is, node)
+    TellTypes.no_conversion(&c, node, a.kind, kind)
   }
   if not c.goes_on() { return a }
   if a.gives == .number { return c.number(kind, range.low, a.after) }

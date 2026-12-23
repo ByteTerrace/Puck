@@ -168,9 +168,9 @@ const most_elements: u32 = 65535 * group
 positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &Checking.Graphics) {
   let args = c.child(drawing.node, .Arguments)
   let params = c.child(own.node, .Parameters)
+  if args != nowhere and c.count(args) != 1 { TellCalls.one_count(&c, args) return }
   if args == nowhere
       or params == nowhere
-      or c.count(args) != 1
       or c.own(c.first(args)) != ""
       or c.count(params) != 1
       or word(&c, c.first(c.first(params))) != "element_index" {

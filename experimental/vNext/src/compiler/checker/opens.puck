@@ -238,7 +238,7 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   let marks = c.row(open).is.marks
   let traits = c.row(type).traits
   if not c.goes_on() { return false }
-  if traits & .stands == .none { c.stop(.type_for_an_open_one, node) }
+  if traits & .stands == .none { TellTypes.no_member_of_open(&c, node, open, type) }
   if marks & .zeroed != .none and traits & .has_zero == .none {
     TellTypes.required(&c, node, open, type, true)
   }
