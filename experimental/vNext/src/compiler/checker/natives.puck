@@ -254,7 +254,7 @@ export positional fn rooted(
 ) -> Checking.Found {
   let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
   if own.kind.is_fixed() { return Fixed.root(&c, own, node) }
-  if Numbers.is_bare(own) { return TellTypes.untyped_root(&c, node) }
+  if Numbers.is_bare(own) { return TellTypes.fractional_argument(&c, node, false) }
   if not own.kind.is_float() { return TellTypes.root(&c, node) }
   return Reals.single(&c, .root, own, node)
 }
@@ -333,8 +333,11 @@ export positional fn whole(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  let own = if Numbers.is_bare(a) then Numbers.settled(&c, a, .fixed64, node) else a
-  return Fixed.whole(&c, op, own, if want.kind.is_integer() then want.kind else .i64, want.mode, node)
+  // The place supplies the width of the result. It says nothing of the scale of the argument.
+  if Numbers.is_bare(a) or a.kind.is_integer() {
+    return TellTypes.fractional_argument(&c, node, a.gives != .fraction)
+  }
+  return Fixed.whole(&c, op, a, if want.kind.is_integer() then want.kind else .i64, want.mode, node)
 }
 
 /// What is asked of a word that [of] takes. Without a type of its own a number has that of its place, if that is one of

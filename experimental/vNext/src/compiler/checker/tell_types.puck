@@ -1255,16 +1255,16 @@ export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Ki
   return Checking.Found()
 }
 
-export positional fn untyped_root(c: &Checking.Checking, node: u32) -> Checking.Found {
+export positional fn fractional_argument(c: &Checking.Checking, node: u32, integer: bool) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, c.first(c.first(c.part(node, 1))))
   c.told.book.tell(
-    .T039,
+    if integer then .T001 else .T039,
     at.start,
     at.end,
-    "`sqrt` needs a fixed-point or floating-point argument\nhelp: Give the argument a type.\nplaceholder: {a}({})",
+    "`{b}` needs a fixed-point or floating-point argument\nhelp: Give the argument a type.\nplaceholder: {a}({})",
     width(&c, "fixed64"),
-    "",
+    c.word(node, 0),
   )
   return Checking.Found()
 }

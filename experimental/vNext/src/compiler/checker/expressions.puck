@@ -2759,7 +2759,7 @@ positional fn native(
       return if Lanes.is_one(&c, a) then Lanewise.raw(&c, a, of.kind, node) else Natives.raw(&c, a, of.kind, node)
     }
     whole {
-      let a = laned(&c, first, Checking.Want())
+      let a = rounding_argument(&c, first)
       return if Lanes.is_one(&c, a) then Lanewise.whole(&c, of.op, a, want, node)
           else Natives.whole(&c, of.op, a, want, node)
     }
@@ -2855,6 +2855,12 @@ positional fn native(
     }
     nothing, query { return never(&c, .built_ins, node) }
   }
+}
+
+positional fn rounding_argument(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let a = laned(&c, node, Checking.Want())
+  if a.gives == .fraction and Shading.stage(&c) != .none { return Numbers.settled(&c, a, .float32, node) }
+  return a
 }
 
 // What [node] gives as a number or as a vector.
@@ -3390,7 +3396,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     if of.does == .whole {
       let args = c.part(inner, 1)
       if c.count(args) != 1 or c.own(c.first(args)) != "" { return never(&c, .as_many_values_as_it_takes, inner) }
-      let a = laned(&c, argument(&c, inner, 0), Checking.Want(several = true))
+      let a = rounding_argument(&c, argument(&c, inner, 0))
       if not c.goes_on() { return a }
       if Lanes.opened(&c, a).kind == .float32 { return Shading.rounded(&c, of.op, a, want, inner) }
       var own = want

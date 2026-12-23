@@ -1,0 +1,7 @@
+// The integer result does not say which scale to round from.
+module WholeArgument
+// says T001
+fn f() -> i8 { return sat(floor(abs(-2))) }
+module DecimalArgument
+// says T039
+fn f() -> i64 { return round(3.25) }
