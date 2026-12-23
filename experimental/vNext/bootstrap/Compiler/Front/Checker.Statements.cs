@@ -111,7 +111,7 @@ public sealed partial class Checker {
         var open = Front.Open(previous, state);
         var missing = module.Fields.Where(x => open.Contains(x.Variable.Name) && !x.Variable.Type.IsUnknown && !(x.Variable.Type.InPlace ? Says(b, x.Variable.Name) : last.Assigned(x.Variable))).ToList();
         if (missing.Count > 0) {
-            var text = string.Concat(missing.SelectMany(m => Carries(m, previous)).Select(line => $" {line}"));
+            var text = string.Concat(missing.SelectMany(m => Carries(new Ty.Member(m.Variable.Name, m.Variable.Type, m.Was), previous)).Select(line => $" {line}"));
             Error("A002", s.Operator!.Value.Span, new($"`migrate` does not cover {string.Join(", ", missing.Select(m => $"`{m.Variable.Name}`"))}") {
                 Note = $"No automatic migration derives {(missing.Count == 1 ? "this field" : "these fields")} from the running state.",
                 Help = $"Assign {(missing.Count == 1 ? "it" : "each field")} in this `migrate` block.",
@@ -174,15 +174,15 @@ public sealed partial class Checker {
     static bool Told(Ty from, Ty to) => (from, to) is (Ty.Enum a, Ty.Enum b) && a.Optional == b.Optional && (a.Holds || b.Holds) && !Same(a, b);
 
     /// <summary>Builds or replaces a migration as a placeholder. The author must choose how to convert live state.</summary>
-    internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
-        var open = Front.Open(previous, symbol.State!);
-        var text = $"migrate {{\n{string.Join('\n', symbol.Fields.Where(f => open.Contains(f.Variable.Name)).SelectMany(f => Carries(f, previous)).Select(line => "  " + line))}\n}}";
-        return symbol.Syntax.Child(SyntaxKind.Migrate) is { } done ? new Edit(done.Span, text, Trust: Trust.Placeholder)
-            : new Edit(Span.At((symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value).Span.End), $"\n{text}\n", Trust: Trust.Placeholder);
+    internal static Edit SuggestMigration(Syntax module, LayoutDescriptor state, Ty.Record stateType, LayoutDescriptor previous) {
+        var open = Front.Open(previous, state);
+        var text = $"migrate {{\n{string.Join('\n', stateType.Members.Where(m => open.Contains(m.Name)).SelectMany(m => Carries(m, previous)).Select(line => "  " + line))}\n}}";
+        return module.Child(SyntaxKind.Migrate) is { } done ? new Edit(done.Span, text, Trust: Trust.Placeholder)
+            : new Edit(Span.At((module.Child(SyntaxKind.Tick) ?? module.Child(SyntaxKind.State)!.Value).Span.End), $"\n{text}\n", Trust: Trust.Placeholder);
     }
 
     /// <summary>Generates placeholder migration statements for a state field that cannot be migrated automatically.</summary>
-    internal static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
+    internal static IEnumerable<string> Carries(Ty.Member f, LayoutDescriptor previous) {
         // Arrays that shrink are not derived automatically, regardless of element type.
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth, bool all = false) {
             if (ScriptSymbol.Is(to)) {
@@ -240,13 +240,13 @@ public sealed partial class Checker {
                 yield return $"{target} = {Carry(from, to, read)}";
             }
         }
-        var name = f.Variable.Name;
-        if (ScriptSymbol.Is(f.Variable.Type)) {
+        var name = f.Name;
+        if (ScriptSymbol.Is(f.Type)) {
             return [$"{name}.stop()"];
         }
         var old = previous.Root.Fields.First(x => x.Key == name || f.Was.Contains(x.Key));
         var (type, read) = (Ty.FromLayout(old.Type, old.Key), $"old.{old.Key}");
-        return f.Variable.Type.InPlace || Told(type, f.Variable.Type) ? InPlace(f.Variable.Type, type, name, read, 0) : [$"{name} = {Carry(type, f.Variable.Type, read)}"];
+        return f.Type.InPlace || Told(type, f.Type) ? InPlace(f.Type, type, name, read, 0) : [$"{name} = {Carry(type, f.Type, read)}"];
     }
 
     /// <summary>Flow state at the end of the most recently checked code block.</summary>

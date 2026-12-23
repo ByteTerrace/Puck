@@ -143,8 +143,8 @@ export struct Found {
   beside: u32 = 0
 }
 
-/// A member of the struct that lies at [whole] and says something of it: it lies [offset] bytes behind where that begins.
-/// The place of a member may go by an address of its own, which does not say where the struct is.
+/// A member of the struct that lies at [whole] and says something of it: it lies [offset] bytes behind where that
+/// begins. The place of a member may go by an address of its own, which does not say where the struct is.
 export struct Beside { whole: Found offset: u32 }
 
 /// What a place asks of the expression that stands in it.
@@ -317,7 +317,9 @@ export struct Script {
   of: u32 = 0
   led: u32 = nowhere            /// Then the parameter that is the struct,
   named: u32 = nowhere          /// the one before it that is its name as a member of a population, if there is one,
-  many: u32 = 1                 /// and how many of them the state holds.
+  many: u32 = 1                 /// how many of them the state holds,
+  comes: bool = false           /// whether each of them is or lies in a member of a population,
+  within: u32 = 0               /// and of which one, if that lies in structs and they are its members.
 }
 
 /// What a name in a script stands for: a variable that says its type or one that does not, what a start gives, the
@@ -463,7 +465,7 @@ export struct Block {
 export struct Made { of: u32 row: Pir.Function }
 
 /// A state field read by one pass. The module itself precedes all owners, numbered from one.
-export struct Field { owner: u32 = 0 at: u32 = 0 type: u32 = 0 offset: u32 = 0 read: bool = false }
+export struct Field { owner: u32 = 0 at: u32 = 0 nth: u32 = 0 type: u32 = 0 offset: u32 = 0 read: bool = false }
 
 /// The settings shared by both stages. The clear colour is a run of four constant lanes.
 export struct Graphics {
@@ -896,12 +898,15 @@ export struct Checking {
   is_alone: bool                 /// Whether that `wrap` stands where no place says its type.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
   fails: bool                    /// Whether what cannot be proved leads to an `else`.
+  nobody: bool                   /// Whether a member that is gone needs none: nobody has a script that runs.
   drops: u32 = nowhere           /// The call of `room` of which nobody asks whether it gave any.
   asked: bool                    /// Whether something was proved, or asked for, that an `else` is there for.
   checks: Lists.List(Check)      /// What was asked for that, of the values that are worked out now.
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
   tries: bool
+  /// Whether `why` requested explanation marks (`'why'`, `'for'`, `'until'`, `'here`, reloads, no early speculation).
+  explaining: bool
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.

@@ -221,7 +221,7 @@ public sealed partial class ReferencePages {
         if (e.Page.Product is null || !e.Page.Syntax.Tree.Source.Standard || e.Page.Face is not { } face || e.Item.Kind != SyntaxKind.Function) return "";
         var function = e.Item.Child(SyntaxKind.Where) is null ? face.Exports.FirstOrDefault(f => f.Name == e.Name)
             : face.Generics.FirstOrDefault(g => g.Name == e.Name)?.Versions.Where(v => PType.Of(v.Choice.Kind).Width <= 64).MaxBy(v => PType.Of(v.Choice.Kind).Width).As;
-        return function is null || function.Effect.HasFlag(Effect.Gpu) || function.Effect.HasFlag(Effect.Node) ? "" : CodeListing.Folded(e.Page.Symbol!, function.Name, Priced(e.Page, function.Name, false, Cost.Few), n => pages.Values.FirstOrDefault(p => p.Name == n) is { Symbol: { } s } page ? (s, page.Notes) : null);
+        return function is null || function.Effect.HasFlag(Effect.Gpu) || function.Effect.HasFlag(Effect.Node) ? "" : CodeListing.Folded(e.Page.Product!, function.Name, Priced(e.Page, function.Name, false, Cost.Few), n => pages.Values.FirstOrDefault(p => p.Name == n) is { Product: { } s } page ? (s, page.Notes) : null);
     }
 
     [Flags]

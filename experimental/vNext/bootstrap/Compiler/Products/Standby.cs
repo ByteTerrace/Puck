@@ -30,7 +30,7 @@ static class Standby {
     static readonly TimeSpan Old = TimeSpan.FromDays(1);
 
     /// <summary>Whether a command can be answered there: it compiles, ends by itself and measures nothing.</summary>
-    static bool Takes(string[] args) => args is ["check" or "build" or "compose" or "link" or "ask" or "reference" or "rename" or "change" or "move", _, ..] && Environment.GetEnvironmentVariable(Alone) is not { Length: > 0 };
+    static bool Takes(string[] args) => !Session.ByPuck && args is ["check" or "build" or "compose" or "link" or "ask" or "reference" or "rename" or "change" or "move", _, ..] && Environment.GetEnvironmentVariable(Alone) is not { Length: > 0 };
 
     /// <summary>The name of the process for a checkout: all that an answer depends on beside the command line, the working directory and the files.</summary>
     internal static string Name(string home) => $"puckc-{Digest.Of(new ByteWriter().D(CompilerIdentity.Running).Str(home).Str(CallRecords.FolderOf(home)).ToArray()).ToString()[..32]}";

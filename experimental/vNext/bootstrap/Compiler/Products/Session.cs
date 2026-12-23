@@ -30,6 +30,15 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     public Pieces FunctionPieces { get; } = pieces ?? new();
     /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
+    /// <summary>
+    /// Whether modules come from the checker in Puck and from nothing of the one in C#. It is set before anything is compiled, by a command that is started with
+    /// <see cref="Program.OnTrial"/>. A module that the checker in Puck does not take ends the command with its name (<see cref="FromPuck.Lacking"/>).
+    /// </summary>
+    /// <remarks>Nothing of a module is kept from one command to the next then, and an edit of a module checks again all that reach it.</remarks>
+    internal static bool ByPuck { get; set; }
+    /// <summary>What the checker in Puck did not take in this compile.</summary>
+    readonly List<string> untaken = [];
+
     /// <summary>Test-only: generates the code of each module before the next one is checked, and not beside it.</summary>
     public bool InOrder { get; init; }
 
@@ -100,6 +109,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
     /// <summary>The references of a module's code and of its blocks, with their places in its source as it stands. The build cache keeps them, so that a module is not checked for them alone.</summary>
     internal IReadOnlyCollection<Reference> NamesOf(ModuleProduct p) {
+        if (p.LateNames is { } late) return late();
         var key = Builder.Key(p.BuildKey, Bodies.Hash($"{p.Name} {p.Source!.Path}\n{p.Source.Text}"), p.ExamplesAsked);
         if (shelf?.Take("names", key) is { } kept) return Records.Names(kept);
         Reference[] names = [.. p.Symbol!.References.Concat((p.Examples ?? p.LateExamples?.Invoke())?.References ?? []).Distinct()];
@@ -188,7 +198,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
         var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
         foreach (var (name, syntax) in interfaces) {
-            if (stages.Run("check", () => InterfaceChecker.Check(syntax, errors)) is { } i) {
+            if (stages.Run("check", () => ByPuck ? FromPuck.Declared(syntax, errors) : InterfaceChecker.Check(syntax, errors)) is { } i) {
                 declared.Add(name, i);
             }
         }
@@ -217,6 +227,11 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 faces[name] = null;
             }
             errors.AddRange(d.All);
+        }
+        if (untaken.Count > 0) {
+            string[] all = [.. untaken.Distinct()];
+            untaken.Clear();
+            throw FromPuck.Lacking($"all of these modules:\n{string.Join('\n', all)}");
         }
         // A module without code stops those that import it. The build says so where it does all in order, so it begins again that way.
         if (products.Values.Where(p => !Generates(p)).ToList() is { Count: > 0 } codeless) {
@@ -339,7 +354,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 string[] failed = [.. modules.Keys.Where(m => known[m] is null), .. interfaces.Keys.Where(k => !declared.ContainsKey(k))];
                 foreach (var n in tree.Root.Nodes) {
                     if (n.Kind == SyntaxKind.Interface) {
-                        InterfaceChecker.Check(n, d);
+                        _ = ByPuck ? FromPuck.Declared(n, d) : InterfaceChecker.Check(n, d);
                     } else if (n.Kind is SyntaxKind.World or SyntaxKind.Node) {
                         new Surroundings(known, worlds.Values).Check(n, d).Read.Dispose();
                     } else if (n.Kind == SyntaxKind.Module && n.Token(TokenKind.Name, 1) is { } named) {
@@ -452,6 +467,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         if (settled) {
             from.Add(("migrated", Digest.Zero));
         }
+        if (ByPuck) return Taken();
         versions[name] = Version;
         var key = Builder.Key(default, text, from);
         if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Asked)) {
@@ -498,6 +514,55 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             return null;
         }
         return Used(Shown(product));
+
+        // Makes the product of what the checker in Puck hands over. It is found again only where all that it reaches is the same.
+        ModuleProduct? Taken() {
+            versions[name] = (p, _, instance) => throw FromPuck.Lacking($"the code of `{p.Name}` for the numbers that the world gives `{instance}`");
+            if (previous is not null) throw FromPuck.Lacking($"what the `migrate` of `{name}` makes of the state of a running world");
+            var key = Builder.Key(default, text, [.. from, .. below.Values.Select(p => ($"all of {p.Name}", p.TextKey))]);
+            if (!unbuilt && built.TryGetValue(key, out var stands) && stands.Source == source) {
+                changes.Add(new(stands, latest.GetValueOrDefault(name) ?? stands));
+                return Used(stands);
+            }
+            // It checks no module of which it cannot see an import that is there, and none whose text has a mistake. Of one that is nowhere it says so.
+            if (brokenHere || Checker.ImportsOf(syntax).Any(i => failed.Contains(i.Name))) return null;
+            FromPuck Handed(string stage, bool tests) => stages.Run(stage, () => FromPuck.Of(source, name, products.Values, declared.Values, tests));
+            var blocks = syntax.All(SyntaxKind.Example).ToArray();
+            var made = Handed("check", false);
+            d.AddRange(made.Said);
+            words.AddRange(made.Remarks);
+            // Without a message for the author the reason stands for one.
+            if (!d.Any) untaken.AddRange(made.Stops);
+            var tests = blocks.Length > 0 && (d.Any || made.Pir is not null) ? Handed("examples", true) : null;
+            Diagnostic[] aside = [.. (tests?.Said ?? []).Where(e => blocks.Any(x => x.Span.Start <= e.Span.Start && e.Span.End <= x.Span.End))];
+            if (d.Any || made.Pir is not { } pir) {
+                words.AddRange(aside);
+                return null;
+            }
+            if (aside.Length == 0 && tests is { Stops.Count: > 0 }) untaken.AddRange(tests.Stops);
+            try {
+                var face = made.Face!;
+                var product = Builder.Build(new Checked(name, syntax, pir, () => face, made.State,
+                    // The interface that a module implements has the names in the same order.
+                    [.. implemented is not null && syntax.Child(SyntaxKind.Tick) is not null ? ["tick"] : Array.Empty<string>(), .. face.Exports.Select(e => e.Name)],
+                    [.. face.Askable.Select(e => e.Name)], syntax.Child(SyntaxKind.Tick) is not null, syntax.Child(SyntaxKind.Begin) is not null, false,
+                    [.. Checker.ImportsOf(syntax).Select(i => i.Name).Concat(pir.Externals.Where(e => e.Convention == Convention.Puck).Select(e => e.Library)).Distinct()],
+                    face.Generics.FirstOrDefault() is { } several ? (several.Name, "generic function")
+                        : face.Exports.FirstOrDefault(e => e.Parameters.Any(t => t is Ty.Behaviour || t.IsOpen)) is { } open ? (open.Name, open.Parameters.Any(t => t is Ty.Behaviour) ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
+                    () => made.Passes),
+                    Face, stages, implemented, below, latest.GetValueOrDefault(name), shelf, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with {
+                    Source = source, TextKey = key, BuildKey = key, Internals = tests?.Internals ?? made.Internals, Aside = aside, Migrated = migrate is { } own ? Builder.Tokens(own) : null,
+                    LateNames = () => tests is null || tests.Names.Count == 0 ? made.Names : tests.Names,
+                    Tests = tests?.Pir is { } code ? Tests.Of(code, syntax) : null, Inside = Inside.Of(syntax, pir, face, (tests?.Internals ?? made.Internals)!),
+                };
+                product = product with { Remark = Idle(product) };
+                changes.Add(new(product, latest.GetValueOrDefault(name)));
+                return Used(product);
+            } catch (Refusal r) when (r.Code != FromPuck.Code) {
+                d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
+                return null;
+            }
+        }
 
         // Finds the interface of any module or declared interface that has been checked.
         ModuleInterface? Face(string of) => declared.TryGetValue(of, out var face) ? face.Face : faces.GetValueOrDefault(of);
@@ -636,7 +701,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 return p with { ExamplesAsked = asked, Reached = reach, TestsCached = (ours || !source.Standard) && syntax.All(SyntaxKind.Example).Any(s => !Checker.IsUsual(s)) };
             }
             var examples = Examples(wrong, p.Answers);
-            p = p with { Examples = examples, Reached = Reach.Of(examples!), ExamplesAsked = examples!.Asked, Aside = wrong.All,
+            p = p with { Examples = examples, Reached = Reach.Of(examples!, Reach.StartsOf(examples!)), ExamplesAsked = examples!.Asked, Aside = wrong.All,
                 Internals = null, LateInternals = Builder.Once<ModuleInterface?>(() => Builder.PrivateFaceOf(examples!)) };
             if (wrong.Any || shelf is null) {
                 return p;

@@ -45,7 +45,6 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   if is_peopled and to.type != c.state and not Peopled.is_field(&c, to.type) {
     let _ = TellTypes.peopled(&c, node)
   }
-  Rows.stop(&c, to.type, node)
   if not c.goes_on() { return }
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let into = Places.address(&c, to).value
@@ -57,6 +56,7 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   Bulk.copy(&c, into, from, bytes)
   Places.wrote(&c, to)
   if is_peopled { Peopled.replaced(&c, to.type) }
+  if Peopled.is_one(&c, to.type) { Rows.replaced(&c, to) }
   let _ = c.draft.constant(.u32, 0, c.labels.c)
 }
 

@@ -306,7 +306,7 @@ public sealed class Trials {
 
     readonly Dictionary<Digest, Tested> known = [];
     /// <summary>Last tested example module, lowered PIR, dependency digest, and root keys per module name.</summary>
-    readonly Dictionary<string, (ModuleSymbol Examples, Module Pir, Digest Below, (string Name, Digest Code)[] Roots)> modules = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (object Tests, Module Pir, Digest Below, (string Name, Digest Code)[] Roots)> modules = new(StringComparer.Ordinal);
 
     /// <summary>Gets the number of uncached examples and properties executed in the last run.</summary>
     public int Tried { get; private set; }
@@ -365,7 +365,7 @@ public sealed class Trials {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
         // Test standard-library examples only when checking std directly, not for importing worlds.
         var ours = c.Modules.Values.All(m => m.Source!.Standard);
-        var all = c.Modules.Values.Where(m => m.Examples is not null && (only?.Invoke(m) ?? (ours || !m.Source!.Standard))).ToList();
+        var all = c.Modules.Values.Where(m => m.Tests is not null && (only?.Invoke(m) ?? (ours || !m.Source!.Standard))).ToList();
         if (all.Count == 0) {
             Tried = 0;
             held.Clear();
@@ -373,8 +373,8 @@ public sealed class Trials {
         }
         var linked = all.AsParallel().Select(m => {
             Digest? Body(External e) => c.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
-            var stands = modules.TryGetValue(m.Name, out var had) && ReferenceEquals(had.Examples, m.Examples);
-            var pir = stands ? had.Pir : Lowering.Lower(m.Examples!, others: c.Modules.Values);
+            var stands = modules.TryGetValue(m.Name, out var had) && ReferenceEquals(had.Tests, m.Tests!.Whose);
+            var pir = stands ? had.Pir : m.Tests!.Pir(c.Modules.Values);
             var below = Hash(string.Join('\n', pir.Externals.Select(Body)));
             if (stands && had.Below == below) return (Module: m, Pir: pir, Below: below, Roots: []);
             var bodies = Bodies.Of(pir, Body);
@@ -393,14 +393,14 @@ public sealed class Trials {
             }
         }
         Tried = found.Count;
-        foreach (var l in linked.Where(l => l.Roots.Length > 0)) modules[l.Module.Name] = (l.Module.Examples!, l.Pir, l.Below, [.. l.Roots.Select(r => (r.Function.Name, r.Key))]);
+        foreach (var l in linked.Where(l => l.Roots.Length > 0)) modules[l.Module.Name] = (l.Module.Tests!.Whose, l.Pir, l.Below, [.. l.Roots.Select(r => (r.Function.Name, r.Key))]);
         // Persist passing example results so unchanged modules skip re-execution.
         foreach (var l in linked.Where(l => l.Roots.Length > 0 && l.Roots.All(r => known[r.Key].Wrong is null))) l.Module.Held?.Invoke();
         var wrong = new Diagnostics();
         // A module whose only blocks are `workload` has nothing to try.
         foreach (var m in all.Where(m => modules.ContainsKey(m.Name))) {
             foreach (var (name, code) in modules[m.Name].Roots) {
-                if (known[code].Wrong is { } how) Tell(wrong, m.Internals!.Exports.First(e => e.Name == name), m.Examples!.Functions.First(f => f.Name == name), how);
+                if (known[code].Wrong is { } how) Tell(wrong, m.Internals!.Exports.First(e => e.Name == name), m.Tests!.Find(name), how);
             }
         }
         return [.. wrong.All.OrderBy(d => d.Source.Path, StringComparer.Ordinal).ThenBy(d => d.Span.Start)];
@@ -501,7 +501,7 @@ public sealed class Trials {
         return new(one.Fails(one.Smaller(b.Parts, Input((int)first), now => one.Fails(now) is not null)), count, b.All);
     }
 
-    static void Tell(Diagnostics wrong, InterfaceExport e, FunctionSymbol f, Found found) {
+    static void Tell(Diagnostics wrong, InterfaceExport e, TestBlock f, Found found) {
         var (source, begins) = (f.Syntax.Tree.Source, f.Syntax.Tree.Source.Position(f.Syntax.Span.Start).Line);
         // Place the statements in a block before the statement that holds the block when both share a source line.
         static IEnumerable<Syntax> Lines(Syntax s) => s.Kind is SyntaxKind.For or SyntaxKind.While or SyntaxKind.If or SyntaxKind.Match
@@ -514,7 +514,7 @@ public sealed class Trials {
             : t.IsFloat ? Literals.Print(t, (UInt128)new BigInteger(found.Report.AsSpan(offset, t.Kind.Size), true)) : Edges.Spelled(t, Int.Read(t.Kind, found.Report.AsSpan(offset)));
         // Show preceding captured bindings and counters only while the loops and blocks around them still contain the failure.
         var around = All(f.Syntax).Where(x => x.Kind is SyntaxKind.For or SyntaxKind.Block).Select(x => x.Span).ToList();
-        var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.Span.Start < at.Start && around.All(x => !Holds(x, l.v.Span) || Holds(x, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
+        var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.At.Start < at.Start && around.All(x => !Holds(x, l.v.At) || Holds(x, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
         if (found.Report[ExampleReport.Type] is not (0 or (byte)Kind.Bool)) {
             var type = PType.Of((Kind)found.Report[ExampleReport.Type]);
             lets.Add($"{Value(type, ExampleReport.Left)} is not {Value(type, ExampleReport.Right)}");

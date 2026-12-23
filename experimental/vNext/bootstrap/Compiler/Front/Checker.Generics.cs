@@ -8,6 +8,12 @@ namespace Puck.Compiler;
 public readonly record struct Choice(Kind Kind, int Lanes = 0) {
     /// <summary>Gets the version key used in symbols and timing baselines.</summary>
     public string Name => Lanes == 0 ? Kind.Name : $"{Kind.Name}x{Lanes}";
+    /// <summary>Reads what <see cref="Name"/> wrote, or gives null for another word.</summary>
+    internal static Choice? Parse(string name) {
+        var at = name.LastIndexOf('x');
+        var (kind, lanes) = at > 0 && int.TryParse(name[(at + 1)..], out var n) ? (name[..at], n) : (name, 0);
+        return Checker.Choosable.Where(k => k.Name == kind).Select(k => (Choice?)new Choice(k, lanes)).FirstOrDefault();
+    }
     internal string TypeName => new PType(Kind, Math.Max(1, Lanes)).ToString();
 }
 
@@ -58,7 +64,7 @@ public sealed partial class Checker {
 
     static readonly Kind[] Wholes = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.I256, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128, Kind.U256];
     static readonly Kind[] Fractions = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
-    static readonly Kind[] Choosable = [.. Wholes, .. Fractions];
+    internal static readonly Kind[] Choosable = [.. Wholes, .. Fractions];
     static readonly Dictionary<string, Kind[]> Groups = new(StringComparer.Ordinal) {
         ["integer"] = Wholes, ["unsigned"] = [.. Wholes.Where(k => !PType.Of(k).IsSigned)], ["signed"] = [.. Wholes.Where(k => PType.Of(k).IsSigned)],
         ["fractional"] = Fractions, ["number"] = Choosable,

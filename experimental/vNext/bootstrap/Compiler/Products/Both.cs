@@ -135,6 +135,15 @@ static partial class Both {
         var lays = new ConcurrentBag<bool>();
         // Of each whole module, whether private and test signatures agree byte-for-byte.
         var privates = new ConcurrentBag<bool>();
+        // Of each whole module, whether script wait positions agree.
+        var waitChecks = new ConcurrentBag<bool>();
+        // Of each whole module, whether script start/stop edges agree.
+        var startChecks = new ConcurrentBag<bool>();
+        // Of each whole module with passes, whether pass metadata agrees.
+        var passChecks = new ConcurrentBag<bool>();
+        // Of each function with explanation marks, if requested, whether explained PIR matches C#.
+        var explainedRows = new ConcurrentBag<(string Module, string Function, string? Diff)>();
+        var unexplained = new ConcurrentBag<string>();
         var answers = new ConcurrentBag<string>();
         // Of each function with the same code, if somebody asks, how many steps it has and which of them stand for another statement in Puck.
         var marked = new ConcurrentBag<(string Module, string Function, (int Steps, string[] Other) Marks)>();
@@ -149,9 +158,9 @@ static partial class Both {
             var m = all[name];
             using var tree = Only(m.Source!, name);
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
-            var notes = new List<Reference>();
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, where, stops, layout, marks, signatures) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, interfaces: one.Made.Interfaces.Values, signatures: true, names: notes);
+            var checkedAll = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Tests | Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Waits | Front.Asked.Starts | Front.Asked.Passes, interfaces: one.Made.Interfaces.Values);
+            var (text, face, why, where, stops, layout, marks, signatures, notes, scriptWaits, scriptStarts, passShapes) = (checkedAll.Pir, checkedAll.Interface, checkedAll.Why, checkedAll.At, checkedAll.Stops, checkedAll.Layout, checkedAll.Marks, checkedAll.Signatures, checkedAll.Names, checkedAll.Waits, checkedAll.Starts, checkedAll.Passes);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{Convert.ToHexString(signatures)}\n{stops}\n{why}")}");
             var original = one.Made.Of(name);
@@ -228,8 +237,49 @@ static partial class Both {
                 var samePrivate = expectedPrivate.Encode().AsSpan().SequenceEqual(signatures);
                 privates.Add(samePrivate);
                 if (!samePrivate) rows.Add(new(name, "", Sort.Other, $"the private and test signatures differ {Apart(expectedPrivate, signatures)}", m.Source!.Path));
+                var (expectedWaits, expectedStarts) = original.Scripts;
+                var sameWaits = SameWaits(expectedWaits, scriptWaits);
+                waitChecks.Add(sameWaits);
+                if (!sameWaits) rows.Add(new(name, "", Sort.Other, $"the script waits differ (C# {expectedWaits.Length}, Puck {scriptWaits.Length})", m.Source!.Path));
+                (string From, string[] To)[] gotStarts = [.. scriptStarts.Select(s => (s.From.Length == 0 ? "" : $"{name}.{s.From}", To: s.To.Select(t => $"{name}.{t}").ToArray()))];
+                var sameStarts = SameStarts(expectedStarts, gotStarts);
+                startChecks.Add(sameStarts);
+                if (!sameStarts) rows.Add(new(name, "", Sort.Other, $"the script starts differ (C# {FormatStarts(expectedStarts)}, Puck {FormatStarts(gotStarts)})", m.Source!.Path));
+                var expectedPasses = PassShapesOf(m, original.Main);
+                if (expectedPasses.Length > 0 || passShapes.Length > 0) {
+                    var samePasses = SamePasses(expectedPasses, passShapes);
+                    passChecks.Add(samePasses);
+                    if (!samePasses) rows.Add(new(name, "", Sort.Other, $"the passes differ {Apart(expectedPasses, passShapes)}", m.Source!.Path));
+                }
+                var csExp = asked.Contains("explained") ? original.Explained() : null;
+                if (asked.Contains("explained") && csExp is null) unexplained.Add(name);
+                if (csExp is not null) {
+                    var exp = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: one.Made.Interfaces.Values);
+                    if (exp.Why is null && exp.Stops.Length == 0) {
+                        var puckExp = Marked(Parser.Parse(exp.Pir), exp.Marks);
+                        Verifier.Verify(puckExp);
+                        var puckBy = puckExp.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+                        foreach (var cf in csExp.Functions) {
+                            if (!puckBy.TryGetValue(cf.Name, out var pf)) {
+                                explainedRows.Add((name, cf.Name, "missing in Puck explained PIR"));
+                                continue;
+                            }
+                            var (_, his) = Header(Printer.Print(new Module(name, [], [cf])).Split("fn @", 2)[1] is var h ? "fn @" + h.TrimEnd('\n', '}') : "");
+                            var (_, own) = Header(Printer.Print(new Module(name, [], [pf])).Split("fn @", 2)[1] is var o ? "fn @" + o.TrimEnd('\n', '}') : "");
+                            explainedRows.Add((name, cf.Name, Differs(his, own)));
+                        }
+                    } else {
+                        explainedRows.Add((name, "", $"stopped: {exp.Why ?? exp.Stops}"));
+                    }
+                }
             }
         });
+        if (asked.Contains("explained")) {
+            foreach (var (module, function, diff) in explainedRows.Where(o => o.Diff is not null).OrderBy(o => o.Module, StringComparer.Ordinal).ThenBy(o => o.Function, StringComparer.Ordinal))
+                say($"EXPLAINED {module}.{function}  {diff}");
+            say($"explained PIR checked for {explainedRows.Count} functions, {explainedRows.Count(o => o.Diff is null)} identical, {explainedRows.Count(o => o.Diff is not null)} differ");
+            if (!unexplained.IsEmpty) say($"C# makes no explained PIR of {unexplained.Count} modules: {string.Join(", ", unexplained.Order(StringComparer.Ordinal))}");
+        }
         if (asked.Contains("marks")) {
             foreach (var (module, function, (_, other)) in marked.Where(o => o.Marks.Other.Length > 0).OrderBy(o => o.Module, StringComparer.Ordinal).ThenBy(o => o.Function, StringComparer.Ordinal))
                 say($"MARKS {module}.{function}  {other.Length} steps: {string.Join("; ", other.Take(4))}");
@@ -240,10 +290,10 @@ static partial class Both {
         var alike = 0;  // Not counted by name: a module can have that of an interface.
         foreach (var i in declared) {
             using var tree = Only(i.Syntax.Tree.Source, i.Name);
-            var (_, face, why, where, _, _, _, _) = Front.Checked(tree, []);
-            var at = $"{i.Syntax.Tree.Source.Shown}:{i.Syntax.Tree.Source.Position(tree.At(where)).Line}";
-            if (why is not null) rows.Add(new(i.Name, "", Sort.Stopped, why, at));
-            else if (!i.Face.Encoded.AsSpan().SequenceEqual(face)) rows.Add(new(i.Name, "", Sort.Other, $"the interface differs {Apart(i.Face, face)}", at));
+            var r = Front.Checked(tree, []);
+            var at = $"{i.Syntax.Tree.Source.Shown}:{i.Syntax.Tree.Source.Position(tree.At(r.At)).Line}";
+            if (r.Why is not null) rows.Add(new(i.Name, "", Sort.Stopped, r.Why, at));
+            else if (!i.Face.Encoded.AsSpan().SequenceEqual(r.Interface)) rows.Add(new(i.Name, "", Sort.Other, $"the interface differs {Apart(i.Face, r.Interface)}", at));
             else alike++;
         }
         var functions = rows.Where(r => r.Function.Length > 0 && !IsTest(r.Function)).ToArray();
@@ -271,6 +321,9 @@ static partial class Both {
         say($"it says of {names.Sum(n => n.Same)} of {names.Sum(n => n.All)} names what C# says (`puckc both names`)");
         if (!lays.IsEmpty) say($"it lays out {lays.Count(isLaid => isLaid)} of {lays.Count} states as C# does");
         if (!privates.IsEmpty) say($"it agrees on private and test signatures of {privates.Count(ok => ok)} of {privates.Count} modules");
+        if (!waitChecks.IsEmpty) say($"it agrees on script waits of {waitChecks.Count(ok => ok)} of {waitChecks.Count} modules");
+        if (!startChecks.IsEmpty) say($"it agrees on script starts of {startChecks.Count(ok => ok)} of {startChecks.Count} modules");
+        if (!passChecks.IsEmpty) say($"it agrees on passes of {passChecks.Count(ok => ok)} of {passChecks.Count} modules with passes");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         Console.Error.WriteLine($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
@@ -437,6 +490,58 @@ static partial class Both {
             known[f.Name] = new(effect.ToString().ToLowerInvariant(), f.Inbound.ToString().ToLowerInvariant(), f.Depth, f.Counted, f.Calls);
         }
         return known;
+    }
+
+    /// <summary>The scripts of <paramref name="symbol"/> with their declaration and wait statement offsets.</summary>
+    internal static Front.ScriptWait[] WaitsOf(ModuleSymbol symbol) =>
+        [.. symbol.Functions.Select(f => f.Script).OfType<ScriptSymbol>().Select(s =>
+            new Front.ScriptWait(s.Name, s.Syntax.Span.Start, [.. s.Stands.Select(w => w.Wait.Span.Start)]))];
+
+    static bool SameWaits(Front.ScriptWait[] a, Front.ScriptWait[] b) =>
+        a.Length == b.Length && a.Zip(b).All(p => p.First.Name == p.Second.Name && p.First.NodeAt == p.Second.NodeAt && p.First.Waits.SequenceEqual(p.Second.Waits));
+
+    static bool SameStarts((string From, string[] To)[] a, (string From, string[] To)[] b) =>
+        FormatStarts(a) == FormatStarts(b);
+
+    static string FormatStarts((string From, string[] To)[] edges) =>
+        string.Join("; ", edges.GroupBy(e => e.From, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => $"{g.Key}->[{string.Join(",", g.SelectMany(x => x.To).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))}]"));
+
+    static PassShape[] PassShapesOf(ModuleProduct m, Module pir) =>
+        [.. m.Passes.Select(p => {
+            var kernel = $"{p.Name}{Function.Made}kernel";
+            var isCompute = pir.Functions.Any(f => f.Name == kernel);
+            return new PassShape(p, isCompute ? kernel : $"{p.Name}{Function.Made}vertex", isCompute ? null : $"{p.Name}{Function.Made}fragment");
+        })];
+
+    static bool SameClear(float[]? a, float[]? b) =>
+        a is null && b is null
+        || a is not null && b is not null && a.Length == b.Length && a.Zip(b).All(p => BitConverter.SingleToUInt32Bits(p.First) == BitConverter.SingleToUInt32Bits(p.Second));
+
+    static bool SamePass(PassShape a, PassShape b) =>
+        a.Of.Name == b.Of.Name
+        && a.Vertex == b.Vertex
+        && a.Fragment == b.Fragment
+        && SameClear(a.Of.Clear, b.Of.Clear)
+        && a.Of.Depth == b.Of.Depth
+        && a.Of.Blend == b.Of.Blend
+        && a.Of.Vertices == b.Of.Vertices
+        && a.Of.Instances == b.Of.Instances
+        && a.Of.Size == b.Of.Size
+        && a.Of.Fields.SequenceEqual(b.Of.Fields);
+
+    static bool SamePasses(PassShape[] a, PassShape[] b) =>
+        a.Length == b.Length && a.Zip(b).All(p => SamePass(p.First, p.Second));
+
+    static string FormatPass(PassShape p) =>
+        $"{p.Of.Name}({p.Vertex},{p.Fragment ?? "-"} clear={(p.Of.Clear is null ? "none" : string.Join(",", p.Of.Clear.Select(BitConverter.SingleToUInt32Bits)))} depth={p.Of.Depth} blend={p.Of.Blend} v={p.Of.Vertices} i={p.Of.Instances} size={p.Of.Size} fields=[{string.Join(",", p.Of.Fields)}])";
+
+    static string Apart(PassShape[] expected, PassShape[] got) {
+        if (expected.Length != got.Length) return $"(C# {expected.Length} passes, Puck {got.Length})";
+        for (var i = 0; i < expected.Length; i++) {
+            if (!SamePass(expected[i], got[i])) return $"in pass {i + 1}: C# {FormatPass(expected[i])}, Puck {FormatPass(got[i])}";
+        }
+        return "";
     }
 
     static string? Differs(string wanted, string got) {

@@ -918,6 +918,12 @@ export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u3
   return Checking.Found()
 }
 
+// Whether [name] is a module that is imported and that nobody has. The import says so, once.
+positional fn missing_import(c: &Checking.Checking, name: [u8]) -> bool {
+  return any(for one in c.modules.used() { c.names.text(one) == name })
+      and not any(for one in c.shown { one.module == name })
+}
+
 /// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
 export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
@@ -1017,6 +1023,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
     )
     return Checking.Found()
   }
+  if missing_import(&c, text) { return Checking.Found() }
   let near = near_visible(&c, text)
   if near != "" {
     c.told.book.tell(
@@ -1163,6 +1170,7 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
       c.told.book.more(hdr_end, hdr_end, "\nsuggestion: \nimport {a}")
       return
     }
+    if missing_import(&c, mod_name) { return }
     let near = near_imported_module(&c, mod_name)
     if near != "" {
       c.told.book.tell(
@@ -1303,7 +1311,7 @@ export positional fn missing_module(c: &Checking.Checking, node: u32) {
       .N004,
       name_tok.start,
       name_tok.end,
-      "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line.",
+      "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line (for example `puckc check mine src/std`).",
       name,
       "",
     )

@@ -24,7 +24,15 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
     internal static IEnumerable<string> Names(Syntax n) => Within(n).Select(n => n.Kind == SyntaxKind.Name ? n.Text
         : n is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Select } callee, ..] } ? callee.Name() : null).OfType<string>();
 
-    public static Reach Of(ModuleSymbol m) {
+    /// <summary>The scripts that each function (or `""` for tests) starts or stops.</summary>
+    internal static (string From, string[] To)[] StartsOf(ModuleSymbol m) {
+        string Own(string name) => $"{m.Name}.{Written(name)}";
+        var functions = m.Functions.Union(new[] { m.Begin, m.Tick, m.Migrate }.OfType<FunctionSymbol>()).ToList();
+        return [.. functions.GroupBy(f => f.Test is null ? Own(f.Name) : "")
+            .Select(g => (g.Key, To: g.SelectMany(f => f.Starts.Select(s => Own(s.Script))).Distinct().ToArray())).Where(g => g.To.Length > 0)];
+    }
+
+    public static Reach Of(ModuleSymbol m, (string From, string[] To)[] starts) {
         string Own(string name) => $"{m.Name}.{Written(name)}";
         // The blocks that the engine calls stand beside the functions.
         var functions = m.Functions.Union(new[] { m.Begin, m.Tick, m.Migrate }.OfType<FunctionSymbol>()).ToList();
@@ -38,7 +46,7 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
             .Select(g => (g.Key, To: g.SelectMany(to).Distinct().ToArray())).Where(g => g.To.Length > 0)];
         return new(m.Name, asked, [.. scripts.Select(Own)], m.Functions.Any(f => f.Test is not null),
             [.. Each(f => f.Calls.Select(c => Own(c.Callee.Name)).Concat(f.OutsideCalls.Select(c => $"{c.Callee.Library}.{Written(c.Callee.Symbol)}"))), ("", [.. constants.Distinct()])],
-            Each(f => f.Starts.Select(s => Own(s.Script))));
+            starts);
     }
 
     /// <summary>Returns the functions of <paramref name="of"/> that no block of <paramref name="all"/> reaches. A script also has to be started.</summary>
@@ -62,7 +70,7 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
         var missed = Missed(all, of);
         if (missed.Count == 0) return "";
         // The way to a function can lead through a module that has no block of its own.
-        var between = result.Modules.Values.Where(m => m.Reached is null && m.Source is { } s && ours(s) && m.Symbol is not null).Select(m => Of(m.Symbol!)).ToList();
+        var between = result.Modules.Values.Where(m => m.Reached is null && m.Source is { } s && ours(s) && m.Symbol is not null).Select(m => Of(m.Symbol!, StartsOf(m.Symbol!))).ToList();
         if (between.Count > 0) missed = Missed([.. all, .. between], of);
         if (missed.Count == 0) return "";
         var names = string.Join(", ", missed.Take(Named).Select(n => $"`{n}`")) + (missed.Count > Named ? $" and {missed.Count - Named} more" : "");

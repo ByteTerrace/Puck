@@ -246,7 +246,9 @@ struct Come { answer: u32 seen: u32 }
 
 // Ends what a turn does with its member, which comes to [come]. Returns what the turn comes to.
 positional fn part(c: &Checking.Checking, q: &Query, come: Come) -> Come {
-  if Peopled.is_more(&c, q.people, q.stirs) { c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, q.node) }
+  if Peopled.is_more(&c, q.people, q.stirs) {
+    c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, q.node)
+  }
   if q.has_member == nowhere { return come }
   let places = now(&c, q.people.left)
   let yes = Counts.shut(&c, q.ends)
