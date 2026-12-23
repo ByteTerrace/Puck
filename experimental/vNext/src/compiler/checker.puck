@@ -171,16 +171,16 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   let functions = c.functions.count
   Raws.place(&c)
   Imports.read(&c)
-  Structs.all(&c)
+  let waits = not Structs.all(&c, false)
   let asks = if lent == "" then Workings.asks(&c) else ""
   if asks != "" { return asks }
   let to = stack(Edited.Written)
   let work = stack(Workings.Work)
-  for k in 0..c.constants.count {
-    constant(&c, k)
-    if not c.goes_on() and not c.is_unproved() { work_out(&c, k, &work, lent, &to) }
-    let _ = c.is_done((c.constants.get(k) else Checking.Constant()).name, true)
+  if waits {
+    for k in 0..c.constants.count { if Structs.waits_for(&c, k) { settled(&c, k, &work, lent, &to) } }
+    let _ = Structs.all(&c, true)
   }
+  for k in 0..c.constants.count { settled(&c, k, &work, lent, &to) }
   Workings.finish(&c, &work)
   for k in 0..functions { head(&c, k) }
   for k in 0..c.foreigns.count { foreign_head(&c, k) }
@@ -456,6 +456,15 @@ positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
   return is_so
 }
 
+// Has the constant [at] be known, or notes what stopped that.
+positional fn settled(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [u8], to: &Edited.Written) {
+  let own = c.constants.get(at) else { return }
+  if c.meaning(own.name).means != .constant { return }
+  constant(&c, at)
+  if not c.goes_on() and not c.is_unproved() { work_out(&c, at, &w, lent, &to) }
+  let _ = c.is_done(own.name, true)
+}
+
 positional fn constant(c: &Checking.Checking, at: u32) {
   let _ = Expressions.constant(&c, at)
   let own = c.constants.get(at) else { return }
@@ -721,7 +730,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
   let params = Checking.args_of(&c, 0, end)
-  let results = Statements.values_of(&c, c.result)
+  let results = Locals.values_of(&c, c.result)
   for nth in 0..gives.count {
     c.kept.push(&c.args, (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value)
   }

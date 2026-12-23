@@ -28,6 +28,7 @@ import Leads
 import Learned
 import Limbs
 import Longs
+import Matches
 import Natives
 import Numbers
 import Opens
@@ -123,6 +124,7 @@ positional fn nested(
     return invoke(&c, node, want)
   }
   if kind == .Instead { return instead(&c, node, want) }
+  if kind == .Match { return Matches.inside(&c, node, want) }
   return never(&c, not_yet(kind), node)
 }
 
@@ -132,7 +134,6 @@ struct Later { kind: Grammar.SyntaxKind what: Reasons.Reason }
 const later: [Later] = [
   Later(kind = .List, what = .lists),
   Later(kind = .Handed, what = .handed_functions),
-  Later(kind = .Match, what = .enums),
   Later(kind = .Interface, what = .behaviours),
   Later(kind = .Foreign, what = .raw_modules),
   Later(kind = .Cell, what = .raw_modules),
@@ -1056,7 +1057,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   a.range = c.range(a)
   Records.reach(&c, a)
   let yes = c.draft.shut(was)
-  let _ = c.learned.leave(&c.draft, mark)
+  let after_yes = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
   // What names its enum does not need to hear of it.
@@ -1067,7 +1068,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   b.range = c.range(b)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
-  let _ = c.learned.leave(&c.draft, mark)
+  c.learned.either_memory(&c.draft, after_yes, c.learned.leave(&c.draft, mark))
   // Of the calls in a choice those of both ways count, and of those in a statement only the more.
   if has_depth(&c, first, second) and has_depth(&c, second, c.calls.count) {
     return never(&c, .recursion_in_both_ways_of_a_choice, node)
@@ -1091,6 +1092,12 @@ positional fn has_depth(c: &Checking.Checking, first: u32, end: u32) -> bool {
     if to.depth != 0 and to.total == 0 { return true }
   }
   return false
+}
+
+// The range of [made], which is [from] in a type that may be another one.
+positional fn known_as(from: Checking.Found, made: Checking.Found) -> Bounds.Range {
+  if made.kind == from.kind or not made.kind.is_integer() or not from.kind.is_integer() { return made.range }
+  return if Bounds.takes(made.kind, from.kind, from.range) then made.range.meet(from.range) else made.range
 }
 
 /// The choice between [one] and [two], whose code is in the regions [yes] and [no], where they lie in the ranges that
@@ -1125,6 +1132,9 @@ export positional fn choice(
     b = same.b
   }
   if a.kind.is_fixed() and not Fixed.stored(&c, a, b, node) { return Checking.Found() }
+  // What the way knows of a number still holds where that has another type.
+  a.range = known_as(one, a)
+  b.range = known_as(two, b)
   let range = a.range.join(b.range)
   let paired = Numbers.common(&c, a, b)
   a = Operators.held(&c, paired.a)
@@ -3461,7 +3471,8 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
   if not c.goes_on() { return Checking.Found() }
   Grants.begins(&c, of.type, node)
   // An allocator that has no room left gives none.
-  if not c.fails { return never(&c, .something_that_can_fail, node) }
+  let drops = c.drops == node
+  if not c.fails and not drops { return never(&c, .something_that_can_fail, node) }
   let steps = &c.draft.code.steps
   var first = steps.count
   var count = Grants.held(&c, strict_fitted(&c, c.part(first_of, 1), Records.said(&c, c.plain(.u64))), first)
@@ -3474,7 +3485,10 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     return never(&c, .struct_that_can_be_written, node)
   }
   let source = Grants.held(&c, Places.address(&c, place), first)
+  let fails = c.fails
+  c.fails = true
   count = Grants.limit(&c, of.type, count, node)
+  c.fails = fails
   var had = Grants.Again()
   var shows = Grants.Again()
   if all == 3 and c.goes_on() {
@@ -3491,7 +3505,16 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     had = Grants.held(&c, whole.at, first)
     shows = Grants.held(&c, whole.length, first)
   }
-  return Grants.room(&c, of.type, count, source, had, shows)
+  c.fails = true
+  let found = Grants.room(&c, of.type, count, source, had, shows)
+  c.fails = fails
+  return found
+}
+
+/// Whether [node] asks a source of memory for room.
+export positional fn is_room(c: &Checking.Checking, node: u32) -> bool {
+  let to = c.part(node, 0)
+  return c.kind(node) == .Invoke and c.kind(to) == .Name and c.built_in(node).does == .grant
 }
 
 // The type of the elements of the list [node], which stands where no place says it: that of the first one that says its
@@ -3842,14 +3865,14 @@ positional fn kept_choice(c: &Checking.Checking, node: u32, type: u32, open: boo
   let a = kept(&c, first, type, open)
   Records.reach(&c, a)
   let yes = c.draft.shut(was)
-  let _ = c.learned.leave(&c.draft, mark)
+  let after_yes = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
   let b = kept(&c, second, type, open)
   Elses.rejoin(&c, outer)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
-  let _ = c.learned.leave(&c.draft, mark)
+  c.learned.either_memory(&c.draft, after_yes, c.learned.leave(&c.draft, mark))
   if not c.goes_on() { return Checking.Found() }
   let answers: Pir.Answers = if by_data(&c, ask, false) then .guessed else .learnt
   let spare: u32 = if not open then 0
@@ -3893,7 +3916,7 @@ positional fn rather(
   var want = asks
   var is_whole = Optionals.is_one(&c, want.type)
   var place = if is_whole then Optionals.inner(&c, want.type) else Checking.Said(type = want.type, kind = want.kind)
-  place.limits = Bounds.full(place.kind)
+  if not is_whole and place.type != 0 and place.kind != .none { place = Records.said(&c, place.type) }
   // An operand has the type of its first value.
   if place.kind.is_integer() and not is_whole and not want.is_place { place = Checking.Said() }
   // A `wrap` there is one in the type of its operands: what does not fit the place then is what the `else` is for.
@@ -3912,7 +3935,9 @@ positional fn rather(
     is_whole = true
     want = Checking.Want(type = Optionals.type_of(&c, to.type), several = true)
   }
-  if not is_alone or (place.kind != .none and place.kind != to.kind) {
+  // An optional number that is there may still lie outside the limits of its place.
+  let is_limited = place.kind.is_integer() and place.limits != Bounds.full(place.kind)
+  if not is_alone or is_limited or (place.kind != .none and place.kind != to.kind) {
     return checked(&c, node, nth, want, taken(&c, found, place, node), from, before)
   }
   let own = Optionals.opened(&c, found)
@@ -3955,7 +3980,7 @@ positional fn following(
   Elses.rejoin(&c, outer)
   other.range = c.range(other)
   Records.reach(&c, other)
-  let _ = c.learned.leave(&c.draft, mark)
+  c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, mark), Learned.Kept())
   if c.goes_on() and (other.kind != to.kind or (other.gives == .parts and not is_same(&c, other.type, to.type))) {
     return never(&c, .operands_of_one_type, node)
   }
@@ -3983,6 +4008,9 @@ positional fn checked(
   one.range = c.range(one)
   Records.reach(&c, one)
   let kept = Elses.back(&c, from)
+  // Something may have been written before what fails, so the other value knows only what every way left as it was.
+  let mark = c.learned.mark()
+  c.learned.either_memory(&c.draft, kept, Learned.Kept())
   let was = c.draft.open()
   var other = following(&c, node, nth, want, said_of(one))
   let no = c.draft.shut(was)
@@ -4006,13 +4034,13 @@ positional fn checked(
     }
     var made = Gathers.gathered(&c, from, one, other, false, c.name("kept")).value
     made.writes = one.writes
-    c.learned.recall(&c.draft, kept)
+    c.learned.recall_since(&c.draft, kept, mark)
     return Optionals.kept(&c, made)
   }
   // Whether all held is false until then, as the values are zeros.
   let _ = c.draft.constant_after(c.draft.behind_constants(before), .bool, 0, c.labels.c)
   let made = Gathers.gathered(&c, from, one, Checking.Found(), true, c.name("kept"))
-  c.learned.recall(&c.draft, kept)
+  c.learned.recall_since(&c.draft, kept, mark)
   let _ = c.draft.open()
   let yes = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
@@ -4140,9 +4168,20 @@ export positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kin
     at = if is_one then c.tree.node(at).next else wrap(at + 1)
     if not is_one and (c.kind(one) != .Name or c.meaning(c.name(c.word(one, 0))).means != .local) { continue }
     let own = widest(&c, one)
-    if own.kind != kind and own.kind.is_integer() and not Numbers.is_bare(own) { return false }
+    if own.kind == kind or not own.kind.is_integer() or Numbers.is_bare(own) { continue }
+    if not is_count(&c, node, one) { return false }
   }
   return true
+}
+
+// Whether [at] stands in the count of a shift in [node], whose type says nothing of what the shift gives.
+positional fn is_count(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  for one in node..max(node, at) {
+    if c.kind(one) != .Binary or (c.own(one) != "<<" and c.own(one) != ">>") { continue }
+    let count = c.part(one, 1)
+    if at >= count and at < c.tree.node(count).next { return true }
+  }
+  return false
 }
 
 // Whether [node] calls a function that may give none, or names an optional value.

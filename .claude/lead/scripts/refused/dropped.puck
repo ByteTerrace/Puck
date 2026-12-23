@@ -1,0 +1,124 @@
+module T
+import Memory
+import Rings
+import Lists
+import Bits
+struct Own { n: u32 = 0 items: &[u64] = [] }
+// ---
+fn a1(of: &Rings.Ring(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let before = of.items
+  of.items = room([T; count], &from, before) else { return false }
+  return true
+}
+
+fn a2(count: u64, from: &Memory.Source) -> bool {
+  let more = room([u64; count], &from) else { return false }
+  return length(more) > 3
+}
+
+fn a3(least: u64 in 0..=1 << 30, from: &Memory.Source) -> bool {
+  let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, 8))
+  let more = room([u64; slots], &from) else { return false }
+  return length(more) > 3
+}
+
+fn a4(of: &Rings.Ring(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let more = room([T; count], &from) else { return false }
+  if not of.move_into(more) { return false }
+  return true
+}
+
+fn a5(before: &[u64], from: &Memory.Source) -> bool {
+  let _ = room([u64; 0], &from, before)
+  return true
+}
+
+fn a6(of: &Rings.Ring(u32), count: u64, from: &Memory.Source) -> bool {
+  let before = of.items
+  of.items = room([u32; count], &from, before) else { return false }
+  return true
+}
+
+fn a7(of: &Rings.Ring(T), count: u32 in 0..=9, from: &Memory.Source) -> bool where T in zeroed {
+  let before = of.items
+  of.items = room([T; count], &from, before) else { return false }
+  return true
+}
+
+fn a8(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let before = of.items
+  of.items = room([T; count], &from, before) else { return false }
+  return true
+}
+
+fn a9(count: u64, from: &Memory.Source) -> bool {
+  let slots = if count > 3 then 7u64 else 9
+  let more = room([u64; slots], &from) else { return false }
+  return length(more) > 3
+}
+
+fn b1(own: &Own, from: &Memory.Source) -> u32 {
+  let a = own.n
+  let _ = room([u64; 0], &from, own.items)
+  return a & own.n
+}
+
+fn b2(own: &Own, from: &Memory.Source, k: u32) -> u32 {
+  if own.n > 3 {
+    let _ = room([u64; k], &from)
+    return own.n
+  }
+  return 0
+}
+
+fn b3(own: &Own, from: &Memory.Source, k: u32) {
+  let _ = room([u64; own.items[k]], &from)
+}
+
+fn b4(v: [u64], from: &Memory.Source, k: u32) {
+  let _ = room([u64; v[k] else 0], &from)
+}
+
+fn b5(from: &Memory.Source, k: u64) -> u64 {
+  let _ = room([u64; k], &from)
+  return k * 8
+}
+
+fn b6(from: &Memory.Source, k: u64) -> u32 {
+  let _ = (room([u8; k], &from))
+  return u32(k)
+}
+
+fn b7(from: &Memory.Source, k: u64) {
+  let all = room([u8; k], &from)
+}
+
+fn b8(from: &Memory.Source, k: u64) -> bool {
+  let _ = length(room([u8; k], &from))
+  return true
+}
+
+fn b9(from: &Memory.Source, k: u64) -> bool {
+  let _ = room([u8; k], &from) else { return false }
+  return true
+}
+
+fn c1(from: Memory.Source, k: u64) { let _ = room([u8; k], &from) }
+
+fn c2(from: &Memory.Source, k: i64) { let _ = room([u8; k], &from) }
+
+fn c3(from: &Memory.Source, v: [u8]) { let _ = room([u8; 0], &from, v) }
+
+fn c4(from: &Memory.Source, v: &[u8]) { for k in 0..9 { let _ = room([u8; k], &from, v) } }
+
+fn c5(from: &Memory.Source, v: &[u8]) { let _ = if length(v) > 3 then room([u8; 0], &from, v) else v }
+
+fn c6(from: &Memory.Source, v: &[u8]) { let _ = room([u8; 0], &from, v[0..3]) }
+
+fn c7(from: &Memory.Source, v: &[u8]) { let _ = room([u8; 0], &from, room([u8; 3], &from)) }
+
+fn c8(from: &Memory.Source, v: &[u8]) { let _ = v[3] }
+
+fn c9(from: &Memory.Source, v: &[u8]) { let _: &[u8] = room([u8; 0], &from, v) }
+
+fn d1(from: &Memory.Source, v: &[u8]) { var _ = room([u8; 0], &from, v) }

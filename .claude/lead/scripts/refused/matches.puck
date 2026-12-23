@@ -1,0 +1,143 @@
+module T
+enum Kind { one two three }
+struct Row { a: u32 = 0 b: u32 = 0 low: u32 in 0..8 = 0 name: [u8] = "" }
+struct Rows { all: [Row; 8] at: u32 in 0..8 = 0 }
+positional fn step(r: &Rows) -> u32 in 0..8 { r.at = 3 return r.at }
+positional fn next(r: &Row) -> u32 { r.a = 3 return r.a }
+positional fn low(x: u32 in 0..8) -> u32 { return x }
+positional fn two(x: u32, y: u32) -> u32 { return x ^ y }
+positional fn text(r: &Row, x: [u8]) { if length(x) > 0 { r.a = x[0] } }
+positional fn each(n: u32, do: fn(k: u32) -> u32) -> u32 { var s: u32 = 0 for k in 0..n { s = s ^ do(k = k) } return s }
+positional fn any_of(a: T, b: T) -> T where T in u32, u64 { return a ^ b }
+// ---
+fn a1(r: &Row, k: Kind) { r.a = match k { one { 1 } two { 2 } three { 3 } } }
+
+fn a2(r: &Row, k: Kind) { r.a = match k { one { r.b = 5  1 } two { 2 } three { return } } }
+
+fn a3(r: &Rows, k: Kind) { var i: u32 in 0..8 = r.at  r.all[i].a = match k { one { i = 0  3 } two { 4 } three { 5 } } }
+
+fn a4(r: &Rows, k: Kind) { r.all[r.step()].a = match k { one { r.at = 1  3 } two { 4 } three { 5 } } }
+
+fn a5(r: &Rows, k: Kind, n: u32) { r.all[n].a = match k { one { 3 } two { 4 } three { 5 } } }
+
+fn a6(r: &Rows, k: Kind, n: u32) { var i = n  r.all[i].a = match k { one { i = 1 3 } two { i = 2 4 } three { i = 3 5 } } }
+
+fn a7(r: &Rows, k: Kind, n: u32 in 0..8) { var i = u32(n)  r.all[i].a = match k { one { i = 10 3 } two { 4 } three { 5 } } }
+
+fn a8(r: &Row, k: Kind, n: u32) { r.low = match k { one { 1 } two { n } three { 3 } } }
+
+fn a9(r: &Row, k: Kind, n: u32) { r.low = match k { one { 1 } two { n & 7 } three { 3 } } }
+
+fn b1(r: Row, k: Kind) { r.a = match k { one { 1 } two { 2 } three { 3 } } }
+
+fn b2(r: &Row, k: Kind) { r.a = match k { one { 1 } two { true } three { 3 } } }
+
+fn b3(r: &Row, k: Kind) { r.a = match k { one { 1 } two { r.b = 1 } three { 3 } } }
+
+fn b4(r: &Rows, k: Kind) { r.all[1] = match k { one { Row(a = 1) } two { Row(b = 1) } three { r.all[2] } } }
+
+fn b5(r: &Rows, k: Kind) { let own = &r.all[1]  own.a = match k { one { 1 } two { own.b } three { 3 } } }
+
+fn b6(r: &Rows, k: Kind, m: &[u32]) { m[0] = match k { one { 1 } two { 2 } three { 3 } } }
+
+fn b7(r: &Rows, k: Kind, m: &[u32]) { if length(m) > 3 { m[3] = match k { one { 1 } two { 2 } three { 3 } } } }
+
+fn b8(r: &Row, k: Kind, m: [u8]) { r.name = match k { one { "a" } two { m } three { "" } } }
+
+fn b9(r: &Row, k: Kind) { let own = stack([u8; 4]) r.name = match k { one { "a" } two { own } three { "" } } }
+
+fn c1(k: Kind, n: u32) -> u32 { let (a, b) = match k { one { (n, 1) } two { (2, n) } three { (3, 4) } }  return a ^ b }
+
+fn c2(k: Kind, n: u64) -> u64 { let (a, b) = match k { one { (n, n) } two { (2, n) } three { (3, 4) } }  return a ^ b }
+
+fn c3(k: Kind, n: u64) -> u64 { let (a, b, d) = match k { one { (n, n, n) } two { (2, n, 1) } three { (3, 4, 5) } }  return a ^ b ^ d }
+
+fn c4(k: Kind, n: u64) -> u64 { let (a, b) = match k { one { (n, n) } two { return 5 } three { (3, 4) } }  return a ^ b }
+
+fn c5(k: Kind, n: u64) -> u64 { let (a, b) = match k { one { (n, n) } two { (1, 2, 3) } three { (3, 4) } }  return a ^ b }
+
+fn c6(k: Kind, n: u64) -> u64 { let (a, b) = match k { one { n } two { 1 } three { 2 } }  return a ^ b }
+
+fn c7(k: Kind, n: u64) -> u32 { let (a, b) = match k { one { (n, n) } two { (1, 2) } three { (3, 4) } }  return u32(a) }
+
+fn c8(k: Kind, n: u64) -> u64 { let (a, b) = match k { one { (1, 2) } two { (n, n) } three { (3, 4) } }  return a ^ b }
+
+fn c9(k: Kind, n: u64, m: u32) -> u64 { let (a, b) = match k { one { (n, m) } two { (n, n) } three { (3, 4) } }  return a ^ b }
+
+fn d1(k: Kind, n: u64, m: u32) -> u64 { let (a, b) = match k { one { (n, true) } two { (n, false) } three { (3, true) } }  return a }
+
+fn d2(k: Kind, n: u32) -> u32 { return min(match k { one { 1 } two { n } three { 3 } }, 7) }
+
+fn d3(k: Kind, n: u32) -> u32 { return min(match k { one { 1 } two { return 5 } three { 3 } }, n) }
+
+fn d4(k: Kind, n: u32) -> u32 { return n & match k { one { 1 } two { 2 } three { 3 } } }
+
+fn d5(k: Kind) -> u32 { return low(match k { one { 1 } two { 2 } three { 3 } }) }
+
+fn d6(k: Kind, n: u32) -> u32 { return low(match k { one { 1 } two { n } three { 3 } }) }
+
+fn d7(k: Kind, n: u32) -> u32 { return low(match k { one { 1 } two { n & 7 } three { 3 } }) }
+
+fn d8(r: &Row, k: Kind, m: [u8]) { r.text(match k { one { "a" } two { m } three { "" } }) }
+
+fn d9(r: &Row, k: Kind, n: u32) -> u32 { return two(r.next(), match k { one { 1 } two { r.a } three { 3 } }) }
+
+fn e1(r: &Row, k: Kind, n: u32) -> u32 { return two(r.a, match k { one { r.a = 5  1 } two { 2 } three { 3 } }) }
+
+fn e2(r: &Row, k: Kind, n: u32) -> u32 { return two(r.a, match k { one { r.next() } two { 2 } three { 3 } }) }
+
+fn e3(k: Kind, n: u32) -> u32 { var x = n  return two(x, match k { one { x = 7  1 } two { 2 } three { 3 } }) }
+
+fn e4(k: Kind, n: u32) -> u32 { var x = n  let y = two(match k { one { x = 7  1 } two { 2 } three { 3 } }, x) return x ^ y }
+
+fn e5(k: Kind, n: u32) -> u32 { return two(n, match k { one { 1 } two { return 2 } three { 3 } }) }
+
+fn e6(k: Kind, n: u32) -> u32 { let x = n & match k { one { 1 } two { 2 } three { 3 } }  return x }
+
+fn e7(k: Kind, n: u32, b: bool) -> bool { return b and match k { one { true } two { false } three { n == 3 } } }
+
+fn e8(k: Kind, n: u32, b: bool) -> u32 { return if b then match k { one { 1 } two { 2 } three { n } } else 5 }
+
+fn e9(k: Kind, m: [u8], n: u32) -> u8 { return m[match k { one { 1 } two { 2 } three { n } }] else 0 }
+
+fn f1(k: Kind, m: [u8], n: u32) -> u8 { return m[match k { one { 1 } two { 2 } three { n } }] }
+
+fn f2(k: Kind, n: u32) -> u32 { return two(n, match k { one { 1 } two { true } three { 3 } }) }
+
+fn f3(k: Kind, j: Kind, n: u32) -> u32 { return two(match k { one { 1 } two { n } three { 3 } }, match j { one { 1 } two { n } three { 3 } }) }
+
+fn f4(k: Kind, j: Kind, n: u32) -> u32 { return low(match k { one { 1 } two { low(match j { one { 1 } two { 5 } three { 3 } }) & 7 } three { 3 } }) }
+
+fn f5(k: Kind, n: u32) -> u32 { return two(1, match k { one { n } two { 1 } three { 3 } }) }
+
+fn f6(k: Kind, n: u32) -> u32 { return each(3, (j) { j ^ n }) ^ match k { one { n } two { 1 } three { 3 } } }
+
+fn f7(k: Kind, n: u32) -> u32 { return each(match k { one { n } two { 1 } three { 3 } }, (j) { j ^ n }) }
+
+fn f8(k: Kind, v: [u32], i: u32) -> u32 { return two(v[i], match k { one { 0 } two { 1 } three { 3 } }) }
+
+fn f9(k: Kind, v: [u32], i: u32) -> u32 { return low(match k { one { v[i] & 7 } two { 1 } three { 3 } }) else 0 }
+
+fn g1(k: Kind, n: u32) -> u8 { return u8(match k { one { n } two { 1 } three { 3 } }) }
+
+fn g2(k: Kind, n: u32) -> u32 { if match k { one { n == 3 } two { true } three { false } } { return 5 } return 6 }
+
+fn g3(r: &Row, k: Kind) { r.a += match k { one { 1 } two { 2 } three { 3 } } }
+
+fn g4(k: Kind, n: u32) -> u32 { var x = n & 7  x += match k { one { 1 } two { 2 } three { 3 } }  return x }
+
+fn g5(k: Kind, n: u32) -> u32 { var x = n  x = two(x, match k { one { 1 } two { x } three { 3 } })  return x }
+
+fn g6(k: Kind, v: [u8]) -> [u8] { let own = stack([u8; 4])  return Row(name = match k { one { v } two { own } three { "" } }).name }
+
+fn g7(k: Kind, n: u32) -> u32 { let x: u32 = low(match k { one { let q = n & 3  q + 1 } two { 1 } three { for i in 0..3 { if i == n { continue } } 3 } })  return x }
+
+fn g8(k: Kind, n: u32) -> u32 { return any_of(n, match k { one { 1 } two { 2 } three { 3 } }) }
+
+fn g9(k: Kind, n: u32) -> u32 { return any_of(match k { one { 1 } two { 2 } three { 3 } }, n) }
+
+fn h1(k: Kind, n: u32) -> u32 { return min(n, match k { one { 1 } two { 2 } three { 3 } }) }
+
+fn h2(k: Kind, n: u32) -> u32 { return u32(match k { one { 1 } two { 2 } three { 3 } }) }
+
+fn h3(r: &Row, k: Kind) { let q = Row(b = match k { one { 1 } two { 2 } three { 3 } })  r.a = q.b }

@@ -60,7 +60,7 @@ static class Refused {
                 }
                 switch (what) { case "same": same++; break; case "stops": stops++; break; case "refused": both++; break; case "TAKEN BUT REFUSED": taken++; break; default: differs++; break; }
                 if (all || code || what is not ("same" or "stops" or "refused")) Console.WriteLine($"{what}{(why is null ? "" : $" ({why})")} | {part}{refusal}");
-                if (code && what == "DIFFERS") Console.WriteLine($"C#\n{want}\nPUCK\n{pir}");
+                if (code && what is ("DIFFERS" or "stops")) Console.WriteLine($"C#\n{want}\nPUCK\n{pir}");
             }
             bad += taken;
             Console.WriteLine($"== {Path.GetFileName(path)}: refused by both {both}, TAKEN BUT REFUSED {taken}; the same code {same}, other code {differs}, only C# takes {stops}");
