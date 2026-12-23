@@ -1055,6 +1055,13 @@ parameter belongs into its type, as in `to: T in 1..`.
   name more often (`X011`). So taking the right side for the left always ends,
   in whatever order and with the lines of whatever modules.
 
+The compiler [uses](../src/compiler/swaps.puck) a line with `=>` where a call in
+any module is its left side: `reverse(x = reverse(x = y))` becomes `y`. It does
+so only if nothing but the time can differ. The line has no `when`, its
+parameters say no range, its function has one version, and what both sides call
+works with values alone and holds nothing that can fault, such as a loop with
+a `bound`. Any other line is only tried.
+
 What only comes close is no identity. Two rotations that cancel each other leave
 the last bits of a rounding, and a `property` says how far off they may be.
 

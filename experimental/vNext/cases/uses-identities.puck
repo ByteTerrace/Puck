@@ -1,0 +1,21 @@
+/// The right side of an `identity` stands for its left one, in this module and in others, and changes no result: each
+/// property here is tried in the interpreter, which takes the code as it is written, and as machine code.
+module UsesIdentities
+import Bits
+
+export fn turned(x: u64) -> u64 { return ~x }
+identity(x: u64) { turned(x = turned(x = x)) => x }
+
+// The call inside goes too, since nothing else reads what it gives.
+fn twice(x: u64, y: u64) -> u64 { return turned(x = turned(x = x ^ y)) }
+property(x: u64, y: u64) { twice(x = x, y = y) == x ^ y }
+
+// Here something does, so it stays.
+fn read_twice(x: u64) -> u64 {
+  let one = turned(x = x)
+  return turned(x = one) ^ one
+}
+property(x: u64) { read_twice(x = x) == ~0u64 }
+
+fn thrice(x: u64) -> u64 { return Bits.reverse(x = Bits.reverse(x = Bits.reverse(x = x))) }
+property(x: u64) { thrice(x = x) == Bits.reverse(x = x) }

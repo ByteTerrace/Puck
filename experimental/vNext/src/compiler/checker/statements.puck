@@ -21,6 +21,7 @@ import Edited
 import Elses
 import Enums
 import Equations
+import Examples
 import Expressions
 import Gathers
 import Grammar
@@ -1079,6 +1080,9 @@ positional fn claim(c: &Checking.Checking, node: u32) {
   let ask = if is_equation then equal_sides(&c, node) else asked_line(&c, Expressions.ungrouped(&c, said))
   hand_over(&c)
   if not c.goes_on() { return }
+  if is_equation and Examples.is_line_used(&c, node) and Examples.is_used(&c, c.test.node) {
+    Reports.usable(&c, ask.value)
+  }
   let merged = Spans.Span(at = c.merged.count, count = 2)
   c.kept.push(&c.merged, c.left)
   c.kept.push(&c.merged, c.result)

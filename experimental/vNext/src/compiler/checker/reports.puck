@@ -22,6 +22,8 @@ const type_at: i64 = 4
 // Behind them, a byte for each condition of an `identity`: whether it held.
 export const conditions_at: u32 = 8
 export const most_conditions: u32 = 16
+/// Then whether both sides of a line with `=>` are the same, where [Swaps] can put the right one for the left one.
+export const used_at: i64 = 24
 const left_at: i64 = 32
 const right_at: i64 = 64
 // Then come the values of names, each with as much room.
@@ -82,6 +84,9 @@ export positional fn condition(c: &Checking.Checking, node: u32, holds: u32) {
   }
   if nth < most_conditions { let _ = store(&c, holds, conditions_at + nth) }
 }
+
+/// Writes that both sides of a line of an `identity` are the same if [ask] holds, for [Swaps].
+export positional fn usable(c: &Checking.Checking, ask: u32) { let _ = store(&c, ask, used_at) }
 
 /// Writes the two numbers of which the condition [ask] says that they are the same.
 export positional fn sides(c: &Checking.Checking, ask: u32) {
