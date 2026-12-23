@@ -116,6 +116,7 @@ export enum Reason: u16 {
   in_other_places = 72
   index_of_0_or_more = 73
   index_within_its_view = 74
+  input_that_a_test_gives = 332
   isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
   lanes_of_other_values = 263
@@ -245,6 +246,7 @@ export enum Reason: u16 {
   table_of_single_numbers = 167
   table_where_a_value_stands = 168
   tables_of_tables = 169
+  test_that_calls_it = 331
   two_sets_of_the_same_flags = 170
   type_for_a_sum_with_else = 171
   type_for_an_open_one = 172
@@ -453,6 +455,7 @@ const rows: [Row] = [
   (.in_other_places, "`&` in other places", false),
   (.index_of_0_or_more, "not proved: an index of 0 or more", true),
   (.index_within_its_view, "not proved: an index within its view", true),
+  (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
   (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
   (.lanes_of_other_values, "lanes of other values", false),
@@ -586,6 +589,7 @@ const rows: [Row] = [
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.table_where_a_value_stands, "a table where a value stands", false),
   (.tables_of_tables, "tables of tables", false),
+  (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.two_sets_of_the_same_flags, "not proved: two sets of the same flags", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
   (.type_for_an_open_one, "not proved: a type that can stand for an open one", true),

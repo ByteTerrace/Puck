@@ -69,6 +69,7 @@ import Locals
 import Pages
 import Opens
 import Pir
+import Plays
 import Places
 import Reasons
 import Raws
@@ -405,8 +406,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     let text = c.word(node, 0)
     if not is_new(&c, node, text) { return }
     let _ = c.kept.put(&c.functions, Checking.Function(name = c.name(text), node = node, effect = .sim, outside = ""))
-    // Only an example can call it.
-    c.miss(c.name(text), .function, .worlds)
+    c.miss(c.name(text), .function, .test_that_calls_it)
     return
   }
   if kind == .Script {
@@ -627,6 +627,12 @@ positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
+  if own.makes == .tick {
+    own.params.at = c.params.count
+    play(&c, own.node)
+    own.params.count = sat(c.params.count - own.params.at)
+    return
+  }
   if own.makes != .nothing {
     Afresh.takes(&c, &own)
     return
@@ -698,14 +704,15 @@ positional fn signature(c: &Checking.Checking, at: u32) {
 // Whether [own] is the `tick` or the `begin` of the module, or goes on with a script.
 positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
   let kind = c.kind(own.node)
-  return not own.is_test and (kind == .Tick or kind == .Begin or kind == .Script)
+  let is_written = kind == .Tick or kind == .Begin or kind == .Script
+  return not own.is_test and is_written and (own.makes == .nothing or own.makes == .tick)
 }
 
 // What the `tick` or `begin` [node] takes: the state, and what the world has besides. The source names neither.
 positional fn play(c: &Checking.Checking, node: u32) {
   let what = c.meaning(c.name("State"))
   if what.means == .later { c.stop(what.why, node) }
-  if c.kind(node) == .Tick {
+  if c.kind(node) != .Begin {
     // Scripts go on in it, and it hands over what the passes show.
     if c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
     if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.shaders, node) }
@@ -735,7 +742,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       or c.kind(own.node) == .Example
       or own.makes != .nothing
       or is_played(&c, own))
-  let body = if is_value then own.node else c.child(own.node, .Block)
+  let body = if is_value then own.node else if own.makes != .nothing then nowhere else c.child(own.node, .Block)
   Opens.again(&c, own.opens)
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
@@ -745,10 +752,12 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     c.kept.push(&c.args, c.test.report)
   }
   Rounds.begin(&c)
+  c.ticks = nowhere
+  if own.is_test { Plays.begin(&c, own.node) }
   let end = c.args.count
   c.played = nowhere
   c.plays = false
-  c.is_script = c.kind(own.node) == .Script
+  c.is_script = c.kind(own.node) == .Script and own.makes == .nothing
   var next_at: u32 = 0
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
@@ -776,7 +785,9 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     next_at = next
   }
   Claims.begin(&c)
-  if own.makes != .nothing {
+  if own.makes == .tick {
+    Statements.go_on(&c)
+  } else if own.makes != .nothing {
     Afresh.write(&c, own.makes)
   } else if c.test.sort == .copy {
     Statements.copied(&c)

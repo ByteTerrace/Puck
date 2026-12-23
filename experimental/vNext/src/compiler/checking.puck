@@ -316,7 +316,7 @@ export struct Block {
 export struct Made { of: u32 row: Pir.Function }
 
 /// What the body of a function does that no source writes ([Afresh]): it has a state start over, or begin in zeroed room.
-export enum Makes: u8 { nothing = 0 again = 1 kept = 2 }
+export enum Makes: u8 { nothing = 0 again = 1 kept = 2 begun = 3 tick = 4 }
 
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
@@ -534,6 +534,7 @@ export struct Checking {
   played: u32
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
   world: u32                     /// There, the value that leads to what the world has besides the state.
+  ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
   scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
   scripts_stopped: bool          /// Whether there are others, which the checker cannot do yet.
   /// Whether the function that is checked goes on with a script, and whether that runs to its end from here.
