@@ -86,14 +86,14 @@ export positional fn number(c: &Edited.Code, given: &Given, found: &Lists.List(u
   w.heads = c.room.zeros(Bits.ceil_power_of_two(x = max(c.steps.count, 16) % (1 << 24)))
   let heads = w.heads
   for k in 0..length(heads) { heads[k] = nowhere }
-  w.around = room([Around; 1], &c.room.arena.source) else { return }
+  w.around = room([Around; 1], &c.room.from) else { return }
   w.before = c.steps.count
   for v in 0..c.values.count { c.room.push(&w.facts.about, Facts.About(uses = 0)) }
   for at in c.order(0) {
     for v in c.reads(at) { if let about = &w.facts.about.used()[v] { wrap(about.uses += 1) } }
   }
   var at = open(&c, &w, 0, 0, 0)
-  while w.blocks.count != 0 and not c.room.full bound nowhere {
+  while w.blocks.count != 0 and not c.room.short bound nowhere {
     if at == nowhere {
       at = close(&c, &w)
     } else {

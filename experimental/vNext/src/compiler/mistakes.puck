@@ -2,10 +2,10 @@
 /// sum in the place of a difference, a number one off, and their like. [Planted] tries whether a test notices them. To
 /// plant such mistakes is known as mutation testing (DeMillo, Lipton and Sayward, 1978).
 module Mistakes
-import Edited
 import Grammar
 import Lists
 import Pir
+import Supplies
 import Texts
 import Views
 
@@ -117,7 +117,7 @@ positional fn other(name: [u8]) -> [u8] {
 struct Listing { item: u32 places: u32 }
 
 positional fn put(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   l: &Listing,
   to: &Lists.List(Mistake),
   start: u32,
@@ -128,7 +128,7 @@ positional fn put(
   room.push(&to, Mistake(item = l.item, place = l.places, start = start, end = end, now = now, said = said))
 }
 
-positional fn joined(room: &Edited.Room, a: [u8], b: [u8], c: [u8], d: [u8], e: [u8]) -> [u8] {
+positional fn joined(room: &Supplies.Supply, a: [u8], b: [u8], c: [u8], d: [u8], e: [u8]) -> [u8] {
   let w = stack(Texts.Writer)
   w.to = room.zeros(sat(sat(sat(length(a) + length(b)) + sat(length(c) + length(d))) + length(e)))
   w.write(a)
@@ -140,7 +140,7 @@ positional fn joined(room: &Edited.Room, a: [u8], b: [u8], c: [u8], d: [u8], e: 
 }
 
 positional fn put_instead(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   l: &Listing,
   to: &Lists.List(Mistake),
   tree: &Grammar.Tree,
@@ -153,7 +153,7 @@ positional fn put_instead(
 }
 
 // Puts numbers one off: a whole number by one, a decimal in its last place.
-positional fn put_near(room: &Edited.Room, l: &Listing, to: &Lists.List(Mistake), tree: &Grammar.Tree, token: u32) {
+positional fn put_near(room: &Supplies.Supply, l: &Listing, to: &Lists.List(Mistake), tree: &Grammar.Tree, token: u32) {
   let text = tree.tokens.text(token)
   let whole: u32 = first_position(for c in text where not Texts.is_digit(c = c)) else wrap(u32(length(text)))
   let front = text[0..whole] else text
@@ -179,7 +179,7 @@ positional fn put_near(room: &Edited.Room, l: &Listing, to: &Lists.List(Mistake)
 }
 
 // [number] with at least [places] digits between [front] and [end].
-positional fn numbered(room: &Edited.Room, front: [u8], number: u64, places: u32, end: [u8]) -> [u8] {
+positional fn numbered(room: &Supplies.Supply, front: [u8], number: u64, places: u32, end: [u8]) -> [u8] {
   let digits = stack(Texts.Writer)
   digits.to = stack([u8; 24])
   digits.write_u64(number)
@@ -217,7 +217,7 @@ positional fn is_passed(kind: Grammar.SyntaxKind) -> bool {
 
 /// Puts the mistakes for [item], a function or a constant, behind [to]: those in its body or its value, but none in
 /// types, in the limits of loops and in texts. What they show lies in [room].
-export positional fn list(room: &Edited.Room, tree: &Grammar.Tree, item: u32, to: &Lists.List(Mistake)) {
+export positional fn list(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Mistake)) {
   var from = nowhere
   if tree.kind(item) == .Constant {
     // The value is the last part.
@@ -249,7 +249,7 @@ export positional fn list(room: &Edited.Room, tree: &Grammar.Tree, item: u32, to
 }
 
 positional fn plant(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   l: &Listing,
   to: &Lists.List(Mistake),
   tree: &Grammar.Tree,
@@ -301,7 +301,7 @@ positional fn names(tree: &Grammar.Tree, item: u32, name: [u8]) -> bool {
 }
 
 /// By node, the functions that the constants of [tree] name, and those that these name.
-export positional fn of_constants(room: &Edited.Room, tree: &Grammar.Tree) -> &[bool] {
+export positional fn of_constants(room: &Supplies.Supply, tree: &Grammar.Tree) -> &[bool] {
   let made: &[bool] = room.zeros(length(tree.nodes))
   let items = stack(Lists.List(u32))
   let open = stack(Lists.List(u32))

@@ -611,10 +611,10 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let follows = o.ticks == 0 and o.frames == 0
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = 100000000)
-    let mark = m.room.arena.mark()
+    let mark = m.arena.mark()
     let now = texts_of(&m, paths.used())
     let is_same = now == seen
-    if is_same { m.room.arena.reset(mark) }
+    if is_same { m.arena.reset(mark) }
     from = hear(&m, p.root, from, known.used())
     if is_same or not follows { continue }
     seen = now

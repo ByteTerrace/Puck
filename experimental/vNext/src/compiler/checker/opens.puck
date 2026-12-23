@@ -388,7 +388,7 @@ export positional fn row_of(c: &Checking.Checking, type: u32, count: u32) -> u32
 }
 
 positional fn put(c: &Checking.Checking, like: Pir.Shape, parts: [u32]) -> u32 {
-  if let made = Pir.shape(of = &c.module, like = like, parts = parts, from = &c.kept.arena.source) { return made }
+  if let made = Pir.shape(of = &c.module, like = like, parts = parts, from = &c.kept.from) { return made }
   c.no_room()
   return 0
 }

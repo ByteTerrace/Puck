@@ -781,7 +781,7 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
       return false
     }
   }
-  return not c.room.full
+  return not c.room.short
 }
 
 /// Whether what a step of [op] does depends on when it runs, or on who runs it.

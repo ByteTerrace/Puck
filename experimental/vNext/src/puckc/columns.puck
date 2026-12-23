@@ -1,10 +1,10 @@
 /// Numbers and texts as the tables of `uses` and `find` have them.
 module Columns
-import Edited
 import Lists
+import Supplies
 
 /// [number] with a comma before each three digits, such as `12,000`.
-export positional fn grouped(r: &Edited.Room, number: u64) -> [u8] {
+export positional fn grouped(r: &Supplies.Supply, number: u64) -> [u8] {
   let digits = stack([u8; 32])
   var left = number
   var from: u32 in 0..=32 = 32
@@ -24,7 +24,7 @@ export positional fn grouped(r: &Edited.Room, number: u64) -> [u8] {
 }
 
 /// [thousandths] as a number with one place behind the point, or without one from [whole] on.
-export positional fn few(r: &Edited.Room, thousandths: u64, whole: u64) -> [u8] {
+export positional fn few(r: &Supplies.Supply, thousandths: u64, whole: u64) -> [u8] {
   if thousandths == 0 { return "0" }
   if thousandths < 100 { return "<0.1" }
   if thousandths / 1000 >= whole { return grouped(&r, sat(thousandths + 500) / 1000) }
@@ -40,13 +40,13 @@ export positional fn few(r: &Edited.Room, thousandths: u64, whole: u64) -> [u8] 
 positional fn width(text: [u8]) -> u64 { return count(for c in text where c & 0xC0 != 0x80) }
 
 /// Puts [text] into a column of [columns], and one blank before it.
-export positional fn right(r: &Edited.Room, to: &Lists.List(u8), text: [u8], columns: u32) {
+export positional fn right(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8], columns: u32) {
   for _ in 0..sat(u32(1 + sat(u64(columns) - width(text)))) { r.push(&to, ' ') }
   r.push_all(&to, text)
 }
 
 /// Puts [text] at the left of a column of [columns], and two blanks before it.
-export positional fn left(r: &Edited.Room, to: &Lists.List(u8), text: [u8], columns: u32) {
+export positional fn left(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8], columns: u32) {
   r.push_all(&to, "  ")
   r.push_all(&to, text)
   for _ in 0..sat(u32(sat(u64(columns) - width(text)))) { r.push(&to, ' ') }

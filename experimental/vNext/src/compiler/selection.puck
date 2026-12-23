@@ -9,6 +9,7 @@
 /// way (Sreedhar et al., Translating Out of Static Single Assignment Form, 1999). Where the last `if` of a loop decides
 /// whether that goes on, each way gets its own copy of what follows it.
 module Selection
+import Arenas
 import Conventions
 import Edited
 import Evaluator
@@ -20,6 +21,7 @@ import Operations
 import Pir
 import Ranges
 import Spans
+import Supplies
 import Texts
 import Views
 
@@ -149,7 +151,8 @@ struct Shuffled { vector: Operations.Vector number: i32 a: u32 b: u32 }
 
 /// The function that is being chosen for, and what was chosen.
 export struct Work {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   executable: bool         /// Whether `c` functions are called as the platform does, not through slots of the image.
   platform: Pir.Convention
   names: [Entry]           /// What each symbol of the module is ([index]).
@@ -187,7 +190,7 @@ export struct Work {
 }
 
 /// What each symbol of [m] is.
-export positional fn index(room: &Edited.Room, m: &Pir.Module) -> [Entry] {
+export positional fn index(room: &Supplies.Supply, m: &Pir.Module) -> [Entry] {
   let all: &[Entry] = room.zeros(m.symbols.count)
   for i in 0..m.functions.count {
     let row = m.functions.get(i) else { break }
@@ -3387,13 +3390,13 @@ positional fn end_turn(s: &Work, m: &Pir.Module, round: &Round, way: u32, last: 
 
 /// Has [s] hold nothing, in the room that it has.
 export positional fn begin(s: &Work) {
-  let kept = stack(Edited.Room)
-  kept = s.room
+  let kept = stack(Arenas.Arena)
+  kept = s.arena
   let empty = stack(Work)
   s = empty
-  s.room = kept
-  s.room.full = false
-  s.room.arena.reset(0)
+  s.arena = kept
+  s.arena.reset(0)
+  s.room.open(&s.arena.source)
 }
 
 /// Chooses the operations for the function [f] of [m], after [begin]. [Work.b] shows its code, [Work.names] is set, and
@@ -3432,5 +3435,5 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module, f: Pir.Function) {
   }
   s.operations = all
   for k in 0..all.count { if let row = &s.operations.used()[k] { row.origin = k } }
-  if s.room.full { s.fault = .room }
+  if s.room.short { s.fault = .room }
 }

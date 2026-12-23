@@ -17,7 +17,6 @@ raw module Symbols
 import Arenas
 import Checker
 import Comments
-import Edited
 import Files
 import Grammar
 import Lists
@@ -28,6 +27,7 @@ import Rooms
 import Sessions
 import Sorts
 import Spans
+import Supplies
 import Texts
 import Views
 
@@ -79,7 +79,8 @@ export struct Reference {
 
 /// All that the programs declare and name. It is large and stays where it is while it is open.
 export struct Table {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   by: Pages.System
   sources: Lists.List(Source)
   programs: Lists.List(Program)
@@ -101,14 +102,14 @@ export struct Name {
 /// Opens [t] with memory from [by]. Returns `false` if the system gives none.
 export fn open(t: &Table, by: &Pages.System) -> bool {
   t.by = by
-  return Rooms.open(room = &t.room, by = &t.by, most = 1 << 36)
+  return Rooms.open(arena = &t.arena, supply = &t.room, by = &t.by, most = 1 << 36)
 }
 
 /// Gives back all memory of [t] and of the programs that it checked.
 export fn close(t: &Table) {
   for one in t.programs.used() { if one.session != 0 { session_at(one.session)[0].close() } }
   for one in t.sources.used() { if one.file != 0 { view_from_pointer(&[Arenas.Arena], ptr(one.file), 1)[0].close() } }
-  t.room.arena.close()
+  t.arena.close()
 }
 
 /// The session at the address in [Program.session].
@@ -139,7 +140,7 @@ export fn give(t: &Table, path: [u8], text: [u8], standard: bool) -> bool {
   }
   t.room.push(&t.members, at)
   last.files.count += 1 else { return false }
-  return not t.room.full
+  return not t.room.short
 }
 
 /// The tree of the source [at].

@@ -110,7 +110,7 @@ export positional fn read(m: &Shell.Shell, home: [u8], path: [u8], o: &Ours) -> 
     Models.told(&m, ["cannot read `", whole, "`"])
     return false
   }
-  let is_read = Grammar.read(source = o.source, to = &o.parsed, from = &m.room.arena.source)
+  let is_read = Grammar.read(source = o.source, to = &o.parsed, from = &m.room.from)
   let module = o.child(0, .Module)
   if not is_read or o.parsed.book.mistakes.count != 0 or module == 0 {
     Models.told(&m, ["`", path, "` holds no module that can be read"])

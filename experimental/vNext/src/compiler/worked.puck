@@ -56,13 +56,13 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, l
   w.run.module.functions = own
   w.run.memory = c.room.zeros(16)
   w.run.base = 4096
-  if not w.run.open(from = &c.room.arena.source) { return 0 }
+  if not w.run.open(from = &c.room.from) { return 0 }
   let count = m.functions.count
   for k in 0..count {
     let f = m.functions.used()[k] else { break }
     let changes = stack(Lists.List(Change))
     look(&c, &to, &m, &w, k, Spans.Span(), &changes, deepest)
-    if changes.count == 0 or c.room.full { continue }
+    if changes.count == 0 or c.room.short { continue }
     let made = with_changes(&c, &to, &m, &w, f, Spans.Span(), changes.used()) else { return w.calls }
     m.functions.used()[k] = made else { break }
   }
@@ -191,7 +191,7 @@ positional fn answer(
 ) -> Spans.Span? {
   let gives = f.gives.each(m.outcomes.used())
   if any(for one in gives { not counts(one.type) }) { return none }
-  let from = &c.room.arena.source
+  let from = &c.room.from
   var lanes: u32 = 0
   for v in reads { lanes = sat(lanes + (known[v] else Spans.Span()).count) }
   let r = &w.run
@@ -245,12 +245,12 @@ positional fn version(
   w.first[of] = number + 1 else { return 0 }
   let changes = stack(Lists.List(Change))
   look(&c, &to, &m, &w, of, span, &changes, left)
-  if changes.count == 0 or c.room.full { return 0 }
+  if changes.count == 0 or c.room.short { return 0 }
   var made = with_changes(&c, &to, &m, &w, f, span, changes.used()) else { return 0 }
   let text = stack(Lists.List(u8))
   c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
   c.room.push_all(&text, "'")
-  c.room.put_number(&text, number + 1)
+  Edited.put_number(&c.room, &text, number + 1)
   made.name = Merged.symbol_in(&c.room, &m, text.used())
   c.room.push(&m.functions, made)
   if let one = &w.versions.used()[number] { one.name = made.name }

@@ -13,7 +13,6 @@ raw module Replays
 import Arenas
 import Blueprints
 import Checker
-import Edited
 import Identities
 import Interpreter
 import Layouts
@@ -30,6 +29,7 @@ import Reader
 import Rooms
 import Sessions
 import Slices
+import Supplies
 import Texts
 import Views
 
@@ -65,13 +65,15 @@ export struct Record { tick: u64 is_failed: bool lists: [u8] }
 
 /// A world that is played again. It is large and stays where it is while it is open.
 export struct History {
-  room: Edited.Room
-  scratch: Edited.Room           /// For texts that are said.
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  scratch_arena: Arenas.Arena
+  scratch: Supplies.Supply           /// For texts that are said.
   units: &[Slices.Unit]
   map: Located.Map
   memory: &[u8]                  /// The arena first, then the environments and room for a question.
   times: &[u64]
-  arena: u32
+  arena_bytes: u32
   question_at: u32
   now: u64
   start: u64                     /// The tick of the save that this began with, or 0.
@@ -130,25 +132,25 @@ export positional fn open(
   until: u64,
   by: &Pages.System,
 ) -> bool {
-  if not Rooms.open(room = &h.room, by = &by, most = 1 << 36)
-      or not Rooms.open(room = &h.scratch, by = &by, most = 1 << 34)
-      or not Rooms.open(room = &h.slice.room, by = &by, most = 1 << 38)
-      or not Rooms.open(room = &h.other.room, by = &by, most = 1 << 38) {
+  if not Rooms.open(arena = &h.arena, supply = &h.room, by = &by, most = 1 << 36)
+      or not Rooms.open(arena = &h.scratch_arena, supply = &h.scratch, by = &by, most = 1 << 34)
+      or not Rooms.open(arena = &h.slice.arena, supply = &h.slice.room, by = &by, most = 1 << 38)
+      or not Rooms.open(arena = &h.other.arena, supply = &h.other.room, by = &by, most = 1 << 38) {
     h.trouble = "the system gives no memory"
     return false
   }
   h.plan = plan
   h.layouts = layouts
-  h.arena = plan.arena
+  h.arena_bytes = plan.arena
   identity.world_id(&h.world)
   h.list_units(&s)
   h.map.family = plan.family
   if not h.list_areas(&s, at) { return false }
   if not h.wire(&s, at, &by) { return false }
   // Every byte takes nine of those between.
-  let most = max(between / (max(u64(h.arena), 1) * 9), 1)
+  let most = max(between / (max(u64(h.arena_bytes), 1) * 9), 1)
   h.every = wrap(1 + sat(until - 1) / most)
-  if h.room.full { return h.refuse(["the system gives no memory to play this world"]) }
+  if h.room.short { return h.refuse(["the system gives no memory to play this world"]) }
   return true
 }
 
@@ -156,13 +158,13 @@ export positional fn open(
 export positional fn close(h: &History) {
   for k in 0..h.count {
     let one = &h.codes[k] else { break }
-    one.merge.room.arena.close()
-    one.code.room.arena.close()
+    one.merge.arena.close()
+    one.code.arena.close()
   }
-  h.slice.room.arena.close()
-  h.other.room.arena.close()
-  h.scratch.arena.close()
-  h.room.arena.close()
+  h.slice.arena.close()
+  h.other.arena.close()
+  h.scratch_arena.close()
+  h.arena.close()
 }
 
 positional fn list_units(h: &History, s: &Sessions.Session) {
@@ -273,14 +275,14 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
   let realm = &Sessions.realm_at((s.parts.get(at) else Sessions.Part()).realm)[0]
   let blocks = h.plan.blocks
   let answers = h.plan.answers
-  let envs = round_up(h.arena, 8)
+  let envs = round_up(h.arena_bytes, 8)
   var end = u64(envs)
   for b in blocks { end = wrap(end + env_bytes + 8 * length(b.inputs)) }
   h.question_at = sat(u32(end))
   var most: u32 = 0
   for a in answers { most = max(most, h.bytes_of(a.question)) }
   h.memory = h.room.zeros(wrap(end + most))
-  h.times = h.room.zeros(h.arena)
+  h.times = h.room.zeros(h.arena_bytes)
   if not h.genesis(0) { return false }
   // Such a code is too large to be handed on, so it only gets its room here.
   let shelf: &[u64] = h.room.zeros(wrap(length(blocks) * (size(Slices.Code) / 8 + 1)))
@@ -347,8 +349,8 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
   if given != "" { from = s.version(part, given) }
   if from == 0 { return nowhere }
   let c = &h.codes[h.count] else { return nowhere }
-  if not Rooms.open(room = &c.merge.room, by = &by, most = 1 << 36) { return nowhere }
-  if not Rooms.open(room = &c.code.room, by = &by, most = 1 << 36) { return nowhere }
+  if not Rooms.open(arena = &c.merge.arena, supply = &c.merge.room, by = &by, most = 1 << 36) { return nowhere }
+  if not Rooms.open(arena = &c.code.arena, supply = &c.code.room, by = &by, most = 1 << 36) { return nowhere }
   c.part = part
   c.given = given
   c.merge.marks = true
@@ -360,7 +362,7 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
     if name == "tick" or name == "begin" or is_asked { h.room.push(&roots, name) }
   }
   let _ = s.link_into(part, &own, roots.used(), &c.merge, &c.code, &c.written)
-  if c.merge.room.full or c.code.room.full { return nowhere }
+  if c.merge.room.short or c.code.room.short { return nowhere }
   let r = &c.run
   r.module = c.merge.to
   r.memory = h.memory
@@ -371,7 +373,7 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
     r.calls = c.merge.room.zeros(c.merge.to.functions.count)
     r.seen = c.merge.room.zeros(c.merge.to.steps.count)
   }
-  if not r.open(&c.code.room.arena.source) { return nowhere }
+  if not r.open(&c.code.room.from) { return nowhere }
   c.ways = c.merge.room.zeros(c.merge.to.functions.count)
   wrap(h.count += 1)
   return wrap(h.count - 1)
@@ -439,9 +441,9 @@ export positional fn ends_failed(h: &History) -> bool {
 export positional fn restore(h: &History, arena: [u8], tick: u64, program: [u8]) -> bool {
   h.now = tick
   h.start = tick
-  let own = &h.memory[0..h.arena] else { return false }
+  let own = &h.memory[0..h.arena_bytes] else { return false }
   if program == "" {
-    if length(arena) != h.arena { return h.refuse(["The save has another size than the state of this plan."]) }
+    if length(arena) != h.arena_bytes { return h.refuse(["The save has another size than the state of this plan."]) }
     Views.copy(to = own, from = arena)
     return h.is_state()
   }
@@ -660,7 +662,7 @@ const stops: [[u8]; 14] = [
 // Calls the function [function] of the instance [of], with [arguments].
 positional fn call(h: &History, s: &Slices.Slice, of: Seated, function: u32, arguments: [u64]) -> Went {
   let c = &h.codes[of.code] else { return .broken }
-  let from = &c.code.room.arena.source
+  let from = &c.code.room.from
   let r = &c.run
   r.time = h.now
   r.left = most_steps
@@ -811,11 +813,11 @@ positional fn answer_later(h: &History, s: &Slices.Slice) -> Went {
 // Plays the next tick, with the causes of its values if [s] is on.
 positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   h.now = wrap(h.now + 1)
-  h.scratch.arena.reset(0)
+  h.scratch_arena.reset(0)
   let previous = h.plan.previous
   if length(previous) > 0 {
-    let was = h.memory[0..h.arena] else { return .broken }
-    let copies: &[u8] = h.scratch.zeros(h.arena)
+    let was = h.memory[0..h.arena_bytes] else { return .broken }
+    let copies: &[u8] = h.scratch.zeros(h.arena_bytes)
     Views.copy(to = copies, from = was)
     for one in previous {
       h.put(one.to, copies[one.from..u64(one.from) + one.bytes] else "")
@@ -860,15 +862,15 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
 positional fn keep_point(h: &History) {
   let last = h.points.get(h.points.count - 1) else Point(tick = 0, bytes = "", times = [])
   if h.points.count > 0 and last.tick >= h.now { return }
-  let bytes: &[u8] = h.room.zeros(h.arena)
-  let times: &[u64] = h.room.zeros(h.arena)
-  if let own = h.memory[0..h.arena] { Views.copy(to = bytes, from = own) }
+  let bytes: &[u8] = h.room.zeros(h.arena_bytes)
+  let times: &[u64] = h.room.zeros(h.arena_bytes)
+  if let own = h.memory[0..h.arena_bytes] { Views.copy(to = bytes, from = own) }
   for k in 0..length(times) { times[k] = h.times[k] else 0 }
   h.room.push(&h.points, Point(tick = h.now, bytes = bytes, times = times))
 }
 
 positional fn go_back(h: &History, to: Point) {
-  if let own = &h.memory[0..h.arena] { Views.copy(to = own, from = to.bytes) }
+  if let own = &h.memory[0..h.arena_bytes] { Views.copy(to = own, from = to.bytes) }
   let times = h.times
   for k in 0..length(times) { times[k] = to.times[k] else 0 }
   h.now = to.tick
@@ -892,7 +894,7 @@ export positional fn back_before(h: &History, tick: u64) -> bool {
 export positional fn play_to(h: &History, tick: u64) -> Went {
   while h.now < tick unbounded {
     if (h.now - h.start) % max(h.every, 1) == 0 { h.keep_point() }
-    if h.room.full {
+    if h.room.short {
       let _ = h.refuse(["the system gives no memory to play this world"])
       return .broken
     }
@@ -967,7 +969,7 @@ struct Text { text: [u8] = "" }
 
 positional fn indent(depth: u32) -> [u8] { return "            "[0..min(12, sat(depth * 2))] }
 
-positional fn say(out: &Edited.Room, to: &Lists.List(u8), parts: [[u8]]) {
+positional fn say(out: &Supplies.Supply, to: &Lists.List(u8), parts: [[u8]]) {
   for one in parts { out.push_all(&to, one) }
   out.push(&to, '\n')
 }
@@ -981,7 +983,7 @@ positional fn find_edit(
   tick: u64,
   at: u32,
   limit: u32,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   to: &Lists.List(u8),
 ) {
   let wanted = stack(Lists.List(Wanted))
@@ -1046,7 +1048,7 @@ export positional fn explain(
   at: u32,
   deeper: bool,
   beside: &Beside,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   to: &Lists.List(u8),
 ) -> bool {
   let s = &h.slice

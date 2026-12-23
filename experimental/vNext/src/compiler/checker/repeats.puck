@@ -246,7 +246,7 @@ positional fn is_listed(c: &Checking.Checking, line: &Line) -> bool {
 // Puts the index of each turn of [line] into [seen], and returns whether none was there before.
 positional fn listed(c: &Checking.Checking, line: &Line, seen: &Sets.Set(i128)) -> bool {
   for k in 0..min(line.turns, most_listed) {
-    let is_new = Growable.add(to = &seen, key = at(&line, k), from = &c.draft.code.room.arena.source) else {
+    let is_new = Growable.add(to = &seen, key = at(&line, k), from = &c.draft.code.room.from) else {
       c.no_room()
       return false
     }

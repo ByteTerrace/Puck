@@ -6,7 +6,6 @@
 raw module Why
 import Blueprints
 import Builds
-import Edited
 import Fingerprints
 import Holdings
 import Identities
@@ -138,7 +137,7 @@ positional fn choose(m: &Shell.Shell, p: &Program, family: [u8]) -> bool {
 
 positional fn read_plan(m: &Shell.Shell, text: [u8], to: &Blueprints.Plan) -> bool {
   let p = stack(Pens.Pen)
-  p.read(text, &m.room.arena.source)
+  p.read(text, &m.room.from)
   return Blueprints.pass(&p, &to)
 }
 

@@ -4,7 +4,6 @@ module Alone
 import Backend
 import Cores
 import Costs
-import Edited
 import Images
 import Instructions
 import Kinds
@@ -17,6 +16,7 @@ import Pir
 import PirText
 import Spans
 import Steps
+import Supplies
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -71,7 +71,7 @@ const signs: [Sign] = [
   (.at_most, "<="), (.greater, ">"), (.at_least, ">=")
 ]
 
-positional fn write_type(r: &Edited.Room, to: &Lists.List(u8), type: Pir.Type) {
+positional fn write_type(r: &Supplies.Supply, to: &Lists.List(u8), type: Pir.Type) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 64])
   PirText.write_type(&w, type)
@@ -80,7 +80,7 @@ positional fn write_type(r: &Edited.Room, to: &Lists.List(u8), type: Pir.Type) {
 
 /// Puts the formula of [steps] behind [to], which are in the order of the code, the last with the result. Its other
 /// operands are `a`, `b` and so on.
-export positional fn write(r: &Edited.Room, b: &Pir.Body, steps: [u32], to: &Lists.List(u8)) {
+export positional fn write(r: &Supplies.Supply, b: &Pir.Body, steps: [u32], to: &Lists.List(u8)) {
   let said = stack(Said)
   let last = steps[length(steps) - 1] else { return }
   let step = b.steps[last] else { return }
@@ -95,7 +95,7 @@ export positional fn write(r: &Edited.Room, b: &Pir.Body, steps: [u32], to: &Lis
 }
 
 positional fn operand(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   b: &Pir.Body,
   steps: [u32],
   value: u32,
@@ -129,7 +129,7 @@ positional fn operand(
 }
 
 positional fn formula(
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   b: &Pir.Body,
   steps: [u32],
   at: u32,
@@ -381,7 +381,7 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
     ),
   )
   g.room.push(&m.functions, f)
-  return not g.room.full
+  return not g.room.short
 }
 
 // The value [now], which stands for [was], with what was proved of that: an operation can ask for it.
@@ -416,7 +416,7 @@ positional fn time(
   upper: bool,
   by: &Pages.System,
   bytes: &Price,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   listing: &Lists.List(u8),
   lists: bool,
 ) -> u64? {
@@ -447,7 +447,7 @@ positional fn time(
   return made
 }
 
-positional fn list(r: &Edited.Room, code: [u8], start: u32, end: u32, to: &Lists.List(u8)) {
+positional fn list(r: &Supplies.Supply, code: [u8], start: u32, end: u32, to: &Lists.List(u8)) {
   var at = start
   while at < end bound 65536 {
     let i = Instructions.read(code, at) else { return }
@@ -468,7 +468,7 @@ export positional fn price(
   steps: [u32],
   upper: bool,
   by: &Pages.System,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   listing: &Lists.List(u8),
   lists: bool,
 ) -> Price? {

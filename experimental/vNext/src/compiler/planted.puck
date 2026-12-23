@@ -22,6 +22,7 @@ import Records
 import Rooms
 import Sessions
 import Spans
+import Supplies
 import Texts
 import Tried
 import Views
@@ -72,8 +73,10 @@ struct Answer { stops: bool is_none: bool gives: Drawn.Input left: Drawn.Input }
 struct Side { rows: &[u32] known: Meanings.Known trial: Tried.Trial one: Answer two: Answer }
 
 struct Bench {
-  room: Edited.Room      // for what stays for all mistakes
-  work: Edited.Room      // for one of them
+  arena: Arenas.Arena
+  room: Supplies.Supply      // for what stays for all mistakes
+  work_arena: Arenas.Arena
+  work: Supplies.Supply      // for one of them
   home: Side
   asks: Tried.Trial      // a run that stops where a function is called
   sentence: Tried.Trial  // and one more
@@ -99,14 +102,14 @@ export positional fn written(name: [u8]) -> [u8] {
   return name[0..end]
 }
 
-positional fn open_trial(t: &Tried.Trial, room: &Edited.Room, m: &Pir.Module) -> bool {
+positional fn open_trial(t: &Tried.Trial, room: &Supplies.Supply, m: &Pir.Module) -> bool {
   t.run.module = m
   t.run.base = Tried.base
   t.run.weight = 1
-  return t.run.open(from = &room.arena.source)
+  return t.run.open(from = &room.from)
 }
 
-positional fn open_side(side: &Side, room: &Edited.Room, m: &Pir.Module) -> bool {
+positional fn open_side(side: &Side, room: &Supplies.Supply, m: &Pir.Module) -> bool {
   side.rows = Merged.by_symbol(&room, &m)
   Meanings.read(&m, &room, &side.known)
   return open_trial(&side.trial, &room, &m)
@@ -133,7 +136,7 @@ positional fn has_block(c: &Checking.Checking, name: [u8]) -> bool {
 }
 
 // By row, whether a function is a block or what a block has the compiler make.
-positional fn marks_of(c: &Checking.Checking, m: &Pir.Module, rows: [u32], room: &Edited.Room) -> &[bool] {
+positional fn marks_of(c: &Checking.Checking, m: &Pir.Module, rows: [u32], room: &Supplies.Supply) -> &[bool] {
   let marks: &[bool] = room.zeros(m.functions.count)
   for one in c.tests.used() {
     let row = row_of(&m, rows, name_of(&c, one.function))
@@ -161,8 +164,8 @@ export positional fn run(
   let _ = s.linked(at, &c.module, false, "")
   let m = &s.merge.to
   let b = stack(Bench)
-  if not Rooms.open(room = &b.room, by = &by, most = 1 << 36)
-      or not Rooms.open(room = &b.work, by = &by, most = 1 << 36) {
+  if not Rooms.open(arena = &b.arena, supply = &b.room, by = &by, most = 1 << 36)
+      or not Rooms.open(arena = &b.work_arena, supply = &b.work, by = &by, most = 1 << 36) {
     return false
   }
   if not open_side(&b.home, &b.room, &m)
@@ -189,19 +192,19 @@ export positional fn run(
   for mistake in list.used() {
     let one = stack(Case)
     one.mistake = mistake
-    let mark = t.room.arena.mark()
+    let mark = t.arena.mark()
     try_one(&s, &t, &b, &c, at, source, &one)
-    t.room.arena.reset(mark)
-    b.work.arena.reset(0)
-    b.work.full = false
+    t.arena.reset(mark)
+    b.work_arena.reset(0)
+    b.work.open(&b.work_arena.source)
     let shown: &[u8] = s.room.zeros(length(one.shown))
     Views.copy(to = &shown, from = one.shown)
     one.shown = shown
     s.room.push(&to.cases, one)
   }
-  b.work.arena.close()
-  b.room.arena.close()
-  return not s.room.full
+  b.work_arena.close()
+  b.arena.close()
+  return not s.room.short
 }
 
 positional fn own_module(c: &Checking.Checking) -> u32 {
@@ -341,7 +344,7 @@ positional fn try_code(
 
 // Tries the block [test], the function in [row]. Returns whether it fails.
 positional fn notices(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   c: &Checking.Checking,
   m: &Pir.Module,
   side: &Side,
@@ -565,8 +568,8 @@ positional fn put(frame: &[u8], at: u32, bytes: u32, number: u128) {
 // Asks the function in [row] of [t] for its answer. The run grows in [own], where it was opened, and [room] is for the
 // rest.
 positional fn answer(
-  room: &Edited.Room,
-  own: &Edited.Room,
+  room: &Supplies.Supply,
+  own: &Supplies.Supply,
   t: &Tried.Trial,
   q: &Question,
   row: u32,
@@ -624,7 +627,7 @@ positional fn asked(
   to: &Drawn.Input,
 ) -> bool {
   // What lives longer than one mistake grows where it was opened.
-  let source = &b.room.arena.source
+  let source = &b.room.from
   let one = stack(Drawn.Input)
   let frame: &[u8] = b.work.zeros(q.takes.bytes)
   var spent: u64 = 0
@@ -816,7 +819,7 @@ positional fn make_smaller(
 // ---- As the author reads it
 
 // The call of the function of [q] with [given], as the language writes it.
-positional fn call_text(room: &Edited.Room, c: &Checking.Checking, q: &Question, given: &Drawn.Input) -> [u8] {
+positional fn call_text(room: &Supplies.Supply, c: &Checking.Checking, q: &Question, given: &Drawn.Input) -> [u8] {
   let w = stack(Texts.Writer)
   w.to = room.zeros(65536)
   let name = name_of(&c, q.f)
@@ -834,7 +837,7 @@ positional fn call_text(room: &Edited.Room, c: &Checking.Checking, q: &Question,
   return w.written() else ""
 }
 
-positional fn value_text(room: &Edited.Room, c: &Checking.Checking, q: &Question, of: &Answer) -> [u8] {
+positional fn value_text(room: &Supplies.Supply, c: &Checking.Checking, q: &Question, of: &Answer) -> [u8] {
   if of.stops { return "nothing: it stops" }
   if q.type == 0 { return "done" }
   if of.is_none { return "none" }

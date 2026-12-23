@@ -7,9 +7,9 @@
 /// a comparison ends whose sides it knows.
 module Pipelines
 import Cores
-import Edited
 import Instructions
 import Lists
+import Supplies
 
 /// So many past an unknown value, which has a number of its own, or past nothing (0): then it is the number itself.
 export struct Past { of: i64 = 0 by: i64 = 0 }
@@ -238,7 +238,7 @@ export positional fn know(s: &State, with: &Arguments) {
 }
 
 /// Gives new names to the registers and words that are not what they were in [start], and says in [to] which.
-export positional fn loosen(m: &Machine, s: &State, start: &State, room: &Edited.Room, to: &Lists.List(Loosened)) {
+export positional fn loosen(m: &Machine, s: &State, start: &State, room: &Supplies.Supply, to: &Lists.List(Loosened)) {
   for r in 0..16 {
     if s.registers[r] == start.registers[r] { continue }
     let own = nobody(&m)

@@ -326,9 +326,10 @@ example {
       Types.Row(is = pair),
       Types.Row(is = Types.Type(form = .array, of = 2, count = 3))
     ]), count = 4)
-  c.kept.arena.over(stack([u8; 4096]))
+  c.kept_arena.over(stack([u8; 4096]))
+  c.kept.open(&c.kept_arena.source)
   var explained = false
-  let fits = c.told.book.supply.run(from = &c.kept.arena.source, work = () {
+  let fits = c.told.book.supply.run(from = &c.kept.from, work = () {
     explained = explain(&c, 0, 3, 0) else false
   })
   fits and explained and c.told.book.mistakes.count == 1

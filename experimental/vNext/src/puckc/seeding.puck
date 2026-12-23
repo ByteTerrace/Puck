@@ -73,11 +73,11 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
   for name in names {
-    let mark = m.room.arena.mark()
+    let mark = m.arena.mark()
     let a = m.read(m.joined(one, name)) else ""
     let b = m.read(m.joined(other, name)) else ""
     let is_equal = a != "" and a == b
-    m.room.arena.reset(mark)
+    m.arena.reset(mark)
     if not is_equal { return false }
   }
   return true

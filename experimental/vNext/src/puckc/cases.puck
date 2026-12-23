@@ -149,10 +149,10 @@ positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: 
 
 positional fn put_message(m: &Shell.Shell, s: &Sessions.Session, k: u32, to: &Lists.List(u8)) {
   let p = stack(Excerpts.Page)
-  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return }
+  if not p.open(&m.system, 1 << 32) { return }
   Messages.write(&p, &s, k, [])
   put(&m, &to, p.text.used())
-  p.room.arena.close()
+  p.arena.close()
 }
 
 /// Writes behind [to] each difference between what the cases among the sources of [s] say and what the check says.

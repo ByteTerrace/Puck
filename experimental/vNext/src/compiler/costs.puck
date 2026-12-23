@@ -16,8 +16,8 @@
 /// Where a loop runs as often as a view is long, no one knows how long it takes. Then [Cost.is_unknown] is set, and
 /// [Cost.elements] is how often such loops run.
 module Costs
+import Arenas
 import Cores
-import Edited
 import Instructions
 import Linker
 import Lists
@@ -27,6 +27,7 @@ import Pipelines
 import Pir
 import Rooms
 import Spans
+import Supplies
 
 const nowhere: u32 = Pir.nowhere
 const deepest: u32 = 4096
@@ -155,8 +156,10 @@ export struct Split { next: u32 function: u32 }
 
 /// What the time of code is found with. It is large and stays where it is while it is open.
 export struct Cost {
-  room: Edited.Room
-  work: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  work_arena: Arenas.Arena
+  work: Supplies.Supply
   machine: Pipelines.Machine
   text: [u8]
   placed: [Linker.Placed]
@@ -225,9 +228,9 @@ export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Cor
   c.text = linked.text.used()
   c.placed = linked.functions.used()
   c.placed_at = linked.placed_at.used()
-  if not Rooms.open(room = &c.room, by = &by, most = 1 << 36) { return false }
-  if not Rooms.open(room = &c.work, by = &by, most = 1 << 36) { return false }
-  c.states = room([Pipelines.State; most_states], &c.room.arena.source) else { return false }
+  if not Rooms.open(arena = &c.arena, supply = &c.room, by = &by, most = 1 << 36) { return false }
+  if not Rooms.open(arena = &c.work_arena, supply = &c.work, by = &by, most = 1 << 36) { return false }
+  c.states = room([Pipelines.State; most_states], &c.room.from) else { return false }
   c.begins = c.room.zeros(length(c.text) + 1)
   c.graph_of = c.room.zeros(length(c.placed))
   c.calls = c.room.zeros(length(c.placed) + 1)
@@ -253,13 +256,13 @@ export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Cor
       break
     }
   }
-  return not c.room.full
+  return not c.room.short
 }
 
 /// Gives back what [open] took.
 export fn close(c: &Cost) {
-  c.work.arena.close()
-  c.room.arena.close()
+  c.work_arena.close()
+  c.arena.close()
 }
 
 /// Forgets the calls whose time is known and what was met, to ask with [elements] and [turns] ([Cost.elements],
@@ -444,7 +447,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let offset = own.offset
   let size: u32 = wrap(length(own.piece.bytes))
   let end: u32 = sat(offset + size)
-  let mark = c.work.arena.mark()
+  let mark = c.work_arena.mark()
   // The instructions, and where blocks begin.
   let first_row = c.rows.count
   let starts: &[bool] = c.work.zeros(u64(size) + 1)
@@ -476,7 +479,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let seldom: &[bool] = c.work.zeros(u64(size) + 1)
   let widths: &[u32] = c.work.zeros(u64(size) + 1)
   let lines: &[u32] = c.work.zeros(u64(size) + 1)
-  if c.work.full { return Graph() }
+  if c.work.short { return Graph() }
   for one in told {
     if one.at > size { continue }
     let number = u32(min(one.number, greatest(u32)))
@@ -519,7 +522,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   // Blocks, with where they lead as places in the code.
   let first = c.blocks.count
   let block_at: &[u32] = c.work.zeros(u64(size) + 1)
-  if c.work.full or c.room.full { return Graph() }
+  if c.work.short or c.room.short { return Graph() }
   var from: u32 = 0
   for k in 0..count {
     let row = &c.rows.used()[first_row + k] else { break }
@@ -643,8 +646,8 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       to.order = Spans.since(at = from_at, end = c.order.count)
     }
   }
-  if c.room.full or c.work.full { c.is_wrong = true }
-  c.work.arena.reset(mark)
+  if c.room.short or c.work.short { c.is_wrong = true }
+  c.work_arena.reset(mark)
   let loops = Spans.since(at = loops_at, end = c.loops.count)
   return Graph(first = first, order = all, loops = loops, cycle = own.cycle)
 }

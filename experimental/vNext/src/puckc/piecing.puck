@@ -9,7 +9,6 @@ import Alone
 import Answers
 import Backend
 import Columns
-import Edited
 import Hashes
 import Interpreter
 import Linker
@@ -24,6 +23,7 @@ import Sessions
 import Shell
 import Slices
 import Sorts
+import Supplies
 import Symbols
 import Texts
 import Uses
@@ -89,7 +89,7 @@ export positional fn say(a: &Answers.Answer, c: &Often.Counts, m: &Shell.Shell, 
   while g.overflow and room_for < 1 << 28 bound 12 {
     uses = r.zeros(room_for)
     members = r.zeros(room_for * 4)
-    g = Pieces.gather(nodes = nodes, operands = operands, out = &uses, members = &members, by = &r.arena.source)
+    g = Pieces.gather(nodes = nodes, operands = operands, out = &uses, members = &members, by = &r.from)
     room_for = room_for * 2
   }
   let all = uses[0..g.uses] else []
@@ -149,11 +149,11 @@ positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Repl
     if l.bench.chosen.fault != .none {
       w.failed = wrap(w.failed + 1)
     } else {
-      body.steps = r.put_copy(&l.bench.written.steps)
-      body.values = r.put_copy(&l.bench.written.values)
-      body.regions = r.put_copy(&l.bench.written.regions)
-      body.operands = r.put_copy(&l.bench.written.operands)
-      body.numbers = r.put_copy(&l.bench.code.numbers)
+      body.steps = r.copied(l.bench.written.steps.used())
+      body.values = r.copied(l.bench.written.values.used())
+      body.regions = r.copied(l.bench.written.regions.used())
+      body.operands = r.copied(l.bench.written.operands.used())
+      body.numbers = r.copied(l.bench.code.numbers.used())
     }
     let called = Pir.text(of = &m, symbol = f.name)
     let whole = stack(Lists.List(u8))
@@ -327,7 +327,7 @@ positional fn kind_of(b: &Pir.Body, step: Pir.Step) -> u64 {
 
 // ---- The table
 
-positional fn steps_of(w: &Work, r: &Edited.Room, members: [u32], use: Uses.Use) -> [u32] {
+positional fn steps_of(w: &Work, r: &Supplies.Supply, members: [u32], use: Uses.Use) -> [u32] {
   let all = stack(Lists.List(u32))
   let own = members[use.text..u64(use.text) + use.length] else []
   for k in own { r.push(&all, (w.owners.get(k) else Owner()).step) }

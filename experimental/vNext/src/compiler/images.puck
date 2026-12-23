@@ -27,6 +27,7 @@ import Selection
 import Sha256
 import Shares
 import Supplied
+import Supplies
 import Texts
 import Views
 import Worked
@@ -54,16 +55,16 @@ export struct Work {
 /// Opens [w] for images. Returns `false` if the system gives no memory.
 export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
-  return Rooms.open(room = &w.merge.room, by = &by, most = 1 << 36)
-      and Rooms.open(room = &w.code.room, by = &by, most = 1 << 36)
+  return Rooms.open(arena = &w.merge.arena, supply = &w.merge.room, by = &by, most = 1 << 36)
+      and Rooms.open(arena = &w.code.arena, supply = &w.code.room, by = &by, most = 1 << 36)
       and w.linker.open(target = Backend.Target(executable = false, platform = platform, upper = false), by = &by)
 }
 
 /// Gives back what [open] took.
 export fn close(w: &Work) {
   w.linker.close()
-  w.code.room.arena.close()
-  w.merge.room.arena.close()
+  w.code.arena.close()
+  w.merge.arena.close()
 }
 
 /// Begins with the name of the module that the image is of.
@@ -110,14 +111,14 @@ export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool 
 }
 
 /// Writes the digest of [text] to a text of its own in [room].
-export positional fn digest(room: &Edited.Room, text: [u8]) -> [u8] {
+export positional fn digest(room: &Supplies.Supply, text: [u8]) -> [u8] {
   let made: &[u8] = room.zeros(digest_bytes)
   if let out = &made[0..digest_bytes] { Sha256.hash(data = text, out = out) }
   return made
 }
 
 // The digest by which both sides of a call know its signature.
-positional fn signature(room: &Edited.Room, s: &Conventions.Signature) -> [u8] {
+positional fn signature(room: &Supplies.Supply, s: &Conventions.Signature) -> [u8] {
   let w = stack(Texts.Writer)
   w.to = room.zeros(256 + 32 * (length(s.takes) + length(s.gives)))
   w.write("puck.sig.v2\0")
@@ -125,14 +126,14 @@ positional fn signature(room: &Edited.Room, s: &Conventions.Signature) -> [u8] {
   return digest(&room, w.written() else "")
 }
 
-positional fn put(room: &Edited.Room, to: &Lists.List(u8), number: u64) {
+positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), number: u64) {
   let four = stack([u8; 4])
   store(u32, four, wrap(number))
   room.push_all(&to, four)
 }
 
-positional fn align(room: &Edited.Room, to: &Lists.List(u8), by: u32) {
-  while to.count % max(by, 1) != 0 and not room.full bound page { room.push(&to, 0) }
+positional fn align(room: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
+  while to.count % max(by, 1) != 0 and not room.short bound page { room.push(&to, 0) }
 }
 
 positional fn pages(bytes: u32) -> u32 { return sat(sat(bytes + (page - 1)) / page * page) }
@@ -291,7 +292,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   room.push_all(&out, text.used())
   align(&room, &out, 16)
   room.push_all(&out, constants.used())
-  if room.full { return "" }
+  if room.short { return "" }
   return out.used()
 }
 
@@ -303,7 +304,7 @@ positional fn named(w: &Work, first: [u8], last: [u8]) -> u32 {
 }
 
 /// The functions of the image in the room [to], with the most stack that each takes.
-export positional fn functions(w: &Work, upper: bool, to: &Edited.Room) -> [Composer.Function] {
+export positional fn functions(w: &Work, upper: bool, to: &Supplies.Supply) -> [Composer.Function] {
   let linked = if upper then &w.upper else &w.low
   let m = &w.merge.to
   let all = stack(Lists.List(Composer.Function))
@@ -328,7 +329,7 @@ export positional fn functions(w: &Work, upper: bool, to: &Edited.Room) -> [Comp
 }
 
 /// [text] in [room].
-export positional fn copied(room: &Edited.Room, text: [u8]) -> [u8] {
+export positional fn copied(room: &Supplies.Supply, text: [u8]) -> [u8] {
   let made: &[u8] = room.zeros(length(text))
   Views.copy(to = &made, from = text)
   return made

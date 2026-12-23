@@ -7,7 +7,7 @@
 ///       ask 12: 20 / 720
 ///       loop 40: 90 / 720
 module CallRecords
-import Edited
+import Arenas
 import Lists
 import Pages
 import Pir
@@ -15,6 +15,7 @@ import Priced
 import Rooms
 import Sessions
 import Spans
+import Supplies
 import Texts
 import Views
 
@@ -45,15 +46,21 @@ export struct Pool {
 }
 
 /// The records of all worlds together. It is large and stays where it is while it is open.
-export struct Pools { room: Edited.Room pools: Lists.List(Pool) counts: Lists.List(Count) worlds: u32 }
+export struct Pools {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  pools: Lists.List(Pool)
+  counts: Lists.List(Count)
+  worlds: u32
+}
 
 /// Opens [p], which has no records yet. Returns `false` if the system gives no memory.
 export positional fn open(p: &Pools, by: &Pages.System) -> bool {
-  return Rooms.open(room = &p.room, by = &by, most = 1 << 32)
+  return Rooms.open(arena = &p.arena, supply = &p.room, by = &by, most = 1 << 32)
 }
 
 /// Gives back what [open] took.
-export fn close(p: &Pools) { p.room.arena.close() }
+export fn close(p: &Pools) { p.arena.close() }
 
 positional fn index_of(text: [u8], word: [u8]) -> u64? {
   for k in 0..length(text) { if (text[k..k + length(word)] else "") == word { return k } }
@@ -321,7 +328,7 @@ export positional fn count_at(p: &Pools, pool: u32, site: Site, same: u64) -> Co
 }
 
 /// `Module.function` of a function that [root] calls by [name].
-export positional fn full(r: &Edited.Room, root: [u8], name: [u8]) -> [u8] {
+export positional fn full(r: &Supplies.Supply, root: [u8], name: [u8]) -> [u8] {
   if first_position(for c in name where c == '.') != none { return name }
   let all = stack(Lists.List(u8))
   r.push_all(&all, root)

@@ -12,8 +12,22 @@
 ///     if not fits { return none }
 ///
 /// Nothing is lost in silence. The checker refuses a call of [run] whose result nobody uses (`T022`). A supply gives
-/// memory only during a [run]: outside one, the first list that has to grow ends the program with a fault that names
-/// `supply_outside_a_run`, also where there is memory enough, so the first try finds it.
+/// memory only during a [run], or once it is [open]: otherwise the first list that has to grow ends the program with a
+/// fault that names `supply_outside_a_run`, also where there is memory enough, so the first try finds it.
+///
+/// Some work has no end in one place: a compiler puts rows into its tables in a hundred functions, each called when its
+/// turn comes. Whoever keeps such tables keeps an arena and a supply beside each other, and [open]s the supply on it.
+/// Then nobody makes sure that [Supply.short] is asked, so ask it wherever something is finished and handed on:
+///
+///     struct Desk { arena: Arenas.Arena room: Supplies.Supply rows: Lists.List(Row) }
+///
+///     positional fn begin(d: &Desk) {
+///       d.arena.reset(0)
+///       d.rows = Lists.List(memory = [])
+///       d.room.open(&d.arena.source)
+///     }
+///
+///     positional fn is_whole(d: &Desk) -> bool { return not d.room.short }
 ///
 /// Once the source has run out, the supply gives nothing more, and the job goes on to its end with what it has: a push
 /// that needs memory leaves the list as it was, and [zeros] gives an empty view. So a job may not trust that what it
@@ -27,15 +41,17 @@ import Arenas
 import Growable
 import Lists
 import Memory
+import Spans
+import Views
 
-/// Where a job gets its memory. A new one gives none before [run].
+/// Where a job gets its memory. A new one gives none before [run] or [open].
 export struct Supply {
   /// The source of the run under way, to hand on to code that takes one. Look at [short] first, and call [mark_short]
   /// if that code had no memory.
   from: Memory.Source
-  /// Whether a run is under way.
+  /// Whether a run is under way, or the supply was opened.
   is_open: bool
-  /// Whether the source had no memory at some time in this run.
+  /// Whether the source had no memory at some time in this run, or since the supply was opened.
   short: bool
 }
 
@@ -52,6 +68,10 @@ export fn run(of: &Supply, from: &Memory.Source, work: fn()) -> bool {
   of = before
   return fits
 }
+
+/// Has the supply take memory from [from] from now on, for work without an end in one place. It forgets that it was
+/// short, so ask that before. An arena that [from] belongs to must stay where it is.
+export positional fn open(of: &Supply, from: &Memory.Source) { of = Supply(from = from, is_open = true, short = false) }
 
 /// Has the run under way fail, as something that it needs did not get its memory.
 export positional fn mark_short(of: &Supply) {
@@ -82,12 +102,46 @@ export positional fn push_all(of: &Supply, to: &Lists.List(T), items: [T]) where
   if not gives(&of) or not Growable.push_all(to = &to, items = items, from = &of.from) { of.mark_short() }
 }
 
+/// The place that [put] returns where there was no memory.
+export const nowhere: u32 = greatest(u32)
+
+/// Puts [item] at the end of [to] and returns its place there, or [nowhere] if there is no memory.
+export positional fn put(of: &Supply, to: &Lists.List(T), item: T) -> u32 where T in zeroed {
+  let at = to.count
+  if to.push(item) { return at }
+  push_grown(&of, &to, item)
+  return if to.count > at then at else nowhere
+}
+
+/// Puts all of [items] at the end of [to], in their order, and returns where they lie there. That is an empty span if
+/// there is no memory.
+export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
+  let at = to.count
+  of.push_all(&to, items)
+  return Spans.since(at = at, end = to.count)
+}
+
+/// Has [list] go on in memory of this supply. Its elements may lie elsewhere now, such as on the stack or in an arena
+/// that is reset soon, from where a list cannot grow. If there is no memory it is empty.
+export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroed {
+  let given = list.used()
+  list = Lists.List(memory = [])
+  of.push_all(&list, given)
+}
+
 /// Returns [count] elements whose bytes are all zero, or none of them if there is no memory. The checker does not know
 /// how many came: `if length(all) != count { return }` tells it, and needs nothing else, as the supply is short then.
 export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   if gives(&of) { if let all = room([T; count], &of.from) { return all } }
   of.mark_short()
   return []
+}
+
+/// Returns the elements of [items] in memory of this supply, or none of them if there is no memory.
+export positional fn copied(of: &Supply, items: [T]) -> [T] where T in zeroed {
+  let all: &[T] = of.zeros(length(items))
+  let _ = Views.copy_items(to = all, from = items)
+  return all
 }
 
 // In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,
@@ -108,6 +162,33 @@ property(steps: [u8], bytes: u32 in 0..=4096) {
     went_on = not job.supply.short
   })
   went_on and outer and not inner and job.has(steps)
+}
+
+// An open supply goes on until its memory ends, says so from then on, and forgets it when it is opened again.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let list = stack(Lists.List(u32))
+  desk.put(&list, 7) == 0
+  desk.put(&list, 8) == 1
+  desk.put_all(&list, [9, 10]) == Spans.Span(at = 2, count = 2)
+  let own = desk.copied(list.used())
+  let _ = list.set(index = 0, item = 1)
+  length(own) == 4 and own[0] == 7 and own[3] == 10
+  let other = stack(Lists.List(memory = stack([5u32, 5]), count = 2))
+  desk.take_in(&other)
+  desk.push(&other, 6)
+  other.count == 3 and other.get(0) == 5 and other.get(2) == 6
+  not desk.short
+
+  let none: &[u8] = desk.zeros(1000)
+  length(none) == 0 and desk.short
+  desk.put(&stack(Lists.List(u32)), 1) == nowhere
+  desk.put_all(&stack(Lists.List(u32)), [1]) == Spans.Span()
+  desk.open(&arena.source)
+  not desk.short
 }
 
 struct Job { supply: Supply each: Lists.List(u32) all: Lists.List(u8) more: &[u16] }

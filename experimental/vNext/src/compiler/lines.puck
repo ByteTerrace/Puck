@@ -1,20 +1,20 @@
 /// Texts made of parts, in the room of whoever says them.
 module Lines
 import Drawn
-import Edited
 import Kinds
 import Lists
+import Supplies
 import Texts
 
 /// The texts of [parts], one behind the other.
-export positional fn joined(r: &Edited.Room, parts: [[u8]]) -> [u8] {
+export positional fn joined(r: &Supplies.Supply, parts: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
   for one in parts { r.push_all(&all, one) }
   return all.used()
 }
 
 /// The decimals of [number].
-export positional fn number(r: &Edited.Room, number: u64) -> [u8] {
+export positional fn number(r: &Supplies.Supply, number: u64) -> [u8] {
   let w = stack(Texts.Writer)
   w.to = r.zeros(Texts.most_digits)
   w.write_u64(number)
@@ -22,7 +22,7 @@ export positional fn number(r: &Edited.Room, number: u64) -> [u8] {
 }
 
 /// The number of [kind] whose bits are [bits], as the language writes it.
-export positional fn value(r: &Edited.Room, kind: Kinds.Kind, bits: u256) -> [u8] {
+export positional fn value(r: &Supplies.Supply, kind: Kinds.Kind, bits: u256) -> [u8] {
   let w = stack(Texts.Writer)
   w.to = r.zeros(96)
   let digits: u32 = 8 * kind.bytes()
@@ -34,7 +34,7 @@ export positional fn value(r: &Edited.Room, kind: Kinds.Kind, bits: u256) -> [u8
 }
 
 /// The digits of [bytes] to the base 16.
-export positional fn hex(r: &Edited.Room, bytes: [u8]) -> [u8] {
+export positional fn hex(r: &Supplies.Supply, bytes: [u8]) -> [u8] {
   let w = stack(Texts.Writer)
   w.to = r.zeros(2 * length(bytes))
   w.write_hex(bytes)

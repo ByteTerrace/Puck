@@ -88,7 +88,7 @@ struct Known { type: u32 = 0 why: Reasons.Reason = .none }
 positional fn show(c: &Checking.Checking, one: Checking.Shown) {
   let face = stack(Interfaces.Interface)
   let pen = stack(Pens.Pen)
-  pen.read(one.interface, &c.kept.arena.source)
+  pen.read(one.interface, &c.kept.from)
   if not Interfaces.pass(&pen, &face) {
     c.no_room()
     return

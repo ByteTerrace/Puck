@@ -14,7 +14,6 @@ import Arenas
 import Blueprints
 import Composer
 import Drafts
-import Edited
 import Images
 import Interfaces
 import LayoutWriter
@@ -27,6 +26,7 @@ import Said
 import Sessions
 import Shaders
 import Shell
+import Supplies
 import Texts
 import Verifier
 import Views
@@ -48,7 +48,8 @@ export struct World { name: [u8] part: u32 plan: [u8] digest: [u8] objects: [[u8
 /// What is being made. It is large and stays where it is while it is open.
 export struct Build {
   shell: ptr
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   out: [u8]
   folder: [u8]         /// Where the files go that are named by their digests.
   own: [u8]            // The digest of this compiler.
@@ -67,16 +68,16 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
   b.shell = address(m)
   b.out = out
   b.folder = folder
-  if not Rooms.open(room = &b.room, by = &m.system, most = 1 << 36) { return false }
+  if not Rooms.open(arena = &b.arena, supply = &b.room, by = &m.system, most = 1 << 36) { return false }
   b.own = Images.digest(&b.room, m.read(m.own_path()) else "")
   return true
 }
 
 /// Gives back what [open] took. The files stay.
-export positional fn close(b: &Build) { b.room.arena.close() }
+export positional fn close(b: &Build) { b.arena.close() }
 
 /// The digest [digest] as text.
-export positional fn hex(room: &Edited.Room, digest: [u8]) -> [u8] {
+export positional fn hex(room: &Supplies.Supply, digest: [u8]) -> [u8] {
   let made: &[u8] = room.zeros(2 * length(digest))
   for k in 0..length(digest) {
     made[2 * k] = "0123456789abcdef"[digest[k] >> 4] else { break }
@@ -155,7 +156,7 @@ positional fn pass_made(p: &Pens.Pen, it: &Made) {
 positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [u8] {
   let one = s.parts.get(at) else { return "" }
   let p = stack(Pens.Pen)
-  p.write(&b.room.arena.source)
+  p.write(&b.room.from)
   let _ = p.digest(b.own)
   let _ = p.string(Shell.system)
   let _ = p.string(one.name)
@@ -203,7 +204,7 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
   let m = &shell_of(&b)[0]
   if let kept = m.read(path) {
     let p = stack(Pens.Pen)
-    p.read(kept, &b.room.arena.source)
+    p.read(kept, &b.room.from)
     pass_made(&p, &made)
     if p.is_whole() and b.is_whole(&made) { return b.room.put(&b.made, made) }
   }
@@ -218,7 +219,7 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
   if from == 0 or not b.make(&s, at, from, &made) { return none }
   if not b.is_lean {
     let p = stack(Pens.Pen)
-    p.write(&b.room.arena.source)
+    p.write(&b.room.from)
     pass_made(&p, &made)
     if p.is_whole() { let _ = m.write(path, p.text.used(), false) }
   }
@@ -401,11 +402,11 @@ positional fn make_images(
 // The descriptor of a state without a field.
 positional fn empty_state(b: &Build) -> [u8] {
   let d = stack(Drafts.Draft)
-  d.begin(&b.room.arena.source)
+  d.begin(&b.room.from)
   let none_there: &[Drafts.Member] = b.room.zeros(0)
   let _ = d.record(none_there)
   let made = stack(LayoutWriter.Written)
-  LayoutWriter.state(&made, d.count, d.pen.text.used(), "", &b.room.arena.source)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), "", &b.room.from)
   return made.text
 }
 
@@ -494,7 +495,7 @@ positional fn shader(
   }
   let told = stack(Texts.Writer)
   told.to = stack([u8; 1024])
-  let source = &s.code.room.arena.source
+  let source = &s.code.room.from
   let m = &s.merge.to
   if Verifier.verify(of = &m, told = &told, from = &source) {
     if let words = Shaders.write(of = &m, entry = name, from = &source, told = &told) {
@@ -575,7 +576,7 @@ export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: boo
   }
   let to = stack(Composer.Composed)
   let was = realm.work.book.mistakes.count
-  Composer.compose(of = &realm.work, order = &order, to = &to, from = &b.room.arena.source)
+  Composer.compose(of = &realm.work, order = &order, to = &to, from = &b.room.from)
   let book = &realm.work.book
   if to.stop != .none {
     if to.stop == .refused {

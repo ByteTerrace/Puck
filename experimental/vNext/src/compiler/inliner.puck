@@ -243,7 +243,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
   let size = size_of(&c)
   let w = stack(Caller(size = size, thin = size <= always and not own.kept, inner = nowhere))
   var walk = c.walk(0)
-  while walk.at != nowhere and not c.room.full bound nowhere {
+  while walk.at != nowhere and not c.room.short bound nowhere {
     let at = walk.at
     let place = c.place(at)
     if walk.done and at == w.inner { w.inner = nowhere }

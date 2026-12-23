@@ -16,6 +16,7 @@ import Lists
 import Merged
 import Pir
 import Spans
+import Supplies
 
 const nowhere: u32 = Pir.nowhere
 const seed: u64 = 0x5bd1e9955bd1e995
@@ -67,7 +68,7 @@ export positional fn of_thing(m: &Pir.Module, symbol: u32) -> u64? {
 struct Reader { place: &[u32] first: u32 }
 
 // The place of [symbol] among those that the function names, which it gets here.
-positional fn meet(r: &Reader, room: &Edited.Room, to: &Known, symbol: u32) -> u64 {
+positional fn meet(r: &Reader, room: &Supplies.Supply, to: &Known, symbol: u32) -> u64 {
   if symbol == 0 { return 0 }
   let there = r.place[symbol] else 0
   // Those of the functions before lie below.
@@ -79,7 +80,7 @@ positional fn meet(r: &Reader, room: &Edited.Room, to: &Known, symbol: u32) -> u
 }
 
 /// Reads the code of all functions of [m] into [to], whose memory is from [room].
-export positional fn read(m: &Pir.Module, room: &Edited.Room, to: &Known) {
+export positional fn read(m: &Pir.Module, room: &Supplies.Supply, to: &Known) {
   let r = stack(Reader)
   // A hash may name symbols that are not there yet.
   r.place = room.zeros(u64(m.symbols.count) + 2)
@@ -99,7 +100,7 @@ export positional fn read(m: &Pir.Module, room: &Edited.Room, to: &Known) {
 
 positional fn of_body(
   m: &Pir.Module,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   r: &Reader,
   to: &Known,
   f: Pir.Function,
@@ -168,7 +169,7 @@ positional fn of_body(
 
 positional fn named(
   m: &Pir.Module,
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   r: &Reader,
   to: &Known,
   opens: [Pir.Opening],
@@ -189,17 +190,17 @@ positional fn nth_member(m: &Pir.Module, block: u32, name: u32) -> u64 {
 }
 
 /// Which functions of [m] the ones that [roots] marks reach, themselves among them. [known] is what [read] found.
-export positional fn reached(m: &Pir.Module, room: &Edited.Room, known: &Known, roots: [bool]) -> &[bool] {
+export positional fn reached(m: &Pir.Module, room: &Supplies.Supply, known: &Known, roots: [bool]) -> &[bool] {
   return spread(&m, &room, &known, roots, false)
 }
 
 /// Which functions of [m] are marked in [marks] or reach one that is. [known] is what [read] found.
-export positional fn reaching(m: &Pir.Module, room: &Edited.Room, known: &Known, marks: [bool]) -> &[bool] {
+export positional fn reaching(m: &Pir.Module, room: &Supplies.Supply, known: &Known, marks: [bool]) -> &[bool] {
   return spread(&m, &room, &known, marks, true)
 }
 
 // What the functions that [marks] says lead to by what they name, or, [back], what leads to them.
-positional fn spread(m: &Pir.Module, room: &Edited.Room, known: &Known, marks: [bool], back: bool) -> &[bool] {
+positional fn spread(m: &Pir.Module, room: &Supplies.Supply, known: &Known, marks: [bool], back: bool) -> &[bool] {
   let all: &[bool] = room.zeros(m.functions.count)
   for k in 0..length(all) { all[k] = marks[k] else false }
   // The functions by their rows, as [known] has them by the symbols that they name.
@@ -210,9 +211,9 @@ positional fn spread(m: &Pir.Module, room: &Edited.Room, known: &Known, marks: [
     ends[k] = wrap((rows[symbol] else 0) - 1)
   }
   let named = stack(Graphs.Graph(ways = known.spans, ends = ends))
-  let from = &room.arena.source
+  let from = &room.from
   if (back and not named.turn(of = &named, from = &from)) or not named.spread(marks = &all, from = &from) {
-    room.full = true
+    room.mark_short()
   }
   return all
 }

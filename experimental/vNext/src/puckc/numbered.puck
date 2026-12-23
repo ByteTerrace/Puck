@@ -96,7 +96,7 @@ export positional fn say(
       return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     }
   }
-  let _ = Uses.tally(uses = made.constants.used(), to = &made.ranked, from = &a.table.room.arena.source)
+  let _ = Uses.tally(uses = made.constants.used(), to = &made.ranked, from = &a.table.room.from)
   let shapes = stack([u32; 5])
   if not written(&a, &c, &made, has_paths, upper, most, &shapes) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
@@ -145,7 +145,7 @@ positional fn compile(
         found = &made.found,
         longer = counts,
         holders = &made.holders,
-        from = &r.arena.source,
+        from = &r.from,
       ) {
         return false
       }
@@ -213,7 +213,7 @@ positional fn count_constants(made: &Made, a: &Answers.Answer, w: &Images.Work, 
 positional fn gather(a: &Answers.Answer, c: &Often.Counts, source: u32, found: &Uses.Found) -> bool {
   let tree = &a.table.tree(source)[0].tree
   let from = found.uses.count
-  if not Uses.gather(tree = &tree, to = &found, from = &a.table.room.arena.source) { return false }
+  if not Uses.gather(tree = &tree, to = &found, from = &a.table.room.from) { return false }
   let pages = (a.table.sources.get(source) else Symbols.Source()).pages
   var page = pages.at
   var item = nowhere
@@ -270,7 +270,7 @@ positional fn written(
     files += 1
   }
   let ranked = stack(Uses.Ranked)
-  if not Uses.tally(uses = found.uses.used(), to = &ranked, from = &r.arena.source) { return false }
+  if not Uses.tally(uses = found.uses.used(), to = &ranked, from = &r.from) { return false }
   shapes = ranked.by_shape
   let rows = ranked.rows
   a.say(Columns.grouped(&r, found.uses.count))

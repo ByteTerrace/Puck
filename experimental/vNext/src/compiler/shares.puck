@@ -148,7 +148,7 @@ export positional fn run(
       }
       walk = c.next(walk)
     }
-    if c.room.full { return }
+    if c.room.short { return }
     if number != 0 { put_back(&c, &to, &m, k, 0) }
   }
 }
@@ -225,7 +225,7 @@ positional fn begin(
     l.facts.describe(&c, at)
     if let found = l.facts.followed(&c, at) { l.facts.lies(&c, c.result(at), found) }
   }
-  return not c.room.full
+  return not c.room.short
 }
 
 // ---- How long loops take
@@ -571,7 +571,7 @@ positional fn taken(
     }
   }
   let meetings = l.meetings.used()
-  let accesses = c.room.put_copy(&l.accesses)
+  let accesses = c.room.copied(l.accesses.used())
   let summing: &[bool] = c.room.zeros(c.values.count)
   for v in l.summing.used() { summing[v] = true else { break } }
   if x.leaves and not is_unread(&c, &l, &w, &x, accesses) {
@@ -583,7 +583,7 @@ positional fn taken(
   let text = stack(Lists.List(u8))
   c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
   c.room.push_all(&text, "'steps")
-  c.room.put_number(&text, nth)
+  Edited.put_number(&c.room, &text, nth)
   let name = Merged.symbol_in(&c.room, &m, text.used())
   put_steps(&c, &to, &m, &l, &w, &x, f, name, summing)
   return Answer(at = in_place(&c, &w, &x, meetings, name, grain))

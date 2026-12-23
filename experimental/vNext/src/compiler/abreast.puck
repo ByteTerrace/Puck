@@ -82,7 +82,7 @@ positional fn has(b: &Block, value: u32, place: Place) -> u32 {
 
 positional fn note(c: &Edited.Code, b: &Block, value: u32, place: Place, is: u32) -> u32 {
   let at: u32 = wrap(value * most_places + u8(place))
-  while b.has.count <= at and not c.room.full bound nowhere { c.room.push(&b.has, 0) }
+  while b.has.count <= at and not c.room.short bound nowhere { c.room.push(&b.has, 0) }
   let _ = b.has.set(index = at, item = wrap(is + 1))
   c.room.push(&b.noted, at)
   return is
@@ -1715,7 +1715,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     yields(&c, &b, starts.used())
   }
   join(&c, &b, main, front)
-  if b.unfit or c.room.full { return false }
+  if b.unfit or c.room.short { return false }
 
   // The loop goes on.
   c.splice(front, at)

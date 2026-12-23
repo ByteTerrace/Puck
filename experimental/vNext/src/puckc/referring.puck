@@ -454,7 +454,7 @@ positional fn type_text(a: &Answers.Answer, page: u32, at: u32) -> [u8] {
   if length(found) == 0 { return "" }
   let types = found[0].face.types
   let p = stack(Pens.Pen)
-  p.write(&a.table.room.arena.source)
+  p.write(&a.table.room.from)
   let of = types[at] else { return "" }
   if of.form == .ranged { return (Kinds.Kind(of.kind) else .none).name() }
   Interfaces.type_text(&p, types, at)

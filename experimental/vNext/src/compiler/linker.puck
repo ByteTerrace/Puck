@@ -7,7 +7,6 @@ module Linker
 import Arenas
 import Backend
 import Conventions
-import Edited
 import Emitter
 import Graphs
 import Kinds
@@ -24,6 +23,7 @@ import Rules
 import Selection
 import Sorts
 import Spans
+import Supplies
 import Texts
 import Thunks
 import Views
@@ -93,7 +93,8 @@ export struct Linked {
 
 /// The code of a module while it is made and placed.
 export struct Linker {
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   names: [Selection.Entry]
   terms: Lists.List(Rules.Term)
   bench: Backend.Bench
@@ -108,26 +109,26 @@ export struct Linker {
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
 export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
   l.target = target
-  return Rooms.open(room = &l.room, by = &by, most = 1 << 36)
+  return Rooms.open(arena = &l.arena, supply = &l.room, by = &by, most = 1 << 36)
       and l.bench.open(by = &by)
-      and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.arena.source) == none
+      and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none
 }
 
 /// Gives back what [open] took.
 export fn close(l: &Linker) {
   l.bench.close()
-  l.room.arena.close()
+  l.arena.close()
 }
 
 // The entry of [symbol] in a table by symbols, 0 behind its end.
 positional fn entry(of: &Lists.List(u32), symbol: u32) -> u32 { return of.get(symbol) else 0 }
 
-positional fn enter(room: &Edited.Room, of: &Lists.List(u32), symbol: u32, number: u32) {
-  while of.count <= symbol and not room.full bound nowhere { room.push(&of, 0) }
+positional fn enter(room: &Supplies.Supply, of: &Lists.List(u32), symbol: u32, number: u32) {
+  while of.count <= symbol and not room.short bound nowhere { room.push(&of, 0) }
   let _ = of.set(index = symbol, item = number)
 }
 
-positional fn copied(room: &Edited.Room, of: [u8]) -> [u8] {
+positional fn copied(room: &Supplies.Supply, of: [u8]) -> [u8] {
   let made: &[u8] = room.zeros(length(of))
   Views.copy(to = &made, from = of)
   return made
@@ -147,7 +148,7 @@ export positional fn word_of(kind: Kinds.Kind) -> Kinds.Kind? {
 }
 
 /// Puts the registers of a value of [type] behind [to]. Returns `false` for one that cannot cross.
-export positional fn put_words(room: &Edited.Room, to: &Lists.List(Kinds.Kind), type: Pir.Type) -> bool {
+export positional fn put_words(room: &Supplies.Supply, to: &Lists.List(Kinds.Kind), type: Pir.Type) -> bool {
   let word = word_of(type.kind) else { return false }
   let each = if type.kind.is_integer() then max(type.kind.bytes() / 8, 1) else 1
   for _ in 0..type.lanes * each { room.push(&to, word) }
@@ -156,7 +157,7 @@ export positional fn put_words(room: &Edited.Room, to: &Lists.List(Kinds.Kind), 
 
 /// Says in [s] what [f] takes and gives. Returns `false` where something cannot cross.
 export positional fn signature_of(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   m: &Pir.Module,
   f: Pir.Function,
   s: &Conventions.Signature,
@@ -178,7 +179,7 @@ export positional fn signature_of(
 
 /// The same for a function of another module.
 export positional fn signature_outside(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   m: &Pir.Module,
   e: Pir.External,
   s: &Conventions.Signature,
@@ -195,7 +196,7 @@ export positional fn signature_outside(
 }
 
 // Reads the kinds up to [end] from [text], which begins with one. Returns what is left behind that.
-positional fn read_kinds(room: &Edited.Room, text: [u8], end: u8, to: &Conventions.Signature, gives: bool) -> [u8] {
+positional fn read_kinds(room: &Supplies.Supply, text: [u8], end: u8, to: &Conventions.Signature, gives: bool) -> [u8] {
   let kinds = stack(Lists.List(Kinds.Kind))
   var from: u64 = 0
   var at: u64 = 0
@@ -217,7 +218,7 @@ positional fn read_kinds(room: &Edited.Room, text: [u8], end: u8, to: &Conventio
 const conventions: [[u8]] = ["win64 ", "sysv ", "c "]
 
 /// Reads what [Conventions.write] wrote.
-export positional fn read_signature(room: &Edited.Room, text: [u8], s: &Conventions.Signature) {
+export positional fn read_signature(room: &Supplies.Supply, text: [u8], s: &Conventions.Signature) {
   s.convention = .puck
   s.variadic = false
   var rest = text
@@ -495,7 +496,7 @@ positional fn find_cycles(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
       }
     }
   }
-  let from = &l.room.arena.source
+  let from = &l.room.from
   let graph = stack(Graphs.Graph)
   if not graph.join(edges = calls.used(), count = count, from = &from) { return false }
   let _ = graph.cycles(numbers = &p.cycle, from = &from) else { return false }
@@ -728,8 +729,8 @@ positional fn way(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 depth
 
 // ---- Linking
 
-positional fn align(room: &Edited.Room, of: &Lists.List(u8), to: u64, with: u8) {
-  while to != 0 and of.count % max(to, 1) != 0 and not room.full bound 4096 { room.push(&of, with) }
+positional fn align(room: &Supplies.Supply, of: &Lists.List(u8), to: u64, with: u8) {
+  while to != 0 and of.count % max(to, 1) != 0 and not room.short bound 4096 { room.push(&of, with) }
 }
 
 /// Makes and places the functions that [roots] reach, for the target that [Linker.target] says. Returns `false` with
@@ -818,8 +819,8 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
     enter(&l.room, &to.tables_at, x.symbol, wrap(to.tables.count + 1))
     l.room.push_all(&to.tables, x.bytes)
   }
-  if l.room.full { told.write("room") }
-  return not l.room.full
+  if l.room.short { told.write("room") }
+  return not l.room.short
 }
 
 positional fn name_in(text: [u8], symbols: [Spans.Span], symbol: u32) -> [u8] {

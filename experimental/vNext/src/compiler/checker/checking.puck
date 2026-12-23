@@ -5,10 +5,10 @@
 /// Whoever meets what the checker cannot do yet says so with [stop]. The first who does is heard, and after that all of
 /// them return without doing anything, so nobody has to look whether another one stopped.
 module Checking
+import Arenas
 import Bounds
 import Builtins
 import Draft
-import Edited
 import Gains
 import Grammar
 import Kinds
@@ -20,6 +20,7 @@ import Pir
 import Planning
 import Reasons
 import Spans
+import Supplies
 import Telling
 import Texts
 import Types
@@ -771,7 +772,8 @@ export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
-  kept: Edited.Room
+  kept_arena: Arenas.Arena
+  kept: Supplies.Supply
   witness: bool                  /// Whether to report the claims on which the steps of a function rely.
   evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
   original: &[u32]               /// Which change first narrowed a number on the current path, for Witnesses.
@@ -1091,7 +1093,7 @@ export positional fn shades(c: &Checking, at: u32, type: u32, kind: Kinds.Kind) 
 
 /// The number of the name [name] in the module that is made.
 export positional fn symbol(c: &Checking, name: u32) -> u32 {
-  let found = Pir.symbol(of = &c.module, name = c.names.text(name), from = &c.kept.arena.source) else {
+  let found = Pir.symbol(of = &c.module, name = c.names.text(name), from = &c.kept.from) else {
     c.stop(.no_room, 0)
     return 0
   }
@@ -1129,7 +1131,7 @@ export positional fn is_unproved(c: &Checking) -> bool {
 
 /// Whether the checker goes on.
 export positional fn goes_on(c: &Checking) -> bool {
-  return c.why == .none and not c.draft.is_full() and not c.kept.full
+  return c.why == .none and not c.draft.is_full() and not c.kept.short
 }
 
 /// The parameters [Function.params] of a function.
@@ -1214,7 +1216,7 @@ export positional fn own(c: &Checking, node: u32) -> [u8] {
 
 /// The number of the name [text].
 export positional fn name(c: &Checking, text: [u8]) -> u32 {
-  let number = Names.number(&c.names, text, &c.kept.arena.source)
+  let number = Names.number(&c.names, text, &c.kept.from)
   if number == Names.nowhere {
     c.stop(.no_room, 0)
     return 0

@@ -13,6 +13,7 @@ import Literals
 import Pir
 import Records
 import Spans
+import Supplies
 import Texts
 import Trials
 import Types
@@ -97,7 +98,7 @@ positional fn aligned(at: u32, to: u32) -> u32 {
 positional fn spots(
   c: &Checking.Checking,
   i: &Inputs,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   to: &Lists.List(Item),
   type: u32,
   at: u32,
@@ -180,7 +181,7 @@ positional fn guard(one: &Item, by: u32) {
 positional fn take(
   c: &Checking.Checking,
   i: &Inputs,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   type: u32,
   tag: u32,
 ) depth deepest bound nowhere {
@@ -238,7 +239,7 @@ positional fn take(
 positional fn holds(i: &Inputs, one: Item, number: u256) -> bool { return wrap(number - one.low) <= one.span }
 
 // Gives [one] the numbers that are tried more often than others.
-positional fn know(i: &Inputs, r: &Edited.Room, one: &Item, named: [u256], is_element: bool) {
+positional fn know(i: &Inputs, r: &Supplies.Supply, one: &Item, named: [u256], is_element: bool) {
   if one.closed or one.many { return }
   let first = i.known.count
   if not is_element {
@@ -280,14 +281,14 @@ positional fn know(i: &Inputs, r: &Edited.Room, one: &Item, named: [u256], is_el
   one.known = Spans.since(at = first, end = i.known.count)
 }
 
-positional fn put_known(i: &Inputs, r: &Edited.Room, one: &Item, first: u32, n: u256) {
+positional fn put_known(i: &Inputs, r: &Supplies.Supply, one: &Item, first: u32, n: u256) {
   if wrap(n - one.low) > one.span { return }
   for k in first..i.known.count { if (i.known.used()[k] else 0) == n { return } }
   r.push(&i.known, n)
 }
 
 /// Lists what the function [f] of [c], a test, takes before its report. The numbers in [named] are those of its code.
-export positional fn list(c: &Checking.Checking, i: &Inputs, r: &Edited.Room, f: u32, named: [u256]) {
+export positional fn list(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, f: u32, named: [u256]) {
   i.bytes = rounded(report_bytes)
   let own = c.functions.get(f) else { return }
   for param in c.params_of(own.params) { take(&c, &i, &r, param.type.type, nowhere) }
@@ -338,7 +339,7 @@ positional fn within(one: Item, n: u256) -> u256 {
 
 positional fn signed(n: u32, middle: u32) -> u256 { return wrap(u256(n) - middle) }
 
-positional fn draw(i: &Inputs, r: &Edited.Room, d: &Dice, one: Item) -> u256 {
+positional fn draw(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item) -> u256 {
   if one.closed { return known(&i, one, next(&d, one.known.count)) }
   let how = next(&d, 6)
   let u = unit(one.kind)
@@ -374,7 +375,7 @@ positional fn draw(i: &Inputs, r: &Edited.Room, d: &Dice, one: Item) -> u256 {
   return made
 }
 
-positional fn draw_many(i: &Inputs, r: &Edited.Room, d: &Dice, one: Item, to: &Input) {
+positional fn draw_many(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item, to: &Input) {
   // Up to three elements, or as many as a number in the code says, and half the time as many as the view before,
   // since many functions ask for two of one length.
   var length = d.last
@@ -417,7 +418,7 @@ positional fn draw_many(i: &Inputs, r: &Edited.Room, d: &Dice, one: Item, to: &I
 }
 
 /// Makes the input with the number [nth] of those that are drawn, the same one each time.
-export positional fn input(i: &Inputs, r: &Edited.Room, nth: u64, to: &Input) {
+export positional fn input(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   let items = i.items.used()
@@ -440,7 +441,7 @@ export positional fn input(i: &Inputs, r: &Edited.Room, nth: u64, to: &Input) {
 }
 
 /// Makes the input at [place] among all that there are. The last number turns fastest.
-export positional fn nth(i: &Inputs, r: &Edited.Room, place: u64, to: &Input) {
+export positional fn nth(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   let items = i.items.used()
@@ -532,7 +533,7 @@ export positional fn write(i: &Inputs, from: &Input, frame: &[u8]) {
 
 // ---- Smaller ones
 
-positional fn copy(r: &Edited.Room, from: &Input, to: &Input) {
+positional fn copy(r: &Supplies.Supply, from: &Input, to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   r.push_all(&to.numbers, from.numbers.used())
@@ -547,7 +548,7 @@ positional fn size_of(kind: Kinds.Kind, n: u256) -> u256 {
 
 /// The next input that is simpler than [now], of which [step] says how many were tried. Returns `false` behind the
 /// last. Whoever finds that it fails too keeps it and begins again at 0.
-export positional fn smaller(i: &Inputs, r: &Edited.Room, now: &Input, step: &Steps, to: &Input) -> bool {
+export positional fn smaller(i: &Inputs, r: &Supplies.Supply, now: &Input, step: &Steps, to: &Input) -> bool {
   while step.item < i.items.count bound 1 << 20 {
     let one = i.items.used()[step.item] else { return false }
     let run = now.runs.get(step.item) else { return false }
@@ -614,7 +615,7 @@ export struct Steps {
   cuts_done: bool = false
 }
 
-positional fn cut(r: &Edited.Room, now: &Input, item: u32, from: u32, count: u32, to: &Input) {
+positional fn cut(r: &Supplies.Supply, now: &Input, item: u32, from: u32, count: u32, to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   for k in 0..now.runs.count {
@@ -826,7 +827,7 @@ export positional fn write_input(c: &Checking.Checking, w: &Texts.Writer, from: 
 // ---- What comes back
 
 /// Lists what a value of [type] is, as [list] does for all that a function takes.
-export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Edited.Room, type: u32) {
+export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, type: u32) {
   i.bytes = rounded(report_bytes)
   take(&c, &i, &r, type, nowhere)
 }
@@ -843,7 +844,7 @@ positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
 }
 
 /// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
-export positional fn read_back(i: &Inputs, r: &Edited.Room, frame: [u8], to: &Input) {
+export positional fn read_back(i: &Inputs, r: &Supplies.Supply, frame: [u8], to: &Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   // Whether something is there can hang on a number behind it, so all are read before.

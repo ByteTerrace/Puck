@@ -1,10 +1,12 @@
 /// Shows a message to the author as a terminal does: where and what is wrong, the line with a mark under the place, and
 /// what the note, the help and the edits say. Columns count UTF-16 units, as editors do.
 module Excerpts
-import Edited
+import Arenas
 import Lists
+import Pages
 import Said
 import Sorts
+import Supplies
 import Views
 
 const most_lines: u64 = 6
@@ -65,7 +67,14 @@ positional fn line_of(source: [u8], at: u64) -> Line {
 }
 
 /// Text that grows.
-export struct Page { room: Edited.Room text: Lists.List(u8) }
+export struct Page { arena: Arenas.Arena room: Supplies.Supply text: Lists.List(u8) }
+
+/// Opens [p] for up to [most] bytes, with nothing on it. Returns `false` if the system gives no memory.
+export positional fn open(p: &Page, by: &Pages.System, most: u64) -> bool {
+  if not p.arena.open(by = &by, most = most) { return false }
+  p.room.open(&p.arena.source)
+  return true
+}
 
 export positional fn write(p: &Page, text: [u8]) { p.room.push_all(&p.text, text) }
 
@@ -181,7 +190,7 @@ positional fn trimmed(text: [u8]) -> [u8] {
 }
 
 /// The edits of [said] in [edits], without the words on other places.
-export positional fn mends(room: &Edited.Room, said: Said.Mistake, edits: [Said.Edit]) -> [Said.Edit] {
+export positional fn mends(room: &Supplies.Supply, said: Said.Mistake, edits: [Said.Edit]) -> [Said.Edit] {
   let all = stack(Lists.List(Said.Edit))
   let from = edits[said.edits.start..] else edits[0..0]
   let own = from[0..said.edits.length] else from
@@ -197,7 +206,7 @@ export positional fn trust(mends: [Said.Edit]) -> Said.Trust {
 }
 
 /// [source] once each of [mends] has put its text in the place of what is wrong. They must not overlap.
-export positional fn mended(room: &Edited.Room, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
+export positional fn mended(room: &Supplies.Supply, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
   let order: &[Said.Edit] = room.zeros(length(mends))
   let _ = Views.copy_items(to = &order, from = mends)
   let scratch: &[u32] = room.zeros(2 * length(mends))

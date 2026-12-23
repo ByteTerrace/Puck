@@ -16,6 +16,7 @@ import Priced
 import Sessions
 import Sha256
 import Spans
+import Supplies
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -62,7 +63,7 @@ positional fn seed(d: &Dice, name: [u8]) {
 }
 
 // Draws each number evenly within its range.
-positional fn draw(i: &Drawn.Inputs, r: &Edited.Room, d: &Dice, to: &Drawn.Input) {
+positional fn draw(i: &Drawn.Inputs, r: &Supplies.Supply, d: &Dice, to: &Drawn.Input) {
   Edited.empty(&to.numbers, true)
   Edited.empty(&to.runs, true)
   for one in i.items.used() {
@@ -89,7 +90,7 @@ struct Cases { given: Lists.List(u128) stacks: Lists.List([u8]) count: u32 drawn
 positional fn gather(
   c: &Checking.Checking,
   m: &Pir.Module,
-  r: &Edited.Room,
+  r: &Supplies.Supply,
   test: Checking.Test,
   f: u32,
   copy: u32,
@@ -106,7 +107,7 @@ positional fn gather(
   watched[copy] = true else { return false }
   run.watched = watched
   let frame: &[u8] = r.zeros(max(u64(i.bytes), 1 << 16))
-  if not run.open(from = &r.arena.source) { return false }
+  if not run.open(from = &r.from) { return false }
   let d = stack(Dice)
   seed(&d, name)
   let now = stack(Drawn.Input)
@@ -117,7 +118,7 @@ positional fn gather(
     run.memory = &frame
     var lanes: u32 = 1
     for leaf in i.leaves.used() { lanes = sat(lanes + u32(leaf.type.lanes)) }
-    let args = run.arguments(lanes, &r.arena.source) else { return false }
+    let args = run.arguments(lanes, &r.from) else { return false }
     var at: u32 = 0
     for leaf in i.leaves.used() {
       let bytes = leaf.type.kind.bytes()
@@ -131,8 +132,8 @@ positional fn gather(
     }
     args[at] = base else { return false }
     run.left = most_steps
-    var stop = run.enter(f, &r.arena.source)
-    if stop == .none { stop = run.go(&r.arena.source) }
+    var stop = run.enter(f, &r.from)
+    if stop == .none { stop = run.go(&r.from) }
     if stop == .asks_call {
       let given = run.handed()
       to.count = wrap(u32(length(given)))
@@ -159,7 +160,7 @@ positional fn returns_none(m: &Pir.Module, f: Pir.Function) -> bool {
 }
 
 // Runs the function [f] of [m] for all cases.
-positional fn measure(m: &Pir.Module, r: &Edited.Room, f: u32, from: &Cases, to: &Measured) -> bool {
+positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Cases, to: &Measured) -> bool {
   let own = m.functions.get(f) else { return false }
   let maybe = returns_none(&m, own)
   let run = stack(Interpreter.Run)
@@ -169,7 +170,7 @@ positional fn measure(m: &Pir.Module, r: &Edited.Room, f: u32, from: &Cases, to:
   run.seen = to.seen
   let frame: &[u8] = r.zeros(1 << 16)
   run.memory = &frame
-  if not run.open(from = &r.arena.source) { return false }
+  if not run.open(from = &r.from) { return false }
   // Where a module keeps state in a cell, a call finds what earlier ones left there: then each case runs once without
   // being counted.
   for pass: u32 in 0..2 {
@@ -177,13 +178,13 @@ positional fn measure(m: &Pir.Module, r: &Edited.Room, f: u32, from: &Cases, to:
     run.weight = if pass == 0 then 0 else 1
     for k in 0..from.stacks.count {
       let open = from.stacks.used()[k] else { break }
-      let room = run.stack_on(wrap(u32(length(open))), &r.arena.source) else { return false }
+      let room = run.stack_on(wrap(u32(length(open))), &r.from) else { return false }
       for n in 0..length(open) { room[n] = open[n] else { break } }
-      let args = run.arguments(from.count, &r.arena.source) else { return false }
+      let args = run.arguments(from.count, &r.from) else { return false }
       for n in 0..from.count { args[n] = from.given.get(wrap(k * from.count + n)) else 0 else { break } }
       run.left = most_steps
-      var stop = run.enter(f, &r.arena.source)
-      if stop == .none { stop = run.go(&r.arena.source) }
+      var stop = run.enter(f, &r.from)
+      if stop == .none { stop = run.go(&r.from) }
       if stop == .done and pass == 1 and maybe {
         let given = run.handed()
         if length(given) > 0 { if given[length(given) - 1] == 0 { sat(to.nones += 1) } }
@@ -213,20 +214,20 @@ export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
 
 // ---- What the cases did, in words
 
-positional fn put(r: &Edited.Room, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
+positional fn put(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
 
 // Puts [part] of [whole] with [digits] after the point.
-positional fn put_share(r: &Edited.Room, to: &Lists.List(u8), part: u64, whole: u64, digits: u32 in 1..=2) {
+positional fn put_share(r: &Supplies.Supply, to: &Lists.List(u8), part: u64, whole: u64, digits: u32 in 1..=2) {
   let unit: u128 = if digits == 1 then 10 else 100
   let made: u64 = wrap(u64((u128(part) * unit * 2 + whole) / max(u128(whole) * 2, 1)))
   let by = u64(unit)
-  r.put_number(&to, wrap(u32(made / max(by, 1))))
+  Edited.put_number(&r, &to, wrap(u32(made / max(by, 1))))
   put(&r, &to, ".")
-  if digits == 2 { r.put_number(&to, wrap(u32(made / 10 % 10))) }
-  r.put_number(&to, wrap(u32(made % 10)))
+  if digits == 2 { Edited.put_number(&r, &to, wrap(u32(made / 10 % 10))) }
+  Edited.put_number(&r, &to, wrap(u32(made % 10)))
 }
 
-positional fn shares(m: &Pir.Module, r: &Edited.Room, did: &Measured, from: &Cases, f: u32) -> [u8] {
+positional fn shares(m: &Pir.Module, r: &Supplies.Supply, did: &Measured, from: &Cases, f: u32) -> [u8] {
   let to = stack(Lists.List(u8))
   var is_first = true
   for own in m.functions.used() {
@@ -286,8 +287,8 @@ positional fn price(
   let own = c.functions.get(test.function) else { return false }
   let name = c.names.text(own.name)
   let r = &s.trial
-  r.arena.reset(0)
-  r.full = false
+  s.trial_arena.reset(0)
+  r.open(&s.trial_arena.source)
   let text = stack(Lists.List(u8))
   r.push_all(&text, name)
   r.push_all(&text, "'call")
@@ -302,9 +303,9 @@ positional fn price(
   if from.stacks.count < cases {
     let why = stack(Lists.List(u8))
     s.room.push_all(&why, "Only ")
-    s.room.put_number(&why, from.stacks.count)
+    Edited.put_number(&s.room, &why, from.stacks.count)
     s.room.push_all(&why, " of ")
-    s.room.put_number(&why, from.drawn)
+    Edited.put_number(&s.room, &why, from.drawn)
     s.room.push_all(&why, " draws reached the call (at least 1000 required).")
     block.refused = why.used()
     return true

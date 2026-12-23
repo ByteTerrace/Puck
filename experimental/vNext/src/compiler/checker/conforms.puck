@@ -36,7 +36,7 @@ export positional fn begin(c: &Checking.Checking, node: u32) {
     if not is_named(one.module, asked) { continue }
     let face = stack(Interfaces.Interface)
     let pen = stack(Pens.Pen)
-    pen.read(one.interface, &c.kept.arena.source)
+    pen.read(one.interface, &c.kept.from)
     if not Interfaces.pass(&pen, &face) {
       c.no_room()
       return
@@ -62,7 +62,7 @@ export positional fn take(c: &Checking.Checking, it: &Interfaces.Interface, rows
   let home = c.names.text(c.implements)
   let face = stack(Interfaces.Interface)
   let pen = stack(Pens.Pen)
-  for one in c.shown { if one.module == home { pen.read(one.interface, &c.kept.arena.source) } }
+  for one in c.shown { if one.module == home { pen.read(one.interface, &c.kept.from) } }
   if not Interfaces.pass(&pen, &face) {
     c.no_room()
     return

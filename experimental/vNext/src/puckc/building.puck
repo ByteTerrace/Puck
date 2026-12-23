@@ -37,7 +37,7 @@ export positional fn accept(m: &Shell.Shell, s: &Sessions.Session, world: [u8], 
   let text = object(&m, folder, digest) else { return false }
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
-  p.read(text, &m.room.arena.source)
+  p.read(text, &m.room.from)
   if not Blueprints.pass(&p, &plan) { return false }
   let names = stack(Lists.List([u8]))
   let blocks = plan.blocks
@@ -182,7 +182,7 @@ export positional fn say_plan(m: &Shell.Shell, node: bool, world: &Builds.World)
   Shell.say(Builds.hex(&m.room, world.digest))
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
-  p.read(world.plan, &m.room.arena.source)
+  p.read(world.plan, &m.room.from)
   if Blueprints.pass(&p, &plan) {
     Shell.say(", takes ")
     Shell.say_number(plan.cpu_need)

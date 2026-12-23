@@ -23,6 +23,7 @@ import Lists
 import Memory
 import Pir
 import Spans
+import Supplies
 
 const nowhere: u32 = Pir.nowhere
 const tens: [u32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
@@ -44,15 +45,10 @@ export struct Note {
   marked: u32 = 0  /// The turn in which [mark] was called.
 }
 
-/// Where the rows get their memory.
-export struct Room {
-  arena: Arenas.Arena
-  full: bool  /// Whether it had no more. What [write] would give is not all then.
-}
-
 /// The code, and all the room that passes take.
 export struct Code {
-  room: Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   steps: Lists.List(Pir.Step)
   places: Lists.List(Place)
   values: Lists.List(Pir.Value)
@@ -75,57 +71,6 @@ export struct Code {
 export struct Walk { at: u32 done: bool }
 
 // ---- Rows
-
-/// Puts [item] at the end of [to] and returns its place there.
-export positional fn put(from: &Room, to: &Lists.List(T), item: T) -> u32 where T in zeroed {
-  let at = to.count
-  if Growable.push(to = &to, item = item, from = &from.arena.source) { return at }
-  from.full = true
-  return nowhere
-}
-
-/// Puts [item] at the end of [to].
-export positional fn push(from: &Room, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Growable.push(to = &to, item = item, from = &from.arena.source) { from.full = true }
-}
-
-/// Puts [items] at the end of [to].
-export positional fn push_all(from: &Room, to: &Lists.List(T), items: [T]) where T in zeroed {
-  if not Growable.push_all(to = &to, items = items, from = &from.arena.source) { from.full = true }
-}
-
-/// Puts [items] at the end of [to] and returns their place there.
-export positional fn put_all(from: &Room, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
-  let at = to.count
-  from.push_all(&to, items)
-  return Spans.since(at = at, end = to.count)
-}
-
-/// Takes [count] zeros. Where there is no room for them it gives none, and [Room.full] says so.
-export positional fn zeros(from: &Room, count: u64) -> &[T] where T in zeroed {
-  let all = room([T; count], &from.arena.source) else {
-    from.full = true
-    return []
-  }
-  return all
-}
-
-/// The rows that [of] has now, in a place of their own.
-export positional fn put_copy(from: &Room, of: &Lists.List(T)) -> [T] where T in zeroed {
-  let made: &[T] = from.zeros(of.count)
-  for k in 0..of.count {
-    let one = of.used()[k] else { break }
-    made[k] = one else { break }
-  }
-  return made
-}
-
-/// Has [of], whose rows lie elsewhere, hold them here, where it can grow.
-export positional fn take_in(from: &Room, of: &Lists.List(T)) where T in zeroed {
-  let given = of.used()
-  empty(&of, false)
-  from.push_all(&of, given)
-}
 
 /// Puts [items] behind [Code.operands].
 export positional fn list(c: &Code, items: [u32]) -> Spans.Span { return c.room.put_all(&c.operands, items) }
@@ -271,10 +216,10 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
   return c.room.put(&c.values, Pir.Value(type = type, name = name, step = nowhere))
 }
 
-positional fn write_number(c: &Code, number: u32) { c.room.put_number(&c.names, number) }
+positional fn write_number(c: &Code, number: u32) { put_number(&c.room, &c.names, number) }
 
 /// Puts the digits of [number] at the end of [to].
-export positional fn put_number(from: &Room, to: &Lists.List(u8), number: u32) {
+export positional fn put_number(from: &Supplies.Supply, to: &Lists.List(u8), number: u32) {
   for k in 0..10 {
     let place = tens[9 - k]
     if number >= place or k == 9 { from.push(&to, 48 + u8(number / place % 10)) }
@@ -420,7 +365,7 @@ export positional fn dissolve(c: &Code, region: u32, at: u32) {
 
 /// Has [now] stand for [value] from here on: [settle] puts it in the place of that.
 export positional fn replace(c: &Code, value: u32, now: u32) {
-  while c.stands.count <= value and not c.room.full bound nowhere { c.room.push(&c.stands, nowhere) }
+  while c.stands.count <= value and not c.room.short bound nowhere { c.room.push(&c.stands, nowhere) }
   let _ = c.stands.set(index = value, item = now)
 }
 
@@ -733,7 +678,7 @@ export positional fn forget(c: &Code, to: &Written, rooms: bool) {
   c.turn = 0
   c.copies = 0
   c.changed = false
-  c.room.full = false
+  c.room.open(&c.arena.source)
 }
 
 /// Reads [body] into code that holds nothing yet.
@@ -810,7 +755,7 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
   empty(&to.values, true)
   empty(&to.regions, true)
   empty(&to.operands, true)
-  let from = &c.room.arena.source
+  let from = &c.room.from
   let values: &[u32] = c.room.zeros(c.values.count)
   let regions: &[u32] = c.room.zeros(c.regions.count)
   let steps: &[u32] = c.room.zeros(c.steps.count)
@@ -855,7 +800,7 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
     }
     walk = c.next(walk)
   }
-  return not c.room.full
+  return not c.room.short
 }
 
 // Gives the values of a list their numbers, one after another.
@@ -879,7 +824,7 @@ positional fn numbered(
 }
 
 /// Puts [to], with the numbers and names of [c], behind the rows of [m].
-export positional fn put_into(to: &Written, m: &Pir.Module, c: &Code, from: &Room) {
+export positional fn put_into(to: &Written, m: &Pir.Module, c: &Code, from: &Supplies.Supply) {
   from.push_all(&m.steps, to.steps.used())
   from.push_all(&m.values, to.values.used())
   from.push_all(&m.regions, to.regions.used())

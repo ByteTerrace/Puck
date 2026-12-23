@@ -13,6 +13,7 @@
 module Rounds
 import Bounds
 import Checking
+import Edited
 import Elses
 import Grammar
 import Graphs
@@ -114,11 +115,11 @@ export positional fn parts(c: &Checking.Checking, count: u32, of: u32) -> [u32] 
       if is_part(&c, to, of) { c.kept.push(&calls, Graphs.Edge(from = k, to = to)) }
     }
   }
-  let from = &c.kept.arena.source
+  let from = &c.kept.from
   let graph = stack(Graphs.Graph)
   let is_known = graph.join(edges = calls.used(), count = count, from = &from)
       and graph.cycles(numbers = &numbers, from = &from) != none
-  if not is_known { c.kept.full = true }
+  if not is_known { c.kept.mark_short() }
   return numbers
 }
 
@@ -288,10 +289,10 @@ export positional fn text(c: &Checking.Checking, at: u32, in_all: bool, keeps: b
   c.kept.push_all(&data, ": ")
   way(&c, at)
   c.kept.push_all(&data, ": more than ")
-  c.kept.put_number(&data, if in_all then cycle.total else cycle.depth)
+  Edited.put_number(&c.kept, &data, if in_all then cycle.total else cycle.depth)
   c.kept.push_all(&data, if in_all then " calls in all (`bound " else " calls deep (`depth ")
   if in_all or own.stated == 0 {
-    c.kept.put_number(&data, if in_all then cycle.total else own.depth)
+    Edited.put_number(&c.kept, &data, if in_all then cycle.total else own.depth)
   } else {
     let whole = c.tree.node(own.stated)
     let end = c.tree.tokens.token(wrap(whole.end - 1)).end

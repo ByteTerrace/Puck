@@ -12,6 +12,7 @@ import Merged
 import Pir
 import PirText
 import Spans
+import Supplies
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -108,8 +109,8 @@ positional fn close(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u32) ->
     c.room.push(&s.shapes, one)
   }
   let parts = Spans.each(span = Spans.Span(at = start, count = shape.parts.count), items = s.shapes.used())
-  let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.room.arena.source) else {
-    c.room.full = true
+  let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.room.from) else {
+    c.room.mark_short()
     return 0
   }
   s.shapes.truncate(start)
@@ -579,7 +580,7 @@ positional fn named(c: &Edited.Code, m: &Pir.Module, s: &Closer, of: u32, given:
 // ---- Functions
 
 /// An empty function in the place of [f], for one that has no machine code of its own but a place among the exports.
-export positional fn hollow(room: &Edited.Room, m: &Pir.Module, f: Pir.Function) -> Pir.Function {
+export positional fn hollow(room: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -> Pir.Function {
   let made = stack(Pir.Function)
   made = Pir.begin(of = &m)
   made.name = f.name
@@ -761,7 +762,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   if not any(for one in m.openings.used() { one.is_type }) { return }
   let s = stack(Closer)
   s.rows = Merged.by_symbol(&c.room, &m)
-  let written = c.room.put_copy(&m.functions)
+  let written = c.room.copied(m.functions.used())
   let count = m.functions.count
   for k in 0..count {
     let f = written[k] else { break }
@@ -774,7 +775,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   }
   let there = stack(Lists.List(u8))
   var next: u32 = 0
-  while next < s.needs.count and not c.room.full bound nowhere {
+  while next < s.needs.count and not c.room.short bound nowhere {
     let need = s.needs.used()[next] else { break }
     next += 1
     while there.count <= need.name bound nowhere { c.room.push(&there, 0) }

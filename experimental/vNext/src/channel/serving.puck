@@ -86,7 +86,7 @@ fn converse(given: ptr) -> u32 {
     let m = stack(Shell.Shell)
     if not m.open(start = Server(address(server)).start) { break }
     stays = answer(&c, &m)
-    m.room.arena.close()
+    m.arena.close()
   }
   if c.socket != 0 { c.finish() }
   return 0

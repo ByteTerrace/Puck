@@ -2,12 +2,13 @@
 /// that the checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of
 /// the command until it ends. The module is raw because the system takes and gives addresses.
 raw module Shell
+import Arenas
 import Bytes
-import Edited
 import Lists
 import Os
 import Pages
 import Sorts
+import Supplies
 import Texts
 import Views
 
@@ -24,7 +25,8 @@ export struct Path { text: [u8] = "" }
 /// What a command works with.
 export struct Shell {
   system: Pages.System
-  room: Edited.Room
+  arena: Arenas.Arena
+  room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   start: ptr      // Where the system put the arguments.
 }
@@ -44,7 +46,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   let strict = Os.variable(name = "PUCK_STRICT_MEMORY", to = &word) else ""
   m.system.strict = strict == "1"
   m.start = start
-  if not m.room.arena.open(by = &m.system, most = 1 << 36) { return false }
+  if not m.arena.open(by = &m.system, most = 1 << 36) { return false }
+  m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.copied(here)
   return true

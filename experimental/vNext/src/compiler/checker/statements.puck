@@ -3534,7 +3534,7 @@ positional fn message(c: &Checking.Checking, nth: u32, keeps: bool) -> u32 {
   c.kept.push_all(&data, ".")
   c.kept.push_all(&data, c.names.text(own.name))
   c.kept.push_all(&data, " loop ")
-  c.kept.put_number(&data, nth)
+  Edited.put_number(&c.kept, &data, nth)
   c.kept.push_all(&data, "\0")
   return Quotes.text(&c, from, keeps)
 }

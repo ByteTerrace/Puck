@@ -1,7 +1,6 @@
 /// Says what a world holds: each value of its state by the names that lead to it, from a save (`spec/input.md` §4).
 raw module Holdings
 import Blueprints
-import Edited
 import Fingerprints
 import Identities
 import Layouts
@@ -11,6 +10,7 @@ import Reader
 import Sessions
 import Sha256
 import Shell
+import Supplies
 import Texts
 import Views
 import Xxh128
@@ -24,7 +24,7 @@ const nothing: u32 = greatest(u32)
 
 /// The text of what is said, for a file, and on the terminal, where it is said too if asked, no more than some lines of
 /// each array.
-export struct Told { room: Edited.Room text: Lists.List(u8) }
+export struct Told { room: Supplies.Supply text: Lists.List(u8) }
 
 /// The arena in the snapshot [bytes] of a checkpoint, behind its head.
 export positional fn arena_of(bytes: [u8]) -> [u8] { return bytes[Identities.snapshot_head_bytes..] else "" }

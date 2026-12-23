@@ -5,12 +5,12 @@
 /// All numbers here have 256 bits at most, as those of a formula must. [Plans.full] says that one had more.
 module Planning
 import Bounds
-import Edited
 import Formulas
 import Kinds
 import Limbs
 import Lists
 import Pir
+import Supplies
 import Wholes
 
 /// A fraction of the number 1, or a multiple of it, that a part counts in: `over / under`, without a common factor.
@@ -294,7 +294,7 @@ export positional fn is_between(p: &Plans, f: Node, scale: i256) -> bool {
 }
 
 /// Adds the values that the formula [at] reads to [all]. False if there is no room.
-export positional fn reads(p: &Plans, room: &Edited.Room, at: u32, all: &Lists.List(u32)) -> bool {
+export positional fn reads(p: &Plans, room: &Supplies.Supply, at: u32, all: &Lists.List(u32)) -> bool {
   p.waits.count = 0
   if at != 0 { room.push(&p.waits, Wait(node = at, at = 0)) }
   while p.waits.count > 0 bound most_parts {
@@ -303,18 +303,18 @@ export positional fn reads(p: &Plans, room: &Edited.Room, at: u32, all: &Lists.L
     if f.op == .read or f.op == .select { room.push(&all, f.value) }
     for k in 0..f.count { room.push(&p.waits, Wait(node = part(f, sat(f.count - 1 - k)), at = 0)) }
   }
-  return not room.full
+  return not room.short
 }
 
 // ---- What formulas are made of
 
-positional fn push(p: &Plans, room: &Edited.Room, f: Node) -> u32 {
+positional fn push(p: &Plans, room: &Supplies.Supply, f: Node) -> u32 {
   if p.nodes.count == 0 { room.push(&p.nodes, Node()) }
   return room.put(&p.nodes, f)
 }
 
 /// The number `n / d`, which stands behind the step [after].
-export positional fn number(p: &Plans, room: &Edited.Room, n: i256, d: i256, after: u32) -> u32 {
+export positional fn number(p: &Plans, room: &Supplies.Supply, n: i256, d: i256, after: u32) -> u32 {
   let sign: i256 = if n > 0 then 1 else if n < 0 then -1 else 0
   let own = if n == 0 then Step() else step(abs(max(n, -greatest(i256))), d)
   var name = max(p.nodes.count, 1)
@@ -352,7 +352,7 @@ export struct Read {
   same: u32 = 0    /// A part that reads the same value, or 0.
 }
 
-export positional fn read(p: &Plans, room: &Edited.Room, of: Read) -> u32 {
+export positional fn read(p: &Plans, room: &Supplies.Supply, of: Read) -> u32 {
   let at = max(p.nodes.count, 1)
   return p.push(
     &room,
@@ -375,8 +375,8 @@ export positional fn read(p: &Plans, room: &Edited.Room, of: Read) -> u32 {
 }
 
 // What the operator of [f] makes of its parts, with the step and the numbers that [Formulas] finds.
-positional fn made(p: &Plans, room: &Edited.Room, f: Node) -> u32 {
-  if p.full or room.full { return 0 }
+positional fn made(p: &Plans, room: &Supplies.Supply, f: Node) -> u32 {
+  if p.full or room.short { return 0 }
   var own = f
   own.size = 1
   own.constant = f.op == .lanes
@@ -431,16 +431,16 @@ positional fn needed(p: &Plans, f: Node) -> u32 {
   return most
 }
 
-positional fn open(p: &Plans, room: &Edited.Room) -> bool {
+positional fn open(p: &Plans, room: &Supplies.Supply) -> bool {
   if length(p.rows) > 0 { return true }
-  if not p.desk.open(nodes = most_parts, from = &room.arena.source) { return false }
+  if not p.desk.open(nodes = most_parts, from = &room.from) { return false }
   p.rows = p.desk.nodes
   return true
 }
 
 // Lays the part [root], which takes [count] rows, out on the desk: each part behind those that it is made of, the
 // second of which come first.
-positional fn lay(p: &Plans, room: &Edited.Room, root: u32, count: u32) {
+positional fn lay(p: &Plans, room: &Supplies.Supply, root: u32, count: u32) {
   p.desk.pool.used = 0
   p.desk.pool.full = false
   p.waits.count = 0
@@ -554,7 +554,7 @@ positional fn meet(p: &Plans, at: u32, range: Bounds.Range) {
 }
 
 /// The choice between [a] and [b] by the condition and with the regions that [as] has.
-export positional fn select(p: &Plans, room: &Edited.Room, as: Node, a: u32, b: u32) -> u32 {
+export positional fn select(p: &Plans, room: &Supplies.Supply, as: Node, a: u32, b: u32) -> u32 {
   if p.full { return 0 }
   return p.made(
     &room,
@@ -566,13 +566,13 @@ export positional fn select(p: &Plans, room: &Edited.Room, as: Node, a: u32, b: 
 positional fn lane(p: &Plans, f: Node, nth: u32) -> Node { return if f.op == .lanes then p.node(part(f, nth)) else f }
 
 // The constants [a] to [d] as [lanes] of one.
-positional fn packed(p: &Plans, room: &Edited.Room, lanes: u32 in 1..=4, a: u32, b: u32, c: u32, d: u32) -> u32 {
+positional fn packed(p: &Plans, room: &Supplies.Supply, lanes: u32 in 1..=4, a: u32, b: u32, c: u32, d: u32) -> u32 {
   if lanes == 1 { return a }
   return p.made(&room, Node(op = .lanes, count = lanes, a = a, b = b, c = c, d = d))
 }
 
 /// What the operator [op] makes of [a] and [b].
-export positional fn binary(p: &Plans, room: &Edited.Room, op: Formulas.Op, a: u32, b: u32) -> u32 {
+export positional fn binary(p: &Plans, room: &Supplies.Supply, op: Formulas.Op, a: u32, b: u32) -> u32 {
   let x = p.node(a)
   let y = p.node(b)
   if p.full { return 0 }
@@ -606,7 +606,7 @@ export positional fn binary(p: &Plans, room: &Edited.Room, op: Formulas.Op, a: u
 }
 
 // What [op] makes of the numbers [x] and [y].
-positional fn numbers(p: &Plans, room: &Edited.Room, op: Formulas.Op, x: Node, y: Node) -> u32 {
+positional fn numbers(p: &Plans, room: &Supplies.Supply, op: Formulas.Op, x: Node, y: Node) -> u32 {
   if op == .multiply {
     let all = p.times(x.step, y.step)
     let sign = clamp(x.low, -1, 1) * clamp(y.low, -1, 1)
@@ -626,14 +626,14 @@ positional fn numbers(p: &Plans, room: &Edited.Room, op: Formulas.Op, x: Node, y
 }
 
 // The name [at] as a number, if it is known to stand for one: that takes no more bits then.
-positional fn coefficient(p: &Plans, room: &Edited.Room, at: u32) -> u32 {
+positional fn coefficient(p: &Plans, room: &Supplies.Supply, at: u32) -> u32 {
   let f = p.node(at)
   if f.op != .read or not f.is_name or f.lanes != 1 or f.low != f.high { return at }
   return p.number(&room, f.low, f.step.under, f.after)
 }
 
 /// What [op] makes of [a]: the number without its sign, or with the other one.
-export positional fn unary(p: &Plans, room: &Edited.Room, op: Formulas.Op, a: u32) -> u32 {
+export positional fn unary(p: &Plans, room: &Supplies.Supply, op: Formulas.Op, a: u32) -> u32 {
   let x = p.node(a)
   if p.full { return 0 }
   if not x.constant { return p.made(&room, Node(op = op, count = 1, a = a)) }
@@ -641,11 +641,11 @@ export positional fn unary(p: &Plans, room: &Edited.Room, op: Formulas.Op, a: u3
 }
 
 /// The constant `1 / a`.
-export positional fn reciprocal(p: &Plans, room: &Edited.Room, a: u32) -> u32 {
+export positional fn reciprocal(p: &Plans, room: &Supplies.Supply, a: u32) -> u32 {
   return p.each(&room, p.node(a), false, true)
 }
 
-positional fn each(p: &Plans, room: &Edited.Room, x: Node, is_absolute: bool, is_turned: bool) -> u32 {
+positional fn each(p: &Plans, room: &Supplies.Supply, x: Node, is_absolute: bool, is_turned: bool) -> u32 {
   var all = u32x4(0)
   for k in 0..x.lanes {
     let f = p.lane(x, k)
@@ -660,12 +660,20 @@ positional fn each(p: &Plans, room: &Edited.Room, x: Node, is_absolute: bool, is
 }
 
 /// The vector of [count] parts of one lane, or of constants.
-export positional fn joined(p: &Plans, room: &Edited.Room, count: u32 in 2..=4, a: u32, b: u32, c: u32, d: u32) -> u32 {
+export positional fn joined(
+  p: &Plans,
+  room: &Supplies.Supply,
+  count: u32 in 2..=4,
+  a: u32,
+  b: u32,
+  c: u32,
+  d: u32,
+) -> u32 {
   return p.packed(&room, count, a, b, c, d)
 }
 
 /// Whether `low` is at most `high`: 1 if their ranges say so, 2 if only their difference does, and 0 if none does.
-export positional fn order(p: &Plans, room: &Edited.Room, low: u32, high: u32) -> u32 {
+export positional fn order(p: &Plans, room: &Supplies.Supply, low: u32, high: u32) -> u32 {
   if p.full { return 0 }
   return p.node(p.made(&room, Node(op = .subtract, count = 2, a = high, b = low))).known
 }

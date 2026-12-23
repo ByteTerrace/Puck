@@ -51,15 +51,17 @@ export struct Bench {
 
 /// Opens [b]. Returns `false` if the system gives no memory.
 export fn open(b: &Bench, by: &Pages.System) -> bool {
-  return b.code.room.arena.open(by = &by, most = most_worked)
-      and b.chosen.room.arena.open(by = &by, most = most_worked)
+  let fits = b.code.arena.open(by = &by, most = most_worked)
+      and b.chosen.arena.open(by = &by, most = most_worked)
       and b.emitting.open(by = &by, most = most_worked)
+  if fits { b.code.room.open(&b.code.arena.source) }
+  return fits
 }
 
 /// Gives back what [open] took.
 export fn close(b: &Bench) {
-  b.code.room.arena.close()
-  b.chosen.room.arena.close()
+  b.code.arena.close()
+  b.chosen.arena.close()
   b.emitting.close()
 }
 
@@ -130,7 +132,7 @@ positional fn pass(
   body: &Pir.Body,
 ) -> bool {
   let c = &b.code
-  c.room.arena.reset(0)
+  c.arena.reset(0)
   Edited.forget(&c, &b.written, false)
   Edited.empty(&b.members, false)
   Edited.empty(&b.tables, false)

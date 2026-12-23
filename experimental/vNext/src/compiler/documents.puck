@@ -1,9 +1,9 @@
 /// The text of the `///` comments of a declaration, as one reads it: the lines of a paragraph in one, and those of an
 /// example as they stand.
 module Documents
-import Edited
 import Grammar
 import Lists
+import Supplies
 
 // Where the text of a line ends that begins at [at] of [text].
 positional fn line_end(text: [u8], at: u32) -> u32 {
@@ -31,7 +31,7 @@ positional fn trimmed(text: [u8]) -> [u8] {
 // Puts the lines of `///` before the token [token] behind [to]: those beside the token before it, or the last ones above
 // this one with nothing between.
 positional fn put_lines(
-  room: &Edited.Room,
+  room: &Supplies.Supply,
   tree: &Grammar.Tree,
   token: u32,
   beside: bool,
@@ -78,7 +78,7 @@ positional fn after_head(tree: &Grammar.Tree, item: u32) -> u32 {
 }
 
 /// The bytes of each line of the comment of [item], behind its `///`.
-export positional fn lines(room: &Edited.Room, tree: &Grammar.Tree, item: u32) -> [Grammar.Span] {
+export positional fn lines(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [Grammar.Span] {
   let all = stack(Lists.List(Grammar.Span))
   put_lines(&room, &tree, tree.node(item).first, false, &all)
   put_lines(&room, &tree, after_head(&tree, item), true, &all)
@@ -86,7 +86,7 @@ export positional fn lines(room: &Edited.Room, tree: &Grammar.Tree, item: u32) -
 }
 
 /// Puts [line], one of a comment, behind [to], where it goes on with the paragraph if there is one.
-export positional fn join(room: &Edited.Room, to: &Lists.List(u8), line: [u8]) {
+export positional fn join(room: &Supplies.Supply, to: &Lists.List(u8), line: [u8]) {
   let is_new = to.count == 0 or (to.get(sat(to.count - 1)) else '\n') == '\n'
   if line == "" {
     room.push_all(&to, "\n\n")
@@ -100,7 +100,7 @@ export positional fn join(room: &Edited.Room, to: &Lists.List(u8), line: [u8]) {
 }
 
 /// The comment of [item], or nothing.
-export positional fn said(room: &Edited.Room, tree: &Grammar.Tree, item: u32) -> [u8] {
+export positional fn said(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [u8] {
   let all = stack(Lists.List(u8))
   for one in lines(&room, &tree, item) { join(&room, &all, tree.tokens.source[one.start..one.end] else "") }
   return without_break(all.used())

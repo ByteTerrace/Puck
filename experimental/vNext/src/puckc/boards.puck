@@ -1,10 +1,11 @@
 /// `spec/prices.txt`: what calls and ticks take, a line for each, in the order of their names.
 raw module Boards
+import Arenas
 import CallTimes
-import Edited
 import Excerpts
 import Lists
 import Sorts
+import Supplies
 import Texts
 import Views
 
@@ -45,7 +46,7 @@ positional fn field(text: [u8]) -> u64 {
 }
 
 /// Reads the lines of [text] into [to].
-export positional fn read(r: &Edited.Room, text: [u8], to: &Lists.List(Line)) {
+export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Line)) {
   let lines = stack(Texts.Cursor)
   lines.rest = text
   while length(lines.rest) > 0 bound greatest(u32) {
@@ -71,7 +72,7 @@ export positional fn read(r: &Edited.Room, text: [u8], to: &Lists.List(Line)) {
 }
 
 /// Puts [lines] into the order of their names.
-export positional fn sort(r: &Edited.Room, lines: &Lists.List(Line)) {
+export positional fn sort(r: &Supplies.Supply, lines: &Lists.List(Line)) {
   let scratch: &[u32] = r.zeros(2 * u64(lines.count))
   let all = &lines.used()[0..lines.count] else { return }
   let _ = Sorts.sort_with_scratch(items = &all, scratch = &scratch, less = (a, b) {
@@ -141,9 +142,10 @@ export positional fn write_change(p: &Excerpts.Page, by: i64) {
 }
 
 example {
-  let room = stack(Edited.Room)
-  let memory = stack([u8; 4096])
-  room.arena.over(memory)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
   let lines = stack(Lists.List(Line))
   read(&room, "# head\nBits.a for u64   0.7  0.8\nA.b   7.5 + 1.4 a turn    no limit known  jumps 0.02\n", &lines)
   lines.count == 2

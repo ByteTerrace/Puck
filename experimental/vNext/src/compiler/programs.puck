@@ -49,16 +49,16 @@ export struct Work {
 export fn open(w: &Work, system: System, by: &Pages.System) -> bool {
   w.system = system
   let platform = if system == .windows then Pir.Convention.win64 else Pir.Convention.sysv
-  return Rooms.open(room = &w.merge.room, by = &by, most = 1 << 36)
-      and Rooms.open(room = &w.code.room, by = &by, most = 1 << 36)
+  return Rooms.open(arena = &w.merge.arena, supply = &w.merge.room, by = &by, most = 1 << 36)
+      and Rooms.open(arena = &w.code.arena, supply = &w.code.room, by = &by, most = 1 << 36)
       and w.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
 }
 
 /// Gives back what [open] took.
 export fn close(w: &Work) {
   w.linker.close()
-  w.code.room.arena.close()
-  w.merge.room.arena.close()
+  w.code.arena.close()
+  w.merge.arena.close()
 }
 
 /// Begins with the name of the module that has the entry.
@@ -119,11 +119,11 @@ export positional fn weave(
   }
   Inliner.run(&c, &to, &m, says)
   Merged.keep(&c.room, &m, roots, false)
-  if c.room.full {
+  if c.room.short {
     told.write("the system gives no memory for the code")
     return false
   }
-  return Verifier.verify(of = &m, told = &told, from = &c.room.arena.source)
+  return Verifier.verify(of = &m, told = &told, from = &c.room.from)
 }
 
 /// Makes the file of the program. [who] says for Windows who it is, if it names a file, and [window] that it has
@@ -155,7 +155,7 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, told: &Texts.W
     told.write("the system gives no memory for the program")
     return none
   }
-  let from = &l.room.arena.source
+  let from = &l.room.from
   if w.system == .linux { return Elf.write(image = &image, from = &from, told = &told) }
   return Pe.write(
     image = &image,
@@ -246,5 +246,5 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   image.imports = imports.used()
   image.texts = texts.used()
   image.fixups = fixups.used()
-  return not room.full
+  return not room.short
 }
