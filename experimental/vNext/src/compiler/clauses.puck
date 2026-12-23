@@ -76,7 +76,7 @@ export positional fn ended(c: &Checking.Checking, own: &Checking.Function, writt
   if c.kind(named) != .Name or c.meaning(c.name(c.word(named, 0))).means == .constant { return false }
   let name = c.name(c.word(named, 0))
   if not any(for param in c.params_of(own.params) { param.name == name }) { return false }
-  own.gives = Expressions.begins_at(&c, node)
+  own.gives = Expressions.begins_at(&c, ranged)
   let high = atom(&c, &own, last)
   let param = c.params.get(wrap(own.params.at + high.of.of)) else Checking.Param()
   if (is_length and own.gives.kind != .u64) or (not is_length and param.type.kind != own.gives.kind) {

@@ -1,0 +1,28 @@
+// Each `return` is as the function promises, also one that an `if` runs before the last.
+module Number
+// says R015 placeholder
+fn f(n: u32, m: u32) -> u32 in 0..=n { if m == 0 { return 1 } return n }
+
+module Last
+// says R015 placeholder
+fn f(n: u32, m: u32) -> u32 in 0..=n { if m == 0 { return n } return m }
+
+module Second
+// says R015 placeholder
+fn f(n: u32, m: u32) -> u32 in 0..=n { if m == 1 { return 0 } if m == 2 { return 9 } return n }
+
+module Length
+// says R015 placeholder
+fn f(v: [u8], n: u64) -> u64 in 0..=length(v) { if n > length(v) { return n } return 0 }
+
+module Nested
+// says R015 placeholder
+fn f(n: u32, m: u32) -> u32 in 0..=n { if m > 3 { if m < 9 { return 9 } return 0 } return n }
+
+module Optional
+// says R015 placeholder
+fn f(n: u32, m: u32) -> u32 in 0..=n? { if m > 3 { return none } if m > 2 { return 2 } return n }
+
+module Clause
+// says R020 placeholder
+fn f(n: i64, m: i64) -> i64 where result >= n and result >= m { if m > n { return n } return n }
