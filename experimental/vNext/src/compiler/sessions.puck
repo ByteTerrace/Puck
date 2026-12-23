@@ -686,6 +686,14 @@ export positional fn allows(s: &Session, program: u32, name: [u8]) -> bool {
   return false
 }
 
+/// Whether the module at [at] of [Session.parts] has a block of the kind [kind], such as its `tick`.
+export positional fn has_block(s: &Session, at: u32, kind: Grammar.SyntaxKind) -> bool {
+  let one = s.parts.get(at) else { return false }
+  if one.file == 0 { return false }
+  let tree = &file_at(one.file)[0].tree
+  return child(&tree, one_module(&tree), kind) != nowhere
+}
+
 /// The raw modules that the program of the module at [at] allows.
 export positional fn allowed(s: &Session, at: u32) -> [[u8]] {
   let all = stack(Lists.List([u8]))
@@ -693,10 +701,10 @@ export positional fn allowed(s: &Session, at: u32) -> [[u8]] {
   let tree = &file_at(one.file)[0].tree
   let clause = child(&tree, one_module(&tree), .Takes)
   if clause == nowhere { return [] }
-  for nth in 1..256 {
-    let name = named(&tree, clause, nth)
-    if name == "" { break }
-    s.room.push(&all, name)
+  let row = tree.node(clause)
+  for k in row.first..max(row.first, row.end) {
+    let name = tree.tokens.text(k)
+    if name != "," and name != "takes" { s.room.push(&all, name) }
   }
   return all.used()
 }
@@ -1050,7 +1058,7 @@ positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Inst
       lanes = kept
       differs = true
     }
-    for a in w.arguments(&w.tree, i.at) {
+    for a in w.given_by(i.at) {
       if Worlds.name(&w.tree, a, 0) != one.name { continue }
       let given = s.number(&realm, world, of, one, wrap(a + 1)) else { return none }
       lanes = given
@@ -1395,6 +1403,7 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
 export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool, only: [u8]) -> u32 {
   let g = &s.merge
   Merged.clear(&g)
+  g.stages = only != ""
   let c = &s.code
   c.room.arena.reset(0)
   Edited.forget(&c, &s.made, false)

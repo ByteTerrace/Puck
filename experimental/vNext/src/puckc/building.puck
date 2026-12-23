@@ -1,0 +1,211 @@
+/// `puckc build` and `puckc compose`: the files that a node runs of a program, with or without the plans of its worlds.
+raw module Building
+import Blueprints
+import Builds
+import Images
+import Lists
+import Messages
+import Pens
+import Sessions
+import Shell
+import Views
+import Workspace
+
+/// Says that the plans whose digests lie in the folder `w` of [out] run, so that the next ones take over their states.
+/// The objects lie in [folder]. A plan of which something is missing is left out.
+export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], folder: [u8]) {
+  let heads = stack(Lists.List(Shell.Path))
+  m.list(m.joined(out, "/w"), false, &heads)
+  for head in heads.used() {
+    let name = Shell.name_of(head.text)
+    if Shell.ends_with(name, ".part") { continue }
+    let text = m.read(head.text) else ""
+    let digest = text[0..64] else ""
+    if digest != "" and not accept(&m, &s, name, digest, folder) {
+      Shell.warn("puckc: the plan of `")
+      Shell.warn(name)
+      Shell.warn("` is not whole in ")
+      Shell.warn(folder)
+      Shell.warn(", so nothing is taken over from it\n")
+    }
+  }
+}
+
+/// Says that the plan with this digest, as text, runs as [world]. Returns `false` if it or a layout that it names is
+/// not in [folder].
+export positional fn accept(
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  world: [u8],
+  digest: [u8],
+  folder: [u8],
+) -> bool {
+  let text = object(&m, folder, digest) else { return false }
+  let plan = stack(Blueprints.Plan)
+  let p = stack(Pens.Pen)
+  p.read(text, &m.room.arena.source)
+  if not Blueprints.pass(&p, &plan) { return false }
+  let names = stack(Lists.List([u8]))
+  let blocks = plan.blocks
+  let seats = plan.seats
+  let ports = plan.ports
+  let exports = plan.exports
+  let asks = plan.asks
+  let answers = plan.answers
+  for one in blocks { m.room.push(&names, one.layout) }
+  for one in seats { m.room.push(&names, one.layout) }
+  for one in ports { m.room.push(&names, one.layout) }
+  for one in exports { m.room.push(&names, one.layout) }
+  for one in asks {
+    m.room.push(&names, one.question)
+    m.room.push(&names, one.answer)
+  }
+  for one in answers {
+    m.room.push(&names, one.question)
+    m.room.push(&names, one.answer)
+  }
+  let layouts = stack(Lists.List(Sessions.Layout))
+  for name in names.used() {
+    if any(for x in layouts.used() { x.name == name }) or not any(for c in name { c != 0 }) { continue }
+    let bytes = object(&m, folder, Builds.hex(&m.room, name)) else { return false }
+    m.room.push(&layouts, Sessions.Layout(name = name, text = bytes))
+  }
+  return s.accept(world, text, layouts.used())
+}
+
+// The bytes of the file that is named by [digest], if they are those.
+positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
+  let bytes = m.read(m.joined(m.joined(folder, "/"), digest)) else { return none }
+  if Builds.hex(&m.room, Images.digest(&m.room, bytes)) != digest { return none }
+  return bytes
+}
+
+/// `puckc build`.
+export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 { return work(&m, words, false) }
+
+/// `puckc compose`.
+export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 { return work(&m, words, true) }
+
+positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  var out: [u8] = "out"
+  var at: u64 = 0
+  while at < length(words) bound 4096 {
+    let word = words[at].text
+    at += 1
+    if word == "--out" {
+      out = (words[at] else Shell.Path()).text
+      at += 1
+    } else if (word[0..2] else "") == "--" {
+      let _ = Workspace.refuse(first = "unknown option `", second = word, third = "`")
+      return 2
+    } else {
+      m.room.push(&paths, Shell.Path(text = word))
+    }
+  }
+  if paths.count == 0 or out == "" {
+    let _ = Workspace.refuse(first = "name a file or a folder", second = "", third = "")
+    return 2
+  }
+  let s = stack(Sessions.Session)
+  let library = stack(Workspace.Library)
+  let b = stack(Builds.Build)
+  let folder = m.joined(out, "/o")
+  if not s.open(by = &m.system) or not b.open(&m, out, folder) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  Workspace.open_library(&m, &library)
+  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  resume(&m, &s, out, folder)
+  s.makes = true
+  if not s.check() {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  if Messages.say(&m, &s) { return 1 }
+  let is_done = write(&m, &s, &b, out, plans)
+  Shell.warn(b.told.used())
+  b.close()
+  s.close()
+  if not is_done { return 1 }
+  Shell.say("object directory ")
+  Shell.say(folder)
+  Shell.say("\n")
+  return 0
+}
+
+positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out: [u8], plans: bool) -> bool {
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort != .module { continue }
+    let at = b.product(&s, k, "") else { return false }
+    let made = b.made.get(at) else { return false }
+    Shell.say("module ")
+    Shell.say(one.name)
+    let image = made.sheet.image
+    if any(for c in image { c != 0 }) {
+      Shell.say(" image ")
+      Shell.say(Builds.hex(&m.room, image))
+      if made.sheet.upper != image {
+        Shell.say(" upper image ")
+        Shell.say(Builds.hex(&m.room, made.sheet.upper))
+      }
+    } else {
+      Shell.say(" no image (`link` makes a program of it)")
+    }
+    Shell.say(" interface ")
+    Shell.say(Builds.hex(&m.room, made.interface))
+    Shell.say("\n")
+  }
+  if not plans { return true }
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort != .world and one.sort != .node { continue }
+    let world = stack(Builds.World)
+    let was = s.messages.count
+    if not b.compose(&s, k, false, &world) {
+      if s.messages.count > was { let _ = Messages.say(&m, &s) }
+      return false
+    }
+    if not head(&m, out, world.name, world.digest) { return false }
+    say_plan(&m, one.sort == .node, &world)
+  }
+  return true
+}
+
+/// Writes that the plan with the digest [digest] is the one of [world] from now on.
+export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8]) -> bool {
+  let path = m.joined(m.joined(out, "/w/"), world)
+  if m.write(path, m.joined(Builds.hex(&m.room, digest), "\n"), false) { return true }
+  let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
+  return false
+}
+
+/// Says what is worth knowing of a plan.
+export positional fn say_plan(m: &Shell.Shell, node: bool, world: &Builds.World) {
+  Shell.say(if node then "node " else "world ")
+  Shell.say(world.name)
+  Shell.say(" plan ")
+  Shell.say(Builds.hex(&m.room, world.digest))
+  let plan = stack(Blueprints.Plan)
+  let p = stack(Pens.Pen)
+  p.read(world.plan, &m.room.arena.source)
+  if Blueprints.pass(&p, &plan) {
+    Shell.say(", takes ")
+    Shell.say_number(plan.cpu_need)
+    Shell.say(" of ")
+    Shell.say_number(plan.cpu)
+    Shell.say(" bytes, stack ")
+    Shell.say_number(plan.deepest)
+    Shell.say(" bytes")
+  }
+  Shell.say("\n")
+  // Each name has its length before it.
+  var rest = world.dropped
+  while length(rest) >= 2 bound 1 << 20 {
+    let count = u64(rest[0]) | (u64(rest[1]) << 8)
+    Shell.say("  switching to this plan drops ")
+    Shell.say(rest[2..sat(2 + count)] else "")
+    Shell.say("\n")
+    rest = rest[sat(2 + count)..] else ""
+  }
+}
