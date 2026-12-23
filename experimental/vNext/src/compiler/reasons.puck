@@ -151,7 +151,7 @@ export enum Reason: u16 {
   loop_around_this = 87
   loop_that_counts_in_one_type = 88
   loop_that_only_reads = 303
-  loop_with_a_wait_without_an_else = 402
+  loop_with_a_wait_without_an_else = 408
   loops_over_populations_that_nobody_sees_in_front_of_them = 328
   loops_with_a_bound_as_values = 89
   loops_without_turns = 91
@@ -763,7 +763,7 @@ const rows: [Row] = [
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
     true
-  )
+  ),
 ]
 
 /// The words of [why], or nothing for `none`.
