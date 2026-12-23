@@ -991,6 +991,15 @@ export positional fn receiver(c: &Checking.Checking, node: u32, own: u32) -> Che
   return Checking.Found()
 }
 
+export positional fn lent(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T045,
+    "A behaviour cannot take or return `{}`\nhelp: Pass an index and read the element inside the block.\nplaceholder: u32",
+  )
+}
+
 export positional fn private(c: &Checking.Checking, node: u32, type: u32) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)

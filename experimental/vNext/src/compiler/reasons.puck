@@ -66,10 +66,8 @@ export enum Reason: u16 {
   function_of_this_module = 66
   function_that_a_population_has = 321
   function_that_another_world_can_ask_for = 315
-  function_that_gives_a_value = 241
   function_that_puck_can_call = 281
   functions_that_stopped = 316
-  functions_that_take_what_stays_in_memory = 242
   handed_functions = 69
   handing_over_functions_that_leave_types_open = 243
   handing_over_functions_whose_calls_are_counted = 244
@@ -265,10 +263,8 @@ const rows: [Row] = [
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_that_a_population_has, "not proved: a function that a population has", true),
   (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
-  (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
   (.functions_that_stopped, "functions that the checker did not get through", false),
-  (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
   (.handed_functions, "functions that are handed over", false),
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
   (.handing_over_functions_whose_calls_are_counted, "handing over functions whose calls are counted", false),
