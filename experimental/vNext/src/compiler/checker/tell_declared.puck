@@ -547,6 +547,31 @@ export positional fn test_after_workload(c: &Checking.Checking, node: u32) {
   b.more(whole.start, whole.end, "\nplaceholder: ")
 }
 
+/// Tells `X001` when an `example` asks for a `property` that does not stand before it.
+export positional fn property_missing(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let words = "No `property` stands before this `example`\nhelp: Put the `property` in front of the `example` that asks it.\nplaceholder: "
+  c.told.book.tell(.X001, at.start, at.end, words, "", "")
+}
+
+/// Tells `X009` for one more `workload` of the function [name] where not each has a name of its own.
+export positional fn workload_name(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not fault_always(&c, node) { return }
+  let head = token_at_name(&c, node, 0)
+  let whole = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .X009,
+    head.start,
+    head.end,
+    "`{a}` has several `workload` blocks, and each needs a name of its own\nhelp: Write a name behind `workload`, as in `workload walking(...)`.",
+    name,
+    "",
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}
+
 /// Tells `X001` when two statements share one line inside an `example` or `property`.
 export positional fn same_line_statement(c: &Checking.Checking, node: u32) {
   if not fault_here(&c, node) { return }
@@ -601,7 +626,7 @@ export positional fn workload_call(c: &Checking.Checking, node: u32, name: [u8])
   c.told.book.tell(.X008, at.start, at.end, words, name, "")
 }
 
-/// Tells `X003` when a `property` or `workload` parameter has a type that cannot be drawn.
+/// Tells `X003` or, for a `workload`, `X007` when a parameter has a type that cannot be drawn.
 export positional fn undrawable_param(
   c: &Checking.Checking,
   test: Checking.Test,
@@ -616,7 +641,16 @@ export positional fn undrawable_param(
   let is = c.row(param.type.type).is
   let is_state_ref = is.form == .reference and c.state != 0 and is.of == c.state
   let b = &c.told.book
-  if is_state_ref {
+  if test.sort == .workload {
+    b.tell(
+      .X007,
+      at.start,
+      at.end,
+      "`workload` cannot draw `{a}` values for parameter `{b}`\nnote: It draws numbers, `bool` and vectors of them.\nhelp: Draw numbers, and make the value of them with `let` in the block.",
+      tname,
+      pname,
+    )
+  } else if is_state_ref {
     b.tell(
       .X003,
       at.start,

@@ -217,7 +217,7 @@ positional fn nested(
       return Places.view(&c, want.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
     }
   }
-  if kind == .List { return TellTypes.list(&c, node) }
+  if kind == .List { return TellTypes.list(&c, node, want.type) }
   return never(&c, not_yet(kind), node)
 }
 
@@ -318,6 +318,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       TellMath.low_only(&c, node, kind)
       return Checking.Found()
     }
+    if Handed.is_one(&c, local.type) { return TellTypes.behaviour(&c, node) }
     if local.parts.count == 0 and local.value == nowhere {
       // What it was made of comes from a state that nobody knows here.
       return never(&c, if c.migrates and c.older == 0 then .earlier_state else .name_before_its_value, node)

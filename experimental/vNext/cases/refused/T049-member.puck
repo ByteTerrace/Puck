@@ -1,0 +1,7 @@
+module Lists
+fn least(of: [T]) -> T? where T in any {
+  var found = of[0] else { return none }
+  // says T049
+  for i in 1..length(of) { if of[i].rank < 3 { found = of[i] } }
+  return found
+}

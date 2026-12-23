@@ -1,0 +1,94 @@
+/// A variable without a value gets one on every way to where it is read.
+module Late
+enum Way { up down(u32) none_of }
+struct P { a: u32 = 0 b: fixed64 = 1 }
+fn some(n: u32) -> u32? { return if n > 3 then n else none }
+positional fn both(n: u32) -> u32 {
+  var x: u32
+  if n > 0 { x = n } else { x = 7 }
+  return x
+}
+example { both(0) == 7 and both(3) == 3 }
+positional fn late(n: u32) -> u32 {
+  var x: u32
+  if n > 9 { return 1 }
+  x = n
+  return x
+}
+example { late(4) == 4 and late(10) == 1 }
+positional fn turns(n: u32) -> u32 {
+  var x: u32
+  var sum: u32 = 0
+  for i in 0..n { x = i wrap(sum += x) }
+  return sum
+}
+example { turns(4) == 6 }
+positional fn matched(way: Way) -> u32 {
+  var x: u32
+  match way { up { x = 1 } down(k) { x = k } none_of { return 0 } }
+  return x
+}
+example { matched(.down(5)) == 5 and matched(.none_of) == 0 }
+positional fn unread(n: u32) -> u32 { var x: u32 return n }
+positional fn whole(n: u32) -> u32 {
+  var p: P
+  if n > 1 { p = P(a = n) } else { p = P(a = 9, b = 2) }
+  p.b = 3
+  return p.a
+}
+example { whole(1) == 9 and whole(2) == 2 }
+positional fn bounded(n: u32) -> u32 {
+  var x: u32 in 5..=9
+  if n > 3 { x = 6 } else { x = 9 }
+  return 100 / x
+}
+example { bounded(4) == 16 }
+positional fn vectors(n: u32) -> u32 {
+  var v: u32x4
+  var t: bool
+  t = n > 2
+  if t { v = u32x4(n) } else { v = u32x4(1) }
+  return v.x
+}
+example { vectors(3) == 3 }
+positional fn views(a: [u8], n: u32) -> u64 {
+  var v: [u8]
+  if n > 3 { v = a } else { v = a[1..] else "" }
+  return length(v)
+}
+example { views("abc", 1) == 2 }
+positional fn maybe(n: u32) -> u32 {
+  var m: u32?
+  m = some(n = n)
+  return m else 0
+}
+example { maybe(5) == 5 and maybe(1) == 0 }
+positional fn elses(n: u32) -> u32 {
+  var x: u32
+  x = some(n = n) else { return 77 }
+  return x
+}
+example { elses(1) == 77 }
+positional fn chained(n: u32) -> u32 {
+  var x: u32
+  if n == 0 { x = 1 } else if n == 1 { x = 5 } else { return 0 }
+  while x < 50 bound 90 { x += 7 }
+  return x
+}
+example { chained(1) == 54 }
+positional fn broken(n: u32) -> u32 {
+  var last: u32
+  var sum: u32 = 0
+  for i in 0..10 {
+    if i < n { last = i } else { break }
+    wrap(sum += last)
+  }
+  return sum
+}
+example { broken(3) == 3 }
+state { n: u32 = 0 }
+tick {
+  var next: u32
+  if n < 5 { next = n + 1 } else { next = 0 }
+  n = next
+}

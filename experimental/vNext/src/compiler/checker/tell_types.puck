@@ -712,7 +712,8 @@ export positional fn copied(c: &Checking.Checking, node: u32, type: u32) -> Chec
   return Checking.Found()
 }
 
-export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
+/// A list stands where a [type] is wanted, or 0 where nobody knows of what.
+export positional fn list(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   let parent = enclosing(&c, node)
   if c.kind(parent) == .Let or c.kind(parent) == .Var {
     if not start(&c, node) { return Checking.Found() }
@@ -738,7 +739,40 @@ export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
     )
   }
   if c.kind(parent) == .Argument and c.function != Pir.nowhere { return no_elements(&c, node) }
-  c.stop(.lists, node)
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  if type == 0 {
+    b.tell(.T011, at.start, at.end, "Nothing says what the elements of this list are\nplaceholder: 0", "", "")
+    return Checking.Found()
+  }
+  b.tell(.T011, at.start, at.end, "Expected `{a}`, but found a list", name(&c, type), "")
+  if c.row(type).is.lanes > 1 {
+    b.c = c.tree.tokens.source[at.start + 1..sat(at.end - 1)] else ""
+    b.more(at.start, at.end, "\nhelp: Write a vector in parentheses.\nplaceholder: ({c})")
+  } else {
+    b.more(at.start, at.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
+/// A function that was handed over is there only while compiling, so nothing can keep it.
+export positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let words = "`{a}` can only be called or handed on\nhelp: Call it, or give it to a parameter of the same type.\nplaceholder: 0"
+  c.told.book.tell(.T045, at.start, at.end, words, c.word(node, 0), "")
+  return Checking.Found()
+}
+
+/// Only the caller knows what members a type has that is left open.
+export positional fn open_member(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let whole = Telling.span(&c.tree, node)
+  let last = c.tree.tokens.token(max(c.tree.node(node).end, 1) - 1)
+  let words = "Nobody knows here whether `{a}` has a member `{b}`\nnote: The caller chooses the type.\nhelp: Take the value as a parameter, or a function that reads it."
+  c.told.book.tell(.T049, last.start, last.end, words, c.text(c.row(type).is.name), name)
+  c.told.book.more(whole.start, whole.end, "\nplaceholder: 0")
   return Checking.Found()
 }
 

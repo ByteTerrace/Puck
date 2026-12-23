@@ -6,6 +6,7 @@ import Kinds
 import Pir
 import Records
 import Said
+import TellTypes
 import Telling
 import Texts
 import Types
@@ -969,6 +970,12 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
     )
     return Checking.Found()
   }
+  if text == "state" and c.plays and c.state == 0 and node > 0 and c.kind(wrap(node - 1)) == .Unary {
+    let given = Telling.span(&c.tree, wrap(node - 1))
+    let words = "This module has no `state` block\nhelp: Declare one, or leave `&state` out.\nplaceholder: 0"
+    c.told.book.tell(.T036, given.start, given.end, words, "", "")
+    return Checking.Found()
+  }
   if text == "state" and c.plays and c.state != 0 {
     let is_assign_select = node >= 2
         and c.kind(wrap(node - 1)) == .Select
@@ -1095,6 +1102,17 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
       draw,
     )
     b.more(call_span.start, call_span.end, "\nplaceholder: {b}")
+    return Checking.Found()
+  }
+  let what = c.meaning(c.name(name))
+  let means = what.means
+  // A local that a mistake left without a type is passed over.
+  if means == .local and c.row((c.locals.get(what.at) else Checking.Local()).type).is.form == .special {
+    return Checking.Found()
+  }
+  if c.kind(callee) == .Name and (means == .constant or means == .local or means == .field or means == .input) {
+    c.told.book.tell(.N008, at.start, at.end, "`{a}` is a value and cannot be called", name, "")
+    c.told.book.more(call_span.start, call_span.end, "\nhelp: Leave out the parentheses.\nplaceholder: {a}")
     return Checking.Found()
   }
   let near = near_callable(&c, name)
@@ -1739,7 +1757,9 @@ export positional fn missing_script_member(c: &Checking.Checking, node: u32, nam
 
 /// Tells `N010` (or `N008` for an uncalled host entry) when a member or lane does not exist on [type].
 export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
-  if not c.goes_on() or not fault_here(&c, node) { return Checking.Found() }
+  if not c.goes_on() { return Checking.Found() }
+  if c.row(type).is.form == .open { return TellTypes.open_member(&c, type, name, node) }
+  if not fault_here(&c, node) { return Checking.Found() }
   let whole = Telling.span(&c.tree, node)
   let mtok = select_member_token(&c, node)
   let b = &c.told.book
@@ -1784,10 +1804,11 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
 /// Tells `N010` (or `N008` for an uncalled host entry) when selecting a member on a value without members.
 export positional fn not_member_base(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
+  let name = Records.selected(&c, node)
+  if c.row(found.type).is.form == .open { return TellTypes.open_member(&c, found.type, name, node) }
   if not fault_here(&c, node) { return Checking.Found() }
   let whole = Telling.span(&c.tree, node)
   let mtok = select_member_token(&c, node)
-  let name = Records.selected(&c, node)
   let b = &c.told.book
   if is_host_type(&c, found.type) {
     b.tell(.N008, whole.start, whole.end, "Host entry `{a}` requires a call\nplaceholder: 0", name, "")

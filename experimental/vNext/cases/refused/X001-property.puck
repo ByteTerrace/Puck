@@ -1,0 +1,6 @@
+module Asked
+fn f(x: u32) -> u32 { return x }
+example {
+  // says X001 placeholder
+  property(x = 1)
+}
