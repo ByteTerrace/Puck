@@ -53,6 +53,9 @@ struct Block {
   flows: u32 = 0          // For one that a branch chose: what it chose from, from 1 in [Work.flows].
   goes_on: bool = false   // A branch chose it, so that its address lies in a value.
   left: u32 = 0           // How often values that lie in it are read by steps that the pass has not come to.
+  values: Pir.Span = Pir.Span()  // The values that were laid in it as they were made.
+  parts: u32 = 0          // The last block that became a part of it, or 0.
+  next: u32 = 0           // The one that became a part of the same block before it, or 0.
   first: u32 = nowhere    // The first and the last place in the code that has to do with it.
   last: u32 = 0
   at: u32 = 0             // The words before it in the frame.
@@ -101,6 +104,9 @@ struct Work {
   spots: Lists.List(Spot)
   flows: Lists.List(Flow)
   left: &[u32]                  // How often each value is read by steps that the pass has not come to.
+  passed: &[bool]               // Whether the pass has come to each step.
+  readers: &[u32]               // The steps that read each value, those of one after another,
+  read_from: &[u32]             // and where they begin.
   begun: &[u32]                 // For each branch, how many of [uses] came before it.
   ended: &[u32]                 // For each step that ends a side of a branch, how many calls were before it.
   calling: &[bool]              // For each step with regions, whether a call stands in them.
@@ -120,7 +126,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
   }
   var any_changes = false
   for k in 0..m.functions.count {
-    let f = m.functions.items[k] else { break }
+    let f = m.functions.used()[k] else { break }
     let own = &w.all[f.name] else { return }
     let is_split = own.touches
     own.touches = false
@@ -132,7 +138,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
   }
   if not any_changes { return }
   for k in 0..m.functions.count {
-    let f = m.functions.items[k] else { break }
+    let f = m.functions.used()[k] else { break }
     if f.effect == .gpu or not Pir.show(of = &m, function = f, to = &w.body) { continue }
     let own = w.all[f.name] else { return }
     if not own.changes and not any(for s in w.body.steps { s.op == .call and (w.all[s.symbol] else Own()).changes }) {
@@ -198,9 +204,9 @@ positional fn raise(w: &Work, m: &Pir.Module) {
   while again bound nowhere {
     again = false
     for k in 0..m.functions.count {
-      let f = &m.functions.items[k] else { break }
+      let f = &m.functions.used()[k] else { break }
       if f.effect != .pure and f.effect != .floats { continue }
-      let steps = Pir.rows(of = m.steps.items, span = f.steps) else { continue }
+      let steps = Pir.rows(of = m.steps.used(), span = f.steps) else { continue }
       let own = &w.all[f.name] else { continue }
       if own.touches or any(for s in steps { s.op == .call and (w.all[s.symbol] else Own()).touches }) {
         own.touches = true
@@ -227,19 +233,36 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   w.begun = c.room.zeros(c.steps.count)
   w.ended = c.room.zeros(c.steps.count)
   w.calling = c.room.zeros(c.steps.count)
-  w.blocks.count = 0
-  w.reads.count = 0
-  w.built.count = 0
-  w.uses.count = 0
-  w.spots.count = 0
-  w.flows.count = 0
+  w.blocks.truncate(0)
+  w.reads.truncate(0)
+  w.built.truncate(0)
+  w.uses.truncate(0)
+  w.spots.truncate(0)
+  w.flows.truncate(0)
   w.calls = 0
   w.out = 0
   w.area = c.fresh(Pir.single(kind = .ptr), nowhere, "blocks", 0)
-  for k in 0..c.steps.count {
+  w.passed = c.room.zeros(c.steps.count)
+  w.read_from = c.room.zeros(u64(c.values.count) + 1)
+  let order = c.order(0)
+  for k in order {
     if is_call(c.step(k).op) { calls_in(&c, &w, k) }
     for v in c.reads(k) { w.left[v] = wrap(w.left[v] + 1) else { break } }
   }
+  var sum: u32 = 0
+  for v in 0..length(w.read_from) {
+    wrap(sum += (w.left[v] else 0))
+    w.read_from[v] = sum else { break }
+  }
+  w.readers = c.room.zeros(sum)
+  for k in order {
+    for v in c.reads(k) {
+      let place = wrap((w.read_from[v] else 0) - 1)
+      w.read_from[v] = place else { break }
+      w.readers[place] = k else { break }
+    }
+  }
+
   take(&c, &w, &m, own)
   var walk = c.walk(0)
   while walk.at != nowhere and not c.room.full bound nowhere {
@@ -275,12 +298,13 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
 
 // Notes that the pass has come to what the step [at] reads.
 positional fn pass_by(c: &Edited.Code, w: &Work, at: u32) {
+  w.passed[at] = true else { return }
   for v in c.reads(at) {
     w.left[v] = sat(w.left[v] - 1) else { return }
     let other = w.others[v] else Home()
     for number in stack([home(&w, v).block, other.block]) {
       let root = whole(&w, number).block
-      if let there = &w.blocks.items[wrap(root - 1)] { there.left = sat(there.left - 1) }
+      if let there = &w.blocks.used()[wrap(root - 1)] { there.left = sat(there.left - 1) }
     }
   }
 }
@@ -326,8 +350,9 @@ positional fn add_block(c: &Edited.Code, w: &Work, one: Block) -> u32 {
 positional fn lay(c: &Edited.Code, w: &Work, homes: &[Home], values: [u32], block: u32, at: u32, region: u32) {
   var here = at
   let root = whole(&w, block).block
+  if let own = &w.blocks.used()[wrap(block - 1)] { if own.values.count == 0 { own.values = c.list(values) } }
   for v in values {
-    if let there = &w.blocks.items[wrap(root - 1)] { there.left = sat(there.left + (w.left[v] else 0)) }
+    if let there = &w.blocks.used()[wrap(root - 1)] { there.left = sat(there.left + (w.left[v] else 0)) }
     homes[v] = Home(block = block, at = here, region = region) else { return }
     wrap(here += words_of(c.type(v)))
   }
@@ -372,7 +397,7 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
     wrap(k += part.count)
   }
   for i in 0..rows.count {
-    let one = &rows.items[i] else { break }
+    let one = &rows.used()[i] else { break }
     if one.times == nowhere { continue }
     let place = places[one.times] else 0
     // What is counted by a number in a block is not said here.
@@ -384,7 +409,7 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
     }
   }
   c.set_params(0, params.used())
-  let f = &m.functions.items[row] else { return }
+  let f = &m.functions.used()[row] else { return }
   f.params = c.room.put_all(&m.params, rows.used())
   if own.gives != 0 { f.gives = Pir.Span(at = m.outcomes.count) }
 }
@@ -396,10 +421,10 @@ positional fn read_all(c: &Edited.Code, w: &Work, at: u32) {
   let span = c.step(at).operands
   for k in 0..span.count {
     let place = u64(span.at) + k
-    let value = c.operands.items[place] else { return }
+    let value = c.operands.used()[place] else { return }
     if home(&w, value).block == 0 { continue }
     let now = read(&c, &w, value, at, w.calls)
-    c.operands.items[place] = now else { return }
+    c.operands.used()[place] = now else { return }
   }
 }
 
@@ -513,7 +538,7 @@ positional fn prove(c: &Edited.Code, w: &Work, at: u32) {
   own.region = c.place(at).region
   w.homes[made] = own else { return }
   let root = whole(&w, own.block).block
-  if let there = &w.blocks.items[wrap(root - 1)] { there.left = sat(there.left + (w.left[made] else 0)) }
+  if let there = &w.blocks.used()[wrap(root - 1)] { there.left = sat(there.left + (w.left[made] else 0)) }
   c.remove(at)
 }
 
@@ -573,14 +598,23 @@ positional fn fill(c: &Edited.Code, w: &Work, into: u32, start: u32, values: [u3
     let found = beside(&c, &w, values[k..], at)
     let is_own = side == nowhere or found.block == known or block(&w, found.block).region == side
     if is_free(&w, found) and is_own and whole(&w, into).block != found.block {
-      let one = &w.blocks.items[found.block - 1] else { return }
+      let one = &w.blocks.used()[found.block - 1] else { return }
       one.inside = into
       one.shift = here
+      let before = block(&w, into).parts
+      one.next = before
+      if let around = &w.blocks.used()[wrap(into - 1)] { around.parts = found.block }
+      if one.goes_on { goes_on(&w, into) }
       let left = one.left
       let root = whole(&w, into).block
-      if let there = &w.blocks.items[wrap(root - 1)] { there.left = sat(there.left + left) }
+      if let there = &w.blocks.used()[wrap(root - 1)] { there.left = sat(there.left + left) }
       let since = one.region
-      if let around = &w.blocks.items[into - 1] { if encloses(&c, since, around.region) { around.region = since } }
+      if let around = &w.blocks.used()[into - 1] { if encloses(&c, since, around.region) { around.region = since } }
+      wrap(here += found.words)
+      wrap(k += found.count)
+      continue
+    }
+    if is_in_place(&w, found, into, here) {
       wrap(here += found.words)
       wrap(k += found.count)
       continue
@@ -600,6 +634,20 @@ positional fn fill(c: &Edited.Code, w: &Work, into: u32, start: u32, values: [u3
     wrap(here += words_of(c.type(value)))
     wrap(k += 1)
   }
+}
+
+// Whether [found] lies at [to] words in [into] already.
+positional fn is_in_place(w: &Work, found: Found, into: u32, to: u32) -> bool {
+  if found.block == 0 { return false }
+  let one = whole(&w, found.block)
+  let two = whole(&w, into)
+  return one.block == two.block and wrap(one.at + found.at) == wrap(two.at + to)
+}
+
+// Notes that a branch chose the block [number], or a part of it, whose address lies in a value then.
+positional fn goes_on(w: &Work, number: u32) {
+  let root = whole(&w, number).block
+  if let one = &w.blocks.used()[wrap(root - 1)] { one.goes_on = true }
 }
 
 // Writes [value] at [to] words in [into], before the step [at].
@@ -728,13 +776,32 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
     let ones = one[k..][0..count] else []
     let twos = two[k..][0..count] else []
     let results = gives[k..][0..count] else []
+    let start = k
     wrap(k += count)
+    let one_place = whole(&w, first.block)
+    let two_place = whole(&w, second.block)
+    if first.count == count
+        and second.count == count
+        and one_place.block == two_place.block
+        and wrap(one_place.at + first.at) == wrap(two_place.at + second.at)
+        and c.within(at, block(&w, one_place.block).region) {
+      // Both sides have them in the same place.
+      lay(&c, &w, &w.homes, results, one_place.block, wrap(one_place.at + first.at), region)
+      continue
+    }
     // Two blocks from before the branch are needed at the same time.
     let is_first = first.count == count and block(&w, first.block).region != step.region
     let is_second = second.count == count and block(&w, second.block).region != step.other
-    if (is_first and is_second)
-        or is_there(&c, &w, first, count, at, step.region)
-        or is_there(&c, &w, second, count, at, step.other) {
+    // A side may hand it on in another place too, and then it is needed behind the branch.
+    let first_there = is_there(&c, &w, first, count, at, step.region)
+        or is_moved(&c, &w, first.block, twos)
+        or is_kept(&w, first.block, one, start, count)
+        or is_kept(&w, first.block, two, start, count)
+    let second_there = is_there(&c, &w, second, count, at, step.other)
+        or is_moved(&c, &w, second.block, ones)
+        or is_kept(&w, second.block, one, start, count)
+        or is_kept(&w, second.block, two, start, count)
+    if (first_there or is_first) and (second_there or is_second) {
       let a = holding(&c, &w, ones, ends[0])
       let b = holding(&c, &w, twos, ends[1])
       if a.block == b.block and a.at == b.at and c.within(at, block(&w, a.block).region) {
@@ -746,7 +813,7 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
       c.room.push(&right, address(&c, &w, b.block, b.at, ends[1]))
       c.room.push(&kept, value)
       for from in stack([a.block, b.block]) {
-        if let chosen = &w.blocks.items[wrap(from - 1)] { chosen.goes_on = true }
+        goes_on(&w, from)
       }
       c.room.push(&w.flows, Flow(from = a.block, next = 0))
       c.room.push(&w.flows, Flow(from = b.block, next = w.flows.count))
@@ -754,14 +821,43 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
       lay(&c, &w, &w.homes, results, made, 0, region)
     } else {
       let made = add_block(&c, &w, Block(words = words, region = region))
-      fill(&c, &w, made, 0, ones, ends[0], step.region, if first.count == count then first.block else 0)
-      fill(&c, &w, made, 0, twos, ends[1], step.other, if second.count == count then second.block else 0)
+      // A block from before the branch comes first, so that what the other side has of it stays where it is.
+      let taken = if is_second and not second_there then second.block else 0
+      if taken != 0 { fill(&c, &w, made, 0, twos, ends[1], step.other, taken) }
+      fill(&c, &w, made, 0, ones, ends[0], step.region, if is_first and not first_there then first.block else 0)
+      if taken == 0 { fill(&c, &w, made, 0, twos, ends[1], step.other, 0) }
       lay(&c, &w, &w.homes, results, made, 0, region)
     }
   }
   c.set_reads(ends[0], left.used())
   c.set_reads(ends[1], right.used())
   c.set_gives(at, kept.used())
+}
+
+// Whether one of [values] lies in [number] at another place than it has among them, so that they cannot be written over
+// that block.
+positional fn is_moved(c: &Edited.Code, w: &Work, number: u32, values: [u32]) -> bool {
+  var at: u32 = 0
+  for v in values {
+    let other = w.others[v] else Home()
+    for one in stack([home(&w, v), other]) {
+      let there = whole(&w, one.block)
+      if one.block != 0 and there.block == number and wrap(there.at + one.at) != at { return true }
+    }
+    wrap(at += words_of(c.type(v)))
+  }
+  return false
+}
+
+// Whether one of [values] lies in [number], but for the [count] from [start] on.
+positional fn is_kept(w: &Work, number: u32, values: [u32], start: u32, count: u32) -> bool {
+  for k in 0..length(values) {
+    if number == 0 or (k >= start and k < u64(start) + count) { continue }
+    let own = home(&w, values[k])
+    let other = w.others[values[k]] else Home()
+    if whole(&w, own.block).block == number or whole(&w, other.block).block == number { return true }
+  }
+  return false
 }
 
 // Whether [found] is a block with [count] values that cannot become a part of one that both sides of the branch [at]
@@ -772,7 +868,7 @@ positional fn is_there(c: &Edited.Code, w: &Work, found: Found, count: u32, at: 
   let one = block(&w, found.block)
   if not is_free(&w, found) or one.goes_on { return true }
   if one.region == region { return false }
-  if one.left != 0 { return true }
+  if one.left != 0 and one.left != elsewhere(&c, &w, found.block, at) { return true }
   var here = at
   while c.place(here).region != one.region bound nowhere {
     here = owner(&c, here)
@@ -784,6 +880,57 @@ positional fn is_there(c: &Edited.Code, w: &Work, found: Found, count: u32, at: 
   for k in (w.begun[at] else 0)..w.uses.count {
     let use = w.uses.get(k) else { break }
     if whole(&w, use.block).block == found.block and c.within(use.step, other) { return true }
+  }
+  return false
+}
+
+// How often values that lie in [number] are read by steps that the pass has not come to, on ways that do not go through
+// the step [at]: those on the other side of a branch.
+positional fn elsewhere(c: &Edited.Code, w: &Work, number: u32, at: u32) -> u32 {
+  let open = stack(Lists.List(u32))
+  c.room.push(&open, number)
+  var sum: u32 = 0
+  while open.count != 0 bound nowhere {
+    let last = open.pop() else { break }
+    let one = block(&w, last)
+    var part = one.parts
+    while part != 0 bound nowhere {
+      c.room.push(&open, part)
+      part = block(&w, part).next
+    }
+    for v in c.listed(one.values) {
+      for k in (w.read_from[v] else 0)..(w.read_from[u64(v) + 1] else 0) {
+        let step = w.readers[k] else { break }
+        let is_passed = w.passed[step] else true
+        if is_passed { continue }
+        if not is_apart(&c, at, step) { return 0 }
+        wrap(sum += 1)
+      }
+    }
+  }
+  return sum
+}
+
+// Whether no way goes through both [one] and [two], since they stand on two sides of a branch.
+positional fn is_apart(c: &Edited.Code, one: u32, two: u32) -> bool {
+  var here = one
+  while here != nowhere bound nowhere {
+    let region = c.place(here).region
+    let above = owner(&c, here)
+    if above == nowhere { return false }
+    if c.within(two, region) { return false }
+    if stands_under(&c, two, above) { return c.step(above).op == .branch }
+    here = above
+  }
+  return false
+}
+
+// Whether the step [at] stands in a region of [above].
+positional fn stands_under(c: &Edited.Code, at: u32, above: u32) -> bool {
+  var here = owner(&c, at)
+  while here != nowhere bound nowhere {
+    if here == above { return true }
+    here = owner(&c, here)
   }
   return false
 }
@@ -806,7 +953,7 @@ positional fn settle(c: &Edited.Code, w: &Work) {
   for use in w.uses.used() {
     let root = whole(&w, use.block).block
     let at = starts[use.step] else 0
-    if let one = &w.blocks.items[wrap(root - 1)] { one.first = min(one.first, at) }
+    if let one = &w.blocks.used()[wrap(root - 1)] { one.first = min(one.first, at) }
   }
   let open = stack(Lists.List(u32))
   var turn: u32 = 0
@@ -816,7 +963,7 @@ positional fn settle(c: &Edited.Code, w: &Work) {
     while open.count != 0 bound nowhere {
       let number = open.pop() else { break }
       let root = whole(&w, number).block
-      let one = &w.blocks.items[wrap(root - 1)] else { break }
+      let one = &w.blocks.used()[wrap(root - 1)] else { break }
       if one.turn == turn { continue }
       one.turn = turn
       reach(&c, &one, use.step, starts, ends)
@@ -841,8 +988,8 @@ positional fn settle(c: &Edited.Code, w: &Work) {
     let found = whole(&w, spot.block)
     let root = block(&w, found.block)
     let place = u64(c.step(spot.step).operands.at) + spot.nth
-    c.operands.items[place] = if root.pointer == nowhere then w.area else root.pointer else { return }
-    let row = &c.steps.items[spot.step] else { return }
+    c.operands.used()[place] = if root.pointer == nowhere then w.area else root.pointer else { return }
+    let row = &c.steps.used()[spot.step] else { return }
     row.number = 8 * i64(wrap(root.at + found.at + spot.at))
   }
 }
@@ -874,15 +1021,15 @@ positional fn pack(c: &Edited.Code, w: &Work, count: u32) -> u32 {
   for at in 0..length(heads) {
     var number = heads[at]
     while number != 0 bound nowhere {
-      let one = &w.blocks.items[number - 1] else { break }
+      let one = &w.blocks.used()[number - 1] else { break }
       var left: u32 = 0
       for k in 0..open.count {
-        let other = open.items[k] else { break }
+        let other = open.used()[k] else { break }
         if block(&w, other).last < at { continue }
-        open.items[left] = other else { break }
+        open.used()[left] = other else { break }
         wrap(left += 1)
       }
-      open.count = left
+      open.truncate(left)
       var place: u32 = 0
       var again = true
       while again bound nowhere {
