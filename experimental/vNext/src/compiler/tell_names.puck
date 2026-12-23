@@ -1813,7 +1813,7 @@ export positional fn not_value_function(
       .N010,
       mtok.start,
       mtok.end,
-      "`{a}` has no function `{b}`\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
+      "`{a}` has no function `{b}`\nname: {b}\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
       owner_text,
       name,
     )
@@ -1847,7 +1847,7 @@ export positional fn not_value_function(
         .N010,
         mtok.start,
         mtok.end,
-        "`{a}` has no function `{b}`\nnote: `{b}` is a member of `{a}`.\nhelp: Remove the parentheses.",
+        "`{a}` has no function `{b}`\nname: {b}\nnote: `{b}` is a member of `{a}`.\nhelp: Remove the parentheses.",
         owner_text,
         name,
       )
@@ -1863,7 +1863,7 @@ export positional fn not_value_function(
       .N010,
       mtok.start,
       mtok.end,
-      "`{a}` has no function `{b}`\nnote: `{c}` does not take a `{a}` first.\nhelp: Call it as `{c}(...)`.",
+      "`{a}` has no function `{b}`\nname: {b}\nnote: `{c}` does not take a `{a}` first.\nhelp: Call it as `{c}(...)`.",
       owner_text,
       name,
     )
@@ -1872,7 +1872,7 @@ export positional fn not_value_function(
   }
   let near = near_module_function(&c, home, name)
   if near != "" {
-    b.tell(.N010, mtok.start, mtok.end, "`{a}` has no function `{b}`", owner_text, name)
+    b.tell(.N010, mtok.start, mtok.end, "`{a}` has no function `{b}`\nname: {b}", owner_text, name)
     b.c = near
     b.more(mtok.start, mtok.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
     return Checking.Found()
@@ -1882,7 +1882,7 @@ export positional fn not_value_function(
     .N010,
     mtok.start,
     mtok.end,
-    "`{a}` has no function `{b}`\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
+    "`{a}` has no function `{b}`\nname: {b}\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
     owner_text,
     name,
   )
