@@ -210,7 +210,7 @@ export positional fn limits(
     b.a = b.source[first.start..first.end] else ""
     b.b = b.source[last.start..last.end] else ""
     // Do not duplicate either bound. They may have effects, or still have overlapping ranges.
-    if low.gives == .number and high.gives == .number {
+    if (low.gives == .number and high.gives == .number) or (low.gives == .whole and high.gives == .whole) {
       b.more(first.start, last.end, "\nplaceholder: {b}, {a}")
     } else {
       b.c = b.source[inner.start..inner.end] else ""
