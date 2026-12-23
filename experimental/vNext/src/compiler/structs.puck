@@ -13,6 +13,7 @@ import Families
 import Lineages
 import Lists
 import Opens
+import Payloads
 import Pir
 import TellEffects
 import TellResults
@@ -382,6 +383,7 @@ positional fn nested_holds(
   let types = &c.types[0] else { return true }
   return type == one
       or ((is_there or is_row or is.form == .maybe) and holds(&c, is.of, one))
+      or (Payloads.is_optional(&c, type) and holds(&c, Payloads.some(&c, type).type, one))
       or any(for given in types.types(is.given) { holds(&c, given, one) })
 }
 
