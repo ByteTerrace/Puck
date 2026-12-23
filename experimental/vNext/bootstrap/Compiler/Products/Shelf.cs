@@ -20,10 +20,11 @@ public sealed class Shelf(string directory, string? ahead = null) {
     internal static string Ahead => Path.Combine(AppContext.BaseDirectory, "ahead", CompilerIdentity.Running.ToString());
 
     /// <summary>Returns a cache under <c>out/kept</c> in the working or compiler checkout, otherwise under <c>kept</c> in <paramref name="output"/>. It also takes what is in <see cref="Ahead"/>.</summary>
-    /// <remarks>What the functions of the checker in Puck make (<see cref="Both.Mixes"/>, <see cref="Session.ByPuck"/>) lies in a cache of its own for each of these checkers.</remarks>
+    /// <remarks>What a seed makes that this compiler was not built with, and what the checker in C# makes, lie in caches of their own.</remarks>
     public static Shelf Of(string output) {
         var folder = (Programs.Home() ?? Programs.Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "out") : output;
-        return Both.Mixes || Session.ByPuck ? new(Path.Combine(folder, Session.ByPuck ? "trial" : "both", Digest.Of(Front.Seed).ToString() + (Both.Idles is { } idle ? $"-{idle}" : ""))) : new(Path.Combine(folder, "kept"), Ahead);
+        if (Both.Mixes || Front.From is not null) return new(Path.Combine(folder, Session.ByPuck ? "trial" : "both", Digest.Of(Front.Seed).ToString() + (Both.Idles is { } idle ? $"-{idle}" : "")));
+        return Session.ByPuck ? new(Path.Combine(folder, "kept"), Ahead) : new(Path.Combine(folder, "csharp"));
     }
 
     // Include the running compiler and runtime identity in filenames so cache keys need not include them.

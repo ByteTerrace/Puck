@@ -31,8 +31,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
     /// <summary>
-    /// Whether modules come from the checker in Puck and from nothing of the one in C#. It is set before anything is compiled, by a command that is started with
-    /// <see cref="Program.OnTrial"/>. A module that the checker in Puck does not take ends the command with its name (<see cref="FromPuck.Lacking"/>).
+    /// Whether modules come from the checker in Puck, as in every command but those in <see cref="Program.ByCSharp"/>. It is set before anything is compiled. Where that
+    /// checker stops, the command ends with the place (<see cref="FromPuck.Lacking"/>). A session in a process without a command, as of a law, takes them from the checker in C#.
     /// </summary>
     /// <remarks>Nothing of a module is kept from one command to the next then, and an edit of a module checks again all that reach it.</remarks>
     internal static bool ByPuck { get; set; }
@@ -231,7 +231,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         if (untaken.Count > 0) {
             string[] all = [.. untaken.Distinct()];
             untaken.Clear();
-            throw FromPuck.Lacking($"all of these modules:\n{string.Join('\n', all)}");
+            throw FromPuck.Lacking(string.Join('\n', all));
         }
         // A module without code stops those that import it. The build says so where it does all in order, so it begins again that way.
         if (products.Values.Where(p => !Generates(p)).ToList() is { Count: > 0 } codeless) {
@@ -608,7 +608,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 Face, stages, implemented, below, before, shelf, given: numbers, pieces: FunctionPieces, beside: beside, coded: !Uncoded);
         }
 
-        // Specializes a trial module product with the numbers supplied by a world instance.
+        // Makes the product of a module with the numbers supplied by a world instance.
         ModuleProduct TakenVersion(ModuleProduct p, Seq<Seq<UInt128>> numbers, string instance) {
             var vkey = Builder.Key(default, p.BuildKey, [("given", Bodies.Hash(string.Join(' ', numbers.Select(n => string.Join(',', n)))))]);
             if (built.Remove(vkey, out var cached)) {
@@ -621,11 +621,11 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             var unfolded = made.Said.Count > 0 && made.Stops.Count == 0;
             if (unfolded) made = Handed(true);
             if (made.Stops.Count > 0) {
-                throw FromPuck.Lacking($"the code of `{name}` for the numbers that the world gives `{instance}`:\n{string.Join('\n', made.Stops)}");
+                throw FromPuck.Lacking($"in `{name}` with the numbers that the world gives `{instance}`:\n{string.Join('\n', made.Stops)}");
             }
             if (made.Pir is not { } pir) {
                 throw made.Said.Count > 0 ? new Refusal(made.Said[0].Code, made.Said[0].Problem)
-                    : FromPuck.Lacking($"the code of `{name}` for the numbers that the world gives `{instance}`");
+                    : FromPuck.Lacking($"in `{name}` with the numbers that the world gives `{instance}`");
             }
             var product = Built(made, pir, p, numbers) with {
                 Source = source, TextKey = vkey, BuildKey = vkey, Migrated = p.Migrated, Internals = made.Internals,
