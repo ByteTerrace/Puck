@@ -73,6 +73,9 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
       let to = target(&c, last)
       let is_new = to < count and not any(for k in first..max(first, c.leads.count) { c.leads.get(k) == to })
       if is_new { c.kept.push(&c.leads, to) }
+      // Which of two functions of a name it is depends on types that nobody knows here.
+      let twin = (c.functions.get(to) else own).twin
+      if is_new and twin < count { c.kept.push(&c.leads, twin) }
     }
     if node < end and c.kind(node) == .Invoke { c.kept.push(&c.args, node) }
   }

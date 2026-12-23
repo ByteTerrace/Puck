@@ -62,6 +62,10 @@ export struct Fence {
   is_empty: bool = false   /// or none, where nothing gets to.
 }
 
+/// What a choice result tells of the condition it was made under: its value lies in [yes] where that held and in [no]
+/// where not.
+export positional struct Tell { ask: u32 yes: Bounds.Range no: Bounds.Range }
+
 /// A condition and whether it holds.
 export positional struct Said { condition: u32 holds: bool }
 
@@ -103,6 +107,9 @@ export struct Learned {
   facts: Lists.List(Row)
   changed: Lists.List(Was)      /// The ranges that conditions made less, as they were before.
   asks: Lists.List(Ask)
+  tells: Lists.List(Tell)
+  narrowing: bool
+  told: u32
   fences: Lists.List(Fence)
   todo: Lists.List(Said)
   way: Lists.List(u32)          /// The values that a question reached.
@@ -814,6 +821,16 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       l.meet(&d, d.code.read_at(maker, 0), now)
       return
     }
+    let idx = Draft.known(&d, at).tell
+    if idx != 0 and l.narrowing and l.told < 16 {
+      let told = l.tells.get(idx) else Tell(0, Bounds.any, Bounds.any)
+      let is_yes = now.meet(told.no).is_empty()
+      let is_no = not is_yes and now.meet(told.yes).is_empty()
+      if is_yes or is_no {
+        sat(l.told += 1)
+        d.code.room.push(&l.todo, (told.ask, is_yes))
+      }
+    }
     let first = d.code.read_at(maker, 0)
     let second = d.code.read_at(maker, 1)
     let one = Draft.known(&d, first).range
@@ -923,6 +940,13 @@ export positional fn ask(l: &Learned, d: &Draft.Draft, value: u32, op: Pir.Op, a
   known.ask = d.code.room.put(&l.asks, (op, a, b, 0))
 }
 
+/// Records that the integer choice result [value] lies in [yes] when [ask] holds and in [no] otherwise.
+export positional fn tell(l: &Learned, d: &Draft.Draft, value: u32, ask: u32, yes: Bounds.Range, no: Bounds.Range) {
+  if l.tells.count == 0 { d.code.room.push(&l.tells, Tell(0, Bounds.any, Bounds.any)) }
+  let known = &d.about.items[value] else { return }
+  known.tell = d.code.room.put(&l.tells, Tell(ask, yes, no))
+}
+
 /// Has [at_most] known where the condition [value] holds.
 export positional fn promise(l: &Learned, d: &Draft.Draft, value: u32, a: u32, more: i256, b: u32) {
   l.ask(&d, value, .prove, a, b)
@@ -994,9 +1018,11 @@ export positional fn mirrored(op: Pir.Op) -> Pir.Op {
 /// Learns what it says that [condition] holds, or that it does not.
 export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds: bool) {
   l.todo.clear()
+  l.narrowing = true
+  l.told = 0
   d.code.room.push(&l.todo, (condition, holds))
   while l.todo.count > 0 bound nowhere {
-    let one = l.todo.pop() else { return }
+    let one = l.todo.pop() else { break }
     let known = Draft.known(&d, one.condition)
     l.meet(&d, one.condition, Bounds.exactly(if one.holds then 1 else 0))
     if known.ask == 0 { continue }
@@ -1016,6 +1042,7 @@ export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds:
       l.compare(&d, if one.holds then ask.op else opposite(ask.op), ask.a, ask.b)
     }
   }
+  l.narrowing = false
 }
 
 // Learns that the comparison [op] of [a] and [b] holds.

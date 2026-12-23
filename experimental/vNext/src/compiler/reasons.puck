@@ -12,7 +12,6 @@ export enum Reason: u16 {
   addresses_of_such_functions = 2
   arguments_that_agree_on_a_type = 5
   arguments_that_its_where_allows = 309
-  arm_for_each_variant = 6
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
@@ -21,18 +20,14 @@ export enum Reason: u16 {
   at_most_4294967295_calls = 10
   behaviours = 11
   bit_counts_of_other_types = 12
-  bits_of_a_type_that_has_them = 13
   bits_of_numbers_of_another_type = 14
   block_of_one_value = 15
   block_or_a_function_for_what_is_handed_over = 233
-  block_that_leaves = 16
   block_that_runs_to_its_end = 310
   blocks_that_are_values = 252
-  bound_of_1_to_4294967295 = 262
   bswap_of_other_values = 17
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
-  call_that_says_which_types_it_means = 418
   call_where_several_things_can_fail = 254
   call_without_blocks_that_takes_the_state = 320
   calls_of_a_function_that_nothing_says = 265
@@ -52,13 +47,10 @@ export enum Reason: u16 {
   compute_items = 382
   compute_order = 385
   compute_result = 384
-  condition_behind_the_return_of_a_test = 270
   conditions_of_another_kind = 28
-  constant_that_a_call_can_give = 420
   constant_that_ends_well = 253
   constant_with_its_type = 29
   constant_without_a_loop = 300
-  constant_without_addresses = 30
   constant_without_open_types = 301
   convention_that_there_is = 279
   conversion_that_there_is = 31
@@ -78,7 +70,6 @@ export enum Reason: u16 {
   else_that_leaves = 48
   end_of_recursion = 49
   ends_of_other_types = 51
-  entry_that_the_host_has = 280
   enum_that_keeps_its_variants = 52
   enum_to_match = 53
   exported_functions_that_are_handed_what_is_no_number = 267
@@ -86,7 +77,6 @@ export enum Reason: u16 {
   far_places = 57
   far_steps = 58
   far_steps_back = 59
-  field_or_input_in_tick = 312
   field_that_every_machine_has_alike = 290
   fixed_point_number = 60
   floats = 61
@@ -94,15 +84,12 @@ export enum Reason: u16 {
   fragment_only = 368
   from_1_to_256_variants = 64
   function_of_the_type_that_is_asked_for = 240
-  function_of_the_value = 65
   function_of_this_module = 66
   function_or_constant_before_its_tests = 271
   function_that_a_population_has = 321
   function_that_another_world_can_ask_for = 315
   function_that_gives_a_value = 241
   function_that_puck_can_call = 281
-  function_that_the_module_shows = 67
-  functions_behind_other_values = 68
   functions_that_stopped = 316
   functions_that_take_what_stays_in_memory = 242
   graphics_items = 360
@@ -112,13 +99,11 @@ export enum Reason: u16 {
   handing_over_functions_with_a_where = 259
   hashing_without_the_module_hashes = 268
   host_as_a_parameter = 282
-  import_of_a_module_that_there_is = 70
   imports = 71
   in_a_stage = 366
   in_other_places = 72
   index_of_a_timeless_draw = 413
   input_that_a_test_gives = 401
-  isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
   largest_number_of_members = 372
   layout_of_what_a_seat_gives = 434
@@ -133,7 +118,6 @@ export enum Reason: u16 {
   list_that_has_room_in_a_frame = 83
   list_that_nobody_writes = 84
   lists = 85
-  loop_around_this = 87
   loop_that_counts_in_one_type = 88
   loop_that_only_reads = 303
   loop_with_a_wait_without_an_else = 408
@@ -146,17 +130,13 @@ export enum Reason: u16 {
   match_that_is_all_of_its_statement = 295
   matching_stages = 364
   member_of_a_population = 323
-  member_of_the_open_type = 94
   member_that_there_is = 95
   members_in_their_order = 96
   members_of_constants = 97
-  members_of_other_values = 98
-  members_that_begin_as_their_struct_says = 435
   members_that_begin_with_a_text = 99
   members_that_stay_in_memory = 325
   members_that_stay_while_a_block_runs = 387
   module_that_reaches_the_system = 283
-  module_that_shows_its_code = 304
   module_with_a_state = 296
   more_than_128_bits = 101
   more_than_256_bits = 102
@@ -171,23 +151,18 @@ export enum Reason: u16 {
   name_for_each_workload = 273
   name_of_at_most_64_bytes = 289
   name_of_its_own = 109
-  name_that_can_be_assigned_to = 110
-  name_that_the_module_shows = 111
-  names_of_other_things = 112
+  names_of_the_function_before = 436
   nearer_call = 113
   needless_way_out_of_a_loop = 114
   no_room = 115
   nothing_known = 116
   number_behind_an_input = 298
-  number_for_each_variant = 117
   number_of_32_or_64_bits = 118
   number_of_bytes = 119
   number_of_its_type = 120
-  number_of_lanes_that_there_is = 374
   number_of_seconds = 376
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
-  number_that_such_a_type_stands_beside = 421
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
   on_gpu = 365
@@ -208,7 +183,6 @@ export enum Reason: u16 {
   optional_value_of_another_type = 135
   optional_values = 136
   optional_views = 137
-  place_that_can_be_written = 140
   population_that_starts_without_members = 404
   population_whose_members_hold_none = 430
   place_where_a_script_can_wait = 403
@@ -219,7 +193,6 @@ export enum Reason: u16 {
   recursion_in_both_ways_of_a_choice = 143
   references_to_other_values = 144
   result = 145
-  result_at_each_end = 146
   result_that_nobody_takes = 147
   result_without_views = 286
   root_of_a_number_below_zero = 333
@@ -227,8 +200,8 @@ export enum Reason: u16 {
   sat_of_other_values = 150
   screen_options = 361
   script_around_this_wait = 377
-  script_that_is_started_or_stopped = 378
   script_that_leaves_itself_alone = 433
+  script_that_other_worlds_ask_for = 437
   set_of_flags = 151
   shader_table = 370
   shaders = 152
@@ -238,24 +211,18 @@ export enum Reason: u16 {
   snapshot_enum = 426
   snapshot_layout = 367
   snapshot_member = 381
-  snapshot_owner = 428
   snapshot_place = 429
   snapshot_record = 423
   snapshot_type = 369
   snapshot_width = 424
   something_that_can_fail = 154
-  something_that_lies_in_memory = 155
   source_of_the_module = 412
   stack_of_begun_values = 156
   stack_of_other_values = 157
   stage_binding = 363
   state_as_the_first_parameter = 285
-  state_behind_an_address = 287
   state_that_a_test_makes = 388
-  state_that_starts_over = 373
-  state_that_the_module_shows = 297
   statement_that_starts_or_stops = 329
-  statements_that_nothing_gets_to = 158
   states_of_other_modules_in_tests = 313
   states_of_other_types = 389
   struct_that_can_be_written = 159
@@ -268,13 +235,11 @@ export enum Reason: u16 {
   table_of_single_numbers = 167
   table_where_a_value_stands = 168
   test_that_calls_it = 400
-  two_sets_of_the_same_flags = 170
   type_for_a_sum_with_else = 171
   type_for_an_open_one = 172
   type_for_each_that_is_left_open = 173
   type_for_the_value_of_a_match = 174
   type_for_this_place = 175
-  type_of_a_variable_that_is_kept = 431
   type_of_a_view = 176
   type_of_a_wrap = 177
   type_of_which_zero_is_a_value = 178
@@ -290,20 +255,14 @@ export enum Reason: u16 {
   type_with_operators = 184
   type_without_views = 185
   types_of_another_kind = 186
-  types_or_lanes_that_a_where_can_list = 419
-  types_with_a_name = 187
-  use_of_the_open_type = 188
   value = 189
   value_at_each_end_of_a_block = 248
   value_at_the_end_of_each_arm = 190
   value_for_each_member = 191
   value_for_the_variant_to_hold = 192
   value_of_some_arm = 193
-  value_of_the_type_of_its_place = 194
-  value_that_a_field_begins_with = 291
   value_that_can_be_kept = 195
   value_that_crosses_between_worlds = 317
-  value_that_has_a_number = 197
   value_that_is_not_none = 198
   value_that_may_be_none = 199
   value_where_nothing_gets_to = 200
@@ -314,29 +273,19 @@ export enum Reason: u16 {
   variable_without_a_value = 206
   variables_that_a_script_did_not_keep = 406
   variables_that_lead_to_another_member_of_a_population_later = 327
-  variant_for_each_arm = 207
-  variant_of_a_type_that_is_known = 208
   variant_that_holds_a_value = 209
-  variant_that_no_other_arm_names = 210
   variant_without_its_enum = 211
   vectors = 213
-  versions_that_a_call_can_tell_apart = 308
-  view_of_the_type_of_its_place = 217
   view_of_whole_numbers = 218
-  view_that_can_be_written = 219
   views = 222
   views_of_one_type = 250
   wait_in_each_turn_or_a_bound = 407
   what_a_block_reads_that_no_variable_around_it_is = 251
-  what_a_function_asks_of_its_arguments = 261
-  what_a_function_promises_of_its_result = 255
-  what_a_struct_says_of_its_members = 264
   what_a_table_holds = 224
   what_no_test_can_do = 276
   what_scripts_go_on_in = 288
   where_clauses = 225
   where_of_other_sums = 256
-  whole_number_as_an_index = 226
   whole_numbers_beside_fixed_point_ones = 334
   words_of_256_bits = 227
   worked_out_constants = 228
@@ -345,6 +294,8 @@ export enum Reason: u16 {
   worlds = 229
   wrap_of_numbers_without_a_type = 232
   wrap_or_sat_of_whole_numbers = 231
+  call_that_says_which_types_it_means = 438
+  versions_that_a_call_can_tell_apart = 439
 }
 
 // The words of a reason. Where it proves, the module is wrong, or the checker does not see that it is right. All else
@@ -352,12 +303,14 @@ export enum Reason: u16 {
 positional struct Row { why: Reason words: [u8] proves: bool }
 
 const rows: [Row] = [
+  (.call_that_says_which_types_it_means, "not proved: a call that says which types it means", true),
+  (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
+  (.names_of_the_function_before, "not proved: the names of parameters of the function before", true),
   (.none, "", false),
   (.abs_in_a_wider_type, "`abs` in a wider type", false),
   (.addresses_of_such_functions, "addresses of such functions", false),
   (.arguments_that_agree_on_a_type, "not proved: arguments that agree on a type", true),
   (.arguments_that_its_where_allows, "not proved: arguments that its `where` allows", true),
-  (.arm_for_each_variant, "not proved: an arm for each variant", true),
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
@@ -366,14 +319,11 @@ const rows: [Row] = [
   (.at_most_4294967295_calls, "not proved: at most 4,294,967,295 calls", true),
   (.behaviours, "behaviours", false),
   (.bit_counts_of_other_types, "bit counts of other types", false),
-  (.bits_of_a_type_that_has_them, "not proved: the bits of a type that has them", true),
   (.bits_of_numbers_of_another_type, "bits of numbers of another type", false),
   (.block_of_one_value, "not proved: a block of one value", true),
   (.block_or_a_function_for_what_is_handed_over, "not proved: a block or a function for what is handed over", true),
-  (.block_that_leaves, "not proved: a block that leaves", true),
   (.block_that_runs_to_its_end, "not proved: a block that runs to its end", true),
   (.blocks_that_are_values, "blocks that are values", false),
-  (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
   (
@@ -381,7 +331,6 @@ const rows: [Row] = [
     "not proved: a call by itself where a block changes something",
     true
   ),
-  (.call_that_says_which_types_it_means, "not proved: a call that says which types it means", true),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
@@ -401,13 +350,10 @@ const rows: [Row] = [
   (.compute_items, "not proved: one count and one kernel taking an element index", true),
   (.compute_order, "not proved: a read from an earlier compute pass", true),
   (.compute_result, "not proved: a 32-bit or 64-bit number or vector returned by a kernel", true),
-  (.condition_behind_the_return_of_a_test, "not proved: a condition behind the `return` of a test", true),
   (.conditions_of_another_kind, "conditions of another kind", false),
-  (.constant_that_a_call_can_give, "not proved: a constant that a call can give", true),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
   (.constant_without_a_loop, "not proved: a constant without a loop or a `match` in it", true),
-  (.constant_without_addresses, "not proved: a constant without addresses", true),
   (.constant_without_open_types, "not proved: a constant that calls no function with an open type", true),
   (.convention_that_there_is, "not proved: a convention that there is", true),
   (.conversion_that_there_is, "not proved: a conversion that there is", true),
@@ -427,7 +373,6 @@ const rows: [Row] = [
   (.else_that_leaves, "not proved: an `else` that leaves", true),
   (.end_of_recursion, "not proved: an end of calls that go in circles", true),
   (.ends_of_other_types, "ends of other types", false),
-  (.entry_that_the_host_has, "not proved: an entry that the host has", true),
   (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
   (.enum_to_match, "not proved: an enum to match", true),
   (
@@ -439,7 +384,6 @@ const rows: [Row] = [
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
   (.far_steps_back, "steps back by numbers that an `i64` may not hold", false),
-  (.field_or_input_in_tick, "not proved: a field or an input that `tick` or `begin` names", true),
   (.field_that_every_machine_has_alike, "not proved: a field that every machine has alike", true),
   (.fixed_point_number, "not proved: a fixed-point number", true),
   (.floats, "floating-point numbers", false),
@@ -447,15 +391,12 @@ const rows: [Row] = [
   (.fragment_only, "not proved: discard in a fragment stage", true),
   (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
   (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
-  (.function_of_the_value, "not proved: a function that takes the value before the point", true),
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_or_constant_before_its_tests, "not proved: a function or a constant before its tests", true),
   (.function_that_a_population_has, "not proved: a function that a population has", true),
   (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
   (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
-  (.function_that_the_module_shows, "not proved: a function that the module shows", true),
-  (.functions_behind_other_values, "functions behind other values", false),
   (.functions_that_stopped, "functions that the checker did not get through", false),
   (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
   (.graphics_items, "not proved: one vertex, fragment and draw in a graphics pass", true),
@@ -465,13 +406,11 @@ const rows: [Row] = [
   (.handing_over_functions_with_a_where, "handing over functions with a `where`", false),
   (.hashing_without_the_module_hashes, "`hash` without the module `Hashes`", false),
   (.host_as_a_parameter, "not proved: a `Host` as a parameter", true),
-  (.import_of_a_module_that_there_is, "not proved: an import of a module that there is", true),
   (.imports, "imports", false),
   (.in_a_stage, "not proved: a shader stage around this expression", true),
   (.in_other_places, "`&` in other places", false),
   (.index_of_a_timeless_draw, "not proved: an index for a draw from a timeless source", true),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
-  (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
   (.largest_number_of_members, "not proved: a largest number of members", true),
   (.layout_of_what_a_seat_gives, "not proved: a `[u8; 32]` for the layout of what a seat can give", true),
@@ -486,7 +425,6 @@ const rows: [Row] = [
   (.list_that_has_room_in_a_frame, "not proved: a list that has room in a frame", true),
   (.list_that_nobody_writes, "not proved: a list that nobody writes", true),
   (.lists, "lists", false),
-  (.loop_around_this, "not proved: a loop around this", true),
   (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
   (.loop_that_only_reads, "not proved: a loop with one name for each element, which it only reads", true),
   (.loop_with_a_wait_without_an_else, "not proved: a loop with a `wait` whose bound has no `else`", true),
@@ -503,17 +441,13 @@ const rows: [Row] = [
   (.match_that_is_all_of_its_statement, "not proved: a `match` that is all of its statement", true),
   (.matching_stages, "not proved: fragment inputs matching the vertex outputs in order, name and type", true),
   (.member_of_a_population, "not proved: a member of a population", true),
-  (.member_of_the_open_type, "not proved: a member of the open type", true),
   (.member_that_there_is, "not proved: a member that there is", true),
   (.members_in_their_order, "not proved: members in their order", true),
   (.members_of_constants, "members of constants", false),
-  (.members_of_other_values, "members of other values", false),
-  (.members_that_begin_as_their_struct_says, "not proved: members that begin as their struct says", true),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_that_stay_in_memory, "members that stay in memory", false),
   (.members_that_stay_while_a_block_runs, "not proved: members that stay while a block runs", true),
   (.module_that_reaches_the_system, "not proved: a module that reaches the system", true),
-  (.module_that_shows_its_code, "not proved: a module that shows others its code", true),
   (.module_with_a_state, "not proved: a module that shows its state, or a function that takes it", true),
   (.more_than_128_bits, "numbers of more than 128 bits", false),
   (.more_than_256_bits, "numbers of more than 256 bits", false),
@@ -528,23 +462,17 @@ const rows: [Row] = [
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
   (.name_of_at_most_64_bytes, "not proved: a name of at most 64 bytes", true),
   (.name_of_its_own, "not proved: a name of its own", true),
-  (.name_that_can_be_assigned_to, "not proved: a name that can be assigned to", true),
-  (.name_that_the_module_shows, "not proved: a name that the module shows", true),
-  (.names_of_other_things, "names of other things", false),
   (.nearer_call, "not proved: a call that is nearer to the end of its depth", true),
   (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
   (.no_room, "no room", false),
   (.nothing_known, "what no part of the checker knows yet", false),
   (.number_behind_an_input, "not proved: a value only behind an input that is a number", true),
-  (.number_for_each_variant, "not proved: a number for each variant", true),
   (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
   (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
-  (.number_of_lanes_that_there_is, "not proved: a number of lanes that the struct has", true),
   (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_a_type, "not proved: a number that has a type", true),
-  (.number_that_such_a_type_stands_beside, "not proved: a number that such a type stands beside", true),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
   (.on_gpu, "not proved: code a shader can run", true),
@@ -565,7 +493,6 @@ const rows: [Row] = [
   (.optional_value_of_another_type, "an optional value of another type", false),
   (.optional_values, "optional values", false),
   (.optional_views, "optional views", false),
-  (.place_that_can_be_written, "not proved: a place that can be written", true),
   (.population_that_starts_without_members, "not proved: a population that starts without members", true),
   (.population_whose_members_hold_none, "not proved: a population whose members hold none", true),
   (.place_where_a_script_can_wait, "not proved: a place where a script can wait", true),
@@ -576,7 +503,6 @@ const rows: [Row] = [
   (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
   (.references_to_other_values, "references to other values", false),
   (.result, "not proved: a result", true),
-  (.result_at_each_end, "not proved: a result at each end", true),
   (.result_that_nobody_takes, "a result that nobody takes", false),
   (.result_without_views, "not proved: a result without views", true),
   (.root_of_a_number_below_zero, "not proved: a number with a root", true),
@@ -584,12 +510,8 @@ const rows: [Row] = [
   (.sat_of_other_values, "`sat` of other values", false),
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
   (.script_around_this_wait, "not proved: a script around this `wait`", true),
-  (
-    .script_that_is_started_or_stopped,
-    "not proved: a script that something starts or stops, and assigns nothing to",
-    true
-  ),
   (.script_that_leaves_itself_alone, "not proved: a script that does not start or stop itself", true),
+  (.script_that_other_worlds_ask_for, "not proved: a script that its own module starts or stops", true),
   (.set_of_flags, "not proved: a set of flags", true),
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
   (.shaders, "shaders", false),
@@ -599,24 +521,18 @@ const rows: [Row] = [
   (.snapshot_keeps_type, "not proved: a whole struct whose members keep their types when read in a shader", true),
   (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
   (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
-  (.snapshot_owner, "not proved: a field of the owner's state with this name", true),
   (.snapshot_place, "not proved: a shader read of a state field, constant or number input", true),
   (.snapshot_record, "not proved: a `let` binding for a shown struct", true),
   (.snapshot_type, "the type or place of a shader read", false),
   (.snapshot_width, "not proved: an integer of at most 32 bits in `shown`, or at most 64 bits in `latest`", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
-  (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
   (.source_of_the_module, "not proved: a random source of the module", true),
   (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
   (.stack_of_other_values, "`stack` of other values", false),
   (.stage_binding, "not proved: vertex and instance indices, vertex position and fragment colour", true),
   (.state_as_the_first_parameter, "not proved: a `&State` as the first parameter", true),
-  (.state_behind_an_address, "not proved: a state behind an address", true),
   (.state_that_a_test_makes, "not proved: a state that a test makes", true),
-  (.state_that_starts_over, "not proved: a state that starts over", true),
-  (.state_that_the_module_shows, "not proved: a state that its module shows", true),
   (.statement_that_starts_or_stops, "not proved: a statement of its own that starts or stops a script", true),
-  (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.states_of_other_types, "states of other types", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
@@ -629,13 +545,11 @@ const rows: [Row] = [
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.table_where_a_value_stands, "a table where a value stands", false),
   (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
-  (.two_sets_of_the_same_flags, "not proved: two sets of the same flags", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
   (.type_for_an_open_one, "not proved: a type that can stand for an open one", true),
   (.type_for_each_that_is_left_open, "not proved: a type for each that is left open", true),
   (.type_for_the_value_of_a_match, "not proved: a type for the value of a `match`", true),
   (.type_for_this_place, "not proved: a type for this place", true),
-  (.type_of_a_variable_that_is_kept, "not proved: the type of a variable that a script keeps while it waits", true),
   (.type_of_a_view, "not proved: the type of a view", true),
   (.type_of_a_wrap, "not proved: a `wrap` or `sat` in a type that is written there", true),
   (.type_of_which_zero_is_a_value, "not proved: a type of which zero is a value", true),
@@ -651,20 +565,14 @@ const rows: [Row] = [
   (.type_with_operators, "not proved: a type with operators", true),
   (.type_without_views, "not proved: a type without views", true),
   (.types_of_another_kind, "types of another kind", false),
-  (.types_or_lanes_that_a_where_can_list, "not proved: types or lanes that a `where` can list", true),
-  (.types_with_a_name, "types with a name", false),
-  (.use_of_the_open_type, "not proved: a parameter or a result of the open type", true),
   (.value, "not proved: a value", true),
   (.value_at_each_end_of_a_block, "not proved: a value at each end of a block", true),
   (.value_at_the_end_of_each_arm, "not proved: a value at the end of each arm", true),
   (.value_for_each_member, "not proved: a value for each member", true),
   (.value_for_the_variant_to_hold, "not proved: a value for the variant to hold", true),
   (.value_of_some_arm, "not proved: a value of some arm", true),
-  (.value_of_the_type_of_its_place, "not proved: a value of the type of its place", true),
-  (.value_that_a_field_begins_with, "not proved: a value that a field begins with", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
   (.value_that_crosses_between_worlds, "not proved: a value that can cross between worlds", true),
-  (.value_that_has_a_number, "not proved: a value that has a number", true),
   (.value_that_is_not_none, "not proved: a value that is not none", true),
   (.value_that_may_be_none, "not proved: a value that may be none", true),
   (.value_where_nothing_gets_to, "a value where nothing gets to", false),
@@ -683,29 +591,19 @@ const rows: [Row] = [
     "variables that lead to another member of a population later",
     false
   ),
-  (.variant_for_each_arm, "not proved: a variant for each arm", true),
-  (.variant_of_a_type_that_is_known, "not proved: a variant of a type that is known", true),
   (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),
-  (.variant_that_no_other_arm_names, "not proved: a variant that no other arm names", true),
   (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
   (.vectors, "vectors", false),
-  (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
-  (.view_of_the_type_of_its_place, "not proved: a view of the type of its place", true),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
-  (.view_that_can_be_written, "not proved: a view that can be written", true),
   (.views, "views", false),
   (.views_of_one_type, "not proved: views of one type", true),
   (.wait_in_each_turn_or_a_bound, "not proved: a `wait` in each turn of a loop, or a bound", true),
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
-  (.what_a_function_asks_of_its_arguments, "not proved: what a function asks of its arguments", true),
-  (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
-  (.what_a_struct_says_of_its_members, "not proved: what a struct says of its members", true),
   (.what_a_table_holds, "what a table holds", false),
   (.what_no_test_can_do, "what no test can do", false),
   (.what_scripts_go_on_in, "what scripts go on in", false),
   (.where_clauses, "`where`", false),
   (.where_of_other_sums, "`where` of other sums", false),
-  (.whole_number_as_an_index, "not proved: a whole number as an index", true),
   (.whole_numbers_beside_fixed_point_ones, "not proved: a whole number that fits beside a fixed-point one", true),
   (.words_of_256_bits, "a number of 256 bits before its words", false),
   (.worked_out_constants, "constants that have to be worked out", false),

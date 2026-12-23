@@ -10,6 +10,7 @@ module Borrows
 import Checking
 import Places
 import Records
+import TellNames
 import Types
 
 /// What `&` makes of [found], the place or the view behind it in [node].
@@ -17,7 +18,7 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, node: u
   if not c.goes_on() { return found }
   let is = c.row(found.type).is
   if found.gives == .parts and is.form == .view {
-    if is.marks & .writes == .none { c.stop(.view_that_can_be_written, node) }
+    if is.marks & .writes == .none { let _ = TellNames.cannot_borrow_view(&c, node, found.type) }
     return found
   }
   if found.gives != .place or (is.form != .record and is.form != .array) {
@@ -25,7 +26,7 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, node: u
     return found
   }
   if not found.writes {
-    c.stop(.place_that_can_be_written, node)
+    TellNames.cannot_borrow_place(&c, node)
     return found
   }
   let at = Places.address(&c, found)

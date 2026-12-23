@@ -48,7 +48,14 @@ export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part
   let asks = stack(own)
   var part = c.first(node)
   while part != nowhere and c.goes_on() bound nowhere {
-    if c.kind(part) == .Fact { read(&c, &asks, part) }
+    if c.kind(part) == .Fact {
+      let one = ungrouped(&c, c.first(part))
+      if c.kind(one) == .Invoke and c.built_in(one).way == .all {
+        by_lane(&c, &asks, one)
+      } else {
+        read(&c, &asks, part)
+      }
+    }
     part = c.after(node, part)
   }
   for one in Claims.of(&c, asks.claims) {
@@ -62,6 +69,46 @@ export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part
     }
   }
   return asks.claims
+}
+
+// Checker.Facts.cs collects one comparison for each lane. As in a scalar fact, each name must
+// be a member of this struct. The terms in the interface count lanes from one.
+positional fn by_lane(c: &Checking.Checking, own: &Checking.Function, node: u32) {
+  let args = c.part(node, 1)
+  let arg = c.first(args)
+  if c.count(args) != 1 or c.tree.own_token(arg) != none { c.stop(.where_of_other_sums, node) return }
+  let pair = ungrouped(&c, c.first(arg))
+  if c.kind(pair) != .Binary { c.stop(.where_of_other_sums, node) return }
+  let params = c.params_of(own.params)
+  let names = stack([u32; 2])
+  for side in 0..2 {
+    let part = c.part(pair, side)
+    if c.kind(part) != .Name { c.stop(.where_of_other_sums, node) return }
+    names[side] = nowhere
+    for k in 0..min(length(params), Claims.result) {
+      if c.names.text(params[k].name) == c.word(part, 0) { names[side] = wrap(u32(k)) }
+    }
+  }
+  let a = params[names[0]] else { c.stop(.where_of_other_sums, node) return }
+  let b = params[names[1]] else { c.stop(.where_of_other_sums, node) return }
+  let left = c.row(a.type.type).is
+  let right = c.row(b.type.type).is
+  if names[0] == names[1]
+      or left.form != .plain
+      or right.form != .plain
+      or left.kind != right.kind
+      or not left.kind.is_integer()
+      or left.kind.bytes() > 8
+      or left.lanes < 2
+      or left.lanes != right.lanes {
+    c.stop(.where_of_other_sums, node)
+    return
+  }
+  if own.claims.count == 0 { own.claims.at = c.claims.count }
+  let x = Side(of = Checking.Claimed(of = names[0]))
+  let y = Side(of = Checking.Claimed(of = names[1]))
+  for k in 0..left.lanes { add(&c, node, c.own(pair), x, y, wrap(k + 1)) }
+  own.claims.count = sat(c.claims.count - own.claims.at)
 }
 
 /// Whether the type [written] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or
@@ -120,6 +167,10 @@ positional fn compared(c: &Checking.Checking, own: &Checking.Function, node: u32
   let a = side(&c, &own, c.part(node, 0))
   let b = side(&c, &own, c.part(node, 1))
   if not c.goes_on() { return }
+  add(&c, node, op, a, b, 0)
+}
+
+positional fn add(c: &Checking.Checking, node: u32, op: [u8], a: Side, b: Side, lane: u32) {
   let is_same = a.of.of == b.of.of and a.of.leaf == b.of.leaf
   let tokens = &c.tree.tokens
   let all = c.tree.node(node)
@@ -132,10 +183,10 @@ positional fn compared(c: &Checking.Checking, own: &Checking.Function, node: u32
     return
   }
   if op != ">" and op != ">=" {
-    c.kept.push(&c.claims, Checking.Claim(low = a.of, high = b.of, gap = sat(apart + less), said = said))
+    c.kept.push(&c.claims, Checking.Claim(low = a.of, high = b.of, gap = sat(apart + less), said = said, lane = lane))
   }
   if op != "<" and op != "<=" {
-    c.kept.push(&c.claims, Checking.Claim(low = b.of, high = a.of, gap = sat(less - apart), said = said))
+    c.kept.push(&c.claims, Checking.Claim(low = b.of, high = a.of, gap = sat(less - apart), said = said, lane = lane))
   }
 }
 

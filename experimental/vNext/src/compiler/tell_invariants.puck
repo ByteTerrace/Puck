@@ -1,0 +1,101 @@
+/// What a struct promises of its members, at construction and on every write.
+module TellInvariants
+import Checking
+import Pir
+import Telling
+import TellRanges
+
+const nowhere: u32 = Pir.nowhere
+
+export positional fn relation(c: &Checking.Checking, node: u32, type: u32, claim: Checking.Claim) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let assignment = c.kind(node) == .Assign
+  b.tell(
+    .R021,
+    at.start,
+    at.end,
+    if assignment then "Cannot prove `{a}` of `{b}` after this assignment"
+        else "Cannot prove `{a}` for this value of `{b}`",
+    c.text(claim.said),
+    c.text(c.row(type).is.name),
+  )
+  b.more(
+    at.start,
+    at.end,
+    if assignment then "\nhelp: Check the relation before writing the member or replace the whole value.\nplaceholder: "
+        else "\nhelp: Check the relation before constructing the value or handle failure with `else`.\nplaceholder: 0",
+  )
+}
+
+// A default of a local type can be repaired at its declaration, even for a use inside a different type.
+positional fn declaration(c: &Checking.Checking, type: u32) -> u32 {
+  for own in c.structs.used() { if own.type == type { return own.node } }
+  return nowhere
+}
+
+export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: Checking.Claim, tag: u32) {
+  let b = &c.told.book
+  let at = Telling.span(&c.tree, node)
+  b.tell(
+    .R021,
+    at.start,
+    at.end,
+    "The initial values of `{a}` violate `{b}`",
+    c.text(c.row(type).is.name),
+    c.text(claim.said),
+  )
+  let parent = TellRanges.parent(&c, node)
+  if c.kind(parent) == .Assign {
+    let write = Telling.span(&c.tree, parent)
+    b.more(
+      write.start,
+      write.end,
+      "\nhelp: Supply values that satisfy the relation or omit the assignment.\nplaceholder: ",
+    )
+    return
+  }
+  if tag != 0 {
+    // The variant with number zero needs a payload that can begin as zeros.
+    b.more(at.start, at.end, "\nhelp: Give number zero to a variant that needs no value.")
+    let choice = declaration(&c, tag)
+    var part = c.first(choice)
+    while part != nowhere bound nowhere {
+      if c.count(part) == 0 {
+        let empty = Telling.span(&c.tree, part)
+        let start = c.start(c.first(choice))
+        b.a = b.source[empty.start..empty.end] else ""
+        b.more(start, start, "\nplaceholder: {a} ")
+        b.more(empty.start, empty.end, "\nplaceholder: ")
+        return
+      }
+      part = c.after(choice, part)
+    }
+  }
+  let decl = if c.kind(node) == .Fact then parent else declaration(&c, type)
+  let members = c.members(type)
+  let low = members[claim.low.of] else {
+    b.more(at.start, at.end, "\nhelp: Check the field defaults.\nplaceholder: 0")
+    return
+  }
+  var part = c.first(decl)
+  while part != nowhere bound nowhere {
+    if c.kind(part) == .Member and c.word(part, 0) == c.text(low.name) {
+      let where_ = Telling.span(&c.tree, part)
+      b.more(where_.start, where_.end, "\nplace: lower member declared here")
+      let value = c.part(part, 1)
+      if value != nowhere and c.kind(value) != .Lineage {
+        let change = Telling.span(&c.tree, value)
+        b.more(change.start, change.end, "\nhelp: Choose defaults that satisfy the relation together.\nplaceholder: 0")
+        return
+      }
+    }
+    part = c.after(decl, part)
+  }
+  b.more(
+    at.start,
+    at.end,
+    "\nhelp: Give the members initial values that satisfy the relation together.\nplaceholder: 0",
+  )
+}

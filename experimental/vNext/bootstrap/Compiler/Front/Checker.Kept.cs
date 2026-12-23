@@ -169,7 +169,7 @@ public sealed partial class Checker {
                 case KeptBody.Deed.Tabled x: Lay(x.Name, x.Element, x.From); break;
                 case KeptBody.Deed.Imported x: Use(Own(x.Symbol)); break;
                 case KeptBody.Deed.Versioned x: Checked(generics[x.Generic]); Version(generics[x.Generic], x.Choice); break;
-                case KeptBody.Deed.Questioned x: Asking(x.Home.Length == 0 ? Line(functions[x.Function]) : doors.To(x.Home)!.Asks(x.Function)!); break;
+                case KeptBody.Deed.Questioned x: Asking(x.Home.Length == 0 ? scripts.TryGetValue(x.Function, out var script) ? Line(script) : Line(functions[x.Function]) : doors.To(x.Home)!.Asks(x.Function)!); break;
                 case KeptBody.Deed.Begun x: Begun(x.Of, StartOf(x.Of)!.Value, x.Begins); break;
                 case KeptBody.Deed.Looked x: SlotsOf(x.Table, x.Column); break;
                 case KeptBody.Deed.Restarted: Again(module.State!, OwnState()!); break;
