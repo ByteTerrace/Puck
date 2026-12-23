@@ -25,6 +25,7 @@ Expressions.frame
 Expressions.quoted
 Expressions.sign
 Faces.nested_type'recursive
+Fixed.nearest
 Flags.run
 Flags.turns
 Form.new_line
@@ -33,10 +34,7 @@ Front.check_world
 Front.layout
 Front.rested
 Grammar.check_tree
-Grids.add
-Grids.remove
-Grids.set
-Grids.shifts_small
+Growable.moved_ring
 Held.join
 Imports.function
 Imports.kind_of
@@ -66,6 +64,26 @@ Rings.after
 Rings.past_end
 Rounds.leads
 Rules.one
+Rules.worked
+Scheduler.answer_to  # A branch on whether bytes are the same counts as one that the processor learns, and a proof stands before a load.
+Scheduler.ask_all  # A branch on whether bytes are the same counts as one that the processor learns.
+Scheduler.ask_keyed  # A proof stands in front of a call that it has nothing to do with.
+Scheduler.begin_asked  # Two loads that do not hang on each other stand the other way around.
+Scheduler.compose  # An address or a proved number is worked out a step earlier or later, with the same result.
+Scheduler.fault  # An address or a proved number is worked out a step earlier or later, with the same result.
+Scheduler.has_answered  # Two lengths that are both 32 are not compared, and a branch on whether bytes are the same counts as one that the processor learns.
+Scheduler.leave  # An address or a proved number is worked out a step earlier or later, with the same result.
+Scheduler.let_go  # An address or a proved number is worked out a step earlier or later, with the same result.
+Scheduler.log_unmet_of  # An address or a proved number is worked out a step earlier or later, with the same result.
+Scheduler.mapped  # Each sum that the comparisons read is worked out once.
+Scheduler.mend  # A difference that nobody reads is not worked out.
+Scheduler.object_of  # A branch on whether bytes are the same counts as one that the processor learns.
+Scheduler.put_joins  # A constant that nobody reads is not there.
+Scheduler.put_samples  # Two lengths that are both 32 are not compared, and a branch on whether bytes are the same counts as one that the processor learns.
+Scheduler.record_of  # The length that was read is not taken through 128 bits.
+Scheduler.release  # A difference that nobody reads is not worked out.
+Scheduler.restore_states  # A proof stands in front of a call that it has nothing to do with.
+Scheduler.take  # An address or a proved number is worked out a step earlier or later, with the same result.
 Schedules.reorder
 Sha256.compress_sha_ni
 ShaderWords.unique

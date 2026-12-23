@@ -8,11 +8,13 @@ namespace Puck.Compiler;
 /// <summary>
 /// `puckc both`: runs the checker written in Puck beside the one in C# over the compiler's own source, or over the modules under given paths, and says of each function whether both give the same code. It goes when the C# does.
 /// </summary>
-static class Both {
+static partial class Both {
     enum Sort { Same, Other, Stopped }
     sealed record Row(string Module, string Function, Sort Sort, string Why, string At);
-    /// <summary>The modules of a program with all that they import, checked in C#, and the names of those to compare.</summary>
-    sealed record Compared(Dictionary<string, ModuleProduct> All, HashSet<string> Ours);
+    /// <summary>A program with all that its modules import, checked in C#, and the names of the modules to compare.</summary>
+    sealed record Compared(Source[] Sources, Compiled Made, HashSet<string> Ours) {
+        public IReadOnlyDictionary<string, ModuleProduct> All => Made.Modules;
+    }
 
     /// <summary>The reasons of functions that C# makes and that the checker in Puck does not name: the item that they stand for, or their whole file, is not for it yet.</summary>
     const string OfItem = "never reached: made of an item that stopped", OfFile = "never reached: beside a `world` or `node` in one file, which is not looked at at all";
@@ -26,16 +28,27 @@ static class Both {
 
     static bool Lies(string file, string path) => file == path || file.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
-    /// <summary>The programs to compare, checked in C#: the compiler's own modules and all that they import, or without what they import the modules under <paramref name="paths"/>, each once. Or null, with what is wrong in them.</summary>
-    static List<Compared>? Checked(string home, string[] paths, Shelf shelf, Action<string> say) {
+    /// <summary>The modules that <paramref name="asked"/> names, by themselves or with a function.</summary>
+    static HashSet<string> Named(IReadOnlyList<string> asked) => [.. asked.Where(IsName).Select(a => a.Split('.')[0])];
+
+    /// <summary>
+    /// The programs to compare, checked in C#: the compiler's own modules and all that they import, or without what they import the modules under the paths among
+    /// <paramref name="asked"/>, each once. Where <paramref name="asked"/> names modules it is these alone. Or null, with what is wrong in them.
+    /// </summary>
+    static List<Compared>? Checked(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
+        var (paths, named) = (Paths(home, asked), Named(asked));
         var all = new List<Compared>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        IEnumerable<IReadOnlyList<string>> programs = paths.Length == 0 ? [[Path.Combine(home, "src", "compiler"), Path.Combine(home, "src", "std")]] : Programs.All(home);
+        IEnumerable<IReadOnlyList<string>> programs = paths.Length + named.Count == 0 ? [[Path.Combine(home, "src", "compiler"), Path.Combine(home, "src", "std")]] : Programs.All(home);
         foreach (var program in programs) {
+            if (named.Count > 0 && seen.IsSupersetOf(named)) break;
             var files = Files.Find(program);
             if (paths.Length > 0 && !files.Any(f => paths.Any(p => Lies(f, p)) && !seen.Contains(f))) continue;
             var root = Files.Root(files);
-            var made = new Session(shelf) { Uncoded = true }.Check([.. files.Select(f => Files.Read(root, f))]);
+            Source[] sources = [.. files.Select(f => Files.Read(root, f))];
+            if (named.Count > 0) sources = Planting.Needed(sources, m => named.Contains(m));
+            if (sources.Length == 0) continue;
+            var made = new Session(shelf) { Uncoded = true }.Check(sources);
             if (!made.Succeeded) {
                 foreach (var d in made.Diagnostics.Take(5)) say(d.ToString());
                 return null;
@@ -47,14 +60,17 @@ static class Both {
                 foreach (var import in Checker.ImportsOf(tree.Root.Nodes[0])) Take(import.Name);
             }
             foreach (var m in made.Modules.Values) {
-                if (paths.Length == 0) {
+                if (named.Count > 0) {
+                    if (named.Contains(m.Name) && seen.Add(m.Name)) ours.Add(m.Name);
+                } else if (paths.Length == 0) {
                     if (m.Source!.Path.Replace('\\', '/').Contains("compiler/", StringComparison.Ordinal)) Take(m.Name);
                 } else if (Path.GetFullPath(m.Source!.Path, root) is var file && paths.Any(p => Lies(file, p)) && seen.Add(file)) {
                     ours.Add(m.Name);
                 }
             }
-            all.Add(new(new(made.Modules, StringComparer.Ordinal), ours));
+            all.Add(new(sources, made, ours));
         }
+        if (named.Where(n => !seen.Contains(n)).ToArray() is { Length: > 0 } none) say($"there is no module {string.Join(", ", none)} here");
         return all;
     }
 
@@ -86,7 +102,7 @@ static class Both {
 
     /// <summary>Keeps in <paramref name="shelf"/> all that C# gives. A process that reads sources with code on trial must not write there: what is kept is named by the compiler alone.</summary>
     public static bool Ready(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
-        if (Checked(home, Paths(home, asked), shelf, say) is not { } programs) return false;
+        if (Checked(home, asked, shelf, say) is not { } programs) return false;
         Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => p.All[name])), m => Theirs(m, shelf));
         shelf.Write();
         return true;
@@ -96,12 +112,12 @@ static class Both {
     /// <returns>Whether C# takes the modules to compare, and Puck no program that C# refuses.</returns>
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var paths = Paths(home, asked);
-        if (Checked(home, paths, shelf, say) is not { } programs) return false;
+        if (Checked(home, asked, shelf, say) is not { } programs) return false;
         asked = [.. asked.Where(a => IsName(a) || !Path.Exists(Path.GetFullPath(a, home)))];
         var safe = true;
         if (Alone(home, paths) is { Length: > 0 } alone) {
             (var taken, safe) = Refusals.Say(home, alone, [.. paths.Where(File.Exists).Select(p => Path.GetRelativePath(home, p).Replace('\\', '/'))], asked, say);
-            programs.AddRange(taken.Select(t => new Compared(new(t.All, StringComparer.Ordinal), [.. t.Own])));
+            programs.AddRange(taken.Select(t => new Compared(t.Sources, t.Made, [.. t.Own])));
             if (programs.Count == 0) return safe;
         }
         var kept = Kept(home);
@@ -109,6 +125,7 @@ static class Both {
         var whole = new ConcurrentBag<string>();
         var times = new ConcurrentDictionary<string, TimeSpan>(StringComparer.Ordinal);
         var unasked = new ConcurrentBag<string>();
+        var answers = new ConcurrentBag<string>();
         // Before the clock runs, or threads that begin together each write all of them.
         Parallel.ForEach(programs.SelectMany(p => p.All.Values), m => _ = m.Interface.Encoded);
         Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => (p.All, name))), one => {
@@ -119,6 +136,7 @@ static class Both {
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
             var (text, face, why, where, stops) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
+            answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{stops}\n{why}")}");
             var theirs = Theirs(m, shelf);
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
             // The blocks written in a function are functions of their own, which stand behind it.
@@ -164,13 +182,14 @@ static class Both {
             foreach (var r in rows.Where(r => asked.Contains(r.Module) || asked.Any(a => r.Sort == Sort.Stopped && r.Why == a) || r.Sort == Sort.Other && asked.Contains(kept.Contains($"{r.Module}.{r.Function}") ? "kept" : "other") || asked.Contains("same") && r.Sort == Sort.Same).OrderBy(r => r.At, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal))
                 say($"{(r.Sort == Sort.Same ? "same " : r.Sort == Sort.Other ? "OTHER" : "stops")} {r.Module}.{r.Function}  {(r.Sort == Sort.Same ? "" : $"{r.At}  {r.Why}")}");
         } else {
-            foreach (var g in rows.Where(r => r.Sort == Sort.Stopped).GroupBy(r => r.Why).OrderByDescending(g => g.Count(r => r.Function.Length > 0)).ThenByDescending(g => g.Count()))
+            foreach (var g in rows.Where(r => r.Sort == Sort.Stopped).GroupBy(r => r.Why).OrderByDescending(g => g.Count(r => r.Function.Length > 0)).ThenByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
                 say($"{g.Count(r => r.Function.Length > 0),5} functions, {g.Count(r => r.Function.Length == 0),3} others  {g.Key}  ({string.Join(", ", g.OrderBy(r => r.At, StringComparer.Ordinal).Take(2).Select(r => r.At))})");
         }
         var others = rows.Where(r => r.Sort == Sort.Other).Select(r => $"{r.Module}.{r.Function}").ToHashSet(StringComparer.Ordinal);
-        if (paths.Length == 0 && kept.Where(k => !others.Contains(k)).Order(StringComparer.Ordinal).ToArray() is { Length: > 0 } past) say($"spec/kept.txt names what is not other than in C#: {string.Join(", ", past)}");
+        if (paths.Length + Named(asked).Count == 0 && kept.Where(k => !others.Contains(k)).Order(StringComparer.Ordinal).ToArray() is { Length: > 0 } past) say($"spec/kept.txt names what is not other than in C#: {string.Join(", ", past)}");
         var seed = Front.Seed;
         say($"the checker that did this is {Digest.Of(seed).ToString()[..12]}, {(seed.AsSpan().SequenceEqual(Front.Built()) ? "the seed that puckc was built with" : "grown for this and not the seed of puckc")}");
+        say($"all that it says of these modules is {Bodies.Hash(string.Join('\n', answers.Order(StringComparer.Ordinal))).ToString()[..12]}");
         say($"the checker in Puck takes {functions.Count(r => r.Sort != Sort.Stopped)} of {functions.Length} functions and {whole.Count} of {programs.Sum(p => p.Ours.Count)} modules; {rows.Count(r => r.Sort == Sort.Other && !IsTest(r.Function))} are other than in C# (`puckc both other`), and {others.Count(kept.Contains)} of them stay so (spec/kept.txt)");
         say($"it takes {tests.Count(r => r.Sort != Sort.Stopped)} of {tests.Length} tests, of which {tests.Count(r => r.Sort == Sort.Other)} are other");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");

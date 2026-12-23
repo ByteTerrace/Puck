@@ -153,10 +153,10 @@ public sealed class Often {
         var ran = new List<Ran>();
         if (made.Modules.GetValueOrDefault("Front") is { } front) {
             const string Read = "read";
-            often = Reading([.. program.Sources.Where(s => !s.Standard)], program.Standard, n => made.Modules.TryGetValue(n, out var m) ? (m.Pir!, m.Source!.Path) : null, shelf, false) ?? often;
+            often = Reading([.. program.Sources.Where(s => !s.Standard)], program.Standard, n => made.Modules.TryGetValue(n, out var m) ? (m.Pir!, m.Source!.Path) : null, shelf) ?? often;
             foreach (var play in often.Plays) Add(play, [(front, Bodies.Linked(front.Pir!, [Read], Pir), [Read])]);
         } else if (program.Worlds.Count > 0) {
-            often = Of([program.Sources], shelf, false)!;
+            often = Of([program.Sources], shelf)!;
             foreach (var play in often.Plays) {
                 var codes = new List<(ModuleProduct, Module, IReadOnlyList<string>)>();
                 CallRecords.Play(made.Modules, made.Worlds.First(w => w.World == play.Name), default, 0, (_, m, roots, memory) => {
@@ -201,8 +201,7 @@ public sealed class Often {
     /// Counts what the worlds among <paramref name="programs"/> do, each alone. A play is kept on <paramref name="shelf"/>
     /// by the text of its program.
     /// </summary>
-    /// <param name="only">Takes what is kept and plays nothing. The answer is then null where a play is missing.</param>
-    internal static Often? Of(IReadOnlyList<IReadOnlyList<Source>> programs, Shelf shelf, bool only) {
+    internal static Often Of(IReadOnlyList<IReadOnlyList<Source>> programs, Shelf shelf) {
         var all = new Often();
         // The interpreter makes a lot of garbage, so only this many worlds play side by side. The one with crowds takes as long as all others together.
         var seats = new SemaphoreSlim(3);
@@ -221,7 +220,6 @@ public sealed class Often {
                 }
                 continue;
             }
-            if (only) return null;
             // One session checks the library once. It keeps all that it compiled, and goes when this returns.
             var made = (session ??= new Session()).Compile(program, true);
             // A mistake is told when the programs are checked for their names.
@@ -321,7 +319,7 @@ public sealed class Often {
     /// in the interpreter. The counts are of the whole job, and are kept on <paramref name="shelf"/> by the text of it and of the compiler.
     /// </summary>
     /// <param name="module">Gives the PIR and the path of a module of the compiler or the library.</param>
-    internal static Often? Reading(IReadOnlyList<Source> compiler, IReadOnlyList<Source> sources, Func<string, (Module Code, string Path)?> module, Shelf shelf, bool only) {
+    internal static Often? Reading(IReadOnlyList<Source> compiler, IReadOnlyList<Source> sources, Func<string, (Module Code, string Path)?> module, Shelf shelf) {
         var text = new ByteWriter();
         foreach (var s in compiler.Concat(sources).OrderBy(s => s.Path, StringComparer.Ordinal)) text.Text(s.Path).Text(s.Text);
         var (key, all) = (Digest.Of(text.ToArray()), new Often { Reads = true });
@@ -330,7 +328,7 @@ public sealed class Often {
             all.Add(Played.Decode(ref r));
             return all;
         }
-        if (only || module("Front") is not { } front) return null;
+        if (module("Front") is not { } front) return null;
         const string Read = "read";
         var modules = new Dictionary<string, (Module Code, string Path)?>(StringComparer.Ordinal);
         (Module Code, string Path)? Of(string name) => modules.TryGetValue(name, out var had) ? had : modules[name] = module(name);

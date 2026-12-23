@@ -6,6 +6,7 @@ import Checking
 import Clauses
 import Edited
 import Expressions
+import Lists
 import Opens
 import Pir
 import Records
@@ -16,20 +17,44 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-/// Works out the types of all structs of the module.
-export positional fn all(c: &Checking.Checking) {
+/// Works out the types of all structs of the module. Returns `false` if some wait for a constant that has to be worked
+/// out before: then this is asked again behind those that [waits_for] tells, with [is_last].
+export positional fn all(c: &Checking.Checking, is_last: bool) -> bool {
+  var waits = false
   for k in 0..c.structs.count {
+    let one = c.structs.get(k) else Checking.Struct()
+    if one.type != 0 { continue }
     known(&c, k)
-    if not c.is_done((c.structs.get(k) else Checking.Struct()).name, true) {
+    let is_early = not is_last and c.why == .worked_out_constants
+    if is_early {
+      waits = true
+      c.why = .none
+    }
+    if is_early or not c.is_done(one.name, true) {
       // Others were begun on the way to what stopped this one, and are asked again.
       let all = c.structs.used()
       for i in 0..length(all) { if all[i].type == 0 { all[i].is_begun = false } }
     }
   }
+  if waits { return false }
   for one in c.structs.used() {
     if one.is_exported and one.type != 0 { shown(&c, one.type, one.node) }
     let _ = c.is_done(0, false)
   }
+  return true
+}
+
+/// Whether a struct whose type is not known names the constant [at].
+export positional fn waits_for(c: &Checking.Checking, at: u32) -> bool {
+  for one in c.structs.used() {
+    if one.type != 0 { continue }
+    for node in one.node..max(one.node, c.tree.node(one.node).next) {
+      if c.kind(node) != .Name { continue }
+      let what = c.meant(node)
+      if what.means == .constant and what.at == at { return true }
+    }
+  }
+  return false
 }
 
 positional fn known(c: &Checking.Checking, at: u32) {
@@ -114,6 +139,9 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let name = c.run(c.word(node, 0))
   if c.child(node, .Lineage) != nowhere { c.stop(.members_with_earlier_names, node) }
   if c.count(node) < 2 or not c.goes_on() { return Types.Part(name = name, type = type.type) }
+  if c.row(type.type).is.form == .array {
+    return Types.Part(name = name, type = type.type, start = listed(&c, c.part(node, 1), c.row(type.type).is))
+  }
   let found = Expressions.fitted(&c, c.part(node, 1), type)
   // An interface has no place for the bytes of a text here.
   if any(for nth in 0..Records.count(found) { Records.leaf(&c, found, nth).digits != 0 }) {
@@ -223,6 +251,44 @@ export positional fn gives_view(c: &Checking.Checking, type: u32) -> bool {
 /// Whether nobody but this module can name the type [type], which it declares.
 export positional fn is_private(c: &Checking.Checking, type: u32) -> bool {
   return any(for one in c.structs.used() { one.node != 0 and one.type == type and not one.is_exported })
+}
+
+// What the array [is] begins with, which [node] says: a constant or a list with all elements, or one value for each. The
+// run has the numbers of all of them, or those of one.
+positional fn listed(c: &Checking.Checking, node: u32, is: Types.Type) -> u32 {
+  let element = c.row(is.of)
+  let of = Records.said(&c, is.of)
+  let is_plain = element.is.form == .plain or element.is.form == .choice or element.is.form == .record
+  if not is_plain or element.traits & (.in_place | .holds_view | .holds_address | .open | .floating) != .none {
+    c.stop(.arrays_that_begin_with_values, node)
+  }
+  let table = Expressions.table(&c, node)
+  if not c.goes_on() { return 0 }
+  let all = stack(Lists.List(u8))
+  if table != 0 {
+    let own = c.tables.get(wrap(table - 1)) else Checking.Table()
+    if own.of != is.of or own.count != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
+    let bytes = stack([u8; 16])
+    for one in own.values {
+      store(u128, bytes, one)
+      c.kept.push_all(&all, bytes)
+    }
+  } else if c.kind(node) == .List {
+    if c.count(node) != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
+    var at = c.first(node)
+    while at != nowhere and c.goes_on() bound nowhere {
+      let one = Records.constant(&c, Expressions.fitted(&c, at, of))
+      if one == 0 { c.stop(.worked_out_constants, at) }
+      c.kept.push_all(&all, c.text(one))
+      at = c.after(node, at)
+    }
+  } else {
+    if element.is.form == .record or element.is.marks & .set != .none { c.stop(.list, node) }
+    let one = Records.constant(&c, Expressions.fitted(&c, node, of))
+    if one == 0 { c.stop(.worked_out_constants, node) }
+    c.kept.push_all(&all, c.text(one))
+  }
+  return if c.goes_on() then c.run(all.used()) else 0
 }
 
 /// Stops the checker if others are shown [type] at [node] and it holds a struct that only this module can name.

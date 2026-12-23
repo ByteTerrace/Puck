@@ -20,9 +20,9 @@ public sealed partial class ReferencePages {
         var asked = Front.Rule(question);
         var made = new ReferencePages { NamesOnly = true };
         made.Open(programs);
-        var ticks = Often.Of(made.Played(), shelf, false);
+        var ticks = Often.Of(made.Played(), shelf);
         if (made.Load() is { Count: > 0 } wrong) return wrong;
-        var often = made.Counted(ticks, shelf, false)!;
+        var often = made.Counted(ticks, shelf);
         var (tier, core) = upper ? (X64.Tier.Upper, X64.Zen4.Core) : (X64.Tier.Low, X64.Zen2.Core);
         // The library is looked into where a path names it, and beside other files only if none was named.
         var library = paths.Count == 0 || made.loaded.All(l => l.All(x => x.Standard));
@@ -61,7 +61,7 @@ public sealed partial class ReferencePages {
             foreach (var (s, times) in f.Spots.OrderByDescending(s => s.Spot.Runs[0] ?? 0).ThenByDescending(s => s.Spot.Runs[^1] ?? 0).ThenBy(s => s.Spot.From.File, StringComparer.Ordinal).ThenBy(s => s.Spot.At).Take(most)) {
                 var source = s.From.Syntax.Tree.Source;
                 var text = source.Text[s.At..].Split('\n')[0].Trim();
-                say($"  {string.Concat(s.Runs.Select(r => $"{(r is { } n ? Few(n / Often.Unit) : "-"),12} "))} {source.Path}:{source.Position(s.At).Line} {s.From.Name}.{s.Function}{(times > 1 ? $" ({times} times)" : "")}  {(text.Length > 90 ? text[..87] + "..." : text)}");
+                say($"  {string.Concat(s.Runs.Select(r => $"{(r is { } n ? Few(n / Often.Unit) : "-"),12} "))} {source.Shown}:{source.Position(s.At).Line} {s.From.Name}.{s.Function}{(times > 1 ? $" ({times} times)" : "")}  {(text.Length > 90 ? text[..87] + "..." : text)}");
             }
             if (f.Spots.Count > most) say($"  and {N(f.Spots.Count - most)} more");
         }

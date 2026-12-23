@@ -1,0 +1,10 @@
+// edits mend it
+module Lamps
+state { lit: bool = false }
+tick { lit = true }
+world lamps {
+  rate 60
+  // says S004 suggestion "Write `Lamps()` for an instance of the module `Lamps`"
+  Lamps
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

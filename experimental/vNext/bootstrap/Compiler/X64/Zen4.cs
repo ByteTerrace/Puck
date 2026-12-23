@@ -31,6 +31,7 @@ public static class Zen4 {
         Depth = 24,
         Loads = Loads,
         Stores = Stores,
+        Data = 0,  // Not measured.
         Jumps = Jumps,
         Kept = 64,
         // Four cycles from L1, one more through a scaled index (Agner §24.16), as measured on the Steam Machine. A vector load and movq out of it

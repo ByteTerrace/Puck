@@ -433,7 +433,7 @@ export positional fn value(c: &Checking.Checking, node: u32) {
     return
   }
   let found = Expressions.fitted(&c, node, c.gives)
-  if c.goes_on() { keep_in(&c, values_of(&c, c.result), found) }
+  if c.goes_on() { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
 
 // A part of a statement. A loop that says what it does if its turns do not suffice has two: [past], which comes first
@@ -483,7 +483,8 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
         else if now.part == .past or (is_loop(&c, at) and now.part == .whole) then .turns
         else if now.part == .turns then .past
         else .whole
-    let value = Matches.value_of(&c, at)
+    let value = if now.part == .given then (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node
+        else nowhere
     let leaves = if was == .given then false
         else if now.part == .given then may_leave(&c, value)
         else if ran == .turns then may_return(&c, body(&c, at)) and is_left(&c) and has_left(&c, before)
@@ -560,7 +561,10 @@ positional fn is_choice(c: &Checking.Checking, node: u32) -> bool {
 
 // Whether the statement [node] returns something that one expression says.
 positional fn is_plain(c: &Checking.Checking, node: u32) -> bool {
-  return c.kind(node) == .Return and c.count(node) == 1 and Matches.value_of(&c, node) == nowhere
+  return c.kind(node) == .Return
+      and c.count(node) == 1
+      and Matches.value_of(&c, node) == nowhere
+      and Matches.first_inside(&c, node) == nowhere
 }
 
 // What such statements give, as if an `if` with values stood there. It is only worth something where both ways can run.
@@ -618,12 +622,6 @@ positional fn is_asked(c: &Checking.Checking, found: Checking.Found) -> bool {
 
 // No locals that ways merge.
 const none: Pir.Span = Pir.Span()
-
-/// The locals that hold the numbers of the local [at].
-export positional fn values_of(c: &Checking.Checking, at: u32) -> Pir.Span {
-  let parts = (c.locals.get(at) else Checking.Local()).parts
-  return if parts.count > 0 then parts else Pir.Span(at = at, count = 1)
-}
 
 // Walks through what stands behind the check at [nth] of those of the value of the statement [at], which is all that is
 // behind that in the block [node]. If a check fails, the block of the `else` runs, for each of them again.
@@ -709,7 +707,7 @@ positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found
 
 // Leaves the function with [answer], or without one.
 positional fn leave(c: &Checking.Checking, answer: Checking.Found) {
-  if answer.gives != .nothing { keep_in(&c, values_of(&c, c.result), answer) }
+  if answer.gives != .nothing { keep_in(&c, Locals.values_of(&c, c.result), answer) }
   flag(&c, returns)
 }
 
@@ -724,8 +722,18 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   let kind = c.kind(node)
   let value = Matches.value_of(&c, node)
   c.alone = whole_of(&c, node)
-  if value != nowhere and (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node != value {
-    if c.kind(value) == .Block { refused(&c, node, value) } else { work_out(&c, node, value) }
+  let last = (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node
+  if value != nowhere and last != value {
+    if c.kind(value) == .Block { refused(&c, node, value) } else { work_out(&c, node, value, said_by(&c, node)) }
+    return Rest(part = .given)
+  }
+  let inner = if value == nowhere and not is_end(&c, node) then Matches.first_inside(&c, node) else nowhere
+  if inner != nowhere and last != inner {
+    let type = asked_inside(&c, node, inner) else {
+      c.stop(.deep_statements, node)
+      return Rest()
+    }
+    work_out(&c, node, inner, Checking.Valued(node = inner, type = type))
     return Rest(part = .given)
   }
   if node == c.test.last {
@@ -850,7 +858,7 @@ positional fn measured(c: &Checking.Checking, node: u32) {
 /// Has the function that is checked be the copy of the call that a `workload` measures.
 export positional fn copied(c: &Checking.Checking) {
   let found = Expressions.call_measured(&c)
-  if c.goes_on() and found.gives != .nothing { keep_in(&c, values_of(&c, c.result), found) }
+  if c.goes_on() and found.gives != .nothing { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
 
 // The one expression that the statement [node] works out, or [nowhere]. Only there a call can stand whose blocks change
@@ -904,13 +912,18 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     c.stop(.name_of_its_own, node)
     return
   }
+  let inner = Expressions.ungrouped(&c, last)
+  if not changes and not is_typed and c.names.text(name) == "_" and Expressions.is_room(&c, inner) {
+    drop_room(&c, inner)
+    return
+  }
   var found = Checking.Found()
   var type = Checking.Said()
   if is_typed {
     type = Expressions.said(&c, first)
     found = fitted(&c, last, type)
   } else if c.kind(last) == .Match or c.kind(last) == .Block {
-    found = given(&c)
+    found = Matches.given(&c)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   } else {
     if not changes and Expressions.is_sum(&c, last) and defers(&c, last, name) { return }
@@ -931,11 +944,37 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   Locals.bind(&c, name, type, found, changes)
 }
 
+// `let _ = room([T; 0], &from, had)`: gives memory back, or asks for some that nobody takes. That there is none goes
+// unseen too, but what the call itself reads needs its proof as anywhere.
+positional fn drop_room(c: &Checking.Checking, node: u32) {
+  let from = c.checks.count
+  let outer = c.drops
+  c.drops = node
+  let _ = Expressions.expression(&c, node, Checking.Want(several = true))
+  c.drops = outer
+  hand_over(&c)
+  if not c.goes_on() { return }
+  let kept = Elses.back(&c, from)
+  var at = c.checks.count
+  while at > from bound nowhere {
+    at -= 1
+    let one = c.checks.get(at) else { break }
+    c.draft.end(one.region, Pir.Step(op = .yield), [])
+    c.draft.region = one.was
+    let _ = c.draft.branch(one.ask, one.region, nowhere, [], .learnt)
+  }
+  c.checks.count = min(c.checks.count, from)
+  // The source may have written before what fails.
+  c.learned.either_memory(&c.draft, kept, Learned.Kept())
+}
+
 // `let (x, y) = spot`: a name for each member.
 positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   let names = c.first(node)
+  let is_match = c.kind(c.part(node, 1)) == .Match
   let is_given = c.kind(c.part(node, 2)) == .Block
-  let found = if is_given then given(&c) else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
+  let found = if is_given or is_match then Matches.given(&c)
+      else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
   if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
     c.stop(.values_of_several_parts, node)
   }
@@ -1008,7 +1047,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 {
     let own = c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)
-    let is_located = c.kind(last) == .Block and own.node == last
+    let is_located = own.node == last and own.there.gives != .nothing
     let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
@@ -1397,22 +1436,52 @@ positional fn nested_take(
   c.merged.count = min(c.merged.count, merged.at)
 }
 
-// Works out the `match` [node], which is the value of [of]. Its arms put their last values into a local.
-positional fn work_out(c: &Checking.Checking, of: u32, node: u32) {
+// What the statement [of] says of the value that a `match` gives it: its type, and where it goes to in memory.
+positional fn said_by(c: &Checking.Checking, of: u32) -> Checking.Valued {
   let first = c.first(of)
-  let kind = c.kind(of)
-  if Matches.valued(&c, node) == nowhere { c.stop(.value_of_some_arm, node) }
-  var own = Checking.Valued(node = node, is_said = true)
-  if kind == .Return {
+  var own = Checking.Valued(node = 0)
+  if c.kind(of) == .Return {
     own.type = c.gives
-  } else if kind == .Assign {
+  } else if c.kind(of) == .Assign {
     own.type = Records.place(&c, c.target(of)).type
+    if own.type.type == 0 {
+      // The place is worked out before the arms run.
+      own.there = Expressions.located(&c, c.target(of))
+      own.type = Records.said(&c, own.there.type)
+      if Copies.takes(&c, own.there) { c.stop(.values_in_memory, of) }
+    }
   } else if Expressions.is_type(c.kind(first)) and c.count(of) > 1 {
     own.type = Expressions.said(&c, first)
-  } else {
-    own.type = type_of(&c, node)
-    own.is_said = false
   }
+  return own
+}
+
+// The type that the statement [of] asks of the `match` [node] in the middle of it, if it says one. The statement is
+// tried out up to there, and nothing is kept of its code.
+positional fn asked_inside(
+  c: &Checking.Checking,
+  of: u32,
+  node: u32,
+) -> Checking.Said depth Checking.most_nested bound Views.most {
+  if may_leave(&c, node) { c.stop(.match_that_is_all_of_its_statement, node) }
+  let end = c.tree.node(node).next
+  if any(for k in 0..c.locals.count { writes(&c, k, node, end, nowhere) }) { c.stop(.match_in_an_expression, node) }
+  if not c.goes_on() { return Checking.Said() }
+  let trial = try_out(&c)
+  c.kept.push(&c.valued, Checking.Valued(node = node))
+  let _ = statement(&c, of)
+  if c.why == .match_in_an_expression and c.where == node { c.why = .none }
+  return given_up(&c, trial).type
+}
+
+// Works out the `match` [node], which stands in [of]. Its arms put their last values into a local. What [of] says of it
+// is [said].
+positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking.Valued) {
+  if Matches.valued(&c, node) == nowhere { c.stop(.value_of_some_arm, node) }
+  var own = said
+  own.node = node
+  own.is_said = own.type.type != 0
+  if not own.is_said { own.type = type_of(&c, node) }
   if own.type.type == 0 { c.stop(.type_for_the_value_of_a_match, node) }
   if Optionals.is_one(&c, own.type.type) { c.stop(.optional_values, node) }
   if not c.goes_on() { return }
@@ -1437,28 +1506,67 @@ positional fn label_of(c: &Checking.Checking, node: u32) -> u32 {
   return Records.number_name(&c, c.name("match"), sat(at - c.start(own.node)))
 }
 
+// What a trial puts back, of which no code is kept.
+struct Trial {
+  way: Way
+  own: Checking.Function
+  from: u32
+  calls: u32
+  loops: u32
+  loose: u32
+  args: u32
+  given: u32
+  checks: u32
+  handed: u32
+  blocks: u32
+  fillers: u32
+  distances: u32
+}
+
+positional fn try_out(c: &Checking.Checking) -> Trial {
+  return Trial(
+    own = c.functions.get(c.function) else Checking.Function(outside = ""),
+    calls = c.calls.count,
+    loops = c.loops,
+    loose = c.loose.count,
+    args = c.args.count,
+    given = c.given.count,
+    checks = c.checks.count,
+    handed = c.gives_over.count,
+    blocks = c.blocks.count,
+    fillers = c.module.fillers.count,
+    distances = c.module.distances.count,
+    from = c.draft.here(),
+    way = begin(&c),
+  )
+}
+
+// Ends the trial, and returns what it knew of its `match`.
+positional fn given_up(c: &Checking.Checking, trial: Trial) -> Checking.Valued {
+  let _ = finish(&c, trial.way, none)
+  c.draft.cut(trial.from)
+  let _ = c.functions.set(index = c.function, item = trial.own)
+  c.calls.count = min(c.calls.count, trial.calls)
+  c.loops = trial.loops
+  c.loose.count = min(c.loose.count, trial.loose)
+  c.args.count = min(c.args.count, trial.args)
+  c.given.count = min(c.given.count, trial.given)
+  c.checks.count = min(c.checks.count, trial.checks)
+  c.gives_over.count = min(c.gives_over.count, trial.handed)
+  c.blocks.count = min(c.blocks.count, trial.blocks)
+  c.module.fillers.count = min(c.module.fillers.count, trial.fillers)
+  c.module.distances.count = min(c.module.distances.count, trial.distances)
+  return c.valued.pop() else Checking.Valued(node = 0)
+}
+
 // The type of the first value that an arm of [node] ends with. Nothing is kept of the code.
 positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
-  let own = c.functions.get(c.function) else { return Checking.Said() }
   let part = Matches.valued(&c, node)
   if part == nowhere { return Checking.Said() }
-  let calls = c.calls.count
-  let loops = c.loops
-  let from = c.draft.here()
-  let handed = c.gives_over.count
-  let blocks = c.blocks.count
+  let trial = try_out(&c)
   c.kept.push(&c.valued, Checking.Valued(node = node))
-  let way = begin(&c)
   arm(&c, node, part, Expressions.expression(&c, c.first(node), Checking.Want(several = true)))
-  let _ = finish(&c, way, none)
-  let type = (c.valued.pop() else Checking.Valued(node = node)).type
-  c.draft.cut(from)
-  c.gives_over.count = min(c.gives_over.count, handed)
-  c.blocks.count = min(c.blocks.count, blocks)
-  let _ = c.functions.set(index = c.function, item = own)
-  c.calls.count = min(c.calls.count, calls)
-  c.loops = loops
-  return type
+  return given_up(&c, trial).type
 }
 
 // The last value [node] of an arm of the innermost `match` that is a value.
@@ -1476,13 +1584,13 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
     own.is_said = true
     if Payloads.is_optional(&c, found.type) { c.stop(.value_that_is_not_none, value) }
   }
-  if own.into != nowhere { keep_in(&c, values_of(&c, own.into), found) }
+  if own.into != nowhere { keep_in(&c, Locals.values_of(&c, own.into), found) }
 }
 
 // What [node] gives in a place of the type [to]. A `match` was worked out by now.
 positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   if c.kind(node) != .Match and c.kind(node) != .Block { return Expressions.fitted(&c, node, to) }
-  let found = given(&c)
+  let found = Matches.given(&c)
   if to.kind != .none { return Numbers.placed(&c, found, to, node) }
   let is_right = if Records.is_view(&c, to.type) then Borrows.is_shown_as(&c, found.type, to.type)
       else found.gives == .parts and Records.stands_for(&c, found.type, to.type)
@@ -1490,22 +1598,6 @@ positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   var own = found
   own.type = to.type
   return own
-}
-
-// The value of the `match` that was worked out last.
-positional fn given(c: &Checking.Checking) -> Checking.Found {
-  let own = c.valued.get(wrap(c.valued.count - 1)) else { return Checking.Found() }
-  if own.into == nowhere { return own.found }
-  let from = c.args.count
-  let all = values_of(&c, own.into)
-  for nth in 0..all.count { c.kept.push(&c.args, (c.locals.get(wrap(all.at + nth)) else Checking.Local()).value) }
-  let values = Checking.args_of(&c, from, c.args.count)
-  c.args.count = min(c.args.count, from)
-  var type = own.type
-  type.type = if type.kind == .none then type.type else c.plain(type.kind)
-  var found = Records.given(&c, type, values, c.draft.here())
-  found.fresh = false
-  return found
 }
 
 // ---- Blocks that are handed over
@@ -1609,7 +1701,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   nested_block(&c, body) else { c.stop(.deep_statements, body) }
   let answers = Records.leaves(&c, gives.type).count
   if answers > 0 and not c.dead { c.stop(.value_at_each_end_of_a_block, body) }
-  let results = values_of(&c, c.result)
+  let results = Locals.values_of(&c, c.result)
   for k in 0..answers {
     c.kept.push(&c.args, (c.locals.get(wrap(results.at + k)) else Checking.Local()).value)
   }

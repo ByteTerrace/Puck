@@ -1,0 +1,8 @@
+// Another thread can write `at` between the two times that it is read, so the part may begin behind its end.
+raw module Desk
+struct Row { at: u32 in 0..8 count: u32 in 0..8 }
+fn first(names: [u8; 64], row: &Row) -> u8 {
+  // says R012 placeholder
+  let part = names[row.at..row.at + row.count]
+  return part[0] else 0
+}

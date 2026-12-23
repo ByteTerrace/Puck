@@ -34,9 +34,18 @@ public sealed class Source : IEquatable<Source> {
     }
 
     public string Path { get; }
+    /// <summary>The file on disk from which the text was read, or null.</summary>
+    public string? File { get; init; }
+    /// <summary>The path for a person or an editor to open from the working directory. <see cref="Path"/> starts at the folder that all files of the program share.</summary>
+    public string Shown => File is null ? Path : ToOpen(File);
+    /// <summary>The path from the working directory to a file, or the whole path if that is shorter.</summary>
+    internal static string ToOpen(string file) {
+        var (here, whole) = (System.IO.Path.GetRelativePath(Environment.CurrentDirectory, file), System.IO.Path.GetFullPath(file));
+        return (here.Length <= whole.Length ? here : whole).Replace('\\', '/');
+    }
     /// <summary>Gets whether this file is a standard-library module under <c>src/std</c>.</summary>
     public bool Standard { get; init; }
-    internal Source WithText(string text) => text == Text ? this : new Source(Path, text) { Standard = Standard };
+    internal Source WithText(string text) => text == Text ? this : new Source(Path, text) { Standard = Standard, File = File };
     public string Text { get; }
     public string Slice(Span s) => Text[s.Start..s.End];
 
@@ -114,7 +123,7 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
     /// <summary>Formats terminal output starting with <c>path:line:column: error CODE: problem</c> or its <c>info</c> equivalent.</summary>
     public override string ToString() {
         var (line, column) = Source.Position(Span.Start);
-        var text = new System.Text.StringBuilder($"{Source.Path}:{line}:{column}: {(Remark ? "info" : "error")} {Code}: {Problem}");
+        var text = new System.Text.StringBuilder($"{Source.Shown}:{line}:{column}: {(Remark ? "info" : "error")} {Code}: {Problem}");
         Excerpt.Show(text, Source, Span);
         foreach (var (span, label) in Message.Places) {
             var (l, c) = Source.Position(span.Start);
@@ -128,7 +137,7 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
             text.Append($"\n  note: {note}");
         }
         if (Also.Count > 0) {
-            text.Append("\n  note: Also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
+            text.Append("\n  note: Also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Shown}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
         }
         if (Message.Help is { } help) {
             text.Append($"\n  help: {help}");
@@ -196,6 +205,13 @@ public sealed class Diagnostics {
     internal void Remark(string code, Source source, Span span, Message message, params Edit[] fix) =>
         AddRange([new Diagnostic(code, source, span, message, fix) { Remark = true }]);
 
+    /// <summary>All but the ones with <paramref name="code"/>.</summary>
+    internal Diagnostics Without(string code) {
+        var others = new Diagnostics();
+        others.AddRange([.. all.Where(d => d.Code != code)]);
+        return others;
+    }
+
     /// <summary>Rewrites the messages reported since <paramref name="from"/>.</summary>
     internal void Amend(int from, Func<Message, Message> with) {
         for (var i = from; i < all.Count; i++) {
@@ -254,7 +270,8 @@ public static class Nearest {
 
     public static string? To(string name, IEnumerable<string> candidates) => Habits.TryGetValue(name, out var ours) && candidates.Contains(ours) ? ours
         : candidates.Select(c => (Name: c, Distance: Distance(name, c)))
-            .Where(c => c.Distance <= Math.Max(1, Math.Max(name.Length, c.Name.Length) / 3))
+            // `b` is one edit from `a` and shares nothing with it.
+            .Where(c => c.Distance <= Math.Max(1, Math.Max(name.Length, c.Name.Length) / 3) && c.Distance < Math.Max(name.Length, c.Name.Length))
             .OrderBy(c => c.Distance).ThenByDescending(c => c.Name.Zip(name).TakeWhile(p => p.First == p.Second).Count()).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
 
     static int Distance(string a, string b) {

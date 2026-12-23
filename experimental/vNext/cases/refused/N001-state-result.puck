@@ -1,4 +1,4 @@
 module Desk
 state { asked: u32 = 0 }
-// says N001 placeholder
+// says N001 suggestion
 fn read(own: &State) -> State { return own }

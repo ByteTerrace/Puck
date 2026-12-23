@@ -58,17 +58,16 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   a = named(&c, one)
   b = named(&c, two)
   let is_sized = one.seen.is_sized or two.seen.is_sized
-  let is_known = a.seen.length.gives == .number and b.seen.length.gives == .number
-  if is_sized and is_known and a.seen.length.range != b.seen.length.range {
+  let is_known = one.seen.length.gives == .number and two.seen.length.gives == .number
+  if is_sized and is_known and one.seen.length.range != two.seen.length.range {
     c.stop(.view_of_as_many_elements, node)
     return Checking.Found()
   }
   let takes_work = takes_steps(one) or takes_steps(two)
-  // Two numbers that are the same need no question.
-  if is_sized and is_known {
-    var bytes = Operators.held(&c, shows(&c, &a, &b, node))
-    if takes_work { bytes.ease = .asked }
-    return bytes
+  if a.seen.length.gives == .number and b.seen.length.gives == .number {
+    var found = Operators.held(&c, shows(&c, &a, &b, node))
+    if takes_work { found.ease = .asked }
+    return found
   }
   let what = Operators.Made(op = .equal, range = Bounds.full(.bool), early = true)
   let counts = Operators.work(&c, what, a.seen.length, b.seen.length)
@@ -99,6 +98,11 @@ positional fn named(c: &Checking.Checking, side: Side) -> Side {
   var own = side
   own.seen.at = kept(&c, side.seen.at, side.is_part and not side.seen.is_kept)
   own.seen.length = kept(&c, side.seen.length, false)
+  // A length that was asked for before is a number here, and is not asked for again.
+  let range = c.proved(own.seen.length)
+  if own.seen.length.gives == .value and range.is_one() {
+    own.seen.length = c.number(.u64, range.low, c.draft.here())
+  }
   return own
 }
 

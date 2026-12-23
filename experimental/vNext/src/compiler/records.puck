@@ -605,6 +605,7 @@ positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.m
     for one in c.members(type) { start(&c, one.type, one.start) }
     return
   }
+  if run != 0 and c.row(type).is.form == .array { c.stop(.arrays_that_begin_with_values, 0) }
   let all = leaves(&c, type)
   let bytes = c.text(run)
   var at: u32 = 0

@@ -387,6 +387,15 @@ positional fn direction(of: &Known, count: u32 in 0..=most_lanes, to: &[u128]) -
   return true
 }
 
+// The way that 3 and -4 point is 0.6 and -0.8, whatever the size of a step of theirs.
+example {
+  let steps = stack([3u128, greatest(u128) - 3])
+  let way = stack(Known(type = Pir.vector(kind = .fixed64, lanes = 2), lanes = steps))
+  let out = stack([u128; 2])
+  way.direction(2, &out)
+  number(.unit64, out[0]) == 2767011611056432742 and number(.unit64, out[1]) == -3689348814741910323
+}
+
 // Rounded to the nearest and to the even one of two, held to the ends of a type, and no answer to a false claim.
 example {
   let bytes = Sides(kind = .u8, first = .u8, second = .u8)
