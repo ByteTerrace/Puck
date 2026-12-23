@@ -16,8 +16,9 @@ import Merged
 import Notes
 import Pages
 import Pir
-import Routines
 import Revisions
+import Rooms
+import Routines
 import Rules
 import Selection
 import Sorts
@@ -102,7 +103,7 @@ export struct Linker {
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
 export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
   l.target = target
-  return l.room.arena.open(by = &by, most = 1 << 36)
+  return Rooms.open(room = &l.room, by = &by, most = 1 << 36)
       and l.bench.open(by = &by)
       and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.arena.source) == none
 }

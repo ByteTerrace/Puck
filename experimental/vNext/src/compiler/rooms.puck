@@ -1,0 +1,24 @@
+/// Opens rooms for modules that go from one room to another. A list that lies in the memory of another room moves to
+/// the one that makes it grow. An arena refuses that by itself.
+raw module Rooms
+import Arenas
+import Bytes
+import Edited
+import Pages
+
+/// Opens [room] for up to [most] bytes. Returns `false` if the system gives no memory. The room must stay where it is.
+export fn open(room: &Edited.Room, by: &Pages.System, most: u64) -> bool {
+  if not room.arena.open(by = &by, most = most) { return false }
+  room.arena.source.resize = address(resize)
+  return true
+}
+
+// [Arenas.resize] for any block.
+fn resize(of: &Arenas.Arena, at: ptr, had: u64, bytes: u64) -> ptr {
+  let start = wrap(u64(at) - u64(of.base))
+  if had == 0 or start < of.used { return Arenas.resize(of = &of, at = at, had = had, bytes = bytes) }
+  if bytes <= had { return at }
+  let to = of.take(bytes = bytes)
+  if to != null { Bytes.copy(to = to, from = at, count = had) }
+  return to
+}

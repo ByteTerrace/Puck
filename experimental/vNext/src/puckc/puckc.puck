@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Arenas, Bytes, Cpu, Derivation, Elf, Faults, Files, Floats, Gates, Linking, Memory, Messages, Os, Pages, Pe, Programs, Sessions, Shell, Types, Workspace
+raw module Puckc takes Arenas, Bytes, Cpu, Derivation, Elf, Faults, Files, Floats, Gates, Linking, Memory, Messages, Os, Pages, Pe, Programs, Rooms, Sessions, Shell, Types, Workspace
 import Linking
 import Shell
 

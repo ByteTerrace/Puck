@@ -65,7 +65,8 @@ positional fn hand_on(
     let b = to[k] else { break }
     moves[k] = Moves.Move(to = spot(b, false), from = spot(a, true))
   }
-  Moves.make_all(&e.w.notes, &moves, Moves.Spare(free = 0, parked = false, disp = 0), true)
+  // Neither convention passes anything in rax and xmm15 that is needed here, and no thunk has a value in them.
+  Moves.make_all(&e.w.notes, &moves, Moves.Spare(free = 1 | (1 << 31), parked = false, disp = 0), true)
 }
 
 // Fills the 8 bytes of a register from the bytes of [kind] in it.

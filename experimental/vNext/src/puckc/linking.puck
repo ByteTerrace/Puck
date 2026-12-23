@@ -2,7 +2,6 @@
 raw module Linking
 import Lists
 import Messages
-import Pir
 import Shell
 import Programs
 import Resources
@@ -68,19 +67,15 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   var main: u32 = 0xFFFFFFFF
   for k in 0..s.parts.count {
     let one = s.parts.get(k) else { break }
-    if one.sort != .module or one.state != .checked { continue }
-    let made = &Sessions.checked_at(one.made)[0].checking.module
-    let entry = Pir.find(of = &made, name = "entry") else { continue }
-    if any(for f in made.functions.used() { f.name == entry }) {
-      if main != 0xFFFFFFFF {
-        return Workspace.refuse(
-          first = "more than one module has an `entry`: name the paths of one program",
-          second = "",
-          third = "",
-        )
-      }
-      main = k
+    if not one.has_entry { continue }
+    if main != 0xFFFFFFFF {
+      return Workspace.refuse(
+        first = "more than one module has an `entry`: name the paths of one program",
+        second = "",
+        third = "",
+      )
     }
+    main = k
   }
   if is_wrong { return 1 }
   let first = s.parts.get(main) else {
@@ -88,6 +83,18 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   }
   let reached = stack(Lists.List(u32))
   s.reached(first = main, to = &reached)
+  for k in reached.used() {
+    let one = s.parts.get(k) else { break }
+    if k == main or not one.is_raw or s.allows(main, one.name) { continue }
+    Shell.say("puckc: W013: Program `")
+    Shell.say(first.name)
+    Shell.say("` does not allow raw module `")
+    Shell.say(one.name)
+    Shell.say("`; add `")
+    Shell.say(one.name)
+    Shell.say("` to `takes` or remove the dependency\n")
+    return 1
+  }
   let w = stack(Programs.Work)
   let windows = platform == "windows"
   if not w.open(system = if windows then .windows else .linux, by = &m.system) {

@@ -21,6 +21,7 @@ import Merged
 import Pages
 import Pir
 import PirText
+import Rooms
 import Said
 import Sorts
 import Supplied
@@ -56,6 +57,7 @@ export struct Part {
   sort: Sort = .module
   state: State = .waiting
   is_raw: bool = false
+  has_entry: bool = false
   source: u32 = 0  /// In [Session.sources].
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
@@ -98,9 +100,9 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
   s.by = by
   s.types = u64(Types.open(by = &s.by))
   return s.types != 0
-      and s.room.arena.open(by = &s.by, most = 1 << 36)
-      and s.code.room.arena.open(by = &s.by, most = 1 << 36)
-      and s.merge.room.arena.open(by = &s.by, most = 1 << 36)
+      and Rooms.open(room = &s.room, by = &s.by, most = 1 << 36)
+      and Rooms.open(room = &s.code.room, by = &s.by, most = 1 << 36)
+      and Rooms.open(room = &s.merge.room, by = &s.by, most = 1 << 36)
 }
 
 positional fn close_at(at: u64) {
@@ -336,6 +338,7 @@ positional fn list_parts(s: &Session) {
       var made = Part(name = name, sort = sort, state = .waiting, source = source, node = node, file = from.file)
       if is_module {
         made.is_raw = child(&tree, node, .Raw) != nowhere
+        made.has_entry = child(&tree, node, .Entry) != nowhere
         if named(&tree, node, 2) == "implements" { made.implements = named(&tree, node, 3) }
       }
       s.room.push(&s.parts, made)
@@ -487,7 +490,8 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   let g = &s.merge
   Merged.clear(&g)
   let c = &s.code
-  Edited.forget(&c, &s.made, true)
+  c.room.arena.reset(0)
+  Edited.forget(&c, &s.made, false)
   Merged.begin(&g, "lent")
   let all = stack(Lists.List(u32))
   let roots = stack(Lists.List(u32))
@@ -555,6 +559,17 @@ positional fn put_lent(s: &Session, to: &Lists.List(u32), at: u32) {
   s.room.push(&to, at)
 }
 
+/// Whether the program of the module at [program] of [Session.parts] allows the module [name], which is raw.
+export positional fn allows(s: &Session, program: u32, name: [u8]) -> bool {
+  let one = s.parts.get(program) else { return false }
+  let tree = &file_at(one.file)[0].tree
+  let clause = child(&tree, one.node, .Takes)
+  if clause == nowhere { return false }
+  let row = tree.node(clause)
+  for k in row.first..max(row.first, row.end) { if tree.tokens.text(k) == name { return true } }
+  return false
+}
+
 /// Whether other modules may take the code of the module at [at] of [Session.parts] into their own.
 export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhere {
   let one = s.parts.get(at) else { return false }
@@ -577,7 +592,7 @@ positional fn clean(s: &Session, m: &Pir.Module, room: &Edited.Room) {
     let f = m.functions.items[k] else { break }
     if not Pir.show(of = &m, function = f, to = &body) { return }
     c.room.arena.reset(0)
-    Edited.forget(&c, &s.made, true)
+    Edited.forget(&c, &s.made, false)
     Edited.read(&c, &body)
     Unused.remove(&c)
     if not c.changed { continue }
@@ -593,8 +608,6 @@ positional fn clean(s: &Session, m: &Pir.Module, room: &Edited.Room) {
     made.operands = rows.operands
     made.numbers = rows.numbers
     made.names = rows.names
-    made.distances = rows.distances
-    made.fillers = rows.fillers
   }
 }
 

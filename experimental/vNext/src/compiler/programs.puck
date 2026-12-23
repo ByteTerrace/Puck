@@ -23,6 +23,7 @@ import Pages
 import Pe
 import Pir
 import Resources
+import Rooms
 import Selection
 import Supplied
 import Texts
@@ -47,8 +48,8 @@ export struct Work {
 export fn open(w: &Work, system: System, by: &Pages.System) -> bool {
   w.system = system
   let platform = if system == .windows then Pir.Convention.win64 else Pir.Convention.sysv
-  return w.merge.room.arena.open(by = &by, most = 1 << 36)
-      and w.code.room.arena.open(by = &by, most = 1 << 36)
+  return Rooms.open(room = &w.merge.room, by = &by, most = 1 << 36)
+      and Rooms.open(room = &w.code.room, by = &by, most = 1 << 36)
       and w.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
 }
 
