@@ -141,7 +141,8 @@ example {
   mix(a = (-2, 1), b = (2, 5), t = 0.25) == (-1, 2)
 }
 
-// The greatest speed along each axis that [rebound] takes. It keeps the whole formula within 192 bits.
+// The greatest speed along each axis that [rebound] takes. It keeps the whole formula within 192 bits: a
+// round number, with which it needs about 181.
 const fastest = 1000000
 
 /// Returns the velocity of a body after it hits a surface. [v] is its velocity before, [surface] that of the surface,

@@ -13,7 +13,7 @@ import Primes
 const multiplier: u32 = 1664525
 
 // The fractional part of the square root of 5, rounded down to steps of 2^-32.
-const root5: u64 = Primes.root_fraction(rank = 2, cube = false) >> 32
+const root5: u64 = Primes.root_fraction(rank = 2, cube = false) >> bits(u32)
 
 const increment: u32 = {
   let prime = Primes.previous_prime(n = root5) else 0
@@ -23,6 +23,9 @@ const increment: u32 = {
 // The value in the generator `ranqd1` of "Numerical Recipes", from which the paper takes both numbers.
 example { increment == 1013904223 }
 
+// The mix lays the high half of a lane on the low one.
+const half = bits(u32) / 2
+
 fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
   var x = wrap(a * multiplier + increment)
   var y = wrap(b * multiplier + increment)
@@ -30,14 +33,14 @@ fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
   wrap(x += y * z)
   wrap(y += z * x)
   wrap(z += x * y)
-  x = x ^ (x >> 16)
-  y = y ^ (y >> 16)
-  z = z ^ (z >> 16)
+  x = x ^ (x >> half)
+  y = y ^ (y >> half)
+  z = z ^ (z >> half)
   return wrap(x + y * z)
 }
 
 // Mixed into the seed so that equal coordinates on different axes hash differently.
-const y_salt: u32 = (root5 + (1 << 32)) / 2      // 2^32 divided by the golden ratio
+const y_salt: u32 = (root5 + (1 << bits(u32))) / 2      // 2^32 divided by the golden ratio
 const z_salt: u32 = 0x85EBCA77                   // the second prime of xxHash32
 
 /// Returns a deterministic `u32` hash for each 3D lattice point ([x], [y], [z]) and [seed], in up to four lanes at

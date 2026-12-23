@@ -10,16 +10,25 @@
 ///     tick { die = Chance.below(draw = next_random(luck), n = 6) + 1 }
 module Chance
 
-// Philox4x32-10 from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw, SC11).
+// Philox4x32 with ten rounds, from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw,
+// SC11).
+
+const rounds = 10
 
 // The authors chose the multipliers so that changing one input bit changes each output bit about half the time. No
 // formula gives them.
 const multiplier_x: u64 = 0xD2511F53
 const multiplier_z: u64 = 0xCD9E8D57
 
+// How many bits of a `fixed64` lie after the point.
+const fraction_bits: u32 = tzcnt(u64(raw(fixed64(1))))
+
+// The most elements that a test shuffles.
+const tried: u64 = 32
+
 // Each round adds these to the lanes of the key: the fractional parts of the golden ratio and of the square root of 3,
 // rounded down to steps of 2^-32.
-const one: u128 = 1 << 32
+const one: u128 = 1 << bits(u32)
 const golden_ratio: u32 = (isqrt(5 * one * one) - one) / 2
 const root_of_three: u32 = isqrt(3 * one * one) - one
 
@@ -34,10 +43,10 @@ example {
 export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
   var c = counter
   var k = key
-  for _ in 0..10 {
+  for _ in 0..rounds {
     let p0 = c.x * multiplier_x
     let p1 = c.z * multiplier_z
-    c = (u32(p1 >> 32) ^ c.y ^ k.x, wrap(p1), u32(p0 >> 32) ^ c.w ^ k.y, wrap(p0))
+    c = (u32(p1 >> bits(u32)) ^ c.y ^ k.x, wrap(p1), u32(p0 >> bits(u32)) ^ c.w ^ k.y, wrap(p0))
     k = (wrap(k.x + golden_ratio), wrap(k.y + root_of_three))
   }
   return c
@@ -106,7 +115,9 @@ property(draw: u32x2, low: i32, high: i32) {
 
 /// Returns `true` with exactly the chance [probability] for a uniform [draw]: never at 0 or less, and always at 1 or
 /// more. The high 16 bits of the draw are the fraction of a `fixed64`, each equally likely.
-export fn bernoulli(draw: u32, probability: fixed64) -> bool { return from_raw(i64(draw >> 16)) < probability }
+export fn bernoulli(draw: u32, probability: fixed64) -> bool {
+  return from_raw(i64(draw >> (bits(u32) - fraction_bits))) < probability
+}
 
 example {
   bernoulli(draw = 0x7FFFFFFF, probability = 0.5)
@@ -132,8 +143,8 @@ export fn shuffle(items: &[T], seed: u32x2) where T in any {
 
 // Every element is still there, as often as before.
 property(of: [T], seed: u32x2) {
-  let mixed = stack([T; 32])
-  let n = min(length(of), 32)
+  let mixed = stack([T; tried])
+  let n = min(length(of), tried)
   for i in 0..n { mixed[i] = of[i] }
   shuffle(items = mixed[0..n], seed = seed)
   for item in of[0..n] { count(for it in mixed[0..n] where it == item) == count(for it in of[0..n] where it == item) }
@@ -143,12 +154,13 @@ property(of: [T], seed: u32x2) {
 // times the usual deviation.
 property(seed: u32) {
   let orders = stack([u32; 6])
-  for draw in 0..1200 {
+  let usual: u32 = 200
+  for draw in 0..6 * usual {
     let mixed = stack([u32; 3])
     for i in 0..3 { mixed[i] = i }
     shuffle(items = mixed[0..3], seed = (seed, draw))
     let order = min(mixed[0], 2) * 2 + (if mixed[1] < mixed[2] then 0 else 1)
     orders[order] = wrap(orders[order] + 1)
   }
-  all(for times in orders { times > 100 and times < 300 })
+  all(for times in orders { times > usual / 2 and times < usual + usual / 2 })
 }

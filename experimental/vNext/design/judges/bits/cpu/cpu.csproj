@@ -1,2 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><AllowUnsafeBlocks>true</AllowUnsafeBlocks><TreatWarningsAsErrors>false</TreatWarningsAsErrors></PropertyGroup><ItemGroup>
-<Compile Include="../Bdd.cs;../Whole.cs;../Machine.cs;../Symbolic.cs;../Cpu.cs;../Check.cs"/></ItemGroup></Project>

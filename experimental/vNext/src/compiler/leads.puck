@@ -24,6 +24,7 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   if what.means == .constant { return (c.constants.get(what.at) else Checking.Constant()).type.type }
   let lying = c.lying(what)
   if lying != 0 { return lying }
+  if what.means == .input and c.plays { return (c.inputs.get(what.at) else Checking.Input()).shows }
   if what.means != .nothing { return 0 }
   if kind == .Select {
     let run = c.run(Records.selected(&c, node))

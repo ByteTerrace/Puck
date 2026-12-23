@@ -5,6 +5,15 @@ import Reader
 import Sha256
 import Views
 
+/// How many worlds a node can hold, a choice.
+export const worlds_most: u32 = 4096
+
+// What stands before the bytes of a record or of a hash, so that no two kinds have the same.
+const world_tag: [u8; 14] = "puck.world.v2\0"
+const checkpoint_tag: [u8; 20] = "puck.checkpoint.v5\0\0"
+const recording_tag: [u8; 18] = "puck.recording.v2\0"
+const snapshot_tag: [u8; 13] = "puck.save.v1\0"
+
 /// Permanent 144-byte identity. WorldId hashes `"puck.world.v2\0"` followed by these bytes.
 export struct Identity {
   federation: [u8; 32]  /// SHA-256 content digest of the federation root key
@@ -40,20 +49,27 @@ export struct Save {
   name: [u8; 32]       /// digest of the checkpoint, which the launcher writes, or zeros while it is not in the store
   state: u64           /// address of the state, [bytes] bytes
   bytes: u64
-  place: u32 in 0..4096  /// a number that the world keeps as long as it is in memory, and no other world has meanwhile
+  /// a number that the world keeps as long as it is in memory, and no other world has meanwhile
+  place: u32 in 0..worlds_most
   loose: bool          /// a replay: only the store keeps its checkpoint, and no entry names it
   asleep: bool         /// nobody asks this world, so a launch leaves it in the index until somebody does
   answer: Kept
 }
 
-/// Writes the 53 bytes to [to] with which the snapshot of a checkpoint begins. They tell it from that of any other
-/// world or tick with the same state, so that each can be deleted alone.
-export fn write_snapshot_head(to: &[u8; 53], of: &Checkpoint) {
+// Behind its tag, the head of a snapshot has the WorldId and then the tick.
+const snapshot_id_at: u64 = length(snapshot_tag)
+const snapshot_tick_at: u64 = snapshot_id_at + Sha256.digest_bytes
+/// Bytes of the head of a snapshot ([write_snapshot_head]).
+export const snapshot_head_bytes: u64 = snapshot_tick_at + size(u64)
+
+/// Writes the bytes to [to] with which the snapshot of a checkpoint begins. They tell it from that of any other world
+/// or tick with the same state, so that each can be deleted alone.
+export fn write_snapshot_head(to: &[u8; snapshot_head_bytes], of: &Checkpoint) {
   let id = stack([u8; 32])
   of.identity.world_id(id)
-  Views.copy(to = &to[0..13], from = "puck.save.v1\0")
-  Views.copy(to = &to[13..45], from = id)
-  store(u64, to[45..], of.tick)
+  Views.copy(to = &to[0..snapshot_id_at], from = snapshot_tag)
+  Views.copy(to = &to[snapshot_id_at..snapshot_tick_at], from = id)
+  store(u64, to[snapshot_tick_at..], of.tick)
 }
 
 /// Bit of the flags of a tick record (`spec/input.md` §2): the world took another plan before this tick.
@@ -90,7 +106,7 @@ export struct RecordingHeader { tag: [u8; 18] identity: Identity }
 /// Computes the 32-byte SHA-256 WorldId of [of] into [out].
 export fn world_id(of: &Identity, out: &[u8; 32]) {
   let h = stack(Sha256.Hasher)
-  h.update("puck.world.v2\0")
+  h.update(world_tag)
   h.update(of.federation)
   h.update(of.maker)
   h.update(of.family)
@@ -112,7 +128,7 @@ export fn is_started(of: &Identity) -> bool { return not Views.is_zero(of = of.m
 /// world [maker] asked the function [source] ("world.export"). The same question starts the same world again.
 export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &[u8; 16]) {
   let words = stack([u8; 16])
-  store(u32, words, u32(min(length(source), 65535)))
+  store(u32, words, u32(min(length(source), greatest(u16))))
   store(u32, words[4..], place)
   store(u64, words[8..], number)
   let whole = stack([u8; Sha256.digest_bytes])
@@ -137,7 +153,7 @@ export fn keyed(key: [u8], out: &[u8; 16]) {
 
 /// Returns [of.family] before its first zero byte (all 64 bytes if unpadded).
 export fn family(of: &Identity) -> [u8] {
-  for i in 0..64 {
+  for i in 0..length(of.family) {
     if of.family[i] == 0 { return of.family[0..i] }
   }
   return of.family
@@ -151,38 +167,41 @@ export fn is_less(a: &Identity, b: &Identity) -> bool {
 
 /// Sets the v5 checkpoint tag and copies [of] to [to.identity]. The caller fills the other fields.
 export fn init_checkpoint(to: &Checkpoint, of: &Identity) {
-  to.tag = "puck.checkpoint.v5\0\0"
+  to.tag = checkpoint_tag
   to.identity = of
 }
 
 /// Sets the v2 recording tag and copies [of] to [to.identity].
 export fn init_recording(to: &RecordingHeader, of: &Identity) {
-  to.tag = "puck.recording.v2\0"
+  to.tag = recording_tag
   to.identity = of
 }
+
+// Where the identity lies in a checkpoint: behind the tag, the epoch, and three numbers of ticks.
+const identity_at: u64 = length(checkpoint_tag) + size(u32) + 3 * size(u64)
 
 /// Checks only the checkpoint size, v5 tag and WorldId [id] in [bytes].
 export fn is_checkpoint(bytes: [u8], id: [u8; 32]) -> bool {
   return length(bytes) == size(Checkpoint)
-      and bytes[0..20] == "puck.checkpoint.v5\0\0"
-      and names(identity = bytes[48..192], id = id)
+      and bytes[0..length(checkpoint_tag)] == checkpoint_tag
+      and names(identity = bytes[identity_at..identity_at + size(Identity)], id = id)
 }
 
 /// Checks that [bytes] starts with the v2 recording tag and has room for the identity.
 export fn is_recording(bytes: [u8]) -> bool {
-  return length(bytes) >= size(RecordingHeader) and bytes[0..18] == "puck.recording.v2\0"
+  return length(bytes) >= size(RecordingHeader) and bytes[0..length(recording_tag)] == recording_tag
 }
 
 /// Checks the v2 recording header and WorldId [id] in [bytes], leaving tick inputs unchecked.
 export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
-  let identity = bytes[18..162] else { return false }
+  let identity = bytes[length(recording_tag)..size(RecordingHeader)] else { return false }
   return is_recording(bytes = bytes) and names(identity = identity, id = id)
 }
 
 fn names(identity: [u8], id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   let h = stack(Sha256.Hasher)
-  h.update("puck.world.v2\0")
+  h.update(world_tag)
   h.update(identity)
   h.finish(own)
   return own == id

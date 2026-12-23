@@ -4,6 +4,9 @@
 module Texts
 import Views
 
+/// The most decimal digits of a `u64`, as 18,446,744,073,709,551,615 has.
+export const most_digits: u32 = 20
+
 // ---- Reading
 
 /// Read cursor holding remaining unread bytes.
@@ -54,7 +57,7 @@ export fn read_bytes(r: &Cursor, count: u64) -> [u8]? {
 export fn read_u32(r: &Cursor) -> u32? {
   let rest = r.rest
   let next = load(u32, rest) else { return none }
-  r.rest = rest[4..]
+  r.rest = rest[size(u32)..]
   return next
 }
 
@@ -75,12 +78,12 @@ example {
 /// `none` if it is not one or exceeds `u64`.
 export fn parse_u64(text: [u8]) -> u64? {
   if length(text) > 1 and text[0] == '0' { return none }
-  return parse_digits(text = text, most = 20)
+  return parse_digits(text = text, most = most_digits)
 }
 
 property(n: u64) {
   let w = stack(Writer)
-  w.to = stack([u8; 20])
+  w.to = stack([u8; most_digits])
   w.write_u64(n)
   let text = w.written() else { return false }
   parse_u64(text = text) == n
@@ -94,16 +97,22 @@ example {
   parse_u64(text = "1:") == none
 }
 
+// The tests try all texts of up to [most_marks] bytes out of [marks]. One number names a text, with [mark_bits] for each
+// byte.
+const most_marks = 5
+const mark_bits = tzcnt(length(marks))
+const in_mark = (1 << mark_bits) - 1
+
 // Two digits, what lies beside the digits, the signs, a point, and a digit with its high bit.
 const marks: [u8; 8] = ['0', '1', '/', ':', '-', '+', '.', 0xB0]
 
 // Any short text is refused, or [write_u64] writes it back the same.
-property(which: u32 in 0..1 << 15, count: u32 in 0..=5) {
-  let text = stack([u8; 5])
-  for i in 0..5 { text[i] = marks[(which >> (3 * i)) & 7] }
+property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_marks) {
+  let text = stack([u8; most_marks])
+  for i in 0..most_marks { text[i] = marks[(which >> (mark_bits * i)) & in_mark] }
   let n = parse_u64(text = text[0..count]) else { return true }
   let w = stack(Writer)
-  w.to = stack([u8; 5])
+  w.to = stack([u8; most_marks])
   w.write_u64(n)
   w.written() == text[0..count]
 }
@@ -174,9 +183,9 @@ property(used: u32 in 0..=21, n: u32 in 0..=20) {
 // Each tick writes a sealed input via [write_low_bytes]: tick (8 bytes), plan-switch flag (1), empty plan (0), and the counts of
 // routes, seat commands, samples, new askers, questions and answers (2 each) (src/node/inputs.puck). Frame-report text
 // (every 300 frames in src/node/frames.puck) is under 2% of calls.
-workload(which: u32 in 0..9) {
+workload(which: u32 in 0..length(sealed)) {
   let room = stack([u8; 64])
-  let text = stack([u8; 8])
+  let text = stack([u8; size(u64)])
   let w = stack(Writer)
   w.to = room
   w.write(text[0..sealed[which]])
@@ -184,14 +193,14 @@ workload(which: u32 in 0..9) {
 
 /// Appends the low `min(count, 8)` little-endian bytes of [value] to [w], setting [w.full] if they do not fit.
 export fn write_low_bytes(w: &Writer, value: u64, count: u32) {
-  let bytes = stack([u8; 8])
+  let bytes = stack([u8; size(u64)])
   store(u64, bytes, value)
-  w.write(bytes[0..min(count, 8)])
+  w.write(bytes[0..min(count, size(u64))])
 }
 
 /// Appends [value] in ASCII decimal to [w], setting [w.full] if it does not fit.
 export fn write_u64(w: &Writer, value: u64) {
-  let text = stack([u8; 20])
+  let text = stack([u8; most_digits])
   w.write(text[digits(to = text, value = value, least = 1)..])
 }
 
@@ -237,26 +246,35 @@ fn digits(to: &[u8], value: u64, least: u64) -> u64 in 0..=length(to) {
 // ---- Fixed point
 
 // 1.0 in the steps that `raw` counts.
-const one_raw = 1 << 16
+const raw_bits = 16
+const one_raw = 1 << raw_bits
 example { raw(fixed64(1)) == one_raw }
+
+// The whole digits of the greatest `fixed64`, 140737488355327, and the fractional digits that [shortest] needs at most.
+const most_before: u32 = 15
+const most_shortest: u32 = 5
+const shortest_parts = 100000      // 10 to the power of [most_shortest]
+
+// The most bytes of a `fixed64` as [write_fixed64] writes it: `-`, the whole digits, a point and the fractional digits.
+const longest_written: u32 = 1 + most_before + 1 + most_shortest
 
 // The most fractional digits that are read, and the powers of 10 up to them.
 const most_after: u32 = 9
 const tens: [u64] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
 
 // The fraction `value / 10^count`.
-struct Decimal { value: u64 count: u32 in 0..=5 }
+struct Decimal { value: u64 count: u32 in 0..=most_shortest }
 
 // Returns the fewest fractional digits (nearest, ties to even) whose decimal rounds back to `part / 2^16`.
 // No decimal of at most 16 digits lies halfway between two steps (an odd multiple of 2^-17 needs 17 digits), so reading
 // back is strictly within half a step. Five digits always suffice because 10^-5 < 2^-16. With fewer than five digits,
 // a midpoint between adjacent decimals is at least 5 * 10^-5 from each (more than half a step), so neither rounds back.
 fn shortest(part: u64 in 0..one_raw) -> Decimal {
-  for count in 0..5 {
+  for count in 0..most_shortest {
     let value = (part * tens[count] + one_raw / 2) / one_raw
     if abs(value * one_raw - part * tens[count]) * 2 < tens[count] { return Decimal(value = value, count = count) }
   }
-  return Decimal(value = round(from_raw(i64(part)) * 100000), count = 5)
+  return Decimal(value = round(from_raw(i64(part)) * shortest_parts), count = most_shortest)
 }
 
 // Checks that [shortest] is the nearest decimal of its length and reads back, and that no shorter one does.
@@ -279,9 +297,9 @@ property(part: u64 in 0..one_raw) {
 export fn write_fixed64(w: &Writer, value: fixed64) {
   let size = u64(abs(raw(value)))
   let fraction = shortest(part = size % one_raw)
-  // At most `-`, 15 whole digits, a point and 5 fractional digits, written from the end.
-  let text = stack([u8; 22])
-  var at: u64 = 22
+  // The text is written from the end.
+  let text = stack([u8; longest_written])
+  var at: u64 = longest_written
   if fraction.count > 0 {
     at = digits(to = text, value = fraction.value, least = fraction.count) - 1 else { return }
     text[at] = '.'
@@ -296,14 +314,14 @@ export fn write_fixed64(w: &Writer, value: fixed64) {
 
 fn prints(value: fixed64, text: [u8]) -> bool {
   let w = stack(Writer)
-  w.to = stack([u8; 24])
+  w.to = stack([u8; longest_written])
   w.write_fixed64(value)
   return w.written() == text
 }
 
 property(value: fixed64) {
   let w = stack(Writer)
-  w.to = stack([u8; 24])
+  w.to = stack([u8; longest_written])
   w.write_fixed64(value)
   let text = w.written() else { return false }
   parse_fixed64(text = text) == value
@@ -324,30 +342,30 @@ example {
 /// to the nearest `fixed64`. Zeros in front of the whole digits and at the end of the others may stand there, and `-0`
 /// is 0. Returns `none` for invalid syntax or a value outside `fixed64`.
 export fn parse_fixed64(text: [u8]) -> fixed64? {
-  if length(text) == 0 or length(text) > 26 { return none }
+  if length(text) == 0 or length(text) > 1 + most_before + 1 + most_after { return none }
   let r = stack(Cursor)
   r.rest = text
   let negative = r.consume_prefix("-")
   var before = r.rest
   var part: u64 = 0
-  var scale: u64 in 1..=1000000000 = 1
+  var scale: u64 in 1..=tens[most_after] = 1
   if let front = r.read_until('.') {
     before = front
     part = parse_digits(text = r.rest, most = most_after) else { return none }
     scale = tens[length(r.rest)] else { return none }
   }
-  let whole = parse_digits(text = before, most = 15) else { return none }
+  let whole = parse_digits(text = before, most = most_before) else { return none }
   // The nearest step to `part / scale`. A decimal of at most 9 digits never lies halfway between two (see [shortest]),
   // so rounding half up rounds as a literal does.
-  let near = ((u128(part) << 17) + scale) / (scale << 1)
-  let size: i64 = (u128(whole) << 16) + near else { return none }
+  let near = ((u128(part) << (raw_bits + 1)) + scale) / (scale << 1)
+  let size: i64 = (u128(whole) << raw_bits) + near else { return none }
   return from_raw(if negative then -size else size)
 }
 
 // Any short text is read if it has the parts that [parse_fixed64] asks for, in their order, and else refused.
-property(which: u32 in 0..1 << 15, count: u32 in 0..=5) {
-  let text = stack([u8; 5])
-  for i in 0..5 { text[i] = marks[(which >> (3 * i)) & 7] }
+property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_marks) {
+  let text = stack([u8; most_marks])
+  for i in 0..most_marks { text[i] = marks[(which >> (mark_bits * i)) & in_mark] }
   // The part that the text has come to: none, the sign, whole digits, the point, the digits after it, or a mistake.
   var part: u32 = 0
   for c in text[0..count] {
@@ -361,18 +379,18 @@ property(which: u32 in 0..1 << 15, count: u32 in 0..=5) {
   (parse_fixed64(text = text[0..count]) != none) == (part == 2 or part == 4)
 }
 
-// Checks that 5 fractional digits with either sign match the language's literal rounding.
-property(whole: u32 in 0..=1000000, part: u32 in 0..100000, negative: bool) {
-  let text = stack([u8; 14])
-  let point = 8
-  let _ = digits(to = text[point + 1..], value = part, least = 5)
+// Checks that as many fractional digits as are written, with either sign, match the language's literal rounding.
+property(whole: u32 in 0..=1000000, part: u32 in 0..shortest_parts, negative: bool) {
+  let text = stack([u8; longest_written])
+  let point = 1 + most_before
+  let _ = digits(to = text[point + 1..], value = part, least = most_shortest)
   text[point] = '.'
   var at = digits(to = text[0..point], value = whole, least = 1)
   if negative and at > 0 {
     at -= 1
     text[at] = '-'
   }
-  let exact: fixed64 = fixed64(whole) + fixed64(part) / 100000
+  let exact: fixed64 = fixed64(whole) + fixed64(part) / shortest_parts
   parse_fixed64(text = text[at..]) == (if negative then -exact else exact)
 }
 

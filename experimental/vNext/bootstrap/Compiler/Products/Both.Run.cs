@@ -99,12 +99,13 @@ static partial class Both {
             Mixes = true;
             var mixed = new Session { Uncoded = true }.Check(p.Sources);
             // The code of the checker in Puck is in all that these reach too, and one module without code leaves those that reach it without any.
-            foreach (var name in names.Where(n => !mixed.Modules.ContainsKey(n))) {
+            if (names.Where(n => !mixed.Modules.ContainsKey(n)).ToArray() is { Length: > 0 } lost) {
                 good = false;
-                say($"WRONG {name}: nothing of it runs with the code of the checker in Puck: {string.Join(" ", mixed.Diagnostics.Take(1).DefaultIfEmpty())}");
+                foreach (var name in lost) say($"WRONG {name}: it does not compile with the code of the checker in Puck, or something that it reaches does not");
+                foreach (var d in mixed.Diagnostics) say(d.ToString()!);
+                names = [.. names.Except(lost)];
+                plain = [.. plain.Where(m => names.Contains(m.Examples.Name))];
             }
-            names = [.. names.Where(mixed.Modules.ContainsKey)];
-            plain = [.. plain.Where(m => names.Contains(m.Examples.Name))];
             var with = names.AsParallel().AsOrdered().Select(n => new Planting.Made(mixed, n)).ToArray();
             var (left, bad) = (new ConcurrentBag<string>(), new ConcurrentBag<string>());
             Parallel.ForEach(with, w => Mixed(w.Examples, Lowering.Unpassed(w.Examples), mixed.Modules.Values, (f, why) => left.Add($"{w.Examples.Name}.{f}: {why}"), (f, fault) => bad.Add(NoPir(w.Examples.Name, f, fault))));

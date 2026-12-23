@@ -47,6 +47,21 @@ export positional fn optional_type(c: &Checking.Checking, of: u32, node: u32) ->
   ))
 }
 
+/// The type of the array [of] of another world, or none. No value has it: it is read where it lies.
+export positional fn optional_array(c: &Checking.Checking, of: u32) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  return c.entered(Types.Type(
+    form = .choice,
+    kind = .u8,
+    marks = .optional,
+    name = c.run("?"),
+    parts = types.enter_parts([
+      Types.Part(name = c.run("none"), number = c.limit(0)),
+      Types.Part(name = c.run("some"), number = c.limit(1), type = of)
+    ]),
+  ))
+}
+
 /// The variant [of] with what the value that it holds begins with.
 export positional fn begins(c: &Checking.Checking, of: Types.Part) -> Types.Part {
   var own = of
