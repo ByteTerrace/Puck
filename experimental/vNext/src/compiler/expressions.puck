@@ -411,7 +411,13 @@ positional fn field(c: &Checking.Checking, node: u32) -> Checking.Found {
     at.spot = Places.root(&c, one.root, one.value)
     return Places.past(&c, at, 0, one.type)
   }
-  return Places.member(&c, played(&c), c.word(node, 0))
+  var at = played(&c)
+  // A field named directly in tick is a variable of this invocation, even in a raw module.
+  // Keep no facts about reads through raw addresses or across a possible write through one.
+  if c.is_raw and c.learned.state != 0 {
+    at.spot = c.learned.new_spot(&c.draft, Learned.Spot(root = c.learned.state, value = c.learned.state_at))
+  }
+  return Places.member(&c, at, c.word(node, 0))
 }
 
 // Whether [node] is the `state` in `step(own = &state)` or `state.step()`. It is no value, and nothing else of the
