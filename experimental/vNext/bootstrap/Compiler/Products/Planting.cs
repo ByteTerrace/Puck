@@ -134,7 +134,11 @@ static partial class Planting {
             var product = all.Modules[name];
             (All, Examples) = (all, product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!);
             Pir = Lowering.Lower(Examples, others: all.Modules.Values);
-            versions = new(() => Puck.Pir.Versions.Made(Pir));
+            versions = new(() => {
+                var from = new Dictionary<string, string>(StringComparer.Ordinal);
+                var made = Puck.Pir.Versions.Made(Pir, (version, source, _) => from[version.Name] = source?.Name ?? version.Name);
+                return (made, from);
+            });
             Bodies = Compiler.Bodies.Of(Pir, e => all.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null);
             var own = Blocks.Select(b => Written(b.Name)).ToHashSet(StringComparer.Ordinal);
             var asked = Examples.Functions.Except(Blocks).Where(f => f.Syntax.Exported || own.Contains(Written(f.Name))).Select(f => f.Name).ToArray();
@@ -150,9 +154,9 @@ static partial class Planting {
 
         public IEnumerable<FunctionSymbol> Blocks => Examples.Functions.Where(f => f.Test is not null);
         public Module Linked(params string[] roots) => All.Linked(Pir, roots);
-        /// <summary>The module with a function for each version that its own functions ask for.</summary>
-        public Module Versions => versions.Value;
-        readonly Lazy<Module> versions;
+        /// <summary>The module with a function for each version that its own functions ask for, and by the name of each version that of the function it is made from.</summary>
+        public (Module Module, IReadOnlyDictionary<string, string> From) Versions => versions.Value;
+        readonly Lazy<(Module, IReadOnlyDictionary<string, string>)> versions;
 
         readonly Dictionary<string, List<BigInteger[][]>> asked = new(StringComparer.Ordinal);
 
