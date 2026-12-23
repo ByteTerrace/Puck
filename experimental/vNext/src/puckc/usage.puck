@@ -7,11 +7,7 @@ import Shell
 positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
-  (
-    "ask",
-    false,
-    "puckc ask <name> [<path>... [--and <path>...]...]"
-  ),
+  ("ask", false, "puckc ask <name> [<path>... [--and <path>...]...]"),
   (
     "ask",
     false,
@@ -22,11 +18,7 @@ const lines: [Line] = [
     false,
     "                                          Use a module name such as Chance to list its exports in source order."
   ),
-  (
-    "ask",
-    false,
-    "puckc ask <Module.function> --code [--upper] [<path>...]"
-  ),
+  ("ask", false, "puckc ask <Module.function> --code [--upper] [<path>...]"),
   (
     "ask",
     false,
@@ -47,11 +39,7 @@ const lines: [Line] = [
     false,
     "                                          one of the standard library. --upper compiles for the upper target (Zen 4) and"
   ),
-  (
-    "ask",
-    false,
-    "                                          estimates timing on Zen 4."
-  ),
+  ("ask", false, "                                          estimates timing on Zen 4."),
   ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say]"),
   (
     "check",
@@ -117,49 +105,49 @@ const lines: [Line] = [
   (
     "rename",
     false,
-    "                                          Rename a declaration, parameter (Bytes.copy.count) or local",
+    "                                          Rename a declaration, parameter (Bytes.copy.count) or local"
   ),
   (
     "rename",
     false,
-    "                                          (File.puck:12:7) in code and in the links of comments. A module",
+    "                                          (File.puck:12:7) in code and in the links of comments. A module"
   ),
   (
     "rename",
     false,
-    "                                          rename can rename its file. `rename all @file` reads a name and its",
+    "                                          rename can rename its file. `rename all @file` reads a name and its"
   ),
   (
     "rename",
     false,
-    "                                          new one from each line. Nothing is written if more than names would change.",
+    "                                          new one from each line. Nothing is written if more than names would change."
   ),
   ("change", false, "puckc change <function> <parameters> [<path>... [--and <path>...]...]"),
   (
     "change",
     false,
-    "                                          Update the parameter list and calls in place, even if errors remain.",
+    "                                          Update the parameter list and calls in place, even if errors remain."
   ),
   (
     "change",
     false,
-    "                                          Quote the whole list, e.g. \"(to: &[u8], count: u64 = 4)\". Give each",
+    "                                          Quote the whole list, e.g. \"(to: &[u8], count: u64 = 4)\". Give each"
   ),
   (
     "change",
     false,
-    "                                          new parameter a value for calls. Omitted parameters are removed.",
+    "                                          new parameter a value for calls. Omitted parameters are removed."
   ),
   ("move", false, "puckc move <Module.name>... <Module> [<path>... [--and <path>...]...]"),
   (
     "move",
     false,
-    "                                          Move declarations from one module with leading comments, examples",
+    "                                          Move declarations from one module with leading comments, examples"
   ),
   (
     "move",
     false,
-    "                                          and exclusive helpers. Update imports and uses in place if checks pass.",
+    "                                          and exclusive helpers. Update imports and uses in place if checks pass."
   ),
   ("plant", false, "puckc plant <path>... [--only <function>] [--all]"),
   (
@@ -177,26 +165,14 @@ const lines: [Line] = [
     false,
     "                                          are any. --all adds those for which no input that shows a difference was found."
   ),
-  (
-    "reference",
-    false,
-    "puckc reference [<path>... [--and <path>...]...] [--out <dir>]"
-  ),
+  ("reference", false, "puckc reference [<path>... [--and <path>...]...] [--out <dir>]"),
   (
     "reference",
     false,
     "                                          Write Markdown pages for modules and interfaces under <dir>, mirroring"
   ),
-  (
-    "reference",
-    false,
-    "                                          source directories. Start at index.md."
-  ),
-  (
-    "uses",
-    true,
-    "puckc uses [functions|constants|tables] [<path>...] [--most n]"
-  ),
+  ("reference", false, "                                          source directories. Start at index.md."),
+  ("uses", true, "puckc uses [functions|constants|tables] [<path>...] [--most n]"),
   (
     "uses",
     true,
@@ -212,11 +188,7 @@ const lines: [Line] = [
     true,
     "                                          compiler. Without a path, the checkout's programs and worlds."
   ),
-  (
-    "uses",
-    true,
-    "puckc uses numbers [--upper] [<path>...] [--most n]"
-  ),
+  ("uses", true, "puckc uses numbers [--upper] [<path>...] [--most n]"),
   (
     "uses",
     true,
@@ -232,11 +204,7 @@ const lines: [Line] = [
     true,
     "                                          the machine code is longer than its number needs; --upper counts that code for the upper target (Zen 4)."
   ),
-  (
-    "uses",
-    true,
-    "puckc uses pieces [<path>...] [--most n]"
-  ),
+  ("uses", true, "puckc uses pieces [<path>...] [--most n]"),
   (
     "uses",
     true,
@@ -247,11 +215,7 @@ const lines: [Line] = [
     true,
     "                                          that the price model gives all places of one in a tick, on Zen 2; Zen 4 stands beside it."
   ),
-  (
-    "find",
-    true,
-    "puckc find \"<expression>\" [--upper] [<path>...] [--most n]"
-  ),
+  ("find", true, "puckc find \"<expression>\" [--upper] [<path>...] [--most n]"),
   (
     "find",
     true,
@@ -262,11 +226,7 @@ const lines: [Line] = [
     true,
     "                                          it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The"
   ),
-  (
-    "find",
-    true,
-    "                                          letters a to k are constants, the others any values."
-  ),
+  ("find", true, "                                          letters a to k are constants, the others any values."),
   (
     "",
     false,

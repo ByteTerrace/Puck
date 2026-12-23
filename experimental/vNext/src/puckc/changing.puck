@@ -143,7 +143,11 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   }
   let to = stack(Lists.List(Param))
   if not split(&w, &m, trimmed(list), &to) {
-    Refactors.say("Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.", "", "")
+    Refactors.say(
+      "Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.",
+      "",
+      "",
+    )
     return 1
   }
   let now = to.used()
@@ -208,8 +212,7 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   let _ = w.finish(&m)
   let is_right = w.recheck(&m)
   if not w.save(&m) { return 1 }
-  let end = if is_right then ", checks passed (tests not run)"
-      else w.joined("; errors that remain: ", w.number(w.errors), "")
+  let end = if is_right then ", checks passed" else w.joined("; errors that remain: ", w.number(w.errors), "")
   w.say_done(w.joined(name, trimmed(list), ""), end)
   return if is_right then 0 else 1
 }
@@ -399,14 +402,7 @@ positional fn value_for(
 }
 
 // Writes a pointer as a reference or a view of the type [type] of [size] elements. A text and `null` stay.
-positional fn as_view(
-  w: &Refactors.Work,
-  tree: &Grammar.Tree,
-  node: u32,
-  text: [u8],
-  type: [u8],
-  size: [u8],
-) -> [u8] {
+positional fn as_view(w: &Refactors.Work, tree: &Grammar.Tree, node: u32, text: [u8], type: [u8], size: [u8]) -> [u8] {
   if tree.kind(node) == .Text or text == "null" { return text }
   var of: [u8] = ""
   if tree.kind(node) == .Invoke and Alterations.text_of(&tree, wrap(node + 1)) == "address" {

@@ -196,6 +196,24 @@ positional fn word_at(text: [u8], at: u64) -> [u8] {
   return text[at..end] else ""
 }
 
+positional fn is_one_now(names: &Names, a: [u8], b: [u8]) -> bool {
+  return a == b or any(for one in names.renamed { one.was == a and one.now == b })
+}
+
+// The same for a whole word, which the checker can have made of the names of a module and of what it exports.
+positional fn is_word_now(names: &Names, a: [u8], b: [u8]) -> bool {
+  if is_one_now(&names, a, b) { return true }
+  for i in 0..length(a) {
+    if a[i] != '_' { continue }
+    for j in 0..length(b) {
+      if b[j] == '_' and is_one_now(&names, a[0..i], b[0..j]) and is_one_now(&names, a[i + 1..], b[j + 1..]) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 // Whether [b] is what the name [a] has become, word by word. Numbers that the checker gave count what stands before.
 positional fn is_now(names: &Names, a: [u8], b: [u8]) -> bool {
   var i: u64 = 0
@@ -210,7 +228,7 @@ positional fn is_now(names: &Names, a: [u8], b: [u8]) -> bool {
       continue
     }
     let is_number = (x[0] else 'a') <= '9' and (y[0] else 'a') <= '9' and names.from != ""
-    if x != y and not is_number and not any(for one in names.renamed { one.was == x and one.now == y }) { return false }
+    if not is_number and not is_word_now(&names, x, y) { return false }
     i = sat(i + length(x))
     j = sat(j + length(y))
   }

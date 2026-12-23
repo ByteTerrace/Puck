@@ -261,12 +261,7 @@ positional fn is_name(text: [u8]) -> bool {
 positional fn is_plain(asked: [u8]) -> bool { return not any(for c in asked { c == '.' }) }
 
 // Finds what one line asks for, and puts it behind [to] with all that has to have the same name.
-positional fn prepare(
-  w: &Refactors.Work,
-  every: [Symbols.Name],
-  asked: Asked,
-  to: &Lists.List(Wish),
-) -> Answer {
+positional fn prepare(w: &Refactors.Work, every: [Symbols.Name], asked: Asked, to: &Lists.List(Wish)) -> Answer {
   let room = &w.table.room
   let found = stack(Lists.List(Wish))
   let there = spot(&w, asked.name)
@@ -316,7 +311,11 @@ positional fn prepare(
   }
   let is_member = first.name.member != "" and not first.name.is_parameter and first.start == nowhere
   if is_member and is_saved(&w, first.name) and is_migrated(&w, first.name) {
-    Refactors.say("Rename canceled. Changing `", text_of(&w, first.name), "` would alter a `migrate` block and could rerun it on upgraded saves. Keep the migration unchanged while older saves still need it.")
+    Refactors.say(
+      "Rename canceled. Changing `",
+      text_of(&w, first.name),
+      "` would alter a `migrate` block and could rerun it on upgraded saves. Keep the migration unchanged while older saves still need it.",
+    )
     return .failed
   }
   for one in found.used() {
@@ -470,11 +469,9 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
       if r.name == "" { w.put(r.from, r.start, r.end, now) }
     } else {
       let start = sat(sat(r.start - length(was)) - 1)
-      if r.from != n.page and w.slice(r.from, start, sat(r.start - 1)) == was and w.slice(
-            r.from,
-            sat(r.start - 1),
-            r.start,
-          ) == "." {
+      if r.from != n.page
+          and w.slice(r.from, start, sat(r.start - 1)) == was
+          and w.slice(r.from, sat(r.start - 1), r.start) == "." {
         w.put(r.from, start, sat(r.start - 1), now)
       }
     }

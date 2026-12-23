@@ -1,6 +1,6 @@
-/// `puckc move`: moves declarations of one module into another, with their comments, the blocks of tests behind them and
-/// the private helpers that nothing else uses. Imports, uses and links follow. Nothing is written if the programs do
-/// not pass their check afterwards or a function would do something else.
+/// `puckc move`: moves declarations of one module into another, with their comments, the blocks of tests behind them
+/// and the private helpers that nothing else uses. Imports, uses and links follow. Nothing is written if the programs
+/// do not pass their check afterwards or a function would do something else.
 raw module Moving
 import Alterations
 import Grammar
@@ -342,7 +342,7 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
     return 1
   }
   if not w.save(&m) { return 1 }
-  w.say_done(what, ", checks passed (tests not run)")
+  w.say_done(what, ", checks passed")
   return 0
 }
 
@@ -411,7 +411,11 @@ positional fn put_own(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists.Li
       if is_moved(&v, r.name) or item_of(&w, v.from, r.name) == nowhere { continue }
       if not is_exported(&w, v.from, r.name) {
         let why = w.joined("uses private `", from, ".")
-        w.look_at(v.from, r.start, w.joined(why, r.name, "`, which is outside the move; move it too or export it first"))
+        w.look_at(
+          v.from,
+          r.start,
+          w.joined(why, r.name, "`, which is outside the move; move it too or export it first"),
+        )
         continue
       }
       if is_led(led, r) { continue }
