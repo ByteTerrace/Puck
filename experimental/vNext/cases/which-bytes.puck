@@ -147,8 +147,8 @@ property(drawn: [u8], plain: bool, at: u32 in 0..=64) {
       )
 }
 
-property(drawn: [u8], plain: bool, at: u32 in 0..=63, count: u32 in 0..=65, than: u8) {
-  let text = stack([u8; 128])
+property(drawn: [u8], plain: bool, at: u32 in 0..=63, count: u32 in 0..=100, than: u8) {
+  let text = stack([u8; 164])
   draw(to = text, drawn = drawn, plain = plain)
   let some = text[at..at + count]
   above(of = some, than = than) == above_back(of = some, than = than)
@@ -156,15 +156,55 @@ property(drawn: [u8], plain: bool, at: u32 in 0..=63, count: u32 in 0..=65, than
   first_special(of = some, at = min(at, count)) == first_special_back(of = some, at = min(at, count))
 }
 
+property(kind: u8 in 0..=2) {
+  let text = stack([u8; 102])
+  let hit: u8 = if kind == 0 then '"' else if kind == 1 then '\\' else 0x1F
+  let word: u8 = if kind == 0 then '0' else if kind == 1 then 'a' else '#'
+  for count: u32 in 0..=100 {
+    for i in 0..102 { text[i] = ' ' }
+    text[0] = hit
+    text[count + 1] = hit
+    let some = text[1..1 + count]
+    if first_special(of = some, at = 0) != count { return false }
+    if first_special(of = some, at = 0) != first_special_back(of = some, at = 0) { return false }
+    if first_word(of = some) != count { return false }
+    for pos: u32 in 0..count {
+      text[1 + pos] = hit
+      let want = first_special_back(of = some, at = 0)
+      if first_special(of = some, at = 0) != want or want != pos { return false }
+      text[1 + pos] = word
+      let want_word = first_word_back(of = some)
+      if first_word(of = some) != want_word or want_word != pos { return false }
+      text[1 + pos] = ' '
+    }
+  }
+  return true
+}
+
 example {
-  let text = stack([u8; 64])
-  for i in 0..64 { text[i] = 'a' }
-  special(of = text) == 0 and first_special(of = text, at = 0) == 64
+  let text = stack([u8; 102])
+  for i in 0..102 { text[i] = ' ' }
   text[0] = '"'
-  text[63] = '\\'
-  special(of = text) == 0x8000000000000001
-  text[31] = 0x1F
-  text[32] = 0x20
-  special(of = text) == 0x8000000080000001
-  same(of = text[0..32], that = 0x1F) == 0x80000000
+  text[101] = '\\'
+  for count: u32 in 0..=100 {
+    let some = text[1..1 + count]
+    if first_special(of = some, at = 0) != count { return false }
+    for pos: u32 in 0..count {
+      text[1 + pos] = '"'
+      let got = first_special(of = some, at = 0)
+      text[1 + pos] = ' '
+      if got != pos { return false }
+    }
+    text[1 + count] = '\\'
+    let end_got = first_special(of = some, at = 0)
+    text[1 + count] = ' '
+    if end_got != count { return false }
+  }
+  text[1] = '"'
+  text[64] = '\\'
+  special(of = text[1..65]) == 0x8000000000000001
+  text[32] = 0x1F
+  text[33] = 0x20
+  special(of = text[1..65]) == 0x8000000080000001
+  same(of = text[1..33], that = 0x1F) == 0x80000000
 }

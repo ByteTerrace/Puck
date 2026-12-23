@@ -474,6 +474,37 @@ positional fn gained(
   return unknown
 }
 
+// Whether the loop [at] leaves [value] at [p] or [start] on every way through it that goes on.
+positional fn keeps(
+  f: &Facts,
+  c: &Edited.Code,
+  at: u32,
+  value: u32,
+  p: u32,
+  start: u32,
+  left: u32 in 0..=40,
+) -> bool depth 41 bound 65536 {
+  if f.stops(&c, at) { return true }
+  if f.left == 0 { return false }
+  wrap(f.left -= 1)
+  let v = f.on_way(value)
+  if v == p or c.stand(v) == c.stand(start) { return true }
+  if let a = constant(&c, v) { if let b = constant(&c, start) { if a == b { return true } } }
+  let maker = f.within(&c, at, v)
+  let step = c.step(maker)
+  if step.op == .prove and left != 0 { return f.keeps(&c, at, c.read_at(maker, 0), p, start, left - 1) }
+  if (step.op == .select or (step.op == .branch and step.other != 0)) and left != 0 {
+    let branches = step.op == .branch
+    if branches { f.take(&c, maker, step.region) }
+    let one = f.keeps(&c, at, if branches then v else c.read_at(maker, 1), p, start, left - 1)
+    if branches { f.take(&c, maker, step.other) }
+    let two = f.keeps(&c, at, if branches then v else c.read_at(maker, 2), p, start, left - 1)
+    if branches { f.take(&c, maker, 0) }
+    return one and two
+  }
+  return false
+}
+
 /// How much more the loop [at] has in [slot] with each turn after which it goes on, if that is one number. For [wraps]
 /// it may hold in the low bits alone.
 export positional fn step_of(f: &Facts, c: &Edited.Code, at: u32, slot: Edited.Slot, wraps: bool) -> i128? {
@@ -484,7 +515,9 @@ export positional fn step_of(f: &Facts, c: &Edited.Code, at: u32, slot: Edited.S
   let down = f.gained(&c, at, slot.next, slot.param, false, deepest)
   f.wraps = false
   if up == nowhere and down == nowhere { return 0 }
-  return if up != unknown and up != nowhere and down == wrap(0 - up) then up else none
+  if up != unknown and up != nowhere and down == wrap(0 - up) { return up }
+  f.left = most_steps
+  return if f.keeps(&c, at, slot.next, slot.param, slot.start, deepest) then 0 else none
 }
 
 // A comparison that a loop goes on by. [ends] is one for a way that takes no other turn.

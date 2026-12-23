@@ -1326,15 +1326,16 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let at = l.at
   let step = c.step(at)
   let indexed = step.traits & .indexed == .indexed
-  let alone = l.leaves or any(for one in l.carries.used() { one.way == .stays })
+  let stays = any(for one in l.carries.used() { one.way == .stays })
   let gathers = any(for one in l.carries.used() { one.way == .gathers })
-  let again = not alone
+  let again = not l.leaves
+      and not stays
       and not any(for one in l.carries.used() { one.way == .gathers and one.op == .add })
       and repeats(&l)
   if not l.last.known or (l.leaves and gathers) { return false }
   if not all(for k in 0..l.last.terms.count { is_unsigned(&c, l.term_at(l.last, k).of) }) { return false }
   let width = i64(b.width)
-  let least: i64 = if alone then width + 1 else width
+  let least: i64 = if stays then width + 1 else width
   // The turns from which on blocks are the faster way.
   let enough = max(least, if adds_alone(&l) then pays_from(b.bytes) else 0)
   let most = if step.number <= 0 then i64(nowhere) else min(step.number, nowhere)
@@ -1352,7 +1353,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     b.follows = false
   }
   // Up to this turn blocks run.
-  let limit = if alone then min(b.past, turns - 1) else b.past
+  let limit = if stays then min(b.past, turns - 1) else b.past
   let blocks = (limit - b.from) / width
   let behind = b.from + blocks * width
   if known and (blocks < 1 or turns < enough) { return false }
@@ -1492,7 +1493,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   if b.unfit { return false }
 
   // Whether any turn is left, and from which on.
-  var left = if alone then truth(&c, &b, true)
+  var left = if stays or l.leaves then truth(&c, &b, true)
       else if known then truth(&c, &b, behind < turns)
       else two(&c, &b, .at_most, past, last)
   if again {
@@ -1529,6 +1530,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     let lane = put(&c, &b, Pir.Step(op = .trailing_zeros), [leave], Pir.single(kind = .u32))
     let first = two(&c, &b, .shift_right, lane, count(&c, &b, i64(trailing(b.bytes))))
     past = two(&c, &b, .add, two(&c, &b, .subtract, past, count(&c, &b, width)), first)
+    left = if stays then truth(&c, &b, true) else two(&c, &b, .at_most, past, last)
   }
   let done = if b.from == 0 then past else two(&c, &b, .subtract, past, count(&c, &b, b.from))
   let hands = stack(Lists.List(u32))
@@ -1578,7 +1580,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   }
   let begun = c.gives(main)[0..l.carries.count] else c.no_values()
   let start = c.give_at(main, l.carries.count)
-  if not alone {
+  if not stays {
     let hold = c.region(at)
     b.to = hold
     let whole = fork(
@@ -1604,7 +1606,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     c.move(at, c.ends(c.step(whole).region).last)
   }
   resume(&c, &b, at, start, begun, few, max(step.number, 0))
-  if known and free and not alone and few <= 2 { Loops.write_out(&c, at, u32(clamp(few, 0, 2))) }
+  if known and free and not stays and not l.leaves and few <= 2 { Loops.write_out(&c, at, u32(clamp(few, 0, 2))) }
   return true
 }
 
