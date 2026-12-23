@@ -91,15 +91,15 @@ export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) 
   Places.wrote(&c, to)
 }
 
-/// Whether [node] is `T()` for what lies at [to], a struct `T` that stays there or an array of such.
+/// Whether [node] constructs the struct at [to] or resets an array of such structs.
 export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u32) -> bool {
   let row = c.row(to.type)
-  if to.gives != .place or c.kind(node) != .Invoke or c.count(c.part(node, 1)) != 0 { return false }
+  if to.gives != .place or c.kind(node) != .Invoke { return false }
+  if row.is.form == .array and c.count(c.part(node, 1)) != 0 { return false }
   let type = if row.is.form == .array then row.is.of else to.type
   let of = c.row(type)
   if of.is.form != .record or of.traits & .in_place == .none { return false }
-  let what = c.meant(c.part(node, 0))
-  return what.means == .type and (c.structs.get(what.at) else Checking.Struct()).type == type
+  return Expressions.initial_type(&c, node) == type
 }
 
 /// Has the struct at [to], or each of the array there, begin again as its members say.
@@ -107,16 +107,12 @@ export positional fn anew(c: &Checking.Checking, to: Checking.Found, node: u32) 
   let row = c.row(to.type)
   let is_array = row.is.form == .array
   let type = if is_array then row.is.of else to.type
-  let of = c.row(type)
-  let begins = all(for one in c.members(type) {
-    one.start != 0 or c.row(one.type).traits & (.in_place | .can_start) == (.in_place | .can_start)
-  })
-  if not begins or of.is.facts != 0 or of.traits & (.open | .peopled) != .none { c.stop(.values_in_memory, node) }
-  if not c.goes_on() { return }
   let into = Operators.held(&c, Places.address(&c, to))
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let values = Expressions.initial(&c, type, node)
+  if not c.goes_on() { return }
   clear(&c, into.value, row.bytes)
-  if is_array { Begins.elements(&c, into, type, row.is.count) } else { Begins.one(&c, into, type) }
+  if is_array { Begins.elements(&c, into, type, row.is.count) } else { Begins.with_members(&c, into, type, values) }
   Places.wrote(&c, to)
   let _ = c.draft.constant(.u32, 0, c.labels.c)
 }

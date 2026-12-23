@@ -227,7 +227,8 @@ positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
 
 positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   let kind = kind_of(it.kind)
-  if not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
+  let is_real = kind == .float32 and it.form == .number and it.count == 1
+  if not is_real and not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
     return Known(why = .floats)
   }
   let lanes: u8 = clamp(it.count, 1, 32)
