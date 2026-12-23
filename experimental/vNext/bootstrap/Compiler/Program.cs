@@ -170,7 +170,7 @@ public static class Program {
 
     /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
     static string? Trial(string[] args) => args switch {
-        ["both" or "run" or "hashes", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
+        ["both" or "run" or "hashes" or "link", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
         ["seed", var file] => file,
         ["seed", var code, _] => code,
         _ => null,

@@ -231,10 +231,10 @@ static partial class Both {
     /// <summary>The functions that note that they run, as <c>Module.function</c>, in the order of their bytes.</summary>
     static string[] marks = [];
 
-    /// <summary>Makes room for the marks, and writes them into <paramref name="file"/> when this process ends.</summary>
+    /// <summary>Makes room for the marks, and writes them into <paramref name="file"/> with the number of this process behind it when that ends.</summary>
     internal static unsafe void Mark(string file) {
         CodePages.Allocate(MarksSize, unchecked((nint)MarksAt));
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => File.WriteAllBytes(file, new ReadOnlySpan<byte>((void*)MarksAt, MarksSize));
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => File.WriteAllBytes($"{file}.{Environment.ProcessId}", new ReadOnlySpan<byte>((void*)MarksAt, MarksSize));
     }
 
     /// <summary>Compiles from here on what the checker in Puck gives, with a mark in each function that <paramref name="file"/> names.</summary>
@@ -250,8 +250,8 @@ static partial class Both {
     }).ToArray() };
 
     /// <summary>
-    /// Makes the seed of what the checker in Puck gives of the compiler, and has that make the seed again, the ordinary way, and check the compiler and what it imports. Both have to come out as the
-    /// compiler of C# makes them. Returns whether they do, and which of <paramref name="functions"/> ran for it. Each step is a process of its own, since a process of puckc has 2 GiB at most.
+    /// Makes the seed of what the checker in Puck gives of the compiler, and has that make the seed again, the ordinary way, check the compiler and what it imports, link the launcher and play the
+    /// worlds. All has to come out as it does of what the checker of C# gives. Returns whether they do, and which of <paramref name="functions"/> ran for it. Each step is a process of its own, since a process of puckc has 2 GiB at most.
     /// </summary>
     static (bool Good, HashSet<string> Ran) Itself(string home, IEnumerable<string> functions, Action<string> say) {
         var folder = Directory.CreateDirectory(Path.Combine(home, "out", "both")).FullName;
@@ -259,6 +259,7 @@ static partial class Both {
         string[] all = [.. functions.Order(StringComparer.Ordinal)];
         var (good, ran) = (true, new HashSet<string>(StringComparer.Ordinal));
         var wanted = Said(Started(["both"], Front.From!));
+        var linked = Linked(Front.From!);
         // Once as it is, and once with the marks, which leave less to inline.
         foreach (var names in new[] { [], all }) {
             var what = names.Length == 0 ? "the compiler made of what the checker in Puck gives" : "that compiler with marks";
@@ -276,12 +277,30 @@ static partial class Both {
             var said = Said(Started(["both"], code, (MarksIn, noted)));
             var alike = said == wanted;
             say(alike ? $"{what} says the same of the compiler's modules when it checks them" : $"FAILS: {what} says something else of the compiler's modules when it checks them:\n{said}");
-            good &= same && alike;
+            var links = Linked(code) == linked;
+            say(links ? $"{what} links the same launchers for Windows and Linux" : $"FAILS: {what} links another launcher");
+            // What its functions make lies in a cache by its digest, and would leave it nothing to do.
+            if (Directory.Exists(Path.Combine(folder, Digest.Of(File.ReadAllBytes(code)).ToString()))) Directory.Delete(Path.Combine(folder, Digest.Of(File.ReadAllBytes(code)).ToString()), true);
+            trouble = Started(["states"], code, (MarksIn, noted));
+            var plays = trouble.StartsWith("all ", StringComparison.Ordinal);
+            say($"{(plays ? "" : "FAILS: ")}with {what}, {trouble.Trim()}");
+            good &= same && alike && links && plays;
         }
         return (good, ran);
 
         // All but which seed it was and how long it took.
         static string Said(string all) => string.Join('\n', all.ReplaceLineEndings("\n").Split('\n').Where(l => !l.StartsWith("the checker that did this", StringComparison.Ordinal) && !l.StartsWith("it worked", StringComparison.Ordinal)));
+
+        // The digests of the launchers, or what is wrong with one.
+        string Linked(string seed) {
+            var (stub, exe) = (Path.Combine("src", "stub"), Path.Combine(folder, "launcher"));
+            string[] sources = [Path.Combine("src", "std"), Path.Combine(stub, "test-root"), .. Directory.GetFiles(Path.Combine(home, stub), "*.puck")];
+            return string.Join('\n', new[] { ("windows", "win"), ("linux", "linux") }.Select(p => {
+                File.Delete(exe);
+                var trouble = Started(["link", .. sources, Path.Combine(stub, p.Item2), "--platform", p.Item1, "--out", exe], seed, (MarksIn, noted));
+                return File.Exists(exe) ? Digest.Of(File.ReadAllBytes(exe)).ToString() : throw new InvalidOperationException($"the launcher for {p.Item1} does not link:\n{trouble}");
+            }));
+        }
 
         string Started(string[] args, string seed, params (string Name, string File)[] also) {
             var start = MachineTrials.Itself(typeof(Both).Assembly.Location, args);
@@ -293,9 +312,9 @@ static partial class Both {
             var wrong = process.StandardError.ReadToEndAsync();
             var said = process.StandardOutput.ReadToEnd();
             process.WaitForExit();
-            if (File.Exists(noted)) {
-                ran.UnionWith(File.ReadAllBytes(noted).Zip(all).Where(b => b.First != 0).Select(b => b.Second));
-                File.Delete(noted);
+            foreach (var file in Directory.GetFiles(folder, $"{Path.GetFileName(noted)}.*")) {
+                ran.UnionWith(File.ReadAllBytes(file).Zip(all).Where(b => b.First != 0).Select(b => b.Second));
+                File.Delete(file);
             }
             return said + wrong.Result;
         }
