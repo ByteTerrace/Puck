@@ -149,11 +149,10 @@ Texts.consume_prefix               -        -     -     -             -         
 Texts.parse_u64                    -        -     -     -             -                  -           -      -  Lemire, eight digits by three products, 1 to 20 digits; behind: digit by digit; versions and lengths
 Texts.write                        -        -     -     -             -                  -           -      -  glibc memcpy; behind: asks for the room and writes the cursor back
 Texts.write_hex                    -        -     -     -             -                  -           -      -  Mula, pshufb, 32 bytes, names of 4 to 40 bytes; behind: digit by digit; names in reports
-Texts.write_low_bytes              -        -     -     -             -                  -           -      -  one store; behind: asks for the room and copies
-Texts.write_u64                    -        -     -     -             -                  -           -      -  two digits for a division, from a table, numbers of 2 to 64 bits; behind: a digit for a division; numbers in reports
+Texts.write_number                 -        -     -     -             -                  -           -      -  two digits for a division, from a table, numbers of 2 to 64 bits; behind: a digit for a division; numbers in reports
+Texts.write_value                  -        -     -     -             -                  -           -      -  one store; behind: asks for the room and copies
 Texts.read_bytes                   -        -     -     -             -                  -           -      -  two comparisons; behind: a cursor's two words are written
-Texts.read_until                   -        -     -     -             -                  -           -      -  glibc memchr, 1024 bytes, names of 4 to 40 bytes; behind: byte by byte; a release's lines
-Texts.read_u32                     -        -     -     -             -                  -           -      -  as Texts.read_bytes
+Texts.read_until                   -        -     -     -             -                  -           -      -  glibc memchr, 1024 bytes, names of 4 to 40 bytes; behind: ends of less than 32 bytes go byte by byte; a release's lines
 Texts.written                      -        -     -     -             -                  -           -      -  as Texts.read_bytes
 Vectors.cross                      -        -  10.6  17.2             -       8d8fbb2410f7.35fd      -   9.62  LLVM 22 for znver2
 Vectors.cross3                     -        -  19.1  20.6             -       ed113326b99b.95cf      -  18.41  by hand, best.s: the same formula, without its ends

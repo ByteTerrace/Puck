@@ -619,8 +619,8 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   let all = stack(Lists.List(u32))
   let roots = stack(Lists.List(u32))
   let r = stack(Texts.Cursor(rest = names))
-  while length(r.rest) > 0 bound nowhere {
-    let line = r.read_until('\n') else { break }
+  while r.rest != "" bound nowhere {
+    let line = r.read_part('\n')
     s.room.push(&roots, Merged.symbol_in(&g.room, &g.to, line))
     let dot = first_position(for it in line where it == '.') else { continue }
     s.reach(&all, line[0..dot])

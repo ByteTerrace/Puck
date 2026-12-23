@@ -8,7 +8,7 @@ Keep it on a trusted LAN. Clients verify object names and [signatures](release.m
 - Clients send `Host`. Header names ignore case. Lines end in CRLF and the blank line counts toward the 8 KiB
   header limit (`431`, `CHN07`). Paths use lowercase hex digests (`404` otherwise). A wrong method gets `405` with `Allow`.
 - Send `Content-Length` (signed 64-bit range, nonnegative) on PUT, POST and every response except `204` and `304`.
-  A missing required or malformed length gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
+  A missing required or malformed length, also one with zeros in front, gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
 - The server refuses bodies over 1 MiB for manifests, associations and reports or 4 GiB by default for object uploads
   (`413` before reading). Text uses `text/plain; charset=us-ascii`. All `/o/` objects use `application/octet-stream`.
 - Connections persist. On refusal with unread bytes the server sends `Connection: close`, shuts down its write half
