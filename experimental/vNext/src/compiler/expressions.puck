@@ -1060,6 +1060,9 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     return Addresses.past(&c, one, by, op == .subtract, node)
   }
   var other = beside(&c, asked, one)
+  // A named flag on the left supplies the type of a bare variant, but does not make a
+  // qualifier on an independently typed operand redundant.
+  if one.gives == .parts and Enums.is_choice(&c, one.type) and not is_untyped(&c, right) { other = asked }
   other.is_factor = are_typed
   if op != .multiply and not is_bare { other.is_aside = false }
   let two = if_there(&c, expression(&c, right, other))
@@ -1087,6 +1090,10 @@ positional fn facing(
   left: u32,
   right: u32,
 ) -> Checking.Want {
+  if asked.type == 0 and is_nameless(&c, left) and not is_untyped(&c, right) {
+    let named = probed(&c, right)
+    if Enums.is_choice(&c, named) { return beside(&c, asked, Checking.Found(gives = .parts, type = named)) }
+  }
   if is_untyped(&c, right) or not waiting(&c, left) or waiting(&c, right) { return asked }
   let type = probed(&c, right)
   let kind = c.row(type).is.kind
@@ -1254,8 +1261,11 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if Payloads.is_optional(&c, one.type) { return TellTypes.missing(&c, if is_turned then right else left) }
   if one.gives == .parts {
     named_once(&c, one)
-    let two = fitted(&c, if is_turned then left else right, Checking.Said(type = one.type))
+    let other = if is_turned then left else right
+    let typed = Enums.is_choice(&c, one.type) and not is_untyped(&c, other)
+    let two = if typed then expression(&c, other, want) else fitted(&c, other, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
+    if typed and two.type != one.type { return TellTypes.mismatch(&c, other, two, one.type) }
     named_once(&c, two)
     if Enums.is_choice(&c, one.type) {
       return if is_turned then Records.compared(&c, op, two, one) else Records.compared(&c, op, one, two)
@@ -1491,7 +1501,7 @@ positional fn both_say(c: &Checking.Checking, op: Pir.Op, same: Checking.Found) 
 /// What the condition [node] gives.
 export positional fn condition(c: &Checking.Checking, node: u32) -> Checking.Found {
   let found = strict(&c, node, Checking.Want())
-  if c.goes_on() and found.kind != .bool { return never(&c, .conditions_of_another_kind, node) }
+  if c.goes_on() and found.kind != .bool { return TellTypes.condition(&c, node) }
   return found
 }
 

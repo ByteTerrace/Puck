@@ -2971,6 +2971,10 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let is_limited = c.kind(said) != .Block
   let limited = if is_limited then Expressions.expression(&c, said, Checking.Want()) else Checking.Found()
   if not c.goes_on() { return Rest() }
+  if first.kind != end.kind and first.kind.is_integer() and end.kind.is_integer() {
+    let _ = TellTypes.mismatch(&c, high, end, first.type)
+    return Rest()
+  }
   if first.kind != end.kind or not first.kind.is_integer() or (is_limited and not limited.range.is_one()) {
     c.stop(.loop_that_counts_in_one_type, node)
     return Rest()

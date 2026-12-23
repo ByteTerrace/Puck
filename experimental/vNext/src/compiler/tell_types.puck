@@ -780,6 +780,10 @@ export positional fn script_bound(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T001, "The loop needs an integer here, but `{}` is a view\nplaceholder: 1")
 }
 
+export positional fn condition(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T001, "A condition needs a `bool`\nhelp: Compare the value with the one you expect.\nplaceholder: false")
+}
+
 export positional fn script_condition(c: &Checking.Checking, node: u32) {
   stop(
     &c,

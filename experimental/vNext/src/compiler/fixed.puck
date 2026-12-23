@@ -756,7 +756,7 @@ positional fn quotient(
 
 /// [a] with its sign changed, or without one, by [op].
 export positional fn signed(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, node: u32) -> Checking.Found {
-  if not has_operators(&c, a, a, node) { return a }
+  if op != .absolute and not has_operators(&c, a, a, node) { return a }
   let x = plan_of(&c, a, node)
   if not c.goes_on() { return a }
   let plan = c.plans.unary(&c.kept, if op == .absolute then .absolute else .negate, x)
