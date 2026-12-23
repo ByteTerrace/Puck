@@ -19,6 +19,7 @@ import Operators
 import Pir
 import Places
 import Records
+import TellRanges
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -60,7 +61,7 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   let is_sized = one.seen.is_sized or two.seen.is_sized
   let are_known = one.seen.length.gives == .number and two.seen.length.gives == .number
   if is_sized and are_known and one.seen.length.range != two.seen.length.range {
-    c.stop(.view_of_as_many_elements, node)
+    TellRanges.unequal(&c, node, one.seen.length.range.low, two.seen.length.range.low)
     return Checking.Found()
   }
   let a = stack(Side)

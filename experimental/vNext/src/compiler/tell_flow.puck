@@ -1,0 +1,125 @@
+/// A view can travel through a call, but a local buffer ends with its function.
+module TellFlow
+import Checking
+import Loans
+import Pir
+import Telling
+import TellRanges
+import Texts
+
+// The last pass of Escapes already has the complete proof. It cannot be replayed for one function alone.
+export positional fn left(c: &Checking.Checking, node: u32, how: Checking.Goes) {
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let at = Telling.span(&c.tree, node)
+  let gives = how == .returned or c.kind(node) == .Return
+  b.tell(.E011, at.start, at.end,
+      if gives then "The result may show a local buffer after the function returns"
+          else "A view of a local buffer may escape into longer-lived storage", "", "")
+  b.more(0, 0, "\nnote: The buffer ends when this call or block ends.\nhelp: Copy the elements into storage supplied by the caller, or pass in a buffer that lives long enough.")
+  if gives and c.kind(node) == .Return {
+    let value = Telling.span(&c.tree, c.first(node))
+    b.more(value.start, value.end, "\nplaceholder: []")
+  } else if c.kind(node) != .Function {
+    b.more(at.start, at.end, "\nplaceholder: ")
+  }
+}
+
+/// The same bits that prove a call can keep a view identify the source parameter and how far through it the view lies.
+export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checking.Tie) {
+  let to = c.functions.get(one.by) else { left(&c, one.node, .called) return }
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let at = Telling.span(&c.tree, one.node)
+  var from: [u8] = ""
+  var into: [u8] = ""
+  var shown = false
+  for param in c.params_of(to.params) {
+    for level in 0..param.levels {
+      let place = sat(param.lent + level)
+      if Loans.bit(place) & tie.bit != 0 {
+        from = c.names.text(param.name)
+        shown = level > 0
+      }
+      if tie.ends == .stored and tie.row == place { into = c.names.text(param.name) }
+    }
+  }
+  if from == "" { left(&c, one.node, .called) return }
+  let name = if c.kind(one.node) == .Invoke then c.first(one.node) else Pir.nowhere
+  let span = Telling.span(&c.tree, name)
+  let target = b.source[span.start..span.end] else ""
+  let call = if name == Pir.nowhere then c.names.text(to.name) else target
+  let destination = stack(Texts.Writer)
+  destination.to = c.kept.zeros(sat(48 + length(into)))
+  if into != "" {
+    destination.write("in what `")
+    destination.write(into)
+    destination.write("` shows")
+  } else {
+    destination.write("in room that it takes")
+  }
+  b.c = destination.written() else "in longer-lived storage"
+  b.tell(.E011, at.start, at.end,
+      if shown then "`{a}` may keep what `{b}` shows, a view of a local `stack` buffer, {c}"
+          else "`{a}` may keep `{b}`, a view of a local `stack` buffer, {c}", call, from)
+  b.more(0, 0, "\nnote: The buffer ends when this function returns.\nhelp: Use a buffer that lives as long as the stored view.")
+  if c.kind(one.node) == .Invoke {
+    let parent = TellRanges.parent(&c, one.node)
+    if c.kind(parent) == .Return {
+      b.more(at.start, at.end, "\nplaceholder: none")
+      return
+    }
+  }
+  b.more(at.start, at.end, "\nplaceholder: ")
+}
+
+export positional fn gone(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = Telling.span(&c.tree, node)
+    c.told.book.tell(.E014, at.start, at.end,
+        "The member used by {a} may have been removed\nhelp: Look it up again by its ID and handle a missing member with `else`.",
+        TellRanges.quote(&c, at, "this operation"), "")
+  }
+  return Checking.Found()
+}
+
+// A declaration has no body to replay. A use of an address does.
+export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let kind = c.kind(node)
+  if not c.fault(node) and kind != .Foreign and kind != .Cell { return Checking.Found() }
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let module_at = Telling.span(&c.tree, c.child(0, .Module)).start
+  let at = Telling.span(&c.tree, node)
+  let what = if kind == .Foreign then "A `foreign` declaration" else if kind == .Cell then "A `cell`"
+      else if kind == .Invoke then "This address operation" else "Using a pointer"
+  b.tell(.E012, at.start, at.end, "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.", what, "")
+  // An address of a field is not a reference to its owner. In an argument position try the owner itself.
+  if kind == .Invoke and c.built_in(node).does == .address and c.kind(TellRanges.parent(&c, node)) == .Argument {
+    let field = c.first(c.first(c.part(node, 1)))
+    if c.kind(field) == .Select {
+      let owner = Telling.span(&c.tree, c.first(field))
+      b.a = b.source[owner.start..owner.end] else ""
+      b.more(at.start, at.end, "\nhelp: Pass a reference to the containing value if the parameter takes one.\nplaceholder: &{a}")
+      return Checking.Found()
+    }
+  }
+  b.more(module_at, module_at, "\nplaceholder: raw ")
+  if kind == .Invoke {
+    let op = c.built_in(node).does
+    if op == .claim or op == .share {
+      let p = c.first(c.part(c.part(node, 1), 1))
+      let target = c.meant(p)
+      if c.kind(p) == .Name and target.means == .local {
+        let local = c.locals.get(target.at) else { return Checking.Found() }
+        if c.row(local.type).is.kind == .ptr {
+          let where_ = Telling.span(&c.tree, p)
+          b.tell(.E012, where_.start, where_.end, "Using the pointer `{}` requires a `raw` module\nhelp: Pass a view instead.", "", "")
+          b.more(module_at, module_at, "\nplaceholder: raw ")
+        }
+      }
+    }
+  }
+  return Checking.Found()
+}

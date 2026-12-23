@@ -830,6 +830,7 @@ export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
 export positional fn fault(c: &Checking, at: u32) -> bool {
   if not c.goes_on() { return false }
   c.stop(.fault, at)
+  c.told.needs = .neither
   if c.telling { c.told.begin() }
   return c.telling
 }
@@ -943,7 +944,7 @@ export positional fn unproved(c: &Checking, why: Reasons.Reason, like: Found, at
 
 /// Whether what stopped the checker is that it could not prove something.
 export positional fn is_unproved(c: &Checking) -> bool {
-  return Reasons.proves(c.why)
+  return Reasons.proves(c.why) and not (c.why == .fault and c.told.needs == .clamp)
 }
 
 /// Has the steps that come now be written for the statement [node].

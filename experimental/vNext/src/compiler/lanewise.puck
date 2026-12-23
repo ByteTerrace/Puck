@@ -12,6 +12,7 @@ import Natives
 import Numbers
 import Operators
 import Pir
+import TellMath
 import Reasons
 import Reals
 
@@ -202,7 +203,7 @@ export positional fn nearest(c: &Checking.Checking, of: Checking.Found, to: u32,
   let one = Lanes.opened(&c, if kind.is_fixed() then Numbers.settled(&c, of, kind, node) else of)
   let is_whole = one.gives == .whole or one.kind.is_integer()
   let is_one_sort = if kind.is_fixed() then one.kind == kind else is_whole and kind.is_integer()
-  if not is_one_sort or one.kind == .u256 or kind == .u256 { return never(&c, .clamp_to_its_place, node) }
+  if not is_one_sort or one.kind == .u256 or kind == .u256 { return TellMath.short_clamp(&c, node) }
   if not c.goes_on() { return of }
   if one.gives == .whole or one.gives == .number { return closest(&c, one, kind, limits) }
   let count = max(Lanes.count(&c, of.type), 1)
