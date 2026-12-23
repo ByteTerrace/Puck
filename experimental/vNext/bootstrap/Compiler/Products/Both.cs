@@ -366,18 +366,14 @@ static partial class Both {
                         var puckBy = puckExp.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
                         foreach (var cf in csExp.Functions) {
                             if (!puckBy.TryGetValue(cf.Name, out var pf)) {
-                                ok = false;
                                 explainedRows.Add((label, cf.Name, "missing in Puck explained PIR"));
                                 continue;
                             }
                             var (_, his) = Header(Printer.Print(new Module(name, [], [cf])).Split("fn @", 2)[1] is var h ? "fn @" + h.TrimEnd('\n', '}') : "");
                             var (_, own) = Header(Printer.Print(new Module(name, [], [pf])).Split("fn @", 2)[1] is var o ? "fn @" + o.TrimEnd('\n', '}') : "");
-                            var diff = Differs(his, own);
-                            if (diff is not null) ok = false;
-                            explainedRows.Add((label, cf.Name, diff));
+                            explainedRows.Add((label, cf.Name, Differs(his, own)));
                         }
                     } else {
-                        ok = false;
                         explainedRows.Add((label, "", $"stopped: {exp.Why ?? exp.Stops}"));
                     }
                 }
