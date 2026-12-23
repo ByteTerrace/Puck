@@ -1110,7 +1110,7 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   var other = beside(&c, asked, one)
   // A named flag on the left supplies the type of a bare variant, but does not make a
   // qualifier on an independently typed operand redundant.
-  if one.gives == .parts and Enums.is_choice(&c, one.type) and not is_untyped(&c, right) { other = asked }
+  if one.gives == .parts and Enums.is_choice(&c, one.type) and independent(&c, left, right) { other = asked }
   other.is_factor = are_typed
   if op != .multiply and not is_bare { other.is_aside = false }
   let two = if_there(&c, expression(&c, right, other))
@@ -1138,7 +1138,8 @@ positional fn facing(
   left: u32,
   right: u32,
 ) -> Checking.Want {
-  if asked.type == 0 and is_nameless(&c, left) and not is_untyped(&c, right) {
+  if asked.type == 0 and (is_nameless(&c, left) or qualified(&c, left))
+      and not qualified(&c, right) and not is_untyped(&c, right) {
     let named = probed(&c, right)
     if Enums.is_choice(&c, named) { return beside(&c, asked, Checking.Found(gives = .parts, type = named)) }
   }
@@ -1308,7 +1309,7 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if one.gives == .parts {
     named_once(&c, one)
     let other = if is_turned then left else right
-    let typed = Enums.is_choice(&c, one.type) and not is_nameless(&c, other) and not is_untyped(&c, other)
+    let typed = Enums.is_choice(&c, one.type) and independent(&c, if is_turned then right else left, other)
     let two = if typed then expression(&c, other, want) else fitted(&c, other, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
     if typed and two.type != one.type { return TellTypes.mismatch(&c, other, two, one.type) }
@@ -1608,6 +1609,18 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
 positional fn way(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
   let found = if cut == .none then expression(&c, node, want) else low(&c, node, cut)
   return if found.gives == .sampled then SnapshotReads.whole(&c, found, node) else found
+}
+
+// The qualifier in `state.phase == Phase.busy` can be dropped. In `Phase.idle == Phase.busy`
+// neither side supplies a type independently of the qualifiers.
+positional fn qualified(c: &Checking.Checking, node: u32) -> bool {
+  let name = if c.kind(node) == .Invoke then c.first(node) else node
+  return c.kind(name) == .Select and c.meant(c.first(name)).means == .type
+}
+
+positional fn independent(c: &Checking.Checking, left: u32, right: u32) -> bool {
+  if is_nameless(&c, right) or is_untyped(&c, right) { return false }
+  return not qualified(&c, right) or qualified(&c, left)
 }
 
 // Whether [node] is a variant without the name of its enum.
