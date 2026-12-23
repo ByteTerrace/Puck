@@ -202,6 +202,13 @@ export positional fn arguments(w: &Work, tree: &Grammar.Tree, id: u32) -> [u32] 
   return w.parts(&tree, list, .Argument)
 }
 
+/// The arguments that the instance [id] of the world gives, for who asks after [check].
+export positional fn given_by(w: &Work, id: u32) -> [u32] {
+  var all: [u32] = []
+  let fits = w.book.supply.run(from = &w.from, work = () { all = w.arguments(&w.tree, id) })
+  return if fits then all else []
+}
+
 /// The number of the module that the instance [id] is of, or [Blueprints.none].
 export positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
   let named = name(&tree, id, if has(&tree, id, .Colon) then 1 else 0)

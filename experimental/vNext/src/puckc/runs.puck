@@ -1,0 +1,139 @@
+/// Runs code that the compiler has just made, in this very process ([TrialCode.Host]). Each call is one of [Faults], so
+/// a fault ends the call and not `puckc`. Another thread looks at what runs, and ends a call that does not end.
+raw module Runs
+import Bytes
+import Cpu
+import Faults
+import Os
+import Texts
+import TrialCode
+
+// How often the thread that looks does so, and for how many times one call may be there before it is ended. It counts
+// its looks and asks no clock, so a computer that slept has not used up the time.
+const each_look: u32 = 250
+/// The seconds after which a call is taken to be in a loop that does not end.
+export const most_seconds: u32 = 10
+const most_looks: u32 = most_seconds * 1000 / each_look
+const no_event: u64 = greatest(u64)
+
+struct State {
+  opened: u32          // 0 before the first question, then 1 if code can run, and else 2.
+  number: u32          // The number of the call, never 0.
+  busy: u32            // Whether it runs.
+  ended: u32           // The number of the call that the other thread wanted to end.
+  // What [Faults.watch] reads: while it is 0 the call is behind all others, so that [Os.stop] may end it.
+  event: u64
+}
+cell state
+
+fn begin() -> bool {
+  let s = &State(address(state))
+  s.event = no_event
+  if Cpu.missing_baseline_feature() != "" { return false }
+  let memory = Os.reserve(bytes = Faults.room)
+  if memory == null { return false }
+  Faults.begin(memory = memory)
+  Faults.watch(event = address(s.event))
+  return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
+      and Os.hear_faults()
+      and Os.thread(start = address(look), given = null, stack = 65536)
+}
+
+/// Shows in [to] how code runs here, on a thread that has [stack] bytes of stack. Returns `false` where none can.
+export fn host(to: &TrialCode.Host, stack: u64) -> bool {
+  let s = &State(address(state))
+  if s.opened == 0 { s.opened = if begin() then 1 else 2 }
+  if s.opened != 1 { return false }
+  to = TrialCode.Host(
+    place = address(place),
+    release = address(release),
+    call = address(call),
+    stack = stack,
+    upper = Cpu.isa_level() == 2,
+    windows = Os.system == "win",
+  )
+  return true
+}
+
+fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
+  let at = Os.reserve(bytes = count)
+  if at == null { return null }
+  Bytes.copy(to = at, from = bytes, count = count)
+  if executable != 0 and not Os.protect(at = at, bytes = executable, executable = true) {
+    Os.release(at = at)
+    return null
+  }
+  return at
+}
+
+fn release(copy: ptr) { Os.release(at = copy) }
+
+fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
+  let s = &State(address(state))
+  let to = &view_from_pointer(&[TrialCode.Ended], ended, 1)[0]
+  // The other thread may end the call after the one that it meant. That is then made again.
+  for _ in 0..100 {
+    let number = max(wrap(s.number + 1), 1)
+    atomic_exchange(u32, address(s.number), number)
+    atomic_exchange(u32, address(s.busy), 1)
+    let made: u32? = Faults.run(
+      place = 0,
+      thread = Os.thread_id(),
+      target = target,
+      context = frame,
+      from = number,
+      to = number,
+    )
+    atomic_exchange(u32, address(s.busy), 0)
+    if let there = made { return there }
+    let fault = &Faults.Call(Faults.last(place = 0))
+    if fault.cause == .thread {
+      if atomic_add(u32, address(s.ended), 0) != number {
+        Os.sleep_ms(milliseconds = 1)
+        continue
+      }
+      to.way = .endless
+      let w = stack(Texts.Writer)
+      w.to = to.text
+      w.write("it did not end within ")
+      w.write_u64(most_seconds)
+      w.write(" seconds")
+      to.count = wrap(u32(length(w.written() else "")))
+      return 0
+    }
+    to.way = .fault
+    let w = stack(Texts.Writer)
+    w.to = to.text
+    Faults.describe(w = &w, fault = &fault)
+    to.count = wrap(u32(length(w.written() else "")))
+    return 0
+  }
+  to.way = .endless
+  return 0
+}
+
+fn look(given: ptr) -> u32 {
+  let s = &State(address(state))
+  var seen: u32 = 0
+  var looks: u32 = 0
+  while true unbounded {
+    Os.sleep_ms(milliseconds = each_look)
+    let number = atomic_add(u32, address(s.number), 0)
+    if number != seen or atomic_add(u32, address(s.busy), 0) == 0 {
+      seen = number
+      looks = 0
+      continue
+    }
+    looks = sat(looks + 1)
+    if looks < most_looks { continue }
+    atomic_exchange(u32, address(s.ended), number)
+    atomic_exchange(u64, address(s.event), 0)
+    while atomic_add(u32, address(s.number), 0) == number and atomic_add(u32, address(s.busy), 0) != 0 unbounded {
+      Os.stop(call = Faults.last(place = 0))
+      Os.sleep_ms(milliseconds = 1)
+    }
+    atomic_exchange(u64, address(s.event), no_event)
+    looks = 0
+  }
+  return 0
+}
