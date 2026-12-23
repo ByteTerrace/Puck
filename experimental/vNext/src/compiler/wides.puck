@@ -791,11 +791,32 @@ positional fn args(c: &Checking.Checking, span: Pir.Span) -> [u32] {
   return Pir.rows(of = c.args.items, span = span) else c.args.items[0..0]
 }
 
+// How many of [count] values in [all], in front of the last [behind], have 256 bits.
+positional fn wide_ones(c: &Checking.Checking, all: Pir.Span, behind: u32, count: u32) -> u32 {
+  let end = sat(all.count - behind)
+  var wide: u32 = 0
+  for nth in sat(end - count)..max(end, sat(end - count)) {
+    let value = c.draft.code.listed(all)[nth] else nowhere
+    if Limbs.is_wide(kind(&c, value)) { sat(wide += 1) }
+  }
+  return wide
+}
+
 // Has the step [at], or what its regions begin with, read or give words where it had numbers of 256 bits.
 positional fn widen_reads(c: &Checking.Checking, at: u32) {
   let from = c.args.count
   let step = c.draft.code.step(at)
-  if has_wide(&c, step.operands) { c.draft.code.set_reads(at, args(&c, spread(&c, step.operands, false))) }
+  if not has_wide(&c, step.operands) { return }
+  if step.op == .call {
+    // The last that a call reads are those that its blocks take along, and then those that they only read.
+    let shared = wide_ones(&c, step.operands, 0, step.shared)
+    let carried = wide_ones(&c, step.operands, step.shared, step.carried)
+    if let own = &c.draft.code.steps.items[at] {
+      wrap(own.shared += shared * (Limbs.words - 1))
+      wrap(own.carried += carried * (Limbs.words - 1))
+    }
+  }
+  c.draft.code.set_reads(at, args(&c, spread(&c, step.operands, false)))
   c.args.count = min(c.args.count, from)
 }
 
@@ -966,9 +987,7 @@ export positional fn split(c: &Checking.Checking) {
   split_region(&c, 0)
   for one in c.blocks.used() {
     if one.region == nowhere { continue }
-    let passes = any(for value in code.params(one.region) { Limbs.is_wide(code.type(value).kind) })
-        or any(for value in code.reads(code.ends(one.region).last) { Limbs.is_wide(code.type(value).kind) })
-    if passes { c.stop(.numbers_of_256_bits_that_a_block_takes_or_gives, 0) }
+    widen_params(&c, one.region)
     split_region(&c, one.region)
   }
 }
