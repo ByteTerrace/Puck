@@ -185,16 +185,14 @@ static partial class Both {
     /// that its module asks for, with their number, or null without any. A call is only the name there, and no function's code hangs on another one's.
     /// </summary>
     static (string Code, int Versions)? Code(Planting.Made made, string f) {
-        var (m, from) = made.Versions;
-        bool Is(string name) => Whole(name) == f || from.TryGetValue(name, out var source) && source != name && Is(source);
-        var open = made.Pir.Functions.Where(g => g.IsOpen).Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
-        // What is left of an open function under its own name is empty.
-        var all = m.Functions.Where(g => !open.Contains(g.Name) && Is(g.Name)).ToArray();
+        var (m, from, empty) = made.Versions;
+        string Source(string name) => from.TryGetValue(name, out var source) && source != name ? Source(source) : name;
+        var all = m.Functions.Where(g => !empty.Contains(g.Name) && Whole(Source(g.Name)) == f).ToArray();
         if (all.Length == 0) return null;
         return (string.Join('\n', all.SelectMany(g => new[] { Tier.Low, Tier.Upper }, (g, tier) => {
             var code = Emitter.Emit(Selector.Select(m, g, false, Mapped.Platform, tier));
             return $"{g.Name} {Convert.ToHexString(code.Code)} {string.Join(' ', code.Fixups)} {string.Join(' ', code.Constants.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => Convert.ToHexString(c.Value)))}";
-        })), all.Count(g => !g.Name.Contains("'block", StringComparison.Ordinal)));
+        })), all.Count(g => Source(g.Name) == f));
     }
 
     /// <summary>The places in a function and its blocks that read memory.</summary>
