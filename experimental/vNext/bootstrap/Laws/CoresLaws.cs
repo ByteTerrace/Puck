@@ -291,11 +291,15 @@ public static unsafe class CoresLaws {
             foreach (var shift in new[] { 0, rng.Next(-40, 41), 200 }) {
                 BigInteger[][] args = [[1024], [1024 + 4 * shift]];
                 var memory = ApartLaws.Memory(rng);
-                var (plain, parted) = ((byte[])memory.Clone(), (byte[])memory.Clone());
+                var plain = (byte[])memory.Clone();
                 var want = new Interpreter(written, plain).Call("f", args);
                 var grain = rng.Next(1, 5);
-                var got = new Interpreter(ranged, parted) { Ranges = (count, _) => Shuffled(rng, count, grain) }.Call("f", args);
-                Assert.True(want[0][0] == got[0][0] && plain.AsSpan().SequenceEqual(parted), $"with b {shift} numbers from a and {grain} steps in a range the loop gives {want[0][0]}, and its ranges {got[0][0]}:\n{text}\n{Printer.Print(ranged)}");
+                // Without ranges to play, the interpreter takes all steps as one, as the price model does.
+                foreach (var parts in new Func<uint, int, IEnumerable<(uint, uint, uint)>>?[] { (count, _) => Shuffled(rng, count, grain), null }) {
+                    var parted = (byte[])memory.Clone();
+                    var got = new Interpreter(ranged, parted) { Ranges = parts }.Call("f", args);
+                    Assert.True(want[0][0] == got[0][0] && plain.AsSpan().SequenceEqual(parted), $"with b {shift} numbers from a and {grain} steps in a range the loop gives {want[0][0]}, and its ranges {got[0][0]}:\n{text}\n{Printer.Print(ranged)}");
+                }
             }
         }
         Assert.True(split > loops / 10, $"only {split} of {loops} drawn loops were split");
