@@ -145,7 +145,7 @@ public sealed partial class Checker {
     bool Conflicts(Syntax clause, bool lanes, IReadOnlyList<string> beside) {
         var typed = ParameterOf(clause)!.Value;
         var named = clause.TextOf(typed);
-        if (!Language.Contains(named) && !declared.ContainsKey(named) && !beside.Contains(named)) {
+        if (!Tokens.Language.Contains(named) && !declared.ContainsKey(named) && !beside.Contains(named)) {
             return false;
         }
         var free = (lanes ? new[] { "N", "M" } : ["T", "U", "V"]).FirstOrDefault(n => !declared.ContainsKey(n) && !beside.Contains(n)) ?? Fresh(lanes ? "N" : "T");

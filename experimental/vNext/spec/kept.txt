@@ -43,7 +43,6 @@ Faces.nested_type'recursive
 Fall.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Feeds.settle  # An `else { break }` that is proved never to run is left out, and with it what the loop carries for it.
 Field.cast  # Constants and stores stand in another order. The machine code is the same.
-Fixed.nearest
 Flags.run
 Flags.turns
 Form.new_line

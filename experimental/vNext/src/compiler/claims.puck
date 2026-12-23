@@ -18,6 +18,7 @@ import TellResults
 import Places
 import Records
 import TellRanges
+import TellTypes
 
 const nowhere: u32 = Pir.nowhere
 /// In place of the number of a parameter: the result.
@@ -120,7 +121,7 @@ export positional fn begin(c: &Checking.Checking) {
     // If those before it prove its opposite, nothing can call the function.
     let low = number(&c, all, one.high, Checking.Found())
     if Places.is_inside(&c, low, sat(1 - one.gap), number(&c, all, one.low, Checking.Found())) {
-      c.stop(.arguments_that_its_where_allows, own.node)
+      TellTypes.clause(&c, own.node, false)
       return
     }
     learn(&c, all, one, Checking.Found(), nowhere)

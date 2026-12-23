@@ -737,7 +737,7 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
       if is_taken {
         TellDeclared.foreign_at_param(&c, one, to.node)
       } else if not Raws.crosses(&c, type, not is_list) {
-        c.stop(.type_that_foreign_code_knows, one)
+        TellTypes.foreign_type(&c, if is_list then c.first(one) else one)
       }
       if is_list { c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type)) }
       if not is_list { own.gives = type }

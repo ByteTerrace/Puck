@@ -204,23 +204,24 @@ public sealed partial class ReferencePages {
 
     string Price(Entry e) {
         // No tick runs the compiler, and the model walks its loops in loops for minutes.
-        if (e.Page.Symbol is not { } symbol || e.Item.Kind != SyntaxKind.Function || IsCompiler(e.Page)) return "";
+        if (e.Page.Product is null || e.Page.Face is not { } face || e.Item.Kind != SyntaxKind.Function || IsCompiler(e.Page)) return "";
         const string label = "Steam Deck estimate";
         if (e.Item.Child(SyntaxKind.Where) is not null) {
-            var versions = Versions(e.Name, symbol).Select(v => v.Function).Where(f => !f.Effect.HasFlag(Effect.Gpu) && !f.Effect.HasFlag(Effect.Node));
-            var times = string.Join(", ", versions.Select(f => Version(e.Page, f)));
+            if (face.Generics.FirstOrDefault(g => g.Name == e.Name) is not { } generic) return "";
+            var versions = generic.Versions.Where(v => !v.As.Effect.HasFlag(Effect.Gpu) && !v.As.Effect.HasFlag(Effect.Node));
+            var times = string.Join(", ", versions.Select(v => Version(e.Page, generic.Type.Length > 0, v.Choice, v.As.Name, v.As.Effect)));
             return times.Length == 0 ? "" : $"{label} {times}";
         }
-        return symbol.Functions.FirstOrDefault(f => f.Name == e.Name) is { } function && !function.Effect.HasFlag(Effect.Gpu) && !function.Effect.HasFlag(Effect.Node)
+        return face.Exports.FirstOrDefault(f => f.Name == e.Name) is { } function && !function.Effect.HasFlag(Effect.Gpu) && !function.Effect.HasFlag(Effect.Node)
             ? $"{label} {Estimate(e.Page, e.Name).Time}" : "";
     }
 
     /// <summary>The machine code of a function of the library that calls nothing. Of the versions of a generic one, that of the widest type of at most 64 bits.</summary>
     string Machine(Entry e) {
-        if (e.Page.Symbol is not { Source.Standard: true } symbol || e.Item.Kind != SyntaxKind.Function) return "";
-        var function = e.Item.Child(SyntaxKind.Where) is null ? symbol.Functions.FirstOrDefault(f => f.Name == e.Name)
-            : Versions(e.Name, symbol).Select(v => v.Function).Where(f => f.Chosen is { } c && PType.Of(c.Kind).Width <= 64).MaxBy(f => PType.Of(f.Chosen!.Value.Kind).Width);
-        return function is null || function.Effect.HasFlag(Effect.Gpu) || function.Effect.HasFlag(Effect.Node) ? "" : CodeListing.Folded(symbol, function.Name, Priced(e.Page, function.Name, false, Cost.Few), n => pages.Values.FirstOrDefault(p => p.Name == n) is { Symbol: { } s } page ? (s, page.Notes) : null);
+        if (e.Page.Product is null || !e.Page.Syntax.Tree.Source.Standard || e.Page.Face is not { } face || e.Item.Kind != SyntaxKind.Function) return "";
+        var function = e.Item.Child(SyntaxKind.Where) is null ? face.Exports.FirstOrDefault(f => f.Name == e.Name)
+            : face.Generics.FirstOrDefault(g => g.Name == e.Name)?.Versions.Where(v => PType.Of(v.Choice.Kind).Width <= 64).MaxBy(v => PType.Of(v.Choice.Kind).Width).As;
+        return function is null || function.Effect.HasFlag(Effect.Gpu) || function.Effect.HasFlag(Effect.Node) ? "" : CodeListing.Folded(e.Page.Symbol!, function.Name, Priced(e.Page, function.Name, false, Cost.Few), n => pages.Values.FirstOrDefault(p => p.Name == n) is { Symbol: { } s } page ? (s, page.Notes) : null);
     }
 
     [Flags]

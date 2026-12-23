@@ -203,6 +203,7 @@ export struct Turn {
   ended: u32 = 0
   pairs: Pir.Span = Pir.Span()
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
+  is_sure: bool = false   /// Whether an `else` had nothing to do in that trial.
 }
 
 /// A condition behind which code runs only if it holds, where an `else` is there for that. [Elses] has more.

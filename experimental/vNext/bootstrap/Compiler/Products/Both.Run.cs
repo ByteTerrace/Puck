@@ -151,7 +151,7 @@ static partial class Both {
             if (asked.Count == 0) {
                 var (same, ran) = Itself(home, rows.Where(r => !r.Test).Select(r => r.Function), say);
                 good &= same;
-                if (same) rows = [.. rows.Select(r => r.How is Judged.Unreached && ran.Contains(r.Function) ? r with { How = Judged.Compiler } : r)];
+                if (same) rows = [.. rows.Select(r => (r.How is Judged.Unreached || !r.Test && r.How is Judged.Tests) && ran.Contains(r.Function) ? r with { How = Judged.Compiler } : r)];
             }
             all.AddRange(rows);
         }

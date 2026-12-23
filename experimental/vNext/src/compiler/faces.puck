@@ -20,6 +20,7 @@ import Pir
 import Records
 import Structs
 import Tables
+import TellTypes
 import Texts
 import Tied
 import Types
@@ -224,7 +225,7 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   if of.opens.count == 0 and of.several == nowhere and not (of.effect == .gpu and of.outside == "") {
     let are_numbers = not any(for param in params { not is_handed(&c, param.type.type) })
         and is_handed(&c, of.gives.type)
-    if not are_numbers { c.stop(.exported_functions_that_are_handed_what_is_no_number, of.node) }
+    if not are_numbers { TellTypes.hide(&c, of.node) }
   }
   to.effect = u8(of.effect)
   to.positional = of.is_positional

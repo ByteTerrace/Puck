@@ -384,3 +384,171 @@ export positional fn beside(c: &Checking.Checking, node: u32) -> Checking.Found 
   b.more(at.start, at.end, if unit then "\nplaceholder: unit64" else "\nplaceholder: u64")
   return Checking.Found()
 }
+
+// Only a missing argument has no name to point at. Locate it in parameter order after allowing for a receiver.
+export positional fn arguments(
+  c: &Checking.Checking,
+  node: u32,
+  all: u32,
+  params: Pir.Span,
+  led: u32,
+) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, all)
+  let b = &c.told.book
+  let need = sat(params.count - led)
+  if need > c.count(all) {
+    for nth in led..params.count {
+      if Orders.arg_for(&c, params, led, all, nth) != Pir.nowhere { continue }
+      let param = c.params.get(sat(params.at + nth)) else { break }
+      let key = c.names.text(param.name)
+      b.tell(.T018, at.start, at.end, "This call needs an argument for `{a}`", key, "")
+      let end = sat(at.end - 1)
+      b.more(end, end, if c.count(all) == 0 then "\nplaceholder: {a} = 0" else "\nplaceholder: , {a} = 0")
+      return Checking.Found()
+    }
+  }
+  b.tell(
+    .T018,
+    at.start,
+    at.end,
+    "This call needs {a} arguments and has {b}\nplaceholder: ()",
+    decimal(&c, need),
+    decimal(&c, c.count(all)),
+  )
+  return Checking.Found()
+}
+
+export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) -> Checking.Found {
+  if not TellTypes.start(&c, node) { return Checking.Found() }
+  let args = c.part(node, 1)
+  let at = Telling.span(&c.tree, args)
+  let b = &c.told.book
+  let name = TellTypes.source(&c, c.first(node))
+  if need == 0 {
+    b.tell(.T018, at.start, at.end, "`{a}` takes no arguments\nplaceholder: ()", name, "")
+  } else {
+    b.number = c.count(args)
+    b.tell(.T018, at.start, at.end, "`{a}` needs {b} arguments and has {number}", name, decimal(&c, need))
+    let end = sat(at.end - 1)
+    b.more(end, end, if c.count(args) == 0 then "\nplaceholder: 0" else "\nplaceholder: , 0")
+  }
+  return Checking.Found()
+}
+
+export positional fn option(c: &Checking.Checking, node: u32) {
+  let name = c.own(node)
+  let words = if name == "clear" then "Only the first graphics pass can clear the screen"
+      else if name == "blend" then "Use `over` or `add` for blending"
+      else "Unknown graphics pass option"
+  if not TellTypes.start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(.T018, at.start, at.end, words, "", "")
+  let comma = c.tree.tokens.token(sat(c.tree.node(node).first - 1))
+  b.more(comma.start, at.end, "\nplaceholder: ")
+}
+
+export positional fn elements(c: &Checking.Checking, node: u32, most: u32) {
+  if not TellTypes.start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.number = most
+  c.told.book.tell(
+    .T018,
+    at.start,
+    at.end,
+    "A compute pass needs between 1 and {number} elements\nplaceholder: {number}",
+    "",
+    "",
+  )
+}
+
+export positional fn count_block(c: &Checking.Checking, block: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    block,
+    .T018,
+    "`count` takes no block\nhelp: Use `where` to choose what to count.\nplaceholder: ",
+  )
+}
+
+export positional fn depth_buffer(c: &Checking.Checking, node: u32, pass_node: u32) {
+  if not TellTypes.start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let args = c.child(pass_node, .Arguments)
+  let screen = Telling.span(&c.tree, c.first(args))
+  let b = &c.told.book
+  b.tell(
+    .T018,
+    at.start,
+    at.end,
+    "A fragment can give a position only if its pass has a depth buffer\nhelp: Add `depth` to the graphics pass.",
+    "",
+    "",
+  )
+  b.more(screen.end, screen.end, "\nplaceholder: , depth")
+}
+
+export positional fn missing_member(c: &Checking.Checking, type: u32, all: u32, key: u32) -> Checking.Found {
+  if not TellTypes.start(&c, all) { return Checking.Found() }
+  let at = Telling.span(&c.tree, all)
+  let b = &c.told.book
+  let ordered = c.row(type).is.marks & .positional != .none
+  b.tell(.T021, at.start, at.end, "`{a}` needs an initial value for `{b}`", TellTypes.name(&c, type), c.text(key))
+  let end = sat(at.end - 1)
+  if ordered {
+    b.more(end, end, "\nhelp: Give the remaining members in this order, starting with `{b}`.\nplaceholder: , 0")
+    return Checking.Found()
+  }
+  let w = stack(Texts.Writer)
+  let fields = c.members(type)
+  // Each missing name takes its spelling, a comma and space, then " = 0".
+  var size: u64 = 0
+  for one in fields { size = sat(size + (length(c.text(one.name)) + 6)) }
+  w.to = c.kept.zeros(size)
+  var comma = c.count(all) != 0
+  for one in fields {
+    if one.start != 0 or c.row(one.type).traits & .begins != .none { continue }
+    let word = c.text(one.name)
+    if any(for k in 0..c.count(all) { c.word(c.part(all, k), 0) == word }) { continue }
+    if comma { w.write(", ") }
+    w.write(word)
+    w.write(" = 0")
+    comma = true
+  }
+  b.c = w.written() else { return Checking.Found() }
+  b.more(end, end, "\nplaceholder: {c}")
+  return Checking.Found()
+}
+
+export positional fn same_parameters(c: &Checking.Checking, first: u32, node: u32) {
+  if not c.final_fault(node) { return }
+  let wanted = c.child(first, .Parameters)
+  let given = c.child(node, .Parameters)
+  let b = &c.told.book
+  for k in 0..min(c.count(wanted), c.count(given)) {
+    let one = c.part(wanted, k)
+    let other = c.part(given, k)
+    let name = c.word(one, 0)
+    if name == c.word(other, 0) { continue }
+    let at = c.tree.tokens.token(c.tree.node(other).first)
+    b.tell(
+      .T033,
+      at.start,
+      at.end,
+      "The first declaration names this parameter `{a}`\nhelp: Use the same name here and in the body.\nplaceholder: {a}",
+      name,
+      "",
+    )
+    return
+  }
+  let at = Telling.span(&c.tree, given)
+  b.tell(
+    .T033,
+    at.start,
+    at.end,
+    "The two declarations need the same parameter names in the same order\nplaceholder: {a}",
+    TellTypes.source(&c, wanted),
+    "",
+  )
+}

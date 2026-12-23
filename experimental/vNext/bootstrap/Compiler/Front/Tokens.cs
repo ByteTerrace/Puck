@@ -1,3 +1,5 @@
+using Puck.Formats;
+
 namespace Puck.Compiler;
 
 public enum TokenKind : byte {
@@ -27,6 +29,31 @@ public static class Tokens {
     /// <summary>The words that begin an item of a module: <c>Grammar.items</c>.</summary>
     internal static string[] Items => items.Value;
     static readonly Lazy<string[]> items = new(() => Front.Keywords(1));
+
+    /// <summary>Built-in call names and their usual argument counts.</summary>
+    internal static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
+        ["unit_vector"] = 1,
+        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["unit_from_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
+        ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
+        ["atomic_exchange"] = 3, ["atomic_add"] = 3, ["atomic_compare_exchange"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
+        ["sin_turns"] = 1, ["cos_turns"] = 1, ["angle_turns"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
+        ["next_random"] = 1, ["random_at"] = 2, ["hash"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["view_from_pointer"] = 3,
+        ["room"] = 2,
+    };
+
+    /// <summary>Gets all built-in language keywords, types, and intrinsic names allowed in backticks in doc comments.</summary>
+    internal static HashSet<string> Language => language ??= new([.. Reserved, .. Items, .. PlainNames(), .. BuiltIns.Keys, "Host", "State", "none", "timeless", "screen_size"], StringComparer.Ordinal);
+    static HashSet<string>? language;
+
+    static IEnumerable<string> PlainNames() {
+        foreach (var k in Enum.GetValues<Kind>().Where(k => k is not (Kind.Snorm16 or Kind.Float16 or Kind.Open))) {
+            yield return k.Name;
+            for (var n = 2; n <= 4 && k != Kind.Ptr && !k.IsWide; n++) {
+                yield return $"{k.Name}x{n}";
+            }
+        }
+    }
 
     /// <summary>Full numeric type suffixes accepted on literals, such as <c>0.1fixed64</c> or <c>5u8</c>.</summary>
     static readonly HashSet<string> Suffixes = ["u8", "u16", "u32", "u64", "u128", "u256", "i8", "i16", "i32", "i64", "i128", "i256", "fixed32", "fixed64", "unit64", "float32"];

@@ -472,7 +472,7 @@ public sealed partial class Selector {
         }
     }
 
-    static Kind Abi(PType t) => Checker.AbiOf(PType.Of(Part(t.Kind))) ?? throw new Refusal("PIR04", $"The x86-64 back end does not support `{t.Kind.ToString().ToLowerInvariant()}`; use `float32` or convert on the GPU");
+    static Kind Abi(PType t) => PType.Of(Part(t.Kind)).Abi ?? throw new Refusal("PIR04", $"The x86-64 back end does not support `{t.Kind.ToString().ToLowerInvariant()}`; use `float32` or convert on the GPU");
     static Kind[] Flat(IEnumerable<PType> types) => [.. types.SelectMany(t => Enumerable.Repeat(Abi(t), t.Lanes * Parts(t.Kind)))];
 
     void Parameters() {
