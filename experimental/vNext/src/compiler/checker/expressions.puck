@@ -330,6 +330,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     }
     return if want.exact then found else deferred(&c, local, found, node)
   }
+  if what.means == .lanes { return c.number(.none, what.at, after) }
   if what.means == .constant {
     let table = table(&c, node)
     if table != 0 {
@@ -2191,7 +2192,8 @@ positional fn nested_front(
   }
   // A sum of lanes is made of operators as well, so each lane has its own.
   if kind == .Invoke and c.built_in(node).way == .sum and is_lone_sum(&c, node) { return true }
-  let is_number = kind == .Name and c.meant(node).means == .constant
+  let means: Checking.Means = if kind == .Name then c.meant(node).means else .nothing
+  let is_number = means == .constant or means == .lanes
   let lies = (kind == .Name or kind == .Select or (kind == .Element and not reads_result(&c, node))) and not disturbed
   if is_number or lies or (kind == .Invoke and filled_with(&c, node) != nowhere) { return true }
   // By itself such a choice is rounded, and a comparison takes what stands in it exactly. So each lane has both ways,
@@ -2369,7 +2371,9 @@ positional fn whole_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   let own = ungrouped(&c, node)
   let what = c.meant(own)
   if c.kind(own) == .Number { return literal(&c, own) }
-  if (c.kind(own) != .Name and c.kind(own) != .Select) or what.means == .constant { return Checking.Found() }
+  if (c.kind(own) != .Name and c.kind(own) != .Select) or what.means == .constant or what.means == .lanes {
+    return Checking.Found()
+  }
   if Records.place(&c, own).locals.count == 0 { return Checking.Found() }
   return expression(&c, own, Checking.Want(several = true))
 }
@@ -3157,8 +3161,11 @@ positional fn bytes_at(c: &Checking.Checking, node: u32) -> Places.Seen {
 
 // `size(T)`, `size(place)` and `size(view)`: how many bytes that has.
 positional fn sized(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
-  let type = type_named(&c, first)
+  // `Pair(u32)` is written as a call is.
+  let given = if c.kind(first) == .Invoke then type_in(&c, first) else 0
+  let type = if given != 0 then given else type_named(&c, first)
   if not c.goes_on() { return Checking.Found() }
+  if type != 0 and Opens.is_open(&c, type) { return TellTypes.unknown_size(&c, first, type, node) }
   if type != 0 { return c.number(.u64, c.row(type).bytes, c.draft.here()) }
   let from = c.draft.here()
   let found = located(&c, first)
@@ -3349,7 +3356,7 @@ export positional fn is_untyped(c: &Checking.Checking, node: u32) -> bool {
     if kind == .Number and number_end(text) < length(text) and text[0] != '\'' { return false }
     if kind == .Name or kind == .Select {
       let what = c.meant(at)
-      let is_bare = what.means == .constant and Numbers.is_bare(glanced(&c, what.at))
+      let is_bare = what.means == .lanes or (what.means == .constant and Numbers.is_bare(glanced(&c, what.at)))
       if not is_bare and not c.built_in(at).is_bare { return false }
       at = next
     } else {
@@ -5074,7 +5081,8 @@ positional fn nested_strides(
     return sat(value.range.low * times)
   }
   if kind == .Name or kind == .Select {
-    if kind == .Name and c.meaning(c.name(c.word(node, 0))).means == .constant {
+    let means = c.meaning(c.name(c.word(node, 0))).means
+    if kind == .Name and (means == .constant or means == .lanes) {
       let value = named(&c, node, Checking.Want())
       if value.gives != .whole and value.gives != .number { return none }
       return sat(value.range.low * times)

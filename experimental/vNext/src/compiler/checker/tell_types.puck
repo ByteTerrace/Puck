@@ -1167,6 +1167,24 @@ export positional fn length_needed(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// Only the caller knows how many bytes a type has that is left open.
+export positional fn unknown_size(c: &Checking.Checking, node: u32, type: u32, whole: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let edit = Telling.span(&c.tree, whole)
+  let b = &c.told.book
+  b.tell(
+    .T049,
+    at.start,
+    at.end,
+    "The size of `{a}` is not known here\nnote: The size depends on the type the caller chooses.\nhelp: Count elements, or do this in the caller.",
+    name(&c, type),
+    "",
+  )
+  b.more(edit.start, edit.end, "\nplaceholder: 0")
+  return Checking.Found()
+}
+
 /// A list needs storage even when every element comes with its own value.
 export positional fn unsized_buffer(c: &Checking.Checking, node: u32, type: u32, whole: u32) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }

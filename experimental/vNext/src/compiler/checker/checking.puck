@@ -51,6 +51,7 @@ export enum Means: u8 {
   sampled = 16   /// A record in a shader. Its members are read where they are used.
   computed = 17  /// A compute pass in [Checking.graphics].
   script = 18    /// A script of another module, in [Checking.functions]. Only an input that asks for it names it.
+  lanes = 19     /// How many lanes the version of a function has that is being checked: the number itself.
 }
 
 /// How code uses a name. The numbers behind [none] are those of `Uses` in bootstrap/Compiler, each one more.
@@ -1252,7 +1253,8 @@ export positional fn meaning(c: &Checking, name: u32) -> Meaning {
 /// What [node] names, which is a name by itself or one of a module that is imported, as `Lists.push`.
 export positional fn meant(c: &Checking, node: u32) -> Meaning {
   let what = c.looked_up(node)
-  if length(c.notes) != 0 and what.means != .built_in and what.means != .kind { c.note(node, what) }
+  let is_noted = what.means != .built_in and what.means != .kind and what.means != .lanes
+  if length(c.notes) != 0 and is_noted { c.note(node, what) }
   return what
 }
 
@@ -1298,7 +1300,7 @@ export positional fn note(c: &Checking, node: u32, what: Meaning) {
   } else if what.means == .function or what.means == .several or what.means == .foreign or what.means == .script {
     if what.means == .function and (c.functions.get(what.at) else Function(outside = "")).is_test { return }
     made.use = if c.kind(node) == .NamedType then .types else .calls
-  } else if what.means != .built_in and what.means != .kind {
+  } else if what.means != .built_in and what.means != .kind and what.means != .lanes {
     return
   }
   let to = &c.notes[at] else { return }
@@ -1326,6 +1328,7 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
       or means == .nothing
       or means == .built_in
       or means == .kind
+      or means == .lanes
 }
 
 /// What [name] stands for before a `(`, where no variable, constant or field can stand.

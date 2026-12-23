@@ -1141,6 +1141,37 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
   if not fault_here(&c, node) { return }
   let whole = c.tree.node(named)
   let at = Telling.span(&c.tree, named)
+  // `Tx(N + 1)`, or a name that does not take types.
+  if whole.end > wrap(whole.first + 1) and c.word(named, 1) == "(" {
+    let name = c.word(named, 0)
+    let is_vector = length(name) > 1
+        and name[length(name) - 1] == 'x'
+        and c.called(c.name(name[0..length(name) - 1])).means == .kind
+    let word = c.tree.tokens.token(whole.first)
+    if is_vector {
+      c.told.book.tell(
+        .T040,
+        at.start,
+        at.end,
+        "A type cannot work out its number of lanes\nhelp: Write a number or a name that a `where` gives, as in `{a}3` or `{a}N`.\nplaceholder: {a}2",
+        name,
+        "",
+      )
+      return
+    }
+    let near = near_type(&c, name)
+    c.told.book.tell(
+      .N001,
+      word.start,
+      word.end,
+      if near != "" then "Unknown type `{a}`\nhelp: Did you mean `{b}`?\nplaceholder: {b}"
+          else "Unknown type `{a}`\nhelp: Check the spelling and where the type is declared.",
+      name,
+      near,
+    )
+    if near == "" { c.told.book.more(at.start, at.end, "\nplaceholder: u32") }
+    return
+  }
   if whole.end > wrap(whole.first + 1) {
     let mod_tok = c.tree.tokens.token(whole.first)
     let mod_name = c.word(named, 0)
