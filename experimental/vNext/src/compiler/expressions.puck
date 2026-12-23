@@ -1805,7 +1805,12 @@ positional fn over_lanes(
   if c.count(all) != 1 or c.tree.own_token(c.part(all, 0)) != none {
     return never(&c, .as_many_values_as_it_takes, node)
   }
-  if way == .all or way == .any { return lanes_hold(&c, ungrouped(&c, of), way == .all, Checking.Found()) }
+  if way == .all or way == .any {
+    if c.kind(of) == .Binary and c.own(of) == (if way == .all then "==" else "!=") {
+      TellTypes.shorter(&c, node, of, way == .all)
+    }
+    return lanes_hold(&c, ungrouped(&c, of), way == .all, Checking.Found())
+  }
   if way != .sum { return never(&c, .built_ins, node) }
   // Of the sum only the low bits may count, but what is converted in a lane has to fit there.
   let outer = c.cuts
