@@ -25,6 +25,9 @@
 /// of fixed-point ones. [Expressions] says what a node gives and [Statements] what it does, with `Turns` for what loops
 /// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
 ///
+/// [Passes] links vertex outputs to fragment inputs. Each stage is checked like a function. [Shading] emits
+/// the steps that depend on the device and [Snapshots] chooses among constant rows without a memory read.
+///
 /// A struct is no value of its own in the code: it is the numbers that it is made of, one behind the other, and
 /// [Records] makes it of them and takes them out. What an expression gives is one number or a row of `Checking.parts`
 /// for each; a name of several stands for the locals behind it, one for each; and a parameter `p` goes in as `p'0`,

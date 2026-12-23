@@ -1787,7 +1787,10 @@ positional fn native(
       if c.kind(first) == .Name or c.kind(first) == .Select {
         let what = c.meant(first)
         if what.means == .constant and table(&c, first) == 0 {
-          return Snapshots.constant(&c, constant(&c, what.at), when, first)
+          // Like a named constant, it belongs at the read, including during a preview of a tuple.
+          var found = constant(&c, what.at)
+          found.after = c.draft.here()
+          return Snapshots.constant(&c, found, when, first)
         }
         if what.means == .local { return never(&c, .snapshot_type, first) }
       }
