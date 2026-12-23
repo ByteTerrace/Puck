@@ -1,0 +1,21 @@
+// An enum of one variant, whose `match` has no question to ask.
+module one_variant
+enum Only { one }
+enum Held { some(u32) }
+fn left(a: Only) -> u32 { match a { one { return 3 } } }
+example { left(a = .one) == 3 }
+fn taken(a: Held) -> u32 { match a { some(n) { return n } } }
+example { taken(a = .some(4)) == 4 }
+fn either(a: Only, n: u32) -> u32 { match a { one { if n > 3 { return 3 } else { return 5 } } } }
+example { either(a = .one, n = 1) == 5 }
+fn after(a: Only, n: u32) -> u32 {
+  match a { one { if n > 3 { return 3 } } }
+  return 4
+}
+example { after(a = .one, n = 5) == 3 and after(a = .one, n = 1) == 4 }
+fn turns(a: Only) -> u32 {
+  var k: u32 = 0
+  for i in 0..5 { match a { one { if i == 3 { break } k += i continue } } }
+  return k
+}
+example { turns(a = .one) == 3 }
