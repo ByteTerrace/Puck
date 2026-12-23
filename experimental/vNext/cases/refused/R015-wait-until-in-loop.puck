@@ -1,0 +1,18 @@
+// A wait for a condition lets ticks in between two turns as well, here within an `until`
+module Climbing
+state { safe: u32 in 0..=8 = 0 tired: bool = false }
+script climb() {
+  safe = 0
+  until tired {
+    for i: u32 in 0..8 {
+      // says R015 placeholder
+      safe += 1
+      wait until not tired
+    }
+  }
+}
+tick {
+  safe = 5
+  tired = not tired
+  if not climb.running { climb() }
+}

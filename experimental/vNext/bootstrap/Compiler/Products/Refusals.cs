@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 /// What the checker written in Puck does with programs that the one in C# refuses, for `puckc both` with files that no program of the checkout has, such as those of
 /// <c>cases/refused</c>: each is a program of its own. A checker that takes a wrong program is worse than one that cannot do it yet, so that the command fails then.
 /// </summary>
-/// <remarks>It judges each mistake that C# finds by the item in which it stands. What stopped the checker in Puck at another item says nothing of the mistake.</remarks>
+/// <remarks>A stop anywhere may refuse the module. Only messages and edits from Puck count towards the expectations of a case.</remarks>
 static class Refusals {
     /// <summary>From the best to the worst that the checker in Puck can do with a mistake.</summary>
     enum Does { Refuses, Stops, Misses, Takes }
@@ -44,6 +44,7 @@ static class Refusals {
         shared.Check([.. programs.SelectMany(p => p).Where(s => s.Standard).Distinct()]);
         var taken = new ConcurrentBag<(Source[], Compiled, string[])>();
         var mistakes = new ConcurrentBag<Mistake>();
+        var cases = new ConcurrentBag<(string File, bool Right, string? Report)>();
         Parallel.For(0, programs.Length, i => {
             var source = programs[i].First(s => s.Path == Path.GetRelativePath(home, files[i]).Replace('\\', '/'));
             var heard = new Heard();
@@ -52,10 +53,32 @@ static class Refusals {
             var made = session.Check(programs[i]);
             // Some mistakes only show where code is made.
             if (made.All.Count == 0 && Cases.Speaks(source)) made = new Session().Check(programs[i]);
-            using var tree = Front.Parse(source, new Diagnostics());
+            var parsed = new Diagnostics();
+            using var tree = Front.Parse(source, parsed);
+            var answers = new Dictionary<string, List<Stop>>(StringComparer.Ordinal);
+            var words = new Diagnostics();
+            List<Stop> Ask(string name) {
+                if (!answers.TryGetValue(name, out var answer)) answers.Add(name, answer = Stops(source, name, made, words));
+                return answer;
+            }
             if (made.All.Count == 0) taken.Add((programs[i], made, [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]));
-            else foreach (var m in Judged(source, made, heard)) mistakes.Add(m);
+            else foreach (var m in Judged(tree, parsed.Any, made, heard, Ask)) mistakes.Add(m);
+            if (!Cases.Speaks(source)) return;
+            // Ask even about items where C# found nothing. Extra messages also fail a case.
+            if (parsed.Any) words.AddRange(parsed.All);
+            else {
+                foreach (var module in tree.Root.All(SyntaxKind.Module)) Ask(Checker.NameOf(module, 1)!);
+                Worlds(tree, made.Modules.Values.Select(m => m.Interface), words);
+            }
+            var said = Group(words);
+            var differences = Cases.Differences([source], said);
+            Cases.Mend([source], said, next => Recheck(next[0], made), differences);
+            var right = differences.Count == 0;
+            var list = named.Contains(source.Path) || !right && asked.Contains("says");
+            cases.Add((source.Path, right, list ? $"{source.Path}\nC#:\n{Report(made.Said)}\nPuck:\n{Report(said)}\n{string.Join('\n', differences)}" : null));
         });
+        foreach (var item in cases.Where(c => c.Report is not null).OrderBy(c => c.File, StringComparer.Ordinal)) say(item.Report!);
+        if (!cases.IsEmpty) say($"Puck says what {cases.Count(c => c.Right)} of {cases.Count} cases expect, including the repairs they ask for (`puckc both <path> says` lists differences)");
         // A program is as bad as the worst that happens to one of its mistakes, and beside this if there is none that a checker of modules finds.
         var all = mistakes.GroupBy(m => m.File).Select(g => (File: g.Key, Worst: g.OrderByDescending(m => m.Does ?? (Does)(-1)).ThenBy(m => m.Line).First(), Of: g.OrderBy(m => m.Line).ToArray())).OrderBy(p => p.File, StringComparer.Ordinal).ToArray();
         bool Wanted(Mistake m) => named.Contains(m.File) || asked.Contains(m.Why) || asked.Contains(m.Does?.ToString().ToLowerInvariant() ?? "beside");
@@ -73,15 +96,30 @@ static class Refusals {
         return ([.. taken], With(Does.Takes).Length == 0);
     }
 
-    static IEnumerable<Mistake> Judged(Source source, Compiled made, Heard heard) {
-        var wrong = new Diagnostics();
-        using var tree = Front.Parse(source, wrong);
+    static string Report(IReadOnlyList<Diagnostic> said) => said.Count == 0 ? "  (nothing)" : string.Join("\n", said);
+
+    static Diagnostic[] Group(Diagnostics words) => [.. Diagnostic.Once(words.All.OrderBy(d => d.Span.Start))];
+
+    // Ask the Puck world checker directly. The surrounding session also adds messages of its own.
+    static void Worlds(Tree tree, IEnumerable<ModuleInterface> shown, Diagnostics words) {
+        var worlds = tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.World or SyntaxKind.Node).ToArray();
+        if (worlds.Length == 0) return;
+        var faces = shown.ToDictionary(m => m.Module, m => (ModuleInterface?)m, StringComparer.Ordinal);
+        foreach (var module in tree.Root.All(SyntaxKind.Module)) faces.TryAdd(Checker.NameOf(module, 1)!, null);
+        var known = Front.Known(faces);
+        foreach (var world in worlds) {
+            using var declaration = new Front.Declaration(world, known, worlds);
+            declaration.Tell(words);
+        }
+    }
+
+    static IEnumerable<Mistake> Judged(Tree tree, bool wrong, Compiled made, Heard heard, Func<string, List<Stop>> ask) {
+        var source = tree.Source;
         var items = tree.Root.Nodes;
-        var stops = new Dictionary<int, List<Stop>>();
         foreach (var d in made.All.SelectMany(d => d.Also.Prepend(d))) {
             var line = d.Source.Position(d.Span.Start).Line;
             Mistake Told(Does? does, string why, int at = 0) => new(source.Path, line, $"{d.Code} {d.Problem}", does, why, at);
-            if (wrong.Any) { yield return Told(null, Parser); continue; }
+            if (wrong) { yield return Told(null, Parser); continue; }
             var on = items.FindLastIndex(n => n.Span.Start <= d.Span.Start);
             if (d.Source != source || on < 0) { yield return Told(null, Around); continue; }
             var item = items[on];
@@ -89,7 +127,7 @@ static class Refusals {
             var name = Checker.NameOf(item, 1)!;
             if (!heard.Has(d, name)) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
             if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && Checker.NameOf(o, 1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
-            if (!stops.TryGetValue(on, out var all)) stops.Add(on, all = Stops(source, name, made));
+            var all = ask(name);
             if (all.Count == 0) { yield return Told(Does.Takes, ""); continue; }
             var part = item.Nodes.FindLastIndex(n => n.Span.Start <= d.Span.Start);
             // What stands outside of the items, or the whole module, is wrong wherever it stops.
@@ -101,11 +139,37 @@ static class Refusals {
     }
 
     /// <summary>All that stops the checker in Puck in the module <paramref name="name"/> with its tests, or nothing if it takes that.</summary>
-    static List<Stop> Stops(Source source, string name, Compiled made) {
+    static List<Stop> Stops(Source source, string name, Compiled made, Diagnostics words, Dictionary<string, ModuleInterface>? repaired = null) {
         using var tree = Both.Only(source, name);
-        var (_, _, why, at, stops, _) = Front.Checked(tree, [.. made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface)], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
+        var local = new Diagnostics();
+        var shown = repaired?.Values.AsEnumerable() ?? made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface);
+        var (_, face, why, at, stops, _) = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, said: local);
+        // Only blanked the other modules. Convert byte offsets with that tree, but group and edit the original source.
+        words.AddRange([.. local.All.Select(d => d with { Source = source })]);
+        if (repaired is not null && why is null) repaired[name] = ModuleInterface.Decode(face);
         List<Stop> all = [.. stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(s => new Stop(tree.At(int.Parse(s[1])), s[2]))];
         if (all.Count == 0 && why is not null) all.Add(new(tree.At(at), why));
         return all;
+    }
+
+    /// <summary>Check the edited file in import order. A repaired declaration may change what the next module sees.</summary>
+    static (IReadOnlyList<Diagnostic>, string?) Recheck(Source source, Compiled made) {
+        var words = new Diagnostics();
+        using var tree = Front.Parse(source, words);
+        if (words.Any) return (Group(words), null);
+        var left = tree.Root.All(SyntaxKind.Module).ToList();
+        var names = left.Select(m => Checker.NameOf(m, 1)!).ToHashSet(StringComparer.Ordinal);
+        var shown = made.Modules.Values.Where(m => !names.Contains(m.Name)).ToDictionary(m => m.Name, m => m.Interface, StringComparer.Ordinal);
+        string? stopped = null;
+        while (left.Count > 0) {
+            var at = left.FindIndex(m => Checker.ImportsOf(m).All(i => !names.Contains(i.Name) || shown.ContainsKey(i.Name)));
+            if (at < 0) return (Group(words), stopped ?? "unresolved imports");
+            var name = Checker.NameOf(left[at], 1)!;
+            left.RemoveAt(at);
+            var stops = Stops(source, name, made, words, shown);
+            if (stops.Count > 0) stopped ??= stops[0].Why;
+        }
+        Worlds(tree, shown.Values, words);
+        return (Group(words), stopped);
     }
 }

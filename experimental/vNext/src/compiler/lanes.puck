@@ -13,6 +13,7 @@ import Numbers
 import Operators
 import Pir
 import Planning
+import TellRanges
 
 const nowhere: u32 = Pir.nowhere
 
@@ -128,6 +129,37 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
   own.is_formula = one.is_formula and one.plan == 0
   own.ease = if one.ease == .always then .always else .asked
   return own
+}
+
+/// One lane by a checked index, as in Checker.Lanes.cs (LaneOf). Evaluate the vector and the index once. The last lane
+/// needs no test. A PIR vector holds at most 32 one-byte lanes.
+export positional fn indexed(c: &Checking.Checking, found: Checking.Found, nth: Checking.Found) -> Checking.Found {
+  let index = Operators.turn(&c, nth, .u32)
+  let lanes = count(&c, found.type)
+  let tests = stack([u32; 32])
+  let parts = stack([u32; 32])
+  if lanes < 2 or lanes > 32 or index.gives != .value { c.stop(.elements_of_other_values, 0) return Checking.Found() }
+  for k in 0..lanes {
+    if k < lanes - 1 {
+      let n = c.draft.constant(.u32, k, c.labels.c)
+      tests[k] = c.draft.put(
+        Pir.Step(op = .equal),
+        [index.value, n],
+        Pir.single(kind = .bool),
+        Bounds.full(.bool),
+        c.labels.t,
+      )
+    }
+    parts[k] = Operators.held(&c, lane(&c, found, k)).value
+  }
+  var result = parts[lanes - 1]
+  let type = c.draft.code.type(result)
+  for back in 1..lanes {
+    let k = lanes - 1 - back
+    let range = c.draft.known(parts[k]).range.join(c.draft.known(result).range)
+    result = c.draft.put(Pir.Step(op = .select), [tests[k], parts[k], result], type, range, c.labels.t)
+  }
+  return c.value(result, c.plain(type.kind), c.draft.code.maker(result))
 }
 
 /// The vector [found] with [by] in lane [nth], which goes by [label]. All that is known of the whole then is that it
@@ -289,7 +321,7 @@ positional fn limited(c: &Checking.Checking, found: Checking.Found, to: u32, nod
   let range = c.range(one)
   if range.within(limits) { return found }
   if not c.fails {
-    if not c.tries { c.stop(.value_within_limits, node) }
+    if not c.tries { TellRanges.fit(&c, node, one.kind, range, limits) }
     return found
   }
   for nth in 0..count(&c, to) {

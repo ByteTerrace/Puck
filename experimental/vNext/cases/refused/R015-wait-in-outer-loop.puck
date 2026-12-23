@@ -1,0 +1,15 @@
+// The loop within adds in one tick, but the one around it waits, and what stood in the field is known no more
+module Climbing
+state { safe: u32 in 0..=8 = 0 }
+script climb() {
+  safe = 0
+  for i: u32 in 0..4 {
+    // says R015 placeholder
+    for j: u32 in 0..2 { safe += 1 }
+    wait 1 tick
+  }
+}
+tick {
+  safe = 5
+  if not climb.running { climb() }
+}

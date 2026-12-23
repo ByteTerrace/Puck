@@ -38,23 +38,30 @@ public static class Cases {
             return [$"the check throws, where it should say what is wrong: {e.GetType().Name}: {e.Message}\n{e.StackTrace?.Split('\n')[0].Trim()}"];
         }
         var told = sources.Any(Speaks) ? Differences(sources, result.Said) : [.. result.All.Select(d => d.ToString()!)];
-        if (sources.Any(s => s.Text.Contains(Mends, StringComparison.Ordinal))) {
-            var (now, last) = (sources, result);
-            for (var round = 0; round < Rounds && last.All.Count > 0; round++) {
-                IReadOnlyList<Source> next = [.. now.Select(s => Speaks(s) ? s.WithText(Diagnostics.Apply(s, last.All)) : s)];
-                if (next.Zip(now).All(p => p.First.Text == p.Second.Text)) break;
-                try {
-                    (now, last) = (next, session.Check(next));
-                } catch (Exception e) {
-                    told.Add($"the check of what its edits made throws: {e.GetType().Name}: {e.Message}");
-                    return told;
-                }
-            }
-            if (last.All.Count > 0) told.Add($"its edits leave {Count(last.All.Count, "diagnostic")}:\n{string.Join('\n', last.All)}");
-        }
+        Mend(sources, result.All, next => (session.Check(next).All, null), told);
         if (result.All.Count == 0) told.AddRange(new Trials().Try(result).Select(d => d.ToString()!));
         if (result.All.Count == 0) told.AddRange(Unmade(result));
         return told;
+    }
+
+    /// <summary>Uses the same checker for every round. An unfinished check with no messages cannot certify a repair.</summary>
+    internal static void Mend(IReadOnlyList<Source> now, IReadOnlyList<Diagnostic> last,
+        Func<IReadOnlyList<Source>, (IReadOnlyList<Diagnostic> All, string? Stopped)> check, List<string> told) {
+        if (!now.Any(s => s.Text.Contains(Mends, StringComparison.Ordinal))) return;
+        string? stopped = null;
+        for (var round = 0; round < Rounds && last.Count > 0; round++) {
+            IReadOnlyList<Source> next = [.. now.Select(s => Speaks(s) ? s.WithText(Diagnostics.Apply(s, last)) : s)];
+            if (next.Zip(now).All(p => p.First.Text == p.Second.Text)) break;
+            try {
+                (last, stopped) = check(next);
+                now = next;
+            } catch (Exception e) {
+                told.Add($"the check of what its edits made throws: {e.GetType().Name}: {e.Message}");
+                return;
+            }
+        }
+        if (last.Count > 0) told.Add($"its edits leave {Count(last.Count, "diagnostic")}:\n{string.Join('\n', last)}");
+        else if (stopped is not null) told.Add($"the checker stops after the edits: {stopped}");
     }
 
     /// <summary>
