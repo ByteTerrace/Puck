@@ -1019,6 +1019,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
+  if c.check_ranges { d.check_ranges() }
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
   Feeds.settle(&c)
   if not d.code.write(0, &to) { return }

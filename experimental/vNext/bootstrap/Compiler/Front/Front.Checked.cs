@@ -23,8 +23,9 @@ public static unsafe partial class Front {
     /// With <paramref name="tests"/> the text has a function for each `example`, `property` and `workload` too.
     /// With <paramref name="signatures"/> it also writes the signatures of private functions and tests in interface form.
     /// </summary>
-    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout, int[] Marks, byte[] Signatures) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null, IEnumerable<DeclaredInterface>? interfaces = null, bool signatures = false, List<Reference>? names = null) {
-        if (Entered("check") == 0) throw Older("checker.puck");
+    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout, int[] Marks, byte[] Signatures) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null, IEnumerable<DeclaredInterface>? interfaces = null, bool signatures = false, List<Reference>? names = null, bool ranges = false) {
+        var check = Entered(ranges ? "check_ranges" : "check");
+        if (check == 0) throw Older("checker.puck");
         var pins = new List<GCHandle>();
         Tree.View Pinned(byte[] bytes) {
             pins.Add(GCHandle.Alloc(bytes, GCHandleType.Pinned));
@@ -42,7 +43,7 @@ public static unsafe partial class Front {
             try {
                 fixed (byte* code = lent)
                 fixed (Shown* first = others)
-                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, byte, byte, byte, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (byte)(tests ? 1 : 0), (byte)(signatures ? 1 : 0), (byte)(names is null ? 0 : 1));
+                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, byte, byte, byte, nint>)check)(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (byte)(tests ? 1 : 0), (byte)(signatures ? 1 : 0), (byte)(names is null ? 0 : 1));
             } catch (Exception e) { wrong = e; }
         }, (int)X64.Linker.ForeignStack);
         walk.Start();
@@ -61,7 +62,7 @@ public static unsafe partial class Front {
         } finally {
             Close(all);
         }
-        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), tests, said, interfaces, signatures, names);
+        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), tests, said, interfaces, signatures, names, ranges);
         return answer;
     }
 

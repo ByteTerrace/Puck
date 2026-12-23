@@ -569,6 +569,27 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
   }
 }
 
+/// Keep the checker's bounds on each number where it is made. Walk the finished regions so a formula that
+/// replaced its operands, or an attempt that was withdrawn, leaves no claims about values that no longer exist.
+export positional fn check_ranges(d: &Draft) {
+  var walk = d.code.walk(0)
+  while walk.at != nowhere and not d.is_full() bound nowhere {
+    let at = walk.at
+    let done = walk.done
+    walk = d.code.next(walk)
+    let step = d.code.step(at)
+    if not done or step.op == .nothing or step.op == .constant or step.op == .prove { continue }
+    for k in 0..step.results.count {
+      let value = d.code.give_at(at, k)
+      let kind = d.code.type(value).kind
+      if (kind.is_integer() or kind.is_fixed()) and kind.bytes() <= 16 {
+        let range = d.known(value).range
+        if not range.is_empty() { let _ = d.prove(value, range, true, at) }
+      }
+    }
+  }
+}
+
 /// Has the step [at] read what stands for its operands. A proof goes by the name of what it is about, which may be
 /// another value by now.
 export positional fn settle(d: &Draft, at: u32) {

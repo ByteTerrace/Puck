@@ -147,10 +147,41 @@ export fn check(
   signatures: bool,
   names: bool,
 ) -> ptr {
+  return checked(&file, &types, shown, &to, &by, lent, tests, signatures, names, false)
+}
+
+/// The same check for the interpreter, retaining range claims on intermediate results.
+export fn check_ranges(
+  file: &Files.File,
+  types: &[Types.Table],
+  shown: [Checking.Shown],
+  to: &Checked,
+  by: &Pages.System,
+  lent: [u8],
+  tests: bool,
+  signatures: bool,
+  names: bool,
+) -> ptr {
+  return checked(&file, &types, shown, &to, &by, lent, tests, signatures, names, true)
+}
+
+positional fn checked(
+  file: &Files.File,
+  types: &[Types.Table],
+  shown: [Checking.Shown],
+  to: &Checked,
+  by: &Pages.System,
+  lent: [u8],
+  tests: bool,
+  signatures: bool,
+  names: bool,
+  ranges: bool,
+) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
   if u64(place) == 0 { return null }
   let made = &view_from_pointer(&[Checker.Checked], place, 1)[0]
   let c = &made.checking
+  c.check_ranges = ranges
   let m = &c.module
   let told = stack(Texts.Writer)
   var is_done = Checker.check(

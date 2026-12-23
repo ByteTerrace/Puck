@@ -868,6 +868,7 @@ export struct Checking {
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
   telling: bool                  /// Only while revisiting a failed item.
+  check_ranges: bool             /// Ask the interpreter to check intermediate results, including those nobody uses.
   told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
   loop_counts: Lists.List(LoopCount)
 }
