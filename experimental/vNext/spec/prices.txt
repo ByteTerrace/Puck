@@ -65,8 +65,8 @@ Bits.reverse                                       3.3                 3.3
 Bits.spread2                                       2.9                 2.9
 Bits.spread2 by the worlds                         2.9                 2.9  512.00 a tick
 Bits.spread3                                       4.3                 4.3
-Blueprints.pass                                    3698952.1 at 100 each  3698952.1 at 100 each
-Blueprints.pass_frame                              29587.4 at 100 each  29587.4 at 100 each
+Blueprints.pass                                    3666587.5 at 100 each  3666587.5 at 100 each
+Blueprints.pass_frame                              28781.5 at 100 each  28781.5 at 100 each
 Boots.entries                                      1.8                 1.8
 Boots.entries by the worlds                        1.8                 1.8  0.01 a tick
 Boots.follow                                       1.8                 1.8
@@ -199,20 +199,20 @@ Grids.single_small for u64                         2.1                 2.1
 Grids.trace                                        1078742.2 at 100 each  1078742.2 at 100 each
 Grids.trace usual                                  22.6                1078742.2 at 100 each  jumps 0.00 0.88 0.86 0.86 0.13 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.98 1.00 1.00 0.94 0.06 0.06 0.94 0.94 1.00 1.00 0.00 1.00 1.00 0.26 0.88, turns 8.0 3.3 1.0
 Grids.trace_small for u64                          999.4 + 70.2 each   999.4 + 70.2 each
-Growable.add for u32                               6488.4 at 100 each  6488.4 at 100 each
-Growable.find_or_put for u32 to u32                6483.1 at 100 each  6483.1 at 100 each
+Growable.add for u32                               6469.1 at 100 each  6469.1 at 100 each
+Growable.find_or_put for u32 to u32                6481.4 at 100 each  6481.4 at 100 each
 Growable.free for u32                              3.2                 3.2
 Growable.free_map for u32 to u32                   5.3                 5.3
 Growable.free_numbers                              3.2                 3.2
 Growable.free_ring for u32                         3.5                 3.5
 Growable.free_room for u32                         1.8                 1.8
 Growable.free_set for u32                          5.3                 5.3
-Growable.insert for u32                            5.9 + 0.6 each      5.9 + 0.6 each
-Growable.push for u32                              13.0                13.0
-Growable.push_all for u32                          14.1 + 0.3 each     14.1 + 0.3 each
+Growable.insert for u32                            10.2 + 0.5 each     10.2 + 0.5 each
+Growable.push for u32                              15.5                15.5
+Growable.push_all for u32                          12.1 + 0.4 each     12.1 + 0.4 each
 Growable.push_ring for u32                         174.3 at 100 each   174.3 at 100 each
-Growable.put for u32 to u32                        6354.9 at 100 each  6354.9 at 100 each
-Growable.reserve for u32                           11.9                11.9
+Growable.put for u32 to u32                        6551.4 at 100 each  6551.4 at 100 each
+Growable.reserve for u32                           10.2                10.2
 Growable.reserve_numbers                           6172.5 at 100 each  6172.5 at 100 each
 Growable.reserve_ring for u32                      171.7 at 100 each   171.7 at 100 each
 Hashes.fold_word                                   1.9                 1.9
@@ -301,27 +301,31 @@ Layouts.stride                                     7.1                 14.9
 Layouts.stride by the worlds                       7.1                 14.9  4.15 a tick
 Layouts.type_of                                    62500.7 at 100 each  62500.7 at 100 each
 Layouts.way                                        1099.0 at 100 each  1099.0 at 100 each
-Lists.clear for u32                                0.3                 0.3
-Lists.get for u32                                  2.9                 2.9
-Lists.insert for u32                               3.1 + 0.5 each      3.1 + 0.5 each
-Lists.move_into for u32                            4.7 + 0.4 each      4.7 + 0.4 each
-Lists.pop for u32                                  2.7                 2.7
-Lists.push for u32                                 1.7                 1.7
-Lists.push_all for u32                             6.2 + 0.3 each      6.2 + 0.3 each
-Lists.remove for u32                               2.7 + 0.3 each      2.7 + 0.3 each
-Lists.set for u32                                  1.8                 1.8
+Lists.clear for u32                                1.2                 1.2
+Lists.get for u32                                  2.6                 2.6
+Lists.insert for u32                               2.9 + 0.5 each      2.9 + 0.5 each
+Lists.insert usual                                 7.4                 2.9 + 0.5 each  jumps 0.00 1.00 0.51, turns 10.7
+Lists.pop for u32                                  2.9                 2.9
+Lists.push for u32                                 3.7                 3.7
+Lists.push_all for u32                             4.2 + 0.4 each      4.2 + 0.4 each
+Lists.push_all usual                               5.1                 4.2 + 0.4 each  jumps 1.00 1.00 1.00, turns 8.4
+Lists.remove for u32                               1.3 + 0.4 each      1.3 + 0.4 each
+Lists.remove usual                                 6.3                 1.3 + 0.4 each  jumps 1.00 1.00 1.00 1.00 0.48, none 0.00, turns 11.1
+Lists.remove_where usual                           38.5                no limit known  jumps 1.00 0.75, turns 16.3
+Lists.set for u32                                  1.5                 1.5
 Lists.swap_remove for u32                          2.9                 2.9
-Lists.used for u32                                 1.7                 1.7
-Maps.clear for u32 to u32                          1.7 + 0.3 each      1.7 + 0.3 each
+Lists.truncate for u32                             2.0                 2.0
+Lists.used for u32                                 1.2                 1.2
+Maps.clear for u32 to u32                          1.9 + 0.3 each      1.9 + 0.3 each
 Maps.contains for u32 to u32                       9.3 + 0.8 each      9.3 + 0.8 each
 Maps.count for u32 to u32                          1.1                 1.1
-Maps.find_or_put for u32 to u32                    10.3 + 0.9 each     10.3 + 0.9 each
+Maps.find_or_put for u32 to u32                    10.4 + 0.9 each     10.4 + 0.9 each
 Maps.get for u32 to u32                            5.4 + 0.9 each      5.4 + 0.9 each
 Maps.place_of for u32 to u32                       5.4 + 0.9 each      5.4 + 0.9 each
-Maps.put for u32 to u32                            7.9 + 0.9 each      7.9 + 0.9 each
-Maps.remove for u32 to u32                         8531.3 at 100 each  8531.3 at 100 each
-Maps.swap_remove for u32 to u32                    17.1 + 5.0 each     17.1 + 5.0 each
-Maps.used for u32 to u32                           1.7                 1.7
+Maps.put for u32 to u32                            8.3 + 0.9 each      8.3 + 0.9 each
+Maps.remove for u32 to u32                         8531.8 at 100 each  8531.8 at 100 each
+Maps.swap_remove for u32 to u32                    8.5 + 5.1 each      8.5 + 5.1 each
+Maps.used for u32 to u32                           1.2                 1.2
 Measures.ages                                      0.9                 0.9
 Measures.ages by the worlds                        0.9                 0.9  0.01 a tick
 Measures.allowed                                   11.0 + 0.5 each     11.0 + 0.5 each
@@ -371,8 +375,8 @@ Morton.level2                                      1.1                 1.1
 Morton.level3                                      2.3                 2.3
 Morton.next_in_box2                                11.1                11.1
 Morton.next_in_box3                                14.9                14.9
-Names.number                                       15528.9 at 100 each  15528.9 at 100 each
-Names.text                                         3.8                 3.8
+Names.number                                       15706.9 at 100 each  15706.9 at 100 each
+Names.text                                         3.5                 3.5
 Near.closer                                        6898.2              6898.2
 Near.end_of                                        1.0 + 0.6 each      1.0 + 0.6 each
 Near.holds                                         13607.0 at 100 each  13607.0 at 100 each
@@ -391,19 +395,19 @@ Pages.release                                      1.7                 1.7
 Pages.reserve                                      10.3                10.3
 Pages.whole                                        2.7                 2.7
 Pages.windows                                      2.4                 2.4
-Pens.byte                                          31.5                31.5
-Pens.digest                                        22.6 + 0.4 each     22.6 + 0.4 each
-Pens.flag                                          33.9                33.9
-Pens.half                                          31.3                31.3
+Pens.byte                                          29.4                29.4
+Pens.digest                                        18.7 + 0.5 each     18.7 + 0.5 each
+Pens.flag                                          31.9                31.9
+Pens.half                                          28.9                28.9
 Pens.is_whole                                      1.5                 1.5
-Pens.long                                          30.6                30.6
-Pens.long_text                                     49.2 + 0.4 each     49.2 + 0.4 each
-Pens.raw_bytes                                     18.2 + 0.4 each     18.2 + 0.4 each
+Pens.long                                          28.5                28.5
+Pens.long_text                                     43.5 + 0.5 each     43.5 + 0.5 each
+Pens.raw_bytes                                     14.5 + 0.5 each     14.5 + 0.5 each
 Pens.read                                          2.8                 2.8
-Pens.string                                        49.5 + 0.4 each     49.5 + 0.4 each
-Pens.strings                                       8574.6 at 100 each  8574.6 at 100 each
-Pens.word                                          31.0                31.0
-Pens.write                                         6.0                 6.0
+Pens.string                                        43.3 + 0.5 each     43.3 + 0.5 each
+Pens.strings                                       8686.9 at 100 each  8686.9 at 100 each
+Pens.word                                          29.1                29.1
+Pens.write                                         4.7                 4.7
 Populations.allocate                               5.5 + 2.1 each      5.5 + 2.1 each
 Populations.allocate by the worlds                 5.1                 5.5 + 2.1 each  0.01 a tick
 Populations.clear                                  390043.6 at 100 each  390043.6 at 100 each
@@ -503,14 +507,14 @@ Segments.closest_to_cylinder                       204.3 + 141.3 a turn  4141.8
 Segments.closest_to_cylinder usual                 230.5               4141.8  jumps 0.51 0.49 0.64 0.36 0.04 0.02 0.98 0.03 0.97 0.97 0.03 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.50 0.33 0.67 0.04 0.96, turns 6.6
 Segments.shortest_exit_from_box                    98.8                322.9
 Segments.shortest_exit_from_box usual              20.5                323.4  jumps 0.78 0.22 0.02 0.98 1.00 1.00 0.06 0.94 0.83 0.17 0.63 0.37 0.71 0.29 0.58 0.42 0.74 0.26 0.62 0.38 0.70 0.30, none 0.79, turns 2.9
-Sets.add for u32                                   8.1 + 0.9 each      8.1 + 0.9 each
-Sets.clear for u32                                 1.7 + 0.3 each      1.7 + 0.3 each
+Sets.add for u32                                   9.4 + 0.9 each      9.4 + 0.9 each
+Sets.clear for u32                                 1.9 + 0.3 each      1.9 + 0.3 each
 Sets.contains for u32                              9.3 + 0.8 each      9.3 + 0.8 each
 Sets.count for u32                                 1.1                 1.1
 Sets.place_of for u32                              5.4 + 0.9 each      5.4 + 0.9 each
-Sets.remove for u32                                8511.0 at 100 each  8511.0 at 100 each
-Sets.swap_remove for u32                           15.5 + 5.1 each     15.5 + 5.1 each
-Sets.used for u32                                  1.7                 1.7
+Sets.remove for u32                                8512.2 at 100 each  8512.2 at 100 each
+Sets.swap_remove for u32                           19.2 + 5.0 each     19.2 + 5.0 each
+Sets.used for u32                                  1.2                 1.2
 Sha256.begin                                       2.1                 2.1
 Sha256.begin by the worlds                         2.1                 2.1  1.01 a tick
 Sha256.finish                                      527.2 + 203.5 each  527.2 + 203.5 each
@@ -548,8 +552,8 @@ StateMachines.state_of for u64                     14.2                14.2
 StateMachines.states_of                            4.7 + 0.8 each      14.4 + 0.8 each
 StatePacking.find_shifts                           no limit known      no limit known
 Supplies.mark_short                                3.1                 3.1
-Supplies.push for u32                              17.8                17.8
-Supplies.push_all for u32                          20.4 + 0.9 each     20.4 + 0.9 each
+Supplies.push for u32                              22.4                22.4
+Supplies.push_all for u32                          16.3 + 0.9 each     16.3 + 0.9 each
 Supplies.zeros for u32                             7.3                 7.3
 Supports.support                                   1429.0              1534.7
 Supports.support by the worlds                     6.9                 1534.7  0.10 a tick

@@ -43,9 +43,9 @@ export struct List {
 ///     let unit = &units.used()[at] else { return }
 ///     unit.health = 0
 ///
-/// The view keeps its length and its place: it shows no element that comes later, and where one is taken away or put
-/// between, it shows what moved. Take a new one after such a change, and after each change by [Growable], which can
-/// give the memory back.
+/// The view keeps its length and its place in [List.memory], whatever comes or goes afterwards, and shows what stands
+/// there by then. So take a new one after each change of the count, above all by [Growable], which can give the memory
+/// back.
 export fn used(of: &List(T)) -> &[T] where T in any {
   // The copy, as the checker knows of a value that its count fits its memory, and not of what a reference leads to.
   let own = of
