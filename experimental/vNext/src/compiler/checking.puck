@@ -19,6 +19,7 @@ import Names
 import Pir
 import Planning
 import Reasons
+import Telling
 import Types
 
 /// In place of any number: there is none.
@@ -708,6 +709,7 @@ export struct Checking {
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
   test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
+  has_claims: bool               /// Whether the result can have a bound given by a parameter.
   result: u32                    /// The local for that, or [nowhere].
   discarded: u32                 /// The flag a fragment sets to discard, or [nowhere].
   deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
@@ -768,6 +770,8 @@ export struct Checking {
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
+  telling: bool                  /// Only while revisiting a failed item.
+  told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
 }
 
 /// The numbers of the names that the checker gives by itself.
@@ -780,6 +784,35 @@ export struct Labels {
 export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
   if c.why != .none { return }
   c.why = why
+  c.where = at
+}
+
+/// Stops for a fault that has a message. Only the second walk writes it, before the evidence goes away.
+export positional fn fault(c: &Checking, at: u32) -> bool {
+  if not c.goes_on() { return false }
+  c.stop(.fault, at)
+  if c.telling { c.told.begin() }
+  return c.telling
+}
+
+/// Withdraws an attempt. The first walk may try more than one type even in a good program.
+export positional fn retry(c: &Checking) {
+  if c.telling and c.why == .fault { c.told.undo() }
+  c.why = .none
+}
+
+/// Repeats just the failed item. The first walk decides acceptance, even if recovery reaches the end.
+export positional fn retell(c: &Checking) -> u32 {
+  let at = c.where
+  c.why = .none
+  c.telling = true
+  c.told.book.source = c.tree.tokens.source
+  return at
+}
+
+export positional fn told_at(c: &Checking, at: u32) {
+  c.telling = false
+  c.why = .fault
   c.where = at
 }
 

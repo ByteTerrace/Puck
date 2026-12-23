@@ -18,6 +18,8 @@ The [library guide](../../../experimental/vNext/src/std/README.md) explains whic
 Run `puckc check` on what you changed. After a compiler change, build it,
 run `puckc seed` and rebuild so it embeds the [seed](../../../experimental/vNext/bootstrap/seed/README.md).
 `puckc both --run` tests Puck output with C# fallback. `puckc both cases/refused` fails if Puck accepts a module C# rejects.
+Its `says` count measures the messages and repairs supplied by Puck.
+`puckc both cases/refused says` shows differing reports side by side.
 
 Before a merge, `puckc states` compares each world's final state with
 [states.txt](../../../experimental/vNext/spec/states.txt). For an intended change,

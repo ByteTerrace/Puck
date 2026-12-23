@@ -56,6 +56,7 @@ import Reasons
 import Rounds
 import Scripts
 import Tables
+import TellRanges
 import Tied
 import Types
 import Versions
@@ -761,7 +762,7 @@ positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds
   }
   let inclusive = c.own(node) == "..=" or c.has(node, "..=")
   let end = if is_open then full.high else if inclusive then high.range.low else sat(high.range.low - 1)
-  if low.range.low > end { c.stop(.limits_in_their_order, node) }
+  if low.range.low > end { TellRanges.empty(&c, node, kind, low.range.low, end) }
   // As the end of a type it would say that greater numbers are meant too.
   if kind == .u256 and not is_open and end == greatest(i256) { c.stop(.more_than_128_bits, node) }
   return Bounds.between(low.range.low, end)
@@ -2293,12 +2294,29 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
   let own = if not is_fixed then Checking.Want(several = true)
       else if place.lanes > 1 then Checking.Want(type = bare, several = true)
       else Checking.Want(type = c.plain(kind), kind = kind, several = true)
+  let tuple = ungrouped(&c, first)
+  if not is_fixed and c.kind(tuple) == .Group and c.count(tuple) >= 2 and c.count(tuple) <= Lanes.most
+      and is_untyped(&c, tuple) {
+    // Whole literals need no common type before clamping. Even a lane outside i32 can finish in a byte.
+    let start = c.given.count
+    for k in 0..c.count(tuple) {
+      let lane = strict(&c, c.part(tuple, k), own)
+      c.kept.push(&c.given, Lanewise.nearest(&c, lane, want.type, node))
+      if not c.goes_on() {
+        c.given.count = min(c.given.count, start)
+        return Checking.Found()
+      }
+    }
+    let found = Lanes.gathered(&c, kind, start)
+    c.given.count = min(c.given.count, start)
+    return found
+  }
   let value = strict(&c, first, own)
   if not c.goes_on() { return value }
   if value.gives == .parts and not Lanes.is_one(&c, value) {
     return never(&c, .structs_where_numbers_stand, node)
   }
-  if not Numbers.is_bare(value) and not is_fixed and is_untyped(&c, first) {
+  if not Numbers.is_bare(value) and not is_fixed and not Lanes.is_one(&c, value) and is_untyped(&c, first) {
     return never(&c, .clamp_to_its_place, node)
   }
   return Lanewise.nearest(&c, value, want.type, node)
@@ -2535,8 +2553,13 @@ positional fn conversion(
   if c.cuts and not kind.is_fixed() {
     return wrapped(&c, inner, kind, Checking.Want(), c.is_alone, node)
   }
+  // A short clamp inside a conversion takes the full bounds of the conversion, before the destination's.
+  let simple = ungrouped(&c, inner)
+  if kind.is_integer() and mode == .proved and is_clamp(&c, simple) {
+    return expression(&c, inner, Checking.Want(type = type, kind = kind, several = true))
+  }
   // A choice between numbers without a type is one of the type that they are converted to.
-  let is_choice = c.kind(ungrouped(&c, inner)) == .Conditional
+  let is_choice = c.kind(simple) == .Conditional
   let own = if is_choice then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
   let found = if_there(&c, expression(&c, inner, own))
   if Lanes.is_one(&c, found) { return Lanewise.converted(&c, found, kind, mode, node) }
@@ -4733,16 +4756,20 @@ positional fn settled_value(c: &Checking.Checking, node: u32, binding: bool) -> 
   let why = c.why
   let where_ = c.where
   if not c.is_unproved() { return found }
+  let before = c.told.before
   c.why = .none
   c.draft.cut(from)
   let kind = widest(&c, node).kind
   let exact = expression(&c, node, Checking.Want(exact = true))
   let fits = c.goes_on() and kind.is_integer() and c.range(exact).within(Bounds.full(kind))
   if not fits or not is_of_one(&c, node, kind) {
+    c.retry()
+    c.told.before = before
     c.why = why
     c.where = where_
     return found
   }
+  if c.telling and why == .fault { c.told.book.cut(before) }
   return Operators.into(&c, exact, kind)
 }
 
@@ -5363,7 +5390,7 @@ export positional fn is_other_array(c: &Checking.Checking, node: u32, to: u32) -
     if c.kind(c.part(it.node, 0)) != .ArrayType { return false }
     var one = type_named(&c, c.part(it.node, 0))
     if not c.goes_on() {
-      c.why = .none
+      c.retry()
       return false
     }
     var two = to
@@ -5454,7 +5481,7 @@ positional fn optional(
     } else if found.type != of.type {
       return never(&c, .value_of_the_type_of_its_place, node)
     }
-    Claims.keep(&c, found, node)
+    if c.has_claims { found = Claims.keep(&c, found, node) }
     return Optionals.some(&c, to.type, found)
   }
   // Only a place of a number says how much a `wrap` keeps.
@@ -5464,8 +5491,8 @@ positional fn optional(
     let one = Numbers.placed(&c, low, of, node)
     return if c.goes_on() then Optionals.some(&c, to.type, one) else one
   }
-  let found = strict_fitted(&c, node, of)
-  Claims.keep(&c, found, node)
+  var found = strict_fitted(&c, node, of)
+  if c.has_claims { found = Claims.keep(&c, found, node) }
   return if c.goes_on() then Optionals.some(&c, to.type, found) else found
 }
 
@@ -5538,7 +5565,7 @@ positional fn nested_kept(
   }
   if not c.goes_on() { return value }
   if not open { return Payloads.filled(&c, type, own, value) }
-  Claims.keep(&c, value, node)
+  if c.has_claims { value = Claims.keep(&c, value, node) }
   if any(for nth in 0..Records.count(value) { Records.leaf(&c, value, nth).gives != .number }) {
     return Optionals.some(&c, whole, value)
   }
