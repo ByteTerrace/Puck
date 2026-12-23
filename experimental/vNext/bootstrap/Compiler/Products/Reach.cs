@@ -13,7 +13,7 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
     const int Named = 6;
 
     /// <summary>The name a function was written with, without what the compiler added for a version or an entry.</summary>
-    internal static string Written(string name) => name.Split(FunctionSymbol.Made)[0];
+    internal static string Written(string name) => name.Split(Pir.Function.Made)[0];
 
     /// <summary>Whether only shaders call the function: the overload that takes `float32`.</summary>
     internal static bool Shades(Syntax f) => f.Child(SyntaxKind.Parameters) is { } takes && Within(takes).Any(t => t.Kind == SyntaxKind.NamedType && t.Text.StartsWith("float32", StringComparison.Ordinal));
@@ -22,7 +22,7 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
 
     /// <summary>The names of values and functions in <paramref name="n"/>, also of a function in <c>x.f(...)</c>.</summary>
     internal static IEnumerable<string> Names(Syntax n) => Within(n).Select(n => n.Kind == SyntaxKind.Name ? n.Text
-        : n is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Select } callee, ..] } ? Checker.NameOf(callee, 0) : null).OfType<string>();
+        : n is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Select } callee, ..] } ? callee.Name() : null).OfType<string>();
 
     public static Reach Of(ModuleSymbol m) {
         string Own(string name) => $"{m.Name}.{Written(name)}";

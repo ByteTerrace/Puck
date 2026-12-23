@@ -97,7 +97,7 @@ static partial class Both {
         var alone = Alone(home, Paths(home, asked)).AsParallel().AsOrdered().Select(file => {
             Source[] sources = [.. Files.Find([file]).Select(f => Files.Read(home, f))];
             using var tree = Front.Parse(sources.First(s => s.Path == Path.GetRelativePath(home, file).Replace('\\', '/')), new Diagnostics());
-            return (File: file, HasWorld: tree.Root.All(SyntaxKind.World).Any(), Program: new Compared(sources, new Session { Uncoded = true }.Check(sources), [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]));
+            return (File: file, HasWorld: tree.Root.All(SyntaxKind.World).Any(), Program: new Compared(sources, new Session { Uncoded = true }.Check(sources), [.. tree.Root.All(SyntaxKind.Module).Select(m => m.Name(1)!)]));
         }).ToArray();
         foreach (var one in alone.Where(p => !p.Program.Made.Succeeded)) say($"not run, since C# refuses it: {string.Join(", ", one.Program.Ours)}");
         programs.AddRange(alone.Select(p => p.Program).Where(p => p.Made.Succeeded));

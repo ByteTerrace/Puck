@@ -9,7 +9,7 @@ public sealed partial class ReferencePages {
     sealed partial class Page(string file, Syntax syntax) {
         public string File { get; } = file;
         public Syntax Syntax { get; } = syntax;
-        public string Name { get; } = Checker.NameOf(syntax, 1) ?? "";
+        public string Name { get; } = syntax.Name(1) ?? "";
         public int Line(int at) => Syntax.Tree.Source.Position(at).Line;
         public ModuleInterface? Face { get; set; }
         /// <summary>What the module came to in the first program that has it, or null for an interface. One from the build cache is checked when its <see cref="Symbol"/> is asked for.</summary>
@@ -108,7 +108,7 @@ public sealed partial class ReferencePages {
             Read(trees, c, faces, names, told, users);
             foreach (var page in names.Values.SelectMany(p => p)) page.Imports.UnionWith((page.Product?.Imports ?? []).SelectMany(i => names.GetValueOrDefault(i) ?? []));
             foreach (var (top, name) in links) {
-                var key = (top.Tree.Source.Path, Checker.NameOf(top, 1)!);
+                var key = (top.Tree.Source.Path, top.Name(1)!);
                 var page = pages.GetValueOrDefault(key) ?? (worlds.TryGetValue(key, out var world) ? world : worlds[key] = new Page(key.Path, top));
                 if (name.Module == "local") page.Notes.Add(name);
                 else told.Add((page, name));
@@ -127,7 +127,7 @@ public sealed partial class ReferencePages {
         foreach (var top in trees.SelectMany(t => t.Root.Nodes)) {
             tops.Add(top);
             if (top.Kind is SyntaxKind.Module or SyntaxKind.Interface) {
-                var key = (top.Tree.Source.Path, Checker.NameOf(top, 1)!);
+                var key = (top.Tree.Source.Path, top.Name(1)!);
                 if (!pages.TryGetValue(key, out var page)) {
                     pages.Add(key, page = new Page(key.Path, top));
                 }
@@ -150,7 +150,7 @@ public sealed partial class ReferencePages {
                 }
             }
             foreach (var entry in top.All(SyntaxKind.NodeEntry).Select(e => e.Child(SyntaxKind.Instance)!.Value)) {
-                names.GetValueOrDefault(Checker.NameOf(entry, entry.Token(TokenKind.Colon) is null ? 0 : 1)!)?.ForEach(p => p.Entered.Add("run"));
+                names.GetValueOrDefault(entry.Name(entry.Token(TokenKind.Colon) is null ? 0 : 1)!)?.ForEach(p => p.Entered.Add("run"));
             }
         }
     }

@@ -253,7 +253,7 @@ static partial class Planting {
     }
 
     /// <summary>The name a function was written with: that of a version, or of an entry the compiler made of it, without what it added.</summary>
-    static string Written(string name) => name.Split(FunctionSymbol.Made)[0];
+    static string Written(string name) => name.Split(Function.Made)[0];
 
     /// <summary>Plants every mistake in the module of <paramref name="at"/> and says what nobody notices. Returns how many places those are, or null where no `property` and no `example` asks anything.</summary>
     public static int? Say(IReadOnlyList<Source> sources, Source at, string? only, bool all, Action<string> log) {
@@ -393,7 +393,7 @@ static partial class Planting {
         c.How = End.Undecided;
         var with = c.With!;
         var own = home.Blocks.Select(b => Written(b.Name)).ToHashSet(StringComparer.Ordinal);
-        bool Asked(FunctionSymbol f) => f.Exported || f.Syntax.Exported || own.Contains(f.Name.Split(FunctionSymbol.Made)[0]);
+        bool Asked(FunctionSymbol f) => f.Exported || f.Syntax.Exported || own.Contains(f.Name.Split(Function.Made)[0]);
         var written = home.Examples.Functions.Where(f => !home.Blocks.Contains(f)).ToList();
         var changed = written.Where(f => with.Bodies.TryGetValue(f.Name, out var now) && now != home.Bodies.GetValueOrDefault(f.Name) && Asked(f)).OrderBy(f => Written(f.Name) != c.Name).ToList();
         if (changed.Any(f => Written(f.Name) == c.Name)) changed.RemoveAll(f => Written(f.Name) != c.Name);
@@ -536,7 +536,7 @@ static partial class Planting {
         /// <summary>The call with an input that shows the difference, and that difference.</summary>
         public string Said(BigInteger[][] input) {
             const int Long = 200;
-            var version = f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? $" as `{f.Name[(f.Name.IndexOf(FunctionSymbol.Made, StringComparison.Ordinal) + 1)..]}`" : "";
+            var version = f.Name.Contains(Function.Made, StringComparison.Ordinal) ? $" as `{f.Name[(f.Name.IndexOf(Function.Made, StringComparison.Ordinal) + 1)..]}`" : "";
             var (one, two, asked) = (Of(false, input), Of(true, input), Asked(input) + version);
             string Whole(Answer a) => a.Stops ? "nothing: it stops" : f.Result == Ty.None ? "done" : a.Gives.Length == 0 ? "none" : Edges.Said([new Variable("it", Held(f.Result), VariableKind.Local, default)], a.Gives)["it = ".Length..];
             string Both(string first, string second) => $"`{first}`, and with the mistake `{second}`";

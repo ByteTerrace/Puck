@@ -66,7 +66,7 @@ public sealed partial class Checker {
         }
         if (counted) {
             if (!counts.TryGetValue(source, out var count)) {
-                counts[source] = count = new Variable($"{source.Name}{FunctionSymbol.Made}count", Ty.U32, VariableKind.Local, source.Span) { Mutable = true };
+                counts[source] = count = new Variable($"{source.Name}{Pir.Function.Made}count", Ty.U32, VariableKind.Local, source.Span) { Mutable = true };
             }
             // Read the counter, fault before it would wrap, then increment it (spec/arithmetic.md §4).
             var (kept, at) = Keep(new Read(Whole(count)));

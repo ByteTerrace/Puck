@@ -64,13 +64,13 @@ static class Refusals {
                 if (!answers.TryGetValue(name, out var answer)) answers.Add(name, answer = Check(source, name, made, words));
                 return answer;
             }
-            if (made.All.Count == 0) taken.Add((programs[i], made, [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]));
+            if (made.All.Count == 0) taken.Add((programs[i], made, [.. tree.Root.All(SyntaxKind.Module).Select(m => m.Name(1)!)]));
             else foreach (var m in Judged(tree, parsed.Any, made, heard, Ask)) mistakes.Add(m);
             if (!Cases.Speaks(source)) return;
             // Ask even about items where C# found nothing. Extra messages also fail a case.
             if (parsed.Any) words.AddRange(parsed.All);
             else {
-                foreach (var module in tree.Root.All(SyntaxKind.Module)) Ask(Checker.NameOf(module, 1)!);
+                foreach (var module in tree.Root.All(SyntaxKind.Module)) Ask(module.Name(1)!);
                 Worlds(tree, made.Modules.Values.Select(m => m.Interface), words);
             }
             var said = Group(words);
@@ -110,7 +110,7 @@ static class Refusals {
         var worlds = tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.World or SyntaxKind.Node).ToArray();
         if (worlds.Length == 0) return;
         var faces = shown.ToDictionary(m => m.Module, m => (ModuleInterface?)m, StringComparer.Ordinal);
-        foreach (var module in tree.Root.All(SyntaxKind.Module)) faces.TryAdd(Checker.NameOf(module, 1)!, null);
+        foreach (var module in tree.Root.All(SyntaxKind.Module)) faces.TryAdd(module.Name(1)!, null);
         var known = Front.Known(faces);
         foreach (var world in worlds) {
             using var declaration = new Front.Declaration(world, known, worlds);
@@ -130,11 +130,11 @@ static class Refusals {
             if (d.Source != source || on < 0) { yield return Told(null, Around); continue; }
             var item = items[on];
             if (item.Kind != SyntaxKind.Module) { yield return Told(null, $"in a `{source.Slice(item.Span).Split(' ')[0]}`, which is no module"); continue; }
-            var name = Checker.NameOf(item, 1)!;
+            var name = item.Name(1)!;
             // What a module does not do of its interface is found where its own is made, and said at its name.
             var conforms = item.Has("implements") && item.Token(TokenKind.Name, 1)?.Span == d.Span;
             if (!conforms && !heard.Has(d, name)) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
-            if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && Checker.NameOf(o, 1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
+            if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && o.Name(1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
             var (all, messages) = ask(name);
             if (all.Count == 0) { yield return Told(Does.Takes, ""); continue; }
             var part = item.Nodes.FindLastIndex(n => n.Span.Start <= d.Span.Start);
@@ -178,13 +178,13 @@ static class Refusals {
         using var tree = Front.Parse(source, words);
         if (words.Any) return (Errors(Group(words)), null);
         var left = tree.Root.All(SyntaxKind.Module).ToList();
-        var names = left.Select(m => Checker.NameOf(m, 1)!).ToHashSet(StringComparer.Ordinal);
+        var names = left.Select(m => m.Name(1)!).ToHashSet(StringComparer.Ordinal);
         var shown = made.Modules.Values.Where(m => !names.Contains(m.Name)).ToDictionary(m => m.Name, m => m.Interface, StringComparer.Ordinal);
         string? stopped = null;
         while (left.Count > 0) {
             var at = left.FindIndex(m => Checker.ImportsOf(m).All(i => !names.Contains(i.Name) || shown.ContainsKey(i.Name)));
             if (at < 0) return (Errors(Group(words)), stopped ?? "unresolved imports");
-            var name = Checker.NameOf(left[at], 1)!;
+            var name = left[at].Name(1)!;
             left.RemoveAt(at);
             var stops = Check(source, name, made, words, shown).Stops;
             if (stops.Count > 0) stopped ??= stops[0].Why;

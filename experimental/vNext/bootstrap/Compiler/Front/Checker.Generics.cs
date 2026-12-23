@@ -43,7 +43,7 @@ public sealed class GenericSymbol(string name, Syntax syntax) {
     internal bool Judged { get; set; }
     /// <summary>One of its versions as it was checked, which is looked at for all if nothing calls it (<see cref="Escapes"/>).</summary>
     internal FunctionSymbol? Sample { get; set; }
-    public string NameOf(Choice k) => $"{Name}{FunctionSymbol.Made}{k.Name}";
+    public string NameOf(Choice k) => $"{Name}{Pir.Function.Made}{k.Name}";
 }
 
 // Generic functions are checked once per type in their `where` group using isolated checkers,
@@ -208,12 +208,12 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns whether a type syntax node mentions <paramref name="type"/> or a vector of it.</summary>
-    static bool Names(Syntax s, string type, string span) => type.Length > 0 && (s.Kind is SyntaxKind.NamedType or SyntaxKind.Name && NameOf(s, 0) is { } n && LanesOf(n, type, span, 1) > 0 || s.Nodes.Any(n => Names(n, type, span)));
+    static bool Names(Syntax s, string type, string span) => type.Length > 0 && (s.Kind is SyntaxKind.NamedType or SyntaxKind.Name && s.Name() is { } n && LanesOf(n, type, span, 1) > 0 || s.Nodes.Any(n => Names(n, type, span)));
     /// <summary>Returns whether a type syntax node mentions the lane parameter, as <c>TxN</c>, <c>fixed64xN</c> or <c>unit(T)xN</c>.</summary>
     static bool Spans(Syntax s, string span) => s.Kind == SyntaxKind.NamedType && Enumerable.Range(0, 2).Any(i => s.Token(TokenKind.Name, i) is { } n && s.TextOf(n).EndsWith("x" + span, StringComparison.Ordinal))
         || s.Kind == SyntaxKind.Name && s.Text == span || s.Nodes.Any(n => Spans(n, span));
     /// <summary>Returns whether a type syntax node mentions a vector of <paramref name="type"/>.</summary>
-    static bool Vectors(Syntax s, string type, string span) => type.Length > 0 && (s.Kind is SyntaxKind.NamedType or SyntaxKind.Name && NameOf(s, 0) is { } n && LanesOf(n, type, span, 2) > 1 || s.Nodes.Any(n => Vectors(n, type, span)));
+    static bool Vectors(Syntax s, string type, string span) => type.Length > 0 && (s.Kind is SyntaxKind.NamedType or SyntaxKind.Name && s.Name() is { } n && LanesOf(n, type, span, 2) > 1 || s.Nodes.Any(n => Vectors(n, type, span)));
     static bool Ranged(Syntax s, string type, string span) => s.Kind == SyntaxKind.RangedType && Names(s.Nodes[0], type, span) || s.Nodes.Any(n => Ranged(n, type, span));
     /// <summary>Returns the lane count of <paramref name="type"/>, <c>{type}x2..4</c> or <c>{type}x{span}</c>, or 0 otherwise.</summary>
     static int LanesOf(string name, string type, string span, int lanes) => type.Length == 0 || !name.StartsWith(type, StringComparison.Ordinal) ? 0 : name.Length == type.Length ? 1
@@ -375,7 +375,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns the parameter names of a function as written.</summary>
-    static string[] Labels(Syntax function) => [.. function.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0).Select(p => NameOf(p, 0)!) ?? []];
+    static string[] Labels(Syntax function) => [.. function.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0).Select(p => p.Name()!) ?? []];
 
     /// <summary>Creates a checker sharing this module's declarations with a fresh flow and no enclosing locals.</summary>
     Checker Apart(Diagnostics to) {

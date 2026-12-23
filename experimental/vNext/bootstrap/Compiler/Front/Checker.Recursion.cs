@@ -233,7 +233,7 @@ public sealed partial class Checker {
                 }
                 List<string> path = [from.Name];
                 do path.Add(before[path[^1]]); while (path[^1] != from.Name);
-                return string.Join(" -> ", Enumerable.Reverse(path).Select(n => n.Split(FunctionSymbol.Made)[0]));
+                return string.Join(" -> ", Enumerable.Reverse(path).Select(n => n.Split(Pir.Function.Made)[0]));
             }
         }
     }

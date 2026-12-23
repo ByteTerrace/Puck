@@ -24,7 +24,7 @@ public static class Relied {
             }
             foreach (var (e, _) in f.OutsideCalls) {
                 if (e.Convention == Convention.Puck && e.Library is { } library) {
-                    var named = e.Symbol.Split(FunctionSymbol.Made)[0];
+                    var named = e.Symbol.Split(Function.Made)[0];
                     facts[$"{library}.{named}"] = faces(library)?.HashOf(named) ?? Digest.Zero;
                     facts[$"{library}.{e.Symbol}()"] = Doors.Called(library, e.Symbol, faces, below);
                 }
@@ -39,7 +39,7 @@ public static class Relied {
         var externals = pir.Externals.Where(e => e.Convention == Convention.Puck).ToDictionary(e => e.Name, StringComparer.Ordinal);
         var all = relied.ToDictionary(StringComparer.Ordinal);
         foreach (var f in pir.Functions) {
-            string[] names = [Cycle.Written(f.Name.Split(FunctionSymbol.Block)[0]), f.Name.Split(FunctionSymbol.Made)[0]];
+            string[] names = [Cycle.Written(f.Name.Split(FunctionSymbol.Block)[0]), f.Name.Split(Function.Made)[0]];
             // C# has no function that begins the state for tests of other modules.
             var begins = f.Name == "state'begun";
             if ((names.FirstOrDefault(all.ContainsKey) ?? (begins ? f.Name : null)) is not { } name) continue;
@@ -47,7 +47,7 @@ public static class Relied {
             if (begins) facts.TryAdd($"{pir.Name}.begin", Digest.Zero);
             foreach (var c in Rewrite.All(f.Body).OfType<Call>()) {
                 if (!externals.TryGetValue(c.Callee, out var e) || e.Library is not { } library) continue;
-                var named = e.Symbol.Split(FunctionSymbol.Made)[0];
+                var named = e.Symbol.Split(Function.Made)[0];
                 facts.TryAdd($"{library}.{named}", faces(library)?.HashOf(named) ?? Digest.Zero);
                 facts.TryAdd($"{library}.{e.Symbol}()", Doors.Called(library, e.Symbol, faces, below));
             }
@@ -82,13 +82,13 @@ public static class Relied {
         var externals = pir.Externals.ToDictionary(e => e.Name, StringComparer.Ordinal);
         var local = pir.Functions.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var f in pir.Functions) {
-            var origin = f.Name.Split(FunctionSymbol.Made)[0];
+            var origin = f.Name.Split(Function.Made)[0];
             // A block for a behaviour stands in the record of the function that it is written in.
             var held = (relied.GetValueOrDefault(Cycle.Written(f.Name.Split(FunctionSymbol.Block)[0])) ?? relied.GetValueOrDefault(origin) ?? []).Select(r => r.Question).ToHashSet(StringComparer.Ordinal);
             foreach (var c in Rewrite.All(f.Body).OfType<Call>()) {
                 string[] needs = externals.TryGetValue(c.Callee, out var e)
-                    ? e.Convention == Convention.Puck ? [$"{e.Library}.{e.Symbol.Split(FunctionSymbol.Made)[0]}", $"{e.Library}.{e.Symbol}()"] : []
-                    : local.Contains(c.Callee) && c.Callee.Split(FunctionSymbol.Made)[0] is var callee && callee != origin ? [$"{module}.{Cycle.Written(c.Callee)}"] : [];
+                    ? e.Convention == Convention.Puck ? [$"{e.Library}.{e.Symbol.Split(Function.Made)[0]}", $"{e.Library}.{e.Symbol}()"] : []
+                    : local.Contains(c.Callee) && c.Callee.Split(Function.Made)[0] is var callee && callee != origin ? [$"{module}.{Cycle.Written(c.Callee)}"] : [];
                 if (needs.FirstOrDefault(n => !held.Contains(n)) is { } missing) {
                     throw new Refusal("PIR14", $"`@{f.Name}` calls `@{c.Callee}`, but its dependency record is missing `{missing}`; rebuild the module");
                 }

@@ -67,8 +67,8 @@ public sealed partial class Checker {
                         var rows = new UInt128[1 << bits];
                         foreach (var k in keys) rows[Slot(k.Word, k.Length, times, bits)] = (UInt128)(k.Row + 1);
                         var kind = table.Count < byte.MaxValue ? Kind.U8 : Kind.U16;
-                        made = new(new Table($"{name}{FunctionSymbol.Made}slots{column}", PType.Of(kind), rows),
-                            new Table($"{name}{FunctionSymbol.Made}words{column}", PType.Of(Kind.U64), [.. Enumerable.Range(0, table.Count).Select(r => (UInt128)Word(Of(r)))]),
+                        made = new(new Table($"{name}{Pir.Function.Made}slots{column}", PType.Of(kind), rows),
+                            new Table($"{name}{Pir.Function.Made}words{column}", PType.Of(Kind.U64), [.. Enumerable.Range(0, table.Count).Select(r => (UInt128)Word(Of(r)))]),
                             bits, times, keys.Max(k => (int)k.Length), table.Count);
                         module.Tables.Add(made.Rows);
                         module.Tables.Add(made.Words);

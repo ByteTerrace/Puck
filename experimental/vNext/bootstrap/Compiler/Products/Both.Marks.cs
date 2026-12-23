@@ -21,7 +21,7 @@ static partial class Both {
     /// Whether no source says the function <paramref name="name"/> as it is. For one that puts a state back C# names the module and Puck the `state`, and for the copy of a call that a
     /// `workload` prices C# names the block and Puck the call.
     /// </summary>
-    static bool IsMade(string name) => name.EndsWith(FunctionSymbol.Made + "again", StringComparison.Ordinal) || name.Contains(FunctionSymbol.Copy, StringComparison.Ordinal);
+    static bool IsMade(string name) => name.EndsWith(Function.Made + "again", StringComparison.Ordinal) || name.Contains(FunctionSymbol.Copy, StringComparison.Ordinal);
 
     /// <summary>What <paramref name="puck"/> says of the statements of its steps other than <paramref name="theirs"/>, which has the same code, and how many steps there are. C# marks no steps that it adds behind a fragment's code.</summary>
     static (int Steps, string[] Other) Unlike(Source source, Function theirs, Function puck) {

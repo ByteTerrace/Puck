@@ -551,6 +551,8 @@ public sealed record Function(
     string? Push,
     Region Body,
     Seq<int> LocalSize) {
+    /// <summary>Separator used in compiler-generated symbol names (float overloads, examples, table columns) so they cannot collide with source identifiers.</summary>
+    public const string Made = "'";
     public Seq<Value> Params => Body.Params;
     /// <summary>Gets the entry calling convention (non-Puck for OS or driver callbacks whose address is taken by <see cref="AddressOf"/>).</summary>
     public Convention Inbound { get; init; } = Convention.Puck;

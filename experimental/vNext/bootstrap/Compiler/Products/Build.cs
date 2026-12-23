@@ -289,7 +289,7 @@ public static class Builder {
     internal static IReadOnlyList<Splitting.Decision> Loops(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, string function) {
         if (!p.Roots.Contains("tick")) return [];
         var (stages, whole) = (new Stages(), Folded(Hollowed(p.Pir!), p.Roots, below, new Stages()));
-        return Splitting.Decide(whole, p.Roots, stages, null, [.. whole.Functions.Where(f => f.Name.Split(FunctionSymbol.Made)[0] == function)]).Decisions;
+        return Splitting.Decide(whole, p.Roots, stages, null, [.. whole.Functions.Where(f => f.Name.Split(Function.Made)[0] == function)]).Decisions;
     }
 
     static Tiered<MachineCode> Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Pieces? pieces) {
