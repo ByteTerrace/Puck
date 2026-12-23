@@ -20,9 +20,9 @@ public sealed partial class ReferencePages {
         var asked = Front.Rule(question);
         var made = new ReferencePages { NamesOnly = true };
         made.Open(programs);
-        var ticks = Often.Of(made.Played(), shelf, false);
+        var ticks = Often.Of(made.Played(), shelf);
         if (made.Load() is { Count: > 0 } wrong) return wrong;
-        var often = made.Counted(ticks, shelf, false)!;
+        var often = made.Counted(ticks, shelf);
         var (tier, core) = upper ? (X64.Tier.Upper, X64.Zen4.Core) : (X64.Tier.Low, X64.Zen2.Core);
         // The library is looked into where a path names it, and beside other files only if none was named.
         var library = paths.Count == 0 || made.loaded.All(l => l.All(x => x.Standard));

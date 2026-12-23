@@ -453,7 +453,7 @@ public static class Program {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
             if (args[0] == "ask") {
-                return Report(ReferencePages.Ask(programs, asked[0], shelf, Console.WriteLine), false);
+                return Report(ReferencePages.Ask(programs, asked[0], shelf, pieces, Console.WriteLine), false);
             }
             if (args[0] is "rename" or "change" or "move") {
                 return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Shelf, Pieces?, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], shelf, pieces, Console.WriteLine);

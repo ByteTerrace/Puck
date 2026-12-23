@@ -66,7 +66,7 @@ public sealed partial class Words {
         SyntaxKind.Module => n.Exported, SyntaxKind.Interface => n.Kind == SyntaxKind.InterfaceFunction, _ => n.Kind == SyntaxKind.Export,
     });
 
-    static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Field) : [];
+    internal static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Field) : [];
 
     // ---- the comments
 
