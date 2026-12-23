@@ -36,6 +36,11 @@ export positional fn optional_type(c: &Checking.Checking, of: u32, node: u32) ->
   if not c.goes_on() { return 0 }
   if c.row(of).traits & .floating != .none { c.stop(.floats, node) }
   if c.row(of).traits & .kept == .none or is_optional(&c, of) { c.stop(.value_that_can_be_kept, node) }
+  return nested(&c, of)
+}
+
+/// The same for what a question holds, whose answer can be an optional value itself.
+export positional fn nested(c: &Checking.Checking, of: u32) -> u32 {
   let some = Types.Part(name = c.run("some"), number = c.limit(1), type = of)
   let types = &c.types[0] else { return 0 }
   return c.entered(Types.Type(

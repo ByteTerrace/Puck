@@ -6,6 +6,7 @@
 ///     input speed: u32 in 0..=9 = 3          // a number, which is 3 where the world says nothing
 ///     input pads: [Gamepads.Gamepad?; 2]     // a seat with two places
 module Feeds
+import Asks
 import Bounds
 import Checking
 import Expressions
@@ -77,6 +78,15 @@ export positional fn others(c: &Checking.Checking) {
 
 positional fn typed(c: &Checking.Checking, one: &Checking.Input) {
   let node = c.part(one.node, 0)
+  let asks = Asks.input(&c, one)
+  if asks != 0 or not c.goes_on() {
+    if c.count(one.node) > 1 { c.stop(.number_behind_an_input, one.node) }
+    one.type = asks
+    if c.kind(node) != .ArrayType { return }
+    let many = Expressions.count_of(&c, c.part(node, 1), Asks.most_places)
+    one.type = c.entered(Types.Type(form = .array, of = asks, count = many))
+    return
+  }
   if c.kind(node) == .MaybeType and c.kind(c.part(node, 0)) == .ArrayType {
     if c.count(one.node) > 1 { c.stop(.number_behind_an_input, one.node) }
     array(&c, &one, Expressions.said(&c, c.part(node, 0)).type)

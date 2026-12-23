@@ -1,0 +1,14 @@
+// Four of them ask, and what the question says has the limits of its parameter.
+module Fifth
+export state { n: u32 = 0 }
+export fn cast(own: &State, who: asker in 0..4) -> u32 { return who }
+input nets: [cast; 4]
+// says R011 placeholder
+tick { if nets[4].ask() { n = 1 } }
+
+module Limits
+export state { v: [u8; 4] }
+export fn cast(own: &State, who: asker in 0..4, nth: u32 in 0..=4) -> u32 { return nth }
+input net: cast
+// says R011 placeholder
+tick { if let last = net.question { v[last.nth] = 1 } }
