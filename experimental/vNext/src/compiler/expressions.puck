@@ -511,7 +511,7 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   let inner = if c.kind(node) == .ReferenceType then c.part(node, 0) else node
   let is_sized = c.kind(inner) == .ArrayType
   let is_one = c.kind(inner) != .ViewType and not is_sized
-  let is_part = is_sized and inner == node and (around == .Member or around == .Field or around == .ArrayType)
+  let is_part = is_sized and inner == node and (around == .Member or around == .Field or around == .ArrayType or around == .ViewType)
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
     return Checking.Said()
@@ -1791,7 +1791,6 @@ positional fn address(c: &Checking.Checking, first: u32, node: u32) -> Checking.
     let what = c.meaning(c.name(c.word(first, 0)))
     if what.means == .function { return Addresses.of_function(&c, what.at, node) }
     if what.means == .cell { return Raws.cell(&c, what.at) }
-    if what.means == .constant { return never(&c, .addresses_of_tables, node) }
   }
   let from = c.draft.here()
   let found = located(&c, first)
@@ -3604,7 +3603,8 @@ positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64, used:
 positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: bool) -> Checking.Found {
   let inner = ungrouped(&c, node)
   let has_sign = c.kind(inner) == .Unary and c.word(inner, 0) == "&"
-  let is_led = has_sign or leads
+  // The room that a call makes is there for whoever is handed it.
+  let is_led = has_sign or leads or (c.kind(inner) == .Invoke and c.built_in(inner).does == .stack)
   let own = if has_sign then c.part(inner, 0) else inner
   let want = c.row(to.type).is
   if c.kind(own) == .List {
@@ -3651,7 +3651,8 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     return never(&c, .view_of_the_type_of_its_place, node)
   }
   if writes and not all.at.writes { return never(&c, .view_that_can_be_written, node) }
-  if want.marks & .sized != .none and c.range(all.length) != Bounds.exactly(want.count) {
+  let long = c.proved(all.length)
+  if want.marks & .sized != .none and not (long.is_one() and long.low == want.count) {
     return never(&c, .view_of_as_many_elements, node)
   }
   var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)

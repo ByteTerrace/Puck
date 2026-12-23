@@ -762,8 +762,9 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     let answer = Expressions.fitted(&c, c.part(node, 0), c.gives)
     if c.goes_on() { leave(&c, answer) }
   } else if kind == .Call or kind == .Value {
-    let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
-    if found.gives != .nothing and not is_step_for_all(&c, c.part(node, 0)) { c.stop(.result_that_nobody_takes, node) }
+    let is_step = is_step_for_all(&c, c.part(node, 0))
+    let found = Expressions.expression(&c, c.part(node, 0), Checking.Want(several = is_step))
+    if found.gives != .nothing and not is_step { c.stop(.result_that_nobody_takes, node) }
   } else {
     c.stop(Expressions.not_yet(kind), node)
   }
@@ -1045,6 +1046,10 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
+    if not is_located and Copies.is_each(&c, there, last) {
+      Copies.each(&c, there, last)
+      return
+    }
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
       return
@@ -1055,6 +1060,11 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     return
   }
   if not to.changes {
+    let is = c.row(to.type.type).is
+    if is.form == .view and is.marks & (.sized | .writes) == (.sized | .writes) and to.lane == nowhere {
+      Copies.shown(&c, Expressions.located(&c, c.target(node)), last)
+      return
+    }
     c.stop(.name_that_can_be_assigned_to, node)
     return
   }
