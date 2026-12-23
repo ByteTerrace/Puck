@@ -67,13 +67,13 @@ positional fn formula(c: &Checking.Checking, end: Planning.End) {
   part(&c, end.other)
 }
 
-positional fn row(c: &Checking.Checking, first: u32) -> Pir.Step {
+positional fn row(c: &Checking.Checking, first: u32, what: [u8]) -> Pir.Step {
   let home = Pir.text(of = &c.module, symbol = c.module.name)
   let name = stack(Texts.Writer)
   // Ten decimal places hold a u32.
-  name.to = c.kept.zeros(length(home) + length("'hold'") + 10)
+  name.to = c.kept.zeros(length(home) + length(what) + 10)
   name.write(home)
-  name.write("'hold'")
+  name.write(what)
   name.write_u64(first)
   return Pir.Step(op = .call, symbol = c.symbol(c.name(name.written() else "")))
 }
@@ -153,12 +153,27 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
     for v in code.reads(at) { c.kept.push(&c.args, v) }
   }
   word(&c, sat(sat(c.args.count - start) - 1))
-  for v in Checking.args_of(&c, sat(start + 1), c.args.count) { type_of(&c, v) }
+  let end_at = c.args.count
+  c.args.count = min(end_at, sat(start + 1))
+  for k in sat(start + 1)..end_at {
+    let v = c.args.items[k] else { return }
+    let maker = code.maker(v)
+    // A choice in a formula can read values that exist only inside one arm. Hand them over there. The call
+    // that checks the formula itself reads only values available in its own region or parameters.
+    if op == .nothing and maker != nowhere and code.place(maker).region != code.place(at).region {
+      let key = c.evidence.count
+      let _ = d.put_after(maker, row(&c, key, "'read'"), [v], code.no_values())
+      word(&c, (1 << 16) | u64(u8(code.type(v).kind)))
+    } else {
+      type_of(&c, v)
+      c.kept.push(&c.args, v)
+    }
+  }
   if at != nowhere and op == .nothing {
     let end = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
     formula(&c, end)
   }
-  let _ = code.add(row(&c, first), Checking.args_of(&c, start, c.args.count), code.no_values(), before)
+  let _ = code.add(row(&c, first, "'hold'"), Checking.args_of(&c, start, c.args.count), code.no_values(), before)
   c.args.count = min(c.args.count, start)
 }
 
@@ -174,7 +189,7 @@ positional fn body(c: &Checking.Checking, region: u32) {
   for at in code.order(region) {
     let step = code.step(at)
     if step.op == .nothing and step.number < 0 {
-      code.become(at, row(&c, sat(u32(-1 - step.number))), code.reads(at))
+      code.become(at, row(&c, sat(u32(-1 - step.number)), "'hold'"), code.reads(at))
       continue
     }
     if step.op == .loop { parameters(&c, step.region) }

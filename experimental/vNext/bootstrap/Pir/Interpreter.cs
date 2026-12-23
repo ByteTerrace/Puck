@@ -26,7 +26,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     /// <summary>Gets an optional callback invoked before each direct call with the callee name and arguments.</summary>
     public Action<string, BigInteger[][]>? Calling { get; init; }
     /// <summary>Supplies calls that have no PIR body, or returns null to run the ordinary call.</summary>
-    public Func<Call, BigInteger[][], BigInteger[][]?>? Supplied { get; init; }
+    public Func<Call, BigInteger[][], object, BigInteger[][]?>? Supplied { get; init; }
     /// <summary>Maps an address of a caller's buffer outside the interpreter's address space to an offset in Memory.</summary>
     public Func<ulong, int, int>? Mapped { get; init; }
     /// <summary>Answers a call through a pointer that names no function of the module, by its address and arguments, or gives null for one that it does not know either.</summary>
@@ -250,7 +250,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 case Call c: {
                     BigInteger[][] args = [.. c.Args.Select(v => env[v.Name])];
                     Calling?.Invoke(c.Callee, args);
-                    if (Supplied?.Invoke(c, args) is { } supplied) {
+                    if (Supplied?.Invoke(c, args, env) is { } supplied) {
                         Assign(c.Results, supplied, env);
                         break;
                     }

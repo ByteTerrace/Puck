@@ -50,7 +50,7 @@ sealed class StepWitness {
             }
             (Kind, int) Type() {
                 var type = Word();
-                return ((Kind)(type & byte.MaxValue), Math.Max(PType.WideWords, type >> 8));
+                return ((Kind)(type & byte.MaxValue), type >= 1 << 16 ? 1 - at : Math.Max(PType.WideWords, type >> 8));
             }
             site = Word();
             op = (Op)Word();
@@ -174,11 +174,13 @@ sealed class StepWitness {
             }, kind, mode);
         }
 
-        public void Hold(StepWitness w, BigInteger[][] given) {
+        public void Hold(StepWitness w, BigInteger[][] given, Dictionary<int, BigInteger[]>? reads) {
             var at = 0;
             var made = Take(kind, width, given, ref at);
             BigInteger[][] args = inputs.Length == 0 ? [] : new BigInteger[inputs.Length][];
-            for (var i = 0; i < inputs.Length; i++) args[i] = Take(inputs[i], widths[i], given, ref at);
+            for (var i = 0; i < inputs.Length; i++) {
+                args[i] = widths[i] < 0 ? reads?.GetValueOrDefault(-widths[i]) ?? [] : Take(inputs[i], widths[i], given, ref at);
+            }
             if (at != given.Length) throw new LawFailure($"node {site} expected {at} arguments and got {given.Length}");
             for (var i = 0; i < made.Length; i++) {
                 BigInteger Arg(int n) => n < args.Length ? args[n][i % args[n].Length] : 0;
