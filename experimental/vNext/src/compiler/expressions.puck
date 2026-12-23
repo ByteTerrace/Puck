@@ -57,6 +57,7 @@ import Rounds
 import Scripts
 import Tables
 import TellRanges
+import TellTypes
 import Tied
 import Types
 import Versions
@@ -90,7 +91,7 @@ positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   if found.gives == .parts and not want.several {
     let one = if_there(&c, found)
-    if one.gives == .parts { return never(&c, .structs_where_numbers_stand, node) }
+    if one.gives == .parts { return TellTypes.single(&c, node, one, want) }
     return if c.keeps then Optionals.stored(&c, one) else one
   }
   if not want.is_sum and Longs.is_one(&c, found) { return never(&c, .more_than_256_bits, node) }
@@ -1015,7 +1016,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       else Lanes.gathered(&c, kind, first)
   c.given.count = min(c.given.count, first)
   if c.goes_on() and has_type and found.type != Lanes.bare(&c, want.type) {
-    return never(&c, .value_of_the_type_of_its_place, node)
+    return TellTypes.mismatch(&c, node, found, want.type)
   }
   return found
 }
@@ -1455,7 +1456,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
     a = beside_lanes(&c, a, b, yes, node)
     b = beside_lanes(&c, b, a, no, node)
     if not c.goes_on() { return Checking.Found() }
-    if not Records.are_alike(&c, a, b.type) { return never(&c, .operands_of_one_type, node) }
+    if not Records.are_alike(&c, a, b.type) { return TellTypes.together(&c, node, a, b) }
     let all = Records.choice(&c, ask, a, b, yes, no, if by_data(&c, ask, false) then .guessed else .learnt)
     let made = Lanes.opened(&c, all)
     if not made.kind.is_fixed() { return all }
@@ -2283,7 +2284,7 @@ positional fn native(
       let a = expression(&c, first, word)
       if not Lanes.is_one(&c, a) { return Natives.of_word(&c, of, a, word, node) }
       // A processor turns the bytes of such lanes at once.
-      if c.row(a.type).is.kind != .u32 or Lanes.count(&c, a.type) != 4 { return never(&c, .type_for_this_place, node) }
+      if c.row(a.type).is.kind != .u32 or Lanes.count(&c, a.type) != 4 { return TellTypes.bits(&c, node) }
       return Lanes.closed(&c, Natives.of_word(&c, of, Lanes.opened(&c, a), word, node))
     }
     turn, spread, product {
@@ -3407,7 +3408,7 @@ positional fn peopled(
   }
   let from = located(&c, given)
   if not c.goes_on() { return from }
-  if from.gives != .place or from.type != of { return never(&c, .value_of_the_type_of_its_place, given) }
+  if from.gives != .place or from.type != of { return TellTypes.mismatch(&c, given, from, of) }
   let first = Places.address(&c, from).value
   let bytes: u32 = c.row(of).bytes
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
@@ -4249,7 +4250,7 @@ positional fn uncounted(c: &Checking.Checking, node: u32, exact: bool) -> Checki
   var found = strict(&c, node, Checking.Want(type = c.plain(.u64), kind = .u64, exact = exact))
   if not c.goes_on() { return found }
   if found.gives == .whole and found.range.low >= 0 { return Numbers.settled(&c, found, .u64, node) }
-  if not found.kind.is_integer() { return never(&c, .whole_number_as_an_index, node) }
+  if not found.kind.is_integer() { return TellTypes.index(&c, node) }
   if c.fails and found.gives == .value and c.range(found).low < 0 {
     Elses.compare(&c, .at_most, c.number(found.kind, 0, found.after), found)
     found = again(&c, found)
@@ -4358,7 +4359,7 @@ positional fn subscript(c: &Checking.Checking, node: u32, count: u32) -> Checkin
   c.cuts = outer
   if not c.goes_on() { return nth }
   if nth.gives == .whole and nth.range.low >= 0 { nth = Numbers.settled(&c, nth, .u32, node) }
-  if not nth.kind.is_integer() { return never(&c, .whole_number_as_an_index, node) }
+  if not nth.kind.is_integer() { return TellTypes.index(&c, node) }
   c.asked = true
   let ends = Bounds.between(0, i256(count) - 1)
   if not c.range(nth).within(ends) and (not c.fails or c.range(nth).meet(ends).is_empty()) {
@@ -5030,7 +5031,7 @@ export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) 
   if not c.goes_on() { return Pir.nowhere }
   let long = c.proved(from.length)
   let is_as_long = long.is_one() and long.low == is.count
-  if from.of != is.of or not is_as_long or from.at.gives != .value { c.stop(.values_in_memory, node) }
+  if from.of != is.of or not is_as_long or from.at.gives != .value { TellTypes.copy(&c, node, from.of != is.of or (long.is_one() and not is_as_long)) }
   return from.at.value
 }
 
@@ -5038,9 +5039,9 @@ export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) 
 export positional fn struct_at(c: &Checking.Checking, type: u32, found: Checking.Found, node: u32) -> u32 {
   let from = if found.gives != .nothing then found else located(&c, node)
   if c.goes_on() and from.gives == .place and from.type != type and Peopled.is_one(&c, type) {
-    c.stop(.value_of_the_type_of_its_place, node)
+    let _ = TellTypes.mismatch(&c, node, from, type)
   }
-  if c.goes_on() and (from.gives != .place or from.type != type) { c.stop(.values_in_memory, node) }
+  if c.goes_on() and (from.gives != .place or from.type != type) { TellTypes.in_memory(&c, node, from, type) }
   return if c.goes_on() then Places.address(&c, from).value else Pir.nowhere
 }
 
@@ -5188,12 +5189,12 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
   var first = steps.count
   var count = Grants.held(&c, strict_fitted(&c, c.part(first_of, 1), Records.said(&c, c.plain(.u64))), first)
   let given = ungrouped(&c, argument(&c, node, 1))
-  if c.kind(given) != .Unary or c.word(given, 0) != "&" { return never(&c, .struct_that_can_be_written, node) }
+  if c.kind(given) != .Unary or c.word(given, 0) != "&" { return TellTypes.memory(&c, given) }
   first = steps.count
   let place = located(&c, c.part(given, 0))
   if not c.goes_on() { return Checking.Found() }
   if place.gives != .place or not place.writes or not Grants.is_source(&c, place.type) {
-    return never(&c, .struct_that_can_be_written, node)
+    return TellTypes.memory(&c, given)
   }
   let source = Grants.held(&c, Places.address(&c, place), first)
   let fails = c.fails
@@ -5209,7 +5210,7 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     if not c.goes_on() { return found }
     let is = c.row(found.type).is
     if is.form != .view or is.marks & (.sized | .writes) != .writes or not is_same(&c, is.of, of.type) {
-      return never(&c, .view_of_the_type_of_its_place, node)
+      return TellTypes.growth(&c, node)
     }
     let whole = seen_in(&c, found, here, node)
     if not whole.at.writes { return never(&c, .view_that_can_be_written, node) }
@@ -5316,7 +5317,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     let may_change = Records.may_change(&c, to.type)
     let is_there = found.gives == .place and c.row(found.type).same == c.row(want.of).same
     if not is_there or (may_change and not (found.writes and is_led)) {
-      return never(&c, if may_change then .struct_that_can_be_written else .value_of_the_type_of_its_place, node)
+      return TellTypes.reference(&c, node, found, to.type)
     }
     let parts = c.parts.count
     c.kept.push(&c.parts, Places.address(&c, found))
@@ -5333,7 +5334,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   let writes = want.marks & .writes != .none
   if all.of == 0
       or not (if writes then c.row(all.of).same == c.row(want.of).same else Borrows.shows(&c, all.of, want.of)) {
-    return never(&c, .view_of_the_type_of_its_place, node)
+    return TellTypes.mismatch(&c, node, found, to.type)
   }
   if writes and not all.at.writes { return never(&c, .view_that_can_be_written, node) }
   let long = c.proved(all.length)
@@ -5469,7 +5470,7 @@ export positional fn is_other_array(c: &Checking.Checking, node: u32, to: u32) -
 /// What [node] gives in a place of the type [to].
 export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let inner = ungrouped(&c, node)
-  if is_other_array(&c, inner, to.type) { return never(&c, .value_of_the_type_of_its_place, node) }
+  if is_other_array(&c, inner, to.type) { return TellTypes.array(&c, node) }
   if to.kind.is_integer() and is_wrap(&c, inner) {
     return written(
       &c,
@@ -5537,7 +5538,7 @@ positional fn optional(
     if Records.is_vector(&c, of.type) {
       found = Lanes.placed(&c, found, of.type, node)
     } else if found.type != of.type {
-      return never(&c, .value_of_the_type_of_its_place, node)
+      return TellTypes.mismatch(&c, node, found, of.type)
     }
     if c.has_claims { found = Claims.keep(&c, found, node) }
     return Optionals.some(&c, to.type, found)
@@ -5545,7 +5546,7 @@ positional fn optional(
   // Only a place of a number says how much a `wrap` keeps.
   if of.kind.is_integer() and is_wrap(&c, node) {
     let low = strict(&c, node, Checking.Want(several = true))
-    if c.goes_on() and low.kind != of.kind { return never(&c, .value_of_the_type_of_its_place, node) }
+    if c.goes_on() and low.kind != of.kind { return TellTypes.mismatch(&c, node, low, of.type) }
     let one = Numbers.placed(&c, low, of, node)
     return if c.goes_on() then Optionals.some(&c, to.type, one) else one
   }
@@ -5602,7 +5603,7 @@ positional fn nested_kept(
   if is_same(&c, found.type, type) { return if open then Payloads.opened(&c, found) else found }
   if Optionals.is_one(&c, found.type) {
     if not is_same(&c, Optionals.inner(&c, found.type).type, of.type) {
-      return never(&c, .value_of_the_type_of_its_place, node)
+      return TellTypes.mismatch(&c, node, found, type)
     }
     if open {
       // It goes on as it is, without being packed and opened between.
@@ -5619,7 +5620,7 @@ positional fn nested_kept(
   } else if Records.is_vector(&c, of.type) {
     value = Lanes.placed(&c, value, of.type, node)
   } else if not Records.are_alike(&c, value, of.type) {
-    return never(&c, .value_of_the_type_of_its_place, node)
+    return TellTypes.mismatch(&c, node, value, of.type)
   }
   if not c.goes_on() { return value }
   if not open { return Payloads.filled(&c, type, own, value) }

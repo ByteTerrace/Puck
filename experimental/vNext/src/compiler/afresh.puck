@@ -32,6 +32,7 @@ import Plays
 import Records
 import Scripts
 import Tables
+import TellTypes
 import Texts
 import Types
 import Views
@@ -272,7 +273,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
   let is_named = is_whole and c.plays and c.meant(target).means == .nothing
   let there = if is_named then Expressions.played(&c) else Expressions.located(&c, target)
   if c.goes_on() and (there.gives != .place or not there.writes or there.type != c.state or c.is_raw) {
-    c.stop(.state_that_starts_over, node)
+    TellTypes.start_over(&c, node)
   }
   if not c.goes_on() { return }
   if not is_named { let _ = c.draft.constant(.ptr, 0, c.labels.c) }

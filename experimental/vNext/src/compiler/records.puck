@@ -24,6 +24,7 @@ import Limbs
 import Numbers
 import Operators
 import Pir
+import TellTypes
 import Texts
 import Types
 import Views
@@ -444,7 +445,7 @@ export positional fn placed(c: &Checking.Checking, found: Checking.Found, type: 
   if is_vector(&c, type) { return Lanes.placed(&c, found, type, node) }
   if are_alike(&c, found, type) { return found }
   if found.gives != .parts or c.row(type).is.form != .record or not stands_for(&c, found.type, type) {
-    c.stop(.value_of_the_type_of_its_place, node)
+    let _ = TellTypes.mismatch(&c, node, found, type)
   }
   var own = found
   own.type = type

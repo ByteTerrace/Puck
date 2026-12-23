@@ -17,6 +17,7 @@ import Pir
 import Operators
 import Reals
 import TellRanges
+import TellTypes
 
 const nowhere: u32 = Pir.nowhere
 
@@ -144,7 +145,7 @@ export positional fn operate(
     b = same.b
   }
   if a.kind != b.kind and not own.shifts {
-    c.stop(.operands_of_one_type, node)
+    let _ = TellTypes.together(&c, node, a, b)
     return Checking.Found()
   }
   return whole(&c, op, a, b, want, node)
@@ -546,7 +547,7 @@ export positional fn placed(
       else settled(&c, found, to.kind, node)
   var own = if to.kind.is_fixed() and one.kind.is_integer() then Fixed.placed(&c, one, to.kind, node) else one
   if own.kind != to.kind and not (own.kind.is_integer() and to.kind.is_integer()) {
-    c.stop(.value_of_the_type_of_its_place, node)
+    let _ = TellTypes.mismatch(&c, node, own, to.type)
     return own
   }
   if own.kind != to.kind { own = Elses.within(&c, own, Bounds.full(to.kind)) }
@@ -580,7 +581,7 @@ export positional fn settled(
 ) -> Checking.Found {
   if not is_bare(found) { return found }
   // A place that takes fractions would have taken what the division dropped.
-  if found.gives == .whole and found.digits != 0 and not kind.is_integer() { c.stop(.formulas, node) }
+  if found.gives == .whole and found.digits != 0 and not kind.is_integer() { TellTypes.division(&c, node, kind) }
   if kind.is_float() { return Reals.number(&c, found, kind, node) }
   if kind.is_fixed() { return Fixed.number(&c, found, kind, node) }
   if not kind.is_integer() or found.gives == .fraction {

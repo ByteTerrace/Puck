@@ -44,6 +44,7 @@ import Optionals
 import Quotes
 import Tables
 import TellRanges
+import TellTypes
 import Tied
 import Turns
 import Types
@@ -1788,7 +1789,7 @@ positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   if to.kind != .none { return Numbers.placed(&c, found, to, node) }
   if not Records.is_view(&c, to.type) { return Records.placed(&c, found, to.type, node) }
   if c.goes_on() and not Borrows.is_shown_as(&c, found.type, to.type) {
-    c.stop(.value_of_the_type_of_its_place, node)
+    let _ = TellTypes.mismatch(&c, node, found, to.type)
   }
   var own = found
   own.type = to.type

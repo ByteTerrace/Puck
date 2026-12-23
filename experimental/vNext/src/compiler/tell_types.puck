@@ -1,0 +1,363 @@
+/// Types that a place or an operation needs. A type is printed where it fails, before a second attempt can choose
+/// another type for the same expression.
+module TellTypes
+import Checking
+import Kinds
+import Pir
+import Said
+import Telling
+import Texts
+import Types
+import Views
+
+/// Function bodies are tried again. A type in a declaration has only its first walk.
+export positional fn start(c: &Checking.Checking, node: u32) -> bool {
+  if not c.goes_on() { return false }
+  if c.fault(node) { return true }
+  if c.function != Pir.nowhere or c.tries { return false }
+  c.told.book.source = c.tree.tokens.source
+  return true
+}
+
+/// The spelling of an expression, including spaces between its tokens.
+export positional fn source(c: &Checking.Checking, node: u32) -> [u8] {
+  let at = Telling.span(&c.tree, node)
+  return c.tree.tokens.source[at.start..at.end] else ""
+}
+
+/// A fault with the same span for the problem and its edit.
+export positional fn stop(c: &Checking.Checking, node: u32, code: Said.Code, words: [u8]) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(code, at.start, at.end, words, "", "")
+}
+
+/// The broken value of a failed expression.
+export positional fn wrong(c: &Checking.Checking, node: u32, code: Said.Code, words: [u8]) -> Checking.Found {
+  stop(&c, node, code, words)
+  return Checking.Found()
+}
+
+positional fn write(c: &Checking.Checking, w: &Texts.Writer, type: u32) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .plain {
+    w.write(is.kind.name())
+    if is.lanes > 1 { w.write("x") w.write_u64(is.lanes) }
+  } else if is.form == .view or is.form == .array or is.form == .reference or is.form == .maybe {
+    let list = is.form == .view or is.form == .array
+    if is.form == .reference or is.marks & .writes != .none { w.write("&") }
+    if list { w.write("[") }
+    write(&c, &w, is.of) else { w.write("...") }
+    if is.form == .array or is.marks & .sized != .none { w.write("; ") w.write_u64(is.count) }
+    if list { w.write("]") }
+    if is.form == .maybe { w.write("?") }
+  } else if is.name != 0 {
+    if c.text(is.home) != "" { w.write(c.text(is.home)) w.write(".") }
+    w.write(c.text(is.name))
+  } else {
+    w.write("value")
+  }
+}
+
+/// The type without the range, as it stands in a conversion.
+export positional fn name(c: &Checking.Checking, type: u32) -> [u8] {
+  let w = stack(Texts.Writer)
+  w.to = c.kept.zeros(256)
+  write(&c, &w, type) else { return "value" }
+  return w.written() else "value"
+}
+
+positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
+  if found.gives == .whole { return "integer" }
+  if found.gives == .fraction { return "fraction" }
+  return if found.type == 0 and found.kind != .none then found.kind.name() else name(&c, found.type)
+}
+
+/// What a scalar, vector, enum or view has been asked to fit.
+export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.Found, to: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let want = c.row(to).is
+  let given = actual(&c, found)
+  let need = name(&c, to)
+  if given == need {
+    b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
+  } else {
+    b.tell(.T001, at.start, at.end, "This place needs `{a}`, but the value has type `{b}`", need, given)
+  }
+  if want.form == .plain and want.lanes > 1 {
+    b.more(at.start, at.end, "\nplaceholder: {a}(0)")
+  } else if want.kind == .bool {
+    b.more(at.start, at.end, "\nplaceholder: false")
+  } else if want.form == .choice {
+    if let first = c.members_of(want.parts)[0] {
+      b.c = c.text(first.name)
+      b.more(at.start, at.end, "\nplaceholder: .{c}")
+    }
+  } else if want.form == .view {
+    b.c = name(&c, want.of)
+    b.more(
+      at.start,
+      at.end,
+      if want.marks & .writes == .none then "\nplaceholder: []" else "\nplaceholder: stack([{c}; 1])",
+    )
+  } else if want.form == .record and to == c.state {
+    b.more(at.start, at.end, "\nplaceholder: State()")
+  } else if want.form == .maybe {
+    b.more(at.start, at.end, "\nplaceholder: none")
+  } else if want.form == .plain and want.kind.is_float() and found.kind.is_integer() {
+    b.more(at.start, at.end, "\nplaceholder: {a}({})")
+  } else {
+    b.more(at.start, at.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
+/// A vector operation or a choice must agree on the types of both sides.
+export positional fn together(
+  c: &Checking.Checking,
+  node: u32,
+  a: Checking.Found,
+  b: Checking.Found,
+) -> Checking.Found {
+  // A wrap tries the operands again in the width of its destination.
+  if c.cuts { c.stop(.operands_of_one_type, node) return Checking.Found() }
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let book = &c.told.book
+  book.tell(
+    .T001,
+    at.start,
+    at.end,
+    "The two sides have different types, `{a}` and `{b}`",
+    actual(&c, a),
+    actual(&c, b),
+  )
+  let first = if c.kind(node) == .Conditional then c.part(node, 1) else c.first(node)
+  let left = Telling.span(&c.tree, first)
+  book.c = book.source[left.start..left.end] else ""
+  book.more(at.start, at.end, "\nplaceholder: {c}")
+  return Checking.Found()
+}
+
+export positional fn index(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T001,
+    "An index or a length must be an integer\nhelp: Count the elements from zero.\nplaceholder: 0",
+  )
+}
+
+export positional fn start_over(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T001,
+    "`State()` replaces the whole state\nhelp: Write `state = State()` to start over.\nplaceholder: state = State()",
+  )
+}
+
+export positional fn raw(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T001, "`raw` needs a 64-bit fixed-point value or a vector of them\nplaceholder: 0")
+}
+
+export positional fn root(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T001,
+    "`sqrt` needs a fixed-point or floating-point number\nhelp: For unsigned integers use `isqrt`.\nplaceholder: 0",
+  )
+}
+
+export positional fn unsigned_root(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T001,
+    "`isqrt` needs an unsigned integer of at most 128 bits\nhelp: Check the sign before converting to an unsigned type.\nplaceholder: 0",
+  )
+}
+
+export positional fn direction(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T001,
+    "`unit_vector` needs a vector of `fixed64` or `unit64`\nplaceholder: unit_vector(fixed64x2(1))",
+  )
+}
+
+export positional fn bits(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T001, "`bswap` takes `u16`, `u32`, `u64` or `u32x4`\nplaceholder: 0")
+}
+
+export positional fn as_number(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T001,
+    "This value has no numeric representation\nhelp: Use a number or a numbered enum.\nplaceholder: 0",
+  )
+}
+
+export positional fn angle(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T001, "`angle_turns` needs a `float32x2` direction\nplaceholder: 0")
+}
+
+export positional fn array(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T001,
+    "The array has a different element type or length from its destination\nhelp: Supply the declared number of elements of the declared type.\nplaceholder: 0",
+  )
+}
+
+export positional fn growth(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let args = c.part(node, 1)
+  let last = c.part(args, 2)
+  if not start(&c, last) { return Checking.Found() }
+  let at = Telling.span(&c.tree, last)
+  let before = Telling.span(&c.tree, c.part(args, 1))
+  let b = &c.told.book
+  b.tell(
+    .T001,
+    at.start,
+    at.end,
+    "The view that grows must allow writes and have the requested element type\nhelp: Omit this argument to ask for fresh memory.",
+    "",
+    "",
+  )
+  b.more(before.end, at.end, "\nplaceholder: ")
+  return Checking.Found()
+}
+
+export positional fn memory(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T001,
+    "`room` takes its memory from a `&Memory.Source`\nhelp: Pass the source member, for example `&arena.source`.\nplaceholder: {}.source",
+  )
+}
+
+export positional fn flags(c: &Checking.Checking, node: u32, set: Checking.Found) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T001,
+    at.start,
+    at.end,
+    "Both operands must be flags of `{a}`\nplaceholder: {b}",
+    actual(&c, set),
+    source(&c, c.first(node)),
+  )
+}
+
+export positional fn reference(c: &Checking.Checking, node: u32, found: Checking.Found, to: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let need = name(&c, to)
+  let yes = c.row(c.row(to).is.of).same == c.row(found.type).same
+  if yes and found.gives == .place {
+    b.tell(
+      .T001,
+      at.start,
+      at.end,
+      "This argument needs `{a}`, but `{}` is the value itself\nplaceholder: &{}",
+      need,
+      "",
+    )
+  } else {
+    b.tell(.T001, at.start, at.end, "This argument needs `{a}`, but `{}` gives `{b}`", need, actual(&c, found))
+    b.c = name(&c, c.row(to).is.of)
+    b.more(at.start, at.end, "\nplaceholder: stack({c})")
+  }
+  return Checking.Found()
+}
+
+export positional fn chosen(c: &Checking.Checking, node: u32, nth: u32, kind: Kinds.Kind, unique: bool) {
+  if not unique { c.stop(.arguments_that_agree_on_a_type, node) return }
+  let arg = c.first(c.part(c.part(node, 1), nth))
+  if not start(&c, arg) { return }
+  let at = Telling.span(&c.tree, arg)
+  c.told.book.tell(
+    .T001,
+    at.start,
+    at.end,
+    "The other arguments require `{a}` here\nplaceholder: {a}({})",
+    kind.name(),
+    "",
+  )
+}
+
+export positional fn copy(c: &Checking.Checking, node: u32, differs: bool) {
+  if not differs { c.stop(.values_in_memory, node) return }
+  let _ = array(&c, node)
+}
+
+export positional fn in_memory(c: &Checking.Checking, node: u32, from: Checking.Found, type: u32) {
+  if from.gives == .nothing or from.type == type { c.stop(.values_in_memory, node) return }
+  let _ = mismatch(&c, node, from, type)
+}
+
+export positional fn division(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  if not kind.is_float() { c.stop(.formulas, node) return }
+  stop(
+    &c,
+    node,
+    .T001,
+    "Integer division dropped the fraction this expression needs\nhelp: Convert an operand to `float32` before dividing.\nplaceholder: 0",
+  )
+}
+
+export positional fn fraction(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Checking.Found {
+  if not kind.is_float() { c.stop(.formulas, node) return Checking.Found() }
+  return wrong(
+    &c,
+    node,
+    .T001,
+    "This calculation combines an integer and a floating-point number\nhelp: Convert the integer to `float32` before calculating.\nplaceholder: 0",
+  )
+}
+
+export positional fn single(
+  c: &Checking.Checking,
+  node: u32,
+  found: Checking.Found,
+  want: Checking.Want,
+) -> Checking.Found {
+  if c.row(found.type).is.form == .choice and want.kind.is_integer() {
+    return mismatch(&c, node, found, c.plain(want.kind))
+  }
+  if c.row(found.type).is.lanes > 1 {
+    var parent = node
+    while parent > 0 bound Views.most {
+      parent -= 1
+      if c.tree.node(parent).next <= node { continue }
+      if c.kind(parent) == .Invoke {
+        if source(&c, c.first(parent)) != name(&c, found.type) { break }
+        if not start(&c, node) { return Checking.Found() }
+        let at = Telling.span(&c.tree, node)
+        let call = Telling.span(&c.tree, parent)
+        let b = &c.told.book
+        b.tell(
+          .T001,
+          at.start,
+          at.end,
+          "This constructor repeats a single number, but `{}` is already a `{a}`",
+          name(&c, found.type),
+          "",
+        )
+        b.more(call.start, call.end, "\nsuggestion: {}")
+        return Checking.Found()
+      }
+    }
+  }
+  c.stop(.structs_where_numbers_stand, node)
+  return Checking.Found()
+}

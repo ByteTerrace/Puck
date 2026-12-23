@@ -13,6 +13,7 @@ import Pir
 import Reasons
 import Reals
 import Records
+import TellTypes
 import Types
 import Wordwise
 
@@ -81,7 +82,8 @@ export positional fn fractional(
   to: Kinds.Kind,
   node: u32,
 ) -> Checking.Found {
-  if one.gives != .fraction or not other.kind.is_integer() or not (to == .none or to.is_fixed()) { return one }
+  if one.gives != .fraction or not other.kind.is_integer() { return one }
+  if to != .none and not to.is_fixed() { return TellTypes.fraction(&c, node, to) }
   return Fixed.number(&c, one, if to == .none then .fixed64 else to, node)
 }
 
@@ -200,7 +202,7 @@ export positional fn rooted(
 ) -> Checking.Found {
   let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
   if own.kind.is_fixed() { return Fixed.root(&c, own, node) }
-  if not own.kind.is_float() { return never(&c, .root_of_a_number_below_zero, node) }
+  if not own.kind.is_float() { return TellTypes.root(&c, node) }
   return Reals.single(&c, .root, own, node)
 }
 

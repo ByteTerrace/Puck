@@ -17,6 +17,7 @@ import Payloads
 import Optionals
 import Pir
 import Records
+import TellTypes
 import Texts
 import Views
 
@@ -466,7 +467,7 @@ export positional fn done(c: &Checking.Checking, by: Choice, node: u32) -> u32 {
     let to = c.row(type_at(&c, at(&c, by.of, tzcnt(by.left)), by.wrong)).is
     let given = c.row(by.wrong_type).is
     let are_whole = to.form == .plain and given.form == .plain and to.kind.is_integer() and given.kind.is_integer()
-    if not is_done(by) or are_whole { c.stop(.arguments_that_agree_on_a_type, node) }
+    if not is_done(by) or are_whole { TellTypes.chosen(&c, node, by.wrong, to.kind, is_done(by)) }
   }
   if not is_done(by) {
     // One that stopped takes part in what is left, and nobody knows whether it should.

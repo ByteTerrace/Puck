@@ -14,6 +14,7 @@ import Operators
 import Pir
 import Reasons
 import Reals
+import TellTypes
 
 // What stands for a value that the checker cannot make yet, or that is none.
 positional fn never(c: &Checking.Checking, why: Reasons.Reason, node: u32) -> Checking.Found {
@@ -137,7 +138,7 @@ export positional fn direction(c: &Checking.Checking, of: Checking.Found, node: 
   if not c.goes_on() { return of }
   let one = Lanes.opened(&c, of)
   if not Lanes.is_one(&c, of) or (one.kind != .fixed64 and one.kind != .unit64) {
-    return never(&c, .fixed_point_number, node)
+    return TellTypes.direction(&c, node)
   }
   // How long [of] is cancels out, so its steps stand for it.
   let steps = if one.kind == .unit64 then one else turned(&c, turned(&c, one, .i64, node), .unit64, node)
