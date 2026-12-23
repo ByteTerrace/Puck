@@ -510,7 +510,10 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   }
   if kind == .Entry {
     if not c.is_raw or c.child(c.child(0, .Module), .Entry) != node { c.stop(.worlds, node) return }
-    let _ = c.kept.put(&c.functions, Checking.Function(name = c.name("entry"), node = node, effect = .node, outside = ""))
+    let _ = c.kept.put(
+      &c.functions,
+      Checking.Function(name = c.name("entry"), node = node, effect = .node, outside = ""),
+    )
     return
   }
   if kind == .Tick or kind == .Begin {

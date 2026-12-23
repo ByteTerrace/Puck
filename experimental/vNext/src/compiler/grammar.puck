@@ -2381,8 +2381,11 @@ fn settle(made: [Made], to: &Tree, supply: &Supplies.Supply) -> bool {
 example {
   // The parser finishes the nodes of (a + b) + c from the inside out.
   let made = stack([
-    Made(.Name, 0, 0, 1), Made(.Name, 1, 2, 3), Made(.Binary, 0, 0, 3),
-    Made(.Name, 3, 4, 5), Made(.Binary, 0, 0, 5)
+    Made(.Name, 0, 0, 1),
+    Made(.Name, 1, 2, 3),
+    Made(.Binary, 0, 0, 3),
+    Made(.Name, 3, 4, 5),
+    Made(.Binary, 0, 0, 5)
   ])
   let tree = stack(Tree)
   let arena = stack(Arenas.Arena)
