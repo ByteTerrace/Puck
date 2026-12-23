@@ -16,15 +16,17 @@ The root, publishers and nodes use separate keys under `ecdsa-p384-sha384` (P-38
 
 ## 1. The manifest
 
-Write printable ASCII, one space between fields, no trailing spaces and LF after every line, in the order below.
-Unexpected syntax gives `REL01`, a missing line or final LF gives `REL02`, non-printable ASCII, blank lines or trailing spaces give `REL09`, and an unsupported scheme gives `REL18`. Write hashes as 64 lowercase hex
-digits (`REL03`). Sizes count bytes. Sorted groups have unique keys (`REL06`). Write decimal numbers as `u64` values
-without leading zeros, in 1 to 20 digits (`REL04`).
+Use printable ASCII, one space between fields and LF after every line.
+Reject unexpected syntax (`REL01`), a missing line or final LF (`REL02`),
+blank lines, trailing spaces or nonprintable text (`REL09`) and unknown
+schemes (`REL18`). Write [digests](README.md#conventions) in lowercase
+(`REL03`) and `u64` values in decimal without leading zeros (`REL04`).
+Sizes count bytes. Sorted groups have unique keys (`REL06`).
 
 ```
 puck-release 1
 channel <name>                    1 to 32 of [a-z0-9-] (REL05)
-sequence <n>                      decimal without leading zeros, ≥ 1 (REL04)
+sequence <n>                      ≥ 1 (REL08)
 parent <hash>                     64 zeros at sequence 1, else previous manifest hash (REL08)
 stub <platform> <hash> <size>     zero or more platforms, sorted bytewise: linux, win (REL07)
 node <platform> <hash> <size>     zero or more node plans, sorted bytewise
@@ -53,7 +55,7 @@ platform `stub` line to equal `<digest>`), which writes the install record befor
 
 ## 3. Accepting a head
 
-The stub checks a new head before launch, in this order.
+The [stub](../src/stub/heads.puck) checks a new head before launch.
 
 1. Parse the canonical manifest and match the requested channel (`REL31`). A key can sign for several channels.
    On first install also match the pinned stub before fetching dependencies.
@@ -67,17 +69,17 @@ The stub checks a new head before launch, in this order.
 4. Fetch every `object` and `world` and this platform's `stub` and `node`. Check each hash and exact size (`PKM20`)
    before mapping. Store the verified head and publish it atomically as active or on trial (§4).
 
-A published head alone cannot switch a running world ([input §6](input.md)).
+Publishing alone cannot [switch a running world](input.md#6-prepare-switch-and-report).
 
 ## 4. The install record and the selector
 
-The store path fits in 512 bytes. The install record is one struct of 344 bytes (`src/stub/installs.puck`), kept twice, in
-`<store>/install-a` and `<store>/install-b`:
+Each [store](../src/stub/README.md#limits-across-interfaces) holds a
+344-byte record in both `install-a` and `install-b`.
 
 ```
 off    field
 0      bytes[16] tag             "puck.install.v3", zero-padded; a later version changes the number after the v
-16     u64 number                1 more with each change
+16     u64 number                increments on change, saturating at u64 maximum
 24     u64 sequence              of manifest
 32     u64 tried sequence        of tried, or 0
 40     u32 attempts              0, 1 or 2; 0 without a trial
@@ -92,14 +94,14 @@ off    field
 312    D digest                  SHA-256 of every byte before it
 ```
 
-The index of worlds has an entry of 304 bytes for each world. It is kept twice as well, in
-`<store>/index-a/<maker>/<WorldId>` and `<store>/index-b/<maker>/<WorldId>`. `<maker>` is the WorldId of the world whose
-[question started it](input.md#a-question-that-starts-a-world), or 64 zeros for a world that runs by itself:
+Each world has a 304-byte entry in `index-a/<maker>/<WorldId>` and
+`index-b/<maker>/<WorldId>`. Use the [maker's ID](input.md#1-identities)
+or 64 zeros for a standalone world.
 
 ```
 off    field
 0      bytes[16] tag             "puck.indexed.v2", zero-padded
-16     u64 number                1 more with each change
+16     u64 number                increments on change, saturating at u64 maximum
 24     u32 asleep                1 if a question has to wake it (spec/input.md §5)
 28     u32 moved                 1 if this change sent it to sleep or woke it
 32     bytes[144] identity       what the WorldId is made of (spec/input.md §1)
@@ -109,14 +111,12 @@ off    field
 272    D digest                  SHA-256 of every byte before it
 ```
 
-A change of one world writes its entry and no other, and nothing limits how many there are. A launch reads the entries under
-the 64 zeros and then those under each world that it runs, so a world whose maker does not run costs it nothing.
-The entry of a world that is asleep lies in `asleep-a` and `asleep-b` instead, under the same names. A launch does not look
-there. The node asks for the one entry when a question [wakes the world](input.md#a-world-for-each-key).
-An entry whose identity gives another path counts as damaged.
+Launch reads standalone entries and follows only the makers it runs.
+Sleeping entries use `asleep-a` and `asleep-b` instead. Look them up
+individually [on wake](input.md#a-world-for-each-key). Treat an identity
+or sleep flag inconsistent with its path as damage.
 
-All entries that one save changes are first in one file, `<store>/round`. [Moving it there](#installed-worlds-and-replays)
-is the moment from which the save counts:
+Publishing `<store>/round` [commits all changes in a save](#installed-worlds-and-replays).
 
 ```
 off    field
@@ -126,22 +126,24 @@ off    field
 ...    D digest                  SHA-256 of every byte before it
 ```
 
-What follows holds for the record and for every entry. Verify the trailing digest before interpreting any version. Choose the higher record number.
-If equal numbers still disagree under lock, refuse both (`REL17`). A missing or damaged copy
-leaves the other usable. Rewrite both on the next change. A failed size query, incomplete read
-or intact unsupported version blocks launch even with a good second copy. That copy may be stale.
-Preserve the version on write so the selector and rollback stub can read it.
+For both records and entries, verify the digest before reading the version.
+Prefer the higher record number. A missing or damaged copy leaves the
+other usable. Conflicting copies at the same number, an unreadable copy
+or an intact unsupported version block launch if confirmed under lock.
+The readable copy may be stale. Preserve the version for rollback.
+
 With neither copy whole, stop (`REL17`) and identify the saves directory.
-Install only with no whole record and empty `saves/`. An index without any world although `worlds/` has the lock of one
-was lost, and stops the launch too.
+Install only with no whole record and empty `saves/`. An empty index
+beside existing world locks also stops launch because the index was lost.
 
-`saves/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects/` holds what any
-channel may serve. A name that is missing in `saves/` is never asked for over the network.
+Keep checkpoints, snapshots and recordings under `saves/` by SHA-256.
+Never request missing saves over the network. Channels can serve `objects/`.
 
-Any cleanup of `objects/` must hold `<store>/open` exclusively, and must keep each plan
-that a save of the index names, awake or asleep, and each later plan that leads back to it by
-[`before`](plan.md#6-migration-programs), with their layouts and images. Without them a world that wakes stays on its plan.
-A channel does not know who sleeps on which plan, so it keeps every plan that it has ever served.
+Hold `<store>/open` exclusively during object cleanup. Keep each indexed
+save's plan, including those of sleeping worlds, and all later plans that
+lead back to it through [`before`](plan.md#6-migration-programs). Keep
+their layouts and images too. A channel cannot know which plans sleeping
+worlds need, so it retains every plan it has served.
 
 `w/<family>` names the family's last plan for `puckc run`, `compose` and `serve`.
 
@@ -154,35 +156,36 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
-On ext4, btrfs, xfs, f2fs and tmpfs the stub waits for all files of a save at once, with `syncfs` on the root. That also
-waits for what other programs wrote to the same file system. Since Linux 5.8 it reports a failed write. On any other file
-system, and on Windows, each file is flushed by itself.
+On ext4, btrfs, xfs, f2fs and tmpfs, [syncfs](../src/stub/linux/os.puck)
+flushes a save in one call. This also waits for unrelated writes on
+the same file system. Linux reports writeback errors through this call
+since 5.8. Elsewhere the stub flushes files individually.
 
 ### Replacing the record
 
-Steps 2 and 3 are those of the install record. [An entry of the index](#installed-worlds-and-replays) has the file
-`round` behind it, so both of its copies are written in place without a wait between them.
+Index entries have [`round`](#installed-worlds-and-replays) for recovery.
+The install record relies on the following write order instead.
 
-1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
-   `lock` for a single change. Under `lock`, compare the record's number and digest with those of the copy used to prepare the
-   change. On mismatch retry from the new record. Even first install checks absence under this lock.
-2. Sync the copy relied on, since a writer killed before its flush can have left it in memory alone. Write the other
-   in place (recreate an overlong damaged copy so nothing follows the digest) and sync it and its directory:
-   now the change is made. Then write the copy relied on in the same way.
-   Whatever cuts this short costs one of the two copies, and the one left is the old record or the new.
-   Where neither copy is there yet, [move each into its place](channel.md#4-objects-ohash) whole, so that a first write that is cut
-   short leaves none and not a damaged one.
-3. If the sync of the first copy fails, its bytes can be read back and still not be on the disk. Write zeros over its tag and
-   sync those, and the change is refused (`REL23`). If that fails too, nobody can say which record the next launch
-   finds.
-4. A reader takes no lock. If either copy is damaged, unreadable, in conflict or of another version, it looks once more under `lock`; when both are absent it returns missing without locking.
-5. Retry held reads and writer lock contention every 1 ms, each up to 0.5 s. A writer timeout costs the
-   write (`REL23`). Never bypass the lock on timeout. Release `lock` before waiting for a child.
+1. Hold [`open`](channel.md#4-objects-ohash) shared, then `trial` if needed
+   (nonblocking), then `lock` for one change. Recheck absence or compare
+   both number and digest under `lock`. Retry on change.
+2. For a first write, [rename whole copies](channel.md#4-objects-ohash)
+   into place. Otherwise sync the copy relied on before overwriting the
+   other. A killed writer may have left the only good copy in memory.
+3. Write the other copy in place, recreating an overlong file. Sync it and
+   its directory to commit the change. On success update the original likewise.
+   In-place writes can succeed on a full disk if overwrites need no new blocks.
+4. If the first sync after writing fails, zero the new tag and sync again
+   to refuse the change (`REL23`). If that fails too, the outcome is unknown.
+   Reading the bytes back cannot establish durability.
 
-Write in place so a full disk can still record a trial's end where overwrites need no new blocks.
-For other files follow [object publication](channel.md#4-objects-ohash).
-On Windows rename through the file's own handle opened with `FILE_FLAG_WRITE_THROUGH`
-and flush it (`FileRenameInfo`).
+[Readers](../src/stub/installs.puck) first try without `lock`. Accept a
+usable result or absence immediately. Retry other outcomes under `lock`.
+Retry held reads and writer contention every millisecond for up to 0.5 s.
+Refuse a timed-out write (`REL23`). Release `lock` before waiting for a child.
+
+On Windows rename through the file's own handle opened with
+`FILE_FLAG_WRITE_THROUGH` and flush it (`FileRenameInfo`).
 
 ### What the player is told, and the log
 
@@ -201,53 +204,52 @@ and zero maker before accepting a same-stub release. This prevents concurrent
 starts and full disks from separating the release from its [identities](input.md#1-identities).
 Never evict a device identity.
 
-A [child](input.md#a-question-that-starts-a-world) joins the index on its
-first checkpoint and boots under its maker’s lock. Skip it during maker
-replay. It leaves with the save in which its maker no longer waits for it,
-and this process’s saves of it go then.
+A [child](input.md#a-question-that-starts-a-world) boots under its maker’s
+lock. Skip it during maker replay.
 
-Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
-exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each
-automatic save. Until it succeeds, skip that save. Two copies at the same tick can produce the same snapshot
-with different checkpoints, so neither can safely remove a cancelled save without the lock. Reread checkpoints after
-acquiring the worlds so a previous process's final save reaches the boot record.
+Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total, skip
+worlds held elsewhere and exit 3 if all are held. Log other lock errors
+and continue play. Retry missing locks before automatic saves. Without
+a lock another process can share a [snapshot](input.md#4-lease-and-checkpoint),
+so deletion is unsafe. Reread checkpoints after locking to pick up the
+previous process's final save.
 
 Attempt periodic saves once a minute for device worlds. Capture one instant
 across worlds. The first tick to modify an uncopied page must copy it first.
 
-1. End the last save, as a launch does (below). A `round` that this process
-   wrote and ended stays, for the next one takes its place.
-2. Store the snapshots and checkpoints in `saves/` and write the new `round` in `tmp/`.
-   Wait once until all are on the disk, and with them the entries of the last save.
-3. Under `lock`, compare each entry with the one that the new one follows. If
-   another process changed one, begin again. Otherwise move `round` into its
-   place and wait for that. Now the save counts, for all its worlds.
-4. Write both copies of each entry, or remove those of a world that leaves. If the entry
-   has `moved`, remove the two in the other place after that.
-5. Delete the saves that no entry names. If the wait of step 3 failed, leave the
-   index as it is and keep them, since a power cut can bring the save before back.
+1. [Finish the previous round](../src/stub/installs.puck) under `lock`.
+   A round already applied by this process can stay until replaced.
+2. Write snapshots and checkpoints to `saves/` and draft `round` in `tmp/`.
+   Sync them together with the preceding index changes.
+3. Under `lock`, recheck the predecessor of each entry. Retry on change.
+   Rename `round` into place and sync it. If durability is uncertain,
+   leave the index untouched and keep both saves.
+4. Write both copies of each entry or remove departing worlds. For `moved`
+   entries, remove the old pair only after writing the new pair.
+5. Reclaim eligible saves as described below.
 
-A launch ends the last save before it reads the index, and so does the last save
-of a run. Under `lock`, put `round` on the disk, write each entry again that has no
-higher number in the index, wait, and delete `round`. A kill or a power cut at any
-point leaves all worlds at one save, and whoever comes next goes on from there.
-If `round` itself is damaged, as on a disk that reports a write too early, log it
-(`REL17`), delete it, and go on with the entries that the index has.
+Before reading the index at launch and after the final save, finish
+`round` under `lock`. Before replay, sync `round` and its rename.
+Replay each entry unless the index has a higher number. Sync the index,
+then remove `round`. If `round` itself is damaged, log `REL17`, discard
+it and use the surviving index entries.
+They may describe different instants.
 
-If one world cannot be saved, no world of that save is. A world whose entry another
-process took (`REL34`) drops out alone. A world without its lock fails a periodic save, and in the last save writes its checkpoint and entry without deleting older files.
-A failure leaves play running. Warn once until success. An arena that exceeds
-the saves pool waits for clean exit. Quit withdraws a save before step 3,
-finishes one that is in it, and checkpoints afresh.
+A failed save leaves play running. Warn once until success. The save
+commits as a unit, excluding displaced worlds (`REL34`). A missing world
+lock prevents periodic saving. At exit it prevents deletion only.
+An arena larger than the saves pool also waits for exit.
 
-Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
-names them. The saves of a world that was asleep count as this process's, because no other had them
-to go on from. Remove the checkpoint before its snapshot. A kill between steps leaves something unused, never
-something missing. A held file waits for the next save.
+Delete only this process's saves after two newer checkpoints continue
+them and the synced index no longer names them. Include saves inherited
+on waking a sleeping world. Delete the checkpoint before its snapshot
+so interruption leaves only unused files. Retry held files on the next save.
 
-On clean exit the node saves each ticked device world in the same way (`NOD18` if a checkpoint is not stored, `REL23` if
-the index is not changed). Nothing withdraws this save, and a checkpoint that no entry takes stays in the store. An entry
-gets its three names together. Boot offers the newer and older names.
+Quit withdraws a periodic save before step 3 or finishes one already
+committing. Then checkpoint each ticked device world again. This final
+save cannot be withdrawn. Report `NOD18` for checkpoint failure and
+`REL23` for index failure. Keep unindexed final checkpoints in the store.
+Boot offers `newer` and `older`.
 
 | Resumed from | newer, older, aside |
 |---|---|
@@ -309,7 +311,7 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
    Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
    (`/tr {timestamp} /td SHA256`, optional for test files) so the signature survives certificate expiry. Require exit 0
    and the unchanged program under the signature (`REL28`). Require chain and revocation trust (`REL27`).
-4. Compute the plan closure (`Closure.cs`), sign the manifest and publish it. Repeat on a new parent.
+4. Compute the [plan closure](../bootstrap/Formats/Closure.cs), sign the manifest and publish it. Repeat on a new parent.
    Releases carry no selector. Sign it separately with `puck-channel sign program`.
 
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.

@@ -33,16 +33,15 @@ pass scaled: compute(777) {
 ```
 
 The count is constant in `1..=4,194,240`. Index `i` is an `i32` in `0..count`.
-The result is a 32- or 64-bit number or vector. Later stages of this module
-can read `scaled[n]` with a proved index. Each instance owns its results
-for one frame. They never enter simulation state.
+Later stages of this instance can read `scaled[n]` with a proved index.
+Each result is a 32- or 64-bit number or vector outside simulation state.
 
 In `where T in any`, a vector result fills one `T`. Passed blocks can read
 `shown` and earlier results. A void call can end a loop or branch.
 The stage must still produce its output.
 
 Only the first graphics pass in a module may set `clear`. Draw opaque passes
-first, then blended passes back to front. See [blending](frame.md#3-what-a-shader-reads)
+first, then blended passes back to front. See [blending](frame.md#4-the-frame-program)
 for premultiplied `over` and additive `add`.
 
 A vertex stage takes `i: vertex_index` and optionally `n: instance_index`.
@@ -92,9 +91,10 @@ Removing [`migrate`](plan.md#6-migration-programs) too soon lets older saves tak
 
 ## 3. Seats
 
-All inputs bound to `seat pad` share one record type: a state struct without arrays that admits all zeros at rest, or an array of optional records for several players. See [device mappings](input.md#7-devices-and-players).
-
-See [ports](#ports) for `seat pads from enter`.
+Inputs bound to `seat pad` share a command type. Use an array-free state
+struct that accepts all zeros at rest, or an array of optional records
+for several players. See [device mappings](input.md#7-devices-and-players)
+and [player transfers](#ports).
 
 ## 4. Values and control
 
@@ -116,7 +116,7 @@ If its formula names typed constants of one type and no lone bare number, it tak
 ### Ranges
 
 A declared range sets constant limits on an integer or fixed-point state field, member, array element, parameter, result, or local (`speed: fixed64x3 in -300..=300` applies per lane).
-In types, loops, and slices, `a..b` excludes `b` and `a..=b` includes it. Ranges must be nonempty; omitted ends use lane limits.
+In types, loops, and slices, `a..b` excludes `b` and `a..=b` includes it. Declared ranges must be nonempty. Omitted ends use lane limits.
 An integer result's upper bound may be a parameter of the same type (`-> T in 0..b`), or for `u64` a view's length (`u64 in 0..length(items)?`).
 
 - The checker proves writes, arguments, and returns fit after [rounding](arithmetic.md#1-notation) unless code handles [failure](#failure).
@@ -216,10 +216,10 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
 - Compound assignments evaluate the destination once, read it, then evaluate
   the right side. `+=`, `-=`, `*=`, `/=`, `wrap(x += e)` and `sat(x += e)` are statements.
 - Name arguments and struct members in declaration order (`T033`).
-  Evaluation follows written order. A different order can matter for calls,
-  draws and atomics, as in `Part(was = r.names(), key = r.string())`.
-  The checker permits some calls in that order. If it refuses an automatic
-  edit, bind the arguments that must run first.
+  Evaluation follows written order. The [checker](../bootstrap/Compiler/Front/Checker.Calls.cs)
+  permits some calls out of order when reordering could change the result,
+  as in `Part(was = r.names(), key = r.string())`. If the checker refuses the
+  call, bind the arguments that must run first.
 - Type arguments come first and take no name. `positional fn` and variadic
   foreign functions take unnamed arguments, including blocks. Built-ins are
   positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid`
@@ -272,11 +272,23 @@ fn part(v: [u8], start: u64, count: u64) -> [u8] where start + count <= length(v
 fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 ```
 
-- Callers must prove parameter facts (`R020`) or take `else` (shaders have no `else`). Facts hold in the callee body. `result` facts are proved at each `return` and known after calls (for `T?`, when present). `-> u32 in 0..n` means `result < n`.
-- Facts compare linear combinations of integers/fixed-point up to 64 bits and view lengths with `< <= == >= >`, joined by `and`. `all(least <= greatest)` compares vector lanes (`T047`). Unsatisfiable `where` clauses are refused (`T047`).
-- Structs take `where` after `}` (e.g. `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`). Facts are proved on construction and member writes, known on reads (`R021`), and must hold for defaults (including zero in `stack`). Update coupled members together: `s = Span(low = a, high = b)`.
-- Seats, ports, questions, and answers validate struct facts on arrival before `tick`. After an edit tightens a struct's `where` in `state`, `puckc run` resets failing members to defaults; player plans require `migrate` (`LAY08`).
-- Facts are part of the signature. External/foreign/question-entry functions cannot have them. Type constraints (`where T in ...`) come first in their own `where`.
+Callers prove parameter facts (`R020`) or take `else` outside shaders.
+The callee assumes those facts and proves `result` facts at each `return`.
+Callers know the latter on return, for `T?` only when present.
+`-> u32 in 0..n` means `result < n`.
+
+Compare linear combinations of integers or fixed-point values up to 64 bits
+and view lengths with `< <= == >= >`. Join facts with `and`. Use
+`all(least <= greatest)` for vectors. The checker rejects unsatisfiable
+clauses (`T047`). Facts belong to the signature, after any type constraints
+in a separate `where`. External, foreign and question entries exclude them.
+
+A struct's `where` follows `}`. Defaults (including zero in `stack`),
+constructors and member writes must preserve it (`R021`). For `where low <= high`,
+update coupled members together with `s = Span(low = a, high = b)`.
+Seats, ports, questions and answers check facts on arrival. Tightening
+a state struct's facts requires `migrate` in player plans (`LAY08`).
+Local play resets failing members to defaults.
 
 State-level `where` holds across fields of `state`:
 
@@ -295,8 +307,14 @@ export fn lock(own: &State, pay: u32 in 0..=10000) -> bool {
 }
 ```
 
-- Defaults must satisfy state facts (`R021`). Known at entry to `begin`, `tick`, and `&State` functions (and after `&State` calls); proved at their exit, each `return`, `migrate` exit, and before passing `&State` (`R021`).
-- Exact integer updates (`own.vault = own.vault - pay`) shift known sums; `sat`, `wrap`, fixed-point writes, and loops writing a referenced field drop the fact. Branches preserve it if both exit with it. Scripts must update such fields via `&State` functions. `raw` modules forbid state facts (`T047`).
+Defaults must satisfy state facts. Assume them on entry to `begin`, `tick`
+and `&State` functions and after `&State` calls. Prove them before passing
+`&State`, at each exit and on leaving `migrate` (`R021`).
+
+Exact integer updates shift known sums. `sat`, `wrap`, fixed-point writes
+and loops writing a referenced field drop the fact. Both branches must
+preserve it. Scripts update these fields through `&State` functions.
+Raw modules forbid state facts (`T047`).
 
 ### Functions that call themselves
 
@@ -388,10 +406,22 @@ fn total(count: u32 in 0..=9) -> u32 {
 }
 ```
 
-- Pass a block `(i) { ... }` (`_` ignores a param), a function name (must accept full param ranges and return within result range), or another `fn(...)` parameter. Callers must prove any facts the callee requires (`T046`).
-- Blocks read and write enclosing scope. Because a block may run 0..many times, variables it writes drop back to declared ranges afterwards; check limits inside (`if n < most { n += 1 }`). Multiple blocks in one call must stay valid in any order.
-- Last expression is the block's value (in every arm of a trailing `if`). No `return`, `break`, or `continue` (`T044`). Calls whose blocks write enclosing vars stand alone like `&State` calls and cannot mix with `&State` (`T036`).
-- Compile-time only: cannot be stored or returned (`T045`). Each call specializes (including in shaders and across modules whose [bodies travel](plan.md#1-products-and-their-keys); forbidden in `raw` exports). Blocks can read structs with arrays in place; pass indices for views.
+Pass a block `(i) { ... }` (`_` skips a parameter), another callback parameter
+or a function accepting the full parameter ranges and returning within the
+result range. Prove its required facts (`T046`).
+
+Blocks can run repeatedly or never, in any order. Check limits inside.
+If a block writes a captured variable, the call must stand alone (`T036`).
+Afterwards the checker uses the variable's declared range.
+In `begin`, `tick` or a `script`, the C# checker also reports
+`T036` for a call that passes both `&state` and a block,
+[even if the block never uses state](../cases/missing/state-and-block.puck).
+Read structs with arrays in place and pass indices for views.
+
+Each final path supplies a value. Blocks exclude `return`, `break` and
+`continue` (`T044`). Callbacks cannot be stored or returned (`T045`).
+Calls specialize even in shaders and across modules whose
+[bodies travel](plan.md#1-products-and-their-keys). Raw exports exclude callbacks.
 
 ### A type left open
 
@@ -425,7 +455,9 @@ let slot = Views.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 
 ### A match as a value
 
-Outside constants and shaders (`E002`), `match` yields the last expression of the chosen arm (`T022`), also as an argument, or an arm may leave via `return`/`break`/`continue` when the `match` is the whole statement value:
+`match` yields the chosen arm's last expression, including in arguments
+(`T022`). When it supplies the whole statement value, an arm may instead
+`return`, `break` or `continue`. Constants and shaders exclude it (`E002`).
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -509,21 +541,28 @@ They have no vectors, shaders, loop counters, enum backing types or `where` fact
 
 ### Built-ins
 
-Type names convert values. A vector type given one scalar broadcasts it once (`fixed64x3(r)`, `u32xN(seed)`); calls never broadcast implicitly.
-See [arithmetic](arithmetic.md) for numeric built-ins including [`unit_vector`](arithmetic.md#vectors).
-`mul_wide` doubles the width of matching 64- or 128-bit integers.
+Type names convert values. A vector type given one scalar broadcasts it
+once (`fixed64x3(r)`, `u32xN(seed)`). Calls never broadcast implicitly.
+See [arithmetic](arithmetic.md) for numeric results, including
+[`unit_vector`](arithmetic.md#vectors) and [wide products](arithmetic.md#3-integers).
+
 `add_carry` and `sub_borrow` take `a`, `b` and a boolean `carry` or `borrow`.
-See [integer results](arithmetic.md#3-integers).
 
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
 without views. It ignores struct padding. `hash(x, seed)` overrides the
 zero seed. The bootstrap compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
 Shaders cannot hash (`E003`). Use `Sha256` for cryptographic digests.
 
-`clamp(x)` uses the destination's inclusive lane bounds (or type limits; parameter/view-length bounds require nonemptiness proof).
-For scalars, `sum(e)` means `(e)` and `all(c)`/`any(c)` mean `(c)` before typing/bounds/rounding; module declarations shadow them.
-`v[k]` reads lane `k` of a vector, where `k` is proved below the count of lanes (`R005`) or `else` follows; a lane is written by its name (`v.x = 3`, `N011`).
-`==`/`!=` compare all lanes or struct members (broadcasting scalars like `v != 0`); ordered comparisons require `all(a <= b)` or `any(a <= b)`.
+`clamp(x)` uses the destination's inclusive lane bounds or the type limits.
+For parameter or view-length bounds, prove the range nonempty.
+
+For scalars, `sum(e)`, `all(e)` and `any(e)` reduce to `(e)` before typing,
+bounds checks and rounding. Module declarations can shadow them.
+
+`v[k]` reads a lane. Prove the index in range (`R005`) or supply `else`.
+Write by name (`v.x = 3`, `N011`). Equality compares all lanes or members
+and can broadcast scalars (`v != 0`). Ordered vector comparisons need
+`all(a <= b)` or `any(a <= b)`.
 
 Constant tables accept nested lists, fixed-length byte strings and
 comprehensions. In a typed constant a block yields the last expression
@@ -641,16 +680,20 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 | `for (id, sheep) in &flock` | iterate with ID for mutation |
 
 - `property(of: flock, id: flock.Id)` (or `&flock`) generates populations and IDs (`[none, Sheep(...)]` shows empty slots).
-- IDs are unique per member per instance forever (even after slot reuse). Default is `none`; `id.slot` is proved `< capacity` (`beyond[id.slot]` needs no `else`). Only `add` and loops produce IDs.
-- In passes, `if let s = shown(flock[n])` reads slot `n` if live; interpolation tracks the same member only.
-- `add` picks the lowest free slot. Loops visit members alive at entry in slot order
-  and skip additions. They scan one word per [64 slots](../bootstrap/Compiler/Front/Checker.Populations.cs)
-  plus the live members. Removal invalidates every member reference for that population (`E014`).
+- IDs default to `none`. Only `add` and iteration produce member IDs.
+  `id.slot` is below capacity. [Slot reuse](layout.md#3-pools-handles-generations)
+  cannot revive a removed member's ID.
+- In passes, `if let s = shown(flock[n])` interpolates only the same live member.
+- Loops visit members live at entry in slot order and skip additions.
+  Removal invalidates all member references for that population (`E014`).
 - Members may have [scripts](#scripts), hold arrays (making them non-copyable refs invalidated by removal or owner-input calls), and hold nested populations (one level deep, no scripts in inner members, `T048`).
 - Structs in state may hold populations (`Camp.army.Id`, `of: &Camp.army`; non-copyable whole, reset via `camps[i] = Camp()`; members may have scripts). Local populations (`var units: [Unit; ..=8]`) live on the stack with private ID type and no scripts (`T048`).
 - Functions accept populations by field name (`of: flock`, `of: &flock`). Handed blocks cannot add/remove in passed populations (`T036`).
-- Max capacity is 131,072 (no views inside members). Each slot serves 4,294,967,295 members before retiring. IDs are world-local (`Pond.fish.Id`); cross-world questions zero them.
-- Edits may rename (`from`), grow, and change elements (shrinking fails if live members exist beyond the new cap). In `migrate`, populations support `add`/`remove`/`&flock[id]` and whole-population moves (`camp.army = old.army`).
+- Capacity is at most 131,072. Members cannot contain views. Cross-world
+  questions zero world-local IDs such as `Pond.fish.Id`.
+- See [pool migration](layout.md#3-pools-handles-generations) for resizing.
+  `migrate` permits `add`, `remove`, `&flock[id]` and whole-population moves
+  such as `camp.army = old.army`.
 
 ## 7. Nodes
 
@@ -694,7 +737,9 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 ```
 
 - `where` clauses are proved at start and known until the first `wait` (pre-edit scripts breaking a tightened `where` do not start).
-- `wait n` suspends `n` ticks (`n >= 1`); `wait n seconds` rounds to nearest ticks (≥ 1; 60 Hz in examples). `wait until c` tests starting next tick.
+- `wait n` suspends for `n` ticks (`n >= 1`). `wait n seconds` rounds to the
+  nearest tick, ties up, with a minimum of one tick (60 Hz in examples).
+  `wait until c` starts testing next tick.
 - `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if started later). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
 - Due scripts run after `tick` (even on early return) in declaration order. `knock.stop()` stops externally; `return` stops internally. Scripts cannot start/stop themselves except population-member scripts (`E016`).
 - `knock.running` works anywhere; `knock.ticks_left` works outside functions. Passes read `shown(knock.running)` and `shown(knock.ticks_left)`.
@@ -714,17 +759,14 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   ignores starts and stops and reports `false` and zero. Removal ends the
   script. A self-removing script can continue to its next wait without the
   member (`E014`). Members cannot contain arrays of structs with scripts.
-  For [64 slots](../bootstrap/Compiler/Front/Checker.Scripts.cs) at a time, a tick
-  marks the earliest possible wake. A stale early mark costs a scan. A late
-  one would skip work.
 - One instance runs at a time. The wait point, deadline and live locals
   contribute to the state hash and survive saves and replay. Those locals need declared types (`A013`) and
   cannot hold views or references. State proofs expire across a wait.
   Loop bounds count iterations per tick. Only scripts wait (`E015`),
   outside callees, `else`, population loops and handed blocks.
 - Edits match waits by text excluding numbers and by occurrence order.
-  Changing duration keeps the deadline. Removing a wait or changing a live
-  local stops the script. Player plans need `migrate { knock.stop() }` (`LAY07`).
+  Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
+  for incompatible edits and explicit stops such as `migrate { knock.stop() }`.
 
 ### Ports
 
@@ -747,51 +789,28 @@ stays in `net.question`. Each place in `input rods: [Tide.cast; 40]` has its
 own asker. A local port can use `stack(Tide.cast)` or `stack([Tide.cast; 40])`.
 
 An exported script such as `export script carry(who: asker in 0..40, ...) -> bool`
-answers on `return` (`N009`). A draw picks one asker at a time. Removing a
-wait by editing restarts the script with the same question. Earlier writes stand.
+answers on `return` (`N009`). It serves one asker at a time. A place can
+change asker numbers between questions. Use a key in the question for
+lasting player or party data. The [protocol](input.md#asking-for-a-function)
+defines decision order, delivery and retries.
 
 **One world per question.** Bind `input duels: [Duel.play; 8]` with
-`port duels from new duel.play`. Each question gives its world a
-[distinct identity and save entry](input.md#a-question-that-starts-a-world).
-It can read its maker through a port and ask its maker or a lasting world.
-When it answers, it stops. Its open questions and descendants disappear
-when the maker closes the question. A fault leaves the maker waiting for
-an edit. [Admission limits](budget.md#5-node-pools-and-admission) can delay a start.
+`port duels from new duel.play`. Each question [starts its own world](input.md#a-question-that-starts-a-world).
 
 **One world per key.** In `world dungeon by party { ... export clear = Dungeon.clear }`
 each exported function takes the same `party` parameter (`W016`). With
-`port raids from dungeon.clear`, all calls to `raids[i].ask(party = 7, room = 3)`
-meet in party 7's world. The first starts it. Only worlds it starts can read
-its fields. The world [sleeps](input.md#a-world-for-each-key) after 60 seconds
-of play without players or incoming questions, once its own answers have
-arrived. Write `world dungeon by party for 300 seconds` to change the delay.
-The next question resumes its clock.
+`port raids from dungeon.clear`, calls to `raids[i].ask(party = 7, room = 3)`
+share party 7's world. Only worlds it starts can read its fields.
+`world dungeon by party for 300 seconds` overrides the default 60 seconds
+before [sleep](input.md#a-world-for-each-key).
 
-**Asker numbers.** A place keeps `who` while `asker in 0..n` has room.
-When worlds come and go, places can change numbers between questions.
-Excess askers wait. Use a key from the question for lasting player or party data.
+**Transfer.** [Meadow](../worlds/meadow/meadow.puck) freezes an object
+while waiting and drops it only on [acceptance](input.md#handing-a-thing-over).
+With `seat pads from enter`, a question can [bring a player](input.md#players-who-go-over).
+Seat and port lengths must match. The result is `bool` or `T?` (`W017`).
 
-**Delivery.** The decider processes arrived questions in drawn order before
-its tick. Each completed question has one decision and one answer. A round
-trip at equal rates takes at least two ticks. Questions to absent or stopped
-worlds wait. Decided answers can still arrive. Co-running worlds save at the
-same instant. See the [port protocol](input.md#5-ports).
-
-**Transfer.** With `input beyond: [enter; room]`, [Meadow](../worlds/meadow/meadow.puck)
-freezes an object while waiting and drops it only when the peer accepts.
-A `T?` result can express refusal.
-
-With `seat pads from enter`, a question brings the player and device at
-the asking seat's corresponding place. Seat and port lengths must match.
-While waiting, the device stays present at rest. A full seat returns `false`
-or `none` without a call. On acceptance (`bool` or `T?`, `W017`), the player
-owns `pads[who]` from the next tick until another transfer. The window
-follows the first player. [Players](input.md#where-a-player-is) keep a keyed world awake.
-
-**Edits.** `puckc run` edits [co-running worlds](../bootstrap/Compiler/README.md#playing-worlds)
-atomically between ticks after delivering decided answers. A signature
-change withdraws undecided questions (`waits = false`). A rename such as
-`export fish = Tide.cast from cast` preserves asker IDs.
+**Edits.** `export fish = Tide.cast from cast` preserves asker IDs.
+See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroing-and-what-migrations-derive).
 
 ## 9. Interfaces
 
@@ -861,9 +880,8 @@ An allocation fails if the source lacks space or the byte count exceeds
 2³² − 1. See [failure](#failure) for handling `none` (`T032`). Zero bytes must
 represent a valid `T` (`A003`), so a view starts empty even inside a struct.
 
-A stored view must outlive the function (`E011`). A parameter, text, a
-constant or other room can do so. A local `stack` buffer cannot. A call
-that exposes such room in a result or write also keeps the views it stored.
+Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lifetimes)
+for how calls retain them.
 
 `room([T; n], &source, old)` resizes a view from the same source. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
@@ -876,11 +894,18 @@ construct a [Memory.Source](../src/std/memory/memory.puck).
 
 ### Failure
 
-Unproved accesses, range checks, `view_from_pointer`, or `T?` calls require `else` on bindings/assignments (block must exit via `return`/`break`/`continue`), or `if let`.
-Conditions, returns, and RHS of `and`/`or`/`then` require proof. `let _ = e` discards `T?`/`room` without `else` (reads in `e` still need proof).
-Standalone calls (`step(at = i) else { missed = true }`) run `else` inline without exiting.
-Before `else`, integers use [exact width](#operators-and-loops) (only the final result must fit; vector lanes still need proof except inside `sum`).
-In bindings, assignments, returns and arguments (`f(x = v[i] else 0)`), expression `a else b` provides a fallback (parenthesize elsewhere, e.g. `(map[y][x] else 0) + 1`), evaluated lazily.
+Handle unproved accesses, range checks, `view_from_pointer` and `T?` calls
+with `if let` or `else`. On a binding or assignment the `else` block must
+`return`, `break` or `continue`. A standalone call can continue after failure,
+as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
+`room` without `else`. Reads inside `e` still need proof.
+
+Conditions, returns and right operands of `and`, `or` and `then` require
+proof. In bindings, assignments, returns and arguments, `a else b` supplies
+a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
+Before `else`, integers use [exact width](#operators-and-loops). Vector
+lanes still need proof except inside `sum`.
+
 `T?` holds a scalar, vector, view, enum or array-free struct. It defaults to
 `none`. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Unwrap before `match` (`T032`).
@@ -917,7 +942,8 @@ long enough.
 
 ## Form
 
-`puckc format` is idempotent: 2-space indents, 120-column soft wrap (except indivisible literals and line comments), preserves open blocks, member groups, multi-line lists, single blank lines, and 4-space doc indentation.
+`puckc format` uses two-space indents and a soft limit of 120 columns.
+Formatting an already formatted file leaves it unchanged.
 
 ## Documentation
 
@@ -958,16 +984,15 @@ and optional CPU instructions are unavailable (`X002`).
 
 A property accepts scalars, vectors, booleans, enums, structs, optionals,
 read-only views and [populations](#populations). The [generator](../bootstrap/Compiler/Products/Trials.cs)
-uses repeatable boundary and seeded cases. It tries short views, sizes near
-known numbers up to 39, and matched lengths. It can exhaust a finite domain
-based on interpreter steps so machine speed does not change coverage.
-Machine code runs in a separate process with a 10-second CPU limit.
-The interpreter explains failures. [MachineTrials](../bootstrap/Compiler/Products/MachineTrials.cs)
-can run distinct versions for both targets when the processor supports them.
+uses repeatable boundary and seeded cases. Interpreter steps limit
+exhaustive searches so coverage is independent of machine speed.
+[Machine trials](../bootstrap/Compiler/Products/MachineTrials.cs) run
+separately and can exercise both targets on a capable processor.
+The interpreter explains failures.
 
 ### What a function usually gets
 
-`workload [name](parameters) { ...; call }` describes representative inputs
+A `workload` block describes representative inputs
 for a [cost estimate](budget.md#2-the-plans-budget-section). It draws
 integers, fixed-point numbers, booleans and their vectors uniformly within
 their declared ranges.

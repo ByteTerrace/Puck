@@ -300,7 +300,8 @@ internal sealed partial class DocsRot {
             } else {
                 name = StripRemote(name);
             }
-            if (!BranchShape().IsMatch(name)) { return; }
+            // A merge on a detached HEAD can say "into HEAD" without naming a destination branch.
+            if ((name == "HEAD") || !BranchShape().IsMatch(name)) { return; }
             _ = m_merged.Add(name);
             if ((name.IndexOf('/') is var nsSlash) && (nsSlash > 0)) { _ = m_namespaces.Add(name[..nsSlash]); }
         }

@@ -83,10 +83,21 @@ public static class PiecesLaws {
 
         """;
 
+    const string Numbers = """
+        module Numbers
+
+        export fn number(index: u32 in 0..4) -> u32 { return index + 2 }
+
+        """;
+
     const string Tells = """
         /// Names a function of `Grows` in a comment alone: `Grows.two`.
         module Tells
         import Grows
+        import Numbers
+
+        const values: [u32; 4] = [for i in 0..4 { Numbers.number(index = i) }]
+        export fn at(index: u32 in 0..4) -> u32 { return values[index] }
 
         /// Calls `Grows.one` and `Grows.known`.
         export fn told(x: u64) -> u64 { return wrap(Grows.one(x = x) + Grows.known(x = x) + 1) }
@@ -151,8 +162,8 @@ public static class PiecesLaws {
         ("a second call of `mid`, in another function", "grows.puck", "export fn two(x: u64) -> u64 { return x }", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }"),
         ("`small` says less of its result and keeps its body", "grows.puck", "-> u32 in 0..20 {", "-> u32 in 0..30 {"),
         ("the body of a function that calls another module", "tells.puck", "Grows.known(x = x) + 1", "Grows.known(x = x) + 2"),
-        ("text moves above every function of a std module", "primes.puck", "fn is_small(", "\n\nfn is_small("),
-        ("a std function the checker runs to fill Sha256's tables", "primes.puck", "if index == 0 { return 2 }", "if index == 0 { return 3 }"),
+        ("text moves above the function in Numbers", "numbers.puck", "export fn number(", "\n\nexport fn number("),
+        ("the function the checker runs to fill the table in Tells", "numbers.puck", "return index + 2", "return index + 3"),
         ("the body of a function called with nothing unknown", "grows.puck", "fn base() -> u32 in 0..=100 { return 7 }", "fn base() -> u32 in 0..=100 { return 8 }"),
         // A step whose name ends in `!` must leave a message.
         ("a caller holds the result to less than `small` says!", "grows.puck", "export fn lean(x: u32 in 0..10) -> u32 { return", "fn held(x: u32 in 0..10) -> u32 in 0..20 { return small(x = x) }\nexport fn lean(x: u32 in 0..10) -> u32 { return"),
@@ -180,14 +191,14 @@ public static class PiecesLaws {
     ];
 
     public static void Kept() {
-        var (why, kept) = Run(MappedModules.Reached(MappedModules.Sources("src/std"), "Primes", "Sha256"));
+        var (why, kept) = Run();
         Assert.Equal(null, why, "an edit against a build from nothing");
         Assert.True(kept.KeptChecked > 0 && kept.KeptEmitted > 0, $"nothing is kept of a stage: {kept.KeptChecked} checked, {kept.KeptEmitted} emitted");
         Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptEmitted} emitted)");
     }
 
-    static (string? Why, Pieces Kept) Run(IEnumerable<Source> std) {
-        Source[] sources = [.. std, new("grows.puck", Grows), new("tells.puck", Tells)];
+    static (string? Why, Pieces Kept) Run() {
+        Source[] sources = [new("numbers.puck", Numbers) { Standard = true }, new("grows.puck", Grows), new("tells.puck", Tells)];
         string? differs = null;
         var session = new Session { Rechecks = (kept, said, afresh) => differs ??= afresh() is var (all, told) ? Differ(kept, said, all, told) : null };
         // As `serve` does: another session makes the pieces of the first build, and this one takes them over.
@@ -199,7 +210,7 @@ public static class PiecesLaws {
         foreach (var (what, file, was, now) in Steps) {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
             Assert.Equal(1, found, $"{what}: expected exactly 1 source containing `{was}`");
-            sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? new Source(s.Path, s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
+            sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? s.WithText(s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
             var (again, fresh) = (session.Compile(sources, false), new Session { InOrder = true }.Compile(sources, false));
             if (differs is not null) return ($"{what}: {differs}", session.FunctionPieces);
             if (Said([.. again.Diagnostics, .. again.Words, .. again.Remarks]) is var said && Said([.. fresh.Diagnostics, .. fresh.Words, .. fresh.Remarks]) is var told && said != told) {

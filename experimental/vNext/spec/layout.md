@@ -36,8 +36,8 @@ to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
 
 ## 3. Pools, handles, generations
 
-A [population](lang.md#populations) lies in the state as `pool<T, N>`, and the name of a member as a `handle`.
-[`Measures`](../src/std/measures.puck) defines `pool<T, N>` with `W = ceil(N / 64)` and slot stride `round(s, a)`.
+[Measures](../src/std/measures.puck) lays out a [population](lang.md#populations)
+as `pool<T, N>`. Let `W = ceil(N / 64)` and `stride = round(s, a)`.
 
 | Offset | Field |
 |---|---|
@@ -89,10 +89,10 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
 - `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
   zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
-- `27` struct that says facts: as `18`, then `u16 count` and each fact as `bytes[16] plus` (`i128`), `u16 terms` and
-  that many `{u32 at, u8 size, u8 signed, u8 kind, u8 0, i64 times}`, in order of `at`: the number at byte `at` of the
-  struct, `times` over. The terms and `plus` add up to at most 0 in every value (`LAY10`). A fixed-point number
-  counts its steps. A struct without facts stays `18`.
+- `27` adds facts to kind 18. Write `u16 count`, then for each fact
+  `i128 plus`, `u16 terms` and that many `{u32 at, u8 size, u8 signed, u8 kind, u8 0, i64 times}`
+  in offset order. Require `plus + Σ(value(at) × times) ≤ 0` (`LAY10`).
+  Use raw steps for fixed point. With no facts use kind 18.
 - `20` `handle`: `str pool` (its field), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
 - `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
   `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers
@@ -140,15 +140,18 @@ Elements share their array’s path.
 
 The arena ends with the last block, rounded up to 64 bytes. Gaps are zero.
 
-1. At offset zero, `_world` holds seats, [ports, asks and rows of answers](input.md#5-ports),
-   each by key, then `prev` shadows in plan order. Only the keys carry `seat_`, `port_`, `ask_`
-   or `answer_` prefixes. Display names stay unchanged. Each `prev_<i>` takes its source field’s
-   path as name and its type. All defaults are zero. The key of an ask is `ask_<n>_<world>_<export>`, with
-   the length n of the world's name, so an ask outlives the name of its port. An export of a function
-   takes [earlier names](lang.md#ports) with `from`, and the asks for it follow.
-   A seat is a struct of its command, `record`, and of a `u64` for each place, `players`, with the
-   [mark](input.md#where-a-player-is) of the player who has it. Modules see the command.
-2. Module instance blocks follow in plan order at 64-byte boundaries.
+Block zero, `_world`, holds seats, [ports, asks and answer rows](input.md#5-ports)
+in that order, sorted within each group by key. Prefix keys with `seat_`,
+`port_`, `ask_` or `answer_`. Keep display names unchanged.
+
+- `ask_<n>_<world>_<export>` includes the world's name length `n` and survives
+  port renames. Asks follow [export renames](lang.md#ports).
+- A seat contains `record` (the command visible to modules) and `players`
+  (a [mark](input.md#where-a-player-is) per place).
+- `prev_<i>` shadows follow in plan order with their source field's path
+  as name and its type. All `_world` defaults are zero.
+
+Module instances follow in plan order at 64-byte boundaries.
 
 ## 7. Zeroing, and what migrations derive
 
@@ -171,10 +174,10 @@ instances, state fields and members by key or `was`.
   that excludes zero needs a default. Handles follow pool renames.
 - A pool inside the member of another keeps its members only as they are.
   A change to them requires an authored migration (`LAY08`).
-- In `_world`, reset changed seats and ports, but keep the marks of the places that a seat still has. Preserve the destination and
-  surviving ask slots. A signature change keeps `answered`, sets `asked`
-  equal to it and clears `waits`. Added slots start empty. Removing slots
-  withdraws their questions. See [edit order](input.md#under-an-edit).
+- Reset changed seats and ports but retain player marks for surviving
+  places. Preserve the destination and surviving ask slots. On a signature
+  change set `asked` to `answered` and clear `waits`. Added slots start empty.
+  Removing slots withdraws their questions. See [edit order](input.md#under-an-edit).
 - Answer rows preserve world, place, `decided` and `runs`. Discard answers
   of a changed type. Shrinking the row count fails (`LAY08`) except during
   local play, which reports discarded rows.
@@ -221,9 +224,10 @@ Seats must accept all zeros.
 
 ## 9. The state hash
 
-After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096`, rounded up, and `block_hash[i]` the XXH3-128 of arena bytes
-`[4096 i, 4096(i + 1))`, as far as the arena goes (seed 0, default secret, canonical 16-byte big-endian high-then-low form;
-[XXH3 reference answers](vectors/README.md))
+At genesis (`t = 0`) and after each tick, split the arena into `n` pages
+of 4096 bytes. Hash only the bytes present in the last page.
+`block_hash[i]` is page `i`'s [XXH3-128](vectors/README.md) with seed 0
+and the default secret. Encode each digest in big-endian order, high word first.
 
 ```
 state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])

@@ -5,9 +5,8 @@ state. The same file tests a crossing without a controller or window.
 
 ## Set up
 
-Open a terminal in `experimental/vNext` and run the [Release build](../README.md#build-and-laws)
-once. For this session, call the program that checks and runs your world
-`puckc`. In PowerShell use
+From `experimental/vNext`, run the [Release build](../README.md#build-and-laws)
+once. Name the compiler `puckc`. In PowerShell use
 
 ```powershell
 function puckc { dotnet bootstrap/Compiler/bin/Release/net11.0/puckc.dll @args }
@@ -71,9 +70,8 @@ With the window open, change `stride` to `0.25` and save. The next plan
 uses the new speed and keeps `x`. A rejected edit leaves the last accepted
 plan running. Close the window and repeat the command to resume.
 
-The save belongs to the world name under the output directory.
-Keep unrelated experiments in separate directories. `--fresh` replaces
-that run’s save. For a field rename, preserve the key with
+The [run directory](../bootstrap/Compiler/README.md#playing-worlds) depends on
+the world names. `--fresh` replaces that run’s save. For a field rename, preserve the key with
 [`from`](layout.md#5-field-identity-and-lineage). For a change of units,
 use a [new field and a conversion](lang.md#2-migration).
 
@@ -87,8 +85,8 @@ Use `--headless` for a live edit session and Ctrl+C to save.
 
 ### Mend a world that stopped
 
-A fault leaves the world at its last completed tick. Other worlds can
-continue. `puckc why out/ferry --out out/ferry-play` explains the fault
+A [fault](plan.md#a-tick-that-fails) stops the ferry at its last completed tick.
+`puckc why out/ferry --out out/ferry-play` explains the fault
 using the stopped run's sources and output directory. Trace a
 specific write with [`why`](../bootstrap/Compiler/README.md#asking-why).
 

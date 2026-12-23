@@ -40,25 +40,16 @@ the deepest call chain, including saved registers and return addresses.
 The composer allows 8 MiB for an unresolved system call. Frame recording
 counts five operations per pass.
 
-[Cost](../bootstrap/Compiler/Products/Cost.cs) models the emitted instructions
-with L1 hits and averages over dispatch alignments. Longest uses full quotient
-widths and includes rare paths. Usual uses branch and loop estimates.
-A data-dependent loop pays for one missed prediction at exit. For unresolved
-data branches the default miss rate is 30%. The [Zen 2 model](../bootstrap/Compiler/X64/Zen2.cs)
-uses 3.5 GHz and 23 cycles per miss. The [Zen 4 model](../bootstrap/Compiler/X64/Zen4.cs)
-uses 4.8 GHz and 19 cycles. The four-core estimate includes a 10 µs wake cost.
+[Cost](../bootstrap/Compiler/Products/Cost.cs) estimates emitted instructions
+with L1 hits, averaged over dispatch alignments. Longest includes rare
+paths and full quotient widths. Usual uses branch and loop estimates.
+See [Zen 2](../bootstrap/Compiler/X64/Zen2.cs) and [Zen 4](../bootstrap/Compiler/X64/Zen4.cs)
+for clocks and branch penalties.
 
-The model cannot see that a loop writes the same place again and again, because
-that depends on the data. Each turn then waits for the store of the turn before.
-On Steam Deck, a loop that counts into a table took 7.0 cycles a turn where
-every turn met the same entry, and 2.1 where turns met four entries or more. The
-model says 2.5 for both.
-[loops.txt](loops.txt) has this loop and a hundred more, each with what it took on
-Steam Deck and what the model says.
-
-The usual tick of a world is played alone. It leaves out the questions that
-other worlds ask it, and what it does with their answers. The longest tick
-counts the calls that answer.
+An estimate cannot predict data-dependent store dependencies. Repeated
+updates to one table entry can serialize a loop that runs quickly on
+distinct entries. Compare [measured loops](loops.txt) before relying on
+the estimate.
 
 For an unknown loop length, [CallTime](../bootstrap/Compiler/Products/CallTime.cs)
 compares 100, 200 and 300 iterations. `each` gives the slope per element.
@@ -68,11 +59,11 @@ compares 100, 200 and 300 iterations. `each` gives the slope per element.
 A [workload](lang.md#what-a-function-usually-gets) supplies branch shares, loop
 counts and quotient widths. The [estimator](../bootstrap/Compiler/Products/Usual.cs)
 needs 1,000 accepted calls in at most 2,000 seeded draws.
-The usual world estimate uses [600 ticks](../bootstrap/Compiler/Products/CallRecords.cs)
-in isolation. A recorded call count includes both frequent argument tuples
-and a weighted sample of the rest. A view's contents can change the path,
-so the record includes sortedness and bit distribution. Zero-filled buffers
-would distort the cost of sorting.
+[World recordings](../bootstrap/Compiler/Products/CallRecords.cs) estimate
+usual cost in isolation. They miss incoming questions and answers from
+peers. They retain frequent argument tuples and weight a sample of the
+rest. View records include sortedness and bit distribution because
+zero-filled buffers would distort costs such as sorting.
 
 ## 3. The CPU need
 
@@ -85,7 +76,7 @@ input and environment storage only if B fits. With no predecessor, omit A.
 cpu need         = resting(A) + resting(B) + running(B)
                    + (running(A) if running(A) < running(B) else running(A) − running(B))
 resting(X)       = 2 × arena(X) + ⌈arena(X) / 4096⌉ × 16 + slots(X)
-slots(X)         = 64 + 3 × roundUp(64 + roundUp(P_X, 8) + P_X, 64)
+slots(X)         = size of the present region, including headers
 running(X)       = envs(X) + max TickInput(X)
 envs(X)          = Σ instance blocks (40 + 8 × inputs)
 max TickInput(X) = 55 + Σ seats (4 + 14 × max(1, places) + command size)
@@ -95,16 +86,16 @@ max TickInput(X) = 55 + Σ seats (4 + 14 × max(1, places) + command size)
 ```
 
 The second arena holds the [last good tick](plan.md#a-tick-that-fails) with
-a 16-byte digest per page. `P_X` is the [present payload](../src/std/presentslots.puck).
+a 16-byte digest per page. See [present region size](layout.md#10-present-blocks-and-snapshot-tags).
 In [TickInput](input.md), a seat with zero encoded places still has one player
 record. The [node reader](../src/node/plans.puck) and composer must agree
 on that size even for a seat without a connected device.
 
 ## 4. The GPU need and the driver's check
 
-Two frames in flight for each of two programs require
+For `P` bytes of present data, two frames in flight per program and two programs require
 `4 × roundUp(roundUp(P, 8) + P, 64)` bytes. This excludes slot headers
-and the swapchain. [Device limits](frame.md#2-the-gpu-subset) apply separately.
+and the swapchain. [Device limits](frame.md#4-the-frame-program) apply separately.
 
 ## 5. Node pools and admission
 
