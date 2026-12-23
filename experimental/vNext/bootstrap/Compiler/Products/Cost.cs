@@ -32,8 +32,10 @@ public sealed class Cost(MachineCode code, Core core) {
         Cost? Image(string name) => modules.TryGetValue(name, out var m) && (tier == Tier.Upper ? m.Machines?.Upper : m.Machine) is { } code ? One(code) : null;
         return One(code);
     }
-    /// <summary>The iterations after which a loop without a repeating period is taken to go on as it did (<see cref="Rounds"/>). Five loops in each other are walked its fifth power of times.</summary>
-    int Watched { get; init; } = 32;
+    /// <summary>The iterations after which a loop without a repeating period is taken to go on as it did (<see cref="Rounds"/>). Each loop inside another multiplies the walks by it,
+    /// so from the fourth on it is no more than <see cref="Deep"/>, which moves a time by some percent.</summary>
+    int Watched { get => keeping < 4 ? field : Math.Min(field, Deep); init; } = 32;
+    const int Deep = 16;
     /// <summary>The cores that share a loop whose steps are free of each other. A plan is admitted by what its tick takes on one.</summary>
     public int Cores { get; init; } = 1;
     /// <summary>Picoseconds until a helper that sleeps begins its first range (<see cref="Splitting"/>). A tick comes so seldom that its helpers sleep before each.</summary>

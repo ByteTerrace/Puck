@@ -6,7 +6,7 @@
 ///     let names = stack(Lists.List(Name))
 ///     if not Growable.push(to = &names, item = name, from = &buffer.source) { return none }
 ///     ...
-///     let _ = room([Name; 0], &buffer.source, names.items)
+///     Growable.free(of = &names, from = &buffer.source)
 ///
 /// Whatever takes memory from a [Memory.Source] can take it here: `room`, and all that [Growable] lets grow. Each block
 /// comes from the buffer if it fits into what is left of it, and else from the next source. A block that outgrows the

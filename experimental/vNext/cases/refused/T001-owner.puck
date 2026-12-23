@@ -1,0 +1,14 @@
+// An input is no struct that a function could be handed.
+module Keys
+export state { n: u32 in 0..=9 = 0 v: [u8; 4] at: Spot }
+export struct Spot { x: fixed64 = 0 y: fixed64 = 0 }
+export fn next(own: &State) -> u32 { return own.n }
+export fn add(own: &State, more: u32 in 0..=9) { own.n = min(own.n + more, 9) }
+export fn plain(more: u32) -> u32 { return more }
+
+module Hands
+input keys: Keys
+state { n: u32 = 0 v: [u8; 4] }
+fn count(keys: &Keys.State) -> u32 { return keys.n }
+// says T001 placeholder
+tick { n = count(keys = keys) }
