@@ -1982,7 +1982,13 @@ fn run_step(context: ptr) {
   p.start(s.tick)
   Inputs.decide(input = s.input, p = &p, arena = s.state, room = k.question)
   p.advance(s.tick)
-  p.finish(s.state)
+  p.finish(state = s.state, poll = (call, self, answer, asker) {
+    still(at = call, self = self, question = null, answer = answer, asker = asker)
+  })
+}
+
+foreign puck {
+  fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
 }
 
 // Runs the next tick of w on its sealed input: applies the input, runs the code, hashes the state and publishes it. After

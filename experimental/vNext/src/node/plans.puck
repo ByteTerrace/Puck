@@ -152,7 +152,6 @@ struct Env { tick: u64 world: ptr draws: [u8; 12] zero: u32 inputs: u32 rest: u3
 foreign puck {
   fn beat(self: ptr, env: ptr)
   fn decide(self: ptr, question: ptr, answer: ptr, asker: u32)
-  fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
 }
 
 /// Returns the upper-bound index memory size (in bytes) required for a valid plan of [length] bytes. Each list's index
@@ -1054,8 +1053,9 @@ export fn advance(p: &Plan, t: u64) {
   }
 }
 
-/// Keeps the answers of the scripts that returned in this tick, after all steps ran.
-export fn finish(p: &Plan, state: &[u8]) {
+/// Keeps the answers of the scripts that returned in this tick, after all steps ran. [poll] asks the script whether it
+/// is still running, putting its result in the answer slot if it has one.
+export fn finish(p: &Plan, state: &[u8], poll: fn(call: ptr, self: ptr, answer: ptr, asker: u32) -> bool) {
   let answers = p.answers
   for i in 0..length(answers) {
     let one = &answers[i]
@@ -1064,12 +1064,45 @@ export fn finish(p: &Plan, state: &[u8]) {
     let row = state[one.row_at(asker)..] else { return }
     let place = row[one.answer_at..] else { return }
     let self = state[block.offset..] else { return }
-    let runs = still(at = one.call, self = address(self), question = null, answer = address(place), asker = asker)
+    let runs = poll(call = one.call, self = address(self), answer = address(place), asker = asker)
     row[runs_at] = if runs then 1 else 0 else { return }
     if runs or one.answer_in(row) != none or length(row) < row_head { continue }
     // An edit stopped the script. The question is as good as never decided, also to a world that is resumed later.
     store(u64, row[decided_at..], sat(load(u64, row[decided_at..]) - 1))
   }
+}
+
+example {
+  let p = stack(Plan)
+  let answers = stack([Answer; 1])
+  let blocks = stack([Block; 1])
+  p.answers = answers
+  p.blocks = blocks
+  blocks[0].offset = 96
+  let one = &answers[0]
+  one.later = true
+  one.askers = 2
+  one.stride = 48
+  one.answer_at = 45
+  one.answer.bytes = 1
+  let state = stack([u8; 97])
+  let row = state[48..96]
+  row[runs_at] = 1
+  store(u64, row[decided_at..], 9)
+  // Only the second asker is running.
+  p.finish(state = state, poll = (call, self, answer, asker) { asker == 1 })
+  row[runs_at] == 1 and load(u64, row[decided_at..]) == 9
+  // An edit stopped the script without an answer. The question can be decided again.
+  p.finish(state = state, poll = (call, self, answer, asker) { false })
+  row[runs_at] == 0 and load(u64, row[decided_at..]) == 8
+  row[runs_at] = 1
+  state[96] = 7
+  p.finish(state = state, poll = (call, self, answer, asker) {
+    store(u8, answer, load(u8, self))
+    false
+  })
+  row[runs_at] == 0 and row[45] == 7 and load(u64, row[decided_at..]) == 8
+  state[runs_at] == 0 and state[45] == 0
 }
 
 /// Numbers the questions that tick [t] asked, once all its steps ran. A module only sets that the ask waits.
