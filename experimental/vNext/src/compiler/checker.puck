@@ -673,7 +673,8 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
-  if own.makes == .tick {
+  // What a script takes and gives stands in the state.
+  if own.makes == .tick or (own.makes == .nothing and c.kind(own.node) == .Script) {
     own.params.at = c.params.count
     play(&c, own.node)
     own.params.count = sat(c.params.count - own.params.at)
@@ -790,6 +791,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       or is_played(&c, own))
   let body = if is_value then own.node else if own.makes != .nothing then nowhere else c.child(own.node, .Block)
   Opens.again(&c, own.opens)
+  c.is_script = c.kind(own.node) == .Script and own.makes == .nothing
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
   for param in c.params_of(own.params) {
@@ -820,7 +822,6 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let end = c.args.count
   c.played = nowhere
   c.plays = false
-  c.is_script = c.kind(own.node) == .Script and own.makes == .nothing
   var next_at: u32 = 0
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }

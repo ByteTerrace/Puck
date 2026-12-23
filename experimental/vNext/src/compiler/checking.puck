@@ -275,7 +275,24 @@ export struct Script {
   node: u32 = 0
   function: u32 = nowhere  /// What goes on with it up to its next `wait`, in [Checking.functions].
   type: u32 = 0            /// What the field is, once the state is known.
+  takes: Pir.Span = Pir.Span()  /// What a start gives it, in [Checking.params],
+  gives: Said = Said()          /// and what it returns.
+  scope: Pir.Span = Pir.Span()  /// The names that it declares, in [Checking.scopes].
+  waits: Pir.Span = Pir.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
 }
+
+/// What a name in a script stands for: a variable that says its type or one that does not, what a start gives, the
+/// counter of a loop, where that ends, or the number of a tick.
+export enum Declares { variable unsaid parameter counter end tick }
+
+/// A name that the node [node] of a script declares in [home], before whose end [end] it can be read.
+export struct Scoped { name: u32 = 0 node: u32 = 0 home: u32 = 0 end: u32 = 0 sort: Declares = .unsaid type: u32 = 0 }
+
+/// A `wait` of a script, and what that keeps there, in [Checking.stays].
+export struct Stand { node: u32 = nowhere kept: Pir.Span = Pir.Span() }
+
+/// One of [Checking.scopes] that is kept, and what the member for it is called.
+export struct Keep { scoped: u32 = nowhere name: u32 = 0 }
 
 /// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
@@ -656,9 +673,13 @@ export struct Checking {
   ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
   scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
   scripts_stopped: bool          /// Whether there are others, which the checker cannot do yet.
-  /// Whether the function that is checked goes on with a script, and whether that runs to its end from here.
-  is_script: bool
-  is_last: bool
+  is_script: bool                /// Whether the function that is checked goes on with a script,
+  script: u32                    /// and with which one.
+  reached: &[bool]               /// Which nodes of that are statements that something gets to.
+  scopes: Lists.List(Scoped)
+  rests: Lists.List(Stand)
+  stays: Lists.List(Keep)
+  fields: Lists.List(Types.Part)  /// The members of the types that are being made for scripts.
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
