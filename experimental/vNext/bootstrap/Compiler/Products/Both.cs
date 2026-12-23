@@ -17,9 +17,12 @@ static class Both {
     /// <summary>The reasons of functions that C# makes and that the checker in Puck does not name: the item that they stand for, or their whole file, is not for it yet.</summary>
     const string OfItem = "never reached: made of an item that stopped", OfFile = "never reached: beside a `world` or `node` in one file, which is not looked at at all";
 
-    /// <summary>What <paramref name="asked"/> names as files and directories. The name of a module begins with a capital.</summary>
+    /// <summary>What <paramref name="asked"/> names as files and directories.</summary>
     static string[] Paths(string home, IReadOnlyList<string> asked) =>
-        [.. asked.Where(a => !char.IsUpper(a[0])).Select(a => Path.GetFullPath(a, home)).Where(Path.Exists)];
+        [.. asked.Where(a => !IsName(a)).Select(a => Path.GetFullPath(a, home)).Where(Path.Exists)];
+
+    /// <summary>Whether this is the name of a module, which begins with a capital, and no path, which can begin with that of a drive.</summary>
+    static bool IsName(string asked) => char.IsUpper(asked[0]) && !Path.IsPathRooted(asked);
 
     static bool Lies(string file, string path) => file == path || file.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
@@ -94,7 +97,7 @@ static class Both {
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var paths = Paths(home, asked);
         if (Checked(home, paths, shelf, say) is not { } programs) return false;
-        asked = [.. asked.Where(a => char.IsUpper(a[0]) || !Path.Exists(Path.GetFullPath(a, home)))];
+        asked = [.. asked.Where(a => IsName(a) || !Path.Exists(Path.GetFullPath(a, home)))];
         var safe = true;
         if (Alone(home, paths) is { Length: > 0 } alone) {
             (var taken, safe) = Refusals.Say(home, alone, [.. paths.Where(File.Exists).Select(p => Path.GetRelativePath(home, p).Replace('\\', '/'))], asked, say);

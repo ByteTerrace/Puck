@@ -121,6 +121,7 @@ positional fn kind(sign: u8) -> Kinds.Kind {
 export positional fn call(c: &Checking.Checking, at: u32, from: u32) -> Checking.Found {
   if at >= length(entries) { return Checking.Found() }
   c.leaves_simulation()
+  c.leaves_tests()
   let own = entries[at]
   let load = Pir.Step(op = .load, number = i64(header + stride * at))
   let table = c.args.get(from) else 0

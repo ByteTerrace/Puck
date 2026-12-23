@@ -243,7 +243,14 @@ positional fn nested_holds(
   type: u32,
   one: u32,
 ) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  // Whoever takes a struct where it lies is given it, and whoever takes a `&T` only hands it on.
+  let is_there = is.form == .reference and is.marks & .one != .none
+  let is_row = is.form == .array or is.form == .table or is.form == .view
+  let types = &c.types[0] else { return true }
   return type == one
+      or ((is_there or is_row or is.form == .maybe) and holds(&c, is.of, one))
+      or any(for given in types.types(is.given) { holds(&c, given, one) })
       or any(for part in c.members(type) { holds(&c, part.type, one) })
       or any(for part in c.variants(type) where part.type != 0 { holds(&c, part.type, one) })
 }

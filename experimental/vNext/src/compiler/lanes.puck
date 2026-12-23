@@ -28,6 +28,32 @@ export positional fn named(text: [u8]) -> Pir.Type {
   return Pir.vector(kind = kind, lanes = last - '0')
 }
 
+/// Stops the checker if no processor works out [op] in the mode [mode] for all lanes of [a] and [b] at once. Four `u64`
+/// have only some operations, and of a product only that of the lower halves.
+export positional fn at_once(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  mode: Pir.Mode,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) {
+  if not c.goes_on() or (not are_four(&c, a) and not are_four(&c, b)) { return }
+  let is_shift = op == .shift_left or op == .shift_right
+  let has_it = op == .add or op == .bits_and or op == .bits_or or op == .bits_xor or op == .multiply
+  if mode == .saturate or (not has_it and not (is_shift and b.gives != .value)) {
+    c.stop(.operation_on_all_lanes, node)
+  }
+  if op == .multiply and max(c.range(a).high, c.range(b).high) > greatest(u32) { c.stop(.lanes_below_2_to_32, node) }
+}
+
+// Whether [found] is one value of four `u64`.
+positional fn are_four(c: &Checking.Checking, found: Checking.Found) -> bool {
+  if found.gives != .value { return false }
+  let type = c.draft.code.type(found.value)
+  return type.kind == .u64 and type.lanes == 4
+}
+
 /// Which lane [name] is, or [Pir.nowhere] if no lane has it.
 export positional fn nth(name: [u8]) -> u32 {
   if length(name) != 1 { return nowhere }

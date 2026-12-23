@@ -322,6 +322,7 @@ export struct Function {
   leads: Pir.Span = Pir.Span()  /// The functions of this module that its text calls, in [Checking.leads].
   several: u32 = nowhere        /// Of which of [Checking.severals] it is a version, or [Pir.nowhere].
   version: u32 = nowhere        /// Which one of [Checking.versions] it is.
+  is_value: bool = false        /// Whether it gives the value of a constant, which it runs for, and nobody calls it.
   is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
   is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
 }
@@ -589,6 +590,12 @@ export positional fn is_done(c: &Checking, name: u32, is_gone: bool) -> bool {
 
 /// Stops the checker since a list or a table has no more room.
 export positional fn no_room(c: &Checking) { c.stop(.no_room, 0) }
+
+/// Whether what is checked is the value of a constant, and not what a function does.
+export positional fn in_constant(c: &Checking) -> bool {
+  let own = c.functions.get(c.function) else { return true }
+  return own.is_value
+}
 
 /// Notes that no shader can run this function for [what], which says that it is about its body. The first counts.
 export positional fn outside(c: &Checking, what: [u8]) {

@@ -41,10 +41,6 @@ export positional fn address(c: &Checking.Checking, symbol: u32) -> Checking.Fou
 /// The condition that [one] and [two] show the same.
 export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
-  if one.seen.is_sized or two.seen.is_sized {
-    c.stop(.comparing_views_that_say_how_many_they_show, node)
-    return Checking.Found()
-  }
   let is = c.row(one.seen.of).is
   let to = c.row(two.seen.of).is
   let is_same = c.row(one.seen.of).same == c.row(two.seen.of).same or (is.form == .plain and to.form == .plain)
@@ -61,7 +57,19 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   let b = stack(Side)
   a = named(&c, one)
   b = named(&c, two)
+  let is_sized = one.seen.is_sized or two.seen.is_sized
+  let is_known = a.seen.length.gives == .number and b.seen.length.gives == .number
+  if is_sized and is_known and a.seen.length.range != b.seen.length.range {
+    c.stop(.view_of_as_many_elements, node)
+    return Checking.Found()
+  }
   let takes_work = takes_steps(one) or takes_steps(two)
+  // Two numbers that are the same need no question.
+  if is_sized and is_known {
+    var bytes = Operators.held(&c, shows(&c, &a, &b, node))
+    if takes_work { bytes.ease = .asked }
+    return bytes
+  }
   let what = Operators.Made(op = .equal, range = Bounds.full(.bool), early = true)
   let counts = Operators.work(&c, what, a.seen.length, b.seen.length)
   c.learned.ask(&c.draft, counts.value, .equal, a.seen.length.value, b.seen.length.value)
