@@ -1,8 +1,9 @@
 /// Between which numbers a value lies while a module is checked, and what an operator makes of that.
 ///
-/// Ends are exact up to 256 bits, which holds the product of any two numbers of 128. What goes beyond stops at the end
-/// of those, and that is outside of every type that a module can count in without asking for more: so a number is never
-/// taken to fit only because it is too large to be written here. Fixed-point numbers count in their steps.
+/// Ends are exact up to 256 bits with a sign, which holds the product of any two such numbers of 128. What goes beyond
+/// stops at the end of those, and that is outside of every type that a module can count in without asking for more: so
+/// a number is never taken to fit only because it is too large to be written here. Fixed-point numbers count in their
+/// steps.
 ///
 /// Only of `u256` there are greater numbers. A range of those that ends where the numbers here do says nothing of where
 /// they end, as [goes_on] asks, unless [Range.ends] says that it is their end: whoever moves such an end leaves it
@@ -84,8 +85,11 @@ export positional fn fits(op: Pir.Op, made: Range, kind: Kinds.Kind, a: Range, b
   let ends = made.high == greatest(i256) or (made.low == least(i256) and kind.is_signed())
   if not grows or kind.bytes() <= 16 or not ends { return true }
   if kind == .u256 {
-    // What is taken from a number leaves no more than that, and two that `i256` holds make one that this holds.
-    return if op == .subtract then b.low >= 0 else op == .add and not a.goes_on(kind) and not b.goes_on(kind)
+    // What is taken from a number leaves no more than that, and two that `i256` holds make one that this holds. So do
+    // two of 128 bits, one times the other.
+    if op == .subtract { return b.low >= 0 }
+    if op == .multiply { return a.within(full(.u128)) and b.within(full(.u128)) }
+    return op == .add and not a.goes_on(kind) and not b.goes_on(kind)
   }
   if op == .shift_left { return false }
   let is_held = is_number(op, a.low, b.low) and is_number(op, a.high, b.high)

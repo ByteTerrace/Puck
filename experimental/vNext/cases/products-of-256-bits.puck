@@ -1,0 +1,24 @@
+// `u256` holds the product of any two numbers of 128 bits, which is more than `i256` does.
+module Products
+
+fn high(a: u128, b: u128) -> u128 {
+  let all: u256 = a * b
+  return u128(all >> 128)
+}
+
+fn whole(a: u128, b: u128) -> u256 {
+  let all: u256 = u256(a) * u256(b)
+  return all
+}
+
+example {
+  high(a = greatest(u128), b = greatest(u128)) == greatest(u128) - 1
+  high(a = 1 << 127, b = 6) == 3
+  whole(a = greatest(u128), b = greatest(u128)) >> 128 == greatest(u128) - 1
+  whole(a = 3, b = 5) == 15
+}
+
+property(a: u128, b: u128) {
+  u128(whole(a = a, b = b) & greatest(u128)) == wrap(a * b)
+  u128(whole(a = a, b = b) >> 128) == high(a = a, b = b)
+}

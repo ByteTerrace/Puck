@@ -639,7 +639,7 @@ Node entries must list all transitive raw modules and platform implementations i
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, permutes, broadcast, integer casts, `clamp`, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
-Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `layout(Gamepads.Gamepad)` yields the 32-byte seat layout hash.
+Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const pad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
 
@@ -657,7 +657,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), one number for every element (`stock: [u8; 3] = 5`), or constant table names.
-- Assignment copies arrays, populations (with IDs), fixed-length views, and structs containing arrays (embedded views forbid copying). Equality also forbids floats, vectors, addresses, and padding.
+- Assignment copies arrays, fixed-length views, and structs containing arrays (embedded views forbid copying). Only [`migrate`](#2-migration) copies populations, with their IDs. Equality also forbids floats, vectors, addresses, and padding.
 - `camps[i] = Camp(gold = 9)` resets an array-holding struct in place (stopping its scripts, invalidating its population IDs; RHS evaluates before writes). Single values fill arrays (`grid = 0`).
 - `own = State()` (or `state = State(...)` in `tick`/`begin`/scripts) resets the whole state without re-running `begin`; scripts stop (a self-resetting script stops at its next `wait`) and populations empty.
 - Parameters `w: World` / `w: &World` (and blocks) pass array-holding structs by address without copying. Ticks may pass state structs by ref only if they contain an array or live in one (`&cars[i]`). Raw-module refs require node effect.

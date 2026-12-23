@@ -1,5 +1,6 @@
 /// The types a call can choose, and the arguments by which it chooses them.
 module TellCalls
+import Builtins
 import Checking
 import Orders
 import Pir
@@ -506,6 +507,18 @@ export positional fn positional_only(c: &Checking.Checking, node: u32) -> Checki
     b.more(at.start, c.start(c.first(arg)), "\nsuggestion: ")
   }
   return Checking.Found()
+}
+
+/// Tells how the arguments of the call [node] are named, which is one of the built-in [own] in `Builtins`.
+export positional fn built_in_names(c: &Checking.Checking, node: u32, own: u32) -> Checking.Found {
+  let args = c.part(node, 1)
+  for k in 0..c.count(args) {
+    let arg = c.part(args, k)
+    let name = Builtins.word(own, k)
+    let given: [u8] = if c.tree.own_token(arg) == none then "" else c.word(arg, 0)
+    if name != "" and given != name { return named(&c, arg, name) }
+  }
+  return positional_only(&c, node)
 }
 
 export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) -> Checking.Found {

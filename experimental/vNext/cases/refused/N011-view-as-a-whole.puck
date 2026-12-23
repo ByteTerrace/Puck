@@ -1,0 +1,5 @@
+// A view does not say in its type how many elements it has, so nothing fills it as a whole. With a length it is filled.
+module Filled
+// says N011 placeholder "and is not written as a whole"
+fn emptied(row: &[u32]) { row = 0 }
+fn three(row: &[u32; 3]) { row = 0 }

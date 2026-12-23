@@ -374,7 +374,16 @@ export positional fn cannot_assign_name(c: &Checking.Checking, node: u32, target
   let is = c.row(local.type).is
   let name_of_type = type_name(&c, local.type)
   let b = &c.told.book
-  if is.form == .record {
+  if is.form == .view and is.marks & .writes != .none {
+    b.tell(
+      .N011,
+      root_span.start,
+      root_span.end,
+      "`{a}` views as many elements as its caller says, and is not written as a whole\nhelp: Write each element, as in `for i in 0..length({a}) { {a}[i] = 0 }`.",
+      root_name,
+      "",
+    )
+  } else if is.form == .record {
     b.tell(
       .N011,
       root_span.start,
@@ -1109,6 +1118,11 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
       "",
     )
     c.told.book.more(call_span.start, call_span.end, "\nplaceholder: 0")
+    return Checking.Found()
+  }
+  if name == "layout" {
+    let say = "`layout` gives a value only to a constant of its own\nhelp: Declare `const seat: [u8; 32] = {}` and use that."
+    c.told.book.tell(.N001, call_span.start, call_span.end, say, "", "")
     return Checking.Found()
   }
   if name == "random" or name == "rand" {

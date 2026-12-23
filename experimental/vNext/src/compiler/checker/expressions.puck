@@ -2205,10 +2205,8 @@ positional fn spread(c: &Checking.Checking, left: u32, right: u32, want: Checkin
     Lanes.agree(&c, .equal, one, two, left)
     return
   }
-  // Only a function for several numbers of lanes says such a thing of a single one.
+  // Of a single number it is that number.
   c.lanes = 1
-  let is_single = c.span.name != 0 and c.span.lanes == 1
-  if not is_single { c.stop(.vectors, left) }
 }
 
 // Whether what [node] calls, or anything in it, may change what other parts of the expression read.
@@ -2586,10 +2584,9 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let count = c.count(c.part(node, 1))
   let is_taken = if of.more then count >= of.takes else count == of.takes
   if not is_taken and not of.more { return TellCalls.builtin_count(&c, node, of.takes) }
-  if not is_taken or not takes(&c, if what.means == .built_in then what.at else 0, count, c.part(node, 1)) {
-    if is_taken { return TellCalls.positional_only(&c, node) }
-    return TellCalls.some(&c, node, if of.takes == 1 then "1 or more" else "2 or more")
-  }
+  if not is_taken { return TellCalls.some(&c, node, if of.takes == 1 then "1 or more" else "2 or more") }
+  let row = if what.means == .built_in then what.at else 0
+  if not takes(&c, row, count, c.part(node, 1)) { return TellCalls.built_in_names(&c, node, row) }
   let outer = c.cuts
   c.cuts = outer and of.passes
   var own = if want.is_low then proved(want) else want
