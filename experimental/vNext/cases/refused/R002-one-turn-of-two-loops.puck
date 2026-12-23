@@ -1,0 +1,5 @@
+// Only the turn with `y` and `x` 3 divides by zero.
+module Quotient
+// says R002 placeholder
+const parts: [[u32; 4]; 4] = [for y in 0..4 { [for x in 0..4 { 60 / (6 - x - y) }] }]
+fn part(y: u32 in 0..4) -> u32 { return parts[y][0] }
