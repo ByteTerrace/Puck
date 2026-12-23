@@ -90,6 +90,7 @@ import Places
 import Reasons
 import Raws
 import Records
+import References
 import Repeats
 import Recursion
 import Rounds
@@ -135,8 +136,9 @@ export struct Checked {
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
 /// constants take, or nothing before somebody knows of these. With [tests] each `example`, `property` and `workload` is
-/// checked too, and becomes a function behind all others ([Examples]). [of] is empty, but for the arena that it lies
-/// in, and [tree] and [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
+/// checked too, and becomes a function behind all others ([Examples]). With [notes] it notes what the names in the
+/// source stand for ([References]). [of] is empty, but for the arena that it lies in, and [tree] and [shown] have to
+/// stay for as long as it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
   tree: &Grammar.Tree,
@@ -144,12 +146,14 @@ export fn check(
   shown: [Checking.Shown],
   lent: [u8],
   tests: bool,
+  notes: bool,
   by: &Pages.System,
   signatures: bool,
 ) -> bool {
   let c = &of.checking
   if not c.draft.code.room.arena.open(by = &by, most = most_drafted) { return false }
   c.tree = tree
+  if notes { References.begin(&c) }
   c.types = &types
   c.shown = shown
   c.test = Checking.Test()

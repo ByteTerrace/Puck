@@ -312,7 +312,8 @@ public sealed partial class Checker {
 
     /// <summary>Records a reference to a local variable or parameter if applicable.</summary>
     void Local(Variable v, Span at) {
-        if (v.Kind is VariableKind.Local or VariableKind.Parameter) {
+        // One that the source does not name is the checker's own.
+        if (v.Kind is VariableKind.Local or VariableKind.Parameter && v.Name != "_" && module.Syntax.Tree.Source.Slice(v.Span).SequenceEqual(v.Name)) {
             Noted(at, "local", $"{v.Span.Start}", v.Name, Uses.Reads);
         }
     }
@@ -1128,6 +1129,7 @@ public sealed partial class Checker {
             return null;
         }
         var made = Assigned(s);
+        if (s.Nodes.Count > 0) Turned(s.Nodes[0], Uses.Writes);
         if (standing is not null && made is not null) carried.Add(s.Span.Start);
         (compound, reached, summing) = outer;
         return made;
@@ -2393,6 +2395,7 @@ public sealed partial class Checker {
         foreach (var p in kind == SyntaxKind.Vertex ? s.All(SyntaxKind.Parameter) : []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
                 symbol.Between.Add(new Variable(p.TextOf(n), Passed(p.Nodes[0]), VariableKind.Parameter, n.Span, symbol.Between.Count));
+                Local(symbol.Between[^1], n.Span);
             }
         }
         if (kind == SyntaxKind.Fragment && s.Token(TokenKind.Name, 2) is { } place) {

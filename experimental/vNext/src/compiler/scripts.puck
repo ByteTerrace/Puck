@@ -247,7 +247,7 @@ export positional fn clock_field(c: &Checking.Checking) -> Types.Part {
 
 /// Whether [type] is that of such a field.
 export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
-  return type != 0 and any(for one in c.scripts.used() { one.type == type })
+  return c.is_of_script(type)
 }
 
 /// Whether [type] is what a state or a struct has for a script, also that of another module.
