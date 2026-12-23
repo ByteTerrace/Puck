@@ -1765,6 +1765,10 @@ export positional fn zeroed(c: &Checking.Checking, node: u32, type: u32) {
   }
 }
 
+export positional fn magnitude(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T002, "This integer needs more than 256 bits\nplaceholder: 0")
+}
+
 export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)

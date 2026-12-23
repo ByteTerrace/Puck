@@ -274,9 +274,15 @@ positional fn read_literal(c: &Checking.Checking, node: u32, want: Kinds.Kind) -
   }
   let is_hex = length(digits) > 1 and digits[1] == 'x'
   if length(digits) >= 50 and (is_hex or not any(for b in digits where b == '.')) {
-    let n = magnitude(digits) else { return never(&c, .more_than_256_bits, node) }
+    let n = magnitude(digits) else { return TellTypes.magnitude(&c, node) }
     if n > greatest(i256) {
-      if kind != .u256 and (kind != .none or want != .u256) { return never(&c, .more_than_256_bits, node) }
+      if kind != .u256 and (kind != .none or want != .u256) {
+        if kind.is_integer() or want.is_integer() {
+          TellTypes.too_large(&c, node, if kind == .none then want else kind)
+          return Checking.Found()
+        }
+        return never(&c, .more_than_256_bits, node)
+      }
       let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
       return Operators.work(&c, what, c.number(.u256, wrap(i256(~n)), after), Checking.Found())
     }
@@ -982,8 +988,17 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if text == "~" { own.is_alone = false }
   own.type = part_type(&c, own)
   let before = c.draft.here()
-  if text == "-" and c.kind(inner) == .Number and length(c.word(inner, 0)) >= 64 {
-    if magnitude(c.word(inner, 0)) == 1u256 << 255 { return c.number(.none, least(i256), before) }
+  if text == "-" and c.kind(inner) == .Number {
+    // The sign belongs to a signed literal. Its magnitude alone need not fit.
+    let token = c.word(inner, 0)
+    let end = number_end(token)
+    let kind = Kinds.named(text = token[end..]) else .none
+    if kind.is_integer() and kind.is_signed() {
+      if let n = magnitude(token[..end]) {
+        if n == 1u256 << (8 * max(kind.bytes(), 1) - 1) { return c.number(kind, Bounds.full(kind).low, before) }
+      }
+    }
+    if length(token) >= 64 and magnitude(token) == 1u256 << 255 { return c.number(.none, least(i256), before) }
   }
   let a = if_there(&c, expression(&c, inner, own))
   if Lanes.is_one(&c, a) {
@@ -1152,9 +1167,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       if Lanes.is_one(&c, one) { is_vector[k] = true }
       let own = Lanes.opened(&c, one)
       if own.gives == .fraction and kind == .none and Shading.stage(&c) != .none { kind = .float32 }
-      if (own.gives == .fraction and kind != .float32) or (Numbers.is_bare(own) and c.has(part, "/")) {
-        return never(&c, .formulas, part)
-      }
+      // A later lane can supply the type of an exact fraction. Fit it below, after seeing every lane.
       if own.gives == .parts or own.gives == .place { return TellTypes.tuple_part(&c, node, own.type) }
       if own.gives == .nothing { return never(&c, .vectors, part) }
       if not has_type and (kind == .none or (kind.is_integer() and own.kind.is_fixed())) { kind = own.kind }
@@ -1295,7 +1308,7 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if one.gives == .parts {
     named_once(&c, one)
     let other = if is_turned then left else right
-    let typed = Enums.is_choice(&c, one.type) and not is_untyped(&c, other)
+    let typed = Enums.is_choice(&c, one.type) and not is_nameless(&c, other) and not is_untyped(&c, other)
     let two = if typed then expression(&c, other, want) else fitted(&c, other, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
     if typed and two.type != one.type { return TellTypes.mismatch(&c, other, two, one.type) }
@@ -1741,7 +1754,9 @@ export positional fn choice(
   var b = two
   if not c.goes_on() { return Checking.Found() }
   if Numbers.is_bare(a) and Numbers.is_bare(b) {
-    let kind: Kinds.Kind = if want.kind == .none then .i32 else want.kind
+    let decimal = a.gives == .fraction or b.gives == .fraction
+    let kind: Kinds.Kind = if decimal and not want.kind.is_fixed() and not want.kind.is_float() then .fixed64
+        else if want.kind == .none then .i32 else want.kind
     a = Numbers.beside(&c, a, kind, node)
     b = Numbers.beside(&c, b, kind, node)
   } else {
@@ -2250,7 +2265,8 @@ positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
   let nth: u32 = sat(lane - 1)
   for one in c.steady.used() { if one.node == node { return Lanes.lane(&c, one.found, nth) } }
   let kind = c.kind(node)
-  let of = Records.said(&c, c.plain(if want.kind == .none then c.lane_kind else want.kind))
+  let takes_lane = want.kind == .none or (want.kind.is_integer() and c.lane_kind.is_fixed())
+  let of = Records.said(&c, c.plain(if takes_lane then c.lane_kind else want.kind))
   if kind == .Group {
     if c.count(node) != c.lanes { return never(&c, .vectors, node) }
     return fitted(&c, c.part(node, nth), of)
@@ -3196,7 +3212,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     let kind = c.kind_named(inner)
     if kind != .none { return conversion(&c, argument(&c, inner, 0), kind, .saturate, node) }
   }
-  return never(&c, .sat_of_other_values, node)
+  return TellTypes.cut(&c, node)
 }
 
 /// Whether no part of [node] has a type of its own: `(if x > 0 then 1 else 2) + most`, after `const most = 3`.

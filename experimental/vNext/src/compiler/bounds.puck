@@ -284,8 +284,13 @@ export positional fn number(op: Pir.Op, x: i256, y: i256) -> i256? {
   if op == .least { return min(x, y) }
   if op == .greatest { return max(x, y) }
   if op == .shift_left or op == .shift_right {
-    if y < 0 or y > 254 { return none }
+    if y < 0 or y > 255 { return none }
     if op == .shift_right { return x >> y }
+    if y == 255 {
+      if x == -1 { return least(i256) }
+      if x == 0 { return 0 }
+      return none
+    }
     let made: i256 = x * (1i256 << y) else { return none }
     return made
   }

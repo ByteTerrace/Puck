@@ -284,7 +284,8 @@ export positional fn count(c: &Checking.Checking, node: u32, index: Checking.Fou
       quote(&c, at, "this value"),
       show(&c, index.kind, c.range(index)),
     )
-    index_edit(&c, node, false)
+    // A bounds check alone would still leave a negative or over-wide index.
+    index_edit(&c, node, true)
   }
   return index
 }
