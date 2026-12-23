@@ -3,8 +3,9 @@
 /// at once, and leave the same bits.
 ///
 /// The answer trusts what the checker proved: a sum that is proved does not overflow, a [Pir.Op.prove] holds, and an
-/// access lies in the buffer that its address starts from. Only a loop that holds no other loop and no call is asked
-/// about, behind [Values.number].
+/// access lies in the buffer that its address starts from. [Abreast] asks only about a loop that holds no other loop
+/// and no call, behind [Values.number]. [Shares] sets [Loop.wide] and asks about all: a call then counts as the bytes
+/// that [Loop.summaries] says it reads and writes through each pointer.
 module Apart
 import Edited
 import Facts
@@ -57,10 +58,24 @@ export struct Access {
   whole: Line
   near: Line
   row: u32         /// The first access that reaches the same place in each turn.
+  long: i256       /// How many bytes from there on it may touch: [bytes], or what a call does.
 }
 
-/// Bytes from [base] on, which move on by the size of an access with each turn.
-export struct Span { base: u32 from: i256 past: i256 }
+/// Bytes from [base] on, which move on by [step] with each turn.
+export struct Span { base: u32 from: i256 past: i256 step: i256 }
+
+/// What a function touches through its parameter [param], in bytes from that pointer.
+export struct Touch { param: u32 writes: bool from: i256 past: i256 }
+
+/// What is known of a function: nothing before [known] is set, and that it touches what nothing says where it is
+/// [strange].
+export struct Summary {
+  known: bool = false
+  strange: bool = false
+  keeps: bool = false              /// Whether it may leave an address that it was handed in memory.
+  touches: Pir.Span = Pir.Span()   /// In [Loop.touches].
+  gives: Pir.Span = Pir.Span()     /// The parameter in whose buffer each result lies, in [Loop.gives], or [Pir.nowhere].
+}
 
 /// Two spans that must not overlap over all turns.
 export struct Meeting { a: Span b: Span }
@@ -80,6 +95,11 @@ export struct Loop {
   last: Line                       /// The number of the last turn, by values that are known before the loop,
   final: Line                      // and by turns of the loops around.
   summing: Lists.List(u32)         /// The values that a sum runs through.
+  wide: bool                       /// Whether loops and calls inside it are followed, and a turn may fault.
+  summaries: &[Summary]            /// By the symbols of the functions.
+  tables: &[bool]                  /// The symbols of the tables, which nothing writes.
+  touches: Lists.List(Touch)
+  gives: Lists.List(u32)
 }
 
 /// Has [l] hold nothing, for the arena that had its lists is empty.
@@ -285,8 +305,75 @@ export positional fn follow_near(l: &Loop, c: &Edited.Code, value: u32) -> Line 
   return line
 }
 
-// Where the address [p] lies: from the buffer on, or if [near] says so from a pointer that is known before the loop.
-positional fn address(c: &Edited.Code, l: &Loop, p: u32, near: bool) -> Line {
+// Whether [value] is a parameter of the function.
+positional fn is_given(c: &Edited.Code, value: u32) -> bool {
+  let of = c.values.get(value) else { return false }
+  return of.step == nowhere and of.region == 0
+}
+
+// What is known of the function that the step [at] calls.
+positional fn summary_of(c: &Edited.Code, l: &Loop, at: u32) -> Summary {
+  return l.summaries[c.step(at).symbol] else Summary()
+}
+
+/// The one buffer that the pointer [p] lies in, whichever way branches and loops went and whatever a call gave back, or
+/// [Pir.nowhere] if nothing says that it is one alone. A constant stands for `none`, through which nothing is reached.
+export positional fn origin(l: &Loop, c: &Edited.Code, p: u32) -> u32 {
+  let open = stack(Lists.List(u32))
+  let seen = stack(Lists.List(u32))
+  c.room.push(&open, p)
+  var found = nowhere
+  while open.count != 0 bound nowhere {
+    let v = open.pop() else { break }
+    if any(for one in seen.used() { one == v }) { continue }
+    c.room.push(&seen, v)
+    let at = c.maker(v)
+    let step = c.step(at)
+    if at == nowhere {
+      let owner = handed_by(&c, v)
+      let place = if owner == nowhere then nowhere else Edited.place_in(c.carried(owner), v)
+      if place != nowhere {
+        c.room.push(&open, c.read_at(owner, place))
+        c.room.push(&open, c.end_read(c.step(owner).region, place))
+        continue
+      }
+      if owner != nowhere { return nowhere }
+    } else if step.op == .constant {
+      continue
+    } else if step.op == .offset or step.op == .index {
+      c.room.push(&open, c.read_at(at, 0))
+      continue
+    } else if step.op == .select {
+      c.room.push(&open, c.read_at(at, 1))
+      c.room.push(&open, c.read_at(at, 2))
+      continue
+    } else if step.op == .branch and step.other != 0 {
+      let place = Edited.place_in(c.gives(at), v)
+      c.room.push(&open, c.end_read(step.region, place))
+      c.room.push(&open, c.end_read(step.other, place))
+      continue
+    } else if step.op == .loop {
+      let place = Edited.place_in(c.gives(at), v)
+      c.room.push(&open, c.read_at(at, place))
+      c.room.push(&open, c.end_read(step.region, place))
+      continue
+    } else if step.op == .call {
+      let gives = summary_of(&c, &l, at).gives
+      let param = Pir.each(l.gives.items, gives)[Edited.place_in(c.gives(at), v)] else nowhere
+      if param == nowhere { return nowhere }
+      c.room.push(&open, c.read_at(at, param))
+      continue
+    } else if step.op != .stack and step.op != .address and (step.op != .load or l.is_inside(&c, v)) {
+      return nowhere
+    }
+    if found != nowhere and found != v { return nowhere }
+    found = v
+  }
+  return found
+}
+
+/// Where the address [p] lies: from the buffer on, or if [near] says so from a pointer that is known before the loop.
+export positional fn address(l: &Loop, c: &Edited.Code, p: u32, near: bool) -> Line {
   let line = stack(start(&l))
   var here = p
   for _ in 0..nowhere {
@@ -310,6 +397,15 @@ positional fn address(c: &Edited.Code, l: &Loop, p: u32, near: bool) -> Line {
       continue
     } else {
       line.known = outside
+      let alone = step.op == .stack or step.op == .address or is_given(&c, here) or (outside and step.op == .load)
+      if l.wide and not near and not alone {
+        // How far a pointer that a branch, a loop or a call hands out lies past the start of its buffer is a term of
+        // its own.
+        let start = l.origin(&c, here)
+        line.known = start != nowhere
+        line.base = start
+        put_term(&c, &l, &line, Term(of = here, by = 1, claim = everything))
+      }
       return line
     }
     here = c.read_at(at, 0)
@@ -352,8 +448,36 @@ positional fn carried(c: &Edited.Code, l: &Loop, slot: Edited.Slot, place: u32) 
   var other = false
   c.begin()
   c.mark(slot.param)
-  for at in c.order(l.body) {
+  var walk = c.walk(l.body)
+  while walk.at != nowhere bound nowhere {
+    let at = walk.at
+    let is_done = walk.done
     let step = c.step(at)
+    walk = if is_done and at == last then Edited.Walk(at = nowhere, done = true) else c.next(walk)
+    if not is_done {
+      // What a loop starts with is what its parameters have in the first turn.
+      if step.op == .loop {
+        for k in 0..step.operands.count {
+          if c.is_marked(c.read_at(at, k)) { c.mark(c.carried(at)[k] else nowhere) }
+        }
+      }
+      continue
+    }
+    if step.op == .loop {
+      for k in 0..step.operands.count {
+        let begins = c.is_marked(c.carried(at)[k] else nowhere)
+        let goes_on = c.is_marked(c.end_read(step.region, k))
+        if goes_on { c.mark(c.give_at(at, k)) }
+        if goes_on and not begins { read = true }
+        if begins and not goes_on { other = true }
+      }
+      continue
+    }
+    if step.op == .next and at != last {
+      let owner = (c.regions.get(c.place(at).region) else Pir.Region(owner = nowhere)).owner
+      if c.is_marked(c.read_at(at, c.step(owner).operands.count)) { read = true }
+      continue
+    }
     let taken = count(for v in c.reads(at) where c.is_marked(v))
     let first = c.is_marked(c.read_at(at, 0))
     let result = c.result(at)
@@ -519,18 +643,22 @@ enum Relation { apart open meet }
 
 // A buffer of the frame lies apart from every other one, from what a caller gave, and from a pointer out of memory
 // unless its own address went there.
-positional fn lies_apart(c: &Edited.Code, x: u32, y: u32) -> bool {
+positional fn lies_apart(c: &Edited.Code, l: &Loop, x: u32, y: u32) -> bool {
   let one = c.step(c.maker(x))
   let two = c.step(c.maker(y))
   if one.op == .load and two.op == .load and one.buffer != 0 and two.buffer != 0 { return one.buffer != two.buffer }
   if one.op != .stack { return false }
-  if c.maker(y) == nowhere or two.op == .stack or two.op == .address { return true }
-  return two.op == .load and not any(for at in c.order(0) { keeps(&c, at) })
+  if is_given(&c, y) or two.op == .stack or two.op == .address { return true }
+  return two.op == .load and not any(for at in c.order(0) { keeps(&c, &l, at) })
 }
 
 // Whether the step [at] may leave the address of a buffer in memory.
-positional fn keeps(c: &Edited.Code, at: u32) -> bool {
+positional fn keeps(c: &Edited.Code, l: &Loop, at: u32) -> bool {
   let op = c.step(at).op
+  if op == .call and length(l.summaries) != 0 {
+    let does = summary_of(&c, &l, at)
+    return (not does.known or does.keeps) and any(for v in c.reads(at) { c.type(v).kind == .ptr })
+  }
   if op == .store { return c.type(c.read_at(at, 0)).kind == .ptr }
   return op.within(.exchange, .exchange_if) or op.within(.call, .split)
 }
@@ -541,7 +669,7 @@ positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relatio
   let y = a.whole.base
   let named = c.step(c.maker(x)).op == .address and c.step(c.maker(y)).op == .address
   let same = x == y or (named and c.step(c.maker(x)).member == c.step(c.maker(y)).member)
-  if not same { return if lies_apart(&c, x, y) or lies_apart(&c, y, x) then .apart else .open }
+  if not same { return if lies_apart(&c, &l, x, y) or lies_apart(&c, &l, y, x) then .apart else .open }
   // How far the write of one turn lies past the access of another: the turns between them, and what else tells the two
   // apart. A term that no turn changes is the same for both and falls out.
   let reached = not a.writes
@@ -567,25 +695,28 @@ positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relatio
     Ranges.result(.multiply, Ranges.Range(high = turns), mine),
     Ranges.result(.multiply, Ranges.Range(high = turns), other),
   )
-  if turns == 0 or clear(past, all, w.bytes, a.bytes) { return .apart }
+  if turns == 0 or clear(past, all, w.long, a.long) { return .apart }
   if mine != other or w.whole.turn == 0 { return .meet }
   let ahead = Ranges.result(.multiply, Ranges.Range(low = 1, high = turns), mine)
   let behind = Ranges.result(.subtract, Ranges.Range(), ahead)
-  return if clear(past, ahead, w.bytes, a.bytes) and clear(past, behind, w.bytes, a.bytes) then .apart else .meet
+  return if clear(past, ahead, w.long, a.long) and clear(past, behind, w.long, a.long) then .apart else .meet
 }
 
 // Whether [bytes] that lie [past] and [more] behind [others] have none in common with those.
-positional fn clear(past: Ranges.Range, more: Ranges.Range, bytes: u32, others: u32) -> bool {
+positional fn clear(past: Ranges.Range, more: Ranges.Range, bytes: i256, others: i256) -> bool {
   let by = Ranges.result(.add, past, more)
-  return by.low >= others or by.high <= -i256(bytes)
+  return by.low >= others or by.high <= sat(0 - bytes)
 }
 
 // The bytes of an access from a pointer that is known before the loop, or `none` if they have no end.
 positional fn spanned(c: &Edited.Code, l: &Loop, a: Access) -> Span? {
   if not a.near.known { return none }
   let all = l.reach(&c, a.near, Ranges.Range(), true)
-  if a.near.turn != a.bytes or all.low < -(1 << 30) or all.high > 1 << 30 { return none }
-  return Span(base = a.near.base, from = all.low, past = sat(all.high + a.bytes))
+  if (a.near.turn != a.bytes and not l.wide) or all.low < -(1 << 30) or all.high > 1 << 30 or a.long > 1 << 30 {
+    return none
+  }
+  if a.near.turn < -(1 << 30) or a.near.turn > 1 << 30 { return none }
+  return Span(base = a.near.base, from = all.low, past = sat(all.high + a.long), step = a.near.turn)
 }
 
 // Notes that two spans must not overlap. Those of the same two buffers become one question.
@@ -594,7 +725,7 @@ positional fn meeting(c: &Edited.Code, l: &Loop, x: Span, y: Span) {
   let b = if x.base <= y.base then y else x
   for k in 0..l.meetings.count {
     let one = &l.meetings.items[k] else { return }
-    if one.a.base == a.base and one.b.base == b.base {
+    if one.a.base == a.base and one.b.base == b.base and one.a.step == a.step and one.b.step == b.step {
       one.a.from = min(one.a.from, a.from)
       one.a.past = max(one.a.past, a.past)
       one.b.from = min(one.b.from, b.from)
@@ -627,37 +758,88 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
   l.last = last_turn(&c, &l, true)
   for here in c.order(l.body) {
     let step = c.step(here)
-    let writes = step.op == .store
-    if not writes and step.op != .load { continue }
-    let p = c.read_at(here, if writes then 1 else 0)
-    let made = stack(Access(
-      at = here,
-      writes = writes,
-      bytes = c.type(if writes then c.read_at(here, 0) else c.result(here)).kind.bytes(),
-      whole = address(&c, &l, p, false),
-      near = address(&c, &l, p, true),
-      row = l.accesses.count,
-    ))
-    made.whole.plus = sat(made.whole.plus + step.number)
-    made.near.plus = sat(made.near.plus + step.number)
-    for k in 0..l.accesses.count {
-      if is_same(&c, &l, (l.accesses.get(k) else made).near, made.near) and made.row > k { made.row = k }
-    }
-    // Nothing writes a table.
-    let table = c.step(c.maker(made.whole.base))
-    c.room.push(&l.accesses, made)
-    for other in l.accesses.used() {
-      if not (writes or other.writes) or (table.op == .address and table.holds != 0) { continue }
-      let found = if writes then relate(&c, &l, made, other) else relate(&c, &l, other, made)
-      if found == .meet { return false }
-      if found == .open {
-        let x = spanned(&c, &l, made) else { return false }
-        let y = spanned(&c, &l, other) else { return false }
-        meeting(&c, &l, x, y)
+    if step.op == .load or step.op == .store {
+      let writes = step.op == .store
+      let bytes = c.type(if writes then c.read_at(here, 0) else c.result(here))
+      let each = bytes.kind.bytes()
+      let long: i256 = if l.wide then each * u32(bytes.lanes) else each
+      if not reach_at(&c, &l, here, c.read_at(here, if writes then 1 else 0), writes, step.number, each, long) {
+        return false
       }
+    } else if l.wide and step.op == .call {
+      let does = summary_of(&c, &l, here)
+      if not does.known or does.strange { return false }
+      for k in 0..does.touches.count {
+        let one = Pir.each(l.touches.items, does.touches)[k] else { return false }
+        if not reach_at(&c, &l, here, c.read_at(here, one.param), one.writes, one.from, 0, sat(one.past - one.from)) {
+          return false
+        }
+      }
+    } else if l.wide and is_ordered(step.op) {
+      return false
     }
   }
   return not c.room.full
+}
+
+/// Whether what a step of [op] does depends on when it runs, or on who runs it.
+export positional fn is_ordered(op: Pir.Op) -> bool {
+  return op.within(.exchange, .exchange_if)
+      or op == .call_pointer
+      or op == .split
+      or op == .enabled_state
+      or op == .processor
+}
+
+// Adds what the step [here] touches: [long] bytes from [from] behind the pointer [p] on. Returns `false` if two turns
+// may meet there.
+positional fn reach_at(
+  c: &Edited.Code,
+  l: &Loop,
+  here: u32,
+  p: u32,
+  writes: bool,
+  from: i256,
+  bytes: u32,
+  long: i256,
+) -> bool {
+  let made = stack(Access(
+    at = here,
+    writes = writes,
+    bytes = bytes,
+    whole = l.address(&c, p, false),
+    near = l.address(&c, p, true),
+    row = l.accesses.count,
+    long = long,
+  ))
+  let base = c.step(c.maker(made.whole.base))
+  // A buffer that a turn makes is its own.
+  if l.wide and base.op == .stack and l.is_inside(&c, made.whole.base) { return true }
+  var start = from
+  if l.wide and base.op == .stack and made.whole.known and made.whole.terms.count == 0 and made.whole.turn == 0 {
+    // No access leaves its buffer.
+    start = max(start, sat(0 - made.whole.plus))
+    made.long = sat(min(sat(from + long), sat(base.number - made.whole.plus)) - start)
+  }
+  made.whole.plus = sat(made.whole.plus + start)
+  made.near.plus = sat(made.near.plus + start)
+  for k in 0..l.accesses.count {
+    if is_same(&c, &l, (l.accesses.get(k) else made).near, made.near) and made.row > k { made.row = k }
+  }
+  // Nothing writes a table.
+  let is_table = base.op == .address and (base.holds != 0 or (l.tables[base.symbol] else false))
+  c.room.push(&l.accesses, made)
+  for other in l.accesses.used() {
+    if not (writes or other.writes) or is_table { continue }
+    let found = if writes then relate(&c, &l, made, other) else relate(&c, &l, other, made)
+    if found == .meet { return false }
+    if found == .open {
+      let x = spanned(&c, &l, made) else { return false }
+      let y = spanned(&c, &l, other) else { return false }
+      meeting(&c, &l, x, y)
+    }
+  }
+  return true
 }
 
 // ---- What can be read
@@ -722,7 +904,7 @@ export positional fn is_readable(l: &Loop, c: &Edited.Code, a: Access, turns: Ra
         else step.holds
     let times = if own then param.times else if step.op == .offset then c.read_at(at, 1) else nowhere
     if bytes != 0 and not l.is_inside(&c, here) and (step.op != .stack or step.operands.count == 0) {
-      let past = l.sum(&c, line, address(&c, &l, here, false), -1)
+      let past = l.sum(&c, line, l.address(&c, here, false), -1)
       if is_positive(&c, &l, past, turns) {
         let room = stack(start(&l))
         room.plus = i256(if times == nowhere then bytes else 0) - a.bytes
