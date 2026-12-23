@@ -97,10 +97,11 @@ public static class Program {
                                                   Estimate each `workload` block with inlining and with every call kept separate,
                                                   for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
                                                   and print the difference.
-        puckc both [--upper] [<Module>|"<reason>"|other|kept|same|<path>]...
+        puckc both [--upper] [<Module>|"<reason>"|other|kept|same|marks|<path>]...
                                                   Run the checker written in Puck beside the one in C# over the compiler's source, or over the
                                                   modules under the paths (worlds, src/node). `other` lists the functions with other code but
-                                                  those that spec/kept.txt names, and `kept` lists these. Other files, such as cases/refused, are
+                                                  those that spec/kept.txt names, and `kept` lists these. `marks` lists the steps of the same
+                                                  code that stand for another statement of the source. Other files, such as cases/refused, are
                                                   programs of their own: it says what the checker in Puck does with those that C# refuses, and
                                                   fails if it takes one. `misses`, `stops`, `refuses` and `beside` list the programs of each sort.
                                                   `says` lists cases whose messages or repairs differ from their expectations, with both reports.
@@ -174,8 +175,8 @@ public static class Program {
         try {
             // Before any thread reads a source, since what `Ahead` begins reads some.
             if (Trial(args) is { } trial) Front.From = trial;
-            // A world that `puckc both --run` plays is made of what the checker in Puck gives.
-            Both.Mixes = args is ["run", ..] && Front.From is not null;
+            // A world that `puckc both --run` plays is made of what the checker in Puck gives, and so is what these commands tell of.
+            Both.Mixes = args is ["run" or "ask" or "why", ..] && Front.From is not null;
             if (Environment.GetEnvironmentVariable(Both.MixesBy) is { Length: > 0 } mixes) Both.Mix(mixes);
             if (Environment.GetEnvironmentVariable(Both.MarksIn) is { Length: > 0 } marks) Both.Mark(marks);
             var directory = Environment.CurrentDirectory;
@@ -197,7 +198,7 @@ public static class Program {
 
     /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
     static string? Trial(string[] args) => args switch {
-        ["both" or "run" or "hashes" or "link", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
+        ["both" or "run" or "ask" or "why" or "hashes" or "link", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
         ["seed", var file] => file,
         ["seed", var code, _] => code,
         _ => null,

@@ -26,6 +26,9 @@ import Pir
 const nowhere: u32 = Pir.nowhere
 const tens: [u32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
 
+/// The marks below this one say something else to who gave them than where a step comes from.
+export const below_mark: u32 = 4
+
 /// Where a step stands.
 export struct Place { before: u32 = nowhere after: u32 = nowhere region: u32 = nowhere }
 
@@ -60,6 +63,8 @@ export struct Code {
   names: Lists.List(u8)
   twins: Lists.List(u32)         /// The region that a copy of each region is.
   stands: Lists.List(u32)        /// What [replace] put in the place of each value, or [Pir.nowhere].
+  /// What a new step has above [below_mark] in its [Pir.Step.mark], if its row says nothing.
+  origin: u32
   turn: u32
   copies: u32                    /// How many names were given by number.
   changed: bool
@@ -285,6 +290,7 @@ positional fn make(c: &Code, row: Pir.Step, operands: [u32], results: [u32], at:
   var one = row
   one.operands = c.list(operands)
   one.results = c.list(results)
+  if one.mark < below_mark { one.mark = one.mark | c.origin }
   let number = c.room.put(&c.steps, one)
   c.room.push(&c.places, Place())
   c.defined(number)
@@ -709,6 +715,7 @@ export positional fn forget(c: &Code, to: &Written, rooms: bool) {
   empty(&to.values, rooms)
   empty(&to.regions, rooms)
   empty(&to.operands, rooms)
+  c.origin = 0
   c.turn = 0
   c.copies = 0
   c.changed = false

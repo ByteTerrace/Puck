@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 public static unsafe partial class Front {
     /// <summary><c>Front.Checked</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words; }
+    struct Answer { public Tree.View Text, Interface, Why; public uint At; public Tree.View Stops, Asks, Layout, Mistakes, Edits, Words, Marks; }
     /// <summary><c>Checking.Shown</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Shown { public Tree.View Module, Interface; }
@@ -17,9 +17,10 @@ public static unsafe partial class Front {
     /// What the checker written in Puck (<c>src/compiler/checker.puck</c>) says of <paramref name="tree"/>, which has no mistakes: the module as the text of PIR before any
     /// pass with the bytes of its interface. What stopped it first and the byte where that was, and a line for each item that stopped it: then the text has the other functions. <paramref name="shown"/> has the interface of every module that it imports, and
     /// of those that declare a type in these, and <paramref name="lend"/> gives the text of a module with the functions of others that the constants take, and with all that these call.
+    /// `Marks` has for each step, in the order of the text, where in the source the statement begins that it was written for.
     /// With <paramref name="tests"/> the text has a function for each `example`, `property` and `workload` too.
     /// </summary>
-    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null) {
+    internal static (string Pir, byte[] Interface, string? Why, int At, string Stops, byte[] Layout, int[] Marks) Checked(Tree tree, IReadOnlyCollection<ModuleInterface> shown, Func<string[], string>? lend = null, byte[]? lent = null, bool tests = false, Diagnostics? said = null) {
         if (Entered("check") == 0) throw Older("checker.puck");
         var pins = new List<GCHandle>();
         Tree.View Pinned(byte[] bytes) {
@@ -46,7 +47,7 @@ public static unsafe partial class Front {
         pins.ForEach(p => p.Free());
         if (all == 0) throw new OutOfMemoryException("the system gives no memory to check a module");
         var why = Encoding.UTF8.GetString(to.Why.Of<byte>());
-        var answer = (Encoding.UTF8.GetString(to.Text.Of<byte>()), to.Interface.Of<byte>().ToArray(), why.Length > 0 ? why : null, (int)to.At, Encoding.UTF8.GetString(to.Stops.Of<byte>()), to.Layout.Of<byte>().ToArray());
+        var answer = (Encoding.UTF8.GetString(to.Text.Of<byte>()), to.Interface.Of<byte>().ToArray(), why.Length > 0 ? why : null, (int)to.At, Encoding.UTF8.GetString(to.Stops.Of<byte>()), to.Layout.Of<byte>().ToArray(), to.Marks.Of<int>().ToArray().Select(tree.At).ToArray());
         var asks = Encoding.UTF8.GetString(to.Asks.Of<byte>());
         var again = asks.Length > 0 && lent is null;
         try {

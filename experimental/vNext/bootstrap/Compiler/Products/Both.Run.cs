@@ -29,11 +29,11 @@ static partial class Both {
         // Of a file with several modules it looks at the first.
         if (tree.Root.All(SyntaxKind.Module).First().Id != symbol.Syntax.Id) return made;
         var all = others.Where(o => o.Name != symbol.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, reason, _, stops, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
+        var (text, _, reason, _, stops, _, marks) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
-        var (puck, wrong) = Valid(text, isWhole, name => made.Functions.FirstOrDefault(f => f.Name == name), name => made.Tables.Any(t => t.Name == name));
+        var (puck, wrong) = Valid(text, marks, isWhole, name => made.Functions.FirstOrDefault(f => f.Name == name), name => made.Tables.Any(t => t.Name == name));
         foreach (var (f, fault) in wrong) bad?.Invoke(f, fault);
         var ours = puck.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var functions = made.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);

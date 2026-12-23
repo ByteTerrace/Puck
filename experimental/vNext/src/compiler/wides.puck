@@ -488,7 +488,7 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     widen_gives(&c, at)
     return
   }
-  c.draft.before = at
+  c.draft.put_before(at)
   let made = code.result(at)
   let one = code.read_at(at, 0)
   let two = code.read_at(at, 1)

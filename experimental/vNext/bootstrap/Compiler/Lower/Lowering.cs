@@ -303,8 +303,8 @@ public sealed partial class Lowering {
         /// <summary>Tick and instance draw words read by random draws, loaded from <c>TickEnv</c> at entry, or <see langword="null"/> when nothing draws.</summary>
         public (Value Tick, Value D0, Value D1, Value D2)? Drawing { get; set; }
 
-        public Body(Lowering owner, FunctionSymbol function) {
-            (this.owner, this.function, at) = (owner, function, function.Syntax.Span.Start);
+        public Body(Lowering owner, FunctionSymbol function, int? at = null) {
+            (this.owner, this.function, this.at) = (owner, function, at ?? function.Syntax.Span.Start);
             result = new Variable("result", function.Result, VariableKind.Local, default);
             flagged = NeedsFlag(function.Body, false);
             regions.Push(([], []));
