@@ -618,7 +618,7 @@ export positional fn converted(
   if mode == .saturate { return Operators.convert(&c, .narrow, a, kind, range.saturate(full)) }
   var fits = a
   fits.kind = kind
-  fits.type = c.plain(kind)
+  fits.type = Operators.as_many(&c, a, kind)
   return c.unproved(.converted_number_that_fits, fits, node)
 }
 
@@ -630,12 +630,15 @@ export positional fn limited(
   high: Checking.Found,
   node: u32,
 ) -> Checking.Found {
-  if not value.kind.is_integer() { c.stop(.formulas, node) }
   if not c.goes_on() { return value }
   let x = c.range(value)
   let from = c.range(low)
   let to = c.range(high)
   let known = low.gives == .number and high.gives == .number
+  let is_inside = known and not x.goes_on(value.kind) and x.within(Bounds.between(from.high, to.low))
+  // An operator of fixed-point numbers is exact, and so are its ends.
+  if not value.kind.is_integer() and not is_inside { c.stop(.formulas, node) }
+  if not c.goes_on() { return value }
   let is_past = from.goes_on(value.kind) and low.gives != .number
   if not from.is_empty() and not to.is_empty() and (from.high > to.low or is_past) {
     if known
@@ -645,8 +648,18 @@ export positional fn limited(
       return c.unproved(.limits_in_their_order, value, node)
     }
   }
-  if known and not x.goes_on(value.kind) and x.within(Bounds.between(from.high, to.low)) { return value }
-  let range = Bounds.result(.least, Bounds.result(.greatest, x, from), to)
+  return if is_inside then value else between_ends(&c, value, low, high)
+}
+
+/// The step that holds [value] between [low] and [high], of which the first is not more than the second.
+export positional fn between_ends(
+  c: &Checking.Checking,
+  value: Checking.Found,
+  low: Checking.Found,
+  high: Checking.Found,
+) -> Checking.Found {
+  let known = Operators.is_known(&c, low) and Operators.is_known(&c, high)
+  let range = Bounds.result(.least, Bounds.result(.greatest, c.range(value), c.range(low)), c.range(high))
   let a = Operators.held(&c, value)
   let b = Operators.held(&c, low)
   let d = Operators.held(&c, high)
@@ -674,8 +687,14 @@ export positional fn extreme(
     c.stop(.operands_of_one_type, node)
     return a
   }
-  if idles(&c, op, a, b) { return a }
-  if idles(&c, op, b, a) { return b }
+  if idles(&c, op, a, b) {
+    Operators.forget(&c, b)
+    return a
+  }
+  if idles(&c, op, b, a) {
+    Operators.forget(&c, a)
+    return b
+  }
   return Operators.work(
     &c,
     Operators.Made(op = op, range = Bounds.result(op, c.range(a), c.range(b)), ease = .always, early = true),
@@ -686,9 +705,13 @@ export positional fn extreme(
 
 positional fn idles(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, limit: Checking.Found) -> bool {
   let range = c.range(a)
-  return limit.gives == .number
-      and (if op == .least then range.high <= limit.range.low and not range.goes_on(a.kind)
-          else range.low >= limit.range.high)
+  let ends = c.range(limit)
+  // A number beside the lanes of a limit would have to become a vector.
+  let is_whole = limit.gives == .number
+      or (a.gives == .value and limit.gives == .value and c.draft.code.type(a.value) == c.draft.code.type(limit.value))
+  return is_whole
+      and Operators.is_known(&c, limit)
+      and (if op == .least then range.high <= ends.low and not range.goes_on(a.kind) else range.low >= ends.high)
 }
 
 /// [a] without its sign.

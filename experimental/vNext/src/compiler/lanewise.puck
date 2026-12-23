@@ -1,0 +1,256 @@
+/// What operators and names of the language make of vectors. Each lane is worked out like a number, in one step for all
+/// of them, so what a vector opens to goes through the same functions as a number. A number beside a vector stands for
+/// every lane.
+module Lanewise
+import Bounds
+import Checking
+import Fixed
+import Kinds
+import Lanes
+import Learned
+import Natives
+import Numbers
+import Pir
+import Reasons
+
+// What stands for a value that the checker cannot make yet, or that is none.
+positional fn never(c: &Checking.Checking, why: Reasons.Reason, node: u32) -> Checking.Found {
+  c.stop(why, node)
+  return Checking.Found()
+}
+
+/// The operator [op] of two values of which one is a vector, or the lesser or the greater of each two lanes.
+export positional fn operated(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  one: Checking.Found,
+  two: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  Lanes.agree(&c, op, one, two, node)
+  let a = Lanes.opened(&c, one)
+  let b = Lanes.opened(&c, two)
+  if not c.goes_on() { return Checking.Found() }
+  // What fails in one lane fails for all, which no `else` asks yet.
+  let fails = c.fails
+  c.fails = false
+  var own = want
+  own.exact = false
+  let carries = op == .add or op == .subtract or op == .multiply
+  if c.spreads and carries and own.mode == .proved and not a.kind.is_fixed() and not b.kind.is_fixed() {
+    own.mode = .wrap
+  }
+  let is_extreme = op == .least or op == .greatest
+  let found = if is_extreme then Natives.extreme(&c, op, a, b, own, node) else Natives.operated(&c, op, a, b, own, node)
+  c.fails = fails
+  return Lanes.closed(&c, found)
+}
+
+/// The vector [of] with the sign of each lane changed. [from] is the step in front of it.
+export positional fn opposite(
+  c: &Checking.Checking,
+  of: Checking.Found,
+  from: u32,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let one = Lanes.opened(&c, of)
+  if one.kind.is_float() { return never(&c, .floats, node) }
+  if one.kind.is_fixed() { return Lanes.closed(&c, Fixed.signed(&c, .negate, one, node)) }
+  return operated(&c, .subtract, c.number(one.kind, 0, from), of, want, node)
+}
+
+/// How far each lane of [of] is from zero.
+export positional fn absolute(c: &Checking.Checking, of: Checking.Found, node: u32) -> Checking.Found {
+  let one = Lanes.opened(&c, of)
+  if one.kind.is_float() { return never(&c, .floats, node) }
+  if c.spreads and one.kind.is_signed() { return of }
+  return Lanes.closed(&c, Natives.absolute(&c, one, Checking.Want(), node))
+}
+
+/// Each lane of [of] between [low] and [high], or their lanes.
+export positional fn clamped(
+  c: &Checking.Checking,
+  of: Checking.Found,
+  low: Checking.Found,
+  high: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return of }
+  if not Lanes.is_one(&c, of) { return never(&c, .clamp_of_other_types, node) }
+  let one = Lanes.opened(&c, of)
+  if one.kind.is_float() { return never(&c, .floats, node) }
+  let from = Numbers.settled(&c, low, one.kind, node)
+  let to = Numbers.settled(&c, high, one.kind, node)
+  Lanes.agree(&c, .least, of, from, node)
+  Lanes.agree(&c, .least, of, to, node)
+  if not c.goes_on() { return of }
+  let idles = from.gives == .number
+      and to.gives == .number
+      and c.range(one).within(Bounds.between(from.range.low, to.range.high))
+  if idles and from.range.low <= to.range.high { return of }
+  // The step for whole numbers takes both ends lane by lane.
+  let count = if one.kind.is_integer() then Lanes.count(&c, of.type) else 1
+  let a = Lanes.opened(&c, Lanes.filled(&c, from, count))
+  let b = Lanes.opened(&c, Lanes.filled(&c, to, count))
+  if not c.goes_on() { return of }
+  return Lanes.closed(&c, Numbers.limited(&c, one, a, b, node))
+}
+
+/// The steps of each lane of [of], or the lanes of [kind] that have as many steps.
+export positional fn raw(c: &Checking.Checking, of: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  return Lanes.closed(&c, Natives.raw(&c, Lanes.opened(&c, of), kind, node))
+}
+
+/// Each lane of [of] as a whole number, rounded as [op] says.
+export positional fn whole(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  of: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let one = Lanes.opened(&c, of)
+  if not one.kind.is_fixed() { return never(&c, .floats, node) }
+  // The place says of which type each lane is, as it does for a number.
+  let row = c.row(want.type).is
+  let kind = if Lanes.count(&c, want.type) > 1 then row.kind else want.kind
+  return Lanes.closed(&c, Natives.whole(&c, op, one, Checking.Want(kind = kind), node))
+}
+
+/// What `kind(...)` makes of each lane of [of], with [mode] for what does not fit.
+export positional fn converted(
+  c: &Checking.Checking,
+  of: Checking.Found,
+  kind: Kinds.Kind,
+  mode: Pir.Mode,
+  node: u32,
+) -> Checking.Found {
+  let one = Lanes.opened(&c, of)
+  if one.kind.is_float() or kind.is_float() { return never(&c, .floats, node) }
+  if not c.goes_on() { return of }
+  let fails = c.fails
+  c.fails = false
+  var found = Checking.Found()
+  if Lanes.is_known(&c, of) and one.kind != kind {
+    let first = c.given.count
+    for nth in 0..Lanes.count(&c, of.type) {
+      c.kept.push(&c.given, Numbers.converted(&c, Lanes.lane(&c, of, nth), kind, mode, node))
+    }
+    if c.goes_on() { found = Lanes.gathered(&c, kind, first) }
+    c.given.count = min(c.given.count, first)
+    Lanes.forget(&c, of)
+  } else {
+    found = Lanes.closed(&c, Numbers.converted(&c, one, kind, mode, node))
+  }
+  c.fails = fails
+  return found
+}
+
+/// The nearest to the number [of], or to each of its lanes, of the numbers that a place of the type [to] takes.
+export positional fn nearest(c: &Checking.Checking, of: Checking.Found, to: u32, node: u32) -> Checking.Found {
+  let kind = c.row(to).is.kind
+  let limits = c.limits(to)
+  let one = Lanes.opened(&c, if kind.is_fixed() then Numbers.settled(&c, of, kind, node) else of)
+  let is_whole = one.gives == .whole or one.kind.is_integer()
+  let is_one_sort = if kind.is_fixed() then one.kind == kind else is_whole and kind.is_integer()
+  if not is_one_sort or one.kind == .u256 or kind == .u256 { return never(&c, .clamp_to_its_place, node) }
+  if not c.goes_on() { return of }
+  if one.gives == .whole or one.gives == .number { return closest(&c, one, kind, limits) }
+  let count = max(Lanes.count(&c, of.type), 1)
+  if Lanes.is_known(&c, of) {
+    let first = c.given.count
+    for nth in 0..count { c.kept.push(&c.given, closest(&c, Lanes.lane(&c, of, nth), kind, limits)) }
+    let found = Lanes.gathered(&c, kind, first)
+    c.given.count = min(c.given.count, first)
+    Lanes.forget(&c, of)
+    return found
+  }
+  let own = if one.kind == kind then of
+      else if count > 1 then converted(&c, of, kind, .saturate, node)
+      else Numbers.converted(&c, one, kind, .saturate, node)
+  if not c.goes_on() { return own }
+  // What an operator gave is rounded in front of the ends of the place.
+  let held = rounded(Lanes.opened(&c, own))
+  if c.range(held).within(limits) { return Lanes.closed(&c, held) }
+  let low = Lanes.opened(&c, Lanes.filled(&c, c.number(kind, limits.low, c.draft.here()), count))
+  let high = Lanes.opened(&c, Lanes.filled(&c, c.number(kind, limits.high, c.draft.here()), count))
+  return Lanes.closed(&c, Numbers.between_ends(&c, held, low, high))
+}
+
+// The nearest to the number [of] of those of [kind] within [limits].
+positional fn closest(
+  c: &Checking.Checking,
+  of: Checking.Found,
+  kind: Kinds.Kind,
+  limits: Bounds.Range,
+) -> Checking.Found {
+  return c.number(kind, min(max(of.range.low, limits.low), limits.high), of.after)
+}
+
+/// Has the condition [found] tell of whole vectors: it says whether [a] and [b] are in [every] lane as [op] says, or in
+/// one. Each of the two is a vector, a number without a type that stands for all lanes, or nothing.
+export positional fn tell(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  found: Checking.Found,
+  a: Checking.Found,
+  b: Checking.Found,
+  every: bool,
+) {
+  if not c.goes_on() or found.gives != .value { return }
+  // That it holds in no lane says of each that the opposite does.
+  let holds = if every then op else Learned.opposite(op)
+  if holds == .unequal { return }
+  let turns = holds == .greater or holds == .at_least
+  let more: i256 = if holds == .less or holds == .greater then 1 else 0
+  let low = if turns then b else a
+  let high = if turns then a else b
+  let one = at_most(&c, low, more, high)
+  if one == Pir.nowhere { return }
+  var told = one
+  if holds == .equal {
+    let two = at_most(&c, high, 0, low)
+    told = condition(&c)
+    c.learned.ask(&c.draft, told, .bits_and, one, two)
+  }
+  if not every {
+    let opposite = condition(&c)
+    c.learned.ask(&c.draft, opposite, .complement, told, Pir.nowhere)
+    told = opposite
+  }
+  c.learned.add_to(&c.draft, found.value, told)
+}
+
+// The condition that each lane of [low] and [more] is at most that of [high], or [Pir.nowhere] if nobody can use it.
+positional fn at_most(c: &Checking.Checking, low: Checking.Found, more: i256, high: Checking.Found) -> u32 {
+  let is_low = Lanes.is_one(&c, low)
+  let is_high = Lanes.is_one(&c, high)
+  if not (is_low or low.gives == .whole) or not (is_high or high.gives == .whole) { return Pir.nowhere }
+  let kind = Lanes.opened(&c, if is_low then low else high).kind
+  if kind.is_float() or not (is_low or is_high) { return Pir.nowhere }
+  let x = Numbers.settled(&c, Lanes.opened(&c, low), kind, 0)
+  let y = Numbers.settled(&c, Lanes.opened(&c, high), kind, 0)
+  let own = condition(&c)
+  if is_low and is_high {
+    c.learned.promise(&c.draft, own, x.value, more, y.value)
+  } else if is_low {
+    c.learned.promise(&c.draft, own, x.value, sat(more - y.range.low), Pir.nowhere)
+  } else {
+    c.learned.promise(&c.draft, own, Pir.nowhere, sat(more + x.range.low), y.value)
+  }
+  return own
+}
+
+// A condition that no step gives.
+positional fn condition(c: &Checking.Checking) -> u32 {
+  return c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
+}
+
+// [found] as a number that is stored.
+positional fn rounded(found: Checking.Found) -> Checking.Found {
+  var own = found
+  own.is_formula = false
+  return own
+}

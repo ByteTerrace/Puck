@@ -86,7 +86,8 @@ positional fn numbers(c: &Checking.Checking, one: Checking.Found) -> Pir.Span {
 
 /// Lane [nth] of [found], or [found] itself if it is a single number, which stands for every lane.
 export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
-  let one = opened(&c, found)
+  var one = opened(&c, found)
+  if one.gives == .number { one.after = c.draft.here() }
   if one.gives != .value or c.draft.code.type(one.value).lanes <= 1 { return one }
   let known = numbers(&c, one)
   if nth < known.count {
@@ -101,18 +102,19 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
   return own
 }
 
-/// The vector [found] with [by] in lane [nth], which goes by [label].
+/// The vector [found] with [by] in lane [nth], which goes by [label]. All that is known of the whole then is that it
+/// lies in [range].
 export positional fn with(
   c: &Checking.Checking,
   found: Checking.Found,
   nth: u32,
   by: Checking.Found,
+  range: Bounds.Range,
   label: u32,
 ) -> Checking.Found {
   let one = opened(&c, found)
   let two = Operators.held(&c, by)
   let step = Pir.Step(op = .insert, number = nth)
-  let range = c.range(one).join(c.range(two))
   let value = c.draft.put(step, [one.value, two.value], c.draft.code.type(one.value), range, label)
   var own = c.value(value, one.type, c.draft.code.maker(value))
   own.ease = .asked
@@ -147,6 +149,7 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
   }
   let type = Pir.vector(kind = kind, lanes = clamp(lanes))
   if is_known {
+    for k in first..max(first, c.given.count) { forget(&c, c.given.get(k) else Checking.Found()) }
     let after = c.draft.vector_after(c.draft.here(), type, bits[0..lanes], c.labels.c)
     var own = c.value(c.draft.code.result(after), 0, after)
     own.fresh = true
@@ -178,6 +181,35 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
   return closed(&c, own)
 }
 
+/// Whether [found] is a vector of numbers that only a constant gives.
+export positional fn is_known(c: &Checking.Checking, found: Checking.Found) -> bool {
+  return is_one(&c, found) and numbers(&c, opened(&c, found)).count > 0
+}
+
+/// Has the vector of numbers [found] stand nowhere, since what is made of it is known without it.
+export positional fn forget(c: &Checking.Checking, found: Checking.Found) {
+  if is_one(&c, found) { Operators.forget(&c, opened(&c, found)) }
+}
+
+/// A vector of [count] lanes that are all [one], or [one] itself if it is a vector or a single lane is asked for.
+export positional fn filled(c: &Checking.Checking, one: Checking.Found, count: u32) -> Checking.Found {
+  if is_one(&c, one) or count <= 1 or not c.goes_on() { return one }
+  if one.gives == .number {
+    let type = Pir.vector(kind = one.kind, lanes = clamp(count))
+    let bits = stack([u128; 4])
+    for nth in 0..most { bits[nth] = Bounds.bits(one.kind, one.range.low) }
+    let after = c.draft.vector_after(one.after, type, bits[0..min(count, most)], c.labels.c)
+    var own = c.value(c.draft.code.result(after), 0, after)
+    own.fresh = true
+    return closed(&c, own)
+  }
+  let first = c.given.count
+  for _ in 0..count { c.kept.push(&c.given, one) }
+  let made = gathered(&c, one.kind, first)
+  c.given.count = min(c.given.count, first)
+  return made
+}
+
 /// The vector [found] in a place of the type [to], with each lane within its limits.
 export positional fn placed(c: &Checking.Checking, found: Checking.Found, to: u32, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
@@ -196,11 +228,12 @@ export positional fn placed(c: &Checking.Checking, found: Checking.Found, to: u3
     return found
   }
   for nth in 0..count(&c, to) {
-    let own = lane(&c, found, nth)
     if range.low < limits.low {
+      let own = lane(&c, found, nth)
       Elses.compare(&c, .at_least, own, c.number(one.kind, limits.low, c.draft.here()))
     }
     if range.high > limits.high {
+      let own = lane(&c, found, nth)
       Elses.compare(&c, .at_most, own, c.number(one.kind, limits.high, c.draft.here()))
     }
   }
@@ -225,26 +258,26 @@ export positional fn agree(c: &Checking.Checking, op: Pir.Op, a: Checking.Found,
   }
 }
 
-/// Whether [op] holds for [every] lane of [a] and [b], or for one of them.
-export positional fn compared(
+/// Whether the condition [others] holds, if it is one, and [a] and [b] have the same lanes: two members of structs,
+/// which are compared from the last lane on.
+export positional fn equal(
   c: &Checking.Checking,
-  op: Pir.Op,
+  others: Checking.Found,
   a: Checking.Found,
   b: Checking.Found,
-  every: bool,
   node: u32,
 ) -> Checking.Found {
-  agree(&c, op, a, b, node)
+  agree(&c, .equal, a, b, node)
   if not c.goes_on() { return Checking.Found() }
-  let kind = if is_one(&c, a) then opened(&c, a).kind else opened(&c, b).kind
-  let x = if Numbers.is_bare(a) then Numbers.settled(&c, a, kind, node) else a
-  let y = if Numbers.is_bare(b) then Numbers.settled(&c, b, kind, node) else b
-  var all = Checking.Found()
-  for nth in 0..max(count(&c, x.type), count(&c, y.type)) {
-    let one = lane(&c, x, nth)
-    let same = Numbers.compared(&c, op, one, lane(&c, y, nth), node)
+  let lanes = count(&c, a.type)
+  var all = others
+  for nth in 0..lanes {
+    let one = lane(&c, a, lanes - 1 - nth)
+    let same = Numbers.compared(&c, .equal, one, lane(&c, b, lanes - 1 - nth), node)
     if not c.goes_on() { return Checking.Found() }
-    all = if nth == 0 then same else Numbers.joined(&c, if every then .bits_and else .bits_or, all, same)
+    all = if all.gives == .nothing then same else Numbers.joined(&c, .bits_and, all, same)
   }
+  forget(&c, a)
+  forget(&c, b)
   return all
 }
