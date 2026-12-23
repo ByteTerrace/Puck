@@ -185,23 +185,30 @@ export positional fn give(c: &Checking.Checking, raw: [u8]) {
     let one = &c.inputs.items[k] else { break }
     if not one.is_number { continue }
     if seen >= total {
-      c.stop(.input_that_was_given, one.node)
+      c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
       return
     }
     wrap(seen += 1)
-    let len_bytes = raw[pos..pos + 4] else { c.stop(.input_that_was_given, one.node) return }
+    let len_bytes = raw[pos..pos + 4] else { c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node) return }
     let lanes = load(u32, len_bytes)
     sat(pos += 4)
     let own = number(&c, one.type)
     let expected = c.held_as(own.kind, own.type).lanes
     let size = u64(lanes) * 16
-    let data = raw[pos..pos + size] else { c.stop(.input_that_was_given, one.node) return }
+    let data = raw[pos..pos + size] else { c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node) return }
     sat(pos += size)
     if lanes != expected {
-      c.stop(.input_that_was_given, one.node)
+      c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
       return
     }
-    if not check_given(&c, one.node, one.type, own, data, lanes) { return }
+    if not check_given(&c, if one.node == nowhere then 0 else one.node, one.type, own, data, lanes) {
+      if c.why == .fault {
+        let first = c.retell()
+        let _ = check_given(&c, if one.node == nowhere then 0 else one.node, one.type, own, data, lanes)
+        c.told_at(first)
+      }
+      return
+    }
     one.given = c.run(data)
     one.is_given = true
   }
