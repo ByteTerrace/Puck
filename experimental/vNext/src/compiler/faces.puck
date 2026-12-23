@@ -14,6 +14,7 @@ import Loans
 import Pens
 import Pir
 import Records
+import Tables
 import Texts
 import Tied
 import Types
@@ -242,22 +243,31 @@ positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) 
   }
   if one.table != 0 {
     let own = c.tables.get(wrap(one.table - 1)) else Checking.Table()
-    return Interfaces.Constant(name = name, type = type(&c, &f, one.type.type), lanes = rows(&c, own))
+    return Interfaces.Constant(name = name, type = type(&c, &f, one.type.type), lanes = rows(&c, own.values, own.pool))
   }
   let start = if one.start != 0 then one.start else Records.constant(&c, found)
-  return Interfaces.Constant(name = name, type = type(&c, &f, one.type.type), lanes = lanes(&c, start))
+  let own = type(&c, &f, one.type.type)
+  if c.row(one.type.type).traits & .holds_view == .none {
+    return Interfaces.Constant(name = name, type = own, lanes = lanes(&c, start))
+  }
+  // The number of a text says something in this process only, and the text goes along.
+  let bytes = c.text(start)
+  let values: &[u128] = c.kept.zeros(length(bytes) / 16)
+  for k in 0..length(values) { if let lane = bytes[16 * k..16 * k + 16] { values[k] = load(u128, lane) } }
+  let pool = Tables.pooled(&c, one.type.type, values)
+  return Interfaces.Constant(name = name, type = own, lanes = rows(&c, values, pool))
 }
 
-// The numbers of the elements of [table], and then the bytes of its texts, 16 in each number.
-positional fn rows(c: &Checking.Checking, table: Checking.Table) -> [Interfaces.Lane] {
-  let count = length(table.values)
-  let all: &[Interfaces.Lane] = c.kept.zeros(count + (length(table.pool) + 15) / 16)
+// The numbers [values], and then the bytes of the texts in [pool], 16 in each number.
+positional fn rows(c: &Checking.Checking, values: [u128], pool: [u8]) -> [Interfaces.Lane] {
+  let count = length(values)
+  let all: &[Interfaces.Lane] = c.kept.zeros(count + (length(pool) + 15) / 16)
   for nth in 0..count {
-    let one = table.values[nth]
+    let one = values[nth]
     if nth < length(all) { all[nth] = Interfaces.Lane(low = wrap(one), high = u64(one >> 64)) }
   }
-  for nth in 0..length(table.pool) {
-    let bits = u64(table.pool[nth]) << (nth % 8 * 8)
+  for nth in 0..length(pool) {
+    let bits = u64(pool[nth]) << (nth % 8 * 8)
     let to = &all[count + nth / 16] else { break }
     if nth % 16 < 8 { to.low = to.low | bits } else { to.high = to.high | bits }
   }
