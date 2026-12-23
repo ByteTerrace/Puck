@@ -290,7 +290,6 @@ export enum Reason: u16 {
   variant_that_no_other_arm_names = 210
   variant_without_its_enum = 211
   vectors = 213
-  vectors_in_an_enum = 214
   vectors_with_limits = 215
   versions_that_a_call_can_tell_apart = 308
   view_of_as_many_elements = 216
@@ -620,7 +619,6 @@ const rows: [Row] = [
   (.variant_that_no_other_arm_names, "not proved: a variant that no other arm names", true),
   (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
   (.vectors, "vectors", false),
-  (.vectors_in_an_enum, "vectors in an enum", false),
   (.vectors_with_limits, "vectors with limits", false),
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.view_of_as_many_elements, "not proved: a view of as many elements", true),
