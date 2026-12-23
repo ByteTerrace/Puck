@@ -471,7 +471,7 @@ return match shape {
 
 ### Queries
 
-`count`, `sum`, `any`, `all`, `min`, and `max` fold a loop (range, array, view, or population) with optional `where` and block:
+`count`, `sum`, `any`, `all`, `min`, `max` and `first` take a loop (range, array, view, or population) with optional `where` and block:
 
 ```puck
 let moored = count(for b in boats where b.moored)
@@ -479,10 +479,14 @@ let tonnage = sum(for b in boats where b.moored { b.cargo })
 let alert = any(for b in boats where b.distress)
 let open = all(for d in depths { d >= 4 })
 let deepest = max(for (id, b) in boats where not b.moored { b.draft }) else 0
+let boat = first(for b in boats where b.moored) else { return }
+let at = first(for i in 0..length(keys) where keys[i] == key) else { return }
+let name = first(for r in known where r.text == text { r.meant }) else ""
 ```
 
 - Without a block, the step value is the loop item (`sum(for i in 0..8)` is 28).
 - `count` yields `u32` up to max steps and takes no block (`T018`). `any` defaults `false`, `all` defaults `true` (and requires a block). `sum` requires the max-step total to fit its element type (`R001`). `min`/`max` yield `T?` (`none` if empty).
+- `first` stops at the first item that `where` picks and yields `T?` (`none` if there is none). The block runs once, for that item. `where` is required, since a condition in the block would be the result (`T018`). The result cannot itself be `none` (`T032`) or stay in memory, as members with arrays do: give their ID or index (`T011`). A counter keeps its bounds, so `keys[at]` above needs no check.
 - `where` facts hold inside the block. Queries are forbidden in constants and shaders (`E002`).
 
 ### Operators and loops

@@ -63,6 +63,7 @@ export enum Way: u8 {
   all = 4        /// Whether each is true.
   less = 5       /// The least of them.
   more = 6       /// The greatest of them.
+  first = 7      /// That of the first turn that is picked.
 }
 
 /// All that is to be known of what one of them does.
@@ -178,7 +179,8 @@ export const rows: [Row] = [
   Row(text = "count", is = BuiltIn(does = .query, way = .count)),
   Row(text = "sum", is = BuiltIn(does = .query, way = .sum)),
   Row(text = "any", is = BuiltIn(does = .query, way = .any)),
-  Row(text = "all", is = BuiltIn(does = .query, way = .all))
+  Row(text = "all", is = BuiltIn(does = .query, way = .all)),
+  Row(text = "first", is = BuiltIn(does = .query, way = .first))
 ]
 
 /// The row [at], or that of none.

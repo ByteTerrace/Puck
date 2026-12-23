@@ -679,6 +679,7 @@ const common_builtins: [[u8]] = [
   "count",
   "any",
   "all",
+  "first",
   "length",
   "isqrt",
   "round",

@@ -595,6 +595,35 @@ export positional fn count_block(c: &Checking.Checking, block: u32) -> Checking.
   )
 }
 
+/// A `first` that takes any turn: [node] is its block, if it has one, or else its loop.
+export positional fn first_without_where(c: &Checking.Checking, node: u32, has_block: bool) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T018,
+    if has_block then "`first` needs a `where`\nhelp: Put the condition after `where`. The block gives the result."
+        else "`first` needs a `where`\nhelp: Put the condition after `where`.",
+  )
+}
+
+export positional fn first_optional(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T032,
+    "This value may be `none`, which already says that `first` found nothing\nhelp: Give it another value with `else`, or leave out the block and open it behind the loop.",
+  )
+}
+
+export positional fn first_in_memory(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T011,
+    "`first` cannot give what stays in memory\nhelp: Give its name or its index in the block.",
+  )
+}
+
 export positional fn depth_buffer(c: &Checking.Checking, node: u32, pass_node: u32) {
   if not TellTypes.start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
