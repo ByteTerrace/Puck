@@ -451,7 +451,14 @@ export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) 
   let name = TellTypes.source(&c, c.first(node))
   if name == "atomic_compare_exchange" and c.kind(wrap(node - 1)) == .Call {
     let whole = Telling.span(&c.tree, node)
-    b.tell(.T018, whole.start, whole.end, "`{a}` needs the type, address, expected value and new value\nplaceholder: ", name, "")
+    b.tell(
+      .T018,
+      whole.start,
+      whole.end,
+      "`{a}` needs the type, address, expected value and new value\nplaceholder: ",
+      name,
+      "",
+    )
   } else if need == 0 {
     b.tell(.T018, at.start, at.end, "`{a}` takes no arguments\nplaceholder: ()", name, "")
   } else {
@@ -634,7 +641,14 @@ export positional fn named_record(c: &Checking.Checking, node: u32, type: u32) -
   if not TellTypes.start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.T001, at.start, at.end, "`{a}` needs named members\nhelp: Use the struct name and name each member.", TellTypes.name(&c, type), "")
+  b.tell(
+    .T001,
+    at.start,
+    at.end,
+    "`{a}` needs named members\nhelp: Use the struct name and name each member.",
+    TellTypes.name(&c, type),
+    "",
+  )
   b.more(at.start, at.start, "\nplaceholder: {a}")
   let fields = c.members(type)
   for k in 0..min(c.count(node), length(fields)) {

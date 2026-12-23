@@ -146,3 +146,17 @@ example {
   says("module M\nfn f(a: bool, b: bool) -> bool { return a && b }\n", "Use `and` instead of `&&`", " and ")
   says("module M\nconst a = \"\\q\"\n", "Unknown escape sequence `\\q`", "\\")
 }
+
+example {
+  let work = stack(Arenas.Arena)
+  let file = stack(File)
+  work.over(stack([u8; 2 * Words.tried]))
+  file.arena.over(stack([u8; Words.tried]))
+  let source = "module M\nconst n=1\n"
+  file.fill(source = source, asked = .text, from = &work.source)
+  file.tree.tokens.source == source and length(file.mistakes) == 0
+  file.text == "module M\nconst n = 1\n"
+  file.arena.over(stack([u8; 1]))
+  work.reset(0)
+  not file.fill(source = source, asked = .tree, from = &work.source)
+}

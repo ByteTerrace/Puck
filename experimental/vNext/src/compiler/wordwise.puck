@@ -96,7 +96,9 @@ export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checki
   if (a.kind != .u64 and a.kind != .i64) or b.kind != a.kind {
     if a.kind.is_integer() and a.kind.bytes() < 8 {
       TellTypes.stop(&c, node, .T001, "`mul_wide` needs two 64-bit or two 128-bit integers\nplaceholder: 0")
-    } else { c.stop(.mul_wide_of_other_values, node) }
+    } else {
+      c.stop(.mul_wide_of_other_values, node)
+    }
     return a
   }
   let range = Bounds.result(.multiply, c.range(a), c.range(b))

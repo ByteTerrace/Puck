@@ -73,6 +73,20 @@ static partial class States {
     }
 
     /// <summary>
+    /// Which of <paramref name="scripts"/>, each with the case or the folder of its worlds, could do nothing without any of these ending in another state. They are
+    /// played with the code of the checker on trial that this process works with.
+    /// </summary>
+    public static string[] Unnoticed(string home, IReadOnlyList<(string Script, string Path)> scripts) {
+        if (scripts.Count == 0) return [];
+        var folder = Directory.CreateTempSubdirectory("puck").FullName;
+        string[] Ends(string path, string name, string? idles) => Play(home, path, Path.Combine(folder, name), ticks: TicksOfCases, idles: idles) is { Code: 0 } p ? p.States : [];
+        var right = scripts.Select(s => s.Path).Distinct().Select((path, nth) => (path, nth)).AsParallel().WithDegreeOfParallelism(Together).ToDictionary(p => p.path, p => Ends(p.path, $"{p.nth}", null), StringComparer.Ordinal);
+        string[] unnoticed = [.. scripts.Select((s, nth) => (s, nth)).AsParallel().AsOrdered().WithDegreeOfParallelism(Together).Where(x => Ends(x.s.Path, $"{x.nth}i", x.s.Script).SequenceEqual(right[x.s.Path])).Select(x => x.s.Script)];
+        Directory.Delete(folder, true);
+        return unnoticed;
+    }
+
+    /// <summary>
     /// `puckc hashes`: makes the seed and plays every world once for each of two numbers that the tables of the front end hash from, with nothing kept from before, and
     /// returns whether both come to the same bytes and states. A hash may decide how long something takes and nothing else.
     /// </summary>
@@ -103,7 +117,7 @@ static partial class States {
         return alike && apart.Length == 0 && all[0].States.Length == all[1].States.Length;
     }
 
-    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null, ulong ticks = Ticks, bool onTrial = true, string? against = null) {
+    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null, ulong ticks = Ticks, bool onTrial = true, string? against = null, string? idles = null) {
         var world = Path.GetFileName(folder);
         var start = MachineTrials.Itself(typeof(States).Assembly.Location, ["run", folder, "--ticks", $"{ticks}", "--fresh", "--seed", "7", "--out", to ?? Path.Combine(home, "out", "states")]);
         if (hashed is { } seed) start.Environment[Front.HashedBy] = $"{seed}";
@@ -112,6 +126,7 @@ static partial class States {
             start.Environment.Remove(Program.OnTrial);
             if (against is not null) start.Environment[Both.SavedWorlds] = against;
         }
+        if (idles is not null) start.Environment[Both.IdlesBy] = idles;
         // The process that stands by serves one command at a time.
         start.Environment["PUCK_ALONE"] = "1";
         start.WorkingDirectory = home;

@@ -40,6 +40,19 @@ export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time:
   return true
 }
 
+example {
+  let ring = stack(Ring)
+  ring.open()
+  ring.written = 1024
+  // The next entry would overwrite the oldest one until the reader frees the first slot.
+  not ring.put(kind = .axis, code = 1, device = 9, value = -37, time = 21)
+  ring.written == 1024 and ring.events[0].kind == .none
+  ring.read = 1
+  ring.put(kind = .axis, code = 1, device = 9, value = -37, time = 21)
+  ring.written == 1025 and ring.read == 1
+  ring.events[0] == Event(kind = .axis, code = 1, device = 9, value = -37, time = 21)
+}
+
 /// Drains queued events from [ring] into [state] (at most 1,024 per call) and returns `true` if a window close event
 /// was seen.
 export fn take(ring: &Ring, state: &Connected) -> bool {

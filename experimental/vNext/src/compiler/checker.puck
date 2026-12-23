@@ -52,6 +52,7 @@ module Checker
 import Afresh
 import Asks
 import Bounds
+import Carriers
 import Checking
 import TellRecursion
 import Claims
@@ -232,6 +233,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     for k in 0..c.constants.count { if Structs.waits_for(&c, k) { settled(&c, k, &work, lent, &to) } }
     let _ = Structs.all(&c, true)
   }
+  Carriers.look(&c)
   for k in 0..c.constants.count { settled(&c, k, &work, lent, &to) }
   Workings.finish(&c, &work)
   for k in 0..functions { head(&c, k) }
@@ -508,7 +510,10 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   }
   if kind == .Entry {
     if not c.is_raw or c.child(c.child(0, .Module), .Entry) != node { c.stop(.worlds, node) return }
-    let _ = c.kept.put(&c.functions, Checking.Function(name = c.name("entry"), node = node, effect = .node, outside = ""))
+    let _ = c.kept.put(
+      &c.functions,
+      Checking.Function(name = c.name("entry"), node = node, effect = .node, outside = ""),
+    )
     return
   }
   if kind == .Tick or kind == .Begin {
@@ -864,6 +869,7 @@ positional fn play(c: &Checking.Checking, node: u32) {
   let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
   c.kept.push(&c.params, Checking.Param(name = c.name("self"), type = own))
   c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
+  if c.kind(node) == .Script { Carriers.takes(&c, node) }
 }
 
 // Writes the code of the function [at] and puts it into the module.
@@ -924,7 +930,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
     let next = sat(next_at + Records.leaves(&c, param.type.type).count)
     let values = Checking.args_of(&c, next_at, next)
-    if is_played(&c, own) {
+    if nth < 2 and is_played(&c, own) {
       if nth == 0 and c.state != 0 {
         c.played = Locals.declare(&c, param.name, param.type, values, false)
         let lies = c.locals.get(Locals.values_of(&c, c.played).at) else Checking.Local()
@@ -933,7 +939,9 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       }
       if nth == 1 {
         c.world = values[0] else nowhere
-        Draws.begin(&c, own.node, c.world)
+        // The script of a struct takes as its last which of all that is.
+        let last = c.args.get(3) else nowhere
+        Draws.begin(&c, own.node, c.world, if own.params.count == 4 then last else nowhere)
         Feeds.find(&c, c.world)
       }
       next_at = next

@@ -294,10 +294,15 @@ export struct Script {
   type: u32 = 0            /// What the field is, once the state is known.
   takes: Pir.Span = Pir.Span()  /// What a start gives it, in [Checking.params],
   gives: Said = Said()          /// and what it returns.
+  claims: Pir.Span = Pir.Span()  /// What its `where` says of [takes], in [Checking.claims].
   is_exported: bool = false     /// Whether other worlds ask for it, and nobody else starts it.
   asker: u32 = 0                /// 1 more than the one of [takes] that says who asks, or 0 if none does.
   scope: Pir.Span = Pir.Span()  /// The names that it declares, in [Checking.scopes].
   waits: Pir.Span = Pir.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
+  /// The name of the struct of which each has this script, or 0 for one that the module has once.
+  of: u32 = 0
+  led: u32 = nowhere            /// Then the parameter that is the struct,
+  many: u32 = 1                 /// and how many of them the state holds.
 }
 
 /// What a name in a script stands for: a variable that says its type or one that does not, what a start gives, the
@@ -1155,12 +1160,14 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
   return c.meaning(c.name(c.tree.tokens.source[start..max(start, end)] else ""))
 }
 
-/// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`.
+/// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`. The
+/// script of a struct has its name in the whole module.
 export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
   let is_called = means == .function or means == .several or means == .foreign
+  if any(for one in c.scripts.used() { one.name == name and one.of != 0 }) { return false }
   // Only `tick` and `begin` read a field of the state by its name.
   return is_called
       or ((means == .field or means == .input) and not c.plays)

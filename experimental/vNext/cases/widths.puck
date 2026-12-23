@@ -46,6 +46,8 @@ fn stored() -> fixed64 { let v: fixed64 = 0.0000152587890625 return v }
 fn wrapped(y: i32) -> i8 { return wrap(i8(y) * 3) }
 fn deep(y: i32) -> i8 { return wrap(i8(y * 3)) }
 fn turned(x: i8) -> i8 { return wrap(abs(x)) }
+// `abs` gives 2147483648 of the least number, and the `wrap` that number again.
+fn is_beyond(x: i32, y: i32) -> bool { return wrap(abs(x)) > y }
 fn held(x: i8) -> i8 { return sat(abs(x)) }
 fn narrowed(y: i32) -> i8 { return sat(i8(y)) }
 fn rounded(q: fixed64) -> i8 { return sat(round(q)) }
@@ -57,6 +59,7 @@ example {
   raw(tiny) == 1 and raw(stored()) == 1 and raw(small(v = 0.0000152587890625)) == 1
   wrapped(y = 300) == -124 and deep(y = 100) == 44
   turned(x = -128) == -128 and held(x = -128) == 127
+  is_beyond(x = -7, y = 6) and not is_beyond(x = least(i32), y = 0)
   narrowed(y = 300) == 127 and rounded(q = 1000.5) == 127 and negated(x = -128) == -128
   all(lanes_raw(v = (1.5, -2)) == (98304, -131072))
   all(back(v = (65536, -32768)) == (1, -0.5))

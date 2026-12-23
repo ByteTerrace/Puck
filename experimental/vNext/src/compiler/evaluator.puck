@@ -394,6 +394,10 @@ example {
   let out = stack([u128; 2])
   way.direction(2, &out)
   number(.unit64, out[0]) == 2767011611056432742 and number(.unit64, out[1]) == -3689348814741910323
+  steps[0] = 0
+  way.direction(2, &out)
+  out[0] == 0 and number(.unit64, out[1]) == -(1i256 << 62)
+  not way.direction(2, out[0..1])
 }
 
 // Rounded to the nearest and to the even one of two, held to the ends of a type, and no answer to a false claim.

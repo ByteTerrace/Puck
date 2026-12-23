@@ -382,7 +382,7 @@ export positional fn prepare(c: &Checking.Checking, pass: u32) {
       include(&c, &all, field(&c, place))
       if c.kind(place) == .Select
           and Records.selected(&c, place) == "ticks_left"
-          and Scripts.is_named(&c, c.first(place)) {
+          and Scripts.is_shown(&c, c.first(place)) {
         include(&c, &all, clock(&c))
       }
     }
@@ -449,7 +449,7 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
   let name = Records.selected(&c, node)
   let place = Checking.Found(type = own.type)
   if Scripts.is_one(&c, own.type) {
-    if (name != "running" and name != "ticks_left") or not Scripts.is_named(&c, c.first(node)) {
+    if (name != "running" and name != "ticks_left") or not Scripts.is_shown(&c, c.first(node)) {
       return TellNames.missing_member(&c, own.type, name, node)
     }
     var ahead = Pir.nowhere

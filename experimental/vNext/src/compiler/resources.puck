@@ -290,6 +290,17 @@ positional fn next_text(blocks: &Texts.Cursor, from: &Memory.Source) -> [u8]? {
   return Utf16.to_utf8(units = units, to = text)
 }
 
+example {
+  // Two UTF-16 units and a terminator end at byte 10. The next block begins at byte 12.
+  let blocks = stack(Texts.Cursor)
+  blocks.rest = stack([10u8, 0, 3, 0, 'A', 0, 0xFC, 0, 0, 0, 17, 19, 6, 0, 1])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 128]))
+  next_text(&blocks, &arena.source) == "Aü"
+  length(blocks.rest) == 3
+  next_text(&blocks, &arena.source) == none
+}
+
 /// Reads into [who] the identity that [write] put into [section], its texts in room from [from]. Returns `false` where
 /// there is none. What it reads may still be the work of another program: whoever wants to know makes it again with
 /// [write] and compares.
