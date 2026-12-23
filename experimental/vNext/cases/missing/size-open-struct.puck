@@ -1,5 +1,5 @@
 // Missing: `size(Pair(T))` gives an `N001` after its `T049`.
 module Open
 struct Pair { a: T b: T } where T in any
-// says T049 placeholder, N001 suggestion
+// says T049 placeholder, N001 placeholder
 fn bytes(p: Pair(T)) -> u64 where T in any { return size(Pair(T)) }

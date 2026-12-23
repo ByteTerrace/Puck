@@ -1,0 +1,7 @@
+module Main
+state { n: u32 = 0 }
+random sea
+tick {
+  // says N001 placeholder "`Chance.below(draw = next_random(sea), n = 600)`"
+  n = random(600)
+}

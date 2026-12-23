@@ -933,9 +933,17 @@ public sealed partial class Checker {
                 Help = "Give the binding an optional type or use `if let` to test an optional value.",
             }, Stand(s.Span, "0"));
         }
+        // A `match` names its variants without a dot, and other places with one.
+        if ((want is Ty.Enum known ? known.Find(name) is not null ? $"{known}" : null : want is { Pir.IsNumeric: true } ? null : Naming(name, s.Span) is [var only] ? only : null) is { } choice) {
+            return Bad("N001", s.Span, new($"Cannot find `{name}` in this scope") {
+                Name = name,
+                Note = $"`{name}` is a variant of `{choice}`.",
+                Help = $"Write `.{name}`.",
+            }, Replace(s.Span, $".{name}"));
+        }
         return Bad("N001", s.Span, new($"Cannot find `{name}` in this scope") {
             Name = name,
-            Help = near is null ? "Check the spelling and where the name is declared." : $"Did you mean `{near}`?",
+            Help = StateNamed(name) ? "The fields of the state go by their own names here. Leave out `state.`." : near is null ? "Check the spelling and where the name is declared." : $"Did you mean `{near}`?",
         }, near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
     }
 
@@ -1025,6 +1033,9 @@ public sealed partial class Checker {
         return p.Type.Pir is null ? read : read with { Range = range };
     }
 
+    /// <summary>The name of the parameter through which a function reaches the state of its module, or null.</summary>
+    string? OwnParameter() => where == Where.Function && OwnState() is { } own ? current.Parameters.Find(p => p.Type is Ty.Ref { Target: var target } && target == own)?.Name : null;
+
     /// <summary>Reports an out-of-scope access to state, inputs, or module number inputs.</summary>
     Expr OutOfReach(Variable v, Span span) {
         var what = v.Kind == VariableKind.State ? "state" : "an input";
@@ -1039,6 +1050,18 @@ public sealed partial class Checker {
                 }, v.Type.InPlace ? Stand(span, "0") : Replace(span, $"shown({v.Name})"));
             case Where.Function: {
                 var open = current.Syntax.Child(SyntaxKind.Parameters)?.Token(TokenKind.OpenParen);
+                if (v.Kind == VariableKind.State && OwnParameter() is { } own) {
+                    return Bad("N009", span, new($"Function cannot access state field `{v.Name}` directly") {
+                        Name = $"{v.Name} in {current.Name}",
+                        Help = $"Write `{own}.{v.Name}`.",
+                    }, Replace(span, $"{own}.{v.Name}"));
+                }
+                if (open is { } start && v.Type is Ty.Population { Field: var field }) {
+                    return Bad("N009", span, new($"Function cannot access state field `{v.Name}` directly") {
+                        Name = $"{v.Name} in {current.Name}",
+                        Help = $"Add the parameter `{v.Name}: {field}` and pass `{v.Name} = {v.Name}`. To change its members, write `&{field}` and pass `&{v.Name}`.",
+                    }, StandAt(start.End, $"{v.Name}: {field}{(current.Parameters.Count > 0 ? ", " : "")}"));
+                }
                 if (open is { } o && v.Type is not Ty.Record) {
                     return Bad("N009", span, new($"Function cannot access {(v.Kind == VariableKind.State ? "state field" : "input")} `{v.Name}` directly") {
                         Name = $"{v.Name} in {current.Name}",
@@ -1139,15 +1162,20 @@ public sealed partial class Checker {
         if (want is { IsUnknown: true }) {
             return UnknownValue;
         }
-        // Collect local and imported enums declaring this variant for the suggestion.
-        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Shown.Select(t => (Text: $"{t}", Type: (Ty?)t)))
-            .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
+        var could = Naming(s.TextOf(name), s.Span);
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? new($"Cannot infer enum type for `{s.Text}`") {
                 Help = want is not null ? "Use a value of the expected numeric type." : could.Count == 1 ? $"Qualify it as `{could[0]}{s.Text}`." : "Write the intended enum name before the dot.",
             }
             : new($"Expected `{want}`, but found shorthand `{s.Text}` for an enum variant"),
             want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1 || want is not null ? Trust.Placeholder : Trust.Fix));
     }
+
+    /// <summary>The enums, of this module and of others, that have a variant <paramref name="variant"/>.</summary>
+    List<string> Naming(string variant, Span at) => [.. module.Declarations.Where(d => d.Value.Kind == SyntaxKind.Enum).Select(d => (Text: d.Key, Type: Own(d.Key, at))).Concat(doors.Shown.Select(t => (Text: $"{t}", Type: (Ty?)t)))
+        .Where(x => x.Type is Ty.Enum of && of.Find(variant) is not null).Select(x => x.Text).Distinct()];
+
+    /// <summary>Whether a name stands for the state where its fields go by their own names.</summary>
+    bool StateNamed(string name) => name == "state" && where is Where.Tick or Where.Migrate && module.Fields.Count > 0;
 
     /// <summary>Returns whether <paramref name="s"/> is a qualified enum variant such as <c>At.shelf</c>.</summary>
     bool Lengthy(Syntax s) => s.Kind == SyntaxKind.Select && s.Nodes.Count == 1 && TypeNamed(s.Nodes[0]) is Ty.Enum || s.Kind == SyntaxKind.Invoke && s.Nodes.Count > 0 && Lengthy(s.Nodes[0]);
@@ -1675,13 +1703,16 @@ public sealed partial class Checker {
         if (held is { Type: Ty.Record { InPlace: false } }) {
             return No("T026", new($"Cannot take reference to by-value struct `{inner.Text}`") {
                 Note = "This state field holds the struct by value.",
-                Help = $"Pass `{inner.Text}` by value and assign the returned struct to `{held.Name}`.",
+                Help = $"Assign its members, as in `{inner.Text}.{((Ty.Record)held.Type).Members[0].Name} = ...`, or pass `{inner.Text}` by value and assign the returned struct to `{held.Name}`.",
             });
         }
         if (IsOwnState(s)) {
             return Bad("T036", s.Span, new("`&state` can only be passed to a function taking `&State`") {
                 Help = "Pass `&state` directly as the `&State` argument of a local function call.",
             }, Stand(s.Span, "0"));
+        }
+        if (inner.Kind == SyntaxKind.Name && Find(inner.Text) is { Type: Ty.Record } copied && CopyOf(copied, null) is { There.Length: > 0 } from) {
+            return No("T026", new($"Cannot take reference `&` to `{inner.Text}`, {from.What}") { Help = $"{from.There}." });
         }
         return Unsaid(inner) ? UnknownValue : No("T026", new($"Cannot take reference `&` to {Quoted(inner.Text, "this expression")}") {
             Note = "For a struct reference, use a struct in memory, such as an array element.",
@@ -2715,7 +2746,7 @@ public sealed partial class Checker {
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
                     return Bad("R001", all, new(exact.High < 0 ? $"Difference is negative and cannot fit `{t}`" : $"Cannot prove that {Quoted(Text(all), "this difference")} is nonnegative") {
                         Note = $"The inferred difference is {Bounds.Show(kind, exact.Low, exact.High)}. `{t}` starts at `0`.",
-                        Help = where == Where.Shader ? "Guard the subtraction or use `wrap(...)` if wrapping is intended." : vector || exact.High < 0 || where == Where.Constant ? "Change the operands or use `sat(...)` to stop at `0`." : $"{Signed()}Use `sat(...)` to stop at `0`, or guard the subtraction. {Guard(Text(left), ">=", Text(right), a, b)}",
+                        Help = where == Where.Shader ? "Guard the subtraction or use `wrap(...)` if wrapping is intended." : vector || exact.High < 0 || where == Where.Constant ? $"Change the operands or use `{As("sat")}` to stop at `0`." : $"{Signed()}Use `{As("sat")}` to stop at `0`, or guard the subtraction. {Guard(Text(left), ">=", Text(right), a, b)}",
                     }, Stand(all, $"sat({Text(all)})"));
                     // `sat` and a guard both give up the negative results, which may be what the author wants.
                     string Signed() => Widened(true) is { } exactly ? $"If it may be negative, write `{exactly}`. " : "";
@@ -2728,12 +2759,11 @@ public sealed partial class Checker {
                         : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word}, write `{exactly}`. " : "")}Use `{As("wrap")}` to wrap, `{As("sat")}` to saturate at {(exact.Low >= full.Low ? $"`{full.High}`" : "the type limits")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
             }
-            // The operation inside `wrap` or `sat`. `a += 3` is a statement and has to be written out as `a = wrap(a + 3)`.
-            string As(string function) => summing && compound is { Compound: { } value } sum && value.Span == all && Lengthened(sum, [Stand(all, $"{function}({Text(all)})")]) is [var whole]
-                ? whole.Text : $"{function}({Text(all)})";
+            string As(string function) => InFull(all, sum => $"{function}({sum})");
             // The same line with operands of a type that holds both and the result. A bare number takes the other one's type.
             string? Widened(bool signed) {
-                if (where == Where.Constant || type.Type.IsVector || !t.IsInt || (signed ? new[] { Ty.I32, Ty.I64 } : [Ty.U64]).FirstOrDefault(w => new[] { a.Range, b.Range, exact }.All(r => r.Within(Range.Of(w.Pir!)))) is not { } wide) {
+                // What `a += b` assigns to has the type `t`, so a wider sum does not go in.
+                if (where == Where.Constant || type.Type.IsVector || !t.IsInt || summing && compound is { Compound: { } added } && added.Span == all || (signed ? new[] { Ty.I32, Ty.I64 } : [Ty.U64]).FirstOrDefault(w => new[] { a.Range, b.Range, exact }.All(r => r.Within(Range.Of(w.Pir!)))) is not { } wide) {
                     return null;
                 }
                 string? One(Span of) => Text(of) is var text && text.All(char.IsAsciiDigit) ? text : System.Text.RegularExpressions.Regex.IsMatch(text, @"^[\w.]+(\[\w+\])?$") ? $"{wide}({text})" : null;
@@ -3399,13 +3429,20 @@ public sealed partial class Checker {
                 }
                 return Bad("R001", s.Span, new($"Cannot prove that {Quoted(text, "this value")} fits `{to.Bare}`") {
                     Note = $"It can be {Show(made)}.",
-                    Help = $"Check the value first, give it an `else` (`let x: {to.Bare} = {text} else {{ ... }}`), or use `sat({to.Bare}(...))` to stop at the ends of `{to.Bare}`.",
+                    Help = $"Check the value first, give it an `else` (`{(InFull(s.Span, sum => sum) is var written && written != text ? written : $"let x: {to.Bare} = {text}")} else {{ ... }}`), or use `{Stopped(written)}` to stop at the ends of `{to.Bare}`.",
                 }, Stand(s.Span, $"sat({to.Bare}({text}))"));
             }
         }
         return Coerce(made, type, s.Span);
 
         static string Show(Expr e) => Bounds.Show(e.Type.Pir!.Kind, e.Range.Low, e.Range.High);
+
+        // A conversion takes no sum of two types, so there one operand becomes the type that holds both.
+        string Stopped(string written) {
+            var place = written == Text(s.Span) ? "" : $"{Text(compound!.Value.Nodes[0].Span)} = ";
+            return Ungroup(s) is { Kind: SyntaxKind.Binary, Nodes: [var l, .., var r], Operator: { } sign } sum && Quietly(l, null).Type is var a && Quietly(r, null).Type is var b && a.Bare != b.Bare && !a.IsUnknown && !b.IsUnknown && a.Bare != Ty.U64 && b.Bare != Ty.U64
+                ? $"{place}sat({to.Bare}({(a.Pir is { IsSigned: true } || b.Pir is { IsSigned: true } ? Ty.I64 : ((Ty.Plain)made.Type).Bare)}({l.Text}) {sum.TextOf(sign)} {r.Text}))" : place.Length > 0 ? InFull(s.Span, sum => $"sat({to.Bare}({sum}))") : $"sat({to.Bare}(...))";
+        }
 
         bool Other(Expr e) => e.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } from && from.Bare != to.Bare;
     }
@@ -3461,13 +3498,14 @@ public sealed partial class Checker {
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
                 string Show(Range r) => Bounds.Show(p.Type.Kind, r.Low, r.High);
+                string Clamped() => InFull(span, sum => $"clamp({sum})") is var written && written != $"clamp({Text(span)})" ? written : "clamp(...)";
                 var never = !e.Range.IsEmpty && (e.Range.Low > b.High || e.Range.High < b.Low);
                 return Bad("R015", span, never ? new($"{(e.Range.Low == e.Range.High ? Show(e.Range) : Quoted(Text(span), "This value"))} is outside the range {Show(p.Domain)}") {
                         Note = e.Range.Low == e.Range.High ? null : $"The inferred range is {Show(e.Range)}.",
-                        Help = "Adjust the value or use `clamp(...)` to limit it to the declared range.",
+                        Help = $"Adjust the value or use `{Clamped()}` to limit it to the declared range.",
                     }
                     : Untied(span, new($"Cannot prove that {Quoted(Text(span), "this value")} is in the range {Show(p.Domain)}") {
-                        Note = $"The inferred range is {Show(e.Range)}.", Help = "Narrow the value or use `clamp(...)` to limit it to the declared range.",
+                        Note = $"The inferred range is {Show(e.Range)}.", Help = $"Narrow the value or use `{Clamped()}` to limit it to the declared range.",
                     }),
                     Stand(span, $"clamp({Text(span)})"));
             }
@@ -3512,6 +3550,9 @@ public sealed partial class Checker {
         }
         var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Fixed64, Kind.Fixed32) ? "T005" : "T001";
         Message message = $"Expected `{want}`, but {Quoted(Text(span), "the expression")} has type `{e.Type}`";
+        if (want is Ty.Ref to_ && to_.Target == e.Type && Find(Text(span)) is { } copied && CopyOf(copied, null) is { There.Length: > 0 } of) {
+            return Bad(code, span, message with { Note = $"`{copied.Name}` is {of.What}.", Help = $"{of.There}." }, of.Edits.Length > 0 ? of.Edits : [StandAt(span.Start, "&")]);
+        }
         var cure = Cured(span, e.Type, want, ref message);
         return Bad(code, span, message, cure);
     }
