@@ -128,6 +128,11 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
     private_function(&c, &f, idx, &functions[at]) else { break }
   }
   f.it.functions = functions
+  if c.state != 0 {
+    let one: &[u32] = c.kept.zeros(1)
+    if length(one) > 0 { one[0] = type(&c, &f, c.state) }
+    f.it.exported = one
+  }
   f.it.types = f.types.items[0..f.types.count] else []
   let pen = stack(Pens.Pen)
   pen.write(&c.kept.arena.source)
