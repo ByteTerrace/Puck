@@ -526,6 +526,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             }
             // It checks no module of which it cannot see an import that is there, and none whose text has a mistake. Of one that is nowhere it says so.
             if (brokenHere || Checker.ImportsOf(syntax).Any(i => failed.Contains(i.Name))) return null;
+            ModuleProduct[] seen = [.. products.Values];
             FromPuck Handed(string stage, bool tests) => stages.Run(stage, () => FromPuck.Of(source, name, products.Values, declared.Values, tests));
             var blocks = syntax.All(SyntaxKind.Example).ToArray();
             var made = Handed("check", false);
@@ -553,6 +554,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                     Face, stages, implemented, below, latest.GetValueOrDefault(name), shelf, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with {
                     Source = source, TextKey = key, BuildKey = key, Internals = tests?.Internals ?? made.Internals, Aside = aside, Migrated = migrate is { } own ? Builder.Tokens(own) : null,
                     LateNames = () => tests is null || tests.Names.Count == 0 ? made.Names : tests.Names,
+                    LateExplained = () => FromPuck.Explained(source, name, [.. seen], declared.Values),
                     Tests = tests?.Pir is { } code ? Tests.Of(code, syntax) : null, Inside = Inside.Of(syntax, pir, face, (tests?.Internals ?? made.Internals)!),
                 };
                 product = product with { Remark = Idle(product), Reached = Reach.Of(name, syntax, tests?.Pir ?? pir, (tests ?? made).Names, product.Inside, (tests ?? made).Starts) };

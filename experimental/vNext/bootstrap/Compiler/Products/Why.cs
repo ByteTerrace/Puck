@@ -5,22 +5,10 @@ namespace Puck.Compiler;
 
 /// <summary>Answers questions about the state after a tick by replaying the checked source.</summary>
 internal static partial class Why {
-    internal static (Module Pir, Dictionary<string, Front.ScriptWait> Waits) ExplainedOf(Compiled made, ModuleProduct product) {
-        var symbol = product.Symbol!;
-        if (!Both.Mixes || product.Given is not null || product.Source is not { } source)
-            return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
-        using var only = Both.Only(source, product.Name);
-        ModuleInterface[] others = [.. made.Modules.Values.Where(o => o.Name != product.Name).Select(o => o.Interface)];
-        var res = Front.Checked(only, others, names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: made.Interfaces.Values);
-        if (res.Why is not null || res.Stops.Length > 0)
-            return (Lowering.Explained(symbol, product.Given), Both.WaitsOf(symbol).ToDictionary(w => w.Name, StringComparer.Ordinal));
-        var pir = Both.Marked(Pir.Parser.Parse(res.Pir), res.Marks);
-        Verifier.Verify(pir);
-        return (pir, res.Waits.ToDictionary(w => w.Name, StringComparer.Ordinal));
-    }
+    static Dictionary<string, Front.ScriptWait> WaitsOf(ModuleProduct product) => product.Explained.Waits.ToDictionary(w => w.Name, StringComparer.Ordinal);
 
     static Dictionary<string, Dictionary<string, Front.ScriptWait>> WaitsMap(Compiled made) =>
-        made.Modules.Values.Where(m => m.Symbol is not null).ToDictionary(m => m.Name, m => ExplainedOf(made, m).Waits, StringComparer.Ordinal);
+        made.Modules.Values.Where(m => m.Source is not null).ToDictionary(m => m.Name, WaitsOf, StringComparer.Ordinal);
 
     static Compiled Compile(string path) {
         var files = Files.Find([path]);
@@ -374,14 +362,13 @@ internal static partial class Why {
             Last = new ulong[world.Plan.ArenaSize];
             var capacity = Math.Max(1, CheckpointBytes / Math.Max(1, Last.LongLength * (1 + sizeof(ulong))));
             interval = 1 + (until - 1) / (ulong)capacity;
-            var bodies = new Dictionary<ModuleProduct, (Module Pir, Dictionary<string, Front.ScriptWait> Waits)>(ReferenceEqualityComparer.Instance);
+            var bodies = new Dictionary<ModuleProduct, Module>(ReferenceEqualityComparer.Instance);
             Module Body(ModuleProduct product) {
                 if (!bodies.TryGetValue(product, out var body)) {
-                    body = ExplainedOf(made, product);
-                    bodies.Add(product, body);
-                    scriptWaits[product.Name] = body.Waits;
+                    bodies.Add(product, body = product.Explained.Pir);
+                    scriptWaits[product.Name] = WaitsOf(product);
                 }
-                return body.Pir;
+                return body;
             }
             play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
                 var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: Track);

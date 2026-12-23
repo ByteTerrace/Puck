@@ -127,6 +127,10 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     Tests? tests;
     /// <summary>What the names in the code and in the blocks of tests stand for, where the checker gave that with the module (<see cref="Session.NamesOf"/>).</summary>
     internal Func<IReadOnlyCollection<Reference>>? LateNames { get; init; }
+    /// <summary>The code with a note of every assignment and return, before any pass, and the places where each script waits. <c>puckc why</c> plays it.</summary>
+    internal (Module Pir, Front.ScriptWait[] Waits) Explained => explained ??= LateExplained?.Invoke() ?? (Lowering.Explained(Symbol!, Given), Both.WaitsOf(Symbol!));
+    (Module, Front.ScriptWait[])? explained;
+    internal Func<(Module, Front.ScriptWait[])>? LateExplained { get; init; }
     /// <summary>Whether this check reused passing tests from the on-disk cache.</summary>
     internal bool TestsCached { get; init; }
     /// <summary>What the tests of this module can reach, or null for a module without a block.</summary>
@@ -404,7 +408,7 @@ public static class Builder {
                 var isTest = f.Test is not null || Usuals.IsBlock(f.Name);
                 var ps = isTest ? f.Parameters.SkipLast(1).ToArray() : f.Parameters.ToArray();
                 return new InterfaceExport(f.Name, Signature.Of([], []), ps.Select(p => f.Told(p.Type).Homed(symbol.Name)).ToArray(), f.Told(f.Result).Homed(symbol.Name), f.Effect) {
-                    Names = ps.Select(p => p.Name).ToArray(),
+                    Names = ps.Select(p => p.Name).ToArray(), Facts = isTest ? Seq<Fact>.Empty : f.Facts,
                 };
             }).ToArray();
         return new ModuleInterface(symbol.Name, Seq<(string, Ty)>.Empty, exports, symbol.Holds is { } state && !symbol.Types.ContainsKey("State") ? new[] { state } : Seq<Ty>.Empty, symbol.Worth.Values.Where(c => !symbol.Constants.ContainsKey(c.Name)).ToArray(), symbol.Raw);

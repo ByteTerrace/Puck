@@ -170,6 +170,7 @@ positional fn private_function(c: &Checking.Checking, f: &Face, at: u32, to: &In
   to.outside = ""
   to.keeping = Interfaces.keeps_all
   to.asker = 0
+  to.facts = facts(&c, Claims.of(&c, of.claims), of.node)
 }
 
 // Closes the open types of [type] with the `compared` marks that [of]'s body discovered.

@@ -177,8 +177,6 @@ public static class Program {
         try {
             // Before any thread reads a source, since what `Ahead` begins reads some.
             if (Trial(args) is { } trial) Front.From = trial;
-            // Until the checker in Puck says what a pass reads, a world is played with its functions in the modules of C#, as `puckc both --run` does.
-            Both.Mixes = args is ["run" or "why", ..] && Front.From is not null;
             Session.ByPuck = Front.From is not null && Taken.Contains(args[0]);
             if (Environment.GetEnvironmentVariable(Both.MixesBy) is { Length: > 0 } mixes) Both.Mix(mixes);
             if (Environment.GetEnvironmentVariable(Both.MarksIn) is { Length: > 0 } marks) Both.Mark(marks);
@@ -200,11 +198,11 @@ public static class Program {
     internal const string OnTrial = "PUCK_BOTH";
 
     /// <summary>The commands that take a module on trial from the checker in Puck alone (<see cref="Session.ByPuck"/>).</summary>
-    static readonly string[] Taken = ["check", "build", "compose", "ask", "rename", "change", "move", "uses", "find", "facts", "reference", "prices"];
+    static readonly string[] Taken = ["check", "build", "compose", "ask", "rename", "change", "move", "uses", "find", "facts", "reference", "prices", "run", "why"];
 
     /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
     static string? Trial(string[] args) => args switch {
-        [var command, ..] when (command is "both" or "run" or "why" or "hashes" or "link" || Taken.Contains(command)) && Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
+        [var command, ..] when (command is "both" or "hashes" or "link" || Taken.Contains(command)) && Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
         ["seed", var file] => file,
         ["seed", var code, _] => code,
         _ => null,
@@ -667,7 +665,7 @@ public static class Program {
             Report(result.All, false);
             return null;
         }
-        var programs = result.Modules.Values.Where(m => m.Symbol!.Entry is not null).ToList();
+        var programs = result.Modules.Values.Where(m => m.Inside.Syntax.Child(SyntaxKind.Entry) is not null).ToList();
         if (programs.Count != 1) {
             Console.Error.WriteLine($"puckc: expected 1 program entry point, found {programs.Count}{(programs.Count == 0 ? "" : $" ({string.Join(", ", programs.Select(p => p.Name))})")}");
             return null;

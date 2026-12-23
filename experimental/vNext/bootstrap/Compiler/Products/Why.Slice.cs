@@ -103,7 +103,9 @@ internal static partial class Why {
         sealed class Frame(Source source, string name, string[] results, Function body) {
             public Function Body { get; } = body;
             public Site? Invoked { get; set; }
-            public FunctionSymbol? Declared { get; init; }
+            public InterfaceExport? Declared { get; init; }
+            /// <summary>Where <see cref="Declared"/> stands, if it says something of its numbers beside each other.</summary>
+            public Header? Header { get; init; }
             public int? ScriptAt { get; set; }
             public ScriptPlace? Script { get; set; }
             public int? Seeking { get; set; }
@@ -134,7 +136,7 @@ internal static partial class Why {
         readonly Stack<Scope> scopes = [];
         readonly Stack<Turns> loops = [];
         readonly Dictionary<Module, Dictionary<string, Function>> functions = new(ReferenceEqualityComparer.Instance);
-        readonly Dictionary<(string, string), (string[] Names, FunctionSymbol? Symbol)> members = [];
+        readonly Dictionary<(string, string), (string[] Names, InterfaceExport? Declared, Header? Header, bool Enters)> members = [];
         Dictionary<string, Function> current = null!;
         Pir.Interpreter run = null!;
         string module = "";
@@ -167,11 +169,22 @@ internal static partial class Why {
             var product = made.Modules[owner];
             if (!members.TryGetValue((owner, name), out var info)) {
                 var local = name[(dot + 1)..];
-                var symbol = product.Symbol?.Functions.FirstOrDefault(f => f.Name == Cycle.Written(local));
-                info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
+                var declared = product.Signature(Cycle.Written(local));
+                info = (declared?.Result is Ty.Record r ? [.. Labels(r, "")] : [], declared, declared is { Facts.Count: > 0 } ? Header.Of(product.Source!, owner, local) : null, product.Explained.Pir.Functions.Any(f => f.Name == local + Cycle.Suffix));
                 members.Add((owner, name), info);
             }
-            return new(product.Source!, Cycle.Written(name), info.Names, called) { Declared = info.Symbol, Origin = original, Enters = info.Symbol?.Cycle is { Counts: true } && !name.EndsWith(Cycle.Suffix, StringComparison.Ordinal) };
+            return new(product.Source!, Cycle.Written(name), info.Names, called) { Declared = info.Declared, Header = info.Header, Origin = original, Enters = info.Enters };
+        }
+
+        /// <summary>The names of the parameters of a function as it is written, and where it and each of its relations begin.</summary>
+        sealed record Header(string[] Parameters, int At, (string Text, int At)[] Facts) {
+            public static Header? Of(Source source, string module, string name) {
+                using var tree = Front.Parse(source, new Diagnostics());
+                var f = tree.Root.All(SyntaxKind.Module).Where(m => m.Name(1) == module).SelectMany(m => m.All(SyntaxKind.Function))
+                    .FirstOrDefault(f => f.Declared is { } d && f.TextOf(d) == name.Split(Function.Made)[0]);
+                return f.Tree is null ? null : new([.. f.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Select(p => p.Name() ?? "") ?? []], f.Span.Start,
+                    [.. f.All(SyntaxKind.Fact).Select(s => (s.Text, s.Span.Start))]);
+            }
         }
 
         static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
@@ -336,7 +349,7 @@ internal static partial class Why {
         // A declared relation can justify arithmetic without generating a branch. Give the
         // actual operands at the call, and distinguish this from a test that ran.
         static Cause? Facts(Frame callee, Pir.Call call, ValuesAt env) {
-            if (callee.Declared is not { Facts.Count: > 0 } function) return null;
+            if (callee is not { Declared: { Facts.Count: > 0 } function, Header: { } header }) return null;
             var facts = new List<Cause>();
             // Versions append the captured variables after the declared results.
             var absent = function.Result is Ty.Maybe maybe && (maybe.Of is Ty.View { Count: null }
@@ -346,21 +359,20 @@ internal static partial class Why {
                 foreach (var term in clause.SelectMany(f => f.Names).DistinctBy(n => (n.Of, n.Leaf, n.Lane))) {
                     var result = term.Of < 0;
                     var values = result ? call.Results : call.Args;
-                    var index = term.Leaf + (result ? 0 : function.Parameters.Take(term.Of).Sum(p => p.Type.Leaves.Count()));
+                    var index = term.Leaf + (result ? 0 : function.Parameters.Take(term.Of).Sum(p => p.Leaves.Count()));
                     if ((result ? callee.Origin.Results : callee.Origin.Arguments) is { } map) index = Array.IndexOf(map, index);
                     if ((uint)index >= values.Count) continue;
                     var v = values[index];
                     if (v.Type.Kind == Kind.Ptr) continue;
-                    var name = result ? "result" : function.Parameters[term.Of].Name;
-                    var type = result ? function.Result : function.Parameters[term.Of].Type;
+                    var name = result ? "result" : header.Parameters[term.Of];
+                    var type = result ? function.Result : function.Parameters[term.Of];
                     if (type is Ty.Maybe maybeResult) type = maybeResult.Of;
                     if (type is Ty.Record) name = Labels(type, name).ElementAt(term.Leaf);
                     if (type is Ty.View { Count: null } && term.Leaf == 1) name = $"length({name})";
                     inputs.Add(term.Lane < 0 ? $"{name} = {Show(v.Type, env[v.Name])}"
                         : $"{name}.{Lanes[term.Lane]} = {Show(v.Type.Element, [env[v.Name][term.Lane]])}");
                 }
-                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(clause.Key, StringComparison.Ordinal))
-                    .Select(s => s.Span.Start).FirstOrDefault(function.Syntax.Span.Start);
+                var at = header.Facts.Where(s => s.Text.Contains(clause.Key, StringComparison.Ordinal)).Select(s => s.At).FirstOrDefault(header.At);
                 var line = callee.Source.Position(at).Line;
                 // An else can have checked this relation dynamically. Only the trace says which tests ran.
                 facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {clause.Key}  {string.Join(", ", inputs)}", []));
@@ -392,8 +404,8 @@ internal static partial class Why {
                             var stateField = made.Modules[module].State?.Root.Fields.FirstOrDefault(f => f.Name == script.Name);
                             if (stateField is { Type: StructType st }) {
                                 Start(script, frame.Source, made.Modules[module].State!.Root, st, Address(c.Args[0], 0) - CallRecords.Begins);
-                            } else if (frame.Declared?.Script is { } csScript) {
-                                Start(script, frame.Source, (StructType)((Ty.Ref)csScript.Step.Parameters[0].Type).Target.ToLayout(), (StructType)csScript.Type!.ToLayout(), Address(c.Args[2], 0) - CallRecords.Begins);
+                            } else if (made.Modules[module].State is { } state && ScriptPlace.Holder(state.Root, script.Name) is { } holder) {
+                                Start(script, frame.Source, holder, (StructType)holder.Fields.First(f => f.Name == script.Name).Type, Address(c.Args[2], 0) - CallRecords.Begins);
                             }
                         }
                         break;

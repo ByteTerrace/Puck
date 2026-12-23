@@ -3457,13 +3457,8 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     if not is_visit and not c.is_free(l.name) { TellDeclared.duplicate_name(&c, l.node, c.names.text(l.name)) }
     if not is_visit and c.names.text(l.name) != "_" {
       var shown = counter
-      if c.explaining and how == .code {
-        let yes = c.draft.constant(.bool, 1, c.labels.c)
-        let type = c.draft.code.type(counter)
-        let label = Locals.prefixed_label(&c, "'for'", c.names.text(l.name))
-        shown = c.draft.put(Pir.Step(op = .select), [yes, counter, counter], type, c.draft.known(counter).range, label)
-        c.learned.learn(&c.draft, shown, 0, counter)
-        c.learned.learn(&c.draft, counter, 0, shown)
+      if c.explaining and how == .code and Locals.is_source_name(c.names.text(l.name)) {
+        shown = Locals.noted(&c, counter, counter, Locals.prefixed_label(&c, "'for'", c.names.text(l.name)))
       }
       counts = Locals.declare(&c, l.name, l.type, [shown], false)
       c.mean(l.name, .local, counts)
