@@ -3,6 +3,7 @@
 /// engine's FixedSpatialNeighborhood over [Sorts.sort_by_key].
 module SpatialGrid
 import Sorts
+import Spans
 import Trials
 
 /// The least width of a cell, 2^-10 m.
@@ -64,10 +65,8 @@ export struct CellEntry {
 export struct Cell {
   /// Grid cell coordinates.
   key: i64x3
-  /// Start index in the placed array.
-  start: u32
-  /// Number of points in the cell.
-  count: u32
+  /// Where its points lie in the placed array.
+  points: Spans.Span
 }
 
 /// Retained neighbor from [query], with its slot and exact squared distance in raw steps squared.
@@ -171,9 +170,9 @@ export fn rebuild(points: [Point], width: fixed64 in finest..=widest, placed: &[
     placed[k] = CellEntry(cell = here, index = p.index, position = p.position)
     if let last = &cells[wrap(count - 1)] {
       if here == last.key { continue }
-      last.count = k - last.start else { return none }
+      last.points.count = k - last.points.at else { return none }
     }
-    cells[count] = Cell(key = here, start = k, count = n - k)
+    cells[count] = Cell(key = here, points = Spans.Span(at = k, count = n - k))
     count += 1
   }
   return cells[0..count]
@@ -193,10 +192,10 @@ property(seed: u64, n: u32 in 1..=tried, width: fixed64 in 0.25..=8, spread: fix
   // `cells` partitions `placed` in order.
   var at: u32 = 0
   for c in cells {
-    c.start == at and c.count > 0
-    let run = placed[at..at + c.count] else { return false }
+    c.points.at == at and c.points.count > 0
+    let run = placed[at..at + c.points.count] else { return false }
     all(for p in run { p.cell == c.key })
-    at += c.count
+    at += c.points.count
   }
   at == n
   for k in 1..length(cells) { before(a = cells[k - 1].key, b = cells[k].key) }
@@ -213,9 +212,9 @@ example {
   let cells = rebuild(points = points, width = 20, placed = placed, cells = stack([Cell; 4])) else { return }
   length(cells) == 3
   all(for k in 0..4 { placed[k].index == k })
-  cells[0] == Cell(key = (-1, 0, 0), start = 0, count = 1)
-  cells[1] == Cell(key = (0, 0, 0), start = 1, count = 2)
-  cells[2] == Cell(key = (1, 0, 0), start = 3, count = 1)
+  cells[0] == Cell(key = (-1, 0, 0), points = Spans.Span(at = 0, count = 1))
+  cells[1] == Cell(key = (0, 0, 0), points = Spans.Span(at = 1, count = 2))
+  cells[2] == Cell(key = (1, 0, 0), points = Spans.Span(at = 3, count = 1))
 }
 
 // Gallery model, not recorded: matches the rebuild in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:70`,
@@ -312,7 +311,7 @@ fn gather(cells: [Cell], center: i64x3 in -far..=far, near: &[Cell; near_cells])
         if before(a = first + (0, 0, 2), b = c.key) { break }
         near[seen] = c
         seen += 1
-        sat(available += c.count)
+        sat(available += c.points.count)
         at += 1
       }
     }
@@ -332,7 +331,7 @@ property(seed: u64, center: i64x3 in -farthest..=farthest) {
     seen < got.seen and near[seen] == c
     seen += 1
   }
-  seen == got.seen and got.available == sum(for c in near[0..got.seen] { u64(c.count) })
+  seen == got.seen and got.available == sum(for c in near[0..got.seen] { u64(c.points.count) })
 }
 
 // The place after [at] among the first [seen], around from the last to the first.
@@ -366,25 +365,25 @@ export fn query(
   let begins = stack([u32; near_cells])
   var cursor: u32 in 0..near_cells = ordinal % seen
   let turned = ordinal / seen
-  for k in 0..seen { begins[k] = turned % max(near[k].count, 1) }
+  for k in 0..seen { begins[k] = turned % max(near[k].points.count, 1) }
   var written: u64 = 0
   for looked in 0..min(budget, about.available) {
     var c = near[cursor]
     var done = taken[cursor]
     // On to the next cell that has points left: there is one while fewer than `available` are looked at.
     for _ in 0..near_cells {
-      if done < c.count { break }
+      if done < c.points.count { break }
       cursor = following(at = cursor, seen = seen)
       c = near[cursor]
       done = taken[cursor]
     }
     let begin = begins[cursor]
     // From `begin` on, and around past the cell's last.
-    let past: u32 = c.count - done else { return none }
+    let past: u32 = c.points.count - done else { return none }
     let offset: u32 = if begin < past then wrap(begin + done) else begin - past
     taken[cursor] = wrap(done + 1)
     cursor = following(at = cursor, seen = seen)
-    let p = placed[u64(c.start) + offset] else { return none }
+    let p = placed[u64(c.points.at) + offset] else { return none }
     if p.index == excluded { continue }
     if let squared = within(a = origin, b = p.position, r = raw(radius)) {
       written = retain(kept = found, written = written, c = Neighbor(index = p.index, distance_squared_raw = squared))
@@ -566,7 +565,7 @@ export const stress_placed: [CellEntry; stress_count] = [for i in 0..stress_coun
   }]
 
 /// Single occupied cell covering all entries of [stress_placed].
-export const stress_cells: [Cell] = [Cell(key = (0, 0, 0), start = 0, count = stress_count)]
+export const stress_cells: [Cell] = [Cell(key = (0, 0, 0), points = Spans.Span(count = stress_count))]
 
 // Places point [i] on that grid with deterministic 0..=0.5 m jitter in x and z.
 fn knot(i: u32 in 0..stress_count) -> Point {
@@ -586,7 +585,7 @@ fn settled(cells: &[Cell; tried_cells], center: i64x3 in -farthest..=farthest, s
     let word = Trials.splitmix64(seed = wrap(seed + (i / tried_side)), index = 0)
     if word % 4 == 1 or (word % 4 != 0 and (word >> (i % tried_side + 2)) % 2 == 0) { continue }
     let by: i64x3 = ((i / (tried_side * tried_side)) - 2, (i / tried_side % tried_side) - 2, (i % tried_side) - 2)
-    cells[count] = Cell(key = center + by, start = i, count = (word >> bits(u32)) % max_points)
+    cells[count] = Cell(key = center + by, points = Spans.Span(at = i, count = (word >> bits(u32)) % max_points))
     count += 1
   }
   return count
