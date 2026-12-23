@@ -1126,7 +1126,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     Afresh.assign(&c, node)
     return
   }
-  if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
+  let is_tied = c.is_tied and is_beside(&c, c.target(node))
   if Scripts.is_named(&c, c.target(node)) {
     c.stop(.script_that_is_started_or_stopped, node)
     return
@@ -1139,6 +1139,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
+    if is_tied {
+      let found = fitted(&c, last, Records.said(&c, there.type))
+      if there.beside == 0 { c.stop(.where_clauses, node) }
+      Tied.keep(&c, there, found, node)
+      hand_over(&c)
+      Places.write(&c, there, found)
+      return
+    }
     if not is_located and Copies.is_anew(&c, there, last) {
       Copies.anew(&c, there, last)
       return
@@ -1168,10 +1176,13 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     c.stop(.name_that_can_be_assigned_to, node)
     return
   }
+  let base = c.part(c.target(node), 0)
+  if is_tied { Tied.tell(&c, Expressions.expression(&c, base, Checking.Want(several = true))) }
   let found = fitted(&c, last, to.type)
   if Peopled.is_in(&c, found) { c.stop(.variables_that_lead_to_another_member_of_a_population_later, node) }
   if to.lane == nowhere {
     keep_in(&c, to.locals, found)
+    if is_tied { Tied.prove(&c, Expressions.expression(&c, base, Checking.Want(several = true)), node) }
     return
   }
   let whole = c.locals.get(to.locals.at) else { return }
@@ -1180,12 +1191,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.limits, whole.label))
 }
 
-// Stops the checker if the member [node], which is written alone, is one that its struct says something of.
-positional fn alone(c: &Checking.Checking, node: u32) {
+// Whether [node] is a member that its struct says something of beside others, so that it holds after each write.
+positional fn is_beside(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Select { return false }
   let base = c.part(node, 0)
   let own = Records.place(&c, base)
   let type = if own.locals.count != 0 then own.type.type else Leads.led(&c, Leads.before(&c, base))
-  if type == 0 or Tied.names(&c, type, Records.selected(&c, node)) { c.stop(.where_clauses, node) }
+  if type == 0 { c.stop(.where_clauses, node) }
+  return type != 0 and Tied.names(&c, type, Records.selected(&c, node))
 }
 
 // Runs the call [node], or the block [other] instead where what the call needs does not hold.

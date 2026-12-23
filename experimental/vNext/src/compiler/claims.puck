@@ -7,6 +7,8 @@
 /// [Clauses] reads them, and [Faces] and [Imports] take them from module to module.
 module Claims
 import Checking
+import Elses
+import Numbers
 import Optionals
 import Pir
 import Places
@@ -55,6 +57,29 @@ positional fn number(c: &Checking.Checking, of: Of, name: Checking.Claimed, answ
   return c.value(value, c.plain_of(c.draft.code.type(value)), nowhere)
 }
 
+/// What the function that says [all] asks of the parameters [drawn], a bit for each, as a function asks it that has
+/// only those. What it asks of others beside them its own call proves.
+export positional fn asked_of(c: &Checking.Checking, all: Pir.Span, drawn: u64) -> Pir.Span {
+  let from = c.claims.count
+  for nth in 0..all.count {
+    var one = c.claims.get(wrap(all.at + nth)) else { break }
+    if promises(one) or not is_drawn(one.low, drawn) or not is_drawn(one.high, drawn) { continue }
+    one.low = moved(one.low, drawn)
+    one.high = moved(one.high, drawn)
+    c.kept.push(&c.claims, one)
+  }
+  return Pir.Span(at = from, count = sat(c.claims.count - from))
+}
+
+positional fn is_drawn(name: Checking.Claimed, drawn: u64) -> bool {
+  return name.of == nowhere or (name.of < 64 and (drawn >> name.of) & 1 != 0)
+}
+
+positional fn moved(name: Checking.Claimed, drawn: u64) -> Checking.Claimed {
+  if name.of >= 64 { return name }
+  return Checking.Claimed(of = popcount(drawn & ((1u64 << name.of) - 1)), leaf = name.leaf)
+}
+
 positional fn holds(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: Checking.Found) -> bool {
   let a = number(&c, of, one.low, answer)
   let b = number(&c, of, one.high, answer)
@@ -97,10 +122,22 @@ export positional fn begin(c: &Checking.Checking) {
   }
 }
 
-/// Proves for a call that its arguments are as the function asks.
+/// Asks where the program runs whether [a] and [more] are at most [b], for the `else` around, and returns whether it
+/// can.
+export positional fn put(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
+  if not c.fails or more < 0 or more > 1 { return false }
+  let (x, y) = Numbers.common(&c, a, b)
+  if x.gives == .nothing or y.gives == .nothing or x.kind != y.kind { return false }
+  Elses.compare(&c, if more == 0 then .at_most else .less, x, y)
+  return true
+}
+
+/// Proves for a call that its arguments are as the function asks. Where an `else` is around, it is asked.
 export positional fn ask(c: &Checking.Checking, args: Of, node: u32) {
   for one in of(&c, args.claims) {
     if promises(one) or holds(&c, args, one, Checking.Found()) { continue }
+    let low = number(&c, args, one.low, Checking.Found())
+    if c.tries or put(&c, low, one.gap, number(&c, args, one.high, Checking.Found())) { continue }
     c.stop(.what_a_function_asks_of_its_arguments, node)
   }
 }
