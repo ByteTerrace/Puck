@@ -1,0 +1,41 @@
+// Values that a function is given. Each module is a program of its own, and has to be refused.
+module Hands1
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+// says T044
+fn f() -> u32 { var s: u32 = 0 each(n = 3, do = (i) { if i == 0 { return } s = wrap(s + i) }) return s }
+module Hands2
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+// says T044
+fn f() { each(n = 3, do = (i) { return }) }
+module Hands3
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+// says T044
+fn f() { for k in 0..3 { each(n = 3, do = (i) { break }) } }
+module Hands4
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+// says T044
+fn f() { for k in 0..3 { each(n = 3, do = (i) { if i > 1 { continue } }) } }
+module Hands5
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+// says T044
+fn f() { each(n = 3, do = (i) { break }) }
+module Hands6
+fn pick(n: u32, by: fn(i: u32) -> u32) -> u32 { return by(i = n) }
+// says T044
+fn f() -> u32 { return pick(n = 3, by = (i) { return i }) }
+module Hands7
+fn pick(n: u32, by: fn(i: u32) -> u32) -> u32 { return by(i = n) }
+// says T044
+fn f() -> u32 { return pick(n = 3, by = (i) { if i > 3 { return 1 } i }) }
+module Hands8
+fn pick(n: u32, by: fn(i: u32) -> u32) -> u32 { return by(i = n) }
+// says T044
+fn f() -> u32 { return pick(n = 3, by = (i) { let v: [u32] = [1] let x = v[i] else { return 1 } x }) }
+module Hands9
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+// says T044
+fn f() { each(n = 3, do = (i) { each(n = 2, do = (k) { return }) }) }
+module Hands10
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+// says T044
+fn f() { each(n = 3, do = (i) { for k in 0..i { return } }) }

@@ -1,0 +1,104 @@
+// Names that hide others. Each module is a program of its own, and has to be refused.
+module Hiders1
+struct Hidden { x: u32 }
+// says T029
+export fn f(v: [Hidden; 4]) -> u32 { return v[0].x }
+module Hiders2
+struct Hidden { x: u32 }
+// says T029
+export fn f(v: &[Hidden]) { }
+module Hiders3
+struct Hidden { x: u32 }
+// says T029
+export fn f(v: Hidden) { }
+module Hiders4
+struct Hidden { x: [u32; 4] }
+// says T029
+export fn f(v: Hidden) -> u32 { return v.x[0] }
+module Hiders5
+struct Hidden { x: u32 }
+// says T029
+export const rows: [Hidden] = [Hidden(x = 1)]
+module Hiders6
+struct Hidden { x: u32 }
+// says T029
+export state { rows: [Hidden; 4] }
+module Hiders7
+struct Hidden { x: u32 }
+// says A003, T029
+export state { one: Hidden }
+module Hiders8
+struct Hidden { x: u32 }
+// says A003
+state { one: Hidden }
+module Hiders9
+struct Hidden { x: u32 }
+// says T029
+export struct Shown { x: [Hidden; 3] }
+module Hiders10
+struct Hidden { x: u32 }
+// says T029
+export struct Shown { x: Hidden? }
+module Hiders11
+struct Hidden { x: u32 }
+// says T029
+export struct Shown { x: [Hidden] }
+module Hiders12
+struct Hidden { x: u32 }
+struct Pair { a: T } where T in any
+// says T029
+export fn f(v: Pair(Hidden)) { }
+module Hiders13
+struct Hidden { x: u32 }
+export struct Pair { a: T } where T in any
+// says T029
+export fn f(v: Pair(Hidden)) { }
+module Hiders14
+struct Hidden { x: u32 }
+// says T040
+export struct Pair { n: u32 } where T in any
+// says T029
+export fn f(v: Pair(Hidden)) { }
+module Hiders15
+struct Hidden { x: u32 }
+// says T029
+export fn f() -> [Hidden]? { return none }
+module Hiders16
+struct Hidden { x: u32 }
+// says T033
+export fn f(with: fn(v: Hidden)) { with(Hidden(x = 1)) }
+module Hiders17
+struct Hidden { x: u32 }
+// says T026
+export fn f(v: &Hidden, w: [&Hidden]) { }
+module Hiders18
+struct Hidden { x: u32 }
+// says T026
+export struct Shown { x: &Hidden }
+module Hiders19
+struct Hidden { x: u32 }
+export fn f(v: T) -> T where T in unsigned { return v }
+// says T029
+export fn g(v: T, w: [Hidden]) -> T where T in unsigned { return v }
+module Hiders20
+struct Hidden { x: u32 }
+// says T029
+export fn g(v: T, w: [Hidden]) -> T where T in any { return v }
+module Hiders21
+struct Hidden { x: u32 }
+export struct Outer { x: u32 }
+// says T029
+export fn g(v: &[Hidden; 4]) { }
+module Hiders22
+enum Hidden { a }
+// says T029
+export fn g(v: Hidden?) { }
+module Hiders23
+flags Hidden: u8 { a = 1 }
+// says T029
+export fn g(v: [Hidden]) { }
+module Hiders24
+struct Hidden { x: u32 }
+// says T029
+export struct Shown { x: Hidden }
+export fn f(v: Shown) { }

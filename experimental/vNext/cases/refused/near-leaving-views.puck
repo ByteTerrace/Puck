@@ -1,0 +1,169 @@
+// Views and references that would outlive what they lead to. Each module is a program of its own, and has to be refused.
+raw module Outs1
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn f(n: u8, d: bool) -> [u8] {
+  let own = stack([n, n])
+  if d {
+    // says E011
+    return own
+  }
+  return "a"
+}
+raw module Outs2
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn f(n: u8, d: bool) -> [u8] {
+  let own = stack([n, n])
+  if d { return "b" }
+  // says T001
+  return if n > 3 then own else "a"
+}
+raw module Outs3
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn f(n: u8, b: &Box) {
+  let own = stack([n, n])
+  let k = n
+  if k > 3 {
+    // says E011
+    b.v = own
+  }
+}
+raw module Outs4
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn f(n: u8, b: &Box) {
+  let own = stack([n, n])
+  for i in 0..3 {
+    // says E011
+    b.v = own[0..1]
+  }
+}
+raw module Outs5
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn f(n: u8, b: &Box) -> u32 {
+  let own = stack([n, n])
+  let part = Part(key = own)
+  // says E011
+  return total(part = part, b = &b)
+}
+fn total(part: Part, b: &Box) -> u32 {
+  b.v = part.key
+  return 1
+}
+raw module Outs6
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn f(n: u8) -> Part {
+  let own = stack([n, n])
+  // says E011
+  return Part(key = own)
+}
+raw module Outs7
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn f(n: u8) -> Part? {
+  let own = stack([n, n])
+  if n > 3 { return none }
+  // says E011
+  return Part(key = own)
+}
+raw module Outs8
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+// says T022, A007
+fn f(n: u8) -> [u8] { stack([n, n]) }
+raw module Outs9
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+enum K { a b }
+fn f(n: u8, k: K) -> [u8] {
+  let own = stack([n, n])
+  match k {
+    a { return "a" }
+    b {
+      // says E011
+      return own
+    }
+  }
+}
+raw module Outs10
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn f(n: u8) -> [u8] {
+  var at: [u8] = "a"
+  let own = stack([n, n])
+  if n > 3 { at = own }
+  // says E011
+  return at
+}
+raw module Outs11
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+// says T045, T045
+fn g(v: [u8], by: fn(it: [u8]) -> [u8]) -> [u8] { return by(it = v) }
+fn f(n: u8, v: [u8]) -> u64 {
+  let own = stack([n, n])
+  let x = g(v = v, by = (it) { own })
+  return length(x)
+}
+raw module Outs12
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+// says T045, T045
+fn g(v: [u8], by: fn(it: [u8]) -> [u8]) -> [u8] { return by(it = v) }
+fn f(n: u8, v: [u8]) -> [u8] {
+  let own = stack([n, n])
+  let x = g(v = v, by = (it) { own })
+  return x
+}
+raw module Outs13
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+const cave: [[u8; 2]; 1] = ["ab"]
+// says T001
+struct W { map: [[u8; 3]; 1] = cave }
+raw module Outs14
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+const cave: [[u8; 2]; 1] = ["ab"]
+// says T001
+state { map: [[u8; 2]; 2] = cave }
+raw module Outs15
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+const cave: [u8; 2] = "ab"
+// says T001
+state { map: [u8; 3] = cave }

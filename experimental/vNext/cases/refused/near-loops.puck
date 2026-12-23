@@ -1,0 +1,43 @@
+// Loops, and what they go over. Each module is a program of its own, and has to be refused.
+module Walks1
+struct R { d: [u32; 4] }
+// says T048
+fn f(r: &R) { for d in &r.d { } }
+module Walks2
+// says T048
+fn f(d: [u32]) { for x in &d { } }
+module Walks3
+const t: [u32] = [1, 2]
+// says T048
+fn f() { for x in &t { } }
+module Walks4
+struct R { d: [u32; 4] }
+// says T048
+fn f(r: &R) { for (at, d) in r.d { } }
+module Walks5
+// says T048
+fn f(d: [u32]) { for (at, x) in d { } }
+module Walks6
+const t: [u32] = [1, 2]
+// says T048
+fn f() { for (at, x) in t { } }
+module Walks7
+// says T048
+fn f(d: [u32]) -> u32 { return count(for (at, x) in d where x > 1) }
+module Walks8
+struct R { d: [u32; 4] }
+// says T048
+fn f(r: &R) -> u32 { return count(for x in &r.d where x > 1) }
+module Walks9
+struct R { d: [u32; 4] }
+// says T048
+fn f(r: &R) -> bool { return any(for (at, x) in &r.d { x > 1 }) }
+module Walks10
+// says T048
+fn f(d: &[u32]) { for x in &d { } }
+module Walks11
+// says R011
+fn f(d: &[u32]) { for x in &d[1..] { } }
+module Walks12
+// says T026
+fn f() { for x in &0..4 { } }

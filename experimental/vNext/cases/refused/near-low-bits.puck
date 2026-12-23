@@ -1,0 +1,115 @@
+// What stands in a `wrap`, and which types meet beside it. Each module is a program of its own, and has to be refused.
+module Bits1
+// says R001
+fn f(a: i32x2, b: i32x2) -> i32x2 { return wrap(max(a * b, a)) }
+module Bits2
+// says R001
+fn f(a: i32x2, b: i32x2) -> i32x2 { return wrap(abs(a * b)) }
+module Bits3
+// says R001
+fn f(a: u32x2, b: u32x2) -> u32x2 { return wrap(clamp(a * b, 1, 9)) }
+module Bits4
+// says R001
+fn f(a: u32x2, b: u32x2) -> u32 { return wrap((a * b).x) }
+module Bits5
+// says R001
+fn f(a: i32, b: i32) -> bool { return wrap(max(a * b, a)) > 3 }
+module Bits6
+fn g(v: u32x2) -> u32x2 { return v }
+// says R001
+fn f(a: u32x2, b: u32x2) -> u32x2 { return wrap(g(v = a * b) + 1) }
+module Bits7
+fn g(v: u32x2) -> u32x2 { return v }
+// says R001
+fn f(a: u32x2, b: u32x2) -> bool { return any(g(v = a * b) > 3) }
+module Bits8
+// says R001
+fn f(a: u32x2, b: u32x2) -> u8x2 { return wrap(u8(max(a * b, a))) }
+module Bits9
+// says R001
+fn f(a: u32x2, b: u32) -> u32x2 { return wrap(a + max(b * 3, 1)) }
+module Bits10
+// says R001
+fn f(a: i32, b: i32) -> bool { let m = wrap(max(a * b, a)) return m > 3 }
+module Bits11
+// says R001
+fn f(a: i32, b: i32) -> bool { return wrap(max(a * b, 3)) > 3 }
+module Bits12
+// says R001
+fn f(a: i32, b: i32) -> i32 { return wrap(max(a * b, a)) + 0 }
+module Bits13
+// says R001
+fn f(a: i32, b: i32) -> bool { return wrap(a + max(a * b, a)) > 3 }
+module Bits14
+// says R001
+fn f(a: i32, b: i32) -> bool { return wrap(abs(a * b)) > 3 }
+module Bits15
+// says R001
+fn f(a: i32, b: i32) -> bool { return wrap(clamp(a * b, 0, 9)) > 3 }
+module Bits16
+// says R001
+fn f(a: i32, b: i32) -> i64 { return i64(wrap(max(a * b, a))) }
+module Bits17
+// says R001
+fn f(a: i32, b: i32) -> i32 { return max(wrap(max(a * b, a)), 0) }
+module Bits18
+// says R001
+fn f(a: i32, b: i32) -> bool { let x = max(a * b, a) return wrap(x) > 3 }
+module Bits19
+// says R001
+fn f(a: i32, b: i32) -> i32 { let x = max(a * b, a) return wrap(x) }
+module Bits20
+// says R001
+fn f(a: i32, b: i32) -> bool { return wrap(u8(max(a * b, a))) > 3 }
+module Bits21
+// says R001
+fn f(a: i32, b: i32, d: bool) -> bool { return wrap(if d then max(a * b, a) else 0) > 3 }
+module Bits22
+// says R001
+fn f(a: u32, b: u32) -> bool { return wrap(~(a * b)) == 3 }
+module Bits23
+// says R018
+fn f(b: bool, y: fixed64 in 0..=1, x: fixed64) -> bool { let z = if b then y else clamp(x) return z < 1 }
+module Bits24
+// says R018
+fn f(b: bool, y: u32 in 0..=1, x: i32) -> bool { let z = if b then y else clamp(x) return z < 1 }
+module Bits25
+// says R018
+fn f(y: u32x2 in 0..=1, x: u32x2) -> bool { return all(y < clamp(x)) }
+module Bits26
+// says R018
+fn f(y: u8, x: i32) -> bool { return y < clamp(x) }
+module Bits27
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return clamp(x, 0, clamp(x)) }
+module Bits28
+// says R001
+fn f(a: u32, b: u32) -> u32 { return wrap(~(a * b)) }
+module Bits29
+// says R001
+fn f(a: i32, b: i32) -> bool { return wrap(max(a * b, a) / 3) > 3 }
+module Bits30
+// says R015
+fn f(y: u32 in 0..=9, x: i32) -> u32 in 0..=9 { return max(y, clamp(x)) }
+module Bits31
+// says R018
+fn f(y: u8, x: i32) -> bool { return max(y, clamp(x)) > 3 }
+module Bits32
+// says R018
+fn f(y: u8, x: i32) -> bool { return y == clamp(x) + 1 }
+module Bits33
+// says R018
+fn f(y: u8, x: i32) -> bool { return y == (if x > 3 then clamp(x) else 1) }
+module Bits34
+// says R018, T043
+fn f(y: u8x2, x: i32x2) -> bool { return all(y == clamp(x)) }
+module Bits35
+// says R001
+fn f(a: u32, b: u32) -> bool { return wrap(g(v = max(a * 2, b)) + 1) > 3 }
+fn g(v: u32) -> u32 { return v }
+module Bits36
+// says R001
+fn f(a: u32, b: u32) -> bool { return wrap(clamp(a, 0, b + 1)) > 3 }
+module Bits37
+// says T050
+fn f(a: u32, b: u32, c: u32) -> u64 { return wrap(a * b) + u64(wrap(max(a, b) + c)) }

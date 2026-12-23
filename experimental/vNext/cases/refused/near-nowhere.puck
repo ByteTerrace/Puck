@@ -1,0 +1,63 @@
+// Code that nothing gets to. Each module is a program of its own, and has to be refused.
+module Nevers1
+// says T047
+fn f(a: u32, b: u32) -> u32 where a < b and b < a { return a }
+module Nevers2
+// says T047
+fn f(a: u32, b: u32) -> u32 where a < b and b <= a { return a }
+module Nevers3
+// says T047
+fn f(a: u32) -> u32 where a < 3 and a > 5 { return a }
+module Nevers4
+// says T047
+fn f(a: u32) -> u32 where a < 3 and a > 2 { return a }
+module Nevers5
+// says T047
+fn f(a: u32) -> u32 where a > 2 and a < 3 { return a }
+module Nevers6
+// says T047
+fn f(a: u32 in 0..=3) -> u32 where a > 5 { return a }
+module Nevers7
+// says T047
+fn f(a: u32) -> u32 where a < 0 { return a }
+module Nevers8
+// says T047
+fn f(a: u32, b: u32, d: u32) -> u32 where a < b and b < d and d < a { return a }
+module Nevers9
+// says T047
+fn f(a: u32, b: u32, d: u32) -> u32 where d < a and a < b and b < d { return a }
+module Nevers10
+// says T047
+fn f(a: u32 in 0..=3, b: u32 in 5..=9) -> u32 where b < a { return a }
+module Nevers11
+// says T047, R011
+fn f(v: [u32], a: u64) -> u32 where a < length(v) and length(v) < 1 { return v[a] }
+module Nevers12
+// says T047
+fn f(v: [u32; 3]) -> u64 where length(v) > 3 { return length(v) }
+module Nevers13
+struct S { a: u32 b: u32 }
+// says T047
+fn f(s: S) -> u32 where s.a < s.b and s.b < s.a { return s.a }
+module Nevers14
+// says T047
+fn f(a: u32) -> u32 where a == 3 and a == 4 { return a }
+module Nevers15
+// says T047
+fn f(a: u32, b: u32) -> u32 where a == b and b == 4 and a > 4 { return a }
+module Nevers16
+// says R015
+fn f(a: u32) -> u32 where result < a and a < result { return a }
+module Nevers17
+// says T047
+fn f(a: u32, b: u32) -> u32 where a + 3 < b and b < a + 2 { return a }
+module Nevers18
+// says T047
+fn f(a: i32, b: i32 in 0..=9) -> i32 where a < b and b < a + 1 { return a }
+module Nevers19
+// says T047
+fn f(a: u32, b: u32) -> u32 where a < b and b < a { return a }
+fn g() -> u32 { return f(a = 1, b = 2) }
+module Nevers20
+// says T047
+export fn f(a: u32, b: u32) -> u32 where a < b and b < a { return a }
