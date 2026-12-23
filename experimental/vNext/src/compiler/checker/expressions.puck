@@ -1225,7 +1225,9 @@ positional fn facing(
   left: u32,
   right: u32,
 ) -> Checking.Want {
-  if asked.type == 0 and (is_nameless(&c, left) or (qualified(&c, left) and not qualified(&c, right)))
+  // A conversion around flag arithmetic asks for a number. Only the other operand says whose flags they are.
+  if (asked.type == 0 or asked.kind.is_integer())
+      and (is_nameless(&c, left) or (qualified(&c, left) and not qualified(&c, right)))
       and not is_untyped(&c, right) {
     let named = probed(&c, right)
     if Enums.is_choice(&c, named) { return beside(&c, asked, Checking.Found(gives = .parts, type = named)) }

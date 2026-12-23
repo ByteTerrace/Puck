@@ -1,0 +1,4 @@
+module FlagsInConversion
+flags Mask: u32 { none = 0 low = 1 }
+// says T037
+fn f(b: bool, mask: Mask) -> u8 { return sat(u8(if b then (Mask.low ^ mask) else mask)) }
