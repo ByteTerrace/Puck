@@ -14,7 +14,8 @@ sealed class StepWitness {
     enum Op {
         Formula, Constant, Add, Subtract, Multiply, Divide, Remainder, Min, Max, Left = 12, Right, Negate = 30, Abs,
         Equal = 45, Unequal, Less, AtMost, Greater, AtLeast, Convert = 64, Round, Floor, Narrow, Wrap,
-        Stored = 201, Guard, Sum, Difference, Order, Index, Turns, Continues, Present, Linear,
+        Vector = 71, Load = 74, Call = 88, Branch = 91, Loop, Stored = 201, Guard, Sum, Difference, Order, Index,
+        Turns, Continues, Present, Linear,
     }
     enum Form { Number, Read, Add, Subtract, Multiply, Negate, Abs, Min, Max, Select, Lanes }
     enum Rounding { Nearest, Floor, Root }
