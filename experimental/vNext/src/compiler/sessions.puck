@@ -12,6 +12,7 @@
 raw module Sessions
 import Arenas
 import Checker
+import Comments
 import Checking
 import Edited
 import Files
@@ -43,6 +44,7 @@ export struct Source {
   path: [u8] = ""
   text: [u8] = ""
   standard: bool = false  /// Whether it is of the standard library.
+  named: bool = false  /// Whether the caller asks for it, and not only what it needs.
   file: u64 = 0  /// The address of its [Files.File].
 }
 
@@ -151,10 +153,10 @@ export positional fn find(s: &Session, name: [u8]) -> u32? {
 
 /// Adds a source. [path] and [text] have to stay. Returns `false` if the system gives no memory or the source is too
 /// large.
-export fn give(s: &Session, path: [u8], text: [u8], standard: bool) -> bool {
+export fn give(s: &Session, path: [u8], text: [u8], standard: bool, named: bool) -> bool {
   let file = u64(Files.read(source = text, asked = .tree, by = &s.by))
   if file == 0 { return false }
-  s.room.push(&s.sources, Source(path = path, text = text, standard = standard, file = file))
+  s.room.push(&s.sources, Source(path = path, text = text, standard = standard, named = named, file = file))
   return not s.room.full
 }
 
@@ -686,6 +688,34 @@ export fn check(s: &Session) -> bool {
   s.put_in_order()
   for at in s.order.used() { if not s.check_one(at) { return false } }
   return not s.room.full
+}
+
+/// Checks the comments of the sources that the caller named.
+export fn check_comments(s: &Session) {
+  let tops: &[Comments.Top] = s.room.zeros(s.parts.count)
+  for k in 0..length(tops) {
+    let one = s.parts.get(k) else { break }
+    // A world has no names that others link to.
+    if u8(one.sort) > u8(Sort.platform) { continue }
+    let from = s.sources.get(one.source) else { break }
+    tops[k] = Comments.Top(name = one.name, file = from.file, node = one.node)
+  }
+  for k in 0..s.sources.count {
+    let from = s.sources.get(k) else { break }
+    if not from.named { continue }
+    let book = stack(Said.Book)
+    Comments.check(room = &s.room, file = from.file, tops = tops, book = &book)
+    for one in book.mistakes.used() {
+      let message = Message(
+        source = k,
+        said = one,
+        words = book.words.used(),
+        edits = book.edits.used(),
+        remark = one.code == .D001,
+      )
+      s.room.push(&s.messages, message)
+    }
+  }
 }
 
 const failed_example: [u8] = "Example failed\nnote: {a}"

@@ -103,6 +103,9 @@ fn write_all(descriptor: i32, bytes: [u8]) -> bool {
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = text) }
 
+/// Writes [text] to standard error.
+export fn warn(text: [u8]) -> bool { return write_all(descriptor = 2, bytes = text) }
+
 /// Writes [text] to standard output, falling back to standard error if stdout fails.
 export fn report(text: [u8]) {
   if not out(text = text) { let _ = write_all(descriptor = 2, bytes = text) }

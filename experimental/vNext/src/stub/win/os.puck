@@ -156,6 +156,9 @@ foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) 
 
 fn user32(name: ptr) -> ptr { return symbol(library = "user32.dll", name = name) }
 
+/// Writes [text] to standard error.
+export fn warn(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_error), bytes = text) }
+
 /// Reports [text] to standard output, falling back to a Win32 message box when no console output is available.
 export fn report(text: [u8]) {
   if out(text = text) { return }

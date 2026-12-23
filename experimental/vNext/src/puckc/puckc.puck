@@ -1,8 +1,10 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Arenas, Bytes, Checks, Cpu, Derivation, Elf, Faults, Files, Floats, Gates, Linking, Memory, Messages, Os, Pages, Pe, Programs, Rooms, Sessions, Shell, Types, Workspace
+raw module Puckc takes Arenas, Bytes, Cases, Checks, Comments, Cpu, Derivation, Elf, Faults, Files, Floats, Formats, Gates, Linking, Memory, Messages, Os, Pages, Pe, Programs, Rooms, Sessions, Shell, Types, Usage, Workspace
 import Checks
+import Formats
 import Linking
 import Shell
+import Usage
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
@@ -17,9 +19,12 @@ fn command(start: ptr) -> u32 {
   let rest = all[1..] else all[0..0]
   let word = first.text
   if word == "check" { return Checks.check(&m, rest) }
+  if word == "format" { return Formats.format(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
-  Shell.say("puckc: there is no command `")
-  Shell.say(word)
-  Shell.say("`\n")
-  return 2
+  if word == "help" or word == "--help" or word == "-h" {
+    let of = (rest[0] else Shell.Path()).text
+    if of == "" or of == "compiler" { Usage.all(of != "") } else { Usage.say(of) }
+    return 0
+  }
+  return Usage.tell(word)
 }

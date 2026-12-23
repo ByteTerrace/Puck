@@ -59,7 +59,9 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &s, paths.used()) { return 1 }
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }

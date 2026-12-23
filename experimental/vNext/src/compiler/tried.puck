@@ -19,7 +19,7 @@ const nowhere: u32 = Pir.nowhere
 const base: u64 = 4096
 // The steps that one call may take, all calls for a block, and those that make an input smaller.
 const most_steps: u64 = 10000000
-const most_of_block: u64 = 1 << 28
+const most_of_block: u64 = 1 << 25
 const most_smaller: u64 = 20000000
 // How many inputs there may be at most for all of them to be tried, if these are quick.
 const most_whole: u64 = 1 << 22

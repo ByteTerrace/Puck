@@ -1,0 +1,436 @@
+/// A case is a program that says in its comments what `puckc check` says of it (`cases/README.md`). `// says` and a
+/// code behind a statement expects a message of that code that begins on that line. On a line of its own it speaks of
+/// the first line below that is not such a line itself, or of the end of the file. Behind the code may stand how its
+/// edit is trusted, and texts in double quotes that its problem, note or help holds. `// edits mend it` asks that the
+/// edits of the messages, put in round after round, leave a program that checks.
+raw module Cases
+import Lists
+import Excerpts
+import Messages
+import Sessions
+import Shell
+import Said
+import Texts
+import Tried
+import Views
+import Workspace
+
+const says: [u8] = "// says "
+const mends: [u8] = "// edits mend it"
+const most_rounds: u32 = 12
+
+// What a case says of one line. [texts] is what stands behind the code and the trust, with the quotes.
+struct Expected { source: u32 = 0 line: u32 = 0 code: [u8] = "" trust: [u8] = "" texts: [u8] = "" met: bool = false }
+
+positional fn is_code(text: [u8]) -> bool {
+  let a = text[0] else { return false }
+  if a < 'A' or a > 'Z' or length(text) < 4 { return false }
+  if not all(for k in 1..4 { Texts.is_digit(c = text[k]) }) { return false }
+  let next = text[4] else { return true }
+  return not (Texts.is_digit(c = next) or (next >= 'a' and next <= 'z') or (next >= 'A' and next <= 'Z') or next == '_')
+}
+
+// Where the comment of [line] begins that says something, or `none`.
+positional fn says_at(line: [u8]) -> u32? {
+  for k in 0..length(line) {
+    if (line[k..k + length(says)] else "") == says and is_code(line[k + length(says)..] else "") { return wrap(u32(k)) }
+  }
+  return none
+}
+
+positional fn holds(text: [u8], part: [u8]) -> bool {
+  if part == "" { return true }
+  return any(for k in 0..length(text) { (text[k..k + length(part)] else "") == part })
+}
+
+/// Whether [text] is that of a case.
+export positional fn speaks(text: [u8]) -> bool {
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    let end = line_end(rest)
+    if says_at(rest[0..end] else "") != none { return true }
+    rest = rest[end + 1..] else ""
+  }
+  return false
+}
+
+positional fn line_end(text: [u8]) -> u64 {
+  return Views.find_index(items = text, predicate = (c) { c == '\n' }) else length(text)
+}
+
+positional fn trimmed(text: [u8]) -> [u8] {
+  var from: u64 = 0
+  var end = length(text)
+  while from < end bound greatest(u32) {
+    let c = text[from] else { break }
+    if c != ' ' and c != '\r' { break }
+    from += 1
+  }
+  while end > from bound greatest(u32) {
+    let c = text[end - 1] else { break }
+    if c != ' ' and c != '\r' { break }
+    end -= 1
+  }
+  return text[from..end]
+}
+
+// Reads one part of a comment that says something: a code, how its edit is trusted, and texts.
+positional fn expect(item: [u8], source: u32, line: u32) -> Expected {
+  var made = Expected(source = source, line = line, code = item[0..4] else "")
+  var rest = trimmed(item[4..] else "")
+  for word in stack([
+    Shell.Path(text = "no edit"),
+    Shell.Path(text = "fix"),
+    Shell.Path(text = "suggestion"),
+    Shell.Path(text = "placeholder")
+  ]) {
+    if (rest[0..length(word.text)] else "") == word.text {
+      made.trust = word.text
+      rest = trimmed(rest[length(word.text)..] else "")
+      break
+    }
+  }
+  made.texts = rest
+  return made
+}
+
+// Puts what the source [at] says behind [to].
+positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.List(Expected)) {
+  let lines = stack(Lists.List(Shell.Path))
+  var rest = text
+  while true bound greatest(u32) {
+    let end = line_end(rest)
+    m.room.push(&lines, Shell.Path(text = rest[0..end] else ""))
+    rest = rest[end + 1..] else { break }
+  }
+  let all = lines.used()
+  for k in 0..length(all) {
+    let line = all[k].text
+    let at = says_at(line) else { continue }
+    var target = wrap(u32(k))
+    if trimmed(line[0..at] else "") == "" {
+      target = wrap(target + 1)
+      while target < length(all) bound greatest(u32) {
+        let next = all[target].text
+        let there = says_at(next) else { break }
+        if trimmed(next[0..there] else "") != "" { break }
+        target = wrap(target + 1)
+      }
+    }
+    let spoken = line[at + length(says)..] else ""
+    var from: u64 = 0
+    var is_quoted = false
+    for n in 0..=length(spoken) {
+      let c = spoken[n] else ','
+      if c == '"' { is_quoted = not is_quoted }
+      if n < length(spoken) and (c != ',' or is_quoted) { continue }
+      let item = trimmed(spoken[from..n] else "")
+      from = n + 1
+      if is_code(item) { m.room.push(&to, expect(item, source, wrap(target + 1))) }
+    }
+  }
+}
+
+positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
+
+positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: u64) {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 24])
+  w.write_u64(line)
+  put(&m, &to, path)
+  put(&m, &to, ":")
+  put(&m, &to, w.written() else "")
+  put(&m, &to, ": ")
+}
+
+positional fn put_message(m: &Shell.Shell, s: &Sessions.Session, k: u32, to: &Lists.List(u8)) {
+  let p = stack(Excerpts.Page)
+  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return }
+  Messages.write(&p, &s, k, [])
+  put(&m, &to, p.text.used())
+  p.room.arena.close()
+}
+
+/// Writes behind [to] each difference between what the cases among the sources of [s] say and what the check says.
+export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lists.List(u8)) {
+  let open = stack(Lists.List(Expected))
+  for k in 0..s.sources.count {
+    let from = s.sources.get(k) else { break }
+    if from.named { read(&m, from.text, k, &open) }
+  }
+  for k in Messages.sorted(&m, &s) {
+    let one = s.messages.get(k) else { break }
+    let from = s.sources.get(one.source) else { break }
+    let line = Excerpts.position(from.text, one.said.start).line
+    let code = Said.name_of(one.said.code)
+    var is_met = false
+    for n in 0..open.count {
+      let wanted = open.get(n) else { break }
+      if wanted.met or wanted.source != one.source or wanted.line != line or wanted.code != code { continue }
+      is_met = true
+      if let own = &open.items[n] { own.met = true }
+      let trust = Messages.trust(&m, &s, k)
+      if wanted.trust != "" and wanted.trust != trust {
+        put_place(&m, &to, from.path, line)
+        put(&m, &to, "the case says that the edit of ")
+        put(&m, &to, code)
+        put(&m, &to, " is trusted as `")
+        put(&m, &to, wanted.trust)
+        put(&m, &to, "`, and it is `")
+        put(&m, &to, trust)
+        put(&m, &to, "`:\n")
+        put_message(&m, &s, k, &to)
+      }
+      var rest = wanted.texts
+      while length(rest) > 1 bound 64 {
+        let own = rest[1..]
+        let end = Views.find_index(items = own, predicate = (c) { c == '"' }) else { break }
+        let part = own[0..end]
+        rest = trimmed(own[u64(end) + 1..])
+        let is_there = holds(Messages.part(&s, k, one.said.problem), part)
+            or holds(Messages.part(&s, k, one.said.note), part)
+            or holds(Messages.part(&s, k, one.said.help), part)
+        if is_there { continue }
+        put_place(&m, &to, from.path, line)
+        put(&m, &to, "the case says that ")
+        put(&m, &to, code)
+        put(&m, &to, " holds \"")
+        put(&m, &to, part)
+        put(&m, &to, "\", and it does not:\n")
+        put_message(&m, &s, k, &to)
+      }
+      break
+    }
+    if is_met { continue }
+    put_place(&m, &to, from.path, line)
+    put(&m, &to, "the check says what the case does not say:\n")
+    put_message(&m, &s, k, &to)
+  }
+  for one in open.used() {
+    if one.met { continue }
+    put_place(&m, &to, (s.sources.get(one.source) else Sessions.Source()).path, one.line)
+    put(&m, &to, "the case says ")
+    put(&m, &to, one.code)
+    put(&m, &to, ", and the check says nothing of that code there\n")
+  }
+  put(&m, &to, s.stops.used())
+}
+
+/// Checks what [s] has, and where nothing is wrong tries the blocks of the sources that were asked for. Returns `false`
+/// if the system gives no memory.
+export positional fn try_all(s: &Sessions.Session, told: &Tried.Told) -> bool {
+  if not s.check() { return false }
+  let is_wrong = s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
+  if not is_wrong {
+    for k in s.order.used() {
+      let part = s.parts.get(k) else { continue }
+      let from = s.sources.get(part.source) else { continue }
+      if from.named and not s.test(k, &told) { return false }
+    }
+  }
+  s.check_comments()
+  return true
+}
+
+// Checks the program at [path] alone, and writes behind [to] what is not as it should be.
+positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lists.List(u8)) {
+  let paths = stack([Shell.Path; 1])
+  paths[0] = Shell.Path(text = path)
+  let s = stack(Sessions.Session)
+  let told = stack(Tried.Told)
+  if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) or not try_all(&s, &told) {
+    put(&m, &to, "the system gives no memory to check this\n")
+    return
+  }
+  let own = named_source(&s)
+  let text = (s.sources.get(own) else Sessions.Source()).text
+  if speaks(text) {
+    differences(&m, &s, &to)
+  } else {
+    for k in Messages.sorted(&m, &s) {
+      let one = s.messages.get(k) else { break }
+      if not one.remark { put_message(&m, &s, k, &to) }
+    }
+    put(&m, &to, s.stops.used())
+  }
+  if holds(text, mends) and s.stops.count == 0 { mend(&m, &l, &s, path, &to) }
+  s.close()
+}
+
+positional fn named_source(s: &Sessions.Session) -> u32 {
+  for k in 0..s.sources.count { if (s.sources.get(k) else Sessions.Source()).named { return k } }
+  return 0
+}
+
+// Puts the edits into the program at [path], round after round.
+positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Session, path: [u8], to: &Lists.List(u8)) {
+  let was = (first.sources.get(named_source(&first)) else Sessions.Source()).text
+  var now = m.copied(Messages.applied(&m, &first, named_source(&first), true))
+  let paths = stack([Shell.Path; 1])
+  paths[0] = Shell.Path(text = path)
+  for round in 0..most_rounds {
+    Workspace.replace(&l, path, now)
+    let s = stack(Sessions.Session)
+    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) or not s.check() {
+      put(&m, &to, "the system gives no memory to check what its edits made\n")
+      break
+    }
+    s.check_comments()
+    let left = Messages.sorted(&m, &s)
+    var is_last = length(left) == 0 or round + 1 == most_rounds or s.stops.count > 0
+    let next = m.copied(Messages.applied(&m, &s, named_source(&s), true))
+    if next == now { is_last = true }
+    if is_last {
+      if length(left) > 0 {
+        put(&m, &to, "its edits leave messages:\n")
+        for k in left { put_message(&m, &s, k, &to) }
+      } else if s.stops.count > 0 {
+        put(&m, &to, "the checker stops after the edits: ")
+        put(&m, &to, s.stops.used())
+      }
+    }
+    s.close()
+    if is_last { break }
+    now = next
+  }
+  Workspace.replace(&l, path, was)
+}
+
+// The files under [paths], each a program of its own.
+positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> bool {
+  let missing = Workspace.list(&m, paths, &to)
+  if missing == "" { return true }
+  let _ = Workspace.refuse(first = "path not found: `", second = missing, third = "`")
+  return false
+}
+
+positional fn say_number(number: u64) {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 24])
+  w.write_u64(number)
+  Shell.say(w.written() else "")
+}
+
+/// Checks each file under [paths] as a program of its own, and says which do not say or do what they should. Returns
+/// the exit code.
+export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path]) -> u32 {
+  let files = stack(Lists.List(Shell.Path))
+  if not list(&m, paths, &files) { return 2 }
+  var wrong: u32 = 0
+  for one in files.used() {
+    let told = stack(Lists.List(u8))
+    judge(&m, &l, one.text, &told)
+    if told.count == 0 { continue }
+    wrong = sat(wrong + 1)
+    Shell.say(m.shown(one.text))
+    Shell.say(":\n")
+    var rest: [u8] = told.used()
+    while length(rest) > 0 bound greatest(u32) {
+      let end = line_end(rest)
+      Shell.say("  ")
+      Shell.say(rest[0..end] else "")
+      Shell.say("\n")
+      rest = rest[end + 1..] else ""
+    }
+  }
+  if wrong == 0 {
+    Shell.say("All ")
+    say_number(files.count)
+    Shell.say(" programs say and do what they should.\n")
+    return 0
+  }
+  say_number(wrong)
+  Shell.say(" of ")
+  say_number(files.count)
+  Shell.say(" programs say or do otherwise.\n")
+  return 1
+}
+
+/// Writes into each file under [paths] what the check says of it as a program of its own. Returns the exit code.
+export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path]) -> u32 {
+  let files = stack(Lists.List(Shell.Path))
+  if not list(&m, paths, &files) { return 2 }
+  for one in files.used() {
+    let own = stack([Shell.Path; 1])
+    own[0] = one
+    let s = stack(Sessions.Session)
+    let told = stack(Tried.Told)
+    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, own) or not try_all(&s, &told) {
+      return Workspace.refuse(first = "the system gives no memory to check `", second = one.text, third = "`")
+    }
+    let at = named_source(&s)
+    let text = (s.sources.get(at) else Sessions.Source()).text
+    let made = spoken(&m, &s, at)
+    if made != text {
+      if not m.write(one.text, made, false) {
+        return Workspace.refuse(first = "cannot write `", second = one.text, third = "`")
+      }
+      Shell.say("wrote what the check says into ")
+      Shell.say(m.shown(one.text))
+      Shell.say("\n")
+    }
+    s.close()
+  }
+  return 0
+}
+
+// The text of the source [at] with what the check says of it above each line. The texts in quotes that a comment said of a
+// code on a line stay with that.
+positional fn spoken(m: &Shell.Shell, s: &Sessions.Session, at: u32) -> [u8] {
+  let text = (s.sources.get(at) else Sessions.Source()).text
+  let kept = stack(Lists.List(Expected))
+  read(&m, text, at, &kept)
+  let order = Messages.sorted(&m, &s)
+  let made = stack(Lists.List(u8))
+  var rest = text
+  var number: u32 = 0
+  // What begins at a line that goes is said above the next one that stays.
+  var from: u32 = 1
+  while true bound greatest(u32) {
+    let end = line_end(rest)
+    let line = rest[0..end] else ""
+    let is_last = end >= length(rest)
+    number = sat(number + 1)
+    var own = line
+    var stays = true
+    if let place = says_at(line) {
+      own = line[0..place] else ""
+      stays = trimmed(own) != ""
+      var last = length(own)
+      while last > 0 and (own[sat(last - 1)] else 'x') == ' ' bound greatest(u32) { last -= 1 }
+      own = own[0..last] else ""
+    }
+    if stays or is_last {
+      var is_first = true
+      for k in order {
+        let one = s.messages.get(k) else { break }
+        if one.source != at { continue }
+        let there = Excerpts.position(text, one.said.start).line
+        if there < from or (there > number and not is_last) { continue }
+        if is_first {
+          for c in line {
+            if c != ' ' { break }
+            put(&m, &made, " ")
+          }
+        }
+        put(&m, &made, if is_first then says else ", ")
+        is_first = false
+        put(&m, &made, Said.name_of(one.said.code))
+        put(&m, &made, " ")
+        put(&m, &made, Messages.trust(&m, &s, k))
+        for was in kept.used() {
+          if was.line != there or was.code != Said.name_of(one.said.code) or was.texts == "" { continue }
+          put(&m, &made, " ")
+          put(&m, &made, was.texts)
+        }
+      }
+      if not is_first { put(&m, &made, "\n") }
+      from = sat(number + 1)
+    }
+    if stays { put(&m, &made, own) }
+    if is_last { break }
+    if stays { put(&m, &made, "\n") }
+    rest = rest[end + 1..]
+  }
+  return made.used()
+}
