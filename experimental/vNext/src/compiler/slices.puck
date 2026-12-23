@@ -1028,8 +1028,13 @@ positional fn fact_line(unit: &Unit, name: [u8], said: [u8]) -> u32 {
   let end = tree.node(0).next
   for at in 0..end {
     if tree.kind(at) != .Function { continue }
-    let own = tree.own_token_of(id = at, kind = .Name, nth = 0) else { continue }
-    if tree.tokens.text(own) != name { continue }
+    // The words before `fn` are such tokens too.
+    var is_it = false
+    for nth in 1..5 {
+      let own = tree.own_token_of(id = at, kind = .Name, nth = nth) else { break }
+      if tree.tokens.text(own) == name { is_it = true }
+    }
+    if not is_it { continue }
     let from = Located.start_of(&tree, at)
     let last = tree.tokens.token(sat(tree.node(at).end - 1)).end
     for k in from..last { if (unit.text[k..k + length(said)] else "") == said { return line_at(&unit, k) } }

@@ -662,7 +662,14 @@ export positional fn scripts(r: &Edited.Room, waits: [u8], tree: &Grammar.Tree) 
     one.name = line.read_until('\t') else ""
     one.node = number(line.read_until('\t') else "") else 0
     let places = stack(Lists.List(u32))
-    while length(line.rest) > 0 bound nowhere { r.push(&places, number(line.read_until(',') else "") else 0) }
+    while length(line.rest) > 0 bound nowhere {
+      let rest = line.rest
+      let word = line.read_until(',') else ""
+      // Behind the last one there is no comma.
+      let is_last = length(line.rest) == length(rest)
+      if is_last { line.rest = "" }
+      r.push(&places, number(if is_last then rest else word) else 0)
+    }
     one.waits = places.used()
     one.counters = counters(&r, &tree, one.node)
     r.push(&all, one)
