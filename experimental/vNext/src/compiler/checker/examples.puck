@@ -92,9 +92,13 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
   }
   own.properties = min(own.properties, nowhere - 1) + 1
   let to = Checking.Test(sort = .property, node = node, of = own.name)
+  // An `example` asks the nearest `property`, whatever `identity` stands between them.
+  let is_asked = word == "property"
+  let sort = if is_asked then "'property" else "'identity"
   if what.means != .several {
-    let name = numbered(&c, own.name, own.properties, "'property")
-    own.asks = Checking.Meaning(means = .function, at = add(&c, to, name, what))
+    let name = numbered(&c, own.name, own.properties, sort)
+    let made = Checking.Meaning(means = .function, at = add(&c, to, name, what))
+    if is_asked { own.asks = made }
     return
   }
   let many = c.severals.get(what.at) else { return }
@@ -104,12 +108,13 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
     var one = c.versions.get(many.versions.at + k) else { break }
     if one.why != .none or one.kind == .float32 { continue }
     let of = c.functions.get(one.function) else { break }
-    let name = numbered(&c, of.name, own.properties, "'property")
+    let name = numbered(&c, of.name, own.properties, sort)
     one.function = add(&c, to, name, Checking.Meaning(means = .function, at = one.function))
     c.kept.push(&c.versions, one)
   }
   made.versions.count = sat(c.versions.count - made.versions.at)
-  own.asks = Checking.Meaning(means = .several, at = c.kept.put(&c.severals, made))
+  let all = Checking.Meaning(means = .several, at = c.kept.put(&c.severals, made))
+  if is_asked { own.asks = all }
 }
 
 positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Checking.Meaning) {

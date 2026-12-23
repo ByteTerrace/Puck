@@ -191,3 +191,4 @@ X007 `workload` draws integers, fixed-point numbers, booleans and their vectors;
 X008 A `workload` block ends by calling the function it follows.
 X009 A function with more than one `workload` block names each one.
 X010 A `workload` block that rejects more than half its draws represents too few calls to estimate timing.
+X011 A line of an `identity` has two sides that speak of the function before it. The right side of `=>` calls fewer functions and repeats no name.

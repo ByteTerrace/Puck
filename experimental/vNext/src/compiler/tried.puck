@@ -16,6 +16,7 @@ import Lists
 import Merged
 import Pages
 import Pir
+import Reports
 import Supplies
 import Texts
 import TrialCode
@@ -51,9 +52,12 @@ export struct Told {
   upper: bool      /// Whether that was also the code for the upper target.
 }
 
+/// What a block is that failed. Of an `identity` a line can be `idle`: no input met what stands behind its `when`.
+export enum About: u8 { example = 0 property = 1 identity = 2 idle = 3 }
+
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
 export struct Failure {
-  is_property: bool = false
+  about: About = .example
   start: u32 = 0
   end: u32 = 0
   note: [u8] = ""
@@ -154,8 +158,7 @@ positional fn make_code(
   let w = room.joined(["`puckc` cannot make the machine code of the blocks of this module: ", why.shortened(), "."])
   let row = c.tree.node(test.node)
   let end = c.tree.tokens.token(wrap(row.end - 1)).end
-  let is_property = test.sort == .property
-  room.push(&failures, Failure(is_property = is_property, start = c.start(test.node), end = end, note = w))
+  room.push(&failures, Failure(about = about(&c, test), start = c.start(test.node), end = end, note = w))
   return false
 }
 
@@ -320,6 +323,36 @@ positional fn run_all(
   return all
 }
 
+positional fn about(c: &Checking.Checking, test: Checking.Test) -> About {
+  return if test.sort != .property then .example
+      else if c.word(test.node, 0) == "identity" then .identity
+      else .property
+}
+
+// Tells each line of the `identity` [test] whose condition no input met, as [met] has it from the report: such a line
+// says nothing.
+positional fn tell_idle(
+  c: &Checking.Checking,
+  room: &Supplies.Supply,
+  test: Checking.Test,
+  met: u128,
+  failures: &Lists.List(Failure),
+) {
+  let block = c.child(test.node, .Block)
+  var at = c.first(block)
+  var nth: u32 = 0
+  while at != nowhere and nth < Reports.most_conditions bound nowhere {
+    if c.kind(at) == .Identity and c.count(at) > 1 {
+      if (met >> (8 * nth)) & 0xFF == 0 {
+        let end = c.tree.tokens.token(wrap(c.tree.node(at).end - 1)).end
+        room.push(&failures, Failure(about = .idle, start = c.start(at), end = end, note = "It says nothing."))
+      }
+      nth += 1
+    }
+    at = c.after(block, at)
+  }
+}
+
 positional fn try_block(
   c: &Checking.Checking,
   m: &Pir.Module,
@@ -359,6 +392,8 @@ positional fn try_block(
   var image = nowhere
   // How many inputs the interpreter tried. The machine code goes on where that would take too long.
   var ran: u64 = 0
+  // Which conditions of an `identity` held for one of them, a byte for each.
+  var met: u128 = 0
   while place < count bound greatest(u32) {
     if is_whole { Drawn.nth(&i, &room, place, &now) } else { Drawn.input(&i, &room, place, &now) }
     sat(tried += 1)
@@ -366,6 +401,7 @@ positional fn try_block(
       failed = t.fails_with(&room, &i, &now, f)
       sat(ran += 1)
       if failed { break }
+      met = met | read(t.run.memory, Reports.conditions_at, 16)
     }
     image = wrong_code(&t, &code, &i, &now)
     if image != nowhere { break }
@@ -398,7 +434,10 @@ positional fn try_block(
   sat(told.inputs += tried)
   if is_all { sat(told.whole += 1) }
   if failed { image = nowhere }
-  if not failed and image == nowhere { return }
+  if not failed and image == nowhere {
+    if about(&c, test) == .identity { tell_idle(&c, &room, test, met, &failures) }
+    return
+  }
   // A smaller one that fails too says more. One without an end takes too long to look for that.
   let next = stack(Drawn.Input)
   let steps = stack(Drawn.Steps)
@@ -546,7 +585,7 @@ positional fn tell(
   }
   let row = c.tree.node(at)
   let end = c.tree.tokens.token(wrap(row.end - 1)).end
-  room.push(&failures, Failure(is_property = test.sort == .property, start = c.start(at), end = end, note = to.used()))
+  room.push(&failures, Failure(about = about(&c, test), start = c.start(at), end = end, note = to.used()))
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.

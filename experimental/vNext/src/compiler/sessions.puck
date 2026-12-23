@@ -1450,6 +1450,8 @@ export fn check_comments(s: &Session) {
 
 const failed_example: [u8] = "Example failed\nnote: {a}"
 const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check the result for this input against the condition in `property`."
+const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
+const idle_identity: [u8] = "No drawn input meets the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
 const failed_bare: [u8] = "Example failed"
 
 positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
@@ -1502,7 +1504,11 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   TrialCode.clear(&s.coded)
   if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
   for x in failures.used() {
-    let text = if x.note == "" then failed_bare else if x.is_property then failed_property else failed_example
+    let text = if x.note == "" then failed_bare
+        else if x.about == .property then failed_property
+        else if x.about == .identity then failed_identity
+        else if x.about == .idle then idle_identity
+        else failed_example
     s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")
   }
   return not s.trial.short

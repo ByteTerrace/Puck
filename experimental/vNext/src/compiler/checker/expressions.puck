@@ -1056,6 +1056,7 @@ const signs: [Sign] = [
   Sign(text = "<<", op = .shift_left),
   Sign(text = ">>", op = .shift_right, carries = true),
   Sign(text = "==", op = .equal),
+  Sign(text = "=>", op = .equal),
   Sign(text = "!=", op = .unequal),
   Sign(text = "<", op = .less),
   Sign(text = "<=", op = .at_most),
@@ -1807,8 +1808,8 @@ positional fn both(c: &Checking.Checking, left: u32, right: u32, is_and: bool) -
   return behind(&c, Operators.held(&c, condition(&c, left)), right, is_and)
 }
 
-// The same where [a] is what stands on the left.
-positional fn behind(c: &Checking.Checking, a: Checking.Found, right: u32, is_and: bool) -> Checking.Found {
+/// The same where [a] is what stands on the left.
+export positional fn behind(c: &Checking.Checking, a: Checking.Found, right: u32, is_and: bool) -> Checking.Found {
   let op: Pir.Op = if is_and then .bits_and else .bits_or
   let mark = c.learned.mark()
   learn(&c, a, is_and)

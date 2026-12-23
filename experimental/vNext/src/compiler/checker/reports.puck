@@ -19,6 +19,9 @@ const nowhere: u32 = Pir.nowhere
 
 // Where these lie in the report, in bytes: the line, the number of the type of two numbers, and the two.
 const type_at: i64 = 4
+// Behind them, a byte for each condition of an `identity`: whether it held.
+export const conditions_at: u32 = 8
+export const most_conditions: u32 = 16
 const left_at: i64 = 32
 const right_at: i64 = 64
 // Then come the values of names, each with as much room.
@@ -31,6 +34,7 @@ export positional fn is_on(c: &Checking.Checking) -> bool { return c.test.report
 
 /// Whether the statement [at] is a line of a test that says what has to hold.
 export positional fn is_claim(c: &Checking.Checking, at: u32) -> bool {
+  if c.kind(at) == .Identity { return true }
   if c.test.sort == .none or (c.kind(at) != .Value and c.kind(at) != .Call) or c.count(at) != 1 { return false }
   if c.test.sort == .workload and at == c.test.last { return false }
   let call = c.first(at)
@@ -65,6 +69,18 @@ export positional fn begin(c: &Checking.Checking, block: u32, node: u32) {
     if not any(for one in text { one == '\n' }) { TellDeclared.same_line_statement(&c, node) }
   }
   let _ = store(&c, c.draft.constant(.u32, line(&c, node), c.labels.c), 0)
+}
+
+/// Writes whether the condition [holds] of the line [node] of an `identity` does.
+export positional fn condition(c: &Checking.Checking, node: u32, holds: u32) {
+  let block = c.child(c.test.node, .Block)
+  var nth: u32 = 0
+  var at = c.first(block)
+  while at != node and at != nowhere bound nowhere {
+    if c.count(at) > 1 { sat(nth += 1) }
+    at = c.after(block, at)
+  }
+  if nth < most_conditions { let _ = store(&c, holds, conditions_at + nth) }
 }
 
 /// Writes the two numbers of which the condition [ask] says that they are the same.

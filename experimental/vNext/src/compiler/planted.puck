@@ -678,7 +678,7 @@ positional fn is_about(c: &Checking.Checking, test: Checking.Test, name: [u8]) -
   let digits = rest[1..] else ""
   let end: u32 = first_position(for d in digits where not Texts.is_digit(c = d)) else 0
   let word = digits[end..] else ""
-  return (rest[0] else ' ') == '\'' and (word == "property" or word == "'property")
+  return (rest[0] else ' ') == '\'' and (word == "property" or word == "'property" or word == "identity" or word == "'identity")
 }
 
 positional fn is_alike(c: &Checking.Checking, a: u32, b: u32) -> bool {

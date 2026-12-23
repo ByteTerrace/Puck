@@ -1,0 +1,7 @@
+// A condition that no drawn input meets leaves nothing to compare.
+module Idle
+fn half(x: u32) -> u32 { return x / 2 }
+identity(x: u32) {
+  // says X004 "No drawn input meets the condition"
+  half(x = x) == 7 when x < 3 and x > 5
+}
