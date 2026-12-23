@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// </summary>
 static partial class Both {
     /// <summary><paramref name="pir"/> with the marks that <paramref name="at"/> has for its instructions in their order.</summary>
-    static Module Marked(Module pir, int[] at) {
+    internal static Module Marked(Module pir, int[] at) {
         if (at.Length != pir.Functions.Sum(f => Rewrite.All(f.Body).Count())) throw new InvalidDataException($"`{pir.Name}` has {at.Length} marks for another number of steps.");
         var next = 0;
         Region On(Region r) => r with { Body = r.Body.Select(i => {

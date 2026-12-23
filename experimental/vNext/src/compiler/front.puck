@@ -125,6 +125,8 @@ export struct Checked {
   marks: [u32]
   /// The signatures of private functions and test blocks in interface form, when requested.
   signatures: [u8]
+  /// Script node and wait offsets, when requested.
+  waits: [u8]
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
@@ -141,6 +143,8 @@ export fn check(
   lent: [u8],
   tests: bool,
   signatures: bool,
+  explained: bool,
+  waits: bool,
 ) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
   if u64(place) == 0 { return null }
@@ -157,6 +161,8 @@ export fn check(
     tests = tests,
     by = &by,
     signatures = signatures,
+    explained = explained,
+    waits = waits,
   )
   if is_done {
     // A step takes one line, with a name and a number for each value.
@@ -200,6 +206,7 @@ export fn check(
   to.edits = c.told.book.edits.used()
   to.words = c.told.book.words.used()
   to.signatures = made.signatures.used()
+  to.waits = made.waits.used()
   return place
 }
 

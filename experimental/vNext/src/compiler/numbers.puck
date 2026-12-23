@@ -523,7 +523,7 @@ export positional fn met(
   b: Checking.Found,
   own: u32,
 ) -> Checking.Found {
-  if b.ease != .asked and not Counts.is_drawn(&c, own) {
+  if not c.explaining and b.ease != .asked and not Counts.is_drawn(&c, own) {
     c.draft.hoist(own)
     return joined(&c, op, a, b)
   }
