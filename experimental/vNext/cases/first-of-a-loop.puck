@@ -97,6 +97,20 @@ example {
   after(keys = [4, 7], key = 4) == 7 and after(keys = [4, 7], key = 7) == 0 and after(keys = [4], key = 1) == 0
 }
 
+// What it gives goes to the type of its place, as what a `return` gives does.
+fn place_of(x: [u8], byte: u8) -> u32? { return first(for i in 0..length(x) where x[i] == byte) }
+fn small(x: [u32]) -> u8? { return first(for y in x where y < 9) }
+fn five(x: [u8]) -> u8? { return first(for y in x where y < 9 { 5 }) }
+fn from(x: [u8], byte: u8) -> [u8] { return first(for k in 0..length(x) where x[k] == byte { x[k..] }) else x }
+example {
+  place_of(x = "abc", byte = 'c') == 2
+  place_of(x = "abc", byte = 'd') == none
+  small(x = [300, 8]) == 8
+  five(x = [4]) == 5
+  from(x = "abc", byte = 'b') == "bc"
+  from(x = "abc", byte = 'z') == "abc"
+}
+
 // Members of a population, by name and by what they are.
 struct Boat { cargo: u32 = 0 moored: bool = false }
 state { boats: [Boat; ..=70] seen: u32 = 0 }
