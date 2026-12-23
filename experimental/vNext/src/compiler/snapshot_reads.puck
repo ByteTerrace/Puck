@@ -20,6 +20,7 @@ import Sampling
 import Scripts
 import Shading
 import Tables
+import TellNames
 import Views
 
 /// The four ways of reading a place. Constants do not change between ticks.
@@ -202,7 +203,9 @@ positional fn gather(
 export positional fn member(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
   var sample = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
   let name = Records.selected(&c, node)
-  let own = Records.member(&c, base.type, name) else { c.stop(.member_that_there_is, node) return Checking.Found() }
+  let own = Records.member(&c, base.type, name) else {
+    return TellNames.missing_member(&c, base.type, name, node)
+  }
   var before = Records.leaves(&c, base.type)
   before.count = own.leaves.at
   sat(sample.offset += Records.widths(&c, before))
@@ -409,7 +412,10 @@ export positional fn repack(c: &Checking.Checking) -> bool {
 /// The top field of a state read. Use the same member lookup as a tick.
 export positional fn root(c: &Checking.Checking, node: u32, when: Checking.Moment) -> Checking.Found {
   let own = field(&c, node)
-  if own.owner != 0 and own.type == 0 { c.stop(.snapshot_owner, node) return Checking.Found() }
+  if own.owner != 0 and own.type == 0 {
+    TellNames.missing_owner_field(&c, own.owner, node)
+    return Checking.Found()
+  }
   return packed(&c, own, node, when)
 }
 
@@ -436,8 +442,7 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
   let place = Checking.Found(type = own.type)
   if Scripts.is_one(&c, own.type) {
     if (name != "running" and name != "ticks_left") or not Scripts.is_named(&c, c.first(node)) {
-      c.stop(.member_that_there_is, node)
-      return Checking.Found()
+      return TellNames.missing_member(&c, own.type, name, node)
     }
     var ahead = Pir.nowhere
     if name == "ticks_left" {
@@ -465,12 +470,12 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
   var part = Checking.Found()
   if Lanes.count(&c, own.type) > 1 {
     let nth = Lanes.nth(name)
-    if nth >= Lanes.count(&c, own.type) { c.stop(.member_that_there_is, node) return Checking.Found() }
+    if nth >= Lanes.count(&c, own.type) { return TellNames.missing_member(&c, own.type, name, node) }
     part = Places.lane(&c, place, nth)
   } else {
     part = Places.member(&c, place, name)
   }
-  if part.gives != .place { c.stop(.member_that_there_is, node) return Checking.Found() }
+  if part.gives != .place { return TellNames.missing_member(&c, own.type, name, node) }
   own.type = part.type
   sat(own.offset += part.offset)
   return record(&c, own)

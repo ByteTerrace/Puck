@@ -1,0 +1,7 @@
+/// The first one is for them already.
+module FloatsTwice
+
+fn half(x: T) -> T where T in fractional { return x * 0.5 }
+
+// says N002 placeholder
+fn half(x: float32) -> float32 { return x * 0.5 }

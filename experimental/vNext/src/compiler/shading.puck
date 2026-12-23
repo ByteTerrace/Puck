@@ -7,6 +7,7 @@ import Lanes
 import Numbers
 import Operators
 import Pir
+import TellTypes
 
 /// The entry stage of the current function, if it has one.
 export positional fn stage(c: &Checking.Checking) -> Pir.Stage {
@@ -247,7 +248,8 @@ export positional fn math(
   }
   if lanes == 0 and c.row(want.type).is.kind == .float32 { lanes = Lanes.count(&c, want.type) }
   lanes = max(lanes, 1)
-  if (op == .shade_angle and lanes != 2) or lanes > 4 { c.stop(.operands_of_one_type, node) return Checking.Found() }
+  if op == .shade_angle and lanes != 2 { TellTypes.angle(&c, node) return Checking.Found() }
+  if lanes > 4 { c.stop(.operands_of_one_type, node) return Checking.Found() }
   let reads = stack([u32; 3])
   let count = min(length(args), 3)
   for k in 0..count {

@@ -26,6 +26,7 @@ import Pir
 import Reasons
 import Records
 import Tables
+import TellNames
 import Payloads
 import Texts
 import Tied
@@ -36,7 +37,7 @@ import Views
 export positional fn declare(c: &Checking.Checking, node: u32) {
   let name = c.name(c.word(node, 1))
   if not any(for one in c.shown { one.module == c.names.text(name) }) {
-    c.stop(.import_of_a_module_that_there_is, node)
+    TellNames.missing_module(&c, node)
   }
   c.mean(name, .module, 0)
   see(&c, name)
@@ -109,6 +110,14 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
     if family != 0 and c.meaning(family).means == .nothing { c.mean(family, .family, 0) }
   }
   for it in face.functions { function(&c, under(&c, one.module, it.name), it, types) }
+  for it in face.functions {
+    let length = sat(length(it.name) - length(Checking.floating))
+    if it.name[length..] != Checking.floating { continue }
+    let first = c.meaning(under(&c, one.module, it.name[0..length]))
+    let second = c.meaning(under(&c, one.module, it.name))
+    if first.means != .function or second.means != .function { continue }
+    if let own = &c.functions.items[first.at] { own.twin = second.at }
+  }
   for it in face.scripts { script(&c, under(&c, one.module, it.name), it, types) }
   for it in face.generics {
     let name = under(&c, one.module, it.name)
@@ -368,7 +377,6 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   var why = gives.why
   for one in it.takes { if why == .none { why = (types[one] else Known()).why } }
   let effect = Pir.Effect(wrap(u8(it.effect))) else .node
-  if why == .none and effect != .pure and effect != .sim and effect != .node { why = .shaders }
   later(&c, name, .function, why)
   if why != .none { return }
   var own = Checking.Function(

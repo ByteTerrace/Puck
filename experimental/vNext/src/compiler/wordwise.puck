@@ -11,6 +11,7 @@ import Kinds
 import Operators
 import Pir
 import Roots
+import TellTypes
 
 // What the operator of a step like [op] gives that always may run, and lies in [range].
 positional fn free(op: Pir.Op, range: Bounds.Range) -> Operators.Made { return Operators.Made(op = op, range = range) }
@@ -134,7 +135,7 @@ positional fn highest(a: i256, b: i256) -> i256 in 0..=1 << 126 {
 export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
   if a.kind.is_signed() or not a.kind.is_integer() or a.kind.bytes() > 16 {
-    c.stop(.isqrt_of_other_values, node)
+    TellTypes.unsigned_root(&c, node)
     return a
   }
   let from = c.range(a)
