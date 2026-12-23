@@ -49,7 +49,7 @@ number ERROR_LOCK_VIOLATION : code == 32 or code == <33>
 number ERROR_ACCESS_DENIED : code == 33 or code == <5>
 number ERROR_FILE_NOT_FOUND : return code == <2> or
 number ERROR_PATH_NOT_FOUND : code == 2 or code == <3>
-number FILE_ATTRIBUTE_DIRECTORY : found.attributes & <0x10> == 0
+number FILE_ATTRIBUTE_DIRECTORY : is_directory = found.attributes & <0x10>
 number ERROR_NO_MORE_FILES : let whole = GetLastError() == <18>
 number ERROR_ALREADY_EXISTS : create_dir(path = path) or GetLastError() == <183>
 number MEM_RESERVE | MEM_COMMIT : size = bytes, kind = <0x3000>
@@ -275,8 +275,8 @@ number EINVAL : return code == <22> or
 number ENOSYS : code == 22 or code == <38>
 number EOPNOTSUPP : code == 22 or code == 38 or code == <95>
 number struct dirent.d_type : load(u8, found + <18>)
-number DT_DIR : load(u8, found + 18) != <4>
-number struct dirent.d_name : name = found + <19>)
+number DT_DIR : load(u8, found + 18) == <4>
+number struct dirent.d_name : does(name = found + <19>
 number EEXIST : create_dir(path = path) or errno() == <17>
 number PROT_READ | PROT_WRITE : length = 4096, protection = <3>)
 number MAP_PRIVATE | MAP_ANONYMOUS : protection = 3, flags = <0x22>)

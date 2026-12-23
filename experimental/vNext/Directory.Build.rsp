@@ -1,2 +1,0 @@
-# vNext builds stand alone: no MSBuild worker outlives the command (shared machines).
--nodeReuse:false
