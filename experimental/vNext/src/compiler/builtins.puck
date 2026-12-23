@@ -48,6 +48,7 @@ export enum Does: u8 {
   corner = 33    /// Makes one corner of a triangle.
   snapshot = 34  /// Reads a place as it was shown.
   shade = 35     /// Computes with floating-point numbers in a shader.
+  direction = 36  /// Gives the vector of length 1 that points the same way.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -153,6 +154,7 @@ export const rows: [Row] = [
   Row(text = "clmul", is = BuiltIn(does = .carryless, takes = 2)),
   Row(text = "isqrt", is = BuiltIn(does = .root)),
   Row(text = "sqrt", is = BuiltIn(does = .square)),
+  Row(text = "unit_vector", is = BuiltIn(does = .direction)),
   Row(text = "corner", is = BuiltIn(does = .corner)),
   Row(text = "sin_turns", is = BuiltIn(does = .shade, op = .shade_sine)),
   Row(text = "cos_turns", is = BuiltIn(does = .shade, op = .shade_cosine)),

@@ -123,6 +123,29 @@ export positional fn raw(c: &Checking.Checking, of: Checking.Found, kind: Kinds.
   return Lanes.closed(&c, Natives.raw(&c, Lanes.opened(&c, of), kind, node))
 }
 
+// The steps of [of], or the numbers of [kind] with as many.
+positional fn turned(c: &Checking.Checking, of: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  let own = Fixed.raw(&c, of, kind, node)
+  if own.gives == .value {
+    if let known = &c.draft.about.items[own.value] { known.label = c.name("convert") }
+  }
+  return own
+}
+
+/// The vector of length 1 that points as [of] does, or 0 if that is 0.
+export positional fn direction(c: &Checking.Checking, of: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return of }
+  let one = Lanes.opened(&c, of)
+  if not Lanes.is_one(&c, of) or (one.kind != .fixed64 and one.kind != .unit64) {
+    return never(&c, .fixed_point_number, node)
+  }
+  // How long [of] is cancels out, so its steps stand for it.
+  let steps = if one.kind == .unit64 then one else turned(&c, turned(&c, one, .i64, node), .unit64, node)
+  let most = i256(1) << 62
+  let what = Operators.Made(op = .direction, range = Bounds.between(0 - most, most))
+  return Lanes.closed(&c, Operators.work(&c, what, steps, Checking.Found()))
+}
+
 /// Each lane of [of] as a whole number, rounded as [op] says.
 export positional fn whole(
   c: &Checking.Checking,
