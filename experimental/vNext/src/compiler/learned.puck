@@ -418,11 +418,16 @@ positional fn add_below(
   return count + 1
 }
 
-// The same for two values that no constant is left out of.
-positional fn between(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
+// Begins the way of a question at the value [from].
+positional fn start(l: &Learned, d: &Draft.Draft, from: u32) {
   wrap(l.turn += 1)
   l.way.clear()
-  l.reach(&d, a, 0)
+  l.reach(&d, from, 0)
+}
+
+// The same for two values that no constant is left out of.
+positional fn between(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
+  l.start(&d, a)
   let last = stack([Term; most_below])
   let ends = l.below(&d, b, &last)
   var best = least(i256)
@@ -516,25 +521,40 @@ positional fn of_both(l: &Learned, d: &Draft.Draft, x: Term, y: Term, sum: u32) 
   return l.range(&d, value).plus(more, d.code.type(value).kind)
 }
 
-/// The greatest number that `a + b` can be where [a] is known to be at most a difference of which [b] is taken: `n < 64
-/// - used` says that `n + used` is less than 64.
-export positional fn reaches(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
+/// Between which numbers `a + b` lies where [a] is known to be at most or at least a difference of which [b] is taken:
+/// `n < 64 - used` says that `n + used` is less than 64, and so does a `min(n, 63 - used)`. Where [a] is not [named],
+/// only the difference itself counts.
+export positional fn filled(l: &Learned, d: &Draft.Draft, a: u32, b: u32, named: bool) -> Bounds.Range {
   let x = term(&d, a)
   let y = term(&d, b)
-  var most = greatest(i256)
-  if x.of == nowhere or y.of == nowhere { return most }
-  var at = Draft.known(&d, x.of).up
-  while at != 0 bound nowhere {
-    let fact = l.facts.get(wrap(at - 1)) else { break }
-    at = fact.up
-    let own = halves(&d, fact.high, .subtract) else { continue }
-    if own.b.of != y.of { continue }
-    let more = sat(sat(sat(x.plus + y.plus) - own.b.plus) - fact.gap)
-    let all = if own.a.of == nowhere then Bounds.exactly(own.a.plus)
-        else l.range(&d, own.a.of).plus(own.a.plus, d.code.type(own.a.of).kind)
-    if not all.is_empty() and all.high < greatest(i256) { most = min(most, sat(all.high + more)) }
+  var all = Bounds.any
+  if x.of == nowhere or y.of == nowhere { return all }
+  let more = sat(x.plus + y.plus)
+  if not named { return l.with(&d, x.of, y.of, more) }
+  let last = stack([Term; most_below])
+  for one in last[0..l.below(&d, x.of, &last)] {
+    all = all.meet(Bounds.between(l.with(&d, one.of, y.of, sat(more + one.plus)).low, greatest(i256)))
   }
-  return most
+  l.start(&d, x.of)
+  var k: u32 = 0
+  while k < l.way.count and k < patience bound patience {
+    let at = l.way.get(k) else { break }
+    k += 1
+    let far = Draft.known(&d, at).way
+    all = all.meet(Bounds.between(least(i256), l.with(&d, at, y.of, sat(more - far)).high))
+    l.climb(&d, at)
+  }
+  return all
+}
+
+// Between which numbers the sum of [value], [other] and [more] lies, if [value] is a difference of which [other] was
+// taken.
+positional fn with(l: &Learned, d: &Draft.Draft, value: u32, other: u32, more: i256) -> Bounds.Range {
+  let own = halves(&d, value, .subtract) else { return Bounds.any }
+  if own.b.of != other { return Bounds.any }
+  let plus = sat(sat(more + own.a.plus) - own.b.plus)
+  if own.a.of == nowhere { return Bounds.exactly(plus) }
+  return l.range(&d, own.a.of).plus(plus, d.code.type(own.a.of).kind)
 }
 
 // The two values that the exact sum or difference [value] is made of.
