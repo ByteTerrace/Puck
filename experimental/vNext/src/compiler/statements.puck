@@ -1271,8 +1271,9 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       Places.write(&c, there, found)
       return
     }
-    if not is_located and Copies.is_anew(&c, there, last) {
-      Copies.anew(&c, there, last)
+    let value = if is_located then c.part(node, sat(c.count(node) - 2)) else last
+    if Copies.is_anew(&c, there, value) {
+      Copies.anew(&c, there, if is_located then own.found else Checking.Found(), value)
       stirred(&c, there)
       return
     }
@@ -1518,7 +1519,8 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if Copies.takes(&c, own.there) {
     let fails = c.fails
     c.fails = true
-    found = Expressions.located(&c, value)
+    let type = if Copies.is_anew(&c, own.there, value) then Expressions.initial_type(&c, value) else 0
+    found = if type != 0 then Expressions.initial(&c, type, value) else Expressions.located(&c, value)
     c.fails = fails
   } else {
     found = Expressions.taken(&c, Expressions.failing(&c, value, own.type), own.type, value)
@@ -2921,8 +2923,8 @@ positional fn meet_one(c: &Checking.Checking, l: &Turns.Loop, name: Checking.Fou
   let id = c.name(Peopled.told(&c, l.node))
   let each = c.name(Peopled.each(&c, l.node))
   if not c.is_free(id) { TellDeclared.duplicate_name(&c, l.node, c.names.text(id)) }
-  if not c.is_free(each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(each)) }
   Locals.bind(&c, id, Records.said(&c, name.type), name, false)
+  if not c.is_free(each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(each)) }
   Locals.bind(&c, each, Records.said(&c, one.type), one, false)
   block(&c, l.body)
 }

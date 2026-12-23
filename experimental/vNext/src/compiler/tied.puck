@@ -155,16 +155,41 @@ export positional fn prove(c: &Checking.Checking, whole: Checking.Found, node: u
   }
 }
 
+/// Proves what the struct [type] says where one is made in its place of the members [given]. One that is nothing there
+/// begins as the struct says. No `else` is asked, since what is made has no value that could be left out.
+export positional fn prove_given(c: &Checking.Checking, type: u32, given: [Checking.Found], node: u32) {
+  for nth in 0..count(&c, type) {
+    if not c.goes_on() { return }
+    let one = at(&c, type, nth)
+    let values = stack([Checking.Found; Checking.most_claimed])
+    for k in 0..Checking.most_claimed {
+      let name = Checking.claimed(one, k)
+      if name.times == 0 { continue }
+      let part = given[name.of] else Checking.Found()
+      let of = (c.members(type)[name.of] else Types.Part()).type
+      if c.row(of).traits & .in_place != .none { c.stop(.values_in_memory, node) return }
+      let own = c.numbers.get(wrap(Records.leaves(&c, of).at + name.leaf)) else Checking.Said()
+      values[k] = if part.gives == .nothing then c.number(own.kind, first(&c, c.members(type), name), c.draft.here())
+          else if name.lane == 0 then Records.leaf(&c, part, name.leaf)
+          else Lanes.told(&c, Records.leaf(&c, part, name.leaf), name.lane - 1)
+    }
+    if not Claims.shows(&c, one, values) {
+      TellInvariants.relation(&c, node, type, one)
+      return
+    }
+  }
+}
+
 /// Has it known what a struct says of its member that lies at [place] beside the others. Nothing is read for that: what
 /// the others hold is a number that whoever reads them later finds again.
 export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
   let own = c.besides.get(sat(place.beside - 1)) else { return }
-  if Opens.is_open(&c, own.type) or not c.goes_on() { return }
-  let whole = around(&c, place, own)
-  for nth in 0..count(&c, own.type) {
-    let one = at(&c, own.type, nth)
+  if Opens.is_open(&c, own.whole.type) or not c.goes_on() { return }
+  Places.offsets(&c, own.whole)
+  for nth in 0..count(&c, own.whole.type) {
+    let one = at(&c, own.whole.type, nth)
     let values = stack([Checking.Found; Checking.most_claimed])
-    hold(&c, whole, one, &values)
+    hold(&c, own.whole, one, &values)
     Claims.tell(&c, one, values, nowhere)
   }
 }
@@ -172,25 +197,27 @@ export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
 /// Proves that what a struct says holds after [found] is written to its member that lies at [place], as it does before.
 export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u32, found: Checking.Found, node: u32) {
   let own = c.besides.get(sat(place.beside - 1)) else { return }
-  if Opens.is_open(&c, own.type) { c.stop(.where_clauses, node) }
+  let type = own.whole.type
+  if Opens.is_open(&c, type) { c.stop(.where_clauses, node) }
   if not c.goes_on() { return }
   meet(&c, place)
-  let whole = around(&c, place, own)
+  Places.offsets(&c, own.whole)
   // The numbers that are written stand behind each other in those of the struct.
   var first: u32 = 0
-  while (c.ways.get(first) else Checking.Way(offset = place.offset)).offset < place.offset bound Views.most {
+  let from = sat(own.whole.offset + own.offset)
+  while (c.ways.get(first) else Checking.Way(offset = from)).offset < from bound Views.most {
     wrap(first += 1)
   }
   let end = sat(first + Records.leaves(&c, place.type).count)
-  for nth in 0..count(&c, own.type) {
-    let one = at(&c, own.type, nth)
+  for nth in 0..count(&c, type) {
+    let one = at(&c, type, nth)
     let values = stack([Checking.Found; Checking.most_claimed])
-    hold(&c, whole, one, &values)
+    hold(&c, own.whole, one, &values)
     var is_changed = false
     for k in 0..Checking.most_claimed {
       let name = Checking.claimed(one, k)
       if name.times == 0 { continue }
-      let leaf = leaf_of(&c, own.type, name)
+      let leaf = leaf_of(&c, type, name)
       // A claim counts lanes from one. A write to one lane leaves all the others as they were.
       if leaf < first or leaf >= end or (lane != nowhere and name.lane != lane + 1) { continue }
       let value = Records.leaf(&c, found, leaf - first)
@@ -198,20 +225,10 @@ export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u3
       values[k] = if lane != nowhere or name.lane == 0 then value else Lanes.told(&c, value, name.lane - 1)
     }
     if is_changed and not Claims.shows(&c, one, values) {
-      TellInvariants.relation(&c, node, own.type, one)
+      TellInvariants.relation(&c, node, type, one)
       return
     }
   }
-}
-
-// The struct around [place], which stands in it as [own] says. [Checking.Checking.ways] says then where its numbers lie.
-positional fn around(c: &Checking.Checking, place: Checking.Found, own: Checking.Beside) -> Checking.Found {
-  var whole = place
-  whole.type = own.type
-  whole.offset = sat(place.offset - own.offset)
-  whole.beside = 0
-  Places.offsets(&c, whole)
-  return whole
 }
 
 /// Puts what the names of [one] are in the struct that lies at [whole], in [values], once [Places.offsets] has said
@@ -231,7 +248,8 @@ export positional fn hold(
 
 positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed) -> Checking.Found {
   let nth = leaf_of(&c, whole.type, name)
-  let own = c.numbers.get(wrap(Records.leaves(&c, whole.type).at + nth)) else Checking.Said()
+  let of = (c.members(whole.type)[name.of] else Types.Part()).type
+  let own = c.numbers.get(wrap(Records.leaves(&c, of).at + name.leaf)) else Checking.Said()
   var place = whole
   place.type = own.type
   place.offset = (c.ways.get(nth) else Checking.Way()).offset
@@ -244,11 +262,11 @@ positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.
   return Places.unread(&c, place, own)
 }
 
-// Which of the numbers of the struct [type] the name [name] is.
+// Which of the numbers of the struct [type] the name [name] is, as [Places.offsets] has them.
 positional fn leaf_of(c: &Checking.Checking, type: u32, name: Checking.Claimed) -> u32 {
   var nth = name.leaf
   let all = c.members(type)
-  for k in 0..min(length(all), name.of) { nth = sat(nth + Records.leaves(&c, all[k].type).count) }
+  for k in 0..min(length(all), name.of) { nth = sat(nth + Places.numbers(&c, all[k].type)) }
   return nth
 }
 

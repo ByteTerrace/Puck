@@ -17,3 +17,37 @@ example {
   not is_less(p = (0, 0, 0), q = (small, small, small), halves = true)
   not is_less(p = (0, 0, 0), q = (0, small, small), halves = false)
 }
+
+// What a way calls only runs if that way is taken, and only once.
+fn counted(calls: &[u32; 2], at: u32 in 0..2, x: fixed64x3) -> fixed64x3 {
+  calls[at] = wrap(calls[at] + 1)
+  return x
+}
+
+fn scale(calls: &[u32; 2], x: fixed64) -> fixed64 {
+  calls[1] = wrap(calls[1] + 1)
+  return x
+}
+
+fn is_below(calls: &[u32; 2], p: fixed64x3, q: fixed64x3, a: bool, b: bool) -> bool {
+  return all(
+    p < (if a then q * counted(calls = &calls, at = 0, x = q)
+        else if b then q * scale(calls = &calls, x = q.x) else q * q),
+  )
+}
+
+example {
+  let small: fixed64x3 = fixed64x3(0.00001)
+  let none_at_all: fixed64x3 = fixed64x3(0)
+  let calls = stack([0u32, 0])
+  is_below(calls = &calls, p = none_at_all, q = small, a = false, b = false)
+  calls[0] + calls[1] == 0
+  is_below(calls = &calls, p = none_at_all, q = small, a = true, b = true)
+  calls[0] == 1
+  calls[1] == 0
+  is_below(calls = &calls, p = none_at_all, q = small, a = false, b = true)
+  calls[0] == 1
+  calls[1] == 1
+  not is_below(calls = &calls, p = small, q = small, a = false, b = false)
+  calls[0] + calls[1] == 2
+}

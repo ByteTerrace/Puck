@@ -143,8 +143,9 @@ export struct Found {
   beside: u32 = 0
 }
 
-/// A member of a struct of [type] that says something of it: it lies [offset] bytes behind where the struct begins.
-export struct Beside { type: u32 offset: u32 }
+/// A member of the struct that lies at [whole] and says something of it: it lies [offset] bytes behind where that begins.
+/// The place of a member may go by an address of its own, which does not say where the struct is.
+export struct Beside { whole: Found offset: u32 }
 
 /// What a place asks of the expression that stands in it.
 export struct Want {
@@ -797,6 +798,9 @@ export struct Checking {
   laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool
+  /// What says whether the way of a choice runs whose parts are worked out in front of the lanes, or nothing where they
+  /// run anyway.
+  runs: Found = Found()
   weighs: bool                   /// Whether only the type of what is checked counts, whatever a `wrap` in it loses.
   /// Whether an argument is asked which version of a function it means. Operands of two whole types say none then.
   chooses: bool

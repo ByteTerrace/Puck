@@ -2091,7 +2091,7 @@ positional fn nested_front(
   let kind = c.kind(node)
   if not c.goes_on() or kind == .Number { return true }
   if kind == .Conditional and is_choice_ready(&c, node, disturbed) {
-    choice_in_front(&c, node, disturbed)
+    choice_in_front(&c, node, disturbed, false)
     return true
   }
   let is_way = kind != .Conditional and is_by_lanes(&c, node)
@@ -2108,9 +2108,10 @@ positional fn nested_front(
   let is_number = kind == .Name and c.meant(node).means == .constant
   let lies = (kind == .Name or kind == .Select or (kind == .Element and not reads_result(&c, node))) and not disturbed
   if is_number or lies or (kind == .Invoke and filled_with(&c, node) != nowhere) { return true }
-  // By itself such a choice is rounded, and a comparison takes what stands in it exactly.
+  // By itself such a choice is rounded, and a comparison takes what stands in it exactly. So each lane has both ways,
+  // and what has to be worked out in front of them only runs for its own.
   if kind == .Conditional and c.lane_kind.is_fixed() and works_out(&c, node) {
-    c.stop(.formulas, node)
+    choice_in_front(&c, node, disturbed, true)
     return true
   }
   let own_want = if kind == .Invoke and c.built_in(node).way == .sum
@@ -2121,7 +2122,7 @@ positional fn nested_front(
         several = true,
       )
       else Checking.Want(several = true)
-  let found = expression(&c, node, own_want)
+  let found = if c.runs.gives == .nothing then expression(&c, node, own_want) else if_it_runs(&c, node, own_want)
   if not c.goes_on() { return true }
   if found.gives == .parts and not Lanes.is_one(&c, found) {
     c.stop(.structs_where_numbers_stand, node)
@@ -2138,8 +2139,37 @@ positional fn nested_front(
   return true
 }
 
-// The same for the choice [node], of which each lane has both ways: its condition is asked once.
-positional fn choice_in_front(c: &Checking.Checking, node: u32, disturbed: bool) {
+// What [node] gives where [Checking.Checking.runs] holds, and zeros where nobody asks for it.
+positional fn if_it_runs(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  let runs = c.runs
+  let mark = c.learned.mark()
+  let outer = Elses.aside(&c)
+  c.runs = Checking.Found()
+  learn(&c, runs, true)
+  let was = c.draft.open()
+  var found = expression(&c, node, want)
+  let yes = Counts.shut(&c, was)
+  let after_yes = c.learned.leave(&c.draft, mark)
+  let _ = c.draft.open()
+  let zero = if c.goes_on() then Records.started(&c, found.type, 0) else Checking.Found()
+  let no = Counts.shut(&c, was)
+  c.learned.either_memory(&c.draft, after_yes, c.learned.leave(&c.draft, mark))
+  c.runs = runs
+  Elses.rejoin(&c, outer)
+  if not c.goes_on() or (found.gives != .parts and found.gives != .value and found.gives != .number) { return found }
+  let all = Records.choice(&c, runs, found, zero, yes, no, .learnt)
+  return if found.gives == .parts then all else Records.leaf(&c, all, 0)
+}
+
+// Has [Checking.Checking.runs] say whether the way of the condition [ask] runs that is taken where that is [yes].
+positional fn only_where(c: &Checking.Checking, outer: Checking.Found, ask: Checking.Found, yes: bool) {
+  let own = if yes then ask else Numbers.joined(&c, .complement, ask, Checking.Found())
+  c.runs = Operators.held(&c, if outer.gives == .nothing then own else Numbers.joined(&c, .bits_and, outer, own))
+}
+
+// The same for the choice [node], of which each lane has both ways: its condition is asked once. If something in the
+// ways has to be worked out [apart], that only runs where its way is taken.
+positional fn choice_in_front(c: &Checking.Checking, node: u32, disturbed: bool, apart: bool) {
   let asks = c.part(node, 0)
   var ask = condition(&c, asks)
   if c.kind(ungrouped(&c, asks)) != .Name {
@@ -2149,12 +2179,21 @@ positional fn choice_in_front(c: &Checking.Checking, node: u32, disturbed: bool)
     c.kept.push(&c.steady, Checking.Steady(node = asks, found = ask, ease = ease))
   }
   let mark = c.learned.mark()
+  let outer = c.runs
+  let first = c.calls.count
+  if apart { only_where(&c, outer, ask, true) }
   learn(&c, ask, true)
   in_front(&c, c.part(node, 1), disturbed)
   let yes = c.learned.leave(&c.draft, mark)
+  let second = c.calls.count
+  if apart { only_where(&c, outer, ask, false) }
   learn(&c, ask, false)
   in_front(&c, c.part(node, 2), disturbed)
   c.learned.either_memory(&c.draft, yes, c.learned.leave(&c.draft, mark))
+  c.runs = outer
+  if apart and has_depth(&c, first, second) and has_depth(&c, second, c.calls.count) {
+    c.stop(.recursion_in_both_ways_of_a_choice, node)
+  }
 }
 
 // Whether a way of the choice [node] has a formula.
@@ -2172,7 +2211,7 @@ positional fn is_choice_ready(c: &Checking.Checking, node: u32, disturbed: bool)
   let kept = c.steady.count
   let outer = Elses.hush(&c)
   let mark = c.learned.mark()
-  choice_in_front(&c, node, disturbed)
+  choice_in_front(&c, node, disturbed, false)
   let _ = c.learned.leave(&c.draft, mark)
   Elses.speak(&c, outer)
   Counts.cut(&c, from)
@@ -2779,7 +2818,7 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   if not c.goes_on() { return Checking.Found() }
   if q.into.gives == .nothing {
     if not one.kind.is_integer() and not one.kind.is_fixed() {
-      return never(&c, .sum_min_and_max_of_other_values, block)
+      return TellTypes.no_sum(&c, block, one)
     }
     Queries.begin(&c, &q, one.kind)
   }
@@ -4588,7 +4627,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if found.gives == .place {
     var own = Places.member(&c, found, name)
     if own.gives == .place and Tied.names(&c, found.type, name) {
-      let one = Checking.Beside(type = found.type, offset = sat(own.offset - found.offset))
+      let one = Checking.Beside(whole = found, offset = Places.offset_of(&c, found.type, name))
       own.beside = wrap(c.kept.put(&c.besides, one) + 1)
     }
     return if own.gives == .nothing then TellNames.missing_member(&c, found.type, name, node)
@@ -4633,7 +4672,7 @@ positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32, node:
     // What the struct around it says of the lane is known of what is read there.
     if found.beside != 0 {
       var one = c.besides.get(wrap(found.beside - 1)) else { return there }
-      one.offset = sat(one.offset + sat(there.offset - found.offset))
+      one.offset = sat(one.offset + sat(nth * Lanes.of_one(&c, found.type).kind.bytes()))
       there.beside = wrap(c.kept.put(&c.besides, one) + 1)
     }
     return there
@@ -5459,10 +5498,8 @@ positional fn nested_initial(
   node: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let row = c.row(type)
-  if row.is.facts != 0 or row.traits & (.open | .holds_view) != .none {
-    if row.is.marks & .fails != .none and c.count(c.part(node, 1)) == 0 { Tied.start_fault(&c, node, type) }
-    return never(&c, .values_in_memory, node)
-  }
+  if row.is.marks & .fails != .none and c.count(c.part(node, 1)) == 0 { Tied.start_fault(&c, node, type) }
+  if row.traits & (.open | .holds_view) != .none { return never(&c, .values_in_memory, node) }
   let members = c.members(type)
   let values: &[Checking.Found] = c.kept.zeros(length(members))
   let all = c.part(node, 1)
@@ -5498,6 +5535,7 @@ positional fn nested_initial(
     let needs: Types.Traits = if traits & .in_place != .none then .can_start else .begins
     if traits & needs == .none { let _ = TellCalls.missing_member(&c, type, all, members[k].name) }
   }
+  Tied.prove_given(&c, type, values, node)
   if not c.goes_on() { return Checking.Found() }
   let from = c.parts.count
   for one in values { c.kept.push(&c.parts, one) }
