@@ -54,10 +54,7 @@ export fn used(of: &List(T)) -> &[T] where T in any {
 
 /// Returns the element at [index], or `none` where the list has none, before its start or past its end. So a sum or a
 /// difference needs no care: `list.get(list.count - 1)` is the last element, or `none` if the list is empty.
-export fn get(of: &List(T), index: i64) -> T? where T in any {
-  let item = of.used()[index] else { return none }
-  return item
-}
+export fn get(of: &List(T), index: i64) -> T? where T in any { return of.used()[index] else none }
 
 example {
   let list = stack(List(memory = stack([7u32, 8, 9]), count = 2))

@@ -641,8 +641,7 @@ export positional fn script_value(r: &Supplies.Supply, l: &Location, memory: [u8
 export positional fn wait_of(script: &Script, place_at: u32, at: u32, memory: [u8]) -> u32? {
   let tag: u32 = memory[wrap(at + place_at)] else 0
   if tag < first_wait { return none }
-  let wait = script.waits[tag - first_wait] else { return none }
-  return wait
+  return script.waits[tag - first_wait] else none
 }
 
 /// Reads what the checker says of the scripts of a module ([Checker.Checked.waits]). [tree] is that of its source.

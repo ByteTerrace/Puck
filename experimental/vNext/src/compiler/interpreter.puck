@@ -505,8 +505,7 @@ export positional fn arguments(r: &Run, count: u32, from: &Memory.Source) -> &[u
 export positional fn stack_on(r: &Run, count: u32, from: &Memory.Source) -> &[u8]? {
   if not Growable.reserve(of = &r.buffers, least = u64(count) + 1, from = &from) { return none }
   r.top = count
-  let open = &r.buffers.memory[0..count] else { return none }
-  return open
+  return &r.buffers.memory[0..count] else none
 }
 
 /// How many calls are open.

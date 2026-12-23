@@ -710,8 +710,7 @@ positional fn if_of(s: &Work, way: Way) -> Pir.Step {
 positional fn known_now(s: &Work, value: u32) -> u128? {
   let step = s.maker(value)
   if step.op == .constant and s.type_of(value).lanes == 1 {
-    let bits = s.b.numbers[step.extra.at] else { return none }
-    return bits
+    return s.b.numbers[step.extra.at] else none
   }
   let note = s.note(value)
   return if note.turn == s.question then note.now else none

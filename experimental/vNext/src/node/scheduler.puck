@@ -1425,8 +1425,7 @@ positional fn sample_of(node: &State, port: &Plans.Port) -> [u8]? {
   let i = node.sender_of(&port) else { return none }
   let w = &node.worlds[i]
   let export = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.exports[port.export] else { return none }
-  let record = w.state_of()[export.offset..export.offset + export.bytes] else { return none }
-  return record
+  return w.state_of()[export.offset..export.offset + export.bytes] else none
 }
 
 // Returns the index of the export of w that port reads, or none.

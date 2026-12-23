@@ -272,8 +272,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     }
     places[i] = place
   }
-  let root = places[l.root] else { return none }
-  return root
+  return places[l.root] else none
 }
 
 // A state with one u32 field x. The table keeps the descriptor that gave it the type.

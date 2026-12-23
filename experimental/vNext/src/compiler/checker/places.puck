@@ -362,7 +362,8 @@ positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.m
   c.args.truncate(first)
 }
 
-// Puts where each number of a [type] lies that begins at [at] behind [Checking.Checking.args].
+// Puts where each number of a [type] lies that begins at [at] behind [Checking.Checking.args]. In what a type leaves
+// open that is where [Learned] has it, and no address.
 positional fn spread(c: &Checking.Checking, type: u32, at: u32) depth Checking.most_nested bound Views.most {
   let row = c.row(type)
   if row.is.form == .record {
@@ -381,7 +382,7 @@ positional fn spread(c: &Checking.Checking, type: u32, at: u32) depth Checking.m
     return
   }
   c.kept.push(&c.args, at)
-  if row.is.form == .view { c.kept.push(&c.args, sat(at + 8)) }
+  if row.is.form == .view and row.is.marks & .sized == .none { c.kept.push(&c.args, sat(at + 8)) }
 }
 
 /// Has [Checking.Checking.ways] say where the numbers of [at] lie behind its address.
@@ -389,6 +390,16 @@ export positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
   c.ways.clear()
   c.path.clear()
   wander(&c, at) else { c.stop(.deep_types, 0) }
+}
+
+/// Has [Checking.Checking.ways] say where [Learned] has the numbers of [at], also of a type that leaves some open. No
+/// code can read them there: its addresses are those of [offsets].
+export positional fn spots(c: &Checking.Checking, at: Checking.Found) {
+  c.ways.clear()
+  let from = c.args.count
+  spread(&c, at.type, at.offset) else { c.stop(.deep_types, 0) }
+  for k in from..max(from, c.args.count) { c.kept.push(&c.ways, Checking.Way(offset = c.args.get(k) else 0)) }
+  c.args.truncate(from)
 }
 
 /// How many numbers [offsets] has for a place of [type]. An array is one, whatever it holds.

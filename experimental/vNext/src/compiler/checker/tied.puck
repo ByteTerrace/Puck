@@ -10,7 +10,6 @@ import Checking
 import Claims
 import Lanes
 import Lists
-import Opens
 import Pir
 import Places
 import Records
@@ -186,8 +185,8 @@ export positional fn prove_given(c: &Checking.Checking, type: u32, given: [Check
 /// the others hold is a number that whoever reads them later finds again.
 export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
   let own = c.besides.get(place.beside - 1) else { return }
-  if Opens.is_open(&c, own.whole.type) or not c.goes_on() { return }
-  Places.offsets(&c, own.whole)
+  if not c.goes_on() { return }
+  Places.spots(&c, own.whole)
   for nth in 0..count(&c, own.whole.type) {
     let one = at(&c, own.whole.type, nth)
     let values = stack([Checking.Found; Checking.most_claimed])
@@ -200,10 +199,9 @@ export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
 export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u32, found: Checking.Found, node: u32) {
   let own = c.besides.get(place.beside - 1) else { return }
   let type = own.whole.type
-  if Opens.is_open(&c, type) { c.stop(.where_clauses, node) }
   if not c.goes_on() { return }
   meet(&c, place)
-  Places.offsets(&c, own.whole)
+  Places.spots(&c, own.whole)
   // The numbers that are written stand behind each other in those of the struct.
   var first: u32 = 0
   let from = sat(own.whole.offset + own.offset)
@@ -233,8 +231,8 @@ export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u3
   }
 }
 
-/// Puts what the names of [one] are in the struct that lies at [whole], in [values], once [Places.offsets] has said
-/// where its numbers lie.
+/// Puts what the names of [one] are in the struct that lies at [whole], in [values], once [Places.spots] has said where
+/// its numbers lie.
 export positional fn hold(
   c: &Checking.Checking,
   whole: Checking.Found,
@@ -274,7 +272,7 @@ positional fn unread(c: &Checking.Checking, place: Checking.Found, own: Checking
   return found
 }
 
-// Which of the numbers of the struct [type] the name [name] is, as [Places.offsets] has them.
+// Which of the numbers of the struct [type] the name [name] is, as [Places.spots] has them.
 positional fn leaf_of(c: &Checking.Checking, type: u32, name: Checking.Claimed) -> u32 {
   var nth = name.leaf
   let all = c.members(type)

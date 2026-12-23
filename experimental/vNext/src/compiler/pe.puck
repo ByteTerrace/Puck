@@ -346,8 +346,7 @@ positional fn headers_of(file: [u8]) -> Headers? {
 // Returns row [i] of the table of the sections.
 positional fn row_of(file: [u8], i: u32) -> [u8]? {
   let at = sections_at + size(Section) * i
-  let row = file[at..at + size(Section)] else { return none }
-  return row
+  return file[at..at + size(Section)] else none
 }
 
 /// Returns whether [file], a program with the headers of [write], has certificates. It does not say what they are

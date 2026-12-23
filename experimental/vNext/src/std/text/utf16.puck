@@ -45,8 +45,7 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
     to[n] = u16(unit) else { return none }
     wrap(n += 1)
   }
-  let written = to[0..n] else { return none }
-  return written
+  return to[0..n]
 }
 
 /// Writes [units] into [to] and returns what it wrote, or `none` where [units] are ill formed or [to] too short. Then
@@ -68,8 +67,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
     wrap(n += one.length)
   }
   if high != 0 { return none }
-  let written = to[0..n] else { return none }
-  return written
+  return to[0..n] else none
 }
 
 const some: [u16] = [0xE9, 0x65E5, 0xD83D, 0xDE00, '.']

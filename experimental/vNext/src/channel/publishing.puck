@@ -325,6 +325,5 @@ positional fn stub(
     return none
   }
   if not stamping.signs { return made }
-  let signed = Signing.sign(&m, "stub win", made, &stamping.by) else { return none }
-  return signed
+  return Signing.sign(&m, "stub win", made, &stamping.by) else none
 }

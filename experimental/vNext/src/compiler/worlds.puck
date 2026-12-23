@@ -580,8 +580,7 @@ positional fn function(w: &Work, of: Shared) -> Interfaces.Function? {
   let known = w.known
   let face = &known[of.module].face else { return none }
   let functions = if of.is == .script then face.scripts else face.functions
-  let one = functions[of.number] else { return none }
-  return one
+  return functions[of.number] else none
 }
 
 // How a function is called in what is told.

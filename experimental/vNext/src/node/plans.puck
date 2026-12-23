@@ -195,8 +195,7 @@ fn from(p: &Plan, at: u32) -> [u8] {
 fn digest(r: &Readers.Reader) -> [u8] { return r.take(32) }
 
 fn word(p: &Plan, list: u32, i: u32) -> u32 {
-  let some = load(u32, p.bytes[u64(list) + u64(i) * 4..]) else { return none }
-  return some
+  return load(u32, p.bytes[u64(list) + u64(i) * 4..]) else none
 }
 
 /// Returns the length-prefixed UTF-8 slice at byte offset [at] in [p.bytes].
@@ -919,8 +918,7 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
     let begin = r.rest
     for k in 0..Readers.entries(r = &r) { Migrations.next(r = &r, op = &op) }
     if same {
-      let whole = begin[0..wrap(length(begin) - length(r.rest))] else { return none }
-      return whole
+      return begin[0..wrap(length(begin) - length(r.rest))] else none
     }
   }
   return none

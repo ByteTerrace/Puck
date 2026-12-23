@@ -25,8 +25,7 @@ export fn since(at: u32, end: u32) -> Span { return Span(at = at, count = sat(en
 
 /// Returns the elements of [items] that [span] names, or `none` if [items] ends before the last of them.
 export fn of(span: Span, items: [T]) -> [T]? where T in any {
-  let part = items[span.at..u64(span.at) + span.count] else { return none }
-  return part
+  return items[span.at..u64(span.at) + span.count] else none
 }
 
 /// Returns the same as [of], but no elements where that has `none`. It is for spans that are known to fit, such as

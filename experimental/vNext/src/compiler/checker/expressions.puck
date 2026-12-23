@@ -5486,8 +5486,7 @@ positional fn is_linear(c: &Checking.Checking, value: u32) -> bool {
 // Adds [times] times what [node] is to the strides of a place, and to the number that is returned. That is none if
 // [node] is no sum of names and numbers, each some number of times.
 positional fn strides(c: &Checking.Checking, node: u32, times: i256) -> i256? {
-  let far = nested_strides(&c, node, times) else { return none }
-  return far
+  return nested_strides(&c, node, times) else none
 }
 
 positional fn nested_strides(

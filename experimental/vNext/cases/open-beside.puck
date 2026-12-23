@@ -1,0 +1,43 @@
+// What a struct says of its members beside each other holds whatever type it leaves open, also behind a reference.
+module OpenBeside
+struct Lot { memory: &[T] count: u32 = 0 } where T in any where count <= length(memory)
+fn used(of: &Lot(T)) -> &[T] where T in any { return of.memory[0..of.count] }
+fn free(of: &Lot(T)) -> u64 where T in any { return length(of.memory) - of.count }
+fn cut(of: &Lot(T), to: u32) where T in any { if to < of.count { of.count = to } }
+example {
+  let lot = stack(Lot(memory = stack([7u8, 8, 9]), count = 2))
+  let second = used(of = &lot)[1] else { return false }
+  length(used(of = &lot)) == 2 and second == 8 and free(of = &lot) == 1
+  cut(of = &lot, to = 1)
+  cut(of = &lot, to = 3)
+  lot.count == 1 and free(of = &lot) == 2
+}
+
+// Behind members whose size hangs on the open type.
+struct Span { item: T low: u32 = 0 last: T high: u32 = 0 } where T in any where low <= high
+fn size(of: &Span(T)) -> u32 where T in any { return of.high - of.low }
+fn raise(of: &Span(T), to: u32, item: T) where T in any {
+  if to > of.high {
+    of.high = to
+    of.item = item
+  }
+}
+example {
+  let small = stack(Span(item = 1u8, low = 3, last = 2, high = 8))
+  let large = stack(Span(item = 1u64, low = 3, last = 2, high = 8))
+  size(of = &small) == 5 and size(of = &large) == 5
+  raise(of = &small, to = 9, item = 4)
+  raise(of = &large, to = 9, item = 4)
+  small.high == 9 and small.item == 4 and small.last == 2 and small.low == 3
+  large.high == 9 and large.item == 4 and large.last == 2 and large.low == 3
+}
+
+// Beside an array of what is open, and in a struct that leaves the type open itself.
+struct Ring { items: [T; 4] from: u32 = 0 count: u32 = 0 } where T in any where from <= count
+struct Two { first: Ring(T) second: Ring(T) } where T in any
+fn left(of: &Two(T)) -> u32 where T in any { return of.second.count - of.second.from }
+example {
+  let two = stack(Two(u16))
+  two.second = Ring(from = 2, count = 5)
+  left(of = &two) == 3
+}
