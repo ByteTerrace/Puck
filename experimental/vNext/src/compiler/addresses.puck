@@ -16,6 +16,7 @@ import Pir
 import Places
 import Raws
 import Records
+import TellNames
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -158,7 +159,7 @@ export positional fn lies(c: &Checking.Checking, all: Places.Seen, type: u32, no
 
 /// Writes [found], a value of the type [type], where [all] begins, of which [lies] said that it holds one.
 export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found, node: u32) {
-  if all.of != 0 and not all.at.writes { c.stop(.view_that_can_be_written, node) }
+  if all.of != 0 and not all.at.writes { TellNames.store_needs_writable(&c, node) }
   if not c.goes_on() { return }
   Places.write(&c, place(&c, all.at, type), found)
   // It may lie where a place of another type does.

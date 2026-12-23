@@ -28,6 +28,7 @@ import Orders
 import Peopled
 import Pir
 import Places
+import TellNames
 import Plays
 import Records
 import Scripts
@@ -288,7 +289,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
     let name = if c.tree.own_token(one) == none then "" else c.word(one, 0)
     let field = Places.member(&c, there, name)
     let is_twice = any(for before in 0..k { c.word(c.part(all, wrap(u32(before))), 0) == name })
-    if Scripts.is_one(&c, field.type) { c.stop(.script_that_is_started_or_stopped, one) }
+    if Scripts.is_one(&c, field.type) { TellNames.script_field(&c, one, name) }
     if field.gives == .nothing or is_twice { c.stop(.name_for_each_argument, one) }
     let value = c.part(one, 0)
     var type = field.type

@@ -186,7 +186,6 @@ export enum Reason: u16 {
   name_for_each_workload = 273
   name_of_at_most_64_bytes = 289
   name_of_its_own = 109
-  name_that_can_be_assigned_to = 110
   name_that_the_module_shows = 111
   names_of_other_things = 112
   nearer_call = 113
@@ -225,7 +224,6 @@ export enum Reason: u16 {
   optional_values = 136
   optional_views = 137
   part_that_begins_before_it_ends = 138
-  place_that_can_be_written = 140
   population_that_starts_without_members = 404
   population_whose_members_hold_none = 430
   place_where_a_script_can_wait = 403
@@ -246,7 +244,6 @@ export enum Reason: u16 {
   sat_of_other_values = 150
   screen_options = 361
   script_around_this_wait = 377
-  script_that_is_started_or_stopped = 378
   script_that_leaves_itself_alone = 433
   set_of_flags = 151
   shader_table = 370
@@ -345,7 +342,6 @@ export enum Reason: u16 {
   view_of_as_many_elements = 216
   view_of_the_type_of_its_place = 217
   view_of_whole_numbers = 218
-  view_that_can_be_written = 219
   view_that_is_long_enough = 220
   view_that_stays_inside = 221
   views = 222
@@ -567,7 +563,6 @@ const rows: [Row] = [
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
   (.name_of_at_most_64_bytes, "not proved: a name of at most 64 bytes", true),
   (.name_of_its_own, "not proved: a name of its own", true),
-  (.name_that_can_be_assigned_to, "not proved: a name that can be assigned to", true),
   (.name_that_the_module_shows, "not proved: a name that the module shows", true),
   (.names_of_other_things, "names of other things", false),
   (.nearer_call, "not proved: a call that is nearer to the end of its depth", true),
@@ -606,7 +601,6 @@ const rows: [Row] = [
   (.optional_values, "optional values", false),
   (.optional_views, "optional views", false),
   (.part_that_begins_before_it_ends, "not proved: a part that begins before it ends", true),
-  (.place_that_can_be_written, "not proved: a place that can be written", true),
   (.population_that_starts_without_members, "not proved: a population that starts without members", true),
   (.population_whose_members_hold_none, "not proved: a population whose members hold none", true),
   (.place_where_a_script_can_wait, "not proved: a place where a script can wait", true),
@@ -627,11 +621,6 @@ const rows: [Row] = [
   (.sat_of_other_values, "`sat` of other values", false),
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
   (.script_around_this_wait, "not proved: a script around this `wait`", true),
-  (
-    .script_that_is_started_or_stopped,
-    "not proved: a script that something starts or stops, and assigns nothing to",
-    true
-  ),
   (.script_that_leaves_itself_alone, "not proved: a script that does not start or stop itself", true),
   (.set_of_flags, "not proved: a set of flags", true),
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
@@ -738,7 +727,6 @@ const rows: [Row] = [
   (.view_of_as_many_elements, "not proved: a view of as many elements", true),
   (.view_of_the_type_of_its_place, "not proved: a view of the type of its place", true),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
-  (.view_that_can_be_written, "not proved: a view that can be written", true),
   (.view_that_is_long_enough, "not proved: a view that is long enough", true),
   (.view_that_stays_inside, "not proved: a view of a buffer that nothing outside sees", true),
   (.views, "views", false),

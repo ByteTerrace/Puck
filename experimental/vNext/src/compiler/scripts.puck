@@ -15,6 +15,7 @@ import Payloads
 import Pir
 import Places
 import Records
+import TellNames
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -294,7 +295,7 @@ export positional fn goes(
   held: Checking.Found,
   gives: Checking.Found,
 ) {
-  if not there.writes { c.stop(.place_that_can_be_written, 0) }
+  if not there.writes { TellNames.cannot_write_place(&c, 0, 0, there) }
   if not c.goes_on() { return }
   wakes(&c, there, when)
   let type = c.members(there.type)[1].type else 0

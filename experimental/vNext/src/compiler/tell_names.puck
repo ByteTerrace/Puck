@@ -1,0 +1,579 @@
+/// Diagnostics for names, writability, declarations, and scopes (`N`, `D`, `F`, `X`).
+module TellNames
+import Checking
+import Grammar
+import Kinds
+import Pir
+import Records
+import Said
+import Telling
+import Texts
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+positional fn text_of(c: &Checking.Checking, node: u32) -> [u8] {
+  let at = Telling.span(&c.tree, node)
+  return c.tree.tokens.source[at.start..at.end] else ""
+}
+
+positional fn root_of(c: &Checking.Checking, node: u32) -> u32 {
+  var at = node
+  while c.kind(at) == .Select or c.kind(at) == .Element or c.kind(at) == .Part or c.kind(at) == .Group bound nowhere {
+    at = c.part(at, 0)
+  }
+  return at
+}
+
+positional fn type_name(c: &Checking.Checking, type: u32) -> [u8] {
+  let is = c.row(type).is
+  if is.form == .plain and is.lanes <= 1 { return is.kind.name() }
+  if is.form == .plain {
+    let w = stack(Texts.Writer)
+    w.to = c.kept.zeros(32)
+    w.write(is.kind.name())
+    w.write("x")
+    var n = is.lanes
+    let digits = stack([u8; 10])
+    var i: u32 in 0..=10 = 10
+    while i > 0 bound 10 {
+      i -= 1
+      digits[i] = wrap(u8('0' + n % 10))
+      n /= 10
+      if n == 0 { break }
+    }
+    w.write(digits[i..])
+    return w.written() else is.kind.name()
+  }
+  if is.form == .record or is.form == .choice {
+    let text = c.text(is.name)
+    if length(text) > 0 { return text }
+  }
+  if is.form == .population {
+    let text = c.names.text(is.name)
+    if length(text) > 0 { return text }
+  }
+  return "u8"
+}
+
+positional fn is_script_name(c: &Checking.Checking, name: [u8]) -> bool {
+  return name != "" and any(for one in c.scripts.used() { c.names.text(one.name) == name })
+}
+
+positional fn is_state_base(c: &Checking.Checking, base: u32) -> bool {
+  if c.kind(base) != .Name { return false }
+  let what = c.meant(base)
+  if c.word(base, 0) == "state" and what.means == .nothing { return c.plays }
+  if what.means != .local or c.state == 0 { return false }
+  let bt = (c.locals.get(what.at) else Checking.Local()).type
+  let is = c.row(bt).is
+  return bt == c.state or (is.form == .reference and is.of == c.state)
+}
+
+positional fn script_prefix(c: &Checking.Checking, target: u32) -> u32 {
+  if c.scripts.count == 0 { return nowhere }
+  var at = target
+  while at != nowhere bound nowhere {
+    let kind = c.kind(at)
+    if kind == .Name {
+      return if c.meant(at).means == .field and is_script_name(&c, c.word(at, 0)) then at else nowhere
+    }
+    if kind != .Select { return nowhere }
+    if is_script_name(&c, Records.selected(&c, at)) and is_state_base(&c, c.part(at, 0)) { return at }
+    at = c.part(at, 0)
+  }
+  return nowhere
+}
+
+struct Decl { node: u32 = nowhere if_node: u32 = nowhere }
+
+positional fn find_decl(c: &Checking.Checking, name: [u8], before: u32) -> Decl {
+  let fn_node = (c.functions.get(c.function) else Checking.Function(outside = "")).node
+  if fn_node == 0 or before <= fn_node { return Decl() }
+  var found = Decl()
+  var at = wrap(fn_node + 1)
+  while at < before bound nowhere {
+    let kind = c.kind(at)
+    let next = c.tree.node(at).next
+    if kind == .If and next > before and c.count(at) >= 1 {
+      let cond = c.part(at, 0)
+      if c.kind(cond) == .Let and c.word(cond, 1) == name { found = Decl(node = cond, if_node = at) }
+    } else if kind == .Let and found.node != at and next <= before and c.word(at, 1) == name {
+      found = Decl(node = at)
+    } else if kind == .For and next > before and c.word(at, 1) == name {
+      found = Decl(node = at)
+    }
+    at = wrap(at + 1)
+  }
+  return found
+}
+
+positional fn field_type(c: &Checking.Checking, name: [u8]) -> u32 {
+  if c.state == 0 { return 0 }
+  for one in c.members(c.state) { if c.text(one.name) == name { return one.type } }
+  return 0
+}
+
+positional fn over_type(c: &Checking.Checking, over: u32) -> u32 {
+  if c.kind(over) != .Name { return 0 }
+  let what = c.meant(over)
+  if what.means == .local { return (c.locals.get(what.at) else Checking.Local()).type }
+  if what.means == .field { return field_type(&c, c.word(over, 0)) }
+  return 0
+}
+
+positional fn is_record_like(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .record or (is.form == .reference and c.row(is.of).is.form == .record)
+}
+
+positional fn find_input(c: &Checking.Checking, name: [u8]) -> u32 {
+  for k in 0..c.inputs.count {
+    let inp = c.inputs.get(k) else { continue }
+    if c.names.text(inp.name) == name { return k }
+  }
+  return nowhere
+}
+
+// ---- N011: writability and assignment
+
+/// Tells `N011` if the assignment [node] targets a script or one of its fields, returning `true` if handled.
+export positional fn writes_script(c: &Checking.Checking, node: u32) -> bool {
+  let prefix = script_prefix(&c, c.target(node))
+  if prefix == nowhere { return false }
+  if not c.fault(node) { return true }
+  let at = Telling.span(&c.tree, node)
+  let name = text_of(&c, prefix)
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot assign to script `{a}`\nhelp: Start it with `{a}(...)`, or stop it with `{a}.stop()`.\nplaceholder: ",
+    name,
+    "",
+  )
+  return true
+}
+
+/// Tells `N011` when a state initializer tries to assign to a script field.
+export positional fn script_field(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot assign to script `{a}`\nhelp: Start it with `{a}(...)`, or stop it with `{a}.stop()`.\nplaceholder: ",
+    name,
+    "",
+  )
+}
+
+/// Tells `N011` when assigning to an immutable local, parameter, input, or loop variable.
+export positional fn cannot_assign_name(c: &Checking.Checking, node: u32, target: u32) {
+  if not c.fault(node) { return }
+  let stmt = Telling.span(&c.tree, node)
+  let root = root_of(&c, target)
+  let root_span = Telling.span(&c.tree, root)
+  let root_name = text_of(&c, root)
+  let target_span = Telling.span(&c.tree, target)
+  let what = c.meant(root)
+  let input_at = if what.means == .input then what.at else find_input(&c, root_name)
+  if input_at != nowhere {
+    let inp = c.inputs.get(input_at) else Checking.Input()
+    let b = &c.told.book
+    if inp.is_owner {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to owner input `{a}`\nnote: Only its own module can modify this state.\nhelp: Call an exported function on `{a}` instead.",
+        root_name,
+        "",
+      )
+    } else if inp.is_number {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to module number input `{a}`\nnote: Inputs are read-only.",
+        root_name,
+        "",
+      )
+    } else {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to input `{a}`\nnote: Inputs are read-only.",
+        root_name,
+        "",
+      )
+    }
+    b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    return
+  }
+  let decl = find_decl(&c, root_name, node)
+  if decl.node != nowhere and c.kind(decl.node) == .For {
+    if c.count(decl.node) == 3 and c.kind(c.part(decl.node, 1)) != .Where {
+      c.told.book.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to `{a}`, the counter of a `for` loop\nhelp: Use a separate `var` if you need a mutable copy.",
+        root_name,
+        "",
+      )
+      c.told.book.more(stmt.start, stmt.end, "\nplaceholder: ")
+      return
+    }
+    let over = c.part(decl.node, 0)
+    let over_text = text_of(&c, over)
+    let os = Telling.span(&c.tree, over)
+    let ois = c.row(over_type(&c, over)).is
+    let elem = type_name(&c, ois.of)
+    let b = &c.told.book
+    if ois.form == .view and ois.marks & .writes == .none {
+      b.c = elem
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to `{a}`, a copy of an element of `{b}`\nhelp: `{b}` is only read here. Give it the type `&[{c}]`.",
+        root_name,
+        over_text,
+      )
+      b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    } else if ois.form == .population and c.row(ois.of).is.form == .record {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to `{a}`, a copy of a member of `{b}`\nhelp: Write `for {a} in &{b}` to change the members.",
+        root_name,
+        over_text,
+      )
+      b.more(os.start, os.start, "\nsuggestion: &")
+    } else if ois.form == .population {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to `{a}`, a copy of a member of `{b}`\nhelp: Write `for (id, {a}) in {b}` and assign `{b}[id] = ... else { continue }`.",
+        root_name,
+        over_text,
+      )
+      b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    } else {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to `{a}`, a copy of an element of `{b}`\nhelp: Assign through an index or take a writable reference.",
+        root_name,
+        over_text,
+      )
+      b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    }
+    return
+  }
+  if decl.node != nowhere and decl.if_node != nowhere {
+    let rhs_text = text_of(&c, c.part(decl.node, max(c.count(decl.node), 1) - 1))
+    c.told.book.tell(
+      .N011,
+      root_span.start,
+      root_span.end,
+      "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Copy `{a}` into a `var`, change that, and assign it to `{b}`.",
+      root_name,
+      rhs_text,
+    )
+    c.told.book.more(stmt.start, stmt.end, "\nplaceholder: ")
+    return
+  }
+  if decl.node != nowhere and c.kind(decl.node) == .Let {
+    let rhs = c.part(decl.node, max(c.count(decl.node), 1) - 1)
+    let rhs_span = Telling.span(&c.tree, rhs)
+    let rhs_text = text_of(&c, rhs)
+    let b = &c.told.book
+    if c.kind(rhs) == .Element and target != root {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Write `let {a} = &{b}` to change it in place.",
+        root_name,
+        rhs_text,
+      )
+      b.more(rhs_span.start, rhs_span.start, "\nsuggestion: &")
+    } else if target != root and (c.kind(rhs) == .Name or c.kind(rhs) == .Select) {
+      let suffix = c.tree.tokens.source[root_span.end..target_span.end] else ""
+      b.c = suffix
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Assign `{b}{c}` to change it there.",
+        root_name,
+        rhs_text,
+      )
+      b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    } else {
+      b.tell(
+        .N011,
+        root_span.start,
+        root_span.end,
+        "Cannot reassign immutable `let` binding `{a}`\nhelp: Use `var` for a mutable local variable.",
+        root_name,
+        "",
+      )
+      b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    }
+    return
+  }
+  let local = c.locals.get(what.at) else Checking.Local()
+  let is = c.row(local.type).is
+  let name_of_type = type_name(&c, local.type)
+  let b = &c.told.book
+  if is.form == .record {
+    b.tell(
+      .N011,
+      root_span.start,
+      root_span.end,
+      "Cannot assign to `{a}`\nhelp: Give `{a}` the type `&{b}` to change what the caller has.",
+      root_name,
+      name_of_type,
+    )
+  } else {
+    b.tell(
+      .N011,
+      root_span.start,
+      root_span.end,
+      "Cannot assign to read-only target `{a}`\nhelp: Use a writable view (`&[...]`) or `&T` to modify its contents.",
+      root_name,
+      "",
+    )
+  }
+  b.more(stmt.start, stmt.end, "\nplaceholder: ")
+}
+
+/// Tells `N011` when assigning to a memory location that is read-only or not a writable place.
+export positional fn cannot_write_place(c: &Checking.Checking, node: u32, target: u32, there: Checking.Found) {
+  if not c.fault(node) { return }
+  let stmt = Telling.span(&c.tree, node)
+  let tspan = Telling.span(&c.tree, target)
+  let ttext = text_of(&c, target)
+  let root = root_of(&c, target)
+  let rspan = Telling.span(&c.tree, root)
+  let rname = text_of(&c, root)
+  let what = c.meant(root)
+  let input_at = if what.means == .input then what.at else find_input(&c, rname)
+  if input_at != nowhere {
+    let inp = c.inputs.get(input_at) else Checking.Input()
+    let b = &c.told.book
+    if inp.is_owner {
+      b.tell(
+        .N011,
+        rspan.start,
+        rspan.end,
+        "Cannot assign to owner input `{a}`\nnote: Only its own module can modify this state.\nhelp: Call an exported function on `{a}` instead.",
+        rname,
+        "",
+      )
+    } else if there.gives != .place {
+      b.tell(
+        .N011,
+        tspan.start,
+        tspan.end,
+        "Cannot assign to input `{a}`\nnote: Inputs are read-only.",
+        rname,
+        "",
+      )
+    } else {
+      b.tell(
+        .N011,
+        rspan.start,
+        rspan.end,
+        "Cannot assign to input `{a}`\nnote: Inputs are read-only.",
+        rname,
+        "",
+      )
+    }
+    b.more(stmt.start, stmt.end, "\nplaceholder: ")
+    return
+  }
+  if there.gives != .place {
+    c.told.book.tell(
+      .N011,
+      stmt.start,
+      stmt.end,
+      "Assignment target must be a state field, `var`, or memory location\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  let is_record = what.means == .local
+      and is_record_like(&c, (c.locals.get(what.at) else Checking.Local()).type)
+  let b = &c.told.book
+  if is_record {
+    b.tell(
+      .N011,
+      tspan.start,
+      tspan.end,
+      "Cannot assign to `{a}`, which is only read here\nhelp: Take `{b}` with `&` to modify it.",
+      ttext,
+      rname,
+    )
+  } else {
+    b.tell(
+      .N011,
+      tspan.start,
+      tspan.end,
+      "Cannot assign to `{a}` through a read-only view\nhelp: Use a writable view (`&[T]`) to modify this value.",
+      ttext,
+      "",
+    )
+  }
+  b.more(stmt.start, stmt.end, "\nplaceholder: ")
+}
+
+/// Tells `N011` when `add`, `remove`, or `clear` is called on a read-only population.
+export positional fn cannot_change_population(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let recv = text_of(&c, c.part(c.part(node, 0), 0))
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot change `{a}` here, because it is only read\nhelp: Take a writable reference with `&`.\nplaceholder: ",
+    recv,
+    "",
+  )
+  return Checking.Found()
+}
+
+/// Tells `N011` when a `for x in &p` loop tries to mutate members of a read-only population.
+export positional fn cannot_change_members(c: &Checking.Checking, node: u32, over: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, over)
+  let inner = if c.kind(over) == .Unary then c.part(over, 0) else over
+  let name = text_of(&c, inner)
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot change the members of `{a}` here, because it is only read\nhelp: Take `{a}` with `&` to modify its members.\nplaceholder: {a}",
+    name,
+    "",
+  )
+}
+
+/// Tells `N011` when `&` is taken of a read-only place.
+export positional fn cannot_borrow_place(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let inner = if c.kind(node) == .Unary then c.part(node, 0) else node
+  let name = text_of(&c, inner)
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot take writable reference to `{a}` through a read-only view\nhelp: Use a writable view (`&[T]`) to obtain a mutable reference.\nplaceholder: {a}",
+    name,
+    "",
+  )
+}
+
+/// Tells `N011` when passing a read-only place where a writable reference is expected.
+export positional fn cannot_pass_place(
+  c: &Checking.Checking,
+  node: u32,
+  own: u32,
+  found: Checking.Found,
+) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let name = text_of(&c, own)
+  let b = &c.told.book
+  if c.row(found.type).is.form == .population {
+    b.tell(
+      .N011,
+      at.start,
+      at.end,
+      "Cannot change `{a}`, which is only read here\nhelp: Give the parameter a writable `&` type.\nplaceholder: {a}",
+      name,
+      "",
+    )
+  } else if c.kind(node) == .Unary {
+    b.tell(
+      .N011,
+      at.start,
+      at.end,
+      "Cannot take writable reference to `{a}` through a read-only view\nhelp: Take a writable reference with `&`.\nplaceholder: {a}",
+      name,
+      "",
+    )
+  } else {
+    b.tell(
+      .N011,
+      at.start,
+      at.end,
+      "Cannot change `{a}`, which is only read here\nhelp: Pass writable storage.\nplaceholder: {a}",
+      name,
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
+/// Tells `N011` when `store` receives a read-only view.
+export positional fn store_needs_writable(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "`store` requires a writable view\nhelp: Pass a writable view (`&[u8]`) as the destination.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+/// Tells `N011` when taking a writable reference to a read-only view.
+export positional fn cannot_borrow_view(c: &Checking.Checking, node: u32, view_type: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let is = c.row(view_type).is
+  let elem = type_name(&c, is.of)
+  c.told.book.number = if is.marks & .sized != .none then max(is.count, 1) else 1
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot take writable reference to read-only view\nhelp: Pass the view without `&` to a read-only parameter, or supply writable storage.\nplaceholder: stack([{a}; {number}])",
+    elem,
+    "",
+  )
+  return Checking.Found()
+}
+
+/// Tells `N011` when passing a read-only view as a writable view.
+export positional fn cannot_pass_view(c: &Checking.Checking, node: u32, to_type: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let is = c.row(to_type).is
+  let elem = type_name(&c, is.of)
+  c.told.book.number = if is.marks & .sized != .none then max(is.count, 1) else 1
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot pass read-only view as writable\nhelp: Pass writable storage or change the parameter to read-only if the function only reads it.\nplaceholder: stack([{a}; {number}])",
+    elem,
+    "",
+  )
+  return Checking.Found()
+}
