@@ -72,12 +72,12 @@ positional fn member(b: &Bench, m: &Pir.Module, names: [Selection.Entry], row: P
   if row.op == .lookup {
     // Its numbers are known to the passes.
     let at = c.numbers.count
-    if entry.what == .table { if let table = m.tables.items[entry.row] { put_numbers(&c, &m, table) } }
+    if entry.what == .table { if let table = m.tables.used()[entry.row] { put_numbers(&c, &m, table) } }
     c.room.push(&b.tables, Pir.Span(at = at, count = wrap(c.numbers.count - at)))
     made = b.tables.count
   }
   if row.op == .call {
-    let f = m.functions.items[entry.row] else Pir.Function(effect = .node)
+    let f = m.functions.used()[entry.row] else Pir.Function(effect = .node)
     if entry.what != .function or f.effect != .pure { made = 0 }
   }
   c.room.push(&b.members, Member(op = row.op, symbol = row.symbol, member = made))
@@ -93,7 +93,7 @@ export positional fn number_of(m: &Pir.Module, table: Pir.Table, nth: u32) -> u1
   let bytes: u32 = table.type.kind.bytes()
   var value: u128 = 0
   let at = u64(table.at) + u64(nth) * bytes
-  let own = m.data.items[at..at + bytes] else { return 0 }
+  let own = m.data.used()[at..at + bytes] else { return 0 }
   for k in 0..min(length(own), 16) { value = value | (u128(own[k]) << (8 * k)) }
   return value
 }
@@ -135,9 +135,9 @@ positional fn pass(
   Edited.empty(&b.tables, false)
   c.read(&body)
   for k in 0..c.steps.count {
-    let row = c.steps.items[k] else { break }
+    let row = c.steps.used()[k] else { break }
     let number = b.member(&m, names, row)
-    if let step = &c.steps.items[k] { step.member = number }
+    if let step = &c.steps.used()[k] { step.member = number }
   }
   Regions.carry(&c)
   Loops.unroll(&c, false)

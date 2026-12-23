@@ -152,7 +152,7 @@ positional fn finish(fm: &Formatter, group: u32, op: Op, broken: bool) {
 }
 
 positional fn after_remark(fm: &Formatter) -> bool {
-  let last = fm.docs.get(wrap(fm.docs.count - 1)) else { return false }
+  let last = fm.docs.get(fm.docs.count - 1) else { return false }
   return last.op == .Remark
 }
 
@@ -604,7 +604,7 @@ positional fn write(fm: &Formatter, text: [u8], wide: u32, by: u32) {
 positional fn new_line(fm: &Formatter) {
   if not fm.written and fm.note == none { return }
   while fm.out.count > fm.line and fm.out.get(fm.out.count - 1) == ' ' bound Views.most {
-    wrap(fm.out.count -= 1)
+    let _ = fm.out.pop()
     wrap(fm.column -= 1)
   }
   if let note = fm.note {
@@ -817,8 +817,8 @@ positional fn write_all(fm: &Formatter) {
     }
   }
   fm.new_line()
-  while fm.out.get(wrap(fm.out.count - 1)) == '\n' bound Views.most {
-    wrap(fm.out.count -= 1)
+  while fm.out.get(fm.out.count - 1) == '\n' bound Views.most {
+    let _ = fm.out.pop()
   }
   fm.byte('\n')
 }
@@ -841,8 +841,8 @@ positional fn format_all(fm: &Formatter) {
   let docs: &[Doc] = fm.supply.zeros(4 * count)
   let out: &[u8] = fm.supply.zeros(2 * length(fm.tree.tokens.source))
   if fm.supply.short { return }
-  fm.docs.items = docs
-  fm.out.items = out
+  fm.docs = Lists.List(memory = docs)
+  fm.out = Lists.List(memory = out)
   tree(&fm, 0)
   fm.write_all()
 }

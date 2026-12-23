@@ -161,7 +161,7 @@ export positional fn second(
   )
   let at = c.kept.put(&c.functions, own)
   c.mean(own.name, .function, at)
-  if let one = &c.functions.items[what.at] { one.twin = at }
+  if let one = &c.functions.used()[what.at] { one.twin = at }
   return true
 }
 
@@ -238,8 +238,8 @@ export positional fn declare(
   let first = c.severals.get(of) else many
   let start = c.versions.count
   for k in 0..first.versions.count {
-    let it = c.versions.get(wrap(first.versions.at + k)) else { break }
-    if let own = &c.functions.items[it.function] { own.version = c.versions.count }
+    let it = c.versions.get(first.versions.at + k) else { break }
+    if let own = &c.functions.used()[it.function] { own.version = c.versions.count }
     c.kept.push(&c.versions, it)
   }
   for k in 0..min(all.count, 16) {
@@ -266,7 +266,7 @@ export positional fn declare(
   if of == nowhere {
     many.versions = versions
     c.mean(name, .several, c.kept.put(&c.severals, many))
-  } else if let own = &c.severals.items[of] {
+  } else if let own = &c.severals.used()[of] {
     own.versions = versions
     own.has_floats = true
   }
@@ -352,7 +352,7 @@ export positional fn begin(c: &Checking.Checking, of: u32) -> Choice {
 export positional fn at(c: &Checking.Checking, of: u32, nth: u32) -> Checking.Version {
   let many = c.severals.get(of) else Checking.Several()
   if nth >= many.versions.count { return Checking.Version() }
-  return c.versions.get(wrap(many.versions.at + nth)) else Checking.Version()
+  return c.versions.get(many.versions.at + nth) else Checking.Version()
 }
 
 /// How many versions the function [of] has.
@@ -364,7 +364,7 @@ export positional fn count(c: &Checking.Checking, of: u32) -> u32 in 0..=most {
 export positional fn type_at(c: &Checking.Checking, it: Checking.Version, nth: u32) -> u32 {
   let to = c.functions.get(it.function) else Checking.Function(outside = "")
   if nth == nowhere { return to.gives.type }
-  return if nth < to.params.count then (c.params.get(wrap(to.params.at + nth)) else Checking.Param()).type.type else 0
+  return if nth < to.params.count then (c.params.get(to.params.at + nth) else Checking.Param()).type.type else 0
 }
 
 /// Whether the parameter [nth] of the function [of] has not the same type in all versions, or for [Pir.nowhere] what it

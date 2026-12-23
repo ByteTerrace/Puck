@@ -162,14 +162,14 @@ positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
   m.room.push(&to, Job(name = "node", paths = node.used()))
   let worlds = stack(Lists.List(Shell.Path))
   m.list(m.joined(home, "/worlds"), true, &worlds)
-  if let all = &worlds.items[0..worlds.count] { m.sort_paths(&all) }
+  m.sort_paths(&worlds.used())
   for one in worlds.used() {
     m.room.push(&to, Job(name = Shell.name_of(one.text), paths = one_path(&m, one.text)))
   }
   let count = to.count
   for one in edits {
     for k in 0..count {
-      let job = to.items[k] else { break }
+      let job = to.used()[k] else { break }
       if job.name != one.program { continue }
       m.room.push(
         &to,

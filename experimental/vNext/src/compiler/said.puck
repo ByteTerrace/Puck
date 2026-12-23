@@ -109,9 +109,9 @@ export positional fn mark(b: &Book) -> Mark { return (b.mistakes.count, b.edits.
 
 /// Keeps the room for another attempt. Exhaustion still fails the enclosing run of the supply.
 export positional fn cut(b: &Book, to: Mark) {
-  b.mistakes.count = min(b.mistakes.count, to.mistakes)
-  b.edits.count = min(b.edits.count, to.edits)
-  b.words.count = min(b.words.count, to.words)
+  b.mistakes.truncate(to.mistakes)
+  b.edits.truncate(to.edits)
+  b.words.truncate(to.words)
   b.told = false
 }
 

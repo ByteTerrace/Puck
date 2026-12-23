@@ -181,7 +181,7 @@ positional fn link(w: &Work, v: u32, tie: Tie, to: u32, depth: u8) {
 // Puts the links from `first` to `last` behind those of `v`.
 positional fn append(w: &Work, v: u32, first: u32, last: u32) {
   let own = &w.values[v] else { return }
-  if own.first == 0 { own.first = first } else if let end = &w.links.items[own.last] { end.next = first }
+  if own.first == 0 { own.first = first } else if let end = &w.links.used()[own.last] { end.next = first }
   if first != 0 { own.last = last }
 }
 
@@ -189,7 +189,7 @@ positional fn append(w: &Work, v: u32, first: u32, last: u32) {
 fn each_link(w: &Work, v: u32, tie: Tie, do: fn(to: u32)) {
   var at = w.value(v).first
   while at != 0 bound greatest(u32) {
-    let l = w.links.items[at] else { break }
+    let l = w.links.used()[at] else { break }
     if l.tie == tie { do(to = if tie == .wish then l.to else w.one_of(l.to)) }
     at = l.next
   }
@@ -420,7 +420,7 @@ positional fn saving(w: &Work, v: u32) -> u32 {
   for turn in 0..2 {
     var at = w.value(v).first
     while at != 0 bound greatest(u32) {
-      let l = w.links.items[at] else { break }
+      let l = w.links.used()[at] else { break }
       at = l.next
       if l.tie != .slot { continue }
       let place = &w.conventional[w.entry(l.to)] else { continue }
@@ -483,7 +483,7 @@ positional fn follow(w: &Work, a: Lives.Life, b: Lives.Life) -> bool {
 // The register that the value `v` has during a step whose reloads stand from `first` on, or 0.
 positional fn during(w: &Work, first: u32, v: u32) -> u32 {
   for k in first..w.made.reloads.count {
-    let r = w.made.reloads.items[k] else { break }
+    let r = w.made.reloads.used()[k] else { break }
     if r.value == v { return r.own() }
   }
   return w.value(v).own
@@ -585,7 +585,7 @@ positional fn reload(w: &Work) -> bool {
     let used = s.used(&w.f)
     var failed: u32 = 0
     for k in first..made.reloads.count {
-      let r = &made.reloads.items[k] else { return false }
+      let r = &made.reloads.used()[k] else { return false }
       let all = w.value(r.value).shape.registers()
       var open = all & (if r.before then before else all) & (if r.after then after else all)
       // Not those of what is read after it was written, or of what is written before it is read.
@@ -621,12 +621,12 @@ positional fn reload(w: &Work) -> bool {
       continue
     }
     for k in first..made.reloads.count {
-      if let r = &made.reloads.items[k] { r.before = r.before and w.still(r.value) != r.own() }
+      if let r = &made.reloads.used()[k] { r.before = r.before and w.still(r.value) != r.own() }
     }
     w.lose(writing & ~kept)
     for d in defined { w.lose(w.still(d.value)) }
     for k in first..made.reloads.count {
-      let r = made.reloads.items[k] else { return false }
+      let r = made.reloads.used()[k] else { return false }
       w.lose(r.own() | w.still(r.value))
       // A branch may be left out, and its reloads with it.
       if s.what == .branch or writing & ~kept & r.own() != 0 { continue }

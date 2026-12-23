@@ -231,7 +231,7 @@ positional fn write_waits(c: &Checking.Checking, to: &Lists.List(u8)) {
     w.write_u64(c.tree.tokens.token(c.tree.node(script.node).first).start)
     w.write("\t")
     for k in 0..script.waits.count {
-      let stand = c.rests.get(wrap(script.waits.at + k)) else { break }
+      let stand = c.rests.get(script.waits.at + k) else { break }
       if k > 0 { w.write(",") }
       w.write_u64(c.tree.tokens.token(c.tree.node(stand.node).first).start)
     }
@@ -428,7 +428,7 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
     for k in 0..functions {
       let one = c.functions.get(k) else { break }
       let drawing = c.graphics.get(one.of_pass) else { continue }
-      let row = &c.module.functions.items[k] else { break }
+      let row = &c.module.functions.used()[k] else { break }
       if not drawing.repacked or row.regions.count == 0 { continue }
       row = Pir.Function(name = row.name)
       body(&c, k, &to)
@@ -482,7 +482,7 @@ positional fn interface(c: &Checking.Checking, node: u32) {
   }
   for k in 0..c.functions.count {
     head(&c, k)
-    let own = &c.functions.items[k] else { break }
+    let own = &c.functions.used()[k] else { break }
     let has_float = own.gives.kind == .float32
         or any(for param in c.params_of(own.params) { param.type.kind == .float32 })
     own.effect = if not c.has(own.node, "pure") then .node else if has_float then .present else .sim
@@ -499,7 +499,7 @@ positional fn enter_all(c: &Checking.Checking) {
     enter(&c, k, &to)
     if not c.goes_on() { return }
     c.kept.push(&c.made, Checking.Made(of = k, row = c.module.functions.get(count) else Pir.Function()))
-    c.module.functions.count = min(c.module.functions.count, count)
+    c.module.functions.truncate(count)
   }
 }
 
@@ -513,13 +513,13 @@ positional fn enter(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if Statements.needs_left(&c, c.child(own.node, .Block)) { let _ = c.draft.constant(.u32, 0, c.labels.c) }
   let gives = Records.leaves(&c, own.gives.type)
   for nth in 0..gives.count {
-    let one = c.numbers.get(wrap(gives.at + nth)) else own.gives
+    let one = c.numbers.get(gives.at + nth) else own.gives
     let _ = Records.held_zero(&c, c.held_as(one.kind, one.type))
   }
   for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
   let end = c.args.count
   name_like(&c, at, end)
-  let opens = Pir.rows(of = c.opens.items, span = own.opens) else []
+  let opens = Pir.rows(of = c.opens.used(), span = own.opens) else []
   let extra = if length(opens) == 0 then Pir.Span() else Opens.fillers(&c, Opens.listed(&c, opens))
   let _ = Rounds.enter(&c, at, extra)
   let params = Checking.args_of(&c, 0, end)
@@ -543,10 +543,10 @@ positional fn name_like(c: &Checking.Checking, at: u32, count: u32) {
     // [Wides] names the words of a number of several.
     wrap(next += Limbs.count(kind))
     if Limbs.is_wide(kind) { continue }
-    let text = m.names.items[wrap(row.names.at + from.at)..][0..from.count] else { return }
+    let text = m.names.used()[wrap(row.names.at + from.at)..][0..from.count] else { return }
     let label = c.name(text)
     c.draft.code.room.push(&c.draft.copied, label)
-    if let known = &c.draft.about.items[value] { known.label = label }
+    if let known = &c.draft.about.used()[value] { known.label = label }
   }
 }
 
@@ -568,18 +568,18 @@ positional fn draft(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   function(&c, at, &to)
   if c.why == .earlier_state or Reasons.proves(c.why) {
     c.forget(meanings)
-    c.calls.count = calls
+    c.calls.truncate(calls)
     let _ = c.functions.set(index = at, item = one)
     c.unseen = .none
     let first = c.retell()
     function(&c, at, &to)
     c.told_at(first)
     if first.why == .earlier_state { c.why = if c.told.book.mistakes.count > said then .fault else c.unseen }
-    c.calls.count = calls
+    c.calls.truncate(calls)
     let _ = c.functions.set(index = at, item = one)
   }
-  c.module.functions.count = min(c.module.functions.count, count)
-  c.sets.count = min(c.sets.count, sets)
+  c.module.functions.truncate(count)
+  c.sets.truncate(sets)
   let _ = c.is_done(one.name, false)
   c.forget(meanings)
 }
@@ -624,7 +624,7 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     if c.why != .none and Reasons.proves(c.why) {
       let beyond = (c.functions.get(at) else one).is_beyond
       c.forget(meanings)
-      c.calls.count = calls
+      c.calls.truncate(calls)
       let _ = c.functions.set(index = at, item = one)
       let first = c.retell()
       function(&c, at, &to)
@@ -632,7 +632,7 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       let asks = (c.functions.get(at) else one).claims
       let _ = c.functions.set(index = at, item = one)
       // Tests still need to know if the function can wait forever. Calls need no proof of a contradictory condition.
-      if let row = &c.functions.items[at] {
+      if let row = &c.functions.used()[at] {
         row.is_beyond = beyond
         row.claims = asks
       }
@@ -640,11 +640,11 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   // Its row takes the place that waits for it.
   if let row = c.module.functions.get(count) { let _ = c.module.functions.set(index = at, item = row) }
-  c.module.functions.count = min(c.module.functions.count, count)
+  c.module.functions.truncate(count)
   TellTypes.beyond(&c, one.node)
   if c.is_done(one.name, false) and not one.is_unsaid { return }
   c.forget(meanings)
-  c.calls.count = calls
+  c.calls.truncate(calls)
   if one.stage != .none { Shading.unreached(&c, one.of_pass, one.node) }
 }
 
@@ -655,14 +655,14 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
   let fillers = c.done_fillers
   let distances = c.done_distances
   let used: &[bool] = c.kept.zeros(c.functions.count)
-  for k in 0..length(used) { used[k] = (c.functions.items[k] else Checking.Function(outside = "")).is_used }
+  for k in 0..length(used) { used[k] = (c.functions.used()[k] else Checking.Function(outside = "")).is_used }
   let laid: &[bool] = c.kept.zeros(c.tables.count)
-  for k in 0..length(laid) { laid[k] = (c.tables.items[k] else Checking.Table()).is_laid }
+  for k in 0..length(laid) { laid[k] = (c.tables.used()[k] else Checking.Table()).is_laid }
   for k in 0..count {
     let own = c.functions.get(k) else { break }
     if own.several == nowhere or any(for one in c.order.used() { one == k }) { continue }
     body(&c, k, &to)
-    let done = &c.functions.items[k] else { break }
+    let done = &c.functions.used()[k] else { break }
     // No end of calls that go in circles is looked for in what the module does not have.
     for called in c.calls_of(done.calls) {
       if called < count and (c.functions.get(called) else own).several == own.several {
@@ -682,9 +682,9 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
   c.module.shape_index = now.shape_index
   c.module.parts = now.parts
   // The functions of others and the tables that only these versions use went with them.
-  for k in 0..c.functions.count { if let one = &c.functions.items[k] { one.is_used = used[k] else false } }
-  for k in 0..c.tables.count { if let one = &c.tables.items[k] { one.is_laid = laid[k] else false } }
-  c.made.count = min(c.made.count, made)
+  for k in 0..c.functions.count { if let one = &c.functions.used()[k] { one.is_used = used[k] else false } }
+  for k in 0..c.tables.count { if let one = &c.tables.used()[k] { one.is_laid = laid[k] else false } }
+  c.made.truncate(made)
   c.done_fillers = fillers
   c.done_distances = distances
 }
@@ -726,9 +726,13 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   if kind == .Foreign {
     Raws.begins(&c, node)
     var one = c.first(node)
-    while one != nowhere and c.goes_on() bound nowhere {
+    while one != nowhere bound nowhere {
       let text = c.word(one, if c.word(one, 0) == "positional" then 2 else 1)
-      if is_new(&c, one, text) { Raws.declare_foreign(&c, c.name(text), one, node) }
+      if not c.goes_on() {
+        c.lose(c.name(text), .foreign)
+      } else if is_new(&c, one, text) {
+        Raws.declare_foreign(&c, c.name(text), one, node)
+      }
       one = c.after(node, one)
     }
     return
@@ -853,7 +857,10 @@ positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
 
 // Whether nothing else that the module declares has the name [text], which the item [node] gives.
 positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
-  let is_so = c.is_unsaid(c.name(text)) and text != Hosts.digest_name
+  let own = c.meaning(c.name(text))
+  // A name of a foreign block that is refused is free.
+  let is_lost = own.means == .later and own.hides == .foreign
+  let is_so = (is_lost or c.is_unsaid(c.name(text))) and text != Hosts.digest_name
   if not is_so { TellDeclared.duplicate_name(&c, node, text) }
   return is_so
 }
@@ -911,7 +918,7 @@ positional fn work_out(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: 
       if next.at != at { let _ = c.is_done(own.name, true) }
     }
   }
-  if let own = &c.constants.items[at] {
+  if let own = &c.constants.used()[at] {
     if own.circle == .asked and not own.is_worked and c.why != .fault {
       own.circle = .closed
       c.retry()
@@ -932,7 +939,7 @@ positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Ed
   let made = c.made.count
   if own.counts or own.total > 0 { c.stop(.worked_out_constants, own.node) } else { function(&c, at, &to) }
   stand(&c, made)
-  c.made.count = min(c.made.count, made)
+  c.made.truncate(made)
   Workings.wrote(&c, &w, at)
   c.forget(meanings)
   let _ = c.functions.set(index = at, item = own)
@@ -971,13 +978,13 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
         c.told_at(first)
       }
       c.forget(meanings)
-      c.functions.count = min(c.functions.count, count)
+      c.functions.truncate(count)
       c.function = nowhere
       stand(&c, made)
       Workings.run(&c, &w, &job, functions)
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
-      c.module.functions.count = min(c.module.functions.count, functions)
-      c.made.count = min(c.made.count, made)
+      c.module.functions.truncate(functions)
+      c.made.truncate(made)
     }
   }
   Workings.close(&c, &job, at)
@@ -993,7 +1000,7 @@ positional fn head(c: &Checking.Checking, at: u32) {
     signature(&c, at)
     c.told_at(first)
   }
-  let one = &c.functions.items[at] else { return }
+  let one = &c.functions.used()[at] else { return }
   if c.kind(one.node) == .ForeignFunction { Raws.entered(&c, at) }
   one.is_said = true
   one.is_unsaid = not c.is_done(one.name, true)
@@ -1003,7 +1010,7 @@ positional fn head(c: &Checking.Checking, at: u32) {
 // Works out what the foreign function [at] takes and gives.
 positional fn foreign_head(c: &Checking.Checking, at: u32) {
   let to = c.foreigns.get(at) else { return }
-  let own = &c.functions.items[to.function] else { return }
+  let own = &c.functions.used()[to.function] else { return }
   own.params.at = c.params.count
   if not to.has_library {
     c.kept.push(&c.params, Checking.Param(name = c.labels.at, type = Records.said(&c, c.plain(.ptr))))
@@ -1032,7 +1039,7 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
 
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
-  let own = &c.functions.items[at] else { return }
+  let own = &c.functions.used()[at] else { return }
   // What a script takes and gives stands in the state.
   if own.makes == .tick or (own.makes == .nothing and c.kind(own.node) == .Script) {
     own.params.at = c.params.count
@@ -1126,7 +1133,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   // Whoever calls it makes code of it, and a raw module shows none.
   if own.opens.count > 0 and own.is_exported and c.is_raw { TellCalls.raw(&c, own.node) }
   for k in 0..own.opens.count {
-    let open = c.opens.get(wrap(own.opens.at + k)) else 0
+    let open = c.opens.get(own.opens.at + k) else 0
     let is_said = Opens.has(&c, own.gives.type, open)
         or any(for param in c.params_of(own.params) where not Handed.is_one(&c, param.type.type) {
           Opens.has(&c, param.type.type, open)
@@ -1173,9 +1180,9 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   clear(&c, at, &to)
   // What the calls of a function handed over that was given up goes.
   c.fillers = c.done_fillers
-  c.module.fillers.count = min(c.module.fillers.count, c.fillers)
+  c.module.fillers.truncate(c.fillers)
   c.distances = c.done_distances
-  c.module.distances.count = min(c.module.distances.count, c.distances)
+  c.module.distances.truncate(c.distances)
   let meanings = c.meanings.count
   let calls = c.calls.count
   Versions.again(&c, at)
@@ -1225,7 +1232,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.covers.count = 0
   var next_at: u32 = 0
   for nth in 0..own.params.count {
-    let param = c.params.get(wrap(own.params.at + nth)) else { break }
+    let param = c.params.get(own.params.at + nth) else { break }
     let next = sat(next_at + Records.leaves(&c, param.type.type).count)
     let values = Checking.args_of(&c, next_at, next)
     if c.migrates {
@@ -1297,7 +1304,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let params = Checking.args_of(&c, 0, end)
   let results = Locals.values_of(&c, c.result)
   for nth in 0..gives.count {
-    let value = (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value
+    let value = (c.locals.get(results.at + nth) else Checking.Local()).value
     c.kept.push(&c.args, if nth == 1 and depth then Shading.behind(&c, value, coord) else value)
   }
   // The number of what went wrong, of which there is nothing yet.
@@ -1314,7 +1321,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
   if not c.migrates { Feeds.settle(&c) }
   if not d.code.write(0, &to) { return }
-  let row = &c.functions.items[at] else { return }
+  let row = &c.functions.used()[at] else { return }
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
   let name = if Rounds.is_counted(Rounds.of(&c, at)) then Rounds.again(&c, own.name) else own.name
   put(&c, own, &to, name)
@@ -1334,9 +1341,9 @@ positional fn play_on(c: &Checking.Checking, param: Checking.Param, values: [u32
 positional fn fill(c: &Checking.Checking, own: Checking.Function) {
   var next: u32 = 0
   for nth in 0..own.params.count {
-    let param = c.params.get(wrap(own.params.at + nth)) else { return }
+    let param = c.params.get(own.params.at + nth) else { return }
     let first = c.args.get(next) else nowhere
-    let second = c.args.get(wrap(next + 1)) else nowhere
+    let second = c.args.get(next + 1) else nowhere
     if param.fills != 0 and c.goes_on() { Populated.fill(&c, param, first, second, own.node) }
     next = sat(next + Records.leaves(&c, param.type.type).count)
   }
@@ -1361,7 +1368,7 @@ positional fn unwritten(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if not c.goes_on() { return }
   c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
   if not c.draft.code.write(0, &to) { return }
-  let row = &c.functions.items[at] else { return }
+  let row = &c.functions.used()[at] else { return }
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
   put(&c, own, &to, own.name)
 }
@@ -1403,7 +1410,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.turning.count = 0
   c.indices.count = 0
   c.laps.count = 0
-  c.paces = Lists.List(items = [], count = 0)
+  c.paces = Lists.List(memory = [])
   c.counts = Pir.Span()
   c.returned.count = 0
   c.valued.count = 0
@@ -1474,14 +1481,14 @@ positional fn examine(c: &Checking.Checking) {
       }
       let effect = (c.functions.get(test.function) else own).effect
       for k in count..max(count, end) {
-        if let row = &c.module.functions.items[k] { row.effect = effect }
+        if let row = &c.module.functions.used()[k] { row.effect = effect }
       }
     } else {
-      c.module.functions.count = min(c.module.functions.count, count)
-      c.calls.count = min(c.calls.count, calls)
-      c.sets.count = min(c.sets.count, sets)
+      c.module.functions.truncate(count)
+      c.calls.truncate(calls)
+      c.sets.truncate(sets)
     }
-    c.made.count = min(c.made.count, made)
+    c.made.truncate(made)
   }
 }
 
@@ -1491,7 +1498,7 @@ positional fn take_made(c: &Checking.Checking, first: u32) {
     let one = c.made.get(k) else { break }
     c.kept.push(&c.module.functions, one.row)
   }
-  c.made.count = min(c.made.count, first)
+  c.made.truncate(first)
 }
 
 // Has the module have the versions that the function [at] calls.
@@ -1527,7 +1534,7 @@ positional fn ask_more(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     take_made(&c, made)
     ask_versions(&c, k)
   }
-  c.sets.count = min(c.sets.count, sets)
+  c.sets.truncate(sets)
   // What they do is known behind all that they call. Those of a circle would wait for each other.
   let is_known: &[bool] = c.kept.zeros(c.own_functions)
   var left = sat(c.order.count - first)
@@ -1551,14 +1558,14 @@ positional fn ask_more(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   for nth in first..c.order.count {
     let k = c.order.get(nth) else { break }
     let begin = begins[k] else { break }
-    let other = c.order.get(wrap(nth + 1)) else nowhere
+    let other = c.order.get(nth + 1) else nowhere
     let end = begins[other] else c.module.functions.count
     let effect = (c.functions.get(k) else Checking.Function(outside = "")).effect
     for row in begin..max(begin, end) {
-      if let own = &c.module.functions.items[row] { own.effect = effect }
+      if let own = &c.module.functions.used()[row] { own.effect = effect }
     }
   }
-  if not c.is_done(test.name, false) { c.module.functions.count = min(c.module.functions.count, rows) }
+  if not c.is_done(test.name, false) { c.module.functions.truncate(rows) }
 }
 
 // Puts the code that [to] and the draft hold behind that of the functions before, as that of the function [name], which
@@ -1574,7 +1581,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   row.fillers.at = c.fillers
   row.distances.at = c.distances
   for k in 0..own.opens.count {
-    let open = c.row(c.opens.get(wrap(own.opens.at + k)) else 0).is
+    let open = c.row(c.opens.get(own.opens.at + k) else 0).is
     c.kept.push(&m.openings, Pir.Opening(name = c.symbol(opening(&c, name, c.text(open.name))), is_type = true))
   }
   row.takes.count = sat(own.opens.count + Handed.open(&c, c.function))
@@ -1585,14 +1592,14 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
     let all = Records.leaves(&c, param.type.type)
     for nth in 0..all.count {
       c.kept.push(&m.params, if nth == 0 then Places.behind(&c, is, sat(at + 1)) else Pir.Param())
-      let kind = (c.numbers.get(wrap(all.at + nth)) else param.type).kind
+      let kind = (c.numbers.get(all.at + nth) else param.type).kind
       for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
     }
   }
   if own.is_test { c.kept.push(&m.params, Pir.Param()) }
   let at_cycle = if name == own.name then 0 else own.cycle
-  let cycle = c.cycles.get(wrap(at_cycle - 1)) else Checking.Cycle()
-  let others = m.params.items[first..max(first, m.params.count)] else []
+  let cycle = c.cycles.get(at_cycle - 1) else Checking.Cycle()
+  let others = m.params.used()[first..max(first, m.params.count)] else []
   let is_said = any(for one in others {
     one.holds != 0 or one.times != nowhere or one.behind != 0
   })
@@ -1601,7 +1608,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   row.params.count = sat(m.params.count - first)
   let gives = Records.leaves(&c, own.gives.type)
   for nth in 0..gives.count {
-    let one = c.numbers.get(wrap(gives.at + nth)) else own.gives
+    let one = c.numbers.get(gives.at + nth) else own.gives
     var type = c.held_as(one.kind, one.type)
     type.kind = Limbs.part(one.kind)
     for _ in 0..Limbs.count(one.kind) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
@@ -1646,7 +1653,7 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     }
   }
   for k in 0..c.module.functions.count {
-    let row = &c.module.functions.items[k] else { break }
+    let row = &c.module.functions.used()[k] else { break }
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
     if (own.stage != .none or own.needs_gpu) and (own.effect != .gpu or own.outside != "") {
@@ -1663,7 +1670,7 @@ positional fn effects(c: &Checking.Checking, count: u32) {
 
 // Adds that for the function [at] and those from [first] to before [end] that it calls. Returns whether it knew less.
 positional fn add(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool {
-  let own = &c.functions.items[at] else { return false }
+  let own = &c.functions.used()[at] else { return false }
   let was = own
   for to in c.calls_of(own.calls) {
     if to < first or to >= end { continue }

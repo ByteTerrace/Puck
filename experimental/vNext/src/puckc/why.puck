@@ -104,7 +104,7 @@ positional fn compile(m: &Shell.Shell, path: [u8], out: [u8], p: &Program) -> bo
 positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = one.name)) } }
-  if let own = &all.items[0..all.count] { m.sort_paths(&own) }
+  m.sort_paths(&all.used())
   return all.used()
 }
 
@@ -132,31 +132,8 @@ positional fn choose(m: &Shell.Shell, p: &Program, family: [u8]) -> bool {
     return false
   }
   if not read_plan(&m, p.world.plan, &p.plan) { return refuse(&m, ["The plan that was made cannot be read."]) }
-  let all = stack(Lists.List(Sessions.Layout))
-  let plan = &p.plan
-  let blocks = plan.blocks
-  let seats = plan.seats
-  let ports = plan.ports
-  let asks = plan.asks
-  let answers = plan.answers
-  for one in blocks { add_layout(&m, &p, one.layout, &all) }
-  for one in seats { add_layout(&m, &p, one.layout, &all) }
-  for one in ports { add_layout(&m, &p, one.layout, &all) }
-  for one in asks {
-    add_layout(&m, &p, one.question, &all)
-    add_layout(&m, &p, one.answer, &all)
-  }
-  for one in answers {
-    add_layout(&m, &p, one.question, &all)
-    add_layout(&m, &p, one.answer, &all)
-  }
-  p.layouts = all.used()
+  p.layouts = p.build.layouts(&p.plan)
   return true
-}
-
-positional fn add_layout(m: &Shell.Shell, p: &Program, name: [u8], to: &Lists.List(Sessions.Layout)) {
-  if Views.is_zero(of = name) or any(for x in to.used() { x.name == name }) { return }
-  m.room.push(&to, Sessions.Layout(name = name, text = p.build.object(name)))
 }
 
 positional fn read_plan(m: &Shell.Shell, text: [u8], to: &Blueprints.Plan) -> bool {
@@ -317,7 +294,7 @@ positional fn answer(
   let when = number(&m, tick)
   let start = number(&m, h.start)
   let one = &of.member
-  let area = &h.map.areas.items[of.area] else { return false }
+  let area = &h.map.areas.used()[of.area] else { return false }
   if one.is_there and one.place != Located.counted and not Located.is_present(&area, &one, h.memory) {
     let given = Located.given(&area, &one, h.memory)
     let generation = if one.generation != 0 then one.generation else given

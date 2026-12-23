@@ -108,6 +108,33 @@ export positional fn object(b: &Build, digest: [u8]) -> [u8] {
   return m.read(b.path_in(b.folder, digest)) else ""
 }
 
+/// The layouts that [plan] names, each once.
+export positional fn layouts(b: &Build, plan: &Blueprints.Plan) -> [Sessions.Layout] {
+  let all = stack(Lists.List(Sessions.Layout))
+  let blocks = plan.blocks
+  let seats = plan.seats
+  let ports = plan.ports
+  let asks = plan.asks
+  let answers = plan.answers
+  for one in blocks { b.add_layout(one.layout, &all) }
+  for one in seats { b.add_layout(one.layout, &all) }
+  for one in ports { b.add_layout(one.layout, &all) }
+  for one in asks {
+    b.add_layout(one.question, &all)
+    b.add_layout(one.answer, &all)
+  }
+  for one in answers {
+    b.add_layout(one.question, &all)
+    b.add_layout(one.answer, &all)
+  }
+  return all.used()
+}
+
+positional fn add_layout(b: &Build, name: [u8], to: &Lists.List(Sessions.Layout)) {
+  if Views.is_zero(of = name) or any(for x in to.used() { x.name == name }) { return }
+  b.room.push(&to, Sessions.Layout(name = name, text = b.object(name)))
+}
+
 positional fn say(b: &Build, first: [u8], second: [u8], third: [u8]) {
   b.room.push_all(&b.told, first)
   b.room.push_all(&b.told, second)
@@ -164,7 +191,7 @@ positional fn is_named(names: [[u8]], one: [u8]) -> bool { return any(for x in n
 /// [Build.made]. Returns `none` and tells why in [Build.told] where there is no code.
 export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> u32? {
   for k in 0..b.made.count {
-    let one = &b.made.items[k] else { break }
+    let one = &b.made.used()[k] else { break }
     if one.part == at and one.given == given { return k }
   }
   let part = s.parts.get(at) else { return none }
@@ -280,7 +307,7 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
   b.put_lent(&s, &own, &lent)
   var next: u32 = 0
   while next < lent.count bound nowhere {
-    let k = lent.items[next] else { break }
+    let k = lent.used()[next] else { break }
     next += 1
     b.put_lent(&s, &Sessions.checked_at(code_of(&s, k))[0].checking.module, &lent)
   }
@@ -483,7 +510,7 @@ positional fn shader(
 // ---- A world
 
 positional fn part_of(b: &Build, made: u32) -> u32 {
-  let one = &b.made.items[made] else { return nowhere }
+  let one = &b.made.used()[made] else { return nowhere }
   return one.part
 }
 

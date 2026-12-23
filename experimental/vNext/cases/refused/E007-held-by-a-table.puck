@@ -1,0 +1,14 @@
+module shows
+enum Hue { red blue }
+enum Held { nothing some(u32) }
+const holds: [Held; 2] = [.nothing, .some(3)]
+state { n: u32 in 0..3 = 0 hue: Hue = .red }
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position {
+    // says E007 placeholder
+    let one = shown(holds[i % 2])
+    return (0, 0, 0, 1)
+  }
+  fragment -> color0 { return (1, 1, 1, 1) }
+  draw 3
+}

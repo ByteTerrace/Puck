@@ -101,13 +101,13 @@ positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
       hash
     },
     number = next,
-    same = (number) { is_same(w.globals.items, number, own, head, operands) },
+    same = (number) { is_same(w.globals.used(), number, own, head, operands) },
     from = &w.supply.from,
   ) else {
     w.supply.mark_short()
     return 0
   }
-  if at != next { return w.globals.items[u64(at) + 1 + own] else 0 }
+  if at != next { return w.globals.used()[u64(at) + 1 + own] else 0 }
   let id = w.fresh()
   w.supply.push(&w.globals, head)
   for i in 0..n { w.supply.push(&w.globals, if i == own then id else operands[i]) }
@@ -190,7 +190,7 @@ positional fn value_id(w: &Writer, g: &ShaderCode.Graph, v: u32) -> u32 {
 
 // The id at [number] of [list], which it gets here if it has none.
 positional fn named(w: &Writer, list: &Lists.List(u32), number: u32) -> u32 {
-  let known = list.items[number] else { return 0 }
+  let known = list.used()[number] else { return 0 }
   if known != 0 { return known }
   let id = w.fresh()
   let _ = list.set(index = number, item = id)
@@ -268,7 +268,7 @@ positional fn open(w: &Writer, code: Spirv.Code) -> u32 {
 positional fn more(w: &Writer, word: u32) { w.supply.push(&w.code, word) }
 
 positional fn close(w: &Writer, at: u32) {
-  let head = w.code.items[at] else { return }
+  let head = w.code.used()[at] else { return }
   let _ = w.code.set(index = at, item = wrap(head + (w.code.count - at - 1) * 65536))
 }
 
@@ -295,7 +295,7 @@ positional fn load_from(w: &Writer, g: &ShaderCode.Graph, out: u32, address: u32
   w.tell(.load, [w.type_id(g.type_of(out)), w.value_id(&g, out), address])
 }
 
-positional fn port_id(w: &Writer, first: u32, n: u32) -> u32 { return w.names.items[u64(first) + n] else 0 }
+positional fn port_id(w: &Writer, first: u32, n: u32) -> u32 { return w.names.used()[u64(first) + n] else 0 }
 
 positional fn node(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node) {
   let own = n.literal else 0
@@ -333,10 +333,10 @@ positional fn store_to(w: &Writer, g: &ShaderCode.Graph, address: u32, value: u3
 }
 
 positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
-  let b = g.blocks.items[number] else { return }
+  let b = g.blocks.used()[number] else { return }
   w.tell(.label, [w.label(number)])
   for k in 0..b.phis.count {
-    let phi = g.phis.items[u64(b.phis.at) + k] else { return }
+    let phi = g.phis.used()[u64(b.phis.at) + k] else { return }
     w.tell(.phi, [
         w.type_id(g.type_of(phi.out)),
         w.value_id(&g, phi.out),
@@ -347,7 +347,7 @@ positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
       ])
   }
   for k in 0..b.nodes.count {
-    let n = g.nodes.items[u64(b.nodes.at) + k] else { return }
+    let n = g.nodes.used()[u64(b.nodes.at) + k] else { return }
     w.node(&g, n)
   }
   if b.merge != ShaderCode.nowhere {
@@ -376,9 +376,9 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
   if w.supply.short { return }
   // How many of the ways out of a block the walk has taken, plus one, stands in `seen`.
   while path.count > 0 bound greatest(u32) {
-    let at = path.items[path.count - 1] else { break }
-    let b = g.blocks.items[at] else { break }
-    let taken = seen.items[at] else { break }
+    let at = path.used()[path.count - 1] else { break }
+    let b = g.blocks.used()[at] else { break }
+    let taken = seen.used()[at] else { break }
     let _ = seen.set(index = at, item = min(taken, 2) + 1)
     let to = if taken == 0 and (b.exit == .jump or b.exit == .branch) then b.to
         else if taken == 1 and b.exit == .branch then b.other
@@ -434,7 +434,7 @@ positional fn write_all(w: &Writer, g: &ShaderCode.Graph, outside: &Outside, out
   let order = stack(Lists.List(u32))
   w.order_blocks(&g, &order)
   for k in 0..order.count {
-    let number = order.items[k] else { break }
+    let number = order.used()[k] else { break }
     w.block(&g, number)
   }
   w.tell(.function_end, [])

@@ -79,7 +79,7 @@ positional fn one(c: &Checking.Checking, node: u32, type: u32, all: &Lists.List(
 
 // The same for the numbers of the [table], which has to have the elements of the array [type].
 positional fn shown(c: &Checking.Checking, table: u32, type: u32, node: u32, all: &Lists.List(u8)) {
-  let own = c.tables.get(wrap(table - 1)) else Checking.Table()
+  let own = c.tables.get(table - 1) else Checking.Table()
   let is = c.row(type).is
   let of = if own.row == 0 then own.of else own.row
   if of != is.of or Tables.length_of(&c, table) != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
@@ -142,7 +142,7 @@ export positional fn image(c: &Checking.Checking) -> [u8] {
   for k in 0..length(parts) {
     let type = parts[k].type
     at = Places.aligned(&c, at, type)
-    lay(&c, bytes, at, type, c.starts.items[k] else 0) else { c.stop(.deep_types, 0) }
+    lay(&c, bytes, at, type, c.starts.used()[k] else 0) else { c.stop(.deep_types, 0) }
     at = sat(at + c.row(type).bytes)
   }
   return bytes
@@ -192,7 +192,7 @@ positional fn lay(
   Places.offsets(&c, Checking.Found(gives = .place, type = type, offset = at))
   var from: u64 = 0
   for k in 0..all.count {
-    let own = c.numbers.get(wrap(all.at + k)) else Checking.Said()
+    let own = c.numbers.get(all.at + k) else Checking.Said()
     let first = (c.ways.get(k) else Checking.Way()).offset
     // A number of more than 128 bits is words of 64.
     let size = if Limbs.is_wide(own.kind) then 8 else own.kind.bytes()

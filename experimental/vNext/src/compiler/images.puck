@@ -86,10 +86,10 @@ export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool 
   for name in names { w.code.room.push(&w.roots, Merged.symbol_in(&w.merge.room, &m, name)) }
   // What only shaders call keeps its place among the exports, and has no machine code.
   for k in 0..m.functions.count {
-    let f = m.functions.items[k] else { break }
+    let f = m.functions.used()[k] else { break }
     if f.effect != .gpu or f.stage != .none { continue }
     let made = Closed.hollow(&w.merge.room, &m, f)
-    m.functions.items[k] = made else { break }
+    m.functions.used()[k] = made else { break }
   }
   Merged.keep(&w.code.room, &m, w.roots.used(), true)
   Supplied.run(&w.code, &w.made, &m)
@@ -150,7 +150,7 @@ export struct Other { library: [u8] symbol: [u8] binding: [u8] ordinal: u32 }
 positional fn offset_of(linked: &Linker.Linked, symbol: u32) -> u32 {
   let place = linked.placed_at.get(symbol) else 0
   if place == 0 { return 0 }
-  let one = &linked.functions.items[place - 1] else { return 0 }
+  let one = &linked.functions.used()[place - 1] else { return 0 }
   return one.offset
 }
 
@@ -261,7 +261,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
       if slot >= table.count / import_bytes { return "" }
       target = i64(slots_at) + 8 * i64(slot)
     }
-    let own = &text.items[x.at..u64(x.at) + 4] else { return "" }
+    let own = &text.used()[x.at..u64(x.at) + 4] else { return "" }
     store(i32, own, wrap(i32(target + x.past - i64(x.next))))
   }
   let out = stack(Lists.List(u8))
@@ -279,10 +279,10 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   for k in 0..w.roots.count {
     let symbol = w.roots.get(k) else { break }
     let place = linked.placed_at.get(symbol) else 0
-    let one = linked.functions.get(sat(place - 1)) else { return "" }
+    let one = linked.functions.get(place - 1) else { return "" }
     let s = stack(Conventions.Signature)
     let row = first_position(for it in m.functions.used() where it.name == symbol) else { return "" }
-    let f = m.functions.items[row] else { return "" }
+    let f = m.functions.used()[row] else { return "" }
     let _ = Linker.signature_of(&room, &m, f, &s)
     for n in stack([k, 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { put(&room, &out, n) }
     room.push_all(&out, signature(&room, &s))

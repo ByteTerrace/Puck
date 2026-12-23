@@ -65,7 +65,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   f.it.exported = exported(&c, &f)
   constants(&c, &f)
   f.it.numbers = numbers(&c, &f)
-  f.it.types = f.types.items[0..f.types.count] else []
+  f.it.types = f.types.used()
   if c.implements != 0 and c.goes_on() { Conforms.take(&c, &f.it, rows) }
   let pen = stack(Pens.Pen)
   pen.write(&c.kept.arena.source)
@@ -108,7 +108,7 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
     if one.is_unsaid { continue }
     c.kept.push(&picked, test.function)
   }
-  let indices = picked.items[0..picked.count] else []
+  let indices = picked.used()
   // Sort by function name in UTF-8 byte order to match `StringComparer.Ordinal`.
   for i in 1..length(indices) {
     let key = indices[i] else { break }
@@ -136,7 +136,7 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
     f.it.exported = shown
   }
   constants(&c, &f)
-  f.it.types = f.types.items[0..f.types.count] else []
+  f.it.types = f.types.used()
   let pen = stack(Pens.Pen)
   pen.write(&c.kept.arena.source)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
@@ -178,7 +178,7 @@ positional fn told(c: &Checking.Checking, of: Checking.Function, type: u32) -> u
   if of.compares == 0 or of.opens.count == 0 { return type }
   let with: &[u32] = c.kept.zeros(of.opens.count)
   for k in 0..length(with) {
-    let open = c.opens.get(wrap(of.opens.at + u32(k))) else 0
+    let open = c.opens.get(of.opens.at + u32(k)) else 0
     var is = c.row(open).is
     if of.compares & (1u64 << (k & 63)) != 0 { is.marks = is.marks | .compared }
     with[k] = c.entered(is)
@@ -205,7 +205,7 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
   made.gone = Lineages.names(&c, c.row(c.state).is.retired)
   made.facts = facts(&c, Claims.of(&c, c.state_claims), 0)
   c.kept.push(&f.types, made)
-  f.it.types = f.types.items[0..f.types.count] else []
+  f.it.types = f.types.used()
   // What follows from a type is found on its way into the bytes.
   let pen = stack(Pens.Pen)
   pen.write(&c.kept.arena.source)
@@ -221,7 +221,7 @@ export positional fn alone(c: &Checking.Checking, of: u32) -> [Interfaces.Type] 
   let f = stack(Face)
   f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
   let _ = type(&c, &f, of)
-  f.it.types = f.types.items[0..f.types.count] else []
+  f.it.types = f.types.used()
   let pen = stack(Pens.Pen)
   pen.write(&c.kept.arena.source)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
@@ -292,7 +292,7 @@ positional fn generics(c: &Checking.Checking, f: &Face) {
     if not many.is_exported { continue }
     let versions: &[Interfaces.Version] = c.kept.zeros(many.versions.count)
     for k in 0..length(versions) {
-      let one = c.versions.get(wrap(many.versions.at + u32(k))) else { break }
+      let one = c.versions.get(many.versions.at + u32(k)) else { break }
       versions[k].kind = u8(one.kind)
       versions[k].lanes = one.lanes
       function(&c, &f, one.function, &versions[k].as)
@@ -400,7 +400,7 @@ positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, befor
   }
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
-    let own = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    let own = c.numbers.get(all.at + nth) else Checking.Said()
     for lane in 0..own.lanes {
       line.write(if nth == 0 and lane == 0 then before else ",")
       line.write(word_of(own.kind))
@@ -538,7 +538,7 @@ positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) 
     return Interfaces.Constant(name = name, type = exact(&c, &f, one), lanes = [])
   }
   if one.table != 0 {
-    let own = c.tables.get(wrap(one.table - 1)) else Checking.Table()
+    let own = c.tables.get(one.table - 1) else Checking.Table()
     return Interfaces.Constant(name = name, type = type(&c, &f, one.type.type), lanes = rows(&c, own.values, own.pool))
   }
   let start = if one.start != 0 then one.start else Records.constant(&c, found)

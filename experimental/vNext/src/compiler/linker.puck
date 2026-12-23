@@ -14,6 +14,7 @@ import Kinds
 import Lists
 import Merged
 import Notes
+import Operations
 import Pages
 import Pir
 import Revisions
@@ -44,7 +45,9 @@ export struct Fixup { at: u32 next: u32 past: i32 symbol: u32 sort: Selection.So
 /// The bytes of a constant that code reads.
 export struct Constant { symbol: u32 bytes: [u8] }
 
-/// A place in the code, and what is there to say of it.
+/// A place in the code, and what is there to say of it: for `begin` the number is where in the source the statement
+/// begins, for a jump in how many of [Operations.always] runs it is taken, and for `usual` the mean turns of the loop
+/// with 16 fractional bits.
 export struct Told { at: u32 mark: Notes.Mark number: u64 }
 
 /// The code of one function.
@@ -72,6 +75,7 @@ export struct Placed {
   stands: bool           /// Whether the code there is its own, and not that of another version.
   stack: u64             /// The most that it takes, with all that it calls here.
   outside: Pir.Span      /// In [Linked.outside].
+  cycle: u32             /// The number of the cycle of calls that it lies on, or 0.
 }
 
 /// What was linked for one target.
@@ -158,14 +162,14 @@ export positional fn signature_of(
 ) -> bool {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  let values = Pir.each(m.values.items, f.values)
+  let values = Pir.each(m.values.used(), f.values)
   s.convention = .puck
   s.takes = []
   s.gives = []
   s.variadic = false
-  if any(for one in Pir.each(m.openings.items, f.takes) { one.is_type }) { return true }
+  if any(for one in Pir.each(m.openings.used(), f.takes) { one.is_type }) { return true }
   for k in 0..f.params.count { if not put_words(&room, &takes, (values[k] else Pir.Value()).type) { return false } }
-  for one in Pir.each(m.outcomes.items, f.gives) { if not put_words(&room, &gives, one.type) { return false } }
+  for one in Pir.each(m.outcomes.used(), f.gives) { if not put_words(&room, &gives, one.type) { return false } }
   s.takes = takes.used()
   s.gives = gives.used()
   return true
@@ -180,8 +184,8 @@ export positional fn signature_outside(
 ) -> bool {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  for one in Pir.each(m.types.items, e.takes) { if not put_words(&room, &takes, one) { return false } }
-  for one in Pir.each(m.types.items, e.gives) { if not put_words(&room, &gives, one) { return false } }
+  for one in Pir.each(m.types.used(), e.takes) { if not put_words(&room, &takes, one) { return false } }
+  for one in Pir.each(m.types.used(), e.gives) { if not put_words(&room, &gives, one) { return false } }
   s.convention = e.convention
   s.variadic = e.variadic
   s.takes = takes.used()
@@ -273,7 +277,15 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
       let at = (made.function.operations[one.number] else Revisions.no_operation).at
       if at != 0 { l.room.push(&told, Told(at = one.at, mark = .begin, number = at)) }
     }
-    if one.mark == .loop { l.room.push(&told, Told(at = one.at, mark = .loop, number = one.number)) }
+    if one.mark == .loop or one.mark == .seldom or one.mark == .guessed or one.mark == .width {
+      l.room.push(&told, Told(at = one.at, mark = one.mark, number = one.number))
+    }
+    if one.mark == .taken or one.mark == .untaken or one.mark == .usual {
+      let share = (made.function.operations[one.number] else Revisions.no_operation).share
+      if share == Operations.unknown { continue }
+      let goes = if one.mark == .taken then sat(Operations.always - share) else share
+      l.room.push(&told, Told(at = one.at, mark = if one.mark == .usual then .usual else .taken, number = goes))
+    }
   }
   return Piece(
     name = name,
@@ -306,7 +318,7 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
   let made = &b.made
   let what = l.names[name] else Selection.Entry()
   if what.what == .function {
-    let f = m.functions.items[what.row] else { return none }
+    let f = m.functions.used()[what.row] else { return none }
     b.make(&m, l.names, l.terms.used(), f, l.target)
     if not l.is_right(text, &told) { return none }
     var piece = l.keep(&m, name, &made, true, what.row + 1)
@@ -322,10 +334,10 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
   } else if starts(text, "in ") {
     let called = l.named(&m, text[3..] else "")
     let of = l.names[called] else Selection.Entry()
-    let f = m.functions.items[of.row] else { return none }
-    let values = Pir.each(m.values.items, f.values)
+    let f = m.functions.used()[of.row] else { return none }
+    let values = Pir.each(m.values.used(), f.values)
     let packed = any(for k in 0..f.params.count { (values[k] else Pir.Value()).type.lanes > 1 })
-        or any(for one in Pir.each(m.outcomes.items, f.gives) { one.type.lanes > 1 })
+        or any(for one in Pir.each(m.outcomes.used(), f.gives) { one.type.lanes > 1 })
     if packed or not signature_of(&l.room, &m, f, &s) {
       told.write("ABI03 Foreign callers must pass and return vectors by pointer")
       return none
@@ -345,7 +357,7 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     }
   } else {
     if what.what == .external {
-      let one = m.externals.items[what.row] else { return none }
+      let one = m.externals.used()[what.row] else { return none }
       told.write("PIR09 Function `@")
       told.write(Pir.text(of = &m, symbol = one.symbol))
       told.write("` is imported from unlinked module `")
@@ -402,7 +414,7 @@ positional fn piece(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) 
   let upper = l.target.upper
   let low = l.low_at.get(name) else 0
   if low != 0 {
-    let one = l.low.items[low - 1] else { return none }
+    let one = l.low.used()[low - 1] else { return none }
     if not upper or not one.differs { return one }
     let there = l.upper_at.get(name) else 0
     if there != 0 { return l.upper.get(there - 1) }
@@ -447,7 +459,7 @@ positional fn slot(l: &Linker, m: &Pir.Module, p: &Plan, name: u32) {
 positional fn gather(l: &Linker, m: &Pir.Module, p: &Plan, from: u32, told: &Texts.Writer) -> u32? {
   var next = from
   while next < p.waiting.count bound nowhere {
-    let name = p.waiting.items[next] else { break }
+    let name = p.waiting.used()[next] else { break }
     next += 1
     if entry(&p.at, name) != 0 { continue }
     let one = l.piece(&m, name, &told) else { return none }
@@ -481,7 +493,7 @@ positional fn find_cycles(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
   let calls = stack(Lists.List(Cycles.Call))
   let without = stack(Lists.List(Cycles.Call))
   for k in 0..count {
-    let one = p.order.items[k] else { break }
+    let one = p.order.used()[k] else { break }
     let fixups = one.fixups
     for x in fixups {
       let to = if x.called then entry(&p.at, x.symbol) else 0
@@ -510,9 +522,9 @@ positional fn find_cycles(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
 }
 
 positional fn function_at(m: &Pir.Module, p: &Plan, place: u32) -> Pir.Function {
-  let one = p.order.items[place] else { return Pir.Function() }
+  let one = p.order.used()[place] else { return Pir.Function() }
   let row = one.row
-  return if row == 0 then Pir.Function() else (m.functions.items[row - 1] else Pir.Function())
+  return if row == 0 then Pir.Function() else (m.functions.used()[row - 1] else Pir.Function())
 }
 
 // ---- Versions that came out the same
@@ -561,7 +573,7 @@ positional fn join(l: &Linker, m: &Pir.Module, p: &Plan) {
   let before: &[u32] = l.room.zeros(count)
   var some = false
   for k in 0..count {
-    let one = p.order.items[k] else { break }
+    let one = p.order.used()[k] else { break }
     if one.row == 0 or (p.cycle[k] else 0) != 0 { continue }
     let of = l.named(&m, stem(Pir.text(of = &m, symbol = one.name)))
     before[k] = entry(&last, of) else { break }
@@ -573,14 +585,14 @@ positional fn join(l: &Linker, m: &Pir.Module, p: &Plan) {
     found = false
     for k in 0..count {
       if (p.stand[k] else k) != k { continue }
-      let own = &p.order.items[k] else { break }
+      let own = &p.order.used()[k] else { break }
       // The first that is the same.
       var other = before[k] else 0
       var twin = nowhere
       while other != 0 bound nowhere {
         let there = other - 1
         if (p.stand[there] else k) == there {
-          if let one = &p.order.items[there] { if is_same(&p, &one, &own) { twin = there } }
+          if let one = &p.order.used()[there] { if is_same(&p, &one, &own) { twin = there } }
         }
         other = before[there] else 0
       }
@@ -599,7 +611,7 @@ const most_calls: u32 = nowhere
 
 positional fn put_outside(l: &Linker, to: &Lists.List(Outside), symbol: u32, bytes: u64) {
   for k in 0..to.count {
-    let one = &to.items[k] else { break }
+    let one = &to.used()[k] else { break }
     if one.symbol == symbol {
       one.stack = max(one.stack, bytes)
       return
@@ -625,7 +637,7 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked, place: 
     }
     bytes = sat(open + below)
   } else {
-    let one = p.order.items[place] else { return }
+    let one = p.order.used()[place] else { return }
     let frame = one.frame
     bytes = sat(frame + l.under(&m, &p, &to, place, frame, 0, &outside))
   }
@@ -645,7 +657,7 @@ positional fn under(
   cycle: u32,
   outside: &Lists.List(Outside),
 ) -> u64 depth deepest bound most_calls {
-  let one = p.order.items[place] else { return 0 }
+  let one = p.order.used()[place] else { return 0 }
   let fixups = one.fixups
   var most: u64 = 0
   for x in fixups {
@@ -659,7 +671,7 @@ positional fn under(
       } else {
         // A function of another image. One of the system may take a lot.
         let what = l.names[x.symbol] else Selection.Entry()
-        let external = m.externals.items[what.row] else Pir.External(convention = .c)
+        let external = m.externals.used()[what.row] else Pir.External(convention = .c)
         if what.what == .external and external.convention == .puck {
           l.put_outside(&outside, x.symbol, frame)
         } else {
@@ -680,7 +692,7 @@ positional fn under(
     }
   }
   if one.row != 0
-      and any(for step in Pir.each(m.steps.items, function_at(&m, &p, place).steps) { step.op == .call_pointer }) {
+      and any(for step in Pir.each(m.steps.used(), function_at(&m, &p, place).steps) { step.op == .call_pointer }) {
     most = max(most, foreign_stack)
   }
   return most
@@ -712,7 +724,7 @@ positional fn way(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 depth
   for k in 0..p.order.count {
     let is_in = if part == 0 then k == place else (p.proved[k] else 0) == part
     if not is_in { continue }
-    let one = p.order.items[k] else { break }
+    let one = p.order.used()[k] else { break }
     widest = max(widest, one.frame)
     let fixups = one.fixups
     for x in fixups {
@@ -744,7 +756,7 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
   l.room.push_all(&p.waiting, roots)
   let next = l.gather(&m, &p, 0, &told) else { return false }
   // A slot that only the other target calls has its thunks here too.
-  for k in 0..l.platforms.count { l.slot(&m, &p, l.platforms.items[k] else 0) }
+  for k in 0..l.platforms.count { l.slot(&m, &p, l.platforms.used()[k] else 0) }
   if l.gather(&m, &p, next, &told) == none { return false }
   if not l.find_cycles(&m, &p) { return false }
   l.join(&m, &p)
@@ -755,7 +767,7 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
   p.outside = l.room.zeros(count)
   let inside = stack(Lists.List(Fixup))
   for k in 0..count {
-    let one = p.order.items[k] else { break }
+    let one = p.order.used()[k] else { break }
     let stands = first(&p, k)
     if stands == k {
       align(&l.room, &to.text, one.line, 0xCC)
@@ -778,18 +790,19 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
   for x in inside.used() {
     let place = entry(&p.at, x.symbol)
     let offset = p.offsets[place - 1] else { return false }
-    let own = &to.text.items[x.at..u64(x.at) + 4] else { return false }
+    let own = &to.text.used()[x.at..u64(x.at) + 4] else { return false }
     store(i32, own, wrap(i32(i64(offset) + x.past - i64(x.next))))
   }
   for k in 0..count {
     l.measure(&m, &p, &to, k)
-    let one = p.order.items[k] else { break }
+    let one = p.order.used()[k] else { break }
     let place = Placed(
       piece = one,
       offset = p.offsets[k] else 0,
       stands = first(&p, k) == k,
       stack = p.stacks[k] else 0,
       outside = p.outside[k] else Pir.Span(),
+      cycle = p.cycle[k] else 0,
     )
     enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
   }
@@ -797,12 +810,12 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
     align(&l.room, &to.tables, 16, 0)
     enter(&l.room, &to.tables_at, table.name, wrap(to.tables.count + 1))
     let bytes = Pir.Span(at = table.at, count = sat(table.count * table.type.kind.bytes()))
-    l.room.push_all(&to.tables, Pir.each(m.data.items, bytes))
+    l.room.push_all(&to.tables, Pir.each(m.data.used(), bytes))
   }
   // Vector constants follow, one copy of each, aligned to their size so that no load lies across two lines.
   let pooled = stack(Lists.List(Constant))
   for k in 0..count {
-    let one = p.order.items[k] else { break }
+    let one = p.order.used()[k] else { break }
     let constants = one.constants
     for x in constants {
       if any(for other in pooled.used() { other.symbol == x.symbol }) { continue }

@@ -42,7 +42,7 @@ export fn count(of: &Set(K)) -> u32 where K in any { return of.keys.count }
 
 /// Returns the place of [key] among the keys, or `none` if the set does not hold it.
 export fn place_of(of: &Set(K), key: K) -> u32? where K in any {
-  let keys = of.keys.items
+  let keys = of.keys.used()
   return of.index.find(hash = (seed) { hash(key, seed) }, same = (n) { is_key(keys = keys, at = n, key = key) })
 }
 
@@ -52,22 +52,19 @@ export fn contains(of: &Set(K), key: K) -> bool where K in any { return of.place
 /// Adds [key] and returns `true`, or returns `false` if the set holds it already. A new key comes last. Returns `none`,
 /// and changes nothing, if a new key finds the set full.
 export fn add(to: &Set(K), key: K) -> bool? where K in any {
-  let keys = to.keys.items
+  let keys = to.keys.used()
   let at = to.keys.count
-  if at >= length(keys) { return if to.contains(key) then false else none }
+  if at >= length(to.keys.memory) { return if to.contains(key) then false else none }
   let index = &to.index
   let place = index.find_or_insert(hash = (seed) { hash(key, seed) }, number = at, same = (n) {
     is_key(keys = keys, at = n, key = key)
   }) else { return none }
-  if place != at { return false }
-  keys[at] = key
-  to.keys.count = at + 1
-  return true
+  return place == at and to.keys.push(key)
 }
 
 // Takes [key] out of the index and returns its place, where it still is.
 fn forget(from: &Set(K), key: K) -> u32? where K in any {
-  let keys = from.keys.items
+  let keys = from.keys.used()
   return from.index.remove(hash = (seed) { hash(key, seed) }, same = (n) { is_key(keys = keys, at = n, key = key) })
 }
 
@@ -75,7 +72,7 @@ fn forget(from: &Set(K), key: K) -> u32? where K in any {
 /// `false` if the set does not hold [key].
 export fn remove(from: &Set(K), key: K) -> bool where K in any {
   let at = from.forget(key) else { return false }
-  let keys = from.keys.items
+  let keys = from.keys.used()
   from.index.move_down(gap = at, past = from.keys.count, hash = (number, seed) {
     hash_at(keys = keys, at = number, seed = seed)
   })
@@ -88,7 +85,7 @@ export fn swap_remove(from: &Set(K), key: K) -> bool where K in any {
   let at = from.forget(key) else { return false }
   let _ = from.keys.swap_remove(at)
   // The count is now the number that the last key had. If that was the one to go, the index has forgotten it.
-  let keys = from.keys.items
+  let keys = from.keys.used()
   let last = from.keys.count
   if at < last {
     let _ = from.index.renumber(hash = (seed) { hash_at(keys = keys, at = at, seed = seed) }, from = last, to = at)
@@ -115,7 +112,7 @@ export fn remove_where(from: &Set(K), predicate: fn(it: K) -> bool) -> u32 where
       kept += 1
     }
   }
-  from.keys.count = kept
+  from.keys.truncate(kept)
   return length(keys) - kept
 }
 
@@ -129,11 +126,10 @@ export fn clear(of: &Set(K)) where K in any {
 // The set is full at [capacity] keys, or at the six numbers that eight slots hold.
 property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
   let set = stack(Set(u32x2))
-  set.keys.items = &stack([u32x2; tried])[0..capacity]
+  set.keys = Lists.List(memory = &stack([u32x2; tried])[0..capacity])
   set.index.slots = stack([u64; tried])
   set.index.seed = seed
-  let row = stack(Lists.List(u32))
-  row.items = stack([u32; tried])
+  let row = stack(Lists.List(memory = stack([u32; tried])))
   for step in steps {
     let one: u32 = step.x % tried_keys
     let key: u32x2 = (one, 7)

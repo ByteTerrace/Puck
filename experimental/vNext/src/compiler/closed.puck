@@ -59,7 +59,7 @@ export positional fn measure(m: &Pir.Module, number: u32) -> Extent depth deepes
     return Extent(bytes = sat(rounded(each) * shape.count), align = each.align)
   }
   var made = Extent(align = max(shape.align, 1))
-  for part in Pir.each(m.parts.items, shape.parts) {
+  for part in Pir.each(m.parts.used(), shape.parts) {
     let one = measure(&m, part)
     made.bytes = sat(up(made.bytes, one.align) + one.bytes)
     made.align = max(made.align, one.align)
@@ -81,7 +81,7 @@ export positional fn stride(m: &Pir.Module, number: u32) -> u64 { return rounded
 // Where part [nth] of a shape begins, or for the number of parts where they end.
 positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
   let shape = m.shapes.get(number) else { return 0 }
-  let parts = Pir.each(m.parts.items, shape.parts)
+  let parts = Pir.each(m.parts.used(), shape.parts)
   if length(parts) <= nth { return measure(&m, number).bytes }
   var end: u64 = 0
   for k in 0..=nth {
@@ -96,22 +96,22 @@ positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
 // The shape [number] with the types of the version for those that it leaves open.
 positional fn close(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u32) -> u32 depth deepest bound most_shapes {
   let shape = m.shapes.get(number) else { return 0 }
-  if shape.type.kind == .open { return Pir.each(s.types.items, s.given)[shape.type.open] else 0 }
+  if shape.type.kind == .open { return Pir.each(s.types.used(), s.given)[shape.type.open] else 0 }
   if shape.type.kind != .none or number == 0 { return number }
   var made = shape
   made.each = close(&c, &m, &s, shape.each)
   let start = s.shapes.count
   for k in 0..shape.parts.count {
-    let part = Pir.each(m.parts.items, shape.parts)[k] else { break }
+    let part = Pir.each(m.parts.used(), shape.parts)[k] else { break }
     let one = close(&c, &m, &s, part)
     c.room.push(&s.shapes, one)
   }
-  let parts = Pir.each(s.shapes.items, Pir.Span(at = start, count = shape.parts.count))
+  let parts = Pir.each(s.shapes.used(), Pir.Span(at = start, count = shape.parts.count))
   let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.room.arena.source) else {
     c.room.full = true
     return 0
   }
-  s.shapes.count = start
+  s.shapes.truncate(start)
   return closed
 }
 
@@ -129,7 +129,7 @@ positional fn gather(
     return
   }
   for k in 0..shape.parts.count {
-    let part = Pir.each(m.parts.items, shape.parts)[k] else { break }
+    let part = Pir.each(m.parts.used(), shape.parts)[k] else { break }
     gather(&c, &m, &s, part, sat(at + offset(&m, number, k)))
   }
 }
@@ -144,7 +144,7 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
   var most: u64 = 1
   let w = stack(Texts.Writer)
   for k in start..s.leaves.count {
-    let leaf = s.leaves.items[k] else { break }
+    let leaf = s.leaves.used()[k] else { break }
     let align: u64 = max(leaf.type.kind.bytes(), 1)
     let room = stack([u8; 64])
     w.to = room
@@ -159,7 +159,7 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
     end = sat(leaf.at + align * leaf.type.lanes)
     most = max(most, align)
   }
-  s.leaves.count = start
+  s.leaves.truncate(start)
   if whole.align != most or whole.bytes != up(end, most) {
     let room = stack([u8; 64])
     w.to = room
@@ -273,7 +273,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     let is_open = if row.op == .store then c.type(stored).kind == .open else opens
     if not is_open {
       if row.extra.count != 0 {
-        if let step = &c.steps.items[at] {
+        if let step = &c.steps.used()[at] {
           step.number = bytes
           step.extra = Pir.Span()
         }
@@ -300,7 +300,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
   if row.op == .index {
     if row.shape != 0 {
       let shape = close(&c, &m, &s, row.shape)
-      if let step = &c.steps.items[at] {
+      if let step = &c.steps.used()[at] {
         step.number = i64(min(stride(&m, shape), greatest(i64)))
         step.shape = 0
       }
@@ -542,7 +542,7 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
     let one = Pir.each(body.fillers, row.extra)[k] else { break }
     if one.shape != 0 {
       if not here {
-        c.room.push(&s.fillers, Pir.Filler(shape = Pir.each(s.types.items, given)[nth] else 0))
+        c.room.push(&s.fillers, Pir.Filler(shape = Pir.each(s.types.used(), given)[nth] else 0))
       }
       wrap(nth += 1)
       continue
@@ -555,7 +555,7 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
     }
     c.room.push(&s.fillers, Pir.Filler(symbol = symbol))
   }
-  if let step = &c.steps.items[at] {
+  if let step = &c.steps.used()[at] {
     step.symbol = callee
     step.carried = b.count
     step.shared = d.count
@@ -569,7 +569,7 @@ positional fn named(c: &Edited.Code, m: &Pir.Module, s: &Closer, of: u32, given:
   c.room.push_all(&s.text, Pir.text(of = &m, symbol = of))
   for k in 0..given.count {
     c.room.push_all(&s.text, "'")
-    let shape = Pir.each(s.types.items, given)[k] else { break }
+    let shape = Pir.each(s.types.used(), given)[k] else { break }
     write_name(&c, &m, &s, shape)
   }
   return Merged.symbol_in(&c.room, &m, s.text.used())
@@ -597,12 +597,12 @@ export positional fn hollow(room: &Edited.Room, m: &Pir.Module, f: Pir.Function)
 }
 
 positional fn takes_types(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in Pir.each(m.openings.items, f.takes) { one.is_type })
+  return any(for one in Pir.each(m.openings.used(), f.takes) { one.is_type })
 }
 
 // Whether [f] hands something over in a call.
 positional fn hands(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in Pir.each(m.steps.items, f.steps) { one.op == .call and one.extra.count != 0 })
+  return any(for one in Pir.each(m.steps.used(), f.steps) { one.op == .call and one.extra.count != 0 })
 }
 
 positional fn version(
@@ -629,7 +629,7 @@ positional fn version(
   Edited.empty(&s.fillers, true)
   var floats = false
   for k in 0..need.types.count {
-    let shape = Pir.each(s.types.items, need.types)[k] else { break }
+    let shape = Pir.each(s.types.used(), need.types)[k] else { break }
     let at = s.leaves.count
     gather(&c, &m, &s, shape, 0)
     c.room.push(&s.own, Pir.Span(at = at, count = wrap(s.leaves.count - at)))
@@ -667,7 +667,7 @@ positional fn version(
     made.params.count = wrap(m.params.count - made.params.at)
     made.gives.at = m.outcomes.count
     for k in 0..f.gives.count {
-      let one = Pir.each(m.outcomes.items, f.gives)[k] else { break }
+      let one = Pir.each(m.outcomes.used(), f.gives)[k] else { break }
       if one.type.kind != .open {
         c.room.push(&m.outcomes, Pir.Outcome(type = one.type))
         continue
@@ -724,7 +724,7 @@ positional fn with_floats(of: Pir.Effect) -> Pir.Effect {
 positional fn typed(c: &Edited.Code, m: &Pir.Module, s: &Closer, span: Pir.Span) -> Pir.Span {
   let at = m.types.count
   for k in 0..span.count {
-    let one = Pir.each(m.types.items, span)[k] else { break }
+    let one = Pir.each(m.types.used(), span)[k] else { break }
     if one.kind != .open {
       c.room.push(&m.types, one)
       continue
@@ -742,7 +742,7 @@ positional fn typed(c: &Edited.Code, m: &Pir.Module, s: &Closer, span: Pir.Span)
 positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Function, made: &Pir.Function) {
   let at = m.openings.count
   for k in 0..f.takes.count {
-    let one = Pir.each(m.openings.items, f.takes)[k] else { break }
+    let one = Pir.each(m.openings.used(), f.takes)[k] else { break }
     if one.is_type { continue }
     let opening = Pir.Opening(
       name = inside(&c, &m, &s, one.name),
@@ -774,7 +774,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   let there = stack(Lists.List(u8))
   var next: u32 = 0
   while next < s.needs.count and not c.room.full bound nowhere {
-    let need = s.needs.items[next] else { break }
+    let need = s.needs.used()[next] else { break }
     next += 1
     while there.count <= need.name bound nowhere { c.room.push(&there, 0) }
     if (there.get(need.name) else 1) != 0 { continue }

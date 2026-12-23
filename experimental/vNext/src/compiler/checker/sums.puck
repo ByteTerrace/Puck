@@ -217,7 +217,7 @@ positional fn claim(l: &Learned.Learned, d: &Draft.Draft, nth: u32, known: &Sum)
 // Adds the values and the number of [sum].
 positional fn put(l: &Learned.Learned, d: &Draft.Draft, to: &Sum, sum: Learned.Sum) {
   for k in 0..sum.parts.count {
-    let part = l.parts.get(wrap(sum.parts.at + k)) else { break }
+    let part = l.parts.get(sum.parts.at + k) else { break }
     gather(&d, &to, part.of, part.times)
   }
   add_number(&to, sum.plus)
@@ -354,7 +354,7 @@ positional fn most(
 export positional fn is_told(l: &Learned.Learned, d: &Draft.Draft, nth: u32) -> bool {
   let own = l.sums.get(nth) else { return false }
   for k in 0..own.parts.count {
-    let part = l.parts.get(wrap(own.parts.at + k)) else { break }
+    let part = l.parts.get(own.parts.at + k) else { break }
     let maker = d.code.maker(part.of)
     if maker != nowhere and d.code.step(maker).op == .constant { return false }
   }

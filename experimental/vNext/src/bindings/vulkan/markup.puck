@@ -38,7 +38,7 @@ export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
       if depth < 2 { return false }
       depth = sat(depth - 1)
       let own = open[depth] else { return false }
-      let node = &t.nodes.items[own] else { return false }
+      let node = &t.nodes.used()[own] else { return false }
       if node.name != Phrases.trimmed(inner[1..]) { return false }
       node.end = t.nodes.count
       continue
@@ -56,14 +56,16 @@ export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
     depth += 1
   }
   if depth != 1 { return false }
-  let top = &t.nodes.items[0] else { return false }
+  let top = &t.nodes.used()[0] else { return false }
   top.end = t.nodes.count
   return true
 }
 
-export positional fn name(t: &Tree, node: u32) -> [u8] { return (t.nodes.items[node] else Node()).name }
+export positional fn name(t: &Tree, node: u32) -> [u8] { return (t.nodes.used()[node] else Node()).name }
 
-export positional fn end(t: &Tree, node: u32) -> u32 { return (t.nodes.items[node] else Node(end = greatest(u32))).end }
+export positional fn end(t: &Tree, node: u32) -> u32 {
+  return (t.nodes.used()[node] else Node(end = greatest(u32))).end
+}
 
 /// Whether [node] has the attribute [key].
 export positional fn has(t: &Tree, node: u32, key: [u8]) -> bool { return t.find(node, key) != none }
@@ -75,7 +77,7 @@ export positional fn attribute(t: &Tree, node: u32, key: [u8]) -> [u8] {
 }
 
 positional fn find(t: &Tree, node: u32, key: [u8]) -> [u8]? {
-  let one = t.nodes.items[node] else { return none }
+  let one = t.nodes.used()[node] else { return none }
   if one.name == "" { return none }
   var rest = one.text
   while true bound 256 {
@@ -107,7 +109,7 @@ export positional fn child(t: &Tree, node: u32, name: [u8], after: u32) -> u32 {
 export positional fn value(m: &Shell.Shell, t: &Tree, node: u32) -> [u8] {
   let to = stack(Lists.List(u8))
   for i in node..t.end(node) {
-    let one = t.nodes.items[i] else { break }
+    let one = t.nodes.used()[i] else { break }
     if one.name == "" { m.room.push_all(&to, one.text) }
   }
   return to.used()

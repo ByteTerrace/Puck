@@ -193,7 +193,7 @@ positional fn read_tables(m: &Shell.Shell, d: &Metadata, bytes: [u8], start: u64
       width = sat(width + own.bytes)
       m.room.push(&d.columns, own)
     }
-    let table = &d.tables.items[sat(base + number)] else { return }
+    let table = &d.tables.used()[sat(base + number)] else { return }
     table.at = at
     table.bytes = width
     at = sat(at + u64(table.rows) * width)
@@ -217,11 +217,11 @@ positional fn column_bytes(d: &Metadata, base: u32, letter: u8, wide: u32) -> u3
 }
 
 positional fn rows_of(d: &Metadata, base: u32, table: u8) -> u32 {
-  return (d.tables.get(sat(base + table)) else Table()).rows
+  return (d.tables.get(base + table) else Table()).rows
 }
 
 positional fn rows(d: &Metadata, file: u32, table: u32) -> u32 {
-  return (d.tables.get(sat(sat(file * tables_each) + table)) else Table()).rows
+  return (d.tables.get(file * tables_each + table) else Table()).rows
 }
 
 // The number in the [column] of the [row] of a table.
@@ -229,7 +229,7 @@ positional fn cell(d: &Metadata, file: u32, table: u32, row: u32, column: u32) -
   let number: u32 = sat(sat(file * tables_each) + table)
   let own = d.tables.get(number) else { return 0 }
   if row == 0 or row > own.rows { return 0 }
-  let part = d.columns.get(sat(sat(number * columns_each) + column)) else { return 0 }
+  let part = d.columns.get(number * columns_each + column) else { return 0 }
   let all = d.files.get(file) else { return 0 }
   return number_at(all.bytes, sat(sat(own.at + u64(row - 1) * own.bytes) + part.at), part.bytes)
 }

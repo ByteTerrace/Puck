@@ -1,0 +1,572 @@
+/// `puckc uses pieces`: the small pieces that the code consists of after the passes, two to six operations that hang
+/// together by their values, ranked by what they cost in a tick ([Pieces]). A piece keeps its types and the kind of
+/// each constant, and neither names nor registers.
+///
+/// The code is that of the lower target: what each world's ticks run, with all that is inlined into it. How often a
+/// branch holds and a loop turns was counted on the same code before the passes, which carry it along.
+raw module Piecing
+import Alone
+import Answers
+import Backend
+import Columns
+import Edited
+import Hashes
+import Interpreter
+import Linker
+import Lists
+import Often
+import Pieces
+import Pir
+import Programs
+import Replays
+import Selection
+import Sessions
+import Shell
+import Slices
+import Sorts
+import Symbols
+import Texts
+import Uses
+import Views
+import Workspace
+
+const nowhere: u32 = Pir.nowhere
+const one: u64 = 1 << 20              // Once for each call of a function, in the counts of [flatten].
+const unused: Uses.Use = Uses.Use(thing = 0, way = 0, runs = 0, text = 0, length = 0, at = 0)
+const most_priced: u32 = 2000         // The pieces that get a price, of those that run most.
+
+struct Work {
+  nodes: Lists.List(Pieces.Node)
+  operands: Lists.List(u32)
+  owners: Lists.List(Owner)            // Where each of [nodes] comes from.
+  bodies: Lists.List(Pir.Body)
+  places: Lists.List(Place)            // By body.
+  edges: Lists.List(Edge)
+  outsiders: u32
+  regions: u32
+  failed: u32
+}
+
+struct Owner { body: u32 = 0 step: u32 = 0 }
+struct Place { name: [u8] = "" steps: u32 = 0 is_repeated: bool = false }
+
+// The function [from] calls [to] so many times each time that it runs.
+struct Edge { from: u32 = 0 to: u32 = 0 often: u64 = 0 }
+
+// A piece: the first of its uses, how often all run, and what one costs.
+struct Row {
+  first: u32 = 0
+  runs: u64 = 0
+  most: u32 = 0        // The use that runs most.
+  deck: u64 = 0
+  upper: u64 = 0
+  bytes: u32 = 0
+  worth: u128 = 0
+  places: u32 = 0
+}
+
+/// Prints the table. Returns the exit code.
+export positional fn say(a: &Answers.Answer, c: &Often.Counts, m: &Shell.Shell, most: u32) -> u32 {
+  let w = stack(Work)
+  let l = stack(Linker.Linker)
+  let windows = Shell.system == "win"
+  let target = Backend.Target(executable = false, platform = if windows then .win64 else .sysv, upper = false)
+  if not l.open(target = target, by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  for at in c.histories.used() {
+    let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
+    for k in 0..h.count { if let code = &h.codes[k] { add_code(&w, &a, &l, &h, &code) } }
+  }
+  l.close()
+  let r = &a.table.room
+  let nodes = w.nodes.used()
+  let operands = w.operands.used()
+  var room_for: u64 = 16 * length(nodes) + 1024
+  var g = Pieces.Gathered(uses = 0, members = 0, cut = 0, overflow = true)
+  var uses: &[Uses.Use] = r.zeros(0)
+  var members: &[u32] = r.zeros(0)
+  while g.overflow and room_for < 1 << 28 bound 12 {
+    uses = r.zeros(room_for)
+    members = r.zeros(room_for * 4)
+    g = Pieces.gather(nodes = nodes, operands = operands, out = &uses, members = &members, by = &r.arena.source)
+    room_for = room_for * 2
+  }
+  let all = uses[0..g.uses] else []
+  rank(&a, &c, &m, &w, all, members, g.cut, most)
+  a.flush()
+  return 0
+}
+
+// ---- The code of a world
+
+// How often something runs that a branch or a loop has with this [Pir.Step.mean].
+positional fn scaled(often: u64, mean: fixed64) -> u64 {
+  let share = max(i64(raw(mean - 1)), 0)
+  return sat(u64((u128(often) * u64(share)) >> 16))
+}
+
+positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Replays.History, code: &Slices.Code) {
+  let r = &a.table.room
+  let m = &code.merge.to
+  let roots = stack(Lists.List(u32))
+  let calls = stack(Lists.List(u64))
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let name = Pir.text(of = &m, symbol = f.name)
+    let ran = code.run.calls[k] else 0
+    let is_asked = length(name) > 6 and name[length(name) - 6..] == "'asked"
+    if ran > 0 and (name == "tick" or name == "begin" or is_asked) {
+      r.push(&roots, f.name)
+      r.push(&calls, ran)
+    }
+    for n in 0..f.steps.count {
+      let at = wrap(f.steps.at + n)
+      let step = &m.steps.used()[at] else { break }
+      if step.op != .branch and step.op != .loop { continue }
+      let seen = code.run.seen[at] else Interpreter.Seen()
+      var share: fixed64 = 0
+      if seen.whole > 0 { share = from_raw(i64(min((u128(seen.part) << 16) / seen.whole, 1 << 48))) }
+      if seen.whole > 0 or step.op == .loop { step.mean = share + 1 }
+    }
+  }
+  if roots.count == 0 { return }
+  let told = stack(Texts.Writer)
+  told.to = stack([u8; 1024])
+  if not Programs.weave(&code.code, &code.written, &m, roots.used(), &told) {
+    w.failed = wrap(w.failed + 1)
+    return
+  }
+  let names = Selection.index(&r, &m)
+  let terms = &l.terms.used()[0..l.terms.count] else { return }
+  let first = w.bodies.count
+  let first_node = w.nodes.count
+  w.edges.count = 0
+  let own = unit_name(&h, code.part)
+  for f in m.functions.used() {
+    let body = stack(Pir.Body)
+    l.bench.make(&m, names, terms, f, l.target)
+    if l.bench.chosen.fault != .none {
+      w.failed = wrap(w.failed + 1)
+    } else {
+      body.steps = r.put_copy(&l.bench.written.steps)
+      body.values = r.put_copy(&l.bench.written.values)
+      body.regions = r.put_copy(&l.bench.written.regions)
+      body.operands = r.put_copy(&l.bench.written.operands)
+      body.numbers = r.put_copy(&l.bench.code.numbers)
+    }
+    let called = Pir.text(of = &m, symbol = f.name)
+    let whole = stack(Lists.List(u8))
+    if not any(for c in Symbols.written(called) { c == '.' }) {
+      r.push_all(&whole, own)
+      r.push(&whole, '.')
+    }
+    r.push_all(&whole, Symbols.written(called))
+    let steps = wrap(u32(length(body.steps)))
+    // The same function in the code of two worlds is one place and runs for both.
+    let is_repeated = any(for x in w.places.used() { x.steps == steps and x.name == whole.used() })
+    let number = w.bodies.count
+    r.push(&w.bodies, body)
+    r.push(&w.places, Place(name = whole.used(), steps = steps, is_repeated = is_repeated))
+    flatten(&w, &a, &body, number, names, first)
+  }
+  // How often each function is called, in thousandths of a time in a tick. Callers pass that on until nothing changes.
+  let count = u64(wrap(w.bodies.count - first))
+  let begins: &[u64] = r.zeros(m.functions.count)
+  for k in 0..length(begins) {
+    let name = (m.functions.used()[k] else Pir.Function()).name
+    for n in 0..roots.count {
+      let is_it = (roots.get(n) else 0) == name
+      if is_it { begins[k] = sat((calls.get(n) else 0) * Often.unit) / Often.ticks }
+    }
+  }
+  var now: &[u64] = r.zeros(count)
+  for _ in 0..24 {
+    let next: &[u64] = r.zeros(count)
+    for k in 0..length(next) { next[k] = begins[k] else 0 }
+    for e in w.edges.used() {
+      if e.from == e.to { continue }
+      let often = now[e.from] else 0
+      let more = next[e.to] else 0
+      next[e.to] = sat(more + sat(u64(u128(often) * e.often / one))) else { continue }
+    }
+    let is_same = now == next
+    now = next
+    if is_same { break }
+  }
+  for k in first_node..w.nodes.count {
+    let node = &w.nodes.used()[k] else { break }
+    node.runs = sat(u64(u128(node.runs) * (now[node.place - first] else 0) / one))
+  }
+}
+
+positional fn unit_name(h: &Replays.History, at: u32) -> [u8] {
+  let unit = &h.units[at] else { return "" }
+  return unit.name
+}
+
+positional fn fill(of: &[T], b: &Pir.Body, region: u32, with: T) where T in any {
+  if region == 0 { return }
+  let own = b.regions[region] else { return }
+  if let some = &of[own.first..own.end] { for k in 0..length(some) { some[k] = with } }
+}
+
+// Adds the operations of a function to the list, each with how often it runs in one call.
+positional fn flatten(w: &Work, a: &Answers.Answer, b: &Pir.Body, number: u32, names: [Selection.Entry], first: u32) {
+  let r = &a.table.room
+  let steps = b.steps
+  let runs: &[u64] = r.zeros(length(steps))
+  let regions: &[u32] = r.zeros(length(steps))
+  for k in 0..length(runs) { runs[k] = one }
+  let from = w.nodes.count
+  // The operand that each value is, plus one.
+  let made: &[u32] = r.zeros(length(b.values))
+  for k in 0..length(steps) {
+    let step = steps[k]
+    let often = runs[k] else { break }
+    if step.op == .branch {
+      let held = if step.mean != 0 then scaled(often, step.mean)
+          else if step.answers == .mostly then often
+          else often / 2
+      fill(&runs, &b, step.region, held)
+      fill(&runs, &b, step.other, sat(often - held))
+    } else if step.op == .loop {
+      let turns = if step.number <= 0 then 8 else u64(min(step.number, 8))
+      fill(&runs, &b, step.region, if step.mean != 0 then scaled(often, step.mean) else sat(often * turns))
+    } else if step.op == .call {
+      let entry = names[step.symbol] else Selection.Entry()
+      if entry.what == .function { r.push(&w.edges, Edge(from = wrap(number - first), to = entry.row, often = often)) }
+    }
+    fill(&regions, &b, step.region, step.region)
+    fill(&regions, &b, step.other, step.other)
+    let reads = Pir.each(b.operands, step.operands)
+    // What is proved about a value makes no code: the value stands for itself.
+    if step.op == .prove {
+      let there = made_of(&w, &made, reads[0] else nowhere)
+      made[step.results.at] = wrap(there + 1) else { continue }
+      continue
+    }
+    let role = role_of(&b, step)
+    var node = Pieces.Node(
+      kind = kind_of(&b, step),
+      runs = often,
+      first = w.operands.count,
+      count = wrap(u32(length(reads))),
+      region = wrap(w.regions + (regions[k] else 0)),
+      place = number,
+      uses = 0,
+      role = role,
+    )
+    for v in reads {
+      let there = made_of(&w, &made, v)
+      r.push(&w.operands, there)
+      if there < Pieces.outside { if let maker = &w.nodes.used()[there / 4] { maker.uses = wrap(maker.uses + 1) } }
+    }
+    let at = w.nodes.count
+    for n in 0..min(step.results.count, 4) {
+      made[wrap(step.results.at + n)] = wrap(at * 4 + n + 1) else { break }
+    }
+    r.push(&w.nodes, node)
+    r.push(&w.owners, Owner(body = number, step = wrap(u32(k))))
+  }
+  if from == w.nodes.count { return }
+  w.regions = wrap(w.regions + u32(min(length(b.regions), 1 << 24)))
+}
+
+positional fn made_of(w: &Work, made: &[u32], value: u32) -> u32 {
+  let known = made[value] else { return Pieces.outside }
+  if known != 0 { return wrap(known - 1) }
+  w.outsiders = wrap(w.outsiders + 1)
+  let number = wrap(Pieces.outside + w.outsiders % (1 << 30))
+  made[value] = wrap(number + 1) else { return number }
+  return number
+}
+
+positional fn type_of(b: &Pir.Body, value: u32) -> Pir.Type { return (b.values[value] else Pir.Value()).type }
+
+positional fn role_of(b: &Pir.Body, step: Pir.Step) -> Pieces.Role {
+  let op = step.op
+  if op == .constant { return .constant }
+  let reads = Pir.each(b.operands, step.operands)
+  let is_alike = type_of(&b, reads[0] else nowhere) == type_of(&b, reads[1] else nowhere)
+  if (op.trades() and is_alike) or op == .multiply_wide or op == .multiply_carryless or op == .lanes_equal {
+    return .commutes
+  }
+  let is_plain = op.within(.add, .lanes_least)
+      or op.within(.checksum, .count_ones)
+      or op == .leading_zeros
+      or op == .trailing_zeros
+      or op.is_comparison()
+      or op == .select
+      or op == .clamp
+      or op.within(.convert, .raw)
+      or op.within(.vector, .store)
+      or op == .offset
+      or op == .index
+  return if is_plain and step.shape == 0 then .plain else .apart
+}
+
+// A number for what an operation does, with its types and without its operands.
+positional fn kind_of(b: &Pir.Body, step: Pir.Step) -> u64 {
+  var h = Hashes.fold_word(u64(u8(step.op)) + 1, u64(u8(step.mode)), 0)
+  let own = type_of(&b, step.results.at)
+  h = Hashes.fold_word(h, (u64(u8(own.kind)) << 8) | own.lanes, 0)
+  if step.op == .constant {
+    for c in Alone.kind_of(&b, step) { h = Hashes.fold_word(h, c, 0) }
+    return h
+  }
+  for v in Pir.each(b.operands, step.operands) {
+    let type = type_of(&b, v)
+    h = Hashes.fold_word(h, (u64(u8(type.kind)) << 8) | type.lanes, 0)
+  }
+  let number = if step.op == .extract then u64(if step.number == 0 then 0 else 1)
+      else if step.op == .index or step.op == .table then wrap(u64(step.number))
+      else 0
+  return Hashes.fold_word(h, number, 0)
+}
+
+// ---- The table
+
+positional fn steps_of(w: &Work, r: &Edited.Room, members: [u32], use: Uses.Use) -> [u32] {
+  let all = stack(Lists.List(u32))
+  let own = members[use.text..u64(use.text) + use.length] else []
+  for k in own { r.push(&all, (w.owners.get(k) else Owner()).step) }
+  return all.used()
+}
+
+// What the places of [row] whose operations are in no other piece yet run together, and whether to take them now.
+positional fn free(
+  w: &Work,
+  uses: [Uses.Use],
+  next: [u32],
+  members: [u32],
+  row: &Row,
+  taken: &[bool],
+  takes: bool,
+) -> u64 {
+  var runs: u64 = 0
+  var places: u32 = 0
+  var at = row.first
+  while at != nowhere bound nowhere {
+    let use = uses[at] else { break }
+    at = next[at] else nowhere
+    let own = members[use.text..u64(use.text) + use.length] else { break }
+    let is_taken = any(for k in own { (taken[k] else true) })
+    if is_taken { continue }
+    runs = sat(runs + use.runs)
+    let is_repeated = (w.places.get(wrap(u32(use.way))) else Place()).is_repeated
+    if not is_repeated { places = wrap(places + 1) }
+    if takes { for k in own { taken[k] = true else { break } } }
+  }
+  if takes { row.places = places }
+  return runs
+}
+
+positional fn rank(
+  a: &Answers.Answer,
+  c: &Often.Counts,
+  m: &Shell.Shell,
+  w: &Work,
+  uses: [Uses.Use],
+  members: [u32],
+  cut: u32,
+  most: u32,
+) {
+  let r = &a.table.room
+  let count = length(uses)
+  let next: &[u32] = r.zeros(count)
+  let last: &[u32] = r.zeros(count)
+  let place: &[u32] = r.zeros(count)
+  let all = stack(Lists.List(Row))
+  for k in 0..u32(min(count, nowhere)) {
+    let use = uses[k] else { break }
+    next[k] = nowhere else { break }
+    let thing = wrap(u32(use.thing))
+    let known = place[thing] else { continue }
+    if known == 0 {
+      let row = stack(Row)
+      row.first = k
+      row.runs = use.runs
+      row.most = k
+      place[thing] = wrap(r.put(&all, row) + 1) else { continue }
+    } else {
+      let row = &all.used()[known - 1] else { continue }
+      row.runs = sat(row.runs + use.runs)
+      if use.runs > (uses[row.most] else unused).runs { row.most = k }
+      let before = last[thing] else { continue }
+      next[before] = k else { continue }
+    }
+    last[thing] = k else { continue }
+  }
+  let rows = &all.used()[0..all.count] else { return }
+  let scratch: &[u32] = r.zeros(2 * length(rows) + 2)
+  let _ = Sorts.sort_with_scratch(items = &rows, scratch = &scratch, less = (x, y) {
+    u128(x.runs) * (uses[x.most] else unused).length > u128(y.runs) * (uses[y.most] else unused).length
+  })
+  var refused: u32 = 0
+  let none_listed = stack(Lists.List(u8))
+  for k in 0..min(length(rows), most_priced) {
+    let row = &rows[k]
+    if row.runs == 0 { break }
+    let use = uses[row.most] else { break }
+    let owner = w.owners.get(members[use.text] else nowhere) else { continue }
+    let body = &w.bodies.used()[owner.body] else { continue }
+    let steps = steps_of(&w, &r, members, use)
+    if let price = Alone.price(&body, steps, false, &m.system, &r, &none_listed, false) {
+      row.deck = price.cycles
+      row.bytes = price.bytes
+      row.worth = u128(row.runs) * price.cycles
+      if let other = Alone.price(&body, steps, true, &m.system, &r, &none_listed, false) { row.upper = other.cycles }
+    } else {
+      refused += 1 else { break }
+    }
+  }
+  // Each operation goes to one piece only: to the piece that takes most cycles, then to the one that takes most of what
+  // is left, and so on.
+  let taken: &[bool] = r.zeros(w.nodes.count)
+  let chosen = stack(Lists.List(Row))
+  while true bound 1 << 20 {
+    var best = nowhere
+    var second: u128 = 0
+    for k in 0..u32(min(length(rows), most_priced)) {
+      let worth = rows[k].worth
+      let had = (rows[best] else Row()).worth
+      if worth > had {
+        second = had
+        best = k
+      } else if worth > second {
+        second = worth
+      }
+    }
+    let row = &rows[best] else { break }
+    let runs = free(&w, uses, next, members, &row, &taken, false)
+    row.worth = u128(runs) * row.deck
+    if row.worth == 0 or row.worth < second { continue }
+    let _ = free(&w, uses, next, members, &row, &taken, true)
+    row.runs = runs
+    r.push(&chosen, row)
+    row.worth = 0
+  }
+  var ran: u128 = 0
+  var covered: u128 = 0
+  for k in 0..w.nodes.count {
+    let node = w.nodes.get(k) else { break }
+    if node.role == .apart or node.role == .constant { continue }
+    ran = sat(ran + node.runs)
+    let is_covered = taken[k] else false
+    if is_covered { covered = sat(covered + node.runs) }
+  }
+  let operations = count(for x in w.nodes.used() where x.role != .constant)
+  a.say(Columns.grouped(&r, operations))
+  a.say(" operations in ")
+  a.say(Columns.grouped(&r, w.places.count))
+  a.say(" functions make ")
+  a.say(Columns.grouped(&r, count))
+  a.say(" pieces of two to six operations, ")
+  a.say(Columns.grouped(&r, length(rows)))
+  a.say(" different ones.\nThe table gives each operation to one piece: first to the piece whose places take the most ")
+  a.say("cycles in a tick on the Steam Deck, then to the one that takes most of the rest. Its ")
+  a.say(Columns.grouped(&r, chosen.count))
+  a.say(" pieces hold ")
+  a.say(Columns.grouped(&r, sat(u64(covered / max(ran / 100, 1)))))
+  a.say("% of all operations that run.\n")
+  c.say_how(&a, "Counted is what the ticks of the worlds run", 0)
+  a.say("The cycles are the price model's for the piece alone, from its operands to its result, with everything in the ")
+  a.say("nearest cache. Code around it runs at the same time, so a tick takes less than their sum. Nobody measured them ")
+  a.say("on a machine.\n")
+  if w.failed + refused + cut > 0 or length(rows) > most_priced {
+    a.say_count("Left out: ", w.failed, " functions that the passes refused by themselves")
+    a.say_count(", ", refused, " pieces that do not compile alone")
+    a.say_count(", all but the ", most_priced, " pieces that run most")
+    a.say_count(", and some pieces around ", cut, " operations that have too many operands.\n")
+  }
+  a.say("`#` is any constant, `2^k` a single bit, `2^k-1` every bit below one, and `top` a shift by one less than the width.\n\n")
+  say_rows(&a, &w, uses, next, members, chosen.used(), most)
+}
+
+positional struct Head { text: [u8] columns: u32 }
+
+const heads: [Head] = [
+  ("cycles a tick", 13), ("so far", 7), ("runs a tick", 12), ("places", 7), ("Zen 2", 6), ("Zen 4", 6), ("bytes", 6)
+]
+
+positional fn say_rows(
+  a: &Answers.Answer,
+  w: &Work,
+  uses: [Uses.Use],
+  next: [u32],
+  members: [u32],
+  rows: [Row],
+  most: u32,
+) {
+  let r = &a.table.room
+  let line = stack(Lists.List(u8))
+  for head in heads { Columns.right(&r, &line, head.text, head.columns) }
+  Columns.left(&r, &line, "piece", 64)
+  a.say(line.used())
+  a.say("  where it runs most\n")
+  var whole: u128 = 0
+  for x in rows { whole = sat(whole + u128(x.runs) * x.deck) }
+  var so_far: u128 = 0
+  for k in 0..min(length(rows), most) {
+    let x = rows[k]
+    so_far = sat(so_far + u128(x.runs) * x.deck)
+    line.count = 0
+    Columns.right(&r, &line, Columns.grouped(&r, sat(u64(u128(x.runs) * x.deck / 1000000))), 13)
+    let share = stack(Lists.List(u8))
+    r.push_all(&share, Columns.few(&r, sat(u64(so_far / max(whole / 100000, 1))), 101))
+    r.push(&share, '%')
+    Columns.right(&r, &line, share.used(), 7)
+    Columns.right(&r, &line, Columns.few(&r, x.runs, 100), 12)
+    Columns.right(&r, &line, Columns.grouped(&r, x.places), 7)
+    Columns.right(&r, &line, Columns.few(&r, x.deck, 100), 6)
+    Columns.right(&r, &line, Columns.few(&r, x.upper, 100), 6)
+    Columns.right(&r, &line, Columns.grouped(&r, x.bytes), 6)
+    let use = uses[x.most] else { break }
+    let owner = w.owners.get(members[use.text] else nowhere) else { break }
+    let body = &w.bodies.used()[owner.body] else { break }
+    let text = stack(Lists.List(u8))
+    Alone.write(&r, &body, steps_of(&w, &r, members, use), &text)
+    Columns.left(&r, &line, text.used(), 64)
+    a.say(line.used())
+    a.say("  ")
+    say_where(&a, &w, uses, next, x)
+    a.say("\n")
+  }
+}
+
+struct Where { place: u32 = 0 runs: u64 = 0 }
+
+// The three functions in which [row] runs most. The first uses of one name are those of all worlds.
+positional fn say_where(a: &Answers.Answer, w: &Work, uses: [Uses.Use], next: [u32], row: Row) {
+  let r = &a.table.room
+  let all = stack(Lists.List(Where))
+  var at = row.first
+  while at != nowhere bound nowhere {
+    let use = uses[at] else { break }
+    at = next[at] else nowhere
+    if use.runs == 0 { continue }
+    let place: u32 = wrap(use.way)
+    let name = (w.places.get(place) else Place()).name
+    var is_new = true
+    for k in 0..all.count {
+      let had = &all.used()[k] else { break }
+      if (w.places.get(had.place) else Place()).name != name { continue }
+      had.runs = sat(had.runs + use.runs)
+      is_new = false
+      break
+    }
+    if is_new { r.push(&all, Where(place = place, runs = use.runs)) }
+  }
+  let sorted = &all.used()[0..all.count] else { return }
+  let scratch: &[u32] = r.zeros(2 * length(sorted) + 2)
+  let _ = Sorts.sort_with_scratch(items = &sorted, scratch = &scratch, less = (x, y) { x.runs > y.runs })
+  for k in 0..min(length(sorted), 3) {
+    let x = sorted[k]
+    a.say(if k == 0 then "" else ", ")
+    a.say((w.places.get(x.place) else Place()).name)
+    a.say(" ")
+    a.say(Columns.few(&r, x.runs, 100))
+  }
+  if length(sorted) > 3 { a.say_count(", and ", length(sorted) - 3, " more") }
+}

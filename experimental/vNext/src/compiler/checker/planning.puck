@@ -411,7 +411,7 @@ positional fn made(p: &Plans, room: &Edited.Room, f: Node) -> u32 {
     own.high = 0
   }
   if p.desk.pool.full { p.full = true }
-  if let to = &p.nodes.items[at] { to = own }
+  if let to = &p.nodes.used()[at] { to = own }
   return at
 }
 
@@ -546,7 +546,7 @@ export positional fn meet_ends(p: &Plans, at: u32, start: Node, end: Node) {
 
 // Has [at] lie in [range] too, which counts in its steps.
 positional fn meet(p: &Plans, at: u32, range: Bounds.Range) {
-  let f = &p.nodes.items[at] else { return }
+  let f = &p.nodes.used()[at] else { return }
   let both = Bounds.meet(Bounds.Range(low = f.low, high = f.high, nonzero = f.nonzero), range)
   f.low = both.low
   f.high = both.high

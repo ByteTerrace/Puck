@@ -203,13 +203,13 @@ export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.Lis
   let files = stack(Lists.List(Path))
   var next: u32 = 0
   while next < waiting.count bound greatest(u32) {
-    let one = waiting.items[next] else { break }
+    let one = waiting.used()[next] else { break }
     next += 1
     m.list(one.text, true, &waiting)
     m.list(one.text, false, &files)
   }
   for one in files.used() { if ends_with(one.text, end) { m.room.push(&to, one) } }
-  let found = &to.items[from..to.count] else { return }
+  let found = &to.used()[from..to.count] else { return }
   sort_paths(&m, &found)
 }
 

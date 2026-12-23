@@ -2,6 +2,7 @@
 /// written by hand.
 module Shop
 import Growable
+import Lists
 import Maps
 import Memory
 
@@ -33,7 +34,7 @@ export fn price_line(prices: &Maps.Map(Item, u32)) -> u32 {
 example {
   let board = stack(Board)
   let prices = stack(Maps.Map(Item, u32))
-  prices.entries.items = board.entries
+  prices.entries = Lists.List(memory = board.entries)
   prices.index.slots = board.slots
   Maps.put(into = &prices, key = .Pear, value = 7)
   Maps.put(into = &prices, key = .Apple, value = 3)

@@ -258,7 +258,7 @@ positional fn choose(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, name:
   let value = stack(Registry.Value)
   r.value(name, &value)
   for i in 0..b.choices.count {
-    let one = &b.choices.items[i] else { break }
+    let one = &b.choices.used()[i] else { break }
     if one.group == value.group and one.number == value.number {
       one.name = name
       return
@@ -279,7 +279,7 @@ positional fn gather(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry) {
     if value != "" { choose(&m, &b, &r, value) }
   }
   for i in 0..b.choices.count {
-    let group = (b.choices.items[i] else Choice()).group
+    let group = (b.choices.used()[i] else Choice()).group
     let zero = r.named(group, 0)
     if zero != "" { choose(&m, &b, &r, zero) }
   }

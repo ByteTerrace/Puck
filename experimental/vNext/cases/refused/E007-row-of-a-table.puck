@@ -1,0 +1,13 @@
+module shows
+enum Hue { red blue }
+const cave: [[u8; 4]; 3] = ["abcd", "efgh", "ijkl"]
+state { n: u32 in 0..3 = 0 hue: Hue = .red }
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position {
+    // says E007 placeholder
+    let row = shown(cave[i % 3])
+    return (0, 0, 0, 1)
+  }
+  fragment -> color0 { return (1, 1, 1, 1) }
+  draw 3
+}

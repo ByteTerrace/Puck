@@ -120,7 +120,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
     q.counter = c.draft.value(Pir.single(kind = kind), q.range, q.name)
     counter = q.counter
   }
-  if let known = &c.draft.about.items[counter] { known.counts = true }
+  if let known = &c.draft.about.used()[counter] { known.counts = true }
   Repeats.enter(&c, q.counter, 0)
   if q.end.gives == .value {
     c.learned.learn(&c.draft, counter, 1 - q.extra, q.end.value)
@@ -196,7 +196,7 @@ positional fn fresh(c: &Checking.Checking, at: u32) -> u32 {
 }
 
 positional fn set(c: &Checking.Checking, local: u32, value: u32) {
-  if let own = &c.locals.items[local] { own.value = value }
+  if let own = &c.locals.used()[local] { own.value = value }
 }
 
 /// Goes on where the turn has a member, whose names stand for it.
@@ -446,7 +446,7 @@ export positional fn close_first(
   }
   c.draft.region = here
   let come = turned(&c, &q, now, other)
-  let there = c.args.get(wrap(come.at + sat(come.count - 1))) else nowhere
+  let there = c.args.get(i64(come.at) + max(i64(come.count) - 1, 0)) else nowhere
   end_turn(&c, &q, come, there)
   let params = again_as(&c, &q, come)
   let answer = whole(&c, &q, other, params)
@@ -599,7 +599,7 @@ positional fn rows(c: &Checking.Checking, one: u32, all: Pir.Span) -> [u32] {
   push(&c, one)
   push_each(&c, all)
   let made = Checking.args_of(&c, from, c.args.count)
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   return made
 }
 

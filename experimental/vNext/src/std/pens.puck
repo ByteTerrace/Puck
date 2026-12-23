@@ -32,10 +32,8 @@ export const digest_bytes: u32 = 32
 
 /// Makes [p] write a text of its own, in room from [from].
 export positional fn write(p: &Pen, from: &Memory.Source) {
-  p = Pen(from = from, writes = true, text = p.text, bytes = p.bytes, short = false)
+  p = Pen(from = from, writes = true, text = Lists.List(memory = []), bytes = p.bytes, short = false)
   p.bytes.open("")
-  p.text.items = []
-  p.text.count = 0
 }
 
 /// Makes [p] read [bytes]. Its lists take their room from [from].

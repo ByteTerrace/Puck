@@ -27,7 +27,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.joined(home, "/worlds"), true, &folders)
-  if let all = &folders.items[0..folders.count] { m.sort_paths(&all) }
+  m.sort_paths(&folders.used())
   let now = stack(Lists.List(Shell.Path))
   var is_whole = true
   for folder in folders.used() {
@@ -44,7 +44,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if let one = shortened(&m, line_of(&rest)) { m.room.push(&now, Shell.Path(text = one)) }
     }
   }
-  if let all = &now.items[0..now.count] { m.sort_paths(&all) }
+  m.sort_paths(&now.used())
   let file = m.joined(home, "/spec/states.txt")
   let was = stack(Lists.List(Shell.Path))
   let rest = stack(Texts.Cursor)

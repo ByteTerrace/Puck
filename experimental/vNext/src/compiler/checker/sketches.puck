@@ -88,7 +88,7 @@ export positional fn work_out(c: &Checking.Checking, at: u32) {
   Sha256.hash_software(data = text, out = digest)
   let table = Tables.add_bytes(&c, own.name, digest)
   if not c.goes_on() { return }
-  let row = &c.constants.items[at] else { return }
+  let row = &c.constants.used()[at] else { return }
   row.table = table
   row.type = Tables.type_of(&c, byte, u32(Sha256.digest_bytes))
   row.is_worked = true

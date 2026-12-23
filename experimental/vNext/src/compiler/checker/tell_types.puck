@@ -166,6 +166,15 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     b.tell(.T001, at.start, at.end, say, need, given)
   } else if b.c != "" {
     b.tell(.T001, at.start, at.end, "Another argument says that `{c}` is `{a}`, but this one gives `{b}`", need, given)
+  } else if given == need and is.form == .choice and want.form == .choice {
+    let say = "`{}` was not read by `shown`, and the value beside it was\nhelp: Write a variant alone, such as `.red`, and a constant inside `shown`."
+    b.tell(.T001, at.start, at.end, say, "", "")
+    let part = c.kind(node) == .Name or c.kind(node) == .Select
+    if part and c.meant(node).means == .constant {
+      b.more(at.start, at.start, "\nsuggestion: shown(")
+      b.more(at.end, at.end, "\nsuggestion: )")
+      return Checking.Found()
+    }
   } else if given == need {
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
   } else {
@@ -679,14 +688,13 @@ export positional fn stored(c: &Checking.Checking, node: u32, inner: u32) {
       b.more(at.start, at.end, "\nplaceholder: [{b}]")
     }
   } else {
-    b.tell(
-      .T011,
-      at.start,
-      at.end,
-      "This place cannot hold an array by value\nhelp: Pass a view of its elements instead.\nplaceholder: [{a}]",
-      source(&c, c.first(inner)),
-      "",
-    )
+    let around = c.kind(enclosing(&c, node))
+    let say = if around == .EnumValue
+        then "An enum cannot hold an array\nhelp: Hold an index to where the elements lie.\nplaceholder: u32"
+        else if around == .MaybeType
+        then "An array cannot be kept as an optional value\nhelp: Keep a `bool` beside it.\nplaceholder: u32"
+        else "This place cannot hold an array by value\nhelp: Pass a view of its elements instead.\nplaceholder: [{a}]"
+    b.tell(.T011, at.start, at.end, say, source(&c, c.first(inner)), "")
   }
 }
 
@@ -1448,6 +1456,21 @@ positional fn has_error(c: &Checking.Checking, node: u32) -> bool {
   return any(for error in c.told.book.mistakes.used() { error.start >= at.start and error.start < at.end })
 }
 
+/// The same for the call [node] with the block [other] for where it fails. Nothing takes what it gives else.
+export positional fn unasked(c: &Checking.Checking, node: u32, other: u32, found: Checking.Found) {
+  let call = c.first(node)
+  let what = if c.kind(call) == .Invoke then c.meant(c.first(call)) else Checking.Meaning()
+  let own = c.functions.get(what.at) else Checking.Function(outside = "")
+  if what.means != .function or c.row(own.gives.type).is.form != .maybe { unused(&c, node, found) return }
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, call)
+  let b = &c.told.book
+  b.tell(.T022, at.start, at.end, "This call leaves its result unused\nhelp: Ask whether it is `none`.", "", "")
+  b.a = source(&c, call)
+  b.b = source(&c, other)
+  b.more(at.start, Telling.span(&c.tree, other).end, "\nsuggestion: if {a} == none {b}")
+}
+
 export positional fn unused(c: &Checking.Checking, node: u32, found: Checking.Found) {
   // Recovery may lose the destination of a match after an earlier arm failed. Its other arms still give values.
   if c.telling and c.kind(node) == .Value {
@@ -1704,19 +1727,52 @@ export positional fn empty_arm(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T022, "This arm ends without a value\nhelp: End it with the value to use.\nplaceholder: { 0 }")
 }
 
-export positional fn optional_type(c: &Checking.Checking, node: u32) {
-  if not start(&c, node) { return }
+/// Tells `T032` for the optional type [node], as nothing keeps a value of [of] that may be missing.
+export positional fn optional_type(c: &Checking.Checking, node: u32, of: u32) {
+  let traits = c.row(of).traits
+  let is_optional = c.row(of).is.marks & .optional != .none
+  let help = if is_optional then "Remove one question mark."
+      else if traits & .holds_view != .none then "Let an empty view stand for none."
+      else if traits & .addressed != .none then "Let `null` stand for none."
+      else if traits & .floating != .none then "Use `fixed64`, or keep a `bool` beside the number."
+      else "Keep a `bool` beside the value."
   let at = Telling.span(&c.tree, node)
-  let b = &c.told.book
-  b.tell(
-    .T032,
+  let say = if is_optional then "This value may be missing already\nhelp: {b}"
+      else "{a} cannot be kept as an optional value\nhelp: {b}"
+  if not start(&c, node) { return }
+  c.told.book.tell(.T032, at.start, at.end, say, unkept(&c, of), help)
+  c.told.book.more(sat(at.end - 1), at.end, "\nplaceholder: ")
+}
+
+/// Tells `T026` for the type [node] that a variant says, as no enum holds a value of [of].
+export positional fn unheld(c: &Checking.Checking, node: u32, of: u32) {
+  let traits = c.row(of).traits
+  let help = if traits & .holds_view != .none then "Hold what finds the elements, such as an index."
+      else if traits & .addressed != .none then "Hold an index, or a `u64` in a raw module."
+      else if traits & .floating != .none then "Use `fixed64`."
+      else "Hold an index to where the value lies."
+  let at = Telling.span(&c.tree, node)
+  if not start(&c, node) { return }
+  c.told.book.tell(
+    .T026,
     at.start,
     at.end,
-    "This type cannot be kept as an optional value\nnote: What may be missing is a number, a vector, a read-only view, an enum or a struct without arrays.\nhelp: Remove the question mark.",
-    "",
-    "",
+    "{a} cannot be in an enum\nhelp: {b}\nplaceholder: u32",
+    unkept(&c, of),
+    help,
   )
-  b.more(sat(at.end - 1), at.end, "\nplaceholder: ")
+}
+
+// What it is in the type [of] that neither an enum nor an optional value holds.
+positional fn unkept(c: &Checking.Checking, of: u32) -> [u8] {
+  let row = c.row(of)
+  let is_part = row.is.form == .record
+  if row.traits & .holds_view != .none { return if is_part then "A struct with a view" else "A view" }
+  if row.traits & .addressed != .none { return if is_part then "A struct with a pointer" else "A pointer" }
+  if row.traits & .floating != .none {
+    return if is_part then "A struct with floating-point numbers" else "A floating-point number"
+  }
+  return if is_part then "A struct with an array" else "A value of this type"
 }
 
 export positional fn float_argument(c: &Checking.Checking, value: u32) {
@@ -2099,16 +2155,21 @@ export positional fn indexed(c: &Checking.Checking, node: u32, timeless: bool) {
   }
 }
 
-// Offer a qualifier only when this module has exactly one enum with the variant.
-export positional fn qualify(c: &Checking.Checking, node: u32, variant: [u8]) -> Checking.Found {
-  if not start(&c, node) { return Checking.Found() }
+/// The type of the enum of this module that alone has the variant [variant], or 0.
+export positional fn only_enum(c: &Checking.Checking, variant: [u8]) -> u32 {
   var which: u32 = 0
   for one in c.structs.used() {
     if one.type == 0 or c.row(one.type).is.form != .choice { continue }
     if not any(for part in c.variants(one.type) { c.text(part.name) == variant }) { continue }
-    if which != 0 { which = 0 break }
+    if which != 0 { return 0 }
     which = one.type
   }
+  return which
+}
+
+export positional fn qualify(c: &Checking.Checking, node: u32, variant: [u8]) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let which = only_enum(&c, variant)
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   b.tell(
@@ -2655,6 +2716,22 @@ export positional fn constant_type(c: &Checking.Checking, node: u32) {
     .T015,
     if text then "A constant cannot have type `{}`\nhelp: Use a read-only view for text.\nplaceholder: [u8]"
         else "A constant cannot have type `{}`\nhelp: Use a number, a value struct or a table.\nplaceholder: fixed64",
+  )
+}
+
+/// Tells `T015` for a constant of the type [type], or whose elements have that, which no constant can hold.
+export positional fn constant_part(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T015,
+    at.start,
+    at.end,
+    if c.row(type).traits & .in_place != .none
+        then "A constant cannot hold `{a}`, which has an array\nhelp: Give the struct a view such as `[u8]` instead. In a constant each row can fill it with a list."
+        else "A constant cannot hold `{a}`\nhelp: Use a number, a value struct or a table.",
+    name(&c, type),
+    "",
   )
 }
 

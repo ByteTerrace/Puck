@@ -18,8 +18,7 @@ fn room_of(n: u8, from: &Memory.Source) -> u32 {
 }
 fn found(n: u8, parts: [Part]) -> [u8] {
   let name = stack([n, n])
-  let list = stack(Lists.List([u8]))
-  list.items = stack([[u8]; 1])
+  let list = stack(Lists.List(memory = stack([[u8]; 1])))
   if not list.push(name) { return "" }
   let one = first(for it in list.used() where length(it) == 2) else { return "" }
   // says E011 placeholder

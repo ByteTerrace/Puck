@@ -37,7 +37,7 @@ const word: [u8] = "asker"
 /// may ask, and one for each function that may be asked. A row that nobody needs has no code and falls away.
 export positional fn place(c: &Checking.Checking) {
   for k in 0..c.inputs.count {
-    let one = &c.inputs.items[k] else { break }
+    let one = &c.inputs.used()[k] else { break }
     if c.kind(asked_in(&c, one.node)) != .NamedType { continue }
     one.ask = c.kept.put(&c.functions, waiting(one.node))
   }
@@ -85,7 +85,7 @@ positional fn asker_of(c: &Checking.Checking, node: u32) -> u32 {
 
 /// Notes who asks for the function [at], whose parameters are known, or stops if no world can.
 export positional fn note(c: &Checking.Checking, at: u32) {
-  let own = &c.functions.items[at] else { return }
+  let own = &c.functions.used()[at] else { return }
   let who = asker_of(&c, own.node)
   if who == nowhere or not c.goes_on() { return }
   let all = c.child(own.node, .Parameters)
@@ -263,7 +263,7 @@ export positional fn input(c: &Checking.Checking, one: Checking.Input) -> u32 {
   }
   let type = named(&c, node)
   if type == 0 { return 0 }
-  let row = &c.functions.items[one.ask] else { return type }
+  let row = &c.functions.used()[one.ask] else { return type }
   let asks = Leads.asking(&c, type)
   // Two inputs that ask for the same function share it.
   if c.meaning(asks).means == .nothing and c.goes_on() {
@@ -294,7 +294,7 @@ positional fn question(c: &Checking.Checking, type: u32) -> [Types.Part] {
 /// Has each function that worlds ask for get the row of the one that they reach. The parameters of all are known.
 export positional fn enter(c: &Checking.Checking, count: u32) {
   for k in 0..count {
-    let row = &c.functions.items[k] else { break }
+    let row = &c.functions.used()[k] else { break }
     if not row.is_unwritten or row.answers == nowhere { continue }
     let script = Scripts.run_by(&c, row.answers)
     let own = c.functions.get(row.answers) else { continue }
@@ -403,7 +403,7 @@ positional fn run(c: &Checking.Checking, own: Checking.Function, nth: u32) {
   }
   let from = c.parts.count
   for k in first..max(first, c.given.count) { Records.add(&c, c.given.get(k) else Checking.Found()) }
-  c.given.count = min(c.given.count, first)
+  c.given.truncate(first)
   let begins = Scripts.place_of(&c, there, Scripts.begins).type
   let held = if length(params) == 0 then Checking.Found() else Records.made(&c, begins, from)
   Scripts.set(&c, there, true, held)

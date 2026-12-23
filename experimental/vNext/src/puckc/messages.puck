@@ -37,7 +37,7 @@ export positional fn sorted(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
     let is_there = any(for other in kept.used() { is_again(all, one, other) })
     if not is_there { m.room.push(&kept, k) }
   }
-  let order = &kept.items[0..kept.count] else { return kept.used() }
+  let order = &kept.used()
   let scratch: &[u32] = m.room.zeros(2 * length(order))
   let sources = s.sources.used()
   let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(all, sources, a, b) })
@@ -183,7 +183,8 @@ export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   }
   Shell.say(p.text.used())
   p.room.arena.close()
-  if s.stops.count > 0 {
+  // What stops behind a mistake of the program may follow from it.
+  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
     Shell.warn("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     Shell.warn(s.stops.used())
   }
@@ -215,7 +216,8 @@ export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
       write(&p, &s, k, also.used())
     }
   }
-  if s.stops.count > 0 {
+  // What stops behind a mistake of the program may follow from it.
+  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
     p.write("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     p.write(s.stops.used())
   }

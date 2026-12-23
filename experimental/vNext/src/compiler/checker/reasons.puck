@@ -39,7 +39,6 @@ export enum Reason: u16 {
   depth_of_other_values = 41
   draw_from_the_source = 410
   elements_of_other_values = 44
-  elements_that_a_constant_can_hold = 45
   earlier_state = 456
   else_in_another_type = 47
   else_that_leaves = 48
@@ -137,7 +136,6 @@ export enum Reason: u16 {
   type_whose_size_is_known = 183
   types_of_another_kind = 186
   value_for_each_member = 191
-  value_that_can_be_kept = 195
   values_in_memory = 202
   values_of_several_parts = 203
   variable_without_a_value = 206
@@ -199,7 +197,6 @@ const rows: [Row] = [
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
   (.earlier_state, "what the state before was", false),
   (.elements_of_other_values, "elements of other values", false),
-  (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
   (.else_in_another_type, "a value with `else` in a place of another type", false),
   (.else_that_leaves, "not proved: an `else` that leaves", true),
   (.ends_of_other_types, "ends of other types", false),
@@ -300,7 +297,6 @@ const rows: [Row] = [
   (.type_whose_size_is_known, "not proved: a type whose size is known", true),
   (.types_of_another_kind, "types of another kind", false),
   (.value_for_each_member, "not proved: a value for each member", true),
-  (.value_that_can_be_kept, "not proved: a value that can be kept", true),
   (.values_in_memory, "arrays and other values that stay in memory", false),
   (.values_of_several_parts, "values of several parts", false),
   (.variable_without_a_value, "a variable without a value", false),

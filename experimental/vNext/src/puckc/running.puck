@@ -291,7 +291,7 @@ positional fn compose_all(
 positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = one.name)) } }
-  if let own = &all.items[0..all.count] { m.sort_paths(&own) }
+  m.sort_paths(&all.used())
   return all.used()
 }
 
@@ -392,7 +392,7 @@ positional fn edit(
         Shell.warn("puckc: the edit was not taken: the worlds have to stay the same while they play\n")
       } else if compose_all(&m, &s, &b, &worlds) and publish(&m, p.root, worlds.used()) {
         for k in 0..worlds.count {
-          let one = &worlds.items[k] else { break }
+          let one = &worlds.used()[k] else { break }
           Building.say_plan(&m, false, &one)
           m.room.push(
             &known,
@@ -672,7 +672,7 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
       is_good = false
       continue
     }
-    let running = &s.running.items[0] else { continue }
+    let running = &s.running.used()[0] else { continue }
     let arena = Holdings.arena_of(bytes)
     let _ = Holdings.say(&m, &running.plan, running.layouts, arena, &whole, true)
     let id = stack([u8; 32])
@@ -688,8 +688,13 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
     m.room.push_all(&told, Builds.hex(&m.room, c.state))
     m.room.push_all(&told, ", holds ")
     m.room.push_all(&told, Builds.hex(&m.room, Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
-    m.room.push(&told, '\n')
     Shell.say(told.used()[from..] else "")
+    m.room.push(&told, '\n')
+    let simulation = stack([u8; 32])
+    Holdings.computes(running.text, simulation)
+    let is_true = Holdings.fingerprint(&m, id, c.tick, simulation, arena) == c.state
+    Shell.say(if is_true then ", as its checkpoint says\n" else ", and its checkpoint says otherwise\n")
+    if not is_true { is_good = false }
     s.close()
   }
   let _ = m.write(m.joined(p.root, "/state.txt"), whole.used(), false)

@@ -1,0 +1,323 @@
+/// `puckc find`: every place in the sources whose code is an expression of the form that rules are written in
+/// ([Rules]), with how often it runs, what it costs and the machine code that it becomes.
+///
+/// The code is what the checker makes of each function, before any call is inlined or any rule applied, so each place
+/// is one of the source. Places with the same operations on the same types are one form.
+raw module Finding
+import Alone
+import Answers
+import Columns
+import Edited
+import Facts
+import Lists
+import Located
+import Often
+import Pir
+import Rooms
+import Rules
+import Sessions
+import Shell
+import Sorts
+import Symbols
+import Usage
+import Values
+import Views
+import Workspace
+
+const nowhere: u32 = Pir.nowhere
+
+// A place: the statement at the byte [at] of a page, the function that it stands in, and the steps of that. Of two in
+// one statement the second has no [times].
+struct Spot {
+  form: [u8]
+  page: u32
+  at: u32
+  runs: u64
+  times: u32
+  function: u32        // In the module of the page.
+  steps: [u32]
+}
+
+// The places [first] to before [end] with one form.
+struct Form { first: u32 = 0 end: u32 = 0 places: u32 = 0 runs: u64 = 0 cycles: u64 = 0 listing: [u8] = "" }
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn find(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  var question: [u8] = ""
+  var most: u32 = 24
+  var upper = false
+  var at: u64 = 0
+  while at < length(words) bound 65536 {
+    let one = words[at]
+    at += 1
+    if one.text == "--upper" {
+      upper = true
+    } else if one.text == "--most" {
+      most = Often.rows_of((words[at] else Shell.Path()).text) else { return Usage.tell("find") }
+      at += 1
+    } else if one.text != "--and" and (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "find", option = one.text)
+    } else if question == "" {
+      question = one.text
+    } else {
+      m.room.push(&paths, one)
+    }
+  }
+  if question == "" { return Usage.tell("find") }
+  let terms = stack(Lists.List(Rules.Term))
+  if let wrong = Rules.read(text = question, to = &terms, from = &m.room.arena.source) {
+    let _ = Workspace.refuse(first = "cannot read `", second = question, third = "`")
+    return 2
+  }
+  let a = stack(Answers.Answer)
+  if not a.open(&m, paths.used()) { return 1 }
+  let c = stack(Often.Counts)
+  if not Often.count_all(&c, &m, &a.table) { return 1 }
+  let spots = stack(Lists.List(Spot))
+  if not look(&a, &c, &m, &terms, paths.count > 0, &spots) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  tell(&a, &c, &m, &spots, question, upper, most)
+  a.flush()
+  return 0
+}
+
+positional fn page(a: &Answers.Answer, at: u32) -> Symbols.Page { return a.table.pages.get(at) else Symbols.Page() }
+
+// Puts all places behind [to]. The library is looked into where a path names it, and beside other files only if none
+// was named.
+positional fn look(
+  a: &Answers.Answer,
+  c: &Often.Counts,
+  m: &Shell.Shell,
+  terms: &Lists.List(Rules.Term),
+  has_paths: bool,
+  to: &Lists.List(Spot),
+) -> bool {
+  let code = stack(Edited.Code)
+  if not Rooms.open(room = &code.room, by = &m.system, most = 1 << 36) { return false }
+  let written = stack(Edited.Written)
+  let all_standard = not any(for x in a.table.sources.used() { not x.standard })
+  let r = &a.table.room
+  let given = stack(Values.Given)
+  given.rules = &terms.used()[0..terms.count] else { return false }
+  given.asks = true
+  for k in 0..a.table.pages.count {
+    let own = page(&a, k)
+    let source = a.table.sources.get(own.source) else Symbols.Source()
+    if own.made == 0 or own.kind != .Module or (source.standard and has_paths and not all_standard) { continue }
+    let module = &Sessions.checked_at(own.made)[0].checking.module
+    let tree = &a.table.tree(own.source)[0].tree
+    for n in 0..module.functions.count {
+      let f = module.functions.get(n) else { break }
+      let body = stack(Pir.Body)
+      if not Pir.show(of = &module, function = f, to = &body) { continue }
+      let steps: &[Pir.Step] = r.zeros(length(body.steps))
+      let from = body.steps
+      for s in 0..length(steps) {
+        steps[s] = from[s] else { break }
+        steps[s].mark = wrap(u32(s))
+      }
+      let numbered = stack(Pir.Body)
+      numbered = body
+      numbered.steps = steps
+      code.room.arena.reset(0)
+      Edited.forget(&code, &written, false)
+      code.read(&numbered)
+      let found = stack(Lists.List(u32))
+      let facts = stack(Facts.Facts)
+      Values.number(&code, &given, &found, &facts)
+      if code.room.full { return false }
+      let title = Symbols.written(Pir.text(of = &module, symbol = f.name))
+      let item = if found.count == 0 then nowhere else Often.item_of(&a.table, k, title)
+      var next: u32 = 0
+      while next < found.count bound nowhere {
+        let count = found.get(next) else 0
+        let some = found.used()[next + 1..u64(next) + 1 + count] else { break }
+        next = wrap(next + 1 + count)
+        if count == 0 { continue }
+        let form = stack(Lists.List(u8))
+        Alone.write(&r, &body, some, &form)
+        let one = stack(Spot)
+        one.form = form.used()
+        one.page = k
+        one.at = Located.start_of(&tree, (body.steps[some[count - 1]] else Pir.Step()).mark)
+        one.runs = c.runs(&a.table, k, item, one.at, "")
+        one.times = 1
+        one.function = n
+        let kept: &[u32] = r.zeros(count)
+        for s in 0..length(kept) { kept[s] = some[s] else { break } }
+        one.steps = kept
+        r.push(&to, one)
+      }
+    }
+  }
+  code.room.arena.close()
+  return not r.full
+}
+
+positional fn stands_before(a: Spot, b: Spot) -> bool {
+  if a.form != b.form { return Views.is_less(a = a.form, b = b.form) }
+  return if a.page != b.page then a.page < b.page else a.at < b.at
+}
+
+// Whether [a] is shown before [b], of the places of one form.
+positional fn runs_before(a: Spot, b: Spot) -> bool {
+  if (a.times == 0) != (b.times == 0) { return b.times == 0 }
+  let x = if a.runs == Often.uncounted then 0 else a.runs + 1
+  let y = if b.runs == Often.uncounted then 0 else b.runs + 1
+  return if x != y then x > y else if a.page != b.page then a.page < b.page else a.at < b.at
+}
+
+positional fn list_forms(a: &Answers.Answer, m: &Shell.Shell, spots: &[Spot], upper: bool, to: &Lists.List(Form)) {
+  let r = &a.table.room
+  var at: u32 = 0
+  while at < length(spots) bound nowhere {
+    let first = spots[at] else { break }
+    var one = Form(first = at)
+    var last = at
+    while at < length(spots) bound nowhere {
+      let spot = spots[at] else { break }
+      if spot.form != first.form { break }
+      let before = spots[last] else { break }
+      if at != one.first and before.page == spot.page and before.at == spot.at {
+        // Two versions of a generic function are one place, and so are two times in one statement.
+        spots[last].times = wrap(before.times + 1)
+        spots[at].times = 0
+      } else {
+        last = at
+        one.places = wrap(one.places + 1)
+        if spot.runs != Often.uncounted { one.runs = sat(one.runs + spot.runs) }
+      }
+      at += 1
+    }
+    one.end = at
+    let module = &Sessions.checked_at(page(&a, first.page).made)[0].checking.module
+    let f = module.functions.get(first.function) else { break }
+    let body = stack(Pir.Body)
+    let listing = stack(Lists.List(u8))
+    if u8(f.effect) & 8 != 0 {
+      one.listing = "    shader code, which the processor does not run\n"
+    } else if Pir.show(of = &module, function = f, to = &body) {
+      if let price = Alone.price(&body, first.steps, upper, &m.system, &r, &listing, true) {
+        one.cycles = price.cycles
+        one.listing = listing.used()
+      } else {
+        one.listing = "    these operations do not compile alone\n"
+      }
+    }
+    r.push(&to, one)
+  }
+}
+
+positional fn weight(f: Form) -> u128 { return u128(f.runs) * max(f.cycles, 100) }
+
+positional fn tell(
+  a: &Answers.Answer,
+  c: &Often.Counts,
+  m: &Shell.Shell,
+  found: &Lists.List(Spot),
+  question: [u8],
+  upper: bool,
+  most: u32,
+) {
+  let r = &a.table.room
+  let spots = &found.used()[0..found.count] else { return }
+  let scratch: &[u32] = r.zeros(2 * length(spots) + 2)
+  let _ = Sorts.sort_with_scratch(items = &spots, scratch = &scratch, less = (x, y) { stands_before(x, y) })
+  let all = stack(Lists.List(Form))
+  list_forms(&a, &m, &spots, upper, &all)
+  let forms = &all.used()[0..all.count] else { return }
+  let _ = Sorts.sort_with_scratch(items = &forms, scratch = &scratch, less = (x, y) {
+    weight(x) > weight(y) or (weight(x) == weight(y) and x.places > y.places)
+  })
+  var places: u64 = 0
+  for f in forms { wrap(places += f.places) }
+  a.say("`")
+  a.say(question)
+  if places == 0 {
+    a.say("` stands nowhere.\n")
+    return
+  }
+  a.say("` stands at ")
+  a.say(Columns.grouped(&r, places))
+  a.say(if places == 1 then " place, in " else " places, in ")
+  a.say(Columns.grouped(&r, length(forms)))
+  a.say(if length(forms) == 1 then " form" else " forms")
+  a.say(" by types and kinds of constants.\n")
+  c.say_how(&a, "Counted is how often each place runs", 0)
+  a.say("The cycles are the price model's on ")
+  a.say(if upper then "Zen 4" else "Zen 2")
+  a.say(" for the operations alone, from their operands to their result, and the machine code is that of a function ")
+  a.say("with nothing else in it. In its place it shares registers and operations with what is around it: ")
+  a.say("`puckc ask <Module.function> --code")
+  a.say(if upper then " --upper" else "")
+  a.say("` shows that.\n")
+  for k in 0..min(length(forms), most) {
+    let f = forms[k]
+    let own = &spots[f.first..f.end] else { break }
+    a.say("\n")
+    let shown = own[0] else { break }
+    a.say(shown.form)
+    a.say("  (")
+    a.say(Columns.grouped(&r, f.places))
+    a.say(if f.places == 1 then " place, " else " places, ")
+    a.say(Columns.few(&r, f.cycles, 100))
+    a.say(" cycles")
+    if f.runs > 0 {
+      a.say(", ")
+      a.say(Columns.few(&r, sat(u64(u128(f.runs) * f.cycles / 1000)), 100))
+      a.say(" cycles a tick")
+    }
+    a.say(")\n")
+    a.say(f.listing)
+    a.say("   runs a tick  place\n")
+    let _ = Sorts.sort_with_scratch(items = &own, scratch = &scratch, less = (x, y) { runs_before(x, y) })
+    for n in 0..min(f.places, most) {
+      let spot = own[n] else { break }
+      say_spot(&a, spot)
+    }
+    if f.places > most {
+      a.say("  and ")
+      a.say(Columns.grouped(&r, f.places - most))
+      a.say(" more\n")
+    }
+  }
+  if length(forms) > most {
+    a.say("\nand ")
+    a.say(Columns.grouped(&r, length(forms) - most))
+    a.say(" more forms. `--most n` lists n.\n")
+  }
+}
+
+positional fn say_spot(a: &Answers.Answer, spot: Spot) {
+  let r = &a.table.room
+  let own = page(&a, spot.page)
+  let line = stack(Lists.List(u8))
+  Columns.right(&r, &line, if spot.runs == Often.uncounted then "-" else Columns.few(&r, spot.runs, 100), 13)
+  a.say(line.used())
+  a.say("  ")
+  a.say_where(spot.page, spot.at)
+  a.say(" ")
+  a.say(own.name)
+  a.say(".")
+  let module = &Sessions.checked_at(own.made)[0].checking.module
+  a.say(Symbols.written(Pir.text(
+    of = &module,
+    symbol = (module.functions.get(spot.function) else Pir.Function()).name,
+  )))
+  if spot.times > 1 { a.say_count(" (", spot.times, " times)") }
+  a.say("  ")
+  let text = a.table.text_of(spot.page)
+  let rest = text[spot.at..] else ""
+  let end = first_position(for x in rest where x == '\n') else length(rest)
+  let whole = rest[0..end] else ""
+  if length(whole) > 90 {
+    a.say(whole[0..87])
+    a.say("...")
+  } else {
+    a.say(whole)
+  }
+  a.say("\n")
+}

@@ -293,6 +293,6 @@ positional fn leaf(c: &Checking.Checking, one: Checking.Sample, kind: Kinds.Kind
   let range = if kind == .float32 then Bounds.any else c.limits(one.type)
   let made = if count == 1 then values[0]
       else c.draft.put(Pir.Step(op = .vector), values[0..count], type, range, c.name("shown"))
-  if let known = &c.draft.about.items[made] { known.range = range }
+  if let known = &c.draft.about.used()[made] { known.range = range }
   return made
 }

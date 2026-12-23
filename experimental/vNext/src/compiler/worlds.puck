@@ -1365,7 +1365,7 @@ positional fn budget(w: &Work, id: u32) {
       if known == targets.count {
         w.book.supply.push(&targets, Blueprints.Target(profile = profile, tick = 0, frame = 0))
       }
-      if let one = &targets.items[known] {
+      if let one = &targets.used()[known] {
         if named == "tick" { one.tick = much } else { one.frame = much }
       }
     } else if named == "cpu" {

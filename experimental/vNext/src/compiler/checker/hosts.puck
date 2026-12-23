@@ -172,6 +172,6 @@ export positional fn call(c: &Checking.Checking, at: u32, from: u32) -> Checking
   let step = c.draft.code.append(Pir.Step(op = .call_pointer), reads, made, c.draft.region)
   c.kept.push(&c.calling, Checking.Called(step = step, at = Pir.nowhere))
   let found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, result, made, step)
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   return found
 }

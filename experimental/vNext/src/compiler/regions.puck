@@ -98,7 +98,7 @@ positional fn joined(c: &Edited.Code, at: u32, later: u32, moved: [u32]) -> bool
   let otherwise = if first.other != 0 then first.other else c.region(at)
   side(&c, at, later, moved, first.region, first_way, results)
   side(&c, at, later, moved, otherwise, other_way, results)
-  if let branch = &c.steps.items[at] { branch.other = otherwise }
+  if let branch = &c.steps.used()[at] { branch.other = otherwise }
   // What is left between the two hangs on neither.
   for one in moved { c.remove(one) }
   var here = c.place(at).after
@@ -250,9 +250,9 @@ positional fn always(c: &Edited.Code, at: u32, region: u32) {
     let row = c.step(here)
     if row.op == .prove { continue }
     for k in 0..row.operands.count {
-      c.operands.items[u64(row.operands.at) + k] = c.now(c.read_at(here, k)) else { return }
+      c.operands.used()[u64(row.operands.at) + k] = c.now(c.read_at(here, k)) else { return }
     }
-    if let step = &c.steps.items[here] {
+    if let step = &c.steps.used()[here] {
       if step.op == .add or step.op == .subtract or step.op == .shift_left { step.mode = .wrap }
       if step.op == .convert { step.op = .wrap }
     }
@@ -393,7 +393,7 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
     let read = c.read_at(here, 0)
     if c.step(here).op == .extract and c.now(read) != read {
       let lane = u64(wrap(u32(c.step(here).number))) + c.now(read)
-      c.replace(c.result(here), c.operands.items[lane] else nowhere)
+      c.replace(c.result(here), c.operands.used()[lane] else nowhere)
       c.remove(here)
     }
   }

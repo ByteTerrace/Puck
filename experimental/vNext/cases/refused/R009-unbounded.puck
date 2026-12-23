@@ -1,0 +1,6 @@
+// edits mend it
+module Waits
+state { n: u32 = 0 }
+// says R009 fix "without a bound"
+script s() { while n < 5 unbounded { wait 1 tick } }
+begin { s() }

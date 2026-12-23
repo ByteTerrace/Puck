@@ -113,7 +113,7 @@ export positional fn weave(
   for one in m.steps.used() { if one.op == .address { stays[one.symbol] = true else { continue } } }
   let says: &[Inliner.Says] = c.room.zeros(m.functions.count)
   for k in 0..m.functions.count {
-    let one = m.functions.items[k] else { break }
+    let one = m.functions.used()[k] else { break }
     let is_kept = stays[one.name] else false
     if is_kept { says[k] = .kept else { break } }
   }
