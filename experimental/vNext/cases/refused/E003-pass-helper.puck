@@ -1,0 +1,11 @@
+module Paint
+positional fn tiny(i: i32) -> float32 {
+  let part: u8 = clamp(i)
+  return float32(part)
+}
+pass paint: graphics(screen) {
+  // says E003 placeholder
+  vertex(i: vertex_index) -> position { (corner(i), tiny(i), 1) }
+  fragment -> color0 { (1, 1, 1, 1) }
+  draw 3
+}

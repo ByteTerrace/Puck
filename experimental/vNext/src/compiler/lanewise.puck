@@ -13,6 +13,7 @@ import Numbers
 import Operators
 import Pir
 import Reasons
+import Reals
 
 // What stands for a value that the checker cannot make yet, or that is none.
 positional fn never(c: &Checking.Checking, why: Reasons.Reason, node: u32) -> Checking.Found {
@@ -75,7 +76,7 @@ export positional fn opposite(
   node: u32,
 ) -> Checking.Found {
   let one = Lanes.opened(&c, of)
-  if one.kind.is_float() { return never(&c, .floats, node) }
+  if one.kind.is_float() { return Lanes.closed(&c, Reals.single(&c, .negate, one, node)) }
   if one.kind.is_fixed() { return Lanes.closed(&c, Fixed.signed(&c, .negate, one, node)) }
   return operated(&c, .subtract, c.number(one.kind, 0, from), of, want, node)
 }
@@ -83,7 +84,7 @@ export positional fn opposite(
 /// How far each lane of [of] is from zero.
 export positional fn absolute(c: &Checking.Checking, of: Checking.Found, node: u32) -> Checking.Found {
   let one = Lanes.opened(&c, of)
-  if one.kind.is_float() { return never(&c, .floats, node) }
+  if one.kind.is_float() { return Lanes.closed(&c, Reals.single(&c, .absolute, one, node)) }
   if c.spreads and one.kind.is_signed() { return of }
   return Lanes.closed(&c, Natives.absolute(&c, one, Checking.Want(), node))
 }
@@ -99,7 +100,6 @@ export positional fn clamped(
   if not c.goes_on() { return of }
   if not Lanes.is_one(&c, of) { return never(&c, .clamp_of_other_types, node) }
   let one = Lanes.opened(&c, of)
-  if one.kind.is_float() { return never(&c, .floats, node) }
   let from = Numbers.settled(&c, low, one.kind, node)
   let to = Numbers.settled(&c, high, one.kind, node)
   Lanes.agree(&c, .least, of, from, node)
@@ -108,9 +108,8 @@ export positional fn clamped(
   let idles = from.gives == .number
       and to.gives == .number
       and c.range(one).within(Bounds.between(from.range.low, to.range.high))
-  if idles and from.range.low <= to.range.high { return of }
-  // The step for whole numbers takes both ends lane by lane.
-  let count = if one.kind.is_integer() then Lanes.count(&c, of.type) else 1
+  if not one.kind.is_float() and idles and from.range.low <= to.range.high { return of }
+  let count = if one.kind.is_fixed() then 1 else Lanes.count(&c, of.type)
   let a = Lanes.opened(&c, Lanes.filled(&c, from, count))
   let b = Lanes.opened(&c, Lanes.filled(&c, to, count))
   if not c.goes_on() { return of }
@@ -147,7 +146,9 @@ export positional fn converted(
   node: u32,
 ) -> Checking.Found {
   let one = Lanes.opened(&c, of)
-  if one.kind.is_float() or kind.is_float() { return never(&c, .floats, node) }
+  if one.kind.is_float() or kind.is_float() {
+    return Lanes.closed(&c, Reals.converted(&c, one, kind, node))
+  }
   if not c.goes_on() { return of }
   let fails = c.fails
   c.fails = false

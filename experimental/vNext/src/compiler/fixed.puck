@@ -1020,7 +1020,9 @@ export positional fn converted(
   if not c.goes_on() { return a }
   if a.gives == .number { return c.number(kind, range.low, a.after) }
   let early = a.kind.is_integer() or kind != .unit64
-  let what = Operators.Made(op = .convert, kind = kind, range = range, ease = if early then .always else .asked)
+  // What does not fit a `fixed32` becomes its nearest number.
+  let op: Pir.Op = if a.kind == .fixed64 and kind == .fixed32 then .narrow else .convert
+  let what = Operators.Made(op = op, kind = kind, range = range, ease = if early then .always else .asked)
   let own = Operators.held(&c, a)
   // Not every `fixed64` is a `unit64`.
   let from = if early then own.value else Operators.proved(&c, own, false, nowhere)

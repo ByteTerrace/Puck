@@ -1,0 +1,254 @@
+/// A state that starts over: `own = State()` where a function has it, and `state = State()` in `tick`. One function of
+/// the module does it, which is called as any other that is given `&state`:
+///
+///     state { outages: u32 = 0 fuel: [u8 in 0..=2; 6] = 1 }
+///
+///     fn @state'again(%own: ptr 12) -> () effect sim {
+///       %c = const u64 0
+///       store %c, %own + 0
+///       ...
+///       return
+///     }
+///
+/// It writes zeros over all, and then what begins as something else ([Defaults.image]). Members that the line gives, as
+/// in `state = State(round = round + 1)`, are worked out before the call and written behind it. What `stack(State)`
+/// makes in a test begins by such a function too, `state'kept`, for which the room is zeroed already.
+module Afresh
+import Bounds
+import Checking
+import Copies
+import Defaults
+import Expressions
+import Handed
+import Operators
+import Orders
+import Pir
+import Places
+import Records
+import Scripts
+import Tables
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// The most words that are written one by one. More are copied from a table.
+const most_single: u32 = 16
+
+// ---- What a module has
+
+/// Has the module have `state'again` if some code of it that is no test starts its state over.
+export positional fn declare(c: &Checking.Checking, module: u32) {
+  var at = c.first(module)
+  while at != nowhere bound nowhere {
+    if c.kind(at) != .Example and holds(&c, at) {
+      let _ = add(&c, "state'again", .again)
+      return
+    }
+    at = c.after(module, at)
+  }
+}
+
+/// The same for what the tests of the module need. Returns the number of the first function that is made for them.
+export positional fn prepare(c: &Checking.Checking) -> u32 {
+  let first = c.functions.count
+  for k in 0..c.tests.count {
+    let test = c.tests.get(k) else { break }
+    if test.sort == .copy { continue }
+    if holds(&c, test.node) { let _ = add(&c, "state'again", .again) }
+    if not any(for node in test.node..max(test.node, c.tree.node(test.node).next) { is_made(&c, node) }) { continue }
+    // A state begins with what `begin` does, unless the test calls that itself.
+    if c.meaning(c.name("begin")).hides == .function and not calls_begin(&c, test.node) { continue }
+    if let own = &c.tests.items[k] { own.begins = add(&c, "state'kept", .kept) }
+  }
+  return first
+}
+
+positional fn add(c: &Checking.Checking, name: [u8], makes: Checking.Makes) -> u32 {
+  let own = c.meaning(c.name(name))
+  if own.means == .function { return own.at }
+  let node = (c.structs.get(c.meaning(c.name("State")).at) else Checking.Struct()).node
+  let row = Checking.Function(name = c.name(name), node = node, effect = .sim, outside = "", makes = makes)
+  let at = c.kept.put(&c.functions, row)
+  c.mean(row.name, .function, at)
+  return at
+}
+
+// Whether some assignment in [node] starts the state over.
+positional fn holds(c: &Checking.Checking, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) { is_one(&c, at) })
+}
+
+/// Whether [node] is an assignment that starts the state over.
+export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Assign or c.count(node) != 2 { return false }
+  let made = c.part(node, 1)
+  let to = c.part(made, 0)
+  if c.kind(made) != .Invoke or c.kind(to) != .Name or c.word(to, 0) != "State" { return false }
+  let what = c.meant(to)
+  return what.means == .state or (what.means == .later and what.hides == .state)
+}
+
+// Whether [node] is `stack(State)`.
+positional fn is_made(c: &Checking.Checking, node: u32) -> bool {
+  let first = c.part(c.part(c.part(node, 1), 0), 0)
+  return c.kind(node) == .Invoke
+      and c.word(node, 0) == "stack"
+      and c.word(first, 0) == "State"
+      and c.kind(first) == .Name
+}
+
+positional fn calls_begin(c: &Checking.Checking, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) {
+    c.kind(at) == .Invoke and c.kind(c.part(at, 0)) == .Name and c.word(at, 0) == "begin"
+  })
+}
+
+// ---- The functions
+
+/// Works out what the function [own], which is made here, takes: the state.
+export positional fn takes(c: &Checking.Checking, own: &Checking.Function) {
+  let what = c.meaning(c.name("State"))
+  if what.means == .later { c.stop(what.why, own.node) }
+  if not c.goes_on() { return }
+  let type = Records.said(&c, c.entered(Types.Type(form = .reference, of = c.state)))
+  let name = c.name(if own.makes == .again then "own" else "at")
+  own.params = Pir.Span(at = c.kept.put(&c.params, Checking.Param(name = name, type = type)), count = 1)
+}
+
+/// Writes what the function that is checked, which is made here, does.
+export positional fn write(c: &Checking.Checking, makes: Checking.Makes) {
+  let own = c.locals.get(0) else { return }
+  let into = c.value(own.value, c.plain(.ptr), c.draft.here())
+  if c.row(c.state).traits & .peopled != .none { c.stop(.populations, 0) }
+  let bytes = Defaults.image(&c)
+  if not c.goes_on() { return }
+  let count = u32(min(length(bytes), greatest(u32)))
+  if makes == .kept {
+    copied(&c, into, bytes, 0, sat(length_of(bytes) + 7) / 8, "state'kept'defaults")
+    return
+  }
+  // A loop counts from 0.
+  if count > Copies.unrolled { let _ = c.draft.constant(.u32, 0, c.labels.c) }
+  Copies.clear(&c, into.value, count)
+  var words: u32 = 0
+  var first = count
+  var at: u32 = 0
+  while at < count bound nowhere {
+    let size = min(Copies.word_size(count - at), 8)
+    if word(bytes, at, size) != 0 {
+      first = min(first, at)
+      wrap(words += 1)
+    }
+    wrap(at += size)
+  }
+  at = first
+  if words > most_single {
+    copied(&c, into, bytes, first, (count - first) / 8, "state'again'0")
+    at = count & ~7u32
+  }
+  while at < count bound nowhere {
+    let size = min(Copies.word_size(count - at), 8)
+    let bits = word(bytes, at, size)
+    if bits != 0 {
+      let type = c.plain(Copies.word_of(size))
+      Places.write(&c, Places.past(&c, into, at, type), c.number(Copies.word_of(size), bits, c.draft.here()))
+    }
+    wrap(at += size)
+  }
+}
+
+// How many of [bytes] there are up to the last one that is not zero.
+positional fn length_of(bytes: [u8]) -> u32 {
+  var count = u32(min(length(bytes), greatest(u32)))
+  while count > 0 and (bytes[count - 1] else 0) == 0 bound greatest(u32) { count -= 1 }
+  return count
+}
+
+// The [size] bytes of [bytes] from [at] on as a number. Behind the end are zeros.
+positional fn word(bytes: [u8], at: u32, size: u32) -> u64 {
+  var bits: u64 = 0
+  for k in 0..min(size, 8) { bits = bits | (u64(bytes[u64(at) + k] else 0) << (8 * k)) }
+  return bits
+}
+
+// Has a loop write [count] words of [bytes] from [first] on behind the address [into], from the table [name].
+positional fn copied(c: &Checking.Checking, into: Checking.Found, bytes: [u8], first: u32, count: u32, name: [u8]) {
+  if count == 0 { return }
+  let type = c.plain(.u64)
+  let values: &[u128] = c.kept.zeros(count)
+  for k in 0..length(values) { values[k] = word(bytes, sat(u32(first + 8 * k)), 8) }
+  let table = Tables.add(&c, c.name(name), type, count, values, "")
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+  let turns = Bounds.between(0, i256(count) - 1)
+  let outer = c.draft.open()
+  let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
+  let step = Pir.Step(op = .index, number = 8)
+  let there = c.draft.put(step, [into.value, counter], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let nth = c.value(counter, c.plain(.u32), c.draft.here())
+  let found = Tables.element(&c, table, nth, Tables.whole(&c, table))
+  let store = Pir.Step(op = .store, number = first)
+  let _ = c.draft.code.append(store, [found.value, there], c.draft.code.no_values(), c.draft.region)
+  c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+  let turn = c.draft.shut(outer)
+  let row = Pir.Step(op = .loop, traits = .indexed, number = count)
+  let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
+}
+
+// ---- Where the state starts over
+
+/// Does the assignment [node], which starts the state over.
+export positional fn assign(c: &Checking.Checking, node: u32) {
+  let made = c.part(node, 1)
+  let target = c.target(node)
+  let is_whole = c.kind(target) == .Name and c.word(target, 0) == "state"
+  let is_named = is_whole and c.plays and c.meant(target).means == .nothing
+  let there = if is_named then Expressions.played(&c) else Expressions.located(&c, target)
+  if c.goes_on() and (there.gives != .place or not there.writes or there.type != c.state or c.is_raw) {
+    c.stop(.state_that_starts_over, node)
+  }
+  if not c.goes_on() { return }
+  if not is_named { let _ = c.draft.constant(.ptr, 0, c.labels.c) }
+  let into = Operators.held(&c, Places.address(&c, there))
+  let all = c.part(made, 1)
+  if Orders.are_apart(&c, c.state, all) and not Orders.crosses(&c, c.state, all) {
+    c.stop(.members_in_their_order, all)
+    return
+  }
+  let given: &[Checking.Found] = c.kept.zeros(c.count(all))
+  for k in 0..length(given) {
+    let one = c.part(all, wrap(u32(k)))
+    let name = if c.tree.own_token(one) == none then "" else c.word(one, 0)
+    let field = Places.member(&c, there, name)
+    let is_twice = any(for before in 0..k { c.word(c.part(all, wrap(u32(before))), 0) == name })
+    if Scripts.is_one(&c, field.type) { c.stop(.script_that_is_started_or_stopped, one) }
+    if field.gives == .nothing or is_twice { c.stop(.name_for_each_argument, one) }
+    let value = c.part(one, 0)
+    var type = field.type
+    if c.goes_on() and c.row(type).traits & .in_place != .none {
+      if not Copies.is_each(&c, field, value) { c.stop(.values_in_memory, one) }
+      type = c.row(type).is.of
+    }
+    if not c.goes_on() { return }
+    let found = Expressions.fitted(&c, value, Records.said(&c, type))
+    given[k] = if found.gives == .parts then Records.held(&c, found) else Operators.held(&c, found)
+    for nth in 0..Records.count(found) { Records.zero(&c, Records.leaf(&c, given[k], nth)) }
+  }
+  let what = c.meaning(c.name("state'again"))
+  if what.means == .later { c.stop(what.why, node) }
+  let from = c.args.count
+  c.kept.push(&c.args, into.value)
+  let _ = Handed.call(&c, what.at, from, 0, nowhere, Pir.Span(), node)
+  Places.forget_all(&c)
+  for k in 0..length(given) {
+    let field = Places.member(&c, there, c.word(c.part(all, wrap(u32(k))), 0))
+    let row = c.row(field.type)
+    if row.traits & .in_place == .none {
+      Places.write(&c, field, given[k])
+    } else {
+      let _ = c.draft.constant(.u64, 0, c.labels.c)
+      Copies.fill(&c, field, row.is.of, row.is.count, given[k])
+    }
+  }
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+}

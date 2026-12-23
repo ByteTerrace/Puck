@@ -332,8 +332,8 @@ positional fn spread(c: &Checking.Checking, type: u32, at: u32) depth Checking.m
   if row.is.form == .view { c.kept.push(&c.args, sat(at + 8)) }
 }
 
-// Has [Checking.Checking.ways] say where the numbers of [at] lie behind its address.
-positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
+/// Has [Checking.Checking.ways] say where the numbers of [at] lie behind its address.
+export positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
   c.ways.clear()
   c.path.clear()
   wander(&c, at) else { c.stop(.deep_types, 0) }
