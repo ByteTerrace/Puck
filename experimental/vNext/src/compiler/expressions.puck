@@ -3656,10 +3656,10 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
-  if found.gives == .place and Scripts.is_one(&c, found.type) { return Scripts.asked(&c, found, name, node) }
   if found.gives == .place and Peopled.is_one(&c, found.type) {
     return if name == "count" then Peopled.count(&c, found, node) else never(&c, .function_that_a_population_has, node)
   }
+  if found.gives == .place and Scripts.is_one(&c, found.type) { return Scripts.asked(&c, found, name, node) }
   if found.gives == .place {
     let own = Places.member(&c, found, name)
     return if own.gives == .nothing then never(&c, .member_that_there_is, node) else unscripted(&c, own, want, node)
