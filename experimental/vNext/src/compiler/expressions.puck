@@ -2681,6 +2681,19 @@ positional fn an_address(c: &Checking.Checking) -> Checking.Said {
   return Checking.Said(type = c.plain(.ptr), kind = .ptr, limits = Bounds.any)
 }
 
+/// The population of [type] that the loop [node] goes over, which [over] names.
+export positional fn round(c: &Checking.Checking, node: u32, over: u32, type: u32) -> Peopled.Round {
+  let writes = c.kind(over) == .Unary
+  let at = located(&c, if writes then c.part(over, 0) else over)
+  if not c.goes_on() { return Peopled.Round() }
+  let of = c.row(c.row(type).is.of)
+  if at.gives != .place or at.type != type { c.stop(.populations, node) }
+  if writes and of.is.form != .record { TellTypes.loop_member(&c, node) }
+  if writes and not at.writes { TellNames.cannot_change_members(&c, node, over) }
+  if of.traits & .holds_view != .none { c.stop(.members_that_stay_in_memory, node) }
+  return Peopled.Round(at = at, writes = writes)
+}
+
 // What the turns of the loop [of] come to by the way of [by].
 positional fn query(c: &Checking.Checking, by: Builtins.BuiltIn, of: u32, node: u32) -> Checking.Found {
   if by.way == .none { return never(&c, .built_ins, node) }
@@ -2718,6 +2731,7 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
     let again = q.over_again != nowhere and q.table == 0
     Queries.read(&c, &q, if again then Places.address(&c, seen(&c, q.over_again).at) else q.walks.at)
   }
+  if q.people.at.type != 0 { Queries.visit(&c, &q) }
   if not c.goes_on() { return Checking.Found() }
   if picks != nowhere {
     let ask = condition(&c, c.part(picks, 0))
@@ -2795,6 +2809,13 @@ export positional fn reads_each(c: &Checking.Checking, node: u32, over: u32) {
 
 // The same for a loop over the elements of what [over] is.
 positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
+  let people = Peopled.gone_over(&c, q.node)
+  if people != 0 {
+    let round = round(&c, q.node, over, people)
+    if c.goes_on() { Queries.meets(&c, &q, round) }
+    if q.people.writes { References.turn(&c, c.first(over), .writes) }
+    return
+  }
   let from = c.draft.here()
   let table = flat_table(&c, over)
   let all = if table == 0 then seen(&c, over) else Tables.rows(&c, table)

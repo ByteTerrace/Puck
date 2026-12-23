@@ -2812,22 +2812,17 @@ export positional fn go_on(c: &Checking.Checking) {
 
 // A `for` over the members of the population [type].
 positional fn peopled(c: &Checking.Checking, node: u32, over: u32, type: u32) {
-  let writes = c.kind(over) == .Unary
-  let at = Expressions.located(&c, if writes then c.part(over, 0) else over)
-  if not c.goes_on() { return }
-  let of = c.row(c.row(type).is.of)
-  if at.gives != .place or at.type != type { c.stop(.populations, node) }
-  if writes and of.is.form != .record { TellTypes.loop_member(&c, node) }
-  if writes and not at.writes { TellNames.cannot_change_members(&c, node, over) }
-  if of.traits & .holds_view != .none { c.stop(.members_that_stay_in_memory, node) }
-  let does = Peopled.moves(&c, body(&c, node), type)
+  let does = Peopled.moves(&c, node, type)
+  let round = Expressions.round(&c, node, over, type)
   // The function has a local for how a turn is left only if it was seen in front of it that one is.
   if (does.removes or not does.adds) and not c.leaves {
     c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, node)
   }
   if not c.goes_on() { return }
   let whole = stack(Turns.Loop(node = node, body = body(&c, node), limit = 1, turns = 1))
-  whole.people = Peopled.Round(at = at, writes = writes, adds = does.adds, removes = does.removes)
+  whole.people = round
+  whole.people.adds = does.adds
+  whole.people.removes = does.removes
   let many = Peopled.enter(&c, &whole.people, node)
   if not c.goes_on() { return }
   whole.limit = clamp(c.row(type).is.count, 1, Turns.most_turns)
