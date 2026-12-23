@@ -55,16 +55,6 @@ export positional fn copied(m: &Shell, text: [u8]) -> [u8] {
   return m.room.put_copy(text)
 }
 
-/// [first] and [second] in one text.
-export positional fn joined(m: &Shell, first: [u8], second: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(sat(length(first) + length(second)))
-  let head = &made[0..length(first)] else { return "" }
-  Views.copy(to = &head, from = first)
-  let tail = &made[length(first)..length(first) + length(second)] else { return "" }
-  Views.copy(to = &tail, from = second)
-  return made
-}
-
 /// The arguments of the command behind the name of the program.
 export positional fn arguments(m: &Shell) -> [Path] {
   let all = stack(Lists.List(Path))
@@ -139,12 +129,7 @@ export positional fn make_folders(path: [u8]) {
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
   make_folders(path)
   let name = stack([u8; 32])
-  let w = stack(Texts.Writer)
-  w.to = name
-  w.write(".")
-  w.write_u64(Os.now_ns())
-  w.write(".new")
-  let draft = m.joined(path, w.written() else "")
+  let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
   let at = ended(draft, stack([u8; 1024]))
   let file = Os.open_new(path = at)
   if file == 0 { return false }
@@ -170,8 +155,8 @@ fn put_name(given: ptr, name: ptr) {
   let m = &view_from_pointer(&[Shell], n.shell, 1)[0]
   let to = &view_from_pointer(&[Lists.List(Path)], n.to, 1)[0]
   let folder = view_from_pointer([Path], n.folder, 1)[0].text
-  let front = if folder == "" then "" else m.joined(folder, "/")
-  m.room.push(&to, Path(text = m.joined(front, Bytes.borrow_c_string(p = name))))
+  let front = if folder == "" then "" else m.room.joined([folder, "/"])
+  m.room.push(&to, Path(text = m.room.joined([front, Bytes.borrow_c_string(p = name)])))
 }
 
 /// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to].
@@ -187,12 +172,6 @@ export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.Lis
       else Os.each_file(path = at, given = address(n), visit = address(put_name))
 }
 
-/// Whether [text] ends with [end].
-export positional fn ends_with(text: [u8], end: [u8]) -> bool {
-  if length(end) > length(text) { return false }
-  return text[length(text) - length(end)..] == end
-}
-
 /// Puts the paths of all files under [folder] whose names end with [end] behind [to], in the order of their paths.
 export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) {
   let from = to.count
@@ -206,7 +185,7 @@ export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.Lis
     m.list(one.text, true, &waiting)
     m.list(one.text, false, &files)
   }
-  for one in files.used() { if ends_with(one.text, end) { m.room.push(&to, one) } }
+  for one in files.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
   let found = &to.used()[from..to.count] else { return }
   sort_paths(&m, &found)
 }
@@ -229,7 +208,7 @@ export positional fn is_whole(path: [u8]) -> bool {
 
 /// [path] from the root on, without `.` and `..`, with `/` between its parts.
 export positional fn whole(m: &Shell, path: [u8]) -> [u8] {
-  let all = if is_whole(path) then path else m.joined(m.joined(m.here, "/"), path)
+  let all = if is_whole(path) then path else m.room.joined([m.here, "/", path])
   let made: &[u8] = m.room.zeros(sat(length(all) + 1))
   let begins = (all[0] else ' ') == '/'
   var used: u64 = 0
@@ -299,12 +278,7 @@ export positional fn own_path(m: &Shell) -> [u8] {
 export positional fn say(text: [u8]) { let _ = Os.out(text = text) }
 
 /// Says [number] in digits.
-export positional fn say_number(number: u64) {
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 24])
-  told.write_u64(value = number)
-  say(told.written() else "")
-}
+export positional fn say_number(number: u64) { say(Texts.decimal(number, stack([u8; Texts.longest_number]))) }
 
 /// Writes [text] to where the command says what went wrong.
 export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }

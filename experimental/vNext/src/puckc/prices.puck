@@ -64,7 +64,7 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let paths = stack([Shell.Path; 1])
-  paths[0] = Shell.Path(text = m.joined(home, "/src/std"))
+  paths[0] = Shell.Path(text = m.room.joined([home, "/src/std"]))
   if not Workspace.give(&m, &library, &s, paths) { return 2 }
   s.asked = .signatures
   if not s.check() {
@@ -93,7 +93,7 @@ positional fn say(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, home
     if refused != "" { m.room.push(&refusals, refused) }
   }
   let stored = stack(Lists.List(Boards.Line))
-  Boards.read(&m.room, m.read(m.joined(home, board)) else "", &stored)
+  Boards.read(&m.room, m.read(m.room.joined([home, board])) else "", &stored)
   Boards.sort(&m.room, &stored)
   let silent = stack(Lists.List(Boards.Line))
   Ticked.run(&m, stored.used(), &lines, &silent)
@@ -125,7 +125,7 @@ positional fn say(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, home
   for one in refusals.used() { Shell.warn(one) }
   if refusals.count > 0 { return 1 }
   if keeps {
-    let to = m.joined(home, board)
+    let to = m.room.joined([home, board])
     if not m.write(to, p.text.used()[0..text] else "", false) {
       return Workspace.refuse(first = "cannot write `", second = to, third = "`")
     }

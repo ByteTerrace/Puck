@@ -75,21 +75,11 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
 /// Gives back what [open] took. The files stay.
 export positional fn close(b: &Build) { b.room.arena.close() }
 
-/// The digest [digest] as text.
-export positional fn hex(room: &Edited.Room, digest: [u8]) -> [u8] {
-  let made: &[u8] = room.zeros(2 * length(digest))
-  for k in 0..length(digest) {
-    made[2 * k] = "0123456789abcdef"[digest[k] >> 4] else { break }
-    made[2 * k + 1] = "0123456789abcdef"[digest[k] & 15] else { break }
-  }
-  return made
-}
-
 positional fn path_in(b: &Build, folder: [u8], digest: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   b.room.push_all(&all, folder)
   b.room.push(&all, '/')
-  b.room.push_all(&all, hex(&b.room, digest))
+  b.room.push_all(&all, b.room.hex(digest))
   return all.used()
 }
 
@@ -338,10 +328,9 @@ positional fn make_images(
   for k in lent { w.join((s.parts.get(k) else Sessions.Part()).name) }
   w.add(&own, true)
   for k in lent { w.add(&Sessions.checked_at(code_of(&s, k))[0].checking.module, false) }
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 4096])
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not w.make(roots, &told) {
-    b.say(name, ": ", told.written() else "")
+    b.say(name, ": ", told.shortened())
     return false
   }
   let face = stack(Images.Face)
@@ -411,17 +400,6 @@ positional fn empty_state(b: &Build) -> [u8] {
 
 // ---- Shaders
 
-// The next word of [rest] before the byte [end], which is left out, or all of it if there is none.
-positional fn cut(rest: &Texts.Cursor, end: u8) -> [u8] {
-  let all = rest.rest
-  let at = first_position(for it in all where it == end) else {
-    rest.rest = ""
-    return all
-  }
-  rest.rest = all[wrap(at + 1)..]
-  return all[0..at]
-}
-
 positional fn number(text: [u8]) -> u32 {
   if text == "-1" { return greatest(u32) }
   return clamp(Texts.parse_u64(text = text) else 0)
@@ -438,34 +416,29 @@ positional fn take_passes(
 ) -> bool {
   let checked = &Sessions.checked_at(from)[0]
   let all = stack(Lists.List(Composer.Pass))
-  let lines = stack(Texts.Cursor)
-  lines.rest = checked.passes.used()
+  let lines = stack(Texts.Cursor(rest = checked.passes.used()))
   while length(lines.rest) > 0 bound nowhere {
-    let rest = stack(Texts.Cursor)
-    rest.rest = cut(&lines, '\n')
-    let _ = cut(&rest, '\t')
-    let vertex = cut(&rest, '\t')
-    let fragment = cut(&rest, '\t')
-    let clear = stack(Texts.Cursor)
-    clear.rest = cut(&rest, '\t')
+    let rest = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    let _ = rest.read_part('\t')
+    let vertex = rest.read_part('\t')
+    let fragment = rest.read_part('\t')
+    let clear = stack(Texts.Cursor(rest = rest.read_part('\t')))
     let one = stack(Composer.Pass)
     let color = stack(Lists.List(u32))
-    while length(clear.rest) > 0 bound 16 { b.room.push(&color, number(cut(&clear, ','))) }
+    while length(clear.rest) > 0 bound 16 { b.room.push(&color, number(clear.read_part(','))) }
     one.clear = color.used()
-    let depth = cut(&rest, '\t') == "1"
-    one.blend = number(cut(&rest, '\t'))
-    one.vertices = number(cut(&rest, '\t'))
-    one.instances = number(cut(&rest, '\t'))
-    one.bytes = number(cut(&rest, '\t'))
-    let fields = stack(Texts.Cursor)
-    fields.rest = rest.rest
+    let depth = rest.read_part('\t') == "1"
+    one.blend = number(rest.read_part('\t'))
+    one.vertices = number(rest.read_part('\t'))
+    one.instances = number(rest.read_part('\t'))
+    one.bytes = number(rest.read_part('\t'))
+    let fields = stack(Texts.Cursor(rest = rest.rest))
     let shown = stack(Lists.List(Composer.Shown))
     while length(fields.rest) > 0 bound nowhere {
-      let field = stack(Texts.Cursor)
-      field.rest = cut(&fields, ',')
-      let input = number(cut(&field, ':'))
-      let member = number(cut(&field, ':'))
-      let offset = number(cut(&field, ':'))
+      let field = stack(Texts.Cursor(rest = fields.read_part(',')))
+      let input = number(field.read_part(':'))
+      let member = number(field.read_part(':'))
+      let offset = number(field.read_part(':'))
       b.room.push(&shown, Composer.Shown(input = input, member = member, offset = offset, bytes = number(field.rest)))
     }
     one.shown = shown.used()
@@ -492,8 +465,7 @@ positional fn shader(
     b.say("there is no stage `", name, "`")
     return none
   }
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 1024])
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
   let source = &s.code.room.arena.source
   let m = &s.merge.to
   if Verifier.verify(of = &m, told = &told, from = &source) {
@@ -503,7 +475,7 @@ positional fn shader(
       return digest
     }
   }
-  b.say(name, ": ", told.written() else "")
+  b.say(name, ": ", told.shortened())
   return none
 }
 

@@ -28,7 +28,6 @@ import Operators
 import Pir
 import References
 import TellTypes
-import Texts
 import Types
 import Views
 
@@ -826,10 +825,5 @@ export positional fn put(c: &Checking.Checking, found: Checking.Found, to: &[u12
 
 /// The name of the number at [nth] of a parameter [name] that is several: `p'0`. No program writes such a name.
 export positional fn number_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(c.names.text(name)) + 11)
-  line.write(c.names.text(name))
-  line.write("'")
-  line.write_u64(nth)
-  return c.name(line.written() else "")
+  return c.name(c.kept.joined([c.names.text(name), "'", c.kept.decimal(nth)]))
 }

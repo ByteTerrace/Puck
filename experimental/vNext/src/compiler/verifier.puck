@@ -276,10 +276,8 @@ struct Check {
 
 // ---- texts
 
-positional fn put_number(w: &Texts.Writer, n: i256) {
-  if n < 0 { w.write("-") }
-  let size: u128 = sat(abs(n)) else greatest(u128)
-  Literals.write(w = &w, bits = size, kind = .u128)
+positional fn put_type(c: &Check, type: Pir.Type) {
+  c.told.write(PirText.type_text(of = type, to = stack([u8; PirText.longest_type])))
 }
 
 positional fn put_symbol(c: &Check, symbol: u32) { c.told.write(Pir.text(of = &c.module, symbol = symbol)) }
@@ -293,28 +291,28 @@ positional fn put_value(c: &Check, number: u32) {
 positional fn say(c: &Check, letter: u8) {
   let w = &c.told
   if letter >= 'a' and letter <= 'd' {
-    PirText.write_type(&w, c.operand(letter - 'a'))
+    c.put_type(c.operand(letter - 'a'))
   } else if letter == 'A' or letter == 'B' {
     c.put_value(c.read(if letter == 'A' then 0 else 1))
   } else if letter == 'e' {
-    PirText.write_type(&w, c.operand(0).lane())
+    c.put_type(c.operand(0).lane())
   } else if letter == 'r' {
-    PirText.write_type(&w, c.result())
+    c.put_type(c.result())
   } else if letter == 'q' {
-    PirText.write_type(&w, c.result().lane())
+    c.put_type(c.result().lane())
   } else if letter == 'R' {
     c.put_value(c.step.results.at)
   } else if letter == 'g' {
-    PirText.write_type(&w, c.given())
+    c.put_type(c.given())
   } else if letter == 'l' {
     for k in 0..c.step.operands.count {
       if k > 0 { w.write(", ") }
-      PirText.write_type(&w, c.operand(k))
+      c.put_type(c.operand(k))
     }
   } else if letter == 't' {
-    PirText.write_type(&w, c.type)
+    c.put_type(c.type)
   } else if letter == 'u' {
-    PirText.write_type(&w, c.other)
+    c.put_type(c.other)
   } else if letter == 'v' {
     c.put_value(c.value)
   } else if letter == 'F' {
@@ -340,11 +338,11 @@ positional fn say(c: &Check, letter: u8) {
   } else if letter == 'o' {
     w.write(modes[u8(c.step.mode)])
   } else if letter == 'n' {
-    put_number(&w, c.step.number)
+    w.write_number(c.step.number)
   } else if letter == 'x' {
-    put_number(&w, c.x)
+    w.write_number(c.x)
   } else if letter == 'y' {
-    put_number(&w, c.y)
+    w.write_number(c.y)
   } else if (letter == '+' and c.x != 1) or (letter == '*' and c.y != 1) {
     w.write("s")
   }
@@ -1046,7 +1044,10 @@ positional fn check_distances(c: &Check) {
     if not distance.part or distance.nth < shape.parts.count or c.told.used > 0 { continue }
     c.x = distance.nth
     c.tell("PIR04 {F} `{i}` goes past `part {x} of ")
-    PirText.write_shape(&c.told, &c.module, distance.shape)
+    let text = stack(Lists.List(u8))
+    let fits = PirText.write_shape(to = &text, of = &c.module, number = distance.shape, from = &c.supply.from)
+    if not fits { c.supply.mark_short() }
+    c.told.write(text.used())
     c.tell("`, which is no place.")
   }
 }
@@ -1668,8 +1669,7 @@ export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> 
   told = c.told
   if fits { return told.used == 0 }
   // What was found in lists that end too early may be no mistake.
-  told.used = 0
-  told.full = false
+  told.clear()
   told.write("PIR09 There is no memory left to check the module. Split the module.")
   return false
 }
@@ -1701,12 +1701,11 @@ fn check_endless(steps: u32 in 0..=64, w: &Texts.Writer) -> bool {
 }
 
 example {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 512])
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
   // However little memory there is, the module is refused, and the search says where it had too little.
   var unsearched: u32 = 0
   for k in 0..=64 {
-    w.used = 0
+    w.clear()
     not check_endless(steps = k, w = &w)
     let said = w.written() else ""
     if (said[0..24] else "") == "PIR09 There is no memory" { wrap(unsearched += 1) }
@@ -1721,8 +1720,7 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 32768]))
   let m = stack(Pir.Module)
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 512])
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
   PirText.read(source = source, to = &m, told = &w, from = &arena.source)
   not verify(of = &m, told = &w, from = &arena.source)
   w.written() == "PIR09 Call cycle through `@f` has no known depth: `@f -> @g -> @f`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them."

@@ -7,7 +7,7 @@ import Identities
 import Layouts
 import Lists
 import Pens
-import Reader
+import Readers
 import Sessions
 import Sha256
 import Shell
@@ -63,21 +63,20 @@ positional fn say_block(
   if v.open(types = &types, text = text) != .none { return false }
   let w = stack(Layouts.Walk)
   w.begin(types = v.types, text = text, block = block)
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 4096])
   var lines: u32 = 0
   var last: [u8] = ""
   var left_out: u32 = 0
   var hides = false
   while w.advance() bound nothing {
-    line.used = 0
-    line.write(name)
-    let is_many = write_way(&w, &line)
-    line.write(" = ")
-    if not write_value(&w, &line) { continue }
-    line.write("\n")
-    let all = line.written() else "\n"
-    m.room.push_all(&to, all)
+    let before = to.count
+    m.room.push_all(&to, name)
+    let is_many = write_way(&m, &w, &to)
+    m.room.push_all(&to, " = ")
+    if not write_value(&m, &w, &to) {
+      to.truncate(before)
+      continue
+    }
+    m.room.push(&to, '\n')
     if not shows { continue }
     let key = w.levels[0].key
     if key != last {
@@ -91,7 +90,7 @@ positional fn say_block(
       sat(left_out += 1)
       hides = true
     } else {
-      Shell.say(all)
+      Shell.say(to.used()[before..] else "")
     }
   }
   say_rest(last, left_out)
@@ -108,7 +107,7 @@ positional fn say_rest(key: [u8], count: u32) {
 }
 
 // Writes the names that lead to the value under [w]. Returns whether it lies in an array or a population.
-positional fn write_way(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
+positional fn write_way(m: &Shell.Shell, w: &Layouts.Walk, to: &Lists.List(u8)) -> bool {
   let types = w.types
   var is_many = false
   let is_own = is_entered(&w)
@@ -117,18 +116,18 @@ positional fn write_way(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
     let level = w.levels[k] else { break }
     let whole = types[level.type] else { break }
     if whole.kind == .record {
-      line.write(".")
-      line.write(level.key)
+      m.room.push_all(&to, ".")
+      m.room.push_all(&to, level.key)
     } else if whole.kind == .array or whole.kind == .pool {
-      line.write("[")
-      line.write_u64(sat(sat(whole.count - level.left) - 1))
-      line.write("]")
+      m.room.push_all(&to, "[")
+      m.room.push_number(&to, sat(sat(whole.count - level.left) - 1))
+      m.room.push_all(&to, "]")
       is_many = true
     } else if whole.kind == .named {
       let one = variant(&w, whole, number_in(&w, level.at, 1))
       if one.form != optional_form {
-        line.write(".")
-        line.write(one.name)
+        m.room.push_all(&to, ".")
+        m.room.push_all(&to, one.name)
       }
     }
   }
@@ -148,7 +147,7 @@ struct Variant { name: [u8] form: u32 }
 
 // The value [number] of the enum [of].
 positional fn variant(w: &Layouts.Walk, of: Layouts.Type, number: u64) -> Variant {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(w.text[of.from..] else "")
   let _ = r.word()
   let form = r.word()
@@ -176,7 +175,7 @@ positional fn number_in(w: &Layouts.Walk, at: u32, bytes: u32) -> u64 {
   return load(u64, whole)
 }
 
-positional fn write_value(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
+positional fn write_value(m: &Shell.Shell, w: &Layouts.Walk, to: &Lists.List(u8)) -> bool {
   let types = w.types
   let of = types[w.type] else { return false }
   match of.kind {
@@ -186,11 +185,11 @@ positional fn write_value(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
       let one = variant(&w, of, number)
       if one.form == optional_form {
         if number != 0 { return false }
-        line.write("none")
+        m.room.push_all(&to, "none")
       } else if one.name == "" {
-        line.write_u64(number)
+        m.room.push_number(&to, number)
       } else {
-        line.write(one.name)
+        m.room.push_all(&to, one.name)
       }
     }
     pool {
@@ -199,64 +198,68 @@ positional fn write_value(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
         let part = w.block[sat(w.at + k / 8)] else 0
         if (part >> (k & 7)) & 1 != 0 { sat(count += 1) }
       }
-      line.write_u64(count)
-      line.write(if count == 1 then " place is taken" else " places are taken")
+      m.room.push_number(&to, count)
+      m.room.push_all(&to, if count == 1 then " place is taken" else " places are taken")
     }
     handle {
       let generation = number_in(&w, sat(w.at + 4), 4)
       if generation == 0 {
-        line.write("nobody")
+        m.room.push_all(&to, "nobody")
         return true
       }
-      let r = stack(Reader.Cursor)
+      let r = stack(Readers.Reader)
       r.open(w.text[of.from..] else "")
-      line.write(r.string())
-      line.write("[")
-      line.write_u64(number_in(&w, w.at, 4))
-      line.write("], generation ")
-      line.write_u64(generation)
+      m.room.push_all(&to, r.string())
+      m.room.push_all(&to, "[")
+      m.room.push_number(&to, number_in(&w, w.at, 4))
+      m.room.push_all(&to, "], generation ")
+      m.room.push_number(&to, generation)
     }
     vector {
       let lane = types[of.of] else { return false }
-      line.write("(")
+      m.room.push_all(&to, "(")
       for k in 0..of.count {
-        if k > 0 { line.write(", ") }
-        write_number(&w, &line, lane, sat(w.at + sat(k * lane.bytes)))
+        if k > 0 { m.room.push_all(&to, ", ") }
+        write_number(&m, &w, &to, lane, sat(w.at + sat(k * lane.bytes)))
       }
-      line.write(")")
+      m.room.push_all(&to, ")")
     }
     truth, n8, s8, n16, s16, n32, s32, n64, s64, n128, s128, unit64, n256, s256, fixed64, fixed32, snorm16 {
-      write_number(&w, &line, of, w.at)
+      write_number(&m, &w, &to, of, w.at)
     }
     none, float16, float32, array, record { return false }
   }
   return true
 }
 
-positional fn write_number(w: &Layouts.Walk, line: &Texts.Writer, of: Layouts.Type, at: u32) {
+positional fn write_number(m: &Shell.Shell, w: &Layouts.Walk, to: &Lists.List(u8), of: Layouts.Type, at: u32) {
   let low = number_in(&w, at, of.bytes)
   match of.kind {
-    truth { line.write(if low != 0 then "true" else "false") }
-    fixed64 { line.write_fixed64(value = fixed64_of(low)) }
-    fixed32 { line.write_fixed64(value = fixed64_of(wrap(u64(i64(i32_of(low))) << 16))) }
+    truth { m.room.push_all(&to, if low != 0 then "true" else "false") }
+    fixed64 { m.room.push_all(&to, Texts.decimal_fixed64(fixed64_of(low), stack([u8; Texts.longest_number]))) }
+    fixed32 {
+      m.room.push_all(
+        &to,
+        Texts.decimal_fixed64(fixed64_of(wrap(u64(i64(i32_of(low))) << 16)), stack([u8; Texts.longest_number])),
+      )
+    }
     s8, s16, s32, s64, snorm16 {
       let shift: u32 in 0..=56 = clamp(64 - 8 * i64(of.bytes))
       let signed: i64 = i64_of(low << shift) >> shift
-      if signed < 0 { line.write("-") }
-      line.write_u64(if signed < 0 then wrap(~u64_of(signed) + 1) else u64_of(signed))
+      m.room.push_number(&to, signed)
     }
     none, n8, n16, n32, n64, n128, s128, unit64, n256, s256, float16, float32, vector, array, record, pool, handle, named {
       var is_large = false
       for k in 8..max(of.bytes, 8) { if (w.block[sat(at + k)] else 0) != 0 { is_large = true } }
       if not is_large {
-        line.write_u64(low)
+        m.room.push_number(&to, low)
         return
       }
-      line.write("0x")
+      m.room.push_all(&to, "0x")
       let bytes = stack([u8; 32])
       let count = min(of.bytes, 32)
       for k in 0..count { bytes[k] = w.block[sat(sat(at + count) - 1 - k)] else 0 }
-      line.write_hex(bytes[0..count])
+      m.room.push_all(&to, m.room.hex(bytes[0..count]))
     }
   }
 }

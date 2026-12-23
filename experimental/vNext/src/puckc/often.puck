@@ -95,7 +95,7 @@ export positional fn count_all(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) -
   }
   t.settle(links = false)
   let root = Workspace.home(&m)
-  if root != "" { read_records(&c, &m, m.joined(root, "/spec/records")) }
+  if root != "" { read_records(&c, &m, m.room.joined([root, "/spec/records"])) }
   return true
 }
 
@@ -288,15 +288,13 @@ positional fn read_records(c: &Counts, m: &Shell.Shell, folder: [u8]) {
   let files = stack(Lists.List(Shell.Path))
   m.list(folder, false, &files)
   for file in files.used() {
-    let lines = stack(Texts.Cursor)
-    lines.rest = m.read(file.text) else ""
+    let lines = stack(Texts.Cursor(rest = m.read(file.text) else ""))
     var is_ours = false
     var is_node = false
     var each: u64 = 0
-    while length(lines.rest) > 0 bound nowhere {
-      let line = lines.read_until('\n') else { break }
-      let words = stack(Texts.Cursor)
-      words.rest = line
+    while lines.rest != "" bound nowhere {
+      let line = lines.read_part('\n')
+      let words = stack(Texts.Cursor(rest = line))
       let first = words.read_until(' ') else { continue }
       if first == "world" {
         let name = words.read_until(',') else { continue }
@@ -312,18 +310,12 @@ positional fn read_records(c: &Counts, m: &Shell.Shell, folder: [u8]) {
   }
 }
 
+// The number that stands before the first [word] of [line], or 0.
 positional fn number_before(line: [u8], word: [u8]) -> u64 {
-  for k in 0..length(line) {
-    if (line[k..k + length(word)] else "") != word { continue }
-    var from = k
-    while from > 0 bound 20 {
-      let digit = line[from - 1]
-      if digit < '0' or digit > '9' { break }
-      from -= 1
-    }
-    return Texts.parse_u64(text = line[from..k]) else 0
-  }
-  return 0
+  let end = Texts.find(text = line, part = word) else { return 0 }
+  var from = end
+  while from > 0 and Texts.is_digit(c = line[from - 1]) bound 20 else { return 0 } { from -= 1 }
+  return Texts.parse_u64(text = line[from..end]) else 0
 }
 
 positional fn add_outside(c: &Counts, name: [u8], runs: u64) {

@@ -300,10 +300,10 @@ export positional fn text(c: &Checking.Checking, at: u32, in_all: bool, keeps: b
   c.kept.push_all(&data, ": ")
   way(&c, at)
   c.kept.push_all(&data, ": more than ")
-  c.kept.put_number(&data, if in_all then cycle.total else cycle.depth)
+  c.kept.push_number(&data, if in_all then cycle.total else cycle.depth)
   c.kept.push_all(&data, if in_all then " calls in all (`bound " else " calls deep (`depth ")
   if in_all or own.stated == 0 {
-    c.kept.put_number(&data, if in_all then cycle.total else own.depth)
+    c.kept.push_number(&data, if in_all then cycle.total else own.depth)
   } else {
     let whole = c.tree.node(own.stated)
     let end = c.tree.tokens.token(wrap(whole.end - 1)).end

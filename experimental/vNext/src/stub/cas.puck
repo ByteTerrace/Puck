@@ -69,9 +69,8 @@ export fn root() -> [u8] { return Bytes.borrow_c_string(p = State(address(state)
 
 /// Records the OS error for [what] on [path] before subsequent calls overwrite it. Always returns `false`.
 export fn note(what: [u8], path: ptr) -> bool {
-  let number = stack(32)
-  let _ = Bytes.write_decimal(to = number, value = Os.last_error())
-  return note_why(what = what, path = path, why = ": OS error ", more = Bytes.borrow_c_string(p = number))
+  let number = Texts.decimal(Os.last_error(), stack([u8; Texts.longest_number]))
+  return note_why(what = what, path = path, why = ": OS error ", more = number)
 }
 
 fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {
@@ -79,8 +78,7 @@ fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {
   if s.failure == null { s.failure = Os.reserve(bytes = 4096) }
   if s.failure == null { return false }
   Bytes.fill(to = s.failure, value = 0, count = 4096)
-  let w = stack(Texts.Writer)
-  w.to = view_from_pointer(&[u8], s.failure, 4095)
+  let w = stack(Texts.Writer(to = view_from_pointer(&[u8], s.failure, 4095)))
   w.write(what)
   w.write(" ")
   w.write(Bytes.borrow_c_string(p = path))
@@ -101,8 +99,8 @@ export fn failure() -> ptr {
   return if text == null then "" else text
 }
 
-/// Formats `root()` + [after] + lowercase hex of [name] into [out] (NUL-terminated, truncated at 1,023 bytes). Returns
-/// the address of [out].
+/// Formats `root()` + [after] + lowercase hex of [name] into [out] (NUL-terminated), or no text if that has more than
+/// 1,023 bytes, so that no file is found. Returns the address of [out].
 export fn path_of(after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
   return joined(folder = root(), after = after, name = name, end = "", suffix = "", out = &out)
 }
@@ -119,14 +117,15 @@ export fn program_path(after: [u8], name: [u8], end: [u8], out: &[u8; 1024]) -> 
 }
 
 fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &[u8; 1024]) -> ptr {
-  let w = stack(Texts.Writer)
-  w.to = &out[0..1023]
+  let w = stack(Texts.Writer(to = &out[0..1023]))
   w.write(folder)
   w.write(after)
   w.write_hex(name)
   w.write(end)
   w.write(suffix)
-  out[min(w.used, 1023)] = '\0'
+  // Half a path would lead to something else, and an empty one leads nowhere.
+  let path = w.written() else ""
+  out[min(length(path), 1023)] = '\0'
   return address(out)
 }
 
@@ -174,13 +173,11 @@ export positional fn make_folder(after: [u8], name: [u8]) -> bool {
 // Match only temporary files created by this store (puck-<32 hex> or puck-<64 hex>[.exe]): a mistaken store path must
 // not delete other files.
 fn temporary_name(name: ptr) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = 74))
+  let r = stack(Texts.Cursor(rest = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = 74))))
   if not r.consume_prefix("puck-") { return false }
-  let digits = address(r.rest)
-  if length(r.rest) == 32 { return Bytes.decode_hex(to = stack(16), from = digits, count = 16) }
-  let program = r.read_bytes(64) else { return false }
-  return r.rest == Os.suffix and Bytes.decode_hex(to = stack(32), from = digits, count = 32)
+  if Texts.read_hex(text = r.rest, to = stack([u8; 16])) { return true }
+  let digits = r.read_bytes(64) else { return false }
+  return r.rest == Os.suffix and Texts.read_hex(text = digits, to = stack([u8; 32]))
 }
 
 // Deletes the file [name] of the folder [tmp] if this store left it there.
@@ -395,12 +392,10 @@ export fn may_follow(name: [u8; 32]) -> bool {
   let status = Os.unfit_to_follow(path = path) else { return true }
   let code = stack([u8; 4])
   store(u32, code, bswap(status))
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 64])
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
   w.write_hex(code)
   w.write(" of its signature")
-  let more = w.written() else { return false }
-  return note_why(what = "verify", path = path, why = ": Windows says 0x", more = more)
+  return note_why(what = "verify", path = path, why = ": Windows says 0x", more = w.shortened())
 }
 
 /// Releases a file that [open_object] or [read_file] gave.

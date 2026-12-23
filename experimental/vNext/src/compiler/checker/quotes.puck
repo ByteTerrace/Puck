@@ -6,6 +6,7 @@ module Quotes
 import Checking
 import Pir
 import Sha256
+import Texts
 import Views
 
 /// The text [bytes] before there is code.
@@ -42,14 +43,9 @@ export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 
 
 /// The name of a table that has it from [bytes], behind [begin].
 export positional fn name_of(c: &Checking.Checking, begin: [u8], bytes: [u8]) -> u32 {
-  let number = digest(bytes)
-  let name: &[u8] = c.kept.zeros(length(begin) + 16)
-  Views.copy(to = name, from = begin) else { }
-  for k in 0..16 {
-    let at = length(begin) + k
-    if at < length(name) { name[at] = "0123456789abcdef"[(number >> (60 - 4 * u64(k))) & 15] }
-  }
-  return c.name(name)
+  let digits = stack([u8; Texts.longest_number])
+  let number = Texts.hexadecimal(value = digest(bytes), least = 16, capitals = false, to = digits)
+  return c.name(c.kept.joined([begin, number]))
 }
 
 // The first 8 bytes of the SHA-256 of [data]. The compiler has no state, so it cannot ask what the processor can do.

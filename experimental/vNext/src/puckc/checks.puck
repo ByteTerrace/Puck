@@ -15,10 +15,7 @@ struct Options { fix: bool json: bool each: bool say: bool }
 const most_rounds: u32 = 20
 
 positional fn count_of(number: u64, one: [u8], many: [u8]) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(number)
-  Shell.say(w.written() else "")
+  Shell.say_number(number)
   Shell.say(" ")
   Shell.say(if number == 1 then one else many)
 }

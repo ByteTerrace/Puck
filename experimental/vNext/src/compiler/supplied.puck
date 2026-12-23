@@ -143,12 +143,8 @@ positional fn named_for(c: &Edited.Code, m: &Pir.Module, s: &Supplier, first: u3
 positional fn write_types(c: &Edited.Code, s: &Supplier, types: Pir.Span) {
   for k in 0..types.count {
     let type = Pir.each(s.types.used(), types)[k] else { break }
-    let w = stack(Texts.Writer)
-    let room = stack([u8; 32])
-    w.to = room
-    PirText.write_type(&w, type)
-    c.room.push_all(&s.text, "_")
-    c.room.push_all(&s.text, w.written() else "")
+    c.room.push(&s.text, '_')
+    c.room.push_all(&s.text, PirText.type_text(of = type, to = stack([u8; PirText.longest_type])))
   }
 }
 
@@ -188,7 +184,7 @@ positional fn beside(
   Edited.empty(&s.text, true)
   c.room.push_all(&s.text, Pir.text(of = &m, symbol = target))
   c.room.push_all(&s.text, "'beside_")
-  c.room.put_number(&s.text, before.count)
+  c.room.push_number(&s.text, before.count)
   write_types(&c, &s, before)
   write_types(&c, &s, beside)
   let name = Merged.symbol_in(&c.room, &m, s.text.used())
@@ -214,7 +210,7 @@ positional fn beside(
   for k in 0..s.made {
     let at = wrap(m.names.count - f.names.at)
     c.room.push_all(&m.names, "v")
-    c.room.put_number(&m.names, k)
+    c.room.push_number(&m.names, k)
     let count = wrap(m.names.count - f.names.at - at)
     if let value = &m.values.used()[wrap(f.values.at + k)] { value.name = Pir.Span(at = at, count = count) }
   }

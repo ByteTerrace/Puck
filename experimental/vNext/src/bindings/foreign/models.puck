@@ -50,7 +50,7 @@ export struct Wanted {
 /// Tells [parts] as an error.
 export positional fn told(m: &Shell.Shell, parts: [[u8]]) {
   Shell.warn("puck-bindings: ")
-  Shell.warn(Phrases.joined(&m, parts))
+  Shell.warn(m.room.joined(parts))
   Shell.warn("\n")
 }
 
@@ -74,7 +74,8 @@ export positional fn number(text: [u8]) -> i128? {
   let is_less = (text[0] else 0) == '-'
   let digits = if is_less then (text[1..] else "") else text
   if not Texts.is_digit(c = digits[0] else 0) { return none }
-  let whole = if Phrases.begins(digits, "0x") then (Texts.parse_hexadecimal(text = digits[2..] else "") else beyond)
+  let whole = if Texts.starts_with(text = digits, front = "0x")
+      then (Texts.parse_hexadecimal(text = digits[2..] else "") else beyond)
       else (Texts.parse_u128(text = digits) else beyond)
   if whole > u128(greatest(u64)) { return none }
   return if is_less then -i128(whole) else i128(whole)
@@ -86,10 +87,10 @@ export positional fn next_term(rest: &[[u8]; 1]) -> [u8] {
     let all = rest[0]
     let end = first_position(for c in all where c == '|' or c == '+') else {
       rest[0] = ""
-      return Phrases.trimmed(all)
+      return Texts.trimmed(all)
     }
     rest[0] = all[end + 1..]
-    let term = Phrases.trimmed(all[0..end])
+    let term = Texts.trimmed(all[0..end])
     if term != "" { return term }
   }
   return ""
@@ -98,7 +99,7 @@ export positional fn next_term(rest: &[[u8]; 1]) -> [u8] {
 // The structure in `sizeof(X)`, or an empty text.
 positional fn sized(term: [u8]) -> [u8] {
   let front = "sizeof("
-  if not Phrases.begins(term, front) { return "" }
+  if not Texts.starts_with(text = term, front = front) { return "" }
   return term[length(front)..sat(length(term) - 1)] else ""
 }
 
@@ -163,13 +164,13 @@ positional fn worth_of(s: &Model, term: [u8]) -> i128? {
 
 /// How messages name a type of this [shape], as many [bytes], a sign if it is [signed], and this [name].
 export positional fn shown(m: &Shell.Shell, shape: Shape, bytes: u32, signed: bool, name: [u8]) -> [u8] {
-  let bits = Phrases.decimal(&m, i128(bytes) * 8)
+  let bits = m.room.decimal(i128(bytes) * 8)
   let form = match shape {
     nothing { "nothing" }
-    integer { m.joined(if signed then "i" else "u", bits) }
-    real { m.joined("float", bits) }
+    integer { m.room.joined([if signed then "i" else "u", bits]) }
+    real { m.room.joined(["float", bits]) }
     pointer { "ptr" }
-    record { m.joined(Phrases.decimal(&m, bytes), " bytes") }
+    record { m.room.joined([m.room.decimal(bytes), " bytes"]) }
   }
-  return if name == "" or name == form then form else Phrases.joined(&m, [form, " (", name, ")"])
+  return if name == "" or name == form then form else m.room.joined([form, " (", name, ")"])
 }

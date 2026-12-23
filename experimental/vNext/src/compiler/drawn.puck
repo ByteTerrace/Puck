@@ -632,29 +632,13 @@ positional fn cut(r: &Edited.Room, now: &Input, item: u32, from: u32, count: u32
 // ---- As the author reads them
 
 /// Writes a number of [kind] as the language does.
-export positional fn write_number(w: &Texts.Writer, kind: Kinds.Kind, number: u256) {
-  let bytes = kind.bytes()
-  if bytes <= 16 {
-    let all: u128 = wrap(u128(number))
-    let mask: u128 = if bytes >= 16 then greatest(u128) else (1u128 << (8 * bytes)) - 1
-    Literals.write(w = &w, bits = all & mask, kind = kind)
+export positional fn write_number(r: &Edited.Room, to: &Lists.List(u8), kind: Kinds.Kind, number: u256) {
+  if kind.bytes() > 16 {
+    if is_negative(kind, number) { r.push_number(&to, wrap(i256(number))) } else { r.push_number(&to, number) }
     return
   }
-  var left = number
-  if is_negative(kind, number) {
-    w.write("-")
-    left = wrap(0u256 - number)
-  }
-  let digits = stack([u8; 80])
-  var at: u32 in 0..=80 = 80
-  for _ in 0..80 {
-    if at == 0 { break }
-    at -= 1
-    digits[at] = '0' + wrap(u8(left % 10)) % 10
-    left /= 10
-    if left == 0 { break }
-  }
-  w.write(digits[at..])
+  let digits = stack([u8; Literals.longest_text])
+  r.push_all(&to, Literals.text(bits = wrap(number), kind = kind, to = digits))
 }
 
 // Reads the numbers of an input one after the other.
@@ -671,20 +655,20 @@ positional fn read(from: &Input, at: &Reading) -> u256 {
   return n
 }
 
-positional fn write_type(c: &Checking.Checking, w: &Texts.Writer, type: u32) {
-  w.write(c.text(c.row(type).is.name))
+positional fn write_type(c: &Checking.Checking, r: &Edited.Room, to: &Lists.List(u8), type: u32) {
+  r.push_all(&to, c.text(c.row(type).is.name))
 }
 
 // Writes the value of [type] whose numbers [at] reads next.
 positional fn write_value(
   c: &Checking.Checking,
-  w: &Texts.Writer,
+  r: &Edited.Room,
+  to: &Lists.List(u8),
   from: &Input,
   at: &Reading,
   type: u32,
   shows: bool,
 ) depth deepest bound nowhere {
-  let quiet = stack(Texts.Writer)
   let row = c.row(type)
   let is = row.is
   if is.form == .record {
@@ -694,53 +678,53 @@ positional fn write_value(
       let _ = read(&from, &at)
       if not shows { return }
       if generation == 0 {
-        w.write("none")
+        r.push_all(&to, "none")
         return
       }
-      write_type(&c, &w, type)
-      w.write(" of place ")
-      write_number(&w, .u32, place)
+      write_type(&c, &r, &to, type)
+      r.push_all(&to, " of place ")
+      write_number(&r, &to, .u32, place)
       return
     }
     if shows {
-      write_type(&c, &w, type)
-      w.write("(")
+      write_type(&c, &r, &to, type)
+      r.push(&to, '(')
     }
     let parts = c.members(type)
     for k in 0..length(parts) {
       let part = parts[k]
       if shows {
-        if k > 0 { w.write(", ") }
-        w.write(c.text(part.name))
-        w.write(" = ")
+        if k > 0 { r.push_all(&to, ", ") }
+        r.push_all(&to, c.text(part.name))
+        r.push_all(&to, " = ")
       }
-      write_value(&c, &w, &from, &at, part.type, shows)
+      write_value(&c, &r, &to, &from, &at, part.type, shows)
     }
-    if shows { w.write(")") }
+    if shows { r.push(&to, ')') }
     return
   }
   if is.form == .maybe {
     // What it holds comes before whether it is there.
     let ahead = stack(Reading)
     ahead = at
-    write_value(&c, &quiet, &from, &ahead, is.of, false)
+    write_value(&c, &r, &to, &from, &ahead, is.of, false)
     let there = read(&from, &ahead) != 0
-    write_value(&c, &w, &from, &at, is.of, shows and there)
+    write_value(&c, &r, &to, &from, &at, is.of, shows and there)
     let _ = read(&from, &at)
-    if shows and not there { w.write("none") }
+    if shows and not there { r.push_all(&to, "none") }
     return
   }
   if is.form == .reference {
-    write_value(&c, &w, &from, &at, is.of, shows)
+    write_value(&c, &r, &to, &from, &at, is.of, shows)
     return
   }
   if is.form == .array or (is.form == .view and is.marks & .sized != .none) {
-    if shows { w.write("[") }
+    if shows { r.push(&to, '[') }
     for k in 0..min(is.count, 4096) {
-      if shows and k > 0 { w.write(", ") }
-      write_value(&c, &w, &from, &at, is.of, shows)
+      if shows and k > 0 { r.push_all(&to, ", ") }
+      write_value(&c, &r, &to, &from, &at, is.of, shows)
     }
-    if shows { w.write("]") }
+    if shows { r.push(&to, ']') }
     return
   }
   if is.form == .view {
@@ -748,78 +732,78 @@ positional fn write_value(
     wrap(at.item += 1)
     if not shows { return }
     if c.row(is.of).is.kind == .u8 and c.row(is.of).is.form == .plain {
-      w.write("\"")
-      for k in 0..run.count { write_letter(&w, wrap(u8(from.numbers.get(wrap(run.at + k)) else 0))) }
-      w.write("\"")
+      r.push(&to, '"')
+      for k in 0..run.count { write_letter(&r, &to, wrap(u8(from.numbers.get(wrap(run.at + k)) else 0))) }
+      r.push(&to, '"')
       return
     }
     let inside = stack(Reading)
     inside.many = true
     inside.run = run
-    w.write("[")
+    r.push(&to, '[')
     while inside.inner < run.count bound 4096 {
-      if inside.inner > 0 { w.write(", ") }
+      if inside.inner > 0 { r.push_all(&to, ", ") }
       let before = inside.inner
-      write_value(&c, &w, &from, &inside, is.of, true)
+      write_value(&c, &r, &to, &from, &inside, is.of, true)
       if inside.inner == before { break }
     }
-    w.write("]")
+    r.push(&to, ']')
     return
   }
   if is.form == .choice {
     let number = read(&from, &at)
     if shows {
-      w.write(".")
+      r.push(&to, '.')
       var is_named = false
       for part in c.variants(type) {
         if bits_of(c.limit_of(part.number)) == number and not is_named {
-          w.write(c.text(part.name))
+          r.push_all(&to, c.text(part.name))
           is_named = true
         }
       }
-      if not is_named { write_number(&w, is.kind, number) }
+      if not is_named { write_number(&r, &to, is.kind, number) }
     }
     if row.traits & .holds == .none { return }
     for part in c.variants(type) {
       if part.type == 0 { continue }
       let is_it = shows and bits_of(c.limit_of(part.number)) == number
-      if is_it { w.write("(") }
-      write_value(&c, &w, &from, &at, part.type, is_it)
-      if is_it { w.write(")") }
+      if is_it { r.push(&to, '(') }
+      write_value(&c, &r, &to, &from, &at, part.type, is_it)
+      if is_it { r.push(&to, ')') }
     }
     return
   }
   let lanes = u32(max(is.lanes, 1))
-  if shows and lanes > 1 { w.write("(") }
+  if shows and lanes > 1 { r.push(&to, '(') }
   for k in 0..lanes {
     let number = read(&from, &at)
     if not shows { continue }
-    if k > 0 { w.write(", ") }
-    write_number(&w, is.kind, number)
+    if k > 0 { r.push_all(&to, ", ") }
+    write_number(&r, &to, is.kind, number)
   }
-  if shows and lanes > 1 { w.write(")") }
+  if shows and lanes > 1 { r.push(&to, ')') }
 }
 
-positional fn write_letter(w: &Texts.Writer, c: u8) {
+positional fn write_letter(r: &Edited.Room, to: &Lists.List(u8), c: u8) {
   if c >= 32 and c < 127 and c != '"' and c != '\\' {
-    w.write([c])
+    r.push(&to, c)
     return
   }
-  w.write("\\x")
-  w.write_hex([c])
+  r.push_all(&to, "\\x")
+  r.push_all(&to, r.hex([c]))
 }
 
 /// Writes the input [from] of the function [f], such as `x = 3, items = [1, 2]`.
-export positional fn write_input(c: &Checking.Checking, w: &Texts.Writer, from: &Input, f: u32) {
+export positional fn write_input(c: &Checking.Checking, r: &Edited.Room, to: &Lists.List(u8), from: &Input, f: u32) {
   let own = c.functions.get(f) else { return }
   let at = stack(Reading)
   let params = c.params_of(own.params)
   for k in 0..length(params) {
     let param = params[k]
-    if k > 0 { w.write(", ") }
-    w.write(c.names.text(param.name))
-    w.write(" = ")
-    write_value(&c, &w, &from, &at, param.type.type, true)
+    if k > 0 { r.push_all(&to, ", ") }
+    r.push_all(&to, c.names.text(param.name))
+    r.push_all(&to, " = ")
+    write_value(&c, &r, &to, &from, &at, param.type.type, true)
   }
 }
 
@@ -877,20 +861,26 @@ export positional fn read_back(i: &Inputs, r: &Edited.Room, frame: [u8], to: &In
 }
 
 /// Writes the value of [type] that [from] is, such as `[1, 2]`.
-export positional fn write_whole(c: &Checking.Checking, w: &Texts.Writer, from: &Input, type: u32) {
+export positional fn write_whole(c: &Checking.Checking, r: &Edited.Room, to: &Lists.List(u8), from: &Input, type: u32) {
   let at = stack(Reading)
-  write_value(&c, &w, &from, &at, type, true)
+  write_value(&c, &r, &to, &from, &at, type, true)
 }
 
 /// Writes what the input [from] of the function [f] has for its parameter [nth].
-export positional fn write_part(c: &Checking.Checking, w: &Texts.Writer, from: &Input, f: u32, nth: u32) {
+export positional fn write_part(
+  c: &Checking.Checking,
+  r: &Edited.Room,
+  to: &Lists.List(u8),
+  from: &Input,
+  f: u32,
+  nth: u32,
+) {
   let own = c.functions.get(f) else { return }
   let at = stack(Reading)
-  let quiet = stack(Texts.Writer)
   let params = c.params_of(own.params)
   for k in 0..length(params) {
-    if k == nth { write_value(&c, &w, &from, &at, params[k].type.type, true) }
+    if k == nth { write_value(&c, &r, &to, &from, &at, params[k].type.type, true) }
     if k >= nth { break }
-    write_value(&c, &quiet, &from, &at, params[k].type.type, false)
+    write_value(&c, &r, &to, &from, &at, params[k].type.type, false)
   }
 }

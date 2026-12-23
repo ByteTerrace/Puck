@@ -260,18 +260,16 @@ export fn describe(w: &Texts.Writer, fault: &Call) {
 
 /// Writes the line that tells of [fault] to [to], and returns it.
 export fn line(to: &[u8; 512], fault: &Call) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = to
+  let w = stack(Texts.Writer(to = to))
   w.write("fault: ")
   describe(w = &w, fault = &fault)
   w.write("\n")
-  return w.written() else ""
+  return w.shortened()
 }
 
 // Returns whether the compiler named a draw ("Dice.tick draws sea") and not a loop ("Mill.tick loop 2").
 positional fn draws(name: [u8]) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = name
+  let r = stack(Texts.Cursor(rest = name))
   let _ = r.read_until(' ') else { return false }
   return r.consume_prefix("draws ")
 }

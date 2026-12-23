@@ -17,6 +17,7 @@ import Expressions
 import Feeds
 import Handed
 import Leads
+import Lists
 import Locals
 import Operators
 import Payloads
@@ -279,11 +280,11 @@ positional fn instance(c: &Checking.Checking) -> Draws.Words {
   let name = Pir.text(of = &c.module, symbol = c.module.name)
   let digest = stack([u8; Sha256.digest_bytes])
   Sha256.hash_software(data = "example", out = digest)
-  let line = stack(Texts.Writer)
-  Draws.begin_line(&c, &line, "puck.draw.v1", sat(length(name) + Sha256.digest_bytes + 2))
-  line.write(digest)
-  Draws.write_name(&line, name)
-  return Draws.words(&line)
+  let line = stack(Lists.List(u8))
+  Draws.begin_line(&c, &line, "puck.draw.v1")
+  c.kept.push_all(&line, digest)
+  Draws.write_name(&c, &line, name)
+  return Draws.words(line.used())
 }
 
 /// Whether a state that a test makes begins with the `begin` of the module: there is one, and it reads the state of no

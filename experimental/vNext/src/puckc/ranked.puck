@@ -68,7 +68,7 @@ export positional fn facts(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if wrong != "" { return tell_words(&m, wrong) }
   var column: u32 = if g.timed then u8(Conditions.What.tick) else u8(Conditions.What.bytes)
   if by != "" {
-    column = Conditions.column_of(by) else { return tell_words(&m, m.joined(m.joined("`", by), "` is no column.")) }
+    column = Conditions.column_of(by) else { return tell_words(&m, m.room.joined(["`", by, "` is no column."])) }
   }
   for k in 0..length(Conditions.columns) {
     let one = Conditions.columns[k]

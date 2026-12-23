@@ -15,7 +15,7 @@ const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 
 /// Whether there is a store in [root].
 export positional fn is_store(m: &Shell.Shell, root: [u8]) -> bool {
-  return Shell.is_file(m.joined(root, "/install-a")) or Shell.is_file(m.joined(root, "/install-b"))
+  return Shell.is_file(m.room.joined([root, "/install-a"])) or Shell.is_file(m.room.joined([root, "/install-b"]))
 }
 
 positional fn is_whole(m: &Shell.Shell, bytes: [u8]) -> bool {
@@ -31,7 +31,7 @@ positional fn is_meant(m: &Shell.Shell, one: &Installs.World, family: [u8], id: 
   if id == "" { return one.identity.maker == zeros }
   let own = stack([u8; 32])
   one.identity.world_id(own)
-  return (Builds.hex(&m.room, own)[0..length(id)] else "") == id
+  return (m.room.hex(own)[0..length(id)] else "") == id
 }
 
 /// Puts the entry of the world of [family] into [to] whose id begins with the text [id], or without one that of the
@@ -39,7 +39,7 @@ positional fn is_meant(m: &Shell.Shell, one: &Installs.World, family: [u8], id: 
 export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], to: &Installs.World) -> bool {
   let files = stack(Lists.List(Shell.Path))
   for folder in folders {
-    let path = m.joined(root, folder)
+    let path = m.room.joined([root, folder])
     if Shell.is_folder(path) { m.list_all(path, "", &files) }
   }
   var is_there = false
@@ -53,7 +53,7 @@ export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], t
     is_there = true
   }
   // The entries of the last save count from the time when their file is there.
-  let round = m.read(m.joined(root, "/round")) else { return is_there }
+  let round = m.read(m.room.joined([root, "/round"])) else { return is_there }
   if not is_whole(&m, round) or (round[0..13] else "") != "puck.round.v2" { return is_there }
   let all = round[16..sat(length(round) - 32)] else { return is_there }
   for k in 0..length(all) / each {
@@ -68,7 +68,7 @@ export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], t
 
 /// The bytes of the save [digest] of the store, or `none` if it is missing or damaged.
 export positional fn bytes_of(m: &Shell.Shell, root: [u8], digest: [u8]) -> [u8]? {
-  let path = m.joined(m.joined(root, "/saves/"), Builds.hex(&m.room, digest))
+  let path = m.room.joined([root, "/saves/", m.room.hex(digest)])
   let bytes = m.read(path) else { return none }
   if Images.digest(&m.room, bytes) != digest { return none }
   return bytes

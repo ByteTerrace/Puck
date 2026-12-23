@@ -286,16 +286,10 @@ export positional fn measure(
     if price.latency < long { continue }
     var mark: u32 = 0
     for one in told { if one.mark == .begin and one.at <= i.at { mark = wrap(u32(one.number)) } }
-    let name = stack(Lists.List(u8))
-    let line = stack(Texts.Writer)
-    line.to = stack([u8; 128])
-    Listing.write(w = &line, i = i, origin = 0, name = "")
-    let whole = line.written() else ""
-    for c in whole {
-      if c == ' ' { break }
-      r.push(&name, c)
-    }
-    put_spot(&r, &s, origin_of(&g, &m, mark), name.used(), &to.dear)
+    let line = stack(Lists.List(u8))
+    Listing.write(r = &r, to = &line, i = i, origin = 0, name = "")
+    let words = stack(Texts.Cursor(rest = line.used()))
+    put_spot(&r, &s, origin_of(&g, &m, mark), words.read_part(' '), &to.dear)
   }
   to.loops = targets.count
   if not placed.stands {

@@ -3,7 +3,6 @@
 /// to 64 GiB, [fill] and [equal] go by eight and take less than 32 GiB, and [c_string_length] goes by one and takes
 /// less than 4 GiB.
 raw module Bytes
-import Texts
 
 const most: u32 = greatest(u32)
 // Multiplying a byte by `0x0101010101010101` repeats it across a 64-bit word.
@@ -15,9 +14,6 @@ const longest_c_string: u64 = 65536
 const wide: u64 = size(u32x4)
 const word: u64 = size(u64)
 const half: u64 = size(u32)
-
-// What [nibble] gives for a byte that is no digit. It has a bit that no digit has.
-const no_digit: u32 = 16
 
 // The tests take every count up to this one, which is three wide words and a rest, and [copy] also every distance up to
 // one byte past a wide word.
@@ -127,94 +123,6 @@ example {
   let n = append_c_string(to = path, at = 0, text = "store")
   append_c_string(to = path, at = min(n, 8), text = "/tmp") == 9
   equal(a = path, b = "store/tmp", count = 10)
-}
-
-// Returns the value of the lowercase hex digit [c], or [no_digit] for any other byte.
-fn nibble(c: u8) -> u32 in 0..=no_digit {
-  let digit: u32 = wrap(u32(c) - '0')
-  let letter: u32 = wrap(u32(c) - 'a')
-  return if digit < 10 then digit else if letter < 6 then letter + 10 else no_digit
-}
-
-/// Decodes 2 * [count] lowercase hex digits at [from] into [count] bytes at [to]. Returns `false` on any invalid digit.
-/// The function writes every output byte even on failure, so discard the output in that case.
-export fn decode_hex(to: ptr, from: ptr, count: u32) -> bool {
-  var seen: u32 = 0
-  for i in 0..u64(count) {
-    let high = nibble(c = load(u8, from + 2 * i))
-    let low = nibble(c = load(u8, from + 2 * i + 1))
-    seen = seen | high | low
-    store(u8, to + i, ((high & (no_digit - 1)) << 4) | (low & (no_digit - 1)))
-  }
-  return seen < no_digit
-}
-
-// An invalid digit in either half of either byte must make [decode_hex] return `false`.
-property(c: u8, at: u32 in 0..4) {
-  let text = stack(4)
-  let bytes = stack(3)
-  for i in 0..4 { store(u8, text + i, if i == at then c else '0') }
-  let digit = if c >= '0' and c <= '9' then c - '0' else if c >= 'a' and c <= 'f' then c - 'a' + 10 else no_digit
-  decode_hex(to = bytes, from = text, count = 2) == (digit < no_digit)
-  digit == no_digit or load(u8, bytes + at / 2) == (if at % 2 == 0 then digit * 16 else digit)
-  load(u8, bytes + 2) == 0
-}
-
-example {
-  let bytes = stack(4)
-  decode_hex(to = bytes, from = "507563", count = 3)
-  equal(a = bytes, b = "Puc", count = 4)
-}
-
-// What [Texts.write_hex] writes comes back.
-property(a: u8, b: u8) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4])
-  w.write_hex([a, b])
-  let bytes = stack(2)
-  decode_hex(to = bytes, from = address(w.to), count = 2) and w.used == 4
-  load(u8, bytes) == a and load(u8, bytes + 1) == b
-}
-
-const most_digits: u32 = Texts.most_digits
-
-/// Writes [value] at [to] as 1 to 20 ASCII decimal digits followed by NUL. Allow up to 21 bytes. Returns the digit
-/// count, excluding NUL.
-export fn write_decimal(to: ptr, value: u64) -> u64 in 0..=most_digits {
-  // Division gives the last digit first, so the digits are written from the end of the buffer.
-  let digits = stack(most_digits)
-  var first: u64 in 0..=most_digits = most_digits
-  var rest = value
-  for i in 0..most_digits {
-    first = most_digits - 1 - i
-    store(u8, digits + first, '0' + rest % 10)
-    rest /= 10
-    if rest == 0 { break }
-  }
-  let n = most_digits - first
-  copy(to = to, from = digits + first, count = n)
-  store(u8, to + n, '\0')
-  return n
-}
-
-property(value: u64) {
-  let text = stack(most_digits + 1)
-  let n = write_decimal(to = text, value = value)
-  var back: u64 = 0
-  for i in 0..n {
-    let digit = load(u8, text + i)
-    digit >= '0' and digit <= '9'
-    back = wrap(back * 10 + (digit & 15))
-  }
-  back == value and load(u8, text + n) == 0
-  n == 1 or load(u8, text) != '0'
-}
-
-example {
-  let text = stack(most_digits + 1)
-  write_decimal(to = text, value = greatest(u64)) == most_digits
-  equal(a = text, b = "18446744073709551615", count = most_digits + 1)
-  write_decimal(to = text, value = 0) == 1
 }
 
 /// Borrows a view at [p] ending before the first NUL or after 65,536 bytes, whichever comes first. Returns an empty

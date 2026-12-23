@@ -77,7 +77,7 @@ Each line of an `example` that is a truth value must hold. A
 | `items.find(...)`, `indexOf`, `filter(...).length` | `first(for x in v where ...)`, `first_position(...)`, `count(...)`, `any(...)`, `all(for x in v { ... })` |
 | `for (i = 0; i < n; i++)` | `for i in 0..n`, with `0..=n` for n too |
 | `while (true)` | `while c bound 100 { ... }`: a loop says its limit, or `unbounded` outside of worlds |
-| `"a" + b`, `` `${b}` `` | `Texts.Writer` puts pieces of text behind each other |
+| `"a" + b`, `` `${b}` `` | `Texts.Writer` puts pieces of text behind each other, and `written()` gives `none` if one did not fit |
 | `new`, `malloc` | `stack(S)` and `stack([u8; 64])`, or memory from an `Arenas.Arena` |
 
 ## What the checker wants to know

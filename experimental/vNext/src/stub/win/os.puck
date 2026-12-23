@@ -5,6 +5,7 @@ raw module Os
 import Bytes
 import Faults
 import Gates
+import Texts
 import Utf16
 
 foreign win64 "kernel32.dll" {
@@ -1036,10 +1037,10 @@ export fn listen_quit() -> [u8] {
   if atomic_exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return "" }
   let console = SetConsoleCtrlHandler(handler = address(console_quit), add = 1) != 0
   let faults = hear_faults()
-  let name = stack(64)
-  let at = Bytes.append_c_string(to = name, at = 0, text = "Local\\puck-quit-")
-  let _ = Bytes.write_decimal(to = name + min(at, 32), value = GetCurrentProcessId())
-  let event = CreateEventW(security = null, manual = 1, initial = 0, name = wide(name, stack([u16; 64])))
+  let name = stack(Texts.Writer(to = stack([u8; 64])))
+  name.write("Local\\puck-quit-")
+  name.write_number(GetCurrentProcessId())
+  let event = CreateEventW(security = null, manual = 1, initial = 0, name = wide(address(name.to), stack([u16; 64])))
   if event != null { let _ = thread(start = address(watch_quit), given = event, stack = 65536) }
   let _ = thread(start = address(watch_session), given = null, stack = 262144)
   return if not faults then "faults" else if not console then "the end that the console asks for" else ""

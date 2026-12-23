@@ -18,6 +18,7 @@ import Interfaces
 import Kinds
 import Limbs
 import Lineages
+import Lists
 import Loans
 import Opens
 import Optionals
@@ -28,7 +29,6 @@ import Records
 import Tables
 import TellNames
 import Payloads
-import Texts
 import Tied
 import Types
 import Views
@@ -73,12 +73,7 @@ positional fn see(c: &Checking.Checking, module: u32) {
 
 /// The number of the name `home.name`.
 export positional fn under(c: &Checking.Checking, home: [u8], name: [u8]) -> u32 {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(home) + length(name) + 1)
-  line.write(home)
-  line.write(".")
-  line.write(name)
-  return c.name(line.written() else "")
+  return c.name(c.kept.joined([home, ".", name]))
 }
 
 // A type of an interface in [Checking.Checking.types], or why it has no place there yet.
@@ -627,12 +622,12 @@ positional fn exact(c: &Checking.Checking, it: Interfaces.Type) -> Checking.Foun
   let text = unsigned(it.low)
   if any(for byte in text { byte != '.' and byte != '_' and (byte < '0' or byte > '9') }) {
     if it.marks & 2 != 0 or length(digits) + length(it.name) > 78 { return Checking.Found() }
-    let line = stack(Texts.Writer)
-    line.to = c.kept.zeros(80)
-    line.write(digits)
-    line.write("/")
-    line.write(it.name)
-    return Checking.Found(gives = .fraction, fresh = true, digits = c.run(line.written() else ""), range = sign)
+    return Checking.Found(
+      gives = .fraction,
+      fresh = true,
+      digits = c.run(c.kept.joined([digits, "/", it.name])),
+      range = sign,
+    )
   }
   return Checking.Found(gives = .fraction, fresh = true, digits = c.run(text), range = sign)
 }

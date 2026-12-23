@@ -548,8 +548,7 @@ export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
 
 // Logs "<before><name hex> of world <world id prefix hex><after>" as one write.
 fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 512])
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
   w.write(before)
   w.write_hex(name)
   w.write(" of world ")

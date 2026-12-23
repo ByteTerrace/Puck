@@ -249,7 +249,7 @@ positional fn version(
   let text = stack(Lists.List(u8))
   c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
   c.room.push_all(&text, "'")
-  c.room.put_number(&text, number + 1)
+  c.room.push_number(&text, number + 1)
   made.name = Merged.symbol_in(&c.room, &m, text.used())
   c.room.push(&m.functions, made)
   if let one = &w.versions.used()[number] { one.name = made.name }

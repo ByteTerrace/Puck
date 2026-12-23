@@ -86,11 +86,11 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       third = "",
     )
   }
-  let file = m.joined(home, "/spec/times.txt")
+  let file = m.room.joined([home, "/spec/times.txt"])
   let board = m.read(file) else ""
   let written = stack(Lists.List(u8))
   m.room.push_all(&written, "# milliseconds to compile: the least of ")
-  put_number(&m, &written, runs)
+  m.room.push_number(&written, runs)
   m.room.push_all(&written, " builds with nothing kept from before, then with what that build kept\n")
   m.room.push_all(&written, "# a line is slower if one of its numbers is more than half as large again and 5 ms more\n")
   m.room.push_all(
@@ -107,7 +107,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       cold[k] = greatest(u64) else { break }
       warm[k] = greatest(u64) else { break }
     }
-    let out = m.joined(home, "/out/times")
+    let out = m.room.joined([home, "/out/times"])
     for _ in 0..runs {
       let mark = m.room.arena.mark()
       Twice.clear(&m, out)
@@ -156,12 +156,12 @@ positional fn is_slower(now: u64, before: u64) -> bool {
 
 // The programs: the standard library, the node, each world, and the edits of them.
 positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
-  m.room.push(&to, Job(name = "std", paths = one_path(&m, m.joined(home, "/src/std"))))
+  m.room.push(&to, Job(name = "std", paths = one_path(&m, m.room.joined([home, "/src/std"]))))
   let node = stack(Lists.List(Shell.Path))
-  for part in node_parts { m.room.push(&node, Shell.Path(text = m.joined(home, part))) }
+  for part in node_parts { m.room.push(&node, Shell.Path(text = m.room.joined([home, part]))) }
   m.room.push(&to, Job(name = "node", paths = node.used()))
   let worlds = stack(Lists.List(Shell.Path))
-  m.list(m.joined(home, "/worlds"), true, &worlds)
+  m.list(m.room.joined([home, "/worlds"]), true, &worlds)
   m.sort_paths(&worlds.used())
   for one in worlds.used() {
     m.room.push(&to, Job(name = Shell.name_of(one.text), paths = one_path(&m, one.text)))
@@ -173,7 +173,7 @@ positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
       if job.name != one.program { continue }
       m.room.push(
         &to,
-        Job(name = one.name, paths = job.paths, file = m.joined(home, one.file), was = one.was, now = one.now),
+        Job(name = one.name, paths = job.paths, file = m.room.joined([home, one.file]), was = one.was, now = one.now),
       )
     }
   }
@@ -192,7 +192,7 @@ positional fn build(m: &Shell.Shell, job: Job, second: bool, out: [u8], to: &[u6
   let l = stack(Workspace.Library)
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
-  if not s.open(by = &m.system) or not b.open(&m, out, m.joined(out, "/o")) {
+  if not s.open(by = &m.system) or not b.open(&m, out, m.room.joined([out, "/o"])) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
@@ -252,27 +252,19 @@ positional fn build(m: &Shell.Shell, job: Job, second: bool, out: [u8], to: &[u6
 
 // [text] with [now] in the place of [was], or nothing if that does not stand there once.
 positional fn with_edit(m: &Shell.Shell, text: [u8], was: [u8], now: [u8]) -> [u8] {
-  var place = length(text)
-  for k in 0..length(text) {
-    if (text[k..sat(k + length(was))] else "") != was { continue }
-    if place != length(text) { return "" }
-    place = k
-  }
-  if place == length(text) { return "" }
-  return m.joined(m.joined(text[0..place], now), text[sat(place + length(was))..] else "")
+  let place = Texts.find(text = text, part = was) else { return "" }
+  if Texts.find(text = text[place + 1..] else "", part = was) != none { return "" }
+  return m.room.joined([text[0..place], now, text[place + length(was)..]])
 }
 
 // The two times of the line of [board] for [stage] of [name], in microseconds.
 positional fn find(board: [u8], name: [u8], stage: [u8], to: &[u64; 2]) -> bool {
-  let rest = stack(Texts.Cursor)
-  rest.rest = board
-  while true bound greatest(u32) {
-    let line = stack(Texts.Cursor)
-    line.rest = rest.read_until('\n') else { break }
+  let lines = stack(Texts.Cursor(rest = board))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
     if word_of(&line) != name or word_of(&line) != stage { continue }
     for k in 0..2 {
-      let word = stack(Texts.Cursor)
-      word.rest = word_of(&line)
+      let word = stack(Texts.Cursor(rest = word_of(&line)))
       let whole_ones = word.read_until('.') else { return false }
       to[k] = sat(sat((Texts.parse_u64(text = whole_ones) else 0) * 1000)
           + sat((Texts.parse_u64(text = word.rest) else 0) * 100))
@@ -284,29 +276,19 @@ positional fn find(board: [u8], name: [u8], stage: [u8], to: &[u64; 2]) -> bool 
 
 // The next word of [line] between blanks.
 positional fn word_of(line: &Texts.Cursor) -> [u8] {
-  while (line.rest[0] else '.') == ' ' bound 4096 { line.rest = line.rest[1..] else "" }
-  if let word = line.read_until(' ') { return word }
-  let word = line.rest
-  line.rest = ""
-  return word
+  line.rest = Texts.trimmed(line.rest)
+  return line.read_part(' ')
 }
 
 // ---- Text
-
-positional fn put_number(m: &Shell.Shell, to: &Lists.List(u8), number: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(number)
-  m.room.push_all(&to, w.written() else "")
-}
 
 // So many microseconds in milliseconds with one digit behind the point.
 positional fn milliseconds(m: &Shell.Shell, time: u64) -> [u8] {
   let all = stack(Lists.List(u8))
   let tenths = sat(time + 50) / 100
-  put_number(&m, &all, tenths / 10)
+  m.room.push_number(&all, tenths / 10)
   m.room.push(&all, '.')
-  put_number(&m, &all, tenths % 10)
+  m.room.push_number(&all, tenths % 10)
   return all.used()
 }
 

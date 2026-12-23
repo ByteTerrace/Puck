@@ -1,0 +1,123 @@
+/// Reads a layout that another program wrote, or a part of one, in the bytes where it lies: numbers with their lowest
+/// byte first, and texts with their length in front. Nothing is copied, so each view that comes back lies in the bytes
+/// that were given, and holds as long as they do.
+///
+/// Where the bytes end too soon, [Reader.cut] is set and stays so, and everything read from then on is 0 or empty. So
+/// ask once for a whole record, but before it is used:
+///
+///     let at = r.word()
+///     let name = r.string()
+///     if r.cut { return .cut }
+///
+/// A loop over what was read ends at once then, as its count is 0. Where one program both writes a record and reads it
+/// again, a pen says its order in one place (Pens). For text see the module Texts.
+module Readers
+
+/// A place in the bytes of a layout.
+export struct Reader {
+  rest: [u8]           /// What has not been read yet, empty once [cut] is set.
+  cut: bool            /// Whether more was asked for than there was.
+}
+
+const shown_bytes: [u8] = [2, 0, 'a', 'b', 99]
+const counted: [u8] = [2, 0, 0, 0, 7, 8, 3, 0, 0, 0, 1, 2]
+
+/// Has [r] begin at the start of [from], with [r.cut] cleared.
+export fn open(r: &Reader, from: [u8]) {
+  r.rest = from
+  r.cut = false
+}
+
+/// Returns the next [count] bytes. If fewer are left it sets [r.cut], and returns none of them.
+export fn take(r: &Reader, count: u64) -> [u8] {
+  let rest = r.rest
+  if count > length(rest) {
+    r.rest = ""
+    r.cut = true
+    return ""
+  }
+  r.rest = rest[count..]
+  return rest[0..count]
+}
+
+/// Passes over [count] bytes, and sets [r.cut] if fewer are left.
+export fn skip(r: &Reader, count: u64) { let _ = r.take(count) }
+
+/// Reads a number of 8 bits, and by the names of the others one of 16, of 32 and of 64. Each is 0 if it is cut.
+export fn byte(r: &Reader) -> u32 in 0..=greatest(u8) {
+  return load(u8, r.take(size(u8))) else 0
+}
+export fn half(r: &Reader) -> u32 in 0..=greatest(u16) {
+  return load(u16, r.take(size(u16))) else 0
+}
+export fn word(r: &Reader) -> u32 {
+  return load(u32, r.take(size(u32))) else 0
+}
+export fn long(r: &Reader) -> u64 {
+  return load(u64, r.take(size(u64))) else 0
+}
+
+/// Reads a text with its length in 16 bits.
+export fn string(r: &Reader) -> [u8] { return r.take(r.half()) }
+
+/// Passes over what [string] reads.
+export fn skip_string(r: &Reader) { r.skip(r.half()) }
+
+/// Reads a text with its length in 32 bits.
+export fn long_text(r: &Reader) -> [u8] { return r.take(r.word()) }
+
+/// Reads how many entries follow, in 32 bits. An entry has a byte at least, so where that is more than the bytes that
+/// are left it sets [r.cut] and returns 0: a wrong count takes no room and no time.
+export fn entries(r: &Reader) -> u32 {
+  let n = r.word()
+  if n <= length(r.rest) { return n }
+  r.rest = ""
+  r.cut = true
+  return 0
+}
+
+example {
+  let r = stack(Reader)
+  r.open(shown_bytes)
+  length(r.string()) == 2
+  r.byte() == 99
+  r.word() == 0
+  r.cut
+  r.open(stack([255u8, 0]))
+  r.byte() == 255 and length(r.rest) == 1
+  r.byte() == 0 and not r.cut
+  r.byte() == 0 and r.cut
+}
+
+example {
+  let r = stack(Reader)
+  r.open(counted)
+  r.entries() == 2 and r.byte() == 7
+  r.skip(1)
+  // Three entries, and two bytes.
+  r.entries() == 0 and r.cut and r.rest == ""
+  // A text whose length is more than what is left gives none of it.
+  r.open(counted[4..])
+  r.long_text() == "" and r.cut
+  r.open(counted)
+  r.long_text() == counted[4..6] and not r.cut
+  r.skip(7)
+  r.cut and r.take(0) == "" and r.long() == 0
+}
+
+// Every number at every place, against its bytes one by one, and nothing past the end.
+property(bytes: [u8; 20], from: u32 in 0..=20) {
+  let r = stack(Reader)
+  let rest = bytes[from..]
+  var sum: u64 = 0
+  for i in 0..8 { sum = sum | (u64(rest[i] else 0) << (8 * i)) }
+  let n = length(rest)
+  r.open(rest)
+  r.byte() == (if n < 1 then 0 else u32(sum & 0xFF)) and r.cut == (n < 1) and length(r.rest) == sat(n - 1)
+  r.open(rest)
+  r.half() == (if n < 2 then 0 else u32(sum & 0xFFFF)) and r.cut == (n < 2) and length(r.rest) == sat(n - 2)
+  r.open(rest)
+  r.word() == (if n < 4 then 0 else u32(sum & 0xFFFFFFFF)) and r.cut == (n < 4) and length(r.rest) == sat(n - 4)
+  r.open(rest)
+  r.long() == (if n < 8 then 0 else sum) and r.cut == (n < 8) and length(r.rest) == sat(n - 8)
+}

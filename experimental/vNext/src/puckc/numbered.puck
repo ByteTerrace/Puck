@@ -126,8 +126,7 @@ positional fn compile(
     // What leaves a type or a function open has no code of its own.
     if f.takes.count == 0 and u8(f.effect) & 8 == 0 { r.push(&roots, Pir.text(of = &own, symbol = f.name)) }
   }
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 1024])
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
   if roots.count > 0 and w.make(roots.used(), &told) {
     let linked = if upper and w.is_two then &w.upper else &w.low
     let all = linked.functions.used()
@@ -235,15 +234,8 @@ positional fn gather(a: &Answers.Answer, c: &Often.Counts, source: u32, found: &
 positional fn worth(a: &Answers.Answer, value: u64) -> [u8] {
   let r = &a.table.room
   if value < 1000000000000 { return Columns.grouped(&r, value) }
-  let w = stack(Texts.Writer)
-  w.to = r.zeros(24)
-  w.write("0x")
-  var shift: u32 in 0..=64 = 64
-  while shift > 0 bound 16 {
-    shift = clamp(i32(shift) - 4, 0, 60)
-    if value >> shift != 0 { w.write_low_bytes(value = "0123456789ABCDEF"[(value >> shift) & 15], count = 1) }
-  }
-  return w.written() else ""
+  let digits = stack([u8; Texts.longest_number])
+  return r.joined(["0x", Texts.hexadecimal(value = value, least = 1, capitals = true, to = digits)])
 }
 
 positional fn written(

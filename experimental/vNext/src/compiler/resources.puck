@@ -47,8 +47,7 @@ positional fn is_plain(of: [u8]) -> bool {
 
 /// Returns the four numbers of a version in 16 bits each, the first highest, or `none` if [of] is not written as one.
 export fn numbers(of: [u8]) -> u64? {
-  let parts = stack(Texts.Cursor)
-  parts.rest = of
+  let parts = stack(Texts.Cursor(rest = of))
   var all: u64 = 0
   for i in 0..4 {
     var part = parts.rest
@@ -70,19 +69,21 @@ example {
 }
 
 // Writes the numbers that [numbers] returns as a version.
-fn write_version(w: &Texts.Writer, numbers: u64) {
+// The length of `65535.65535.65535.65535`.
+const longest_version: u32 = 23
+
+// The text of a version, which lies in [to].
+fn version_text(numbers: u64, to: &[u8; longest_version]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
   for i in 0..4 {
     if i != 0 { w.write(".") }
-    w.write_u64((numbers >> (48 - 16 * i)) & 65535)
+    w.write_number((numbers >> (48 - 16 * i)) & 65535)
   }
+  return w.shortened()
 }
 
 property(all: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 23])
-  write_version(w = &w, numbers = all)
-  let text = w.written() else { return false }
-  numbers(of = text) == all
+  numbers(of = version_text(numbers = all, to = stack([u8; longest_version]))) == all
 }
 
 /// Returns whether [who] can stand in the resources of a program, and tells [told] what is wrong if not.
@@ -292,8 +293,7 @@ positional fn next_text(blocks: &Texts.Cursor, from: &Memory.Source) -> [u8]? {
 
 example {
   // Two UTF-16 units and a terminator end at byte 10. The next block begins at byte 12.
-  let blocks = stack(Texts.Cursor)
-  blocks.rest = stack([10u8, 0, 3, 0, 'A', 0, 0xFC, 0, 0, 0, 17, 19, 6, 0, 1])
+  let blocks = stack(Texts.Cursor(rest = stack([10u8, 0, 3, 0, 'A', 0, 0xFC, 0, 0, 0, 17, 19, 6, 0, 1])))
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 128]))
   next_text(&blocks, &arena.source) == "Aü"
@@ -307,10 +307,8 @@ example {
 export fn read(section: [u8], who: &Identity, from: &Memory.Source) -> bool {
   let high = load(u32, section[contents + 48..]) else { return false }
   let low = load(u32, section[contents + 52..]) else { return false }
-  let w = stack(Texts.Writer)
-  w.to = room([u8; 23], &from) else { return false }
-  write_version(w = &w, numbers = (u64(high) << 32) | low)
-  who.version = w.written() else ""
+  let version = room([u8; longest_version], &from) else { return false }
+  who.version = version_text(numbers = (u64(high) << 32) | low, to = version)
   let blocks = stack(Texts.Cursor)
   blocks.rest = section[first_text..] else { return false }
   who.company = next_text(&blocks, &from) else { return false }

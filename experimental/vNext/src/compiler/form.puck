@@ -210,7 +210,7 @@ positional fn beside(fm: &Formatter, i: u32, op: Op) {
 // Puts down the token [i] with the comment beside it.
 positional fn bare(fm: &Formatter, i: u32) {
   let text = fm.tree.tokens.text(i)
-  if begins(text, "\"\"\"") {
+  if Texts.starts_with(text = text, front = "\"\"\"") {
     fm.put((.Text, false, i))
   } else {
     let start = fm.tree.tokens.token(i).start
@@ -561,8 +561,7 @@ positional fn choice(fm: &Formatter, id: u32) {
 
 // ---- the page
 
-positional fn begins(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
-positional fn is_doc(text: [u8]) -> bool { return begins(text, "///") }
+positional fn is_doc(text: [u8]) -> bool { return Texts.starts_with(text = text, front = "///") }
 
 // The bytes of the source that [one] stands for.
 positional fn said(fm: &Formatter, one: Doc) -> [u8] {
@@ -649,7 +648,7 @@ positional fn move_up(fm: &Formatter, text: [u8], start: Start) {
 // they are.
 positional fn fill(fm: &Formatter, text: [u8], by: u32) {
   let words = text[3..length(text)] else ""
-  if words == "" or begins(words, "    ") {
+  if words == "" or Texts.starts_with(text = words, front = "    ") {
     fm.end_filled()
     fm.spaces(by)
     fm.bytes(text)
@@ -704,8 +703,7 @@ positional fn remark(fm: &Formatter, at: u32, by: u32) {
 // Writes the string over several lines that is the token [i]. Its lines begin where the line does that it stands on.
 positional fn write_text(fm: &Formatter, i: u32, by: u32) {
   fm.write("\"\"\"", 3, by)
-  let rest = stack(Texts.Cursor)
-  rest.rest = fm.tree.tokens.value(i)
+  let rest = stack(Texts.Cursor(rest = fm.tree.tokens.value(i)))
   var more = true
   while more bound Views.most {
     var line = rest.rest

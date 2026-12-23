@@ -634,10 +634,9 @@ export fn cores() -> u32 in 1.. {
 // Returns the first hardware thread of the core of [thread], or [thread] where the kernel does not say.
 positional fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads {
   let path = stack([u8; 80])
-  let w = stack(Texts.Writer)
-  w.to = path
+  let w = stack(Texts.Writer(to = path))
   w.write("/sys/devices/system/cpu/cpu")
-  w.write_u64(thread)
+  w.write_number(thread)
   w.write("/topology/thread_siblings_list\0")
   let file = open_read(path = address(path))
   if file == 0 { return thread }

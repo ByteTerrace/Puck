@@ -21,6 +21,14 @@ Which of two neighbours to take:
   known to fit needs an `else`. [Bytes](memory/bytes.puck) takes pointers without lengths in `raw` code, and nothing checks them.
 - `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
   [Supplies](collections/supplies.puck) for a copy in new memory.
+- [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, a
+  search, and numbers from digits and to them. A text with a greatest length, such as a number, goes into a room of that
+  length and cannot fail. One that grows is a [list](collections/lists.puck) of bytes with a supply. A `Texts.Writer` is
+  for a room whose size something else has set, such as a line of a log, and says whether anything is missing.
+  [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and [Near](text/near.puck) which word
+  somebody meant.
+- [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, and [Pens](pens.puck)
+  for a record that is both written and read here, so that its order is said once.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
 - `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh128](hashing/xxh128.puck) to tell data apart in files

@@ -1658,8 +1658,6 @@ positional fn whole(s: &Work, value: u32, kind: Kinds.Kind, lanes: u8) -> Operat
   return made
 }
 
-const digits: [u8] = "0123456789abcdef"
-
 // A vector of the constant [lanes]. One that is not zero lies in memory, and is read once, in a loop before the outermost
 // one.
 positional fn vector_constant(s: &Work, kind: Kinds.Kind, lanes: [u64]) -> Operations.Operand {
@@ -1667,28 +1665,26 @@ positional fn vector_constant(s: &Work, kind: Kinds.Kind, lanes: [u64]) -> Opera
   let mask: u64 = greatest(u64) >> (64 - 8 * bytes)
   if all(for l in lanes { l & mask == 0 }) { return s.pack(kind, .constant, 0, []) }
   // The type and the lanes, which are the name of no table.
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 700])
-  w.write(Kinds.name(of = kind))
-  w.write("x")
-  w.write_u64(length(lanes))
-  w.write("(")
+  let name = stack(Lists.List(u8))
+  s.room.push_all(&name, Kinds.name(of = kind))
+  s.room.push(&name, 'x')
+  s.room.push_number(&name, length(lanes))
+  s.room.push(&name, '(')
   let data: &[u8] = s.room.zeros(length(lanes) * bytes)
   for k in 0..length(lanes) {
-    if k > 0 { w.write(", ") }
-    w.write("0x")
-    for d: u32 in 0..2 * bytes {
-      let digit = (lanes[k] >> (4 * min(sat(2 * bytes - 1 - d), 15))) & 15
-      w.write(digits[digit..digit + 1])
-    }
+    if k > 0 { s.room.push_all(&name, ", ") }
+    s.room.push_all(&name, "0x")
+    let digits = stack([u8; Texts.longest_number])
+    let all = Texts.hexadecimal(value = lanes[k] & mask, least = 2 * bytes, capitals = false, to = digits)
+    s.room.push_all(&name, all)
     for d: u32 in 0..bytes {
       let place = k * bytes + d
       if place < length(data) { data[place] = u8((lanes[k] >> (8 * d)) & 0xFF) }
     }
   }
-  w.write(")")
+  s.room.push(&name, ')')
   let before = s.symbols.count
-  let symbol = s.named(.table, w.written() else "", wrap(u32(length(data))))
+  let symbol = s.named(.table, name.used(), wrap(u32(length(data))))
   if symbol == before { s.room.push(&s.pooled, Pooled(symbol = symbol, bytes = data)) }
   let from = of_symbol(symbol, 0)
   let known = if s.preheader != 0 then s.constants.used() else s.spread.used()
@@ -2284,7 +2280,7 @@ positional fn signature(
   takes: [Kinds.Kind],
   gives: [Kinds.Kind],
   variadic: bool,
-  w: &Texts.Writer,
+  to: &Lists.List(u8),
 ) {
   let own = stack(Conventions.Signature(
     convention = convention,
@@ -2292,9 +2288,8 @@ positional fn signature(
     gives = gives[0..min(length(gives), 1)],
     variadic = variadic,
   ))
-  w.to = s.room.zeros(64 + 9 * length(takes))
-  w.write(prefix)
-  Conventions.write(w = &w, s = &own, as_convention = convention)
+  s.room.push_all(&to, prefix)
+  Conventions.write(r = &s.room, to = &to, s = &own, as_convention = convention)
 }
 
 // Calls with the operands of [step] from [from] on. [pointer] is what to call, if [target] says nothing.
@@ -2332,11 +2327,11 @@ positional fn outbound(s: &Work, step: Pir.Step, from: u32, convention: Pir.Conv
   let gives = stack(Lists.List(Kinds.Kind))
   for k in from..step.operands.count { s.list_kinds(s.type_of(s.read_at(step, k)), &takes) }
   for k in 0..step.results.count { s.list_kinds(s.type_of(wrap(step.results.at + k)), &gives) }
-  let w = stack(Texts.Writer)
+  let name = stack(Lists.List(u8))
   let own = if convention == .c and s.executable then s.platform else convention
   let slot = convention == .c and not s.executable
-  s.signature(if slot then "" else "out ", own, takes.used(), gives.used(), variadic, &w)
-  return s.named(if slot then .import else .function, w.written() else "", 1)
+  s.signature(if slot then "" else "out ", own, takes.used(), gives.used(), variadic, &name)
+  return s.named(if slot then .import else .function, name.used(), 1)
 }
 
 positional fn call_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
@@ -2376,7 +2371,7 @@ positional fn call_pointer(s: &Work, step: Pir.Step) {
 // Hands the turns of a loop to those who run them on several cores.
 positional fn split(s: &Work, m: &Pir.Module, step: Pir.Step) {
   let body = Pir.text(of = &m, symbol = step.symbol)
-  let name = Lines.joined(&s.room, ["split ", body])
+  let name = s.room.joined(["split ", body])
   let l = stack(Conventions.Locator)
   let arguments = s.places_for(&l, [.ptr, .u32, .u32, .u32, .ptr])
   let results = s.places_from(&l, [.u32])
@@ -2867,7 +2862,7 @@ positional fn select_address(s: &Work, m: &Pir.Module, step: Pir.Step) {
     return
   }
   // Whoever gets its address calls it by a convention of the platform.
-  let thunk = Lines.joined(&s.room, ["in ", name])
+  let thunk = s.room.joined(["in ", name])
   s.set(value, [of_symbol(s.named(.function, thunk, 1), 0)])
 }
 

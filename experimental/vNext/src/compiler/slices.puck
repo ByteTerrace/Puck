@@ -18,6 +18,7 @@ import Measures
 import Memory
 import Merged
 import Pir
+import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -364,7 +365,7 @@ positional fn name_of(path: [u8]) -> [u8] {
 /// A place in a source as it is told: the file, the line, and what stands there.
 export positional fn told(r: &Edited.Room, units: &[Unit], site: &Site) -> [u8] {
   let unit = &units[site.unit] else { return "" }
-  return Lines.joined(&r, [name_of(unit.path), ":", Lines.number(&r, site.line), "  ", code_of(&unit, site.line)])
+  return r.joined([name_of(unit.path), ":", r.decimal(site.line), "  ", code_of(&unit, site.line)])
 }
 
 /// Puts the place of the byte [at] of [unit] into [site].
@@ -420,11 +421,6 @@ positional fn before_quote(name: [u8]) -> [u8] {
 
 const recursive: [u8] = "'recursive"
 
-positional fn holds(text: [u8], part: [u8]) -> bool {
-  for k in 0..length(text) { if (text[k..k + length(part)] else "") == part { return true } }
-  return false
-}
-
 // Finds out what the author knows the function [at] of [c] as.
 positional fn learn(s: &Slice, c: &Code, at: u32, to: &Way) {
   let m = &c.merge.to
@@ -440,9 +436,9 @@ positional fn learn(s: &Slice, c: &Code, at: u32, to: &Way) {
     let units = s.units
     for k in 0..length(units) { if units[k].name == owner { to.unit = k } }
   }
-  to.enters = holds(whole, "'beside_")
-  if not holds(whole, recursive) {
-    let inner = Lines.joined(&c.merge.room, [name, recursive])
+  to.enters = (Texts.find(text = whole, part = "'beside_") != none)
+  if not (Texts.find(text = whole, part = recursive) != none) {
+    let inner = c.merge.room.joined([name, recursive])
     if any(for f in m.functions.used() { Pir.text(of = &m, symbol = f.name) == inner }) { to.enters = true }
   }
   let unit = &s.units[to.unit] else { return }
@@ -478,7 +474,7 @@ positional fn list_leaves(
   let plain = Leaf(label = label, wide = .none, word = 0, is_presence = false)
   if Interfaces.is_record(of.form) {
     for one in of.members {
-      list_leaves(&r, types, one.type, if label == "" then one.name else Lines.joined(&r, [label, ".", one.name]), &to)
+      list_leaves(&r, types, one.type, if label == "" then one.name else r.joined([label, ".", one.name]), &to)
     }
     return
   }
@@ -600,9 +596,8 @@ positional fn turn(s: &Slice) -> [u8] {
     if one.frame != id { break }
     at = one.around
     if s.is_counter(one.start) { continue }
-    let said = if one.counter != "" then one.counter
-        else Lines.joined(&s.room, ["iteration ", Lines.number(&s.room, one.turn)])
-    text = Lines.joined(&s.room, [", ", said, text])
+    let said = if one.counter != "" then one.counter else s.room.joined(["iteration ", s.room.decimal(one.turn)])
+    text = s.room.joined([", ", said, text])
   }
   return text
 }
@@ -678,7 +673,7 @@ positional fn write_place(s: &Slice, place: u32, at: u32, turns: u32, before: u3
 positional fn note(s: &Slice, c: &Code, step: Pir.Step, text: [u8], why: [u32]) -> u32 {
   let made = stack(Cause)
   made.site = s.site(&c, step)
-  made.text = Lines.joined(&s.room, [told(&s.room, s.units, &made.site), "  ", text])
+  made.text = s.room.joined([told(&s.room, s.units, &made.site), "  ", text])
   made.parents = s.link(why)
   return s.add(made)
 }
@@ -691,7 +686,7 @@ positional fn assigned(s: &Slice, c: &Code, step: Pir.Step, text: [u8], why: [u3
   let group = s.write_place(place, c.run.now.at, s.inner(), was)
   let made = stack(Cause)
   made.site = s.site(&c, step)
-  made.text = Lines.joined(&s.room, [told(&s.room, s.units, &made.site), "  ", text, s.turn()])
+  made.text = s.room.joined([told(&s.room, s.units, &made.site), "  ", text, s.turn()])
   made.parents = s.link(why)
   made.place = place
   made.series = group.series
@@ -800,13 +795,13 @@ export positional fn text(s: &Slice, at: u32) -> [u8] {
   let name = stack(Located.Named)
   Located.name_at(&r, &s.map, one.read, true, &name)
   let prior = s.times_then(one)
-  let when = if prior != 0 then Lines.joined(&r, [" from tick ", Lines.number(&r, prior)])
-      else if s.start != 0 then Lines.joined(&r, [" in the save at tick ", Lines.number(&r, s.start)])
+  let when = if prior != 0 then r.joined([" from tick ", r.decimal(prior)])
+      else if s.start != 0 then r.joined([" in the save at tick ", r.decimal(s.start)])
       else " at the start"
   let value = if one.kind.bytes() > 16 then Lines.value(&r, one.kind, one.bits)
       else shown(&r, Pir.single(kind = one.kind), [wrap(u128(one.bits))])
-  let made = if name.kept then Lines.joined(&r, [name.text, " position and locals", when])
-      else Lines.joined(&r, [name.text, " was ", value, when])
+  let made = if name.kept then r.joined([name.text, " position and locals", when])
+      else r.joined([name.text, " was ", value, when])
   if let there = &s.causes.used()[at] {
     there.text = made
     there.is_read = false
@@ -828,12 +823,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let stored = s.cause_of(from)
   if not s.is_arena(address) {
     // Nothing tells of a buffer by itself: what is written there is told where it is read.
-    let made = s.note(
-      &c,
-      step,
-      Lines.joined(&r, ["= ", s.shown_value(&c, from), s.turn()]),
-      [stored, s.guard, s.cause_of(to)],
-    )
+    let made = s.note(&c, step, r.joined(["= ", s.shown_value(&c, from), s.turn()]), [stored, s.guard, s.cause_of(to)])
     s.set_writer(address, bytes, made)
     return
   }
@@ -844,7 +834,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let name = stack(Located.Named)
   Located.name_at(&r, &s.map, offset, count == 1, &name)
   let where_ = told(&r, s.units, &own)
-  let now = Lines.joined(&r, [", tick ", Lines.number(&r, s.tick), turn, ")"])
+  let now = r.joined([", tick ", r.decimal(s.tick), turn, ")"])
   let place = s.placed[offset] else 0
   if place == 0 { s.placed[offset] = s.room.put(&s.places, 0) else { return } }
   let group = s.write_place(s.placed[offset] else 0, at, s.loops.get(s.loops.count - 1) else 0, s.writer(address))
@@ -883,13 +873,19 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let rest = now[2..] else ""
   made.site = own
   let old_wide = if name.wide != .none then s.whole(&c, start, 32, 0) else 0
-  made.text = if name.kept then Lines.joined(&r, [where_, "  ", name.text, " position and locals (", rest])
+  made.text = if name.kept then r.joined([where_, "  ", name.text, " position and locals (", rest])
       else if name.wide != .none
       then wide_text(&r, where_, name.text, name.wide, s.whole(&c, start, name.past, first), old_wide, now)
-      else Lines.joined(
-        &r,
-        [where_, "  ", name.text, " = ", s.shown_value(&c, from), " (was ", shown(&r, type, was[0..count]), now],
-      )
+      else r.joined([
+        where_,
+        "  ",
+        name.text,
+        " = ",
+        s.shown_value(&c, from),
+        " (was ",
+        shown(&r, type, was[0..count]),
+        now
+      ])
   made.series = group.series
   made.ordinal = group.ordinal
   var caller: u32 = 0
@@ -943,10 +939,7 @@ positional fn wide_text(
   was: u256,
   now: [u8],
 ) -> [u8] {
-  return Lines.joined(
-    &r,
-    [where_, "  ", name, " = ", Lines.value(&r, kind, number), " (was ", Lines.value(&r, kind, was), now],
-  )
+  return r.joined([where_, "  ", name, " = ", Lines.value(&r, kind, number), " (was ", Lines.value(&r, kind, was), now])
 }
 
 // How often the condition around a write held, over the loop that has all writes of the [series]. A turn that skips
@@ -1024,17 +1017,14 @@ positional fn facts(s: &Slice, c: &Code, callee: Way, step: Pir.Step) -> u32 {
         var name = if term.of == 0 then "result" else (face.names[sat(term.of - 1)] else "")
         let leaves = leaves_in(&r, types, of)
         let part = (leaves[term.leaf] else Leaf(label = "", wide = .none, word = 0, is_presence = false)).label
-        if part != "" { name = Lines.joined(&r, [name, ".", part]) }
+        if part != "" { name = r.joined([name, ".", part]) }
         let whole = types[of] else { continue }
         let is_length = term.leaf == 1 and (is_open_view(types, of) or is_open_view(types, whole.of))
         let lane = "xyzw"[sat(term.lane - 1)..term.lane] else ""
-        if is_length { name = Lines.joined(&r, ["length(", name, ")"]) }
-        let said = if term.lane == 0 then Lines.joined(&r, [name, " = ", s.shown_value(&c, value)])
-            else Lines.joined(
-              &r,
-              [name, ".", lane, " = ", shown(&r, Pir.lane(of = type), [c.lane_at(value, term.lane - 1)])],
-            )
-        if holds(inputs.used(), said) { continue }
+        if is_length { name = r.joined(["length(", name, ")"]) }
+        let said = if term.lane == 0 then r.joined([name, " = ", s.shown_value(&c, value)])
+            else r.joined([name, ".", lane, " = ", shown(&r, Pir.lane(of = type), [c.lane_at(value, term.lane - 1)])])
+        if (Texts.find(text = inputs.used(), part = said) != none) { continue }
         if inputs.count > 0 { r.push_all(&inputs, ", ") }
         r.push_all(&inputs, said)
       }
@@ -1043,10 +1033,7 @@ positional fn facts(s: &Slice, c: &Code, callee: Way, step: Pir.Step) -> u32 {
     let made = stack(Cause)
     let unit = &s.units[callee.unit] else { continue }
     let line = fact_line(&unit, callee.local, fact.said)
-    made.text = Lines.joined(
-      &r,
-      [name_of(unit.path), ":", Lines.number(&r, line), "  where ", fact.said, "  ", inputs.used()],
-    )
+    made.text = r.joined([name_of(unit.path), ":", r.decimal(line), "  where ", fact.said, "  ", inputs.used()])
     r.push(&given, s.add(made))
   }
   return s.join(given.used())
@@ -1232,7 +1219,7 @@ positional fn choose(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     s.guard = s.join([why, s.guard])
     return
   }
-  let text = Lines.joined(&s.room, [s.text_of(condition), if is_held then "was true" else "was false", s.turn()])
+  let text = s.room.joined([s.text_of(condition), if is_held then "was true" else "was false", s.turn()])
   let made = s.note(&c, step, text, [why, s.guard])
   s.guard = made
   if now.script != nowhere and (name[0..6] else "") == "'until" { s.note_test(now.script_at, made) }
@@ -1320,7 +1307,7 @@ positional fn after(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
         else if op == .at_least then " >= "
         else if op == .equal then " == "
         else " != "
-    s.say_of(to, Lines.joined(&s.room, [left, sign, right, " "]))
+    s.say_of(to, s.room.joined([left, sign, right, " "]))
     s.set(to, s.join([s.cause_of(a), s.cause_of(b)]))
     return
   }
@@ -1390,7 +1377,7 @@ positional fn digit(text: [u8]) -> u32 {
 positional fn result_name(s: &Slice, c: &Code, nth: u32) -> [u8] {
   let own = s.way(&c, s.frame().function)
   let leaf = own.leaves[nth] else { return "" }
-  return if leaf.label == "" then "" else Lines.joined(&s.room, [leaf.label, " = "])
+  return if leaf.label == "" then "" else s.room.joined([leaf.label, " = "])
 }
 
 positional fn select(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
@@ -1399,7 +1386,7 @@ positional fn select(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let condition = read_at(&c, step, 0)
   let from = read_at(&c, step, 1)
   if (name[0..5] else "") == "'for'" {
-    let text = Lines.joined(&s.room, [word(name, 2), " = ", s.shown_value(&c, to)])
+    let text = s.room.joined([word(name, 2), " = ", s.shown_value(&c, to)])
     let now = s.loops.get(s.loops.count - 1) else nowhere
     if let turns = &s.turns.used()[now] { turns.counter = text }
     s.set(to, s.cause_of(from))
@@ -1433,18 +1420,18 @@ positional fn select(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     }
     s.hand(s.guard)
     let called = if is_return then s.result_name(&c, digit(nth))
-        else if is_script then Lines.joined(&s.room, [place, " = "])
+        else if is_script then s.room.joined([place, " = "])
         else ""
-    let text = Lines.joined(&s.room, [if called == "" then "= " else called, Lines.value(&s.room, wide, number)])
+    let text = s.room.joined([if called == "" then "= " else called, Lines.value(&s.room, wide, number)])
     let made = if is_return then s.note(&c, step, text, s.given.used()) else s.assigned(&c, step, text, s.given.used())
     for k in 0..s.words.count { s.set(s.words.get(k) else 0, made) }
     Edited.empty(&s.words, true)
     return
   }
-  let member = if is_script then Lines.joined(&s.room, [place, " = "])
+  let member = if is_script then s.room.joined([place, " = "])
       else if is_return and nth != "" then s.result_name(&c, digit(nth))
       else ""
-  let text = Lines.joined(&s.room, [if member == "" then "= " else member, s.shown_value(&c, to)])
+  let text = s.room.joined([if member == "" then "= " else member, s.shown_value(&c, to)])
   let why = stack([s.cause_of(from), s.guard])
   s.set(to, if is_return then s.note(&c, step, text, why) else s.assigned(&c, step, text, why))
 }
@@ -1500,16 +1487,13 @@ positional fn start_script(s: &Slice, c: &Code, script: u32, held: Located.Held,
   let unit = &s.units[area.part] else { return }
   let is_until = (unit.text[wait..u64(wait) + 5] else "") == "until"
   let due: u64 = wrap(u64(Located.read(c.run.memory, at, 8)))
-  made.text = Lines.joined(
-    &r,
-    [
-      told(&r, s.units, &made.site),
-      if prior > 0 then "  since tick " else "  already waiting at the save at tick ",
-      Lines.number(&r, if prior > 0 then prior else s.start),
-      if is_until then ", checked at tick " else ", due at tick ",
-      Lines.number(&r, if is_until then s.tick else due)
-    ],
-  )
+  made.text = r.joined([
+    told(&r, s.units, &made.site),
+    if prior > 0 then "  since tick " else "  already waiting at the save at tick ",
+    r.decimal(if prior > 0 then prior else s.start),
+    if is_until then ", checked at tick " else ", due at tick ",
+    r.decimal(if is_until then s.tick else due)
+  ])
   if prior > 0 {
     made.tick = prior
     made.at = at
@@ -1550,28 +1534,25 @@ positional fn returned(s: &Slice, c: &Code) {
           number = number | (u256(c.lane_at(wrap(to + w), 0)) << (64 * w))
           why[w + 1] = s.links.get(wrap(outputs.at + k + w)) else 0
         }
-        let text = Lines.joined(
-          &r,
-          [
-            callee.name,
-            " returned ",
-            leaf.label,
-            if leaf.label == "" then "" else " = ",
-            Lines.value(&r, leaf.wide, number)
-          ],
-        )
+        let text = r.joined([
+          callee.name,
+          " returned ",
+          leaf.label,
+          if leaf.label == "" then "" else " = ",
+          Lines.value(&r, leaf.wide, number)
+        ])
         let made = s.note(&c, step, text, why)
         for w in 0..wide_words { s.set(wrap(to + w), made) }
         continue
       }
       let what = if leaf.is_presence then (if c.lane_at(to, 0) == 0 then "none" else "a value")
           else if leaf.label == "" then s.shown_value(&c, to)
-          else Lines.joined(&r, [leaf.label, " = ", s.shown_value(&c, to)])
-      s.set(to, s.note(&c, step, Lines.joined(&r, [callee.name, " returned ", what]), [facts, from]))
+          else r.joined([leaf.label, " = ", s.shown_value(&c, to)])
+      s.set(to, s.note(&c, step, r.joined([callee.name, " returned ", what]), [facts, from]))
       continue
     }
     let action: [u8] = if k < own then " returned " else " passed back "
-    s.set(to, s.note(&c, step, Lines.joined(&r, [callee.name, action, s.shown_value(&c, to)]), [facts, from]))
+    s.set(to, s.note(&c, step, r.joined([callee.name, action, s.shown_value(&c, to)]), [facts, from]))
   }
 }
 

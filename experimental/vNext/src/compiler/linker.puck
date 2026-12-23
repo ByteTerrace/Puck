@@ -296,8 +296,6 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
   )
 }
 
-positional fn starts(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
-
 /// Whether [e] is the function of the system that ends a program.
 export positional fn is_exit(m: &Pir.Module, e: Pir.External) -> bool {
   let name = Pir.text(of = &m, symbol = e.symbol)
@@ -322,10 +320,10 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
   b.emitting.reset(0)
   Backend.clear(&made)
   let s = stack(Conventions.Signature)
-  if starts(text, "out ") {
+  if Texts.starts_with(text = text, front = "out ") {
     read_signature(&l.room, text[4..] else "", &s)
     Thunks.make_outbound(s = &s, made = &made, from = &from)
-  } else if starts(text, "in ") {
+  } else if Texts.starts_with(text = text, front = "in ") {
     let called = l.named(&m, text[3..] else "")
     let of = l.names[called] else Selection.Entry()
     let f = m.functions.used()[of.row] else { return none }
@@ -392,13 +390,13 @@ positional fn is_right(l: &Linker, name: [u8], told: &Texts.Writer) -> bool {
     told.write("room The machine code of `")
     told.write(name)
     told.write("` was not made: ")
-    told.write_u64(u32(chosen))
+    told.write_number(u32(chosen))
     told.write(" ")
-    told.write_u64(u32(code.fault))
+    told.write_number(u32(code.fault))
     told.write(" ")
-    told.write_u64(u32(l.bench.made.choice.fault))
+    told.write_number(u32(l.bench.made.choice.fault))
     told.write(" ")
-    told.write_u64(code.step)
+    told.write_number(code.step)
   }
   return false
 }
@@ -461,7 +459,9 @@ positional fn gather(l: &Linker, m: &Pir.Module, p: &Plan, from: u32, told: &Tex
     let fixups = one.fixups
     for x in fixups { if x.sort == .function { l.room.push(&p.waiting, x.symbol) } }
     for x in fixups {
-      if x.sort == .import and starts(Pir.text(of = &m, symbol = x.symbol), "c fn(") { l.slot(&m, &p, x.symbol) }
+      if x.sort == .import and Texts.starts_with(text = Pir.text(of = &m, symbol = x.symbol), front = "c fn(") {
+        l.slot(&m, &p, x.symbol)
+      }
     }
   }
   return next
@@ -659,7 +659,7 @@ positional fn under(
     var above: u64 = 0
     if x.sort == .import {
       let name = Pir.text(of = &m, symbol = x.symbol)
-      if starts(name, "split ") {
+      if Texts.starts_with(text = name, front = "split ") {
         callee = entry(&p.at, l.named(&m, name[6..] else ""))
         above = split_stack
       } else {
@@ -774,7 +774,9 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
         wrap(moved.at += offset)
         wrap(moved.next += offset)
         if x.sort == .function { l.room.push(&inside, moved) } else { l.room.push(&to.fixups, moved) }
-        if x.sort == .import and starts(Pir.text(of = &m, symbol = x.symbol), "split ") { to.splits = true }
+        if x.sort == .import and Texts.starts_with(text = Pir.text(of = &m, symbol = x.symbol), front = "split ") {
+          to.splits = true
+        }
       }
     } else {
       let there = p.offsets[stands] else 0

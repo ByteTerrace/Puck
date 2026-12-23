@@ -52,7 +52,7 @@ export struct Clang {
 }
 
 positional fn ask(m: &Shell.Shell, all: &Lists.List(Question), asked: Asked, of: [u8], path: [u8], code: [[u8]]) {
-  m.room.push(&all, Question(asked = asked, of = of, path = path, code = Phrases.joined(&m, code)))
+  m.room.push(&all, Question(asked = asked, of = of, path = path, code = m.room.joined(code)))
 }
 
 /// Fills [s] with what is [wanted]. The text [before] holds the `#include` lines. Returns `false` once it said what is
@@ -77,7 +77,7 @@ export positional fn read(
     ask(&m, &all, .size, one.text, "", ["constexpr puck::Row<1> puck_@ = {{(long long)sizeof(", one.text, ")}};"])
   }
   for one in wanted.members.used() {
-    let place = Phrases.joined(&m, ["(long long)__builtin_offsetof(", one.of, ", ", one.path, ")"])
+    let place = m.room.joined(["(long long)__builtin_offsetof(", one.of, ", ", one.path, ")"])
     ask(
       &m,
       &all,
@@ -103,7 +103,7 @@ export positional fn read(
 }
 
 positional fn file(m: &Shell.Shell, clang: &Clang, name: [u8]) -> [u8] {
-  return Phrases.joined(&m, [clang.folder, "/", name])
+  return m.room.joined([clang.folder, "/", name])
 }
 
 // What clang makes of the questions, an empty text if it refuses them, or `none` once it is said that it does not run.
@@ -115,10 +115,10 @@ positional fn run(m: &Shell.Shell, clang: &Clang, before: [u8], all: [Question])
     let one = all[i]
     if not one.is_out {
       // `extern` with a value draws a warning, which is off, and gives the constant a name that the IR keeps.
-      let at = Phrases.find(one.code, "@", 0) else 0
+      let at = Texts.find(text = one.code, part = "@") else 0
       let head = one.code[0..at] else ""
       let tail = one.code[at + 1..] else ""
-      Phrases.add(&m, &code, ["extern \"C\" { extern ", head, Phrases.decimal(&m, i), tail, " }"])
+      Phrases.add(&m, &code, ["extern \"C\" { extern ", head, m.room.decimal(i), tail, " }"])
     }
     m.room.push(&code, '\n')
   }
@@ -138,12 +138,16 @@ positional fn run(m: &Shell.Shell, clang: &Clang, before: [u8], all: [Question])
   }
   for one in clang.options.used() { Phrases.add(&m, &words, [one.text, "\0"]) }
   Phrases.add(&m, &words, ["-o\0", made, "\0", source, "\0"])
-  let log = Os.open_new(path = address(m.joined(errors, "\0")))
+  let log = Os.open_new(path = address(m.room.joined([errors, "\0"])))
   if log == 0 {
     Models.told(&m, ["cannot write `", errors, "`"])
     return none
   }
-  let end = Os.run_program_into(path = address(m.joined(clang.path, "\0")), arguments = words.used(), to = log) else {
+  let end = Os.run_program_into(
+    path = address(m.room.joined([clang.path, "\0"])),
+    arguments = words.used(),
+    to = log,
+  ) else {
     Os.close(file = log)
     Models.told(&m, ["`", clang.path, "` does not start"])
     return none
@@ -155,14 +159,12 @@ positional fn run(m: &Shell.Shell, clang: &Clang, before: [u8], all: [Question])
 // Leaves out the questions that clang has refused.
 positional fn refuse(m: &Shell.Shell, clang: &Clang, all: &Lists.List(Question), before: [u8]) -> bool {
   let first: u64 = u64(count(for c in before where c == '\n')) + length(asks) + 1
-  let lines = stack([[u8]; 1])
-  lines[0] = m.read(file(&m, &clang, "ask.txt")) else ""
-  let errors = lines[0]
+  let errors = m.read(file(&m, &clang, "ask.txt")) else ""
+  let lines = stack(Texts.Cursor(rest = errors))
   var refused: u32 = 0
-  while lines[0] != "" bound greatest(u32) {
-    let line = Phrases.line(lines[0], lines)
-    let r = stack(Texts.Cursor)
-    r.rest = line
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let r = stack(Texts.Cursor(rest = line))
     if not r.consume_prefix("ask.cpp:") { continue }
     let number = Phrases.next_number(&r) else { continue }
     if not r.consume_prefix(":") or Phrases.next_number(&r) == none or not r.consume_prefix(": error: ") { continue }
@@ -178,18 +180,16 @@ positional fn refuse(m: &Shell.Shell, clang: &Clang, all: &Lists.List(Question),
 const front: [u8] = "@puck_"
 
 positional fn answer(m: &Shell.Shell, all: &Lists.List(Question), said: [u8], s: &Models.Model) {
-  let lines = stack([[u8]; 1])
-  lines[0] = said
-  while lines[0] != "" bound greatest(u32) {
-    let line = Phrases.line(lines[0], lines)
-    let r = stack(Texts.Cursor)
-    r.rest = line
+  let lines = stack(Texts.Cursor(rest = said))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let r = stack(Texts.Cursor(rest = line))
     if not r.consume_prefix(front) { continue }
     let question = all.get(Phrases.next_number(&r) else greatest(u32)) else { continue }
     let sign = " constant "
-    let at = Phrases.find(line, sign, 0) else { continue }
+    let at = Texts.find(text = line, part = sign) else { continue }
     let row = stack(Lists.List(i128))
-    numbers(&m, line[at + length(sign)..] else "", &row)
+    numbers(&m, line[at + length(sign)..], &row)
     take(&m, question, row.used(), &s)
   }
 }
@@ -198,11 +198,10 @@ positional fn answer(m: &Shell.Shell, all: &Lists.List(Question), said: [u8], s:
 // length `zeroinitializer`.
 positional fn numbers(m: &Shell.Shell, text: [u8], to: &Lists.List(i128)) {
   let sign = "i64 "
-  var at: u64 = 0
+  var rest = text
   while true bound greatest(u32) {
-    at = Phrases.find(text, sign, at) else { break }
-    at = sat(at + length(sign))
-    let rest = text[at..] else ""
+    let at = Texts.find(text = rest, part = sign) else { break }
+    rest = rest[at + length(sign)..]
     let end = first_position(for c in rest where c != '-' and not Texts.is_digit(c = c)) else 0
     let number = Models.number(rest[0..end] else "") else { continue }
     m.room.push(&to, number)
@@ -210,7 +209,7 @@ positional fn numbers(m: &Shell.Shell, text: [u8], to: &Lists.List(i128)) {
   if to.count != 0 { return }
   var many: u64 = 2
   let middle = " x i64] zeroinitializer"
-  if let end = Phrases.find(text, middle, 0) {
+  if let end = Texts.find(text = text, part = middle) {
     let open = first_position(for c in text where c == '[') else 0
     many = Texts.parse_u64(text = text[open + 1..end] else "") else 2
   }
@@ -236,7 +235,7 @@ positional fn take(m: &Shell.Shell, one: Question, row: [i128], s: &Models.Model
     function {
       let all = stack(Lists.List(Models.Parameter))
       for i in 2..max(length(row), 2) {
-        m.room.push(&all, Models.Parameter(name = Phrases.decimal(&m, i - 2), type = decoded(row[i] else 0)))
+        m.room.push(&all, Models.Parameter(name = m.room.decimal(i - 2), type = decoded(row[i] else 0)))
       }
       m.room.push(
         &s.functions,

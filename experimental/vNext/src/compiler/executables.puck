@@ -163,13 +163,8 @@ export struct Slots {
 // Whether [name] has a character, and none but the printable ones of ASCII without the space.
 fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { c > ' ' and c <= '~' }) }
 
-positional fn small(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
-
 // Whether two names are the same, with [folded] also if they differ in capitals.
-fn same_name(a: [u8], b: [u8], folded: bool) -> bool {
-  if not folded or length(a) != length(b) { return a == b }
-  return all(for i in 0..length(a) { small(a[i]) == small(b[i]) })
-}
+fn same_name(a: [u8], b: [u8], folded: bool) -> bool { return a == b or (folded and Texts.is_same_word(a = a, b = b)) }
 
 example {
   same_name(a = "KERNEL32.dll", b = "kernel32.DLL", folded = true)
@@ -293,7 +288,7 @@ positional fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
   told.write("EXE01 The compiler made a wrong program: the ")
   told.write(what)
   told.write(" at byte ")
-  told.write_u64(at)
+  told.write_number(at)
   told.write(" of the code leads outside")
   return false
 }

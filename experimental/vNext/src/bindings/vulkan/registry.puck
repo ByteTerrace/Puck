@@ -57,8 +57,7 @@ export positional fn fail(r: &Registry, first: [u8], name: [u8], second: [u8]) {
 
 // Whether a list of APIs with commas has Vulkan, and not only its safety critical sister.
 positional fn has_vulkan(list: [u8]) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = list
+  let r = stack(Texts.Cursor(rest = list))
   while true bound 64 {
     let one = r.read_until(',') else { return r.rest == "vulkan" }
     if one == "vulkan" { return true }
@@ -180,7 +179,7 @@ positional fn add(m: &Shell.Shell, r: &Registry, group: [u8], node: u32, extensi
 }
 
 positional fn number_of(text: [u8]) -> i128? {
-  if Phrases.begins(text, "0x") {
+  if Texts.starts_with(text = text, front = "0x") {
     var digits = text[2..] else ""
     while length(digits) > 0 bound 8 {
       let last = digits[length(digits) - 1]
@@ -245,9 +244,8 @@ positional fn made(m: &Shell.Shell, r: &Registry, name: [u8], to: &Made) -> bool
   if node == 0 { return false }
   let text = Markup.value(&m, &r.tree, node)
   let front = "VK_MAKE_API_VERSION"
-  let at = Phrases.find(text, front, 0) else { return false }
-  let rest = stack(Texts.Cursor)
-  rest.rest = text[at + length(front)..] else ""
+  let at = Texts.find(text = text, part = front) else { return false }
+  let rest = stack(Texts.Cursor(rest = text[at + length(front)..]))
   if (rest.rest[0] else ' ') != '(' or next_part(&rest) != "0" { return false }
   to.major = next_part(&rest)
   to.minor = next_part(&rest)
@@ -262,12 +260,12 @@ positional fn read_version(m: &Shell.Shell, r: &Registry) {
     r.fail("the registry does not say its version", "", "")
     return
   }
-  var rest = Phrases.trimmed(Markup.value(&m, &r.tree, node))
+  var rest = Texts.trimmed(Markup.value(&m, &r.tree, node))
   while true bound 256 {
     let blank = first_position(for c in rest where c <= ' ') else { break }
     rest = rest[blank + 1..]
   }
-  r.version = Phrases.joined(&m, [own.major, ".", own.minor, ".", rest])
+  r.version = m.room.joined([own.major, ".", own.minor, ".", rest])
 }
 
 /// The constant [name] and its bits.
@@ -286,7 +284,7 @@ export positional fn constant(m: &Shell.Shell, r: &Registry, name: [u8]) -> Numb
       return Number()
     }
     text = one.text
-    if not Phrases.begins(text, "VK_") { break }
+    if not Texts.starts_with(text = text, front = "VK_") { break }
   }
   if text == "(~0U)" { return Number(number = greatest(u32)) }
   if text == "(~0ULL)" { return Number(bits = 64, number = greatest(u64)) }
@@ -412,18 +410,18 @@ positional fn declared(m: &Shell.Shell, r: &Registry, node: u32) -> Declared {
   var at = sat(node + 1)
   while at < r.tree.end(node) bound greatest(u32) {
     let text = if r.tree.name(at) == "comment" then "" else Markup.value(&m, &r.tree, at)
-    if at < type and Phrases.find(text, "const", 0) != none { made.is_constant = true }
+    if at < type and Texts.find(text = text, part = "const") != none { made.is_constant = true }
     if at > type and at < name {
       made.pointers = sat(made.pointers + u32(count(for c in text where c == '*')))
     }
     if at > name { m.room.push_all(&after, text) }
     at = r.tree.end(at)
   }
-  let tail = Phrases.trimmed(after.used())
+  let tail = Texts.trimmed(after.used())
   if tail == "" { return made }
   let many = tail[1..sat(length(tail) - 1)] else ""
   let is_plain = (tail[0] else ' ') == '['
-      and Shell.ends_with(tail, "]")
+      and Texts.ends_with(text = tail, end = "]")
       and all(for c in many { c != '[' and c != ']' })
   let number = if Texts.is_digit(c = many[0] else 'x') then (number_of(many) else 0) else constant(&m, &r, many).number
   if not is_plain or number < 1 or number > 1048576 {

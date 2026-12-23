@@ -21,7 +21,8 @@ const pointer: Pir.Type = Pir.single(kind = .ptr)
 const word: Pir.Type = Pir.single(kind = .u32)
 
 /// Splits the loops of [m] that are worth it. [m] leaves nothing open, and its functions are not put into each other
-/// yet. The time is always that of the code for all processors, so that both images of a module have the same functions.
+/// yet. The time is always that of the code for all processors, so that both images of a module have the same
+/// functions.
 export positional fn split(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, by: &Pages.System) {
   if not any(for one in m.steps.used() { one.op == .loop }) { return }
   let r = stack(Edited.Room)
@@ -53,7 +54,7 @@ positional fn time_of(r: &Edited.Room, by: &Pages.System, m: &Pir.Module, one: S
 positional fn put_value(r: &Edited.Room, m: &Pir.Module, f: &Pir.Function, type: Pir.Type, step: u32) {
   let at = wrap(m.names.count - f.names.at)
   r.push(&m.names, 'v')
-  r.put_number(&m.names, wrap(m.values.count - f.values.at))
+  r.push_number(&m.names, wrap(m.values.count - f.values.at))
   let name = Pir.Span(at = at, count = wrap(m.names.count - f.names.at - at))
   r.push(&m.values, Pir.Value(type = type, name = name, step = step))
 }

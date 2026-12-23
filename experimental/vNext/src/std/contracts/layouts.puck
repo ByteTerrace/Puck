@@ -1,7 +1,7 @@
 /// Opens layout descriptors (`spec/layout.md` §4), writes default images, and finds what is wrong with external or
 /// restored bytes (§8). For the compiler and the node.
 module Layouts
-import Reader
+import Readers
 import Views
 import Integers
 import Measures
@@ -128,7 +128,7 @@ fn heads(slots: u32 in 0..=Measures.most_slots, makes: bool) -> u32 {
 
 /// Parses layout descriptor [text] into [v] using [types] (at least `length(text) / 4` elements).
 export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(text)
   let magic = r.long()
   let rule = r.word()
@@ -173,7 +173,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
 export fn offset_of(v: &Layout, member: u32) -> u32? {
   let whole = v.types[v.root] else { return none }
   if member >= whole.count { return none }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(v.text[whole.of..] else "")
   for _ in 0..member { let _ = field(r = &r) }
   return field(r = &r).offset
@@ -183,7 +183,7 @@ export fn offset_of(v: &Layout, member: u32) -> u32? {
 /// member.
 export fn type_of(v: &Layout, key: [u8]) -> u32? {
   let whole = v.types[v.root] else { return none }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(v.text[whole.of..] else "")
   for _ in 0..whole.count {
     let one = field(r = &r)
@@ -197,7 +197,7 @@ struct Field { key: [u8] type: u32 offset: u32 }
 // Non-zero default-image run; arrays repeat one element run count times at stride bytes.
 struct Run { offset: u32 count: u32 stride: u32 text: [u8] }
 
-fn default_run(r: &Reader.Cursor) -> Run {
+fn default_run(r: &Readers.Reader) -> Run {
   let offset = r.word()
   let bytes = r.word()
   let often = bytes & again != 0
@@ -206,7 +206,7 @@ fn default_run(r: &Reader.Cursor) -> Run {
   return Run(offset = offset, count = count, stride = stride, text = r.take(bytes & ~again))
 }
 
-fn field(r: &Reader.Cursor) -> Field {
+fn field(r: &Readers.Reader) -> Field {
   let key = r.string()
   r.skip_string()
   let one = Field(key = key, type = r.word(), offset = r.word())
@@ -214,7 +214,7 @@ fn field(r: &Reader.Cursor) -> Field {
   return one
 }
 
-fn pass_names(r: &Reader.Cursor) {
+fn pass_names(r: &Readers.Reader) {
   for i in 0..r.half() { r.skip_string() }
 }
 
@@ -222,7 +222,7 @@ fn pass_names(r: &Reader.Cursor) {
 const nothing: u32 = greatest(u32)
 
 // Reads an enum variant's payload type index and skips its default bytes and discarded-payload aliases.
-fn held(r: &Reader.Cursor) -> u32 {
+fn held(r: &Readers.Reader) -> u32 {
   let type = r.word()
   if type != nothing {
     r.skip(size(u32))
@@ -233,7 +233,7 @@ fn held(r: &Reader.Cursor) -> u32 {
 }
 
 // Parses type entry i and computes its size and alignment (`spec/layout.md` §2). Results are invalid if r.cut is set.
-fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
+fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   let types = v.types
   let one = &types[i] else { return .order }
   let tag = r.word()
@@ -402,7 +402,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
 const most_terms: u32 = 4
 
 // Reads past the facts of a struct of [bytes], and returns whether each names numbers within it.
-fn pass_facts(r: &Reader.Cursor, bytes: u32) -> bool {
+fn pass_facts(r: &Readers.Reader, bytes: u32) -> bool {
   let count = r.half()
   for i in 0..count {
     r.skip(size(i128))
@@ -419,7 +419,7 @@ fn pass_facts(r: &Reader.Cursor, bytes: u32) -> bool {
 // One number in a fact: where it begins in the struct, and how often it counts.
 struct Term { at: u32 bytes: u32 signed: bool times: i64 }
 
-fn term(r: &Reader.Cursor) -> Term {
+fn term(r: &Readers.Reader) -> Term {
   let at = r.word()
   let bytes = r.byte()
   let signed = r.byte() != 0
@@ -443,7 +443,7 @@ fn number_at(block: [u8], one: Term) -> i128 {
 /// Returns `true` if all [facts] that a struct says hold in [block], a value of it. Each adds up numbers of the struct,
 /// each times a factor, and a constant, to at most 0 (`spec/layout.md` §4).
 export fn kept(facts: [u8], block: [u8]) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(facts)
   for i in 0..r.half() {
     let low = r.long()
@@ -460,7 +460,7 @@ export fn kept(facts: [u8], block: [u8]) -> bool {
 
 /// Gives each number that [facts] name in [block] the one that it has in [start].
 export fn renew(facts: [u8], block: &[u8], start: [u8]) {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(facts)
   for i in 0..r.half() {
     r.skip(size(i128))
@@ -475,7 +475,7 @@ export fn renew(facts: [u8], block: &[u8], start: [u8]) {
 }
 
 // Stack frame for iterative traversal of nested arrays, structs, and payload enums.
-export struct Level { fields: Reader.Cursor key: [u8] type: u32 at: u32 left: u32 inner: u32 }
+export struct Level { fields: Readers.Reader key: [u8] type: u32 at: u32 left: u32 inner: u32 }
 /// Walk over the leaves of a block. A payload enum yields its discriminant first and then its payload, a pool what
 /// stands before its slots and then those that are taken.
 export struct Walk {
@@ -555,7 +555,7 @@ fn enter(w: &Walk, type: u32, at: u32) {
 fn holding(w: &Walk, lists: u32, at: u32) -> u32 {
   let name = w.block[at] else { return nothing }
   let names = w.text[lists..] else { return nothing }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(names)
   for k in 0..min(r.entries(), u32(name) + 1) bound greatest(u8) + 1 {
     r.skip_string()
@@ -647,7 +647,7 @@ export fn forget(types: [Type], text: [u8], block: &[u8]) {
 /// Applies the layout's non-zero default runs over a zeroed [block]. Returns `false` if the result does not hold a
 /// valid value for [v].
 export fn defaults(v: &Layout, block: &[u8]) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(v.image)
   for i in 0..v.runs {
     let run = default_run(r = &r)
@@ -768,7 +768,7 @@ fn is_name(text: [u8], one: Type, value: [u8]) -> bool {
   Views.copy(to = bytes, from = value[0..min(length(value), word)])
   let number = load(u64, bytes)
   if one.names == 0 { return one.count == 0 or number < one.count }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   let lists = text[one.names..] else { return false }
   r.open(lists)
   // Variant numbers in the descriptor are sign-extended to 8 bytes; mask to the field width.

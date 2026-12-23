@@ -2,10 +2,10 @@
 module TellEarlier
 import Checking
 import Lineages
+import Lists
 import Telling
 import Heirs
 import TellNames
-import Texts
 
 /// Tells `N007` where the state before stands for a value.
 export positional fn alone(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -128,13 +128,12 @@ export positional fn uncovered(c: &Checking.Checking, node: u32, names: [[u8]], 
   let end = Telling.span(&c.tree, node).end
   var room: u64 = 1
   for one in names { sat(room += sat(length(one) + 4)) }
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(room)
+  let w = stack(Lists.List(u8))
   for k in 0..length(names) {
-    if k > 0 { w.write(", ") }
-    w.write("`")
-    w.write(names[k])
-    w.write("`")
+    if k > 0 { c.kept.push_all(&w, ", ") }
+    c.kept.push(&w, '`')
+    c.kept.push_all(&w, names[k])
+    c.kept.push(&w, '`')
   }
   let b = &c.told.book
   b.tell(
@@ -144,7 +143,7 @@ export positional fn uncovered(c: &Checking.Checking, node: u32, names: [[u8]], 
     if length(names) == 1
         then "`migrate` does not cover {a}\nnote: No automatic migration derives this field from the running state.\nhelp: Assign it in this `migrate` block."
         else "`migrate` does not cover {a}\nnote: No automatic migration derives these fields from the running state.\nhelp: Assign each field in this `migrate` block.",
-    w.written() else "",
+    w.used(),
     lines,
   )
   b.more(sat(end - 1), sat(end - 1), "\nplaceholder: {b}")

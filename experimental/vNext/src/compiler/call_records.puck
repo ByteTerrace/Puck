@@ -53,11 +53,6 @@ export positional fn open(p: &Pools, by: &Pages.System) -> bool {
 /// Gives back what [open] took.
 export fn close(p: &Pools) { p.room.arena.close() }
 
-positional fn index_of(text: [u8], word: [u8]) -> u64? {
-  for k in 0..length(text) { if (text[k..k + length(word)] else "") == word { return k } }
-  return none
-}
-
 positional fn last_of(text: [u8], word: [u8]) -> u64? {
   let all = wrap(u32(length(text)))
   for back in 1..=all {
@@ -66,8 +61,6 @@ positional fn last_of(text: [u8], word: [u8]) -> u64? {
   }
   return none
 }
-
-positional fn begins(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
 
 // The number that [text] begins with.
 positional fn number(text: [u8]) -> u64 {
@@ -82,12 +75,12 @@ positional fn number(text: [u8]) -> u64 {
 /// The part of [text] before the first [by], which goes on behind that in [text].
 export positional fn cut(text: &[[u8]; 1], by: [u8]) -> [u8] {
   let all = text[0]
-  let at = index_of(all, by) else {
+  let at = Texts.find(text = all, part = by) else {
     text[0] = ""
     return all
   }
-  text[0] = all[at + length(by)..] else ""
-  return all[0..at] else all
+  text[0] = all[at + length(by)..]
+  return all[0..at]
 }
 
 /// The pool of the function [name], or `none`.
@@ -104,7 +97,7 @@ positional fn add_place(p: &Pools, pool: &Pool, what: What, line: [u8]) {
   let rest = stack([[u8]; 1])
   rest[0] = line
   let offset = cut(&rest, ": ")
-  let is_before = begins(offset, "-")
+  let is_before = Texts.starts_with(text = offset, front = "-")
   var digits = offset
   if is_before { digits = offset[1..] else "" }
   let far = i64(min(number(digits), 1 << 40))
@@ -160,20 +153,25 @@ export positional fn add(p: &Pools, text: [u8]) {
   var now = nowhere
   while rest[0] != "" bound 1 << 24 {
     let line = cut(&rest, "\n")
-    if line == "" or begins(line, "#") or begins(line, "machine ") or begins(line, "world ") { continue }
-    if begins(line, "by ") {
+    if line == ""
+        or Texts.starts_with(text = line, front = "#")
+        or Texts.starts_with(text = line, front = "machine ")
+        or Texts.starts_with(text = line, front = "world ") {
+      continue
+    }
+    if Texts.starts_with(text = line, front = "by ") {
       now = nowhere
       let at = last_of(line, ", ") else { continue }
       ticks = number(line[at + 2..] else "")
       continue
     }
-    if begins(line, "  ") {
+    if Texts.starts_with(text = line, front = "  ") {
       let pool = &p.pools.used()[now] else { continue }
-      if begins(line, "  ask ") {
+      if Texts.starts_with(text = line, front = "  ask ") {
         add_place(&p, &pool, .ask, line[6..] else "")
-      } else if begins(line, "  loop ") {
+      } else if Texts.starts_with(text = line, front = "  loop ") {
         add_place(&p, &pool, .loop, line[7..] else "")
-      } else if begins(line, "  divide ") {
+      } else if Texts.starts_with(text = line, front = "  divide ") {
         add_place(&p, &pool, .divide, line[9..] else "")
       } else {
         add_tuple(&p, &pool, line[2..] else "")
@@ -181,20 +179,20 @@ export positional fn add(p: &Pools, text: [u8]) {
       continue
     }
     // Module.function 1.20 a tick, 720 calls (count) written count
-    let open = index_of(line, " (") else { continue }
-    let name_end = index_of(line, " ") else 0
+    let open = Texts.find(text = line, part = " (") else { continue }
+    let name_end = Texts.find(text = line, part = " ") else 0
     let name = line[0..name_end] else ""
-    let head = line[0..open] else ""
+    let head = line[0..open]
     let calls = number(head[sat((last_of(head, ", ") else 0) + 2)..] else "")
-    let tail = line[open + 2..] else ""
-    let close = index_of(tail, ")") else { continue }
+    let tail = line[open + 2..]
+    let close = Texts.find(text = tail, part = ")") else { continue }
     now = find(&p, name) else nowhere
     if now == nowhere {
-      let behind = tail[close + 1..] else ""
+      let behind = tail[close + 1..]
       let one = stack(Pool)
       one.name = name
-      one.names = tail[0..close] else ""
-      if begins(behind, " written ") { one.written = behind[9..] else "" }
+      one.names = tail[0..close]
+      if Texts.starts_with(text = behind, front = " written ") { one.written = behind[9..] else "" }
       now = p.pools.count
       p.room.push(&p.pools, one)
     }
@@ -209,7 +207,7 @@ positional fn add_tuple(p: &Pools, pool: &Pool, line: [u8]) {
   let sign: [u8] = " × "
   let at = last_of(line, " ~ ") else (last_of(line, sign) else length(line))
   let times = line[at..] else ""
-  let count = number(times[if begins(times, sign) then length(sign) else 3..] else "")
+  let count = number(times[if Texts.starts_with(text = times, front = sign) then length(sign) else 3..] else "")
   let values = line[0..at] else ""
   for k in 0..pool.tuples.count {
     let had = &pool.tuples.used()[k] else { break }

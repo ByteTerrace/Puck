@@ -6,12 +6,10 @@
 raw module Why
 import Blueprints
 import Builds
-import Edited
 import Fingerprints
 import Holdings
 import Identities
 import Installs
-import Lines
 import Lists
 import Located
 import Merged
@@ -21,6 +19,7 @@ import Pens
 import Pir
 import Replays
 import Root
+import Running
 import Saves
 import Sessions
 import Sha256
@@ -60,16 +59,14 @@ struct Program {
 
 // Says that the command cannot go on, and why.
 positional fn refuse(m: &Shell.Shell, parts: [[u8]]) -> bool {
-  let _ = Workspace.refuse(first = Lines.joined(&m.room, parts), second = "", third = "")
+  let _ = Workspace.refuse(first = m.room.joined(parts), second = "", third = "")
   return false
 }
 
 positional fn say(m: &Shell.Shell, parts: [[u8]]) {
-  Shell.say(Lines.joined(&m.room, parts))
+  Shell.say(m.room.joined(parts))
   Shell.say("\n")
 }
-
-positional fn number(m: &Shell.Shell, of: u64) -> [u8] { return Lines.number(&m.room, of) }
 
 // Zeros for something that is too large for the stack.
 positional fn large(m: &Shell.Shell, bytes: u64) -> ptr {
@@ -96,7 +93,7 @@ positional fn compile(m: &Shell.Shell, path: [u8], out: [u8], p: &Program) -> bo
   if not check(&m, &l, &p.plain, path) or Messages.say(&m, &p.plain) { return false }
   p.noted.asked = .explained | .waits | .signatures
   if not check(&m, &l, &p.noted, path) or Messages.say(&m, &p.noted) { return false }
-  if not p.build.open(&m, out, m.joined(out, "/o")) { return refuse(&m, ["the system gives no memory"]) }
+  if not p.build.open(&m, out, m.room.joined([out, "/o"])) { return refuse(&m, ["the system gives no memory"]) }
   return true
 }
 
@@ -155,32 +152,18 @@ positional fn open_history(
 
 // ---- Identities
 
-positional fn digits_of(seed: [u8], to: &[u8; 16]) -> bool {
-  if length(seed) == 0 or length(seed) > 32 { return false }
-  for k in 0..length(seed) {
-    let c = seed[k]
-    let digit: u8 = if c >= '0' and c <= '9' then c - '0'
-        else if c >= 'a' and c <= 'f' then c - 'a' + 10
-        else if c >= 'A' and c <= 'F' then c - 'A' + 10
-        else 255
-    if digit > 15 { return false }
-    to[k / 2] = to[k / 2] | (if k & 1 == 0 then wrap(digit << 4) else digit)
-  }
-  return true
-}
-
 // The identity that a local world of [family] with this [seed] has.
 positional fn identity_of(family: [u8], seed: [u8], to: &Identities.Identity) {
   Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = to.federation)
   if let room = &to.family[0..length(family)] { Views.copy(to = &room, from = family) }
   let nonce = stack([u8; 16])
-  let _ = digits_of(seed, nonce)
+  let _ = Running.read_seed(seed, nonce)
   to.nonce = nonce
 }
 
 // The seed that makes [of], without the zeros at its end.
 positional fn seed_of(m: &Shell.Shell, of: &Identities.Identity) -> [u8] {
-  let text = Builds.hex(&m.room, of.nonce)
+  let text = m.room.hex(of.nonce)
   var end = length(text)
   while end > 1 bound 64 {
     if text[end - 1] != '0' { break }
@@ -193,11 +176,11 @@ positional fn seed_of(m: &Shell.Shell, of: &Identities.Identity) -> [u8] {
 
 // Where `puckc run` plays the worlds of [p].
 positional fn store_of(m: &Shell.Shell, p: &Program, out: [u8]) -> [u8] {
-  var root = m.joined(out, "/run/")
+  var root = m.room.joined([out, "/run/"])
   let names = families(&m, &p.plain)
   for k in 0..length(names) {
-    if k > 0 { root = m.joined(root, "+") }
-    root = m.joined(root, names[k].text)
+    if k > 0 { root = m.room.joined([root, "+"]) }
+    root = m.room.joined([root, names[k].text])
   }
   return root
 }
@@ -259,7 +242,7 @@ positional fn restore(
     return false
   }
   let before = stack(Blueprints.Plan)
-  let text = m.read(m.joined(m.joined(root, "/objects/"), Builds.hex(&m.room, last.plan))) else ""
+  let text = m.read(m.room.joined([root, "/objects/", m.room.hex(last.plan)])) else ""
   if not read_plan(&m, text, &before) {
     h.trouble = "The plan of the save is not in its store."
     return false
@@ -291,8 +274,8 @@ positional fn answer(
   beside.others = others
   let of = stack(Located.Location)
   Located.resolve(&h.map, &place, h.memory, &of)
-  let when = number(&m, tick)
-  let start = number(&m, h.start)
+  let when = m.room.decimal(tick)
+  let start = m.room.decimal(h.start)
   let one = &of.member
   let area = &h.map.areas.used()[of.area] else { return false }
   if one.is_there and one.place != Located.counted and not Located.is_present(&area, &one, h.memory) {
@@ -311,11 +294,11 @@ positional fn answer(
         " = none after tick ",
         when,
         " (member ",
-        number(&m, one.place),
+        m.room.decimal(one.place),
         ":",
-        number(&m, generation),
+        m.room.decimal(generation),
         if ended == 0 then " already gone at the save at tick " else " gone, removed at tick ",
-        number(&m, if ended == 0 then h.start else ended),
+        m.room.decimal(if ended == 0 then h.start else ended),
         ")"
       ],
     )
@@ -337,7 +320,7 @@ positional fn answer(
         when,
         " (script state here ",
         if since > 0 then "since tick " else if h.start != 0 then "already in the save at tick " else "never started",
-        if since > 0 then number(&m, since) else if h.start != 0 then start else "",
+        if since > 0 then m.room.decimal(since) else if h.start != 0 then start else "",
         ")"
       ],
     )
@@ -355,7 +338,7 @@ positional fn answer(
           "  ",
           Slices.told(&m.room, h.units, &site),
           if is_until then "  first check at tick " else "  due at tick ",
-          number(&m, due)
+          m.room.decimal(due)
         ],
       )
       // A test that does not hold leaves the state as it is, so what is told is the test of this very tick.
@@ -377,7 +360,7 @@ positional fn answer(
       if written.tick > 0 then " (last written at tick "
           else if h.start != 0 then " (already in the save at tick "
           else " (never written",
-      if written.tick > 0 then number(&m, written.tick) else if h.start != 0 then start else "",
+      if written.tick > 0 then m.room.decimal(written.tick) else if h.start != 0 then start else "",
       ")"
     ],
   )
@@ -398,7 +381,7 @@ positional fn told(
   return is_done or refuse(&m, [h.trouble])
 }
 
-positional fn is_seed(text: [u8]) -> bool { return digits_of(text, stack([u8; 16])) }
+positional fn is_seed(text: [u8]) -> bool { return Running.read_seed(text, stack([u8; 16])) }
 
 positional fn find(m: &Shell.Shell, h: &Replays.History, field: [u8], to: &Located.Found) -> bool {
   return Located.find(&m.room, &h.map, field, &to) or refuse(&m, [to.wrong])
@@ -442,7 +425,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
     let entry = &Installs.World(large(&m, size(Installs.World)))
     is_saved = Saves.find(&m, root, p.plan.family, "", &entry) and Saves.last(&m, root, &entry, &last)
     if is_saved {
-      let at = number(&m, last.tick)
+      let at = m.room.decimal(last.tick)
       let nonce = seed_of(&m, &last.identity)
       if last.tick > o.tick {
         return refuse(&m, ["The save is at tick ", at, ". Give --seed ", nonce, " or a recording to start earlier."])
@@ -510,12 +493,12 @@ positional fn after(
     id = "",
     tick = sat(failed - 1),
     plan = "",
-    cause = m.joined(h.fault, " "),
+    cause = m.room.joined([h.fault, " "]),
     input = "",
   )
   if not h.back_before(failed) { return refuse(&m, [h.trouble]) }
   explain_stop(&m, &p, &h, stop)
-  let tick = number(&m, failed)
+  let tick = m.room.decimal(failed)
   return refuse(
     &m,
     [
@@ -524,7 +507,7 @@ positional fn after(
       "` has no value after tick ",
       tick,
       ", because that tick did not end. Ask about tick ",
-      number(&m, sat(failed - 1)),
+      m.room.decimal(sat(failed - 1)),
       " or an earlier one."
     ],
   )
@@ -587,20 +570,20 @@ positional fn compare(
       wrap(t += 1)
       continue
     }
-    say(&m, [field, " first difference at tick ", number(&m, t)])
+    say(&m, [field, " first difference at tick ", m.room.decimal(t)])
     say(&m, ["In ", p.path, " with seed ", seed])
     let nobody: &[Slices.Unit] = &h.units[0..0]
     if not answer(&m, &h, field, &a, t, o.deeper, if by_seed then nobody else second.units) { return false }
     if by_seed { say(&m, ["With seed ", o.against]) } else { say(&m, ["In ", other.path, " with seed ", seed]) }
     return answer(&m, &second, field, &b, t, o.deeper, if by_seed then nobody else h.units)
   }
-  say(&m, [field, " has no difference through tick ", number(&m, o.tick), "."])
+  say(&m, [field, " has no difference through tick ", m.room.decimal(o.tick), "."])
   return true
 }
 
 positional fn stopped_at(m: &Shell.Shell, h: &Replays.History, path: [u8]) -> bool {
   if h.trouble != "" { return refuse(&m, [h.trouble]) }
-  return refuse(&m, ["Tick ", number(&m, h.now), " of ", path, " failed: ", h.fault])
+  return refuse(&m, ["Tick ", m.room.decimal(h.now), " of ", path, " failed: ", h.fault])
 }
 
 // ---- A world that stopped
@@ -617,8 +600,7 @@ const input_front: [u8] = "; its input is "
 
 // Reads a line of the log. Returns `false` if it tells of nothing that stopped.
 positional fn read_stop(line: [u8], to: &Stopped) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = line
+  let r = stack(Texts.Cursor(rest = line))
   if not r.consume_prefix("world ") { return false }
   to.world = r.read_until(' ') else { return false }
   to.id = r.read_until(':') else { return false }
@@ -646,8 +628,7 @@ struct Fault { is_known: bool name: [u8] source: [u8] whole: [u8] }
 
 positional fn read_fault(cause: [u8]) -> Fault {
   let made = stack(Fault)
-  let r = stack(Texts.Cursor)
-  r.rest = cause
+  let r = stack(Texts.Cursor(rest = cause))
   made.name = r.read_until(' ') else { return made }
   let is_loop = r.consume_prefix("loop ")
   if not is_loop and not r.consume_prefix("draws ") { return made }
@@ -666,12 +647,11 @@ positional fn what(m: &Shell.Shell, cause: [u8]) -> [u8] {
   let fault = read_fault(cause)
   if fault.is_known {
     if fault.source == "" {
-      return Lines.joined(&m.room, ["a loop in `", fault.name, "` needs more iterations than its `bound` allows"])
+      return m.room.joined(["a loop in `", fault.name, "` needs more iterations than its `bound` allows"])
     }
-    return Lines.joined(
-      &m.room,
-      ["`", fault.name, "` draws from `", fault.source, "` more often in one tick than a random source allows"],
-    )
+    return m.room.joined([
+      "`", fault.name, "` draws from `", fault.source, "` more often in one tick than a random source allows"
+    ])
   }
   for k in 0..length(cause) {
     if (cause[k..k + length(image_front)] else "") == image_front { return cause[0..k] }
@@ -683,15 +663,14 @@ positional fn what(m: &Shell.Shell, cause: [u8]) -> [u8] {
 positional fn line_of(m: &Shell.Shell, p: &Program, cause: [u8]) -> [u8] {
   let fault = read_fault(cause)
   if not fault.is_known { return "" }
-  let r = stack(Texts.Cursor)
-  r.rest = fault.name
+  let r = stack(Texts.Cursor(rest = fault.name))
   let s = &p.noted
   let at = s.find(r.read_until('.') else "") else { return "" }
   let part = s.parts.get(at) else { return "" }
   if part.made == 0 { return "" }
   let checked = &Sessions.checked_at(part.made)[0]
   let own = &checked.checking.module
-  let wanted = m.joined(fault.whole, "\0")
+  let wanted = m.room.joined([fault.whole, "\0"])
   for t in own.tables.used() {
     if t.count != length(wanted) or not is_at(own.data.used(), t.at, wanted) { continue }
     // The fault that takes the address of this text.
@@ -734,9 +713,9 @@ positional fn say_head(m: &Shell.Shell, stop: Stopped) {
       "World `",
       stop.world,
       "` stopped after tick ",
-      number(&m, stop.tick),
+      m.room.decimal(stop.tick),
       ". Tick ",
-      number(&m, sat(stop.tick + 1)),
+      m.room.decimal(sat(stop.tick + 1)),
       " did not end: ",
       what(&m, stop.cause),
       "."
@@ -807,13 +786,7 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, root: [u8], stop: Stoppe
 }
 
 positional fn decode(text: [u8], to: &[u8; 32]) -> bool {
-  if not is_hex(text, 64) { return false }
-  for k in 0..length(text) {
-    let c = text[k]
-    let digit: u8 = if c <= '9' then sat(c - '0') else sat(sat(c - 'a') + 10)
-    to[k / 2] = to[k / 2] | (if k & 1 == 0 then wrap(digit << 4) else digit) else { return false }
-  }
-  return true
+  return is_hex(text, 64) and Texts.read_hex(text = text, to = to)
 }
 
 positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
@@ -835,7 +808,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
         &m,
         [
           "No tick failed in this recording of ",
-          number(&m, count),
+          m.room.decimal(count),
           " ticks. Give a field and a tick to ask about a value."
         ],
       )
@@ -856,15 +829,14 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   }
   if not choose(&m, &p, o.world) { return false }
   let root = store_of(&m, &p, o.out)
-  let log = m.read(m.joined(root, "/log.txt")) else {
+  let log = m.read(m.room.joined([root, "/log.txt"])) else {
     return refuse(&m, ["There is no run in `", root, "`. Give the directory of the run with --out."])
   }
-  let rest = stack(Texts.Cursor)
-  rest.rest = log
+  let rest = stack(Texts.Cursor(rest = log))
   let stop = stack(Stopped)
   var is_there = false
-  while true bound nowhere {
-    let line = rest.read_until('\n') else { break }
+  while rest.rest != "" bound nowhere {
+    let line = rest.read_part('\n')
     let one = stack(Stopped)
     if read_stop(line, &one) and one.world == p.plan.family {
       stop = one
@@ -880,7 +852,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
       ],
     )
   }
-  let own = Builds.hex(&m.room, p.world.digest)[0..8] else ""
+  let own = m.room.hex(p.world.digest)[0..8] else ""
   if stop.plan != own {
     return refuse(
       &m,
@@ -902,31 +874,28 @@ export positional fn heard(m: &Shell.Shell, line: [u8], path: [u8], out: [u8], r
     let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
     return compile(&m, path, out, &p) and choose(&m, &p, stop.world) and explain_run(&m, &p, root, stop)
   }
-  let r = stack(Texts.Cursor)
-  r.rest = line
+  let r = stack(Texts.Cursor(rest = line))
   if not r.consume_prefix("world ") { return false }
   let world = r.read_until(' ') else { return false }
-  let front: [u8] = "its `migrate` failed: "
-  for k in 0..length(r.rest) {
-    if (r.rest[k..k + length(front)] else "") != front { continue }
-    let cause = r.rest[sat(k + length(front))..] else ""
-    say(
-      &m,
-      [
-        "World `",
-        world,
-        "` keeps the code from before this edit, because its `migrate` did not end: ",
-        what(&m, cause),
-        "."
-      ],
-    )
-    let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
-    if not compile(&m, path, out, &p) { return true }
-    let at = line_of(&m, &p, cause)
-    if at != "" { say(&m, ["  ", at]) }
-    return true
-  }
-  return false
+  let front = "its `migrate` failed: "
+  let said = r.rest
+  let failed = Texts.find(text = said, part = front) else { return false }
+  let cause = said[failed + length(front)..]
+  say(
+    &m,
+    [
+      "World `",
+      world,
+      "` keeps the code from before this edit, because its `migrate` did not end: ",
+      what(&m, cause),
+      "."
+    ],
+  )
+  let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
+  if not compile(&m, path, out, &p) { return true }
+  let at = line_of(&m, &p, cause)
+  if at != "" { say(&m, ["  ", at]) }
+  return true
 }
 
 // ---- The command

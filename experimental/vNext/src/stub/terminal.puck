@@ -53,10 +53,8 @@ fn ending_at() -> ptr {
 }
 
 fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
-  let w = stack(Texts.Writer)
-  w.to = to
-  w.used = used
-  w.write(text[0..min(length(text), sat(length(to) - used))])
+  let w = stack(Texts.Writer(to = to, used = min(used, length(to))))
+  w.write(text)
   return w.used
 }
 
@@ -98,20 +96,13 @@ export fn forget() { because(plain = "", line = "") }
 /// `STATUS_CONTROL_C_EXIT` (`0xC000013A`), or `0xFFFFFFFF` after a signal on Linux.
 export fn crashed(code: u32) -> bool { return code >= 0xC0000000 and code != 0xC000013A }
 
-// Returns the text in [w], also where the rest of it did not fit.
-positional fn so_far(w: &Texts.Writer) -> [u8] {
-  let to = w.to
-  return to[0..min(w.used, length(to))]
-}
-
 /// Displays a message box explaining exit [code] (player text, log path, and diagnostic detail), logs it, and clears
 /// the recorded refusal.
 export fn tell_end(code: u32) {
   let at = ending_at()
   if at == null { return }
   let e = &Ending(at)
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4096])
+  let w = stack(Texts.Writer(to = stack([u8; 4096])))
   let line = e.line[0..min(e.line_used, length(e.line))]
   let plain: [u8] = e.plain[0..min(e.plain_used, length(e.plain))]
   if code == 3 {
@@ -122,7 +113,7 @@ export fn tell_end(code: u32) {
     w.write("Puck had to stop.\n")
     w.write(if length(plain) == 0 then ours else plain)
   }
-  e.log_line(text = so_far(&w), ends = true)
+  e.log_line(text = w.shortened(), ends = true)
   if e.log != 0 and code != 3 {
     w.write("\nIf it keeps happening, send us the file log.txt. It is in the game's folder, ")
     w.write(e.root[0..min(e.root_used, 512)])
@@ -140,7 +131,7 @@ export fn tell_end(code: u32) {
     w.write(")\n")
   }
   forget()
-  Os.report(text = so_far(&w))
+  Os.report(text = w.shortened())
 }
 
 /// Joins the local store via [Cas.enter] and opens its log file, writing a startup line containing [who] and the Unix
@@ -149,14 +140,13 @@ export fn enter(create: bool, who: [u8]) -> bool {
   match Cas.enter(create = create) {
     good {
       open_log()
-      let w = stack(Texts.Writer)
-      w.to = stack([u8; 256])
+      let w = stack(Texts.Writer(to = stack([u8; 256])))
       w.write("\n")
       w.write(who)
       w.write(" starts, ")
-      w.write_u64(Os.unix_seconds())
+      w.write_number(Os.unix_seconds())
       w.write(" seconds after 1970 began\n")
-      note(text = so_far(&w))
+      note(text = w.shortened())
       return true
     }
     unsynced {
@@ -223,8 +213,7 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
       return
     }
   }
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 8192])
+  let w = stack(Texts.Writer(to = stack([u8; 8192])))
   let line = text[0..min(length(text), 3500)]
   let root = e.root[0..min(e.root_used, 512)]
   var from: u64 = 0
@@ -240,7 +229,7 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
   }
   w.write(line[min(from, length(line))..])
   if length(text) > 3500 { w.write(" ...\n") }
-  let _ = Os.write(file = e.log, bytes = so_far(&w))
+  let _ = Os.write(file = e.log, bytes = w.shortened())
 }
 
 // What the OS gave this program at its start.
@@ -260,11 +249,6 @@ export fn argument(index: u32, to: &[u8; 1024]) -> [u8]? {
   let text = Os.argument(start = load(ptr, address(started)), index = index, to = &to) else { return none }
   if length(text) >= 1024 { return none }
   return text
-}
-
-/// Decodes 64 lowercase hexadecimal digits from [text] into [to]. Returns `false` if length or digits are invalid.
-export fn read_name(text: [u8], to: &[u8; 32]) -> bool {
-  return length(text) == 64 and Bytes.decode_hex(to = address(to), from = address(text), count = 32)
 }
 
 /// Makes the directory [root] (NUL-terminated) the store of this process ([Cas.set_root]). Logs a refusal and returns
@@ -319,13 +303,12 @@ fn remember(text: [u8], newline: bool) {
 
 export fn say(text: [u8]) { write(text = text, newline = false) }
 
-/// Writes the slice accumulated in [w] atomically via [write].
-export fn say_written(w: &Texts.Writer) { say(text = so_far(&w)) }
+/// Writes the line in [w] atomically via [write]. One that did not fit ends in `...` and a newline.
+export fn say_written(w: &Texts.Writer) { write(text = w.shortened(), newline = w.missed != 0) }
 
 /// Writes [before], lowercase hex bytes of [name], and [after] in a single atomic write.
 export fn say_name(before: [u8], name: [u8], after: [u8]) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 1024])
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
   w.write(before)
   w.write_hex(name)
   w.write(after)
@@ -334,10 +317,9 @@ export fn say_name(before: [u8], name: [u8], after: [u8]) {
 
 /// Writes [before], decimal [number], and [after] in a single atomic write.
 export fn say_number(before: [u8], number: u64, after: [u8]) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 1024])
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
   w.write(before)
-  w.write_u64(number)
+  w.write_number(number)
   w.write(after)
   say_written(w = &w)
 }
@@ -345,8 +327,7 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
 /// Writes [text], optional parenthesized [Cas.failure] details, and [after], setting a disk-error explanation if a
 /// store failure string was present.
 export fn say_failure(text: [u8], after: [u8]) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4096])
+  let w = stack(Texts.Writer(to = stack([u8; 4096])))
   w.write(text)
   let why = Bytes.borrow_c_string(p = Cas.failure())
   if length(why) > 0 {

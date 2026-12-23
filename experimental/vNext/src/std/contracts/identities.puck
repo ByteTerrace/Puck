@@ -1,7 +1,7 @@
 /// World identities, checkpoints and recording headers (spec/input.md). Derive WorldId from the stored identity so the
 /// two cannot disagree.
 module Identities
-import Reader
+import Readers
 import Sha256
 import Views
 
@@ -90,12 +90,12 @@ const entry_bytes: [u64; tick_lists] = [34, 14, 2, 10, 42, 22, 14]
 const length_bytes: [u32; tick_lists] = [0, 0, 2, 4, 0, 4, 4]
 
 /// Skips the lists of a tick record from list [from] up to list [to], each with its u16 count.
-export fn skip_lists(r: &Reader.Cursor, from: u32, to: u32 in 0..=tick_lists) {
+export fn skip_lists(r: &Readers.Reader, from: u32, to: u32 in 0..=tick_lists) {
   for list in from..to {
-    for i in 0..Reader.half(r = &r) {
+    for i in 0..Readers.half(r = &r) {
       r.skip(entry_bytes[list])
       if length_bytes[list] == 2 { r.skip_string() }
-      if length_bytes[list] == 4 { let _ = r.bytes() }
+      if length_bytes[list] == 4 { let _ = r.long_text() }
     }
   }
 }

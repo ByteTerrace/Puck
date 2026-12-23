@@ -16,6 +16,7 @@ import Pir
 import Sessions
 import Shell
 import Symbols
+import Texts
 import Usage
 import Views
 import Workspace
@@ -90,7 +91,7 @@ positional fn text_of(a: &Answers.Answer, n: Symbols.Name) -> [u8] {
 
 // Whether [text] is [asked] or ends with it behind a dot.
 positional fn ends(text: [u8], asked: [u8]) -> bool {
-  if length(asked) > length(text) or not Shell.ends_with(text, asked) { return false }
+  if length(asked) > length(text) or not Texts.ends_with(text = text, end = asked) { return false }
   let before = length(text) - length(asked)
   return before == 0 or text[before - 1] == '.'
 }
@@ -107,22 +108,14 @@ positional fn is_letter(c: u8) -> bool {
   return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
 }
 
-positional fn lower(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + 32 else c }
-
-positional fn is_same(a: [u8], b: [u8]) -> bool {
-  if length(a) != length(b) { return false }
-  for k in 0..length(a) { if lower(a[k]) != lower(b[k]) { return false } }
-  return true
-}
-
 // Whether [text] has the word [word], also with an `s` behind it.
 positional fn has_word(text: [u8], word: [u8]) -> bool {
   for k in 0..length(text) {
-    if not is_same(text[k..sat(k + length(word))] else "", word) { continue }
+    if not Texts.is_same_word(a = text[k..sat(k + length(word))] else "", b = word) { continue }
     if is_letter(if k == 0 then ' ' else text[k - 1]) { continue }
     let end = sat(k + length(word))
     let next = text[end] else ' '
-    if not is_letter(next) or (lower(next) == 's' and not is_letter(text[sat(end + 1)] else ' ')) { return true }
+    if not is_letter(next) or ((next | 32) == 's' and not is_letter(text[sat(end + 1)] else ' ')) { return true }
   }
   return false
 }
@@ -164,7 +157,7 @@ positional fn describe(m: &Shell.Shell, word: [u8], to: &Lists.List(Sentence)) {
   let home = Workspace.home(&m)
   if home == "" or not (Comments.is_word(word) or word == "sum" or word == "all" or word == "any") { return }
   for name in stack(["/spec/lang.md", "/spec/arithmetic.md"]) {
-    let path = m.joined(home, name)
+    let path = m.room.joined([home, name])
     let text = m.read(path) else { continue }
     var at: u64 = 0
     var begins: u64 = 0
@@ -330,7 +323,9 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
 positional fn say_modules(a: &Answers.Answer, asked: [u8]) -> u32 {
   if any(for c in asked { c >= 'A' and c <= 'Z' }) { return 0 }
   for page in a.table.pages.used() {
-    if (page.kind != .Module and page.kind != .Interface) or page.name == asked or not is_same(page.name, asked) {
+    if (page.kind != .Module and page.kind != .Interface)
+        or page.name == asked
+        or not Texts.is_same_word(a = page.name, b = asked) {
       continue
     }
     a.say("`")
@@ -864,7 +859,7 @@ positional fn tell(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Name]) {
   if is_item and kind == .Constant {
     let worth = a.worth(n.page, n.of)
     let text = a.slice(n.page, a.span(n.page, n.item).start, a.span(n.page, n.item).end)
-    if worth != "" and not Shell.ends_with(text, m_joined(&a, "= ", worth)) {
+    if worth != "" and not Texts.ends_with(text = text, end = m_joined(&a, "= ", worth)) {
       a.say("  It is worth `")
       a.say(worth)
       a.say("`.\n")
