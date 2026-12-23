@@ -37,12 +37,13 @@ public static class Prices {
         IReadOnlyList<Diagnostic> Refused, IReadOnlyList<Diagnostic> Failed);
 
     /// <summary>
-    /// Computes timing baseline lines on <paramref name="core"/> as <c>puckc prices --keep</c> writes them, keeping stored entries for withdrawn lines. Throws on compile errors or refused <c>workload</c> blocks.
+    /// The lines that can be worked out on <paramref name="core"/>, as <c>puckc prices --keep</c> writes them, and of the others why they cannot. Throws on compile errors or refused
+    /// <c>workload</c> blocks.
     /// </summary>
-    public static SortedDictionary<string, string> Lines(string home, X64.Core core) {
+    public static (Dictionary<string, string> Now, Dictionary<string, string> Withdrawn) Lines(string home, X64.Core core) {
         var m = Measure(home, core);
         if (m.Failed.Concat(m.Refused).FirstOrDefault() is { } wrong) throw new InvalidOperationException($"Cannot compute timing baseline: {wrong.Code} {wrong.Message}");
-        return Kept(Written(m), Stored(home), m.Withdrawn.Select(w => w.Line));
+        return (Written(m), m.Withdrawn.ToDictionary(w => w.Line, w => w.Why, StringComparer.Ordinal));
     }
 
     static Dictionary<string, string> Stored(string home) => Path.Combine(home, Board) is var file && File.Exists(file) ? Lines(File.ReadLines(file)) : new(StringComparer.Ordinal);
