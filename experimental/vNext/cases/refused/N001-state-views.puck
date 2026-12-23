@@ -1,0 +1,4 @@
+raw module Desk
+state { asked: u32 = 0 }
+// says N001 suggestion
+fn first(of: &[State]) -> u32 { return 0 }

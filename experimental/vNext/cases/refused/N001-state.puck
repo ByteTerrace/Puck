@@ -1,0 +1,9 @@
+// edits mend it
+module Main
+state { on: u32 = 0 }
+// says N001 suggestion "Take it as `&State`"
+fn put(own: State) { own.on = 1 }
+tick {
+  // says N001 suggestion "Leave out `state.`"
+  state.on = 1
+}

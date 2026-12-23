@@ -556,7 +556,8 @@ positional fn holds(c: &Checking.Checking, node: u32, at: u32) -> bool {
 // Whether [type] holds an address that neither a view nor, outside raw modules, a reference keeps in its bounds.
 positional fn is_bare(c: &Checking.Checking, type: u32) -> bool {
   var row = c.row(type)
-  if row.is.form == .maybe { row = c.row(row.is.of) }
+  // What is only read where it lies is the value that it is.
+  if row.is.form == .maybe or (row.is.form == .reference and row.is.marks & .one != .none) { row = c.row(row.is.of) }
   if may_change(&c, type) or row.is.form == .owner { return c.is_raw }
   if row.is.form != .record or row.traits & .holds_view == .none { return row.traits & .holds_address != .none }
   return any(for one in c.members(type) where c.row(one.type).traits & (.holds_view | .holds_address) == .holds_address)

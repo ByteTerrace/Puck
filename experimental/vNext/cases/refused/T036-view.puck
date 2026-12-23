@@ -1,0 +1,4 @@
+module Desk
+state { names: [u8; 4] }
+// says T036 placeholder
+export fn all(own: &State) -> [u8] { return own.names }

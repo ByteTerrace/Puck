@@ -41,6 +41,8 @@ export enum Means: u8 {
   several = 9    /// [Checking.severals].
   foreign = 10   /// [Checking.foreigns].
   cell = 11      /// [Pir.Module.cells].
+  state = 12     /// The type of the module's own state, in [Checking.structs]. It names what lies there, and no value.
+  field = 13     /// A field of that state: the member with this number.
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -179,7 +181,7 @@ export struct Said {
 /// What another module shows, as bytes that [Interfaces] describes.
 export struct Shown { module: [u8] interface: [u8] }
 
-/// A struct or an enum of the module, or one that another module shows, which has no node.
+/// A struct or an enum of the module or its `state`, or a type that another module shows, which has no node.
 export struct Struct {
   name: u32 = 0
   node: u32 = 0
@@ -469,6 +471,7 @@ export struct Checking {
   meanings: Lists.List(Meaning)
   now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
   structs: Lists.List(Struct)
+  state: u32                     /// The type of the module's own state, or 0.
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
@@ -805,13 +808,14 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
   let is_called = means == .function or means == .several or means == .foreign
-  return is_called or means == .nothing or means == .built_in or means == .kind
+  // No function reads a field of the state by its name.
+  return is_called or means == .field or means == .nothing or means == .built_in or means == .kind
 }
 
-/// What [name] stands for before a `(`, where neither a variable nor a constant can stand.
+/// What [name] stands for before a `(`, where no variable, constant or field can stand.
 export positional fn called(c: &Checking, name: u32) -> Meaning {
   var what = c.meaning(name)
-  while what.means == .local or what.means == .constant bound nowhere {
+  while what.means == .local or what.means == .constant or what.means == .field bound nowhere {
     what = c.meanings.get(what.was) else Meaning()
   }
   return what

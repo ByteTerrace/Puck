@@ -1,0 +1,5 @@
+module Desk
+state { asked: u32 = 0 }
+fn ask(own: &State) { own.asked = 1 }
+// says T001 placeholder
+fn twice(own: &State) { ask(own = own) }

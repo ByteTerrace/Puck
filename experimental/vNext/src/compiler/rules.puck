@@ -679,6 +679,15 @@ fn worked(op: Pir.Op, a: i128, b: i128) -> i128? {
   return value
 }
 
+// A shift that loses a bit has no number, and neither has one that makes the sign another.
+example {
+  worked(op = .shift_left, a = 3, b = 4) == 48
+  worked(op = .shift_left, a = -1, b = 126) == -(1i128 << 126)
+  worked(op = .shift_left, a = 1, b = 126) == 1i128 << 126
+  worked(op = .shift_left, a = 2, b = 126) == none
+  worked(op = .shift_left, a = 1i128 << 100, b = 40) == none
+}
+
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 600000]))

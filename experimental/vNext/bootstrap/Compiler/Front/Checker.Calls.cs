@@ -177,6 +177,15 @@ public sealed partial class Checker {
             }, Stand(s.Span, name));
         }
         if (MisspelledNumber(name, callee.Span)) return UnknownValue;
+        if (name is "random" or "rand") {
+            var (sea, below) = (module.Sources.Count > 0 ? module.Sources[0] : null, ArgumentsOf(s) is [var limit] && limit.Value.Text.Length <= 20 ? limit.Value.Text : "6");
+            var draw = sea is { Timeless: true } ? $"random_at({sea.Name}, <index>)" : $"next_random({sea?.Name ?? "sea"})";
+            return Bad("N001", callee.Span, new($"Cannot find function `{name}`") {
+                Name = name,
+                Note = "A number at random is drawn from a source that the module declares, so that a replay draws the same.",
+                Help = $"{(sea is null ? "Declare `random sea` beside `state`. " : "")}`{draw}` gives any `u32`, and `Chance.below(draw = {draw}, n = {below})` one below `{below}`{(IsImport("Chance") ? "" : ", with `import Chance`")}.",
+            }, Stand(s.Span, sea is null || sea.Timeless ? "0" : draw));
+        }
         var near = Nearest.To(name, Callable);
         return Bad("N001", callee.Span, new($"Cannot find function `{name}`") {
             Name = name,
@@ -403,9 +412,12 @@ public sealed partial class Checker {
         }
         if (missing is not null) {
             var first = args.First(a => a.Node.Span.Start == missing[0].Span.Start);
-            diagnostics.Fix("T033", source, first.Node.Span, new($"Missing argument {(missing.Count == 1 ? "name" : "names")} for `{callee}`") {
-                Help = $"Name the arguments in declaration order: {string.Join(", ", names!.Select(n => $"`{n}`"))}.",
-            }, [.. missing]);
+            // Two values that could change places may stand in the order of another language, such as `copy(from, to)`. Only the author knows.
+            var types = args.Where(a => missing.Exists(m => m.Span.Start == a.Node.Span.Start)).Select(a => Quietly(a.Value, null).Type).ToList();
+            var alike = types.Where((t, i) => types.Take(i).Any(o => o == t || o is Ty.Plain { Type.IsNumeric: true } && t is Ty.Plain { Type.IsNumeric: true })).Any();
+            diagnostics.Add("T033", source, first.Node.Span, new($"Missing argument {(missing.Count == 1 ? "name" : "names")} for `{callee}`") {
+                Help = $"Name the arguments in declaration order: {string.Join(", ", names!.Select(n => $"`{n}`"))}.{(alike ? " Check that each value goes where it is meant." : "")}",
+            }, [.. missing.Select(m => m with { Trust = alike ? Trust.Suggestion : Trust.Fix })]);
         }
         return right;
     }
@@ -1057,6 +1069,7 @@ public sealed partial class Checker {
         // Names the vector function when `length` is asked for a distance.
         Message Uncounted(Syntax of) {
             var message = new Message("`length` expects a view, array, table, or string literal");
+            if (TypeThere(of) is Ty.Population) return message with { Help = $"Write `{of.Text}.count` for the number of its members." };
             if (Quietly(of, null).Type is not Ty.Plain { Type: { IsVector: true } vector } type || vector.Element.Kind is not (Kind.Fixed64 or Kind.Float32)) {
                 return message;
             }
