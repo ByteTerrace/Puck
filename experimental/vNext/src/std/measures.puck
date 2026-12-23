@@ -6,39 +6,54 @@ import Integers
 import Views
 
 /// The most bytes of a value.
-export const most: u32 = 0x7fffffff
+export const most: u32 = greatest(i32)
 /// The most bytes to which a value is aligned.
 export const most_align: u32 = 16
 /// The most slots of a pool.
-export const most_slots: u32 = 1048576
+export const most_slots: u32 = 1 << 20
+/// Bytes of the widest number.
+export const widest: u32 = size(u256)
+
+// More than what comes before rounding up in any layout, and far from the end of a `u64`.
+const most_unrounded: u64 = 1 << 60
+// What a pool begins with lies in words, and has a bit for each slot.
+const word_bytes: u32 = size(u64)
+const word_bits: u32 = bits(u64)
 
 /// The bytes of a value, and the multiple of bytes at which one may begin.
 export struct Extent { bytes: u32 in 0..=most = 0 align: u32 in 1..=most_align = 1 }
 
 /// What a handle takes: its slot and generation, of 32 bits, and the number of the pool, of 64.
-export const handle_bytes: u32 = 16
+export const handle_bytes: u32 = 2 * size(u32) + size(u64)
 
+// The kinds of `bool`, `fixed64` and `snorm16` (`spec/layout.md` §4). Between the last two is `fixed32`.
+const truth: u32 = 1
+const fixed64_kind: u32 = 10
+const snorm16_kind: u32 = 12
 // The bytes of a number by its kind (`spec/layout.md` §4), 0 for a kind that is no number.
 const widths: [u8] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 2, 4, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8, 0, 0, 32, 32]
 
 /// Returns the bytes of a number of [kind], or 0 if [kind] is no number.
-export fn width(kind: u32) -> u32 in 0..=32 { return if kind < length(widths) then min(widths[kind], 32) else 0 }
+export fn width(kind: u32) -> u32 in 0..=widest {
+  return if kind < length(widths) then min(widths[kind], widest) else 0
+}
 
 /// Returns what a number of [kind] takes, or `none` if [kind] is no number. One of 256 bits is four words, and aligned
 /// as they are.
 export fn number(kind: u32) -> Extent? {
   let bytes = width(kind = kind)
   if bytes == 0 { return none }
-  return Extent(bytes = bytes, align = if bytes > most_align then 8 else bytes)
+  return Extent(bytes = bytes, align = if bytes > most_align then word_bytes else bytes)
 }
 
 /// Returns [bytes] rounded up to a multiple of [align].
-export fn rounded(bytes: u64 in 0..=1 << 60, align: u32 in 1..=most_align) -> u64 in 0..=(1 << 60) + 15 {
+export fn rounded(bytes: u64 in 0..=most_unrounded, align: u32 in 1..=most_align) -> u64 in 0..=most_unrounded
+    + (most_align - 1) {
   return Integers.align_down(x = bytes + (align - 1), to = u64(align))
 }
 
 // An extent whose size is a multiple of its alignment, if a value may have as many bytes.
-fn whole(bytes: u64 in 0..=1 << 60, align: u32 in 1..=most_align) -> Extent? {
+fn whole(bytes: u64 in 0..=most_unrounded, align: u32 in 1..=most_align) -> Extent? {
   let all = rounded(bytes = bytes, align = align)
   if all > most { return none }
   return Extent(bytes = u32(all), align = align)
@@ -94,19 +109,22 @@ export struct Tagged { all: Extent room: u32 }
 /// words.
 export fn tagged(held: Extent) -> Tagged? {
   let end = u64(held.align) + held.bytes      // The first multiple of the alignment behind one byte is the alignment.
-  let least: u32 in 1..=8 = if end > 4 then 8 else if end > 2 then 4 else if end > 1 then 2 else 1
+  let least: u32 in 1..=word_bytes = if end > 4 then 8 else if end > 2 then 4 else if end > 1 then 2 else 1
   let all = whole(bytes = end, align = max(held.align, least)) else { return none }
   return Tagged(all = all, room = held.align)
 }
 
 /// Returns the bytes of a pool before the generations of its slots: a bit for each slot, in words of 64.
-export fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 17) + 8 {
-  return (slots + 63) / 64 * 8
+export fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=most_slots / bits(u8) + word_bytes {
+  return (slots + (word_bits - 1)) / word_bits * word_bytes
 }
 
 /// Returns where a pool keeps its number of 64 bits, behind the generations, which are 32 bits for each slot.
-export fn numbered(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 22) + (1 << 17) + 15 {
-  return Integers.align_down(x = ages(slots = slots) + slots * 4 + 7, to = 8)
+export fn numbered(slots: u32 in 0..=most_slots) -> u32 in 0..=most_slots * size(u32)
+    + most_slots / bits(u8)
+    + 2 * word_bytes
+    - 1 {
+  return Integers.align_down(x = ages(slots = slots) + slots * size(u32) + (word_bytes - 1), to = u64(word_bytes))
 }
 
 /// Where the parts of a pool lie: its first slot, the bytes from one slot to the next, and what the whole takes.
@@ -116,21 +134,27 @@ export struct Pool { first: u32 step: u32 all: Extent }
 /// members hold pools ([makes]) counts those it has made in a word behind its number.
 export fn pool(of: Extent, slots: u32, makes: bool) -> Pool? {
   if slots == 0 or slots > most_slots { return none }
-  let first = rounded(bytes = numbered(slots = slots) + 8 + (if makes then 8 else 0), align = of.align)
+  let first = rounded(
+    bytes = numbered(slots = slots) + word_bytes + (if makes then word_bytes else 0),
+    align = of.align,
+  )
   let step = of.stride()
-  let all = whole(bytes = first + u64(slots) * step, align = max(of.align, 8)) else { return none }
+  let all = whole(bytes = first + u64(slots) * step, align = max(of.align, word_bytes)) else { return none }
   return Pool(first = wrap(first), step = step, all = all)
 }
 
-/// Returns whether numbers of [kind] have a sign.
-export fn is_signed(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
+// The sign in the last byte of a number.
+const sign_bit: u8 = 0x80
+
+/// Returns whether numbers of [kind] have a sign. The kinds that can have bounds are odd if they do, but for `fixed64`.
+export fn is_signed(kind: u32) -> bool { return kind & 1 != 0 or kind == fixed64_kind }
 
 /// Returns whether equal-length little-endian integers [a] and [b] satisfy `a <= b` ([signed] controls sign handling).
 export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
   // Compare from the most significant byte downward, flipping the sign bit for signed comparisons.
   for i in 0..length(a) {
     let j = wrap(length(a) - 1 - i)
-    let sign: u8 = if signed and i == 0 then 128 else 0
+    let sign: u8 = if signed and i == 0 then sign_bit else 0
     let x = a[j] ^ sign
     let y = b[j] ^ sign else { return false }
     if x != y { return x < y }
@@ -143,9 +167,9 @@ export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
 export fn allowed(kind: u32, number: [u8]) -> bool {
   let last = wrap(length(number) - 1)
   let highest = number[last] else { return false }
-  if kind == 1 { return highest <= 1 }
-  if kind < 10 or kind > 12 { return true }
-  return highest != 0x80 or not Views.is_zero(of = number[0..last])
+  if kind == truth { return highest <= 1 }
+  if kind < fixed64_kind or kind > snorm16_kind { return true }
+  return highest != sign_bit or not Views.is_zero(of = number[0..last])
 }
 
 // The table in `spec/layout.md` §2, by its rows: a vector, a struct with a hole, an enum that holds a word, and a pool.

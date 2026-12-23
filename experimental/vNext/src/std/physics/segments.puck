@@ -11,6 +11,7 @@ import Integers
 export struct ClosestPoints { point: fixed64x3 separation: fixed64x3 }
 
 // Box half-extents and segment start lie within 2^20 m; segment offset lies within 2^21 m per lane.
+// The reach is a choice.
 const reach = 1 << 20
 const stride = 2 * reach
 const raw_step: fixed64 = from_raw(1)

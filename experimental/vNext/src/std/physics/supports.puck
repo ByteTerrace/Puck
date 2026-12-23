@@ -9,7 +9,7 @@ import Integers
 const one_raw = raw(fixed64(1))
 
 // Core coordinates stay within 2^9 m of the origin; direction lanes stay within 2^14 m (2^30 raw steps).
-/// How far a core reaches from the origin along each axis.
+/// How far a core reaches from the origin along each axis, a choice.
 export const reach = 512
 const half_reach = reach / 2
 /// The most of a direction along each axis.

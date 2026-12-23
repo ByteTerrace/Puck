@@ -14,7 +14,8 @@ import Vectors
 import Integers
 
 // Cores reach up to 512 m from their origin (under sqrt(3) * 512 < 1024 m after rotation) and placements are at most
-// 1024 m apart per lane, so Minkowski difference points fit within 4096 m (2^28 raw steps) and edges within 2^29.
+// 1024 m apart per lane, a choice. So Minkowski difference points fit within 4096 m (2^28 raw steps) and edges within
+// 2^29.
 const reach = Supports.reach
 const turned_most = 2 * reach
 const apart_most = 1024
@@ -45,9 +46,9 @@ const most_divided = 1 << 124
 // The most that [weights] gives. In a face the shares keep [share_bits] of it, a choice.
 const most_share = 3 * across * across
 const share_bits = 60
-// Stop GJK or EPA once the upper and lower distance bounds agree within this many raw steps.
+// Stop GJK or EPA once the upper and lower distance bounds agree within this many raw steps, a choice.
 const tolerance = 2
-// Maximum iterations for GJK/EPA and polytope capacity limits for EPA.
+// Maximum iterations for GJK/EPA and polytope capacity limits for EPA. Both are choices.
 const most_steps = 64
 const most_points = 64
 // A polytope with `n` corners has at most `2 * n - 4` triangles and `3 * n - 6` edges.

@@ -28,7 +28,7 @@ const slack = 3
 const loose = 8
 
 // A body may sink in by this many raw steps, an eighth of a millimeter. So one that lies on a row of solids slides along
-// them and does not catch where they meet.
+// them and does not catch where they meet. How many is a choice.
 const skin = 8
 
 // Of 400,000 drawn sweeps 99.9 % ended within 6 steps, and 2 did not within 32 (commit 15444b361c).
