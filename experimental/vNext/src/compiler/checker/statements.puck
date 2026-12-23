@@ -2866,7 +2866,8 @@ positional fn ends_at(c: &Checking.Checking, node: u32) -> Ends depth Checking.m
     let no = ends_at(&c, other) else { return (true, true) }
     return (yes.runs or no.runs, yes.again or no.again)
   }
-  var runs = kind != .Match
+  // An `until` with an `else` takes one of the two.
+  var runs = kind != .Match and (kind != .Until or c.part(node, 2) == nowhere)
   var at = c.first(node)
   while at != nowhere bound nowhere {
     let block = if kind == .Match then c.child(at, .Block) else if c.kind(at) == .Block then at else nowhere
@@ -3369,8 +3370,8 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let is_again = all.length.gives == .number and not all.is_kept
   if is_again { Counts.cut(&c, from) }
   let trips = c.range(all.length).high
-  if trips < 1 or trips > Turns.most_turns or c.row(all.of).traits & .in_place != .none {
-    c.stop(.loops_without_turns_or_in_memory, node)
+  if trips > Turns.most_turns or c.row(all.of).traits & .in_place != .none {
+    c.stop(.loops_over_what_stays_in_memory, node)
     return Rest()
   }
   let start = c.tree.tokens.token(c.tree.node(node).first).start
@@ -3385,12 +3386,12 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   whole.limit = clamp(trips, 1, Turns.most_turns)
   whole.name = Records.number_name(&c, c.labels.at, sat(start - begun))
   whole.type = Checking.Said(type = c.plain(.u64), kind = .u64, limits = Bounds.full(.u64))
-  whole.range = Bounds.between(0, trips - 1)
+  whole.range = if trips < 1 then Bounds.nothing else Bounds.between(0, trips - 1)
   whole.first = c.number(.u64, 0, if all.is_kept then c.draft.here() else from)
   whole.end = all.length
   whole.end.after = if is_again then c.draft.here() else all.length.after
   whole.over_again = if is_again then over else nowhere
-  whole.is_indexed = all.length.gives == .number
+  whole.is_indexed = all.length.gives == .number and trips > 0
   whole.walks = all
   whole.table = table
 

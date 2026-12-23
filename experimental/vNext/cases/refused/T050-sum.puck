@@ -1,0 +1,2 @@
+module Totals
+fn all(of: u32x2) -> u64 { return sat(sum(of)) }  // says T050 suggestion "`sat` works in `u32`" "Write `sum(of)` alone"

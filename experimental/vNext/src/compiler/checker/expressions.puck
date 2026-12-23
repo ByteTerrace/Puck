@@ -3097,12 +3097,12 @@ positional fn spans(c: &Checking.Checking, q: &Queries.Query, last: u32) {
   let x = c.range(first)
   let y = c.range(end)
   let trips = if x.is_empty() or y.is_empty() then 0 else sat(sat(y.high - x.low) + q.extra)
+  // A loop that takes no turn asks whether there is one, as one does that may take none.
   if trips > Queries.most_turns {
     c.stop(.limit_for_the_turns_of_a_loop, q.node)
     return
   }
-  q.is_indexed = first.gives == .number and end.gives == .number
-  if q.is_indexed and trips <= 0 { c.stop(.loops_without_turns, q.node) }
+  q.is_indexed = first.gives == .number and end.gives == .number and trips > 0
   q.turns = clamp(trips, 1, Queries.most_turns)
   q.name = c.name(c.word(q.node, 1))
   q.type = type
@@ -3136,8 +3136,8 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   let is_again = all.length.gives == .number and not all.is_kept
   if is_again { Counts.cut(&c, from) }
   let trips = c.range(all.length).high
-  if trips < 1 or trips > Queries.most_turns or c.row(all.of).traits & .in_place != .none {
-    c.stop(.loops_without_turns_or_in_memory, q.node)
+  if trips > Queries.most_turns or c.row(all.of).traits & .in_place != .none {
+    c.stop(.loops_over_what_stays_in_memory, q.node)
     return
   }
   let own = c.functions.get(c.function) else { return }
@@ -3146,12 +3146,12 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   q.turns = clamp(trips, 1, Queries.most_turns)
   q.name = Records.number_name(&c, c.labels.at, sat(c.start(q.node) - c.start(own.node)))
   q.type = Checking.Said(type = c.plain(.u64), kind = .u64, limits = Bounds.full(.u64))
-  q.range = Bounds.between(0, trips - 1)
+  q.range = if trips < 1 then Bounds.nothing else Bounds.between(0, trips - 1)
   q.first = c.number(.u64, 0, if all.is_kept then c.draft.here() else from)
   q.end = all.length
   q.end.after = if is_again then c.draft.here() else all.length.after
   q.over_again = if is_again then over else nowhere
-  q.is_indexed = all.length.gives == .number
+  q.is_indexed = all.length.gives == .number and trips > 0
   q.walks = all
   q.table = table
   q.each = c.name(c.word(q.node, 1))
@@ -3392,7 +3392,21 @@ positional fn at_address(c: &Checking.Checking, node: u32) -> Checking.Found {
 }
 
 positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
-  let inner = ungrouped(&c, first)
+  var inner = ungrouped(&c, first)
+  let does = if c.kind(inner) == .Invoke then c.built_in(inner) else Builtins.BuiltIn()
+  if does.does == .query and does.way == .sum {
+    let of = argument(&c, inner, 0)
+    if c.kind(of) == .For {
+      // What all turns come to has to fit by itself.
+      let all = expression(&c, inner, want)
+      return if c.goes_on() then TellTypes.no_operation(&c, node) else all
+    }
+    spread(&c, of, nowhere, Checking.Want(exact = true, several = true))
+    if not c.goes_on() { return Checking.Found() }
+    if c.lanes > 1 { return saturated_sum(&c, inner, node) }
+    // Of a single lane the sum is what stands there.
+    inner = ungrouped(&c, of)
+  }
   if c.kind(inner) == .Binary {
     let op = find(c.own(inner))
     if op != .add and op != .subtract and op != .multiply {
@@ -3436,8 +3450,10 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     let full = Bounds.full(a.kind)
     let even = if c.range(a).low > full.low then a
         else Numbers.extreme(&c, .greatest, a, c.number(a.kind, sat(0 - full.high), c.draft.here()), node)
-    return if is_less then Numbers.operate(&c, .subtract, zero, even, Checking.Want(), node)
+    let made = if is_less then Numbers.operate(&c, .subtract, zero, even, Checking.Want(), node)
         else Numbers.absolute(&c, even, node)
+    // In a wider type the least number has an opposite.
+    return Natives.marked(&c, made, c.range(a).low == full.low)
   }
   if c.kind(inner) == .Invoke {
     let of = c.built_in(inner)
@@ -3465,6 +3481,17 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
   let kind = c.draft.code.type(local.low).kind
   if Longs.is_one(&c, all) { return never(&c, .more_than_256_bits, node) }
   return Numbers.converted(&c, all, kind, .saturate, node)
+}
+
+// `sat(sum(v))`, where [inner] is the sum: all of it, and then the nearest number of the type that the lanes have.
+positional fn saturated_sum(c: &Checking.Checking, inner: u32, node: u32) -> Checking.Found {
+  let kind = c.lane_kind
+  if not kind.is_integer() { return TellTypes.no_operation(&c, node) }
+  let all = expression(&c, inner, Checking.Want(exact = true, several = true))
+  if not c.goes_on() { return all }
+  if Longs.is_one(&c, all) { return never(&c, .more_than_256_bits, node) }
+  let is_held = c.range(all).within(Bounds.full(kind))
+  return Natives.marked(&c, Numbers.converted(&c, all, kind, .saturate, node), not is_held)
 }
 
 // `sat(-v)` or `sat(abs(v))` for the vector [a], where [inner] is what stands in the brackets.
@@ -3875,6 +3902,8 @@ positional fn nested_says(c: &Checking.Checking, takes: u32, node: u32) depth Ch
 
 // The type of [node], without code where its names say it.
 positional fn typed(c: &Checking.Checking, node: u32) -> u32 {
+  let own = table(&c, node)
+  if own != 0 { return c.entered(Types.Type(form = .view, of = Tables.rows(&c, own).of)) }
   let is_name = c.kind(node) == .Name or c.kind(node) == .Select or c.kind(node) == .Element
   return if is_name then before(&c, node) else probed(&c, node)
 }
@@ -4039,6 +4068,8 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   let type = if Leads.is_owner(&c, own) then own else Leads.led(&c, own)
   if not c.goes_on() { return Checking.Found() }
   if Hosts.is_one(&c, type) { return hosted(&c, callee, node) }
+  // Of what a mistake left without a value nothing is known.
+  if c.row(own).is.form == .special { return never(&c, .name_before_its_value, x) }
   if Peopled.is_one(&c, type) { return changed(&c, node, true) }
   let may_miss = Optionals.is_one(&c, type) or Payloads.is_optional(&c, type)
   if may_miss and c.kind(callee) == .Select { return TellTypes.unopened(&c, node, callee) }
@@ -5964,7 +5995,7 @@ export positional fn started(c: &Checking.Checking, type: u32, node: u32) -> Che
 /// Whether [node] is one value for every element of an array of [type], and not another array.
 export positional fn is_each(c: &Checking.Checking, type: u32, node: u32) -> bool {
   let row = c.row(type)
-  if row.is.form != .array or c.row(row.is.of).traits & .in_place != .none { return false }
+  if row.is.form != .array or c.row(Records.cells(&c, type).of).traits & .in_place != .none { return false }
   let own = Leads.before(&c, ungrouped(&c, node))
   if table(&c, node) != 0 or not c.goes_on() { return false }
   if own != 0 {
@@ -5972,7 +6003,12 @@ export positional fn is_each(c: &Checking.Checking, type: u32, node: u32) -> boo
     return form != .array and form != .view and form != .reference
   }
   let kind = c.kind(node)
-  return kind != .Part and kind != .Text and kind != .List and kind != .Invoke
+  if kind == .Invoke and c.kind(c.first(node)) != .Dotted {
+    // `u8(n)` or `fixed64x2(1)` is one value, but `stack([1, 2])` shows as many as an array has.
+    let form = c.row(probed(&c, node)).is.form
+    return c.goes_on() and form != .array and form != .view and form != .reference
+  }
+  return kind != .Part and kind != .Text and kind != .List
 }
 
 /// The address of the elements that [node] shows, if they are as many as the array [is] has and of its type.

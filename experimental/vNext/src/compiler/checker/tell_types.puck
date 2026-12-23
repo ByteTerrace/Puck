@@ -1,6 +1,7 @@
 /// Types that a place or an operation needs. A type is printed where it fails, before a second attempt can choose
 /// another type for the same expression.
 module TellTypes
+import Builtins
 import Checking
 import Kinds
 import Pir
@@ -2383,6 +2384,17 @@ export positional fn widen(c: &Checking.Checking, node: u32, from: Kinds.Kind, t
     b.more(0, 0, "\nnote: The bits above `{b}` stay 0.")
   } else {
     b.more(0, 0, "\nnote: The bits above `{b}` are lost.")
+  }
+  let inner = if c.kind(first) == .Invoke then c.built_in(first) else Builtins.BuiltIn()
+  if inner.does == .absolute or (inner.does == .query and inner.way == .sum) {
+    // The wider place takes all of these two as they stand.
+    b.d = source(&c, first)
+    b.more(
+      at.start,
+      at.end,
+      "\nhelp: Write `{d}` alone to keep all of it, or `{c}({})` if `{b}` is meant.\nsuggestion: {d}",
+    )
+    return
   }
   let wide = if from.is_signed() and not to.is_signed() then signed_width(to) else to
   let w = stack(Texts.Writer)

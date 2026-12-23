@@ -1,0 +1,11 @@
+/// The elements of a constant table say what an open type is, also where the result is an optional value.
+module OpenByTable
+
+const primes: [u32] = [2, 3, 5, 7]
+
+fn find(items: [T], one: T) -> u32? where T in any {
+  for i in 0..length(items) bound 100 else { return none } { if items[i] == one { return i } }
+  return none
+}
+
+example { (find(items = primes, one = 5) else 9) == 2 and find(items = primes, one = 4) == none }

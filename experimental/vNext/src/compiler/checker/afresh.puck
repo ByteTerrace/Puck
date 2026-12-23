@@ -360,7 +360,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
       given[k] = Expressions.started(&c, type, value)
       continue
     }
-    if is_each { type = c.row(type).is.of }
+    if is_each { type = Records.cells(&c, type).of }
     if not c.goes_on() { return }
     let found = Expressions.fitted(&c, value, Records.said(&c, type))
     given[k] = if found.gives == .parts then Records.held(&c, found) else Operators.held(&c, found)
@@ -384,7 +384,8 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
       Begins.given(&c, Places.address(&c, field), 0, field.type, given[k])
     } else {
       let _ = c.draft.constant(.u64, 0, c.labels.c)
-      Copies.fill(&c, field, row.is.of, row.is.count, given[k])
+      let cells = Records.cells(&c, field.type)
+      Copies.fill(&c, field, cells.of, cells.count, given[k])
     }
   }
   let _ = c.draft.constant(.u32, 0, c.labels.c)

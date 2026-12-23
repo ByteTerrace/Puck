@@ -1,0 +1,55 @@
+/// One value fills a whole array, also one of arrays, wherever an assignment or a constructor gives it.
+module Filled
+
+struct Car { wheels: [u32; 2] = 0 speed: u32 = 4 }
+
+enum At { shelf deck(u8 in 0..4) }
+
+state {
+  map: [[u8; 4]; 3] = 7
+  rows: [[At; 4]; 2] = .shelf
+  spots: [[fixed64x2; 4]; 3]
+  cars: [[Car; 2]; 3]
+  count: u32 = 0
+}
+
+tick {
+  map = 0
+  map[1] = wrap(u8(count))
+  rows = .deck(3)
+  spots = fixed64x2(1)
+  cars = Car(speed = 9)
+  cars[2][1] = Car(wheels = 7)
+  if count == 9 { again(own = &state) } else { count = min(count + 1, 9) }
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.map[1][3] == 0 and own.map[2][3] == 0
+  own.rows[1][3] == .deck(3)
+  own.spots[2][3] == (1, 1)
+  own.cars[0][1].speed == 9
+  own.cars[2][1].wheels[1] == 7 and own.cars[2][1].speed == 4
+  again(own = &own)
+  own.map[2][3] == 5 and own.cars[2][1].speed == 1 and own.count == 0
+}
+
+fn again(own: &State) { own = State(map = 5, cars = Car(speed = 1)) }
+
+// The same goes for what a view of a fixed length shows.
+fn shown(all: &[Car; 2], line: &[u8; 4]) {
+  all = Car(speed = 6)
+  line = 3
+}
+
+fn local() -> u32 {
+  let cars = stack([Car; 2])
+  let line = stack([u8; 4])
+  shown(all = &cars, line = &line)
+  let map = stack([[u8; 4]; 3])
+  map = 8
+  return wrap(cars[1].speed + line[3] + map[2][3])
+}
+
+example { local() == 17 }

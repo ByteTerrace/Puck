@@ -1,0 +1,14 @@
+// what is made of a mistake is passed over
+module Lower
+export struct Row { count: u32 = 0 }
+export fn is_one(row: Row) -> bool { return row.count == 1 }
+module Middle
+import Lower
+export fn next(count: u32) -> Lower.Row { return Lower.Row(count = count + 1) }  // says R001 placeholder
+module Upper
+import Lower
+import Middle
+fn asks(count: u32) -> bool {
+  let row = Middle.next(count = count)
+  return row.is_one() and row.count > 0
+}

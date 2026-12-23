@@ -1,0 +1,23 @@
+/// A view that is only read takes elements of a narrower range.
+module Narrower
+
+const few: [u8 in 0..=3] = [1, 2, 3]
+
+struct Line { words: [u32] }
+
+fn sum(of: [u8]) -> u32 {
+  var all: u32 = 0
+  for one in of { all = sat(all + one) }
+  return all
+}
+
+fn of_few(of: [u8 in 0..=3]) -> u32 {
+  let wider: [u8 in 0..=9] = of
+  return sum(of = wider)
+}
+
+example { of_few(of = few) == 6 }
+
+fn line(words: [u32 in 1..=3]) -> Line { return Line(words = words) }
+
+example { length(line(words = [1, 2]).words) == 2 }
