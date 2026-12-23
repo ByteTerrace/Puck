@@ -676,7 +676,7 @@ a statement, condition or right side. It invalidates state-field proofs.
 **Number inputs.** A world can override `input speed: fixed64 in 0..=10 = 1.5`
 with a literal or exported constant. Without a default it must supply one.
 Numbers, vectors, booleans and payload-free enums qualify. Checking uses
-the declared range. Lengths, ranges and constants cannot depend on the input.
+the declared range. Lengths, ranges and constants cannot depend on the input. No input is a `ptr`: an address means nothing in another run.
 
 ### Scripts
 

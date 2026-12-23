@@ -207,6 +207,7 @@ export struct Input {
   is_owner: bool = false   /// Whether it is the state of another module, of which [type] is the owner.
   is_number: bool = false  /// Whether it is a constant of the code of each instance.
   is_begun: bool = false   /// Whether the source says which number it is where the world says none.
+  shows: u32 = 0           /// For an array of another world, the view of it that may be none, which reading it gives.
   start: u32 = 0           /// That number, as [Types.Part.start] has it.
   value: u32 = nowhere     /// In `tick` and `begin`, the value that is the number or the address.
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
@@ -1004,7 +1005,9 @@ export positional fn lying(c: &Checking, what: Meaning) -> u32 {
   if what.means == .field and c.played != nowhere {
     return (c.members(c.state)[what.at] else Types.Part()).type
   }
-  return if what.means == .input and c.plays then (c.inputs.get(what.at) else Input()).type else 0
+  if what.means != .input or not c.plays { return 0 }
+  let one = c.inputs.get(what.at) else Input()
+  return if one.shows == 0 then one.type else 0
 }
 
 /// The variants of the enum [type].
