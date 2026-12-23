@@ -587,7 +587,13 @@ export positional fn placed(
     let _ = TellTypes.mismatch(&c, node, own, to.type)
     return own
   }
-  if own.kind != to.kind { own = Elses.within(&c, own, Bounds.full(to.kind)) }
+  if c.fails and own.gives == .value and to.kind == .i256 and c.range(own).goes_on(own.kind) {
+    // The upper half of u256 shares its endpoint with the greatest i256 in Bounds.
+    Elses.compare(&c, .at_most, own, c.number(.u256, greatest(i256), c.draft.here()))
+    c.learned.refine(&c.draft, own.value, Bounds.ended(c.range(own)))
+    own.after = c.draft.here()
+    own.fresh = false
+  } else if own.kind != to.kind { own = Elses.within(&c, own, Bounds.full(to.kind)) }
   let range = c.range(own)
   if to.limits != Bounds.full(to.kind) { c.asked = true }
   if own.kind != to.kind and not Bounds.takes(to.kind, own.kind, range) {

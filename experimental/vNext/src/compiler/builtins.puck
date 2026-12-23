@@ -51,6 +51,7 @@ export enum Does: u8 {
   draw = 36      /// Draws the next number from a random source.
   draw_at = 37   /// Draws the number at an index of one.
   direction = 38  /// Gives the vector of length 1 that points the same way.
+  checksum = 39   /// Takes a word into a CRC-32C.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -156,6 +157,7 @@ export const rows: [Row] = [
   Row(text = "extract", is = BuiltIn(does = .spread, op = .gather, takes = 2)),
   Row(text = "mul_wide", is = BuiltIn(does = .product, takes = 2)),
   Row(text = "clmul", is = BuiltIn(does = .carryless, takes = 2)),
+  Row(text = "crc32", is = BuiltIn(does = .checksum, takes = 2)),
   Row(text = "isqrt", is = BuiltIn(does = .root)),
   Row(text = "sqrt", is = BuiltIn(does = .square)),
   Row(text = "unit_vector", is = BuiltIn(does = .direction)),

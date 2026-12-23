@@ -2595,6 +2595,11 @@ positional fn native(
       let b = expression(&c, argument(&c, node, 1), beside(&c, word, a))
       return Natives.of_words(&c, of, a, b, word, node)
     }
+    checksum {
+      let state_ = fitted(&c, first, Records.said(&c, c.plain(.u32)))
+      let word = fitted(&c, argument(&c, node, 1), Records.said(&c, c.plain(.u64)))
+      return Wordwise.checksum(&c, state_, word)
+    }
     carryless {
       let word = Records.said(&c, c.plain(.u64))
       let a = fitted(&c, first, word)

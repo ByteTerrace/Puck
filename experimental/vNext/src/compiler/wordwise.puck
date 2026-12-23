@@ -7,6 +7,7 @@
 module Wordwise
 import Bounds
 import Checking
+import Evaluator
 import Kinds
 import Operators
 import Pir
@@ -15,6 +16,17 @@ import TellTypes
 
 // What the operator of a step like [op] gives that always may run, and lies in [range].
 positional fn free(op: Pir.Op, range: Bounds.Range) -> Operators.Made { return Operators.Made(op = op, range = range) }
+
+/// The CRC-32C of the next eight bytes, starting with the low byte.
+export positional fn checksum(c: &Checking.Checking, state_: Checking.Found, word: Checking.Found) -> Checking.Found {
+  if not c.goes_on() { return state_ }
+  if state_.gives == .number and word.gives == .number {
+    let n = Evaluator.worded(.checksum, wrap(u128(state_.range.low)), wrap(u128(word.range.low)))
+    return c.number(.u32, n, word.after)
+  }
+  c.outside("CRC32 with variable operands")
+  return Operators.work(&c, free(.checksum, Bounds.full(.u32)), state_, word)
+}
 
 // Whether [a] and [b] are both of the type `u32`, or both of `u64`. If not, that stops the checker.
 positional fn are_words(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> bool {
