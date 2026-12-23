@@ -7,7 +7,7 @@ import Identities
 import Layouts
 import Lists
 import Pens
-import Reader
+import Readers
 import Sessions
 import Sha256
 import Shell
@@ -64,8 +64,7 @@ positional fn say_block(
   if v.open(types = &types, text = text) != .none { return false }
   let w = stack(Layouts.Walk)
   w.begin(types = v.types, text = text, block = block)
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 4096])
+  let line = stack(Texts.Writer(to = stack([u8; 4096])))
   var lines: u32 = 0
   var last: [u8] = ""
   var left_out: u32 = 0
@@ -122,7 +121,7 @@ positional fn write_way(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
       line.write(level.key)
     } else if whole.kind == .array or whole.kind == .pool {
       line.write("[")
-      line.write_u64(sat(sat(whole.count - level.left) - 1))
+      line.write_number(sat(sat(whole.count - level.left) - 1))
       line.write("]")
       is_many = true
     } else if whole.kind == .named {
@@ -149,7 +148,7 @@ struct Variant { name: [u8] form: u32 }
 
 // The value [number] of the enum [of].
 positional fn variant(w: &Layouts.Walk, of: Layouts.Type, number: u64) -> Variant {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(w.text[of.from..] else "")
   let _ = r.word()
   let form = r.word()
@@ -189,7 +188,7 @@ positional fn write_value(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
         if number != 0 { return false }
         line.write("none")
       } else if one.name == "" {
-        line.write_u64(number)
+        line.write_number(number)
       } else {
         line.write(one.name)
       }
@@ -200,7 +199,7 @@ positional fn write_value(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
         let part = w.block[sat(w.at + k / 8)] else 0
         if (part >> (k & 7)) & 1 != 0 { sat(count += 1) }
       }
-      line.write_u64(count)
+      line.write_number(count)
       line.write(if count == 1 then " place is taken" else " places are taken")
     }
     handle {
@@ -209,13 +208,13 @@ positional fn write_value(w: &Layouts.Walk, line: &Texts.Writer) -> bool {
         line.write("nobody")
         return true
       }
-      let r = stack(Reader.Cursor)
+      let r = stack(Readers.Reader)
       r.open(w.text[of.from..] else "")
       line.write(r.string())
       line.write("[")
-      line.write_u64(number_in(&w, w.at, 4))
+      line.write_number(number_in(&w, w.at, 4))
       line.write("], generation ")
-      line.write_u64(generation)
+      line.write_number(generation)
     }
     vector {
       let lane = types[of.of] else { return false }
@@ -244,13 +243,13 @@ positional fn write_number(w: &Layouts.Walk, line: &Texts.Writer, of: Layouts.Ty
       let shift: u32 in 0..=56 = clamp(64 - 8 * i64(of.bytes))
       let signed: i64 = i64_of(low << shift) >> shift
       if signed < 0 { line.write("-") }
-      line.write_u64(if signed < 0 then wrap(~u64_of(signed) + 1) else u64_of(signed))
+      line.write_number(if signed < 0 then wrap(~u64_of(signed) + 1) else u64_of(signed))
     }
     none, n8, n16, n32, n64, n128, s128, unit64, n256, s256, float16, float32, vector, array, record, pool, handle, named {
       var is_large = false
       for k in 8..max(of.bytes, 8) { if (w.block[sat(at + k)] else 0) != 0 { is_large = true } }
       if not is_large {
-        line.write_u64(low)
+        line.write_number(low)
         return
       }
       line.write("0x")

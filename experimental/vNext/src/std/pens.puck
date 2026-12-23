@@ -15,7 +15,7 @@ import Arenas
 import Growable
 import Lists
 import Memory
-import Reader
+import Readers
 import Views
 
 /// What writes to the end of [text], in room from [from], or reads what is left of [bytes].
@@ -23,7 +23,7 @@ export struct Pen {
   from: Memory.Source
   writes: bool
   text: Lists.List(u8)
-  bytes: Reader.Cursor
+  bytes: Readers.Reader
   short: bool          /// whether there was no more room, or a number or a text was too long for its place
 }
 
@@ -60,7 +60,10 @@ positional fn number(p: &Pen, n: u64, bytes: u64 in 1..=8) -> u64 {
   let room = stack([u8; 8])
   store(u64, room, n)
   let own = room[0..bytes]
-  Views.copy(to = own, from = p.raw_bytes(own))
+  let there = p.raw_bytes(own)
+  // Where the bytes ended too soon nothing stands there.
+  if there == "" { return 0 }
+  Views.copy(to = own, from = there)
   return load(u64, room)
 }
 
@@ -128,10 +131,14 @@ example {
   not p.is_whole()
 }
 
-/// Passes a digest. For an empty text it writes one of zeros.
+/// Passes a digest. For an empty text it writes one of zeros. Any other must have [digest_bytes], or [is_whole] says
+/// no.
 export positional fn digest(p: &Pen, it: [u8]) -> [u8] {
   if not p.writes { return p.bytes.take(digest_bytes) }
-  if it != "" { return p.raw_bytes(it) }
+  if it != "" {
+    if length(it) != digest_bytes { p.short = true }
+    return p.raw_bytes(it)
+  }
   let _ = p.raw_bytes(stack([u8; digest_bytes]))
   return ""
 }
@@ -141,9 +148,11 @@ export fn list(p: &Pen, items: [T], each: fn(it: T) -> T) -> [T] where T in zero
   return p.rows(count = p.word(clamp(length(items))), items = items, each = each)
 }
 
-/// Passes each of the [items] by [each], where their number has gone before. One that reads makes [count] of them.
+/// Passes each of the [items] by [each], where their number has gone before. One that reads makes [count] of them, and
+/// one that writes must be given as many, or [is_whole] says no.
 export fn rows(p: &Pen, count: u32, items: [T], each: fn(it: T) -> T) -> [T] where T in zeroed {
   if p.writes {
+    if length(items) != count { p.short = true }
     for it in items { let _ = each(it = it) }
     return items
   }
@@ -170,6 +179,29 @@ export positional fn strings(p: &Pen, items: [[u8]]) -> [[u8]] {
   }
   for i in 0..length(made) { made[i] = p.string("") }
   return made
+}
+
+// What cannot be read back as it was written is not whole.
+property(n: u32 in 0..=4, count: u32 in 0..=4, bytes: u32 in 0..=40) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.digest(stack([u8; 40])[0..bytes])
+  p.is_whole() == (bytes == 0 or bytes == digest_bytes)
+  p.write(&arena.source)
+  let _ = p.rows(count = count, items = stack([u32; 4])[0..n], each = (it) { p.word(it) })
+  p.is_whole() == (n == count)
+}
+
+// Past the end a number is 0, whatever the pen is handed.
+property(n: u32, bytes: [u8; 8], count: u32 in 0..=8) {
+  let p = stack(Pen)
+  p.read(bytes[0..count], stack(Memory.Source))
+  let read = p.word(n)
+  read == (if count < 4 then 0 else load(u32, bytes))
+  p.is_whole() == (count >= 4)
+  p.long(n) == 0 and not p.is_whole()
 }
 
 // Something of every kind, by one description.
@@ -244,11 +276,11 @@ example {
   let _ = tried(&p, it)
   p.is_whole() and p.text.used() == packed
 
-  // [Reader] says the same of each member.
-  let r = stack(Reader.Cursor)
+  // [Readers] says the same of each member.
+  let r = stack(Readers.Reader)
   r.open(packed)
   r.byte() == 0xA1 and r.half() == 0xB2C3 and r.long() == 0x0102030405060708 and r.byte() == 1
-  r.string() == "short" and r.bytes() == "all"
+  r.string() == "short" and r.long_text() == "all"
   r.half() == 2
   r.skip_string()
   r.string() == "" and r.entries() == 2

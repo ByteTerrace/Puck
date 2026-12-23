@@ -33,7 +33,6 @@ import Records
 import Rows
 import Rounds
 import TellTypes
-import Texts
 import Types
 import Views
 
@@ -51,12 +50,7 @@ positional fn named(c: &Checking.Checking, name: u32, middle: [u8], last: [u8]) 
 
 /// The number of the name that [first], [middle] and [last] are together.
 export positional fn joined(c: &Checking.Checking, first: [u8], middle: [u8], last: [u8]) -> u32 {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(first) + length(middle) + length(last))
-  line.write(first)
-  line.write(middle)
-  line.write(last)
-  return c.name(line.written() else "")
+  return c.name(c.kept.joined([first, middle, last]))
 }
 
 /// What the function type [type] takes.
@@ -229,10 +223,7 @@ export positional fn begin(c: &Checking.Checking, nth: u32) -> u32 {
     for k in 0..length(params) { if params[k].name == name { one.on = wrap(u32(k)) } }
   } else {
     let number: u32 = wrap(u32(count(for block in c.blocks.used() where block.on == nowhere)) + 1)
-    let digits = stack(Texts.Writer)
-    digits.to = stack([u8; 20])
-    digits.write_u64(number)
-    one.name = named(&c, own.name, "'block", digits.written() else "")
+    one.name = named(&c, own.name, "'block", c.kept.decimal(number))
     if let filler = &c.module.fillers.used()[give.filler] { filler.symbol = one.name }
   }
   if let row = &c.gives_over.used()[nth] { row.block = c.blocks.count }

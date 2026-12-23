@@ -10,7 +10,6 @@ module Families
 import Checking
 import TellCalls
 import TellDeclared
-import Texts
 
 const nowhere: u32 = Checking.nowhere
 
@@ -90,13 +89,7 @@ export positional fn is_in(c: &Checking.Checking, node: u32, name: [u8]) -> bool
 
 // The name `Box(2)` of the struct with [lanes] in the family [name].
 positional fn called(c: &Checking.Checking, name: u32, lanes: u32) -> u32 {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(c.names.text(name)) + 13)
-  line.write(c.names.text(name))
-  line.write("(")
-  line.write_u64(lanes)
-  line.write(")")
-  return c.name(line.written() else "")
+  return c.name(c.kept.joined([c.names.text(name), "(", c.kept.decimal(lanes), ")"]))
 }
 
 /// The family that the exported name [name] of `Box(2)` belongs to, or 0 if that is no such name.

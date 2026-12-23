@@ -286,11 +286,10 @@ positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function?
     // A product with a number of `unit64` has the digits of that behind its point.
     if op == .multiply and w.operand_type(step, 1).kind == .unit64 { from.kind = .unit64 }
   }
-  let called = stack(Texts.Writer)
-  called.to = stack([u8; 64])
+  let called = stack(Texts.Writer(to = stack([u8; 64])))
   var kind = if converts(op) then longer(from.kind) else from.kind
   for _ in 0..3 {
-    called.used = 0
+    called.clear()
     ShaderRules.say(&called, "ShaderMath.")
     ShaderRules.say(&called, Steps.word_of(op))
     ShaderRules.say(&called, "_")

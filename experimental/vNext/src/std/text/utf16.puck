@@ -24,7 +24,8 @@ export fn joined(high: u32, low: u32) -> u32 in from_pairs..Utf8.scalar_end {
 
 example { joined(high = 0xD83D, low = 0xDE00) == 0x1F600 }
 
-/// Writes [text] into [to] and returns what it wrote, or `none` where [text] is ill formed or [to] too short.
+/// Writes [text] into [to] and returns what it wrote, or `none` where [text] is ill formed or [to] too short. Then [to]
+/// begins with the scalars before that place, each whole, and is as it was behind them.
 export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   var at: u32 = 0
   var n: u32 = 0
@@ -34,8 +35,10 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
     wrap(at += one.length)
     var unit = one.scalar
     if unit >= from_pairs {
+      // No first half without room for the second.
+      if n + 1 >= length(to) { return none }
       // The mask changes nothing. It shows the checker that the unit fits.
-      to[n] = u16(firsts - (from_pairs >> half_bits) + ((unit >> half_bits) & (2 * in_half + 1))) else { return none }
+      to[n] = u16(firsts - (from_pairs >> half_bits) + ((unit >> half_bits) & (2 * in_half + 1)))
       wrap(n += 1)
       unit = seconds | (unit & in_half)
     }
@@ -46,7 +49,8 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   return written
 }
 
-/// Writes [units] into [to] and returns what it wrote, or `none` where [units] are ill formed or [to] too short.
+/// Writes [units] into [to] and returns what it wrote, or `none` where [units] are ill formed or [to] too short. Then
+/// [to] begins with the scalars before that place, each whole, and is as it was behind them.
 export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
   var n: u32 = 0
   var high: u32 = 0      // the first half of a pair that waits for its second, or 0
@@ -59,10 +63,9 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
     }
     let one = Utf8.encode(scalar = if second then joined(high = high, low = unit) else unit)
     high = 0
-    for i in 0..one.length {
-      to[n] = one.byte(i) else { return none }
-      wrap(n += 1)
-    }
+    let there = &to[n..n + one.length] else { return none }
+    for i in 0..one.length { there[i] = one.byte(i) }
+    wrap(n += one.length)
   }
   if high != 0 { return none }
   let written = to[0..n] else { return none }
@@ -117,6 +120,25 @@ property(a: u32 in 0..Utf8.scalar_end, b: u32 in 0..Utf8.scalar_end) {
   length(units) == (if a < from_pairs then 1 else 2) + (if b < from_pairs then 1 else 2)
   let back = to_utf8(units = units, to = stack([u8; 8])) else { return false }
   back == whole
+}
+
+// In a room that is too short stand the scalars that fit, and nothing of the next.
+property(bytes: u32 in 0..=11, units: u32 in 0..=6) {
+  let text = "aé日😀.😀"      // 1, 2, 3, 4, 1 and 4 bytes; 1, 1, 1, 2, 1 and 2 units.
+  let to = stack([u16; 7])
+  let _ = from_utf8(text = text, to = &to[0..units])
+  let fit: u32 = if units == 4 then 3 else units
+  for i in 0..7u32 { (to[i] != 0) == (i < fit) }
+  let whole = stack([u16; 8])
+  let all = from_utf8(text = text, to = &whole) else { return false }
+  let back = stack([u8; 15])
+  let _ = to_utf8(units = all, to = &back[0..bytes])
+  let kept: u32 = if bytes < 1 then 0
+      else if bytes < 3 then 1
+      else if bytes < 6 then 3
+      else if bytes < 10 then 6
+      else bytes
+  back[0..kept] == text[0..kept] and all(for i in kept..15 { back[i] == 0 })
 }
 
 // Any three units are refused, or come back the same.

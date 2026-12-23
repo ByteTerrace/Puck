@@ -194,8 +194,7 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
   let parts = stack([Run; edits + 4])
   parts[0].start = b.words.count
   var part: u32 in 0..edits + 4 = 0
-  let rest = stack(Texts.Cursor)
-  rest.rest = say
+  let rest = stack(Texts.Cursor(rest = say))
   while length(rest.rest) > 0 bound Views.most {
     var mark: u32 = length(marks)
     for i in 0..length(marks) {

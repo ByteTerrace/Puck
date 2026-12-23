@@ -199,8 +199,7 @@ export const most: u32 = 64
 // Writes a source to [to] that has each line of [text] as a call of `rule`, so that the parser of Puck reads all of them.
 positional fn as_calls(text: [u8], to: &Lists.List(u8), supply: &Supplies.Supply) {
   supply.push_all(&to, "module R\nfn rules() {\n  rule(")
-  let rest = stack(Texts.Cursor)
-  rest.rest = text
+  let rest = stack(Texts.Cursor(rest = text))
   while length(rest.rest) != 0 bound Pir.nowhere {
     var more: [u8] = ", "
     if not (rest.consume_prefix(" => ") or rest.consume_prefix(" when ")) {
@@ -282,8 +281,7 @@ fn meant(word: [u8], unary: bool) -> Term? {
   }
   for n in 0..length(named) {
     if unary and named[n].parts != 1 { continue }
-    let rest = stack(Texts.Cursor)
-    rest.rest = named[n].words
+    let rest = stack(Texts.Cursor(rest = named[n].words))
     for i in 0..length(named[n].words) {
       let one = rest.read_until(' ') else { break }
       if one != word { continue }

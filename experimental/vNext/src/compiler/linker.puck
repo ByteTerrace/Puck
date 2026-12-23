@@ -398,13 +398,13 @@ positional fn is_right(l: &Linker, name: [u8], told: &Texts.Writer) -> bool {
     told.write("room The machine code of `")
     told.write(name)
     told.write("` was not made: ")
-    told.write_u64(u32(chosen))
+    told.write_number(u32(chosen))
     told.write(" ")
-    told.write_u64(u32(code.fault))
+    told.write_number(u32(code.fault))
     told.write(" ")
-    told.write_u64(u32(l.bench.made.choice.fault))
+    told.write_number(u32(l.bench.made.choice.fault))
     told.write(" ")
-    told.write_u64(code.step)
+    told.write_number(code.step)
   }
   return false
 }

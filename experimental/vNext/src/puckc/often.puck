@@ -288,15 +288,13 @@ positional fn read_records(c: &Counts, m: &Shell.Shell, folder: [u8]) {
   let files = stack(Lists.List(Shell.Path))
   m.list(folder, false, &files)
   for file in files.used() {
-    let lines = stack(Texts.Cursor)
-    lines.rest = m.read(file.text) else ""
+    let lines = stack(Texts.Cursor(rest = m.read(file.text) else ""))
     var is_ours = false
     var is_node = false
     var each: u64 = 0
     while length(lines.rest) > 0 bound nowhere {
       let line = lines.read_until('\n') else { break }
-      let words = stack(Texts.Cursor)
-      words.rest = line
+      let words = stack(Texts.Cursor(rest = line))
       let first = words.read_until(' ') else { continue }
       if first == "world" {
         let name = words.read_until(',') else { continue }

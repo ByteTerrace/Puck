@@ -12,7 +12,7 @@ import Lists
 import Measures
 import Near
 import Pir
-import Reader
+import Readers
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -71,11 +71,11 @@ struct Field { key: [u8] name: [u8] type: u32 at: u32 was: [u8] count: u32 }
 
 // ---- Types
 
-positional fn from_text(a: &Area, at: u32) -> Reader.Cursor {
-  return Reader.Cursor(rest = a.layout.text[at..] else "", cut = false)
+positional fn from_text(a: &Area, at: u32) -> Readers.Reader {
+  return Readers.Reader(rest = a.layout.text[at..] else "", cut = false)
 }
 
-positional fn next_field(r: &Reader.Cursor) -> Field {
+positional fn next_field(r: &Readers.Reader) -> Field {
   let made = stack(Field)
   made.key = r.string()
   made.name = r.string()
@@ -96,7 +96,7 @@ positional fn type_at(a: &Area, type: u32) -> Layouts.Type {
 // The field [nth] of the struct [type].
 positional fn field(a: &Area, type: u32, nth: u32) -> Field {
   let of = type_at(&a, type)
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r = from_text(&a, of.of)
   for _ in 0..nth { let _ = next_field(&r) }
   return next_field(&r)
@@ -112,7 +112,7 @@ positional fn field_named(a: &Area, type: u32, name: [u8]) -> u32 {
 
 // What an enum says of itself: the form, and the lists behind it.
 positional fn form_of(a: &Area, type: u32) -> u32 {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r = from_text(&a, type_at(&a, type).from)
   let _ = r.word()
   return r.word()
@@ -127,7 +127,7 @@ struct Variant { is_there: bool name: [u8] number: u64 type: u32 }
 // The variant [nth] of the enum [type], with the type of the value that it holds or [nowhere].
 positional fn variant(a: &Area, type: u32, nth: u32) -> Variant {
   let form = form_of(&a, type)
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r = from_text(&a, type_at(&a, type).from)
   r.skip(8)
   let all = r.entries()
@@ -142,7 +142,7 @@ positional fn variant(a: &Area, type: u32, nth: u32) -> Variant {
       made.type = r.word()
       if made.type != nowhere {
         r.skip(4)
-        let _ = r.bytes()
+        let _ = r.long_text()
       }
       for _ in 0..r.half() { r.skip_string() }
     }
@@ -392,7 +392,7 @@ positional fn find_member(r: &Edited.Room, a: &Area, prefix: [u8], index: [u8], 
       let of = type_at(&a, one.type)
       var last: u64 = 0
       for k in 0..length(prefix) { if prefix[k] == '.' { last = k + 1 } }
-      let names = stack(Reader.Cursor)
+      let names = stack(Readers.Reader)
       names = from_text(&a, of.from)
       if of.kind == .handle and names.string() == prefix[last..] {
         m.place = 0
@@ -431,11 +431,9 @@ positional fn tell_field(
   to: &Found,
 ) -> bool {
   if prefix == a.key {
-    let lines = stack(Texts.Cursor)
-    lines.rest = a.passes
+    let lines = stack(Texts.Cursor(rest = a.passes))
     while length(lines.rest) > 0 bound nowhere {
-      let rest = stack(Texts.Cursor)
-      rest.rest = lines.read_until('\n') else ""
+      let rest = stack(Texts.Cursor(rest = lines.read_until('\n') else ""))
       if (rest.read_until('\t') else "") != name { continue }
       let _ = rest.read_until('\t')
       if (rest.read_until('\t') else "") != "" { continue }
@@ -457,7 +455,7 @@ positional fn tell_field(
   if of.kind == .record {
     for k in 0..of.count {
       let one = field(&a, type, k)
-      let was = stack(Reader.Cursor)
+      let was = stack(Readers.Reader)
       was.rest = one.was
       var is_it = one.key == name
       for _ in 0..one.count { if was.string() == name { is_it = true } }
@@ -482,11 +480,9 @@ positional fn tell_field(
 // The fields of its own state that a pass reads, by what [Checker] says of them.
 positional fn read_by(r: &Edited.Room, a: &Area, text: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
-  let fields = stack(Texts.Cursor)
-  fields.rest = text
+  let fields = stack(Texts.Cursor(rest = text))
   while length(fields.rest) > 0 bound nowhere {
-    let one = stack(Texts.Cursor)
-    one.rest = up_to_comma(&fields)
+    let one = stack(Texts.Cursor(rest = up_to_comma(&fields)))
     if (one.read_until(':') else "") != "-1" { continue }
     let nth = number(one.read_until(':') else "") else { continue }
     if all.count > 0 { r.push_all(&all, ", ") }
@@ -667,11 +663,9 @@ positional fn up_to_comma(r: &Texts.Cursor) -> [u8] {
 /// Reads what the checker says of the scripts of a module ([Checker.Checked.waits]). [tree] is that of its source.
 export positional fn scripts(r: &Edited.Room, waits: [u8], tree: &Grammar.Tree) -> [Script] {
   let all = stack(Lists.List(Script))
-  let lines = stack(Texts.Cursor)
-  lines.rest = waits
+  let lines = stack(Texts.Cursor(rest = waits))
   while length(lines.rest) > 0 bound nowhere {
-    let line = stack(Texts.Cursor)
-    line.rest = lines.read_until('\n') else ""
+    let line = stack(Texts.Cursor(rest = lines.read_until('\n') else ""))
     let one = stack(Script)
     one.name = line.read_until('\t') else ""
     one.node = number(line.read_until('\t') else "") else 0

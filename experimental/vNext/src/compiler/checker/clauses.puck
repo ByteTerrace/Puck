@@ -206,20 +206,16 @@ export positional fn ended(c: &Checking.Checking, own: &Checking.Function, writt
   }
   let is_in = c.has(node, "..=")
   if optional { own.gives = Checking.Said(type = Optionals.type_of(&c, own.gives.type)) }
-  let text = stack(Texts.Writer)
   let tokens = &c.tree.tokens
   let said = tokens.source[tokens.token(c.tree.node(last).first).start..tokens.token(sat(c.tree.node(last).end
       - 1)).end]
       else ""
-  text.to = c.kept.zeros(length(said) + 16)
-  text.write(if is_in then "result <= " else "result < ")
-  text.write(said)
   if own.claims.count == 0 { own.claims.at = c.claims.count }
   let one = Checking.Claim(
     first = Checking.Claimed(of = Claims.result, times = 1),
     second = high,
     plus = if is_in then 0 else 1,
-    said = c.run(text.written() else ""),
+    said = c.run(c.kept.joined([if is_in then "result <= " else "result < ", said])),
   )
   c.kept.push(&c.claims, one)
   own.claims.count = sat(c.claims.count - own.claims.at)

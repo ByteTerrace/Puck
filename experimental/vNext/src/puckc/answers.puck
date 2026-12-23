@@ -246,10 +246,9 @@ export positional fn worth(a: &Answer, of: u32, name: [u8]) -> [u8] {
       let is_number = type.form == .number or type.form == .ranged
       if not is_number { return "" }
       let lane = c.lanes[0]
-      let w = stack(Texts.Writer)
-      w.to = a.table.room.zeros(64)
-      Literals.write(w = &w, bits = (u128(lane.high) << 64) | lane.low, kind = Kinds.Kind(type.kind) else .none)
-      return w.written() else ""
+      let kind = Kinds.Kind(type.kind) else .none
+      let bits = (u128(lane.high) << 64) | lane.low
+      return a.table.room.joined([Literals.text(bits = bits, kind = kind, to = stack([u8; Literals.longest_text]))])
     }
   }
   return ""

@@ -89,8 +89,7 @@ positional fn take(l: &Lines, key: [u8]) {
 }
 
 positional fn is_next(l: &Lines, key: [u8]) -> bool {
-  let ahead = stack(Texts.Cursor)
-  ahead.rest = l.after.rest
+  let ahead = stack(Texts.Cursor(rest = l.after.rest))
   return l.refused == .none and ahead.consume_prefix(key)
 }
 
@@ -122,14 +121,6 @@ positional fn number(l: &Lines, text: [u8]) -> u64 {
   return n
 }
 
-// Decodes hex digits into to; requires exact length 2 * length(to) (at most [P384.key_bytes]).
-positional fn unhex(text: [u8], to: &[u8]) -> bool {
-  let n = length(to)
-  return n <= P384.key_bytes
-      and length(text) == n * 2
-      and Bytes.decode_hex(to = address(to), from = address(text), count = n)
-}
-
 // Returns the text from the start of whole up to what comes after the current line.
 positional fn so_far(l: &Lines, whole: [u8]) -> [u8] {
   return whole[0..min(sat(length(whole) - length(l.after.rest)), length(whole))]
@@ -141,7 +132,7 @@ fn curve_line(l: &Lines, key: [u8], to: &[u8]) {
   let scheme = l.word()
   let text = l.last()
   if scheme != "ecdsa-p384-sha384" { l.refuse(.scheme) }
-  if not unhex(text, &to) { l.refuse(.hash) }
+  if not Texts.read_hex(text = text, to = to) { l.refuse(.hash) }
 }
 
 fn public_key(l: &Lines, key: [u8], to: &[u8; P384.key_bytes]) {
@@ -175,7 +166,7 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
     } else if name != "win" and name != "linux" {
       l.refuse(.platform)
     }
-    if not unhex(digits, hash) { l.refuse(.hash) }
+    if not Texts.read_hex(text = digits, to = hash) { l.refuse(.hash) }
     let _ = l.number(bytes)
     if not Views.is_less(a = previous, b = name) { l.refuse(.unsorted) }
     previous = name
@@ -195,7 +186,7 @@ fn objects(l: &Lines, roled: [u8]) {
     l.take("object ")
     let digits = l.word()
     let bytes = l.last()
-    if not unhex(digits, hash) { l.refuse(.hash) }
+    if not Texts.read_hex(text = digits, to = hash) { l.refuse(.hash) }
     let _ = l.number(bytes)
     if not Views.is_less(a = previous, b = digits) { l.refuse(.unsorted) }
     previous = digits
@@ -216,7 +207,7 @@ export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   let sequence = l.one("sequence ")
   m.sequence = l.number(sequence)
   let parent = l.one("parent ")
-  if not unhex(parent, m.parent) { l.refuse(.hash) }
+  if not Texts.read_hex(text = parent, to = m.parent) { l.refuse(.hash) }
   if m.sequence == 0 or (m.sequence == 1) != Views.is_zero(of = m.parent) { l.refuse(.parent) }
   let lines = l.after.rest
   m.has_stub = false
@@ -227,7 +218,7 @@ export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   l.objects(roled)
   m.listed = l.so_far(lines)
   let signer = l.one("signer ")
-  if not unhex(signer, m.signer) { l.refuse(.hash) }
+  if not Texts.read_hex(text = signer, to = m.signer) { l.refuse(.hash) }
   m.signed = l.so_far(text)
   return l.signature(&m.signature)
 }
@@ -239,8 +230,7 @@ export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   l.public_key(key = "key ", to = &c.key)
   c.channels = l.one("channels ")
   var previous: [u8] = ""
-  let r = stack(Texts.Cursor)
-  r.rest = c.channels
+  let r = stack(Texts.Cursor(rest = c.channels))
   while length(r.rest) > 0 bound 4294967295 {
     let channel = next_channel(&r)
     if not Http.is_channel(text = channel) { l.refuse(.channel) }
@@ -264,7 +254,7 @@ export fn association(text: [u8], is_body: bool, b: &Association) -> Refusal {
   b.channel = l.one("channel ")
   if not Http.is_channel(text = b.channel) { l.refuse(.channel) }
   let key = l.one("key ")
-  if not unhex(key, b.key) { l.refuse(.hash) }
+  if not Texts.read_hex(text = key, to = b.key) { l.refuse(.hash) }
   let lines = l.after.rest
   let _ = l.product("image ")
   let _ = l.product("interface ")
@@ -276,7 +266,7 @@ export fn association(text: [u8], is_body: bool, b: &Association) -> Refusal {
   }
   b.listed = l.so_far(lines)
   let signer = l.one("signer ")
-  if not unhex(signer, b.signer) { l.refuse(.hash) }
+  if not Texts.read_hex(text = signer, to = b.signer) { l.refuse(.hash) }
   b.signed = l.so_far(text)
   if not is_body { return l.signature(&b.signature) }
   if length(l.after.rest) > 0 { l.refuse(.form) }
@@ -288,7 +278,7 @@ positional fn product(l: &Lines, key: [u8]) -> [u8] {
   l.take(key)
   let digits = l.word()
   let bytes = l.last()
-  if not unhex(digits, stack([u8; 32])) { l.refuse(.hash) }
+  if not Texts.read_hex(text = digits, to = stack([u8; 32])) { l.refuse(.hash) }
   let _ = l.number(bytes)
   return digits
 }
@@ -304,8 +294,7 @@ positional fn next_channel(r: &Texts.Cursor) -> [u8] {
 
 /// Returns `true` if [c] authorizes signing for [channel].
 export fn may_sign(c: &Certificate, channel: [u8]) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = c.channels
+  let r = stack(Texts.Cursor(rest = c.channels))
   while length(r.rest) > 0 bound 4294967295 {
     if next_channel(&r) == channel { return true }
   }
@@ -334,7 +323,7 @@ export fn next_plan(r: &Texts.Cursor, kind: [u8], plan: &[u8; 32]) -> [u8]? {
   let line = stack(Listed)
   while next_listed(r = &r, to = &line) bound 1048576 {
     if line.kind != kind { continue }
-    if not unhex(line.digits, plan) { return none }
+    if not Texts.read_hex(text = line.digits, to = plan) { return none }
     return line.name
   }
   return none
@@ -343,8 +332,7 @@ export fn next_plan(r: &Texts.Cursor, kind: [u8], plan: &[u8; 32]) -> [u8]? {
 /// Searches the accepted manifest [text] for the role [name] of [kind]. Returns `true` and writes its digest to [plan]
 /// if found; otherwise returns `false`.
 export fn plan_of(text: [u8], kind: [u8], name: [u8], plan: &[u8; 32]) -> bool {
-  let lines = stack(Texts.Cursor)
-  lines.rest = text
+  let lines = stack(Texts.Cursor(rest = text))
   while true bound 1048576 {
     let listed = next_plan(r = &lines, kind = kind, plan = plan) else { return false }
     if listed == name { return true }
@@ -358,7 +346,7 @@ export fn next_needed(r: &Texts.Cursor, hash: &[u8; 32]) -> u64? {
   let line = stack(Listed)
   while next_listed(r = &r, to = &line) bound 1048576 {
     if line.kind != "object" and line.kind != "world" and line.name != Os.system { continue }
-    if not unhex(line.digits, hash) { return none }
+    if not Texts.read_hex(text = line.digits, to = hash) { return none }
     return Texts.parse_u64(text = line.size)
   }
   return none

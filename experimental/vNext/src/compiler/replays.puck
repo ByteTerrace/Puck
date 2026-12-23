@@ -26,7 +26,7 @@ import Migrations
 import Origins
 import Pages
 import Pir
-import Reader
+import Readers
 import Rooms
 import Sessions
 import Slices
@@ -385,7 +385,7 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
   if not Identities.is_recording_of(bytes = tape, id = h.world) {
     return h.refuse(["This is no recording of `", h.plan.family, "`."])
   }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = tape[size(Identities.RecordingHeader)..] else ""
   while length(r.rest) > 0 bound nowhere {
     let one = stack(Record)
@@ -406,7 +406,7 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
 
 /// Has one tick bring the input [bytes], which a node stored.
 export positional fn take_input(h: &History, bytes: [u8]) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = bytes
   let one = stack(Record)
   if not h.take_record(&r, &one) { return false }
@@ -415,7 +415,7 @@ export positional fn take_input(h: &History, bytes: [u8]) -> bool {
   return true
 }
 
-positional fn take_record(h: &History, r: &Reader.Cursor, to: &Record) -> bool {
+positional fn take_record(h: &History, r: &Readers.Reader, to: &Record) -> bool {
   to.tick = r.long()
   let flags = r.byte()
   to.is_failed = flags & Identities.tick_failed != 0
@@ -447,8 +447,7 @@ export positional fn restore(h: &History, arena: [u8], tick: u64, program: [u8])
   }
   Views.clear(of = own)
   if not h.genesis(wrap(tick + 1)) { return false }
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 1024])
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
   let is_new: &[bool] = h.room.zeros(length(h.plan.blocks))
   let areas = h.map.areas.used()
   let fits = Migrations.run(program = program, before = arena, after = own, told = &told, rest = (act, block, from) {
@@ -554,7 +553,7 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
     }
   }
   if lists == "" { return }
-  let c = stack(Reader.Cursor)
+  let c = stack(Readers.Reader)
   c.rest = lists
   for _ in 0..c.half() {
     let to = c.half()
@@ -588,7 +587,7 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
   for _ in 0..c.half() {
     let port = ports[c.half()] else { return }
     let tick = c.long()
-    let bytes = c.bytes()
+    let bytes = c.long_text()
     let shown = h.port_of(port)
     let sender = wrap(port.offset + 32)
     h.put_long(sender, tick)
@@ -615,7 +614,7 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
     let ask = asks[c.half()] else { return }
     let place = c.word()
     let number = c.long()
-    let bytes = c.bytes()
+    let bytes = c.long_text()
     let at = place_of(ask, place)
     let waiting = wrap(at + waits_at)
     if h.byte_at(waiting) == 0 or h.long_at(at) != number { continue }
@@ -728,7 +727,7 @@ positional fn running(h: &History, answer: Blueprints.Answer) -> u32 {
 positional fn decide(h: &History, s: &Slices.Slice, lists: [u8]) -> Went {
   let answers = h.plan.answers
   let seats = h.plan.seats
-  let c = stack(Reader.Cursor)
+  let c = stack(Readers.Reader)
   c.rest = lists
   Identities.skip_lists(r = &c, from = 0, to = Identities.questions_at)
   for _ in 0..c.half() {
@@ -737,7 +736,7 @@ positional fn decide(h: &History, s: &Slices.Slice, lists: [u8]) -> Went {
     let asker = c.word()
     let number = c.long()
     let brings = c.long()
-    let question = c.bytes()
+    let question = c.long_text()
     let row = row_of(answer, asker)
     let decided = wrap(row + decided_at)
     let last = h.long_at(decided)

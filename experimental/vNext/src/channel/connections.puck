@@ -201,8 +201,7 @@ positional fn is_method(word: [u8]) -> bool {
 
 // Splits a head that ends with an empty line.
 positional fn split_head(text: [u8], to: &Head) -> Fault {
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   let line = stack(Texts.Cursor)
   line.rest = r.read_until('\r') else { return .start }
   let _ = r.read_bytes(1)
@@ -217,8 +216,7 @@ positional fn split_head(text: [u8], to: &Head) -> Fault {
     let number = Texts.parse_u64(text = to.second) else 0
     if to.first != "HTTP/1.1" or number < 100 or number > 599 { return .start }
   }
-  let rest = stack(Texts.Cursor)
-  rest.rest = to.lines
+  let rest = stack(Texts.Cursor(rest = to.lines))
   while length(rest.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
     field.rest = rest.read_until('\r') else { return .line }
@@ -232,35 +230,24 @@ positional fn split_head(text: [u8], to: &Head) -> Fault {
   to.length = none
   if let _ = to.header("Transfer-Encoding") { return .length }
   if let said = to.header("Content-Length") {
-    let is_number = all(for b in said { Texts.is_digit(c = b) })
-    let count = Texts.parse_u128(text = said) else { return .length }
-    if not is_number or count > 0x7FFFFFFFFFFFFFFF { return .length }
-    to.length = u64(min(count, 0x7FFFFFFFFFFFFFFF))
+    let count = Texts.parse_u64(text = said) else { return .length }
+    if count > greatest(i64) { return .length }
+    to.length = count
   } else if to.first == "PUT" or to.first == "POST" {
     return .length
   }
   return .none
 }
 
-// Whether two names are one but for small and capital letters.
-positional fn is_named(a: [u8], b: [u8]) -> bool {
-  if length(a) != length(b) { return false }
-  for i in 0..length(a) { if small(a[i]) != small(b[i]) { return false } }
-  return true
-}
-
-positional fn small(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
-
 /// The value of the header [name], without the blanks around it.
 export positional fn header(h: &Head, name: [u8]) -> [u8]? {
-  let rest = stack(Texts.Cursor)
-  rest.rest = h.lines
+  let rest = stack(Texts.Cursor(rest = h.lines))
   while length(rest.rest) > 2 bound 65536 {
     let field = stack(Texts.Cursor)
     field.rest = rest.read_until('\r') else { return none }
     let _ = rest.read_bytes(1)
     let own = field.read_until(':') else { continue }
-    if not is_named(own, name) { continue }
+    if not Texts.is_same_word(a = own, b = name) { continue }
     var value = field.rest
     while (value[0] else 0) == ' ' bound 8192 { value = value[1..] else "" }
     while length(value) > 0 bound 8192 {
@@ -275,5 +262,5 @@ export positional fn header(h: &Head, name: [u8]) -> [u8]? {
 /// Whether [h] has the header [name] with the value [value], in small or capital letters.
 export positional fn says(h: &Head, name: [u8], value: [u8]) -> bool {
   let own = h.header(name) else { return false }
-  return is_named(own, value)
+  return Texts.is_same_word(a = own, b = value)
 }

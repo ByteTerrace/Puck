@@ -219,10 +219,10 @@ positional fn put_share(r: &Edited.Room, to: &Lists.List(u8), part: u64, whole: 
   let unit: u128 = if digits == 1 then 10 else 100
   let made: u64 = wrap(u64((u128(part) * unit * 2 + whole) / max(u128(whole) * 2, 1)))
   let by = u64(unit)
-  r.put_number(&to, wrap(u32(made / max(by, 1))))
+  r.push_number(&to, wrap(u32(made / max(by, 1))))
   put(&r, &to, ".")
-  if digits == 2 { r.put_number(&to, wrap(u32(made / 10 % 10))) }
-  r.put_number(&to, wrap(u32(made % 10)))
+  if digits == 2 { r.push_number(&to, wrap(u32(made / 10 % 10))) }
+  r.push_number(&to, wrap(u32(made % 10)))
 }
 
 positional fn shares(m: &Pir.Module, r: &Edited.Room, did: &Measured, from: &Cases, f: u32) -> [u8] {
@@ -301,9 +301,9 @@ positional fn price(
   if from.stacks.count < cases {
     let why = stack(Lists.List(u8))
     s.room.push_all(&why, "Only ")
-    s.room.put_number(&why, from.stacks.count)
+    s.room.push_number(&why, from.stacks.count)
     s.room.push_all(&why, " of ")
-    s.room.put_number(&why, from.drawn)
+    s.room.push_number(&why, from.drawn)
     s.room.push_all(&why, " draws reached the call (at least 1000 required).")
     block.refused = why.used()
     return true

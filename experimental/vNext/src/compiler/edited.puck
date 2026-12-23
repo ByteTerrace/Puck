@@ -22,9 +22,9 @@ import Kinds
 import Lists
 import Memory
 import Pir
+import Texts
 
 const nowhere: u32 = Pir.nowhere
-const tens: [u32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
 
 /// The marks below this one say something else to who gave them than where a step comes from.
 export const below_mark: u32 = 4
@@ -98,6 +98,33 @@ export positional fn put_all(from: &Room, to: &Lists.List(T), items: [T]) -> Pir
   let at = to.count
   from.push_all(&to, items)
   return Pir.Span(at = at, count = wrap(to.count - at))
+}
+
+/// Puts [number] in decimal at the end of [to].
+export positional fn push_number(from: &Room, to: &Lists.List(u8), number: T) where T in integer {
+  from.push_all(&to, Texts.decimal(number, stack([u8; Texts.longest_number])))
+}
+
+/// Returns [parts] as one text.
+export positional fn joined(from: &Room, parts: [[u8]]) -> [u8] {
+  var size: u64 = 0
+  for part in parts { sat(size += length(part)) }
+  let memory: &[u8] = from.zeros(size)
+  let all = stack(Lists.List(memory = memory))
+  for part in parts { from.push_all(&all, part) }
+  return all.used()
+}
+
+/// Returns [number] in decimal.
+export positional fn decimal(from: &Room, number: T) -> [u8] where T in integer {
+  return from.joined([Texts.decimal(number, stack([u8; Texts.longest_number]))])
+}
+
+/// Returns [bytes] as hexadecimal digits, two for each.
+export positional fn hex(from: &Room, bytes: [u8]) -> [u8] {
+  let made = stack(Texts.Writer(to = from.zeros(sat(2 * length(bytes)))))
+  made.write_hex(bytes)
+  return made.shortened()
 }
 
 /// Takes [count] zeros. Where there is no room for them it gives none, and [Room.full] says so.
@@ -261,23 +288,13 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
   c.room.push_all(&c.names, start)
   if nth != nowhere {
     c.room.push_all(&c.names, ".")
-    c.write_number(nth)
+    c.room.push_number(&c.names, nth)
   }
   c.room.push_all(&c.names, tag)
-  if number != 0 { c.write_number(number) }
+  if number != 0 { c.room.push_number(&c.names, number) }
   let name = Pir.Span(at = at, count = wrap(c.names.count - at))
   c.room.push(&c.notes, Note())
   return c.room.put(&c.values, Pir.Value(type = type, name = name, step = nowhere))
-}
-
-positional fn write_number(c: &Code, number: u32) { c.room.put_number(&c.names, number) }
-
-/// Puts the digits of [number] at the end of [to].
-export positional fn put_number(from: &Room, to: &Lists.List(u8), number: u32) {
-  for k in 0..10 {
-    let place = tens[9 - k]
-    if number >= place or k == 9 { from.push(&to, 48 + u8(number / place % 10)) }
-  }
 }
 
 /// Puts [value] into the lanes that [type] has, as the numbers of a constant.
@@ -757,7 +774,7 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
     if number != 0 {
       value.name = c.room.put_all(&c.names, Pir.rows(of = body.names, span = v.name) else "")
       c.room.push_all(&c.names, tag)
-      c.write_number(number)
+      c.room.push_number(&c.names, number)
       value.name.count = wrap(c.names.count - value.name.at)
     }
     if v.step != nowhere { wrap(value.step += steps) }

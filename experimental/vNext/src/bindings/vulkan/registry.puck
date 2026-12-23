@@ -58,8 +58,7 @@ export positional fn fail(r: &Registry, first: [u8], name: [u8], second: [u8]) {
 
 // Whether a list of APIs with commas has Vulkan, and not only its safety critical sister.
 positional fn has_vulkan(list: [u8]) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = list
+  let r = stack(Texts.Cursor(rest = list))
   while true bound 64 {
     let one = r.read_until(',') else { return r.rest == "vulkan" }
     if one == "vulkan" { return true }
@@ -247,8 +246,7 @@ positional fn made(m: &Shell.Shell, r: &Registry, name: [u8], to: &Made) -> bool
   let text = Markup.value(&m, &r.tree, node)
   let front = "VK_MAKE_API_VERSION"
   let at = Phrases.find(text, front, 0) else { return false }
-  let rest = stack(Texts.Cursor)
-  rest.rest = text[at + length(front)..] else ""
+  let rest = stack(Texts.Cursor(rest = text[at + length(front)..] else ""))
   if (rest.rest[0] else ' ') != '(' or next_part(&rest) != "0" { return false }
   to.major = next_part(&rest)
   to.minor = next_part(&rest)

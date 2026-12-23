@@ -129,7 +129,7 @@ positional fn put_name(c: &Code, f: &Pir.Function, number: u32) -> Pir.Span {
   let m = &c.merge.to
   let at = wrap(m.names.count - f.names.at)
   c.merge.room.push_all(&m.names, "v")
-  c.merge.room.put_number(&m.names, number)
+  c.merge.room.push_number(&m.names, number)
   return Pir.Span(at = at, count = wrap(m.names.count - f.names.at - at))
 }
 

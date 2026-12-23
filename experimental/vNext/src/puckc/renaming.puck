@@ -108,8 +108,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
 
 // Reads a list of names, each with its new one behind it in the line.
 positional fn list_wanted(w: &Refactors.Work, text: [u8], to: &Lists.List(Asked)) {
-  let lines = stack(Texts.Cursor)
-  lines.rest = text
+  let lines = stack(Texts.Cursor(rest = text))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_until('\n') else { break }
     let words = stack(Lists.List(Shell.Path))
@@ -654,8 +653,7 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   }
   for page in pages.used() {
     let text = m.read(page.text) else { continue }
-    let lines = stack(Texts.Cursor)
-    lines.rest = text
+    let lines = stack(Texts.Cursor(rest = text))
     var line: u32 = 0
     while length(lines.rest) > 0 bound greatest(u32) {
       let own = lines.read_until('\n') else { break }

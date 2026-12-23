@@ -138,12 +138,10 @@ positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.List(Exp
 positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
 
 positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(line)
+  let w = m.room.decimal(line)
   put(&m, &to, path)
   put(&m, &to, ":")
-  put(&m, &to, w.written() else "")
+  put(&m, &to, w)
   put(&m, &to, ": ")
 }
 
@@ -345,13 +343,6 @@ positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.P
   return false
 }
 
-positional fn say_number(number: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(number)
-  Shell.say(w.written() else "")
-}
-
 positional fn starts(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
 
 // Whether [block], a piece of code in a page, is a whole program: its first line behind comments begins a module.
@@ -509,13 +500,13 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
   }
   if wrong == 0 {
     Shell.say("All ")
-    say_number(files.count)
+    Shell.say_number(files.count)
     Shell.say(" programs say and do what they should.\n")
     return 0
   }
-  say_number(wrong)
+  Shell.say_number(wrong)
   Shell.say(" of ")
-  say_number(files.count)
+  Shell.say_number(files.count)
   Shell.say(" programs say or do otherwise.\n")
   return 1
 }

@@ -162,8 +162,7 @@ positional fn refuse(m: &Shell.Shell, clang: &Clang, all: &Lists.List(Question),
   var refused: u32 = 0
   while lines[0] != "" bound greatest(u32) {
     let line = Phrases.line(lines[0], lines)
-    let r = stack(Texts.Cursor)
-    r.rest = line
+    let r = stack(Texts.Cursor(rest = line))
     if not r.consume_prefix("ask.cpp:") { continue }
     let number = Phrases.next_number(&r) else { continue }
     if not r.consume_prefix(":") or Phrases.next_number(&r) == none or not r.consume_prefix(": error: ") { continue }
@@ -183,8 +182,7 @@ positional fn answer(m: &Shell.Shell, all: &Lists.List(Question), said: [u8], s:
   lines[0] = said
   while lines[0] != "" bound greatest(u32) {
     let line = Phrases.line(lines[0], lines)
-    let r = stack(Texts.Cursor)
-    r.rest = line
+    let r = stack(Texts.Cursor(rest = line))
     if not r.consume_prefix(front) { continue }
     let question = all.get(Phrases.next_number(&r) else greatest(u32)) else { continue }
     let sign = " constant "

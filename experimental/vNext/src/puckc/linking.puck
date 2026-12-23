@@ -137,13 +137,12 @@ export positional fn program(
   for k in reached.used() {
     w.add(&Sessions.checked_at((s.parts.get(k) else first).made)[0].checking.module, k == main)
   }
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 4096])
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
   var made: [u8] = ""
   if let file = w.write(who = &who, window = window, told = &told) {
     made = m.copied(file)
   } else {
-    let _ = Workspace.refuse(first = told.written() else "", second = "", third = "")
+    let _ = Workspace.refuse(first = told.shortened(), second = "", third = "")
   }
   w.close()
   return made

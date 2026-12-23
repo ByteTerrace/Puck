@@ -9,7 +9,7 @@ import Cpu
 import Pkm
 import Plan
 import Pool
-import Reader
+import Readers
 import Team
 import Texts
 
@@ -56,7 +56,7 @@ export fn map(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
 }
 
 fn check(plan: &Plan.Plan, entries: &[Entry]) -> Pkm.Refusal {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = plan.code
   let next = stack(Plan.Code)
   for i in 0..length(entries) {
@@ -81,9 +81,9 @@ fn check(plan: &Plan.Plan, entries: &[Entry]) -> Pkm.Refusal {
 
 // Checks that every plan binding slot matches the corresponding image import kind and ordinal.
 fn paired(e: &Entry, codes: u32) -> bool {
-  let imports = stack(Reader.Cursor)
+  let imports = stack(Readers.Reader)
   imports.rest = e.image.imports
-  let slots = stack(Reader.Cursor)
+  let slots = stack(Readers.Reader)
   slots.rest = e.slots
   let import = stack(Pkm.Import)
   while Pkm.next_import(r = &imports, import = &import) bound 4294967295 {
@@ -139,9 +139,9 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Pkm.Refusal {
   if count == 0 { return .none }
   e.cells = Os.reserve(bytes = count * 64)
   if e.cells == null { return .pages }
-  let imports = stack(Reader.Cursor)
+  let imports = stack(Readers.Reader)
   imports.rest = e.image.imports
-  let slots = stack(Reader.Cursor)
+  let slots = stack(Readers.Reader)
   slots.rest = e.slots
   let import = stack(Pkm.Import)
   let to = view_from_pointer(&[ptr], e.at + e.image.slots_at, count)

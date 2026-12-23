@@ -36,8 +36,7 @@ const files: [[u8]] = ["tool", "library", "metadata", "certificate"]
 /// Reads the settings in the file at [path] to [to]. Returns `false` once it said what is wrong with them.
 export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
   let text = m.read(path) else { return bad(path, "the file cannot be read", "") }
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   var has_title = false
   while length(r.rest) > 0 bound 65536 {
     var line = r.rest
@@ -51,8 +50,7 @@ export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
       has_title = true
       continue
     }
-    let words = stack(Texts.Cursor)
-    words.rest = line
+    let words = stack(Texts.Cursor(rest = line))
     let key = words.read_until(' ') else { return bad(path, "a line without a value: ", line) }
     let value = expanded(&m, words.rest)
     if any(for c in value { c == '%' }) { return bad(path, "an unknown variable: ", line) }
@@ -110,8 +108,7 @@ positional fn set(s: &Settings, key: [u8], value: [u8]) {
 // [text] with the values of the variables that it names as `%NAME%`. An unknown one stays as it is.
 positional fn expanded(m: &Shell.Shell, text: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   while true bound 1024 {
     let before = r.read_until('%') else { break }
     m.room.push_all(&to, before)

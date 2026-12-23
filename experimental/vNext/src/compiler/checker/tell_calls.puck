@@ -2,6 +2,7 @@
 module TellCalls
 import Builtins
 import Checking
+import Lists
 import Orders
 import Pir
 import TellNames
@@ -122,13 +123,6 @@ export positional fn unused_member(c: &Checking.Checking, node: u32) {
   )
 }
 
-positional fn decimal(c: &Checking.Checking, n: u64) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(20)
-  w.write_u64(n)
-  return w.written() else ""
-}
-
 /// Fill in missing type arguments and preserve the ones that were supplied.
 export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u64, given: u64) {
   if need == 0 or need > 64 { c.stop(.type_for_each_that_is_left_open, node) return }
@@ -136,9 +130,9 @@ export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u6
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   let title = TellTypes.name(&c, type)
-  let how_many = decimal(&c, need)
+  let how_many = c.kept.decimal(need)
   let word = if need == 1 then "type" else "types"
-  b.c = decimal(&c, given)
+  b.c = c.kept.decimal(given)
   b.d = word
   if given == 0 {
     b.tell(.T040, at.start, at.end, "`{a}` needs {b} {d}", title, how_many)
@@ -152,16 +146,14 @@ export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u6
       how_many,
     )
   }
-  let w = stack(Texts.Writer)
-  // Each of the at most 64 parameters in Opens adds at most `, u32`, inside one pair of parentheses.
-  w.to = c.kept.zeros(u64(sat(at.end - at.start)) + 5 * need + 2)
-  w.write("(")
+  let w = stack(Lists.List(u8))
+  c.kept.push(&w, '(')
   for k in 0..need {
-    if k > 0 { w.write(", ") }
-    if k < given { w.write(TellTypes.source(&c, c.part(node, wrap(u32(k))))) } else { w.write("u32") }
+    if k > 0 { c.kept.push_all(&w, ", ") }
+    c.kept.push_all(&w, if k < given then TellTypes.source(&c, c.part(node, wrap(u32(k)))) else "u32")
   }
-  w.write(")")
-  b.c = w.written() else ""
+  c.kept.push(&w, ')')
+  b.c = w.used()
   let own = c.tree.node(node)
   var end = at.end
   for i in own.first..max(own.first, own.end) {
@@ -471,8 +463,8 @@ export positional fn arguments(
     at.end,
     if need == 1 then "This call needs {a} argument and has {b}\nplaceholder: ()"
         else "This call needs {a} arguments and has {b}\nplaceholder: ()",
-    decimal(&c, need),
-    decimal(&c, c.count(all)),
+    c.kept.decimal(need),
+    c.kept.decimal(c.count(all)),
   )
   return Checking.Found()
 }
@@ -482,10 +474,10 @@ export positional fn given_count(c: &Checking.Checking, node: u32, need: u64) ->
   if not TellTypes.start(&c, node) { return Checking.Found() }
   let all = c.part(node, 1)
   let at = Telling.span(&c.tree, all)
-  let has = decimal(&c, c.count(all))
+  let has = c.kept.decimal(c.count(all))
   let say = if need == 1 then "This call needs {a} argument and has {b}"
       else "This call needs {a} arguments and has {b}"
-  c.told.book.tell(.T018, at.start, at.end, say, decimal(&c, need), has)
+  c.told.book.tell(.T018, at.start, at.end, say, c.kept.decimal(need), has)
   return Checking.Found()
 }
 
@@ -498,7 +490,7 @@ export positional fn block_names(c: &Checking.Checking, node: u32, need: u64) {
     at.start,
     at.end,
     "This block has to name as many values as it is given, which is {a}\nhelp: Write `_` for one that it does not need.",
-    decimal(&c, need),
+    c.kept.decimal(need),
     "",
   )
 }
@@ -560,7 +552,7 @@ export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) 
     }
     let say = if need == 1 then "`{a}` needs {b} argument and has {number}"
         else "`{a}` needs {b} arguments and has {number}"
-    b.tell(.T018, at.start, at.end, say, name, decimal(&c, need))
+    b.tell(.T018, at.start, at.end, say, name, c.kept.decimal(need))
     let end = sat(at.end - 1)
     if count > need {
       b.more(Telling.span(&c.tree, c.part(args, sat(need - 1))).end, end, "\nplaceholder: ")
@@ -725,20 +717,19 @@ export positional fn played(c: &Checking.Checking, all: u32, inputs: [Checking.I
   let at = Telling.span(&c.tree, all)
   var size: u64 = 16
   for one in inputs { size = sat(size + (length(c.names.text(one.name)) * 2 + 5)) }
-  let w = stack(Texts.Writer)
-  w.to = c.kept.zeros(size)
-  w.write("(own = &own")
+  let w = stack(Lists.List(u8))
+  c.kept.push_all(&w, "(own = &own")
   for one in inputs {
     if one.is_number { continue }
-    w.write(", ")
-    w.write(c.names.text(one.name))
-    w.write(" = ")
-    w.write(c.names.text(one.name))
+    c.kept.push_all(&w, ", ")
+    c.kept.push_all(&w, c.names.text(one.name))
+    c.kept.push_all(&w, " = ")
+    c.kept.push_all(&w, c.names.text(one.name))
   }
-  w.write(")")
+  c.kept.push(&w, ')')
   let b = &c.told.book
   let say = "A test gives the state first and then the inputs, in this order: `{a}`\nplaceholder: {a}"
-  b.tell(.T018, at.start, at.end, say, w.written() else "", "")
+  b.tell(.T018, at.start, at.end, say, w.used(), "")
 }
 
 export positional fn missing_member(c: &Checking.Checking, type: u32, all: u32, key: u32) -> Checking.Found {
@@ -752,23 +743,19 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, all: u32, 
     b.more(end, end, "\nhelp: Give the remaining members in this order, starting with `{b}`.\nplaceholder: , 0")
     return Checking.Found()
   }
-  let w = stack(Texts.Writer)
+  let w = stack(Lists.List(u8))
   let fields = c.members(type)
-  // Each missing name takes its spelling, a comma and space, then " = 0".
-  var size: u64 = 0
-  for one in fields { size = sat(size + (length(c.text(one.name)) + 6)) }
-  w.to = c.kept.zeros(size)
   var comma = c.count(all) != 0
   for one in fields {
     if one.start != 0 or c.row(one.type).traits & .begins != .none { continue }
     let word = c.text(one.name)
     if any(for k in 0..c.count(all) { c.word(c.part(all, k), 0) == word }) { continue }
-    if comma { w.write(", ") }
-    w.write(word)
-    w.write(" = 0")
+    if comma { c.kept.push_all(&w, ", ") }
+    c.kept.push_all(&w, word)
+    c.kept.push_all(&w, " = 0")
     comma = true
   }
-  b.c = w.written() else { return Checking.Found() }
+  b.c = w.used()
   b.more(end, end, "\nplaceholder: {c}")
   return Checking.Found()
 }
@@ -811,10 +798,8 @@ export positional fn positional_record(c: &Checking.Checking, node: u32, all: u3
   let at = Telling.span(&c.tree, node)
   let fields = c.members(type)
   let count = c.count(all)
-  let w = stack(Texts.Writer)
-  // The values occur once each. Only commas, spaces and the two parentheses are added.
-  w.to = c.kept.zeros(length(TellTypes.source(&c, all)) + 2 * u64(count) + 2)
-  w.write("(")
+  let w = stack(Lists.List(u8))
+  c.kept.push(&w, '(')
   var complete = count <= length(fields)
   for k in 0..min(count, length(fields)) {
     let word = c.text(fields[k].name)
@@ -824,14 +809,14 @@ export positional fn positional_record(c: &Checking.Checking, node: u32, all: u3
       if c.tree.own_token(arg) != none and c.word(arg, 0) == word { part = arg }
     }
     if part == Pir.nowhere { complete = false break }
-    if k > 0 { w.write(", ") }
-    w.write(TellTypes.source(&c, c.first(part)))
+    if k > 0 { c.kept.push_all(&w, ", ") }
+    c.kept.push_all(&w, TellTypes.source(&c, c.first(part)))
   }
-  w.write(")")
+  c.kept.push(&w, ')')
   b.tell(.T033, at.start, at.end, "Give the members of `{a}` in order, without names", TellTypes.name(&c, type), "")
   if complete {
     let args = Telling.span(&c.tree, all)
-    b.c = w.written() else { return Checking.Found() }
+    b.c = w.used()
     b.more(args.start, args.end, "\nfix: {c}")
   } else {
     for k in 0..count {

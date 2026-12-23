@@ -118,11 +118,10 @@ export positional fn digest(room: &Edited.Room, text: [u8]) -> [u8] {
 
 // The digest by which both sides of a call know its signature.
 positional fn signature(room: &Edited.Room, s: &Conventions.Signature) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = room.zeros(256 + 32 * (length(s.takes) + length(s.gives)))
-  w.write("puck.sig.v2\0")
-  Conventions.write_hashed(w = &w, s = &s)
-  return digest(&room, w.written() else "")
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, "puck.sig.v2\0")
+  Conventions.write_hashed(r = &room, to = &text, s = &s)
+  return digest(&room, text.used())
 }
 
 positional fn put(room: &Edited.Room, to: &Lists.List(u8), number: u64) {

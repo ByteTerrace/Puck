@@ -180,19 +180,14 @@ enum Route { nothing head object build reports one }
 
 struct Asked { route: Route key: [u8] name: [u8; 32] after: u64 number: [u8] }
 
-positional fn is_name(digits: [u8], to: &[u8; 32]) -> bool {
-  return length(digits) == 64 and Bytes.decode_hex(to = address(to), from = address(digits), count = 32)
-}
-
 positional fn route(target: [u8], to: &Asked) -> Route {
-  let r = stack(Texts.Cursor)
-  r.rest = target
+  let r = stack(Texts.Cursor(rest = target))
   if r.consume_prefix("/c/") {
     to.key = r.read_until('/') else { return .nothing }
     return if Http.is_channel(text = to.key) and r.rest == "head" then .head else .nothing
   }
-  if r.consume_prefix("/o/") { return if is_name(r.rest, to.name) then .object else .nothing }
-  if r.consume_prefix("/d/") { return if is_name(r.rest, to.name) then .build else .nothing }
+  if r.consume_prefix("/o/") { return if Texts.read_hex(text = r.rest, to = to.name) then .object else .nothing }
+  if r.consume_prefix("/d/") { return if Texts.read_hex(text = r.rest, to = to.name) then .build else .nothing }
   if not r.consume_prefix("/r/") { return .nothing }
   to.key = r.rest
   if let channel = r.read_until('?') {
@@ -220,8 +215,7 @@ positional fn methods(to: &Asked) -> [u8] {
 }
 
 positional fn is_among(words: [u8], word: [u8]) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = words
+  let r = stack(Texts.Cursor(rest = words))
   for _ in 0..8 {
     let one = r.read_until(',') else { break }
     if one == word { return true }
@@ -314,15 +308,14 @@ struct Kept { name: [u8; 32] text: [u8] manifest: Release.Manifest }
 positional fn head_of(m: &Shell.Shell, channel: [u8], to: &Kept) -> bool {
   let line = record(&m, m.joined("/heads/", channel)) else { return false }
   let digits = line[0..64] else { return false }
-  if not is_name(digits, to.name) { return false }
+  if not Texts.read_hex(text = digits, to = to.name) { return false }
   to.text = record(&m, m.joined("/objects/", digits)) else { return false }
   return Release.manifest(text = to.text, m = &to.manifest) == .none
 }
 
 // The seconds of `Prefer: wait=N`, at most [most_wait].
 positional fn wait_of(h: &Connections.Head) -> u64 in 0..=most_wait {
-  let r = stack(Texts.Cursor)
-  r.rest = h.header("Prefer") else ""
+  let r = stack(Texts.Cursor(rest = h.header("Prefer") else ""))
   while length(r.rest) > 0 bound 8192 {
     if r.consume_prefix("wait=") {
       var n: u64 in 0..=most_wait = 0
@@ -393,8 +386,7 @@ struct Range { first: u64 last: u64 }
 
 // The range of `bytes=first-last`, or none for any other: the whole is given then (RFC 9110 §14.2).
 positional fn range_of(text: [u8]) -> Range? {
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   if not r.consume_prefix("bytes=") { return none }
   let first = r.read_until('-') else { return none }
   if length(first) == 0 or length(first) > 18 or length(r.rest) > 18 { return none }
@@ -531,12 +523,13 @@ positional fn take_text(w: &Work, a: &Asked, h: &Connections.Head, count: u64) -
 positional fn missing(m: &Shell.Shell, listed: [u8], signer: [u8; 32]) -> [u8] {
   let names = stack(Lists.List(Shell.Path))
   if size_of(signer) == none { m.room.push(&names, Shell.Path(text = Papers.hex(&m, signer))) }
-  let r = stack(Texts.Cursor)
-  r.rest = listed
+  let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
   while Release.next_listed(r = &r, to = &line) bound 1048576 {
-    if is_name(line.digits, name) and size_of(name) == none { m.room.push(&names, Shell.Path(text = line.digits)) }
+    if Texts.read_hex(text = line.digits, to = name) and size_of(name) == none {
+      m.room.push(&names, Shell.Path(text = line.digits))
+    }
   }
   let sorted = &names.used()
   m.sort_paths(&sorted)
@@ -553,12 +546,11 @@ positional fn missing(m: &Shell.Shell, listed: [u8], signer: [u8; 32]) -> [u8] {
 
 // The first hash of [listed] whose object has another size than its line says, or an empty text.
 positional fn wrong_size(listed: [u8]) -> [u8] {
-  let r = stack(Texts.Cursor)
-  r.rest = listed
+  let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
   while Release.next_listed(r = &r, to = &line) bound 1048576 {
-    if not is_name(line.digits, name) { return line.digits }
+    if not Texts.read_hex(text = line.digits, to = name) { return line.digits }
     let bytes = size_of(name) else { return line.digits }
     let said = Texts.parse_u64(text = line.size) else { return line.digits }
     if bytes != said { return line.digits }

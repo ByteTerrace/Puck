@@ -704,8 +704,7 @@ positional fn remark(fm: &Formatter, at: u32, by: u32) {
 // Writes the string over several lines that is the token [i]. Its lines begin where the line does that it stands on.
 positional fn write_text(fm: &Formatter, i: u32, by: u32) {
   fm.write("\"\"\"", 3, by)
-  let rest = stack(Texts.Cursor)
-  rest.rest = fm.tree.tokens.value(i)
+  let rest = stack(Texts.Cursor(rest = fm.tree.tokens.value(i)))
   var more = true
   while more bound Views.most {
     var line = rest.rest

@@ -13,7 +13,7 @@ import Lists
 import Hashes
 import Measures
 import Memory
-import Reader
+import Readers
 import Views
 
 // The kinds of type records that are no plain number.
@@ -99,7 +99,7 @@ export struct Room {
 // The descriptor as it grows, and the draft as it is read. After the first fault nothing more is there to read.
 struct Work {
   room: Room
-  r: Reader.Cursor
+  r: Readers.Reader
   draft: [u8]          // all records
   record: u32          // where the one under way begins there
   gpu: bool
@@ -171,7 +171,7 @@ positional fn is_letter(c: u8) -> bool {
 }
 
 positional fn string_at(of: [u8], at: u32) -> [u8] {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(of[at..] else "")
   return r.string()
 }
@@ -222,9 +222,9 @@ positional fn carry_bare(s: &Work, was: [u8]) -> u32 {
   let count = s.carry_half()
   s.each(count = count, do = (_) {
     let key = s.carry_string()
-    let earlier = stack(Reader.Cursor)
+    let earlier = stack(Readers.Reader)
     earlier.open(was)
-    if not any(for _ in 0..Reader.half(r = &earlier) { earlier.string() == key }) { s.refuse(.twice) }
+    if not any(for _ in 0..Readers.half(r = &earlier) { earlier.string() == key }) { s.refuse(.twice) }
   })
   return count
 }
@@ -391,17 +391,17 @@ positional fn carry_facts(s: &Work, one: Known) {
 
 // Reads a member of a struct in a descriptor: its type, and the byte at which it lies.
 struct Member { type: u32 at: u32 }
-positional fn next_member(r: &Reader.Cursor) -> Member {
+positional fn next_member(r: &Readers.Reader) -> Member {
   r.skip_string()
   r.skip_string()
   let member = Member(type = r.word(), at = r.word())
-  for _ in 0..Reader.half(r = &r) { r.skip_string() }
+  for _ in 0..Readers.half(r = &r) { r.skip_string() }
   return member
 }
 
 // Whether a number of [kind] begins at byte [at] of the struct [one] with [members], as a member or as a lane of one.
 positional fn is_number(s: &Work, one: Known, members: [u8], at: u32, kind: u32) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(members)
   for _ in 0..one.count {
     let member = next_member(&r)
@@ -435,7 +435,7 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
   var bare = false
   // The variants first, and then the retired ones. Both lists are in order, so the second is read beside the first to
   // see that they have no number in common: `ahead` is the last that was read there.
-  let live = stack(Reader.Cursor)
+  let live = stack(Readers.Reader)
   var left: u32 = 0
   var ahead: i128 = -1
   for list in 0..2 {
@@ -486,16 +486,16 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
 }
 
 // Reads past a variant and returns its number.
-positional fn next_number(r: &Reader.Cursor, form: u32) -> u64 {
+positional fn next_number(r: &Readers.Reader, form: u32) -> u64 {
   r.skip_string()
   let number = r.long()
-  for _ in 0..Reader.half(r = &r) { r.skip_string() }
+  for _ in 0..Readers.half(r = &r) { r.skip_string() }
   if form < 2 { return number }
   if r.word() != nothing {
     r.skip(4)
     r.skip(r.word())
   }
-  for _ in 0..Reader.half(r = &r) { r.skip_string() }
+  for _ in 0..Readers.half(r = &r) { r.skip_string() }
   return number
 }
 
@@ -717,7 +717,7 @@ positional fn write_runs(s: &Work, root: u32, image: [u8]) {
       continue
     }
     level.left -= 1
-    let r = stack(Reader.Cursor)
+    let r = stack(Readers.Reader)
     r.open(records[level.next..] else "")
     let member = next_member(&r)
     level.next = wrap(u32(length(records) - length(r.rest)))

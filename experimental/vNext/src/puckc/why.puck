@@ -617,8 +617,7 @@ const input_front: [u8] = "; its input is "
 
 // Reads a line of the log. Returns `false` if it tells of nothing that stopped.
 positional fn read_stop(line: [u8], to: &Stopped) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = line
+  let r = stack(Texts.Cursor(rest = line))
   if not r.consume_prefix("world ") { return false }
   to.world = r.read_until(' ') else { return false }
   to.id = r.read_until(':') else { return false }
@@ -646,8 +645,7 @@ struct Fault { is_known: bool name: [u8] source: [u8] whole: [u8] }
 
 positional fn read_fault(cause: [u8]) -> Fault {
   let made = stack(Fault)
-  let r = stack(Texts.Cursor)
-  r.rest = cause
+  let r = stack(Texts.Cursor(rest = cause))
   made.name = r.read_until(' ') else { return made }
   let is_loop = r.consume_prefix("loop ")
   if not is_loop and not r.consume_prefix("draws ") { return made }
@@ -683,8 +681,7 @@ positional fn what(m: &Shell.Shell, cause: [u8]) -> [u8] {
 positional fn line_of(m: &Shell.Shell, p: &Program, cause: [u8]) -> [u8] {
   let fault = read_fault(cause)
   if not fault.is_known { return "" }
-  let r = stack(Texts.Cursor)
-  r.rest = fault.name
+  let r = stack(Texts.Cursor(rest = fault.name))
   let s = &p.noted
   let at = s.find(r.read_until('.') else "") else { return "" }
   let part = s.parts.get(at) else { return "" }
@@ -859,8 +856,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   let log = m.read(m.joined(root, "/log.txt")) else {
     return refuse(&m, ["There is no run in `", root, "`. Give the directory of the run with --out."])
   }
-  let rest = stack(Texts.Cursor)
-  rest.rest = log
+  let rest = stack(Texts.Cursor(rest = log))
   let stop = stack(Stopped)
   var is_there = false
   while true bound nowhere {
@@ -902,8 +898,7 @@ export positional fn heard(m: &Shell.Shell, line: [u8], path: [u8], out: [u8], r
     let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
     return compile(&m, path, out, &p) and choose(&m, &p, stop.world) and explain_run(&m, &p, root, stop)
   }
-  let r = stack(Texts.Cursor)
-  r.rest = line
+  let r = stack(Texts.Cursor(rest = line))
   if not r.consume_prefix("world ") { return false }
   let world = r.read_until(' ') else { return false }
   let front: [u8] = "its `migrate` failed: "

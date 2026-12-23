@@ -338,10 +338,9 @@ positional fn make_images(
   for k in lent { w.join((s.parts.get(k) else Sessions.Part()).name) }
   w.add(&own, true)
   for k in lent { w.add(&Sessions.checked_at(code_of(&s, k))[0].checking.module, false) }
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 4096])
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not w.make(roots, &told) {
-    b.say(name, ": ", told.written() else "")
+    b.say(name, ": ", told.shortened())
     return false
   }
   let face = stack(Images.Face)
@@ -438,16 +437,13 @@ positional fn take_passes(
 ) -> bool {
   let checked = &Sessions.checked_at(from)[0]
   let all = stack(Lists.List(Composer.Pass))
-  let lines = stack(Texts.Cursor)
-  lines.rest = checked.passes.used()
+  let lines = stack(Texts.Cursor(rest = checked.passes.used()))
   while length(lines.rest) > 0 bound nowhere {
-    let rest = stack(Texts.Cursor)
-    rest.rest = cut(&lines, '\n')
+    let rest = stack(Texts.Cursor(rest = cut(&lines, '\n')))
     let _ = cut(&rest, '\t')
     let vertex = cut(&rest, '\t')
     let fragment = cut(&rest, '\t')
-    let clear = stack(Texts.Cursor)
-    clear.rest = cut(&rest, '\t')
+    let clear = stack(Texts.Cursor(rest = cut(&rest, '\t')))
     let one = stack(Composer.Pass)
     let color = stack(Lists.List(u32))
     while length(clear.rest) > 0 bound 16 { b.room.push(&color, number(cut(&clear, ','))) }
@@ -457,12 +453,10 @@ positional fn take_passes(
     one.vertices = number(cut(&rest, '\t'))
     one.instances = number(cut(&rest, '\t'))
     one.bytes = number(cut(&rest, '\t'))
-    let fields = stack(Texts.Cursor)
-    fields.rest = rest.rest
+    let fields = stack(Texts.Cursor(rest = rest.rest))
     let shown = stack(Lists.List(Composer.Shown))
     while length(fields.rest) > 0 bound nowhere {
-      let field = stack(Texts.Cursor)
-      field.rest = cut(&fields, ',')
+      let field = stack(Texts.Cursor(rest = cut(&fields, ',')))
       let input = number(cut(&field, ':'))
       let member = number(cut(&field, ':'))
       let offset = number(cut(&field, ':'))
@@ -492,8 +486,7 @@ positional fn shader(
     b.say("there is no stage `", name, "`")
     return none
   }
-  let told = stack(Texts.Writer)
-  told.to = stack([u8; 1024])
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
   let source = &s.code.room.arena.source
   let m = &s.merge.to
   if Verifier.verify(of = &m, told = &told, from = &source) {
@@ -503,7 +496,7 @@ positional fn shader(
       return digest
     }
   }
-  b.say(name, ": ", told.written() else "")
+  b.say(name, ": ", told.shortened())
   return none
 }
 

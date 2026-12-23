@@ -69,13 +69,7 @@ positional fn formula(c: &Checking.Checking, end: Planning.End) {
 
 positional fn row(c: &Checking.Checking, first: u32, what: [u8]) -> Pir.Step {
   let home = Pir.text(of = &c.module, symbol = c.module.name)
-  let name = stack(Texts.Writer)
-  // Ten decimal places hold a u32.
-  name.to = c.kept.zeros(length(home) + length(what) + 10)
-  name.write(home)
-  name.write(what)
-  name.write_u64(first)
-  return Pir.Step(op = .call, symbol = c.symbol(c.name(name.written() else "")))
+  return Pir.Step(op = .call, symbol = c.symbol(c.name(c.kept.joined([home, what, c.kept.decimal(first)]))))
 }
 
 // Above the operations of Pir.Op. A proof has no result of its own. A negative number on a mark keeps its place

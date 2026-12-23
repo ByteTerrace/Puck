@@ -1,7 +1,7 @@
 /// Minimal plan parser for the launcher (`spec/plan.md` §2, `spec/budget.md` §2): extracts code images, block offsets,
 /// and pool capacities.
 module Plan
-import Reader
+import Readers
 
 /// Result of parsing a plan file for the current platform.
 export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
@@ -31,10 +31,10 @@ struct Pool { name: [u8] bytes: u64 }
 
 /// Reads the next code entry from [r] into [code], with its image for the greatest ISA up to [isa]. Leaves [code.image]
 /// empty when no image of the entry runs here.
-export fn next_code(r: &Reader.Cursor, isa: u32, code: &Code) {
+export fn next_code(r: &Readers.Reader, isa: u32, code: &Code) {
   code.image = ""
   code.isa = 0
-  for i in 0..Reader.entries(r = &r) {
+  for i in 0..Readers.entries(r = &r) {
     let made_for = r.word()
     let image = r.take(32)
     if made_for <= isa and made_for > code.isa {
@@ -46,9 +46,9 @@ export fn next_code(r: &Reader.Cursor, isa: u32, code: &Code) {
 }
 
 // Skips a block's key, aliases, and read/write lists while extracting its offset, byte size, and code index.
-fn next_block(r: &Reader.Cursor, block: &Block) {
+fn next_block(r: &Readers.Reader, block: &Block) {
   r.skip_string()
-  for i in 0..Reader.half(r = &r) { r.skip_string() }
+  for i in 0..Readers.half(r = &r) { r.skip_string() }
   r.skip(32)
   block.at = r.word()
   block.count = r.word()
@@ -57,14 +57,14 @@ fn next_block(r: &Reader.Cursor, block: &Block) {
   r.skip(r.word() * 4)
 }
 
-fn next_pool(r: &Reader.Cursor, pool: &Pool) {
+fn next_pool(r: &Readers.Reader, pool: &Pool) {
   pool.name = r.string()
   pool.bytes = r.long()
 }
 
 /// Parses and validates [file] for [platform] into [plan].
 export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = file
   let magic = r.long()
   if r.cut { return .damaged }
@@ -113,7 +113,7 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
 }
 
 fn pools(budget: [u8], plan: &Plan) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = budget
   r.skip(56)
   let targets = r.word()
@@ -138,7 +138,7 @@ fn pools(budget: [u8], plan: &Plan) -> bool {
 /// Returns the code index assigned to block [index], or `none` if out of range or if the block has no code.
 export fn code_of(plan: &Plan, index: u32) -> u32? {
   if index >= plan.block_count { return none }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = plan.blocks
   let block = stack(Block)
   for i in 0..=index { next_block(r = &r, block = &block) }
@@ -148,7 +148,7 @@ export fn code_of(plan: &Plan, index: u32) -> u32? {
 /// Returns the byte capacity of reservable pool [index], or `none` if out of range or reserved for `"code"`.
 export fn pool_bytes(plan: &Plan, index: u32) -> u64? {
   if index >= plan.pool_count { return none }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.rest = plan.pools
   let pool = stack(Pool)
   for i in 0..=index { next_pool(r = &r, pool = &pool) }

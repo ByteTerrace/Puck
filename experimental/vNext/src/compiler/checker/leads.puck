@@ -10,7 +10,6 @@ import Heirs
 import Imports
 import Pir
 import Records
-import Texts
 import Types
 import Views
 
@@ -151,13 +150,7 @@ export positional fn is_tick(c: &Checking.Checking, node: u32) -> bool {
 /// The name of the function by which an input with the record [type] asks another world, such as `Tide_cast'ask`.
 export positional fn asking(c: &Checking.Checking, type: u32) -> u32 {
   let is = c.row(type).is
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(c.text(is.home)) + length(c.text(is.name)) + 5)
-  line.write(c.text(is.home))
-  line.write("_")
-  line.write(c.text(is.name))
-  line.write("'ask")
-  return c.name(line.written() else "")
+  return c.name(c.kept.joined([c.text(is.home), "_", c.text(is.name), "'ask"]))
 }
 
 /// The function [name] of the module that declares [type], or whose state it is.

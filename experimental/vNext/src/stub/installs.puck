@@ -535,8 +535,7 @@ const most_names: u32 = 8388608
 fn take_name(given: ptr, name: ptr) {
   let all = &Names(given)
   let id = stack([u8; 32])
-  if Bytes.c_string_length(text = name, limit = 65) != 64
-      or not Bytes.decode_hex(to = address(id), from = name, count = 32) {
+  if not Texts.read_hex(text = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = 65)), to = id) {
     return
   }
   if all.count >= all.room {
@@ -636,12 +635,11 @@ export fn refuse_index(found: Found, name: &Name) -> u32 {
 
 // The three as one text in to.
 positional fn joined(to: &[u8], before: [u8], files: [u8], after: [u8]) -> [u8] {
-  let w = stack(Texts.Writer)
-  w.to = to
+  let w = stack(Texts.Writer(to = to))
   w.write(before)
   w.write(files)
   w.write(after)
-  return w.written() else ""
+  return w.shortened()
 }
 
 positional fn refuse_files(found: Found, files: [u8]) -> u32 {

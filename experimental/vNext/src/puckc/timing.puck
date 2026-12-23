@@ -264,15 +264,13 @@ positional fn with_edit(m: &Shell.Shell, text: [u8], was: [u8], now: [u8]) -> [u
 
 // The two times of the line of [board] for [stage] of [name], in microseconds.
 positional fn find(board: [u8], name: [u8], stage: [u8], to: &[u64; 2]) -> bool {
-  let rest = stack(Texts.Cursor)
-  rest.rest = board
+  let rest = stack(Texts.Cursor(rest = board))
   while true bound greatest(u32) {
     let line = stack(Texts.Cursor)
     line.rest = rest.read_until('\n') else { break }
     if word_of(&line) != name or word_of(&line) != stage { continue }
     for k in 0..2 {
-      let word = stack(Texts.Cursor)
-      word.rest = word_of(&line)
+      let word = stack(Texts.Cursor(rest = word_of(&line)))
       let whole_ones = word.read_until('.') else { return false }
       to[k] = sat(sat((Texts.parse_u64(text = whole_ones) else 0) * 1000)
           + sat((Texts.parse_u64(text = word.rest) else 0) * 100))
@@ -294,10 +292,7 @@ positional fn word_of(line: &Texts.Cursor) -> [u8] {
 // ---- Text
 
 positional fn put_number(m: &Shell.Shell, to: &Lists.List(u8), number: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(number)
-  m.room.push_all(&to, w.written() else "")
+  m.room.push_number(&to, number)
 }
 
 // So many microseconds in milliseconds with one digit behind the point.

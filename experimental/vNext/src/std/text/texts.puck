@@ -1,43 +1,91 @@
-/// Text read from a view and written into one, a piece at a time: up to a byte, after a prefix, numbers in decimal and
-/// `fixed64` with a point, bytes in hexadecimal. For words that lie one after another in a layout, see the module
-/// Reader.
+/// Text in bytes: read a piece at a time, searched, and written into a room of a fixed size.
+///
+/// A number becomes text by itself, and then goes wherever text goes:
+///
+///     let digits = Texts.decimal(n, stack([u8; Texts.longest_number]))
+///
+/// Three things hold text. Which one is right depends on who knows how long it gets.
+///
+/// Where it has a greatest length, as a number has, a room of that length is all it takes, and nothing can fail.
+///
+/// Where nobody knows, it is a `Lists.List(u8)` like any list that grows, and a supply (Supplies) remembers whether
+/// there was memory for all of it: `supply.push_all(&text, part)`.
+///
+/// Where something else has said how long it may be, such as a line of a log, a message or a path that the system
+/// takes, a [Writer] puts pieces into that room, and says at the end whether anything is missing.
+///
+/// What is read is shown and not copied: each view that a function here returns lies in the text that it was given, and
+/// holds as long as that. Text is in UTF-8 (Utf8), but nothing here asks whether it is well formed: a byte is a byte.
+/// For numbers that lie in a layout as the machine has them, see the modules Readers and Pens.
 module Texts
-import Views
-
-/// The most decimal digits of a `u64`, as 18,446,744,073,709,551,615 has.
-export const most_digits: u32 = 20
+import Utf8
 
 // ---- Reading
 
-/// Read cursor holding remaining unread bytes.
+/// A place in a text. [rest] is what has not been read yet, so a cursor is made with `Texts.Cursor(rest = text)`, and
+/// stands at the end where [rest] is empty.
 export struct Cursor { rest: [u8] }
 
-/// Advances [r] past the next [delimiter] byte and returns the slice before it, or `none` without advancing.
+// Where the first [byte] stands in [text], or its length if there is none. As a function with one way out it is compiled
+// to a search of 32 bytes at a time.
+positional fn end_of(text: [u8], byte: u8) -> u64 in 0..=length(text) {
+  return min(first_position(for c in text where c == byte) else length(text), length(text))
+}
+
+/// Returns the text before the next [delimiter] and moves [r] past that, or returns `none` and leaves [r] where it is
+/// if there is no such byte. For what must have its end, such as a key before a `=`. For parts of which the last one
+/// has no delimiter behind it, take [read_part].
 export fn read_until(r: &Cursor, delimiter: u8) -> [u8]? {
   let text = r.rest
-  for i in 0..length(text) {
-    if text[i] == delimiter {
-      r.rest = text[i + 1..]
-      return text[0..i]
-    }
-  }
-  return none
+  let end = end_of(text, delimiter)
+  let part = text[0..end]
+  r.rest = text[end + 1..] else { return none }
+  return part
+}
+
+/// Returns the text before the next [delimiter] and moves [r] past that, or returns all that is left if there is no
+/// such byte. So this goes through all lines, with or without an end behind the last one:
+///
+///     while r.rest != "" bound Views.most {
+///       let line = r.read_part('\n')
+///     }
+///
+/// That loop does not see an empty part behind the last delimiter. For lines there is none, and for fields it may
+/// matter: then ask [read_until], and take what is in [r.rest] in the end as the last field.
+export fn read_part(r: &Cursor, delimiter: u8) -> [u8] {
+  let text = r.rest
+  let end = end_of(text, delimiter)
+  r.rest = text[min(end + 1, length(text))..]
+  return text[0..end]
 }
 
 property(text: [u8], at: u32 in 0..20) {
   let delimiter = text[at] else 0
-  let r = stack(Cursor)
-  r.rest = text
+  let r = stack(Cursor(rest = text))
   let part = r.read_until(delimiter) else {
-    return r.rest == text and all(for c in text { c != delimiter })
+    if r.rest != text or any(for c in text { c == delimiter }) { return false }
+    return r.read_part(delimiter) == text and r.rest == ""
   }
   let n = length(part)
   if n >= length(text) { return false }
   all(for c in part { c != delimiter })
   text[0..n] == part and text[n] == delimiter and text[n + 1..] == r.rest
+  let other = stack(Cursor(rest = text))
+  other.read_part(delimiter) == part and other.rest == r.rest
 }
 
-/// Returns `true` and skips [prefix] if it matches the prefix of [r.rest], otherwise `false` without advancing.
+// The delimiter at each place of a text of one or two vectors, and behind it.
+property(n: u32 in 0..=70, at: u32 in 0..=70) {
+  let text = stack([u8; 71])
+  for i in 0..71 { text[i] = 'a' }
+  text[at] = '\n'
+  let r = stack(Cursor(rest = text[0..n]))
+  length(r.read_part('\n')) == min(at, n)
+  length(r.rest) == sat(n - min(at, n) - 1)
+}
+
+/// Moves [r] past [prefix] and returns `true` if the text goes on with it, or returns `false` and leaves [r] where it
+/// is.
 export fn consume_prefix(r: &Cursor, prefix: [u8]) -> bool {
   let rest = r.rest
   if length(prefix) > length(rest) or rest[0..length(prefix)] != prefix { return false }
@@ -45,7 +93,8 @@ export fn consume_prefix(r: &Cursor, prefix: [u8]) -> bool {
   return true
 }
 
-/// Advances [r] by [count] bytes and returns that slice, or `none` without advancing if fewer remain.
+/// Returns the next [count] bytes and moves [r] past them, or returns `none` and leaves [r] where it is if fewer are
+/// left.
 export fn read_bytes(r: &Cursor, count: u64) -> [u8]? {
   let rest = r.rest
   let part = rest[0..count] else { return none }
@@ -53,93 +102,196 @@ export fn read_bytes(r: &Cursor, count: u64) -> [u8]? {
   return part
 }
 
-/// Reads and advances [r] past a little-endian `u32`, or returns `none` without advancing if fewer than 4 bytes remain.
-export fn read_u32(r: &Cursor) -> u32? {
-  let rest = r.rest
-  let next = load(u32, rest) else { return none }
-  r.rest = rest[size(u32)..]
-  return next
+example {
+  let r = stack(Cursor(rest = "key=abc,,d"))
+  not r.consume_prefix("keys") and not r.consume_prefix("key=abc,,de")
+  r.consume_prefix("") and r.consume_prefix("key=")
+  r.read_bytes(7) == none
+  r.read_bytes(0) == "" and r.read_bytes(2) == "ab"
+  r.read_part(',') == "c" and r.read_part(',') == "" and r.read_until(',') == none
+  r.read_part(',') == "d" and r.rest == ""
+  r.read_part(',') == "" and r.read_until(',') == none and r.consume_prefix("")
+}
+
+// ---- Whole texts
+
+/// Returns whether [text] begins with [front]. Every text begins with an empty one.
+export fn starts_with(text: [u8], front: [u8]) -> bool {
+  return length(front) <= length(text) and text[0..length(front)] == front
+}
+
+/// Returns whether [text] ends with [end]. Every text ends with an empty one.
+export fn ends_with(text: [u8], end: [u8]) -> bool {
+  return length(end) <= length(text) and text[length(text) - length(end)..] == end
+}
+
+/// Returns the first place in [text] where [part] stands, or `none` if it stands nowhere. An empty [part] stands at 0.
+/// To find the next one, search what lies behind it: `text[at + length(part)..]`. For a single byte ask
+/// `first_position(for c in text where c == byte)`.
+///
+/// It looks for the first byte of [part] 32 bytes at a time, and compares where that stands. This is quick for the
+/// short words that programs look for. At worst, where both are one byte again and again, it takes as many steps as the
+/// product of the two lengths: do not search a long text for a long one if a stranger chooses both.
+export fn find(text: [u8], part: [u8]) -> u64? where result + length(part) <= length(text) {
+  let last = length(text) - length(part) else { return none }
+  let first = part[0] else { return 0 }
+  var at: u64 = 0
+  while at <= last bound greatest(u32) {
+    let here = at + end_of(text[at..=last], first)
+    if here > last { return none }
+    if text[here..here + length(part)] == part { return here }
+    at = here + 1
+  }
+  return none
+}
+
+// Every text and part of a few letters, against the first place where all letters are the same.
+property(letters: u32, n: u32 in 0..=12, from: u32 in 0..=12, m: u32 in 0..=5, other: bool) {
+  let text = stack([u8; 24])
+  for i in 0..24 { text[i] = 'a' + ((letters >> i) & 1) }
+  let all = text[0..n]
+  let start = if other then 12 + from / 2 else min(from, n)
+  let part = text[start..start + m]
+  let want = first(for k in 0..=n where k + length(part) <= n
+      and all(for i in 0..length(part) { all[k + i] == part[i] })) else { return find(text = all, part = part) == none }
+  find(text = all, part = part) == u64(want)
 }
 
 example {
-  let r = stack(Cursor)
-  r.rest = "key=abcd12"
-  not r.consume_prefix("keys")
-  r.consume_prefix("key=")
-  r.read_u32() == 0x64636261
-  r.read_u32() == none
-  r.read_bytes(3) == none
-  not r.consume_prefix("123")
-  r.read_bytes(2) == "12"
-  length(r.rest) == 0
+  let line = "Boats tick 12 holds 1f, state 9c, holds 00"
+  find(text = line, part = " tick ") == 5
+  find(text = line, part = ", holds ") == 32
+  find(text = line, part = "00") == 40
+  find(text = line, part = "000") == none
+  find(text = line, part = line) == 0
+  find(text = "a", part = "ab") == none
+  find(text = "", part = "") == 0 and find(text = "a", part = "") == 0 and find(text = "", part = "a") == none
+}
+
+// A word in a line, behind some places where it only begins.
+workload(at: u32 in 0..90) {
+  let text = stack([u8; 100])
+  for i in 0..100 { text[i] = if i % 6 == 5 then ' ' else 'a' }
+  text[at + 1] = 't'
+  text[at] = ' '
+  find(text = text, part = " t")
+}
+
+// Whether [c] is a space, a tab or a byte that ends a line.
+fn is_blank(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
+
+/// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at both its ends.
+export positional fn trimmed(text: [u8]) -> [u8] {
+  var end = length(text)
+  while end > 0 and is_blank(c = text[end - 1]) bound greatest(u32) { end -= 1 }
+  var from: u64 = 0
+  while from < end and is_blank(c = text[from]) bound greatest(u32) { from += 1 }
+  return text[from..end]
+}
+
+// The blanks, and what somebody could take for one.
+const near_blanks: [u8; 8] = [' ', '\t', '\r', '\n', 0x0B, 0, 'a', 0xA0]
+
+property(which: u32, n: u32 in 0..=7) {
+  let text = stack([u8; 7])
+  for i in 0..7 { text[i] = near_blanks[(which >> (3 * i)) & 7] }
+  let all = text[0..n]
+  let part = trimmed(all)
+  let stays = count(for c in all where not is_blank(c = c))
+  if stays == 0 { return part == "" }
+  // It begins and ends with what is no blank, and holds all of those.
+  not is_blank(c = part[0] else ' ') and not is_blank(c = part[length(part) - 1] else ' ')
+  count(for c in part where not is_blank(c = c)) == stays
+  find(text = all, part = part) != none
+}
+
+example {
+  trimmed(" \t a b\r\n") == "a b"
+  trimmed("\n\r\t ") == "" and trimmed("") == ""
+  trimmed("a") == "a" and trimmed("\0") == "\0" and trimmed("\u{A0}") == "\u{A0}"
+}
+
+/// Returns whether [a] and [b] are the same but for capitals: the letters `A` to `Z` count as `a` to `z`, and every
+/// other byte as itself. The names of headers in HTTP and of libraries in Windows are compared so.
+export fn is_same_word(a: [u8], b: [u8]) -> bool {
+  if length(a) != length(b) { return false }
+  return all(for i in 0..length(a) { small(c = a[i]) == small(c = b[i]) })
+}
+
+fn small(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
+
+property(a: u8, b: u8) {
+  let is_letter = (a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z')
+  is_same_word(a = [a, 'x'], b = [b, 'X']) == (a == b or (is_letter and a ^ b == 0x20))
+}
+
+example {
+  is_same_word(a = "Content-Length", b = "content-length")
+  not is_same_word(a = "KERNEL32.dll", b = "kernel33.dll")
+  not is_same_word(a = "a", b = "ab") and is_same_word(a = "", b = "")
 }
 
 /// Returns whether [c] is one of `0` to `9`.
 export fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
 
-/// Parses [text] as decimal digits, or returns `none` if it is anything else or exceeds `u128`. Zeros may stand in
-/// front. [parse_u64] refuses them, for text with one spelling only.
+// ---- Numbers from text
+
+/// Returns the number that the decimal digits of [text] are, or `none` if [text] is anything else, or more than a `u64`
+/// holds. Each number has one spelling only: no `+`, no blanks, no zeros in front.
+///
+/// For a smaller type, narrow the result, which refuses what is too large:
+///
+///     let wide = Texts.parse_u64(text = word) else { return none }
+///     let port: u16 = wide else { return none }
+export fn parse_u64(text: [u8]) -> u64? {
+  if has_zeros(text = text) { return none }
+  return digits_of(text = text, zero = 0u64)
+}
+
+/// Does what [parse_u64] does, up to the greatest `u128`.
 export fn parse_u128(text: [u8]) -> u128? {
+  if has_zeros(text = text) { return none }
+  return digits_of(text = text, zero = 0u128)
+}
+
+/// Does what [parse_u64] does, for an `i128`. A number below zero has a `-` in front, and 0 has none.
+export fn parse_i128(text: [u8]) -> i128? {
+  let is_below = starts_with(text = text, front = "-")
+  let size = parse_u128(text = text[(if is_below then 1 else 0)..] else "") else { return none }
+  if not is_below {
+    let whole: i128 = size else { return none }
+    return whole
+  }
+  if size == 0 { return none }
+  let whole: i128 = 0 - i256(size) else { return none }
+  return whole
+}
+
+// Whether [text] begins with a 0 that a number is not written with.
+fn has_zeros(text: [u8]) -> bool { return length(text) > 1 and text[0] == '0' }
+
+// The number that the digits of [text] are, with any zeros in front, or `none` if it has another byte or none at all, or
+// `T` does not hold the number. [zero] is the 0 of `T`.
+fn digits_of(text: [u8], zero: T) -> T? where T in u64, u128 {
   if text == "" { return none }
-  var v: u128 = 0
+  var n = zero
   for c in text {
     if c < '0' or c > '9' { return none }
-    v = v * 10 + (c - '0') else { return none }
-  }
-  return v
-}
-
-/// Parses [text] as decimal digits, behind a `-` for a number below zero, or returns `none` if it is anything else or
-/// outside `i128`. Zeros may stand in front. For a smaller type, narrow the result:
-///
-///     let wide = Texts.parse_i128(text = word) else { return none }
-///     let step: i32 = wide else { return none }
-export fn parse_i128(text: [u8]) -> i128? {
-  let is_below = (text[0] else 0) == '-'
-  let size = parse_u128(text = text[(if is_below then 1 else 0)..] else "") else { return none }
-  let least_size: u128 = 1 << (bits(i128) - 1)
-  if is_below and size == least_size { return least(i128) }
-  let whole: i128 = size else { return none }
-  return if is_below then -whole else whole
-}
-
-/// Parses [text] as hexadecimal digits of either case without a `0x`, or returns `none` if it is anything else or
-/// exceeds `u128`.
-export fn parse_hexadecimal(text: [u8]) -> u128? {
-  if text == "" { return none }
-  var n: u128 = 0
-  for c in text {
-    let small = c | 0x20
-    let digit = if c >= '0' and c <= '9' then c - '0'
-        else if small >= 'a' and small <= 'f' then small - 'a' + 10
-        else 16
-    if digit > 15 { return none }
-    n = n * 16 + digit else { return none }
+    n = n * 10 + (c - '0') else { return none }
   }
   return n
 }
 
-/// Parses [text] as an unsigned decimal integer of 1 to 20 digits without leading zeros (except `"0"`), or returns
-/// `none` if it is not one or exceeds `u64`.
-export fn parse_u64(text: [u8]) -> u64? {
-  if length(text) > 1 and text[0] == '0' { return none }
-  return parse_digits(text = text, most = most_digits)
-}
-
-property(n: u64) {
-  let w = stack(Writer)
-  w.to = stack([u8; most_digits])
-  w.write_u64(n)
-  let text = w.written() else { return false }
-  parse_u64(text = text) == n
-}
-
-example {
-  parse_u64(text = "18446744073709551616") == none
-  parse_u64(text = "03") == none
-  parse_u64(text = "") == none
-  parse_u64(text = "1/") == none
-  parse_u64(text = "1:") == none
+/// Returns the number that the hexadecimal digits of [text] are, in letters of either case and without `0x`, or `none`
+/// if it is anything else, or more than a `u128` holds. Zeros may stand in front, as in numbers of a fixed width.
+export fn parse_hexadecimal(text: [u8]) -> u128? {
+  if text == "" { return none }
+  var n: u128 = 0
+  for c in text {
+    let digit = nibble(c = small(c = c)) else { return none }
+    n = n * 16 + digit else { return none }
+  }
+  return n
 }
 
 // The tests try all texts of up to [most_marks] bytes out of [marks]. One number names a text, with [mark_bits] for each
@@ -151,184 +303,417 @@ const in_mark = (1 << mark_bits) - 1
 // Two digits, what lies beside the digits, the signs, a point, and a digit with its high bit.
 const marks: [u8; 8] = ['0', '1', '/', ':', '-', '+', '.', 0xB0]
 
-// Any short text is refused, or [write_u64] writes it back the same.
+fn marked(which: u32, to: &[u8; most_marks]) {
+  for i in 0..most_marks { to[i] = marks[(which >> (mark_bits * i)) & in_mark] }
+}
+
+// A text is read as what its digits weigh if they are the one spelling of a number, and else refused.
 property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_marks) {
-  let text = stack([u8; most_marks])
-  for i in 0..most_marks { text[i] = marks[(which >> (mark_bits * i)) & in_mark] }
-  let n = parse_u64(text = text[0..count]) else { return true }
-  let w = stack(Writer)
-  w.to = stack([u8; most_marks])
-  w.write_u64(n)
-  w.written() == text[0..count]
-}
-
-// Parses 1 to [most] decimal digits. The limit and the shorter numbers make it faster than [parse_u128].
-fn parse_digits(text: [u8], most: u32) -> u64? {
-  if length(text) == 0 or length(text) > most { return none }
-  var v: u64 = 0
-  for c in text {
-    if c < '0' or c > '9' { return none }
-    v = v * 10 + (c - '0') else { return none }
+  let room = stack([u8; most_marks])
+  marked(which = which, to = &room)
+  let text = room[0..count]
+  let digits = if count > 0 and text[0] == '-' then text[1..] else text
+  let is_number = digits != "" and all(for c in digits { c == '0' or c == '1' })
+  let is_plain = is_number and ((digits[0] else 0) != '0' or length(digits) == 1)
+  var size: u32 in 0..=11111 = 0
+  if is_number { for c in digits { size = clamp(size * 10 + (c & 1)) } }
+  let signed = length(digits) != count
+  if is_plain and not signed {
+    parse_u64(text = text) == u64(size) and parse_u128(text = text) == u128(size)
+    parse_i128(text = text) == i128(size)
+  } else {
+    parse_u64(text = text) == none and parse_u128(text = text) == none
+    if is_plain and size != 0 { parse_i128(text = text) == -i128(size) } else { parse_i128(text = text) == none }
   }
-  return v
-}
-
-property(n: i64) {
-  let w = stack(Writer)
-  w.to = stack([u8; 1 + most_digits])
-  if n < 0 { w.write("-") }
-  w.write_u64(abs(n))
-  parse_i128(text = w.written() else "") == n
 }
 
 example {
+  parse_u64(text = "18446744073709551615") == greatest(u64)
+  parse_u64(text = "18446744073709551616") == none and parse_u64(text = "99999999999999999999") == none
+  parse_u64(text = "03") == none and parse_u64(text = "") == none and parse_u64(text = " 1") == none
+  parse_u128(text = "340282366920938463463374607431768211455") == greatest(u128)
+  parse_u128(text = "340282366920938463463374607431768211456") == none
   parse_i128(text = "-170141183460469231731687303715884105728") == least(i128)
   parse_i128(text = "-170141183460469231731687303715884105729") == none
   parse_i128(text = "170141183460469231731687303715884105727") == greatest(i128)
   parse_i128(text = "170141183460469231731687303715884105728") == none
-  parse_i128(text = "-007") == -7
-  parse_i128(text = "-0") == 0
-  parse_i128(text = "-") == none
-  parse_i128(text = "") == none
-  parse_i128(text = "--1") == none
-  parse_i128(text = "+1") == none
-  parse_u128(text = "340282366920938463463374607431768211455") == greatest(u128)
-  parse_u128(text = "340282366920938463463374607431768211456") == none
-  parse_u128(text = "-1") == none
-}
-
-property(n: u32) {
-  let w = stack(Writer)
-  w.to = stack([u8; 2 * size(u32)])
-  let bytes = stack([u8; size(u32)])
-  for i in 0..size(u32) { bytes[i] = wrap(u8(n >> (8 * (size(u32) - 1 - i)))) }
-  w.write_hex(bytes)
-  parse_hexadecimal(text = w.written() else "") == n
+  parse_i128(text = "-0") == none and parse_i128(text = "-") == none and parse_i128(text = "--1") == none
 }
 
 example {
-  parse_hexadecimal(text = "aB0f") == 0xAB0F
+  parse_hexadecimal(text = "aB0f") == 0xAB0F and parse_hexadecimal(text = "0009") == 9
   parse_hexadecimal(text = "ffffffffffffffffffffffffffffffff") == greatest(u128)
   parse_hexadecimal(text = "100000000000000000000000000000000") == none
-  parse_hexadecimal(text = "0x1") == none
-  parse_hexadecimal(text = "g") == none
-  parse_hexadecimal(text = "@") == none
-  parse_hexadecimal(text = "") == none
+  parse_hexadecimal(text = "") == none and parse_hexadecimal(text = "0x1") == none
+}
+
+// Each byte alone, against the digits as they are written down.
+property(c: u8) {
+  let at = first_position(for d in "0123456789abcdefABCDEF" where d == c) else {
+    return parse_hexadecimal(text = ['1', c]) == none
+  }
+  parse_hexadecimal(text = ['1', c]) == u128(16 + (if at < 16 then at else at - 6))
+}
+
+/// Reads the bytes whose lowercase hexadecimal digits are [text], two for each, into [to], and returns `true`. Returns
+/// `false` if [text] has not just as many digits as [to] has room for, or another byte among them, and then [to] holds
+/// what was read before that byte. [write_hex] writes such text, and it is the only spelling, as names must have.
+export fn read_hex(text: [u8], to: &[u8]) -> bool {
+  if length(text) != 2 * length(to) { return false }
+  for i in 0..length(to) {
+    let high = nibble(c = text[2 * i]) else { return false }
+    let low = nibble(c = text[2 * i + 1]) else { return false }
+    to[i] = high * 16 + low
+  }
+  return true
+}
+
+// The number that the lowercase hexadecimal digit [c] is.
+fn nibble(c: u8) -> u8 in 0..16? {
+  if c >= '0' and c <= '9' { return c - '0' }
+  if c >= 'a' and c <= 'f' { return c - 'a' + 10 }
+  return none
+}
+
+property(bytes: [u8; 40], n: u32 in 0..=40, at: u32 in 0..80, wrong: u8) {
+  let w = stack(Writer(to = stack([u8; 80])))
+  w.write_hex(bytes[0..n])
+  let text = w.written() else { return false }
+  let back = stack([u8; 41])
+  read_hex(text = text, to = &back[0..n])
+  for i in 0..41 { back[i] == (if i < n then bytes[i] else 0) }
+  not read_hex(text = text, to = &back[0..n + 1])
+  n == 0 or not read_hex(text = text, to = &back[0..n - 1])
+  // With one wrong byte, all before its pair is read.
+  let is_right = at >= 2 * n or is_digit(c = wrong) or (wrong >= 'a' and wrong <= 'f')
+  let bad = stack([u8; 80])
+  for i in 0..80 { bad[i] = if i == at then wrong else (text[i] else 0) }
+  let some = stack([u8; 40])
+  read_hex(text = bad[0..2 * n], to = &some[0..n]) == is_right
+  for i in 0..40 { is_right or some[i] == (if i < at / 2 then bytes[i] else 0) }
+}
+
+// ---- Numbers as text
+
+/// The room that a function here asks for to write a number: the least `i256` has 77 digits and a `-`, and the greatest
+/// `u256` has 78 digits.
+export const longest_number: u32 = 78
+
+/// Returns [value] in decimal digits, with a `-` in front if it is below zero. The digits stand in [to], so a room of
+/// its own for each number keeps several at a time. It cannot fail:
+///
+///     let digits = Texts.decimal(n, stack([u8; Texts.longest_number]))
+export positional fn decimal(value: T, to: &[u8; longest_number]) -> [u8] where T in integer {
+  return padded(value, 1, to)
+}
+
+/// Does what [decimal] does, with zeros in front where [value] has fewer than [least] digits, not counting the `-`.
+export positional fn padded(
+  value: T,
+  least: u32 in 1..longest_number,
+  to: &[u8; longest_number],
+) -> [u8] where T in integer {
+  // The last digit comes first, so the text is written from its end. The digits of a number below zero are below zero
+  // too, so the least number needs no care, which has no counterpart above zero.
+  var rest = value
+  var at: u32 in 0..=longest_number = longest_number
+  for i in 0..longest_number {
+    if rest == 0 and i >= least { break }
+    at = longest_number - 1 - i
+    to[at] = '0' + abs(i32(rest % 10))
+    rest /= 10
+  }
+  if value < 0 and at > 0 {
+    at -= 1
+    to[at] = '-'
+  }
+  return to[at..]
+}
+
+// The digits weigh as much as the number, and none is too many.
+property(value: T, least: u32 in 1..longest_number) {
+  let text = decimal(value, stack([u8; longest_number]))
+  let digits = if value < 0 then (text[1..] else "") else text
+  value >= 0 or (text[0] else 0) == '-'
+  digits != "" and all(for c in digits { is_digit(c = c) })
+  length(digits) == 1 or (digits[0] else 0) != '0'
+  var weight: T = 0
+  for c in digits {
+    let digit = T(c & 15)
+    weight = if value < 0 then wrap(weight * 10 - digit) else wrap(weight * 10 + digit)
+  }
+  weight == value
+  let long = padded(value, least, stack([u8; longest_number]))
+  let zeros = sat(least - length(digits))
+  length(long) == length(text) + zeros
+  ends_with(text = long, end = digits)
+  value >= 0 or (long[0] else 0) == '-'
+  let front: u64 = if value < 0 then 1 else 0
+  all(for i in front..front + zeros { (long[i] else 0) == '0' })
+}
+
+example {
+  let low: i256 = least(i256)
+  let high: u256 = greatest(u256)
+  decimal(
+    low,
+    stack([u8; longest_number]),
+  ) == "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+  decimal(
+    high,
+    stack([u8; longest_number]),
+  ) == "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+  decimal(least(i8) + 0i8, stack([u8; longest_number])) == "-128" and decimal(0u8, stack([u8; longest_number])) == "0"
+  padded(-7i32, 3, stack([u8; longest_number])) == "-007" and padded(1234u64, 3, stack([u8; longest_number])) == "1234"
+  padded(0u128, 2, stack([u8; longest_number])) == "00"
+  length(padded(low, 77, stack([u8; longest_number]))) == 78
+}
+
+/// Returns [value] in hexadecimal digits, with zeros in front where it has fewer than [least], and in capitals if you
+/// want them. The digits stand in [to], as those of [decimal] do, and it cannot fail either.
+export fn hexadecimal(
+  value: T,
+  least: u32 in 1..=64,
+  capitals: bool,
+  to: &[u8; longest_number],
+) -> [u8] where T in unsigned {
+  let digits = if capitals then "0123456789ABCDEF" else "0123456789abcdef"
+  var rest = value
+  var at: u32 in 0..=longest_number = longest_number
+  while at > 0 bound longest_number {
+    at -= 1
+    to[at] = digits[u32(rest & 15)]
+    rest = rest >> 4
+    if rest == 0 and longest_number - at >= least { break }
+  }
+  return to[at..]
+}
+
+property(value: T, least: u32 in 1..=64) {
+  let text = hexadecimal(value = value, least = least, capitals = false, to = stack([u8; longest_number]))
+  var weight: T = 0
+  for c in text { weight = (weight << 4) | T(nibble(c = c) else 0) }
+  weight == value
+  length(text) == max(least, max(bits(T) - lzcnt(value) + 3, 4) / 4)
+  let large = hexadecimal(value = value, least = least, capitals = true, to = stack([u8; longest_number]))
+  is_same_word(a = large, b = text) and all(for c in large { is_digit(c = c) or (c >= 'A' and c <= 'F') })
+}
+
+example {
+  let to = stack([u8; longest_number])
+  hexadecimal(value = 0u32, least = 1, capitals = false, to = &to) == "0"
+  hexadecimal(value = 0xAB0Fu16, least = 6, capitals = true, to = &to) == "00AB0F"
+  length(hexadecimal(value = 1u8, least = 64, capitals = false, to = &to)) == 64
 }
 
 // ---- Writing
 
-/// Buffer writer starting with [used] at `0`. Each append writes all bytes at `to[used..]` and advances [used]. If the
-/// bytes do not fit (including `used > length(to)`), it writes nothing, leaves [used] unchanged, and sets [full].
+/// A room of a fixed size that text is put into, a piece after the other:
+///
+///     let line = stack(Texts.Writer(to = stack([u8; 256])))
+///     line.write("tick ")
+///     line.write_number(tick)
+///     host.log(line.shortened())
+///
+/// What stands in `to[0..used]` is always the beginning of all that was written: a piece that does not fit goes in as
+/// far as it does, and then the room is full, so nothing can come behind a gap. Do not read it there, as it does not
+/// say whether it is all. Ask [written], which gives a text only if nothing is missing, or [shortened], which marks the
+/// end of one that is cut. One question at the end is enough, however many pieces there were.
+///
+/// If you want to write `written() else ""`, a writer is not what you need: a text that may get long is a list that
+/// grows, and a number needs no writer. See the top of this module.
+///
+/// A piece may be a part of what the writer holds. Where it reaches past [used], into the place that it is written to,
+/// it is written as if byte after byte.
 export struct Writer {
+  /// The room. No writer says that it holds more than that.
   to: &[u8]
-  used: u64
-  full: bool           /// `true` after an append failed to fit
-}
+  /// How many bytes stand in it. To leave a gap or go back, set it, as the bytes in [to] can be changed.
+  used: u64 = 0
+  /// How many bytes did not fit. All of the text would take `used + missed` bytes.
+  missed: u64 = 0
+} where used <= length(to)
 
-// Returns the next [count] bytes for an append to fill, or sets [w.full] if they do not fit.
-fn reserve(w: &Writer, count: u64) -> &[u8]? {
-  let used = w.used
-  let room = w.to[used..used + count] else {
-    w.full = true
-    return none
-  }
-  w.used = used + count
-  return room
-}
-
-/// Returns `w.to[0..w.used]`, or `none` if [w.full] is set or the slice is out of bounds.
+/// Returns what was written, or `none` if anything did not fit. The view lies in the room, and shows what is written
+/// over it later.
 export fn written(w: &Writer) -> [u8]? {
-  if w.full { return none }
-  let text = w.to[0..w.used] else { return none }
-  return text
+  let own = w
+  if own.missed != 0 { return none }
+  return own.to[0..own.used]
+}
+
+/// Returns what was written, for a reader who is served by its beginning too, such as that of a log. If anything did
+/// not fit, the text ends with `...`, which stands in the room in place of its last bytes, and never cuts a letter of
+/// UTF-8 in two. In a room of fewer than 3 bytes there are as many dots. [written] is `none` afterwards as it was
+/// before.
+export fn shortened(w: &Writer) -> [u8] {
+  let own = w
+  if own.missed == 0 { return own.to[0..own.used] }
+  var at = min(own.used, sat(length(own.to) - 3))
+  while at > 0 and at < length(own.to) and Utf8.is_tail(own.to[at]) bound 4 { at -= 1 }
+  let end = min(at + 3, length(own.to))
+  for i in at..end { own.to[i] = '.' }
+  return own.to[0..end]
+}
+
+/// Empties [w], for the next text in the same room.
+export fn clear(w: &Writer) {
+  let own = w
+  w = Writer(to = own.to)
 }
 
 // The pieces of a sealed input, for the usual block after [write].
 const sealed: [u64] = [8, 1, 0, 2, 2, 2, 2, 2, 2]
 
-/// Appends all of [text] to [w], or sets [w.full] and writes nothing if it does not fit. The overlap rule of
-/// [Views.copy] applies.
+/// Writes [text], or as much of it as fits.
 export fn write(w: &Writer, text: [u8]) {
-  let room = w.reserve(length(text)) else { return }
-  Views.copy(to = room, from = text)
+  let own = w
+  let free = &own.to[own.used..]
+  let n = min(length(free), length(text))
+  for i in 0..n { free[i] = text[i] }
+  w = Writer(to = own.to, used = own.used + n, missed = sat(own.missed + (length(text) - n)))
 }
 
-property(used: u32 in 0..=21, n: u32 in 0..=20) {
+property(used: u32 in 0..=20, n: u32 in 0..=20, behind: u32 in 0..=3) {
   let text = "a text of 20 letters"
   let to = stack([u8; 22])
-  let w = stack(Writer)
-  w.to = &to[0..20]
-  w.used = used
+  let w = stack(Writer(to = &to[0..20], used = used))
   w.write(text[0..n])
-  let fits = used + n <= 20
-  w.full == not fits
-  w.used == u64(if fits then used + n else used)
-  for i in 0..22 { to[i] == (if fits and i >= used and i < used + n then text[i - used] else 0) }
-  (w.written() != none) == fits
+  w.write("xyz"[0..behind])
+  // The beginning of all that was written, as much as there is room for.
+  let whole = used + n + behind
+  w.used == min(whole, 20) and w.used + w.missed == whole
+  for i in 0..22u32 {
+    let nth = i - used
+    let want = if i >= min(whole, 20) or nth < 0 then 0 else if nth < n then text[nth] else 'x' + u8(nth - n)
+    to[i] == want
+  }
+  (w.written() == none) == (whole > 20)
+  whole > 20 or w.written() == to[0..whole]
 }
 
-// Each tick writes a sealed input via [write_low_bytes]: tick (8 bytes), plan-switch flag (1), empty plan (0), and the counts of
+// What is written may lie in the room, also where it goes to: it comes out as if byte after byte.
+property(bytes: [u8; 40], used: u32 in 0..=40, from: u32 in 0..=40, n: u32 in 0..=40) {
+  let to = stack([u8; 40])
+  let want = stack([u8; 40])
+  for i in 0..40 {
+    to[i] = bytes[i]
+    want[i] = bytes[i]
+  }
+  let count = min(n, 40 - from)
+  for i in 0..count { if used + i < 40 { want[used + i] = want[from + i] } }
+  let w = stack(Writer(to = to, used = used))
+  w.write(to[from..from + count])
+  to == want
+}
+
+// Long pieces, pieces of letters that take more than a byte, and rooms of all small sizes.
+property(room: u32 in 0..=12, at: u32 in 0..=12, taken: u32 in 0..=14) {
+  let text = "aé日😀bcdef"
+  let w = stack(Writer(to = stack([u8; 12])[0..room]))
+  w.write(text[0..at])
+  w.write(text[at..taken] else "")
+  let whole = max(at, taken)
+  let short = w.shortened()
+  if whole <= room { return short == text[0..whole] and w.written() == short }
+  w.written() == none
+  if room < 3 { return short == "..."[0..room] }
+  let kept = length(short) - 3 else { return false }
+  ends_with(text = short, end = "...") and starts_with(text = text, front = short[0..kept])
+  // As much as fits, and no letter in two.
+  kept <= room - 3 and kept + 3 >= room - 3 and not Utf8.is_tail(text[kept])
+  Utf8.valid(bytes = short)
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 8])))
+  w.write("size=")
+  w.write_number(123456u32)
+  w.write(" B")
+  w.written() == none and w.used + w.missed == 13
+  w.shortened() == "size=..."
+  w.written() == none
+  w.clear()
+  w.write("size=")
+  w.written() == "size=" and w.shortened() == "size="
+}
+
+// Each tick seals an input by [write_value]: tick (8 bytes), plan-switch flag (1), empty plan (0), and the counts of
 // routes, seat commands, samples, new askers, questions and answers (2 each) (src/node/inputs.puck). Frame-report text
 // (every 300 frames in src/node/frames.puck) is under 2% of calls.
 workload(which: u32 in 0..length(sealed)) {
-  let room = stack([u8; 64])
   let text = stack([u8; size(u64)])
-  let w = stack(Writer)
-  w.to = room
+  let w = stack(Writer(to = stack([u8; 64])))
   w.write(text[0..sealed[which]])
 }
 
-/// Appends the low `min(count, 8)` little-endian bytes of [value] to [w], setting [w.full] if they do not fit.
-export fn write_low_bytes(w: &Writer, value: u64, count: u32) {
-  let bytes = stack([u8; size(u64)])
-  store(u64, bytes, value)
-  w.write(bytes[0..min(count, size(u64))])
+/// Writes [value] as many bytes long as its type is, the lowest byte first, as Readers and Pens read it. Give it the
+/// type that the layout has: `w.write_value(u16(count))` says where a count is too large, and nothing is cut in
+/// silence.
+export fn write_value(w: &Writer, value: T) where T in integer {
+  let own = w
+  if let there = &own.to[own.used..own.used + size(T)] {
+    store(T, there, value)
+    w = Writer(to = own.to, used = own.used + size(T), missed = own.missed)
+    return
+  }
+  let bytes = stack([u8; size(T)])
+  store(T, bytes, value)
+  w.write(bytes)
 }
 
-/// Appends [value] in ASCII decimal to [w], setting [w.full] if it does not fit.
-export fn write_u64(w: &Writer, value: u64) {
-  let text = stack([u8; most_digits])
-  w.write(text[digits(to = text, value = value, least = 1)..])
+/// Writes what [decimal] returns for [value].
+export fn write_number(w: &Writer, value: T) where T in integer {
+  w.write(decimal(value, stack([u8; longest_number])))
 }
 
-/// Appends [bytes] to [w] as pairs of lowercase hexadecimal digits, or sets [w.full] and writes nothing if they do not
-/// all fit.
+/// Writes what [padded] returns for [value] and [least].
+export fn write_padded(w: &Writer, value: T, least: u32 in 1..longest_number) where T in integer {
+  w.write(padded(value, least, stack([u8; longest_number])))
+}
+
+/// Writes two lowercase hexadecimal digits for each of [bytes], or as many as fit. [read_hex] reads them. For the
+/// digits of a number see [hexadecimal].
 export fn write_hex(w: &Writer, bytes: [u8]) {
   let digits = "0123456789abcdef"
-  let out = w.reserve(2 * length(bytes)) else { return }
-  for k in 0..length(out) / 2 {
-    // Never taken: `out` holds two digits for each byte.
-    let b = bytes[k] else { return }
-    out[k * 2] = digits[b >> 4]
-    out[k * 2 + 1] = digits[b & 15]
+  let own = w
+  let free = &own.to[own.used..]
+  let pairs = min(length(free) / 2, length(bytes))
+  for k in 0..pairs {
+    let b = bytes[k]
+    free[2 * k] = digits[b >> 4]
+    free[2 * k + 1] = digits[b & 15]
+  }
+  w = Writer(to = own.to, used = own.used + 2 * pairs, missed = own.missed)
+  // Where the room ends, the first digit of a pair may still fit.
+  if let b = bytes[pairs] {
+    w.write([digits[b >> 4]])
+    w.missed = sat(w.missed + (2 * (length(bytes) - pairs) - 1))
   }
 }
 
 example {
-  let w = stack(Writer)
-  w.to = stack([u8; 25])
-  w.write_u64(12345)
-  w.write_low_bytes(value = 0x776165, count = 2)
-  w.write_low_bytes(value = 0x776165, count = 9)
+  let w = stack(Writer(to = stack([u8; 40])))
+  w.write_number(12345u32)
+  w.write_number(-6i8)
+  w.write_value(0x6165u16)
+  w.write_value(0x04030201_00636261u64)
+  w.write_padded(value = 7u8, least = 3)
   w.write_hex("Puck/")
-  w.written() == "12345eaeaw\0\0\0\0\05075636b2f"
+  w.written() == "12345-6eaabc\0\u{1}\u{2}\u{3}\u{4}0075075636b2f"
   w.write_hex("")
-  not w.full
-  w.write_u64(0)
-  w.written() == none
+  w.missed == 0 and w.used == 30
+  w.write_hex("PuckPuck")
+  w.missed == 6 and w.used == 40 and w.shortened() == "12345-6eaabc\0\u{1}\u{2}\u{3}\u{4}0075075636b2f5075636..."
 }
 
-// Writes [value] in decimal at the end of [to], with zeros in front up to [least] digits, and returns where it begins.
-fn digits(to: &[u8], value: u64, least: u64) -> u64 in 0..=length(to) {
-  let n = length(to)
-  var rest = value
-  for i in 0..n {
-    if rest == 0 and i >= least { return n - i }
-    to[n - 1 - i] = '0' + rest % 10
-    rest /= 10
-  }
-  return 0
+// A cut goes through a pair of digits too.
+property(room: u32 in 0..=9) {
+  let to = stack([u8; 10])
+  let w = stack(Writer(to = &to[0..room]))
+  w.write_hex([0x12, 0x34, 0x56, 0x78])
+  w.used == min(room, 8) and w.used + w.missed == 8
+  for i in 0..10u32 { to[i] == (if i < min(room, 8) then '1' + u8(i) else 0) }
 }
 
 // ---- Fixed point
@@ -338,13 +723,9 @@ const raw_bits = 16
 const one_raw = 1 << raw_bits
 example { raw(fixed64(1)) == one_raw }
 
-// The whole digits of the greatest `fixed64`, 140737488355327, and the fractional digits that [shortest] needs at most.
-const most_before: u32 = 15
+// The fractional digits that [shortest] needs at most.
 const most_shortest: u32 = 5
 const shortest_parts = 100000      // 10 to the power of [most_shortest]
-
-// The most bytes of a `fixed64` as [write_fixed64] writes it: `-`, the whole digits, a point and the fractional digits.
-const longest_written: u32 = 1 + most_before + 1 + most_shortest
 
 // The most fractional digits that are read, and the powers of 10 up to them.
 const most_after: u32 = 9
@@ -379,40 +760,37 @@ property(part: u64 in 0..one_raw) {
   ((below + 1) * one_raw - part * ten) * 2 > ten
 }
 
-/// Appends the shortest decimal that rounds back to [value] as a literal does, with `-` for negative values and at most
-/// 5 fractional digits (omitting the point when whole; nearest value, ties to even). Sets [w.full] and writes nothing
-/// if it does not fit.
-export fn write_fixed64(w: &Writer, value: fixed64) {
+/// Returns the shortest decimal that rounds back to [value] as a literal does, with a `-` in front if it is below zero:
+/// at most 5 fractional digits, of those the nearest, and the even one of two. A whole number has no point. The text
+/// stands in [to], as that of [decimal] does, and it cannot fail either.
+export positional fn decimal_fixed64(value: fixed64, to: &[u8; longest_number]) -> [u8] {
   let size = u64(abs(raw(value)))
   let fraction = shortest(part = size % one_raw)
-  // The text is written from the end.
-  let text = stack([u8; longest_written])
-  var at: u64 = longest_written
+  let w = stack(Writer(to = to))
+  if value < 0 { w.write("-") }
+  w.write_number(size / one_raw)
   if fraction.count > 0 {
-    at = digits(to = text, value = fraction.value, least = fraction.count) - 1 else { return }
-    text[at] = '.'
+    w.write(".")
+    w.write_padded(value = fraction.value, least = fraction.count)
   }
-  at = digits(to = text[0..at], value = size / one_raw, least = 1)
-  if value < 0 {
-    at -= 1 else { return }
-    text[at] = '-'
-  }
-  w.write(text[at..])
+  return w.to[0..w.used]
 }
 
-fn prints(value: fixed64, text: [u8]) -> bool {
-  let w = stack(Writer)
-  w.to = stack([u8; longest_written])
-  w.write_fixed64(value)
-  return w.written() == text
+/// Writes what [decimal_fixed64] returns for [value].
+export fn write_fixed64(w: &Writer, value: fixed64) {
+  w.write(decimal_fixed64(value, stack([u8; longest_number])))
 }
 
 property(value: fixed64) {
-  let w = stack(Writer)
-  w.to = stack([u8; longest_written])
-  w.write_fixed64(value)
-  let text = w.written() else { return false }
+  let text = decimal_fixed64(value, stack([u8; longest_number]))
   parse_fixed64(text = text) == value
+  let w = stack(Writer(to = stack([u8; 24])))
+  w.write_fixed64(value)
+  w.written() == text
+}
+
+fn prints(value: fixed64, text: [u8]) -> bool {
+  return decimal_fixed64(value, stack([u8; longest_number])) == text
 }
 
 example {
@@ -426,74 +804,66 @@ example {
   prints(value = from_raw(-9223372036854775807), text = "-140737488355327.99998")
 }
 
-/// Parses [text] as an optional `-`, 1 to 15 whole digits, and an optional `.` with 1 to 9 fractional digits, rounded
-/// to the nearest `fixed64`. Zeros in front of the whole digits and at the end of the others may stand there, and `-0`
-/// is 0. Returns `none` for invalid syntax or a value outside `fixed64`.
+/// Returns the `fixed64` nearest to the decimal [text], as a literal is rounded: a whole number as [parse_u64] takes
+/// it, and behind a point 1 to 9 digits if it has one, with a `-` in front if it is below zero. Returns `none` for
+/// anything else, and for a number outside `fixed64`.
 export fn parse_fixed64(text: [u8]) -> fixed64? {
-  if length(text) == 0 or length(text) > 1 + most_before + 1 + most_after { return none }
-  let r = stack(Cursor)
-  r.rest = text
-  let negative = r.consume_prefix("-")
+  let r = stack(Cursor(rest = text))
+  let is_below = r.consume_prefix("-")
   var before = r.rest
   var part: u64 = 0
   var scale: u64 in 1..=tens[most_after] = 1
   if let front = r.read_until('.') {
     before = front
-    part = parse_digits(text = r.rest, most = most_after) else { return none }
+    part = digits_of(text = r.rest, zero = 0u64) else { return none }
     scale = tens[length(r.rest)] else { return none }
   }
-  let whole = parse_digits(text = before, most = most_before) else { return none }
+  let whole = parse_u64(text = before) else { return none }
   // The nearest step to `part / scale`. A decimal of at most 9 digits never lies halfway between two (see [shortest]),
   // so rounding half up rounds as a literal does.
   let near = ((u128(part) << (raw_bits + 1)) + scale) / (scale << 1)
   let size: i64 = (u128(whole) << raw_bits) + near else { return none }
-  return from_raw(if negative then -size else size)
+  return from_raw(if is_below then -size else size)
 }
 
 // Any short text is read if it has the parts that [parse_fixed64] asks for, in their order, and else refused.
 property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_marks) {
   let text = stack([u8; most_marks])
-  for i in 0..most_marks { text[i] = marks[(which >> (mark_bits * i)) & in_mark] }
-  // The part that the text has come to: none, the sign, whole digits, the point, the digits after it, or a mistake.
+  marked(which = which, to = &text)
+  // The part that the text has come to: none, the sign, a 0, other whole digits, the point, the digits after it, or a
+  // mistake.
   var part: u32 = 0
   for c in text[0..count] {
     let is_digit = c == '0' or c == '1'
-    part = if is_digit and part <= 2 then 2
-        else if is_digit and part <= 4 then 4
+    part = if is_digit and part <= 1 then (if c == '0' then 2 else 3)
+        else if is_digit and part >= 3 and part <= 5 then max(part, if part == 4 then 5 else part)
         else if c == '-' and part == 0 then 1
-        else if c == '.' and part == 2 then 3
-        else 5
+        else if c == '.' and (part == 2 or part == 3) then 4
+        else 6
   }
-  (parse_fixed64(text = text[0..count]) != none) == (part == 2 or part == 4)
+  (parse_fixed64(text = text[0..count]) != none) == (part == 2 or part == 3 or part == 5)
 }
 
-// Checks that as many fractional digits as are written, with either sign, match the language's literal rounding.
+// As many fractional digits as are written, with either sign, are rounded as the language rounds a literal.
 property(whole: u32 in 0..=1000000, part: u32 in 0..shortest_parts, negative: bool) {
-  let text = stack([u8; longest_written])
-  let point = 1 + most_before
-  let _ = digits(to = text[point + 1..], value = part, least = most_shortest)
-  text[point] = '.'
-  var at = digits(to = text[0..point], value = whole, least = 1)
-  if negative and at > 0 {
-    at -= 1
-    text[at] = '-'
-  }
+  let w = stack(Writer(to = stack([u8; 24])))
+  if negative { w.write("-") }
+  w.write_number(whole)
+  w.write(".")
+  w.write_padded(value = part, least = most_shortest)
   let exact: fixed64 = fixed64(whole) + fixed64(part) / shortest_parts
-  parse_fixed64(text = text[at..]) == (if negative then -exact else exact)
+  parse_fixed64(text = w.written() else "") == (if negative then -exact else exact)
 }
 
 example {
-  parse_fixed64(text = "1") == 1
+  parse_fixed64(text = "1") == 1 and parse_fixed64(text = "-0") == 0 and parse_fixed64(text = "1.50") == 1.5
   parse_fixed64(text = "-0.00002") == from_raw(-1)
   parse_fixed64(text = "0.123456789") == 0.123456789fixed64
   parse_fixed64(text = "140737488355327.99999") == from_raw(9223372036854775807)
   parse_fixed64(text = "140737488355327.999995") == none
   parse_fixed64(text = "0.1234567891") == none
-  parse_fixed64(text = "1234567890123456") == none
-  parse_fixed64(text = "") == none
-  parse_fixed64(text = "-") == none
-  parse_fixed64(text = ".5") == none
-  parse_fixed64(text = "1.") == none
-  parse_fixed64(text = "1.2.3") == none
-  parse_fixed64(text = "1e5") == none
+  parse_fixed64(text = "1234567890123456") == none and parse_fixed64(text = "99999999999999999999999") == none
+  parse_fixed64(text = "") == none and parse_fixed64(text = "-") == none and parse_fixed64(text = "01.5") == none
+  parse_fixed64(text = ".5") == none and parse_fixed64(text = "1.") == none
+  parse_fixed64(text = "1.2.3") == none and parse_fixed64(text = "1e5") == none
 }

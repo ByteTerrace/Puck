@@ -60,16 +60,7 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
   let span = Telling.span(&c.tree, name)
   let target = b.source[span.start..span.end] else ""
   let call = if name == Pir.nowhere then c.names.text(to.name) else target
-  let destination = stack(Texts.Writer)
-  destination.to = c.kept.zeros(sat(48 + length(into)))
-  if into != "" {
-    destination.write("in what `")
-    destination.write(into)
-    destination.write("` shows")
-  } else {
-    destination.write("in room that it takes")
-  }
-  b.c = destination.written() else "in longer-lived storage"
+  b.c = if into != "" then c.kept.joined(["in what `", into, "` shows"]) else "in room that it takes"
   b.tell(
     .E011,
     at.start,

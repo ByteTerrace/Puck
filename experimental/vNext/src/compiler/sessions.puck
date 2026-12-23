@@ -618,8 +618,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   Merged.begin(&g, "lent")
   let all = stack(Lists.List(u32))
   let roots = stack(Lists.List(u32))
-  let r = stack(Texts.Cursor)
-  r.rest = names
+  let r = stack(Texts.Cursor(rest = names))
   while length(r.rest) > 0 bound nowhere {
     let line = r.read_until('\n') else { break }
     s.room.push(&roots, Merged.symbol_in(&g.room, &g.to, line))
@@ -644,11 +643,9 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   for one in written { if one.takes.count > 0 and not has_open_type(&m, one) { c.room.push(&own, one) } }
   m.functions = own
   Merged.keep(&c.room, &m, roots.used(), true)
-  let told = stack(Texts.Writer)
-  let rows = u64(m.steps.count) + m.operands.count + m.values.count + m.functions.count + m.data.count
-  told.to = s.room.zeros(65536 + 256 * rows)
-  PirText.write(w = &told, of = &m)
-  return told.written() else ""
+  let text = stack(Lists.List(u8))
+  if not PirText.write(to = &text, of = &m, from = &s.room.arena.source) { s.room.full = true }
+  return text.used()
 }
 
 positional fn has_open_type(m: &Pir.Module, f: Pir.Function) -> bool {
@@ -762,26 +759,23 @@ positional fn put_stop(s: &Session, at: u32, made: &Checker.Checked) {
   let one = s.parts.get(at) else { return }
   let from = s.sources.get(one.source) else { return }
   let c = &made.checking
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 1024])
-  line.write(from.path)
-  line.write(":")
+  s.room.push_all(&s.stops, from.path)
+  s.room.push(&s.stops, ':')
   var row: u64 = 1
   let above = from.text[0..made.at] else ""
   for b in above { if b == '\n' { sat(row += 1) } }
-  line.write_u64(row)
-  line.write("  ")
-  line.write(one.name)
+  s.room.push_number(&s.stops, row)
+  s.room.push_all(&s.stops, "  ")
+  s.room.push_all(&s.stops, one.name)
   var name: [u8] = ""
   if let first = c.stops.get(0) { name = c.names.text(first.name) }
   if name != "" {
-    line.write(".")
-    line.write(name)
+    s.room.push(&s.stops, '.')
+    s.room.push_all(&s.stops, name)
   }
-  line.write("  ")
-  line.write(made.why)
-  line.write("\n")
-  s.room.push_all(&s.stops, line.written() else "")
+  s.room.push_all(&s.stops, "  ")
+  s.room.push_all(&s.stops, made.why)
+  s.room.push(&s.stops, '\n')
 }
 
 // Checks the module or interface at [at], whose imports are checked.

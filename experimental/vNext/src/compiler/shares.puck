@@ -582,7 +582,7 @@ positional fn taken(
   let text = stack(Lists.List(u8))
   c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
   c.room.push_all(&text, "'steps")
-  c.room.put_number(&text, nth)
+  c.room.push_number(&text, nth)
   let name = Merged.symbol_in(&c.room, &m, text.used())
   put_steps(&c, &to, &m, &l, &w, &x, f, name, summing)
   return Answer(at = in_place(&c, &w, &x, meetings, name, grain))

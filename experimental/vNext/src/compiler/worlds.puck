@@ -113,10 +113,7 @@ export positional fn text(w: &Work, parts: [[u8]]) -> [u8] {
 
 /// The number [n] in decimals.
 export positional fn number_text(w: &Work, n: u64) -> [u8] {
-  let to = stack(Texts.Writer)
-  to.to = w.book.supply.zeros(20)
-  to.write_u64(n)
-  return to.written() else ""
+  return w.text([Texts.decimal(n, stack([u8; Texts.longest_number]))])
 }
 
 /// The names in a row, each in backticks.

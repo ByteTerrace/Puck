@@ -71,8 +71,7 @@ positional fn put(w: &Texts.Writer, argument: [u8]) {
 // so the stub requests a restart if the record changed.
 fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   let path = Cas.stub_path(name = program, out = stack([u8; 1024]))
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 2048])
+  let w = stack(Texts.Writer(to = stack([u8; 2048])))
   put(&w, "run")
   put(&w, Cas.root())
   if Terminal.given(index = 2) { put(&w, Http.server()) }
@@ -95,10 +94,9 @@ fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   Terminal.forget()
   w.used = 0
   w.write("the launcher ended with ")
-  w.write_u64(code)
+  w.write_number(code)
   w.write("\n")
-  let line = w.written() else { return code }
-  Terminal.note(text = line)
+  Terminal.note(text = w.shortened())
   return code
 }
 
@@ -139,7 +137,7 @@ fn first_install(alone: bool) -> u32 {
   }
   Http.set_server(at = address(server))
   let name = stack([u8; 32])
-  if not Terminal.read_name(text = digest, to = name) {
+  if not Texts.read_hex(text = digest, to = name) {
     return refused(text = "refused REL03: the digest is not 64 lowercase hex digits")
   }
   if not Terminal.enter(create = true, who = "the selector's install") or (alone and not place_self()) { return 1 }
@@ -342,8 +340,7 @@ fn install(channel: [u8], name: [u8; 32]) -> u32 {
 
 // Runs the stub at [path] with `first <store> <server> <channel> <name>`, and says whether it accepted the head.
 fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4096])
+  let w = stack(Texts.Writer(to = stack([u8; 4096])))
   put(&w, "first")
   put(&w, Cas.root())
   put(&w, Http.server())

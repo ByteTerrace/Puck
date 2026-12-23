@@ -251,13 +251,11 @@ positional fn install(
 }
 
 positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(bytes)
+  let w = m.room.decimal(bytes)
   m.room.push(&to, ' ')
   m.room.push_all(&to, Builds.hex(&m.room, digest))
   m.room.push(&to, ' ')
-  m.room.push_all(&to, w.written() else "")
+  m.room.push_all(&to, w)
   m.room.push(&to, '\n')
 }
 
@@ -321,10 +319,7 @@ positional fn add(m: &Shell.Shell, p: &Play, word: [u8]) { m.room.push_all(&p.ar
 positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
   if number == 0 { return }
   add(&m, &p, word)
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 24])
-  w.write_u64(number)
-  add(&m, &p, w.written() else "")
+  add(&m, &p, m.room.decimal(number))
 }
 
 // How many bytes the log of the store has.
@@ -333,8 +328,7 @@ positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] { return m.read(m.joine
 // Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
 positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]) -> u64 {
   let log = heard(&m, root)
-  let rest = stack(Texts.Cursor)
-  rest.rest = log[from..] else ""
+  let rest = stack(Texts.Cursor(rest = log[from..] else ""))
   while true bound greatest(u32) {
     let line = rest.read_until('\n') else { break }
     for one in known {
@@ -680,10 +674,7 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
     let from = told.count
     m.room.push_all(&told, name.text)
     m.room.push_all(&told, " tick ")
-    let tick = stack(Texts.Writer)
-    tick.to = stack([u8; 24])
-    tick.write_u64(c.tick)
-    m.room.push_all(&told, tick.written() else "")
+    m.room.push_number(&told, c.tick)
     m.room.push_all(&told, ", state ")
     m.room.push_all(&told, Builds.hex(&m.room, c.state))
     m.room.push_all(&told, ", holds ")

@@ -38,8 +38,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       is_whole = false
       continue
     }
-    let rest = stack(Texts.Cursor)
-    rest.rest = told.used()
+    let rest = stack(Texts.Cursor(rest = told.used()))
     while length(rest.rest) > 0 bound greatest(u32) {
       if let one = shortened(&m, line_of(&rest)) { m.room.push(&now, Shell.Path(text = one)) }
     }
@@ -47,8 +46,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   m.sort_paths(&now.used())
   let file = m.joined(home, "/spec/states.txt")
   let was = stack(Lists.List(Shell.Path))
-  let rest = stack(Texts.Cursor)
-  rest.rest = m.read(file) else ""
+  let rest = stack(Texts.Cursor(rest = m.read(file) else ""))
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = line_of(&rest)
     if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }

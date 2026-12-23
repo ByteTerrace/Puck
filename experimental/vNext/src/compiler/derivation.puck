@@ -20,7 +20,7 @@ import Maps
 import Measures
 import Memory
 import Migrations
-import Reader
+import Readers
 import Supplies
 import Texts
 import Views
@@ -137,7 +137,7 @@ struct Work {
 // A descriptor under way, whose words for types are written anew as they are read.
 struct Opening {
   record: &[u8]          // What says the type that is read.
-  r: Reader.Cursor
+  r: Readers.Reader
   places: &[u32]         // The place of each of its types in the table.
   parts: &[Part]
   used: u32
@@ -151,7 +151,7 @@ positional fn next_type(s: &Opening) -> u32 {
   return place
 }
 
-positional fn next_names(w: &Work, r: &Reader.Cursor) -> [[u8]] {
+positional fn next_names(w: &Work, r: &Readers.Reader) -> [[u8]] {
   let count = r.half()
   if count == 0 { return [] }
   let all: &[[u8]] = w.supply.zeros(count)
@@ -224,7 +224,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     if one.kind == .handle { to.name = s.r.string() }
     if one.kind == .pool {
       s.r.skip(4)
-      to.start = w.begun(s.r.bytes(), under.bytes)
+      to.start = w.begun(s.r.long_text(), under.bytes)
       to.pools = w.pools_of(Pools(by = .pool, first = w.known))
     }
     if one.kind == .record {
@@ -250,7 +250,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
             part.of = s.next_type()
             if part.of != nothing {
               part.begins = s.r.word() != 0
-              part.start = w.begun(s.r.bytes(), w.type(part.of).bytes)
+              part.start = w.begun(s.r.long_text(), w.type(part.of).bytes)
             }
             part.bare = w.next_names(&s.r)
           }
@@ -424,7 +424,7 @@ positional fn keeps_names(w: &Work, what: [u8], was: Part, now: Part, others: [P
 
 // Adds [text] to a list of texts that has each once.
 positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(to.used())
   while length(r.rest) != 0 bound Views.most { if r.string() == text { return } }
   w.put_string(&to, text)
@@ -432,21 +432,13 @@ positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
 
 // The number of [kind] whose bits are [bits], as an author would write it.
 positional fn number(w: &Work, bits: u256, kind: Kinds.Kind) -> [u8] {
-  if kind.bytes() <= 16 {
-    let to = stack(Texts.Writer)
-    to.to = w.supply.zeros(80)
-    Literals.write(w = &to, bits = wrap(bits), kind = kind)
-    return to.written() else ""
+  let digits = stack([u8; Texts.longest_number])
+  if kind == .i256 {
+    let signed: i256 = wrap(bits)
+    return w.said("$", [Texts.decimal(signed, digits)])
   }
-  let below = kind == .i256 and bits >> 255 == 1
-  var rest = if below then wrap(0 - bits) else bits
-  var text: [u8] = ""
-  while rest != 0 or text == "" bound 78 {
-    let digit = u32(rest % 10)
-    text = w.said("$$", ["0123456789"[digit..digit + 1], text])
-    rest /= 10
-  }
-  return w.said(if below then "-$" else "$", [text])
+  if kind.bytes() > 16 { return w.said("$", [Texts.decimal(bits, digits)]) }
+  return w.said("$", [Literals.text(bits = wrap(bits), kind = kind, to = stack([u8; Literals.longest_text]))])
 }
 
 positional fn range(w: &Work, t: Type) -> [u8] {
@@ -488,7 +480,7 @@ positional fn type_text(w: &Work, t: u32) -> [u8] depth 40 bound Views.most {
 // What a struct says of its members, as an author would write it: `low + 3 <= high`. A term that counts for less than
 // nothing stands on the right, and so does a constant.
 positional fn facts_text(w: &Work, of: Type) -> [u8] {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(of.facts)
   var text: [u8] = ""
   for _ in 0..r.half() {
@@ -1083,8 +1075,7 @@ positional fn places(w: &Work, of: Type) -> u32 {
 
 // Whether a key says a `wait`, as `until_dawn_2_of_3`, `seconds_1_of_1` and `ticks_1_of_2` do.
 positional fn is_wait(key: [u8]) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = key
+  let r = stack(Texts.Cursor(rest = key))
   let first = r.read_until('_') else ""
   return (first == "until" or first == "seconds" or first == "ticks")
       and any(for i in 0..length(key) { starts(key[i..], "_of_") })
@@ -1162,7 +1153,7 @@ positional fn part_at(w: &Work, of: Type, at: u32) -> Part? {
 }
 
 // Reads the next fact of struct [now], and returns whether struct [was] said it of the same members.
-positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> bool {
+positional fn was_said(w: &Work, was: Type, now: Type, r: &Readers.Reader) -> bool {
   let plus = r.take(16)
   let terms = r.take(r.half() * 16)
   // The same fact with the places that its numbers had. The terms stand in the order of those.
@@ -1177,7 +1168,7 @@ positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> boo
     if had.of != part.of { return false }
     store(u32, term, wrap(had.at + (at - part.at)))
   }
-  let s = stack(Reader.Cursor)
+  let s = stack(Readers.Reader)
   s.open(was.facts)
   for _ in 0..s.half() {
     let its = s.take(16)
@@ -1204,7 +1195,7 @@ example {
   store(u32, next[18..], 5)
   let w = stack(Work)
   w.types = stack([Type(bytes = 4)])
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 128]))
   var same = false
@@ -1222,7 +1213,7 @@ example {
 // Sees to what a struct says of its members, unless it said the same of the same numbers before. An author's run mends
 // what breaks it, and any other plan is refused.
 positional fn mended(w: &Work, was: Type, n: Value, now: Type) -> bool {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(now.facts)
   var known = true
   for _ in 0..r.half() { known = w.was_said(was, now, &r) and known }

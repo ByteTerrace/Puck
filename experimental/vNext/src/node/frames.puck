@@ -289,8 +289,7 @@ fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
     return
   }
   if a.tally.counted < report_every and not a.is_done() { return }
-  let line = stack(Texts.Writer)
-  line.to = stack([u8; 1500])
+  let line = stack(Texts.Writer(to = stack([u8; 1500])))
   report(w = &line, g = &a.gpu, t = &a.tally, region = region, present = present)
   host.log(text = address(line.to), length = line.used)
   line.used = 0
@@ -336,22 +335,22 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
 // images.
 fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   w.write("frames: ")
-  w.write_u64(t.counted)
+  w.write_number(t.counted)
   w.write(" in ")
-  w.write_u64(t.total / 1000000)
+  w.write_number(t.total / 1000000)
   w.write(" ms, call-to-call mean ")
-  w.write_u64(t.total / max(t.counted, 1) / 1000)
+  w.write_number(t.total / max(t.counted, 1) / 1000)
   w.write(" us, longest ")
-  w.write_u64(t.longest / 1000)
+  w.write_number(t.longest / 1000)
   w.write(" us, ")
-  w.write_u64(t.refreshes)
+  w.write_number(t.refreshes)
   w.write(" refreshes; shown tick ")
   report_slot(w = &w, region = region, present = present)
   report_display(w = &w, g = &g)
   w.write(" us before a refresh; world uneven by ")
-  w.write_u64(t.uneven / 1000)
+  w.write_number(t.uneven / 1000)
   w.write(" us, ")
-  w.write_u64(t.uneven_count)
+  w.write_number(t.uneven_count)
   w.write(" by over 1 ms; longest after present ")
   report_longest(w = &w, longest = t.longest, r = &t.before, next = &t.after)
 }
@@ -371,34 +370,34 @@ fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
     }
   }
   if slot != null { PresentSlots.unpin(slot = slot) }
-  w.write_u64(tick)
+  w.write_number(tick)
   w.write(" pos ")
-  signed(w = &w, x = x)
+  w.write_number(x)
   w.write(" ")
-  signed(w = &w, x = y)
+  w.write_number(y)
 }
 
 fn report_display(w: &Texts.Writer, g: &Gpu.Block) {
   let k = g.swapchains.current & 3
   w.write("; extent ")
-  w.write_u64(g.swapchains.chains[k].width)
+  w.write_number(g.swapchains.chains[k].width)
   w.write("x")
-  w.write_u64(g.swapchains.chains[k].height)
+  w.write_number(g.swapchains.chains[k].height)
   w.write(" builds ")
-  w.write_u64(g.swapchains.builds)
+  w.write_number(g.swapchains.builds)
   w.write(
     if g.pacer.display.cycle == 0 then "; display unknown "
         else if g.pacer.display.varies != 0 then "; display variable "
         else "; display fixed ",
   )
-  w.write_u64(g.pacer.display.cycle / 1000)
+  w.write_number(g.pacer.display.cycle / 1000)
   w.write(" us, started ")
-  w.write_u64(g.pacer.lead / 1000)
+  w.write_number(g.pacer.lead / 1000)
 }
 
 // Writes per-stage timing breakdown for the longest frame interval.
 fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
-  w.write_u64(r.id)
+  w.write_number(r.id)
   part(w = &w, name = ": gate ", ns = r.gate)
   part(w = &w, name = " slot ", ns = r.slot)
   part(w = &w, name = " acquire ", ns = r.acquire)
@@ -410,26 +409,23 @@ fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer
   part(w = &w, name = " handover ", ns = r.handover)
   let parts = r.gate + r.slot + r.acquire + r.record + r.submit + r.present + r.wait + r.release + r.handover
   w.write(" us, then ")
-  w.write_u64(next.between / 1000)
+  w.write_number(next.between / 1000)
   w.write(" waiting for ")
-  w.write_u64(next.tries + 1)
+  let starts: u64 = next.tries + 1
+  w.write_number(starts)
   w.write(" starts, ")
-  w.write_u64(next.lost / 1000)
+  w.write_number(next.lost / 1000)
   w.write(" in ")
-  w.write_u64(next.tries)
+  w.write_number(next.tries)
   w.write(" tries with no image, ")
-  w.write_u64(sat(longest - wrap(parts + next.between + next.lost)) / 1000)
+  let elsewhere: u64 = sat(longest - wrap(parts + next.between + next.lost)) / 1000
+  w.write_number(elsewhere)
   w.write(" elsewhere")
 }
 
 fn part(w: &Texts.Writer, name: [u8], ns: u32) {
   w.write(name)
-  w.write_u64(u64(ns) / 1000)
-}
-
-fn signed(w: &Texts.Writer, x: i64) {
-  if x < 0 { w.write("-") }
-  w.write_u64(if x < 0 then wrap(u64(wrap(0 - x))) else wrap(x))
+  w.write_number(u64(ns) / 1000)
 }
 
 /// Marks one helper thread (frame or swapchain) as having exited.

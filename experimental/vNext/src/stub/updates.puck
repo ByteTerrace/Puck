@@ -267,8 +267,7 @@ fn list(to: &Installs.List) -> bool {
 // Returns true if each world family of the manifest text has a world in worlds or in plays, or is given one, which only
 // make allows.
 fn give(worlds: [Installs.World], text: [u8], plays: &[Replays.Play], after: [u8], make: bool) -> bool {
-  let lines = stack(Texts.Cursor)
-  lines.rest = text
+  let lines = stack(Texts.Cursor(rest = text))
   let plan = stack([u8; 32])
   while true bound 1048576 {
     let name = Release.next_plan(r = &lines, kind = "world", plan = plan) else { break }

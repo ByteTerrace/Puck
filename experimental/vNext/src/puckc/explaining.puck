@@ -106,22 +106,18 @@ positional fn upper(m: &Shell.Shell, text: [u8]) -> [u8] {
 }
 
 positional fn first_line(text: [u8]) -> [u8] {
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   return r.read_until('\n') else text
 }
 
 positional fn entries(m: &Shell.Shell, text: [u8]) -> [Entry] {
   let all = stack(Lists.List(Entry))
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   while length(r.rest) > 0 bound greatest(u32) {
     let line = next_line(&r)
-    let own = stack(Texts.Cursor)
-    own.rest = line
+    let own = stack(Texts.Cursor(rest = line))
     let key = own.read_until(' ') else { continue }
-    let k = stack(Texts.Cursor)
-    k.rest = key
+    let k = stack(Texts.Cursor(rest = key))
     m.room.push(&all, Entry(key = key, code = k.read_until('.') else key, says = own.rest))
   }
   return all.used()
@@ -129,8 +125,7 @@ positional fn entries(m: &Shell.Shell, text: [u8]) -> [Entry] {
 
 // Says [text] with the numbers of its lines.
 positional fn say_program(p: &Excerpts.Page, text: [u8]) {
-  let r = stack(Texts.Cursor)
-  r.rest = text
+  let r = stack(Texts.Cursor(rest = text))
   var row: u64 = 0
   while length(r.rest) > 0 bound greatest(u32) {
     let line = next_line(&r)

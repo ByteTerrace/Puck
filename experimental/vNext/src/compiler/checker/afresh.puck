@@ -39,7 +39,6 @@ import Scripts
 import Tables
 import TellCalls
 import TellTypes
-import Texts
 import Types
 import Views
 import Stated
@@ -269,10 +268,8 @@ positional fn fill(c: &Checking.Checking, own: Checking.Found, all: [u8], start:
   }
   at = first
   if words > most_single {
-    let digits = stack(Texts.Writer)
-    digits.to = stack([u8; 20])
-    digits.write_u64(u64(start) + low)
-    let name = c.names.text(Handed.joined(&c, "state'again'", digits.written() else "", ""))
+    let place: u64 = u64(start) + low
+    let name = c.names.text(Handed.joined(&c, "state'again'", c.kept.decimal(place), ""))
     copied(&c, into, bytes, first, (count - first) / 8, name)
     at = count & ~7u32
   }

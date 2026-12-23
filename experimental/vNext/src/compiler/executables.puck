@@ -293,7 +293,7 @@ positional fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
   told.write("EXE01 The compiler made a wrong program: the ")
   told.write(what)
   told.write(" at byte ")
-  told.write_u64(at)
+  told.write_number(at)
   told.write(" of the code leads outside")
   return false
 }

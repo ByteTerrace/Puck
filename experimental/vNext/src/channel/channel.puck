@@ -10,7 +10,7 @@ import P384
 import Papers
 import Plans
 import Publishing
-import Reader
+import Readers
 import Refusals
 import Release
 import Serving
@@ -105,9 +105,7 @@ positional fn unreadable(path: [u8]) -> u32 { return refuse("cannot read `", pat
 
 positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], server: [u8]) -> u32 {
   let key = stack([u8; P384.key_bytes])
-  if length(root) != 2 * P384.key_bytes
-      or not Bytes.decode_hex(to = address(key), from = address(root), count = 97)
-      or not P384.on_curve(key = key) {
+  if not Texts.read_hex(text = root, to = key) or not P384.on_curve(key = key) {
     return refuse("the root key has to be the 194 lowercase hex digits that `puck-channel root` prints", "", "")
   }
   let to = Http.endpoint(server = server) else { return refuse("`", server, "` is no address such as 127.0.0.1:7311") }
@@ -285,12 +283,10 @@ positional fn read_publisher(m: &Shell.Shell, words: [Shell.Path], p: &Publishin
 struct Role { kind: [u8] name: [u8] value: [u8] }
 
 positional fn read_role(word: [u8], to: &Role) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = word
+  let r = stack(Texts.Cursor(rest = word))
   let role = r.read_until('=') else { return false }
   to.value = r.rest
-  let of = stack(Texts.Cursor)
-  of.rest = role
+  let of = stack(Texts.Cursor(rest = role))
   to.kind = of.read_until(':') else {
     to.kind = role
     to.name = ""
@@ -354,13 +350,12 @@ positional fn collect(m: &Shell.Shell, folder: [u8], bytes: [u8], to: &Lists.Lis
   let memory: &[u64] = m.room.zeros(Plans.room(length = length(bytes)) / 8 + 1)
   let why = p.open(bytes = bytes, memory = address(memory))
   if why != .none {
-    let w = stack(Texts.Writer)
-    w.to = stack([u8; 512])
+    let w = stack(Texts.Writer(to = stack([u8; 512])))
     Refusals.explain(w = &w, why = why)
-    let _ = refuse(w.written() else "a plan is refused", "", "")
+    let _ = refuse(w.shortened(), "", "")
     return false
   }
-  let programs = stack(Reader.Cursor)
+  let programs = stack(Readers.Reader)
   programs.open(p.programs)
   for _ in 0..p.program_count {
     if Migrations.cuts(program = Migrations.take_program(r = &programs, arena = p.arena, takes = (_, _) { true })) {

@@ -376,34 +376,33 @@ positional fn place_of(name: Checking.Claimed) -> u32 {
 
 // How the function is called, as `fn(u32,i64)->u32`: with each number of a parameter and of the result on its own.
 positional fn signature(c: &Checking.Checking, of: Checking.Function, params: [Checking.Param]) -> [u8] {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(4096)
-  line.write("fn(")
+  let line = stack(Lists.List(u8))
+  c.kept.push_all(&line, "fn(")
   var before: [u8] = ""
   for param in params { before = words(&c, &line, param.type.type, before) }
-  line.write(")->")
-  if words(&c, &line, of.gives.type, "") == "" { line.write("()") }
-  return line.written() else ""
+  c.kept.push_all(&line, ")->")
+  if words(&c, &line, of.gives.type, "") == "" { c.kept.push_all(&line, "()") }
+  return line.used()
 }
 
 // Writes what each number of [type] is handed over as behind [before], and returns what stands before the next one.
-positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, before: [u8]) -> [u8] {
+positional fn words(c: &Checking.Checking, line: &Lists.List(u8), type: u32, before: [u8]) -> [u8] {
   let row = c.row(type)
   if row.is.form == .behaviour { return before }
   // Fractions that may be missing are written as one number, and nobody outside calls such a function.
   let inner = c.row(row.is.of).is
   let is_loose = row.is.form == .maybe and inner.form == .plain and inner.kind == .float32
   if is_loose or not crosses(&c, type) {
-    line.write(before)
-    line.write("i32")
+    c.kept.push_all(&line, before)
+    c.kept.push_all(&line, "i32")
     return ","
   }
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let own = c.numbers.get(all.at + nth) else Checking.Said()
     for lane in 0..own.lanes {
-      line.write(if nth == 0 and lane == 0 then before else ",")
-      line.write(word_of(own.kind))
+      c.kept.push_all(&line, if nth == 0 and lane == 0 then before else ",")
+      c.kept.push_all(&line, word_of(own.kind))
     }
   }
   return if all.count == 0 then before else ","
@@ -641,12 +640,11 @@ positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> 
 }
 
 positional fn digits(c: &Checking.Checking, number: i256, node: u32) -> [u8] {
-  let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(80)
   let kind: Kinds.Kind = if number < 0 then .i128 else .u128
   if not Bounds.exactly(number).within(Bounds.full(kind)) { c.stop(.more_than_128_bits, node) }
-  Literals.write(w = &line, bits = Bounds.bits(kind, number), kind = kind)
-  return line.written() else ""
+  return c.kept.joined([
+    Literals.text(bits = Bounds.bits(kind, number), kind = kind, to = stack([u8; Literals.longest_text])),
+  ])
 }
 
 // ---- Types

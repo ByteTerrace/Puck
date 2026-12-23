@@ -2,7 +2,7 @@
 module Inputs
 import Identities
 import Plans
-import Reader
+import Readers
 import Refusals
 import Texts
 import Views
@@ -31,14 +31,14 @@ export fn mark_failed(record: &[u8]) {
 /// lists follow: routes, players, seat commands, samples, new askers, questions and answers, each with its count
 /// prefixed.
 export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
-  w.write_low_bytes(value = t, count = 8)
-  w.write_low_bytes(value = if length(plan) == 0 then 0 else Identities.tick_switches, count = 1)
+  w.write_value(t)
+  w.write([if length(plan) == 0 then 0 else Identities.tick_switches])
   w.write(plan)
 }
 
 /// Validates the TickInput for tick [t] at [r] against [p]'s seats and ports (`spec/input.md`). When [alone] is `true`
 /// (replay recordings), rejects any plan-switch flag ([Refusals.Why.not_recorded]) and accepts a tick that failed.
-export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
+export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
   let tick = r.long()
   let flags = r.byte()
   // Only the last record of a recording can have failed. [recorded] checks its place.
@@ -50,7 +50,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
     r.skip(32)
   }
   var next: u32 = 0
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let port = r.half()
     r.skip(32)
     if r.cut { return .input_cut }
@@ -60,7 +60,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
   }
   // Players, new askers and answers are sorted by their seat, function or ask, and then by place or asker.
   var least: u64 = 0
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let index = r.half()
     let place = r.word()
     r.skip(8)
@@ -72,7 +72,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
     least = wrap(key + 1)
   }
   next = 0
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let seat = r.half()
     let command = r.string()
     if r.cut { return .input_cut }
@@ -83,10 +83,10 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
     next = wrap(seat + 1)
   }
   next = 0
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let port = r.half()
     r.skip(8)
-    let record = r.bytes()
+    let record = r.long_text()
     if r.cut { return .input_cut }
     if port < next { return .command_order }
     let why = p.takes(port = port, record = record)
@@ -94,7 +94,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
     next = wrap(port + 1)
   }
   least = 0
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let index = r.half()
     let asker = r.word()
     r.skip(36)
@@ -105,11 +105,11 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
     if key < least { return .command_order }
     least = wrap(key + 1)
   }
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let index = r.half()
     let asker = r.word()
     r.skip(16)
-    let question = r.bytes()
+    let question = r.long_text()
     if r.cut { return .input_cut }
     let answer = &p.answers[index] else { return .absent }
     if asker >= answer.askers { return .absent }
@@ -117,11 +117,11 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
     if why != .none { return why }
   }
   least = 0
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let index = r.half()
     let place = r.word()
     r.skip(8)
-    let answer = r.bytes()
+    let answer = r.long_text()
     if r.cut { return .input_cut }
     let ask = &p.asks[index] else { return .absent }
     if place >= ask.places { return .absent }
@@ -137,7 +137,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
 
 /// Validates that [input] is a well-formed TickInput for tick [t] with no trailing bytes.
 export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(input)
   let why = read(r = &r, t = t, p = &p, alone = false)
   return if why == .none and length(r.rest) != 0 then .input_rest else why
@@ -160,7 +160,7 @@ fn neutral(p: &Plans.Plan, arena: &[u8]) {
 }
 
 // Opens [r] at the lists of a validated [input].
-fn open_lists(r: &Reader.Cursor, input: [u8]) {
+fn open_lists(r: &Readers.Reader, input: [u8]) {
   r.open(input)
   r.skip(8)
   if r.byte() == Identities.tick_switches { r.skip(32) }
@@ -171,9 +171,9 @@ fn open_lists(r: &Reader.Cursor, input: [u8]) {
 /// sample keeps its last one.
 export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   neutral(p = &p, arena = arena)
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   open_lists(r = &r, input = input)
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let index = r.half()
     let world = r.take(32)
     if index >= length(p.ports) {
@@ -191,26 +191,26 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     Views.clear(of = whole)
     Views.copy(to = held, from = world)
   }
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let seat = &p.seats[r.half()] else { return }
     let place = r.word()
     seat.seat_player(state = arena, place = place, mark = r.long())
   }
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let seat = &p.seats[r.half()] else { return }
     let place = arena[seat.offset..] else { return }
     Views.copy(to = place, from = r.string())
   }
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let port = &p.ports[r.half()] else { return }
     let tick = arena[port.offset + 32..] else { return }
     if length(tick) < 8 { return }
     store(u64, tick, r.long())
     arena[port.tag] = 1 else { return }
     let place = arena[port.value..] else { return }
-    Views.copy(to = place, from = r.bytes())
+    Views.copy(to = place, from = r.long_text())
   }
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let answer = &p.answers[r.half()] else { return }
     let asker = r.word()
     let id = r.take(32)
@@ -219,11 +219,11 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     answer.join(state = arena, asker = asker, world = world, place = place)
   }
   Identities.skip_lists(r = &r, from = Identities.questions_at, to = Identities.questions_at + 1)
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let ask = &p.asks[r.half()] else { return }
     let index = r.word()
     let number = r.long()
-    let answer = r.bytes()
+    let answer = r.long_text()
     let record = arena[ask.place_of(index)..] else { return }
     if length(record) < Plans.ask_head { return }
     if record[Plans.waits_at] == 0 or load(u64, record) != number { continue }
@@ -257,15 +257,15 @@ example {
 /// (`spec/input.md` §5). [room] holds one question at a time.
 export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
   if length(p.answers) == 0 { return }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   open_lists(r = &r, input = input)
   Identities.skip_lists(r = &r, from = 0, to = Identities.questions_at)
-  for i in 0..Reader.half(r = &r) {
+  for i in 0..Readers.half(r = &r) {
     let answer = r.half()
     let asker = r.word()
     let number = r.long()
     let brings = r.long()
-    let question = r.bytes()
+    let question = r.long_text()
     p.answer(
       i = answer,
       asker = asker,
@@ -286,7 +286,7 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
   if not Identities.is_recording(bytes = tape) { return .input_cut }
   if not Identities.is_recording_of(bytes = tape, id = world) { return .recording }
   let ticks = tape[first..] else { return .input_cut }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(ticks)
   var t: u64 = 0
   while length(r.rest) > 0 bound 4294967295 {
@@ -308,7 +308,7 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
 /// Returns the lists of the tick record starting at [tape], which has no switch: all of the record after its [head].
 export fn lists(tape: [u8]) -> [u8] {
   let all = tape[head..] else { return "" }
-  let r = stack(Reader.Cursor)
+  let r = stack(Readers.Reader)
   r.open(all)
   Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
   return all[0..wrap(length(all) - length(r.rest))] else ""
