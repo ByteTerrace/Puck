@@ -161,6 +161,9 @@ export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bo
 /// Takes the file at [path] away.
 export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, stack([u8; 1024]))) }
 
+/// Takes the folder at [path] away if it is empty.
+export positional fn remove_folder(path: [u8]) { let _ = Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
+
 // Where the names of a folder go.
 struct Names { shell: ptr folder: ptr to: ptr }
 

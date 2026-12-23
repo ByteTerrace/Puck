@@ -65,24 +65,53 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
-  let is_wrong = Messages.say(&m, &s)
+  if Messages.say(&m, &s) { return 1 }
+  let main = entry_of(&s)
+  let first = s.parts.get(main) else { return 1 }
+  if out == "" { out = m.joined(first.name, if platform == "windows" then ".exe" else "") }
+  if who.product != "" { who.file = Shell.name_of(out) }
+  if who.text == "" { who.text = who.version }
+  let file = program(&m, &s, main, platform == "windows", window, &who)
+  if file == "" { return 1 }
+  if not m.write(out, file, true) { return Workspace.refuse(first = "cannot write `", second = out, third = "`") }
+  Shell.say(out)
+  Shell.say("\n")
+  s.close()
+  return 0
+}
+
+/// The one module of [s] that has an `entry`, or a number past the last once it said that there is none or another.
+export positional fn entry_of(s: &Sessions.Session) -> u32 {
   var main: u32 = 0xFFFFFFFF
   for k in 0..s.parts.count {
     let one = s.parts.get(k) else { break }
     if not one.has_entry { continue }
     if main != 0xFFFFFFFF {
-      return Workspace.refuse(
+      let _ = Workspace.refuse(
         first = "more than one module has an `entry`: name the paths of one program",
         second = "",
         third = "",
       )
+      return 0xFFFFFFFF
     }
     main = k
   }
-  if is_wrong { return 1 }
-  let first = s.parts.get(main) else {
-    return Workspace.refuse(first = "no module of these paths has an `entry`", second = "", third = "")
+  if main == 0xFFFFFFFF {
+    let _ = Workspace.refuse(first = "no module of these paths has an `entry`", second = "", third = "")
   }
+  return main
+}
+
+/// The program of the module at [main] of [s], which is checked, as the bytes of its file, or nothing once it said why.
+export positional fn program(
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  main: u32,
+  windows: bool,
+  window: bool,
+  who: &Resources.Identity,
+) -> [u8] {
+  let first = s.parts.get(main) else { return "" }
   let reached = stack(Lists.List(u32))
   s.reached(first = main, to = &reached)
   for k in reached.used() {
@@ -95,12 +124,12 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     Shell.say("`; add `")
     Shell.say(one.name)
     Shell.say("` to `takes` or remove the dependency\n")
-    return 1
+    return ""
   }
   let w = stack(Programs.Work)
-  let windows = platform == "windows"
   if not w.open(system = if windows then .windows else .linux, by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return ""
   }
   w.begin(first.name)
   let others = reached.used()[1..] else []
@@ -110,16 +139,12 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   }
   let told = stack(Texts.Writer)
   told.to = stack([u8; 4096])
-  if out == "" { out = m.joined(first.name, if windows then ".exe" else "") }
-  if who.product != "" { who.file = Shell.name_of(out) }
-  if who.text == "" { who.text = who.version }
-  let file = w.write(who = &who, window = window, told = &told) else {
-    return Workspace.refuse(first = told.written() else "", second = "", third = "")
+  var made: [u8] = ""
+  if let file = w.write(who = &who, window = window, told = &told) {
+    made = m.copied(file)
+  } else {
+    let _ = Workspace.refuse(first = told.written() else "", second = "", third = "")
   }
-  if not m.write(out, file, true) { return Workspace.refuse(first = "cannot write `", second = out, third = "`") }
-  Shell.say(out)
-  Shell.say("\n")
   w.close()
-  s.close()
-  return 0
+  return made
 }
