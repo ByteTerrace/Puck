@@ -4153,7 +4153,19 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   var part = c.first(all)
   let is_apart = argued and not is_by_order(&c, type) and Orders.are_apart(&c, type, all)
   if is_apart {
-    if not Orders.crosses(&c, type, all) { return TellCalls.order(&c, all, type, Pir.Span(), 0) }
+    if not Orders.crosses(&c, type, all) {
+      let result = TellCalls.order(&c, all, type, Pir.Span(), 0)
+      if c.telling and c.why == .fault {
+        // A misplaced member still has a type. Check its value and withdraw both messages together on retry.
+        let before = c.told.before
+        c.why = .none
+        as_written(&c, type, all)
+        c.told.before = before
+        c.told.needs = .neither
+        if c.why != .no_room { c.why = .fault c.where = all }
+      }
+      return result
+    }
     as_written(&c, type, all)
     if not c.goes_on() { return Checking.Found() }
     part = nowhere

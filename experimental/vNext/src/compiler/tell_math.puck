@@ -31,7 +31,8 @@ positional fn needs(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bou
     b.more(0, 0, "\nnote: The inferred range is {c}.")
   }
   b.more(0, 0, "\nhelp: Narrow the operands, use a wider type or decide how to handle overflow.")
-  if c.tree.adds(wrap(node - 1)) {
+  let conversion = kind.is_integer() and c.kind(node) == .Invoke and c.word(c.first(node), 0) == kind.name()
+  if conversion or c.tree.adds(wrap(node - 1)) {
     b.more(at.start, at.end, "\nplaceholder: sat({})")
   } else if kind.is_fixed() {
     b.more(at.start, at.end, "\nplaceholder: 0")
