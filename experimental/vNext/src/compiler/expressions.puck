@@ -1797,6 +1797,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
     return Lanes.closed(&c, Fixed.formula(made, plan))
   }
   if c.goes_on() and a.gives == .nothing and b.gives == .nothing { return TellTypes.no_value(&c, node) }
+  if c.goes_on() and (a.gives == .nothing or b.gives == .nothing) { return TellTypes.missing_operand(&c, node) }
   return choice(&c, ask, a, b, yes, no, want, node)
 }
 
@@ -3462,6 +3463,9 @@ export positional fn counted_between(c: &Checking.Checking, low: u32, high: u32)
   }
   var one = expression(&c, low, Checking.Want())
   let two = expression(&c, high, beside(&c, Checking.Want(), one))
+  if c.goes_on() and (one.gives == .nothing or two.gives == .nothing) {
+    return (TellTypes.missing_operand(&c, if one.gives == .nothing then low else high), two)
+  }
   if Numbers.is_bare(one) and Numbers.is_bare(two) {
     one = Numbers.settled(&c, one, if min(one.range.low, two.range.low) < 0 then .i32 else .u32, low)
   }
@@ -4312,7 +4316,11 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       if named != name and (named != "" or not is_alone or lacks_sign(&c, value, name)) {
         let result = TellCalls.names(&c, all, to.params, led, one, name)
         if c.telling { TellRecursion.direct(&c, at) }
-        return result
+        // Even without its argument name a block in this position has a signature. Check its body too.
+        if not c.telling or named != "" or c.kind(value) != .Handed or not Handed.is_one(&c, param.type.type) {
+          return result
+        }
+        c.why = .none
       }
       let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
       if with != 0 and Opens.is_flagged(&c, param.type.type, type.type) { return never(&c, .optional_views, one) }

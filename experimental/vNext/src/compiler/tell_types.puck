@@ -1682,7 +1682,7 @@ export positional fn matched(c: &Checking.Checking, node: u32, type: u32) {
     at.start,
     at.end,
     "`match` needs an enum, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
-    name(&c, type),
+    if type == 0 then "nothing" else name(&c, type),
     "",
   )
 }

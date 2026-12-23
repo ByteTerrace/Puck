@@ -125,6 +125,6 @@ struct R { a: [u8] b: u32 }
 // says T001, T001
 const r: [R] = [("ab", 1), ("c", 2)]
 const n: u32 = r[1].b
-// says R011
+// The invalid rows give no evidence that the second string is empty. See named-rows.puck.
 const m: u8 = r[1].a[0]
 fn f() -> u32 { return n + m }

@@ -1,0 +1,13 @@
+// The second row of Constants25 in near-constants.puck, with the members named.
+module NamedRows
+
+struct R { a: [u8] b: u32 }
+const r: [R] = [R(a = "ab", b = 1), R(a = "c", b = 2)]
+const n: u32 = r[1].b
+
+fn read() -> u32 {
+  let m = r[1].a[0]
+  return sat(n + m)
+}
+
+example { read() == 101 }

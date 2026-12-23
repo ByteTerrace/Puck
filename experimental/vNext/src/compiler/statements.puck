@@ -583,6 +583,7 @@ export positional fn value(c: &Checking.Checking, node: u32) {
   }
   c.draft.stands(node)
   let found = Expressions.fitted(&c, node, c.gives)
+  hand_over(&c)
   if c.goes_on() { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
 
@@ -3261,16 +3262,16 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   }
   let from = c.draft.here()
   let table = Expressions.flat_table(&c, over)
+  let base = if c.kind(over) == .Unary and c.word(over, 0) == "&" then c.first(over) else over
   if table == 0 {
-    let base = if c.kind(over) == .Unary then c.first(over) else over
     if Expressions.table(&c, base) != 0 {
       if c.kind(over) == .Unary { Expressions.reads_each(&c, node, over) } else { TellTypes.nested_rows(&c, node) }
       if not c.goes_on() { return Rest() }
     }
   }
+  // Check the slice itself before asking whether the loop can change its elements.
+  let all = if table == 0 then Expressions.seen(&c, base) else Tables.rows(&c, table)
   Expressions.reads_each(&c, node, over)
-  if not c.goes_on() { return Rest() }
-  let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   if not c.goes_on() { return Rest() }
   // A place that takes no code of its own is worked out again in each turn.
   let is_again = all.length.gives == .number and not all.is_kept

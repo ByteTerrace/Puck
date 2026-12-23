@@ -276,7 +276,7 @@ export positional fn otherwise(c: &Checking.Checking, node: u32) {
 }
 
 export positional fn extra(c: &Checking.Checking, node: u32) {
-  if not c.fault(node) { return }
+  if not c.fault(node) and not (c.telling and c.why == .fault) { return }
   let at = Telling.span(&c.tree, node)
   c.told.book.tell(
     .A012,
