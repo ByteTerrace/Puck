@@ -1,4 +1,5 @@
 // What is known of a number stays known when it moves to another name, and that of a lane when another lane is written.
+// The checker in C# refuses most of these, so they lie here until it is gone, and belong in `cases/` then.
 module LanesThatStay
 struct Pair { low: i32x3 n: i32 } where low.x <= n
 fn set(b: Pair, k: i32) -> Pair {
