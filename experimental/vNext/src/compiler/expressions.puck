@@ -30,9 +30,11 @@ import Learned
 import Limbs
 import Longs
 import Matches
+import Measures
 import Natives
 import Numbers
 import Opens
+import Peopled
 import Pir
 import Places
 import Reals
@@ -214,6 +216,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let local = c.locals.get(what.at) else { return Checking.Found() }
     if local.parts.count == 0 and local.value == nowhere { return never(&c, .name_before_its_value, node) }
     let found = local_named(&c, what.at, after)
+    if Peopled.is_past(&c, found) { return never(&c, .member_that_is_still_there, node) }
     if local.low == nowhere { return found }
     let is_small = c.draft.code.type(local.low).kind.bytes() <= 16
     if want.exact and not want.is_wide and not want.is_sum and is_small and found.kind.bytes() > 16 {
@@ -519,6 +522,11 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     }
     return Checking.Said(type = type)
   }
+  let people = if ranged then nowhere else Peopled.named(&c, named)
+  if people != nowhere {
+    let count = count_of(&c, c.part(people, 1), Measures.most_slots)
+    return Checking.Said(type = Peopled.name_type(&c, c.run(c.word(named, 0)), count))
+  }
   let is_word = whole.next == named + 1 and whole.end == whole.first + 1
   let of = if is_word and kind == .none then Versions.vector(&c, c.word(named, 0)) else Pir.single(kind = kind)
   if not is_word or of.kind == .none {
@@ -565,9 +573,11 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   }
   var own = Types.Type(form = .view, of = of.type)
   if is_sized {
-    // `[T; ..=n]` has a sign behind the semicolon.
-    let sign = c.tree.tokens.text(wrap(c.tree.node(c.part(inner, 0)).end + 1))
-    if sign == "..=" or sign == ".." { c.stop(.populations, node) }
+    if Peopled.is_said(&c, inner) {
+      if around != .Field { c.stop(.populations, node) }
+      let most = count_of(&c, c.part(inner, 1), Measures.most_slots)
+      return Checking.Said(type = Peopled.type_of(&c, of.type, most, node))
+    }
     own.count = count_of(&c, c.part(inner, 1), Records.most_elements(&c, of.type))
     if is_part {
       own.form = .array
@@ -902,8 +912,16 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   }
   let is_missing = want.several and Optionals.is_none(&c, ungrouped(&c, right))
   if is_missing and (not Optionals.is_hidden(&c) or Optionals.is_one(&c, Leads.before(&c, left))) {
+    if Peopled.is_named(&c, left) {
+      let there = of_people(&c, left, true)
+      return if op == .unequal then there else Numbers.joined(&c, .complement, there, Checking.Found())
+    }
     let found = strict(&c, left, Checking.Want(several = true))
     if not c.goes_on() { return found }
+    if Peopled.is_name(&c, found.type) {
+      let is_there = Peopled.is_someone(&c, found, node)
+      return if op == .unequal then is_there else Numbers.joined(&c, .complement, is_there, Checking.Found())
+    }
     if not Optionals.is_one(&c, found.type) { return never(&c, .value_that_may_be_none, node) }
     let there = Optionals.kept(&c, Optionals.opened(&c, found).there)
     return if op == .unequal then there else Numbers.joined(&c, .complement, there, Checking.Found())
@@ -1970,6 +1988,7 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   spans(&c, &q, last)
   if not c.goes_on() { return Checking.Found() }
   if Places.may_write(&c, q.node) { Places.forget_in(&c, q.node) }
+  Peopled.end_in(&c, q.node)
   Queries.open(&c, &q)
   if q.walks.of != 0 {
     let again = q.over_again != nowhere and q.table == 0
@@ -2760,6 +2779,7 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   let type = if Leads.is_owner(&c, own) then own else Leads.led(&c, own)
   if not c.goes_on() { return Checking.Found() }
   if Hosts.is_one(&c, type) { return hosted(&c, callee, node) }
+  if Peopled.is_one(&c, type) { return changed(&c, node, true) }
   if not Leads.leads(&c, type) { return never(&c, .functions_behind_other_values, node) }
   let name = Records.selected(&c, callee)
   let what = Leads.of(&c, type, name)
@@ -2779,6 +2799,28 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
     return never(&c, .function_of_the_value, node)
   }
   return call(&c, at, x, want, node)
+}
+
+/// What the call [node] of `add`, `remove` or `clear` does with a population. Without [is_told] nobody asks what it
+/// gives.
+export positional fn changed(c: &Checking.Checking, node: u32, is_told: bool) -> Checking.Found {
+  let does = Peopled.change(&c, node)
+  if does == .none { return never(&c, .function_that_a_population_has, node) }
+  let at = located(&c, c.part(c.part(node, 0), 0))
+  if not c.goes_on() { return at }
+  if at.gives != .place { return never(&c, .populations, node) }
+  if not at.writes { return never(&c, .place_that_can_be_written, node) }
+  let all = c.part(node, 1)
+  if c.count(all) != (if does == .clear then 0 else 1) { return never(&c, .calls_with_other_arguments, node) }
+  if does == .clear {
+    Peopled.clear(&c, at, node)
+    return Checking.Found()
+  }
+  if c.tree.own_token(c.part(all, 0)) != none { return never(&c, .name_for_each_argument, node) }
+  let value = fitted(&c, argument(&c, node, 0), Peopled.taken(&c, at.type, does))
+  if not c.goes_on() { return value }
+  let found = if does == .add then Peopled.add(&c, at, value, is_told, node) else Peopled.remove(&c, at, value, node)
+  return if is_told then found else Checking.Found()
 }
 
 // Which version of the function [of] with several the call [node] calls, or [nowhere]. [x] stands before the point.
@@ -2981,7 +3023,13 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   } else if writes {
     Places.forget_outside(&c)
   }
-  if hands { Handed.forget(&c, handed) }
+  if hands {
+    Handed.forget(&c, handed)
+    for k in handed..max(handed, c.gives_over.count) {
+      Peopled.end_in(&c, (c.gives_over.get(k) else Checking.Give()).node)
+    }
+  }
+  if Peopled.is_risky(&c, at, from) { return never(&c, .member_that_is_still_there, node) }
   c.cuts = outer
   if own.cycle != 0 and own.cycle == to.cycle and (hands or c.inside != 0) {
     return never(&c, .calls_with_blocks_that_are_counted_while_they_run, node)
@@ -3329,6 +3377,9 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
+  if found.gives == .place and Peopled.is_one(&c, found.type) {
+    return if name == "count" then Peopled.count(&c, found, node) else never(&c, .function_that_a_population_has, node)
+  }
   if found.gives == .place {
     let own = Places.member(&c, found, name)
     return if own.gives == .nothing then never(&c, .member_that_there_is, node) else own
@@ -3611,6 +3662,7 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
 
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if Peopled.is_named(&c, node) { return of_people(&c, node, false) }
   let table = table(&c, c.part(node, 0))
   if table != 0 { return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table)) }
   let all = seen(&c, c.part(node, 0))
@@ -3637,6 +3689,20 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   }
   let own = stepped(&c, all, nth, index)
   return if all.is_kept then Places.past(&c, Places.address(&c, own), 0, all.of) else own
+}
+
+// `flock[id]`: the member of a population that a name names, which may be gone, or whether it [only] is there.
+positional fn of_people(c: &Checking.Checking, node: u32, only: bool) -> Checking.Found {
+  let at = located(&c, c.part(node, 0))
+  if not c.goes_on() { return at }
+  if at.gives != .place { return never(&c, .populations, node) }
+  let id = fitted(&c, c.part(node, 1), Records.said(&c, Peopled.names_of(&c, at.type)))
+  if not c.goes_on() { return id }
+  if only { return Peopled.has(&c, at, id, node) }
+  c.asked = true
+  // What is only tried is worked out again, and asked then.
+  if not c.fails and not c.tries { return never(&c, .member_that_is_still_there, node) }
+  return Peopled.found(&c, at, id, node)
 }
 
 // Whether [node] leads through an element of a view.
@@ -4377,6 +4443,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   if Optionals.is_one(&c, to.type) {
     return optional(&c, inner, to) else never(&c, .deep_expressions, node)
   }
+  if Peopled.is_name(&c, to.type) and Optionals.is_none(&c, inner) { return Peopled.nobody(&c, to.type) }
   if to.kind == .none {
     let found = valued(&c, node, expression(&c, node, Checking.Want(type = to.type, several = true)))
     return Records.placed(&c, found, to.type, node)
@@ -4881,6 +4948,7 @@ positional fn may_miss(c: &Checking.Checking, node: u32) -> bool {
 // The type of what the function that [node] calls gives if that may be none, or 0.
 positional fn missing_type(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) != .Invoke { return 0 }
+  if Peopled.change(&c, node) == .add { return Peopled.given(&c, node) }
   let what = Leads.target(&c, node)
   var at = if what.means == .function then what.at else nowhere
   if what.means == .several {

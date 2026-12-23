@@ -77,6 +77,9 @@ export struct Held {
   /// Whether it lies in a field without arrays of the state that `tick` and `begin` have, or in an input without any
   /// that nobody writes. No address leads there.
   is_alone: bool = false
+  /// Whether this says of no place what it holds, but that the member of a population at the address [value] lives. No
+  /// write changes that, only [end_life].
+  lives: bool = false
 }
 
 export struct Learned {
@@ -894,10 +897,30 @@ export positional fn go_back(l: &Learned, d: &Draft.Draft, count: u32) {
   let end = min(count, l.memory.count)
   let is_written = any(for k in end..l.memory.count { (l.memory.get(k) else Held()).name == 0 })
   d.code.room.push(&l.memory, Held())
-  if is_written { return }
   for k in 0..end {
     let one = l.memory.get(k) else { break }
-    d.code.room.push(&l.memory, one)
+    if not is_written or one.lives or one.name == 0 { d.code.room.push(&l.memory, one) }
+  }
+}
+
+/// Knows that the member of a population at the address [value] lives.
+export positional fn begin_life(l: &Learned, d: &Draft.Draft, value: u32) {
+  d.code.room.push(&l.memory, Held(value = value, name = l.new_name(), lives = true))
+}
+
+/// Whether the member of a population at the address [value] is known to live.
+export positional fn is_alive(l: &Learned, value: u32) -> bool {
+  return any(for one in l.seen() { one.lives and one.value == value })
+}
+
+/// Knows no more that the member at the address [value] lives.
+export positional fn end_life(l: &Learned, d: &Draft.Draft, value: u32) {
+  let end = l.memory.count
+  let from = end - min(u32(min(length(l.seen()), greatest(u32))), end)
+  d.code.room.push(&l.memory, Held())
+  for k in from..end {
+    let one = l.memory.get(k) else { break }
+    if one.name != 0 and not (one.lives and one.value == value) { d.code.room.push(&l.memory, one) }
   }
 }
 
@@ -947,7 +970,7 @@ export positional fn wrote(l: &Learned, d: &Draft.Draft, spot: Spot, bytes: u32)
   for k in from..end {
     let one = l.memory.get(k) else { break }
     let is_alone = one.is_alone and (spot.root != l.state or one.spot.root != l.state)
-    let is_left = is_alone or l.are_apart(&d, one.spot, one.bytes, spot, bytes)
+    let is_left = is_alone or one.lives or l.are_apart(&d, one.spot, one.bytes, spot, bytes)
     if one.name != 0 and is_left { d.code.room.push(&l.memory, one) }
   }
 }
@@ -959,7 +982,8 @@ export positional fn wrote_all(l: &Learned, d: &Draft.Draft) {
   d.code.room.push(&l.memory, Held())
   for k in from..end {
     let one = l.memory.get(k) else { break }
-    if one.name != 0 and one.is_alone and one.spot.root != l.state { d.code.room.push(&l.memory, one) }
+    let is_left = one.lives or (one.is_alone and one.spot.root != l.state)
+    if one.name != 0 and is_left { d.code.room.push(&l.memory, one) }
   }
 }
 

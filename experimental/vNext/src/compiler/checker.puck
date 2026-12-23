@@ -798,6 +798,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.named.count = 0
   c.calling.count = 0
   c.bares.count = 0
+  c.homes.count = 0
   c.sites.count = 0
   c.returned.count = 0
   c.valued.count = 0

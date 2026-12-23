@@ -1,0 +1,79 @@
+// A reference to a member ends where one is removed, for good or only maybe.
+module After
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id, other: units.Id) {
+  let u = &own.units[id] else { return }
+  own.units.remove(other)
+  // says E014
+  u.hp = 1
+}
+
+module Cleared
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id) -> u32 {
+  if let u = &own.units[id] {
+    own.units.clear()
+    // says E014
+    return u.hp
+  }
+  return 0
+}
+
+module Maybe
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id, x: bool) {
+  let u = &own.units[id] else { return }
+  if x { own.units.remove(id) }
+  // says E014
+  u.hp = 1
+}
+
+module Turns
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id) {
+  let u = &own.units[id] else { return }
+  for i in 0..3 {
+    // says E014
+    u.hp = i
+    own.units.remove(id)
+  }
+}
+
+module Called
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn drop(own: &State, id: units.Id) { own.units.remove(id) }
+fn f(own: &State, id: units.Id) {
+  let u = &own.units[id] else { return }
+  drop(own = &own, id = id)
+  // says E014
+  u.hp = 1
+}
+
+module Beside
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn both(own: &State, id: units.Id, u: &Unit) {
+  own.units.remove(id)
+  u.hp = 1
+}
+fn f(own: &State, id: units.Id) {
+  let u = &own.units[id] else { return }
+  // says E014
+  both(own = &own, id = id, u = &u)
+}
+
+module Loops
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id) {
+  let u = &own.units[id] else { return }
+  // says E014
+  while u.hp > 3 bound 4 {
+    own.units.remove(id)
+  }
+}

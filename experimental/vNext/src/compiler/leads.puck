@@ -33,7 +33,7 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   }
   if kind == .Element {
     let is = c.row(led(&c, before(&c, c.part(node, 0)))).is
-    return if is.form == .view or is.form == .array then is.of else 0
+    return if is.form == .view or is.form == .array or is.form == .population then is.of else 0
   }
   if kind != .Invoke { return 0 }
   if c.built_in(node).does == .claim { return claimed(&c, node) }

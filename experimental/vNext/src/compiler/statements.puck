@@ -26,6 +26,7 @@ import Learned
 import Matches
 import Natives
 import Numbers
+import Peopled
 import Pir
 import Places
 import Records
@@ -789,6 +790,8 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if (kind == .Call or kind == .Value) and Handed.is_end(&c, node) {
     let answer = Expressions.fitted(&c, c.part(node, 0), c.gives)
     if c.goes_on() { leave(&c, answer) }
+  } else if (kind == .Call or kind == .Value) and Peopled.change(&c, c.part(node, 0)) != .none {
+    let _ = Expressions.changed(&c, c.part(node, 0), false)
   } else if kind == .Call or kind == .Value {
     let is_step = is_step_for_all(&c, c.part(node, 0))
     let found = Expressions.expression(&c, c.part(node, 0), Checking.Want(several = is_step))
@@ -1085,9 +1088,12 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     }
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
+      if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
       return
     }
     let found = fitted(&c, last, Records.said(&c, there.type))
+    // What is written may have removed members.
+    if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
     hand_over(&c)
     Places.write(&c, there, found)
     return
@@ -1102,6 +1108,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     return
   }
   let found = fitted(&c, last, to.type)
+  if Peopled.is_in(&c, found) { c.stop(.variables_that_lead_to_another_member_of_a_population_later, node) }
   if to.lane == nowhere {
     keep_in(&c, to.locals, found)
     return
@@ -1285,6 +1292,14 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     c.fails = fails
   } else {
     found = Expressions.taken(&c, Expressions.failing(&c, value, own.type), own.type, value)
+    if Peopled.is_past(&c, own.there) {
+      // Working out the value may have removed the member, or given its place to another.
+      let fails = c.fails
+      c.fails = true
+      found = if found.gives == .parts then Records.held(&c, found) else Operators.held(&c, found)
+      Peopled.again(&c, own.there, of)
+      c.fails = fails
+    }
   }
   if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
   hand_over(&c)
@@ -1947,6 +1962,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   var there = l.walks.at
   if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
   there.writes = false
+  if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, l.node) }
   let by = Places.begin(&c, there)
   c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.own, own.value, Records.stride(&c, l.walks.of)))
   let nth = c.value(own.value, own.type, from)
@@ -2076,6 +2092,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   // The condition of a `while` runs in each turn too.
   let turn = if l.asks == nowhere then l.body else l.node
   if Places.may_write(&c, turn) { Places.forget_in(&c, turn) }
+  Peopled.end_in(&c, turn)
   l.known = c.learned.memory.count
   l.merged = written(&c, if l.asks == nowhere then l.body else l.node, c.tree.node(l.node).next, past(&c, l.node))
   if l.count != nowhere { c.kept.push(&c.merged, l.count) }
