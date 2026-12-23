@@ -312,6 +312,19 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     /// <summary>Gets whether this function or struct is declared <c>positional</c>.</summary>
     public bool Positional => Token(TokenKind.Name, Exported ? 1 : 0) is { } t && TextOf(t) == "positional";
 
+    /// <summary>Gets the name of this module item as <see cref="Reference.Owner"/> records it.</summary>
+    internal string Titled => Kind switch {
+        SyntaxKind.Begin => "begin", SyntaxKind.Tick => "tick", SyntaxKind.Migrate => "migrate", SyntaxKind.Entry => "entry", SyntaxKind.State => "state",
+        _ => Declared is { } d ? TextOf(d) : "",
+    };
+
+    /// <summary>For a script of a struct, returns its owner parameter name, target struct name, and optional population id parameter.</summary>
+    internal (string Name, string Of, Syntax? Id)? ScriptOwner() {
+        var all = Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Take(2).ToList() ?? [];
+        Syntax? id = all is [{ Nodes: [.., { Kind: SyntaxKind.NamedType } named] } first, _] && named.Token(TokenKind.Dot) is not null && first.Token(TokenKind.Name) is not null ? first : null;
+        return all.Skip(id is null ? 0 : 1).FirstOrDefault() is { Tree: not null } p && p.Token(TokenKind.Name) is { } n && p.Nodes is [.., { Kind: SyntaxKind.ReferenceType, Nodes: [var to] }] ? (p.TextOf(n), to.Text, id) : null;
+    }
+
     /// <summary>Returns whether a direct name token spells <paramref name="word"/> after keyword correction.</summary>
     public bool Has(string word) {
         for (var own = new Own(this); own.Move();) {

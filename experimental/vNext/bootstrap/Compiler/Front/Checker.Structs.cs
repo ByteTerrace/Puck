@@ -27,7 +27,7 @@ public sealed partial class Checker {
                 return null;
             }
             var span = clause.TextOf(word);
-            if (Language.Contains(span)) {
+            if (Tokens.Language.Contains(span)) {
                 Error("N002", word.Span, new($"Lane parameter `{span}` conflicts with a language keyword or built-in name") { Help = "Rename the lane parameter, for example to `N`." }, Stand(word.Span, "N"));
                 return null;
             }
