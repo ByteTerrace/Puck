@@ -167,8 +167,8 @@ export positional fn members(c: &Checking.Checking) -> u32 {
   return wrap(c.scripts.count + (if shows_left(&c) then 1 else 0))
 }
 
-/// Whether a pass shows how long a script still waits. No shader knows the tick, so the state then has the lower half of
-/// its number in [clock_name].
+/// Whether a pass shows how long a script still waits. No shader knows the tick, so the state then has the lower half
+/// of its number in [clock_name].
 export positional fn shows_left(c: &Checking.Checking) -> bool {
   let module = c.child(0, .Module)
   var one = c.first(module)
