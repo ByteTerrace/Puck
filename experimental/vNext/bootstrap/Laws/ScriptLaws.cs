@@ -578,7 +578,7 @@ static unsafe class ScriptLaws {
                     var v = BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan(Lies(s)));
                     Assert.True(v == world.Units[s.Unit], $"{which}, tick {t}: `units[{s.Unit}].v` is {v}, and the iterator says {world.Units[s.Unit]}\n{text}");
                 }
-                var at = s.Name == "turns" ? Lies(s) + places[1] + 8 : product.State.Locate($"{s.Name}/{ScriptSymbol.At}").Offset;
+                var at = s.Name == "turns" ? Lies(s) + places[1] + 8 : product.State.Locate($"{s.Name}/{Scripts.At}").Offset;
                 Assert.True(memory[at] != 0 == s.Runs, $"{which}, tick {t}: `{s.Name}` {(s.Runs ? "still runs in the iterator" : "has ended in the iterator")}\n{text}");
             }
             if (room > 0) Flocked(product.State, memory, world, $"{which}, tick {t}", text, herded ? "herd/" : "");

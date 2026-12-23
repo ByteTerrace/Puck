@@ -29,7 +29,9 @@ internal static partial class Why {
             };
         }
         public int? Wait(byte[] memory, int at) {
-            var nth = memory[at + Tag] - ScriptSymbol.First;
+            // The first two say that the script does not run, and that it has not begun.
+            const int First = 2;
+            var nth = memory[at + Tag] - First;
             return (uint)nth < Script.Waits.Length ? Script.Waits[nth] : null;
         }
 

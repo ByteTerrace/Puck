@@ -139,7 +139,7 @@ public sealed partial class ReferencePages {
     /// <summary>Returns up to two sentences from <c>spec/lang.md</c> and <c>spec/arithmetic.md</c> mentioning built-in <paramref name="word"/>, with file and line prefixes.</summary>
     static List<string> Described(string word) {
         var told = new List<(bool Opens, bool Alone, string Text)>();
-        if (!Checker.IsWord(word) || Programs.Home() is not { } home) {
+        if (!Tokens.Language.Contains(word) && word is not ("sum" or "all" or "any") || Programs.Home() is not { } home) {
             return [];
         }
         var shown = new Regex($@"`{word}( \w+|\([^`]*)?`|\[{word}s?\]");
@@ -203,7 +203,7 @@ public sealed partial class ReferencePages {
             if (part.Count == 0) continue;
             users.UnionWith(part);
             // These three are called for what is written without their names.
-            parts.Add(Reached([.. part, .. files[Checker.PlacesIn], .. files[Checker.ViewsIn], .. files[Pir.Hashing.In]], f => to[f]));
+            parts.Add(Reached([.. part, .. files[Imports.Places], .. files[Imports.Views], .. files[Pir.Hashing.In]], f => to[f]));
         }
         var sources = loaded.SelectMany(l => l).DistinctBy(s => s.Path).ToList();
         return [.. parts.Where((p, k) => !parts.Where((q, j) => j != k && p.IsSubsetOf(q) && (j < k || p.Count < q.Count)).Any()).Select(p => sources.Where(s => p.Contains(s.Path)).ToList())];
@@ -326,7 +326,7 @@ public sealed partial class ReferencePages {
     IEnumerable<(Page From, int At)> Importing(Page of) => loaded.Where(l => l.Any(s => s.Path == of.File)).SelectMany(l => l).DistinctBy(s => s.Path).OrderBy(s => s.Path, StringComparer.Ordinal)
         .SelectMany(s => Trees[s.Path].Root.Nodes.Where(t => t != of.Syntax).Select(t => (Page: new Page(s.Path, t),
             At: t.Kind is SyntaxKind.World or SyntaxKind.Node ? t.Tree.Tokens.Where(x => x.Start >= t.Span.Start && x.End <= t.Span.End && t.TextOf(x) == of.Name).Select(x => (int?)x.Start).FirstOrDefault()
-                : Checker.ImportsOf(t).Where(i => i.Name == of.Name).Select(i => (int?)i.Span.Start).FirstOrDefault())))
+                : Imports.Of(t).Where(i => i.Name == of.Name).Select(i => (int?)i.Span.Start).FirstOrDefault())))
         .Where(t => t.At is not null).Select(t => (t.Page, t.At!.Value));
 
     /// <summary>Says of a declaration what only a check knows, from what <see cref="Load(IReadOnlyList{List{Source}}, HashSet{string})"/> found of it and of the <paramref name="constants"/> that may be made of it.</summary>

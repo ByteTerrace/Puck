@@ -245,7 +245,7 @@ internal static partial class Why {
                 .Select(p => p.Child(SyntaxKind.Kernel)).FirstOrDefault() is { } kernel) {
                 var source = kernel.Tree.Source;
                 var line = source.Position(kernel.Span.Start).Line;
-                var reads = (drawn.LateNames?.Invoke() ?? drawn.Symbol!.References).Where(r => r is { Module: "", Name: "state", Member: not (null or Scripts.Clock or Scripts.Rows) } && kernel.Span.Start <= r.At.Start && r.At.End <= kernel.Span.End)
+                var reads = (drawn.LateNames!()).Where(r => r is { Module: "", Name: "state", Member: not (null or Scripts.Clock or Scripts.Rows) } && kernel.Span.Start <= r.At.Start && r.At.End <= kernel.Span.End)
                     .Select(r => $"{block.Key}.{r.Member}").Distinct().ToList();
                 var hint = reads.Count == 0 ? "" : $" The kernel reads {string.Join(", ", reads)}.";
                 throw new IOException($"`{prefix}.{name}` is a compute pass at {Path.GetFileName(source.Path)}:{line}. " +

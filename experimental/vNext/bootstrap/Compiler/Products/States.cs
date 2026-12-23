@@ -11,8 +11,6 @@ static partial class States {
     const string Board = "spec/states.txt";
     /// <summary>Ten minutes at 60 ticks a second. Starting a world takes longer than playing it so far.</summary>
     const ulong Ticks = 36_000;
-    /// <summary>For the worlds of a case, which show what they are for in a few seconds.</summary>
-    const ulong TicksOfCases = 600;
     /// <summary>Worlds at a time: with an empty cache more of them compile the same modules side by side and take longer.</summary>
     const int Together = 4;
 
@@ -33,65 +31,11 @@ static partial class States {
         if (broken.Length > 0) return false;
         if (keep) File.WriteAllText(file, $"# What each world holds after {Ticks} ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n" + string.Concat(now.Values.Order(StringComparer.Ordinal).Select(l => l + "\n")));
         else if (differ.Length + gone.Length == 0) say($"all {now.Count} worlds end in the state that {Board} says");
-        foreach (var p in played) Unplayed(p.Said, say);
         return keep || differ.Length + gone.Length == 0;
-    }
-
-    /// <summary>Says again what a world on trial says of code in it that is not of the checker in Puck.</summary>
-    static void Unplayed(string said, Action<string> say) {
-        foreach (var line in said.ReplaceLineEndings("\n").Split('\n').Where(l => l.StartsWith(Both.OfNumbers, StringComparison.Ordinal))) say(line);
     }
 
     /// <summary>The world that a line is of, with its key if it has one.</summary>
     static string Name(string line) => line[..line.IndexOf(" tick ", StringComparison.Ordinal)];
-
-    /// <summary>
-    /// Plays the worlds of each of <paramref name="cases"/> with the code of C# and with that of the checker on trial that this process works with, and names those
-    /// that end in another state. Returns whether none does.
-    /// </summary>
-    public static bool Alike(string home, IReadOnlyList<string> cases, Action<string> say, string? against) {
-        if (cases.Count == 0) return true;
-        // A store lies deep below its folder, and in that of a checkout some paths would be longer than Windows takes.
-        var folder = Directory.CreateTempSubdirectory("puck").FullName;
-        var played = cases.AsParallel().AsOrdered().WithDegreeOfParallelism(Together).Select((file, nth) => {
-            var (his, own) = (Of(false), Of(true));
-            return (Name: Path.GetRelativePath(home, file).Replace('\\', '/'), His: his, Own: own);
-            (string World, int Code, string[] States, string Said) Of(bool onTrial) =>
-                Play(home, file, Path.Combine(folder, $"{nth}{(onTrial ? 'b' : 'a')}"), ticks: TicksOfCases, onTrial: onTrial, against: against);
-        }).ToArray();
-        Directory.Delete(folder, true);
-        var good = true;
-        foreach (var (name, his, own) in played) {
-            Unplayed(own.Said, say);
-            var ends = true;
-            foreach (var (p, by) in new[] { (his, "C#"), (own, "the checker in Puck") }.Where(x => x.Item1.Code != 0 || x.Item1.States.Length == 0)) {
-                ends = good = false;
-                say($"{name} does not play to its end with the code of {by}:\n{p.Said.Trim()}");
-            }
-            if (!ends) continue;
-            foreach (var world in his.States.Except(own.States).Concat(own.States.Except(his.States)).Select(Name).Distinct()) {
-                good = false;
-                string End(string[] states) => states.FirstOrDefault(l => Name(l) == world) is { } line ? $"`{line}`" : "there is no such world";
-                say($"DIFFERS {name}: {End(his.States)} in C#, and with the code of the checker in Puck {End(own.States)}");
-            }
-        }
-        if (good) say($"the worlds of {cases.Count} cases end after {TicksOfCases} ticks as with the code of C#");
-        return good;
-    }
-
-    /// <summary>
-    /// Which of <paramref name="scripts"/>, each with the case or the folder of its worlds, could do nothing without any of these ending in another state. They are
-    /// played with the code of the checker on trial that this process works with.
-    /// </summary>
-    public static string[] Unnoticed(string home, IReadOnlyList<(string Script, string Path)> scripts) {
-        if (scripts.Count == 0) return [];
-        var folder = Directory.CreateTempSubdirectory("puck").FullName;
-        string[] Ends(string path, string name, string? idles) => Play(home, path, Path.Combine(folder, name), ticks: TicksOfCases, idles: idles) is { Code: 0 } p ? p.States : [];
-        var right = scripts.Select(s => s.Path).Distinct().Select((path, nth) => (path, nth)).AsParallel().WithDegreeOfParallelism(Together).ToDictionary(p => p.path, p => Ends(p.path, $"{p.nth}", null), StringComparer.Ordinal);
-        string[] unnoticed = [.. scripts.Select((s, nth) => (s, nth)).AsParallel().AsOrdered().WithDegreeOfParallelism(Together).Where(x => Ends(x.s.Path, $"{x.nth}i", x.s.Script).SequenceEqual(right[x.s.Path])).Select(x => x.s.Script)];
-        Directory.Delete(folder, true);
-        return unnoticed;
-    }
 
     /// <summary>
     /// `puckc hashes`: makes the seed and plays every world once for each of two numbers that the tables of the front end hash from, with nothing kept from before, and
@@ -124,17 +68,10 @@ static partial class States {
         return alike && apart.Length == 0 && all[0].States.Length == all[1].States.Length;
     }
 
-    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null, ulong ticks = Ticks, bool onTrial = true, string? against = null, string? idles = null) {
+    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null, ulong ticks = Ticks) {
         var world = Path.GetFileName(folder);
         var start = MachineTrials.Itself(typeof(States).Assembly.Location, ["run", folder, "--ticks", $"{ticks}", "--fresh", "--seed", "7", "--out", to ?? Path.Combine(home, "out", "states")]);
         if (hashed is { } seed) start.Environment[Front.HashedBy] = $"{seed}";
-        // Without this name it works with the seed of its own.
-        if (!onTrial) {
-            start.Environment.Remove(Program.OnTrial);
-            start.Environment[Program.InCSharp] = "1";
-            if (against is not null) start.Environment[Both.SavedWorlds] = against;
-        }
-        if (idles is not null) start.Environment[Both.IdlesBy] = idles;
         // The process that stands by serves one command at a time.
         start.Environment["PUCK_ALONE"] = "1";
         start.WorkingDirectory = home;

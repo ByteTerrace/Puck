@@ -38,7 +38,7 @@ sealed class RangeWitness {
     public static void Lay(byte[] bytes, int offset, Ty type, BigInteger[][] values) {
         var laid = type.InMemory();
         foreach (var (t, i) in type.Leaves.Select((t, i) => (t, i))) {
-            var to = offset + ModuleSymbol.LeafOffset(laid, i, LayoutRule.State, out _);
+            var to = offset + Ty.LeafOffset(laid, i, LayoutRule.State, out _);
             var size = t.Kind == Kind.Ptr ? 8 : t.Kind.Size;
             for (var k = 0; k < t.Lanes; k++) for (var b = 0; b < size; b++) bytes[to + k * size + b] = (byte)(values[i][k] >> (8 * b) & 255);
         }

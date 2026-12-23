@@ -20,11 +20,11 @@ public sealed class Shelf(string directory, string? ahead = null) {
     internal static string Ahead => Path.Combine(AppContext.BaseDirectory, "ahead", CompilerIdentity.Running.ToString());
 
     /// <summary>Returns a cache under <c>out/kept</c> in the working or compiler checkout, otherwise under <c>kept</c> in <paramref name="output"/>. It also takes what is in <see cref="Ahead"/>.</summary>
-    /// <remarks>What a seed makes that this compiler was not built with, and what the checker in C# makes, lie in caches of their own.</remarks>
+    /// <remarks>What a seed makes that this compiler was not built with lies in a cache of its own.</remarks>
     public static Shelf Of(string output) {
         var folder = (Programs.Home() ?? Programs.Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "out") : output;
-        if (Both.Mixes || Front.From is not null) return new(Path.Combine(folder, Session.ByPuck ? "trial" : "both", Digest.Of(Front.Seed).ToString() + (Both.Idles is { } idle ? $"-{idle}" : "")));
-        return Session.ByPuck ? new(Path.Combine(folder, "kept"), Ahead) : new(Path.Combine(folder, "csharp"));
+        if (Front.From is not null) return new(Path.Combine(folder, "trial", Digest.Of(Front.Seed).ToString()));
+        return new(Path.Combine(folder, "kept"), Ahead);
     }
 
     // Include the running compiler and runtime identity in filenames so cache keys need not include them.
@@ -152,20 +152,17 @@ static class Records {
         return all;
     }
 
-    public static ByteWriter Questions(this ByteWriter w, IEnumerable<(string Question, Digest Answer)> asked) => w.Each(asked, static (w, q) => w.Text(q.Question).D(q.Answer));
-    public static (string Question, Digest Answer)[] Questions(this ref ByteReader r) => r.Each(static (ref ByteReader r) => (r.Text(), r.D("answer")));
 
     static ByteWriter Type(this ByteWriter w, PType t) => w.U8((int)t.Kind).U8(t.Lanes);
     static PType Type(this ref ByteReader r) => new((Kind)r.U8("kind"), r.U8("lanes"));
 
-    /// <summary>Serializes queries, artifacts and PIR text for lazy parsing. Machine code has its own key and checked symbols require a fresh check.</summary>
-    public static byte[] Of(ModuleProduct p) => new ByteWriter().Questions(p.Asked).Questions(p.Calls)
-        .Text(p.Name).Part(p.Interface.Encode()).D(p.Image).D(p.UpperImage).Part(p.State.Encode()).U32(p.Tick).U32(p.Migrate).U32(p.Begin)
+    /// <summary>Serializes artifacts and PIR text for lazy parsing. Machine code has its own key.</summary>
+    public static byte[] Of(ModuleProduct p) => new ByteWriter().Text(p.Name).Part(p.Interface.Encode()).D(p.Image).D(p.UpperImage).Part(p.State.Encode()).U32(p.Tick).U32(p.Migrate).U32(p.Begin)
         .Each(p.Passes, static (w, x) => w.Text(x.Name).U8(x.Clear is null ? 0 : 1).Each(x.Clear ?? [], static (w, c) => w.F32(c)).U8(x.Depth ? 1 : 0).U32((uint)x.Blend)
             .Each(x.Fields, static (w, f) => w.I32(f.Input).I32(f.Field).I32(f.Offset).I32(f.Size)).I32(x.Size).U32(x.Vertices).U32(x.Instances).D(x.Vertex).D(x.Fragment))
         .Each(p.Imports, static (w, x) => w.Text(x)).D(p.BuildKey).D(p.MachineKey).Each(p.Roots, static (w, x) => w.Text(x))
         .Each(p.Shaders, static (w, x) => w.D(x.Key).Part(x.Value)).Each(p.Bodies, static (w, x) => w.Text(x.Key).D(x.Value)).Each(p.Bytes, static (w, x) => w.D(x.Key).Part(x.Value))
-        .Maybe(p.Implements).Each(p.Takes, static (w, x) => w.Text(x)).U8(p.Travels ? 1 : 0).Each(p.Relied, static (w, x) => w.Text(x.Key).Questions(x.Value)).Text(Printer.Print(p.Pir!)).ToArray();
+        .Maybe(p.Implements).Each(p.Takes, static (w, x) => w.Text(x)).U8(p.Travels ? 1 : 0).Text(Printer.Print(p.Pir!)).ToArray();
 
     /// <summary>Names the places of a module's code in its source as it stands (<see cref="Marks"/>), which another comment moves and nothing else of its product.</summary>
     public static Digest MarksOf(ModuleProduct p) => Digest.Of(new ByteWriter().D(p.BuildKey).Text(p.Source!.Path).Text(p.Source.Text).ToArray());
@@ -189,17 +186,13 @@ static class Records {
         return pir with { Functions = pir.Functions.Select(f => f with { Body = Usuals.Mapped(f.Body, On) }).ToArray() };
     }
 
-    /// <summary>Deserializes a cached <see cref="ModuleProduct"/>, or returns null if <paramref name="holds"/> rejects its recorded queries, those of code generation only where <paramref name="coded"/> is set.</summary>
-    public static ModuleProduct? Product(byte[] bytes, Func<IReadOnlyList<(string, Digest)>, bool> holds, bool coded = true) {
+    /// <summary>Deserializes a cached <see cref="ModuleProduct"/>.</summary>
+    public static ModuleProduct? Product(byte[] bytes) {
         var r = Reader(bytes);
-        var (asked, calls) = (r.Questions(), r.Questions());
-        if (!holds(asked) || coded && !holds(calls)) {
-            return null;
-        }
         var (name, face, image, upper) = (r.Text(), ModuleInterface.Decode(r.Part()), r.D("image"), r.D("upper image"));
         var p = new ModuleProduct(name, face, LayoutDescriptor.Decode(r.Part()), r.U32("tick"), 0, Seq<string>.Empty) {
             Image = image, UpperImage = upper,
-            Asked = asked, Calls = calls, Migrate = r.U32("migrate"), Begin = r.U32("begin"),
+            Migrate = r.U32("migrate"), Begin = r.U32("begin"),
             Passes = r.Each(static (ref ByteReader r) => {
                 var (pass, clears, clear) = (r.Text(), r.U8("clear color flag") != 0, r.Each(static (ref ByteReader r) => r.F32("colour")));
                 return new PassProduct(pass, clears ? clear : null, r.U8("depth") != 0, (Blend)r.U32("blend"),
@@ -209,8 +202,6 @@ static class Records {
             Shaders = r.Each(static (ref ByteReader r) => (r.D("stage"), r.Part().ToArray())).ToDictionary(), Bodies = r.Each(static (ref ByteReader r) => (r.Text(), r.D("body"))).ToDictionary(),
             Bytes = r.Each(static (ref ByteReader r) => (r.D("hash"), r.Part().ToArray())).ToDictionary(),
             Implements = r.Maybe(), Takes = r.Each(static (ref ByteReader r) => r.Text()).ToHashSet(StringComparer.Ordinal), Travels = r.U8("travels") != 0,
-            // Dependency records remain valid as long as module text, queries, and calls do.
-            Relied = r.Each(static (ref ByteReader r) => (r.Text(), (IReadOnlyList<(string, Digest)>)r.Questions())).ToDictionary(StringComparer.Ordinal),
         };
         var pir = r.Part().ToArray();
         return p with { LatePir = Builder.Once(() => Pir.Parser.Parse(Encoding.UTF8.GetString(pir))), LateCode = Late(p.Image), LateUpperCode = Late(p.UpperImage) };

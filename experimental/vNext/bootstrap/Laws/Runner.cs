@@ -17,7 +17,6 @@ public static class Runner {
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => Console.WriteLine($"front/proofs-hold: {SourcePrograms.Check(50, seed)}"), Within: 180),
         new("front/long-integers", LongLaws.Hold, LongLaws.Hold, Within: 180),
         new("build/one-function", PiecesLaws.Kept, Within: 180),
-        new("front/one-declaration", PiecesLaws.Checks, PiecesLaws.Checks, Within: 180),
         new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
         new("node/own-fault", NodeLaws.OwnFault, Within: 120),
         new("node/as-written", NodeLaws.AsWritten, Within: 120),

@@ -242,7 +242,7 @@ sealed unsafe class MachineTrials {
             var platform = OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV;
             var frames = blocks.Select(b => new Arguments(b.Of.Takes)).ToList();
             // A build folds calls of constants (WorkedOut), and so does this. An example is nothing but such calls, so its own body stays.
-            var own = blocks.Select(b => b.Of.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
+            var own = blocks.Select(b => b.Of.Name).Where(n => n.EndsWith(Suffixes.Example, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
             var written = module.Functions.Where(f => own.Contains(f.Name)).ToDictionary(f => f.Name, StringComparer.Ordinal);
             var folded = WorkedOut.In(Plain(module));
             folded = folded with { Functions = folded.Functions.Select(f => written.GetValueOrDefault(f.Name) ?? f).Concat(blocks.Zip(frames, (b, f) => f.Enters(Entry(b.Of), b.Of.Name, platform))).ToArray() };

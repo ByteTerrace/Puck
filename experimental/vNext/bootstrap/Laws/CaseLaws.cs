@@ -7,7 +7,7 @@ namespace Puck.Laws;
 /// front/cases: each program under cases/ and each page says and does what it should, as <c>puckc check --each</c> tells (<see cref="Compiler.Cases"/>).
 /// </summary>
 static partial class CaseLaws {
-    /// <summary>The cases that the checker in Puck does not judge as they say yet. It names only the first fault, or says the wrong one. One that comes right has to leave this list.</summary>
+    /// <summary>The cases that the checker does not judge as they say yet. It names only the first fault, or says the wrong one. One that comes right has to leave this list.</summary>
     static readonly string[] Open = [
         "E003-long-lanes", "S003-1", "S003-2", "T033-own-bits", "T048-crew-scripted", "beacons-shown", "fact-variable-multiplier", "i256-product",
         "match-numbers", "obstacle-1", "open-type-with-array", "reference-to-local",

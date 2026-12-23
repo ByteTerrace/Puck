@@ -20,7 +20,7 @@ namespace Puck.Laws;
 /// to a sum that starts at an end of its type (<see cref="Summed"/>).
 /// </remarks>
 public static class FormulaLaws {
-    /// <summary>The most bits a formula may need: the compiler's Formula.MostBits (spec/arithmetic.md, "Fixed formulas").</summary>
+    /// <summary>The most bits a formula may need: (spec/arithmetic.md, "Fixed formulas").</summary>
     const int MostBits = 256;
     /// <summary>Parameters available to every generated formula, in declaration order.</summary>
     static readonly (string Name, Kind Type, int Lanes)[] Names = [

@@ -2,7 +2,7 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>What the tools ask of a module beyond its interface, whichever checker took it. No code is made from it.</summary>
+/// <summary>What the tools ask of a module beyond its interface. No code is made from it.</summary>
 /// <param name="Pir">Gives its code with the places of the source as it stands.</param>
 /// <param name="Numbers">The constants of one number, also the private ones.</param>
 /// <param name="Functions">The functions, each version of a generic one by itself, with `tick` and `begin`.</param>
@@ -16,13 +16,7 @@ sealed record Inside(Syntax Syntax, Func<Module> Pir, IReadOnlyDictionary<string
     /// <summary>What the constant <paramref name="name"/> is worth as it is written, or null for one that is not one number.</summary>
     public string? Worth(string name) => Numbers.GetValueOrDefault(name) is { } n ? Literals.Print(n.Type.Pir!, n.Values[0]) : null;
 
-    public static Inside Of(ModuleSymbol m) {
-        FunctionSymbol[] all = [.. m.Functions.Append(m.Tick).Append(m.Begin).OfType<FunctionSymbol>()];
-        return new(m.Syntax, () => Lowering.Lower(m), m.Worth, [.. all.Select(f => new One(f.Name, f.Effect, f.Of?.Name, f.Chosen is { Name.Length: > 0 }, f.Chosen is { } c ? new(c.Kind, c.Lanes) : default))],
-            all.SelectMany(f => f.Calls).Select(c => c.Callee.Name).ToHashSet(StringComparer.Ordinal), m.Tables, [.. m.Fields.Select(f => f.Variable.Type)]);
-    }
-
-    /// <summary>The same of what the checker in Puck handed over.</summary>
+    /// <summary>What the checker handed over, as the tools ask for it.</summary>
     /// <param name="within">The signatures of the private functions, with the private constants of one number and the state.</param>
     public static Inside Of(Syntax syntax, Module pir, ModuleInterface face, ModuleInterface within) {
         var numbers = face.Constants.Concat(within.Constants).Where(c => c.Type.Pir is { IsVector: false, IsWide: false } && c.Values.Count == 1).ToDictionary(c => c.Name, StringComparer.Ordinal);

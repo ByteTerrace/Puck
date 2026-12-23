@@ -135,7 +135,7 @@ static partial class Planting {
         public Made(Compiled all, string name, Module? original = null) {
             All = all;
             product = all.Modules[name];
-            Pir = original ?? (Session.ByPuck ? product.Tests?.Pir(all.Modules.Values) ?? product.Pir! : Lowering.Lower(product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!, others: all.Modules.Values));
+            Pir = original ?? product.Tests?.Pir(all.Modules.Values) ?? product.Pir!;
             versions = new(() => {
                 var from = new Dictionary<string, string>(StringComparer.Ordinal);
                 var empty = Pir.Functions.Where(f => f.IsOpen).Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
@@ -214,7 +214,7 @@ static partial class Planting {
         /// <summary>The sentences right after <paramref name="f"/> that take what it takes, by the same names. A number may be of a narrower range there.</summary>
         public Sentences Sentences(InterfaceExport f) {
             var names = ParamNames(f);
-            return new(this, f, [.. Blocks.Where(b => Trials.TestOf(b.Name).Function == f.Name && b.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal)
+            return new(this, f, [.. Blocks.Where(b => Trials.TestOf(b.Name).Function == f.Name && b.Name.EndsWith(Suffixes.Every, StringComparison.Ordinal)
                 && f.Parameters.Select((t, i) => (Name: names[i], Type: t)).All(p => b.Names!.Zip(b.Parameters).Any(q => q.First == p.Name && (q.Second == p.Type || (q.Second is Ty.Plain && q.Second.Pir == p.Type.Pir)))))]);
         }
     }
@@ -269,7 +269,7 @@ static partial class Planting {
         public Made? With;
         public List<InterfaceExport> Reached = [];
         public string? Shown;
-        /// <summary>Why the checker in Puck stopped where it should have refused the mistake with a message or taken it.</summary>
+        /// <summary>Why the checker stopped where it should have refused the mistake with a message or taken it.</summary>
         public string? Untold;
         /// <summary>Whether a function that would show the difference takes or gives what cannot be drawn or compared.</summary>
         public bool Hidden;
@@ -305,7 +305,7 @@ static partial class Planting {
             }
             try {
                 Try(c, own.Session, needed, at, home, product.Name);
-            } catch (Refusal r) when (r.Code == FromPuck.Code) {
+            } catch (Refusal r) when (r.Code == Taken.Code) {
                 // That session stopped halfway, so the next mistake gets another.
                 (c.How, c.Untold) = (End.Refused, r.Text[(r.Text.IndexOf('\n') + 1)..].Split('\n')[0]);
                 return;
@@ -370,7 +370,7 @@ static partial class Planting {
         while (waiting.TryDequeue(out var s)) {
             if (needed.Contains(s)) continue;
             needed.Add(s);
-            var imports = modules.Where(m => m.Source == s).SelectMany(m => Checker.ImportsOf(m.Module)).Select(i => i.Name).Append(Checker.ViewsIn).Append(Hashing.In).ToHashSet(StringComparer.Ordinal);
+            var imports = modules.Where(m => m.Source == s).SelectMany(m => Imports.Of(m.Module)).Select(i => i.Name).Append(Imports.Views).Append(Hashing.In).ToHashSet(StringComparer.Ordinal);
             foreach (var m in modules.Where(m => imports.Contains(m.Name))) waiting.Enqueue(m.Source);
         }
         return [.. needed];
@@ -390,7 +390,7 @@ static partial class Planting {
             return;
         }
         // The blocks of the function itself come first, and of all blocks the sentences before the examples.
-        c.Reached = [.. with.Blocks.Where(b => home.Bodies.GetValueOrDefault(b.Name) != with.Bodies[b.Name]).OrderBy(b => Written(b.Name) != c.Name).ThenBy(b => b.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal))];
+        c.Reached = [.. with.Blocks.Where(b => home.Bodies.GetValueOrDefault(b.Name) != with.Bodies[b.Name]).OrderBy(b => Written(b.Name) != c.Name).ThenBy(b => b.Name.EndsWith(Suffixes.Example, StringComparison.Ordinal))];
         if (c.Reached.Count == 0) {
             c.How = End.Unreached;
             return;

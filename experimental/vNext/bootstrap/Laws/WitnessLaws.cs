@@ -6,7 +6,7 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// front/ranges-hold draws arguments for functions and runs what the checker in Puck gave of them, where <see cref="StepWitness"/> holds each number to what the checker claims of it.
+/// front/ranges-hold draws arguments for functions and runs what the checker gave of them, where <see cref="StepWitness"/> holds each number to what the checker claims of it.
 /// </summary>
 /// <remarks>
 /// Programs: the generators of front/formulas (also past 192 bits), front/wide-integers and <see cref="RangeLaws"/>, loops that count, and every function, example,
@@ -308,7 +308,7 @@ static class WitnessLaws {
         var programs = new WitnessPrograms(made);
         var all = made.Modules.Values.SelectMany(m => Functions(m).Select(f => (Module: m, Of: f)))
             // The copy of a call in a `workload` runs with that, which alone knows the facts of what it passes.
-            .Where(x => !x.Of.Name.EndsWith(FunctionSymbol.Copy, StringComparison.Ordinal)).Select((x, n) => (x.Module, x.Of, Seed: seed * 31 + n)).ToList();
+            .Where(x => !x.Of.Name.EndsWith(Suffixes.Copy, StringComparison.Ordinal)).Select((x, n) => (x.Module, x.Of, Seed: seed * 31 + n)).ToList();
         var tally = new Tally();
         Each(all.Count, n => {
             var (own, x) = (new Tally(), all[n]);

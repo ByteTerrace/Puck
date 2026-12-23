@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -10,44 +11,41 @@ namespace Puck.Compiler;
 /// </remarks>
 public sealed record DeclaredInterface(string Name, bool Platform, ModuleInterface Face, Syntax Syntax);
 
-public static class InterfaceChecker {
-    public static DeclaredInterface? Check(Syntax s, Diagnostics d) {
-        var source = s.Tree.Source;
-        if (s.Token(TokenKind.Name, 1) is not { } nameToken) {
-            return null;
-        }
-        var name = s.TextOf(nameToken);
-        var platform = s.Has("platform");
-        var exports = new List<InterfaceExport>();
-        foreach (var f in Checker.Heads(s, d)) {
-            var parameters = f.Parameters.Select(p => p.Type).ToArray();
-            // A pure signature allows the Present effect only for a float32 parameter or result, otherwise Sim.
-            var effect = !f.Syntax.Has("pure") ? Effect.Node : parameters.Append(f.Result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
-            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names, OutsideGpu = "an interface implementation" });
-        }
-        var face = new ModuleInterface(name, Seq<(string, Ty)>.Empty, exports.ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
-        return new DeclaredInterface(name, platform, face, s);
-    }
+/// <summary>A name in a <see cref="Fact"/>: parameter <paramref name="Of"/>, or the result as −1, which of its leaves, such as the length of a view, and which lane of a vector. A fixed-point number counts its steps.</summary>
+public readonly record struct FactName(int Of, int Leaf, long Times, int Lane = -1);
 
-    /// <summary>Validates a module's exports against <paramref name="declared"/> and returns the interface bound to the declared hash.</summary>
-    /// <remarks>The module must export the exact same functions in order with matching signatures and compatible effects; it exports no types or constants.</remarks>
-    public static ModuleInterface Conform(ModuleInterface own, DeclaredInterface declared) {
-        var want = declared.Face.Exports;
-        var have = own.Exports;
-        var missing = want.Select(e => e.Name).Except(have.Select(e => e.Name)).ToList();
-        var extra = own.Names.Except(want.Select(e => e.Name)).ToList();
-        Require.That(missing.Count == 0 && extra.Count == 0, "N014", $"Module `{own.Module}` does not match interface `{declared.Name}`: {(missing.Count > 0 ? $"missing {string.Join(", ", missing.Select(m => $"`{m}`"))}" : "")}{(missing.Count > 0 && extra.Count > 0 ? "; " : "")}{(extra.Count > 0 ? $"unexpected {string.Join(", ", extra.Select(e => $"`{e}`"))}" : "")}");
-        Require.That(have.Select(e => e.Name).SequenceEqual(want.Select(e => e.Name)), "N014", $"Module `{own.Module}` exports {string.Join(", ", have.Select(e => $"`{e.Name}`"))}, but interface `{declared.Name}` declares {string.Join(", ", want.Select(e => $"`{e.Name}`"))} in that order");
-        for (var i = 0; i < want.Count; i++) {
-            var (w, h) = (want[i], have[i]);
-            Require.That(w.Signature.Text == h.Signature.Text && w.Parameters.SequenceEqual(h.Parameters) && w.Result == h.Result, "T025",
-                $"Function `{own.Module}.{h.Name}` has signature `{Spelled(h)}`, but interface `{declared.Name}` declares `{Spelled(w)}`");
-            Require.That(h.Facts.All(f => f.OfResult), "T025", $"Function `{own.Module}.{h.Name}` says facts of its parameters, and interface `{declared.Name}` does not: whoever calls it by the interface proves nothing");
-            Require.That(w.Effect.HasFlag(h.Effect), "E010",
-                $"Function `{own.Module}.{h.Name}` has effect `{h.Effect}` outside `{declared.Name}`’s allowed effect `{w.Effect}`");
-        }
-        return declared.Face.ForImplementation(own.Raw, own.Inputs, own.Numbers);
-
-        static string Spelled(InterfaceExport e) => $"fn({string.Join(", ", e.Parameters)}) -> {(e.Result == Ty.None ? "()" : e.Result)}";
-    }
+/// <summary>What a function says of its parameters and its result beside each other: the names, each times a number, and <paramref name="Plus"/> add up to at most 0.</summary>
+/// <param name="Said">The comparison as it is written, for messages.</param>
+public sealed record Fact(Seq<FactName> Names, System.Numerics.BigInteger Plus, string Said) {
+    public bool OfResult => Names.Any(n => n.Of < 0);
+    /// <summary>Whether it is so of these numbers, where a fixed-point one is given as its steps.</summary>
+    public bool Holds(Func<FactName, System.Numerics.BigInteger> of) => Names.Aggregate(Plus, (sum, n) => sum + n.Times * of(n)) <= 0;
 }
+
+/// <summary>
+/// That a function may keep a view it is given: one in the parameter <paramref name="Of"/>, or one that <paramref name="Deep"/> views there lead to. It may
+/// put it into what the parameter <paramref name="Into"/> leads to by <paramref name="At"/> views more than one, into its <see cref="Result"/>, or into <see cref="Room"/>.
+/// </summary>
+public readonly record struct KeptView(byte Of, byte Deep, byte Into, byte At) : IComparable<KeptView> {
+    public const byte Result = 255, Room = 254;
+    public int CompareTo(KeptView other) => (Of, Deep, Into, At).CompareTo((other.Of, other.Deep, other.Into, other.At));
+}
+
+/// <summary>Represents one instantiation of a generic function by element kind and lane count (<c>0</c> without a lane parameter).</summary>
+/// <remarks>Without a type parameter, <see cref="Kind"/> distinguishes a floating-point overload (<c>float32</c>) from the primary body (<c>fixed64</c>).</remarks>
+public readonly record struct Choice(Kind Kind, int Lanes = 0) {
+    /// <summary>Gets the version key used in symbols and timing baselines.</summary>
+    public string Name => Lanes == 0 ? Kind.Name : $"{Kind.Name}x{Lanes}";
+    /// <summary>Reads what <see cref="Name"/> wrote, or gives null for another word.</summary>
+    internal static Choice? Parse(string name) {
+        var at = name.LastIndexOf('x');
+        var (kind, lanes) = at > 0 && int.TryParse(name[(at + 1)..], out var n) ? (name[..at], n) : (name, 0);
+        return Choosable.Where(k => k.Name == kind).Select(k => (Choice?)new Choice(k, lanes)).FirstOrDefault();
+    }
+    /// <summary>The kinds that a type parameter can stand for.</summary>
+    static readonly Kind[] Choosable = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.I256, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128, Kind.U256, Kind.Fixed64, Kind.Unit64, Kind.Float32];
+    internal string TypeName => new PType(Kind, Math.Max(1, Lanes)).ToString();
+}
+
+/// <summary>Binds a generic function's type and lane parameters for one instantiation. Empty names indicate omitted parameters.</summary>
+public readonly record struct Chosen(string Name, Kind Kind, string Span, int Lanes);

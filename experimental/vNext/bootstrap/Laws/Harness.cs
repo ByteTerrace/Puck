@@ -26,7 +26,7 @@ public static partial class FrontLaws {
         }
         var normal = Read(Front.Asked.None);
         if (said.Any) return new(said.All);
-        var module = Lowering.Passed(Both.Marked(Pir.Parser.Parse(normal.Pir), normal.Marks), new Stages());
+        var module = Taken.Read(normal);
         return new(said.All, module, WitnessPrograms.Standalone(Read(Front.Asked.Witness)));
     }
 
@@ -45,7 +45,7 @@ public static partial class FrontLaws {
                 asked: check ? Front.Asked.Tests | Front.Asked.Signatures : Front.Asked.None, said: said);
             if (said.Any || answer.Why is not null)
                 throw new LawFailure($"{source.Path}: {answer.Why} {answer.Stops}\n{string.Join('\n', said.All)}");
-            var pir = Lowering.Passed(Both.Marked(Pir.Parser.Parse(answer.Pir), answer.Marks), stages);
+            var pir = Taken.Read(answer);
             var face = ModuleInterface.Decode(answer.Interface);
             var state = answer.Layout.Length == 0 ? new LayoutDescriptor(LayoutRule.State, new StructType()) : LayoutDescriptor.Decode(answer.Layout);
             products.Add(pir.Name, new ModuleProduct(pir.Name, face, state, Block.None, Block.None, products.Keys.ToArray()) {

@@ -22,7 +22,7 @@ sealed class WitnessPrograms {
     }
 
     static Checked Check(Compiled made, ModuleProduct m) {
-        using var tree = Both.Only(m.Source!, m.Name);
+        using var tree = Taken.Only(m.Source!, m.Name);
         ModuleInterface[] others = [.. made.Modules.Values.Where(o => o.Name != m.Name).Select(o => o.Interface)];
         var answer = Front.Checked(tree, others, names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null),
             asked: Front.Asked.Tests | Front.Asked.Witness, interfaces: made.Interfaces.Values);
@@ -117,9 +117,9 @@ sealed class WitnessPrograms {
     /// <summary>What <see cref="Entry"/> gave, over a memory whose addresses begin at 0.</summary>
     public Pir.Interpreter Over((Module Code, string Name) entry, StepWitness w, byte[] memory) => Watch(entry.Code, w, memory, null);
 
-    /// <summary>The code of a function as the checker in Puck gave it.</summary>
+    /// <summary>The code of a function as the checker gave it.</summary>
     public Function Function(string home, string name) => modules[home].Value is var own && own.Code.Functions.FirstOrDefault(f => f.Name == name) is { } found ? found
-        : throw new RangeWitness.Uncovered($"the checker in Puck stopped: {own.Stops.Split('\n').FirstOrDefault(l => l.StartsWith(name + "\t", StringComparison.Ordinal)) ?? own.Stops}");
+        : throw new RangeWitness.Uncovered($"the checker stopped: {own.Stops.Split('\n').FirstOrDefault(l => l.StartsWith(name + "\t", StringComparison.Ordinal)) ?? own.Stops}");
 
     /// <summary>Runs one call, for as long as <paramref name="most"/> walks of the whole program take. A fault and a limit that is reached end it as <see cref="RangeWitness.Stopped"/>.</summary>
     public void Run((Module Code, string Name) entry, StepWitness w, BigInteger[][] args, (byte[] Memory, Func<ulong, int, int> Map) buffers, int most) {

@@ -134,12 +134,12 @@ public sealed partial class ReferencePages {
                 names.TryAdd(page.Name, []);
                 names[page.Name].Add(page);
                 if (c.Modules.GetValueOrDefault(page.Name) is { } product) {
-                    var known = page.Product is { } first && first.BuildKey == product.BuildKey && first.ExamplesAsked.SequenceEqual(product.ExamplesAsked) && page.Notes.Count > 0;
+                    var known = page.Product is { } first && first.BuildKey == product.BuildKey && page.Notes.Count > 0;
                     page.Product ??= product;
                     if (!NamesOnly && !Uncoded) page.Machine ??= c.Modules[page.Name].Machine;
                     // A module of the library is in many programs and has the same references in each.
                     if (!known && users?.Contains(page.File) != false) {
-                        page.Notes.UnionWith(session.NamesOf(product).Select(r => r.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal) ? r with { Name = r.Name[..^FunctionSymbol.Float.Length] } : r).ToHashSet());
+                        page.Notes.UnionWith(product.LateNames!().Select(r => r.Name.EndsWith(Suffixes.Float, StringComparison.Ordinal) ? r with { Name = r.Name[..^Suffixes.Float.Length] } : r).ToHashSet());
                     }
                     told.AddRange(page.Notes.Where(r => r.Module != "local").Select(r => (page, r)));
                     if (product.Implements is { } face) {

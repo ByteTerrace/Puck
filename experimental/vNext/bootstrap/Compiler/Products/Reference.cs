@@ -69,7 +69,7 @@ public sealed partial class ReferencePages {
         public string Link => $"{Url(Page.PathName)}{Anchor}";
         public IEnumerable<InterfaceExport> Forms => Page.Face is not { } face ? [] :
             face.Generics.FirstOrDefault(g => g.Name == Name)?.Versions.Select(v => v.As)
-                ?? face.Exports.Where(f => f.Name == Name || f.Name == Name + FunctionSymbol.Float);
+                ?? face.Exports.Where(f => f.Name == Name || f.Name == Name + Suffixes.Float);
     }
 
     static IEnumerable<Entry> Entries(Page page) {

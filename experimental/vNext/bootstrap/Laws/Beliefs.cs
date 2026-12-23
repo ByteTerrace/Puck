@@ -1,6 +1,6 @@
 namespace Puck.Laws;
 
-/// <summary>What the claims of the checker in Puck met while drawn programs ran, by the rule that made each (<see cref="StepWitness.Rules"/>).</summary>
+/// <summary>What the claims of the checker met while drawn programs ran, by the rule that made each (<see cref="StepWitness.Rules"/>).</summary>
 public sealed class Beliefs {
     /// <summary>How many programs were drawn, and how many of them the checker took as drawn, refusing neither their syntax nor a name.</summary>
     public (int Drawn, int AsDrawn) Programs;

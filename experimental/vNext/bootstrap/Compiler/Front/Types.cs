@@ -203,12 +203,35 @@ public abstract record Ty {
         public Range Numbers => new(Values.Min(v => v.Number), Values.Max(v => v.Number));
     }
 
+    /// <summary>Returns the byte offset of the <paramref name="leaf"/>-th scalar or vector within <paramref name="t"/>.</summary>
+    public static int LeafOffset(LType t, int leaf, LayoutRule rule, out LType type) {
+        if (t is HandleType) {
+            // The place and the generation, of 32 bits, and the number of the population, of 64.
+            type = LType.Of(leaf == 2 ? Kind.U64 : Kind.U32);
+            return leaf * 4;
+        }
+        if (t is not StructType st) {
+            type = t;
+            return leaf * 8;  // Multi-word tagged enums store their words at 8-byte offsets.
+        }
+        var (_, _, offsets) = Measure.Struct(st, rule);
+        for (var i = 0; ; i++) {
+            var n = LeavesOf(st.Fields[i].Type);
+            if (leaf < n) {
+                return offsets[i] + LeafOffset(st.Fields[i].Type, leaf, rule, out type);
+            }
+            leaf -= n;
+        }
+    }
+
+    static int LeavesOf(LType t) => t is StructType st ? st.Fields.Sum(f => LeavesOf(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is ScalarType { Kind.IsWide: true } ? PType.WideWords : t is HandleType ? 3 : 1;
+
     /// <summary>Serializes a value's leaf representations into state-layout bytes.</summary>
     public static byte[] Image(Ty type, IReadOnlyList<Seq<UInt128>> leaves) {
         var laid = type.ToLayout();
         var bytes = new byte[Measure.Of(laid, LayoutRule.State).Size];
         foreach (var (t, i) in type.Leaves.Select((t, i) => (t, i))) {
-            var at = ModuleSymbol.LeafOffset(laid, i, LayoutRule.State, out _);
+            var at = LeafOffset(laid, i, LayoutRule.State, out _);
             foreach (var bits in leaves[i]) {
                 for (var k = 0; k < t.Kind.Size; k++) {
                     bytes[at++] = (byte)(bits >> (8 * k) & 255);
@@ -378,8 +401,6 @@ public abstract record Ty {
     /// <summary>Result structs for <c>add_carry</c> and <c>sub_borrow</c> (<c>spec/lang.md §4</c>).</summary>
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
     public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);
-    /// <summary>Internal record holding limbs of an integer formula wider than 128 bits, low word first.</summary>
-    internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.ComparedBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
 
     /// <summary>Gets the PIR type for primitives, vectors, and addresses, or null for enums and aggregates.</summary>
     public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref or Owner ? PType.Ptr : null;

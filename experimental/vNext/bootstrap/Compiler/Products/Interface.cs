@@ -123,7 +123,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, Digest> declared = new(StringComparer.Ordinal);
     /// <summary>Returns the digest of a single exported declaration (including any float overload and referenced types).</summary>
     public Digest HashOf(string name) => declared.TryGetValue(name, out var known) ? known : declared[name] = new ModuleInterface(module, Seq<(string, Ty)>.Empty,
-        exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw) { Scripts = Scripts.Where(e => e.Name == name).ToArray(), Generics = Generics.Where(g => g.Name == name).ToArray() }.Hash;
+        exports.Where(e => e.Name == name || e.Name == name + Suffixes.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw) { Scripts = Scripts.Where(e => e.Name == name).ToArray(), Generics = Generics.Where(g => g.Name == name).ToArray() }.Hash;
 
     /// <summary>Tells types apart as they do themselves, but hashes only what stands first in them: a struct such as that of a checker leads to hundreds of others.</summary>
     sealed class ByName : IEqualityComparer<Ty> {

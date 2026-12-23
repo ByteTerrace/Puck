@@ -263,7 +263,7 @@ public sealed partial class ReferencePages {
 
     /// <summary>Imports a module where it is not imported yet, in the order of the names.</summary>
     void Imported(Page p, string name) {
-        if (p.Name == name || Checker.ImportsOf(p.Syntax).Any(i => i.Name == name)) return;
+        if (p.Name == name || Imports.Of(p.Syntax).Any(i => i.Name == name)) return;
         var imports = p.Syntax.All(SyntaxKind.Import).ToList();
         var before = imports.FirstOrDefault(i => string.CompareOrdinal(i.Name(1), name) > 0);
         if (before.Tree is not null) Edit(p.Syntax.Tree.Source, Span.At(before.Span.Start), $"import {name}\n");

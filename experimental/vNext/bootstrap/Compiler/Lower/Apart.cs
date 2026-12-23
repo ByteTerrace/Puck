@@ -622,7 +622,7 @@ sealed class Steps {
             case Pir.Store x: Add(true, x.Address, new(x.Offset, (BigInteger)x.Offset + Size(x.Stored.Type) - 1)); return null;
             case Call x: {
                 if (SummaryOf(x.Callee) is not { } does) {
-                    return module.Functions.Any(f => f.Name == x.Callee && f.Depth > 0) ? $"`{Cycle.Written(x.Callee)}` calls itself, and nothing says what all of its calls touch" : $"nothing says what `{x.Callee}` touches";
+                    return module.Functions.Any(f => f.Name == x.Callee && f.Depth > 0) ? $"`{Suffixes.Written(x.Callee)}` calls itself, and nothing says what all of its calls touch" : $"nothing says what `{x.Callee}` touches";
                 }
                 if (does.Stops is { } stops) return stops;
                 if (does.Elsewhere) return $"`{x.Callee}` reads or writes through a pointer that it loads";

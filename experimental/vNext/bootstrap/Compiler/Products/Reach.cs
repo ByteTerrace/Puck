@@ -24,32 +24,7 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
     internal static IEnumerable<string> Names(Syntax n) => Within(n).Select(n => n.Kind == SyntaxKind.Name ? n.Text
         : n is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Select } callee, ..] } ? callee.Name() : null).OfType<string>();
 
-    /// <summary>The scripts that each function (or `""` for tests) starts or stops.</summary>
-    internal static (string From, string[] To)[] StartsOf(ModuleSymbol m) {
-        string Own(string name) => $"{m.Name}.{Written(name)}";
-        var functions = m.Functions.Union(new[] { m.Begin, m.Tick, m.Migrate }.OfType<FunctionSymbol>()).ToList();
-        return [.. functions.GroupBy(f => f.Test is null ? Own(f.Name) : "")
-            .Select(g => (g.Key, To: g.SelectMany(f => f.Starts.Select(s => Own(s.Script))).Distinct().ToArray())).Where(g => g.To.Length > 0)];
-    }
-
-    public static Reach Of(ModuleSymbol m, (string From, string[] To)[] starts) {
-        string Own(string name) => $"{m.Name}.{Written(name)}";
-        // The blocks that the engine calls stand beside the functions.
-        var functions = m.Functions.Union(new[] { m.Begin, m.Tick, m.Migrate }.OfType<FunctionSymbol>()).ToList();
-        var node = functions.Where(f => f.Node is not null || f.Beyond is not null || f.Shades is not null).Select(f => Written(f.Name)).ToHashSet(StringComparer.Ordinal);
-        var scripts = functions.Where(f => f.Steps).Select(f => Written(f.Name)).ToHashSet(StringComparer.Ordinal);
-        var exports = m.Syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null && !Shades(f)).Select(f => f.TextOf(f.Declared!.Value));
-        var asked = exports.Concat(scripts).Concat(m.Tick is null ? [] : ["tick"]).Where(n => !node.Contains(n)).Distinct().Select(Own).ToArray();
-        // A constant is worked out by calling what it names.
-        var constants = m.Syntax.All(SyntaxKind.Constant).SelectMany(Names).Select(Own);
-        (string, string[])[] Each(Func<FunctionSymbol, IEnumerable<string>> to) => [.. functions.GroupBy(f => f.Test is null ? Own(f.Name) : "")
-            .Select(g => (g.Key, To: g.SelectMany(to).Distinct().ToArray())).Where(g => g.To.Length > 0)];
-        return new(m.Name, asked, [.. scripts.Select(Own)], m.Functions.Any(f => f.Test is not null),
-            [.. Each(f => f.Calls.Select(c => Own(c.Callee.Name)).Concat(f.OutsideCalls.Select(c => $"{c.Callee.Library}.{Written(c.Callee.Symbol)}"))), ("", [.. constants.Distinct()])],
-            starts);
-    }
-
-    /// <summary>The same of what the checker in Puck handed over. A call that the source names may be worked out and gone from the code, and one that only the code has stands for an operator.</summary>
+    /// <summary>What the checker handed over. A call that the source names may be worked out and gone from the code, and one that only the code has stands for an operator.</summary>
     /// <param name="pir">The module with its blocks.</param>
     public static Reach Of(string module, Syntax syntax, Pir.Module pir, IEnumerable<Reference> names, Inside inside, (string From, string[] To)[] starts) {
         string Own(string name) => $"{module}.{Written(name)}";
@@ -86,10 +61,6 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
         var all = result.Modules.Values.Where(m => m.Reached is not null).Select(m => m.Reached!).ToList();
         var of = result.Modules.Values.Where(m => m.Reached is { Tested: true } && m.Source is { } s && ours(s)).Select(m => m.Reached!).ToList();
         var missed = Missed(all, of);
-        if (missed.Count == 0) return "";
-        // The way to a function can lead through a module that has no block of its own.
-        var between = result.Modules.Values.Where(m => m.Reached is null && m.Source is { } s && ours(s) && m.Symbol is not null).Select(m => Of(m.Symbol!, StartsOf(m.Symbol!))).ToList();
-        if (between.Count > 0) missed = Missed([.. all, .. between], of);
         if (missed.Count == 0) return "";
         var names = string.Join(", ", missed.Take(Named).Select(n => $"`{n}`")) + (missed.Count > Named ? $" and {missed.Count - Named} more" : "");
         return $" No `property` and no `example` reaches {names}.";

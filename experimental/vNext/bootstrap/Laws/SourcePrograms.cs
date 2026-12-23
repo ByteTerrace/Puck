@@ -394,7 +394,7 @@ public static class SourcePrograms {
             }
             Named["Hue"] = Numbered(rng.Next(1, 6));
             Named["Mask"] = Bits();
-            // More than 16 matched variant numbers exercise binary search in Checker.Arms.
+            // More than 16 matched variant numbers exercise binary search.
             Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
             Neighbour();
             sb.Append("raw module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append(Maker("Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");

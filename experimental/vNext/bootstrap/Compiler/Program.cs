@@ -97,22 +97,6 @@ public static class Program {
                                                   Estimate each `workload` block with inlining and with every call kept separate,
                                                   for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
                                                   and print the difference.
-        puckc both [--upper] [<Module>|"<reason>"|other|kept|same|marks|<path>]...
-                                                  Run the checker written in Puck beside the one in C# over the compiler's source, or over the
-                                                  modules under the paths (worlds, src/node). `other` lists the functions with other code but
-                                                  those that spec/kept.txt names, and `kept` lists these. `marks` lists the steps of the same
-                                                  code that stand for another statement of the source. Other files, such as cases/refused, are
-                                                  programs of their own: it says what the checker in Puck does with those that C# refuses, and
-                                                  fails if it takes one. `misses`, `stops`, `refuses` and `beside` list the programs of each sort.
-                                                  `says` lists cases whose messages or repairs differ from their expectations, with both reports.
-                                                  A function that is no valid PIR is WRONG, with what is wrong in it, and fails here and with --run.
-                                                  --upper runs its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
-        puckc both --write <folder> [<path>]...   Save the C# checker’s answers for these sources.
-        puckc both --against <folder> [<path>]... Compare with saved answers. A changed source stops the comparison.
-        puckc both --run [--upper] [--against <folder>] [<Module>|<path>]...
-                                                  Run what the checker in Puck makes of these modules, with what the one in C# makes where
-                                                  it takes no function: their tests, the worlds under `worlds` against spec/states.txt, those
-                                                  of a case against what they hold with the code of C#, and, if nothing is named, the compiler itself. Say of each function that is other what judged it.
         puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
                                                   and name those that end in another state than spec/states.txt says. --keep writes it.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
@@ -177,9 +161,6 @@ public static class Program {
         try {
             // Before any thread reads a source, since what `Ahead` begins reads some.
             if (Trial(args) is { } trial) Front.From = trial;
-            Session.ByPuck = !(args is [var command, ..] && ByCSharp.Contains(command)) && Environment.GetEnvironmentVariable(InCSharp) is null;
-            if (Environment.GetEnvironmentVariable(Both.MixesBy) is { Length: > 0 } mixes) Both.Mix(mixes);
-            if (Environment.GetEnvironmentVariable(Both.MarksIn) is { Length: > 0 } marks) Both.Mark(marks);
             var directory = Environment.CurrentDirectory;
             if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
                 return answered;
@@ -194,16 +175,10 @@ public static class Program {
         }
     }
 
-    /// <summary>What names the file with the seed on trial to a process that `puckc both` starts, and to those that this one starts.</summary>
-    internal const string OnTrial = "PUCK_BOTH";
+    /// <summary>Names a file with another seed than the one built in, for this process and those that it starts.</summary>
+    internal const string OnTrial = "PUCK_SEED";
 
-    /// <summary>The commands with the checker in C#: only the one that compares it with the checker in Puck. All others, also those that make the seed, have the checker in Puck (<see cref="Session.ByPuck"/>).</summary>
-    internal static readonly string[] ByCSharp = ["both"];
-
-    /// <summary>Has a command take the checker in C#. `puckc both` sets it for what it plays to compare.</summary>
-    internal const string InCSharp = "PUCK_CSHARP";
-
-    /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
+    /// <summary>The file with the seed on trial that a process is started to work with, by <see cref="OnTrial"/> or `puckc seed`, or null in any other.</summary>
     static string? Trial(string[] args) => args switch {
         ["seed", var file] => file,
         ["seed", var code, _] => code,
@@ -245,7 +220,6 @@ public static class Program {
         var runs = Times.Runs;
         var each = false;
         var say = false;
-        string? write = null;
         var most = 24;
         string? by = null;
         var timed = true;
@@ -306,14 +280,7 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--run" when args[0] == "both": say = true; break;
-                case "--write" or "--against" when args[0] == "both":
-                    if (write is not null || against is not null || i + 1 == args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                        throw new IOException("Give one comparison folder after --write or --against.");
-                    if (args[i] == "--write") write = Path.GetFullPath(args[++i]);
-                    else against = Path.GetFullPath(args[++i]);
-                    break;
-                case "--upper" when args[0] is "both" or "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
+                case "--upper" when args[0] is "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times" or "states": fix = true; break;
@@ -432,46 +399,6 @@ public static class Program {
             var condition = others is [var said] ? said : "";
             paths.RemoveAll(others.Contains);
             return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, timed, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
-        }
-        if (args is ["both", ..]) {
-            if (Programs.Home() is not { } at) throw new IOException("both must be run inside a Puck vNext checkout");
-            if (write is not null) {
-                if (say) throw new IOException("Use --run with --against after writing the comparison.");
-                return Both.Write(at, write, paths, Shelf.Of(output), Console.WriteLine) ? 0 : 1;
-            }
-            var reference = Both.From(at, against, Shelf.Of(output));
-            if (Front.From is not null) {
-                if (upper) Console.WriteLine("this runs the checker's code for the upper target (Zen 4)");
-                return (say ? Both.Run(at, paths, reference, Console.WriteLine) : Both.Say(at, paths, reference, Console.WriteLine)) ? 0 : 1;
-            }
-            if (upper && !X64.Tier.UpperRuns) {
-                Console.Error.WriteLine("puckc: this processor does not run the code for the upper target (Zen 4). Leave out --upper to run the checker's code for Zen 2.");
-                return 1;
-            }
-            reference.BeforeGrowth(paths);
-            // The checker as its source is now, so that nobody makes a seed to see what a change does.
-            var trial = Path.GetTempFileName();
-            try {
-                var kept = Shelf.Of(output);
-                try {
-                    var (grown, above) = Front.Grow(at, kept, upper);
-                    File.WriteAllBytes(trial, (above ?? grown).Code);
-                } catch (InvalidOperationException e) {
-                    Console.Error.WriteLine($"puckc: there is no checker to run: {e.Message}");
-                    return 1;
-                }
-                if (against is null && !Both.Ready(at, paths, kept, Console.WriteLine)) return 1;
-                var start = MachineTrials.Itself(typeof(Program).Assembly.Location, args);
-                start.CreateNoWindow = false;
-                start.Environment[OnTrial] = trial;
-                // Two checkers over all programs hold more than one build may. The number is hexadecimal.
-                start.Environment["DOTNET_GCHeapHardLimit"] = "100000000";
-                using var process = System.Diagnostics.Process.Start(start)!;
-                process.WaitForExit();
-                return process.ExitCode;
-            } finally {
-                File.Delete(trial);
-            }
         }
         if (args is ["hashes"]) {
             return Programs.Home() is { } at ? States.Hashes(at, Console.WriteLine) ? 0 : 1 : throw new IOException("puckc hashes must be run inside a Puck vNext checkout");

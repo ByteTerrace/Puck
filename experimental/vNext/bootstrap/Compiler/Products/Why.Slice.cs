@@ -169,11 +169,11 @@ internal static partial class Why {
             var product = made.Modules[owner];
             if (!members.TryGetValue((owner, name), out var info)) {
                 var local = name[(dot + 1)..];
-                var declared = product.Signature(Cycle.Written(local));
-                info = (declared?.Result is Ty.Record r ? [.. Labels(r, "")] : [], declared, declared is { Facts.Count: > 0 } ? Header.Of(product.Source!, owner, local) : null, product.Explained.Pir.Functions.Any(f => f.Name == local + Cycle.Suffix));
+                var declared = product.Signature(Suffixes.Written(local));
+                info = (declared?.Result is Ty.Record r ? [.. Labels(r, "")] : [], declared, declared is { Facts.Count: > 0 } ? Header.Of(product.Source!, owner, local) : null, product.Explained.Pir.Functions.Any(f => f.Name == local + Suffixes.Recursive));
                 members.Add((owner, name), info);
             }
-            return new(product.Source!, Cycle.Written(name), info.Names, called) { Declared = info.Declared, Header = info.Header, Origin = original, Enters = info.Enters };
+            return new(product.Source!, Suffixes.Written(name), info.Names, called) { Declared = info.Declared, Header = info.Header, Origin = original, Enters = info.Enters };
         }
 
         /// <summary>The names of the parameters of a function as it is written, and where it and each of its relations begin.</summary>
@@ -398,7 +398,7 @@ internal static partial class Why {
                         frame = NewFrame(c.Callee);
                         frame.Invoked = site;
                         frame.Bind(current[c.Callee].Params, args);
-                        var local = Cycle.Written(frame.Function.Contains('.') ? frame.Function[(frame.Function.IndexOf('.') + 1)..] : frame.Function);
+                        var local = Suffixes.Written(frame.Function.Contains('.') ? frame.Function[(frame.Function.IndexOf('.') + 1)..] : frame.Function);
                         if (scriptWaits.TryGetValue(module, out var byName) && byName.TryGetValue(local, out var script)) {
                             // State script passes (self, env); member script passes (self, env, member).
                             var stateField = made.Modules[module].State?.Root.Fields.FirstOrDefault(f => f.Name == script.Name);

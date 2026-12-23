@@ -350,11 +350,11 @@ public sealed class Trials {
     }
 
     /// <summary>Returns whether <paramref name="name"/> is a <c>property</c> or <c>example</c> test block.</summary>
-    internal static bool IsTestBlock(string name) => name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) || name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal);
+    internal static bool IsTestBlock(string name) => name.EndsWith(Suffixes.Every, StringComparison.Ordinal) || name.EndsWith(Suffixes.Example, StringComparison.Ordinal);
 
     /// <summary>Extracts the tested function name and 1-based block number from a <c>property</c> or <c>example</c> block name.</summary>
     internal static (string Function, int Number) TestOf(string name) {
-        var stem = name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? name[..^FunctionSymbol.Every.Length] : name[..^FunctionSymbol.Example.Length];
+        var stem = name.EndsWith(Suffixes.Every, StringComparison.Ordinal) ? name[..^Suffixes.Every.Length] : name[..^Suffixes.Example.Length];
         var last = stem.LastIndexOf(Function.Made, StringComparison.Ordinal);
         return last >= 0 && int.TryParse(stem[(last + 1)..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? (stem[..last], n) : (stem, 1);
     }
@@ -386,7 +386,7 @@ public sealed class Trials {
         foreach (var (key, how) in found) known.Add(key, how);
         held.Clear();
         foreach (var (l, r) in linked.SelectMany(l => l.Roots.Select(r => (l, r))).DistinctBy(x => x.r.Key).IntersectBy(found.Select(f => f.Key), x => x.r.Key)) {
-            if (r.Function.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) && known[r.Key] is { Wrong: null } tested) {
+            if (r.Function.Name.EndsWith(Suffixes.Every, StringComparison.Ordinal) && known[r.Key] is { Wrong: null } tested) {
                 var (function, number) = TestOf(r.Function.Name);
                 var parts = function.Split(Function.Made, 2);
                 held.Add(($"{l.Module.Name}.{parts[0]}", number, parts.Length == 2 ? parts[1] : "", tested.Inputs, tested.Of));
@@ -525,7 +525,7 @@ public sealed class Trials {
             why = $"{why} `stack(State)` has run `begin`.".TrimStart();
         var input = found.Input is { } failing ? Edges.Said(e.Names!.Zip(e.Parameters), failing, f.Chosen?.Kind) : "";
         var chose = f.Chosen is { } chosen ? $" (with {string.Join(" and ", new[] { (chosen.Name, chosen.Kind.Name), (chosen.Span, $"{chosen.Lanes}") }.Where(p => p.Item1.Length > 0).Select(p => $"`{p.Item1} = {p.Item2}`"))})" : "";
-        wrong.Add("X004", source, at, new(f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? $"`property` test failed{chose}" : "Example failed") {
+        wrong.Add("X004", source, at, new(f.Name.EndsWith(Suffixes.Every, StringComparison.Ordinal) ? $"`property` test failed{chose}" : "Example failed") {
             Note = input.Length > 0 ? $"Failing input: `{input}`. {why}".TrimEnd() : why.Length > 0 ? why : null,
             Help = input.Length > 0 ? "Check the result for this input against the condition in `property`." : null,
         });

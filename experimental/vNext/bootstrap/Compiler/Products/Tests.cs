@@ -7,15 +7,12 @@ namespace Puck.Compiler;
 /// <param name="Chosen">The type for which the block of a generic function was made, or null.</param>
 sealed record TestBlock(string Name, Syntax Syntax, IReadOnlyList<(string Name, PType Type, Span At)> Lets, Chosen? Chosen);
 
-/// <summary>A module with its blocks of tests, whichever checker took it.</summary>
+/// <summary>A module with its blocks of tests.</summary>
 /// <param name="Whose">What the blocks were checked as: the same one stands for the same code.</param>
 /// <param name="Pir">Gives the module with the blocks, for the modules that it reaches.</param>
 /// <param name="Find">Gives the block that became a function.</param>
 sealed record Tests(object Whose, Func<IEnumerable<ModuleProduct>, Module> Pir, Func<string, TestBlock> Find) {
-    public static Tests Of(ModuleSymbol examples) => new(examples, others => Lowering.Lower(examples, others: others),
-        name => examples.Functions.First(f => f.Name == name) is var f ? new(f.Name, f.Syntax, [.. f.Lets.Select(v => (v.Name, v.Type.Held!, v.Span))], f.Chosen) : null!);
-
-    /// <summary>The blocks in what the checker in Puck handed over. The steps of a block say where it stands in <paramref name="syntax"/>.</summary>
+    /// <summary>The blocks in what the checker handed over. The steps of a block say where it stands in <paramref name="syntax"/>.</summary>
     public static Tests Of(Module pir, Syntax syntax) => new(pir, _ => pir, name => {
         var f = pir.Functions.First(f => f.Name == name);
         var marks = Rewrite.All(f.Body).Select(i => i.Mark.At).Where(at => at > 0).ToList();

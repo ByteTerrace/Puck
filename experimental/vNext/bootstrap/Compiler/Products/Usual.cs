@@ -9,6 +9,9 @@ namespace Puck.Compiler;
 /// Estimates <c>workload</c> blocks for a module (<c>spec/lang.md</c>, "Documentation"; <c>spec/budget.md §2</c>) by drawing seeded inputs, running them in the interpreter, and timing the resulting call copy with measured branch probabilities and loop iteration counts.
 /// </summary>
 public static class Usuals {
+    /// <summary>Whether <paramref name="s"/> is a <c>workload</c>.</summary>
+    internal static bool IsWorkload(Syntax s) => s.Kind == SyntaxKind.Example && s.Operator is { } keyword && s.TextOf(keyword) == "workload";
+
     /// <summary>Number of accepted inputs required per block estimate.</summary>
     public const int Cases = 1000;
     /// <summary>Maximum draw multiplier before refusing a block for rejecting more than half its draws.</summary>
@@ -49,12 +52,12 @@ public static class Usuals {
     }
 
     /// <summary>Returns whether <paramref name="name"/> is a <c>workload</c> input-generator block (not its call copy).</summary>
-    public static bool IsBlock(string name) => name.Contains(FunctionSymbol.Usual, StringComparison.Ordinal) && !name.EndsWith(FunctionSymbol.Copy, StringComparison.Ordinal);
+    public static bool IsBlock(string name) => name.Contains(Suffixes.Usual, StringComparison.Ordinal) && !name.EndsWith(Suffixes.Copy, StringComparison.Ordinal);
 
     /// <summary>Splits a <c>workload</c> block name into its target function name and optional block name.</summary>
     public static (string Function, string? Name) Beside(string block) {
-        var at = block.IndexOf(FunctionSymbol.Usual, StringComparison.Ordinal);
-        var rest = block[(at + FunctionSymbol.Usual.Length)..];
+        var at = block.IndexOf(Suffixes.Usual, StringComparison.Ordinal);
+        var rest = block[(at + Suffixes.Usual.Length)..];
         return (block[..at], rest.StartsWith('.') ? rest[1..] : null);
     }
 
@@ -65,12 +68,12 @@ public static class Usuals {
         var pir = tests.Pir([]);
         Module Linked(string root) => Bodies.Linked(pir, [root], n => modules.GetValueOrDefault(n)?.Pir);
         return internals.Exports.Where(e => IsBlock(e.Name)).Select(e => One(e, tests.Find(e.Name).Syntax, Linked(e.Name),
-            Inliner.Run(WorkedOut.In(Linked(e.Name + FunctionSymbol.Copy)), [e.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
+            Inliner.Run(WorkedOut.In(Linked(e.Name + Suffixes.Copy)), [e.Name + Suffixes.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
     }
 
     static Priced One(InterfaceExport block, Syntax syntax, Module prepare, Module copy, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier) {
         var (function, name) = Beside(block.Name);
-        var call = block.Name + FunctionSymbol.Copy;
+        var call = block.Name + Suffixes.Copy;
         var cases = new List<(BigInteger[][] Args, byte[] Stacked)>();
         BigInteger[][]? caught = null;
         byte[] stacked = [];

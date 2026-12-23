@@ -19,7 +19,7 @@ static class CheckedLaws {
         "fn f(y: u32) -> u32 { return y & wrap(u8(200) + 100) }",
     ];
 
-    /// <summary>Modules that show each other what the checker in Puck knows: constants with a type and without, structs in structs, functions by name and by order, and calls behind a value.</summary>
+    /// <summary>Modules that show each other what the checker knows: constants with a type and without, structs in structs, functions by name and by order, and calls behind a value.</summary>
     static readonly string[] Together = ["""
         module Orders
         export const most: u32 = 64
@@ -73,7 +73,7 @@ static class CheckedLaws {
             var r = Front.Checked(tree, [.. made.Modules.Values.Select(m => m.Interface).Where(i => i.Module != name)]);
             if (r.Why is not null) throw new LawFailure($"{source.Path}:{source.Position(Math.Min(r.At, source.Text.Length)).Line}: {r.Why}");
             var wanted = made.Modules[name].Interface;
-            if (!wanted.Encode().AsSpan().SequenceEqual(r.Interface)) throw new LawFailure($"{name}: interfaces differ {Both.Apart(wanted, r.Interface)}");
+            if (!wanted.Encode().AsSpan().SequenceEqual(r.Interface)) throw new LawFailure($"{name}: interfaces differ");
         }
         foreach (var text in Narrow) {
             var source = new Source("narrow.puck", $"module Narrow\n{text}\n");

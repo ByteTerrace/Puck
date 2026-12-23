@@ -94,7 +94,7 @@ public static class CodeListing {
             say($"No world call records call `{m.Name}.{function}`.");
         }
 
-        foreach (var line in Listed(code, placed, cost, spent, Constants(n => made.Modules.GetValueOrDefault(n) is { } s ? (s, session.NamesOf(s)) : null, whose.Name, plain), (statement, cycles) => {
+        foreach (var line in Listed(code, placed, cost, spent, Constants(n => made.Modules.GetValueOrDefault(n) is { } s ? (s, s.LateNames!()) : null, whose.Name, plain), (statement, cycles) => {
             var (line, _) = source.Position(statement);
             var heat = calls is { } c && !cost.IsUnknown ? $", {c * cycles / core.Gigahertz:0.00} ns/tick" : "";
             return $"\n{source.Shown}:{line}  {First(source, statement)}  ({cycles:0.0} usual cycles{heat}{(notes.TryGetValue(statement, out var n) ? "; " + string.Join("; ", n) : "")})";

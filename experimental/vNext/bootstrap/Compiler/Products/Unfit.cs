@@ -71,7 +71,7 @@ static class Unfit {
         var (name, at) = (item.Name()!, item.Token(TokenKind.Name)!.Value.Span);
         var of = holder.Kind == SyntaxKind.State ? "state" : holder.TextOf(holder.Declared!.Value);
         var fresh = Free(name, holder.Nodes.SelectMany(n => n.Kind == item.Kind || n.Kind == SyntaxKind.Retired ? Names(n).Select(x => x.Text).Append(n.Name()!) : []));
-        return (product.LateNames?.Invoke() ?? product.Symbol!.References).Where(r => r.Module.Length == 0 && r.Name == of && r.Member == name).Select(r => r.At).Prepend(at).Distinct().Select(a => new Edit(a, fresh));
+        return (product.LateNames!()).Where(r => r.Module.Length == 0 && r.Name == of && r.Member == name).Select(r => r.At).Prepend(at).Distinct().Select(a => new Edit(a, fresh));
     }
 
     /// <summary>Reports a layout migration error (<c>spec/layout.md §7</c>) at the offending declaration without modifying the running plan.</summary>
@@ -112,7 +112,7 @@ static class Unfit {
             var stateSyntax = moduleSyntax.Child(SyntaxKind.State);
             var stateType = StateType(product);
             if (r.Key == Scripts.Stops && stateSyntax is { } st && st.All(SyntaxKind.Field).Where(f => f.Name() == path[1]).Select(f => (Syntax?)f).FirstOrDefault() is { } holder && stateType is not null) {
-                diagnostics.Add(r.Code, source, holder.Token(TokenKind.Name)!.Value.Span, r.Text, Checker.SuggestMigration(moduleSyntax, product.State, stateType, old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout)));
+                diagnostics.Add(r.Code, source, holder.Token(TokenKind.Name)!.Value.Span, r.Text, Carried.Suggest(moduleSyntax, product.State, stateType, old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout)));
                 return;
             }
             var running = old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout);
@@ -138,8 +138,8 @@ static class Unfit {
                 var narrower = (before, now) is (ScalarType a, ScalarType b) && a.Kind == b.Kind || (before, now) is (VecType c, VecType d) && (c.Element, c.Count) == (d.Element, d.Count);
                 diagnostics.Add(r.Code, source, fieldNode.Nodes[0].Span, !narrower ? r.Text : new Message($"Range of `{path[1]}` changed from `{before}` to `{now}`") {
                     Note = "Earlier saves can hold a value outside the new range.",
-                    Help = $"Write `migrate {{ {Checker.Carries(field, running).Single()} }}` to clamp out-of-range values to the nearest bound.",
-                }, Checker.SuggestMigration(moduleSyntax, product.State, stateType, running));
+                    Help = $"Write `migrate {{ {Carried.Carries(field, running).Single()} }}` to clamp out-of-range values to the nearest bound.",
+                }, Carried.Suggest(moduleSyntax, product.State, stateType, running));
                 return;
             }
             if (at.Item is { } first && r.Key is { } lost && at.Holder.Nodes.Where(x => x.Kind == first.Kind && x != first && x.Name() == lost).Select(x => (Syntax?)x).FirstOrDefault() is { } taken) {

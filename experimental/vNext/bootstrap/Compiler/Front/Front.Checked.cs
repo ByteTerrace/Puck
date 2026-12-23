@@ -198,7 +198,7 @@ public static unsafe partial class Front {
     }
 
     /// <summary>Reads the lines of <c>References.write</c>.</summary>
-    static IEnumerable<Reference> Named(Tree tree, string lines) => Checker.Owned(tree.Root.All(SyntaxKind.Module).First(), lines.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(f => {
+    static IEnumerable<Reference> Named(Tree tree, string lines) => References.Owned(tree.Root.All(SyntaxKind.Module).First(), lines.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(f => {
         int At(string at) => tree.At(int.Parse(at));
         return new Reference("", f[3], f[3] == "local" ? $"{At(f[4])}" : f[4], f[5].Length > 0 ? f[5] : null, (Uses)(byte.Parse(f[2]) - 1), new(At(f[0]), At(f[1])));
     }));

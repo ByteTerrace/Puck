@@ -16,68 +16,17 @@ namespace Puck.Compiler;
 public sealed class Pieces {
     /// <summary>Maximum cached entries per kind before clearing that cache.</summary>
     public const int Most = 1 << 15;
-    /// <summary>Builds of a module after which a checked body that none of them took is dropped: enough to undo and redo a few edits.</summary>
-    public const int Rounds = 8;
-    readonly Dictionary<string, OfModule> bodies = new(StringComparer.Ordinal);
-    int round;
     readonly Dictionary<Digest, (Tiered<FunctionCode> Code, int[] Marks)> emitted = [];
     readonly Dictionary<Digest, ulong> prices = [];
     readonly Dictionary<Digest, Function[]> split = [];
     readonly Lock gate = new();
-    /// <summary>Counts of bodies checked and emitted fresh vs. reused from cache since session creation.</summary>
-    public int Checks, Emitted, KeptChecked, KeptEmitted;
-
-    /// <summary>The bodies kept of one module, each with the last round in which it was taken or checked.</summary>
-    sealed class OfModule {
-        public readonly Dictionary<Digest, (KeptBody Body, int Round)> Kept = [];
-        /// <summary>The last builds that checked the module.</summary>
-        public readonly Queue<int> Rounds = [];
-        public int Last;
-    }
-
-    /// <summary>Takes the checked body kept under <paramref name="key"/> for a module, if any.</summary>
-    internal KeptBody? Checked(string module, Digest key) {
-        lock (gate) {
-            if (!bodies.TryGetValue(module, out var of) || !of.Kept.TryGetValue(key, out var hit)) return null;
-            (of.Kept[key], of.Last) = ((hit.Body, round), round);
-            KeptChecked++;
-            return hit.Body;
-        }
-    }
-
-    internal void Check(string module, Digest key, KeptBody body) {
-        lock (gate) {
-            if (!bodies.TryGetValue(module, out var of)) bodies.Add(module, of = new());
-            (of.Kept[key], of.Last) = ((body, round), round);
-            Checks++;
-        }
-    }
+    /// <summary>How many functions were emitted, and how many were taken as they were kept.</summary>
+    public int Emitted, KeptEmitted;
 
     /// <summary>Adds the pieces of <paramref name="other"/>, which nothing uses any more, as if this build had made them.</summary>
     internal void Adopt(Pieces other) {
         lock (gate) {
-            foreach (var (module, of) in other.bodies) {
-                if (!bodies.TryGetValue(module, out var here)) bodies.Add(module, here = new());
-                foreach (var (key, (body, _)) in of.Kept) here.Kept.TryAdd(key, (body, round));
-            }
             foreach (var (key, one) in other.emitted) emitted.TryAdd(key, one);
-        }
-    }
-
-    /// <summary>Begins a build. A module's bodies that its last <see cref="Rounds"/> builds did not take are dropped once it is checked again, as each holds a source.</summary>
-    internal void Begin() {
-        lock (gate) round++;
-    }
-
-    /// <summary>Ends the checks of a module in this build.</summary>
-    internal void End(string module) {
-        lock (gate) {
-            if (!bodies.TryGetValue(module, out var of) || of.Last != round || of.Rounds.Contains(round)) return;
-            of.Rounds.Enqueue(round);
-            if (of.Rounds.Count <= Rounds) return;
-            of.Rounds.Dequeue();
-            var oldest = of.Rounds.Peek();
-            foreach (var (key, _) in of.Kept.Where(b => b.Value.Round < oldest).ToList()) of.Kept.Remove(key);
         }
     }
 

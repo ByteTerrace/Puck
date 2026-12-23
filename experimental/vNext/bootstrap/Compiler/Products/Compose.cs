@@ -36,7 +36,7 @@ sealed record Instance(string Key, string Module, Syntax Syntax, Seq<Seq<UInt128
     public Instance Counted(IReadOnlyDictionary<string, ModuleInterface> modules, uint rate, Diagnostics d) {
         if (!modules.TryGetValue(Module, out var face) || face.Numbers.Count == 0) return this;
         var given = (Syntax.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []).Where(a => a.Token(TokenKind.Assign) is not null).DistinctBy(a => a.Name()).ToList();
-        return this with { Numbers = face.Numbers.Select(n => n.Name == ScriptSymbol.Rate ? new UInt128[] { rate }
+        return this with { Numbers = face.Numbers.Select(n => n.Name == Suffixes.Rate ? new UInt128[] { rate }
             : given.FindIndex(a => a.Name() == n.Name) is >= 0 and var at ? NumberOf(given[at].Nodes[^1], n.Type, n.Name, modules, d) : null).ToArray() };
     }
 
@@ -148,7 +148,7 @@ sealed class TickTimes(Plan plan, IReadOnlyDictionary<string, ModuleProduct> mod
     /// <summary>Returns the longest time of a whole tick, which decides a question of every world that can ask.</summary>
     public ulong Longest(X64.Core core, int cores) {
         var ticks = made.Values.Where(m => m.Tick != Block.None).Aggregate(0UL, (sum, m) => X64.Pipeline.Saturated(sum, Of(m, "tick", core, cores)));
-        return plan.Answers.Aggregate(ticks, (sum, a) => made[plan.Blocks[(int)a.Block].Key] is var m && Of(m, m.Interface.Askable.ElementAt((int)a.Ordinal - m.Interface.Exports.Count).Name + FunctionSymbol.Asked, core, cores) is var one
+        return plan.Answers.Aggregate(ticks, (sum, a) => made[plan.Blocks[(int)a.Block].Key] is var m && Of(m, m.Interface.Askable.ElementAt((int)a.Ordinal - m.Interface.Exports.Count).Name + Suffixes.Asked, core, cores) is var one
             ? X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)one * (a.Later ? 1 + a.Askers : a.Askers), ulong.MaxValue)) : sum);
     }
 }
