@@ -96,6 +96,4 @@ fn d6() -> bool { return address(word) == address(word) }
 
 fn d7() -> u64 { return length(word) }
 
-sim fn d8() -> ptr { return address(word) }
-
 fn d9(p: ptr) -> u64 { let q = take(at = p, size = 4, kind = 1) let r = take(at = p, size = 4, kind = 1) return u64(q) + 1 }

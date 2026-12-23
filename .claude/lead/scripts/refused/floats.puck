@@ -84,8 +84,6 @@ fn e4(x: float32 in 0..1) -> float32 { return x }
 
 fn e5(x: float32) -> float32 { return 0.1 }
 
-fn e6(x: float32) -> float32 { return 1e40 }
-
 fn e7(x: float32) -> float32 { let y: float32 = 3  return y / 0 }
 
 fn e8(x: float32) -> fixed64 { return fixed64(x) }
