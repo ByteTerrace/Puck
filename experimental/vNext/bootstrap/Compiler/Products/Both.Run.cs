@@ -29,7 +29,7 @@ static partial class Both {
         // Of a file with several modules it looks at the first.
         if (tree.Root.All(SyntaxKind.Module).First().Id != symbol.Syntax.Id) return made;
         var all = others.Where(o => o.Name != symbol.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, reason, _, stops) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
+        var (text, _, reason, _, stops, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null));
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
@@ -173,6 +173,8 @@ static partial class Both {
     /// <summary>What running a function both ways shows.</summary>
     static (Judged, string) Judge(Planting.Made one, Planting.Made two, string f, FunctionSymbol? symbol, ICollection<string> called) {
         var isOpen = one.Pir.Functions.Any(g => Whole(g.Name) == f && g.IsOpen);
+        // No processor runs a shader.
+        if (one.Pir.Functions.Any(g => Whole(g.Name) == f && (g.Stage != Stage.None || g.Effect == Effect.Gpu))) return (Judged.Unreached, "a shader");
         if (Code(one, f) is var (code, versions) && Code(two, f)?.Code == code) return (Judged.Code, isOpen ? $"{versions} versions" : "");
         if (symbol?.Test is not null) return Alike(one, two, symbol);
         if (symbol is not null && Planting.Pair.Runs(symbol)) {

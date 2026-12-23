@@ -1,0 +1,12 @@
+module Paint
+struct Dot { x: fixed64 }
+const dots: [Dot] = [Dot(x = 1), Dot(x = 2), Dot(x = 3)]
+pass marks: graphics(screen) {
+  vertex(i: vertex_index) -> position {
+    // says E007 suggestion
+    var dot = shown(dots[i])
+    (corner(i), dot.x, 1)
+  }
+  fragment -> color0 { (1, 1, 1, 1) }
+  draw 3
+}

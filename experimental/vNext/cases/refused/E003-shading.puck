@@ -1,0 +1,4 @@
+module Paint
+fn bright(x: float32) -> float32 { return exp(x) }
+// says E003 placeholder
+fn first(values: [float32]) -> float32 { return bright(x = values[0] else 0) }

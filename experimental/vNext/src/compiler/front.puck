@@ -114,6 +114,8 @@ export struct Checked {
   stops: [u8]
   /// The functions of other modules whose code it takes ([Checker.Checked.asks]).
   asks: [u8]
+  /// The descriptor of its state ([Checker.Checked.layout]).
+  layout: [u8]
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
@@ -171,6 +173,7 @@ export fn check(
   to.at = made.at
   to.stops = lines.written() else ""
   to.asks = made.asks
+  to.layout = made.layout
   return place
 }
 

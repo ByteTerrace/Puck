@@ -35,7 +35,7 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   }
   if kind == .Element {
     let is = c.row(led(&c, before(&c, c.part(node, 0)))).is
-    return if is.form == .view or is.form == .array then is.of else 0
+    return if is.form == .view or is.form == .array or is.form == .population then is.of else 0
   }
   if kind != .Invoke { return 0 }
   if c.built_in(node).does == .claim { return claimed(&c, node) }
@@ -139,6 +139,12 @@ export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meanin
   let own = leader(&c, c.part(callee, 0))
   let type = if is_owner(&c, own) then own else led(&c, own)
   return if leads(&c, type) then of(&c, type, Records.selected(&c, callee)) else Checking.Meaning()
+}
+
+/// Whether [node] is a call of the `tick` of the module, which a test makes.
+export positional fn is_tick(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name or c.word(node, 0) != "tick" { return false }
+  return c.called(c.name("tick")).hides == .function
 }
 
 /// The name of the function by which an input with the record [type] asks another world, such as `Tide_cast'ask`.

@@ -5,10 +5,12 @@ module Faces
 import Bounds
 import Checking
 import Claims
+import Fixed
 import Integers
 import Interfaces
 import Kinds
 import Limbs
+import Lineages
 import Lists
 import Literals
 import Loans
@@ -37,7 +39,8 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   if c.is_raw { f.it.marks = Interfaces.raw }
   f.it.inputs = inputs(&c, &f)
   let count = count(for one in c.functions.used() where one.is_exported and one.several == nowhere)
-  let ticks: u32 = if c.child(c.child(0, .Module), .Tick) == nowhere then 0 else 1
+  let has_none = c.child(c.child(0, .Module), .Tick) == nowhere and c.scripts.count == 0
+  let ticks: u32 = if has_none then 0 else 1
   let functions: &[Interfaces.Function] = c.kept.zeros(sat(count + ticks))
   if ticks > 0 { if let first = &functions[0] { ticking(&c, &f, &first) } }
   var at = ticks
@@ -57,6 +60,32 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   pen.write(&c.kept.arena.source)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
   to = pen.text
+}
+
+/// The types that the state of the module that [c] checked is made of, and what follows from each. Its own is the last.
+export positional fn state(c: &Checking.Checking) -> [Interfaces.Type] {
+  let f = stack(Face)
+  f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  let made = stack(Interfaces.Type)
+  made.form = .record
+  made.name = "State"
+  made.home = f.it.module
+  // What each field begins with stands in the image ([Defaults.image]).
+  let fields = members(&c, &f, c.row(c.state).is.parts)
+  let bare: &[Interfaces.Member] = c.kept.zeros(length(fields))
+  for k in 0..min(length(bare), length(fields)) {
+    bare[k] = Interfaces.Member(name = fields[k].name, type = fields[k].type, was = fields[k].was)
+  }
+  made.members = bare
+  c.kept.push(&f.types, made)
+  f.it.types = f.types.items[0..f.types.count] else []
+  // What follows from a type is found on its way into the bytes.
+  let pen = stack(Pens.Pen)
+  pen.write(&c.kept.arena.source)
+  if c.goes_on() and not Interfaces.pass(&pen, &f.it) {
+    if pen.short { c.no_room() } else { c.stop(.states_of_other_types, 0) }
+  }
+  return f.it.types
 }
 
 // ---- What a world gives
@@ -350,9 +379,16 @@ positional fn ratio(c: &Checking.Checking, one: Checking.Constant) -> Ratio {
   var places: u32 = 0
   var is_behind = false
   let digits = c.text(one.found.digits)
-  if length(digits) > 38 { c.stop(.more_than_128_bits, one.node) }
+  let is_quotient = Fixed.is_quotient(digits)
+  if length(digits) > 38 and not is_quotient { c.stop(.more_than_128_bits, one.node) }
+  var is_under = false
   for byte in digits {
-    if byte == '.' {
+    if byte == '/' {
+      is_under = true
+      under = 0
+    } else if is_under {
+      under = sat(sat(under * 10) + wrap(u128(byte) - '0'))
+    } else if byte == '.' {
       is_behind = true
     } else if byte != '_' {
       over = sat(sat(over * 10) + wrap(u128(byte) - '0'))
@@ -449,10 +485,17 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.form = .given
     made.of = type(&c, &f, c.entered(bare))
     made.given = given(&c, &f, row.is.given)
+  } else if row.is.form == .population or (row.is.form == .record and row.is.marks & .names != .none) {
+    made.form = if row.is.form == .population then .population else .member
+    made.home = if c.text(row.is.home) == "" then f.it.module else c.text(row.is.home)
+    made.name = c.text(row.is.name)
+    made.count = row.is.count
+    if row.is.form == .population { made.of = type(&c, &f, row.is.of) }
   } else if row.is.form == .record {
     made.home = if c.text(row.is.home) == "" then f.it.module else c.text(row.is.home)
     made.name = c.text(row.is.name)
     made.members = members(&c, &f, row.is.parts)
+    made.gone = Lineages.names(&c, row.is.retired)
     made.form = if row.is.marks & .asks != .none then .asking
         else if any(for one in made.members where one.begins != 0) then .begun
         else .record
@@ -531,6 +574,8 @@ positional fn variants(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces
     all[k] = Interfaces.Variant(
       name = c.text(one.name),
       number = wrap(u64(c.limit_of(one.number))),
+      was = Lineages.names(&c, one.was),
+      bare = Lineages.names(&c, one.bare),
       type = if one.type == 0 then 0 else wrap(type(&c, &f, one.type) + 1),
       begins = one.begins != 0,
       lanes = lanes(&c, one.start),
@@ -545,12 +590,7 @@ positional fn begins(c: &Checking.Checking, part: Types.Part) -> u32 {
   if part.start == 0 { return 0 }
   let is = c.row(part.type).is
   if is.form != .array { return 1 }
-  let all = Records.leaves(&c, is.of)
-  var room: u64 = 0
-  for nth in 0..all.count {
-    let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
-    wrap(room += 16 * u64(one.lanes) * Limbs.count(one.kind))
-  }
+  let room = Records.run_bytes(&c, Records.cells(&c, part.type).of)
   return if length(c.text(part.start)) > room then 2 else 1
 }
 
@@ -562,6 +602,7 @@ positional fn members(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.
     all[k] = Interfaces.Member(
       name = c.text(parts[k].name),
       type = type(&c, &f, parts[k].type),
+      was = Lineages.names(&c, parts[k].was),
       begins = begins(&c, parts[k]),
       lanes = lanes(&c, parts[k].start),
     )

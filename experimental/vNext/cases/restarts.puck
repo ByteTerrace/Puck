@@ -1,0 +1,47 @@
+/// A state that starts over, and what its fields begin with.
+module Restarts
+
+struct Side { cheers: [u8; 5] = 7 beats: u32 = 3 }
+struct Pair { a: u8 = 1 b: i64 = -2 }
+enum Kind: u8 { dull = 0 loud = 1 }
+const start: [u16; 3] = [4, 5, 6]
+
+state {
+  round: u32 = 1
+  over: bool = false
+  sides: [Side; 2]
+  pair: Pair
+  kinds: [Kind; 3] = .loud
+  row: [u16; 3] = start
+  best: u32 in 1..=9 = 4
+  words: [[u8; 2]; 2] = ["ab", "cd"]
+  wide: i256 = -5
+  far: fixed64x2 = (1.5, -2)
+  maybe: u32?
+}
+
+fn again(own: &State) { own = State() }
+
+// The values are worked out before anything starts over, and fill what they stand for.
+fn on(own: &State) { own = State(round = min(own.round, 1000) + 1, pair = Pair(a = 3), row = own.row[1]) }
+
+tick {
+  if round == 7 { state = State() }
+  if round == 9 { state = State(over = over, best = 9) }
+  round = 1000
+}
+
+example {
+  let own = stack(State)
+  own.kinds[2] == .loud and own.row[1] == 5 and own.words[1][0] == 'c'
+  own.sides[1].cheers[4] == 7 and own.wide == -5 and own.far.x == 1.5
+  own.round = 4
+  own.best = 9
+  own.maybe = 3
+  on(own = &own)
+  own.round == 5 and own.pair == Pair(a = 3) and own.pair.b == -2
+  own.row[0] == 5 and own.row[2] == 5
+  own.best == 4 and own.maybe == none
+  again(own = &own)
+  own.round == 1 and own.row[2] == 6
+}

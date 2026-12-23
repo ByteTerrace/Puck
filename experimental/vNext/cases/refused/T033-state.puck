@@ -1,0 +1,7 @@
+// edits mend it
+module Marks
+state { round: u32 = 0 marks: [u8; 3] = 1 }
+fn again(own: &State) {
+  // says T033 fix
+  own = State(marks = 2, round = 5)
+}

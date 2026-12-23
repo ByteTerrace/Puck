@@ -11,7 +11,7 @@
 module BigIntegers
 
 /// The bits of a word.
-export const word_bits: u64 = bits(u64)
+export const word_bits: u64 = 64
 
 /// The most words that a view may have, which are 16,384 bits. The longest number that the checker of formulas made
 /// over the compiler, the library, all worlds and all cases had 11 words, and a literal has room for 10.

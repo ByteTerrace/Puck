@@ -23,3 +23,9 @@ export positional fn joined(kind: Kinds.Kind, bits: u256) -> i256? {
 
 /// The word at [nth] of [number].
 export positional fn word_of(number: i256, nth: u32) -> u64 { return wrap(u64(number >> (64 * min(nth, 3)))) }
+
+/// How many bits [number] has without its sign: those of the number that counts from zero, or from -1 downward.
+export positional fn length_of(number: i256) -> u32 in 0..=256 {
+  let bits: u256 = wrap(u256(if number < 0 then ~number else number))
+  return 256 - u32(lzcnt(bits))
+}

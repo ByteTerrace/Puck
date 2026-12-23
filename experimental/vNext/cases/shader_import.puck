@@ -1,0 +1,12 @@
+module paint
+import Colours
+pass wash: graphics(screen) {
+  vertex(i: vertex_index) -> (position, colour: float32x3) {
+    ((corner(i), 0, 1), Colours.inks[i])
+  }
+  fragment(colour: float32x3) -> color0 { (colour * Colours.tint, 1) }
+  draw 3
+}
+module Colours
+export const inks: [float32x3] = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
+export const tint: float32x3 = (1, 0.5, 1)

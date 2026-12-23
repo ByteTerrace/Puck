@@ -105,7 +105,7 @@ export struct Type {
   low: u32 = 0
   high: u32 = 0
   parts: u32 = 0
-  /// The names of the members, or the variants, that a declaration keeps from being used again.
+  /// The names of the members, as runs, or the variants that a declaration keeps from being used again.
   retired: u32 = 0
   given: u32 = 0
   facts: u32 = 0

@@ -1,0 +1,5 @@
+module Ink
+// says T018 placeholder
+pass ink: compute(4194241) {
+  kernel(i: element_index) -> u32 { u32(i) }
+}
