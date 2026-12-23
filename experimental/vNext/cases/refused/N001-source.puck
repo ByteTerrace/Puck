@@ -1,0 +1,6 @@
+// A draw names a random source of its module.
+module Seas
+random sea
+state { x: u32 = 0 }
+// says N001 placeholder "This module has no random source `sky`"
+tick { x = next_random(sky) }

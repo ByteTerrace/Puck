@@ -346,16 +346,8 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
   labels(&c)
   c.speak()
   let own = c.child(0, .Module)
-  // [Worlds] checks a world or a node beside the module, whose code is the same with and without them.
-  var beside = c.first(0)
-  while beside != nowhere bound nowhere {
-    let kind = c.kind(beside)
-    if beside != own and kind != .World and kind != .Node and kind != .Interface {
-      c.stop(.worlds, beside)
-      let _ = c.is_done(c.name(c.word(beside, 1)), false)
-    }
-    beside = c.after(0, beside)
-  }
+  // [Worlds] checks a world or a node beside the module, whose code is the same with and without them. The parser tells
+  // of all else that stands there.
   if own == nowhere {
     interface(&c, c.child(0, .Interface))
     return ""
@@ -460,6 +452,11 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
   return ""
 }
 
+// Whether the parser could not read all of [node], and has told so.
+positional fn is_lost(c: &Checking.Checking, node: u32) -> bool {
+  return any(for k in node..max(node, c.tree.node(node).next) { c.kind(k) == .Error or c.kind(k) == .Missing })
+}
+
 // Works out what the functions take and give that the interface [node] declares, and what they may do. One that is said
 // to be pure works with floating-point numbers only if it is handed one or gives one.
 positional fn interface(c: &Checking.Checking, node: u32) {
@@ -470,7 +467,7 @@ positional fn interface(c: &Checking.Checking, node: u32) {
   while one != nowhere bound nowhere {
     let is_positional = c.word(one, 0) == "positional"
     let text = c.word(one, if is_positional then 2 else 1)
-    if is_new(&c, one, text) {
+    if not is_lost(&c, one) and is_new(&c, one, text) {
       let own = Checking.Function(
         name = c.name(text),
         node = one,
@@ -989,7 +986,13 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
 // Works out what the function [at] takes and gives, once.
 positional fn head(c: &Checking.Checking, at: u32) {
   if (c.functions.get(at) else Checking.Function(outside = "")).is_said { return }
+  let said = c.told.book.mistakes.count
   signature(&c, at)
+  if c.why == .fault and c.told.book.mistakes.count == said {
+    let first = c.retell()
+    signature(&c, at)
+    c.told_at(first)
+  }
   let one = &c.functions.items[at] else { return }
   if c.kind(one.node) == .ForeignFunction { Raws.entered(&c, at) }
   one.is_said = true
@@ -1434,6 +1437,8 @@ positional fn examine(c: &Checking.Checking) {
   while next < c.tests.count bound nowhere {
     let test = c.tests.get(next) else { break }
     wrap(next += 1)
+    // The program is checked without a test that could not be read.
+    if is_lost(&c, test.node) { continue }
     let meanings = c.meanings.count
     let count = c.module.functions.count
     let calls = c.calls.count
@@ -1441,6 +1446,8 @@ positional fn examine(c: &Checking.Checking) {
     let sets = c.sets.count
     Examples.begin(&c, test)
     if test.sort != .copy {
+      // As with any function, what is wrong with a type here is told at once.
+      c.function = nowhere
       signature(&c, test.function)
       Examples.complete(&c, test)
     }

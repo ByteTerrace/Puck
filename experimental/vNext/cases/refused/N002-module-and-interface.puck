@@ -1,0 +1,4 @@
+interface Refused { fn at(a: u32) }
+// says N002 "Duplicate module or interface name `Refused`"
+module Refused
+export fn at(a: u32) { }

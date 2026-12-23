@@ -1,0 +1,8 @@
+// Each population has IDs of its own, so one is not copied to another of the same shape.
+module Two
+state {
+  a: [u32; ..=1]
+  b: [u32; ..=1]
+}
+// says T001 placeholder "its IDs are others"
+tick { a = b }

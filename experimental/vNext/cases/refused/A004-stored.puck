@@ -1,0 +1,11 @@
+// edits mend it
+module Shelves
+struct Label { text: [u8] = "" size: u32 = 0 }
+struct Shelf {
+  names: [[u8]; 2] = ["a", "b"]  // says A004 suggestion "An array of views"
+  labels: [Label; 2] = [Label(size = 3), Label()]  // says A004 suggestion
+  sizes: [u32?; 2] = none
+}
+fn first(of: &Shelf) -> u32 { return of.labels[0].size }
+struct Row { items: [T; 4] = [] count: u32 = 0 } where T in any  // says A004 suggestion
+fn size(of: &Row(u32)) -> u32 { return of.count }

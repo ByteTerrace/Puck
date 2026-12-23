@@ -140,7 +140,7 @@ export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Fo
   if not c.plays or c.in_constant() { TellEffects.draw(&c, node) }
   let nth = Counts.source_of(&c, first)
   let own = &c.sources.items[nth] else {
-    c.stop(.source_of_the_module, first)
+    TellNames.no_source(&c, first)
     return Checking.Found()
   }
   let how: Checking.Drawn = if says_index then .at else .next

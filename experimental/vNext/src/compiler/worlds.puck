@@ -209,9 +209,14 @@ export positional fn given_by(w: &Work, id: u32) -> [u32] {
   return if fits then all else []
 }
 
+// Whether the instance [id] has a name of its own. An `=` instead of the `:` was told by then.
+positional fn is_named(tree: &Grammar.Tree, id: u32) -> bool {
+  return has(&tree, id, .Colon) or has(&tree, id, .Assign)
+}
+
 /// The number of the module that the instance [id] is of, or [Blueprints.none].
 export positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
-  let named = name(&tree, id, if has(&tree, id, .Colon) then 1 else 0)
+  let named = name(&tree, id, if is_named(&tree, id) then 1 else 0)
   return Views.find_index(items = w.known, predicate = (m) { m.name == named }) else Blueprints.none
 }
 
@@ -965,8 +970,8 @@ export const rate_number = "'rate"
 positional fn instance(w: &Work, id: u32) {
   let known = w.known
   let key = name(&w.tree, id, 0)
-  let is_named = has(&w.tree, id, .Colon)
-  let nth: u32 = if is_named then 1 else 0
+  let has_own = is_named(&w.tree, id)
+  let nth: u32 = if has_own then 1 else 0
   let named = name(&w.tree, id, nth)
   if key == "" or named == "" { return }
   let module = w.module_of(&w.tree, id)
@@ -980,7 +985,7 @@ positional fn instance(w: &Work, id: u32) {
     return
   }
   let at = own_span(&w.tree, id, .Name, 0)
-  if not is_named and w.holder(key) != "" {
+  if not has_own and w.holder(key) != "" {
     let say = "Name `{}` already declares {a} in this {b}\nhelp: Give this instance an explicit name, such as `name: Module()`."
     w.tell(.N002, at, say, [w.holder(key), w.what(), w.free(key)])
     w.more((at.start, at.start), "\nplaceholder: {c}: ")
@@ -1098,7 +1103,7 @@ positional fn is_right(w: &Work, id: u32, asked: Wanted, named: [u8], value: u32
     for s in w.world.seats.used() { w.book.supply.push(&names, s.name) }
     for p in w.world.ports.used() { w.book.supply.push(&names, p.name) }
     var near = nearest(said, names.used())
-    if near == "" { near = names.used()[0] else "" }
+    if near == "" and names.count == 1 { near = names.used()[0] else "" }
     let is_name = w.tree.kind(value) == .Name
     w.tell(.W003, at, "Unknown seat or port `{}` in this world", [if is_name then said else "pad"])
     let help = "\nhelp: Declare a `seat` or `port` with this name before binding it.\nplaceholder: seat {a}\n  "

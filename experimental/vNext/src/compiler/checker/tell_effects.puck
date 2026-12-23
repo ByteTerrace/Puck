@@ -114,6 +114,9 @@ export positional fn stage(c: &Checking.Checking, node: u32) -> Checking.Found {
       c.word(node, 0),
       b.source[part.start..part.end] else "",
     )
+  } else if (c.functions.get(c.function) else Checking.Function(outside = "")).stage != .none {
+    let say = "`{a}` has a value for each element\nhelp: Choose one, as in `{a}[i]`.\nplaceholder: {a}[0]"
+    b.tell(.E003, at.start, at.end, say, c.word(node, 0), "")
   } else {
     b.tell(
       .E006,
@@ -276,6 +279,15 @@ export positional fn immutable(c: &Checking.Checking, node: u32, value: u32) {
   )
   let word = c.tree.tokens.token(c.tree.node(node).first)
   b.more(word.start, word.end, "\nsuggestion: let")
+}
+
+/// Tells that the snapshot [node] of an enum with payloads is no value.
+export positional fn payloads(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let say = "A shader opens the snapshot of an enum with payloads by a `match`\nhelp: Write `match {} { ... }` in its place."
+  c.told.book.tell(.E007, at.start, at.end, say, "", "")
+  return Checking.Found()
 }
 
 export positional fn discard_here(c: &Checking.Checking, node: u32) {

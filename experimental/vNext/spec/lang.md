@@ -40,6 +40,19 @@ In `where T in any`, a vector result fills one `T`. Passed blocks can read
 `shown` and earlier results. A void call can end a loop or branch.
 The stage must still produce its output.
 
+A graphics pass draws triangles on the screen.
+
+```puck
+pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    ((corner(i), 0, 1), (float32(n), 0.5, 0))
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = 2
+}
+```
+
+The options behind `screen` are `depth`, `blend = over` or `blend = add`, and `clear`, a constant color.
 Only the first graphics pass in a module may set `clear`. Draw opaque passes
 first, then blended passes back to front. See [blending](frame.md#4-the-frame-program)
 for premultiplied `over` and additive `add`.
@@ -63,8 +76,9 @@ reads agree during a shader run, so struct facts hold. With `shaderInt64`,
 `float32(latest(radius) * latest(zoom))` rounds and saturates before conversion.
 Sampled structs support comparison and calls when every member keeps its type.
 For mixed `u32x3` and `fixed64`, pass `latest(lights[i])` and interpolate
-individual members with `shown`. Enum and optional payloads use one tick
-(`latest` by default) and convert alike in `match` and `if let`.
+individual members with `shown`. Enums with payloads and optional values are read
+from one tick, the latest unless `shown_before` asks for the earlier one. Open them with
+`match`, `if let` or `else`. Their payloads convert as other members do.
 
 ## 2. Migration
 
@@ -340,7 +354,7 @@ fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth l
 ```
 
 - `depth N` (1..=65,536) caps simultaneous open calls (including the root); `bound N` caps total calls per top-level call.
-- A formula depth (sum of parameters, constants, and view lengths, always ≥ 1) proves strict decrease on each recursive call (`E004`) with no runtime counter. `bound` may be omitted when depth implies ≤ 2³² − 1 calls (`E017`). `bound` alone sets `depth` to the same value.
+- A formula depth (sum of parameters and constants, always ≥ 1) proves strict decrease on each recursive call (`E004`) with no runtime counter. `bound` may be omitted when depth implies ≤ 2³² − 1 calls (`E017`). `bound` alone sets `depth` to the same value.
 - A call beyond its limit takes `else` or faults with the cycle name.
 - Every cycle must pass a `depth` declaration; numeric members share one counter and declare matching numbers. Recursive calls may pass refs, views, `&State`, open types, and existing block parameters, but cannot create new blocks. Scripts and shaders (`E003`, SPIR-V forbids recursion) cannot recurse.
 
@@ -635,11 +649,11 @@ Node entries must list all transitive raw modules and platform implementations i
 ### Memory and processors
 
 - `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each; entire x86-64 frame must fit signed 32-bit bytes).
-- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); `cell context` accesses [data cells](abi.md#7-the-data-import-cell).
+- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
-- CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, permutes, broadcast, integer casts, `clamp`, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
-Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `layout(Gamepads.Gamepad)` yields the 32-byte seat layout hash.
+- CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
+Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const pad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
 
@@ -656,8 +670,8 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
   [room](#room-from-a-source) supplies zero bytes.
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
-- Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), single-value fills (`stock: [u8; 3] = 5`), or constant table names.
-- Assignment copies arrays, populations (with IDs), fixed-length views, and structs containing arrays (embedded views forbid copying). Equality also forbids floats, vectors, addresses, and padding.
+- Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), one number for every element (`stock: [u8; 3] = 5`), or constant table names.
+- Assignment copies arrays, fixed-length views, and structs containing arrays (embedded views forbid copying). Only [`migrate`](#2-migration) copies populations, with their IDs. Equality also forbids floats, vectors, addresses, and padding.
 - `camps[i] = Camp(gold = 9)` resets an array-holding struct in place (stopping its scripts, invalidating its population IDs; RHS evaluates before writes). Single values fill arrays (`grid = 0`).
 - `own = State()` (or `state = State(...)` in `tick`/`begin`/scripts) resets the whole state without re-running `begin`; scripts stop (a self-resetting script stops at its next `wait`) and populations empty.
 - Parameters `w: World` / `w: &World` (and blocks) pass array-holding structs by address without copying. Ticks may pass state structs by ref only if they contain an array or live in one (`&cars[i]`). Raw-module refs require node effect.
@@ -706,7 +720,7 @@ for the additional `saves` pool.
 
 Worlds and nodes share a namespace. A world declares a tick rate dividing 50,400, seats, module instances, and a [budget](budget.md).
 An instance is the name of a module with its inputs in parentheses, `Ferry(helm = pad)`, or `Lamps()` without any.
-Bind inputs by name; give repeated instances distinct names; rename with `from` to preserve state.
+Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = pad)`; rename with `from` to preserve state.
 `begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
 
 **Owner inputs.** `input keys: Keys` binds an earlier instance. With
@@ -814,6 +828,15 @@ See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroi
 ## 9. Interfaces
 
 Import interfaces by name; implement after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
+
+```puck
+interface Tides {
+  fn now() -> u64
+  fn height(at: u64) -> u32 in 0..=100 pure
+}
+```
+
+An implementation has these functions in this order, with the same ranges, and exports nothing else.
 Neither side exports types or constants; signatures exclude structs and enums. Functions default to node effect; `pure` impls may use scratch. Floating-point ops require a float type in the signature.
 
 ## 10. Exports, enums and flag sets
@@ -861,7 +884,7 @@ Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity
 
 ### Room from a source
 
-`room([T; n], &source)` returns a zeroed writable view `&[T]?` from a `Memory.Source` ([std](../src/std/README.md)), such as an arena's `source`:
+`room([T; n], &source)` is a zeroed writable view `&[T]` from a `Memory.Source` ([std](../src/std/README.md)), such as an arena's `source`. As it can fail, it stands before an `else` or in `if let`:
 
 ```puck
 module Doubles
@@ -905,7 +928,7 @@ a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops). Vector
 lanes still need proof except inside `sum`.
 
-`T?` holds a scalar, vector, view, enum or array-free struct. It defaults to
+`T?` holds a scalar, vector, read-only view, enum or array-free struct. A function can also give `&[T]?`, which its caller opens at once. It defaults to
 `none`. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Unwrap before `match` (`T032`).
 
@@ -952,7 +975,7 @@ and exported members, variants and state fields.
 In either kind of comment, `[name]`, `[Module.name]` and `[Module.Struct.member]`
 link to names in scope, including parameters and members. Links need no import.
 Backticks or a following `(` suppress resolution. Unresolved links give `D002`.
-In `///`, names containing `_` need links or backticks unless capitalized (`D003`).
+In `///`, names containing `_` need links or backticks unless they are all capitals (`D003`).
 `puckc rename`, `change` and `move` update links. `puckc ask` lists them.
 
 For built-ins, [ask](../bootstrap/Compiler/Products/Ask.cs) quotes prose
@@ -981,7 +1004,7 @@ unless called explicitly or the owner has inputs. Blocks can call concrete
 modules, including node code. Host calls, libraries, cells, unbounded loops
 and optional CPU instructions are unavailable (`X002`).
 
-A property accepts scalars, vectors, booleans, enums, structs, optionals,
+A property accepts whole and fixed-point numbers, vectors, booleans, enums, structs, optionals,
 read-only views and [populations](#populations). The [generator](../bootstrap/Compiler/Products/Trials.cs)
 uses repeatable boundary and seeded cases. Interpreter steps limit
 exhaustive searches so coverage is independent of machine speed.

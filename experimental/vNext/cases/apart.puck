@@ -1,0 +1,22 @@
+/// What a comparison says of `abs(a - b)` holds for the difference on both sides of 0.
+module Apart
+
+fn near(a: i32 in -1000..=1000, b: i32 in -1000..=1000, table: [u8; 8]) -> u8 {
+  if abs(a - b) < 4 { return table[u32(a - b + 3)] }
+  return 0
+}
+
+example { near(a = 5, b = 3, table = "abcdefgh") == 'f' and near(a = 9, b = 3, table = "abcdefgh") == 0 }
+
+fn gap(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000) -> fixed64 in 0..=3 {
+  return if abs(a - b) < 3 then abs(a - b) else 0
+}
+
+example { gap(a = 1, b = 3) == 2 and gap(a = 1, b = 9) == 0 }
+
+fn lanes(a: i32x2 in -1000..=1000, b: i32x2 in -1000..=1000) -> i32x2 in -3..=3 {
+  if all(abs(a - b) < 4) { return a - b }
+  return i32x2(0)
+}
+
+example { lanes(a = (1, 5), b = (3, 4)) == (-2, 1) }

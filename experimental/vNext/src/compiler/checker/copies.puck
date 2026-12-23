@@ -61,9 +61,9 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   let _ = c.draft.constant(.u32, 0, c.labels.c)
 }
 
-/// Has every element of the array [to] be what [node] gives.
+/// Has every element of the array [to], also of the arrays in it, be what [node] gives.
 export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) {
-  let is = c.row(to.type).is
+  let is = Records.cells(&c, to.type)
   let bytes = c.row(to.type).bytes
   let into = Operators.held(&c, Places.address(&c, to))
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
@@ -94,14 +94,13 @@ export positional fn fill(c: &Checking.Checking, into: Checking.Found, of: u32, 
   let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
 }
 
-/// Whether [node] constructs the struct at [to] or resets an array of such structs.
+/// Whether [node] constructs the struct at [to] or resets an array of such structs, or of arrays of them.
 export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u32) -> bool {
-  let row = c.row(to.type)
   if to.gives != .place or c.kind(node) != .Invoke { return false }
-  let type = if row.is.form == .array then row.is.of else to.type
+  let type = Records.cells(&c, to.type).of
   let of = c.row(type)
   if of.is.form != .record or of.traits & .in_place == .none { return false }
-  let made = Expressions.initial_type(&c, node)
+  let made = Expressions.initial_as(&c, node, type)
   if made != 0 and made != type { TellTypes.other_record(&c, node, type, made) }
   return made == type
 }
@@ -109,9 +108,8 @@ export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u3
 /// Has the struct at [to], or each of the array there, begin again as its members say. The members that [node] gives
 /// were [found] by now where an `else` stands behind it.
 export positional fn anew(c: &Checking.Checking, to: Checking.Found, found: Checking.Found, node: u32) {
-  let row = c.row(to.type)
-  let is_array = row.is.form == .array
-  let type = if is_array then row.is.of else to.type
+  let cells = Records.cells(&c, to.type)
+  let type = cells.of
   let into = Operators.held(&c, Places.address(&c, to))
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let values = if found.gives == .nothing then Expressions.initial(&c, type, node) else found
@@ -119,12 +117,13 @@ export positional fn anew(c: &Checking.Checking, to: Checking.Found, found: Chec
   if Peopled.is_past(&c, to) { let _ = TellFlow.gone(&c, node) }
   if not c.goes_on() { return }
   Crowds.blank(&c, into, to.type, node)
-  Begins.with_members(&c, into, type, if is_array then row.is.count else 1, values)
+  Begins.with_members(&c, into, type, cells.count, values)
   Places.wrote(&c, to)
   let _ = c.draft.constant(.u32, 0, c.labels.c)
 }
 
-/// Copies what [node] names to where the view [to] shows, which says how many elements it has and can be written.
+/// Copies what [node] names to where the view [to] shows, which says how many elements it has and can be written. One
+/// value goes to each of them.
 export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32) {
   let is = c.row(to.type).is
   let bytes = sat(i64(is.count) * Records.stride(&c, is.of))
@@ -134,6 +133,15 @@ export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32)
   }
   if not c.goes_on() { return }
   let seen = Places.seen(&c, to)
+  let array = c.entered(Types.Type(form = .array, of = is.of, count = is.count))
+  var there = Places.past(&c, seen.at, 0, array)
+  there.writes = true
+  let begins = is_anew(&c, there, node)
+  if begins or Expressions.is_each(&c, array, node) {
+    if begins { anew(&c, there, Checking.Found(), node) } else { each(&c, there, node) }
+    Places.forget(&c)
+    return
+  }
   let into = Operators.held(&c, seen.at).value
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let from = Expressions.array_at(&c, is, node)

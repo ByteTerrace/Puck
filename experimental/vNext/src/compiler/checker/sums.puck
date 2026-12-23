@@ -287,15 +287,16 @@ export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more
       and (l.proves(&d, a, more, two) or proves(&l, &d, a, more, two))
 }
 
-/// Between which numbers [a] lies together with [times] times [b], which is 1 or -1, by what the claims say that are
-/// known. As in C# the end counts, and not only whether it is low enough: it says how wide a number has to be.
+/// Between which numbers [a] lies together with [times] times [b], which is 1 or -1, or alone if [b] is `nowhere`, by
+/// what the claims say that are known. As in C# the end counts, and not only whether it is low enough: it says how wide
+/// a number has to be.
 export positional fn total(l: &Learned.Learned, d: &Draft.Draft, a: u32, b: u32, times: i256) -> Bounds.Range {
   let ends = stack([i256; 2])
   for side in 0..2 {
     let sum = stack(Sum)
     let sign: i256 = if side == 0 then -1 else 1
     gather(&d, &sum, a, sign)
-    gather(&d, &sum, b, sat(sign * times))
+    if b != nowhere { gather(&d, &sum, b, sat(sign * times)) }
     let quest = stack(Quest(left = patience))
     ends[side] = if sum.fails then greatest(i256) else most(&l, &d, &sum, &quest, total_steps)
   }
@@ -342,8 +343,9 @@ positional fn most(
     rest = sum
     for part in known.parts[0..known.count] { add(&rest, part.of, sat(0 - part.times)) }
     add_number(&rest, sat(0 - known.plus))
-    if rest.fails or rest.count > sum.count { continue }
-    end = min(end, most(&l, &d, &rest, &quest, steps - 1))
+    if rest.fails { continue }
+    // Of what has more values than before only the ranges are asked.
+    end = min(end, most(&l, &d, &rest, &quest, if rest.count > sum.count then 0 else steps - 1))
   }
   return end
 }

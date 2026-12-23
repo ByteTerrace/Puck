@@ -24,6 +24,7 @@ import Pir
 import Places
 import Records
 import Sha256
+import TellCalls
 import TellTypes
 import Texts
 import Types
@@ -113,13 +114,13 @@ positional fn run(c: &Checking.Checking, text: [u8], own: u32, env: u32, node: u
 // Notes for each input in [given] the node of the value that the arguments [all] give it, or [nowhere].
 positional fn give(c: &Checking.Checking, all: u32, given: &[u32]) {
   for k in 0..length(given) { given[k] = nowhere }
-  if c.count(all) == 0 { c.stop(.as_many_values_as_it_takes, all) }
+  if c.count(all) == 0 { TellCalls.played(&c, all, c.inputs.used()) }
   var next: u64 = 0
   for k in 0..c.count(all) {
     let one = c.part(all, k)
     let name: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
     if k == 0 {
-      if name != "own" { c.stop(.name_for_each_argument, one) }
+      if name != "own" { TellCalls.played(&c, all, c.inputs.used()) }
       continue
     }
     // They stand in the order in which the module has them.
@@ -129,7 +130,7 @@ positional fn give(c: &Checking.Checking, all: u32, given: &[u32]) {
     }
     let input = c.inputs.get(sat(u32(next))) else Checking.Input()
     if next >= length(given) or input.is_number {
-      c.stop(.name_for_each_argument, one)
+      TellCalls.played(&c, all, c.inputs.used())
       return
     }
     given[next] = c.part(one, 0)

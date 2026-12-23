@@ -519,15 +519,9 @@ positional fn reach(c: &Checking.Checking, q: &Query, kind: Kinds.Kind, each: Bo
   if q.way == .count { return Bounds.between(0, q.turns) }
   if q.way != .sum { return full }
   let turns: i256 = q.turns
-  let low: i256 = turns * each.low else { return missed(&c, q.node, kind) }
-  let high: i256 = turns * each.high else { return missed(&c, q.node, kind) }
-  let all = Bounds.between(min(low, 0), max(high, 0))
-  return if all.within(full) then all else missed(&c, q.node, kind)
-}
-
-positional fn missed(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds.Range {
-  let _ = TellMath.sum(&c, node, kind, Bounds.Range())
-  return Bounds.Range()
+  let all = Bounds.between(min(sat(turns * each.low), 0), max(sat(turns * each.high), 0))
+  if not all.within(full) { let _ = TellMath.sum(&c, q.node, kind, all) }
+  return all
 }
 
 // Puts the counter of the next turn into the arguments, and says whether there is one.

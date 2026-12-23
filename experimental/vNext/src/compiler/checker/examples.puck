@@ -113,7 +113,10 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
 }
 
 positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Checking.Meaning) {
-  if c.kind(own.node) != .Function { TellDeclared.missing_test_owner(&c, node) }
+  if c.kind(own.node) != .Function {
+    TellDeclared.missing_test_owner(&c, node)
+    return
+  }
   if what.means == .later { c.stop(what.why, node) }
   if own.workloads == 0 { own.first_workload = c.tests.count }
   own.workloads = min(own.workloads, nowhere - 1) + 1

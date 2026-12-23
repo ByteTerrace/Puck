@@ -1,0 +1,6 @@
+module Refused
+pass rows: compute(3) { kernel(i: element_index) -> u32 { 3 } }
+pass sums: compute(3) {
+  // says E003 placeholder "`rows` has a value for each element"
+  kernel(i: element_index) -> u32 { rows }
+}

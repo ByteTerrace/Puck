@@ -1,0 +1,20 @@
+// `sum(x)`, `all(..)` and `any(..)` of a single number are what stands in their parentheses, with all that it proves.
+module Single
+
+fn same(x: u32) -> u32 { return sum(x) }
+
+fn is_low(x: u32) -> bool { return all(x < 9) and not any(x == 3) }
+
+fn picked(from: [u8; 9], at: u32) -> u8 { return if all(at < 9) then from[at] else 0 }
+
+fn left(x: u32) -> u32 {
+  if any(x > 5) { return 0 }
+  return 5 - sum(x)
+}
+
+example {
+  same(x = 7) == 7
+  is_low(x = 8) and not is_low(x = 3) and not is_low(x = 9)
+  picked(from = "abcdefghi", at = 2) == 'c' and picked(from = "abcdefghi", at = 9) == 0
+  left(x = 2) == 3 and left(x = 6) == 0
+}

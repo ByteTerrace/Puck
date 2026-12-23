@@ -1,0 +1,5 @@
+module Refused
+state { n: u32 = 0 }
+tick { n = 1 }
+// says X001 placeholder "`workload` needs a preceding function"
+workload(x: u32) { tick }

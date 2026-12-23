@@ -69,7 +69,7 @@ export positional fn number(
     return if c.plans.is_between(c.plans.node(plan), Planning.scale(kind)) then exactly(own, plan) else own
   }
   let bits = Literals.read(text = digits, kind = kind) else {
-    c.stop(.number_of_its_type, node)
+    TellTypes.too_large(&c, node, kind)
     return found
   }
   let steps = i256(Bounds.cyclic(kind, bits))
@@ -100,7 +100,7 @@ export positional fn bare(
     let plan = c.plans.binary(&c.kept, if op == .least then .least else .greatest, x, y)
     return Checking.Found(gives = .fraction, fresh = true, after = b.after, range = Bounds.exactly(1), plan = plan)
   }
-  if op != .add and op != .subtract and op != .multiply and op != .divide { c.stop(.operator_of_its_type, node) }
+  if op != .add and op != .subtract and op != .multiply and op != .divide { TellTypes.whole_only(&c, node) }
   if op == .divide and c.plans.node(y).low == 0 { let _ = TellMath.divisor(&c, node, a, b, false) }
   if not c.goes_on() { return a }
   let what: Formulas.Op = if op == .add then .add else if op == .subtract then .subtract else .multiply
@@ -645,7 +645,7 @@ export positional fn operate(
   if not c.goes_on() { return a }
   let kind = if a.kind == b.kind then a.kind else .fixed64
   if a.kind != b.kind and op != .multiply { c.stop(.operands_of_one_type, node) }
-  if op != .add and op != .subtract and op != .multiply and op != .divide { c.stop(.operator_of_its_type, node) }
+  if op != .add and op != .subtract and op != .multiply and op != .divide { TellTypes.whole_only(&c, node) }
   if op == .divide and not c.range(b).excludes_zero() { return TellMath.divisor(&c, node, a, b, true) }
   let x = plan_of(&c, a, node)
   let y = plan_of(&c, b, node)
@@ -907,7 +907,7 @@ export positional fn compared(
   var a = if left.kind.is_fixed() then left else lifted(&c, left, right.kind, node)
   var b = if right.kind.is_fixed() then right else lifted(&c, right, left.kind, node)
   if not c.goes_on() { return a }
-  if a.kind != b.kind { c.stop(.comparisons_of_other_values, node) }
+  if a.kind != b.kind { TellTypes.no_pair(&c, node, a, b) }
   // Beside a stored number a constant is what storing it gives.
   if is_first and b.gives == .number { b.is_formula = false }
   if is_second and a.gives == .number { a.is_formula = false }

@@ -1,0 +1,12 @@
+// edits mend it
+module Lamp
+input n: u32 = 3
+state { k: u32 = 0 }
+tick { k = n }
+world run {
+  rate 60
+  // says S004 suggestion "`:` stands between the name of an instance and its module"
+  left = Lamp(n = 4)
+  Lamp()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

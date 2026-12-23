@@ -114,7 +114,7 @@ export positional fn operate(
   }
   if left.kind.is_fixed() or right.kind.is_fixed() { return Fixed.operate(&c, op, left, right, want, node) }
   if not left.kind.is_integer() or not right.kind.is_integer() {
-    c.stop(.operators_of_other_values, node)
+    TellTypes.no_number(&c, node, if left.kind.is_integer() then right else left)
     return Checking.Found()
   }
   if Longs.is_one(&c, left) or Longs.is_one(&c, right) {
@@ -286,6 +286,11 @@ positional fn claimed(
   made: Bounds.Range,
 ) -> Bounds.Range {
   if c.learned.known.count == 0 or (op != .add and op != .subtract) { return made }
+  if a.gives == .value and b.gives == .number and Learned.is_whole(&c.draft, a.value) {
+    let own = Sums.total(&c.learned, &c.draft, a.value, nowhere, 0)
+    let all = if own.is_empty() then made else made.meet(Bounds.result(op, own, b.range))
+    return if all.is_empty() then made else all
+  }
   if a.gives != .value or b.gives != .value or not Learned.is_whole(&c.draft, a.value) { return made }
   let all = made.meet(Sums.total(&c.learned, &c.draft, a.value, b.value, if op == .add then 1 else -1))
   return if all.is_empty() then made else all
@@ -368,7 +373,9 @@ positional fn worked(
           and c.learned.has_room(&c.draft, a.value, y.low))
   if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
-    let wide = wider(kind.is_signed(), x.join(y).join(all), grows(want, a.kind, b.kind))
+    let may_grow = grows(want, a.kind, b.kind)
+    var wide = wider(kind.is_signed(), x.join(y).join(all), may_grow)
+    if wide == .none and may_grow and op == .multiply and Bounds.fits(op, made, .u256, x, y) { wide = .u256 }
     if wide == .none and want.is_sum and not flips { return Longs.sum(&c, op, a, b, node) }
     if wide == .none {
       let _ = TellMath.together(&c, node)
@@ -487,13 +494,13 @@ export positional fn compared(
   if a.gives == .nothing or b.gives == .nothing { return TellTypes.no_comparison(&c, node) }
   if a.kind.is_float() or b.kind.is_float() { return Reals.compared(&c, op, a, b, node) }
   if Longs.is_one(&c, a) or Longs.is_one(&c, b) {
-    if not a.kind.is_integer() or not b.kind.is_integer() { c.stop(.comparisons_of_other_values, node) }
+    if not a.kind.is_integer() or not b.kind.is_integer() { TellTypes.no_pair(&c, node, a, b) }
     return Longs.compared(&c, op, a, b)
   }
   if a.kind.is_fixed() or b.kind.is_fixed() { return Fixed.compared(&c, op, a, b, node) }
   if a.kind != b.kind {
     if not a.kind.is_integer() or not b.kind.is_integer() {
-      c.stop(.comparisons_of_other_values, node)
+      TellTypes.no_pair(&c, node, a, b)
       return Checking.Found()
     }
     let both = meeting(&c, a, b, Checking.Want(is_sum = true))
@@ -506,12 +513,12 @@ export positional fn compared(
     b = same.b
   }
   if a.kind == .ptr {
-    if op != .equal and op != .unequal { c.stop(.values_that_have_an_order, node) }
+    if op != .equal and op != .unequal { TellTypes.no_address_order(&c, node) }
     a = converted(&c, a, .u64, .proved, node)
     b = converted(&c, b, .u64, .proved, node)
   }
   if not a.kind.is_integer() and a.kind != .bool {
-    c.stop(.comparisons_of_other_values, node)
+    TellTypes.no_pair(&c, node, a, b)
   }
   if not c.goes_on() { return Checking.Found() }
   if a.gives == .number and b.gives == .number {
@@ -663,7 +670,7 @@ export positional fn beside(
 ) -> Checking.Found {
   // An integer and a fraction give a number with a fixed point, worked out as one.
   if found.gives == .fraction and kind.is_integer() {
-    c.stop(.formulas, node)
+    let _ = TellTypes.fraction(&c, node, kind)
     return found
   }
   if found.gives != .whole or not kind.is_integer() or found.range.within(Bounds.full(kind)) {

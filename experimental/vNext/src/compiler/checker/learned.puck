@@ -945,6 +945,11 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       at = first
     } else if not is_whole(&d, at) {
       return
+    } else if step.op == .absolute {
+      // `abs(a) < 4` says it of `a` on both sides of 0.
+      let far = max(now.high, 0)
+      now = Bounds.between(sat(0 - far), far)
+      at = first
     } else if step.mode == .saturate and (step.op == .add or step.op == .subtract) and kind.bytes() <= 16 {
       // At an end of its type the sum may go on past it.
       let full = Bounds.full(kind)

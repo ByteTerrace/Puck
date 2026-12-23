@@ -335,7 +335,9 @@ export positional fn cannot_assign_name(c: &Checking.Checking, node: u32, target
     let rhs_span = Telling.span(&c.tree, rhs)
     let rhs_text = text_of(&c, rhs)
     let b = &c.told.book
-    if c.kind(rhs) == .Element and target != root {
+    // `let s = Seat(p)` copies what lies at the address too.
+    let is_there = c.kind(rhs) == .Element or is_at(&c, rhs)
+    if is_there and target != root {
       b.tell(
         .N011,
         root_span.start,
@@ -374,7 +376,16 @@ export positional fn cannot_assign_name(c: &Checking.Checking, node: u32, target
   let is = c.row(local.type).is
   let name_of_type = type_name(&c, local.type)
   let b = &c.told.book
-  if is.form == .record {
+  if is.form == .view and is.marks & .writes != .none {
+    b.tell(
+      .N011,
+      root_span.start,
+      root_span.end,
+      "`{a}` views as many elements as its caller says, and is not written as a whole\nhelp: Write each element, as in `for i in 0..length({a}) { {a}[i] = 0 }`.",
+      root_name,
+      "",
+    )
+  } else if is.form == .record {
     b.tell(
       .N011,
       root_span.start,
@@ -920,9 +931,11 @@ export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u3
 }
 
 // Whether [name] is a module that is imported and shows nothing. Its import says that nobody has it, or it has mistakes
-// of its own.
+// of its own. Nothing is known of what is made of it in the function that is walked again.
 positional fn missing_import(c: &Checking.Checking, name: [u8]) -> bool {
-  return any(for one in c.modules.used() { c.names.text(one) == name }) and not c.is_shown(name)
+  let is_missing = any(for one in c.modules.used() { c.names.text(one) == name }) and not c.is_shown(name)
+  if is_missing and c.telling { c.told.book.unsure = true }
+  return is_missing
 }
 
 /// Tells `N008` where the random source [node] stands for a value.
@@ -932,6 +945,25 @@ export positional fn source(c: &Checking.Checking, node: u32) -> Checking.Found 
   let say = "Expected a value, but `{a}` is a random source\nplaceholder: 0"
   c.told.book.tell(.N008, at.start, at.end, say, text_of(&c, node), "")
   return Checking.Found()
+}
+
+/// Tells that a draw needs a random source of the module where [node] stands.
+export positional fn no_source(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .N001,
+    at.start,
+    at.end,
+    "This module has no random source `{}`\nhelp: Declare it beside the state, as in `random sea`.",
+    "",
+    "",
+  )
+  if let one = c.sources.get(0) {
+    b.c = c.names.text(one.name)
+    b.more(at.start, at.end, "\nplaceholder: {c}")
+  }
 }
 
 /// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
@@ -956,7 +988,16 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
     return Checking.Found()
   }
   if what.means == .cell {
-    c.told.book.tell(.N008, at.start, at.end, "Expected a value, but `{a}` is a cell\nplaceholder: 0", text, "")
+    c.told.book.tell(
+      .N008,
+      at.start,
+      at.end,
+      if c.row(want.type).is.kind == .ptr
+          then "Expected a value, but `{a}` is a cell\nhelp: `address({a})` is the address of its bytes.\nsuggestion: address({a})"
+          else "Expected a value, but `{a}` is a cell\nhelp: `address({a})` is the address of its bytes.\nplaceholder: 0",
+      text,
+      "",
+    )
     return Checking.Found()
   }
   if text == "none" {
@@ -1081,6 +1122,11 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
     c.told.book.more(call_span.start, call_span.end, "\nplaceholder: 0")
     return Checking.Found()
   }
+  if name == "layout" {
+    let say = "`layout` gives a value only to a constant of its own\nhelp: Declare `const seat: [u8; 32] = {}` and use that."
+    c.told.book.tell(.N001, call_span.start, call_span.end, say, "", "")
+    return Checking.Found()
+  }
   if name == "random" or name == "rand" {
     let sea = if c.sources.count > 0 then c.names.text((c.sources.get(0) else Checking.RandomSource()).name) else "sea"
     let args = c.part(node, 1)
@@ -1152,6 +1198,15 @@ export positional fn state_as_value(c: &Checking.Checking, node: u32) {
     "",
   )
   c.told.book.more(at.start, at.start, "\nsuggestion: &")
+}
+
+// Whether [node] is the struct at an address, as in `Seat(p)`.
+positional fn is_at(c: &Checking.Checking, node: u32) -> bool {
+  if not c.is_raw or c.kind(node) != .Invoke { return false }
+  let args = c.part(node, 1)
+  return c.count(args) == 1
+      and c.tree.own_token(c.part(args, 0)) == none
+      and c.meaning(c.name(TellTypes.source(&c, c.first(node)))).means == .type
 }
 
 /// Tells `N001` or `N010` when a type name is unknown, unimported, or not exported.
@@ -1349,6 +1404,19 @@ export positional fn not_in_memory(c: &Checking.Checking, node: u32) {
   )
 }
 
+// The interface that the module [name] implements, or nothing. The name of such a module says so where the checker gets the names of all.
+positional fn interface_of(c: &Checking.Checking, name: [u8]) -> [u8] {
+  let mark = " implements "
+  for one in c.shown {
+    let start = length(name)
+    if length(one.module) > length(mark) + u64(start) and one.module[0..start] == name {
+      let rest = one.module[start..]
+      if rest[0..length(mark)] == mark { return rest[length(mark)..] }
+    }
+  }
+  return ""
+}
+
 /// Tells `N004` when an `import` names a module that does not exist.
 export positional fn missing_module(c: &Checking.Checking, node: u32) {
   if not fault_here(&c, node) { return }
@@ -1356,7 +1424,11 @@ export positional fn missing_module(c: &Checking.Checking, node: u32) {
   let name = c.word(node, 1)
   let near = near_shown_module(&c, name)
   let stmt = Telling.span(&c.tree, node)
-  if near != "" {
+  let hidden = interface_of(&c, name)
+  if hidden != "" {
+    let say = "Module `{a}` implements an interface, and others call it by that\nhelp: Import `{b}` in its place.\nsuggestion: {b}"
+    c.told.book.tell(.N004, name_tok.start, name_tok.end, say, name, hidden)
+  } else if near != "" {
     c.told.book.tell(
       .N004,
       name_tok.start,
@@ -1633,7 +1705,14 @@ export positional fn field_or_input(c: &Checking.Checking, node: u32, what: Chec
       )
       b.more(at.start, at.start, "\nsuggestion: {b}.")
     } else {
-      let ft = qualified_type_name(&c, field_type(&c, name))
+      let type = field_type(&c, name)
+      let form = c.row(type).is.form
+      if form != .population and (form == .array or c.row(type).traits & .in_place != .none) {
+        let say = "Function cannot access state field `{a}` directly\nhelp: Take the parameter `own: &State` and write `own.{a}`. Callers in `tick` pass `own = &state`.\nplaceholder: 0"
+        b.tell(.N009, at.start, at.end, say, name, "")
+        return Checking.Found()
+      }
+      let ft = qualified_type_name(&c, type)
       b.tell(
         .N009,
         at.start,
@@ -1759,7 +1838,15 @@ export positional fn missing_script_member(c: &Checking.Checking, node: u32, nam
 export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   if c.row(type).is.form == .open { return TellTypes.open_member(&c, type, name, node) }
+  if type != 0 and (c.row(type).is.form == .maybe or c.row(type).is.marks & .optional != .none) {
+    return TellTypes.missing(&c, c.part(node, 0))
+  }
   if not fault_here(&c, node) { return Checking.Found() }
+  if type == 0 {
+    // What gives it has a type of a module with mistakes.
+    c.told.book.unsure = true
+    return Checking.Found()
+  }
   let whole = Telling.span(&c.tree, node)
   let mtok = select_member_token(&c, node)
   let b = &c.told.book
@@ -1770,7 +1857,18 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
   let is = c.row(type).is
   if is.form == .plain and is.lanes > 1 {
     let owner = qualified_type_name(&c, type)
-    b.tell(.N010, mtok.start, mtok.end, "Vector `{a}` has no lane `{b}`\nplaceholder: x", owner, name)
+    let picks = length(name) > 1
+        and all(for one in name { any(for lane in "xyzw"[0..min(is.lanes, 4)] { lane == one }) })
+    b.tell(
+      .N010,
+      mtok.start,
+      mtok.end,
+      if picks
+          then "Vector `{a}` has no lane `{b}`\nhelp: Write several lanes in parentheses, as in `(v.y, v.x)`.\nplaceholder: x"
+          else "Vector `{a}` has no lane `{b}`\nplaceholder: x",
+      owner,
+      name,
+    )
     return Checking.Found()
   }
   let owner = qualified_type_name(&c, type)
@@ -1798,6 +1896,35 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
   } else {
     b.more(whole.start, whole.end, "\nplaceholder: 0")
   }
+  return Checking.Found()
+}
+
+/// Tells what is wrong with the value [part] of a struct of the type [type], which names no member (`N010`), names one
+/// a second time (`T021`) or has no name (`T033`).
+export positional fn wrong_member(c: &Checking.Checking, type: u32, part: u32) -> Checking.Found {
+  if not fault_here(&c, part) { return Checking.Found() }
+  let at = Telling.span(&c.tree, part)
+  let owner = qualified_type_name(&c, type)
+  let list = member_list(&c, type)
+  let b = &c.told.book
+  if c.tree.own_token(part) == none {
+    b.tell(.T033, at.start, at.end, "`{a}` takes its members by name", owner, "")
+    b.c = first_member_name(&c, type)
+    if b.c != "" { b.more(at.start, at.start, "\nplaceholder: {c} = ") }
+    return Checking.Found()
+  }
+  let name = c.word(part, 0)
+  if any(for one in c.members(type) { c.text(one.name) == name }) {
+    b.tell(.T021, at.start, at.end, "`{b}` of `{a}` has a value already\nhelp: Keep one of the two.", owner, name)
+    return Checking.Found()
+  }
+  let end = c.tree.tokens.token(c.tree.node(part).first).end
+  let near = near_member(&c, type, name)
+  b.tell(.N010, at.start, end, "`{a}` has no member `{b}`", owner, name)
+  b.c = list
+  if list != "" { b.more(at.start, end, "\nnote: Members are {c}.") }
+  b.c = near
+  if near != "" { b.more(at.start, end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}") }
   return Checking.Found()
 }
 
@@ -1903,6 +2030,16 @@ export positional fn bad_match_arm(c: &Checking.Checking, type: u32, arm: u32, n
     b.tell(.N010, at.start, at.end, "Enum `{a}` has no variant `{b}`", ename, name)
     b.more(arm_span.start, arm_span.end, "\nplaceholder: ")
   }
+}
+
+/// Tells `T039` where the names [node] of an arm take a payload that its variant [name] does not have, or one of
+/// several variants, where [name] is empty.
+export positional fn no_payload(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let say = if name != "" then "Variant `{a}` holds no value\nfix: "
+      else "Only an arm for one variant takes its value\nhelp: Give each variant an arm of its own.\nplaceholder: "
+  c.told.book.tell(.T039, at.start, at.end, say, name, "")
 }
 
 /// Tells `N010` (or `N008` when a member and function share a name) for a dot call with no matching function.

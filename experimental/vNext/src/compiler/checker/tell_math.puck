@@ -423,7 +423,7 @@ export positional fn together(c: &Checking.Checking, node: u32) -> Checking.Foun
       .R001,
       at.start,
       at.end,
-      "Cannot fit the values of {a} together in one 128-bit integer type\nhelp: Narrow the operands before combining them or convert them explicitly.",
+      "Cannot fit the values of {a} together in one integer type\nhelp: Narrow the operands before combining them or convert them explicitly.",
       TellRanges.quote(&c, at, "this expression"),
       "",
     )

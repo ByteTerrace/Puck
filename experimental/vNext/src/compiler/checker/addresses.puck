@@ -56,7 +56,7 @@ export positional fn past(
   if not c.goes_on() { return at }
   reach(&c, node)
   let is_number = by.gives == .whole or by.gives == .number
-  if by.gives != .whole and not by.kind.is_integer() { c.stop(.number_of_bytes, node) }
+  if by.gives != .whole and not by.kind.is_integer() { TellTypes.no_bytes(&c, node) }
   if not c.goes_on() { return at }
   let from = Operators.held(&c, at)
   var own = from

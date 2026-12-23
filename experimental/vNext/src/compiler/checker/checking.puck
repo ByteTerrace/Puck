@@ -1003,11 +1003,13 @@ export positional fn retell(c: &Checking) -> Stop {
   c.why = .none
   c.telling = true
   c.told.book.source = c.tree.tokens.source
+  c.told.book.unsure = false
   return first
 }
 
 export positional fn told_at(c: &Checking, first: Stop) {
   c.telling = false
+  c.told.book.unsure = false
   c.why = first.why
   c.where = first.where
 }

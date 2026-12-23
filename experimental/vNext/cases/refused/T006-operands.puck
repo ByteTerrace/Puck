@@ -1,0 +1,16 @@
+// edits mend it
+module Mixed
+struct Item { size: u32 = 0 }
+enum Kind { small large }
+fn a(x: Item, y: Item) -> bool { return x < y }  // says T006 placeholder "an operand has type `Item`"
+fn b(x: u32) -> u32 { return x + true }  // says T006 placeholder "an operand has type `bool`"
+fn c(x: u32, y: [u8]) -> u32 { return x + y }  // says T006 placeholder "an operand has type `[u8]`"
+fn d(x: bool) -> bool { return x & true }  // says T006 placeholder
+fn e(x: Kind) -> bool { return not x }  // says T006 placeholder
+fn f(x: fixed64) -> fixed64 { return x << 2 }  // says T006 placeholder "needs integer operands"
+fn g(x: [u8]) -> bool { return ~x == 0 }  // says T006 placeholder
+fn h(x: u32) -> bool { return x == true }  // says T001 placeholder "`u32` cannot be compared with `bool`"
+fn i(x: u32) -> bool { return x == none }  // says T032 placeholder "is never `none`"
+fn j(x: u32) -> u64 { return length(x) }  // says T020 placeholder
+fn k(x: u32?) -> u32 { return x + 1 }  // says T032 placeholder
+fn l(x: u32?) -> bool { return x < 3 }  // says T032 placeholder

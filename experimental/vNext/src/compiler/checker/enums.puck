@@ -228,7 +228,7 @@ export positional fn operated(
 export positional fn others(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   let is = c.row(found.type).is
   if is.marks & .set == .none {
-    c.stop(.set_of_flags, node)
+    TellTypes.no_number(&c, node, found)
     return Checking.Found()
   }
   let one = Records.leaf(&c, found, 0)
