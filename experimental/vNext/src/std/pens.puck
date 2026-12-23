@@ -52,7 +52,7 @@ export positional fn is_whole(p: &Pen) -> bool { return not p.short and not p.by
 /// Writes [it], or reads as many bytes.
 export positional fn raw_bytes(p: &Pen, it: [u8]) -> [u8] {
   if not p.writes { return p.bytes.take(length(it)) }
-  if not Growable.push_bytes(to = &p.text, bytes = it, from = &p.from) { p.short = true }
+  if not Growable.push_all(to = &p.text, items = it, from = &p.from) { p.short = true }
   return it
 }
 

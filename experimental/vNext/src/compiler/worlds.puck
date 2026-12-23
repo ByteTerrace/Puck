@@ -120,7 +120,7 @@ positional fn push(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
 /// The [parts] as one text.
 export positional fn text(w: &Work, parts: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
-  for part in parts { if not Growable.push_bytes(to = &all, bytes = part, from = &w.from) { w.book.full = true } }
+  for part in parts { if not Growable.push_all(to = &all, items = part, from = &w.from) { w.book.full = true } }
   return all.used()
 }
 

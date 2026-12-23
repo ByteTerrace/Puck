@@ -576,7 +576,7 @@ positional fn before_note(fm: &Formatter, note: Doc) -> u32 {
 }
 
 positional fn bytes(fm: &Formatter, text: [u8]) {
-  if not Growable.push_bytes(to = &fm.out, bytes = text, from = &fm.from) { fm.full = true }
+  if not Growable.push_all(to = &fm.out, items = text, from = &fm.from) { fm.full = true }
 }
 positional fn byte(fm: &Formatter, one: u8) {
   if not Growable.push(to = &fm.out, item = one, from = &fm.from) { fm.full = true }
