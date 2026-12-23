@@ -1,0 +1,4 @@
+// edits mend it
+module Lanes4
+// says T001 suggestion "one number is not repeated by itself"
+fn none_of() -> u32x4 { return 0 }

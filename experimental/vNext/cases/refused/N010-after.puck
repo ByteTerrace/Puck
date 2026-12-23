@@ -29,6 +29,7 @@ fn away(crate: Boats.Crate) -> u32 { return crate.hidden() }
 // says N008 placeholder
 fn both(boat: &Boats.Boat) -> u32 { return boat.count() }
 // A number has no module.
+// says N010 placeholder
 fn number(n: u32) -> u32 { return n.weigh(2) }
 // What is only read, what is a value, and what a call made.
 // says N011 placeholder

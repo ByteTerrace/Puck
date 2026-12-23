@@ -3303,7 +3303,9 @@ positional fn conversion(
   }
   let is_real = kind == .float32 and mode == .proved and not c.cuts
   if not kind.is_integer() and not kind.is_fixed() and not is_real {
-    return never(&c, .conversions_of_other_values, node)
+    if kind == .bool { return TellTypes.no_bool(&c, node, inner) }
+    return if mode == .proved and not c.cuts then never(&c, .conversions_of_other_values, node)
+        else TellTypes.no_cut(&c, node)
   }
   if c.cuts and not kind.is_fixed() {
     return wrapped(&c, inner, kind, Checking.Want(), c.is_alone, node)
@@ -3519,7 +3521,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
   if c.kind(inner) == .Binary {
     let op = find(c.own(inner))
     if op != .add and op != .subtract and op != .multiply {
-      return if op == .divide then TellTypes.cut(&c, node) else never(&c, .sat_of_other_values, node)
+      return if op == .divide then TellTypes.cut(&c, node) else TellTypes.no_operation(&c, node)
     }
     let own = Checking.Want(type = want.type, kind = want.kind, several = true)
     var one = laned(&c, c.part(inner, 0), own)
@@ -3580,7 +3582,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     }
     let kind = c.kind_named(inner)
     if kind != .none { return conversion(&c, argument(&c, inner, 0), kind, .saturate, node) }
-    return never(&c, .sat_of_other_values, node)
+    return TellTypes.no_operation(&c, node)
   }
   let what = if c.kind(inner) == .Name then c.meant(inner) else Checking.Meaning()
   let local = if what.means == .local then (c.locals.get(what.at) else Checking.Local()) else Checking.Local()

@@ -177,6 +177,10 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     }
   } else if given == need {
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
+  } else if want.form == .plain and want.lanes > 1 and found.gives == .whole {
+    let say = "This place needs `{a}`, and one number is not repeated by itself\nsuggestion: {a}({})"
+    b.tell(.T001, at.start, at.end, say, need, "")
+    return Checking.Found()
   } else {
     b.tell(.T001, at.start, at.end, "This place needs `{a}`, but the value has type `{b}`", need, given)
   }
@@ -1418,7 +1422,12 @@ export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Ki
 }
 
 export positional fn untyped_decimal(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T039, "This decimal needs a type\nhelp: Give the argument a type.\nplaceholder: fixed64({})")
+  stop(
+    &c,
+    node,
+    .T039,
+    "This decimal needs a type\nhelp: Say it here or where the value goes.\nplaceholder: fixed64({})",
+  )
 }
 
 export positional fn fractional_argument(c: &Checking.Checking, node: u32, integer: bool) -> Checking.Found {
@@ -1550,8 +1559,23 @@ export positional fn no_cut(c: &Checking.Checking, node: u32) -> Checking.Found 
 export positional fn no_conversion(c: &Checking.Checking, node: u32, from: Kinds.Kind, to: Kinds.Kind) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
-  let words = "There is no conversion from `{a}` to `{b}`\nhelp: Use `floor` or `round` for a whole number.\nplaceholder: 0"
+  let words = if to == .bool
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Compare the number, as in `n != 0`.\nplaceholder: false"
+      else if from.is_float() and to.is_fixed()
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Work with the fixed-point number that this was before.\nplaceholder: 0"
+      else if from.is_float()
+      then "There is no conversion from `{a}` to `{b}`\nhelp: Round it, as in `sat(floor(x))`.\nplaceholder: 0"
+      else "There is no conversion from `{a}` to `{b}`\nhelp: Use `floor` or `round` for a whole number.\nplaceholder: 0"
   c.told.book.tell(.T001, at.start, at.end, words, from.name(), to.name())
+}
+
+/// Tells `T001` for `bool(...)` of [inner], which nothing converts.
+export positional fn no_bool(c: &Checking.Checking, node: u32, inner: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let words = "Nothing is converted to a `bool`\nhelp: Compare the value, as in `{a} != 0`.\nplaceholder: false"
+  c.told.book.tell(.T001, at.start, at.end, words, source(&c, inner), "")
+  return Checking.Found()
 }
 
 export positional fn no_such_view(c: &Checking.Checking, node: u32, one: u32, two: u32) {

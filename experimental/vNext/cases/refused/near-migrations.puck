@@ -160,30 +160,35 @@ module Unk2
 struct Dog { barks: u32 = 0 }
 struct Box { sums: [u32; 4] n: u32 = 0 }
 state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N001 placeholder
 migrate { if old.a > 3 { bogus = 3 } }
 
 module Unk3
 struct Dog { barks: u32 = 0 }
 struct Box { sums: [u32; 4] n: u32 = 0 }
 state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N001 placeholder
 migrate { for (id, was) in old.pack { pack.add(Dog(barks = was.barks)) bogus = 3 } }
 
 module Unk4
 struct Dog { barks: u32 = 0 }
 struct Box { sums: [u32; 4] n: u32 = 0 }
 state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N001 placeholder
 migrate { match old.kind { a { k = 1 } b(x) { k = x } } n = bogus }
 
 module Unk5
 struct Dog { barks: u32 = 0 }
 struct Box { sums: [u32; 4] n: u32 = 0 }
 state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N001 placeholder
 migrate { if let was = old.x { n = was } else { n = bogus } }
 
 module Unk6
 struct Dog { barks: u32 = 0 }
 struct Box { sums: [u32; 4] n: u32 = 0 }
 state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N001 placeholder
 migrate { let x: u32 = old.a else { bogus = 1 return } n = x }
 
 module Unk7
@@ -218,6 +223,7 @@ module UnkC
 struct Dog { barks: u32 = 0 }
 struct Box { sums: [u32; 4] n: u32 = 0 }
 state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box pack: [Dog; ..=8] }
+// says N001 placeholder
 migrate { while old.a > 3 bound 4 { bogus = 1 } }
 
 module Unused
