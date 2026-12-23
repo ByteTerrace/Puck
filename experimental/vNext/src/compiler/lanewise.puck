@@ -44,6 +44,7 @@ export positional fn operated(
   let is_extreme = op == .least or op == .greatest
   let found = if is_extreme then Natives.extreme(&c, op, a, b, own, node) else Natives.operated(&c, op, a, b, own, node)
   c.fails = fails
+  Lanes.at_once(&c, op, want.mode, a, b, node)
   return Lanes.closed(&c, found)
 }
 

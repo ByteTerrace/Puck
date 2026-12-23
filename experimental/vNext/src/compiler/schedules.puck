@@ -5,7 +5,7 @@ module Schedules
 import Lists
 import Machine
 import Memory
-import Rooms
+import Supplies
 
 // Steps that stay together, by the first of them. What it needs stands from `needs` on in `Work.needs`, up to that of
 // the next piece.
@@ -22,14 +22,14 @@ struct Work {
   read: &[u32]         // and the first of its readers since then, or 0.
   open: Lists.List(u32x2)        // The pieces whose needs are being placed, each with the place of the next one.
   order: Lists.List(u32)
-  room: Rooms.Room
+  supply: Supplies.Supply
 }
 
 /// The steps of `f` in the new order, by their numbers, in room from `from`. `none` if that is the order they have, or
 /// if there is no room.
 export positional fn reorder(f: &Machine.Function, from: &Memory.Source) -> [u32]? {
   let w = stack(Work)
-  if not w.room.attempt(from = &from, work = () { w.order_all(&f) }) { return none }
+  if not w.supply.run(from = &from, work = () { w.order_all(&f) }) { return none }
   let order = w.order.used()
   for i in 0..length(order) { if order[i] != i { return order } }
   return none
@@ -37,9 +37,9 @@ export positional fn reorder(f: &Machine.Function, from: &Memory.Source) -> [u32
 
 positional fn order_all(w: &Work, f: &Machine.Function) {
   let steps = f.steps
-  w.gave = w.room.zeros(length(f.shapes))
-  w.read = w.room.zeros(length(f.shapes))
-  w.room.push(&w.readers, Reader(piece = 0, next = 0))
+  w.gave = w.supply.zeros(length(f.shapes))
+  w.read = w.supply.zeros(length(f.shapes))
+  w.supply.push(&w.readers, Reader(piece = 0, next = 0))
   var at: u32 = 0
   while at < length(steps) bound greatest(u32) {
     var end = at
@@ -47,8 +47,8 @@ positional fn order_all(w: &Work, f: &Machine.Function) {
       if steps[end].traits & .moves == .none { break }
       end = wrap(end + 1)
     }
-    if end - at > 3 { w.stretch(&f, at, end) } else { for i in at..end { w.room.push(&w.order, i) } }
-    if end < length(steps) { w.room.push(&w.order, end) }
+    if end - at > 3 { w.stretch(&f, at, end) } else { for i in at..end { w.supply.push(&w.order, i) } }
+    if end < length(steps) { w.supply.push(&w.order, end) }
     at = wrap(end + 1)
   }
 }
@@ -61,7 +61,7 @@ positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
   for i in from..to {
     let s = f.steps[i] else { return }
     let begins = i == from or s.traits & .beside == .none
-    if begins { w.room.push(&w.pieces, Piece(step = i, needs = w.needs.count, wanted = false, done = false)) }
+    if begins { w.supply.push(&w.pieces, Piece(step = i, needs = w.needs.count, wanted = false, done = false)) }
     let own = sat(w.pieces.count - 1)
     for u in s.used(&f) {
       let gave = w.gave[u.value] else { continue }
@@ -70,7 +70,7 @@ positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
         let other = &w.pieces.items[gave - 1] else { return }
         other.wanted = true
       }
-      w.room.push(&w.readers, Reader(piece = own, next = (read[u.value] else 0)))
+      w.supply.push(&w.readers, Reader(piece = own, next = (read[u.value] else 0)))
       read[u.value] = sat(w.readers.count - 1) else { return }
     }
     // Reads that other threads can tell apart stay in their order (spec/pir.md §3.4).
@@ -94,8 +94,8 @@ positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
     }
   }
   let last = w.pieces.count
-  w.room.push(&w.pieces, Piece(step = to, needs = w.needs.count, wanted = false, done = true))
-  if w.room.full { return }
+  w.supply.push(&w.pieces, Piece(step = to, needs = w.needs.count, wanted = false, done = true))
+  if w.supply.short { return }
   for n in first..last { w.sort(n) }
   // First what nothing here needs, with all that it needs, and then what is left.
   for turn in 0..2 {
@@ -107,7 +107,7 @@ positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
 }
 
 // Notes that the piece `own`, the last one so far, comes after the piece `other`.
-positional fn need(w: &Work, own: u32, other: u32) { if other != own { w.room.push(&w.needs, other) } }
+positional fn need(w: &Work, own: u32, other: u32) { if other != own { w.supply.push(&w.needs, other) } }
 
 positional fn needs_of(w: &Work, n: u32) -> &[u32] {
   let from = w.pieces.items[n] else { return w.needs.items[0..0] }
@@ -145,7 +145,7 @@ positional fn place(w: &Work, root: u32) {
     }
     let from = w.pieces.items[top.x] else { return }
     let to = w.pieces.items[u64(top.x) + 1] else { return }
-    for i in from.step..to.step { w.room.push(&w.order, i) }
+    for i in from.step..to.step { w.supply.push(&w.order, i) }
     w.open.count = last
   }
 }
@@ -155,6 +155,6 @@ positional fn enter(w: &Work, n: u32) -> bool {
   let own = &w.pieces.items[n] else { return false }
   if own.done { return false }
   own.done = true
-  w.room.push(&w.open, (n, 0))
+  w.supply.push(&w.open, (n, 0))
   return true
 }

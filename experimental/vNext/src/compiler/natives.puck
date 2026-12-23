@@ -187,6 +187,7 @@ export positional fn absolute(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
+  if a.kind.is_integer() and not a.kind.is_signed() { return never(&c, .signed_number, node) }
   if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
   if want.exact and a.kind.is_integer() and c.range(a).low == Bounds.full(a.kind).low {
     // The least number of a type has its opposite in the next one.

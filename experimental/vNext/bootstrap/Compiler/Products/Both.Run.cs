@@ -81,7 +81,7 @@ static partial class Both {
 
     /// <summary>
     /// Compiles the modules that `puckc both` compares with the functions of the checker in Puck, runs their tests, and says of each function that is other than in C#
-    /// whether it is the same machine code, gives the same for the same inputs, is only called by tests, all of which pass, or by none.
+    /// whether it is the same machine code, gives the same for the same inputs, is only called by tests, or by none.
     /// </summary>
     public static bool Run(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         if (Checked(home, asked, shelf, say) is not { } programs) return false;
@@ -136,7 +136,7 @@ static partial class Both {
                 say($"{some.Length} {(test ? "tests" : "functions")} are other than in C# after the first pass:");
                 foreach (var (how, what) in new[] {
                     (Judged.Code, "are the same machine code in the end"), (Judged.Inputs, "give the same for the same inputs"),
-                    (Judged.Tests, test ? "pass, and fail where C# has them fail" : "are called by tests that pass, and take or give what cannot be drawn"), (Judged.Compiler, "run in the compiler, which does the same with them"), (Judged.Unreached, test ? "were not judged" : "are not known to run anywhere"), (Judged.Wrong, "do something else"),
+                    (Judged.Tests, test ? "pass, and fail where C# has them fail" : "are only called by tests, and take or give what cannot be drawn"), (Judged.Compiler, "run in the compiler, which does the same with them"), (Judged.Unreached, test ? "were not judged" : "are not known to run anywhere"), (Judged.Wrong, "do something else"),
                 }) {
                     var these = some.Where(r => r.How == how).ToArray();
                     if (these.Length > 0) say($"  {these.Length} {what}: {string.Join(", ", these.Select(r => $"{r.Function}{(kept.Contains(r.Function) ? "*" : "")}{(r.Said.Length > 0 && how != Judged.Wrong ? $" ({r.Said})" : "")}"))}");
@@ -156,7 +156,8 @@ static partial class Both {
 
     /// <summary>What running a function both ways shows.</summary>
     static (Judged, string) Judge(Planting.Made one, Planting.Made two, string f, FunctionSymbol? symbol, ICollection<string> called) {
-        if (Code(one.Versions, f) is { } code && Code(two.Versions, f) == code) return (Judged.Code, "");
+        var isOpen = one.Pir.Functions.Any(g => Whole(g.Name) == f && g.IsOpen);
+        if (Code(one, f) is var (code, versions) && Code(two, f)?.Code == code) return (Judged.Code, isOpen ? $"{versions} versions" : "");
         if (symbol?.Test is not null) return Alike(one, two, symbol);
         if (symbol is not null && Planting.Pair.Runs(symbol)) {
             var pair = new Planting.Pair(symbol, one, two);
@@ -169,23 +170,33 @@ static partial class Both {
                     if (pair.Differs(input(at))) return (Judged.Wrong, pair.Said(pair.Smaller(input(at), pair.Differs)));
                 }
             }
-            return (Judged.Inputs, $"{drawn} drawn, {asks.Count} of tests");
+            // Only another thread could tell a value from the same one read again.
+            var (reads, more) = (Reads(one, f), Reads(two, f));
+            return (Judged.Inputs, $"{drawn} drawn, {asks.Count} of tests{(one.Examples.Raw && more > reads ? $"; reads memory in {more} places, and in C# in {reads}" : "")}");
         }
-        return called.Any(c => Whole(c) == $"{one.Examples.Name}.{f}") ? (Judged.Tests, "") : (Judged.Unreached, "");
+        var name = $"{one.Examples.Name}.{f}";
+        return called.Any(c => Whole(c) == name || isOpen && c.StartsWith($"{name}'", StringComparison.Ordinal)) ? (Judged.Tests, "") : (Judged.Unreached, "");
     }
 
     /// <summary>
-    /// The machine code of a function for both targets, with that of its blocks, or null for one that leaves something open and has none. A call is only the name
-    /// there, and no function's code hangs on another one's.
+    /// The machine code of a function for both targets, with that of its blocks. A function that leaves something open has none of its own: it is that of the versions
+    /// that its module asks for, with their number, or null without any. A call is only the name there, and no function's code hangs on another one's.
     /// </summary>
-    static string? Code(Module m, string f) {
-        var all = m.Functions.Where(g => Whole(g.Name) == f).ToArray();
-        if (all.Any(g => g.IsOpen)) return null;
-        return string.Join('\n', all.SelectMany(g => new[] { Tier.Low, Tier.Upper }, (g, tier) => {
+    static (string Code, int Versions)? Code(Planting.Made made, string f) {
+        var (m, from) = made.Versions;
+        bool Is(string name) => Whole(name) == f || from.TryGetValue(name, out var source) && source != name && Is(source);
+        var open = made.Pir.Functions.Where(g => g.IsOpen).Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
+        // What is left of an open function under its own name is empty.
+        var all = m.Functions.Where(g => !open.Contains(g.Name) && Is(g.Name)).ToArray();
+        if (all.Length == 0) return null;
+        return (string.Join('\n', all.SelectMany(g => new[] { Tier.Low, Tier.Upper }, (g, tier) => {
             var code = Emitter.Emit(Selector.Select(m, g, false, Mapped.Platform, tier));
             return $"{g.Name} {Convert.ToHexString(code.Code)} {string.Join(' ', code.Fixups)} {string.Join(' ', code.Constants.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => Convert.ToHexString(c.Value)))}";
-        }));
+        })), all.Count(g => !g.Name.Contains("'block", StringComparison.Ordinal)));
     }
+
+    /// <summary>The places in a function and its blocks that read memory.</summary>
+    static int Reads(Planting.Made made, string f) => made.Pir.Functions.Where(g => Whole(g.Name) == f).Sum(g => Rewrite.All(g.Body).OfType<Load>().Count());
 
     /// <summary>
     /// Whether a test of the checker in Puck fails where that of C# does. Since both pass as the functions are, each function that the test calls is made to give something

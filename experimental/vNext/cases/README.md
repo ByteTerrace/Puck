@@ -5,6 +5,8 @@ files independently with their standard imports. Without expectations,
 the program and its tests must pass. Put refusals under `refused/` by code.
 Keep a reproducer of a missing rule in `missing/` until the compiler accepts
 it, then move it out and remove the expectations.
+`puckc both cases/refused` asks the checker in Puck about each refused case.
+It fails if that checker takes one.
 
 ## What a case says
 

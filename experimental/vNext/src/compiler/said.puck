@@ -17,7 +17,7 @@ module Said
 import Arenas
 import Lists
 import Memory
-import Rooms
+import Supplies
 import Texts
 import Views
 
@@ -63,13 +63,13 @@ export positional struct Edit {
   trust: Trust
 }
 
-/// The mistakes of [source]. They are told in an attempt of [room].
+/// The mistakes of [source]. They are told in a run of [supply].
 export struct Book {
   source: [u8]
   mistakes: Lists.List(Mistake)
   edits: Lists.List(Edit)
   words: Lists.List(u8)
-  room: Rooms.Room
+  supply: Supplies.Supply
   told: bool      // whether the last [tell] added a mistake, to which [more] belongs
   a: [u8]
   b: [u8]
@@ -106,7 +106,7 @@ const texts_from: u32 = 7
 
 /// Puts [text] at the end of the words of [b].
 export positional fn put(b: &Book, text: [u8]) {
-  b.room.push_all(&b.words, text)
+  b.supply.push_all(&b.words, text)
 }
 
 const digits = "0123456789ABCDEF"
@@ -115,7 +115,7 @@ positional fn put_number(b: &Book, n: u32, base: u32 in 2..=16) {
   var unit: u32 = 1
   while unit <= n / base bound 32 { sat(unit *= base) }
   while unit > 0 bound 32 {
-    b.room.push(&b.words, digits[n / unit % base])
+    b.supply.push(&b.words, digits[n / unit % base])
     unit /= base
   }
 }
@@ -127,7 +127,7 @@ positional fn put_string(b: &Book, literal: [u8]) {
   for i in 1..last {
     if literal[i] == '\\' and i + 1 < last and literal[i + 1] == '\'' { continue }
     if literal[i] == '"' { b.put("\\") }
-    b.room.push(&b.words, literal[i])
+    b.supply.push(&b.words, literal[i])
   }
   b.put("\"")
 }
@@ -137,7 +137,7 @@ export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8],
   b.told = false
   if b.mistakes.count >= most { return }
   for one in b.mistakes.used() { if one.code == code and one.start == start { return } }
-  b.room.push(&b.mistakes, Mistake(start = start, end = end, code = code))
+  b.supply.push(&b.mistakes, Mistake(start = start, end = end, code = code))
   b.told = true
   b.a = first
   b.b = second
@@ -195,7 +195,7 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
   if parts[2].length > 0 { one.help = parts[2] }
   if parts[3].length > 0 { one.name = parts[3] }
   if part >= edits {
-    b.room.push(&b.edits, Edit(start, end, parts[part], Trust(part - edits)))
+    b.supply.push(&b.edits, Edit(start, end, parts[part], Trust(part - edits)))
     wrap(one.edits.length += 1)
   }
 }
@@ -206,7 +206,7 @@ example {
   let book = stack(Book)
   book.source = "x '\\'\"'"
   book.number = 0x202E
-  let fits = book.room.attempt(from = &arena.source, work = () {
+  let fits = book.supply.run(from = &arena.source, work = () {
     book.tell(.L010, 2, 7, "Expected `{a}`, found `{}`\nhelp: U+{hex} is {number}, {b}.\nfix: {string}", "60", "so")
     book.more(0, 1, "\nplaceholder: {a}")
     // A mistake of the same code at the same place is told once, and has no edits.

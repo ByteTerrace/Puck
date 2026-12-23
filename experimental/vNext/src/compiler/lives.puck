@@ -6,7 +6,7 @@
 module Lives
 import Lists
 import Machine
-import Rooms
+import Supplies
 
 /// Points of the function from `from` up to `to`, and the number of the next such range of the same value, or 0.
 export positional struct Range { from: u32 = 0 to: u32 = 0 next: u32 = 0 }
@@ -31,7 +31,7 @@ export struct Lives {
 export const deepest: u8 = 6
 
 /// Adds the points from `from` up to `to` to the value `v`: before all that it has, or onto its first range.
-export positional fn open(l: &Lives, v: u32, from: u32, to: u32, room: &Rooms.Room) {
+export positional fn open(l: &Lives, v: u32, from: u32, to: u32, supply: &Supplies.Supply) {
   let own = &l.each[v] else { return }
   own.end = max(own.end, to)
   if own.first != 0 and own.start <= to {
@@ -41,7 +41,7 @@ export positional fn open(l: &Lives, v: u32, from: u32, to: u32, room: &Rooms.Ro
     head.to = max(head.to, to)
     return
   }
-  room.push(&l.ranges, Range(from, to, own.first))
+  supply.push(&l.ranges, Range(from, to, own.first))
   own.first = sat(l.ranges.count - 1)
   own.start = from
 }
@@ -134,25 +134,25 @@ export positional fn step(live: &[u64], s: Machine.Step, f: &Machine.Function) {
   for u in s.used(&f) { if u.value != Machine.nothing { mark(live, u.value, true) } }
 }
 
-/// Finds the blocks of `f` and what is read between them. Returns `false` if `room` is full.
-export positional fn flow(b: &Flow, f: &Machine.Function, room: &Rooms.Room) -> bool {
+/// Finds the blocks of `f` and what is read between them. Returns `false` if [supply] is short.
+export positional fn flow(b: &Flow, f: &Machine.Function, supply: &Supplies.Supply) -> bool {
   let steps = f.steps
   let n = u32(length(steps)) else { return false }
   b.starts.count = 0
-  b.labels = room.zeros(f.labels)
+  b.labels = supply.zeros(f.labels)
   for i in 0..n {
     let what = steps[i].what
     let begins = i == 0 or what == .label or steps[i - 1].what.leaves() or steps[i - 1].what.jumps()
-    if begins { room.push(&b.starts, i) }
+    if begins { supply.push(&b.starts, i) }
     if what == .label { b.labels[steps[i].label] = sat(b.starts.count - 1) else { return false } }
   }
   b.count = b.starts.count
-  room.push(&b.starts, n)
+  supply.push(&b.starts, n)
   b.words = (length(f.shapes) + 63) / 64
-  let before: &[u64] = room.zeros((b.count + 1) * b.words)
+  let before: &[u64] = supply.zeros((b.count + 1) * b.words)
   b.before = &before
-  let live: &[u64] = room.zeros(b.words)
-  if room.full { return false }
+  let live: &[u64] = supply.zeros(b.words)
+  if supply.short { return false }
   var changes = true
   while changes bound greatest(u32) {
     changes = false
@@ -174,15 +174,16 @@ export positional fn flow(b: &Flow, f: &Machine.Function, room: &Rooms.Room) -> 
   return true
 }
 
-/// Finds the lives of the values of `f`, with places for `more` others behind them. Returns `false` if `room` is full.
-export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, room: &Rooms.Room) -> bool {
+/// Finds the lives of the values of `f`, with places for `more` others behind them. Returns `false` if [supply] is
+/// short.
+export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: &Supplies.Supply) -> bool {
   let steps = f.steps
-  l.each = room.zeros(length(f.shapes) + more)
-  l.depth = room.zeros(length(steps))
+  l.each = supply.zeros(length(f.shapes) + more)
+  l.depth = supply.zeros(length(steps))
   // The range with the number 0 is none.
-  room.push(&l.ranges, Range())
+  supply.push(&l.ranges, Range())
   let blocks = stack(Flow)
-  if not blocks.flow(&f, &room) { return false }
+  if not blocks.flow(&f, &supply) { return false }
 
   // Each way back to an earlier block is a loop of all blocks from there on.
   for b in 0..blocks.count {
@@ -192,31 +193,31 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, room: &R
       l.depth[i] = min(l.depth[i] + 1, deepest) else { return false }
     }
   }
-  let live: &[u64] = room.zeros(blocks.words)
-  if room.full { return false }
+  let live: &[u64] = supply.zeros(blocks.words)
+  if supply.short { return false }
   for k in 0..blocks.count {
     let b: u32 = sat(u32(i64(blocks.count) - 1 - k))
     let start = blocks.start(b)
     let end = blocks.start(b + 1)
     blocks.behind(steps, b, live)
-    each_of(set = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end), &room) })
+    each_of(set = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end), &supply) })
     for j in 0..sat(end - start) {
       let i: u32 = sat(end - 1 - j)
       let s = steps[i] else { return false }
       let weight = 1u64 << (3 * min(l.depth[i] else 0, deepest))
       for d in s.defined(&f) {
         mark(live, d.value, false)
-        l.begin(d.value, sat(2 * i + 1), weight, &room)
+        l.begin(d.value, sat(2 * i + 1), weight, &supply)
       }
       if s.what == .call { each_of(set = live, do = (v) { l.cross(v) }) }
       for u in s.used(&f) {
         if u.value == Machine.nothing { continue }
         mark(live, u.value, true)
-        l.read(u.value, sat(2 * start), sat(2 * i + 1), weight, &room)
+        l.read(u.value, sat(2 * start), sat(2 * i + 1), weight, &supply)
       }
     }
   }
-  return not room.full
+  return not supply.short
 }
 
 /// Puts `v` into the set, or takes it out.
@@ -237,13 +238,13 @@ fn each_of(set: [u64], do: fn(v: u32)) {
 }
 
 // Notes a read of `v` at a point before `to`, in a block that begins at `from`.
-positional fn read(l: &Lives, v: u32, from: u32, to: u32, weight: u64, room: &Rooms.Room) {
-  l.open(v, from, to, &room)
+positional fn read(l: &Lives, v: u32, from: u32, to: u32, weight: u64, supply: &Supplies.Supply) {
+  l.open(v, from, to, &supply)
   if let own = &l.each[v] { own.uses = sat(own.uses + weight) }
 }
 
 // Has `v` begin at the point `at`, where it is written. It holds that point even if nothing reads it.
-positional fn begin(l: &Lives, v: u32, at: u32, weight: u64, room: &Rooms.Room) {
+positional fn begin(l: &Lives, v: u32, at: u32, weight: u64, supply: &Supplies.Supply) {
   let own = &l.each[v] else { return }
   own.uses = sat(own.uses + weight)
   let head = &l.ranges.items[own.first] else { return }
@@ -251,7 +252,7 @@ positional fn begin(l: &Lives, v: u32, at: u32, weight: u64, room: &Rooms.Room) 
     own.start = at
     head.from = at
   } else {
-    l.open(v, at, sat(at + 1), &room)
+    l.open(v, at, sat(at + 1), &supply)
   }
 }
 

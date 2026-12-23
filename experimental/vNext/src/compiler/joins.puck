@@ -40,7 +40,7 @@ export positional fn run(r: &Revisions.Revision) -> bool {
     }
   }
   r.sweep()
-  return not r.room.full
+  return not r.supply.short
 }
 
 // ---- what is asked of the operations
