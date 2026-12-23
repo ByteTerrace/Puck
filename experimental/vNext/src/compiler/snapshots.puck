@@ -194,22 +194,6 @@ positional fn read(c: &Checking.Checking, sample: Checking.Sample, node: u32) ->
   return Lanes.closed(&c, c.value(made, c.plain_of(type), c.draft.code.maker(made)))
 }
 
-/// A flattened table cannot exceed [Tables.most]. Finish the row index before evaluating the column index.
-export positional fn start_of(c: &Checking.Checking, row: Checking.Found, width: u32) -> Checking.Found {
-  let a = Operators.turn(&c, row, .u32)
-  let base = Operators.Made(op = .multiply, range = Bounds.result(.multiply, c.range(a), Bounds.exactly(width)))
-  if a.gives == .number { return c.number(.u32, base.range.low, c.draft.here()) }
-  return Operators.work(&c, base, a, c.number(.u32, width, c.draft.here()))
-}
-
-/// Both indices have been checked against their own dimension.
-export positional fn cell(c: &Checking.Checking, start: Checking.Found, col: Checking.Found) -> Checking.Found {
-  let b = Operators.turn(&c, col, .u32)
-  let sum = Operators.Made(op = .add, range = Bounds.result(.add, c.range(start), c.range(b)))
-  if start.gives == .number and b.gives == .number { return c.number(.u32, sum.range.low, c.draft.here()) }
-  return Operators.work(&c, sum, start, b)
-}
-
 /// Uses the index once. Its bounds have already been checked against the number of rows.
 export positional fn element(
   c: &Checking.Checking,
@@ -453,19 +437,42 @@ export positional fn present(
   one.index = index.value
   let from = c.checks.count
   let ends = Bounds.between(0, i256(pool.count) - 1)
+  if not c.range(index).within(ends) {
+    let _ = c.draft.constant(index.kind, 0, c.labels.c)
+    let _ = c.draft.constant(.bool, 0, c.labels.c)
+  }
   let fails = c.fails
   c.fails = true
   let _ = Elses.within(&c, index, ends)
   c.fails = fails
   if not c.goes_on() { return Checking.Found() }
   var live = Sampling.live(&c, one)
-  if c.checks.count != from {
+  let checked = c.checks.count
+  if checked != from and one.when == .between {
+    // When some instances have no slot, the first branch must return all the values needed by the body.
+    // Read the generations inside the occupancy check, then carry the result with the index and presence bit.
+    Elses.require(&c, live)
+    let same = Shading.read(&c, Sampling.stayed(&c, one, parts.ages))
+    let _ = Elses.back(&c, checked)
+    let kept = c.name("kept")
+    let member = Gathers.gathered(&c, checked, same, Checking.Found(), true, kept)
+    let first = c.parts.count
+    c.kept.push(&c.parts, index)
+    c.kept.push(&c.parts, member.value)
+    c.kept.push(&c.parts, member.there)
+    let values = Records.made(&c, 0, first)
+    let _ = Elses.back(&c, from)
+    let all = Gathers.gathered(&c, from, values, Checking.Found(), false, kept).value
+    one.index = Records.leaf(&c, all, 0).value
+    one.stayed = Records.leaf(&c, all, 1).value
+    live = Records.leaf(&c, all, 2)
+  } else if checked != from {
     let _ = Elses.back(&c, from)
     live = Gathers.gathered(&c, from, live, Checking.Found(), false, c.labels.t).value
   }
   Elses.require(&c, live)
   if not c.goes_on() { return Checking.Found() }
-  if one.when == .between { one.stayed = Sampling.stayed(&c, one, parts.ages) }
+  if one.when == .between and checked == from { one.stayed = Sampling.stayed(&c, one, parts.ages) }
   one.type = pool.of
   one.stride = parts.step
   sat(one.offset += parts.first)

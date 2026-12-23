@@ -5,6 +5,7 @@ Apart.difference
 Assembler.fits
 Assembler.put_note
 BigIntegers.cuts
+Boats.Tide_cast'ask
 Boats.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Chance.uniform
 Checking.symbol
@@ -16,6 +17,8 @@ Court.begin  # Fields that it does not write are not loaded.
 Court.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Devices.put  # What the ring says was written is not read again, as the events beside it do not change it.
 Eclipse.begin  # Fields that it does not write are not loaded.
+Eclipse.collect
+Eclipse.drain
 Eclipse.multiball  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Eclipse.serve  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Edited.claimed
@@ -34,6 +37,7 @@ Expressions.sign
 Faces.nested_type'recursive
 Fall.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Feeds.settle  # An `else { break }` that is proved never to run is left out, and with it what the loop carries for it.
+Field.cast
 Fixed.nearest
 Flags.run
 Flags.turns
@@ -43,6 +47,7 @@ Front.check_world
 Front.layout
 Front.rested
 Grammar.check_tree
+Greenhouse.slide
 Gulls.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Held.join
 Http.parse  # The status is made a u32 once.
@@ -53,7 +58,9 @@ Inliner.list
 Instructions.number
 Interpreter.number_cycles
 Keeper.stun  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
+Keeper.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Layouts.unfit
+Light.spread
 Linux.normalize  # A proof that nobody needs is not there.
 Literals.read_float
 Lives.behind
@@ -61,8 +68,11 @@ Lives.flow
 Lives.gather
 Lives.is_read
 Marks.tick  # Each field is loaded where it is read, and `lit`, which nothing reads, is not. The world ends in the state of spec/states.txt with this code.
+Meadow._enter'ask
 Meadow.begin  # Fields that it does not write are not loaded.
 Meadow.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
+Moths.seek
+Moths.steer
 Pieces.is_written
 Pieces.part_of
 Pieces.write
@@ -121,6 +131,7 @@ Statements.nested_find'recursive
 Statements.nested_take'recursive
 Statements.put_turns'recursive
 Statements.whole_loop'recursive
+Stroll.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Tide.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Types.pool
 Types.tagged
@@ -133,3 +144,4 @@ Worlds.amount
 Writer.ask
 Writer.home
 Writer.shape
+shape.tick  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.

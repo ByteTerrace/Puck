@@ -45,7 +45,7 @@ export struct Turn {
 /// Begins to go over the [count] elements of the type [of] from the address [from] on.
 export positional fn open(c: &Checking.Checking, from: Checking.Found, of: u32, count: u32) -> Turn {
   // The loop counts from here.
-  let _ = c.draft.constant(.u64, 0, c.labels.c)
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
   let outer = c.draft.open()
   let turns = Bounds.between(0, max(i256(count) - 1, 0))
   let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
