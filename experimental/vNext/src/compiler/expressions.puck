@@ -3218,7 +3218,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     count = as_count(&c, end)
   } else {
     let rest = if stays then Checking.Found() else added(&c, first, end)
-    if rest.gives == .value {
+    if rest.gives != .nothing {
       count = as_count(&c, rest)
     } else if more != nowhere {
       let outer = Elses.aside(&c)
@@ -3251,7 +3251,9 @@ positional fn added(c: &Checking.Checking, first: Checking.Found, end: Checking.
     let more = as_made(&c, c.draft.code.read_at(at, 1 - nth))
     let kind = c.draft.code.type(more).kind
     if as_made(&c, c.draft.code.read_at(at, nth)) != from or not kind.is_integer() or kind.is_signed() { continue }
-    return again(&c, c.value(more, c.plain(kind), at))
+    let own = c.value(more, c.plain(kind), at)
+    let range = c.range(own)
+    return if range.is_one() then c.number(.u64, range.low, c.draft.here()) else again(&c, own)
   }
   return Checking.Found()
 }
