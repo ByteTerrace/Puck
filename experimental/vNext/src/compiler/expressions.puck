@@ -47,6 +47,7 @@ import Queries
 import Quotes
 import Reasons
 import Rounds
+import Scripts
 import Tables
 import Tied
 import Types
@@ -235,7 +236,9 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     // Flags and the variants of an enum are one number, which has no step until one reads it.
     return if Enums.is_choice(&c, found.type) then Records.behind(&c, found, after) else Records.held(&c, found)
   }
-  if c.lying(what) != 0 { return Places.read(&c, field(&c, node), after) }
+  if c.lying(what) != 0 {
+    return Places.read(&c, unscripted(&c, field(&c, node), Checking.Want(), node), after)
+  }
   if what.means == .input and c.plays { return port(&c, what.at) }
   if what.means == .later { return never(&c, what.why, node) }
   if what.means == .field or what.means == .input { return never(&c, .field_or_input_in_tick, node) }
@@ -1683,6 +1686,9 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   }
   let is_name = c.kind(callee) == .Name
   if Leads.given(&c, callee) != 0 { return given_call(&c, callee, node) }
+  let stops = c.kind(callee) == .Select and Records.selected(&c, callee) == "stop"
+  let script = if stops and Scripts.is_named(&c, c.part(callee, 0)) then c.part(callee, 0) else callee
+  if Scripts.is_named(&c, script) { return begun(&c, script, node) }
   if not is_name and c.kind(callee) != .Select { return never(&c, .calls_of_other_things, node) }
   if c.is_query(node) { return query(&c, c.built_in(node), argument(&c, node, 0), node) }
   let text = c.word(callee, 0)
@@ -1723,6 +1729,17 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let found = native(&c, of, node, first, own)
   c.cuts = outer
   return found
+}
+
+// Starts the [script] that the call [node] names, or stops it where it says that. Either only writes to the state: a
+// script goes on behind the tick.
+positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.Found {
+  if c.alone != node { return never(&c, .statement_that_starts_or_stops, node) }
+  if c.count(c.part(node, 1)) != 0 { return never(&c, .as_many_values_as_it_takes, node) }
+  if c.kind(script) == .Name and not c.plays { return never(&c, .field_or_input_in_tick, script) }
+  let there = located_for(&c, script, Checking.Want(is_base = true))
+  if c.goes_on() { Scripts.set(&c, there, script == c.part(node, 0)) }
+  return Checking.Found()
 }
 
 // Whether [all] are [count] values, each with the name that it has in a call of the row [at], or with none.
@@ -3330,9 +3347,10 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
+  if found.gives == .place and Scripts.is_one(&c, found.type) { return Scripts.asked(&c, found, name, node) }
   if found.gives == .place {
     let own = Places.member(&c, found, name)
-    return if own.gives == .nothing then never(&c, .member_that_there_is, node) else own
+    return if own.gives == .nothing then never(&c, .member_that_there_is, node) else unscripted(&c, own, want, node)
   }
   if found.gives != .parts or not c.goes_on() { return never(&c, .members_of_other_values, node) }
   let own = Records.member(&c, found.type, name) else {
@@ -3340,6 +3358,17 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   if Tied.names(&c, found.type, name) { Tied.tell(&c, found) }
   return Records.part(&c, found, own)
+}
+
+// The place [found], which [node] names. Of a script nothing but a member of it, or a call, can be asked by now.
+positional fn unscripted(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  if want.is_base or not Scripts.is_one(&c, found.type) { return found }
+  return never(&c, .what_scripts_go_on_in, node)
 }
 
 // Lane [nth] of the vector [found], or the place of that.
@@ -3374,13 +3403,13 @@ positional fn nested_located(
   if not c.goes_on() { return Checking.Found() }
   let kind = c.kind(node)
   if kind == .Group and c.count(node) == 1 { return located_for(&c, c.part(node, 0), want) }
-  if kind == .Select { return selected(&c, node, Checking.Want()) }
+  if kind == .Select { return selected(&c, node, Checking.Want(is_base = want.is_base)) }
   if kind == .Element { return element(&c, node) }
   if kind == .Part { return part_of(&c, node, c.row(want.type).is.marks & .writes != .none) }
   if kind == .Text { return quoted(&c, node) }
   if kind == .Name and c.plays {
     let what = c.meant(node)
-    if c.lying(what) != 0 { return field(&c, node) }
+    if c.lying(what) != 0 { return unscripted(&c, field(&c, node), want, node) }
     if what.means == .nothing and c.word(node, 0) == "state" and c.played != nowhere and is_lent_state(&c, node) {
       return played(&c)
     }

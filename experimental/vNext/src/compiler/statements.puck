@@ -31,6 +31,7 @@ import Pir
 import Places
 import Records
 import Reports
+import Scripts
 import Operators
 import Payloads
 import Optionals
@@ -468,6 +469,11 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       c.stop(.statements_that_nothing_gets_to, at)
       return
     }
+    if c.is_script and c.kind(at) == .Wait {
+      c.stands(at)
+      wait(&c, at)
+      return
+    }
     let asks = now.part == .past
     if next != nowhere
         and not Reports.is_on(&c)
@@ -766,6 +772,8 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if kind == .Return {
     if c.count(node) == 0 {
       if c.gives.type != 0 { c.stop(.result, node) }
+      // Behind the last `wait` all that ends the script has it rest.
+      if c.is_script and not c.is_last { Scripts.set(&c, script_of(&c), false) }
       flag(&c, returns)
     } else {
       let answer = fitted(&c, c.part(node, 0), c.gives)
@@ -781,6 +789,8 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     return counting(&c, node)
   } else if kind == .While {
     return asking(&c, node)
+  } else if kind == .Wait {
+    c.stop(if c.is_script then .what_scripts_go_on_in else .script_around_this_wait, node)
   } else if kind == .Match {
     matched(&c, node) else { c.stop(.deep_statements, node) }
   } else if kind == .Value and is_end(&c, node) {
@@ -1072,6 +1082,10 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     return
   }
   if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
+  if Scripts.is_named(&c, c.target(node)) {
+    c.stop(.script_that_is_started_or_stopped, node)
+    return
+  }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 {
@@ -1808,6 +1822,149 @@ positional fn take_given(c: &Checking.Checking, give: Checking.Give) {
       c.mean(name, .local, Locals.declare(&c, name, type, values, false))
     }
     c.args.count = min(c.args.count, all.at)
+  }
+}
+
+// ---- Scripts
+
+/// Writes what goes on with the script [node]: from where it stands up to its next `wait` or its end. Each part between
+/// two of these runs only for one that stands before it, so whatever a part knew is gone in the next.
+///
+///     if at == 1 { due = clock + 180  at = 2 }     // `wait 3 seconds`
+///     if at == 2 { phase = .working  at = 0 }
+export positional fn script(c: &Checking.Checking, node: u32) {
+  // One that starts the state over is not known from the one that this begins.
+  if c.meaning(c.name("state'again")).means != .nothing { c.stop(.what_scripts_go_on_in, node) }
+  if not c.goes_on() { return }
+  let place = Operators.held(&c, Scripts.stands(&c, script_of(&c)))
+  let block = c.child(node, .Block)
+  let meanings = c.meanings.count
+  var from = c.first(block)
+  for nth in Scripts.begins..256 {
+    let end = next_wait(&c, block, from)
+    let nothing = Pir.Span(at = c.merged.count)
+    let is_here = test(&c, .equal, place.value, c.draft.constant(.u8, nth, c.labels.c), c.labels.t)
+    let way = begin(&c)
+    c.is_last = end == nowhere
+    run(&c, block, from, Rest())
+    if not c.goes_on() { return }
+    if c.is_last {
+      c.dead = false
+      Scripts.set(&c, script_of(&c), false)
+    }
+    let yes = finish(&c, way, nothing)
+    let other = begin(&c)
+    meet(&c, is_here, nothing, yes, finish(&c, other, nothing), .learnt)
+    if end == nowhere { break }
+    // What a variable from before a `wait` holds behind it would have to be kept in the state.
+    for at in from..end { if c.kind(at) == .Let or c.kind(at) == .Var { hide(&c, at) } }
+    from = c.after(block, end)
+  }
+  c.forget(meanings)
+}
+
+// The first `wait` of the script around the block [block] from the statement [from] on.
+positional fn next_wait(c: &Checking.Checking, block: u32, from: u32) -> u32 {
+  var at = from
+  while at != nowhere and c.kind(at) != .Wait bound nowhere { at = c.after(block, at) }
+  return at
+}
+
+// Has the names that the `let` or `var` [node] gives stand for what the checker cannot do yet.
+positional fn hide(c: &Checking.Checking, node: u32) {
+  let group = c.child(node, .Bindings)
+  if group == nowhere {
+    c.miss(c.name(c.word(node, 1)), .local, .what_scripts_go_on_in)
+    return
+  }
+  for at in group..max(group, c.tree.node(group).next) {
+    if c.kind(at) == .Name { c.miss(c.name(c.word(at, 0)), .local, .what_scripts_go_on_in) }
+  }
+}
+
+// Where the state has the script that the function that is checked goes on with.
+positional fn script_of(c: &Checking.Checking) -> Checking.Found {
+  let own = c.functions.get(c.function) else { return Checking.Found() }
+  return Places.member(&c, Expressions.played(&c), c.names.text(own.name))
+}
+
+// Has the script that is checked stand at the `wait` [node], and leaves it.
+positional fn wait(c: &Checking.Checking, node: u32) {
+  let lasts = lasting(&c, node)
+  hand_over(&c)
+  let sum = Operators.Made(op = .add, mode = .wrap, range = Bounds.full(.u64))
+  let when = Operators.work(&c, sum, Scripts.clock(&c), lasts)
+  var nth = Scripts.begins
+  let own = c.functions.get(c.function) else { return }
+  var one = Scripts.next_wait(&c, own.node, nowhere)
+  while one != nowhere bound nowhere {
+    wrap(nth += 1)
+    if one == node { break }
+    one = Scripts.next_wait(&c, own.node, one)
+  }
+  if one == nowhere { c.stop(.what_scripts_go_on_in, node) }
+  if not c.goes_on() { return }
+  Scripts.goes(&c, script_of(&c), when, nth)
+  c.dead = true
+}
+
+// The number of ticks that the `wait` [node] lasts, at least one, as a value of the type u64.
+positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let says = c.part(node, 0)
+  if not Scripts.counts_seconds(&c, node) {
+    let ticks = Expressions.fitted(&c, says, Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32)))
+    if c.goes_on() and c.range(ticks).low < 1 { c.stop(.wait_of_at_least_one_tick, says) }
+    return Operators.held(&c, Operators.turn(&c, ticks, .u64))
+  }
+  var span = Expressions.expression(&c, says, Checking.Want())
+  span = Numbers.settled(&c, span, if span.gives == .whole then .u32 else .fixed64, says)
+  if not c.goes_on() { return Checking.Found() }
+  let is = c.row(span.type).is
+  let is_whole = is.form == .plain and is.lanes == 1 and span.kind.is_integer() and span.kind.bytes() <= 8
+  if not is_whole and span.kind != .fixed64 { c.stop(.number_of_seconds, says) }
+  if c.goes_on() and c.range(span).low < 1 { c.stop(.wait_of_at_least_one_tick, says) }
+  let rate = Scripts.ticks_of_a_second(&c)
+  // A fraction counts in parts of a second of which there are 2^32. The nearest tick is the one that half of them more
+  // would reach, and every `wait` lasts one.
+  let half: i256 = if is_whole then 0 else 1i256 << 31
+  let least = sat(c.range(span).low * c.range(rate).low)
+  let most = sat(c.range(span).high * c.range(rate).high)
+  let last = sat(most + half)
+  if c.goes_on() and (if is_whole then last else last >> 32) > greatest(u32) {
+    c.stop(.wait_that_fits_its_count, says)
+  }
+  if not c.goes_on() { return Checking.Found() }
+  let steps = if is_whole then span else Operators.convert(&c, .raw, span, .i64, c.range(span))
+  let product = Operators.Made(op = .multiply, range = Bounds.between(least, most))
+  let ticks = Operators.work(&c, product, Operators.turn(&c, steps, .u64), Operators.turn(&c, rate, .u64))
+  if is_whole { return ticks }
+  let more = Operators.Made(op = .add, range = Bounds.between(sat(least + half), last))
+  let raised = Operators.work(&c, more, ticks, c.number(.u64, half, c.draft.here()))
+  let first = sat(least + half) >> 32
+  let down = Operators.Made(op = .shift_right, range = Bounds.between(first, last >> 32))
+  let whole = Operators.work(&c, down, raised, c.number(.u64, 32, c.draft.here()))
+  let one = Operators.Made(op = .greatest, range = Bounds.between(max(first, 1), max(last >> 32, 1)))
+  return Operators.work(&c, one, whole, c.number(.u64, 1, c.draft.here()))
+}
+
+/// Goes on with each script that is due, behind what a `tick` says, however that ended.
+export positional fn go_on(c: &Checking.Checking) {
+  if c.scripts.count == 0 or not c.goes_on() { return }
+  c.dead = false
+  for script in c.scripts.used() {
+    let state = Expressions.played(&c)
+    let is_due = Operators.held(&c, Scripts.is_due(&c, Places.member(&c, state, c.names.text(script.name))))
+    let nothing = Pir.Span(at = c.merged.count)
+    let way = begin(&c)
+    let from = c.args.count
+    c.kept.push(&c.args, state.value)
+    c.kept.push(&c.args, c.world)
+    let _ = Handed.call(&c, script.function, from, 0, nowhere, Pir.Span(), script.node)
+    Places.forget_all(&c)
+    if not c.goes_on() { return }
+    let yes = finish(&c, way, nothing)
+    let other = begin(&c)
+    meet(&c, is_due.value, nothing, yes, finish(&c, other, nothing), .learnt)
   }
 }
 

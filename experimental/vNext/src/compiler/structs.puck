@@ -11,6 +11,7 @@ import Lists
 import Opens
 import Pir
 import Records
+import Scripts
 import Tied
 import Types
 import Variants
@@ -86,7 +87,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let is_state = c.kind(own.node) == .State
   if is_state { c.starts.clear() }
   // Scripts keep where they are in members of their own, which no source writes.
-  if has_scripts(&c, own) { c.stop(.what_scripts_go_on_in, own.node) }
+  let has_others = if is_state then c.scripts_stopped else has_scripts(&c, own)
+  if has_others { c.stop(.what_scripts_go_on_in, own.node) }
   if is_state and c.child(own.node, .Fact) != nowhere { c.stop(.where_clauses, own.node) }
   if not c.goes_on() { return }
   let meanings = c.meanings.count
@@ -96,9 +98,15 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   c.opens.count = min(c.opens.count, from)
   var says: u32 = 0
   for node in own.node..max(own.node, c.tree.node(own.node).next) { if c.kind(node) == .Fact { wrap(says += 1) } }
-  let parts: &[Types.Part] = c.kept.zeros(sat(sat(c.count(own.node) - opens.count) - says))
+  let said = sat(sat(c.count(own.node) - opens.count) - says)
+  let parts: &[Types.Part] = c.kept.zeros(u64(said) + (if is_state then c.scripts.count else 0))
   var part = c.first(own.node)
   for k in 0..length(parts) {
+    if k >= said {
+      parts[k] = Scripts.member(&c, sat(u32(k - said)))
+      c.kept.push(&c.starts, 0)
+      continue
+    }
     let kind = c.kind(part)
     if kind != .Member and kind != .Field { c.stop(Expressions.not_yet(kind), part) }
     if not c.goes_on() { return }
@@ -154,13 +162,12 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   return Types.Part(name = name, type = type.type, start = start)
 }
 
-// Whether a script of the module goes on in the struct or the state [own].
+// Whether a script of the module goes on in the struct [own].
 positional fn has_scripts(c: &Checking.Checking, own: Checking.Struct) -> bool {
   let module = c.child(0, .Module)
   var one = c.first(module)
   while one != nowhere bound nowhere {
     if c.kind(one) == .Script {
-      if c.kind(own.node) == .State { return true }
       let params = c.child(one, .Parameters)
       if params != nowhere {
         for node in params..max(params, c.tree.node(params).next) {

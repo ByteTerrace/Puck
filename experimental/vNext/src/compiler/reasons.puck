@@ -18,6 +18,7 @@ export enum Reason: u16 {
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
   askers_from_0_up = 314
+  at_most_254_waits = 324
   at_most_4294967295_calls = 10
   behaviours = 11
   bit_counts_of_other_types = 12
@@ -176,6 +177,7 @@ export enum Reason: u16 {
   number_of_32_or_64_bits = 118
   number_of_bytes = 119
   number_of_its_type = 120
+  number_of_seconds = 330
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
   number_that_has_an_opposite = 122
@@ -214,6 +216,8 @@ export enum Reason: u16 {
   rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
+  script_around_this_wait = 325
+  script_that_is_started_or_stopped = 326
   set_of_flags = 151
   shaders = 152
   signed_number = 153
@@ -226,6 +230,7 @@ export enum Reason: u16 {
   state_that_a_test_makes = 321
   state_that_starts_over = 322
   state_that_the_module_shows = 297
+  statement_that_starts_or_stops = 329
   statements_that_nothing_gets_to = 158
   states_of_other_modules_in_tests = 313
   states_of_other_types = 323
@@ -303,6 +308,8 @@ export enum Reason: u16 {
   views = 222
   views_of_one_type = 250
   views_of_structs_with_views = 223
+  wait_of_at_least_one_tick = 327
+  wait_that_fits_its_count = 328
   what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_function_asks_of_its_arguments = 261
   what_a_function_promises_of_its_result = 255
@@ -340,6 +347,7 @@ const rows: [Row] = [
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
   (.askers_from_0_up, "not proved: one parameter for the number of who asks, from 0 up", true),
+  (.at_most_254_waits, "not proved: at most 254 `wait`s in a script", true),
   (.at_most_4294967295_calls, "not proved: at most 4,294,967,295 calls", true),
   (.behaviours, "behaviours", false),
   (.bit_counts_of_other_types, "bit counts of other types", false),
@@ -506,6 +514,7 @@ const rows: [Row] = [
   (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
   (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
+  (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_a_type, "not proved: a number that has a type", true),
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
@@ -544,6 +553,12 @@ const rows: [Row] = [
   (.rounded_number_that_fits, "not proved: a number that fits the type it is rounded in", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
+  (.script_around_this_wait, "not proved: a script around this `wait`", true),
+  (
+    .script_that_is_started_or_stopped,
+    "not proved: a script that something starts or stops, and assigns nothing to",
+    true,
+  ),
   (.set_of_flags, "not proved: a set of flags", true),
   (.shaders, "shaders", false),
   (.signed_number, "not proved: a signed number", true),
@@ -556,6 +571,7 @@ const rows: [Row] = [
   (.state_that_a_test_makes, "not proved: a state that a test makes", true),
   (.state_that_starts_over, "not proved: a state that starts over", true),
   (.state_that_the_module_shows, "not proved: a state that its module shows", true),
+  (.statement_that_starts_or_stops, "not proved: a statement of its own that starts or stops a script", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.states_of_other_types, "states of other types", false),
@@ -633,6 +649,8 @@ const rows: [Row] = [
   (.views, "views", false),
   (.views_of_one_type, "not proved: views of one type", true),
   (.views_of_structs_with_views, "views of structs with views", false),
+  (.wait_of_at_least_one_tick, "not proved: a `wait` of at least one tick", true),
+  (.wait_that_fits_its_count, "not proved: a `wait` that fits its count of ticks", true),
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
   (.what_a_function_asks_of_its_arguments, "not proved: what a function asks of its arguments", true),
   (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
