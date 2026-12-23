@@ -8,6 +8,7 @@ import Claims
 import Integers
 import Interfaces
 import Kinds
+import Limbs
 import Lists
 import Literals
 import Loans
@@ -461,6 +462,21 @@ positional fn variants(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces
   return all
 }
 
+// What an interface says in front of the start values of [part]: 0 where there are none, 2 where each element of an
+// array has its own, and 1 for all else.
+positional fn begins(c: &Checking.Checking, part: Types.Part) -> u32 {
+  if part.start == 0 { return 0 }
+  let is = c.row(part.type).is
+  if is.form != .array { return 1 }
+  let all = Records.leaves(&c, is.of)
+  var room: u64 = 0
+  for nth in 0..all.count {
+    let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    wrap(room += 16 * u64(one.lanes) * Limbs.count(one.kind))
+  }
+  return if length(c.text(part.start)) > room then 2 else 1
+}
+
 positional fn members(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.Member] {
   let types = &c.types[0] else { return [] }
   let parts = types.parts(run)
@@ -469,7 +485,7 @@ positional fn members(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.
     all[k] = Interfaces.Member(
       name = c.text(parts[k].name),
       type = type(&c, &f, parts[k].type),
-      begins = if parts[k].start == 0 then 0 else 1,
+      begins = begins(&c, parts[k]),
       lanes = lanes(&c, parts[k].start),
     )
   }

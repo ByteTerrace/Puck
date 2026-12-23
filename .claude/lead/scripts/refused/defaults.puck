@@ -1,0 +1,85 @@
+module T
+enum Kind { one two three }
+positional fn twice(n: u32) -> u32 { return n * 2 else 0 }
+const worked: [u32; 4] = [for i in 0..4 { twice(i + 1) }]
+const listed: [u32; 4] = [1, 0, 3, 4]
+const bytes: [u8; 4] = [1, 2, 3, 4]
+struct Pair { a: u32 = 0 b: u32 = 0 }
+const pairs: [Pair; 2] = [Pair(a = 1), Pair(b = 2)]
+// ---
+struct A { v: [u32; 4] = worked n: u32 }
+fn a1() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [u32; 4] = listed n: u32 }
+fn a2() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [u32; 4] = [1, 2, 3, 4] n: u32 }
+fn a3() -> u32 { let a = stack([A; 3])  return a[1].v[2] }
+
+struct A { v: [u32; 4] = 0 n: u32 }
+fn a4() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [u32; 4] = 7 n: u32 }
+fn a5() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [u32; 3] = listed n: u32 }
+fn a6() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [u32; 4] = bytes n: u32 }
+fn a7() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [u32; 4] = [1, 2, 3] n: u32 }
+fn a8() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [u8; 4] = [1, 2, 3, 256] n: u32 }
+fn a9() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [Pair; 2] = pairs n: u32 }
+fn b1() -> u32 { let a = stack(A)  return a.v[1].b }
+
+struct A { v: [Kind; 2] = [.two, .one] n: u32 }
+fn b2() -> bool { let a = stack(A)  return a.v[1] == .one }
+
+struct A { v: [Kind; 2] = .two n: u32 }
+fn b3() -> bool { let a = stack(A)  return a.v[1] == .one }
+
+struct A { v: [u32; 4] = worked n: u32 }
+struct B { a: A k: u32 = 3 }
+fn b4() -> u32 { let b = stack(B)  return b.a.v[2] }
+
+struct B { a: A k: u32 = 3 }
+struct A { v: [u32; 4] = worked n: u32 }
+fn b5() -> u32 { let b = stack(B)  return b.a.v[2] }
+
+struct A { v: [u32; 4] = worked n: u32 = worked[1] }
+fn b6() -> u32 { let a = stack(A)  return a.n }
+
+struct A { v: [u32; 4] = worked n: u32 }
+fn b7(a: &A) { a = A(n = 3) }
+
+struct A { v: [u32; 4] = worked n: u32 }
+fn b8() -> u32 { let a = A(n = 3)  return a.n }
+
+struct A { v: [u8; 4] = "abcd" n: u32 }
+fn b9() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [u32; 4] = nothing_there n: u32 }
+fn c1() -> u32 { let a = stack(A)  return a.v[2] }
+
+struct A { v: [Pair; 2] = Pair(a = 1) n: u32 }
+fn c2() -> u32 { let a = stack(A)  return a.v[1].b }
+
+struct A { v: [[u32; 2]; 2] = [[1, 2], [3, 4]] n: u32 }
+fn c3() -> u32 { let a = stack(A)  return a.v[1][0] }
+
+struct A { v: [fixed64; 2] = [1.5, -2] n: u32 }
+fn c4() -> fixed64 { let a = stack(A)  return a.v[1] }
+
+export struct A { v: [u32; 4] = worked n: u32 }
+export fn c5(a: &A) -> u32 { return a.v[1] }
+
+export struct A { v: [u32; 4] = [1, 2, 3, 4] w: [u32; 2] = 0 n: u32 }
+export fn c6(a: &A) -> u32 { return a.v[1] }
+
+struct A { v: [u128; 2] = [1, 340282366920938463463374607431768211455] n: u32 }
+fn c7() -> u128 { let a = stack(A)  return a.v[1] }
