@@ -1220,9 +1220,17 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   if c.why == .fault and c.told.needs == .neither { return false }
   c.retry()
   let kind = Expressions.kind_of_all(&c, node, Expressions.widest(&c, node).kind)
-  let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
+  let begun = c.draft.here()
+  var all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
+  if c.why == .fault and c.told.needs == .bits {
+    // Nobody can have all of it, but its low bits are there for a `wrap`.
+    c.retry()
+    let _ = c.learned.leave(&c.draft, mark)
+    Counts.cut(&c, begun)
+    all = Checking.Found(value = nowhere)
+  }
   if not c.goes_on() or not kind.is_integer() { return false }
-  let _ = c.draft.constant(all.kind, 0, c.labels.c)
+  if all.value != nowhere { let _ = c.draft.constant(all.kind, 0, c.labels.c) }
   let low = Expressions.low(&c, node, kind)
   let _ = c.draft.constant(kind, 0, c.labels.c)
   let own = Checking.Local(label = name, type = c.plain(kind), value = all.value, low = low.value)

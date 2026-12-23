@@ -139,7 +139,7 @@ export positional fn sum(
   let most = max(c.draft.known(x.value).words, c.draft.known(y.value).words)
   let words = max(sat(u32((bits + 63) / 64)), most)
   if words > most_words {
-    c.stop(.more_than_256_bits, node)
+    TellMath.too_long(&c, node)
     return Checking.Found()
   }
   let low = if has_sign then least(i256) else max(Bounds.result(op, own, other).low, 0)

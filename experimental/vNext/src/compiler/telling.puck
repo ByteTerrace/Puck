@@ -4,7 +4,7 @@ import Grammar
 import Said
 
 /// During inference an overflowing sum or a short clamp can ask for a destination type.
-export enum Needs { neither sum clamp }
+export enum Needs { neither sum clamp bits }
 export struct Told { book: Said.Book before: Said.Mark needs: Needs = .neither deferred_owner: u32 = 0 }
 
 /// A trial that changed its mind drops the whole fault, including all its edits.

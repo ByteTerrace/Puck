@@ -27,7 +27,6 @@ export enum Reason: u16 {
   calls_of_other_things = 19
   calls_with_blocks_that_are_counted_while_they_run = 235
   calls_with_other_arguments = 20
-  choices_of_optional_views = 236
   chosen_types = 21
   clamp_of_other_types = 22
   comparing_views_without_the_module_views = 238
@@ -120,7 +119,6 @@ export enum Reason: u16 {
   one_thing_to_make_room_for = 126
   one_value_without_a_name = 127
   one_variant_that_holds_a_value = 128
-  operand_without_a_value = 129
   operands_of_one_type = 130
   operator_of_its_type = 131
   operators_of_256_bits = 132
@@ -222,7 +220,6 @@ const rows: [Row] = [
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
   (.calls_with_other_arguments, "calls with other arguments", false),
-  (.choices_of_optional_views, "choices of optional views", false),
   (.chosen_types, "types that are chosen", false),
   (.clamp_of_other_types, "`clamp` between limits of other types", false),
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
@@ -319,7 +316,6 @@ const rows: [Row] = [
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
   (.one_value_without_a_name, "not proved: one value without a name", true),
   (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
-  (.operand_without_a_value, "an operand without a value", false),
   (.operands_of_one_type, "not proved: operands of one type", true),
   (.operator_of_its_type, "not proved: an operator of its type", true),
   (.operators_of_256_bits, "operators of 256 bits", false),
