@@ -201,6 +201,7 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
     bare[k] = Interfaces.Member(name = fields[k].name, type = fields[k].type, was = fields[k].was)
   }
   made.members = bare
+  made.gone = Lineages.names(&c, c.row(c.state).is.retired)
   made.facts = facts(&c, Claims.of(&c, c.state_claims), 0)
   c.kept.push(&f.types, made)
   f.it.types = f.types.items[0..f.types.count] else []

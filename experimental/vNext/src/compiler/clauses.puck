@@ -505,7 +505,12 @@ positional fn add_name(c: &Checking.Checking, own: Checking.Function, sum: &Sum,
   if not c.goes_on() { return false }
   let of = place_of(&c, own, c.word(at, 0))
   if of == nowhere { TellInvariants.no_fact(&c, sum.ask) }
-  if of != nowhere and of != Claims.result { c.note(at, Checking.Meaning(means = .local)) }
+  if of != nowhere and of != Claims.result {
+    c.note(
+      at,
+      if sum.whose == .fields then Checking.Meaning(means = .field, at = of) else Checking.Meaning(means = .local),
+    )
+  }
   var type = if of != Claims.result then (c.params_of(own.params)[of] else Checking.Param()).type
       else if Optionals.is_one(&c, own.gives.type) then Optionals.inner(&c, own.gives.type)
       else own.gives

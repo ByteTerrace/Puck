@@ -40,6 +40,12 @@ export positional fn member(c: &Checking.Checking, at: u32, type: u32, name: [u8
       else Checking.Note(use = .reads, home = homed(&c, home), name = c.name(of), member = member)
 }
 
+/// Notes that the token [at] names the field [name] of the state before, which is one of the state by an earlier name.
+export positional fn before(c: &Checking.Checking, at: u32, name: [u8]) {
+  let to = &c.notes[at] else { return }
+  to = Checking.Note(use = .reads, name = c.name("state"), member = c.name(name))
+}
+
 /// Notes that [node] names the question [type], as in `stack(cast)`.
 export positional fn asked(c: &Checking.Checking, node: u32, type: u32) {
   let to = &c.notes[last(&c, node)] else { return }

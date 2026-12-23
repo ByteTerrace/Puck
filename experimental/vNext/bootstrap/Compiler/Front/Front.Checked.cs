@@ -24,6 +24,7 @@ public static unsafe partial class Front {
         Starts = 32,
         Passes = 64,
         Witness = 128,
+        Settled = 256,
         Unfolded = 512,
     }
 
@@ -54,7 +55,8 @@ public static unsafe partial class Front {
     /// of those that declare a type in these, and <paramref name="lend"/> gives the text of a module with the functions of others that the constants take, and with all that these call.
     /// <c>Marks</c> has for each step, in the order of the text, where in the source the statement begins that it was written for.
     /// <paramref name="interfaces"/> are those that the module can implement.
-    /// <paramref name="asked"/> selects optional outputs (<c>Tests</c>, <c>Signatures</c>, <c>Names</c>, <c>Explained</c>, <c>Waits</c>, <c>Starts</c>, <c>Passes</c>, <c>Witness</c>).
+    /// <paramref name="asked"/> selects optional outputs (<c>Tests</c>, <c>Signatures</c>, <c>Names</c>, <c>Explained</c>, <c>Waits</c>, <c>Starts</c>, <c>Passes</c>, <c>Witness</c>), and with <c>Settled</c> passes over `migrate`.
+    /// <paramref name="before"/> is the state that `migrate` reads as `old`: then <c>Pir</c> has the function <c>migrate</c>, unless the state is laid out as it was. Without it that block is only checked.
     /// </summary>
     internal static CheckResult Checked(
         Tree tree,
@@ -64,7 +66,8 @@ public static unsafe partial class Front {
         Asked asked = Asked.None,
         Diagnostics? said = null,
         IEnumerable<DeclaredInterface>? interfaces = null,
-        Seq<Seq<UInt128>>? given = null) {
+        Seq<Seq<UInt128>>? given = null,
+        LayoutDescriptor? before = null) {
         if (Entered("check") == 0) throw Older("checker.puck");
         var pins = new List<GCHandle>();
         Tree.View Pinned(byte[] bytes) {
@@ -85,8 +88,9 @@ public static unsafe partial class Front {
         var walk = new Thread(() => {
             try {
                 fixed (byte* code = lent)
+                fixed (byte* earlier = before?.Encode())
                 fixed (Shown* first = others)
-                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, uint, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (uint)asked);
+                fixed (Answer* into = &answers[0]) all = ((delegate* unmanaged<nint, nint, long, Shown*, long, Answer*, nint, byte*, long, uint, byte*, long, nint>)Entered("check"))(tree.File, types.Value, 1, first, others.Length, into, made.Value.System, code, lent?.Length ?? 0, (uint)asked, earlier, before is null ? 0 : before.Encode().Length);
             } catch (Exception e) { wrong = e; }
         }, (int)X64.Linker.ForeignStack);
         walk.Start();
@@ -126,7 +130,7 @@ public static unsafe partial class Front {
         } finally {
             Close(all);
         }
-        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), asked, said, interfaces, given);
+        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), asked, said, interfaces, given, before: before);
         return answer;
     }
 

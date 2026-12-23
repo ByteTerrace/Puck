@@ -6,6 +6,7 @@
 module Leads
 import Checking
 import Families
+import Heirs
 import Imports
 import Pir
 import Records
@@ -28,6 +29,7 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   if lying != 0 { return lying }
   if what.means == .input and c.plays { return (c.inputs.get(what.at) else Checking.Input()).shows }
   if what.means != .nothing { return 0 }
+  if kind == .Select and Heirs.is_state(&c, c.part(node, 0)) { return Heirs.field(&c, Records.selected(&c, node)) }
   if kind == .Select {
     let run = c.run(Records.selected(&c, node))
     for one in c.members(led(&c, before(&c, c.part(node, 0)))) { if one.name == run { return one.type } }

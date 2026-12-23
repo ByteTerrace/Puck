@@ -1380,6 +1380,8 @@ positional fn qualified_type_name(c: &Checking.Checking, type: u32) -> [u8] {
 
 positional fn state_param_name(c: &Checking.Checking) -> [u8] {
   if c.function == nowhere or c.state == 0 { return "" }
+  // The state that `migrate` makes has no name there, so what a function would call it stands for one.
+  if c.migrates { return "own" }
   let fn_info = c.functions.get(c.function) else { return "" }
   for param in c.params_of(fn_info.params) {
     let is = c.row(param.type.type).is
