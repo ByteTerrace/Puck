@@ -63,7 +63,7 @@ public sealed partial class ReferencePages {
             var reached = program.Where(s => library || !s.Standard).Select(s => s.Path).ToHashSet(StringComparer.Ordinal);
             var waiting = new Queue<string>(reached);
             while (waiting.TryDequeue(out var path)) {
-                foreach (var to in trees[path].SelectMany(Checker.ImportsOf).SelectMany(i => modules[i.Name]).Where(m => reached.Add(m.Path))) waiting.Enqueue(to.Path);
+                foreach (var to in trees[path].SelectMany(Checker.ImportsOf).Select(i => i.Name).Concat(Files.Imported(Trees[path].Source)).SelectMany(i => modules[i]).Where(m => reached.Add(m.Path))) waiting.Enqueue(to.Path);
             }
             return new Program([.. program.Where(s => reached.Contains(s.Path))], [.. program.SelectMany(s => trees[s.Path]).Where(t => t.Kind == SyntaxKind.World).Select(t => Checker.NameOf(t, 1)!)], library, [.. program.Where(s => s.Standard)]);
         }).DistinctBy(p => string.Join('\n', p.Sources.Select(s => s.Path)))];
