@@ -884,8 +884,10 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
     r.asked = wrap(u64(first))
     return .fault
   }
-  if op != .split or step.extra.count > 0 { return .unknown }
+  if op != .split { return .unknown }
   if r.splits { return .asks_split }
+  // Whoever plays a split alone would have to hand over what it takes to each part.
+  if step.extra.count > 0 { return .unknown }
   let to = &r.lanes.items[r.end..u64(r.end) + 4] else { return .full }
   let count = to[1]
   if count == 0 {
