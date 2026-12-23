@@ -83,7 +83,9 @@ positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   // What stops deep in a step does not know of which node that is.
   if not c.goes_on() and c.where == 0 { c.where = node }
   if found.gives == .sampled {
-    return if want.is_base then found else never(&c, .snapshot_member, node)
+    if want.is_base { return found }
+    if not want.several { return never(&c, .snapshot_member, node) }
+    return SnapshotReads.whole(&c, found, node)
   }
   if found.gives == .parts and not want.several {
     let one = if_there(&c, found)
@@ -1391,7 +1393,8 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
 
 // The way [node] of a choice, of which only the low bits count in the type [cut] if that is one.
 positional fn way(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
-  return if cut == .none then expression(&c, node, want) else low(&c, node, cut)
+  let found = if cut == .none then expression(&c, node, want) else low(&c, node, cut)
+  return if found.gives == .sampled then SnapshotReads.whole(&c, found, node) else found
 }
 
 // Whether [node] is a variant without the name of its enum.
