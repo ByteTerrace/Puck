@@ -320,7 +320,7 @@ positional fn worked(
   }
   // The least number of a signed type has no opposite there.
   let flips = own.divides and kind.is_signed() and x.low == full.low and y.low <= -1 and y.high >= -1
-  if flips and not want.exact {
+  if flips and not want.exact and not c.spreads {
     return c.unproved(.division_that_fits, a, node)
   }
   let made = exactly(&c, op, a, b)
@@ -342,10 +342,22 @@ positional fn worked(
     if wide.bytes() > 16 and kind.bytes() <= 16 { c.outside("arithmetic past 128 bits in the function body") }
     let is_cut = Operators.is_cut(&c, a, wide) or Operators.is_cut(&c, b, wide)
     let same = Operators.turn_both(&c, a, b, wide)
-    let p = same.a
-    let q = same.b
-    if p.gives == .number and q.gives == .number { return folded(&c, op, .proved, p, q, node) }
-    let found = Operators.work(&c, Operators.Made(op = op, range = made, ease = own.ease, early = own.early), p, q)
+    if same.a.gives == .number and same.b.gives == .number { return folded(&c, op, .proved, same.a, same.b, node) }
+    let p = Operators.held(&c, same.a)
+    let q = Operators.held(&c, same.b)
+    let by = if own.divides and wide.bytes() <= 16 then Operators.proved(&c, q, true, nowhere) else q.value
+    let lhs = if own.divides
+        and wide.bytes() <= 16
+        and wide.is_signed()
+        and ((y.low <= -1 and y.high >= -1) or x.low >= 0) then Operators.proved(&c, p, true, nowhere)
+        else p.value
+    let found = Operators.put(
+      &c,
+      Operators.Made(op = op, range = made, ease = own.ease, early = own.early),
+      [lhs, by],
+      p,
+      q,
+    )
     return exact(&c, if fits then Operators.turn(&c, found, kind) else found, kind, is_cut)
   }
   var mode: Pir.Mode = .proved

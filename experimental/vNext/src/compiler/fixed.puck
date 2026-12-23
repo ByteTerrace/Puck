@@ -1104,6 +1104,7 @@ export positional fn whole(
   op: Pir.Op,
   a: Checking.Found,
   kind: Kinds.Kind,
+  mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
   if not a.kind.is_fixed() { c.stop(.fixed_point_number, node) }
@@ -1111,11 +1112,29 @@ export positional fn whole(
   if (a.is_formula and not fits(&c, plan, 1, node)) or not c.goes_on() { return a }
   let how: Plans.Rounds = if op == .round then .nearest else .floor
   let range = c.plans.rounded(c.plans.node(plan), 1, how)
-  if not range.within(Bounds.full(kind)) {
-    var fits = a
-    fits.kind = kind
-    fits.type = Operators.as_many(&c, a, kind)
-    return c.unproved(.rounded_number_that_fits, fits, node)
+  let full = Bounds.full(kind)
+  if not range.within(full) {
+    if mode == .proved {
+      var fits = a
+      fits.kind = kind
+      fits.type = Operators.as_many(&c, a, kind)
+      return c.unproved(.rounded_number_that_fits, fits, node)
+    }
+    let out = if mode == .saturate then range.saturate(full) else full
+    if a.is_formula {
+      let own = c.plans.node(plan)
+      return stored(&c, a, plan, Plans.End(f = plan, how = how, mode = mode, kind = kind, lanes = own.lanes), out)
+    }
+    if a.gives == .number {
+      return c.number(kind, if mode == .saturate then out.low else Bounds.cyclic(kind, range.low), a.after)
+    }
+    let wide = Operators.work(
+      &c,
+      Operators.Made(op = op, kind = .i64, range = range, ease = .asked),
+      a,
+      Checking.Found(),
+    )
+    return Operators.convert(&c, if mode == .saturate then .narrow else .wrap, wide, kind, out)
   }
   if a.is_formula {
     let own = c.plans.node(plan)

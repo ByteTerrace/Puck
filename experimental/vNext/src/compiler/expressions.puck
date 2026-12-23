@@ -1552,7 +1552,10 @@ positional fn over_lanes(
   if want.mode != .proved { return never(&c, .built_ins, node) }
   spread(&c, of, nowhere, want.exact)
   if not c.goes_on() { return Checking.Found() }
-  if c.lanes == 1 { return expression(&c, of, want) }
+  if c.lanes == 1 {
+    if c.fails and c.span.name != 0 { c.asked = true }
+    return expression(&c, of, want)
+  }
   let lanes = c.lanes
   let kind = c.lane_kind
   let kept = c.steady.count
@@ -1560,13 +1563,21 @@ positional fn over_lanes(
   var own = want
   own.kind = kind
   own.type = c.plain(kind)
+  if c.spreads and kind.is_integer() {
+    own.exact = false
+    own.mode = .wrap
+  }
   var total = Checking.Found()
   for nth in 0..lanes {
     if not c.goes_on() { break }
     c.lanes = lanes
     c.lane_kind = kind
     c.lane = sat(nth + 1)
-    let one = expression(&c, of, Checking.Want(type = own.type, kind = kind, exact = kind.is_integer()))
+    let one = expression(
+      &c,
+      of,
+      Checking.Want(type = own.type, kind = kind, exact = not c.spreads and kind.is_integer()),
+    )
     c.lane = 0
     total = if nth == 0 then one else Natives.operated(&c, .add, total, one, own, node)
   }
@@ -1792,7 +1803,9 @@ positional fn nested_front(
   let is_number = kind == .Name and c.meant(node).means == .constant
   let lies = (kind == .Name or kind == .Select or kind == .Element) and not disturbed
   if is_number or lies or (kind == .Invoke and filled_with(&c, node) != nowhere) { return true }
-  let own_want = if kind == .Conditional and c.lanes > 1 and c.lane_kind != .none
+  let own_want = if kind == .Invoke and c.built_in(node).way == .sum
+      then Checking.Want(exact = true, is_sum = true, several = true)
+      else if kind == .Conditional and c.lanes > 1 and c.lane_kind != .none
       then Checking.Want(
         type = c.plain_of(Pir.vector(kind = c.lane_kind, lanes = u8(clamp(c.lanes, 1, 4)))),
         several = true,
@@ -2626,9 +2639,13 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     if of.does == .whole {
       let args = c.part(inner, 1)
       if c.count(args) != 1 or c.own(c.first(args)) != "" { return never(&c, .as_many_values_as_it_takes, inner) }
-      let a = expression(&c, argument(&c, inner, 0), Checking.Want(several = true))
+      let a = laned(&c, argument(&c, inner, 0), Checking.Want(several = true))
       if not c.goes_on() { return a }
-      return Shading.rounded(&c, of.op, a, want, inner)
+      if Lanes.opened(&c, a).kind == .float32 { return Shading.rounded(&c, of.op, a, want, inner) }
+      var own = want
+      own.mode = .saturate
+      return if Lanes.is_one(&c, a) then Lanewise.whole(&c, of.op, a, own, inner)
+          else Natives.whole(&c, of.op, a, own, inner)
     }
     let kind = c.kind_named(inner)
     if kind != .none { return conversion(&c, argument(&c, inner, 0), kind, .saturate, node) }
@@ -2884,6 +2901,9 @@ positional fn nested_low(
     let a = low(&c, c.part(node, 0), kind)
     if not c.goes_on() { return a }
     return Numbers.operate(&c, .subtract, c.number(kind, 0, a.after), a, wraps, node)
+  }
+  if what == .Invoke and c.built_in(node).does == .absolute {
+    return Natives.absolute(&c, low(&c, argument(&c, node, 0), kind), wraps, node)
   }
   if what == .Invoke and c.kind(c.part(node, 0)) == .Name {
     let to = c.kind_named(node)

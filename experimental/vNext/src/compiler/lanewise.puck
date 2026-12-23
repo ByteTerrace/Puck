@@ -136,7 +136,7 @@ export positional fn whole(
   // The place says of which type each lane is, as it does for a number.
   let row = c.row(want.type).is
   let kind = if Lanes.count(&c, want.type) > 1 then row.kind else want.kind
-  return Lanes.closed(&c, Natives.whole(&c, op, one, Checking.Want(kind = kind), node))
+  return Lanes.closed(&c, Natives.whole(&c, op, one, Checking.Want(kind = kind, mode = want.mode), node))
 }
 
 /// What `kind(...)` makes of each lane of [of], with [mode] for what does not fit.
