@@ -10,6 +10,7 @@ import Kinds
 import Lists
 import Memory
 import Pir
+import Supplies
 import ShaderCode
 import Spirv
 import Views
@@ -65,8 +66,7 @@ struct Writer {
   push: u32                      // the variables of the push block and the two buffers, or 0
   shown: u32
   computed: u32
-  from: Memory.Source
-  full: bool
+  supply: Supplies.Supply
 }
 
 positional fn fresh(w: &Writer) -> u32 {
@@ -75,17 +75,10 @@ positional fn fresh(w: &Writer) -> u32 {
   return id
 }
 
-positional fn put(w: &Writer, to: &Lists.List(u32), word: u32) {
-  if not Growable.push(to = &to, item = word, from = &w.from) { w.full = true }
-}
-
 // Writes an instruction with [operands] to [to].
 positional fn say(w: &Writer, to: &Lists.List(u32), code: Spirv.Code, operands: [u32]) {
-  let head = code.head(length(operands))
-  if not Growable.push(to = &to, item = head, from = &w.from)
-      or not Growable.push_all(to = &to, items = operands, from = &w.from) {
-    w.full = true
-  }
+  w.supply.push(&to, code.head(length(operands)))
+  w.supply.push_all(&to, operands)
 }
 
 // ---- types and constants
@@ -97,7 +90,7 @@ positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
   let n = length(operands)
   let head = code.head(n)
   let next: u32 in 0..=Indexes.most = w.globals.count else {
-    w.full = true
+    w.supply.mark_short()
     return 0
   }
   let at = Growable.find_or_insert(
@@ -109,15 +102,15 @@ positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
     },
     number = next,
     same = (number) { is_same(w.globals.items, number, own, head, operands) },
-    from = &w.from,
+    from = &w.supply.from,
   ) else {
-    w.full = true
+    w.supply.mark_short()
     return 0
   }
   if at != next { return w.globals.items[u64(at) + 1 + own] else 0 }
   let id = w.fresh()
-  w.put(&w.globals, head)
-  for i in 0..n { w.put(&w.globals, if i == own then id else operands[i]) }
+  w.supply.push(&w.globals, head)
+  for i in 0..n { w.supply.push(&w.globals, if i == own then id else operands[i]) }
   return id
 }
 
@@ -141,9 +134,9 @@ positional fn pointer(w: &Writer, storage: u32, type: u32) -> u32 {
 // A struct, of which each is its own: two of them can differ in their decorations.
 positional fn struct_of(w: &Writer, members: [u32]) -> u32 {
   let id = w.fresh()
-  w.put(&w.globals, Spirv.head(code = .type_struct, operands = length(members) + 1))
-  w.put(&w.globals, id)
-  if not Growable.push_all(to = &w.globals, items = members, from = &w.from) { w.full = true }
+  w.supply.push(&w.globals, Spirv.head(code = .type_struct, operands = length(members) + 1))
+  w.supply.push(&w.globals, id)
+  w.supply.push_all(&w.globals, members)
   return id
 }
 
@@ -228,7 +221,7 @@ positional fn port(w: &Writer, p: Port, storage: u32, is_flat: bool) {
     w.note([id, at_location, p.location])
     if is_flat { w.note([id, flat]) }
   }
-  w.put(&w.names, id)
+  w.supply.push(&w.names, id)
 }
 
 positional fn push_block(w: &Writer, o: &Outside) {
@@ -236,13 +229,13 @@ positional fn push_block(w: &Writer, o: &Outside) {
   let members = o.members.used()
   for i in 0..length(members) {
     let type = w.type_id(members[i].type)
-    w.put(&types, type)
+    w.supply.push(&types, type)
   }
   let block = w.struct_of(types.used())
   w.note([block, is_block])
   for i in 0..length(members) { w.note_member([block, u32(i), at_offset, members[i].offset]) }
   w.push = w.variable(push_constant, block)
-  w.put(&w.names, w.push)
+  w.supply.push(&w.names, w.push)
 }
 
 // A buffer of words. The array of both is one type, and the block of each its own.
@@ -256,7 +249,7 @@ positional fn buffer(w: &Writer, binding: u32, is_first: bool, writes: bool) -> 
   let words = w.variable(storage_buffer, block)
   w.note([words, descriptor_set, 0])
   w.note([words, at_binding, binding])
-  w.put(&w.names, words)
+  w.supply.push(&w.names, words)
   return words
 }
 
@@ -268,11 +261,11 @@ positional fn tell(w: &Writer, code: Spirv.Code, operands: [u32]) { w.say(&w.cod
 // Begins an instruction in the code, whose words follow by [more] and are counted by [close].
 positional fn open(w: &Writer, code: Spirv.Code) -> u32 {
   let at = w.code.count
-  w.put(&w.code, code.head(0))
+  w.supply.push(&w.code, code.head(0))
   return at
 }
 
-positional fn more(w: &Writer, word: u32) { w.put(&w.code, word) }
+positional fn more(w: &Writer, word: u32) { w.supply.push(&w.code, word) }
 
 positional fn close(w: &Writer, at: u32) {
   let head = w.code.items[at] else { return }
@@ -378,9 +371,9 @@ positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
 positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(u32)) {
   let seen = stack(Lists.List(u32))
   let path = stack(Lists.List(u32))
-  for _ in 0..g.blocks.count { w.put(&seen, 0) }
-  w.put(&path, 0)
-  if w.full { return }
+  for _ in 0..g.blocks.count { w.supply.push(&seen, 0) }
+  w.supply.push(&path, 0)
+  if w.supply.short { return }
   // How many of the ways out of a block the walk has taken, plus one, stands in `seen`.
   while path.count > 0 bound greatest(u32) {
     let at = path.items[path.count - 1] else { break }
@@ -392,9 +385,9 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
         else ShaderCode.nowhere
     if to == ShaderCode.nowhere {
       sat(path.count -= 1)
-      w.put(&order, at)
+      w.supply.push(&order, at)
     } else if seen.get(to) == 0 {
-      w.put(&path, to)
+      w.supply.push(&path, to)
     }
   }
   Views.reverse(items = order.used())
@@ -406,12 +399,17 @@ const main: [u8] = "main"
 
 /// Writes the shader [g] with what [outside] says to words in room from [from], or returns `none` if there is not
 /// enough.
-export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) -> [u32]? {
+export fn write(g: &ShaderCode.Graph, outside: &Outside, from: &Memory.Source) -> [u32]? {
   let w = stack(Writer)
-  w.from = from
+  let out = stack(Lists.List(u32))
+  if not w.supply.run(from = &from, work = () { w.write_all(&g, &outside, &out) }) { return none }
+  return out.used()
+}
+
+positional fn write_all(w: &Writer, g: &ShaderCode.Graph, outside: &Outside, out: &Lists.List(u32)) {
   w.next = 1
-  for _ in 0..g.values.count { w.put(&w.ids, 0) }
-  for _ in 0..g.blocks.count { w.put(&w.labels, 0) }
+  for _ in 0..g.values.count { w.supply.push(&w.ids, 0) }
+  for _ in 0..g.blocks.count { w.supply.push(&w.labels, 0) }
   let is_fragment = outside.stage == .fragment
   let is_compute = outside.stage == .compute
   for p in outside.inputs.used() {
@@ -441,19 +439,18 @@ export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) ->
   }
   w.tell(.function_end, [])
 
-  let out = stack(Lists.List(u32))
-  if not Growable.push_all(to = &out, items = [0x07230203, 0x00010600, 0, w.next, 0], from = &w.from) { return none }
+  w.supply.push_all(&out, [0x07230203, 0x00010600, 0, w.next, 0])
   w.say(&out, .capability, [1])                // Shader
   if w.wide { w.say(&out, .capability, [11]) }  // Int64
   // The text GLSL.std.450.
   if w.math != 0 { w.say(&out, .ext_inst_import, [w.math, 0x4C534C47, 0x6474732E, 0x3035342E, 0]) }
   w.say(&out, .memory_model, [0, 1])           // Logical, GLSL450
-  w.put(&out, Spirv.head(code = .entry_point, operands = u64(w.names.count) + 4))
-  w.put(&out, if is_compute then 5 else if is_fragment then 4 else 0)
-  w.put(&out, entry)
-  w.put(&out, 0x6E69616D)      // The text main
-  w.put(&out, 0)
-  if not Growable.push_all(to = &out, items = w.names.used(), from = &w.from) { return none }
+  w.supply.push(&out, Spirv.head(code = .entry_point, operands = u64(w.names.count) + 4))
+  w.supply.push(&out, if is_compute then 5 else if is_fragment then 4 else 0)
+  w.supply.push(&out, entry)
+  w.supply.push(&out, 0x6E69616D)      // The text main
+  w.supply.push(&out, 0)
+  w.supply.push_all(&out, w.names.used())
   if is_fragment {
     w.say(&out, .execution_mode, [entry, 7])   // OriginUpperLeft
     for p in outside.outputs.used() {
@@ -466,11 +463,7 @@ export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) ->
   } else if is_compute {
     w.say(&out, .execution_mode, [entry, 17, outside.local.x, outside.local.y, outside.local.z])   // LocalSize
   }
-  if not Growable.push_all(to = &out, items = w.notes.used(), from = &w.from)
-      or not Growable.push_all(to = &out, items = w.globals.used(), from = &w.from)
-      or not Growable.push_all(to = &out, items = w.code.used(), from = &w.from) {
-    return none
-  }
-  if w.full or g.full { return none }
-  return out.used()
+  w.supply.push_all(&out, w.notes.used())
+  w.supply.push_all(&out, w.globals.used())
+  w.supply.push_all(&out, w.code.used())
 }

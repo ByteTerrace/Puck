@@ -1,0 +1,9 @@
+// edits mend it
+module Main
+struct Two { a: T b: T } where T in any
+fn f(x: T, n: u32) -> u32 depth 9 where T in any {
+  if n == 0 { return 0 }
+  // says E004 placeholder
+  return f(x = Two(a = x, b = x), n = n - 1)
+}
+fn begin() -> u32 { return f(x = 1u8, n = 3) }

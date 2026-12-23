@@ -10,11 +10,11 @@
 /// A step takes a value from its slot if it can. Where it asks for a register, [Reload] names one that is free there.
 /// If none is, the scan runs again and keeps one free at that step.
 module Registers
-import Growable
 import Lists
 import Lives
 import Machine
 import Memory
+import Supplies
 import Schedules
 
 /// Where a value lives: in the register `number`, or in its slot `number`, the last of those that it takes.
@@ -120,12 +120,7 @@ struct Work {
   allowed: u32
   temps: u32           // The number of the first value that is a register for a step.
   made: Choice
-  from: Memory.Source
-  full: bool
-}
-
-positional fn add(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Growable.push(to = &to, item = item, from = &w.from) { w.full = true }
+  supply: Supplies.Supply
 }
 
 // Notes why there is no choice, the first time.
@@ -167,7 +162,7 @@ positional fn one_of(w: &Work, v: u32) -> u32 {
 // ---- before the scan
 
 positional fn link(w: &Work, v: u32, tie: Tie, to: u32) {
-  w.add(&w.links, Link(to = to, next = 0, tie = tie))
+  w.supply.push(&w.links, Link(to = to, next = 0, tie = tie))
   let number = sat(w.links.count - 1)
   w.append(v, number, number)
 }
@@ -209,7 +204,7 @@ positional fn wishes(w: &Work) {
           if i != j { continue }
           w.link(own, .copy, u.value)
           w.link(u.value, .copy, own)
-          w.add(&w.moves, Move(to = own, from = u.value, depth = (w.lives.depth[n] else 0)))
+          w.supply.push(&w.moves, Move(to = own, from = u.value, depth = (w.lives.depth[n] else 0)))
           continue
         }
         if u.asks & (if i == 0 then .like_first else .like_second) != .none { w.link(own, .copy, u.value) }
@@ -270,7 +265,7 @@ positional fn put(w: &Work, v: u32, own: u32) {
     do = (from, to) { for p in from..to { if let held = w.taken[p] { w.taken[p] = (held & ~was) | own } } },
   )
   if own != 0 {
-    w.add(&w.placed, v)
+    w.supply.push(&w.placed, v)
   } else if v >= w.temps {
     w.fail(.temp, w.life(v).start / 2)
   } else {
@@ -312,7 +307,7 @@ positional fn place(w: &Work, v: u32) {
   for one in placed {
     let other = w.life(one)
     if other.end <= own.start or w.value(one).own == 0 { continue }
-    w.add(&w.placed, one)
+    w.supply.push(&w.placed, one)
     if w.lives.meet(own, other) {
       let r = tzcnt(w.value(one).own) & 31
       all[r] = sat(all[r] + w.worth(one))
@@ -399,7 +394,7 @@ positional fn list(w: &Work, s: Machine.Step) {
       if turn == 0 and w.still(o.value) == 0 { continue }
       let before = any(for u in used where u.value == o.value)
       let after = any(for d in defined where d.value == o.value)
-      w.add(&w.made.reloads, Reload(o.value, Machine.nothing, before, after))
+      w.supply.push(&w.made.reloads, Reload(o.value, Machine.nothing, before, after))
     }
   }
 }
@@ -457,7 +452,7 @@ positional fn reload(w: &Work) -> bool {
     for _ in 0..u32(s.temps) + s.vector_temps {
       let temp = w.value(sat(w.temps + made.temps.count)).own
       held = held | temp
-      w.add(&made.temps, wrap(tzcnt(temp)))
+      w.supply.push(&made.temps, wrap(tzcnt(temp)))
     }
     if made.slots == 0 or (s.what == .label and not (w.targets[s.label] else true)) { continue }
     if s.what.takes_slots() or s.what == .label or s.what == .jump {
@@ -570,31 +565,29 @@ positional fn in_slot(w: &Work, v: u32) -> bool { return v < w.temps and w.value
 positional fn begin(w: &Work) -> bool {
   let steps = w.f.steps
   let shapes = w.f.shapes
-  let from = &w.from
   w.temps = u32(length(shapes)) else { return false }
-  w.lives.from = from
   var more: u32 = 0
   for s in steps { more = sat(more + (u32(s.temps) + s.vector_temps)) }
-  if not w.lives.gather(&w.f, more) { return false }
+  if not w.lives.gather(&w.f, more, &w.supply) { return false }
   let points = 2 * length(steps) + 2
-  w.values = room([Value; length(w.lives.each)], &from) else { return false }
-  w.starting = room([u32; points], &from) else { return false }
-  w.taken = room([u32; points], &from) else { return false }
-  w.fixed = room([u32; points], &from) else { return false }
-  w.kept = room([u32; length(steps)], &from) else { return false }
-  w.made.homes = room([Home; w.temps], &from) else { return false }
-  w.made.given = room([Given; length(steps)], &from) else { return false }
-  w.stays = room([u32; 32], &from) else { return false }
-  w.targets = room([bool; w.f.labels], &from) else { return false }
+  w.values = w.supply.zeros(length(w.lives.each))
+  w.starting = w.supply.zeros(points)
+  w.taken = w.supply.zeros(points)
+  w.fixed = w.supply.zeros(points)
+  w.kept = w.supply.zeros(length(steps))
+  w.made.homes = w.supply.zeros(w.temps)
+  w.made.given = w.supply.zeros(length(steps))
+  w.stays = w.supply.zeros(32)
+  w.targets = w.supply.zeros(w.f.labels)
   for s in steps { if s.what.jumps() { w.targets[s.label] = true else { return false } } }
   // The link with the number 0 is none.
-  w.add(&w.links, Link(to = 0, next = 0, tie = .wish))
+  w.supply.push(&w.links, Link(to = 0, next = 0, tie = .wish))
   var v = w.temps
   for n in 0..length(steps) {
     let s = steps[n]
     for t in 0..u32(s.temps) + s.vector_temps {
       if let own = &w.values[v] { own.shape.vector = t >= s.temps }
-      w.lives.open(v, wrap(2 * n), wrap(2 * n + 2))
+      w.lives.open(v, wrap(2 * n), wrap(2 * n + 2), &w.supply)
       v = wrap(v + 1)
     }
   }
@@ -611,8 +604,12 @@ positional fn solve(f: &Machine.Function, allowed: u32, to: &Choice, from: &Memo
   to.fault = .room
   let w = stack(Work)
   w.f = f
-  w.from = from
   w.allowed = allowed
+  // Without room the fault stays what it is, and [to] has nothing.
+  if not w.supply.run(from = &from, work = () { w.solve_all(&to) }) { to.fault = .room }
+}
+
+positional fn solve_all(w: &Work, to: &Choice) {
   if not w.begin() { return }
   w.wishes()
   w.join()
@@ -641,7 +638,7 @@ positional fn solve(f: &Machine.Function, allowed: u32, to: &Choice, from: &Memo
       if steps[n].temps == 0 and steps[n].vector_temps == 0 { w.kept[n] = all else { return } }
     }
   }
-  if w.full or w.lives.full { return }
+  if w.supply.short { return }
   if not fits { w.fail(.rounds, 0) }
 
   for v in 0..length(w.values) {

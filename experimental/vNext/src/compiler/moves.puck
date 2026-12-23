@@ -197,7 +197,6 @@ positional fn arrives(drawn: u32, free: u32) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
   let n = stack(Notes.Notes)
-  n.from = arena.source
   let moves = stack([Move; 8])
   var count: u32 in 0..=8 = 0
   for k in 0..8 {
@@ -207,7 +206,9 @@ positional fn arrives(drawn: u32, free: u32) -> bool {
       count += 1
     }
   }
-  make_all(&n, &moves[0..count], Spare(free = free, parked = true, disp = -200), false)
+  let fits = n.supply.run(from = &arena.source, work = () {
+    make_all(&n, &moves[0..count], Spare(free = free, parked = true, disp = -200), false)
+  })
 
   // What each register and each slot holds, told by the number of the one that had it first.
   let holds = stack([u32; 48])
@@ -227,7 +228,7 @@ positional fn arrives(drawn: u32, free: u32) -> bool {
     let wanted = if k < 8 and own & 8 != 0 then (if from < 4 then from else 13 + from) else at
     if holds[at] != wanted and (k < 8 or (free >> k) & 1 == 0) { return false }
   }
-  return not n.full
+  return fits
 }
 property(drawn: u32, free: u32) { arrives(drawn, free & 0x0300) }
 

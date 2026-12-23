@@ -1,0 +1,5 @@
+module Wrong
+fn f(v: i32x3, w: i32x2) -> bool {
+  // says T001 placeholder
+  return all(v < w)
+}

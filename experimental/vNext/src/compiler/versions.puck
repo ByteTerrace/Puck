@@ -70,11 +70,46 @@ positional fn has(c: &Checking.Checking, node: u32, name: [u8], is_ranged: bool)
   return false
 }
 
+// Whether a parameter or the result of the function [node] says what [name] is, a type or a number of lanes, so that a
+// call can.
+positional fn is_told(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
+  var part = c.first(node)
+  while part != nowhere bound nowhere {
+    let kind = c.kind(part)
+    if kind == .Parameters {
+      var one = c.first(part)
+      while one != nowhere bound nowhere {
+        if is_in(&c, c.part(one, 0), name) { return true }
+        one = c.after(part, one)
+      }
+    } else if kind != .Block and kind != .Where and kind != .Depth and kind != .Bound and kind != .Fact {
+      if is_in(&c, part, name) { return true }
+    }
+    part = c.after(node, part)
+  }
+  return false
+}
+
+// Whether the type [node] is written with [name], by itself or as in `Tx3` or `u32xN`.
+positional fn is_in(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
+  let whole = c.tree.node(node)
+  for at in whole.first..max(whole.first, whole.end) {
+    let text = c.tree.tokens.text(at)
+    if text == name { return true }
+    for k in 1..min(length(text), 256) {
+      if text[k] == 'x' and (text[0..k] == name or text[k + 1..] == name) { return true }
+    }
+  }
+  return false
+}
+
 // The types that a `where` lists.
 struct Listed { kinds: [Kinds.Kind; 16] count: u32 = 0 }
 
 /// Declares the function [name] at [node] with a version for each type and number of lanes that it lists.
 export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exported: bool, is_positional: bool) {
+  // Whoever calls it makes code of it, and a raw module shows none.
+  if is_exported and c.is_raw { c.stop(.module_that_shows_its_code, node) }
   let all = stack(Listed)
   var low: u32 = 0
   var high: u32 = 0
@@ -87,6 +122,7 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
     }
     let word = named(&c, part)
     is_free(&c, word, part)
+    if not is_told(&c, node, word) { c.stop(.use_of_the_open_type, part) }
     let first = c.part(part, 0)
     let sign = c.tree.tokens.text(c.tree.node(first).end)
     if not chooses(&c, part) { c.stop(.chosen_types, part) }
@@ -260,6 +296,37 @@ export positional fn tells(c: &Checking.Checking, of: u32, nth: u32) -> bool {
     if c.row(type).same != c.row(first).same { return true }
   }
   return false
+}
+
+/// Stops the checker if two versions of [many] take and give the same types, so that no call can say which it means.
+export positional fn differ(c: &Checking.Checking, many: Checking.Several) {
+  if not c.goes_on() { return }
+  let of = c.meaning(many.name)
+  if of.means != .several { return }
+  let all = count(&c, of.at)
+  for j in 0..all {
+    let one = at(&c, of.at, j)
+    if one.why != .none { continue }
+    for k in j + 1..max(j + 1, all) {
+      let other = at(&c, of.at, k)
+      if other.why == .none and are_alike(&c, one, other) {
+        c.stop(.versions_that_a_call_can_tell_apart, many.node)
+        let _ = c.is_done(many.name, true)
+        return
+      }
+    }
+  }
+}
+
+// Whether [one] and [other] take and give the same types, whatever the limits of their numbers are.
+positional fn are_alike(c: &Checking.Checking, one: Checking.Version, other: Checking.Version) -> bool {
+  let own = c.functions.get(one.function) else { return false }
+  let next = c.functions.get(other.function) else { return false }
+  // Of one that was stopped nobody knows them.
+  if own.is_unsaid or next.is_unsaid { return false }
+  return takes(&c, type_at(&c, one, nowhere), type_at(&c, other, nowhere)) and not any(for nth in 0..own.params.count {
+        not takes(&c, type_at(&c, one, nth), type_at(&c, other, nth))
+      })
 }
 
 /// Whether what has the type [given] can stand where [to] does, whatever the limits of its numbers are.

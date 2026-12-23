@@ -25,7 +25,7 @@ const nowhere: u32 = Pir.nowhere
 
 /// Has [name] stand for a word of its own, which lies as long as the program runs.
 export positional fn declare_cell(c: &Checking.Checking, name: u32, node: u32) {
-  if not c.is_raw { c.stop(.raw_modules, node) }
+  if not c.is_raw { c.stop(.raw_module_around_an_address, node) }
   c.mean(name, .cell, c.module.cells.count)
   c.kept.push(&c.module.cells, c.symbol(name))
 }
@@ -56,17 +56,22 @@ positional fn convention(c: &Checking.Checking, all: u32) -> Pir.Convention? {
   return if text == "win64" then .win64 else none
 }
 
-/// Has [name] stand for the function [node] in the block [all] of foreign ones.
-export positional fn declare_foreign(c: &Checking.Checking, name: u32, node: u32, all: u32) {
-  if not c.is_raw { c.stop(.raw_modules, node) }
+/// Stops the checker if there can be no block of foreign functions as [all] begins, whether it has functions or not.
+export positional fn begins(c: &Checking.Checking, all: u32) {
+  if not c.is_raw { c.stop(.raw_module_around_an_address, all) }
   let by = convention(&c, all) else {
-    c.stop(.convention_that_there_is, node)
+    c.stop(.convention_that_there_is, all)
     return
   }
+  if by == .puck and has_library(&c, all) { c.stop(.convention_that_there_is, all) }
   let is_fixed = by == .sysv or by == .win64
-  if is_fixed and not c.reaches_os { c.stop(.module_that_reaches_the_system, node) }
+  if is_fixed and not c.reaches_os { c.stop(.module_that_reaches_the_system, all) }
+}
+
+/// Has [name] stand for the function [node] in the block [all] of foreign ones, which [begins] right.
+export positional fn declare_foreign(c: &Checking.Checking, name: u32, node: u32, all: u32) {
+  let by = convention(&c, all) else { return }
   let from_library = has_library(&c, all)
-  if from_library and by == .puck { c.stop(.convention_that_there_is, node) }
   let is_variadic = is_open(&c, node)
   if c.child(node, .Block) != nowhere {
     // The code of a module runs on each system, and those of C differ.
@@ -146,9 +151,7 @@ export positional fn entered(c: &Checking.Checking, at: u32) {
 export positional fn crosses(c: &Checking.Checking, to: Checking.Said, comes: bool) -> bool {
   let is = c.row(to.type).is
   let is_plain = is.form == .plain and is.lanes == 1
-  let is_other = is.form == .reference
-      or is.form == .special
-      or (is.form == .choice and is.marks & .optional == .none)
+  let is_other = is.form == .reference or is.form == .special or (is.form == .choice and is.marks & .optional == .none)
   if not is_plain and (comes or not is_other) { return false }
   let all = Records.leaves(&c, to.type)
   let kind = (c.numbers.get(all.at) else to).kind
@@ -171,6 +174,8 @@ export positional fn follows(c: &Checking.Checking, found: Checking.Found) -> bo
 /// The address of the cell [at].
 export positional fn cell(c: &Checking.Checking, at: u32) -> Checking.Found {
   c.reaches()
+  // Threads that no test begins may write there.
+  c.leaves_tests()
   let step = Pir.Step(op = .address, symbol = c.module.cells.get(at) else 0)
   let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   return c.value(value, c.plain(.ptr), c.draft.code.maker(value))

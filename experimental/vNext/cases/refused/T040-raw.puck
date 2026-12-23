@@ -1,0 +1,9 @@
+// edits mend it
+raw module Main
+// says T040 placeholder
+export fn listed(a: T) -> T where T in integer { return a }
+// says T040 placeholder
+export fn lanes(a: u32xN) -> u32xN where N in 2..=4 { return a }
+// says T040 placeholder
+export fn open(a: T) -> T where T in any { return a }
+fn own(a: T) -> T where T in unsigned { return a }

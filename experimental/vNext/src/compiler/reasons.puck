@@ -12,6 +12,7 @@ export enum Reason: u16 {
   addresses_of_tables = 3
   all_of_a_view_as_a_part_of_it = 4
   arguments_that_agree_on_a_type = 5
+  arguments_that_its_where_allows = 309
   arm_for_each_variant = 6
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
@@ -24,6 +25,7 @@ export enum Reason: u16 {
   block_of_one_value = 15
   block_or_a_function_for_what_is_handed_over = 233
   block_that_leaves = 16
+  block_that_runs_to_its_end = 310
   blocks_that_are_values = 252
   bound_of_1_to_4294967295 = 262
   bswap_of_other_values = 17
@@ -49,7 +51,9 @@ export enum Reason: u16 {
   conditions_of_another_kind = 28
   constant_that_ends_well = 253
   constant_with_its_type = 29
+  constant_without_a_loop = 300
   constant_without_addresses = 30
+  constant_without_open_types = 301
   convention_that_there_is = 279
   conversion_that_there_is = 31
   conversions_of_256_bits = 32
@@ -107,6 +111,7 @@ export enum Reason: u16 {
   index_of_0_or_more = 73
   index_within_its_view = 74
   isqrt_of_other_values = 75
+  lanes_below_2_to_32 = 302
   lanes_of_other_values = 263
   lengths_of_another_kind = 76
   let_for_a_place = 245
@@ -123,6 +128,7 @@ export enum Reason: u16 {
   lists_of_what_stays_in_memory = 86
   loop_around_this = 87
   loop_that_counts_in_one_type = 88
+  loop_that_only_reads = 303
   loops_with_a_bound_as_values = 89
   loops_without_a_limit = 90
   loops_without_turns = 91
@@ -138,6 +144,7 @@ export enum Reason: u16 {
   members_that_begin_with_a_text = 99
   members_with_earlier_names = 100
   module_that_reaches_the_system = 283
+  module_that_shows_its_code = 304
   module_with_a_state = 296
   more_than_128_bits = 101
   more_than_256_bits = 102
@@ -165,6 +172,7 @@ export enum Reason: u16 {
   number_of_bytes = 119
   number_of_its_type = 120
   number_of_the_type_u64 = 121
+  number_that_has_a_type = 305
   number_that_has_an_opposite = 122
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
@@ -173,8 +181,10 @@ export enum Reason: u16 {
   one_thing_to_make_room_for = 126
   one_value_without_a_name = 127
   one_variant_that_holds_a_value = 128
+  open_type_that_stays = 306
   operand_without_a_value = 129
   operands_of_one_type = 130
+  operation_on_all_lanes = 307
   operator_of_its_type = 131
   operators_of_256_bits = 132
   operators_of_another_kind = 133
@@ -210,6 +220,7 @@ export enum Reason: u16 {
   state_behind_an_address = 287
   state_that_the_module_shows = 297
   statements_that_nothing_gets_to = 158
+  states_of_other_modules_in_tests = 311
   struct_that_can_be_written = 159
   struct_that_does_not_hold_itself = 160
   struct_with_two_members = 161
@@ -272,6 +283,7 @@ export enum Reason: u16 {
   vectors = 213
   vectors_in_an_enum = 214
   vectors_with_limits = 215
+  versions_that_a_call_can_tell_apart = 308
   view_of_as_many_elements = 216
   view_of_the_type_of_its_place = 217
   view_of_whole_numbers = 218
@@ -312,6 +324,7 @@ const rows: [Row] = [
   (.addresses_of_tables, "addresses of tables", false),
   (.all_of_a_view_as_a_part_of_it, "all of a view as a part of it", false),
   (.arguments_that_agree_on_a_type, "not proved: arguments that agree on a type", true),
+  (.arguments_that_its_where_allows, "not proved: arguments that its `where` allows", true),
   (.arm_for_each_variant, "not proved: an arm for each variant", true),
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
@@ -324,6 +337,7 @@ const rows: [Row] = [
   (.block_of_one_value, "not proved: a block of one value", true),
   (.block_or_a_function_for_what_is_handed_over, "not proved: a block or a function for what is handed over", true),
   (.block_that_leaves, "not proved: a block that leaves", true),
+  (.block_that_runs_to_its_end, "not proved: a block that runs to its end", true),
   (.blocks_that_are_values, "blocks that are values", false),
   (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
@@ -353,7 +367,9 @@ const rows: [Row] = [
   (.conditions_of_another_kind, "conditions of another kind", false),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
+  (.constant_without_a_loop, "not proved: a constant without a loop or a `match` in it", true),
   (.constant_without_addresses, "not proved: a constant without addresses", true),
+  (.constant_without_open_types, "not proved: a constant that calls no function with an open type", true),
   (.convention_that_there_is, "not proved: a convention that there is", true),
   (.conversion_that_there_is, "not proved: a conversion that there is", true),
   (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
@@ -415,6 +431,7 @@ const rows: [Row] = [
   (.index_of_0_or_more, "not proved: an index of 0 or more", true),
   (.index_within_its_view, "not proved: an index within its view", true),
   (.isqrt_of_other_values, "`isqrt` of other values", false),
+  (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
   (.lanes_of_other_values, "lanes of other values", false),
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.let_for_a_place, "not proved: a `let` for a place", true),
@@ -431,6 +448,7 @@ const rows: [Row] = [
   (.lists_of_what_stays_in_memory, "lists of what stays in memory", false),
   (.loop_around_this, "not proved: a loop around this", true),
   (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
+  (.loop_that_only_reads, "not proved: a loop with one name for each element, which it only reads", true),
   (.loops_with_a_bound_as_values, "loops with a `bound` as values", false),
   (.loops_without_a_limit, "loops without a limit", false),
   (.loops_without_turns, "loops that take no turn", false),
@@ -446,6 +464,7 @@ const rows: [Row] = [
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_with_earlier_names, "members with earlier names", false),
   (.module_that_reaches_the_system, "not proved: a module that reaches the system", true),
+  (.module_that_shows_its_code, "not proved: a module that shows others its code", true),
   (.module_with_a_state, "not proved: a module that shows its state, or a function that takes it", true),
   (.more_than_128_bits, "numbers of more than 128 bits", false),
   (.more_than_256_bits, "numbers of more than 256 bits", false),
@@ -473,6 +492,7 @@ const rows: [Row] = [
   (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
+  (.number_that_has_a_type, "not proved: a number that has a type", true),
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
@@ -481,8 +501,10 @@ const rows: [Row] = [
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
   (.one_value_without_a_name, "not proved: one value without a name", true),
   (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
+  (.open_type_that_stays, "not proved: an open type that a call of itself hands on as it is", true),
   (.operand_without_a_value, "an operand without a value", false),
   (.operands_of_one_type, "not proved: operands of one type", true),
+  (.operation_on_all_lanes, "not proved: an operation that takes all lanes at once", true),
   (.operator_of_its_type, "not proved: an operator of its type", true),
   (.operators_of_256_bits, "operators of 256 bits", false),
   (.operators_of_another_kind, "operators of another kind", false),
@@ -518,6 +540,7 @@ const rows: [Row] = [
   (.state_behind_an_address, "not proved: a state behind an address", true),
   (.state_that_the_module_shows, "not proved: a state that its module shows", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
+  (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
   (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
   (.struct_with_two_members, "not proved: a struct with two members", true),
@@ -580,6 +603,7 @@ const rows: [Row] = [
   (.vectors, "vectors", false),
   (.vectors_in_an_enum, "vectors in an enum", false),
   (.vectors_with_limits, "vectors with limits", false),
+  (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.view_of_as_many_elements, "not proved: a view of as many elements", true),
   (.view_of_the_type_of_its_place, "not proved: a view of the type of its place", true),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),

@@ -53,6 +53,8 @@ that depends on the data. Each turn then waits for the store of the turn before.
 On Steam Deck, a loop that counts into a table took 7.0 cycles a turn where
 every turn met the same entry, and 2.1 where turns met four entries or more. The
 model says 2.5 for both.
+[loops.txt](loops.txt) has this loop and a hundred more, each with what it took on
+Steam Deck and what the model says.
 
 The usual tick of a world is played alone. It leaves out the questions that
 other worlds ask it, and what it does with their answers. The longest tick

@@ -1,0 +1,7 @@
+// edits mend it
+module Main
+// says T001 placeholder
+fn wide(a: u64x4) -> u64x4 { return bswap(a) }
+// says T001 placeholder
+fn short(a: u32x2) -> u32x2 { return bswap(a) }
+fn words(a: u32x4) -> u32x4 { return bswap(a) }
