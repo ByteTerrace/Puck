@@ -39,9 +39,9 @@ export struct Facts {
   timed: bool
 }
 
-/// Collects the functions of the programs of [a]. [has_paths] says whether somebody named them: else the library is told
-/// of too, as the first program. With [Facts.timed] the calls are priced, and those counted that the worlds of [c] made.
-/// Returns `false` once it said why not.
+/// Collects the functions of the programs of [a]. [has_paths] says whether somebody named them: else the library is
+/// told of too, as the first program. With [Facts.timed] the calls are priced, and those counted that the worlds of [c]
+/// made. Returns `false` once it said why not.
 export positional fn collect(
   g: &Facts,
   a: &Answers.Answer,
@@ -106,7 +106,7 @@ positional fn fact(g: &Facts, like: &Measured.Fact) -> u32 {
   while true bound places {
     let at = g.index[place] else { break }
     if at == 0 { break }
-    let one = &g.all.items[at - 1] else { break }
+    let one = &g.all.used()[at - 1] else { break }
     if one.name == like.name and one.path == like.path { return at - 1 }
     place = wrap(place + 1) % places
   }
@@ -120,7 +120,7 @@ positional fn join(g: &Facts, own: &Measured.Fact) {
   let count = g.all.count
   let at = fact(&g, &own)
   if g.all.count != count { return }
-  let one = &g.all.items[at] else { return }
+  let one = &g.all.used()[at] else { return }
   let images = sat(one.images + own.images)
   let runs = sat(one.runs + own.runs)
   let spent = sat(one.spent + own.spent)
@@ -240,20 +240,14 @@ positional fn thousandths(calls: u64, ticks: u64) -> u64 {
 
 // Adds what a world ran of [code]: first as the world calls it, so that a function has the ranges that its callers give
 // it, and then each function alone that every caller has the body of.
-positional fn add_ran(
-  g: &Facts,
-  by: &Pages.System,
-  t: &Symbols.Table,
-  h: &Replays.History,
-  code: &Slices.Code,
-) {
+positional fn add_ran(g: &Facts, by: &Pages.System, t: &Symbols.Table, h: &Replays.History, code: &Slices.Code) {
   let from = &code.merge.to
   let own_name = unit_name(&h, code.part)
   let s = session_of(&t, own_name) else { return }
   let left: &[bool] = g.room.zeros(from.functions.count)
   let roots = stack(Lists.List(u32))
   for k in 0..length(left) {
-    let f = from.functions.items[k] else { break }
+    let f = from.functions.used()[k] else { break }
     left[k] = (code.run.calls[k] else 0) > 0
     if left[k] and is_begun(Pir.text(of = &from, symbol = f.name)) { g.room.push(&roots, f.name) }
   }
@@ -261,7 +255,7 @@ positional fn add_ran(
     if turn == 1 {
       roots.count = 0
       for k in 0..length(left) {
-        if left[k] { if let f = from.functions.items[k] { g.room.push(&roots, f.name) } }
+        if left[k] { if let f = from.functions.used()[k] { g.room.push(&roots, f.name) } }
       }
     }
     if roots.count == 0 { continue }
@@ -271,7 +265,7 @@ positional fn add_ran(
     if b.open(&by, g.upper) and b.make(&by, &m, roots.used(), false) {
       for k in 0..length(left) {
         if not left[k] { continue }
-        let f = from.functions.items[k] else { break }
+        let f = from.functions.used()[k] else { break }
         let place = b.place(f.name) else { continue }
         left[k] = false
         let own = stack(Measured.Fact)
@@ -283,13 +277,13 @@ positional fn add_ran(
         let count = g.all.count
         let at = fact(&g, &own)
         if g.all.count == count {
-          if let one = &g.all.items[at] {
+          if let one = &g.all.used()[at] {
             one.runs = sat(one.runs + own.runs)
             one.spent = sat(one.spent + own.spent)
           }
           continue
         }
-        let one = &g.all.items[at] else { continue }
+        let one = &g.all.used()[at] else { continue }
         Measured.measure(&g.room, &Symbols.session_at(s)[0], &code.merge, &m, &b, place, own_name, &one)
         one.usual = time
         one.longest = b.counted(f.name, true, 0)
@@ -356,7 +350,7 @@ positional fn compare(g: &Facts) {
   let count = g.all.count
   let order: &[u32] = g.room.zeros(count)
   let scratch: &[u32] = g.room.zeros(2 * u64(count))
-  let all = &g.all.items[0..count] else { return }
+  let all = &g.all.memory[0..count] else { return }
   for by_form in 0..2 {
     for k in 0..length(order) { order[k] = wrap(u32(k)) }
     let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) {
@@ -380,11 +374,11 @@ positional fn hash_of(all: &[Measured.Fact], at: u32, by_form: bool) -> u64 {
 
 positional fn join_twins(g: &Facts, twins: [u32], by_form: bool) {
   for a in twins {
-    let one = &g.all.items[a] else { continue }
+    let one = &g.all.used()[a] else { continue }
     let own = Symbols.written(one.name)
     let to = if by_form then &one.alike else &one.same
     for b in twins {
-      let other = &g.all.items[b] else { continue }
+      let other = &g.all.used()[b] else { continue }
       let name = other.name
       if Symbols.written(name) == own or any(for x in to.used() { x == name }) { continue }
       g.room.push(&to, name)

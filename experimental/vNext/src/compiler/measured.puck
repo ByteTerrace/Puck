@@ -25,8 +25,8 @@ const nowhere: u32 = Pir.nowhere
 const long: u16 = 10
 const frame_pointer: u8 = 5
 
-/// Something in the code that has a place in the sources: a check, a dear instruction. [path] is empty for
-/// what the compiler added.
+/// Something in the code that has a place in the sources: a check, a dear instruction. [path] is empty for what the
+/// compiler added.
 export struct Spot { what: [u8] = "" path: [u8] = "" text: [u8] = "" byte: u32 = 0 }
 
 /// What is known of one function at one target when its machine code is made, and what a tick spends in it.
@@ -69,8 +69,8 @@ export fn each(of: &Fact) -> u64 {
   return if runs == 0 then of.usual else sat(u64(u128(of.spent) * 1000 / runs))
 }
 
-/// The module that a function of the module [own] says that it is of, by its [name] in the code of several modules.
-/// The types of a version have points too.
+/// The module that a function of the module [own] says that it is of, by its [name] in the code of several modules. The
+/// types of a version have points too.
 export positional fn home_of(name: [u8], own: [u8]) -> [u8] {
   for k in 0..length(name) {
     if name[k] == '\'' { return own }
@@ -206,7 +206,7 @@ positional fn read_steps(
     put_check(&r, &s, origin_of(&g, &m, step.mark), step, &to.checks)
     var h = Hashes.fold_word(u64(u8(step.op)), (u64(u8(step.mode)) << 8) | u8(step.traits), 0)
     for k in 0..step.results.count {
-      let at = wrap(step.results.at + k)
+      let at: u32 = wrap(step.results.at + k)
       h = fold_type(h, (w.values.get(at) else Pir.Value()).type)
       wrap(next += 1)
       numbers[at] = next else { continue }
@@ -234,8 +234,8 @@ positional fn read_steps(
   to.form = form
 }
 
-/// Reads what the function at [place] of [Priced.Bench.linked] is like, which was made of [m], and [m] of [g]. [own]
-/// is the module whose image it is.
+/// Reads what the function at [place] of [Priced.Bench.linked] is like, which was made of [m], and [m] of [g]. [own] is
+/// the module whose image it is.
 export positional fn measure(
   r: &Edited.Room,
   s: &Sessions.Session,
