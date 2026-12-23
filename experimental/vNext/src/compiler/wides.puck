@@ -346,6 +346,15 @@ positional fn floated(c: &Checking.Checking, x: Draft.Number, signed: bool) -> D
 positional fn converted(c: &Checking.Checking, at: u32, op: Pir.Op, value: u32, to: Kinds.Kind) -> Draft.Number {
   let from = Numerals.kind(&c, value)
   if to == .float32 { return floated(&c, whole(&c, value), from.is_signed()) }
+  if to.is_fixed() {
+    // Every whole number outside i64 already saturates in fixed point. Narrow before taking the low word.
+    let all = whole(&c, value)
+    let high = extreme(&c, .least, all, Numerals.number(&c, greatest(i64), 256), from.is_signed())
+    let near = if from.is_signed() then extreme(&c, .greatest, high, Numerals.number(&c, least(i64), 256), true)
+        else high
+    let one = Numerals.cast(&c, Numerals.word(&c, near, 0), .i64)
+    return Numerals.of(&c, [Numerals.turned(&c, one, to, .convert)])
+  }
   let is_number = from.is_integer() or from == .bool
   if not is_number or not to.is_integer() { c.stop(.conversions_of_256_bits, 0) }
   var x = whole(&c, value)

@@ -1047,7 +1047,7 @@ export positional fn converted(
   let full = Bounds.full(kind)
   var range = x
   if a.kind.is_integer() and kind != .unit64 {
-    let near = x.meet(Bounds.between(-(1i256 << 64), 1i256 << 64))
+    let near = x.saturate(Bounds.between(-(1i256 << 64), 1i256 << 64))
     range = Bounds.between(sat(near.low * 65536), sat(near.high * 65536)).saturate(full)
   } else if a.kind.is_integer() {
     if not takes(kind, x) { return TellMath.fit(&c, node, a, kind, a) }
@@ -1189,5 +1189,10 @@ export positional fn whole(
     return stored(&c, a, plan, Planning.End(f = plan, how = how, kind = kind, lanes = own.lanes), range)
   }
   if a.gives == .number { return c.number(kind, range.low, a.after) }
+  // A single stored fixed-point number rounds to at most 48 bits. Extend that signed word.
+  if kind.bytes() > 16 {
+    let one = Operators.work(&c, Operators.Made(op = op, kind = .i64, range = range, ease = .asked), a, Checking.Found())
+    return Operators.convert(&c, .convert, one, kind, range)
+  }
   return Operators.work(&c, Operators.Made(op = op, kind = kind, range = range, ease = .asked), a, Checking.Found())
 }
