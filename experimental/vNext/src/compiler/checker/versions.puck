@@ -303,6 +303,7 @@ export positional fn again(c: &Checking.Checking, at: u32) {
   c.chosen = own.version
   c.span = Checking.Span(name = it.span, lanes = it.lanes)
   if it.type != 0 { c.mean(it.type, .kind, Kinds.number(it.kind)) }
+  if it.span != 0 { c.mean(it.span, .lanes, it.lanes) }
 }
 
 /// How many lanes [text] says behind the name of a type, such as `x3`, or in a version `xN`, or 0 if it says none.

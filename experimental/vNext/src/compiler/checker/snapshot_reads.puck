@@ -487,6 +487,8 @@ export positional fn inside(c: &Checking.Checking, base: Checking.Found, node: u
     let runs = Operators.work(&c, test, value, c.number(.u32, Scripts.idle, c.draft.here()))
     return if ahead == Pir.nowhere then runs else Sampling.left(&c, runs.value, ahead)
   }
+  // A tick can read how many there are, and no snapshot has it.
+  if Peopled.is_one(&c, own.type) and name == "count" { return TellEffects.read(&c, node, .place) }
   var part = Checking.Found()
   if Lanes.count(&c, own.type) > 1 {
     let nth = Lanes.nth(name)

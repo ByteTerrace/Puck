@@ -1,0 +1,12 @@
+// `size` takes a struct with the types that it leaves open, as `stack` does.
+module SizesOfGivenTypes
+struct Pair { a: T b: T } where T in any
+struct Entry { key: K value: V } where K in any, V in any
+fn table(count: u32) -> u64 { return size(Entry(u64, u8)) * count }
+example {
+  size(Pair(u32)) == 8
+  size(Pair(u8)) == 2
+  size(Pair(Pair(u16))) == 8
+  size(Entry(u64, u8)) == 16
+  table(count = 3) == 48
+}

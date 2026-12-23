@@ -164,7 +164,8 @@ positional fn number(c: &Checking.Checking, node: u32, type: u32) -> i256? {
   if node == nowhere { return none }
   for at in node..max(node, c.tree.node(node).next) {
     let kind = c.kind(at)
-    let is_constant = (kind == .Name or kind == .Select) and c.meant(at).means == .constant
+    let means: Checking.Means = if kind == .Name or kind == .Select then c.meant(at).means else .nothing
+    let is_constant = means == .constant or means == .lanes
     if kind != .Number and kind != .Unary and kind != .Binary and kind != .Group and not is_constant { return none }
   }
   let from = c.draft.here()
