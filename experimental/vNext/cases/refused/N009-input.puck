@@ -1,0 +1,12 @@
+// A constant is the same for all instances, and a function is given what it reads.
+module Constant
+input room: u32 in 1..=9 = 3
+// says N009 placeholder
+const most: u32 = room
+tick { }
+
+module Function
+input room: u32 in 1..=9 = 3
+// says N009 placeholder
+fn twice() -> u32 { return room / 2 }
+tick { }

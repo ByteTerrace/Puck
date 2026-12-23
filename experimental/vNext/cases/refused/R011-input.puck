@@ -1,0 +1,32 @@
+// What is proved holds for each number that a world can give, and not only for the one that stands in the source.
+module Number
+input nth: u32 in 0..=9 = 3
+state { v: [u8; 4] }
+// says R011 placeholder
+tick { v[nth] = 1 }
+
+module Least
+input nth: u32 in 0..=9
+state { v: [u8; 4] }
+// says R011 placeholder
+tick { v[nth] = 1 }
+
+module Seat
+export struct Pad { nth: u32 = 0 }
+input pad: Pad
+state { v: [u8; 4] }
+// says R011 placeholder
+tick { v[pad.nth] = 1 }
+
+module Places
+export struct Pad { nth: u32 = 0 }
+input pads: [Pad?; 2]
+state { v: [u8; 4] }
+// says R011 placeholder
+tick { if let pad = pads[1] { v[pad.nth] = 1 } }
+
+module Port
+input sea: u32?
+state { v: [u8; 4] }
+// says R011 placeholder
+tick { if let nth = sea { v[nth] = 1 } }
