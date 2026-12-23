@@ -291,7 +291,7 @@ positional fn compose_all(
 positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = one.name)) } }
-  if let own = &all.used() { m.sort_paths(&own) }
+  m.sort_paths(&all.used())
   return all.used()
 }
 

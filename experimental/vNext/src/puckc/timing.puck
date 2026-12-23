@@ -162,7 +162,7 @@ positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
   m.room.push(&to, Job(name = "node", paths = node.used()))
   let worlds = stack(Lists.List(Shell.Path))
   m.list(m.joined(home, "/worlds"), true, &worlds)
-  if let all = &worlds.used() { m.sort_paths(&all) }
+  m.sort_paths(&worlds.used())
   for one in worlds.used() {
     m.room.push(&to, Job(name = Shell.name_of(one.text), paths = one_path(&m, one.text)))
   }
