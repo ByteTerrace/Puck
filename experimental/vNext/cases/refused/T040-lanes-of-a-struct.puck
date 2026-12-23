@@ -1,0 +1,24 @@
+// Each number of lanes that a struct says is a struct of its own, and there are no others.
+module Fourth
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+// says T040 placeholder
+export fn left(box: Box(4)) -> fixed64 { return box.low.x }
+
+module Unsaid
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+// says T040 placeholder
+export fn left(box: Box) -> fixed64 { return box.low.x }
+
+module Twice
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+// says T040 placeholder
+export fn left(box: Box(2, 3)) -> fixed64 { return box.low.x }
+
+module Unused
+// says T040 placeholder
+struct Box { low: fixed64x2 } where N in 2..=3
+
+module Wider
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+// says T040 placeholder
+fn left(box: Box(M)) -> fixed64xM where M in 2..=4 { return box.low }

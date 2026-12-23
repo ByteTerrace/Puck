@@ -56,6 +56,7 @@ import Edited
 import Escapes
 import Examples
 import Expressions
+import Families
 import Grammar
 import Faces
 import Feeds
@@ -125,6 +126,7 @@ export fn check(
   c.function = nowhere
   c.played = nowhere
   c.chosen = nowhere
+  c.span = Checking.Span()
   of.asks = module(&c, lent)
   let _ = c.is_done(0, false)
   if c.stops.count == 0 { Faces.write(&c, &of.interface) }
@@ -417,7 +419,9 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let name = c.name(text)
   if kind == .Function and (text == "tick" or text == "migrate") { c.stop(.name_of_its_own, node) }
   if not is_new(&c, node, text) { return }
-  if kind == .Struct or kind == .Enum {
+  if kind == .Struct and Families.is_one(&c, node) {
+    Families.declare(&c, name, node, is_exported, is_positional)
+  } else if kind == .Struct or kind == .Enum {
     let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
     c.mean(name, .type, c.kept.put(&c.structs, own))
   } else if kind == .Constant {

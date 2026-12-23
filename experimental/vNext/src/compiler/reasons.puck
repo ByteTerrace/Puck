@@ -176,6 +176,7 @@ export enum Reason: u16 {
   number_of_32_or_64_bits = 118
   number_of_bytes = 119
   number_of_its_type = 120
+  number_of_lanes_that_there_is = 321
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
   number_that_has_an_opposite = 122
@@ -503,6 +504,7 @@ const rows: [Row] = [
   (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
   (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
+  (.number_of_lanes_that_there_is, "not proved: a number of lanes that the struct has", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_a_type, "not proved: a number that has a type", true),
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),

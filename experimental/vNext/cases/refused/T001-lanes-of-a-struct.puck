@@ -1,0 +1,13 @@
+// `Box(2)` and `Box(3)` are two types.
+module Given
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+// says T001 placeholder
+export fn same(box: Box(2)) -> Box(3) { return box }
+
+module Placed
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+export fn right(low: fixed64x2) -> fixed64 {
+  // says T001 placeholder
+  let box: Box(3) = Box(low = low)
+  return box.high.x
+}

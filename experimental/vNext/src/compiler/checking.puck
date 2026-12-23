@@ -44,6 +44,7 @@ export enum Means: u8 {
   state = 12     /// The type of the module's own state, in [Checking.structs]. It names what lies there, and no value.
   field = 13     /// A field of that state: the member with this number.
   input = 14     /// [Checking.inputs]. Only `tick` and `begin` name one.
+  family = 15    /// Structs with a number of lanes ([Families]).
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -197,7 +198,11 @@ export struct Struct {
   is_exported: bool = false
   is_positional: bool = false
   is_begun: bool = false  /// Whether somebody works [type] out.
+  lanes: u32 = 0         /// How many lanes it has, if it is one of a family.
 }
+
+/// What the name of a number of lanes stands for, or nothing if [name] is 0.
+export struct Span { name: u32 = 0 lanes: u32 = 0 }
 
 /// What a world gives an instance, from the item [node].
 export struct Input {
@@ -536,6 +541,7 @@ export struct Checking {
   spreads: bool
   tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
+  span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   params: Lists.List(Param)
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
