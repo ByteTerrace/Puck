@@ -1292,7 +1292,9 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
     if not Records.are_alike(&c, a, b.type) { return never(&c, .operands_of_one_type, node) }
     let all = Records.choice(&c, ask, a, b, yes, no, if by_data(&c, ask, false) then .guessed else .learnt)
     let made = Lanes.opened(&c, all)
-    return if made.kind.is_fixed() then Lanes.closed(&c, Fixed.formula(made, 0)) else all
+    if not made.kind.is_fixed() { return all }
+    let plan = Fixed.selected(&c, ask.value, Lanes.opened(&c, a), Lanes.opened(&c, b), node)
+    return Lanes.closed(&c, Fixed.formula(made, plan))
   }
   if c.goes_on() and a.gives == .nothing and b.gives == .nothing { return never(&c, .value, node) }
   return choice(&c, ask, a, b, yes, no, want, node)
