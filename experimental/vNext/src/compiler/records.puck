@@ -328,7 +328,7 @@ export positional fn equal(c: &Checking.Checking, a: Checking.Found, b: Checking
 
 /// Whether each number that [found] is may be worked out where [Draft.hoist] puts it.
 export positional fn is_early(c: &Checking.Checking, found: Checking.Found) -> bool {
-  return not any(for nth in 0..count(found) { leaf(&c, found, nth).ease == .asked })
+  return not c.explaining and not any(for nth in 0..count(found) { leaf(&c, found, nth).ease == .asked })
 }
 
 /// Whether each number that [found] is may be worked out where nobody asked for it.
@@ -490,7 +490,7 @@ export positional fn choice(
   let ones = Pir.rows(of = c.args.items, span = first) else c.args.items[0..0]
   let others = Pir.rows(of = c.args.items, span = second) else c.args.items[0..0]
   let from = c.parts.count
-  if eases and not c.check_ranges {
+  if not c.explaining and not c.check_ranges and eases {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     for nth in 0..all {

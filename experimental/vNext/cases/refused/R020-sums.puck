@@ -1,0 +1,18 @@
+// What a function asks of sums and of single lanes, and what it promises.
+module Lanes
+fn f(a: u32x2, b: u32x2) -> u32x2 where all(a <= b) { return b - a }
+// says R020 placeholder
+fn g(a: u32x2, b: u32x2) -> u32x2 { return f(a = a, b = b) }
+
+module Numbers
+fn f(a: u32x2, b: u32x2) -> u32x2 where all(a <= b) { return b - a }
+// says R020 placeholder
+fn g(a: u32x2, b: u32x2) -> u32x2 { return f(a = (5, 9), b = (7, 8)) }
+
+module Halved
+// says R020 placeholder
+fn f(a: u32x2) -> u32x2 where all(result <= a) { return a / 2 }
+
+module More
+// says R020 placeholder
+fn f(a: u32, b: u32) -> u64 where result <= a + b { return u64(a) + b + 1 }

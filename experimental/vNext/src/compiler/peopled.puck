@@ -817,9 +817,17 @@ export struct Round {
 /// What code does with the populations of one type.
 export struct Moves { adds: bool = false removes: bool = false }
 
+// Whether [node] is a loop that goes over the elements of something and does not count. One where a value stands may have
+// a `where`.
+positional fn is_walk(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .For { return false }
+  let parts = c.count(node)
+  return parts == 2 or (parts == 3 and c.kind(c.part(node, 1)) == .Where)
+}
+
 /// The type of the population that the loop [node] goes over, or 0.
 export positional fn gone_over(c: &Checking.Checking, node: u32) -> u32 {
-  if c.kind(node) != .For or c.count(node) != 2 { return 0 }
+  if not is_walk(&c, node) { return 0 }
   let type = lies_in(&c, c.part(node, 0))
   return if is_one(&c, type) then type else 0
 }
@@ -829,7 +837,7 @@ export positional fn gone_over(c: &Checking.Checking, node: u32) -> u32 {
 export positional fn skips(c: &Checking.Checking, node: u32) -> bool {
   let type = gone_over(&c, node)
   if type == 0 { return false }
-  let does = moves(&c, c.part(node, 1), type)
+  let does = moves(&c, node, type)
   return does.removes or not does.adds
 }
 
@@ -920,7 +928,7 @@ positional fn of_name(c: &Checking.Checking, node: u32) -> u32 {
   var last = nowhere
   for at in own.node..max(own.node, node) {
     let is_let = c.kind(at) == .Let and c.word(at, 1) == text and c.word(at, 2) == "="
-    let is_each = c.kind(at) == .For and c.count(at) == 2 and node < c.tree.node(at).next and each(&c, at) == text
+    let is_each = is_walk(&c, at) and node < c.tree.node(at).next and each(&c, at) == text
     if is_let or is_each or (is_crowd(&c, at) and c.word(at, 1) == text) { last = at }
   }
   if c.kind(last) == .Var {

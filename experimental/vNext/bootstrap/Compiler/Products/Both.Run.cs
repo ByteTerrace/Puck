@@ -29,10 +29,12 @@ static partial class Both {
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
     /// <param name="bad">Is told of each that is no valid PIR, with the fault.</param>
     internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null) {
-        // Of a file with several modules it looks at the first.
-        if (tree.Root.All(SyntaxKind.Module).First().Name(1) != made.Name) return made;
+        // Of a file with several modules it looks at one, and is given a tree with that alone.
+        using var alone = tree.Root.All(SyntaxKind.Module).Count() > 1 ? Only(tree.Source, made.Name) : null;
+        tree = alone ?? tree;
         var all = others.Where(o => o.Name != made.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, reason, _, stops, _, marks, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: tests, interfaces: declared is null ? [] : [declared]);
+        var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: tests ? Front.Asked.Tests : Front.Asked.None, interfaces: declared is null ? [] : [declared]);
+        var (text, reason, stops, marks) = (r.Pir, r.Why, r.Stops, r.Marks);
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));

@@ -16,10 +16,9 @@ passing run alone cannot establish which checker supplied a function.
 
 The laws use the checker named by `PUCK_BOTH` when set, otherwise the embedded seed.
 The [formula law](../Laws/FormulaLaws.cs) uses `Front.check` for machine code
-and `Front.check_ranges` for a second interpreter run. That entry keeps bounds
+and requests `Asked.Ranges` for a second interpreter run. This keeps bounds
 on intermediate results and checks each branch under its own condition.
-It requires a checker built with both entries. A stopped check cannot supply
-code from C# to make the law pass.
+A stopped check cannot supply code from C# to make the law pass.
 
 Keep a build that still has the C# checker. Use it to write the answers
 for the sources you are about to compare. Writing uses that build's parser

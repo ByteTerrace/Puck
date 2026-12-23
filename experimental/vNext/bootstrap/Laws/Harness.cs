@@ -19,7 +19,7 @@ public static partial class FrontLaws {
         using var tree = Front.Parse(source, said);
         if (said.Any) return new(said.All);
         Pir.Module? Read(bool claims) {
-            var result = Front.Checked(tree, [], said: said, ranges: claims);
+            var result = Front.Checked(tree, [], asked: claims ? Front.Asked.Ranges : Front.Asked.None, said: said);
             if (said.Any && !claims) return null;
             if (result.Why is not null || said.Any) throw new LawFailure($"Puck stopped at {source.Position(tree.At(result.At)).Line}: {result.Why} {result.Stops}\n{string.Join('\n', said.All)}");
             var pir = Both.Marked(Pir.Parser.Parse(result.Pir), result.Marks);
@@ -43,7 +43,7 @@ public static partial class FrontLaws {
             var check = tests && !source.Standard;
             var answer = Front.Checked(tree, [.. products.Values.Select(m => m.Interface)],
                 names => Bodies.Lent(names, name => products.GetValueOrDefault(name)?.Pir),
-                tests: check, said: said, signatures: check);
+                asked: check ? Front.Asked.Tests | Front.Asked.Signatures : Front.Asked.None, said: said);
             if (said.Any || answer.Why is not null)
                 throw new LawFailure($"{source.Path}: {answer.Why} {answer.Stops}\n{string.Join('\n', said.All)}");
             var pir = Lowering.Passed(Both.Marked(Pir.Parser.Parse(answer.Pir), answer.Marks), stages);
