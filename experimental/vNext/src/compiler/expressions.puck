@@ -3005,13 +3005,21 @@ positional fn built(c: &Checking.Checking, type: u32, want: Checking.Want, node:
   let opens = Pir.Span(at = c.opens.count)
   Opens.note(&c, type, opens.at)
   let count = sat(c.opens.count - opens.at)
+  let positional = is_by_order(&c, type)
+  var nth: u32 = 0
   for one in c.members(type) {
-    var part = c.first(all)
-    while part != nowhere bound nowhere {
-      let named: [u8] = if c.tree.own_token(part) == none then "" else c.word(part, 0)
-      if named == c.text(one.name) { says(&c, one.type, c.part(part, 0)) }
-      part = c.after(all, part)
+    if positional {
+      let part = c.part(all, nth)
+      if part != nowhere and c.tree.own_token(part) == none { says(&c, one.type, c.part(part, 0)) }
+    } else {
+      var part = c.first(all)
+      while part != nowhere bound nowhere {
+        let named: [u8] = if c.tree.own_token(part) == none then "" else c.word(part, 0)
+        if named == c.text(one.name) { says(&c, one.type, c.part(part, 0)) }
+        part = c.after(all, part)
+      }
     }
+    wrap(nth += 1)
   }
   let with = decided(&c, Pir.Span(at = opens.at, count = count), from, type, want, node)
   c.opens.count = min(c.opens.count, opens.at)
@@ -4624,12 +4632,16 @@ positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Fo
 export positional fn initial_type(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) != .Invoke { return 0 }
   let all = c.part(node, 1)
-  if c.count(all) == 1 and c.tree.own_token(c.first(all)) == none { return 0 }
   let what = c.meant(c.part(node, 0))
   if what.means != .type { return 0 }
   let type = (c.structs.get(what.at) else Checking.Struct()).type
   let row = c.row(type)
-  return if row.is.form == .record and row.traits & .in_place != .none then type else 0
+  if row.is.form != .record or row.traits & .in_place == .none { return 0 }
+  if c.count(all) == 1 and c.tree.own_token(c.first(all)) == none {
+    if not is_by_order(&c, type) { return 0 }
+    if c.is_raw and probed(&c, c.first(c.first(all))) == c.plain(.ptr) { return 0 }
+  }
+  return type
 }
 
 /// The members that [node] gives to a new struct of [type], in their order. One that it leaves out is nothing, and one
@@ -4645,15 +4657,24 @@ positional fn nested_initial(
   node: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let row = c.row(type)
-  if row.is.facts != 0 or row.traits & (.open | .holds_view) != .none or row.is.marks & .positional != .none {
+  if row.is.facts != 0 or row.traits & (.open | .holds_view) != .none {
     return never(&c, .values_in_memory, node)
   }
   let members = c.members(type)
   let values: &[Checking.Found] = c.kept.zeros(length(members))
   let all = c.part(node, 1)
+  let positional = is_by_order(&c, type)
+  var idx: u32 = 0
   var part = c.first(all)
   while part != nowhere and c.goes_on() bound nowhere {
-    let nth = Orders.place(&c, type, part)
+    var nth: u32 = 0
+    if positional {
+      if c.tree.own_token(part) != none { return never(&c, .members_in_their_order, part) }
+      nth = idx
+      wrap(idx += 1)
+    } else {
+      nth = Orders.place(&c, type, part)
+    }
     if nth >= length(members) or nth >= length(values) or values[nth].gives != .nothing {
       return never(&c, .members_in_their_order, part)
     }
