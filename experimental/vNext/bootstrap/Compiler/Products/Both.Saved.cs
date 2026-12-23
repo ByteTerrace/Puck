@@ -41,7 +41,7 @@ static partial class Both {
             var row = text.Split('\t');
             if (row.Length >= 2 && row.Length == (row[1] switch {
                 "source" or "module" or "code" or "world" => 4,
-                "object" or "report" => 3, "function" => 5, "interface" => 6, "error" => 9, _ => 0,
+                "object" or "report" => 3, "interface" => 6, "error" => 9, _ => 0,
             })) return row;
             throw new IOException($"Invalid entry in {ListName}. Write the comparison again.");
         }
@@ -98,9 +98,9 @@ static partial class Both {
                 var stem = r[3];
                 var m = products.GetOrAdd(stem, file => Records.Product(Bytes(file + ".product"), _ => true, coded: false)!) with { Source = files[r[2]] };
                 if (tests.TryGetValue(stem, out var hasTests)) {
-                    var original = code.GetOrAdd(stem, _ => new(() => OriginalOf(stem, m, hasTests, declarations)));
-                    originals.Add(m.Name, original);
-                    m = m with { LateSymbol = () => original.Value.Signatures };
+                    var name = m.Name;
+                    originals.Add(name, code.GetOrAdd(stem, _ => new(() => OriginalOf(stem, name, hasTests))));
+                    m = m with { LateInternals = Builder.Once<ModuleInterface?>(() => ModuleInterface.Decode(Bytes(stem + ".signatures"))) };
                 }
                 modules.Add(m.Name, m);
             }
@@ -109,31 +109,13 @@ static partial class Both {
             return new(new Compiled([], modules, [], [], new Stages()) { Words = [], Remarks = [], Interfaces = declarations }, originals, errors, report);
         }
 
-        Original OriginalOf(string stem, ModuleProduct product, bool tests, Dictionary<string, DeclaredInterface> declarations) {
+        Original OriginalOf(string stem, string name, bool tests) {
             Module Read(string file) {
                 var pir = Parser.Parse(File.ReadAllText(FileAt(file)));
-                if (pir.Name != product.Name) throw new IOException($"Expected module {product.Name} in {file}.");
+                if (pir.Name != name) throw new IOException($"Expected module {name} in {file}.");
                 return Records.Marked(pir, Bytes(file + ".marks")) ?? throw new IOException($"The number of steps differs in {file}.");
             }
-            var face = ModuleInterface.Decode(Bytes(stem + ".signatures"));
-            var tree = Front.Parse(product.Source!, new Diagnostics());
-            var syntax = tree.Root.All(SyntaxKind.Module).First(n => n.Name(1) == product.Name);
-            var symbol = new ModuleSymbol(product.Name, syntax) {
-                Declared = product.Implements is { } name ? declarations[name] : null
-            };
-            var positions = lines[stem].ToArray();
-            if (positions.Length != face.Exports.Count) throw new IOException($"Missing declarations for {product.Name} in {ListName}.");
-            foreach (var (f, position) in face.Exports.Zip(positions)) {
-                var node = syntax.Nodes.FirstOrDefault(n => n.Span.Start == int.Parse(position[2]), syntax);
-                var function = new FunctionSymbol(f.Name, node) {
-                    Result = f.Result, Facts = f.Facts, Effect = f.Effect,
-                    Test = position[4] == "0" ? null : (position[3], int.Parse(position[4]))
-                };
-                for (var i = 0; i < f.Parameters.Count; i++)
-                    function.Parameters.Add(new Variable(f.Names![i], f.Parameters[i], VariableKind.Parameter, node.Span, i));
-                symbol.Functions.Add(function);
-            }
-            return new(Read(stem + ".pir"), tests ? Read(stem + ".tests.pir") : null, symbol);
+            return new(Read(stem + ".pir"), tests ? Read(stem + ".tests.pir") : null);
         }
     }
 }

@@ -70,7 +70,7 @@ public static class MeasuredLaws {
         var wrong = new List<string>();
         foreach (var (core, column, timed, said) in Cores) {
             var priced = Usuals.Price(made.Modules, best, core, Compiler.X64.Tier.Low).ToDictionary(p => p.Function, StringComparer.Ordinal);
-            string Code(string wrapper) => $"{codes[wrapper]}.{Puck.Formats.Digest.Of(System.Text.Encoding.UTF8.GetBytes(priced[wrapper].Block.Syntax.Text))}"[..17];  // the code, and four digits of its cases
+            string Code(string wrapper) => $"{codes[wrapper]}.{Puck.Formats.Digest.Of(System.Text.Encoding.UTF8.GetBytes(priced[wrapper].Block.Text))}"[..17];  // the code, and four digits of its cases
             foreach (var refused in priced.Values.Where(p => p.Refusal is not null)) wrong.Add($"{core.Name}: the cases of `{refused.Function}` are refused: {refused.Refusal}");
             var (held, missing, stale) = (new List<(string Name, double Measured, double Then, double Now)>(), new List<string>(), new List<(string Name, string Was, string Now)>());
             foreach (var p in rows) {

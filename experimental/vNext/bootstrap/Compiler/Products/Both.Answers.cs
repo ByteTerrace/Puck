@@ -12,7 +12,7 @@ static partial class Both {
     static string ProgramOf(string home, Source[] sources) => Bodies.Hash(string.Join('\n', sources.Select(s => FileOf(home, s)).Order(StringComparer.Ordinal))).ToString();
 
     /// <summary>The bodies before the first pass. Checking the tests can add versions that no ordinary call needs.</summary>
-    internal sealed record Original(Module Main, Module? Tests, ModuleSymbol Signatures) {
+    internal sealed record Original(Module Main, Module? Tests) {
         public Module All => Tests ?? Main;
 
         public Dictionary<string, string> Functions(bool beside) {

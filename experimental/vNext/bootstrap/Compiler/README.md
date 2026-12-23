@@ -27,10 +27,10 @@ puckc both --run --against out/original cases/arms.puck
 Use the current build for the last two commands. With no paths the commands
 cover the compiler and its imports. Give each collection its own folder.
 If a source or import changes, write the answers again. `sources.txt`
-lists the source digests, declarations and refusals for each program.
+lists the source digests, module files and refusals for each program.
 Each module has a product with its interface and state layout, unoptimized
-PIR with statement locations, and an interface for the signatures the
-test runner needs. Test bodies can require extra versions of a function
+PIR with statement locations, and the private and test signatures from
+`ModuleProduct.Internals`. Test bodies can require extra versions of a function
 and have their own PIR. Times go to standard error so the comparison on
 standard output can be checked as text. When a case declares worlds, the folder
 also holds the original plans and their objects. The reference player

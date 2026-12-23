@@ -24,12 +24,11 @@ static partial class Both {
     /// <param name="others">The modules that this one reaches.</param>
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
     /// <param name="bad">Is told of each that is no valid PIR, with the fault.</param>
-    internal static Module Mixed(ModuleSymbol symbol, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null, bool tests = true) {
-        var tree = symbol.Syntax.Tree;
+    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null) {
         // Of a file with several modules it looks at the first.
-        if (tree.Root.All(SyntaxKind.Module).First().Id != symbol.Syntax.Id) return made;
-        var all = others.Where(o => o.Name != symbol.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, reason, _, stops, _, marks) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: tests && symbol.Functions.Any(f => f.Test is not null), interfaces: symbol.Declared is { } face ? [face] : []);
+        if (tree.Root.All(SyntaxKind.Module).First().Name(1) != made.Name) return made;
+        var all = others.Where(o => o.Name != made.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
+        var (text, _, reason, _, stops, _, marks, _) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: tests, interfaces: declared is null ? [] : [declared]);
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
@@ -109,38 +108,38 @@ static partial class Both {
         foreach (var p in programs) {
             string[] names = [.. p.Ours.Order(StringComparer.Ordinal)];
             var (left, bad) = (new ConcurrentBag<string>(), new ConcurrentBag<string>());
-            var tests = new ConcurrentDictionary<string, Module>(StringComparer.Ordinal);
             var plain = names.AsParallel().AsOrdered().Select(name => {
                 var original = p.Made.Of(name);
-                return new Planting.Made(p.Made.Product, name, Lowering.Passed(original.All, new Stages()), original.Signatures);
+                return new Planting.Made(p.Made.Product, name, Lowering.Passed(original.All, new Stages()));
             }).ToArray();
 
             // Link each caller to the functions its imports supplied. A test may need versions absent from the module alone.
             var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
+            Module Mix(string name, Module made, bool tests, Action<string, string>? stays = null) {
+                var m = p.All[name];
+                using var tree = Front.Parse(m.Source!, new Diagnostics());
+                var declared = m.Implements is { } face ? p.Made.Interfaces[face] : null;
+                return Mixed(tree, declared, tests, made, products.Values, stays, (f, fault) => bad.Add(NoPir(name, f, fault)));
+            }
             ModuleProduct Make(string name) {
                 if (products.TryGetValue(name, out var known)) return known;
                 var m = p.All[name];
                 var original = p.Made.Of(name);
                 foreach (var other in m.Imports.Where(p.All.ContainsKey)) Make(other);
-                var pir = Mixed(original.Signatures, original.Main, products.Values, bad: (f, fault) => bad.Add(NoPir(name, f, fault)), tests: false);
-                pir = Lowering.Passed(pir, new Stages());
-                return products[name] = m with {
-                    Pir = pir, Bodies = Bodies.Of(pir, e => Builder.BodyOf(e, products)),
-                    Symbol = original.Signatures, Examples = original.Tests is null ? null : original.Signatures,
-                };
+                var pir = Lowering.Passed(Mix(name, original.Main, tests: false), new Stages());
+                return products[name] = m with { Pir = pir, Bodies = Bodies.Of(pir, e => Builder.BodyOf(e, products)) };
             }
             foreach (var name in p.All.Keys) Make(name);
             var mixed = p.Made.Product with { Modules = products };
             var with = names.AsParallel().AsOrdered().Select(name => {
                 var original = p.Made.Of(name);
-                var pir = Mixed(original.Signatures, original.All, products.Values, (f, why) => left.Add($"{name}.{f}: {why}"), (f, fault) => bad.Add(NoPir(name, f, fault)));
-                tests[name] = Lowering.Passed(pir, new Stages());
-                return new Planting.Made(mixed, name, tests[name], original.Signatures);
+                var pir = Mix(name, original.All, original.Tests is not null, (f, why) => left.Add($"{name}.{f}: {why}"));
+                return new Planting.Made(mixed, name, Lowering.Passed(pir, new Stages()));
             }).ToArray();
             good &= bad.IsEmpty;
             foreach (var line in bad.Order(StringComparer.Ordinal)) say(line);
             foreach (var line in left.Order(StringComparer.Ordinal)) say($"stays that of C#: {line}");
-            foreach (var wrong in new Trials().Try(mixed, m => p.Ours.Contains(m.Name), tests)) {
+            foreach (var wrong in Trials.Failures(mixed, with)) {
                 good = false;
                 say($"FAILS with the code of the checker in Puck: {wrong}");
             }
@@ -149,16 +148,16 @@ static partial class Both {
             var called = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
             Parallel.ForEach(with.SelectMany(w => w.Blocks.Select(b => (w, b))), x => {
                 var code = x.w.Linked(x.b.Name);
-                var block = Trials.Block(code, x.b.Name, [.. x.b.Parameters.SkipLast(1).Select(q => q.Type)]);
-                var runner = new Trials.Runner(code, block.Name, block.Takes, _ => true, (f, _) => called.TryAdd(code.Functions.First(g => g.Name == f).Name.Contains('.') ? f : $"{x.w.Examples.Name}.{f}", true)) { Most = MostSteps };
+                var block = Trials.Block(code, x.b.Name, [.. x.b.Parameters]);
+                var runner = new Trials.Runner(code, block.Name, block.Takes, _ => true, (f, _) => called.TryAdd(code.Functions.First(g => g.Name == f).Name.Contains('.') ? f : $"{x.w.Face.Name}.{f}", true)) { Most = MostSteps };
                 for (var n = 0; n < Math.Min(MostDrawn, block.Drawn) && runner.Spent < MostSteps; n++) runner.Fails(block.Input(n));
             });
 
             var judged = new ConcurrentBag<(string Function, bool Test, Judged How, string Said)>();
             Parallel.ForEach(plain.Zip(with).SelectMany(m => Others(m.First, m.Second).Select(f => (m.First, m.Second, f))), new() { MaxDegreeOfParallelism = Together }, x => {
                 var (one, two, f) = x;
-                var name = $"{one.Examples.Name}.{f}";
-                var symbol = one.Examples.Functions.FirstOrDefault(g => g.Name == f);
+                var name = $"{one.Face.Name}.{f}";
+                var symbol = one.Signature(f);
                 var (how, said) = Judge(one, two, f, symbol, called.Keys);
                 judged.Add((name, IsTest(f), how, said));
             });
@@ -198,7 +197,7 @@ static partial class Both {
     }
 
     /// <summary>What running a function both ways shows.</summary>
-    static (Judged, string) Judge(Planting.Made one, Planting.Made two, string f, FunctionSymbol? symbol, ICollection<string> called) {
+    static (Judged, string) Judge(Planting.Made one, Planting.Made two, string f, InterfaceExport? symbol, ICollection<string> called) {
         var isOpen = one.Pir.Functions.Any(g => Whole(g.Name) == f && g.IsOpen);
         // No processor runs a shader, but what the graphics card gets of both can be compared. What only shaders call is in the code of these.
         if (one.Pir.Functions.Where(g => Whole(g.Name) == f && g.Stage != Stage.None).Select(g => g.Name).ToArray() is { Length: > 0 } stages) {
@@ -208,7 +207,7 @@ static partial class Both {
         }
         if (one.Pir.Functions.Any(g => Whole(g.Name) == f && g.Effect == Effect.Gpu)) return (Judged.Unreached, "of shaders");
         if (Code(one, f) is var (code, versions) && Code(two, f)?.Code == code) return (Judged.Code, isOpen ? $"{versions} versions" : "");
-        if (symbol?.Test is not null) return Alike(one, two, symbol);
+        if (symbol is not null && Trials.IsTestBlock(symbol.Name)) return Alike(one, two, symbol);
         if (symbol is not null && Planting.Pair.Runs(symbol)) {
             var pair = new Planting.Pair(symbol, one, two);
             var asks = one.Asked(symbol);
@@ -222,9 +221,9 @@ static partial class Both {
             }
             // Only another thread could tell a value from the same one read again.
             var (reads, more) = (Reads(one, f), Reads(two, f));
-            return (Judged.Inputs, $"{drawn} drawn, {asks.Count} of tests{(one.Examples.Raw && more > reads ? $"; reads memory in {more} places, and in C# in {reads}" : "")}");
+            return (Judged.Inputs, $"{drawn} drawn, {asks.Count} of tests{(one.Face.Raw && more > reads ? $"; reads memory in {more} places, and in C# in {reads}" : "")}");
         }
-        var name = $"{one.Examples.Name}.{f}";
+        var name = $"{one.Face.Name}.{f}";
         return called.Any(c => Whole(c) == name || isOpen && c.StartsWith($"{name}'", StringComparison.Ordinal)) ? (Judged.Tests, "") : (Judged.Unreached, "");
     }
 
@@ -250,8 +249,8 @@ static partial class Both {
     /// Whether a test of the checker in Puck fails where that of C# does. Since both pass as the functions are, each function that the test calls is made to give something
     /// else, one after the other: a test that asks nothing would still pass. A function that only one of them calls says nothing, as where the other compares a short text in place.
     /// </summary>
-    static (Judged, string) Alike(Planting.Made one, Planting.Made two, FunctionSymbol test) {
-        List<Ty> takes = [.. test.Parameters.SkipLast(1).Select(p => p.Type)];
+    static (Judged, string) Alike(Planting.Made one, Planting.Made two, InterfaceExport test) {
+        List<Ty> takes = [.. test.Parameters];
         var (first, second) = (one.Linked(test.Name), two.Linked(test.Name));
         var block = Trials.Block(first, test.Name, takes);
         var (tried, failed) = (0, 0);

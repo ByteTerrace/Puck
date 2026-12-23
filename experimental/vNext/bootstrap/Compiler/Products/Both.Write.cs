@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Text;
-using Puck.Formats;
 using Puck.Pir;
 
 namespace Puck.Compiler;
@@ -15,7 +14,6 @@ static partial class Both {
         reference.Share(each);
         Directory.CreateDirectory(folder);
         var list = new ConcurrentDictionary<string, string[]>(StringComparer.Ordinal);
-        var positions = new ConcurrentDictionary<string, string[]>(StringComparer.Ordinal);
         var saved = new ConcurrentDictionary<string, Lazy<bool>>(StringComparer.Ordinal);
         void Put(string file, byte[] bytes) => Files.Whole(Path.Combine(folder, file), bytes);
         void Text(string file, string text) => Put(file, Encoding.UTF8.GetBytes(text));
@@ -48,8 +46,7 @@ static partial class Both {
                     }
                     Code(stem + ".pir", original.Main);
                     if (original.Tests is { } tests) Code(stem + ".tests.pir", tests);
-                    positions[stem] = [.. original.Signatures.Functions.Select(f => $"{stem}\tfunction\t{f.Syntax.Span.Start}\t{f.Test?.Function}\t{f.Test?.Number ?? 0}")];
-                    Put(stem + ".signatures", Signatures(original.Signatures).Encode());
+                    Put(stem + ".signatures", m.Internals!.Encode());
                     return original.Tests is not null;
                 })).Value;
                 Add("code", stem, saved[stem + ".pir"].Value ? "tests" : "main");
@@ -79,13 +76,8 @@ static partial class Both {
             var source = each[i].First(s => s.File == files[i]);
             Save(each[i], reference.Check(each[i], source), source);
         });
-        Text(ListName, string.Join('\n', list.Concat(positions).OrderBy(p => p.Key, StringComparer.Ordinal).SelectMany(p => p.Value)) + "\n");
+        Text(ListName, string.Join('\n', list.OrderBy(p => p.Key, StringComparer.Ordinal).SelectMany(p => p.Value)) + "\n");
         say($"Wrote the comparison for {list.Count} programs in {folder}.");
         return true;
     }
-
-    static ModuleInterface Signatures(ModuleSymbol m) => new(m.Name, [], m.Functions.Select(f =>
-        new InterfaceExport(f.Name, f.Any.Count > 0 ? Signature.Of([], []) : Checker.SignatureOf(f.Parameters.Select(p => p.Type), f.Result), f.Parameters.Select(p => p.Type).ToArray(), f.Result, f.Effect) {
-            Names = f.Parameters.Select(p => p.Name).ToArray(), Facts = f.Facts
-        }).ToArray(), [], [], m.Raw);
 }

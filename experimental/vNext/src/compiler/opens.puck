@@ -136,8 +136,8 @@ export positional fn compares(c: &Checking.Checking, to: u32, with: u32, node: u
   }
 }
 
-// Notes that the function [at] compares values of [type]. Returns whether that is new for one that it leaves open.
-positional fn compared(c: &Checking.Checking, at: u32, type: u32) -> bool {
+/// Notes that the function [at] compares values of [type]. Returns whether that is new for one that it leaves open.
+export positional fn compared(c: &Checking.Checking, at: u32, type: u32) -> bool {
   let own = c.functions.get(at) else { return false }
   var all = own.compares
   for k in 0..own.opens.count {
