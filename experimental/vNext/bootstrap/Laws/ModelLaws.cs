@@ -23,6 +23,36 @@ public static class ModelLaws {
         Products();
         Reloads();
         Slices();
+        Loops();
+    }
+
+    // Holds the Zen 2 model to the loops of `spec/loops.txt`: one turn of each, as the mean over the slots at which a dispatch group can begin. Their jumps always go the same way: `je` is never taken, and any other is.
+    static void Loops() {
+        var (lines, core) = (File.ReadAllLines(Path.Combine(Paths.Root, "spec", "loops.txt")), Zen2.Core);
+        double Turn(string hex) {
+            var code = Convert.FromHexString(hex);
+            var steps = Instruction.All(code, 0, code.Length);
+            var forms = core.Of([.. steps]);
+            return Enumerable.Range(0, core.Dispatch).Average(slot => {
+                var (p, early) = (new Pipeline(core, slot), 0UL);
+                for (var turn = 0; turn < 600; turn++) {
+                    if (turn == 200) early = p.Cycles;
+                    for (var k = 0; k < steps.Count; k++) {
+                        p.Run(steps[k], forms[k]);
+                        if (!steps[k].IsJump || steps[k].Opcode == 0x74) continue;
+                        p.Taken();
+                        for (var to = steps[k].Target; k + 1 < steps.Count && steps[k + 1].At < to;) k++;
+                    }
+                }
+                return (p.Cycles - early) / 400.0;
+            });
+        }
+        var timed = lines.Select((l, k) => (Line: l, At: k)).Where(l => l.Line.Length > 0 && char.IsAsciiDigit(l.Line[0])).AsParallel().AsOrdered()
+            .Select(l => (Parts: l.Line.Split(' ', 3), Hex: lines[l.At + 1].Trim())).Select(l => (l.Parts[2], MeasuredLaws.Read(l.Parts[0]), MeasuredLaws.Read(l.Parts[1]), MeasuredLaws.Read(MeasuredLaws.Said(Turn(l.Hex))))).ToList();
+        var (says, wrong) = MeasuredLaws.Held($"{core.Name}, {timed.Count} loops of spec/loops.txt", timed);
+        Console.WriteLine($"x86/model: {says}");
+        foreach (var (name, measured, then, now) in timed) Console.WriteLine($"  {name,-46} measured {MeasuredLaws.Said(measured),6}  model {MeasuredLaws.Said(now),6}{(now == then ? "" : $", {MeasuredLaws.Said(then)} when it was timed")}");
+        Assert.True(timed.Count > 0 && wrong is null, wrong ?? "spec/loops.txt has no loop");
     }
 
     // A loop over a slice has as many turns as the ends of the slice allow, also where a function gets the slice that knows nothing of it, with its body in the caller or called.
