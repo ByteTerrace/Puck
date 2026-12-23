@@ -13,10 +13,20 @@ export positional fn left(c: &Checking.Checking, node: u32, how: Checking.Goes) 
   b.source = c.tree.tokens.source
   let at = Telling.span(&c.tree, node)
   let gives = how == .returned or c.kind(node) == .Return
-  b.tell(.E011, at.start, at.end,
-      if gives then "The result may show a local buffer after the function returns"
-          else "A view of a local buffer may escape into longer-lived storage", "", "")
-  b.more(0, 0, "\nnote: The buffer ends when this call or block ends.\nhelp: Copy the elements into storage supplied by the caller, or pass in a buffer that lives long enough.")
+  b.tell(
+    .E011,
+    at.start,
+    at.end,
+    if gives then "The result may show a local buffer after the function returns"
+        else "A view of a local buffer may escape into longer-lived storage",
+    "",
+    "",
+  )
+  b.more(
+    0,
+    0,
+    "\nnote: The buffer ends when this call or block ends.\nhelp: Copy the elements into storage supplied by the caller, or pass in a buffer that lives long enough.",
+  )
   if gives and c.kind(node) == .Return {
     let value = Telling.span(&c.tree, c.first(node))
     b.more(value.start, value.end, "\nplaceholder: []")
@@ -59,10 +69,20 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
     destination.write("in room that it takes")
   }
   b.c = destination.written() else "in longer-lived storage"
-  b.tell(.E011, at.start, at.end,
-      if shown then "`{a}` may keep what `{b}` shows, a view of a local `stack` buffer, {c}"
-          else "`{a}` may keep `{b}`, a view of a local `stack` buffer, {c}", call, from)
-  b.more(0, 0, "\nnote: The buffer ends when this function returns.\nhelp: Use a buffer that lives as long as the stored view.")
+  b.tell(
+    .E011,
+    at.start,
+    at.end,
+    if shown then "`{a}` may keep what `{b}` shows, a view of a local `stack` buffer, {c}"
+        else "`{a}` may keep `{b}`, a view of a local `stack` buffer, {c}",
+    call,
+    from,
+  )
+  b.more(
+    0,
+    0,
+    "\nnote: The buffer ends when this function returns.\nhelp: Use a buffer that lives as long as the stored view.",
+  )
   if c.kind(one.node) == .Invoke {
     let parent = TellRanges.parent(&c, one.node)
     if c.kind(parent) == .Return {
@@ -76,9 +96,14 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
 export positional fn gone(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.fault(node) {
     let at = Telling.span(&c.tree, node)
-    c.told.book.tell(.E014, at.start, at.end,
-        "The member used by {a} may have been removed\nhelp: Look it up again by its ID and handle a missing member with `else`.",
-        TellRanges.quote(&c, at, "this operation"), "")
+    c.told.book.tell(
+      .E014,
+      at.start,
+      at.end,
+      "The member used by {a} may have been removed\nhelp: Look it up again by its ID and handle a missing member with `else`.",
+      TellRanges.quote(&c, at, "this operation"),
+      "",
+    )
   }
   return Checking.Found()
 }
@@ -92,16 +117,29 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
   b.source = c.tree.tokens.source
   let module_at = Telling.span(&c.tree, c.child(0, .Module)).start
   let at = Telling.span(&c.tree, node)
-  let what = if kind == .Foreign then "A `foreign` declaration" else if kind == .Cell then "A `cell`"
-      else if kind == .Invoke then "This address operation" else "Using a pointer"
-  b.tell(.E012, at.start, at.end, "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.", what, "")
+  let what = if kind == .Foreign then "A `foreign` declaration"
+      else if kind == .Cell then "A `cell`"
+      else if kind == .Invoke then "This address operation"
+      else "Using a pointer"
+  b.tell(
+    .E012,
+    at.start,
+    at.end,
+    "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.",
+    what,
+    "",
+  )
   // An address of a field is not a reference to its owner. In an argument position try the owner itself.
   if kind == .Invoke and c.built_in(node).does == .address and c.kind(TellRanges.parent(&c, node)) == .Argument {
     let field = c.first(c.first(c.part(node, 1)))
     if c.kind(field) == .Select {
       let owner = Telling.span(&c.tree, c.first(field))
       b.a = b.source[owner.start..owner.end] else ""
-      b.more(at.start, at.end, "\nhelp: Pass a reference to the containing value if the parameter takes one.\nplaceholder: &{a}")
+      b.more(
+        at.start,
+        at.end,
+        "\nhelp: Pass a reference to the containing value if the parameter takes one.\nplaceholder: &{a}",
+      )
       return Checking.Found()
     }
   }
@@ -115,7 +153,14 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
         let local = c.locals.get(target.at) else { return Checking.Found() }
         if c.row(local.type).is.kind == .ptr {
           let where_ = Telling.span(&c.tree, p)
-          b.tell(.E012, where_.start, where_.end, "Using the pointer `{}` requires a `raw` module\nhelp: Pass a view instead.", "", "")
+          b.tell(
+            .E012,
+            where_.start,
+            where_.end,
+            "Using the pointer `{}` requires a `raw` module\nhelp: Pass a view instead.",
+            "",
+            "",
+          )
           b.more(module_at, module_at, "\nplaceholder: raw ")
         }
       }

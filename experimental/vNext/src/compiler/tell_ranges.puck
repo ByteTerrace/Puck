@@ -275,16 +275,28 @@ export positional fn count(c: &Checking.Checking, node: u32, index: Checking.Fou
   if c.tries { return c.unproved(.none, index, node) }
   if c.fault(node) {
     let at = Telling.span(&c.tree, node)
-    c.told.book.tell(.R011, at.start, at.end,
-        "Cannot prove that {a} is a nonnegative index or length that fits in `u64`\nnote: Its inferred range is {b}.\nhelp: Check the bounds before using this value.",
-        quote(&c, at, "this value"), show(&c, index.kind, c.range(index)))
+    c.told.book.tell(
+      .R011,
+      at.start,
+      at.end,
+      "Cannot prove that {a} is a nonnegative index or length that fits in `u64`\nnote: Its inferred range is {b}.\nhelp: Check the bounds before using this value.",
+      quote(&c, at, "this value"),
+      show(&c, index.kind, c.range(index)),
+    )
     index_edit(&c, node, false)
   }
   return index
 }
 
 /// [past] is one for a subscript or inclusive end, zero for an exclusive end.
-export positional fn outside(c: &Checking.Checking, node: u32, value: Checking.Found, extent: Bounds.Range, past: i256, is_end: bool) {
+export positional fn outside(
+  c: &Checking.Checking,
+  node: u32,
+  value: Checking.Found,
+  extent: Bounds.Range,
+  past: i256,
+  is_end: bool,
+) {
   if c.tries or not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let got = c.range(value)
@@ -292,14 +304,23 @@ export positional fn outside(c: &Checking.Checking, node: u32, value: Checking.F
   let beyond = got.high < 0 or sat(got.low + past) > extent.high
   b.c = quote(&c, at, "this value")
   b.d = show(&c, .u64, extent)
-  b.tell(.R011, at.start, at.end,
-      if beyond then "{a} {c} is outside the bounds of this view"
-          else "Cannot prove that {b} {c} is within the bounds of this view",
-      if is_end then "End" else "Index", if is_end then "end" else "index")
+  b.tell(
+    .R011,
+    at.start,
+    at.end,
+    if beyond then "{a} {c} is outside the bounds of this view"
+        else "Cannot prove that {b} {c} is within the bounds of this view",
+    if is_end then "End" else "Index",
+    if is_end then "end" else "index",
+  )
   b.a = show(&c, value.kind, got)
   b.more(0, 0, "\nnote: The inferred {b} is {a}. The view length is {d}.")
-  b.more(0, 0, if past == 1 then "\nhelp: Check that {c} is less than the length before use."
-      else "\nhelp: Check that {c} is at most the length before use.")
+  b.more(
+    0,
+    0,
+    if past == 1 then "\nhelp: Check that {c} is less than the length before use."
+        else "\nhelp: Check that {c} is at most the length before use.",
+  )
   if is_end {
     empty_part(&c, parent(&c, node))
   } else {
@@ -319,11 +340,20 @@ export positional fn start(c: &Checking.Checking, node: u32, first: Checking.Fou
   let at = Telling.span(&c.tree, low)
   let open = c.part(node, 2) == Pir.nowhere
   let b = &c.told.book
-  b.tell(if open then .R011 else .R012, at.start, at.end,
-      if open then "Cannot prove that the slice starts within the view"
-          else "Cannot prove that the slice starts at or before its exclusive end",
-      show(&c, .u64, c.range(first)), show(&c, .u64, c.range(end)))
-  b.more(0, 0, "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Check the order of the bounds or handle a failed slice with `else`.")
+  b.tell(
+    if open then .R011 else .R012,
+    at.start,
+    at.end,
+    if open then "Cannot prove that the slice starts within the view"
+        else "Cannot prove that the slice starts at or before its exclusive end",
+    show(&c, .u64, c.range(first)),
+    show(&c, .u64, c.range(end)),
+  )
+  b.more(
+    0,
+    0,
+    "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Check the order of the bounds or handle a failed slice with `else`.",
+  )
   empty_part(&c, node)
 }
 
@@ -332,9 +362,14 @@ export positional fn size(c: &Checking.Checking, node: u32, got: Bounds.Range, w
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   b.number = want
-  b.tell(.R011, at.start, at.end,
-      "Cannot prove that {a} has exactly {number} elements\nnote: Its inferred length is {b}.\nhelp: Pass a view of the required length.",
-      quote(&c, at, "this view"), show(&c, .u64, got))
+  b.tell(
+    .R011,
+    at.start,
+    at.end,
+    "Cannot prove that {a} has exactly {number} elements\nnote: Its inferred length is {b}.\nhelp: Pass a view of the required length.",
+    quote(&c, at, "this view"),
+    show(&c, .u64, got),
+  )
   if got.low > want {
     b.more(at.end, at.end, "\nplaceholder: [0..{number}]")
   } else {
@@ -351,8 +386,14 @@ export positional fn unequal(c: &Checking.Checking, node: u32, one: i256, two: i
   w.to = c.kept.zeros(40)
   write(&w, .u64, one)
   b.number = clamp(two, 0, greatest(u32))
-  b.tell(.R011, at.start, at.end, "A view of {a} elements never equals one of {number}\nhelp: Compare the part you mean.",
-      w.written() else "", "")
+  b.tell(
+    .R011,
+    at.start,
+    at.end,
+    "A view of {a} elements never equals one of {number}\nhelp: Compare the part you mean.",
+    w.written() else "",
+    "",
+  )
   b.more(at.start, at.end, if c.own(node) == "!=" then "\nplaceholder: true" else "\nplaceholder: false")
 }
 
@@ -361,10 +402,20 @@ export positional fn access(c: &Checking.Checking, node: u32, got: Bounds.Range,
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   b.number = clamp(need, 0, greatest(u32))
-  b.tell(.R011, at.start, at.end,
-      if got.high < need then "This view is too short for `{a}`" else "Cannot prove that this view is long enough for `{a}`",
-      c.own(c.first(node)), show(&c, .u64, got))
-  b.more(0, 0, "\nnote: The access needs {number} elements. The inferred length is {b}.\nhelp: Check the length or use a larger view.")
+  b.tell(
+    .R011,
+    at.start,
+    at.end,
+    if got.high < need then "This view is too short for `{a}`"
+        else "Cannot prove that this view is long enough for `{a}`",
+    c.own(c.first(node)),
+    show(&c, .u64, got),
+  )
+  b.more(
+    0,
+    0,
+    "\nnote: The access needs {number} elements. The inferred length is {b}.\nhelp: Check the length or use a larger view.",
+  )
   b.more(at.start, at.end, if c.own(c.first(node)) == "store" then "\nplaceholder: " else "\nplaceholder: 0")
 }
 
@@ -372,9 +423,14 @@ export positional fn capacity(c: &Checking.Checking, node: u32, value: Checking.
   if c.tries or not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.R011, at.start, at.end,
-      "Cannot prove that this view fits in memory\nnote: The inferred length is {a}. The limit is {b} elements.\nhelp: Check the length before making the view.",
-      show(&c, .u64, c.range(value)), show(&c, .u64, Bounds.exactly(most)))
+  b.tell(
+    .R011,
+    at.start,
+    at.end,
+    "Cannot prove that this view fits in memory\nnote: The inferred length is {a}. The limit is {b} elements.\nhelp: Check the length before making the view.",
+    show(&c, .u64, c.range(value)),
+    show(&c, .u64, Bounds.exactly(most)),
+  )
   b.more(at.start, at.end, "\nplaceholder: 0")
 }
 
@@ -386,8 +442,18 @@ export positional fn table(c: &Checking.Checking, node: u32, nth: Checking.Found
   let b = &c.told.book
   b.number = count
   b.c = show(&c, nth.kind, got)
-  b.tell(.R005, at.start, at.end,
-      if got.low >= count or got.high < 0 then "Index {a} is outside {b}" else "Cannot prove that index {a} is inside {b}",
-      quote(&c, at, "here"), quote(&c, Telling.span(&c.tree, c.first(parent(&c, node))), "this table"))
-  b.more(at.start, at.end, "\nnote: The inferred index is {c}. There are {number} elements.\nhelp: Use an index from zero up to but excluding {number}.\nplaceholder: 0")
+  b.tell(
+    .R005,
+    at.start,
+    at.end,
+    if got.low >= count or got.high < 0 then "Index {a} is outside {b}"
+        else "Cannot prove that index {a} is inside {b}",
+    quote(&c, at, "here"),
+    quote(&c, Telling.span(&c.tree, c.first(parent(&c, node))), "this table"),
+  )
+  b.more(
+    at.start,
+    at.end,
+    "\nnote: The inferred index is {c}. There are {number} elements.\nhelp: Use an index from zero up to but excluding {number}.\nplaceholder: 0",
+  )
 }
