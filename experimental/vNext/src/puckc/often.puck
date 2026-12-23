@@ -159,7 +159,7 @@ positional fn play(
   pen.read(world.plan, &m.room.arena.source)
   if not Blueprints.pass(&pen, &plan) { return "its plan cannot be read" }
   // Any world of the family will do, but always the same.
-  if let room = &identity.family[0..length(plan.family)] { Views.copy(to = &room, from = plan.family) }
+  Views.copy(to = identity.family, from = plan.family) else { return "the name of its family is too long" }
   let seed = stack([u8; Sha256.digest_bytes])
   Sha256.hash(data = plan.family, out = seed)
   identity.nonce = seed[0..16]

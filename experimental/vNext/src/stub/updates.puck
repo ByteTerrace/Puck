@@ -273,7 +273,7 @@ fn give(worlds: [Installs.World], text: [u8], plays: &[Replays.Play], after: [u8
   while true bound 1048576 {
     let name = Release.next_plan(r = &lines, kind = "world", plan = plan) else { break }
     let family = stack([u8; 64])
-    Views.copy(to = family, from = name)
+    Views.copy(to = family, from = name) else { return false }
     let there = any(for i in 0..length(worlds) { worlds[i].identity.family == family })
         or Replays.has_family(plays = &plays, family = family)
     if not there and not (make and make_world(family = family, after = after)) { return false }
@@ -319,8 +319,9 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
     return false
   }
   let r = stack(Installs.Record)
-  Views.copy(to = r.channel, from = channel)
-  Views.copy(to = r.server, from = Http.server())
+  // Neither is longer: the command line asked both for their form.
+  Views.copy(to = r.channel, from = channel) else { return false }
+  Views.copy(to = r.server, from = Http.server()) else { return false }
   r.active = own
   Sha256.hash(data = head.rest, out = r.manifest)
   r.sequence = m.sequence

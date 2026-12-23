@@ -103,18 +103,20 @@ export fn update(h: &Hasher, data: [u8]) {
   var rest = data
   let used = h.buffered % block_bytes
   if used > 0 {
-    let room = h.buffer[used..]
-    Views.copy(to = room, from = rest)
+    let room = &h.buffer[used..]
     if length(rest) < length(room) {
+      Views.copy(to = room, from = rest)
       h.buffered = used + length(rest)
       return
     }
+    Views.copy(to = room, from = rest[0..length(room)])
     let _ = compress(words = h.state, data = h.buffer)
     rest = rest[length(room)..]
   }
   let over = compress(words = h.state, data = rest)
-  Views.copy(to = h.buffer, from = over)
-  h.buffered = length(over)
+  let left = length(over) % block_bytes
+  Views.copy(to = h.buffer, from = over[0..left])
+  h.buffered = left
 }
 
 /// Writes the digest of what [h] was given to [out], and makes [h] ready for a new one.

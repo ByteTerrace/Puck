@@ -565,7 +565,7 @@ positional fn product(host: Host, node: &State, name: [u8]) -> [u8]? {
   for i in 0..objects_most {
     let one = &node.objects[i]
     if one.users != 0 { continue }
-    Views.copy(to = one.name, from = name)
+    Views.copy(to = one.name, from = name) else { break }
     one.piece = piece
     one.users = 1
     node.objects_used = max(node.objects_used, i + 1)
@@ -2000,7 +2000,9 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   if slot != null {
     Plans.copies(list = p.shown, source = state, to = PresentSlots.previous_state(slot = slot, count = g.present))
   }
-  if length(p.previous) != 0 { Views.copy(to = state, from = k.shadows) }
+  if length(p.previous) != 0 {
+    Views.copy(to = state, from = k.shadows) else { return fault(&w, "its `prev` copies do not fit its plan") }
+  }
   Inputs.apply(input = input, p = &p, arena = state)
   let step = stack(Step)
   step.kit = kit(&g)
@@ -2425,7 +2427,10 @@ positional fn carry(host: Host, node: &State, w: &World, a: &Generation, b: &Gen
   if w.is_unbegun() {
     b.number_pools(0)      // It begins on the new plan.
   } else if length(view_from_pointer(&[Kit], kit(&b), 1)[0].program) == 0 {
-    Views.copy(to = arena(&b), from = arena(&a))
+    Views.copy(to = arena(&b), from = arena(&a)) else {
+      w.note("the state is longer than that of the new plan, and nothing migrates it", "")
+      return false
+    }
   } else {
     b.number_pools(t)      // A population that is carried over keeps the one that it has.
     let env = stack(PlanMigrations.Env)

@@ -431,7 +431,7 @@ fn term(r: &Reader.Cursor) -> Term {
 fn number_at(block: [u8], one: Term) -> i128 {
   let whole = stack([u8; word])
   let from = block[one.at..] else { return 0 }
-  let part = from[0..one.bytes] else { return 0 }
+  let part = from[0..min(one.bytes, word)] else { return 0 }
   Views.copy(to = whole, from = part)
   let bits = load(u64, whole)
   let past = (word - min(one.bytes, word)) * bits(u8)
@@ -469,7 +469,7 @@ export fn renew(facts: [u8], block: &[u8], start: [u8]) {
       let from = start[one.at..] else { return }
       let part = from[0..one.bytes] else { return }
       let to = &block[one.at..] else { return }
-      Views.copy(to = to, from = part)
+      Views.copy(to = to, from = part) else { return }
     }
   }
 }
@@ -653,7 +653,7 @@ export fn defaults(v: &Layout, block: &[u8]) -> bool {
     let run = default_run(r = &r)
     for k in 0..run.count {
       let to = block[run.offset + k * run.stride..] else { return false }
-      Views.copy(to = to, from = run.text)
+      Views.copy(to = to, from = run.text) else { return false }
     }
   }
   return v.holds(block)
@@ -765,7 +765,7 @@ fn unfit(text: [u8], part: Type, number: [u8]) -> Wrong {
 // Returns true if value matches an active or retired variant discriminant, or if the type is a flag set.
 fn is_name(text: [u8], one: Type, value: [u8]) -> bool {
   let bytes = stack([u8; word])
-  Views.copy(to = bytes, from = value)
+  Views.copy(to = bytes, from = value[0..min(length(value), word)])
   let number = load(u64, bytes)
   if one.names == 0 { return one.count == 0 or number < one.count }
   let r = stack(Reader.Cursor)

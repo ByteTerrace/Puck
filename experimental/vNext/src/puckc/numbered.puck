@@ -158,9 +158,7 @@ positional fn compile(
         if times <= case.most { continue }
         case.most = times
         case.module = name
-        let kept: &[u8] = r.zeros(length(title))
-        Views.copy(to = &kept, from = title)
-        case.name = kept
+        case.name = r.put_copy(title)
       }
     }
     count_constants(&made, &a, &w, upper)

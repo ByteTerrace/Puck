@@ -149,11 +149,11 @@ positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Repl
     if l.bench.chosen.fault != .none {
       w.failed = wrap(w.failed + 1)
     } else {
-      body.steps = r.put_copy(&l.bench.written.steps)
-      body.values = r.put_copy(&l.bench.written.values)
-      body.regions = r.put_copy(&l.bench.written.regions)
-      body.operands = r.put_copy(&l.bench.written.operands)
-      body.numbers = r.put_copy(&l.bench.code.numbers)
+      body.steps = r.put_copy(l.bench.written.steps.used())
+      body.values = r.put_copy(l.bench.written.values.used())
+      body.regions = r.put_copy(l.bench.written.regions.used())
+      body.operands = r.put_copy(l.bench.written.operands.used())
+      body.numbers = r.put_copy(l.bench.code.numbers.used())
     }
     let called = Pir.text(of = &m, symbol = f.name)
     let whole = stack(Lists.List(u8))

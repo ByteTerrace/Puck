@@ -5,7 +5,6 @@ import Edited
 import Lists
 import Said
 import Sorts
-import Views
 
 const most_lines: u64 = 6
 const columns: u64 = 120
@@ -198,8 +197,7 @@ export positional fn trust(mends: [Said.Edit]) -> Said.Trust {
 
 /// [source] once each of [mends] has put its text in the place of what is wrong. They must not overlap.
 export positional fn mended(room: &Edited.Room, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
-  let order: &[Said.Edit] = room.zeros(length(mends))
-  let _ = Views.copy_items(to = &order, from = mends)
+  let order = room.put_copy(mends)
   let scratch: &[u32] = room.zeros(2 * length(mends))
   let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) {
     a.start < b.start or (a.start == b.start and a.end < b.end)

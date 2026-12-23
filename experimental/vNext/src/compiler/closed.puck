@@ -760,7 +760,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   if not any(for one in m.openings.used() { one.is_type }) { return }
   let s = stack(Closer)
   s.rows = Merged.by_symbol(&c.room, &m)
-  let written = c.room.put_copy(&m.functions)
+  let written = c.room.put_copy(m.functions.used())
   let count = m.functions.count
   for k in 0..count {
     let f = written[k] else { break }

@@ -28,7 +28,6 @@ import Sha256
 import Shares
 import Supplied
 import Texts
-import Views
 import Worked
 
 const nowhere: u32 = Pir.nowhere
@@ -314,22 +313,15 @@ export positional fn functions(w: &Work, upper: bool, to: &Edited.Room) -> [Comp
       for e in m.externals.used() {
         if e.name != there.symbol { continue }
         let call = Composer.Call(
-          module = copied(&to, Pir.text(of = &m, symbol = e.library)),
-          name = copied(&to, Pir.text(of = &m, symbol = e.symbol)),
+          module = to.put_copy(Pir.text(of = &m, symbol = e.library)),
+          name = to.put_copy(Pir.text(of = &m, symbol = e.symbol)),
           stack = there.stack,
         )
         to.push(&calls, call)
       }
     }
-    let name = copied(&to, Pir.text(of = &m, symbol = one.piece.name))
+    let name = to.put_copy(Pir.text(of = &m, symbol = one.piece.name))
     to.push(&all, Composer.Function(name = name, stack = one.stack, calls = calls.used()))
   }
   return all.used()
-}
-
-/// [text] in [room].
-export positional fn copied(room: &Edited.Room, text: [u8]) -> [u8] {
-  let made: &[u8] = room.zeros(length(text))
-  Views.copy(to = &made, from = text)
-  return made
 }

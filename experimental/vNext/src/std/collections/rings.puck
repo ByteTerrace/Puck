@@ -135,8 +135,10 @@ export fn push_latest(to: &Ring(T), item: T) -> T? where T in any {
 export fn push_all(to: &Ring(T), items: [T]) -> bool where T in any {
   let count = length(items)
   if count > to.left() { return false }
-  let done = Views.copy_items(to = to.first_free(), from = items)
-  let _ = Views.copy_items(to = to.second_free(), from = items[min(done, count)..count])
+  let free = to.first_free()
+  let ahead = min(count, length(free))
+  Views.copy_items(to = free, from = items[0..ahead])
+  Views.copy_items(to = to.second_free(), from = items[ahead..]) else { return false }
   return to.extend(count)
 }
 
@@ -155,9 +157,13 @@ export fn pop(from: &Ring(T)) -> T? where T in any {
 /// Takes the oldest elements away and writes them to [to], in their order, as many as there are and as fit. Returns how
 /// many those are. [to] may not lie in the ring.
 export fn pop_into(from: &Ring(T), to: &[T]) -> u32 where T in any {
-  let done = Views.copy_items(to = to, from = from.first())
-  let more = Views.copy_items(to = &to[min(done, length(to))..length(to)], from = from.second())
-  return from.drop_first(sat(done + more))
+  let first = from.first()
+  let second = from.second()
+  let done = min(length(first), length(to))
+  let more = min(length(second), length(to) - done)
+  Views.copy_items(to = to, from = first[0..done])
+  Views.copy_items(to = &to[done..], from = second[0..more])
+  return from.drop_first(done + more)
 }
 
 /// Takes the [count] oldest elements away, or all if there are fewer. Returns how many went.
@@ -179,8 +185,9 @@ export fn clear(of: &Ring(T)) where T in any {
 /// changes nothing, if they do not fit. The old memory is the owner's again. [memory] may not overlap it.
 export fn move_into(of: &Ring(T), memory: &[T]) -> bool where T in any {
   if of.count > length(memory) { return false }
-  let done = Views.copy_items(to = memory, from = of.first())
-  let _ = Views.copy_items(to = &memory[min(done, length(memory))..length(memory)], from = of.second())
+  let first = of.first()
+  Views.copy_items(to = memory, from = first) else { return false }
+  Views.copy_items(to = &memory[length(first)..], from = of.second()) else { return false }
   of.items = memory
   of.head = 0
   return true

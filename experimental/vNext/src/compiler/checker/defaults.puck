@@ -198,8 +198,8 @@ positional fn lay(
     let size = if Limbs.is_wide(own.kind) then 8 else own.kind.bytes()
     for nth in 0..sat(own.lanes * Limbs.count(own.kind)) {
       let lane = bytes[from..][0..size] else ""
-      Views.copy(to = to[sat(first + sat(nth * size))..] else to[0..0], from = lane)
       wrap(from += 16)
+      Views.copy(to = to[sat(first + sat(nth * size))..] else to[0..0], from = lane) else { continue }
     }
   }
 }

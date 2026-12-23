@@ -24,7 +24,6 @@ import Memory
 import Pages
 import Supplies
 import Said
-import Views
 import Words
 
 /// What [read] is asked to make of a source beside its tokens.
@@ -102,30 +101,23 @@ fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
   let tokens = &parsed.tree.tokens
   let desk = stack(Supplies.Supply)
   let fits = desk.run(from = &file.arena.source, work = () {
-    file.tree.tokens.source = kept(&desk, source)
-    file.tree.tokens.kinds = kept(&desk, tokens.kinds)
-    file.tree.tokens.places = kept(&desk, tokens.places)
-    file.tree.tokens.values = kept(&desk, tokens.values)
-    file.tree.tokens.pool = kept(&desk, tokens.pool)
-    file.tree.kinds = kept(&desk, parsed.tree.kinds)
-    file.tree.nodes = kept(&desk, parsed.tree.nodes)
-    file.tree.doubled = kept(&desk, parsed.tree.doubled)
-    file.tree.lost = kept(&desk, parsed.tree.lost)
-    file.tree.muddled = kept(&desk, parsed.tree.muddled)
-    file.tree.meant = kept(&desk, parsed.tree.meant)
-    file.mistakes = kept(&desk, b.mistakes.used())
-    file.edits = kept(&desk, b.edits.used())
-    file.words = kept(&desk, b.words.used())
-    file.text = kept(&desk, formatted)
+    file.tree.tokens.source = desk.copy(source)
+    file.tree.tokens.kinds = desk.copy(tokens.kinds)
+    file.tree.tokens.places = desk.copy(tokens.places)
+    file.tree.tokens.values = desk.copy(tokens.values)
+    file.tree.tokens.pool = desk.copy(tokens.pool)
+    file.tree.kinds = desk.copy(parsed.tree.kinds)
+    file.tree.nodes = desk.copy(parsed.tree.nodes)
+    file.tree.doubled = desk.copy(parsed.tree.doubled)
+    file.tree.lost = desk.copy(parsed.tree.lost)
+    file.tree.muddled = desk.copy(parsed.tree.muddled)
+    file.tree.meant = desk.copy(parsed.tree.meant)
+    file.mistakes = desk.copy(b.mistakes.used())
+    file.edits = desk.copy(b.edits.used())
+    file.words = desk.copy(b.words.used())
+    file.text = desk.copy(formatted)
   })
   return fits
-}
-
-// Copies [items] into memory of their own from [supply].
-positional fn kept(supply: &Supplies.Supply, items: [T]) -> [T] where T in zeroed {
-  let all: &[T] = supply.zeros(length(items))
-  let _ = Views.copy_items(to = all, from = items)
-  return all
 }
 
 // Whether the first message about [source] says [problem], with an edit that writes [edit].

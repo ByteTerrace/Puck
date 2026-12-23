@@ -280,7 +280,7 @@ export fn run(
     match op.act {
       none { return false }
       unless { if read_number(of = from, count = op.count) != op.number { skipped = op.ops } }
-      put { Views.copy(to = to, from = op.bytes) }
+      put { Views.copy(to = to, from = op.bytes) else { return false } }
       repeat {
         again = r.rest
         ops = op.ops
@@ -295,7 +295,7 @@ export fn run(
       }
       copy {
         let part = from[0..op.count] else { return false }
-        Views.copy(to = to, from = part)
+        Views.copy(to = to, from = part) else { return false }
       }
       sext, zext { widen(to = to, from = from, op = &op) }
       shrink {
@@ -316,7 +316,7 @@ export fn run(
           if below or not Measures.ordered(a = held, b = op.high, signed = op.signed) {
             let end = if below then op.low else op.high
             notes.note(op = &op, count = 1, was = held, now = end)
-            Views.copy(to = held, from = end)
+            Views.copy(to = held, from = end) else { return false }
           }
         }
       }
@@ -461,7 +461,8 @@ fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
 // Reads a little-endian integer of [count] bytes (up to 8) from [of].
 fn read_number(of: [u8], count: u32) -> u64 {
   let bytes = stack([u8; word])
-  Views.copy(to = bytes[0..min(count, word)], from = of)
+  let part = of[0..min(count, word)] else { return 0 }
+  Views.copy(to = bytes, from = part)
   return load(u64, bytes)
 }
 
@@ -472,9 +473,10 @@ fn widen(to: &[u8], from: [u8], op: &Op) {
     let highest = part[wrap(length(part) - 1)] else { return }
     let fill: u64 = if op.act == .sext and highest > greatest(i8) then greatest(u64) else 0
     for k in 0..Layouts.widest / word { store(u64, value[k * word..], fill) }
-    Views.copy(to = value, from = part)
-    let out = to[i * op.wide..i * op.wide + op.wide] else { return }
-    Views.copy(to = out, from = value)
+    Views.copy(to = value, from = part) else { return }
+    let whole = value[0..op.wide] else { return }
+    let out = to[i * op.wide..i * op.wide + length(whole)] else { return }
+    Views.copy(to = out, from = whole)
   }
 }
 

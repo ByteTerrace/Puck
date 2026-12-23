@@ -185,8 +185,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let l = stack(Layouts.Layout)
   if not w.open(&l, text) { return none }
   let s = stack(Opening)
-  let copy: &[u8] = w.supply.zeros(length(text))
-  Views.copy(to = copy, from = text)
+  let copy = w.supply.copy(text)
   let own = l.types
   let places = room([u32; length(own)], &w.supply.from) else { return none }
   s.places = places
@@ -896,7 +895,7 @@ positional fn widened(number: [u8], signed: bool) -> u256 {
   let all = stack([u8; 32])
   let last = number[wrap(length(number) - 1)] else 0
   if signed and last >= 128 { for i in 0..32 { all[i] = 255 } }
-  Views.copy(to = all, from = number)
+  Views.copy(to = all, from = number) else { return 0 }
   return load(u256, all)
 }
 
@@ -982,8 +981,8 @@ positional fn begin_variant(w: &Work, n: Value, now: Type, v: Part) {
   let image: &[u8] = w.supply.zeros(now.bytes)
   let number = stack([u8; 8])
   store(u64, number, v.number)
-  Views.copy(to = image, from = number[0..min(now.whole.bytes(), 8)])
-  if let held = &image[now.room..] { Views.copy(to = held, from = v.start) }
+  Views.copy(to = image, from = number[0..min(now.whole.bytes(), 8)]) else { return }
+  if let held = &image[now.room..] { Views.copy(to = held, from = v.start) else { return } }
   w.step(.put, [n.at])
   w.bytes_out(image)
 }
@@ -1166,8 +1165,7 @@ positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> boo
   let plus = r.take(16)
   let terms = r.take(r.half() * 16)
   // The same fact with the places that its numbers had. The terms stand in the order of those.
-  let own: &[u8] = w.supply.zeros(length(terms))
-  Views.copy(to = own, from = terms)
+  let own = w.supply.copy(terms)
   for k in 0..length(own) / 16 {
     let term = &own[k * 16..k * 16 + 4]
     let at = load(u32, term)

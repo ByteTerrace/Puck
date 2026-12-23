@@ -60,7 +60,7 @@ positional fn number(p: &Pen, n: u64, bytes: u64 in 1..=8) -> u64 {
   let room = stack([u8; 8])
   store(u64, room, n)
   let own = room[0..bytes]
-  Views.copy(to = own, from = p.raw_bytes(own))
+  Views.copy(to = own, from = p.raw_bytes(own)) else { return n }
   return load(u64, room)
 }
 

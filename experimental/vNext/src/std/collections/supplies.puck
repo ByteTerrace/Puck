@@ -27,6 +27,7 @@ import Arenas
 import Growable
 import Lists
 import Memory
+import Views
 
 /// Where a job gets its memory. A new one gives none before [run].
 export struct Supply {
@@ -88,6 +89,14 @@ export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   if gives(&of) { if let all = room([T; count], &of.from) { return all } }
   of.mark_short()
   return []
+}
+
+/// Returns a copy of [items] in memory of its own, or none of them if there is no memory. As the owner of the supply
+/// asks for that at the end, nobody else has to.
+export positional fn copy(of: &Supply, items: [T]) -> &[T] where T in zeroed {
+  let made: &[T] = of.zeros(length(items))
+  Views.copy_items(to = made, from = items) else { return [] }
+  return made
 }
 
 // In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,

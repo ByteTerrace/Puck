@@ -1,5 +1,5 @@
-/// Functions over views: what finds, chooses or reverses elements of any type, and what copies, clears and compares
-/// bytes.
+/// Functions over views: where a value belongs among sorted elements, and what turns around, copies, fills and
+/// compares.
 ///
 /// The type comes from the view that you pass, and a rule is a block beside it:
 ///
@@ -13,19 +13,27 @@
 ///     let idle = count(for it in units where it.owner == 0)
 ///     let is_known = any(for it in names { it == name })
 ///
-/// The byte functions work on vectors, for long views and hot loops. For byte views, `==` gives the same result as
-/// [equal]. Use [Bytes] for pointers without lengths.
+/// The functions for bytes work on whole words, for short views and long ones. Use [Bytes] for pointers without
+/// lengths.
 module Views
 
-// The most elements that a test of [reverse] takes.
-const most_turned = 32
+/// Maximum view length in elements and maximum view size in bytes (2^32 - 1). As a bound it says that a loop or a
+/// recursion takes one thing of a view after the other.
+export const most: u32 = greatest(u32)
+
+// The most elements that the tests of elements of any type take.
+const most_tried = 32
 
 // ---- Elements of any type
 
 /// Of elements that stand with all that the rule picks first, returns how many it picks: in a sorted view, the place
-/// where a value belongs. It asks the rule about one element in each halving.
+/// where a value belongs. With `<` that is before its equals, and with `<=` behind them.
 ///
-///     let low = Views.partition_point(items = keys, before = (it) { it < key })
+///     let from = Views.partition_point(items = keys, before = (it) { it < key })
+///     let count = Views.partition_point(items = keys[from..], before = (it) { it == key })
+///
+/// It asks the rule about one element in each halving, 32 at most. Of elements that stand otherwise it returns a place
+/// all the same, the same on every machine: the rule picks the element before it, and not the one at it.
 export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any where result <= length(items) {
   var low: u64 = 0
   var high = length(items)
@@ -38,40 +46,28 @@ export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T 
 
 property(of: [T], one: T) {
   // Any list will do: what stands before the place and at it is what the last halvings asked.
-  let at = partition_point(items = of, before = (it) { it == one })
+  var asked: u32 = 0
+  let at = partition_point(items = of, before = (it) {
+    wrap(asked += 1)
+    it == one
+  })
   at == 0 or of[at - 1] == one
   at == length(of) or of[at] != one
+  // Each answer leaves half of the elements at most.
+  asked == 0 or (2 * length(of)) >> min(asked, 63) != 0
 }
 
-/// Of the elements that the rule [predicate] picks, returns the one that comes before all others by the rule [less], or
-/// `none` if it picks none. Of equals it is the first.
-///
-///     let target = Views.min_where(
-///       items = cities,
-///       predicate = (it) { it.owner != mine },
-///       less = (a, b) { apart(a = at, b = a.cell) < apart(a = at, b = b.cell) },
-///     ) else { return }
-export fn min_where(items: [T], predicate: fn(it: T) -> bool, less: fn(a: T, b: T) -> bool) -> T? where T in any {
-  let at = first_position(for it in items where predicate(it = it)) else { return none }
-  var found = items[at]
-  for it in items[at + 1..length(items)] { if predicate(it = it) and less(a = it, b = found) { found = it } }
-  return found
-}
-
-// Ranked by their rest alone many are equal, and the first of them is the one.
-property(of: [u32]) {
-  let found = min_where(items = of, predicate = (it) { it % 3 != 0 }, less = (a, b) { a % 4 < b % 4 }) else {
-    return all(for it in of { it % 3 == 0 })
-  }
-  let least = min(for it in of where it % 3 != 0 { it % 4 }) else { return false }
-  first(for it in of where it % 3 != 0 and it % 4 == least) == found
-}
-
+// The equals of a value, the places of what is not there, and the place in elements that are not sorted: a tick that
+// depended on it has to come out the same after every change here.
 example {
-  let items = stack([9u32, 2, 8, 4, 3])
-  // Skip 2 and 3. The first multiple of four wins the tie.
-  min_where(items = items, predicate = (it) { it > 3 }, less = (a, b) { a % 4 < b % 4 }) == 8
-  min_where(items = items, predicate = (it) { it > 9 }, less = (a, b) { a < b }) == none
+  let keys = stack([1u32, 3, 3, 3, 8])
+  let from = partition_point(items = keys, before = (it) { it < 3 })
+  from == 1 and partition_point(items = keys[from..], before = (it) { it == 3 }) == 3
+  partition_point(items = keys, before = (it) { it <= 3 }) == 4
+  partition_point(items = keys, before = (it) { it < 0 }) == 0
+  partition_point(items = keys, before = (it) { it < 9 }) == 5
+  let mixed = stack([7u32, 0, 0, 0, 7, 7, 0, 0, 7, 0])
+  partition_point(items = mixed, before = (it) { it == 7 }) == 9
 }
 
 /// Turns the order of the elements around.
@@ -85,27 +81,50 @@ export fn reverse(items: &[T]) where T in any {
 }
 
 property(of: [T]) {
-  let turned = stack([T; most_turned])
-  let n = min(length(of), most_turned)
+  let turned = stack([T; most_tried])
+  let n = min(length(of), most_tried)
   for i in 0..n { turned[i] = of[i] }
+  let was = stack([T; most_tried])
   reverse(items = turned[0..n])
-  all(for i in 0..n { turned[i] == of[n - 1 - i] })
+  all(for i in 0..n { turned[i] == of[n - 1 - i] }) and all(for i in n..most_tried { turned[i] == was[i] })
 }
 
-/// Copies as many elements as both views have from [from] to [to]. Where the two overlap, [to] must start at or below
-/// [from]. Returns how many that are. For bytes, [copy] is faster.
-export fn copy_items(to: &[T], from: [T]) -> u32 where T in any {
-  let n = min(length(to), length(from))
-  for i in 0..n { to[i] = from[i] }
-  return n
+/// Copies all elements of [from] to the start of [to]. What stands behind them in [to] stays. [from] has to be known to
+/// fit; where it is not, the call needs an `else`, and then nothing is copied:
+///
+///     Views.copy_items(to = &row, from = given) else { return false }
+///
+/// It copies one element after the other from the first on. So [from] may lie in the same memory further up, which
+/// closes a gap. If [to] starts further up within [from], the elements before it come again and again. For bytes,
+/// [copy] is faster.
+export fn copy_items(to: &[T], from: [T]) where T in any where length(from) <= length(to) {
+  for i in 0..length(from) { to[i] = from[i] }
 }
 
-property(of: [T], room: u32 in 0..=most_turned) {
-  let to = stack([T; most_turned])
-  let was = stack([T; most_turned])
-  let n = copy_items(to = to[0..room], from = of)
-  n == min(room, length(of))
-  all(for i in 0..n { to[i] == of[i] }) and all(for i in n..most_turned { to[i] == was[i] })
+// Both ways through one memory: the copy does what one store after the other does.
+property(of: [T; most_tried], to: u32 in 0..=most_tried, from: u32 in 0..=most_tried, count: u32 in 0..=most_tried) {
+  let n = min(count, most_tried - max(to, from))
+  let some = stack([T; most_tried])
+  let want = stack([T; most_tried])
+  for i in 0..most_tried {
+    some[i] = of[i]
+    want[i] = of[i]
+  }
+  for i in 0..n { want[to + i] = want[from + i] else { break } }
+  let there = &some[to..] else { return }
+  copy_items(to = there, from = some[from..from + n])
+  all(for i in 0..most_tried { some[i] == want[i] })
+}
+
+/// Gives every element of [to] the value [value]. An array needs no function: `all = 7`. For bytes that become zero,
+/// [clear] is faster.
+export fn fill(to: &[T], value: T) where T in any { for i in 0..length(to) { to[i] = value } }
+
+property(of: [T; most_tried], value: T, from: u32 in 0..=most_tried, end: u32 in 0..=most_tried) {
+  let some = stack([T; most_tried])
+  for i in 0..most_tried { some[i] = of[i] }
+  if let part = &some[from..end] { fill(to = part, value = value) }
+  all(for i in 0..most_tried { some[i] == (if i >= from and i < end then value else of[i]) })
 }
 
 // ---- Bytes
@@ -118,9 +137,6 @@ const longest_tried: u32 = 2 * chunk + 12
 // How far below the source a test of [copy] writes: past one chunk.
 const most_down: u32 = chunk + 1
 
-/// Maximum view length in elements and maximum view size in bytes (2^32 - 1).
-export const most: u32 = greatest(u32)
-
 // The [copy] `workload` uses 64 byte counts sampled evenly from all calls in `spec/records`.
 const recorded: [u64] = [
   0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 8, 8, 12, 12, 12, 14, 14,
@@ -128,20 +144,25 @@ const recorded: [u64] = [
 ]
 const longest_recorded: u32 = recorded[length(recorded) - 1]
 
-/// Copies min(length([to]), length([from])) bytes from [from] to [to]. On overlap, the destination must start at or
-/// below the source.
-export fn copy(to: &[u8], from: [u8]) {
-  let n = min(length(to), length(from))
+/// Copies all bytes of [from] to the start of [to]. What stands behind them in [to] stays. [from] has to be known to
+/// fit; where it is not, the call needs an `else`, and then nothing is copied:
+///
+///     Views.copy(to = &name, from = text) else { return false }
+///
+/// [from] may lie in the same memory further up, which closes a gap. If [to] starts further up within [from], it does
+/// not become a copy, for the source changes on the way. Outside [to] nothing changes even then. For elements of other
+/// types there is [copy_items].
+export fn copy(to: &[u8], from: [u8]) where length(from) <= length(to) {
+  let n = length(from)
   let there = &to[0..n]
-  let here = from[0..n]
   if n > vector {
-    long_copy(to = there, from = here)
+    long_copy(to = there, from = from)
   } else {
-    let _ = short_copy(to = there, from = here, by = 0u128)
-        or short_copy(to = there, from = here, by = 0u64)
-        or short_copy(to = there, from = here, by = 0u32)
-        or short_copy(to = there, from = here, by = 0u16)
-        or short_copy(to = there, from = here, by = 0u8)
+    let _ = short_copy(to = there, from = from, by = 0u128)
+        or short_copy(to = there, from = from, by = 0u64)
+        or short_copy(to = there, from = from, by = 0u32)
+        or short_copy(to = there, from = from, by = 0u16)
+        or short_copy(to = there, from = from, by = 0u8)
   }
 }
 
@@ -155,18 +176,20 @@ property(n: u32 in 0..=longest_tried) {
   for i in 0..longest_tried { from[i] = ~u8(i + 1) }
   copy(to = to, from = from[0..n])
   for i in 0..longest_tried + 1 { to[i] == (if i < n then ~u8(i + 1) else 0) }
-  // Cover overlap across a 64-byte boundary.
+  // Down over an overlap of every size across a 64-byte boundary, and up, which changes nothing outside.
   let some = stack([u8; longest_tried + most_down + 1])
-  for down in 0..=most_down {
+  for by in 0..=most_down {
     for i in 0..length(some) { some[i] = i }
-    let above = some[down..]
-    copy(to = &some[0..n], from = above[0..n])
-    for i in 0..length(some) { some[i] == (if i < n then i + down else i) }
+    copy(to = &some, from = some[by..by + n])
+    for i in 0..length(some) { some[i] == (if i < n then i + by else i) }
+    for i in 0..length(some) { some[i] = i }
+    copy(to = &some[by..], from = some[0..n])
+    all(for i in 0..length(some) where i < by or i >= by + n { some[i] == i })
   }
 }
 
 // Recorded worlds call [copy] 21 to 71 times per tick, mostly for pieces of sealed input, text from [Texts.write] and
-// `shown` fields (10,240 bytes in `Drift.cells`, 256 in `Pond.shoal`). The shorter view sets the length for both here.
+// `shown` fields (10,240 bytes in `Drift.cells`, 256 in `Pond.shoal`).
 workload(which: u32 in 0..length(recorded)) {
   let n = recorded[which]
   let from = stack([u8; longest_recorded])
@@ -207,7 +230,7 @@ fn long_copy(to: &[u8], from: [u8]) where length(from) > vector and length(to) =
   store(u64x4, to[n - vector..n], last)
 }
 
-/// Zeroes every byte in [of].
+/// Makes every byte of [of] zero.
 export fn clear(of: &[u8]) {
   let n = length(of)
   // Overlapping vector stores cover the tail after the 64-byte chunks without a byte loop.
@@ -244,8 +267,8 @@ fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
   return true
 }
 
-/// Returns `true` if [a] and [b] match in length and contents. When neither length is known at compile time, `==`
-/// checks the lengths before calling this function.
+/// Returns `true` if [a] and [b] have the same length and the same bytes. Write `a == b`: the compiler makes a call of
+/// this function from it, or less where a length is short and known.
 export fn equal(a: [u8], b: [u8]) -> bool {
   let n = length(a)
   if n != length(b) { return false }
@@ -305,7 +328,8 @@ fn differ(a: [u8; chunk], b: [u8; chunk]) -> bool {
 // the comparison with 0.
 fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
 
-/// Returns `true` if [a] precedes [b] in lexicographic order by unsigned byte. A proper prefix comes first.
+/// Returns `true` if [a] comes before [b] by the first byte in which they differ, or because it ends there. That is the
+/// order of numbers with the first digit first, and in UTF-8 that of the code points. It is no order of words.
 export fn is_less(a: [u8], b: [u8]) -> bool {
   let n = min(length(a), length(b))
   if n >= size(u64) {
@@ -363,7 +387,7 @@ example {
 // Byte reversal puts the first byte in the most significant position for unsigned comparison.
 fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
 
-/// Returns `true` if [of] is empty or all its bytes are zero.
+/// Returns `true` if no byte of [of] is other than zero, so also if there is none.
 export fn is_zero(of: [u8]) -> bool {
   let n = length(of)
   if n > vector {

@@ -123,7 +123,7 @@ fn read_asked(to: &Asked) -> bool {
       continue
     }
     if at == 3 and Http.is_server(text = word) {
-      Views.copy(to = to.server, from = word)
+      Views.copy(to = to.server, from = word) else { return false }
       continue
     }
     let value = Terminal.argument(index = i, to = values) else { return false }

@@ -1119,7 +1119,7 @@ export fn number(p: &Plan, t: u64, state: &[u8]) {
 /// Stages previous-tick copies from [state] into [to] and validates [to] against [world]. Returns `false` if any
 /// destination value violates its declared range or layout invariant.
 export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) -> bool {
-  Views.copy(to = to, from = state)
+  Views.copy(to = to, from = state) else { return false }
   copies(list = list, source = state, to = to)
   return world.holds(to)
 }
@@ -1132,7 +1132,7 @@ export fn copies(list: [u8], source: [u8], to: &[u8]) {
     let reads = source[load(u32, rest)..] else { return }
     let writes = to[load(u32, rest[4..])..] else { return }
     let part = reads[0..load(u32, rest[8..])] else { return }
-    Views.copy(to = writes, from = part)
+    Views.copy(to = writes, from = part) else { return }
     rest = rest[12..]
   }
 }
