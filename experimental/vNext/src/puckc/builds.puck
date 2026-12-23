@@ -256,16 +256,7 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
   sheet.migrated = part.migrated
   sheet.state = if checked.layout == "" then b.empty_state() else checked.layout
   b.room.push(&objects, b.put(sheet.state))
-  let uses = stack(Lists.List([u8]))
-  for k in 0..part.imports.count {
-    b.room.push(&uses, (s.links.get(wrap(part.imports.at + k)) else Sessions.Link()).name)
-  }
-  for e in own.externals.used() {
-    let library = Pir.text(of = &own, symbol = e.library)
-    if e.convention == .puck and not is_named(uses.used(), library) { b.room.push(&uses, library) }
-  }
-  sheet.uses = uses.used()
-  sheet.takes = s.allowed(at)
+  sheet.uses = s.uses(at)
   // The exports: the functions that others know, those that other worlds ask, and what only a plan names.
   let roots = stack(Lists.List([u8]))
   let ticks = s.has_block(at, .Tick)

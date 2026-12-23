@@ -500,6 +500,7 @@ positional fn converts(op: Pir.Op, from: Pir.Type, to: Pir.Type) -> bool {
   if op == .raw {
     return ((a == .fixed64 or a == .unit64) and b == .i64)
         or (a == .i64 and (b == .fixed64 or b == .unit64))
+        or (a == .fixed32 and b == .i32)
         or (a == .float32 and b == .u32 and from.lanes == 1)
   }
   if op == .round or op == .floor { return a.is_fixed() and b.is_integer() }
@@ -542,14 +543,16 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
   return op != .call_pointer or step.convention != .puck or not c.has(.variadic)
 }
 
-// Holds the step to its row in [Steps.all].
-positional fn check_types(c: &Check) {
+// What of a step is not as its row in [Steps.all] says: a bit for each operand, from `a` to `d`, whether the result
+// is, and whether its numbers and names are.
+struct Fit { wrong: u32 gives_well: bool is_whole: bool }
+
+positional fn fit(c: &Check) -> Fit {
   let step = c.step
-  let row = Steps.all[u8(step.op) - 1] else { return }
+  let row = Steps.all[u8(step.op) - 1] else { return Fit(wrong = 0, gives_well = true, is_whole = true) }
   let letters = row.takes
   let skip: u64 = if row.gives == .said then 1 else 0
   let is_seeded = step.op == .hash_values and c.has(.optional)
-  // A bit for each place that is wrong: the operands from `a` to `d`, and the result.
   var wrong: u32 = 0
   for k in 0..step.operands.count {
     let letter = letters[min(skip + k, wrap(length(letters) - 1))] else 0
@@ -564,7 +567,31 @@ positional fn check_types(c: &Check) {
   } else if row.gives != .nothing and row.gives != .listed and row.gives != .carried {
     gives_well = c.result() == c.given()
   }
-  let is_whole = c.is_whole(row)
+  return Fit(wrong = wrong, gives_well = gives_well, is_whole = c.is_whole(row))
+}
+
+/// Whether [step] can take operands of [types] and give a [type]. That is for a step with one result that names nothing
+/// and has no numbers.
+export positional fn takes(step: Pir.Step, types: [Pir.Type], type: Pir.Type) -> bool {
+  let values = stack([Pir.Value; 4])
+  let operands = stack([0u32, 1, 2])
+  let count = min(length(types), 3)
+  for k in 0..count { values[k].type = types[k] else { break } }
+  values[3].type = type
+  let c = stack(Check)
+  c.body.values = values
+  c.body.operands = operands
+  c.step = step
+  c.step.operands = Spans.Span(at = 0, count = count)
+  c.step.results = Spans.Span(at = 3, count = 1)
+  let found = c.fit()
+  return found.wrong == 0 and found.gives_well and found.is_whole
+}
+
+// Holds the step to its row in [Steps.all].
+positional fn check_types(c: &Check) {
+  let step = c.step
+  let (wrong, gives_well, is_whole) = c.fit()
   if wrong == 0 and gives_well and is_whole { return }
   c.x = if step.op == .constant then step.extra.count else step.operands.count
   c.name = step.symbol
