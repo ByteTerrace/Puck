@@ -6,5 +6,5 @@ world lamps {
   rate 60
   // says S004 suggestion "Write `Lamps()` for an instance of the module `Lamps`"
   Lamps
-  budget { cpu 64 KiB }
+  budget { cpu 64 KiB, gpu 1 MiB }
 }
