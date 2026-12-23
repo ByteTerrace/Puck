@@ -994,7 +994,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let end = number_end(token)
     let kind = Kinds.named(text = token[end..]) else .none
     if kind.is_integer() and kind.is_signed() {
-      if let n = magnitude(token[..end]) {
+      if let n = magnitude(token[0..end]) {
         if n == 1u256 << (8 * max(kind.bytes(), 1) - 1) { return c.number(kind, Bounds.full(kind).low, before) }
       }
     }
