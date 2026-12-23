@@ -120,7 +120,7 @@ export positional fn carryless(c: &Checking.Checking, a: Checking.Found, b: Chec
       b.after,
     )
   }
-  c.outside("carryless multiplication with variable operands")
+  c.outside("carryless multiplication with variable operands in the function body")
   let most = highest(x.high, y.high)
   var range = Bounds.between(highest(x.low, y.low), if most == 0 then 0 else most + (most - 1))
   range.nonzero = x.excludes_zero() and y.excludes_zero()
