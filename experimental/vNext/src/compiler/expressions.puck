@@ -223,13 +223,13 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return if want.exact then found else deferred(&c, local, found, node)
   }
   if what.means == .constant {
-    var found = constant(&c, what.at)
     let table = table(&c, node)
     if table != 0 {
       let is_view = want.type == 0 or c.row(want.type).is.form == .view
       return if c.function != nowhere and is_view then Tables.shown(&c, table)
           else never(&c, .table_where_a_value_stands, node)
     }
+    var found = constant(&c, what.at)
     found.after = after
     if found.gives != .parts or c.function == nowhere { return found }
     // Flags and the variants of an enum are one number, which has no step until one reads it.
@@ -435,6 +435,8 @@ export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
   let what = c.meant(node)
   if what.means != .constant { return 0 }
+  let it = c.constants.get(what.at) else { return 0 }
+  if it.is_worked or it.start != 0 or not is_table(&c, it.node) { return it.table }
   let _ = constant(&c, what.at)
   return (c.constants.get(what.at) else Checking.Constant()).table
 }
@@ -1283,8 +1285,19 @@ positional fn over_lanes(
     c.lane = 0
     total = if nth == 0 then one else Natives.operated(&c, .add, total, one, own, node)
   }
+  return behind_front(&c, total, kept)
+}
+
+// What was made of lanes, [found], once what ran in front of them from [kept] on is no longer looked for. It can run
+// where nobody asks for it only if all of that can.
+positional fn behind_front(c: &Checking.Checking, found: Checking.Found, kept: u32) -> Checking.Found {
+  var own = found
+  for k in kept..max(kept, c.steady.count) {
+    let one = c.steady.get(k) else Checking.Steady()
+    if u8(one.ease) < u8(own.ease) { own.ease = one.ease }
+  }
   c.steady.count = min(c.steady.count, kept)
-  return total
+  return own
 }
 
 // Whether the comparison [node] holds in [every] lane, or in one, and with it the condition [start], if it is one.
@@ -1321,7 +1334,7 @@ positional fn lanes_hold(c: &Checking.Checking, node: u32, every: bool, start: C
     c.learned.recall(&c.draft, c.learned.leave(&c.draft, mark))
     if c.goes_on() { all = Numbers.met(&c, joins, Operators.held(&c, all), one, own) }
   }
-  c.steady.count = min(c.steady.count, kept)
+  all = behind_front(&c, all, kept)
   if not c.goes_on() { return Checking.Found() }
   if lanes > 1 { Lanewise.tell(&c, op, all, whole_of(&c, left), whole_of(&c, right), every) }
   return all
@@ -1460,12 +1473,13 @@ positional fn nested_front(
     c.stop(.structs_where_numbers_stand, node)
     return true
   }
-  // It has a variable, which begins with zero.
-  if kind != .Name { Records.zero(&c, Records.leaf(&c, found, 0)) }
+  // What a call gives has a variable, which begins with zero.
+  if kind == .Invoke and c.built_in(node).does == .nothing { Records.zero(&c, Records.leaf(&c, found, 0)) }
   var whole = Lanes.opened(&c, found)
+  let ease = whole.ease
   // It has run by then, so that a lane of it costs nothing.
   whole.ease = .always
-  c.kept.push(&c.steady, Checking.Steady(node = node, found = Lanes.closed(&c, whole)))
+  c.kept.push(&c.steady, Checking.Steady(node = node, found = Lanes.closed(&c, whole), ease = ease))
   return true
 }
 
