@@ -499,8 +499,8 @@ positional fn reciprocal_of_two(d1: u64 in top_bit..=greatest(u64), d0: u64) -> 
   }
   let t = mul_wide(v, d0)
   let below: u64 = wrap(t)
-  p = wrap(p + upper(t))
-  if p < upper(t) {
+  p = wrap(p + (t >> word_bits))
+  if p < t >> word_bits {
     v = wrap(v - 1)
     if pair(p, below) >= pair(d1, d0) { v = wrap(v - 1) }
   }
@@ -517,7 +517,7 @@ positional fn guessed(n2: u64, n1: u64, n0: u64, d1: u64, d0: u64, v: u64) -> u6
   let q: u64 = upper(guess)
   let r1: u64 = wrap(n1 - u128(q) * d1)
   let r: u128 = wrap(pair(r1, n0) - mul_wide(d0, q) - d)
-  let over = upper(r) >= below
+  let over = r >> word_bits >= below
   let q1 = if over then q else wrap(q + 1)
   let r2 = if over then wrap(r + d) else r
   return if r2 >= d then wrap(q1 + 1) else q1

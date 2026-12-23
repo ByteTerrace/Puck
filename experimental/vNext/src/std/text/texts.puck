@@ -253,6 +253,7 @@ example { raw(fixed64(1)) == one_raw }
 // The whole digits of the greatest `fixed64`, 140737488355327, and the fractional digits that [shortest] needs at most.
 const most_before: u32 = 15
 const most_shortest: u32 = 5
+const shortest_parts = 100000      // 10 to the power of [most_shortest]
 
 // The most bytes of a `fixed64` as [write_fixed64] writes it: `-`, the whole digits, a point and the fractional digits.
 const longest_written: u32 = 1 + most_before + 1 + most_shortest
@@ -273,7 +274,7 @@ fn shortest(part: u64 in 0..one_raw) -> Decimal {
     let value = (part * tens[count] + one_raw / 2) / one_raw
     if abs(value * one_raw - part * tens[count]) * 2 < tens[count] { return Decimal(value = value, count = count) }
   }
-  return Decimal(value = round(from_raw(i64(part)) * fixed64(tens[most_shortest])), count = most_shortest)
+  return Decimal(value = round(from_raw(i64(part)) * shortest_parts), count = most_shortest)
 }
 
 // Checks that [shortest] is the nearest decimal of its length and reads back, and that no shorter one does.
@@ -379,7 +380,7 @@ property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_
 }
 
 // Checks that as many fractional digits as are written, with either sign, match the language's literal rounding.
-property(whole: u32 in 0..=1000000, part: u32 in 0..tens[most_shortest], negative: bool) {
+property(whole: u32 in 0..=1000000, part: u32 in 0..shortest_parts, negative: bool) {
   let text = stack([u8; longest_written])
   let point = 1 + most_before
   let _ = digits(to = text[point + 1..], value = part, least = most_shortest)
@@ -389,7 +390,7 @@ property(whole: u32 in 0..=1000000, part: u32 in 0..tens[most_shortest], negativ
     at -= 1
     text[at] = '-'
   }
-  let exact: fixed64 = fixed64(whole) + fixed64(part) / fixed64(tens[most_shortest])
+  let exact: fixed64 = fixed64(whole) + fixed64(part) / shortest_parts
   parse_fixed64(text = text[at..]) == (if negative then -exact else exact)
 }
 

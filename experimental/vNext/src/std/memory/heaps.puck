@@ -56,6 +56,10 @@ const per_doubling_log2: u32 = tzcnt(per_doubling)
 // the classes lie further apart.
 const short: u64 = 2 * per_doubling * aligned
 
+// The place of the highest bit that a size below [largest] has, counted in units of [aligned].
+const highest: u32 = tzcnt(largest / aligned) - 1
+const aligned_log2: u32 = tzcnt(aligned)
+
 // Segment size and alignment (4 MiB), a choice.
 const segment: u64 = 1 << 22
 
@@ -202,7 +206,7 @@ fn class_of(last: u64 in 0..largest) -> u32 in 0..classes {
   let units = u32(last / aligned)
   if units < per_doubling { return units }
   // The place of the highest bit names the power of two, and the next two bits the class above it.
-  let top = clamp(bits(u32) - 1 - lzcnt(units), per_doubling_log2, tzcnt(largest / aligned) - 1)
+  let top = clamp(bits(u32) - 1 - lzcnt(units), per_doubling_log2, highest)
   return (top - (per_doubling_log2 - 1)) * per_doubling + ((units >> (top - per_doubling_log2)) & (per_doubling - 1))
 }
 
@@ -210,7 +214,7 @@ property(last: u64 in 0..short) { class_of(last = last) == last / aligned }
 
 fn size_of(class: u32 in 0..classes) -> u32 in aligned..=largest {
   if class < per_doubling { return (class + 1) * u32(aligned) }
-  return (per_doubling + 1 + class % per_doubling) << (class / per_doubling + (tzcnt(aligned) - 1))
+  return (per_doubling + 1 + class % per_doubling) << (class / per_doubling + (aligned_log2 - 1))
 }
 
 property(last: u64 in 0..largest) {

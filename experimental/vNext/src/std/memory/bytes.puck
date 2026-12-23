@@ -228,7 +228,7 @@ property(a: u8, b: u8) {
   load(u8, bytes) == a and load(u8, bytes + 1) == b
 }
 
-const most_digits: u64 = Texts.most_digits
+const most_digits: u32 = Texts.most_digits
 
 /// Writes [value] at [to] as 1 to 20 ASCII decimal digits followed by NUL. Allow up to 21 bytes. Returns the digit
 /// count, excluding NUL.

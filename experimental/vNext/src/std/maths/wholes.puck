@@ -11,7 +11,7 @@ module Wholes
 import BigIntegers
 import Integers
 
-const word_bits = BigIntegers.word_bits
+const word_bits: u32 = BigIntegers.word_bits
 
 // The words of a pool in most tests, more than any of them needs.
 const tried = 64

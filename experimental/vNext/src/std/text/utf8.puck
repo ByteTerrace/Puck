@@ -34,6 +34,7 @@ export const scalar_end: u32 = 0x110000
 /// The first surrogate. There are 2,048 of them, up to U+DFFF.
 export const surrogates: u32 = 0xD800
 const surrogate_bits = 11
+const surrogate_top = surrogates >> surrogate_bits
 
 // The lead of a sequence of n bytes begins with n ones and a 0, and each tail with a 1 and a 0. The other bits of all
 // bytes are the scalar (RFC 3629, section 3).
@@ -297,12 +298,15 @@ export fn decode(bytes: [u8], at: u32) -> Scalar {
     if b0 < least_lead or not is_tail(b1) { return ill_formed() }
     return Scalar(scalar = (u32(b0 & in_two) << tail_bits) | (b1 & in_tail), length = 2, valid = true)
   }
+  // The test for surrogates stands here and not as a call of [is_surrogate], which would take a branch of its own.
   // Below, the least and the greatest scalar of a length and the surrogates say what the narrowed first tails do.
   if b0 < lead_of_four {
     let b1 = bytes[at + 1] else { return ill_formed() }
     let b2 = bytes[at + 2] else { return ill_formed() }
     let s = (u32(b0 & in_three) << (2 * tail_bits)) | (u32(b1 & in_tail) << tail_bits) | (b2 & in_tail)
-    if not is_tail(b1) or not is_tail(b2) or s < from_three or is_surrogate(s) { return ill_formed() }
+    if not is_tail(b1) or not is_tail(b2) or s < from_three or s >> surrogate_bits == surrogate_top {
+      return ill_formed()
+    }
     return Scalar(scalar = s, length = 3, valid = true)
   }
   let b1 = bytes[at + 1] else { return ill_formed() }
@@ -361,7 +365,7 @@ export positional fn byte(of: Encoded, at: u32 in 0..longest) -> u8 { return wra
 
 /// Returns whether [scalar] is a surrogate, which stands for half a scalar in UTF-16 and for nothing in UTF-8.
 export positional fn is_surrogate(scalar: u32) -> bool {
-  return scalar >> surrogate_bits == surrogates >> surrogate_bits
+  return scalar >> surrogate_bits == surrogate_top
 }
 
 // A byte is a tail if its two highest bits are those of [tail].
