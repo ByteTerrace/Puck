@@ -166,6 +166,28 @@ static class Records {
         .Each(p.Shaders, static (w, x) => w.D(x.Key).Part(x.Value)).Each(p.Bodies, static (w, x) => w.Text(x.Key).D(x.Value)).Each(p.Bytes, static (w, x) => w.D(x.Key).Part(x.Value))
         .Maybe(p.Implements).Each(p.Takes, static (w, x) => w.Text(x)).U8(p.Travels ? 1 : 0).Each(p.Relied, static (w, x) => w.Text(x.Key).Questions(x.Value)).Text(Printer.Print(p.Pir!)).ToArray();
 
+    /// <summary>Names the places of a module's code in its source as it stands (<see cref="Marks"/>), which another comment moves and nothing else of its product.</summary>
+    public static Digest MarksOf(ModuleProduct p) => Digest.Of(new ByteWriter().D(p.BuildKey).Text(p.Source!.Path).Text(p.Source.Text).ToArray());
+
+    /// <summary>The marks of all instructions of <paramref name="pir"/> in their order. Its text does not have them.</summary>
+    public static byte[] Marks(Module pir) {
+        Mark[] all = [.. pir.Functions.SelectMany(f => Rewrite.All(f.Body)).Select(i => i.Mark)];
+        string[] names = [.. all.Select(m => m.In).OfType<string>().Distinct()];
+        var number = names.Select((name, k) => (name, k)).ToDictionary(x => x.name, x => x.k, StringComparer.Ordinal);
+        return new ByteWriter().Each(names, static (w, name) => w.Text(name)).Each(all, (w, m) => w.I32(m.At).I32(m.In is { } name ? number[name] : -1).I32(m.Of)).ToArray();
+    }
+
+    /// <summary><paramref name="pir"/> with what <see cref="Marks"/> wrote, or null if that is of another number of instructions.</summary>
+    public static Module? Marked(Module pir, byte[] marks) {
+        var r = Reader(marks);
+        var names = r.Each(static (ref ByteReader r) => r.Text());
+        var all = r.Each((ref ByteReader r) => (At: r.I32("statement"), In: r.I32("function"), Of: r.I32("its statement")));
+        if (all.Length != pir.Functions.Sum(f => Rewrite.All(f.Body).Count())) return null;
+        var next = 0;
+        Instr On(Instr i) => all[next++] is var m ? i with { Mark = new(m.At, m.In < 0 ? null : names[m.In], m.Of) } : i;
+        return pir with { Functions = pir.Functions.Select(f => f with { Body = Usuals.Mapped(f.Body, On) }).ToArray() };
+    }
+
     /// <summary>Deserializes a cached <see cref="ModuleProduct"/>, or returns null if <paramref name="holds"/> rejects its recorded queries, those of code generation only where <paramref name="coded"/> is set.</summary>
     public static ModuleProduct? Product(byte[] bytes, Func<IReadOnlyList<(string, Digest)>, bool> holds, bool coded = true) {
         var r = Reader(bytes);

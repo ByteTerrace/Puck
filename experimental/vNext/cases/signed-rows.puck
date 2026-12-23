@@ -1,0 +1,227 @@
+/// Rows of numbers that may lie below zero. The compiler works on 32 bytes of them at a time where it can, and what it
+/// makes must leave the same rows as the loops that begin at the end, which it leaves as they are.
+raw module SignedRows
+
+const most: u32 = 72
+
+// What a row is made of: the ends of each type, and what lies beside zero.
+const edges: [i64; 16] = [
+  0, 1, -1, 2, -2, 127, -128, 32767, -32768, 0x7FFFFFFF, -0x80000000, 0x80000000, 0x7FFFFFFFFFFFFFFF,
+  -0x8000000000000000, -0x7FFFFFFFFFFFFFFF, 99
+]
+
+fn number(drawn: [i64], i: u32, plain: bool) -> i64 {
+  let one = drawn[i] else drawn[i % 5] else i
+  return if plain then one else edges[(one ^ (one >> 8) ^ i) & 15]
+}
+
+fn sums(to: &[T], a: [T], b: [T]) where T in i8, i16, i32, i64 {
+  if length(a) != length(to) or length(b) != length(to) { return }
+  for i in 0..length(to) { to[i] = wrap(a[i] + b[i]) }
+}
+
+fn sums_back(to: &[T], a: [T], b: [T]) where T in i8, i16, i32, i64 {
+  if length(a) != length(to) or length(b) != length(to) { return }
+  for i in 0..length(to) { let k = length(to) - 1 - i to[k] = wrap(a[k] + b[k]) }
+}
+
+// The difference in the low bits, turned over where the two are the same.
+fn mixed(to: &[T], a: [T], b: [T], n: T) where T in i8, i16, i32, i64 {
+  if length(a) != length(to) or length(b) != length(to) { return }
+  for i in 0..length(to) {
+    to[i] = if a[i] == b[i] then ~a[i] else if b[i] != n then wrap((a[i] - n) ^ (b[i] & 13)) else -7
+  }
+}
+
+fn mixed_back(to: &[T], a: [T], b: [T], n: T) where T in i8, i16, i32, i64 {
+  if length(a) != length(to) or length(b) != length(to) { return }
+  for i in 0..length(to) {
+    let k = length(to) - 1 - i
+    to[k] = if a[k] == b[k] then ~a[k] else if b[k] != n then wrap((a[k] - n) ^ (b[k] & 13)) else -7
+  }
+}
+
+// Marks what is [n], and says how often it was there.
+fn mark(row: &[T], n: T, by: T) -> u32 where T in i8, i16, i32, i64 {
+  var count: u32 = 0
+  for i in 0..length(row) { if row[i] == n { row[i] = by count = wrap(count + 1) } }
+  return count
+}
+
+fn mark_back(row: &[T], n: T, by: T) -> u32 where T in i8, i16, i32, i64 {
+  var count: u32 = 0
+  for i in 0..length(row) {
+    let k = length(row) - 1 - i
+    if row[k] == n { row[k] = by count = wrap(count + 1) }
+  }
+  return count
+}
+
+fn total(row: [T]) -> T where T in i8, i16, i32, i64 {
+  var sum: T = 0
+  for i in 0..length(row) { sum = wrap(sum + row[i]) }
+  return sum
+}
+
+fn total_back(row: [T]) -> T where T in i8, i16, i32, i64 {
+  var sum: T = 0
+  for i in 0..length(row) { sum = wrap(sum + row[length(row) - 1 - i]) }
+  return sum
+}
+
+// Puts the sums of [by] and [count] numbers at [from] to [to], where the two may overlap.
+fn onto(to: ptr, from: ptr, count: u32 in 0..=64, by: i32) {
+  for i in 0..u64(count) { store(i32, to + 4 * i, wrap(load(i32, from + 4 * i) + by)) }
+}
+
+// The same, whose places come out of a row, so that nobody knows them before.
+fn onto_each(to: ptr, from: ptr, count: u32 in 0..=64, by: i32) {
+  let places = stack([u32; 64])
+  for i in 0..64 { places[i] = i }
+  for i in 0..count {
+    let at = u64(places[i & 63] & 63)
+    store(i32, to + 4 * at, wrap(load(i32, from + 4 * at) + by))
+  }
+}
+
+property(drawn: [i64], plain: bool, from: u32 in 0..=80, to: u32 in 0..=80, count: u32 in 0..=64, by: i32) {
+  let one = stack([i32; 144])
+  let two = stack([i32; 144])
+  for i in 0..144 {
+    one[i] = wrap(number(drawn = drawn, i = i, plain = plain))
+    two[i] = one[i]
+  }
+  onto(to = address(one) + 4 * u64(to), from = address(one) + 4 * u64(from), count = count, by = by)
+  onto_each(to = address(two) + 4 * u64(to), from = address(two) + 4 * u64(from), count = count, by = by)
+  one == two
+}
+
+// Numbers between two others become [n], and those a bit outside them 1.
+fn between(to: &[T], a: [T], n: T) where T in i8, i16, i32, i64 {
+  if length(a) != length(to) { return }
+  for i in 0..length(to) {
+    let one = a[i]
+    to[i] = if one >= -2 and one <= 99 then n else if one < -127 or one > 126 then 1 else one
+  }
+}
+
+fn between_back(to: &[T], a: [T], n: T) where T in i8, i16, i32, i64 {
+  if length(a) != length(to) { return }
+  for i in 0..length(to) {
+    let k = length(to) - 1 - i
+    let one = a[k]
+    to[k] = if one >= -2 and one <= 99 then n else if one < -127 or one > 126 then 1 else one
+  }
+}
+
+// Whether each of the loops leaves what the one that begins at the end leaves, on [count] numbers from [at] on.
+fn agree(
+  drawn: [i64],
+  other: [i64],
+  plain: bool,
+  at: u32 in 0..=7,
+  count: u32 in 0..=64,
+  n: T,
+) -> bool where T in i8, i16, i32, i64 {
+  let a = stack([T; 72])
+  let b = stack([T; 72])
+  for i in 0..most {
+    let own: T = wrap(number(drawn = drawn, i = i, plain = plain))
+    let there: T = wrap(number(drawn = other, i = i, plain = plain))
+    a[i] = own
+    b[i] = if i % 3 == 0 then own else there
+  }
+  let one = stack([T; 72])
+  let two = stack([T; 72])
+  sums(to = one[at..at + count], a = a[at..at + count], b = b[at..at + count])
+  sums_back(to = two[at..at + count], a = a[at..at + count], b = b[at..at + count])
+  if one != two { return false }
+  mixed(to = one[at..at + count], a = a[at..at + count], b = b[1..1 + count], n = n)
+  mixed_back(to = two[at..at + count], a = a[at..at + count], b = b[1..1 + count], n = n)
+  if one != two or total(row = a[at..at + count]) != total_back(row = a[at..at + count]) { return false }
+  between(to = one[at..at + count], a = b[at..at + count], n = n)
+  between_back(to = two[at..at + count], a = b[at..at + count], n = n)
+  if one != two { return false }
+  let first = mark(row = one[at..at + count], n = one[at + count / 2], by = n)
+  return first == mark_back(row = two[at..at + count], n = two[at + count / 2], by = n) and one == two
+}
+
+property(drawn: [i64], other: [i64], plain: bool, at: u32 in 0..=7, count: u32 in 0..=64, n: i64) {
+  let low: i8 = wrap(n)
+  let short: i16 = wrap(n)
+  let half: i32 = wrap(n)
+  agree(drawn = drawn, other = other, plain = plain, at = at, count = count, n = low)
+  agree(drawn = drawn, other = other, plain = plain, at = at, count = count, n = short)
+  agree(drawn = drawn, other = other, plain = plain, at = at, count = count, n = half)
+  agree(drawn = drawn, other = other, plain = plain, at = at, count = count, n = n)
+}
+
+// Steps of a fixed size: where they are the same as [n] they become [by], and where not the places of the two rows change.
+fn settle(p: &[T], v: &[T], n: T, by: T) where T in any {
+  if length(p) != length(v) { return }
+  for i in 0..length(p) {
+    let was = p[i]
+    p[i] = if was == n then by else v[i]
+    v[i] = was
+  }
+}
+
+fn settle_back(p: &[T], v: &[T], n: T, by: T) where T in any {
+  if length(p) != length(v) { return }
+  for i in 0..length(p) {
+    let k = length(p) - 1 - i
+    let was = p[k]
+    p[k] = if was == n then by else v[k]
+    v[k] = was
+  }
+}
+
+property(drawn: [i64], plain: bool, at: u32 in 0..=7, count: u32 in 0..=64) {
+  let p = stack([fixed64; 72])
+  let v = stack([fixed64; 72])
+  let q = stack([fixed64; 72])
+  let w = stack([fixed64; 72])
+  let p_short = stack([fixed32; 72])
+  let v_short = stack([fixed32; 72])
+  let q_short = stack([fixed32; 72])
+  let w_short = stack([fixed32; 72])
+  for i in 0..most {
+    p[i] = from_raw(number(drawn = drawn, i = i, plain = plain))
+    v[i] = from_raw(number(drawn = drawn, i = i + 1, plain = plain))
+    q[i] = p[i]
+    w[i] = v[i]
+    p_short[i] = fixed32(p[i])
+    v_short[i] = fixed32(v[i])
+    q_short[i] = p_short[i]
+    w_short[i] = v_short[i]
+  }
+  let here = min(at + count / 2, most - 1)
+  settle(p = p[at..at + count], v = v[at..at + count], n = q[here], by = -1)
+  settle_back(p = q[at..at + count], v = w[at..at + count], n = q[here], by = -1)
+  settle(p = p_short[at..at + count], v = v_short[at..at + count], n = q_short[here], by = -0.5)
+  settle_back(p = q_short[at..at + count], v = w_short[at..at + count], n = q_short[here], by = -0.5)
+  p == q and v == w and p_short == q_short and v_short == w_short
+}
+
+// Speeds that keep every place in its range, so that no sum stops at an end of its type.
+fn go(to: &[fixed64 in -1009..=1009; 40], p: [fixed64 in -1000..=1000; 40], v: [fixed64 in -9..=9; 40]) {
+  for i in 0..40 { to[i] = p[i] + v[i] }
+}
+
+fn go_back(to: &[fixed64 in -1009..=1009; 40], p: [fixed64 in -1000..=1000; 40], v: [fixed64 in -9..=9; 40]) {
+  for i in 0..40 { to[39 - i] = p[39 - i] + v[39 - i] }
+}
+
+property(p: [fixed64 in -1000..=1000], v: [fixed64 in -9..=9]) {
+  let from = stack([fixed64 in -1000..=1000; 40])
+  let by = stack([fixed64 in -9..=9; 40])
+  for i in 0..40 {
+    from[i] = p[i] else if i & 1 == 0 then -1000 else 1000
+    by[i] = v[i] else if i & 2 == 0 then -9 else 9
+  }
+  let one = stack([fixed64 in -1009..=1009; 40])
+  let two = stack([fixed64 in -1009..=1009; 40])
+  go(to = one, p = from, v = by)
+  go_back(to = two, p = from, v = by)
+  one == two
+}

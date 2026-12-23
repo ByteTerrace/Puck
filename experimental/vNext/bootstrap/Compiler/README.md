@@ -47,7 +47,12 @@ constants. It allows commutation but does no algebraic simplification.
 
 In `puckc facts`, `same` compares code and `alike` ignores numeric differences.
 `in its callers` means the estimate treats an inlined function as a separate
-call. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
+call. `--sizes` skips timings and run counts, so it can miss functions
+that appear only in callers.
+
+Compiler and node estimates reuse one time for calls with the same arguments
+across callers. The build cache keeps estimates until the function or a
+callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
 ## Playing worlds
 

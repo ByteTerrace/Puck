@@ -34,6 +34,25 @@ public static class Relied {
         return all;
     }
 
+    /// <summary>The same records with the functions of other modules that <paramref name="pir"/> calls and C# does not, as where the checker in Puck compares bytes by <c>Views.equal</c>.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> With(Module pir, IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> relied, Func<string, ModuleInterface?> faces, IReadOnlyDictionary<string, ModuleProduct> below) {
+        var externals = pir.Externals.Where(e => e.Convention == Convention.Puck).ToDictionary(e => e.Name, StringComparer.Ordinal);
+        var all = relied.ToDictionary(StringComparer.Ordinal);
+        foreach (var f in pir.Functions) {
+            string[] names = [Cycle.Written(f.Name.Split(FunctionSymbol.Block)[0]), f.Name.Split(FunctionSymbol.Made)[0]];
+            if (names.FirstOrDefault(all.ContainsKey) is not { } name) continue;
+            var facts = new SortedDictionary<string, Digest>(all[name].ToDictionary(r => r.Question, r => r.Answer), StringComparer.Ordinal);
+            foreach (var c in Rewrite.All(f.Body).OfType<Call>()) {
+                if (!externals.TryGetValue(c.Callee, out var e) || e.Library is not { } library) continue;
+                var named = e.Symbol.Split(FunctionSymbol.Made)[0];
+                facts.TryAdd($"{library}.{named}", faces(library)?.HashOf(named) ?? Digest.Zero);
+                facts.TryAdd($"{library}.{e.Symbol}()", Doors.Called(library, e.Symbol, faces, below));
+            }
+            all[name] = [.. facts.Select(x => (x.Key, x.Value))];
+        }
+        return all;
+    }
+
     /// <summary>Returns a local function's signature encoded as an interface entry, including ranges, result bound, and effect.</summary>
     public static Digest Sentence(ModuleSymbol m, FunctionSymbol f) => new ModuleInterface(m.Name, Seq<(string, Ty)>.Empty,
         new[] { new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => m.Outward(f.Told(p.Type))).ToArray(), m.Outward(f.Told(f.Result)), f.Effect) { Names = f.Names, Facts = f.Facts, OutsideGpu = f.OutsideGpu?.Type, Asker = f.Asker } },

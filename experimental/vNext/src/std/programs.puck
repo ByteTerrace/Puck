@@ -8,6 +8,15 @@ import Texts
 import Views
 import Integers
 
+// The flags of a `hold`: its numbers have a sign, and they are integers.
+const signed_flag: u32 = 1
+const whole_flag: u32 = 2
+// The most notes that a run keeps, and the most bytes of one. Both are choices.
+const most_notes: u32 = 8
+const longest_note: u64 = 240
+const word: u32 = size(u64)
+const word_bits: u32 = bits(u64)
+
 /// Operation kind for a migration instruction.
 export enum Act: u32 {
   none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
@@ -101,8 +110,8 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.count = r.word()
       op.narrow = r.byte()
       let flags = r.byte()
-      op.signed = flags & 1 != 0
-      op.whole = flags & 2 != 0
+      op.signed = flags & signed_flag != 0
+      op.whole = flags & whole_flag != 0
       r.skip(2)
       op.low = r.take(op.narrow)
       op.high = r.take(op.narrow)
@@ -141,17 +150,17 @@ export fn writes(op: &Op, arena: u32) -> bool {
     copy { sat(to + count) <= arena }
     sext, zext {
       op.rest == 0
-          and is_size(bytes = op.narrow, most = 16)
-          and is_size(bytes = op.wide, most = 32)
+          and is_size(bytes = op.narrow, most = Layouts.widest / 2)
+          and is_size(bytes = op.wide, most = Layouts.widest)
           and op.narrow < op.wide
           and sat(to + count * op.wide) <= arena
     }
     shrink { op.limit < op.count }
     nullh, call, begin { true }
-    unless { op.ops > 0 and is_size(bytes = op.count, most = 8) }
+    unless { op.ops > 0 and is_size(bytes = op.count, most = word) }
     put { sat(to + length(op.bytes)) <= arena }
     repeat { op.count > 0 and op.ops > 0 }
-    hold { is_size(bytes = op.narrow, most = 32) and sat(to + count * op.narrow) <= arena }
+    hold { is_size(bytes = op.narrow, most = Layouts.widest) and sat(to + count * op.narrow) <= arena }
     gone { length(op.bytes) > 0 }
     mend { length(op.low) > 0 and length(op.bytes) > 2 and sat(to + length(op.low)) <= arena }
   }
@@ -161,7 +170,7 @@ export fn writes(op: &Op, arena: u32) -> bool {
 fn is_size(bytes: u32, most: u32) -> bool { return popcount(bytes) == 1 and bytes <= most }
 
 // The bytes of the bits, in words of 64, that say which of [slots] slots are taken.
-fn living_bytes(slots: u32) -> u64 { return Integers.ceil_divide(a = u64(slots), b = 64) * 8 }
+fn living_bytes(slots: u32) -> u64 { return Integers.ceil_divide(a = u64(slots), b = u64(word_bits)) * word }
 
 /// Moves [r] past the program at it and returns that, with its number of operations. Of one that is cut off or has an
 /// operation that is none, or that writes outside a target arena of [arena] bytes, or calls or begins a block for which
@@ -244,7 +253,7 @@ export fn run(
   let notes = stack(Notes)
   let said = stack(Texts.Writer)
   said.to = told.to
-  while left > 0 or inside > 0 or turns > 0 bound 4294967295 {
+  while left > 0 or inside > 0 or turns > 0 bound greatest(u32) {
     if inside == 0 and turns > 0 {
       turns -= 1
       r.rest = again
@@ -291,8 +300,8 @@ export fn run(
       sext, zext { widen(to = to, from = from, op = &op) }
       shrink {
         for slot in op.limit..op.count {
-          let live = load(u64, from[u64(slot / 64) * 8..]) else { return false }
-          if (live >> (slot & 63)) & 1 != 0 {
+          let live = load(u64, from[u64(slot / word_bits) * word..]) else { return false }
+          if (live >> (slot & (word_bits - 1))) & 1 != 0 {
             shrunk(w = &said, op = &op, slot = slot)
             told.used = said.used
             return false
@@ -348,11 +357,11 @@ struct Note {
   signed: bool
   within: [u8] kept: u32
 }
-struct Notes { of: [Note; 8] used: u32 others: bool }
+struct Notes { of: [Note; most_notes] used: u32 others: bool }
 
 // Aggregates notes by action, kept count, and field path across loop iterations.
 fn note(notes: &Notes, op: &Op, count: u64, was: [u8], now: [u8]) {
-  for i in 0..8 {
+  for i in 0..most_notes {
     let one = &notes.of[i]
     if i >= notes.used {
       notes.used = i + 1
@@ -362,7 +371,7 @@ fn note(notes: &Notes, op: &Op, count: u64, was: [u8], now: [u8]) {
         count = 0,
         was = extended(of = was, signed = op.signed),
         now = extended(of = now, signed = op.signed),
-        plain = op.act == .hold and op.whole and op.narrow <= 8,
+        plain = op.act == .hold and op.whole and op.narrow <= word,
         signed = op.signed,
         within = op.within,
         kept = op.limit,
@@ -377,8 +386,8 @@ fn note(notes: &Notes, op: &Op, count: u64, was: [u8], now: [u8]) {
 }
 
 fn extended(of: [u8], signed: bool) -> u64 {
-  let n = u32(min(length(of), 8))
-  let past = min(64 - n * 8, 63)
+  let n = u32(min(length(of), word))
+  let past = min(word_bits - n * bits(u8), word_bits - 1)
   let bits = read_number(of = of, count = n) << past
   return if signed then wrap(u64(wrap(i64(bits)) >> past)) else bits >> past
 }
@@ -387,11 +396,11 @@ const others: [u8] = "\nand others"
 
 // Writes the notes to [w], and at its end [others] where it has no room for all of them.
 fn say_notes(w: &Texts.Writer, notes: &Notes) {
-  for i in 0..8 {
+  for i in 0..most_notes {
     if i >= notes.used { break }
     let one = &notes.of[i]
     let line = stack(Texts.Writer)
-    line.to = stack([u8; 240])
+    line.to = stack([u8; longest_note])
     if w.used > 0 { say(&line, "\n") }
     say(&line, one.path)
     say(&line, ": ")
@@ -428,15 +437,15 @@ fn say_notes(w: &Texts.Writer, notes: &Notes) {
 positional fn say(w: &Texts.Writer, text: [u8]) { w.write(text) }
 
 fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
-  let below = signed and value >> 63 == 1
+  let below = signed and value >> (word_bits - 1) == 1
   if below { say(&w, "-") }
   w.write_u64(if below then wrap(0 - value) else value)
 }
 
 // Reads a little-endian integer of [count] bytes (up to 8) from [of].
 fn read_number(of: [u8], count: u32) -> u64 {
-  let bytes = stack([u8; 8])
-  Views.copy(to = bytes[0..min(count, 8)], from = of)
+  let bytes = stack([u8; word])
+  Views.copy(to = bytes[0..min(count, word)], from = of)
   return load(u64, bytes)
 }
 
@@ -445,8 +454,8 @@ fn widen(to: &[u8], from: [u8], op: &Op) {
   for i in 0..op.count {
     let part = from[i * op.narrow..i * op.narrow + op.narrow] else { return }
     let highest = part[wrap(length(part) - 1)] else { return }
-    let fill: u64 = if op.act == .sext and highest >= 128 then greatest(u64) else 0
-    for word in 0..Layouts.widest / 8 { store(u64, value[word * 8..], fill) }
+    let fill: u64 = if op.act == .sext and highest > greatest(i8) then greatest(u64) else 0
+    for k in 0..Layouts.widest / word { store(u64, value[k * word..], fill) }
     Views.copy(to = value, from = part)
     let out = to[i * op.wide..i * op.wide + op.wide] else { return }
     Views.copy(to = out, from = value)

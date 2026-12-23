@@ -454,14 +454,21 @@ positional fn hold(c: &Checking.Checking, at: Checking.Found, place: Learned.Spo
   )
 }
 
-// Whether [place] lies in a field without arrays of the state that `tick` and `begin` have.
+// Whether [place] lies in a field without arrays of the state that `tick` and `begin` have, or in an input without any.
 positional fn is_alone(c: &Checking.Checking, place: Learned.Spot) -> bool {
-  if c.learned.state == 0 or place.root != c.learned.state { return false }
-  let whole = Learned.Held(type = c.state)
-  for nth in 0..length(c.members(c.state)) {
-    let one = inside(&c, whole, u32(nth))
-    let is_there = place.past >= one.spot.past and place.past < one.spot.past + one.bytes
-    if is_there { return c.row(one.type).traits & .in_place == .none }
+  if c.plays and place.root != 0 {
+    for one in c.inputs.used() {
+      if one.root == place.root { return c.row(one.type).traits & .in_place == .none }
+    }
+  }
+  if c.learned.state == 0 or place.root != c.learned.state or place.past < 0 { return false }
+  let at: u32 = clamp(place.past)
+  var offset: u32 = 0
+  for one in c.members(c.state) {
+    let row = c.row(one.type)
+    offset = aligned(&c, offset, one.type)
+    if at >= offset and at - offset < row.bytes { return row.traits & .in_place == .none }
+    offset = sat(offset + row.bytes)
   }
   return false
 }

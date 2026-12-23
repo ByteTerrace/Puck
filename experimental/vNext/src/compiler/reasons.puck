@@ -84,6 +84,7 @@ export enum Reason: u16 {
   far_places = 57
   far_steps = 58
   far_steps_back = 59
+  field_or_input_in_tick = 312
   field_that_every_machine_has_alike = 290
   fixed_point_number = 60
   floats = 61
@@ -220,6 +221,7 @@ export enum Reason: u16 {
   state_behind_an_address = 287
   state_that_the_module_shows = 297
   statements_that_nothing_gets_to = 158
+  states_of_other_modules_in_tests = 313
   struct_that_can_be_written = 159
   struct_that_does_not_hold_itself = 160
   struct_with_two_members = 161
@@ -242,6 +244,7 @@ export enum Reason: u16 {
   type_of_which_zero_is_a_value = 178
   type_or_thing_in_memory = 179
   type_that_all_bits_are_a_value_of = 180
+  type_that_an_input_can_have = 299
   type_that_can_be_drawn = 275
   type_that_foreign_code_knows = 284
   type_that_others_can_name = 181
@@ -403,6 +406,7 @@ const rows: [Row] = [
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
   (.far_steps_back, "steps back by numbers that an `i64` may not hold", false),
+  (.field_or_input_in_tick, "not proved: a field or an input that `tick` or `begin` names", true),
   (.field_that_every_machine_has_alike, "not proved: a field that every machine has alike", true),
   (.fixed_point_number, "not proved: a fixed-point number", true),
   (.floats, "floating-point numbers", false),
@@ -539,6 +543,7 @@ const rows: [Row] = [
   (.state_behind_an_address, "not proved: a state behind an address", true),
   (.state_that_the_module_shows, "not proved: a state that its module shows", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
+  (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
   (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
   (.struct_with_two_members, "not proved: a struct with two members", true),
@@ -561,6 +566,7 @@ const rows: [Row] = [
   (.type_of_which_zero_is_a_value, "not proved: a type of which zero is a value", true),
   (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
   (.type_that_all_bits_are_a_value_of, "not proved: a type that all bits are a value of", true),
+  (.type_that_an_input_can_have, "not proved: a type that an input can have", true),
   (.type_that_can_be_drawn, "not proved: a type whose values can be drawn", true),
   (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
   (.type_that_others_can_name, "not proved: a type that others can name", true),

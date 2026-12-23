@@ -227,6 +227,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         rebuilt.AddRange(changes.Where(c => c.Differs).Select(c => c.Now.Name).Distinct());
         foreach (var (made, _, _) in changes.Where(c => c.Fresh)) {
             shelf?.Keep(Uncoded ? Bare : "module", made.TextKey, () => Records.Of(made));
+            if (!Uncoded) shelf?.Keep("marks", Records.MarksOf(made), () => Records.Marks(made.Pir!));
         }
         foreach (var (name, i) in declared) {
             faces.TryAdd(name, i.Face);
@@ -458,7 +459,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
         if (!unbuilt && (Kept("module") ?? (Uncoded ? Kept(Bare) : null)) is { } taken) {
             changes.Add(new(taken, latest.GetValueOrDefault(name) ?? taken));
-            return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf!, FunctionPieces)));
+            return Used(Shown(Builder.Coded(Marked(Moved(taken) with { TextKey = key }), below, stages, shelf!, FunctionPieces)));
         }
         var symbol = Checked("check", d, latest.GetValueOrDefault(name)?.Answers);
         if (!brokenHere && !d.Any && !(syntax.Child(SyntaxKind.Migrate) is not null && previous is null)) {  // what a migrate finds is not known without the layout before
@@ -533,11 +534,12 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         ModuleProduct Version(ModuleProduct p, Seq<Seq<UInt128>> numbers, string instance) {
             var key = Builder.Key(default, p.BuildKey, [("given", Bodies.Hash(string.Join(' ', numbers.Select(n => string.Join(',', n)))))]);
             if (!built.Remove(key, out var made) && shelf?.Take("module", key) is { } kept && Records.Product(kept, _ => true) is { } taken) {
-                made = Builder.Coded(taken with { TextKey = key, Migrated = p.Migrated }, below, stages, shelf, FunctionPieces);
+                made = Builder.Coded(Marked(taken with { Source = source, TextKey = key, Migrated = p.Migrated }, numbers), below, stages, shelf, FunctionPieces);
             }
             if (made is null) {
                 made = Builder.Build(With(p.Symbol!, numbers), Face, stages, implemented, below, p, shelf, numbers, FunctionPieces) with { Source = source, TextKey = key, BuildKey = key, Migrated = p.Migrated };
                 shelf?.Keep("module", key, () => Records.Of(made));
+                shelf?.Keep("marks", Records.MarksOf(made), () => Records.Marks(made.Pir!));
                 if (instance != name || !rebuilt.Contains(name)) rebuilt.Add(instance == name ? name : $"{name} of {instance}");
             }
             built.Add(key, made);
@@ -580,6 +582,23 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             };
         }
 
+        // The text of the PIR in the build cache does not say of which statements it is made. Who asks for that gets it from beside, or from another check where a comment moved them.
+        ModuleProduct Marked(ModuleProduct p, Seq<Seq<UInt128>>? given = null) => !X64.Emitter.Keeps.Value ? p : p with {
+            LatePir = Builder.Once(() => {
+                if (shelf!.Take("marks", Records.MarksOf(p)) is { } marks && Records.Marked(p.Pir!, marks) is { } marked) return marked;
+                ModuleSymbol Afresh(Diagnostics to, Seq<Seq<UInt128>>? numbers) => Checker.Check(syntax, to, imports, previous, platforms, failed, names, false, settled, below, p.Answers, numbers, null, Face);
+                var symbol = Afresh(new Diagnostics(), null);
+                if (symbol.Numbers.Count > 0) {
+                    var refused = new Diagnostics();
+                    var known = Afresh(refused, given ?? symbol.Numbers.Select(n => n.Start ?? Checker.Least(n.Variable.Type)).ToArray());
+                    if (!refused.Any) symbol = known;
+                }
+                var pir = Lowering.Lower(symbol, given, stages, below.Values);
+                shelf.Keep("marks", Records.MarksOf(p), () => Records.Marks(pir));
+                return pir;
+            }),
+        };
+
         // Refresh LRU order and evict the oldest entries above cache capacity.
         ModuleProduct Used(ModuleProduct p) {
             built.Remove(p.TextKey);
@@ -606,7 +625,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         ModuleProduct Shown(ModuleProduct p) {
             p = p with { Examples = null, Reached = null, TestsCached = false, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p),
                 LateExamples = () => Examples(new Diagnostics(), p.Answers) };
-            if (syntax.Child(SyntaxKind.Example) is null) {
+            // Who asks for the back end's notes asks nothing of the blocks.
+            if (syntax.Child(SyntaxKind.Example) is null || X64.Emitter.Keeps.Value) {
                 return p;
             }
             var (wrong, right) = (new Diagnostics(), Builder.Key(p.BuildKey, Builder.Source(syntax, name, true), []));
