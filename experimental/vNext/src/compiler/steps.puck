@@ -215,7 +215,7 @@ export positional fn word_of(op: Pir.Op) -> [u8] {
 
 /// The step that [text] names, or `.nothing`.
 export positional fn named(text: [u8]) -> Pir.Op {
-  return first(for k in 0..length(all) where all[k].text == text { all[k].op }) else .nothing
+  return first(for it in all where it.text == text { it.op }) else .nothing
 }
 
 /// The type of the one result of a step that reads [a], or [a] and [b].

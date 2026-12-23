@@ -210,7 +210,7 @@ export positional fn set_slots(c: &Code, at: u32, slots: [Slot]) {
 
 /// Where [value] stands in [list], or [Pir.nowhere].
 export positional fn place_in(list: [u32], value: u32) -> u32 {
-  return first(for k in 0..length(list) where list[k] == value { u32(k) }) else nowhere
+  return first_position(for it in list where it == value) else nowhere
 }
 
 /// The parameters of the loop [at] that it carries values in: all but the one that counts its turns.

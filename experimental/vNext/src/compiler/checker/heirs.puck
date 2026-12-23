@@ -52,7 +52,7 @@ export positional fn are_names(c: &Checking.Checking, from: u32, to: u32) -> boo
 // What the population with the name [name_] is called in memory, where no struct has a name: `army` of `Camp.army`.
 positional fn key(c: &Checking.Checking, name_: u32) -> u32 {
   let all = c.text(name_)
-  let point = first(for i in 0..length(all) where all[i] == '.') else { return name_ }
+  let point = first_position(for it in all where it == '.') else { return name_ }
   return c.run(all[point + 1..])
 }
 

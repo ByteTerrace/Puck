@@ -679,6 +679,7 @@ const common_builtins: [[u8]] = [
   "any",
   "all",
   "first",
+  "first_position",
   "length",
   "isqrt",
   "round",
@@ -1102,6 +1103,35 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
   return Checking.Found()
 }
 
+/// Whether [name] is what others call `first_position`.
+export positional fn is_position(name: [u8]) -> bool {
+  return name == "find_index" or name == "first_index" or name == "index_of" or name == "position"
+}
+
+/// Tells `N001` for the call [node] over a loop of such a name, which [callee] is.
+export positional fn unknown_position(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  return if fault_here(&c, node) then no_position(&c, node, callee) else Checking.Found()
+}
+
+positional fn no_position(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  let whole = Telling.span(&c.tree, node)
+  let at = Telling.span(&c.tree, callee)
+  c.told.book.tell(
+    .N001,
+    at.start,
+    at.end,
+    "Cannot find function `{a}`\nhelp: `first_position(for it in items where it == one)` gives the place of the first match, or `none`.",
+    text_of(&c, callee),
+    "",
+  )
+  if c.is_query(node) {
+    c.told.book.more(at.start, at.end, "\nsuggestion: first_position")
+  } else {
+    c.told.book.more(whole.start, whole.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
 /// Tells `N001` when calling an unknown function or `State()` / `random(...)`.
 export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
@@ -1159,6 +1189,7 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
     c.told.book.more(call_span.start, call_span.end, "\nhelp: Leave out the parentheses.\nplaceholder: {a}")
     return Checking.Found()
   }
+  if is_position(name) { return no_position(&c, node, callee) }
   let near = near_callable(&c, name)
   if near != "" {
     c.told.book.tell(
@@ -1351,6 +1382,7 @@ export positional fn not_module_function(c: &Checking.Checking, node: u32, calle
     let mod_name = text_of(&c, c.part(callee, 0))
     if missing_import(&c, mod_name) { return Checking.Found() }
     let fn_name = Records.selected(&c, callee)
+    if is_position(fn_name) { return no_position(&c, node, callee) }
     c.told.book.tell(
       .N010,
       at.start,

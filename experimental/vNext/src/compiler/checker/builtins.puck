@@ -64,6 +64,7 @@ export enum Way: u8 {
   less = 5       /// The least of them.
   more = 6       /// The greatest of them.
   first = 7      /// That of the first turn that is picked.
+  position = 8   /// How many elements stand before the first that is picked.
 }
 
 /// All that is to be known of what one of them does.
@@ -180,7 +181,8 @@ export const rows: [Row] = [
   Row(text = "sum", is = BuiltIn(does = .query, way = .sum)),
   Row(text = "any", is = BuiltIn(does = .query, way = .any)),
   Row(text = "all", is = BuiltIn(does = .query, way = .all)),
-  Row(text = "first", is = BuiltIn(does = .query, way = .first))
+  Row(text = "first", is = BuiltIn(does = .query, way = .first)),
+  Row(text = "first_position", is = BuiltIn(does = .query, way = .position))
 ]
 
 /// The row [at], or that of none.

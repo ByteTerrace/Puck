@@ -612,7 +612,7 @@ export fn show(of: &Module, function: Function, to: &Body) -> bool {
 /// The function that [symbol] names, or `none`.
 export fn function(of: &Module, symbol: u32) -> Function? {
   let all = of.functions.used()
-  return first(for i in 0..length(all) where all[i].name == symbol { all[i] })
+  return first(for it in all where it.name == symbol)
 }
 
 /// The values that [step] reads.

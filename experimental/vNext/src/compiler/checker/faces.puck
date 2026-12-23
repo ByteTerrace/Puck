@@ -654,7 +654,7 @@ positional fn digits(c: &Checking.Checking, number: i256, node: u32) -> [u8] {
 // Where the row [at] of `Checking.types` stands in the interface.
 positional fn place(f: &Face, at: u32) -> u32? {
   let all = f.numbers.used()
-  return first(for k in 0..length(all) where all[k] == at { u32(k) })
+  return first_position(for it in all where it == at)
 }
 
 positional fn put(c: &Checking.Checking, f: &Face, made: Interfaces.Type, at: u32) -> u32 {

@@ -232,7 +232,7 @@ positional fn instances(w: &Work) -> [Worlds.Instance] { return w.world.world.in
 
 // The number of the instance [key].
 positional fn instance_of(w: &Work, key: [u8]) -> u32 {
-  let found = Views.find_index(items = w.instances(), predicate = (one) { one.key == key }) else {
+  let found = first_position(for one in w.instances() where one.key == key) else {
     w.halt(.order)
     return Blueprints.none
   }
@@ -249,7 +249,7 @@ positional fn sheet_at(w: &Work, i: u32) -> Sheet {
 // The number of the sheet of the module [name].
 positional fn sheet_of(w: &Work, name: [u8]) -> u32 {
   let modules = w.sheets[0..w.modules] else { return Blueprints.none }
-  return first(for k in 0..length(modules) where modules[k].name == name) else Blueprints.none
+  return first_position(for it in modules where it.name == name) else Blueprints.none
 }
 
 // Puts all that is declared into the order in which a plan has it: by names, but instances as they stand.
@@ -349,8 +349,7 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
     let one = modules[i]
     if one.binding != binding { continue }
     if one.implements == "" { return i }
-    let has_one = Views.find_index(items = w.chosen, predicate = (k) { (w.sheets[k].name else "") == one.name })
-        else Blueprints.none
+    let has_one = first_position(for k in w.chosen where (w.sheets[k].name else "") == one.name) else Blueprints.none
     if has_one == Blueprints.none { continue }
     if found != Blueprints.none {
       let first = modules[found].name else ""
@@ -432,7 +431,7 @@ positional fn link(w: &Work, number: u32) {
         )
   }
   let made = Blueprints.Code(images = images, slots = slots)
-  let at = Views.find_index(items = w.codes.used(), predicate = (c) { is_same(a = c, b = made) }) else w.codes.count
+  let at = first_position(for c in w.codes.used() where is_same(a = c, b = made)) else w.codes.count
   if at == w.codes.count { w.supply.push(&w.codes, made) }
   if number < length(w.code) { w.code[number] = at }
   w.supply.push(&w.entered, number)
@@ -504,11 +503,10 @@ positional fn deepest(w: &Work, high: bool) -> u64 {
 // What a call takes, once the module that it goes to is known.
 positional fn called(w: &Work, call: Call, by: u32, high: bool, first: [u32], deep: [u64]) -> u64 {
   let modules = w.sheets[0..w.modules] else { return 0 }
-  let named = Views.find_index(items = modules, predicate = (m) {
-    m.name == call.module or (m.implements != "" and m.implements == call.module)
-  }) else { return foreign_stack }
+  let named = first_position(for m in modules where m.name == call.module
+      or (m.implements != "" and m.implements == call.module)) else { return foreign_stack }
   let to = w.target(modules[named].binding, by)
-  let at = Views.find_index(items = w.functions_of(to, high), predicate = (f) { f.name == call.name }) else {
+  let at = first_position(for f in w.functions_of(to, high) where f.name == call.name) else {
     w.halt(.order)
     return 0
   }
@@ -644,7 +642,7 @@ positional fn furnish(w: &Work) {
 // Finds the function that takes players in at a seat, if it names any.
 positional fn enter_by(w: &Work, o: &Own, seat: &Blueprints.Seat, door: [u8]) {
   if door == "" { return }
-  let from = Views.find_index(items = o.answers.used(), predicate = (a) { a.key == door }) else {
+  let from = first_position(for a in o.answers.used() where a.key == door) else {
     w.halt(.order)
     return
   }
@@ -737,7 +735,7 @@ positional fn ask(w: &Work, o: &Own, it: Worlds.Port) {
   var key_bytes: u32 = 0
   if let said = Interfaces.held_by(types, question.type) {
     let members = types[said].members else []
-    if let key = first(for i in 0..length(members) where members[i].name == it.by) {
+    if let key = first_position(for one in members where one.name == it.by) {
       let room = max(types[said].align else 1, 1)
       key_at = sat(room + Interfaces.member_at(types, said, key))
       key_bytes = types[members[key].type].bytes else 0
@@ -769,7 +767,7 @@ positional fn carried(w: &Work, types: [Interfaces.Type], record: u32, name: [u8
   let members = types[record].members else []
   let d = stack(Drafts.Draft)
   d.begin(&w.supply.from)
-  let at = first(for i in 0..length(members) where members[i].name == name) else {
+  let at = first_position(for it in members where it.name == name) else {
     return Carried(type = Blueprints.none, at = 0, own = w.laid(&d, Drafts.Part()))
   }
   let type = members[at].type

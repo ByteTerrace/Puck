@@ -205,7 +205,7 @@ export positional fn arguments(w: &Work, tree: &Grammar.Tree, id: u32) -> [u32] 
 /// The number of the module that the instance [id] is of, or [Blueprints.none].
 export positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
   let named = name(&tree, id, if has(&tree, id, .Colon) then 1 else 0)
-  return first(for i in 0..length(w.known) where w.known[i].name == named) else Blueprints.none
+  return first_position(for it in w.known where it.name == named) else Blueprints.none
 }
 
 // The value of the export [id].
@@ -509,11 +509,11 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
   // What has a mistake of its own is told where it stands.
   if module.bytes == "" or any(for one in module.untold where one == member) { return nothing }
   let face = module.face
-  if let script = first(for k in 0..length(face.scripts) where face.scripts[k].name == member) {
+  if let script = first_position(for it in face.scripts where it.name == member) {
     return Shared(is = .script, module = number, instance = key, number = script)
   }
   if member != "tick" {
-    if let function = first(for k in 0..length(face.functions) where face.functions[k].name == member) {
+    if let function = first_position(for it in face.functions where it.name == member) {
       if face.functions[function].asker != 0 {
         return Shared(is = .function, module = number, instance = key, number = function)
       }
@@ -533,7 +533,7 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
     }
     return nothing
   }
-  let field = first(for k in 0..length(members) where members[k].name == member) else {
+  let field = first_position(for it in members where it.name == member) else {
     if report {
       let names = stack(Lists.List([u8]))
       for m in members { w.book.supply.push(&names, m.name) }
@@ -754,9 +754,10 @@ positional fn port(w: &Work, id: u32) {
   if one.asks {
     one.was = w.earlier(&of.tree, export)
     one.by = name(&of.tree, of.at, 3)
-    let first = Views.find_index(items = w.world.ports.used(), predicate = (p) {
-      p.asks and p.world == to.world and p.export == to.export
-    }) else Blueprints.none
+    let first = first_position(for p in w.world.ports.used() where p.asks
+        and p.world == to.world
+        and p.export == to.export)
+        else Blueprints.none
     if let other = w.world.ports.used()[first] {
       let say = "Port `{a}` asks for `{b}.{c}`, as port `{d}` does\nnote: One port of a world asks for a function.\nhelp: Bind `{d}` instead. For several questions at a time, declare its input as an array, such as `[{b}.{c}; 8]`.\nplaceholder: "
       w.tell(.N002, all, say, [named, to.world, to.export, other.name])
@@ -883,7 +884,7 @@ positional fn entered(w: &Work, number: u32) {
   let here = places(w.types(one.gives.module), one.gives.type)
   let there = askers(types, f.takes, f.asker)
   let says = w.text(["`", door.of.instance, ".", f.name, "`"])
-  let first = first(for k in 0..length(seats) where seats[k].from == one.from) else number
+  let first = first_position(for it in seats where it.from == one.from) else number
   let is_yes = gives.form == .number and gives.kind == truth
   if door.of.is == .script {
     let say = "{a} is a script, so it cannot take players\nnote: A player goes over in the tick that decides the question.\nhelp: Export a function that answers at once."
@@ -1011,9 +1012,9 @@ positional fn bind(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: &[[u8]
   let named = if has_name then name(&w.tree, a, 0) else ""
   let value = wrap(a + 1)
   let said = text_of(&w.tree, value)
-  let number = first(for k in 0..length(all) where all[k] == named) else Blueprints.none
+  let number = first_position(for it in all where it == named) else Blueprints.none
   if named == "" or number >= length(bound_to) {
-    let open = first(for k in 0..length(bound_to) where bound_to[k] == "") else Blueprints.none
+    let open = first_position(for it in bound_to where it == "") else Blueprints.none
     let first = all[if has_name then 0 else open] else ""
     var near = nearest(named, all)
     if near == "" { near = first }
@@ -1139,7 +1140,7 @@ positional fn is_owner(w: &Work, id: u32, input: [u8], module: [u8], value: u32)
   let at = span(&w.tree, value)
   let all = span(&w.tree, id)
   let before = w.world.instances.used()
-  let right = first(for k in 0..length(before) where w.module_name(before[k].module) == module) else Blueprints.none
+  let right = first_position(for it in before where w.module_name(it.module) == module) else Blueprints.none
   let near = before[right].key else ""
   if let above = first(for i in before where i.key == said) {
     let brought = known[above.module].name else ""
@@ -1211,8 +1212,7 @@ positional fn is_bound(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: [[
       value = if source == "" then "pad" else source
       if type.form == .owner {
         let instances = w.world.instances.used()
-        let owner = first(for k in 0..length(instances) where w.module_name(instances[k].module) == type.name)
-            else Blueprints.none
+        let owner = first_position(for it in instances where w.module_name(it.module) == type.name) else Blueprints.none
         value = instances[owner].key else type.name
       } else {
         needs_seat = true
@@ -1326,10 +1326,10 @@ positional fn budget(w: &Work, id: u32) {
     let timed = not is_node and (named == "tick" or named == "frame")
     let much = w.amount(item, timed) else {
       // The number stays, with the unit that is usual there.
-      let usual = Views.find_index(items = names.used(), predicate = (x) { x == named }) else 0
+      let usual = first_position(for x in names.used() where x == named) else 0
       var fit = amounts.used()[usual] else ""
       let count = number(&w.tree, item)
-      let gap = first(for k in 0..length(fit) where fit[k] == ' ') else 0
+      let gap = first_position(for it in fit where it == ' ') else 0
       let unit = fit[gap..] else ""
       if Texts.parse_u64(text = count) != none { fit = w.text([count, unit]) }
       let say = if timed
@@ -1349,7 +1349,7 @@ positional fn budget(w: &Work, id: u32) {
     if is_node {
       w.book.supply.push(&pools, Blueprints.Pool(name = named, bytes = much))
     } else if timed {
-      let known = Views.find_index(items = targets.used(), predicate = (t) { t.profile == profile }) else targets.count
+      let known = first_position(for t in targets.used() where t.profile == profile) else targets.count
       if known == targets.count {
         w.book.supply.push(&targets, Blueprints.Target(profile = profile, tick = 0, frame = 0))
       }
@@ -1406,9 +1406,8 @@ positional fn limit(w: &Work, which: u32 in 0..length(once)) -> u32 {
 
 // The number of the function that the launcher can call, among those of a module, or [Blueprints.none].
 positional fn runs(face: &Interfaces.Interface) -> u32 {
-  return Views.find_index(items = face.functions, predicate = (f) {
-    f.name == "run" and f.signature == run_signature
-  }) else Blueprints.none
+  return first_position(for f in face.functions where f.name == "run" and f.signature == run_signature)
+      else Blueprints.none
 }
 
 positional fn node(w: &Work) {

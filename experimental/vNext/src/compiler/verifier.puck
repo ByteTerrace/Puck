@@ -378,7 +378,7 @@ positional fn tell(c: &Check, text: [u8]) {
 // ---- what is known of a step
 
 positional fn sort_of(op: Pir.Op) -> Sort {
-  return first(for k in 0..length(sorts) where u8(op) <= u8(sorts[k].last) { sorts[k] }) else sorts[0]
+  return first(for it in sorts where u8(op) <= u8(it.last)) else sorts[0]
 }
 
 positional fn place(c: &Check, symbol: u32) -> Place { return c.places[symbol] else Place() }

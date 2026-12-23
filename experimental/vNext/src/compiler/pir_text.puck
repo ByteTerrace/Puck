@@ -254,8 +254,7 @@ positional fn one_of(s: &Scribe, list: List, number: u8) -> u8 {
 
 /// The word for [of] in the text.
 export positional fn effect_name(of: Pir.Effect) -> [u8] {
-  return first(for k in 0..length(names) where names[k].list == .effect and names[k].number == u8(of) { names[k].text })
-      else ""
+  return first(for it in names where it.list == .effect and it.number == u8(of) { it.text }) else ""
 }
 
 positional fn effect(s: &Scribe, of: Pir.Effect) -> Pir.Effect {

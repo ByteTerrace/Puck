@@ -5,7 +5,8 @@
 ///     %any'20.3 = loop indexed 4 carry(%k: u32, %any'20: bool = %c) -> (bool) { ... next %t }
 ///
 /// `first(for b in boats where b.moored { b.cargo })` ends with the turn that it picks. What its block gives is worked
-/// out in that turn alone, where what `where` asks is known. So it takes along the numbers of a `T?`:
+/// out in that turn alone, where what `where` asks is known. So it takes along the numbers of a `T?`, as a
+/// `first_position` does those of a `u32?`:
 ///
 ///     %first'20.3, %first'20.4 = loop indexed 4 carry(%k: u32, ..) -> (u32, bool) { ... next %n, %there while %goes_on }
 ///
@@ -63,6 +64,7 @@ export struct Query {
   over_again: u32 = nowhere  /// or the node that says so, if each turn works that out again,
   each: u32 = 0              /// and what an element is called.
   one: Checking.Found = Checking.Found()  /// What the name of the loop stands for in a turn.
+  place: Checking.Found = Checking.Found()  /// The counter of a turn, which is the place of the element of a list.
   people: Peopled.Round = Peopled.Round()  /// The population whose members it goes over, if it does.
   firsts: Carried = Carried()  /// What says where it is, in front of the loop,
   begins: Carried = Carried()  /// where a turn begins,
@@ -129,6 +131,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
   if q.people.at.type != 0 { return }
   if not c.is_free(q.name) { TellDeclared.duplicate_name(&c, q.node, c.names.text(q.name)) }
   q.one = c.value(counter, q.type.type, c.draft.here())
+  q.place = q.one
   if c.names.text(q.name) != "_" {
     let at = Locals.declare(&c, q.name, q.type, [counter], false)
     c.mean(q.name, .local, at)
@@ -368,7 +371,7 @@ export positional fn add(c: &Checking.Checking, q: &Query, value: Checking.Found
       return Operators.work(&c, Operators.Made(op = .add, mode = mode, range = Bounds.full(kind)), q.into, more)
     }
     any { return if value.gives == .nothing then c.number(.bool, 1, c.draft.here()) else value }
-    none, all, first { return value }
+    none, all, first, position { return value }
     less, more {
       let is_first = Numbers.joined(&c, .complement, q.seen, Checking.Found())
       let own = Operators.held(&c, value)
@@ -412,8 +415,8 @@ export positional fn close(
   return given(&c, one, two)
 }
 
-/// Ends the turn of a `first` that `where` picks, which gives [one], and the loop, which ends there. Returns the `T?`
-/// that it comes to. If it [counts], [one] is what the loop counts, in the type of its place.
+/// Ends the turn of a `first` or a `first_position` that `where` picks, which gives [one], and the loop, which ends
+/// there. Returns the `T?` that it comes to. If it [counts], [one] is what the loop counts, in the type of its place.
 export positional fn close_first(
   c: &Checking.Checking,
   q: &Query,
@@ -457,7 +460,8 @@ export positional fn close_first(
     c.draft.set_range(c.args.get(wrap(q.inside.at + nth)) else nowhere, range)
   }
   let _ = c.learned.leave(&c.draft, q.before)
-  if one.gives == .value and (counts or one.value == q.one.value) and q.walks.of == 0 and q.people.at.type == 0 {
+  let is_number = q.walks.of == 0 and q.people.at.type == 0 and (counts or one.value == q.one.value)
+  if one.gives == .value and (is_number or q.way == .position) {
     learn_counter(&c, &q, c.args.get(answer.at) else nowhere, c.args.get(wrap(answer.at + 1)) else nowhere)
   }
   let made = Records.given(&c, Checking.Said(type = type), results, c.draft.here())

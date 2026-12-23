@@ -239,7 +239,7 @@ positional fn carry(w: &Work, step: Pir.Step) {
 // The number of the member [name] of the push block.
 positional fn member(w: &Work, name: u32) -> u32 {
   let all = w.outside.members.used()
-  return first(for i in 0..length(all) where all[i].name == name { u32(i) }) else 0
+  return first_position(for it in all where it.name == name) else 0
 }
 
 // Reads a value of [type] behind the word [index] of what compute stages wrote.

@@ -28,7 +28,6 @@
 module Maps
 import Indexes
 import Lists
-import Views
 
 // The slots of a tested map and how many numbers these hold, and how many keys its steps draw from.
 const tried: u32 = 8
@@ -202,7 +201,7 @@ property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
     let key: u32x2 = (one, 7)
     let value: u32 = step.y
     let kind = step.x / tried_keys
-    let at = Views.find_index(items = row.used(), predicate = (it) { it.key == one }) else row.count
+    let at = first_position(for it in row.used() where it.key == one) else row.count
     let own = row.get(at) else Pair(value = nothing)
     let was = own.value
     let is_there = was != nothing

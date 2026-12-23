@@ -346,7 +346,7 @@ positional fn accounts(now: Type, key: [u8]) -> bool { return has(now.retired, k
 
 // The place of the first part that [now] continues. The rows of scripts begin anew.
 positional fn earlier(of: [Part], now: Part) -> u32? where result < length(of) {
-  return first(for k in 0..length(of) where now.knows(of[k].key) and now.key != rows)
+  return first_position(for it in of where now.knows(it.key) and now.key != rows)
 }
 
 positional fn starts(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
@@ -404,7 +404,7 @@ positional fn refuse(w: &Work, code: u32, at: [u8], key: [u8], say: [u8], with: 
 positional fn leave(w: &Work, code: u32, at: [u8], key: [u8], say: [u8], with: [[u8]]) -> bool {
   if not w.authored { return w.refuse(code, at, key, say, with) }
   let way = w.here
-  let end = first(for k in 0..length(way) where way[k] == '/') else length(way)
+  let end = first_position(for it in way where it == '/') else length(way)
   w.note(&w.to.open, way[0..end] else way)
   return true
 }
