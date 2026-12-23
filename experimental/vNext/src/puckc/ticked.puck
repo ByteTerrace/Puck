@@ -15,7 +15,7 @@ import Slices
 import Workloads
 import Workspace
 
-/// The ticks that each world plays: ten seconds of those with sixty in one.
+// The ticks that each world plays: ten seconds of those with sixty in one.
 const ticks: u64 = 600
 
 /// Puts a line for each world behind [to], and behind [silent] those that cannot be played, with why. [stored] are the

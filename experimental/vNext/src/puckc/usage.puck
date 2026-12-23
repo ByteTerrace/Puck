@@ -180,11 +180,6 @@ const lines: [Line] = [
     "the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules."
   ),
   ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code."),
-  (
-    "seed",
-    true,
-    "puckc seed                                Write bootstrap/seed: the compiler as a program for Windows and Linux, once"
-  ),
   ("uses", true, "puckc uses [functions|constants|tables] [<path>...] [--most n]"),
   ("uses", true, "                                          Rank what the code names by how often all uses of one thing run in a tick, with the places"),
   ("uses", true, "                                          that use it. Each world plays 120 ticks for it. A second list ranks them by one job of the"),
@@ -216,6 +211,11 @@ const lines: [Line] = [
   ("facts", true, "                                          unknown word lists the columns. --sizes leaves out every time and count"),
   ("facts", true, "                                          of runs, and so is the fastest. --upper tells of the code for the upper"),
   ("facts", true, "                                          target (Zen 4)."),
+  (
+    "seed",
+    true,
+    "puckc seed                                Write bootstrap/seed: the compiler as a program for Windows and Linux, once"
+  ),
   ("seed", true, "                                          that has made itself again.")
 ]
 
