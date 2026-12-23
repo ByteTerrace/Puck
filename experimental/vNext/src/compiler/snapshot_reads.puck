@@ -17,6 +17,7 @@ import Pir
 import TellEffects
 import Places
 import Records
+import References
 import Sampling
 import Scripts
 import Shading
@@ -329,6 +330,7 @@ positional fn field(c: &Checking.Checking, node: u32) -> Checking.Field {
     type = Leads.led(&c, input.type)
     owner = sat(what.at + 1)
     name = Records.selected(&c, member)
+    References.member(&c, References.last(&c, member), type, name)
   } else if what.means != .field {
     return Checking.Field()
   }

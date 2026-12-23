@@ -1,0 +1,10 @@
+// The last line of a `workload` makes something of what the call gave, and says no type.
+module Halves
+
+fn half(n: u32) -> u32 { return n / 2 }
+
+workload one(count: u32 in 0..=64) {
+  let first = half(n = count)
+  // says X008 placeholder
+  let last = first + 1
+}

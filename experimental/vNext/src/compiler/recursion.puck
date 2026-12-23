@@ -39,6 +39,7 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
     var is_param = false
     for nth in 0..length(params) {
       if kind == .Name and params[nth].name == c.name(c.word(part, 0)) and params[nth].type.kind.is_integer() {
+        c.note(part, Checking.Meaning(means = .local))
         is_param = true
         c.kept.push(&c.terms, wrap(u32(nth)) | (if is_taken then Checking.is_less else 0))
         range = Bounds.result(if is_taken then .subtract else .add, range, params[nth].type.limits)

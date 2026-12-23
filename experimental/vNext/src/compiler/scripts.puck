@@ -221,7 +221,7 @@ export positional fn clock_field(c: &Checking.Checking) -> Types.Part {
 
 /// Whether [type] is that of such a field.
 export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
-  return type != 0 and any(for one in c.scripts.used() { one.type == type })
+  return c.is_of_script(type)
 }
 
 /// The number of the script [name] of the module, or [Pir.nowhere].

@@ -264,6 +264,7 @@ public sealed partial class Checker {
         if (BindPlace(callee.Nodes[0], null, writable: true) is not MemoryRead { Type: Ty.Population p } at) {
             return UnknownValue;
         }
+        Turned(callee.Nodes[0], Uses.Writes);
         if (at.Only) {
             return Bad("N011", s.Span, new($"Cannot change `{callee.Nodes[0].Text}` here, because it is only read") {
                 Help = ReadBy(callee) is { } writer ? $"Give the parameter the type `{writer}`, or go over the members with `&`." : "Change it in the module whose state holds it.",

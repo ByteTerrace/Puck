@@ -6,6 +6,7 @@ import Expressions
 import Optionals
 import Pir
 import Records
+import References
 import TellTypes
 import Texts
 import Types
@@ -219,6 +220,7 @@ positional fn atom(c: &Checking.Checking, own: &Checking.Function, node: u32) ->
       if c.names.text(params[k].name) == name {
         of = wrap(u32(k))
         type = params[k].type.type
+        c.note(base, Checking.Meaning(means = .local))
       }
     }
     if of == nowhere and name == "result" {
@@ -236,6 +238,7 @@ positional fn atom(c: &Checking.Checking, own: &Checking.Function, node: u32) ->
   var leaf: u32 = 0
   if base != at {
     let one = Records.member(&c, type, Records.selected(&c, at)) else Records.Member()
+    References.member(&c, References.last(&c, at), type, Records.selected(&c, at))
     type = one.type.type
     leaf = one.leaves.at
   }

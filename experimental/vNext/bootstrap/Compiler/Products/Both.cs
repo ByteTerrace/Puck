@@ -108,6 +108,15 @@ static partial class Both {
         return known;
     }
 
+    /// <summary>What the names in the code and the tests of a module stand for as the checker in C# gives it.</summary>
+    static HashSet<Reference> Named(ModuleProduct m, Shelf shelf) {
+        var key = Digest.Of(Encoding.UTF8.GetBytes($"{Tested(m)}\n{m.Name}"));
+        if (shelf.Take("names in both", key) is { } known) return [.. Records.Names(known)];
+        HashSet<Reference> names = [.. m.Symbol!.References, .. (m.Examples ?? m.LateExamples?.Invoke())?.References ?? []];
+        shelf.Keep("names in both", key, () => Records.Of([.. names]));
+        return names;
+    }
+
     static IEnumerable<KeyValuePair<string, string>> Read(byte[] known) => Encoding.UTF8.GetString(known).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(t => t.Split('\n', 2)).Select(t => KeyValuePair.Create(t[0], t[1]));
 
     /// <summary>
@@ -161,16 +170,27 @@ static partial class Both {
         var together = new ConcurrentBag<(Heading Says, string[]? Fields)>();
         // Before the clock runs, or threads that begin together each write all of them.
         Parallel.ForEach(programs.SelectMany(p => p.All.Values), m => _ = m.Interface.Encoded);
+        // Of each module how many names stand for the same in both, and how many there are in C#.
+        var names = new ConcurrentBag<(int Same, int All)>();
         Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => (p.Made, name))), one => {
             var (all, name) = (one.Made.Modules, one.name);
             var m = all[name];
             using var tree = Only(m.Source!, name);
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
+            var notes = new List<Reference>();
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, where, stops, layout) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, interfaces: one.Made.Interfaces.Values);
+            var (text, face, why, where, stops, layout) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, interfaces: one.Made.Interfaces.Values, names: notes);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{stops}\n{why}")}");
             var (theirs, beside) = (Theirs(m, shelf), ForTests(m, shelf));
+            var meant = Named(m, shelf);
+            var noted = notes.ToHashSet();
+            names.Add((meant.Count(noted.Contains), meant.Count));
+            if (asked.Contains("names")) {
+                foreach (var r in meant.Where(r => !noted.Contains(r)).Select(r => (Of: "C#  ", Name: r)).Concat(notes.Where(r => !meant.Contains(r)).Select(r => (Of: "Puck", Name: r))).OrderBy(r => r.Name.At.Start)) {
+                    say($"{r.Of} {m.Source!.Path}:{m.Source.Position(r.Name.At.Start).Line} `{m.Source.Slice(r.Name.At)}` in {r.Name.Owner}: {r.Name.Use} {r.Name.Module}.{r.Name.Name} {r.Name.Member}");
+                }
+            }
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
             // The blocks written in a function are functions of their own, which stand behind it.
             string With(string f) => string.Join("\n\n", theirs.Where(t => t.Key == f || t.Key.StartsWith(f + "'block", StringComparison.Ordinal)).Select(t => t.Value));
@@ -257,6 +277,7 @@ static partial class Both {
         say($"effect, inbound, depth, counted and calls are compared of {compared.Length} functions, of which foreign code enters {compared.Count(t => t.Says.Inbound != "puck")} and {compared.Count(t => t.Says.Depth > 0)} call themselves; other are {(differing.Length > 0 ? string.Join(", ", differing) : "none")}. Not compared: {apart.Count(t => t.Says.Depth > 0)} that call themselves in a module that is not taken whole, and {apart.Count(t => t.Says.Depth == 0)} that call what is not taken");
         say($"it takes {tests.Count(r => r.Sort != Sort.Stopped)} of {tests.Length} tests, of which {tests.Count(r => r.Sort == Sort.Other)} are other");
         if (declared.Length > 0) say($"it reads {declared.Length - declared.Count(i => rows.Any(r => r.Module == i.Name))} of {declared.Length} declared interfaces as C# does");
+        say($"it says of {names.Sum(n => n.Same)} of {names.Sum(n => n.All)} names what C# says (`puckc both names`)");
         if (!lays.IsEmpty) say($"it lays out {lays.Count(isLaid => isLaid)} of {lays.Count} states as C# does");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");

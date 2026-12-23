@@ -18,11 +18,11 @@ public sealed partial class Checker {
     /// <summary>Stores each resolved reference once by source span, even if the enclosing syntax is inspected multiple times.</summary>
     readonly Dictionary<Span, Reference> notes = [];
 
-    /// <summary>Records a resolved name reference at <paramref name="at"/> if not already recorded.</summary>
+    /// <summary>Records a resolved name reference at <paramref name="at"/> if not already recorded, as it is declared: <c>Box</c> for <c>Box(2)</c>, and <c>sincos</c> for its second body.</summary>
     /// <param name="home">The declaring module name, empty for this module, or null for language built-ins.</param>
     void Noted(Span at, string? home, string name, string? member, Uses use) {
         if (home is not null && at.Length > 0) {
-            notes.TryAdd(at, new("", home, name, member, use, at));
+            notes.TryAdd(at, new("", home, name.Split([FunctionSymbol.Made, "("], StringSplitOptions.None)[0], member, use, at));
         }
     }
 
@@ -32,6 +32,8 @@ public sealed partial class Checker {
             Noted(at, its, member, null, use);
             return;
         }
+        // The name of a member of a population has parts, and the answer of a script is its own: nothing in the source declares them.
+        if (ScriptSymbol.Is(type) || type is Ty.Record { Name: var own } && own.Contains('.')) return;
         var (home, name) = type switch { Ty.Record r => (r.Home, r.Name), Ty.Enum e => (e.Home, e.Name), _ => (null, "") };
         Noted(at, home, name, member, use);
     }
@@ -51,10 +53,12 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns all recorded references with their enclosing declaration name, ordered by source position.</summary>
-    Reference[] Owned() {
-        var items = module.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]).Select(n => (n.Span, Name: n.Titled)).ToArray();
+    Reference[] Owned() => Owned(module.Syntax, notes.Values);
+
+    internal static Reference[] Owned(Syntax module, IEnumerable<Reference> notes) {
+        var items = module.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]).Select(n => (n.Span, Name: n.Titled)).ToArray();
         var at = 0;
-        return [.. notes.Values.OrderBy(n => n.At.Start).Select(n => {
+        return [.. notes.OrderBy(n => n.At.Start).Select(n => {
             while (at + 1 < items.Length && items[at + 1].Span.Start <= n.At.Start) {
                 at++;
             }

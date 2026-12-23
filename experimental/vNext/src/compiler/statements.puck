@@ -36,6 +36,7 @@ import TellResults
 import Places
 import Plays
 import Records
+import References
 import Repeats
 import Reports
 import Scripts
@@ -2943,6 +2944,7 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let people = Peopled.gone_over(&c, node)
   if people != 0 {
     peopled(&c, node, over, people)
+    if c.kind(over) == .Unary { References.turn(&c, c.first(over), .writes) }
     return Rest()
   }
   let from = c.draft.here()

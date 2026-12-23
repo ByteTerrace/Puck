@@ -90,7 +90,8 @@ sealed partial class Checker {
         var beside = usual!.Value.Beside;
         var said = s.Nodes[^1];
         // Allow a typed `let` such as `let m: u64 = low_mask(count = count)` to select a generic overload by return type.
-        var want = s.Kind == SyntaxKind.Let && s.Nodes.FirstOrDefault(n => n.Kind.ToString().EndsWith("Type", StringComparison.Ordinal)) is { } typed ? Type(typed) : null;
+        var want = s.Kind == SyntaxKind.Let && s.Nodes[0].Kind.ToString().EndsWith("Type", StringComparison.Ordinal) ? Type(s.Nodes[0]) : null;
+        if (s.Kind == SyntaxKind.Let && s.Token(TokenKind.Name, 1) is { } named) Noted(named.Span, "local", $"{named.Span.Start}", s.TextOf(named), Uses.Reads);
         if (said.Kind != SyntaxKind.Invoke || said.Nodes.Count == 0 || said.Nodes[0].Text != beside && !(LedBy(said) is { Home.Length: 0 } && said.TextOf(NamedIn(said)) == beside)) {
             Error("X008", said.Span, new($"`workload` block must end with a call to `{beside}`") {
                 Note = "Only the final call is timed; earlier lines prepare its arguments.",
