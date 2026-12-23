@@ -592,7 +592,7 @@ export positional fn operate(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  if want.mode != .proved { c.stop(.wrap_of_fixed_point_numbers, node) }
+  if want.mode == .saturate { c.stop(.wrap_or_sat_of_whole_numbers, node) }
   if not has_operators(&c, left, right, node) { return left }
   let beside: Kinds.Kind = if not left.kind.is_fixed() then right.kind else left.kind
   // The type of the place is that of a whole number beside a `unit64`.
@@ -1002,6 +1002,9 @@ export positional fn converted(
   if a.kind.is_integer() and kind != .unit64 {
     let near = x.meet(Bounds.between(-(1i256 << 64), 1i256 << 64))
     range = Bounds.between(sat(near.low * 65536), sat(near.high * 65536)).saturate(full)
+  } else if a.kind.is_integer() {
+    if not takes(kind, x) { return c.unproved(.converted_number_that_fits, a, node) }
+    range = Bounds.result(.multiply, x, Bounds.exactly(Plans.scale(kind)))
   } else if a.kind == .unit64 and kind == .fixed64 {
     range = Bounds.between(Plans.nearest(x.low, 1i256 << 46), Plans.nearest(x.high, 1i256 << 46))
   } else if a.kind == .fixed64 and kind == .unit64 {
@@ -1047,6 +1050,36 @@ positional fn stored(
   let found = ended(&c, own, range, if own.kind == .unit64 then .asked else .always, a, Checking.Found(ease = .always))
   if c.goes_on() { give_up(&c, a, plan) }
   return found
+}
+
+/// The low bits of the steps that the formula [a] is as a `unit64`, or [a] itself if it is stored.
+export positional fn wrapped(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  var own = a
+  own.is_formula = false
+  if not a.is_formula or not c.goes_on() { return own }
+  let plan = plan_of(&c, a, node)
+  if not fits(&c, plan, Plans.scale(.unit64), node) { return a }
+  let f = c.plans.node(plan)
+  if f.constant and f.op != .lanes { return c.number(.unit64, low_bits(&c, plan), a.after) }
+  if f.constant {
+    let bits = stack([u128; 4])
+    for k in 0..f.count { bits[k] = Bounds.bits(.unit64, low_bits(&c, Plans.part(f, k))) }
+    let type = Pir.vector(kind = .unit64, lanes = clamp(f.count, 1, 4))
+    let after = c.draft.vector_after(c.draft.here(), type, bits[0..f.count], c.labels.c)
+    own = c.value(c.draft.code.result(after), 0, after)
+    own.fresh = true
+    give_up(&c, a, plan)
+    return own
+  }
+  let end = Plans.End(f = plan, mode = .wrap, kind = .unit64, lanes = f.lanes)
+  own = ended(&c, end, Bounds.full(.unit64), .asked, a, Checking.Found(ease = .always))
+  if c.goes_on() { give_up(&c, a, plan) }
+  return own
+}
+
+// The steps of the constant [plan] as a `unit64`, of which only the low bits count.
+positional fn low_bits(c: &Checking.Checking, plan: u32) -> i256 {
+  return Bounds.cyclic(.unit64, c.plans.rounded(c.plans.node(plan), Plans.scale(.unit64), .nearest).low)
 }
 
 /// The steps of [a] as a number, or a number as steps of [kind].

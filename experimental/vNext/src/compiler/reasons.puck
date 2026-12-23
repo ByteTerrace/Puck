@@ -321,7 +321,7 @@ export enum Reason: u16 {
   worlds = 229
   wrap_of_a_choice = 230
   whole_numbers_beside_fixed_point_ones = 334
-  wrap_of_fixed_point_numbers = 231
+  wrap_or_sat_of_whole_numbers = 231
   wrap_of_numbers_without_a_type = 232
 }
 
@@ -653,7 +653,11 @@ const rows: [Row] = [
   (.worlds, "worlds", false),
   (.wrap_of_a_choice, "`wrap` of a choice", false),
   (.whole_numbers_beside_fixed_point_ones, "not proved: a whole number that fits beside a fixed-point one", true),
-  (.wrap_of_fixed_point_numbers, "`wrap` and `sat` of fixed-point numbers", false),
+  (
+    .wrap_or_sat_of_whole_numbers,
+    "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
+    true
+  ),
   (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false)
 ]
 
