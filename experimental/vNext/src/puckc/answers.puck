@@ -178,16 +178,25 @@ export positional fn faced(a: &Answer, of: u32) -> &[Faced] {
   let one = stack(Faced)
   one.page = of
   let checked = &Sessions.checked_at(made)[0]
-  if not read_face(&a, checked.interface.used(), &one.face) { return [] }
-  if checked.signatures.count > 0 { let _ = read_face(&a, checked.signatures.used(), &one.within) }
+  if not read_face(&a, page(&a, of).name, checked.interface.used(), &one.face) { return [] }
+  if checked.signatures.count > 0 { let _ = read_face(&a, page(&a, of).name, checked.signatures.used(), &one.within) }
   a.table.room.push(&a.faces, one)
   return &a.faces.items[a.faces.count - 1..a.faces.count] else []
 }
 
-positional fn read_face(a: &Answer, bytes: [u8], to: &Interfaces.Interface) -> bool {
+positional fn read_face(a: &Answer, name: [u8], bytes: [u8], to: &Interfaces.Interface) -> bool {
   let p = stack(Pens.Pen)
   p.read(bytes, &a.table.room.arena.source)
-  return Interfaces.pass(&p, &to)
+  if not Interfaces.pass(&p, &to) { return false }
+  // The types of the module get its name, as others write them.
+  let types = &to.types
+  for k in 0..length(types) {
+    let form = types[k].form
+    if (Interfaces.is_record(form) or form == .named or form == .member) and types[k].home == "" {
+      types[k].home = name
+    }
+  }
+  return true
 }
 
 /// The effect of the function [name] of the page [of], also of `tick` and `begin`, or `none` for one that is not there.

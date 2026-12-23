@@ -1,11 +1,12 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Answers, Arenas, Asking, Building, Builds, Bytes, Cases, Checkout, Checks, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Images, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Programs, Rooms, Sessions, Shell, Symbols, Types, Usage, Workspace
+raw module Puckc takes Answers, Arenas, Asking, Building, Builds, Bytes, Cases, Checkout, Checks, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Images, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Programs, Referring, Rooms, Sessions, Shell, Symbols, Types, Usage, Workspace
 import Asking
 import Building
 import Checks
 import Explaining
 import Formats
 import Linking
+import Referring
 import Shell
 import Usage
 
@@ -28,6 +29,7 @@ fn command(start: ptr) -> u32 {
   if word == "explain" { return Explaining.explain(&m, rest) }
   if word == "format" { return Formats.format(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
+  if word == "reference" { return Referring.reference(&m, rest) }
   if word == "help" or word == "--help" or word == "-h" {
     let of = (rest[0] else Shell.Path()).text
     if of == "" or of == "compiler" { Usage.all(of != "") } else { Usage.say(of) }

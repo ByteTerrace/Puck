@@ -14,6 +14,11 @@ export positional fn time(p: &Excerpts.Page, s: &Sessions.Session, part: u32, na
 // STAND-IN: cost
 export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) { }
 
+/// Puts the machine code of that function, folded in a page of the reference, behind [p]. It has nothing for one that
+/// calls others.
+// STAND-IN: cost
+export positional fn folded(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) { }
+
 /// `puckc ask <Module.function> --code [--upper]`: the machine code of a function beside its source.
 // STAND-IN: cost
 export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) -> u32 {
