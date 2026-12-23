@@ -10,7 +10,6 @@ import Views
 /// [instance], the instance's oldest key.
 export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   let h = stack(Sha256.Hasher)
-  h.begin()
   h.update("puck.draw.v1\0")
   h.update(world)
   add_text(h = &h, text = instance)
@@ -20,7 +19,6 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
 // Begins the number of a population in the instance whose oldest key is [instance]. The way to the population follows,
 // and then [numbered] (`spec/layout.md` §3).
 fn number(h: &Sha256.Hasher, instance: [u8]) {
-  h.begin()
   h.update("puck.population.v1\0")
   add_text(h = &h, text = instance)
 }
@@ -45,7 +43,7 @@ fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
 
 // Writes the first bytes of the digest of [h] to [out].
 fn finish(h: &Sha256.Hasher, out: &[u8]) {
-  let digest = stack([u8; 32])
+  let digest = stack([u8; Sha256.digest_bytes])
   h.finish(digest)
   Views.copy(to = out, from = digest)
 }

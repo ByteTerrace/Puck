@@ -945,9 +945,9 @@ positional fn drawn_plane(d: &Draws) -> fixed64x3 {
 const planes: [fixed64x3; 3] = [(0, 0, 0), (0, 1, 0), (0, 0, -3)]
 
 positional fn mixed(h: u64, v: fixed64x3) -> u64 {
-  let x = Trials.fnv(hash = h, word = wrap(u64(raw(v.x))))
-  let y = Trials.fnv(hash = x, word = wrap(u64(raw(v.y))))
-  return Trials.fnv(hash = y, word = wrap(u64(raw(v.z))))
+  let x = Trials.fnv_word(hash = h, word = wrap(u64(raw(v.x))))
+  let y = Trials.fnv_word(hash = x, word = wrap(u64(raw(v.y))))
+  return Trials.fnv_word(hash = y, word = wrap(u64(raw(v.z))))
 }
 
 // Returns the FNV-1a hash that 400 runs of [case] mix from the stream [d] with this seed.
