@@ -74,7 +74,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     /// <summary>Export names suppressed because their declarations failed to check in this module.</summary>
     public IReadOnlySet<string> Untold { get; init; } = System.Collections.Immutable.ImmutableHashSet<string>.Empty;
     /// <summary>Returns a copy omitting the declarations listed in <paramref name="untold"/>.</summary>
-    public ModuleInterface Without(IReadOnlySet<string> untold) => new(module, inputs, exports.Where(e => !untold.Contains(e.Name.Split(FunctionSymbol.Made)[0])).ToArray(),
+    public ModuleInterface Without(IReadOnlySet<string> untold) => new(module, inputs, exports.Where(e => !untold.Contains(e.Name.Split(Function.Made)[0])).ToArray(),
         types.Where(t => !untold.Contains(t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).ToArray(), constants.Where(c => !untold.Contains(c.Name)).ToArray(), raw) {
         contract = contract, Scripts = Scripts.Where(s => !untold.Contains(s.Name)).ToArray(), Untold = untold, Numbers = Numbers, Generics = Generics.Where(g => !untold.Contains(g.Name)).ToArray(),
     };

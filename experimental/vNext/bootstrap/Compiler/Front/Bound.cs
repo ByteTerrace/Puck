@@ -339,7 +339,7 @@ public readonly record struct CallSite(FunctionSymbol Callee, Span Span) {
 /// <param name="Calls">The most calls of all of them, from one call from outside.</param>
 public sealed record Cycle(IReadOnlySet<string> Functions, uint Depth, uint Bound, ulong Calls) {
     /// <summary>Suffix of the function that the others of its cycle call. The one without it is called from outside, and begins the counts.</summary>
-    public const string Suffix = FunctionSymbol.Made + "recursive";
+    public const string Suffix = Function.Made + "recursive";
     /// <summary>Gets for each function that counts its calls the names of the tables with the texts of the faults past its depth and past its bound.</summary>
     public required IReadOnlyDictionary<string, (string Depth, string Bound)> Faults { get; init; }
     public bool Counts => Depth > 0 || Bound > 0;
@@ -349,9 +349,7 @@ public sealed record Cycle(IReadOnlySet<string> Functions, uint Depth, uint Boun
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Suffix appended to a function's <c>float32</c> overload compiled for shaders (<c>spec/lang.md §4</c>).</summary>
-    public const string Float = Made + "float";
-    /// <summary>Separator used in compiler-generated symbol names (float overloads, examples, table columns) so they cannot collide with source identifiers.</summary>
-    public const string Made = "'";
+    public const string Float = Function.Made + "float";
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
     public List<Variable> Parameters { get; } = [];
@@ -359,7 +357,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Index of the <c>asker</c> parameter, which lets other worlds ask for this function, or null.</summary>
     public int? Asker { get; set; }
     /// <summary>Suffixes of the entry that runs an askable function on a question, and of the function that asks.</summary>
-    public const string Asked = Made + "asked", Ask = Made + "ask";
+    public const string Asked = Function.Made + "asked", Ask = Function.Made + "ask";
     /// <summary>What it says of its parameters and its result, from its <c>where</c> and from a result that ends at a name.</summary>
     public Seq<Fact> Facts { get; set; } = Seq<Fact>.Empty;
     /// <summary>The limits of its calls of itself that its header states, or null.</summary>
@@ -411,11 +409,11 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>Suffixes for compiler-generated <c>property</c> and <c>example</c> wrapper functions.</summary>
-    public const string Every = Made + "property", Example = Made + "example", Usual = Made + "workload", Copy = Made + "call", Block = Made + "block";
+    public const string Every = Function.Made + "property", Example = Function.Made + "example", Usual = Function.Made + "workload", Copy = Function.Made + "call", Block = Function.Made + "block";
     /// <summary>Tested function or specialization and 1-based position among blocks of the same kind.</summary>
     public (string Function, int Number)? Test { get; init; }
     /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>property</c> suffixes.</summary>
-    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "property"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
+    public static string Said(string name) => name.Split(Function.Made[0]) is [.., "example" or "property"] ? "an example" : $"`{name.Split(Function.Made[0])[0]}`";
     /// <summary><c>let</c> bindings captured in an <c>property</c> test, in report-buffer order.</summary>
     public List<Variable> Lets { get; } = [];
     public List<CallSite> Calls { get; } = [];
@@ -511,7 +509,9 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     /// <summary>Resolved symbol references inside this module.</summary>
     public IReadOnlyList<Reference> References { get; set; } = [];
     /// <summary>Name of the declared interface implemented by this module, or null.</summary>
-    public string? Implements { get; set; }
+    public string? Implements => Declared?.Name;
+    /// <summary>The declared interface that this module implements, or null.</summary>
+    public DeclaredInterface? Declared { get; set; }
     /// <summary>Declared structs keyed by name, used for <c>Name(p)</c> and <c>size(Name)</c>.</summary>
     public Dictionary<string, Ty.Record> Structs { get; } = new(StringComparer.Ordinal);
     /// <summary>Syntax nodes for declared structs, enums, and flag sets keyed by name.</summary>

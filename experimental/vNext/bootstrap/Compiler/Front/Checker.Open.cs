@@ -74,7 +74,7 @@ public sealed partial class Checker {
         return !clauses.Where((c, i) => Conflicts(c, false, names[..i])).Any();
     }
 
-    static bool Mentions(Syntax type, string name) => type.Kind is SyntaxKind.NamedType or SyntaxKind.Name && NameOf(type, 0) == name && type.Token(TokenKind.Dot) is null || type.Nodes.Any(n => Mentions(n, name));
+    static bool Mentions(Syntax type, string name) => type.Kind is SyntaxKind.NamedType or SyntaxKind.Name && type.Name() == name && type.Token(TokenKind.Dot) is null || type.Nodes.Any(n => Mentions(n, name));
 
     /// <summary>Checks the declaration of a struct that leaves types open, once.</summary>
     Ty OpenStruct(string name, Syntax s, Seq<Ty.Open> any) {

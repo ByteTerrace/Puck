@@ -41,7 +41,7 @@ public sealed partial class ReferencePages {
             return 1;
         }
         var pages = made.pages.Values.Where(p => p == f.Page || p.Product?.Implements is { } i && (i == f.Page.Name || i == f.Page.Product?.Implements) || p.Name == f.Page.Product?.Implements).ToList();
-        var was = f.Item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => Checker.NameOf(p, 0)!).ToList();
+        var was = f.Item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => p.Name()!).ToList();
         if (made.Head(f.Item).SequenceEqual(now.Select(n => n.Head))) {
             say($"`{f.Text}` already has these parameters; no files changed");
             return 0;
@@ -55,7 +55,7 @@ public sealed partial class ReferencePages {
         foreach (var n in made.Names().Where(n => pages.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == f.Path[1]).ToList()) {
             var old = n.Item.Child(SyntaxKind.Parameters)!.Value;
             // Keep existing types for the sibling float overload and for differing implementation signatures.
-            string Of((string Name, string Head, string? Value) p) => n.Item == f.Item || n.Page != f.Page && was.IndexOf(p.Name) is >= 0 and var i && old.All(SyntaxKind.Parameter).Any(x => x.Text == $"{p.Name}: {types[i]}") ? p.Head : old.All(SyntaxKind.Parameter).FirstOrDefault(x => Checker.NameOf(x, 0) == p.Name) is { Tree: not null } there ? there.Text
+            string Of((string Name, string Head, string? Value) p) => n.Item == f.Item || n.Page != f.Page && was.IndexOf(p.Name) is >= 0 and var i && old.All(SyntaxKind.Parameter).Any(x => x.Text == $"{p.Name}: {types[i]}") ? p.Head : old.All(SyntaxKind.Parameter).FirstOrDefault(x => x.Name() == p.Name) is { Tree: not null } there ? there.Text
                 : f.Page == n.Page ? p.Head.Replace("fixed64", "float32", StringComparison.Ordinal).Replace("fixed32", "float32", StringComparison.Ordinal).Replace("unit64", "float32", StringComparison.Ordinal) : p.Head;
             made.Edit(old.Tree.Source, old.Span, $"({string.Join(", ", now.Select(Of))})");
         }
@@ -70,7 +70,7 @@ public sealed partial class ReferencePages {
             var leads = x is not null && now.Count > 0 && now[0].Name == was[0];
             if (x is not null) all.Insert(0, x.Value);
             bool Says(Syntax a) => a.Kind == SyntaxKind.Argument && a.Token(TokenKind.Assign) is not null;
-            Syntax Given(string name) => was.IndexOf(name) is >= 0 and var at && at < all.Count && !Says(all[at]) ? all[at] : all.FirstOrDefault(a => Says(a) && Checker.NameOf(a, 0) == name);
+            Syntax Given(string name) => was.IndexOf(name) is >= 0 and var at && at < all.Count && !Says(all[at]) ? all[at] : all.FirstOrDefault(a => Says(a) && a.Name() == name);
             var named = !f.Item.Positional;
             string? Of(string name) {
                 if (Given(name) is not { Tree: not null } a) return null;
@@ -109,7 +109,7 @@ public sealed partial class ReferencePages {
 
     /// <summary>Writes <c>x.f(...)</c> as a call that names its first argument, after <paramref name="module"/>.</summary>
     void Long(Page p, Reference r, Syntax x, Syntax function, string module) {
-        var (args, names) = (Call(p, r.At)!.Value.Child(SyntaxKind.Arguments)!.Value, function.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(n => Checker.NameOf(n, 0)).ToList());
+        var (args, names) = (Call(p, r.At)!.Value.Child(SyntaxKind.Arguments)!.Value, function.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(n => n.Name()).ToList());
         var (given, says) = (args.All(SyntaxKind.Argument).ToList(), !function.Positional);
         var alone = given is [var one] && says && one.Token(TokenKind.Assign) is null ? $"{names[1]} = " : "";
         Edit(args.Tree.Source, Span.At(args.Span.Start + 1), $"{(says ? $"{names[0]} = " : "")}{Referred(function, x)}{(given.Count > 0 ? ", " : "")}{alone}");
@@ -247,8 +247,8 @@ public sealed partial class ReferencePages {
         // Remove imports whose recorded uses all move or change targets, unless new references need them.
         foreach (var p in made.pages.Values.Where(p => made.changed.ContainsKey(p.File))) {
             foreach (var i in p.Syntax.All(SyntaxKind.Import)) {
-                var uses = p.Notes.Concat(p.Out.Select(o => o.Name)).Where(r => r.Use != Uses.Links && r.Module == Checker.NameOf(i, 1)).ToList();
-                if (uses.Count > 0 && uses.All(r => Inside(p, r) || r.Module == from.Name && moved.Contains(r.Name)) && !needs.Contains((p, Checker.NameOf(i, 1)!))) made.Edit(p.Syntax.Tree.Source, new(i.Span.Start, i.Span.End + 1), "");
+                var uses = p.Notes.Concat(p.Out.Select(o => o.Name)).Where(r => r.Use != Uses.Links && r.Module == i.Name(1)).ToList();
+                if (uses.Count > 0 && uses.All(r => Inside(p, r) || r.Module == from.Name && moved.Contains(r.Name)) && !needs.Contains((p, i.Name(1)!))) made.Edit(p.Syntax.Tree.Source, new(i.Span.Start, i.Span.End + 1), "");
             }
         }
         var text = string.Concat(moved.SelectMany(m => own[m]).OrderBy(i => i.Span.Start).Select(i => {
@@ -265,7 +265,7 @@ public sealed partial class ReferencePages {
     void Imported(Page p, string name) {
         if (p.Name == name || Checker.ImportsOf(p.Syntax).Any(i => i.Name == name)) return;
         var imports = p.Syntax.All(SyntaxKind.Import).ToList();
-        var before = imports.FirstOrDefault(i => string.CompareOrdinal(Checker.NameOf(i, 1), name) > 0);
+        var before = imports.FirstOrDefault(i => string.CompareOrdinal(i.Name(1), name) > 0);
         if (before.Tree is not null) Edit(p.Syntax.Tree.Source, Span.At(before.Span.Start), $"import {name}\n");
         else Edit(p.Syntax.Tree.Source, Span.At(imports.Count > 0 ? imports[^1].Span.End : p.Syntax.All(SyntaxKind.Takes).Concat(p.Syntax.All(SyntaxKind.Raw)).Select(s => s.Span.End).Append(p.Syntax.Token(TokenKind.Name, 1)!.Value.End).Max()), $"\nimport {name}");
     }

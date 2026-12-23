@@ -637,7 +637,8 @@ positional fn edit_distance(a: [u8], b: [u8]) -> u32 {
   return cur[m]
 }
 
-positional fn is_near(a: [u8], b: [u8]) -> u32 {
+/// How far the name [a] is from [b], or 99 where nobody would take one for the other.
+export positional fn is_near(a: [u8], b: [u8]) -> u32 {
   if a == b { return 99 }
   let d = edit_distance(a, b)
   let small = min(length(a), length(b))
@@ -882,6 +883,24 @@ positional fn header_end(c: &Checking.Checking) -> u32 {
 }
 
 // ---- N001, N008, N004: names, uses, and modules
+
+/// The error is on the missing name. A literal can replace the whole read, but cannot name a snapshot field.
+export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = Telling.span(&c.tree, node)
+    let read = Telling.span(&c.tree, call)
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find `{a}` in this scope\nhelp: Check the spelling and which names this pass can read.",
+      text_of(&c, node),
+      "",
+    )
+    c.told.book.more(read.start, read.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
 
 /// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
 export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
@@ -1807,7 +1826,7 @@ export positional fn not_value_function(
       .N010,
       mtok.start,
       mtok.end,
-      "`{a}` has no function `{b}`\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
+      "`{a}` has no function `{b}`\nname: {b}\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
       owner_text,
       name,
     )
@@ -1841,7 +1860,7 @@ export positional fn not_value_function(
         .N010,
         mtok.start,
         mtok.end,
-        "`{a}` has no function `{b}`\nnote: `{b}` is a member of `{a}`.\nhelp: Remove the parentheses.",
+        "`{a}` has no function `{b}`\nname: {b}\nnote: `{b}` is a member of `{a}`.\nhelp: Remove the parentheses.",
         owner_text,
         name,
       )
@@ -1857,7 +1876,7 @@ export positional fn not_value_function(
       .N010,
       mtok.start,
       mtok.end,
-      "`{a}` has no function `{b}`\nnote: `{c}` does not take a `{a}` first.\nhelp: Call it as `{c}(...)`.",
+      "`{a}` has no function `{b}`\nname: {b}\nnote: `{c}` does not take a `{a}` first.\nhelp: Call it as `{c}(...)`.",
       owner_text,
       name,
     )
@@ -1866,7 +1885,7 @@ export positional fn not_value_function(
   }
   let near = near_module_function(&c, home, name)
   if near != "" {
-    b.tell(.N010, mtok.start, mtok.end, "`{a}` has no function `{b}`", owner_text, name)
+    b.tell(.N010, mtok.start, mtok.end, "`{a}` has no function `{b}`\nname: {b}", owner_text, name)
     b.c = near
     b.more(mtok.start, mtok.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
     return Checking.Found()
@@ -1876,7 +1895,7 @@ export positional fn not_value_function(
     .N010,
     mtok.start,
     mtok.end,
-    "`{a}` has no function `{b}`\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
+    "`{a}` has no function `{b}`\nname: {b}\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
     owner_text,
     name,
   )

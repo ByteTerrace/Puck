@@ -256,7 +256,7 @@ positional fn index_edit(c: &Checking.Checking, node: u32, known: bool) {
   // An empty view has no valid index, even zero. Supply a default for a read, or guard a write.
   let item = parent(&c, node)
   let all = Telling.span(&c.tree, item)
-  let statement = c.standing()
+  let statement = c.draft.standing()
   if c.kind(statement) == .Assign and c.target(statement) == item {
     let write_at = Telling.span(&c.tree, statement)
     let base = Telling.span(&c.tree, c.first(item))

@@ -27,15 +27,15 @@ sealed record Instance(string Key, string Module, Syntax Syntax, Seq<Seq<UInt128
 
     /// <summary>Returns the instances of a world or a node, whose entry is the first.</summary>
     public static IEnumerable<Instance> Of(Syntax world) => world.All(SyntaxKind.NodeEntry).SelectMany(e => e.All(SyntaxKind.Instance)).Concat(world.All(SyntaxKind.Instance))
-        .Select(i => new Instance(Checker.NameOf(i, 0) ?? "", Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) ?? "", i, Seq<Seq<UInt128>?>.Empty));
+        .Select(i => new Instance(i.Name() ?? "", i.Name(i.Token(TokenKind.Colon) is null ? 0 : 1) ?? "", i, Seq<Seq<UInt128>?>.Empty));
 
     /// <summary>Works out the numbers, for which a world needs the checker of expressions.</summary>
     /// <param name="rate">How often the world ticks, which a module with scripts is given by itself.</param>
     public Instance Counted(IReadOnlyDictionary<string, ModuleInterface> modules, uint rate, Diagnostics d) {
         if (!modules.TryGetValue(Module, out var face) || face.Numbers.Count == 0) return this;
-        var given = (Syntax.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []).Where(a => a.Token(TokenKind.Assign) is not null).DistinctBy(a => Checker.NameOf(a, 0)).ToList();
+        var given = (Syntax.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []).Where(a => a.Token(TokenKind.Assign) is not null).DistinctBy(a => a.Name()).ToList();
         return this with { Numbers = face.Numbers.Select(n => n.Name == ScriptSymbol.Rate ? new UInt128[] { rate }
-            : given.FindIndex(a => Checker.NameOf(a, 0) == n.Name) is >= 0 and var at ? Checker.NumberOf(given[at].Nodes[^1], n.Type, n.Name, modules, d) : null).ToArray() };
+            : given.FindIndex(a => a.Name() == n.Name) is >= 0 and var at ? Checker.NumberOf(given[at].Nodes[^1], n.Type, n.Name, modules, d) : null).ToArray() };
     }
 }
 

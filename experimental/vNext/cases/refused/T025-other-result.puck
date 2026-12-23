@@ -1,0 +1,6 @@
+// says T025 no edit
+module Door implements Way
+export fn opens(key: u32) { }
+interface Way {
+  fn opens(key: u32) -> bool
+}

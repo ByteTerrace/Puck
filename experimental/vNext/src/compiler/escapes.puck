@@ -337,7 +337,7 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
   } else if op == .load {
     put(&c, .read, code.read_at(at, 0), code.result(at))
   } else if op == .store {
-    c.flows_at = c.site(at)
+    c.flows_at = c.draft.site(at)
     put(&c, .stored, code.read_at(at, 0), code.read_at(at, 1))
     c.flows_at = 0
   } else if op == .leave {
@@ -357,12 +357,12 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
       put(&c, .same, one.next, one.give)
     }
   } else if op == .call {
-    c.flows_at = c.site(at)
+    c.flows_at = c.draft.site(at)
     call(&c, &n, at)
     c.flows_at = 0
   } else if op == .call_pointer {
     if any(for one in c.calling.used() { one.step == at }) {
-      c.flows_at = c.site(at)
+      c.flows_at = c.draft.site(at)
       call(&c, &n, at)
       c.flows_at = 0
       return
@@ -647,7 +647,7 @@ positional fn close(c: &Checking.Checking, n: &Notes, at: u32) {
   let is_empty = (c.insides.get(own) else 0) == 0
   let code = &c.draft.code
   let last = code.reads(code.ends(one.region).last)
-  c.flows_at = c.site(one.call)
+  c.flows_at = c.draft.site(one.call)
   for k in 0..length(last) {
     if last[k] < code.values.count and not is_address(&c, last[k]) { continue }
     if k < one.answers { put_inside(&c, .passed, last[k], sat(n.answers + at), own) }
