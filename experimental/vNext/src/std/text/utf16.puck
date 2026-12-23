@@ -5,6 +5,15 @@
 module Utf16
 import Utf8
 
+// The scalars that one unit cannot hold take two surrogates. The first has the upper half of the 20 bits that are left
+// when this many are subtracted, and the second the lower half (RFC 2781, section 2.1).
+const from_pairs: u32 = greatest(u16) + 1
+const half_bits = 10
+const in_half = (1 << half_bits) - 1
+const firsts: u32 = Utf8.surrogates
+const seconds: u32 = firsts + (1 << half_bits)
+const seconds_end: u32 = seconds + (1 << half_bits)
+
 /// Writes [text] into [to] and returns what it wrote, or `none` where [text] is ill formed or [to] too short.
 export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   var at: u32 = 0
@@ -14,10 +23,11 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
     if not one.valid { return none }
     wrap(at += one.length)
     var unit = one.scalar
-    if unit >= 0x10000 {
-      to[n] = u16(0xD7C0 + ((unit >> 10) & 0x7FF)) else { return none }
+    if unit >= from_pairs {
+      // The mask changes nothing. It shows the checker that the unit fits.
+      to[n] = u16(firsts - (from_pairs >> half_bits) + ((unit >> half_bits) & (2 * in_half + 1))) else { return none }
       wrap(n += 1)
-      unit = 0xDC00 | (unit & 0x3FF)
+      unit = seconds | (unit & in_half)
     }
     to[n] = u16(unit) else { return none }
     wrap(n += 1)
@@ -31,16 +41,18 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
   var n: u32 = 0
   var high: u32 = 0      // the first half of a pair that waits for its second, or 0
   for unit in units {
-    let second = unit >= 0xDC00 and unit < 0xE000
+    let second = unit >= seconds and unit < seconds_end
     if second != (high != 0) { return none }
-    if unit >= 0xD800 and unit < 0xDC00 {
+    if unit >= firsts and unit < seconds {
       high = unit
       continue
     }
-    let one = Utf8.encode(scalar = if second then 0x10000 + ((high & 0x3FF) << 10) + (unit & 0x3FF) else unit)
+    let one = Utf8.encode(
+      scalar = if second then from_pairs + ((high & in_half) << half_bits) + (unit & in_half) else unit,
+    )
     high = 0
     for i in 0..one.length {
-      to[n] = u8((one.bytes >> (8 * i)) & 0xFF) else { return none }
+      to[n] = one.byte(i) else { return none }
       wrap(n += 1)
     }
   }
@@ -78,29 +90,29 @@ example {
 
 // What is well formed in UTF-8 goes to UTF-16 and comes back the same, and nothing else goes.
 property(text: [u8; 12]) {
-  let units = from_utf8(text = text, to = stack([u16; 12])) else { return not Utf8.valid(bytes = text) }
-  let back = to_utf8(units = units, to = stack([u8; 12])) else { return false }
+  let units = from_utf8(text = text, to = stack([u16; length(text)])) else { return not Utf8.valid(bytes = text) }
+  let back = to_utf8(units = units, to = stack([u8; length(text)])) else { return false }
   back == text
 }
 
 // Every scalar goes there and back, alone and behind another.
-property(a: u32 in 0..0x110000, b: u32 in 0..0x110000) {
+property(a: u32 in 0..Utf8.scalar_end, b: u32 in 0..Utf8.scalar_end) {
   let text = stack([u8; 8])
   let first = Utf8.encode(scalar = a)
   let second = Utf8.encode(scalar = b)
-  for i in 0..first.length { text[i] = u8((first.bytes >> (8 * i)) & 0xFF) }
-  for i in 0..second.length { text[first.length + i] = u8((second.bytes >> (8 * i)) & 0xFF) }
+  for i in 0..first.length { text[i] = first.byte(i) }
+  for i in 0..second.length { text[first.length + i] = second.byte(i) }
   let whole = text[0..first.length + second.length]
   let units = from_utf8(text = whole, to = stack([u16; 4])) else {
-    return a & 0x1FF800 == 0xD800 or b & 0x1FF800 == 0xD800
+    return Utf8.is_surrogate(a) or Utf8.is_surrogate(b)
   }
-  length(units) == (if a < 0x10000 then 1 else 2) + (if b < 0x10000 then 1 else 2)
+  length(units) == (if a < from_pairs then 1 else 2) + (if b < from_pairs then 1 else 2)
   let back = to_utf8(units = units, to = stack([u8; 8])) else { return false }
   back == whole
 }
 
 // Any three units are refused, or come back the same.
-property(a: u32 in 0..11, b: u32 in 0..11, c: u32 in 0..11) {
+property(a: u32 in 0..length(edges), b: u32 in 0..length(edges), c: u32 in 0..length(edges)) {
   let units = stack([edges[a], edges[b], edges[c]])
   let text = to_utf8(units = units, to = stack([u8; 9])) else { return true }
   let back = from_utf8(text = text, to = stack([u16; 3])) else { return false }
