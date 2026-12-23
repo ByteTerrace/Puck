@@ -1012,7 +1012,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   let is_typed = c.kind(first) != .Missing and Expressions.is_type(c.kind(first))
   let is_crowd = Peopled.is_crowd(&c, node)
   if first == nowhere or (is_typed and first == last and not is_crowd) {
-    if first == nowhere { TellResults.binding(&c, node) } else { c.stop(.variable_without_a_value, node) }
+    if first == nowhere { TellResults.binding(&c, node) } else { unassigned(&c, node) }
     return
   }
   let name = c.name(c.word(node, 1))
@@ -1035,6 +1035,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   if is_typed {
     type = Expressions.said(&c, first)
     found = fitted(&c, last, type)
+    if c.telling and c.why == .fault { TellEffects.local(&c, node, type) }
   } else if c.kind(last) == .Match or c.kind(last) == .Block {
     found = Matches.given(&c)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
@@ -1063,6 +1064,32 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   if not c.goes_on() { return }
   if Optionals.is_one(&c, type.type) and c.names.text(name) != "_" { let _ = TellTypes.missing(&c, last) return }
   Locals.bind(&c, name, type, found, changes)
+}
+
+// Before any branches or writes, a read in the following expression has no path from an assignment.
+// Leave the other cases for definite assignment across blocks.
+positional fn unassigned(c: &Checking.Checking, node: u32) {
+  let name = c.word(node, 1)
+  let next = c.after(TellRanges.parent(&c, node), node)
+  let kind = c.kind(next)
+  let plain = kind == .Assign and c.count(next) == 2 and c.kind(c.first(next)) == .Name
+  if (plain or kind == .Return or kind == .Let or kind == .Var) and name != "_" and c.is_free(c.name(name)) {
+    let value = c.part(next, sat(c.count(next) - 1))
+    var callee = nowhere
+    for at in value..max(value, c.tree.node(value).next) {
+      let what = c.kind(at)
+      if what == .Name {
+        if at != callee and c.word(at, 0) == name { TellResults.unassigned(&c, node, at) return }
+      } else if what == .Invoke {
+        callee = c.first(at)
+      } else if what == .Binary {
+        if c.own(at) == "and" or c.own(at) == "or" { break }
+      } else if what != .Arguments and what != .Argument and what != .Group and what != .Unary and what != .Number {
+        break
+      }
+    }
+  }
+  c.stop(.variable_without_a_value, node)
 }
 
 // `let _ = room([T; 0], &from, had)`: gives memory back, or asks for some that nobody takes. That there is none goes

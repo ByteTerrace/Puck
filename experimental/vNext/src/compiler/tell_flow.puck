@@ -157,6 +157,7 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
   b.more(module_at, module_at, "\nplaceholder: raw ")
   if kind == .Invoke {
     let op = c.built_in(node).does
+    if op == .share or op == .swap_if { pointer(&c, node) }
     if op == .claim or op == .share {
       let p = c.first(c.part(c.part(node, 1), 1))
       let target = c.meant(p)
@@ -178,4 +179,44 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
     }
   }
   return Checking.Found()
+}
+
+// An invalid memory type or a disallowed atomic operation does not make its address argument legal.
+export positional fn pointer(c: &Checking.Checking, node: u32) {
+  if not c.telling or c.is_raw or c.why != .fault { return }
+  let call = if c.kind(node) == .Invoke and (c.built_in(node).does == .share or c.built_in(node).does == .swap_if)
+      then node
+      else TellRanges.parent(&c, TellRanges.parent(&c, TellRanges.parent(&c, node)))
+  if c.kind(call) != .Invoke { return }
+  let what = c.built_in(call).does
+  if what != .load and what != .store and what != .share and what != .swap_if { return }
+  let address = c.first(c.part(c.part(call, 1), 1))
+  let is_null = c.kind(address) == .Name and c.word(address, 0) == "null"
+  let asks = c.kind(address) == .Invoke and c.built_in(address).does == .address
+  if not is_null and not asks { return }
+  let b = &c.told.book
+  let at = Telling.span(&c.tree, address)
+  if c.plays {
+    b.tell(
+      .E002,
+      at.start,
+      at.end,
+      "The simulation cannot use an address here\nhelp: Move the operation outside the simulation or use a view.",
+      "",
+      "",
+    )
+    let whole = Telling.span(&c.tree, call)
+    b.more(whole.start, whole.end, if c.alone == call then "\nplaceholder: " else "\nplaceholder: 0")
+  } else if asks {
+    b.tell(
+      .E012,
+      at.start,
+      at.end,
+      "Taking an address requires a `raw` module\nhelp: Pass a view or move the address operation into a raw module.",
+      "",
+      "",
+    )
+    let start = c.start(c.child(0, .Module))
+    b.more(start, start, "\nplaceholder: raw ")
+  }
 }

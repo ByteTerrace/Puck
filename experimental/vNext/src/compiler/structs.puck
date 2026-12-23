@@ -194,8 +194,19 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   var own = Types.Part(name = name, type = type.type, was = Lineages.earlier(&c, node, false))
   let value = begun(&c, node)
   if value == nowhere or not c.goes_on() { return own }
-  if c.row(type.type).is.form == .array {
+  let is = c.row(type.type).is
+  if is.form == .array {
     own.start = Defaults.array(&c, value, type.type)
+    return own
+  }
+  if is.form == .view and is.marks & (.one | .sized) == .none {
+    // A default has no backing storage. Keep the empty view even after a fault so the member can be omitted.
+    let text = is.marks & .writes == .none and is.of == c.plain(.u8)
+    let empty = c.kind(value) == .List and c.count(value) == 0
+    let blank = text and c.kind(value) == .Text and length(c.tree.tokens.value(c.tree.node(value).first)) == 0
+    if not empty and not blank { TellResults.view(&c, node, value, text) }
+    let zeros: &[u8] = c.kept.zeros(Records.run_bytes(&c, type.type))
+    own.start = c.run(zeros)
     return own
   }
   let found = Expressions.fitted(&c, value, type)
