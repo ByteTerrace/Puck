@@ -167,7 +167,7 @@ positional fn exact(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Ki
 
 /// [a] and [b] in the type of the one that can hold all that the type of the other can, if one can.
 export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Operators.Both {
-  if a.kind == b.kind or not a.kind.is_integer() or not b.kind.is_integer() { return (a, b) }
+  if c.chooses or a.kind == b.kind or not a.kind.is_integer() or not b.kind.is_integer() { return (a, b) }
   if Bounds.takes(a.kind, b.kind, Bounds.full(b.kind)) { return (a, Operators.into(&c, b, a.kind)) }
   if Bounds.takes(b.kind, a.kind, Bounds.full(a.kind)) { return (Operators.into(&c, a, b.kind), b) }
   return (a, b)
@@ -215,8 +215,11 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and Operators.is_same(&c, a.value, b.value) { return made.meet(Bounds.between(0, greatest(i256))) }
   if op == .subtract { return made.meet(c.learned.apart(&c.draft, a.value, b.value)) }
-  if op != .add or made.within(Bounds.full(a.kind)) { return made }
-  let both = made.meet(c.learned.together(&c.draft, a.value, b.value))
+  if op != .add { return made }
+  let is_plain = made.within(Bounds.full(a.kind))
+  let both = made.meet(
+    if is_plain then c.learned.narrowed(&c.draft, a.value, b.value) else c.learned.together(&c.draft, a.value, b.value),
+  )
   return if both.is_empty() then made else both
 }
 
