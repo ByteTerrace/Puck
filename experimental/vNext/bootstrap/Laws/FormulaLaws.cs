@@ -577,9 +577,9 @@ public static class FormulaLaws {
 
     /// <summary>Checks one function at <paramref name="args"/>, returning the failure category (preserved during shrinking) and detail, or null.</summary>
     static (string Kind, string Words)? Wrong((string, string)[] constants, Case c, BigInteger[] args) {
-        Compiled made;
+        FrontLaws.Drawn made;
         try {
-            made = FrontLaws.Compile(Source(constants, [c], [args]));
+            made = FrontLaws.Checked(Source(constants, [c], [args]), ranges: true);
         } catch (Exception e) when (!Schedule.Told(e)) {
             return ("threw", $"the compiler threw {e.GetType().Name}: {e.Message}");
         }
@@ -597,20 +597,19 @@ public static class FormulaLaws {
     }
 
     /// <summary>
-    /// Runs the compiled module across native x86-64, constant folding, the <see cref="Lowering.Believed"/> interpreter,
+    /// Runs the compiled module across native x86-64, constant folding, the interpreter with intermediate range claims,
     /// and the post-inlining PIR interpreter to catch speculative arms that violate a <c>Prove</c>.
     /// </summary>
     sealed class Ran : IDisposable {
         readonly Native native;
         readonly Interpreter believed, proved;
 
-        public Ran(Compiled made, int count) {
-            var product = made.Modules["Formulas"];
+        public Ran(FrontLaws.Drawn made, int count) {
             string[] roots = [.. Enumerable.Range(0, count).SelectMany(i => new[] { $"g{i}", $"h{i}" })];
-            var run = Compiler.Inliner.Run(product.Pir!, roots);
+            var run = Compiler.Inliner.Run(made.Pir!, roots);
             native = Native.Load(run, roots);
             proved = new(run, []);
-            believed = new(Lowering.Believed(product.Symbol!).Module, []);
+            believed = new(made.Ranges!, []);
         }
 
         public string? Differs(int i, BigInteger[] args, int lane, BigInteger right, bool folded = true) {
@@ -628,7 +627,11 @@ public static class FormulaLaws {
                 : $"lane {lane} is {right} by the page; the code gives {code}, the interpreter {read}, and {held} for what the processor runs{(folded && lane == 0 ? $", a constant {constant}" : "")}";
         }
 
-        public void Dispose() => native.Dispose();
+        public void Dispose() {
+            native.Dispose();
+            believed.Dispose();
+            proved.Dispose();
+        }
     }
 
     /// <summary>Filters rewrites and shrink candidates by expression shape to retain proof preconditions.</summary>
@@ -755,10 +758,10 @@ public static class FormulaLaws {
                 twins.Add((same, how));
             }
             List<BigInteger[]> folded = [.. cases.Select(c => Turning(rng, c, Some(rng, c)))];
-            Compiled made;
+            FrontLaws.Drawn made;
             while (true) {
                 try {
-                    made = FrontLaws.Compile(Source(constants, cases, folded));
+                    made = FrontLaws.Checked(Source(constants, cases, folded), ranges: true);
                 } catch (Exception e) when (!Schedule.Told(e)) {
                     var bad = Enumerable.Range(0, cases.Count).Select(i => (i, Wrong: Wrong(constants, cases[i], folded[i]))).First(x => x.Wrong is not null);
                     var (c, args, words) = Smallest(constants, cases[bad.i], folded[bad.i], bad.Wrong!.Value);

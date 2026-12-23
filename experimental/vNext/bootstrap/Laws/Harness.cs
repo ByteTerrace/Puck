@@ -7,6 +7,29 @@ namespace Puck.Laws;
 
 public static partial class FrontLaws {
     internal static Compiled Compile(string text) => new Session().Check([new Source("slice.puck", text)]);
+
+    internal sealed record Drawn(IReadOnlyList<Diagnostic> Diagnostics, Pir.Module? Pir = null, Pir.Module? Ranges = null) {
+        public bool Succeeded => Diagnostics.Count == 0;
+    }
+
+    // A generated module stands alone. Never supply a missing function or a message from a second checker.
+    internal static Drawn Checked(string text, bool ranges = false) {
+        var source = new Source("slice.puck", text);
+        var said = new Diagnostics();
+        using var tree = Front.Parse(source, said);
+        if (said.Any) return new(said.All);
+        Pir.Module? Read(bool claims) {
+            var result = Front.Checked(tree, [], said: said, ranges: claims);
+            if (said.Any && !claims) return null;
+            if (result.Why is not null || said.Any) throw new LawFailure($"Puck stopped at {source.Position(tree.At(result.At)).Line}: {result.Why} {result.Stops}\n{string.Join('\n', said.All)}");
+            var pir = Both.Marked(Pir.Parser.Parse(result.Pir), result.Marks);
+            if (!claims) return Lowering.Passed(pir, new Stages());
+            Pir.Verifier.Verify(pir);
+            return pir;
+        }
+        var module = Read(false);
+        return new(said.All, module, ranges && module is not null ? Read(true) : null);
+    }
 }
 
 public static partial class StubLaws {
