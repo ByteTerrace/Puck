@@ -182,7 +182,8 @@ static partial class Both {
             if (why is not null && stopped.Length == 0) rows.Add(new(name, "", Sort.Stopped, why, At((int)where)));
             // A module is whole by its functions, whatever its tests do.
             if (stopped.Length > 0 && stopped.All(s => IsTest(s[0]))) why = null;
-            foreach (var other in tree.Root.Nodes.Where(n => n.Kind != SyntaxKind.Module)) unasked.Add(m.Source!.Slice(other.Span).Split(' ')[0]);
+            // A world and a node have no other checker than the one in Puck.
+            foreach (var other in tree.Root.Nodes.Where(n => n.Kind is not (SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Node))) unasked.Add(m.Source!.Slice(other.Span).Split(' ')[0]);
             var (good, keeps) = (true, false);
             if (tree.Root.All(SyntaxKind.Module).First().Child(SyntaxKind.State) is not null) {
                 // The layout says what the state begins with too.

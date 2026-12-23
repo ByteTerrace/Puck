@@ -14,7 +14,6 @@
 module Peopled
 import Borrows
 import Bounds
-import Bulk
 import Checking
 import Elses
 import Handed
@@ -202,9 +201,9 @@ export positional fn taken(c: &Checking.Checking, type: u32, does: Change) -> Ch
 // ---- Where its parts lie
 
 // What stands behind each other in a population, by the bytes before it, and the bytes from one member to the next.
-struct Parts { rows: u32 = 0 ages: u32 = 0 number: u32 = 0 first: u32 = 0 step: u32 = 0 }
+export struct Parts { rows: u32 = 0 ages: u32 = 0 number: u32 = 0 first: u32 = 0 step: u32 = 0 }
 
-positional fn parts_of(c: &Checking.Checking, type: u32) -> Parts {
+export positional fn parts_of(c: &Checking.Checking, type: u32) -> Parts {
   let is = c.row(type).is
   let of = c.row(is.of)
   let count: u32 in 0..=Measures.most_slots = clamp(is.count, 0, Measures.most_slots)
@@ -290,7 +289,8 @@ export positional fn clear(c: &Checking.Checking, at: Checking.Found, node: u32)
   end(&c, at.type)
 }
 
-positional fn empty(c: &Checking.Checking, at: Checking.Found, node: u32) {
+/// The same without a word to who reads the place again.
+export positional fn empty(c: &Checking.Checking, at: Checking.Found, node: u32) {
   let own = parts_of(&c, at.type)
   let from = c.args.count
   show(&c, past(&c, at, 0), own.rows, .u64, true)
@@ -298,67 +298,6 @@ positional fn empty(c: &Checking.Checking, at: Checking.Found, node: u32) {
   c.kept.push(&c.args, c.draft.constant(.u64, own.step, c.labels.c))
   let _ = call(&c, "clear", from, node)
   c.kept.push(&c.stirs, Checking.Stir(type = at.type))
-}
-
-/// Clears what lies at the address [at], a value of [type]. A population in it loses its members, and keeps its number
-/// and the generations, so that a name from before leads to nobody.
-export positional fn blank(c: &Checking.Checking, at: Checking.Found, type: u32, node: u32) {
-  nested_blank(&c, at, type, node) else { c.stop(.deep_types, node) }
-}
-
-positional fn nested_blank(
-  c: &Checking.Checking,
-  at: Checking.Found,
-  type: u32,
-  node: u32,
-) depth Checking.most_nested bound Views.most {
-  let row = c.row(type)
-  if not c.goes_on() { return }
-  if row.traits & .peopled == .none {
-    Bulk.clear(&c, at.value, 0, row.bytes)
-    return
-  }
-  if row.is.form == .population {
-    var there = Places.past(&c, at, 0, type)
-    there.writes = true
-    empty(&c, there, node)
-    if not c.goes_on() { return }
-    c.kept.push(&c.stirs, Checking.Stir(type = type, adds = true))
-    end(&c, type)
-    return
-  }
-  if row.is.form == .array {
-    let cells = Records.cells(&c, type)
-    let turns = Bounds.between(0, i256(cells.count) - 1)
-    let outer = c.draft.open()
-    let mark = c.learned.mark()
-    let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
-    let step = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
-    let nth = c.value(step, c.plain(.u64), c.draft.code.maker(step))
-    let there = Places.address(&c, Places.step(&c, at, nth, cells.of, 0, none))
-    nested_blank(&c, there, cells.of, node) else { c.stop(.deep_types, node) }
-    c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
-    let turn = c.draft.shut(outer)
-    let _ = c.learned.leave(&c.draft, mark)
-    if not c.goes_on() { return }
-    let loop = Pir.Step(op = .loop, traits = .indexed, number = cells.count)
-    let _ = c.draft.loop(loop, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
-    return
-  }
-  var from: u32 = 0
-  var next: u32 = 0
-  for one in c.members(type) {
-    next = Places.aligned(&c, next, one.type)
-    let bytes = c.row(one.type).bytes
-    if c.row(one.type).traits & .peopled != .none {
-      if next > from { Bulk.clear(&c, at.value, from, sat(next - from)) }
-      let there = if next == 0 then at else Places.address(&c, Places.past(&c, at, next, c.plain(.u8)))
-      nested_blank(&c, there, one.type, node) else { c.stop(.deep_types, node) }
-      from = sat(next + bytes)
-    }
-    next = sat(next + bytes)
-  }
-  if row.bytes > from { Bulk.clear(&c, at.value, from, sat(row.bytes - from)) }
 }
 
 // Whether the member lives that [name] names, a value that stands for itself.
@@ -496,88 +435,6 @@ export positional fn replaced(c: &Checking.Checking, type: u32) {
   c.kept.push(&c.stirs, Checking.Stir(type = type, adds = true))
   c.kept.push(&c.stirs, Checking.Stir(type = type))
   end(&c, 0)
-}
-
-// The number of the first population in a place: [past] behind the number [base] of the code, if there is that.
-struct Number { base: u32 = nowhere past: u32 = 0 }
-
-/// Gives the populations in the state of a test, which begins at the address [at], their numbers in the order in which
-/// they lie in a value of [type], from 0 on. In a world its instances have them, in the upper half of 64 bits too.
-export positional fn count_all(c: &Checking.Checking, at: Checking.Found, type: u32) {
-  let first = Number()
-  count_from(&c, at, type, first) else { c.stop(.deep_types, 0) }
-}
-
-positional fn count_from(
-  c: &Checking.Checking,
-  at: Checking.Found,
-  type: u32,
-  first: Number,
-) depth Checking.most_nested bound Views.most {
-  let row = c.row(type)
-  if row.traits & .peopled == .none or not c.goes_on() { return }
-  if row.is.form == .population {
-    stored(&c, upper(&c, first), at, parts_of(&c, type).number)
-    return
-  }
-  if row.is.form == .array {
-    let of = row.is.of
-    let count = row.is.count
-    let each = pools(&c, of) else 0
-    let turns = Bounds.between(0, i256(count) - 1)
-    let outer = c.draft.open()
-    let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
-    let nth = c.value(counter, c.plain(.u32), c.draft.here())
-    let there = index(&c, at, nth, Records.stride(&c, of))
-    let times = Pir.Step(op = .multiply, mode = .wrap)
-    let many = c.draft.constant(.u32, each, c.labels.c)
-    let base = c.draft.put(times, [counter, many], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t)
-    count_from(&c, there, of, Number(base = summed(&c, first, base)))
-    c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
-    let turn = c.draft.shut(outer)
-    if not c.goes_on() { return }
-    let loop = Pir.Step(op = .loop, traits = .indexed, number = count)
-    let _ = c.draft.loop(loop, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
-    return
-  }
-  var next: u32 = 0
-  var own = first
-  for one in c.members(type) {
-    next = Places.aligned(&c, next, one.type)
-    let many = pools(&c, one.type) else 0
-    if many != 0 {
-      let there = if next == 0 then at else Places.address(&c, Places.past(&c, at, next, c.plain(.u8)))
-      count_from(&c, there, one.type, own)
-      own.past = sat(own.past + many)
-    }
-    next = sat(next + c.row(one.type).bytes)
-  }
-}
-
-// The sum of [first] and the number [more] of the code.
-positional fn summed(c: &Checking.Checking, first: Number, more: u32) -> u32 {
-  let row = Pir.Step(op = .add, mode = .wrap)
-  let past = c.draft.constant(.u32, first.past, c.labels.c)
-  if first.base == nowhere {
-    return c.draft.put(row, [past, more], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t)
-  }
-  let base = c.draft.put(row, [first.base, past], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t)
-  return c.draft.put(row, [base, more], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t)
-}
-
-// The number [first] in the upper half of 64 bits.
-positional fn upper(c: &Checking.Checking, first: Number) -> u32 {
-  if first.base == nowhere { return c.draft.constant(.u64, i256(first.past) << 32, c.labels.c) }
-  var own = first.base
-  if first.past != 0 {
-    let past = c.draft.constant(.u32, first.past, c.labels.c)
-    let row = Pir.Step(op = .add, mode = .wrap)
-    own = c.draft.put(row, [own, past], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t)
-  }
-  let wide = c.draft.put(Pir.Step(op = .convert), [own], Pir.single(kind = .u64), Bounds.full(.u32), c.labels.t)
-  let by = c.draft.constant(.u64, 32, c.labels.c)
-  let row = Pir.Step(op = .shift_left, mode = .wrap)
-  return c.draft.put(row, [wide, by], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
 }
 
 // How many populations lie in a value of [type].

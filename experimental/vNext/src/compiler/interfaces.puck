@@ -128,9 +128,7 @@ export struct Type {
   of: u32              /// the type of its elements, of what it shows, of what a function gives, or that was open
   home: [u8]           /// the module that declares it: none for this one
   name: [u8]           /// its name, or the field that a population is. Of a constant this is what it is divided by.
-  /// The ends of a range, or how a constant is written and how it is written better. Of a population that its own
-  /// module lays out, [low] is the bytes that a member begins with, which no interface has.
-  low: [u8]
+  low: [u8]            /// the ends of a range, or how a constant is written and how it is written better
   high: [u8]
   members: [Member]
   gone: [[u8]]         /// the names of members that were there earlier

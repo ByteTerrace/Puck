@@ -1,0 +1,8 @@
+module OwnBits
+// The module has a `bits` of its own, which hides the one of the language, also where that alone could be meant.
+// says T033 fix, N001 placeholder
+const width: u64 = bits(u64)
+
+fn bits(a: u64) -> u64 { return a / 2 }
+
+export fn half() -> u64 { return bits(a = width) }

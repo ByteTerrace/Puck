@@ -6,6 +6,7 @@ import Begins
 import Bounds
 import Bulk
 import Checking
+import Crowds
 import Expressions
 import Leads
 import Operators
@@ -26,11 +27,13 @@ export positional fn takes(c: &Checking.Checking, to: Checking.Found) -> bool {
 export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Checking.Found, node: u32) {
   let row = c.row(to.type)
   let is_array = row.is.form == .array
-  let held = c.row(if is_array then row.is.of else to.type)
+  let held = c.row(if is_array then Records.cells(&c, to.type).of else to.type)
   // An address may go nowhere without that somebody follows it.
+  // An array of rows is contiguous too. The element type and outer length must both agree in [array].
   let is_followed = held.is.form == .plain
       or held.is.form == .choice
       or held.is.form == .record
+      or held.is.form == .array
       or held.is.form == .population
   if not is_followed or held.traits & (.holds_view | .holds_address | .open) != .none {
     c.stop(.values_in_memory, node)
@@ -121,7 +124,7 @@ export positional fn anew(c: &Checking.Checking, to: Checking.Found, node: u32) 
   // What the line gives may have removed the member that this is.
   if Peopled.is_past(&c, to) { c.stop(.member_that_is_still_there, node) }
   if not c.goes_on() { return }
-  Peopled.blank(&c, into, to.type, node)
+  Crowds.blank(&c, into, to.type, node)
   Begins.with_members(&c, into, type, if is_array then row.is.count else 1, values)
   Places.wrote(&c, to)
   let _ = c.draft.constant(.u32, 0, c.labels.c)

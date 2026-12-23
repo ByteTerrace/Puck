@@ -2,7 +2,7 @@
 /// makes must leave the same rows as the loops that begin at the end, which it leaves as they are.
 raw module SignedRows
 
-const most: u32 = 72
+const most: u32 = 108
 
 // What a row is made of: the ends of each type, and what lies beside zero.
 const edges: [i64; 16] = [
@@ -120,19 +120,19 @@ fn agree(
   other: [i64],
   plain: bool,
   at: u32 in 0..=7,
-  count: u32 in 0..=64,
+  count: u32 in 0..=100,
   n: T,
 ) -> bool where T in i8, i16, i32, i64 {
-  let a = stack([T; 72])
-  let b = stack([T; 72])
+  let a = stack([T; 108])
+  let b = stack([T; 108])
   for i in 0..most {
     let own: T = wrap(number(drawn = drawn, i = i, plain = plain))
     let there: T = wrap(number(drawn = other, i = i, plain = plain))
     a[i] = own
     b[i] = if i % 3 == 0 then own else there
   }
-  let one = stack([T; 72])
-  let two = stack([T; 72])
+  let one = stack([T; 108])
+  let two = stack([T; 108])
   sums(to = one[at..at + count], a = a[at..at + count], b = b[at..at + count])
   sums_back(to = two[at..at + count], a = a[at..at + count], b = b[at..at + count])
   if one != two { return false }
@@ -146,7 +146,7 @@ fn agree(
   return first == mark_back(row = two[at..at + count], n = two[at + count / 2], by = n) and one == two
 }
 
-property(drawn: [i64], other: [i64], plain: bool, at: u32 in 0..=7, count: u32 in 0..=64, n: i64) {
+property(drawn: [i64], other: [i64], plain: bool, at: u32 in 0..=7, count: u32 in 0..=100, n: i64) {
   let low: i8 = wrap(n)
   let short: i16 = wrap(n)
   let half: i32 = wrap(n)
@@ -176,15 +176,15 @@ fn settle_back(p: &[T], v: &[T], n: T, by: T) where T in any {
   }
 }
 
-property(drawn: [i64], plain: bool, at: u32 in 0..=7, count: u32 in 0..=64) {
-  let p = stack([fixed64; 72])
-  let v = stack([fixed64; 72])
-  let q = stack([fixed64; 72])
-  let w = stack([fixed64; 72])
-  let p_short = stack([fixed32; 72])
-  let v_short = stack([fixed32; 72])
-  let q_short = stack([fixed32; 72])
-  let w_short = stack([fixed32; 72])
+property(drawn: [i64], plain: bool, at: u32 in 0..=7, count: u32 in 0..=100) {
+  let p = stack([fixed64; 108])
+  let v = stack([fixed64; 108])
+  let q = stack([fixed64; 108])
+  let w = stack([fixed64; 108])
+  let p_short = stack([fixed32; 108])
+  let v_short = stack([fixed32; 108])
+  let q_short = stack([fixed32; 108])
+  let w_short = stack([fixed32; 108])
   for i in 0..most {
     p[i] = from_raw(number(drawn = drawn, i = i, plain = plain))
     v[i] = from_raw(number(drawn = drawn, i = i + 1, plain = plain))
@@ -224,4 +224,50 @@ property(p: [fixed64 in -1000..=1000], v: [fixed64 in -9..=9]) {
   go(to = one, p = from, v = by)
   go_back(to = two, p = from, v = by)
   one == two
+}
+
+// Exhaustively checks total, sums, and mark across every length 0..=100 and every match position with boundary sentinels.
+fn check_every_len(hit: T, by: T, sentinel: T) -> bool where T in i8, i16, i32, i64 {
+  let a = stack([T; 102])
+  let b = stack([T; 102])
+  let one = stack([T; 102])
+  let two = stack([T; 102])
+  for i in 0..102 {
+    a[i] = sentinel
+    b[i] = wrap(i - 50)
+    one[i] = sentinel
+    two[i] = sentinel
+  }
+  for count: u32 in 0..=100 {
+    for i in 0..count { a[1 + i] = wrap(i + 1) }
+    a[0] = sentinel
+    a[1 + count] = sentinel
+    if total(row = a[1..1 + count]) != total_back(row = a[1..1 + count]) { return false }
+    sums(to = one[1..1 + count], a = a[1..1 + count], b = b[1..1 + count])
+    sums_back(to = two[1..1 + count], a = a[1..1 + count], b = b[1..1 + count])
+    if one != two { return false }
+    for pos: u32 in 0..count {
+      for i in 0..count {
+        one[1 + i] = 0
+        two[1 + i] = 0
+      }
+      one[0] = hit
+      one[1 + count] = hit
+      two[0] = hit
+      two[1 + count] = hit
+      one[1 + pos] = hit
+      two[1 + pos] = hit
+      let c1 = mark(row = one[1..1 + count], n = hit, by = by)
+      let c2 = mark_back(row = two[1..1 + count], n = hit, by = by)
+      if c1 != c2 or c1 != 1 or one != two { return false }
+    }
+  }
+  return true
+}
+
+example {
+  check_every_len(hit = 7i8, by = -5i8, sentinel = -99i8)
+      and check_every_len(hit = 7i16, by = -5i16, sentinel = -99i16)
+      and check_every_len(hit = 7i32, by = -5i32, sentinel = -99i32)
+      and check_every_len(hit = 7i64, by = -5i64, sentinel = -99i64)
 }

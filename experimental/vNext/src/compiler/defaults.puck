@@ -141,8 +141,8 @@ export positional fn image(c: &Checking.Checking) -> [u8] {
   return bytes
 }
 
-/// The bytes that a value of [type] begins as, of which nobody says more.
-export positional fn member(c: &Checking.Checking, type: u32) -> [u8] {
+/// The bytes that a place of [type] begins as where nothing says more than its type.
+export positional fn begun(c: &Checking.Checking, type: u32) -> [u8] {
   let bytes: &[u8] = c.kept.zeros(c.row(type).bytes)
   lay(&c, bytes, 0, type, 0) else { c.stop(.deep_types, 0) }
   return bytes

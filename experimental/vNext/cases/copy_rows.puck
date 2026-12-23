@@ -1,0 +1,12 @@
+module Rows
+state { cells: [[u8; 3]; 2] }
+fn copy(own: &State) {
+  let next = stack([[u8; 3]; 2])
+  next[1][2] = 37
+  own.cells = next
+}
+example {
+  let own = stack(State)
+  copy(own = &own)
+  own.cells[1][2] == 37
+}

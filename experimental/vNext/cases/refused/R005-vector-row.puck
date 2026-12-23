@@ -1,0 +1,4 @@
+module Walk
+const turns: [i32x2] = [(1, -2), (-3, 4)]
+// says R005 placeholder
+fn horizontal(i: u32 in 0..=2) -> i32 { return turns[i].x }

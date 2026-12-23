@@ -1,0 +1,39 @@
+// What room a difference leaves is known only of the two numbers that it is made of, and through a name.
+module Unnamed
+fn filled(has: u8 in 0..=2, more: u8 in 0..=4) -> u8 in 0..=2 {
+  // says R015 placeholder
+  return has + min(2 - has, more)
+}
+
+module Over
+fn filled(has: u8 in 0..=2, more: u8 in 0..=4) -> u8 in 0..=2 {
+  let left = 3 - has
+  let taken = min(left, more)
+  // says R015 placeholder
+  return has + taken
+}
+
+module Greater
+fn filled(has: u8 in 0..=2, more: u8 in 0..=4) -> u8 in 0..=2 {
+  let taken = max(2 - has, more)
+  // says R015 placeholder
+  return has + taken
+}
+
+module Assigned
+fn filled(has: u8 in 0..=2, more: u8 in 0..=4) -> u8 in 0..=2 {
+  var full = has
+  let taken = min(2 - full, more)
+  full = 2
+  // says R015 placeholder
+  return full + taken
+}
+
+module Elsewhere
+struct State { cells: [u8 in 0..=2; 6] }
+fn feed(own: &State, i: u32 in 0..6, k: u32 in 0..6, more: u8 in 0..=4) {
+  if own.cells[i] == 2 { return }
+  let taken = min(2 - own.cells[i], more)
+  // says R015 placeholder
+  own.cells[k] += taken
+}
