@@ -149,7 +149,6 @@ export enum Reason: u16 {
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
   result = 145
-  root_of_a_number_below_zero = 333
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
   screen_options = 361
@@ -378,7 +377,6 @@ const rows: [Row] = [
   (.raw_modules, "raw modules", false),
   (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
   (.result, "not proved: a result", true),
-  (.root_of_a_number_below_zero, "not proved: a number with a root", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),

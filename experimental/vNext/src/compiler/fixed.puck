@@ -824,7 +824,7 @@ export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -
   let x = plan_of(&c, a, node)
   if not c.goes_on() { return a }
   let f = c.plans.node(x)
-  if f.low < 0 { return c.unproved(.root_of_a_number_below_zero, a, node) }
+  if f.low < 0 { return TellMath.root(&c, node, a, f.high < 0, f.lanes > 1) }
   let own: i256 in 1..=1 << 62 = Planning.scale(a.kind)
   if a.is_formula and not fits(&c, x, own * own, node) { return a }
   let range = c.plans.rounded(f, own, .root).saturate(Bounds.full(a.kind))

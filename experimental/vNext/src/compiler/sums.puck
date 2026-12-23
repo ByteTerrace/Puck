@@ -22,6 +22,9 @@ const patience: u32 = 60
 // The most facts that are taken away one after the other.
 const most_steps: u32 = 4
 
+// The same for a first look, which finds a short proof before the ways around it take all the patience.
+const first_steps: u32 = 2
+
 // How deep the sums within a sum are looked at.
 const most_nested: u32 = 8
 
@@ -175,6 +178,14 @@ positional fn is_low(
   return false
 }
 
+// The same, asked for a short proof first.
+positional fn is_shown(l: &Learned.Learned, d: &Draft.Draft, sum: &Sum) -> bool {
+  let quest = stack(Quest(left = patience))
+  if is_low(&l, &d, &sum, &quest, first_steps) { return true }
+  quest.left = patience
+  return is_low(&l, &d, &sum, &quest, most_steps)
+}
+
 // Puts into [known] what the fact at [nth] says to be at most 0, unless that has nothing to do with [sum].
 positional fn fact(l: &Learned.Learned, d: &Draft.Draft, nth: u32, sum: &Sum, known: &Sum) -> bool {
   let fact = l.facts.get(nth) else { return false }
@@ -243,8 +254,7 @@ export positional fn is_at_most(l: &Learned.Learned, d: &Draft.Draft, a: u32, mo
   let sum = stack(Sum)
   gather(&d, &sum, a, 1)
   add_number(&sum, sat(0 - most))
-  let quest = stack(Quest(left = patience))
-  return is_low(&l, &d, &sum, &quest, most_steps)
+  return is_shown(&l, &d, &sum)
 }
 
 /// Whether [b] is at least [least].
@@ -252,8 +262,7 @@ export positional fn is_reached(l: &Learned.Learned, d: &Draft.Draft, least: i25
   let sum = stack(Sum)
   add_number(&sum, least)
   gather(&d, &sum, b, -1)
-  let quest = stack(Quest(left = patience))
-  return is_low(&l, &d, &sum, &quest, most_steps)
+  return is_shown(&l, &d, &sum)
 }
 
 positional fn proves(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
@@ -261,7 +270,5 @@ positional fn proves(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b
   gather(&d, &sum, a, 1)
   gather(&d, &sum, b, -1)
   add_number(&sum, more)
-  // Of two values that stand alone all is said by now.
-  let quest = stack(Quest(left = patience))
-  return is_low(&l, &d, &sum, &quest, most_steps)
+  return is_shown(&l, &d, &sum)
 }

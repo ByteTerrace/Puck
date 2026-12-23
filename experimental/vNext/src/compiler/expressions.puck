@@ -784,6 +784,15 @@ export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
   return if c.goes_on() then Checking.Said(type = Optionals.type_of(&c, of.type)) else of
 }
 
+// The number that [end] says as an end of a type of [kind]. What a table holds is known as in a constant.
+positional fn end_at(c: &Checking.Checking, end: u32, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  let function = c.function
+  if c.kind(ungrouped(&c, end)) == .Element { c.function = nowhere }
+  let found = expression(&c, end, Checking.Want())
+  c.function = function
+  return Numbers.settled(&c, found, kind, node)
+}
+
 // The limits that a type of [kind] says at [node].
 positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds.Range {
   let one = c.part(node, 1)
@@ -793,10 +802,9 @@ positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds
   let is_open = c.count(node) == 2 and (sign == ".." or sign == "..=")
   let is_from = c.count(node) == 2 and not is_open and (before == ".." or before == "..=")
   let full = Bounds.full(kind)
-  let low = if is_from then c.number(kind, full.low, 0)
-      else Numbers.settled(&c, expression(&c, one, Checking.Want()), kind, node)
+  let low = if is_from then c.number(kind, full.low, 0) else end_at(&c, one, kind, node)
   let last = if is_from then one else c.part(node, 2)
-  let high = if is_open then low else Numbers.settled(&c, expression(&c, last, Checking.Want()), kind, node)
+  let high = if is_open then low else end_at(&c, last, kind, node)
   if (c.count(node) != 3 and not is_open and not is_from) or not low.range.is_one() or not high.range.is_one() {
     c.stop(.limits_without_numbers, node)
     return Bounds.any
@@ -2355,7 +2363,7 @@ positional fn native(
       return Shading.math(&c, of.op, args[0..count], want, node)
     }
     square {
-      let a = expression(&c, first, want)
+      let a = laned(&c, first, want)
       return Lanes.closed(&c, Natives.rooted(&c, Lanes.opened(&c, a), want, node))
     }
     direction { return Lanewise.direction(&c, laned(&c, first, Checking.Want()), node) }
@@ -2406,7 +2414,7 @@ positional fn native(
     hash {
       if c.count(c.part(node, 1)) > 2 { return never(&c, .as_many_values_as_it_takes, node) }
       var a = valued(&c, first, strict(&c, first, Checking.Want(several = true)))
-      if Numbers.is_bare(a) { a = Numbers.settled(&c, a, .i32, node) }
+      if Numbers.is_bare(a) { a = Numbers.settled(&c, a, kind_in(&c, first), node) }
       let has_seed = c.count(c.part(node, 1)) == 2
       let word = Records.said(&c, c.plain(.u64))
       let seed = if has_seed then strict_fitted(&c, argument(&c, node, 1), word) else Checking.Found()
@@ -3269,7 +3277,7 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   c.keeps = outer
   // A sum that may leave the type of its operands says none: the place that takes it has to, as it does for `clamp(x)`.
   let is_asking = c.why == .fault and c.told.needs != .neither
-  let is_open = is_asking and is_made_of(&c, node, c.where)
+  let is_open = (is_asking and is_made_of(&c, node, c.where)) or (c.chooses and c.why == .operands_of_one_type)
   if is_open { c.retry() }
   if not c.goes_on() { return 0 }
   let _ = c.learned.leave(&c.draft, mark)
@@ -3628,7 +3636,10 @@ positional fn chosen(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want
       if not is_so or is_untyped(&c, value) or not Versions.tells(&c, of, nth) { continue }
       let inner = ungrouped(&c, value)
       let is_shown = c.kind(inner) == .Unary and c.word(inner, 0) == "&"
+      let outer = c.chooses
+      c.chooses = true
       let type = probed(&c, if is_shown then c.part(inner, 0) else value)
+      c.chooses = outer
       if not c.goes_on() { return nowhere }
       if type != 0 { Versions.hear(&c, &by, nth, type) } else { is_unsaid = true }
     }
@@ -6358,7 +6369,7 @@ export positional fn is_sum(c: &Checking.Checking, node: u32) -> bool {
 
 /// The type of all variables that [node] reads, or .none if they have several. A number of a smaller type than another
 /// is made one of that type first, and the sums before that have to fit. What is known here says no type if anything
-/// else does: without that the sum is of the type [none_there].
+/// else does: without that the sum is of the type [none_there]. Of `u64(x)` the type is said there.
 export positional fn kind_of_all(c: &Checking.Checking, node: u32, none_there: Kinds.Kind) -> Kinds.Kind {
   var kind: Kinds.Kind = .none
   let sums = is_sum(&c, node)
@@ -6366,7 +6377,7 @@ export positional fn kind_of_all(c: &Checking.Checking, node: u32, none_there: K
   var at = node
   while at < end bound nowhere {
     let one = at
-    let is_one = is_part(c.kind(at))
+    let is_one = is_part(c.kind(at)) or (c.kind(at) == .Invoke and c.kind_named(c.part(at, 0)) != .none)
     at = if is_one then c.tree.node(at).next else wrap(at + 1)
     if not is_one and c.kind(one) != .Name { continue }
     let means = c.meant(one).means
