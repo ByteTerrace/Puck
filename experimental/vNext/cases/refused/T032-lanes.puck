@@ -1,0 +1,15 @@
+// Lanes are compared one by one, and `none` has no lanes.
+module Equal
+fn positive(v: i64x3) -> i64x3? { if v.x < 0 { return none } return v }
+// says T032 placeholder
+fn is_same(v: i64x3, w: i64x3) -> bool { return positive(v = v) == w }
+
+module Unequal
+fn positive(v: i64x3) -> i64x3? { if v.x < 0 { return none } return v }
+// says T032 placeholder
+fn is_other(v: i64x3) -> bool { return positive(v = v) != (1, 2, 3) }
+
+module Behind
+fn positive(v: i64x3) -> i64x3? { if v.x < 0 { return none } return v }
+// says T032 placeholder
+fn is_same(v: i64x3, w: i64x3) -> bool { return w == positive(v = v) }

@@ -1,0 +1,32 @@
+// A `where` lists each type once, by itself or as one group, and at most one type and one number of lanes.
+module Twice
+// says T040 placeholder
+fn f(a: T) -> T where T in u8, u8 { return a }
+
+module Other
+// says T040 placeholder
+fn f(a: T) -> T where T in bool { return a }
+
+module TwoTypes
+// says T040 placeholder
+fn f(a: T, b: U) -> u32 where T in signed, U in integer { return 1 }
+
+module TwoLanes
+// says T040 placeholder
+fn f(b: u32xN, c: u32xM) -> u32 where M in 2..=3, N in 2..=3 { return 1 }
+
+module BesideAny
+// says T040 placeholder
+fn f(a: T, b: u32xN) -> u32 where T in any, N in 2..=3 { return 1 }
+
+module Wide
+// says T040 placeholder
+fn f(b: u32xN) -> u32xN where N in 2..=5 { return b }
+
+module Backwards
+// says T040 placeholder
+fn f(b: u32xN) -> u32xN where N in 3..=2 { return b }
+
+module OfNone
+// says T040 placeholder
+fn f(b: u32xN) -> u32xN where N in 0..3 { return b }
