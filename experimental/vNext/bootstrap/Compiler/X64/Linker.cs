@@ -274,7 +274,7 @@ public static class Linker {
                 bool Same(FunctionCode a, FunctionCode b) => a.Code.AsSpan().SequenceEqual(b.Code) && a.Line == b.Line && a.FrameBytes == b.FrameBytes
                     && a.Loops.SequenceEqual(b.Loops) && a.Lines.SequenceEqual(b.Lines) && Alike(a.Hints, b.Hints) && Targets(a).SequenceEqual(Targets(b));
                 var versions = order.Where(n => functions.ContainsKey(n) && recursion.Cycle(n) == 0)
-                    .GroupBy(n => n.Split(FunctionSymbol.Made)[0], StringComparer.Ordinal).Select(g => g.ToList()).Where(g => g.Count > 1).ToList();
+                    .GroupBy(n => n.Split(Function.Made)[0], StringComparer.Ordinal).Select(g => g.ToList()).Where(g => g.Count > 1).ToList();
                 for (var found = true; found;) {
                     found = false;
                     foreach (var all in versions) {

@@ -378,7 +378,7 @@ public sealed class Trials {
         foreach (var (l, r) in linked.SelectMany(l => l.Roots.Select(r => (l, r))).DistinctBy(x => x.r.Key).IntersectBy(found.Select(f => f.Key), x => x.r.Key)) {
             if (r.Function.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) && known[r.Key] is { Wrong: null } tested) {
                 var (function, number) = r.Function.Test!.Value;
-                var parts = function.Split(FunctionSymbol.Made, 2);
+                var parts = function.Split(Function.Made, 2);
                 held.Add(($"{l.Module.Name}.{parts[0]}", number, parts.Length == 2 ? parts[1] : "", tested.Inputs, tested.Of));
             }
         }

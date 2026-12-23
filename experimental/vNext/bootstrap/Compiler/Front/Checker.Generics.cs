@@ -43,7 +43,7 @@ public sealed class GenericSymbol(string name, Syntax syntax) {
     internal bool Judged { get; set; }
     /// <summary>One of its versions as it was checked, which is looked at for all if nothing calls it (<see cref="Escapes"/>).</summary>
     internal FunctionSymbol? Sample { get; set; }
-    public string NameOf(Choice k) => $"{Name}{FunctionSymbol.Made}{k.Name}";
+    public string NameOf(Choice k) => $"{Name}{Pir.Function.Made}{k.Name}";
 }
 
 // Generic functions are checked once per type in their `where` group using isolated checkers,

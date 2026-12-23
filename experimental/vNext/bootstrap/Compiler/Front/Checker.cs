@@ -1954,14 +1954,14 @@ public sealed partial class Checker {
         Table? texts = null;
         if (element.HoldsView) {
             pool ??= Pooled(element, values);
-            texts = new Table($"{name}{FunctionSymbol.Made}text", PType.Of(Kind.U8), pool.Select(b => (UInt128)b).ToArray());
+            texts = new Table($"{name}{Pir.Function.Made}text", PType.Of(Kind.U8), pool.Select(b => (UInt128)b).ToArray());
             module.Tables.Add(texts);
             // A start and a length take the smallest type that holds those of all rows.
             foreach (var (begins, i) in element.TextLanes.Select((t, i) => (t, i)).Where(x => x.t)) {
                 foreach (var k in new[] { i, i + 1 }) kinds[k] = PType.Of(values.Max(v => v[k]) is var most && most <= byte.MaxValue ? Kind.U8 : most <= ushort.MaxValue ? Kind.U16 : Kind.U32);
             }
         }
-        wide.Add(name, new Wide(element, kinds.Select((k, i) => new Table($"{name}{FunctionSymbol.Made}{i}", k, values.Select(v => v[i]).ToArray())).ToArray(), texts));
+        wide.Add(name, new Wide(element, kinds.Select((k, i) => new Table($"{name}{Pir.Function.Made}{i}", k, values.Select(v => v[i]).ToArray())).ToArray(), texts));
         foreach (var c in wide[name].Columns) {
             module.Tables.Add(c);
         }
@@ -1979,7 +1979,7 @@ public sealed partial class Checker {
     // ---- texts in constants
 
     /// <summary>How the name of a text's table begins; the digest of its bytes follows.</summary>
-    const string TextName = $"{FunctionSymbol.Made}text";
+    const string TextName = $"{Pir.Function.Made}text";
 
     /// <summary>What stands for a text among the numbers of a constant until its table is laid: the digest in the name of its bytes.</summary>
     static UInt128 TextOf(string symbol) => UInt128.Parse(symbol.AsSpan(symbol.Length - 16), NumberStyles.HexNumber, CultureInfo.InvariantCulture);

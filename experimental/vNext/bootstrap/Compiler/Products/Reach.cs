@@ -13,7 +13,7 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
     const int Named = 6;
 
     /// <summary>The name a function was written with, without what the compiler added for a version or an entry.</summary>
-    internal static string Written(string name) => name.Split(FunctionSymbol.Made)[0];
+    internal static string Written(string name) => name.Split(Pir.Function.Made)[0];
 
     /// <summary>Whether only shaders call the function: the overload that takes `float32`.</summary>
     internal static bool Shades(Syntax f) => f.Child(SyntaxKind.Parameters) is { } takes && Within(takes).Any(t => t.Kind == SyntaxKind.NamedType && t.Text.StartsWith("float32", StringComparison.Ordinal));

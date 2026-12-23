@@ -122,7 +122,7 @@ public sealed partial class Checker {
     /// The name of a variable that <paramref name="s"/> needs and no program writes. It counts the place from where the function begins: a line
     /// above the function would else rename the variable, and the body would no longer be the one that is kept.
     /// </summary>
-    string Unwritten(string what, Syntax s) => $"{what}{FunctionSymbol.Made}{s.Span.Start - current.Syntax.Span.Start}";
+    string Unwritten(string what, Syntax s) => $"{what}{Pir.Function.Made}{s.Span.Start - current.Syntax.Span.Start}";
 
     /// <summary>Whether the last recorded check found nothing to say.</summary>
     bool clean;
@@ -271,7 +271,7 @@ public sealed partial class Checker {
             }
         }
         // A version of a generic function can call another one before all are judged: then the text of each form stands for its name.
-        var itself = kind is "function" or "generic" && generics.TryGetValue(name.Split(FunctionSymbol.Made)[0], out var several) ? several.Name : null;
+        var itself = kind is "function" or "generic" && generics.TryGetValue(name.Split(Pir.Function.Made)[0], out var several) ? several.Name : null;
         foreach (var s in itself is null ? text : generics[itself].Forms.Select(f => f.Syntax)) {
             Read(s);
         }

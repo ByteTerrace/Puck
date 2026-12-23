@@ -582,7 +582,7 @@ public sealed partial class Checker {
     FunctionSymbol Sentences(Syntax s, string name, bool every, int number, Syntax block, Chosen? type = null) {
         var saved = chosen;
         chosen = type;
-        var suffix = (number == 1 ? "" : FunctionSymbol.Made + number) + (every ? FunctionSymbol.Every : FunctionSymbol.Example);
+        var suffix = (number == 1 ? "" : Pir.Function.Made + number) + (every ? FunctionSymbol.Every : FunctionSymbol.Example);
         var f = new FunctionSymbol(name + suffix, s) { Node = "it writes an example report", Chosen = type, Test = (name, number) };
         if (every) {
             Header(f);
@@ -2332,7 +2332,7 @@ public sealed partial class Checker {
             return;
         }
         where = Where.Shader;
-        var f = pass.Kernel = new FunctionSymbol($"{pass.Name}{FunctionSymbol.Made}kernel", k) { Effect = Effect.Gpu, Result = type };
+        var f = pass.Kernel = new FunctionSymbol($"{pass.Name}{Pir.Function.Made}kernel", k) { Effect = Effect.Gpu, Result = type };
         f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, 0));
         var saved = flow;
         StageCode(f, body, pass);
@@ -2407,7 +2407,7 @@ public sealed partial class Checker {
                 }, Stand(place.Span, "position"));
             }
         }
-        var f = new FunctionSymbol($"{symbol.Name}{FunctionSymbol.Made}{word}", s) {
+        var f = new FunctionSymbol($"{symbol.Name}{Pir.Function.Made}{word}", s) {
             Effect = Effect.Gpu, Result = kind == SyntaxKind.Fragment ? symbol.Placed ? new Ty.Record(Given, [("color0", Position), ("position", Position)]) : Position : symbol.Between.Count == 0 ? Position : new Ty.Record(Given, [("position", Position), .. symbol.Between.Select(v => (v.Name, v.Type))]),
         };
         set(f);

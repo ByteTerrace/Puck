@@ -15,9 +15,9 @@ namespace Puck.Compiler;
 /// </remarks>
 public sealed class Split {
     /// <summary>Stands between the name of a function and the number of its loop in the name of the function of that loop's steps.</summary>
-    public const string Suffix = FunctionSymbol.Made + "steps";
+    public const string Suffix = Function.Made + "steps";
     /// <summary>Stands after the name of the function of a loop's steps in that of a function that runs the loop as written.</summary>
-    public const string Written = FunctionSymbol.Made + "written";
+    public const string Written = Function.Made + "written";
     /// <summary>The bytes that one core writes at a time without taking them from another.</summary>
     const int Line = 64;
 

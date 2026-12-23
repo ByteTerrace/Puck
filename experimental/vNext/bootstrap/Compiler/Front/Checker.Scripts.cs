@@ -213,7 +213,7 @@ public sealed partial class Checker {
             }, Stand(s.Span, ""));
             return false;
         }
-        var name = current.Name.Split(FunctionSymbol.Made)[0];
+        var name = current.Name.Split(Pir.Function.Made)[0];
         Error("E015", s.Span, new(where == Where.Tick || showing ? "`wait` can stand only in a script" : $"`wait` can stand only in a script, and `{name}` is a function") {
             Note = where == Where.Tick ? "`begin` and `tick` end within the tick in which they began." : showing ? "An example goes on by calling `tick`." : "A function returns to its caller within the same tick.",
             Help = where == Where.Tick ? IntoScript : showing ? "Write `for i in 0..n { tick(own = &own) }` to let time pass."
@@ -801,7 +801,7 @@ public sealed partial class Checker {
             return new Read(Whole(current.Clock));
         }
         // In an example it is the number of the last tick that was played.
-        ticks ??= new Variable($"tick{FunctionSymbol.Made}", Ty.U64, VariableKind.Local, current.Syntax.Span) { Mutable = true };
+        ticks ??= new Variable($"tick{Pir.Function.Made}", Ty.U64, VariableKind.Local, current.Syntax.Span) { Mutable = true };
         return new Operate(Ty.U64, Arith.Sub, Mode.Wrap, new Read(Whole(ticks)), Constant(Ty.U64, 1));
     }
 
@@ -1261,7 +1261,7 @@ public sealed partial class Checker {
         }
         script.Step = new FunctionSymbol(script.Name, script.Syntax) { Effect = Effect.Sim, Script = script };
         // Where a member can be removed while its script runs, the source names a reference that ends then (`Whose`).
-        script.Step.Parameters.Add(new Variable(script.Crowds.Count == 0 && script.Within is null ? script.Each! : script.Each + FunctionSymbol.Made, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
+        script.Step.Parameters.Add(new Variable(script.Crowds.Count == 0 && script.Within is null ? script.Each! : script.Each + Pir.Function.Made, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
         script.Step.Parameters.Add(new Variable(Nth, Ty.U32, VariableKind.Parameter, default, 1));
         if (script.Within is { } crowd && script.Id is not null) {
             script.Step.Parameters.Add(new Variable(Crowd, Ty.View.Of(crowd, true), VariableKind.Parameter, default, 2));
@@ -1273,9 +1273,9 @@ public sealed partial class Checker {
         bool Rowed(Ty t) => t is Ty.Array a ? Lies(a.Element, of) : t is Ty.Record r && r.Members.Any(m => Rowed(m.Type));
     }
     /// <summary>The parameter that tells a script of a struct which of them it runs for. No source can name it.</summary>
-    const string Nth = "number" + FunctionSymbol.Made;
+    const string Nth = "number" + Pir.Function.Made;
     /// <summary>The parameters that tell a script that takes the name of a member of a population in a struct where that population lies, and the place.</summary>
-    const string Crowd = "crowd" + FunctionSymbol.Made, PlaceGiven = "place" + FunctionSymbol.Made;
+    const string Crowd = "crowd" + Pir.Function.Made, PlaceGiven = "place" + Pir.Function.Made;
 
     /// <summary>Whether a type holds a struct <paramref name="of"/> other than as the member of a population that lies in a struct or array.</summary>
     static bool Outside(Ty t, string of) => t switch {

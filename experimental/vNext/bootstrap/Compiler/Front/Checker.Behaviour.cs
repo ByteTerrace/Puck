@@ -218,7 +218,7 @@ public sealed partial class Checker {
         var made = s switch {
             { Kind: SyntaxKind.Name } when Find(s.Text) is null => new[] { s.Text, s.Text + FunctionSymbol.Float }.Select(n => functions.GetValueOrDefault(n)).OfType<FunctionSymbol>()
                 .Select(f => (f.Facts, Has: new Ty.Behaviour(f.Parameters.Select(p => (p.Name, p.Type)).ToArray(), f.Result), Call: (Func<Callee>)(() => {
-                    Noted(s.Span, "", f.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
+                    Noted(s.Span, "", f.Name.Split(Pir.Function.Made)[0], null, Uses.Calls);
                     current.Calls.Add(new(f, s.Span) { Refused = InBlock(f) });
                     return new Callee.Local(f);
                 }))).ToList(),

@@ -666,7 +666,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 untold.UnionWith(n.Declared is { } of ? [n.TextOf(of)] : wrong.SelectMany(m => Words(module.Tree.Source.Slice(m))));
             }
         }
-        untold.UnionWith(face.Exports.Where(e => e.Parameters.Append(e.Result).Any(t => t.IsBroken)).Select(e => e.Name.Split(FunctionSymbol.Made)[0]));
+        untold.UnionWith(face.Exports.Where(e => e.Parameters.Append(e.Result).Any(t => t.IsBroken)).Select(e => e.Name.Split(Function.Made)[0]));
         untold.UnionWith(face.Generics.Where(g => g.Versions.Any(v => v.As.Parameters.Append(v.As.Result).Any(t => t.IsBroken))).Select(g => g.Name));
         untold.UnionWith(face.Types.Where(t => t.IsBroken).Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name));
         untold.UnionWith(face.Constants.Where(c => c.Type.IsBroken).Select(c => c.Name));
