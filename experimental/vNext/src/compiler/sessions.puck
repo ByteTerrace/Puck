@@ -1050,7 +1050,7 @@ positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Inst
       lanes = kept
       differs = true
     }
-    for a in w.arguments(&w.tree, i.at) {
+    for a in w.given_by(i.at) {
       if Worlds.name(&w.tree, a, 0) != one.name { continue }
       let given = s.number(&realm, world, of, one, wrap(a + 1)) else { return none }
       lanes = given
