@@ -46,11 +46,7 @@ export struct List {
 /// The view keeps its length and its place in [List.memory], whatever comes or goes afterwards, and shows what stands
 /// there by then. So take a new one after each change of the count, above all by [Growable], which can give the memory
 /// back.
-export fn used(of: &List(T)) -> &[T] where T in any {
-  // The copy, as the checker knows of a value that its count fits its memory, and not of what a reference leads to.
-  let own = of
-  return own.memory[0..own.count]
-}
+export fn used(of: &List(T)) -> &[T] where T in any { return of.memory[0..of.count] }
 
 /// Returns the element at [index], or `none` where the list has none, before its start or past its end. So a sum or a
 /// difference needs no care: `list.get(list.count - 1)` is the last element, or `none` if the list is empty.
@@ -258,16 +254,10 @@ workload(picked: u32x2, used: u32 in 1..=32) {
 
 /// Takes elements away from the end until no more than [count] are left. A list that holds no more stays as it is. This
 /// costs the same however many go.
-export fn truncate(of: &List(T), count: u32) where T in any {
-  let own = of
-  of = List(memory = own.memory, count = min(own.count, count))
-}
+export fn truncate(of: &List(T), count: u32) where T in any { of.count = min(of.count, count) }
 
 /// Takes all elements away. The capacity stays.
-export fn clear(of: &List(T)) where T in any {
-  let own = of
-  of = List(memory = own.memory)
-}
+export fn clear(of: &List(T)) where T in any { of.count = 0 }
 
 // A list does what a plain row does. Each of 64 changes is drawn from [seed], and what must stand at each place of the
 // row afterwards is worked out from the row before it, one place at a time. What a change refuses changes nothing, and
