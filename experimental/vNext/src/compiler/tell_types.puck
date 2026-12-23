@@ -1419,6 +1419,25 @@ export positional fn missing(c: &Checking.Checking, node: u32) -> Checking.Found
   )
 }
 
+/// The call [node] is on an optional, of which nobody has asked whether it is there.
+export positional fn unopened(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let around = enclosing(&c, node)
+  let b = &c.told.book
+  b.tell(
+    .T032,
+    at.start,
+    at.end,
+    "`{a}` may be `none`, which has no functions\nhelp: Open it first, as in `if let one = &{a}`, and make the call on `one`.",
+    source(&c, c.first(callee)),
+    "",
+  )
+  // Alone on its line the call can go. Anywhere else something has to stand for it.
+  b.more(at.start, at.end, if c.kind(around) == .Call then "\nplaceholder: " else "\nplaceholder: 0")
+  return Checking.Found()
+}
+
 export positional fn sure(c: &Checking.Checking, node: u32, value: u32, block: bool) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)

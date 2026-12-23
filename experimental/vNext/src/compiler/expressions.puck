@@ -3833,6 +3833,8 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   if not c.goes_on() { return Checking.Found() }
   if Hosts.is_one(&c, type) { return hosted(&c, callee, node) }
   if Peopled.is_one(&c, type) { return changed(&c, node, true) }
+  let may_miss = Optionals.is_one(&c, type) or Payloads.is_optional(&c, type)
+  if may_miss and c.kind(callee) == .Select { return TellTypes.unopened(&c, node, callee) }
   if not Leads.leads(&c, type) { return TellNames.not_value_function(&c, node, callee, own, type) }
   let name = Records.selected(&c, callee)
   let what = Leads.of(&c, type, name)
