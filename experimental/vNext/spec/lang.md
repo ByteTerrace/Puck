@@ -565,6 +565,7 @@ A floating-point overload immediately follows its fixed-point function with iden
 `random sea` declares a stateless [Philox source](arithmetic.md#4-random-draws).
 
 ```puck
+import Chance
 random sea
 random land timeless
 random spray from foam
@@ -662,6 +663,7 @@ for the additional `saves` pool.
 ## 8. Worlds
 
 Worlds and nodes share a namespace. A world declares a tick rate dividing 50,400, seats, module instances, and a [budget](budget.md).
+An instance is the name of a module with its inputs in parentheses, `Ferry(helm = pad)`, or `Lamps()` without any.
 Bind inputs by name; give repeated instances distinct names; rename with `from` to preserve state.
 `begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
 
@@ -693,7 +695,7 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 
 - `where` clauses are proved at start and known until the first `wait` (pre-edit scripts breaking a tightened `where` do not start).
 - `wait n` suspends `n` ticks (`n >= 1`); `wait n seconds` rounds to nearest ticks (≥ 1; 60 Hz in examples). `wait until c` tests starting next tick.
-- `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if started later). Restarting resets it. `begin` may start scripts.
+- `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if started later). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
 - Due scripts run after `tick` (even on early return) in declaration order. `knock.stop()` stops externally; `return` stops internally. Scripts cannot start/stop themselves except population-member scripts (`E016`).
 - `knock.running` works anywhere; `knock.ticks_left` works outside functions. Passes read `shown(knock.running)` and `shown(knock.ticks_left)`.
 - A returning script (`script knock(...) -> bool`) must return on every path (`A007`); `knock.answer` is `none` until return, then holds the result until restart or `stop()`.
