@@ -1063,6 +1063,24 @@ export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
   put(&c, Meaning(name = name, means = means, at = at))
 }
 
+/// Whether something in [node] is named [name].
+export positional fn reads(c: &Checking, node: u32, name: u32) -> bool {
+  let text = c.names.text(name)
+  return any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Name and c.word(at, 0) == text })
+}
+
+/// The first input that is a number, that `begin` reads and that has no value without a world, or [nowhere]. A test
+/// cannot run `begin` then.
+export positional fn unknown(c: &Checking) -> u32 {
+  let node = c.child(c.child(0, .Module), .Begin)
+  if node == nowhere { return nowhere }
+  for k in 0..c.inputs.count {
+    let one = c.inputs.get(k) else { break }
+    if one.is_number and not one.is_begun and reads(&c, node, one.name) { return k }
+  }
+  return nowhere
+}
+
 /// Has [name] stand from here on for a [hides] that the checker cannot do yet, for [why].
 export positional fn miss(c: &Checking, name: u32, hides: Means, why: Reasons.Reason) {
   put(&c, Meaning(name = name, means = .later, hides = hides, why = why))

@@ -63,7 +63,8 @@ static partial class Both {
         string? Unlike(Function f, string[] takes) {
             // What a block takes from around it is between it and its function.
             if (!f.Name.Contains("'block", StringComparison.Ordinal)) {
-                if (!functions.TryGetValue(f.Name, out var his)) return "C# does not make it";
+                // Tests of other modules begin a state by this function. In C# they do it themselves.
+                if (!functions.TryGetValue(f.Name, out var his)) return f.Name == "state'begun" ? null : "C# does not make it";
                 if (!f.Params.Select(p => p.Type).SequenceEqual(his.Params.Select(p => p.Type)) || !f.Results.SequenceEqual(his.Results)) return "it takes or gives other registers";
             }
             foreach (var name in Bodies.Uses(f).Except(takes)) {

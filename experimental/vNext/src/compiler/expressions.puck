@@ -5199,8 +5199,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   }
   if c.row(type).is.form != .record { return never(&c, .stack_of_other_values, node) }
   if Opens.is_open(&c, type) { c.stop(.type_whose_size_is_known, node) }
-  // Its module works out what it begins with, and the interface does not say that there is something.
-  if is_type and is_state(&c, first, type) { c.stop(.states_of_other_modules_in_tests, node) }
+  if is_type and type == c.state { c.stop(.states_of_other_modules_in_tests, node) }
+  if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
   if is_type { Begins.elements(&c, at, type, 1) }
@@ -5222,15 +5222,32 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
 positional fn begun_state(c: &Checking.Checking, node: u32) -> Checking.Found {
   let bytes = c.row(c.state).bytes
   if not c.is_test_run() or c.is_raw or bytes > 1 << 20 { return never(&c, .state_that_a_test_makes, node) }
-  if c.test.begins == nowhere { return never(&c, .worlds, node) }
+  let by = c.test.begins
+  if by == nowhere { return never(&c, .worlds, node) }
+  if Checking.unknown(&c) != nowhere { return never(&c, .input_that_a_test_gives, node) }
+  return begun_by(&c, by, bytes, c.entered(Types.Type(form = .reference, of = c.state)), node)
+}
+
+// `stack(Keys.State)` in a test: room for the state of the module [home], which a function of that has begin.
+positional fn other_state(c: &Checking.Checking, node: u32, home: [u8], type: u32) -> Checking.Found {
+  if not c.is_test_run() or c.is_raw or c.row(type).bytes > 1 << 20 { return never(&c, .state_that_a_test_makes, node) }
+  let by = c.meaning(Imports.under(&c, home, "state'begun"))
+  if by.means != .function { return never(&c, by.why, node) }
+  if not starts(&c, type, node) { return Checking.Found() }
+  let bytes = c.row(type).bytes
+  return begun_by(&c, by.at, bytes, Imports.owner_of(&c, home), node)
+}
+
+// Zeroed room for [bytes], which the function [by] has begin, as a value of [type], which leads there.
+positional fn begun_by(c: &Checking.Checking, by: u32, bytes: u32, type: u32, node: u32) -> Checking.Found {
   let at = frame(&c, .node, max(bytes, 8), c.draft.code.no_values())
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let from = c.args.count
   c.kept.push(&c.args, at.value)
-  let _ = Handed.call(&c, c.test.begins, from, 0, nowhere, Pir.Span(), node)
+  let _ = Handed.call(&c, by, from, 0, nowhere, Pir.Span(), node)
   let parts = c.parts.count
   c.kept.push(&c.parts, at)
-  return Records.made(&c, c.entered(Types.Type(form = .reference, of = c.state)), parts)
+  return Records.made(&c, type, parts)
 }
 
 // Zeroed room in the frame for [count] elements of [type], which only the code that runs knows. It takes as much of the
