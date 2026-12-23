@@ -4,6 +4,7 @@
 module Expressions
 import Addresses
 import Alike
+import Asks
 import Begins
 import Borrows
 import Bounds
@@ -488,7 +489,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     return Checking.Said()
   }
   let whole = c.tree.node(named)
-  let kind = c.kind_named(named)
+  let kind = if Asks.is_asker(&c, node) then .u32 else c.kind_named(named)
   let what = c.meant(named)
   if what.means != .type and not ranged and Hosts.is_named(&c, named) {
     // Only who is called is given it.
@@ -614,8 +615,8 @@ positional fn nested_said(
   return said(&c, node)
 }
 
-// How many elements [node] says, which is a number of 1 to [most].
-positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u32 {
+/// How many elements [node] says, which is a number of 1 to [most].
+export positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u32 {
   let found = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32))
   let number = found.range.low
   if (found.gives != .whole and found.gives != .number) or found.digits != 0 or number < 1 or number > most {
@@ -2887,7 +2888,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   let to = c.functions.get(at) else { return Checking.Found() }
   let all = c.part(node, 1)
   let led: u32 = if x == nowhere then 0 else 1
-  let is_alone = x != nowhere and c.count(all) == 1
+  let is_alone = x != nowhere and c.count(all) == 1 and not to.is_unwritten
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
   if to.inbound != .puck { return never(&c, .function_that_puck_can_call, node) }
   if sat(c.count(all) + led) != to.params.count { return never(&c, .calls_with_other_arguments, node) }
@@ -4237,6 +4238,8 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   if is_led and is_view and c.row(found.type).is.marks & .writes == .none {
     return never(&c, .view_that_can_be_written, node)
   }
+  // Nobody writes an input, but its question is asked by the function for that.
+  if leads and c.row(want.of).is.marks & .asks != .none { found.writes = true }
   if is_led and found.gives == .place and not found.writes {
     return never(&c, .place_that_can_be_written, node)
   }

@@ -43,7 +43,10 @@ export positional fn leaves(c: &Checking.Checking, type: u32) -> Pir.Span {
 
 positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
-  if is.form == .record {
+  if is.marks & .asks != .none {
+    // It lies where the question is written, and a copy would ask nobody.
+    c.stop(.values_in_memory, 0)
+  } else if is.form == .record {
     for one in c.members(type) { gather(&c, one.type) }
   } else if is.form == .plain and is.lanes > 1 {
     var own = said(&c, type)

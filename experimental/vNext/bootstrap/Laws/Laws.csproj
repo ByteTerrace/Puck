@@ -5,6 +5,9 @@
         <RootNamespace>Puck.Laws</RootNamespace>
         <AssemblyName>Puck.Laws</AssemblyName>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- Laws allocate on every core at once, as puckc does, and the other collector lets only one of them allocate freely: with it
+             prices/board took 652 s on the Steam Deck, and with this one 213 s. -->
+        <ServerGarbageCollection>true</ServerGarbageCollection>
     </PropertyGroup>
 
     <ItemGroup>

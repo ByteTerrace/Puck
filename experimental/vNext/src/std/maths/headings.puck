@@ -3,6 +3,7 @@ module Headings
 import Angles
 import Vectors
 
+// How far two results may be apart that would be equal without rounding, a choice.
 const tolerance: unit64 = 0.000000000001
 
 /// Returns the unit heading [turns] turns from positive x toward positive y.

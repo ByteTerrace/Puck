@@ -1,0 +1,310 @@
+/// Functions that other worlds ask for. One that takes an `asker` can be the type of an input of another module, which
+/// is a record then: whether a question waits, the last one, and the answer in the tick in which it comes. Two
+/// functions that no source writes go between the worlds and it.
+///
+///     export fn cast(own: &State, who: asker in 0..40, size: u32) -> u32 { ... }     // module Tide
+///     input net: Tide.cast                                                           // in another one
+///     if net.ask(size = 20) { ... }                                                  // calls Tide_cast'ask
+///
+/// `Tide_cast'ask` writes the question into the record, unless one waits there. The node carries it to `cast'asked` in
+/// the module Tide, which calls `cast` with what the question says and writes the answer.
+module Asks
+import Bounds
+import Checking
+import Handed
+import Leads
+import Optionals
+import Payloads
+import Pir
+import Places
+import Records
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// The most places that an input can ask from.
+export const most_places: u32 = 65535
+
+// The word for the number of who asks, as the type of a parameter.
+const word: [u8] = "asker"
+
+// ---- Which functions there are
+
+/// Keeps rows for the functions that no source writes, before those of other modules are known: one for each input that
+/// may ask, and one for each function that may be asked. A row that nobody needs has no code and falls away.
+export positional fn place(c: &Checking.Checking) {
+  for k in 0..c.inputs.count {
+    let one = &c.inputs.items[k] else { break }
+    if c.kind(asked_in(&c, one.node)) != .NamedType { continue }
+    one.ask = c.kept.put(&c.functions, waiting(one.node))
+  }
+  for k in 0..c.functions.count {
+    let own = c.functions.get(k) else { break }
+    if c.kind(own.node) != .Function or asker_of(&c, own.node) == nowhere { continue }
+    var row = waiting(own.node)
+    row.answers = k
+    c.kept.push(&c.functions, row)
+  }
+}
+
+positional fn waiting(node: u32) -> Checking.Function {
+  return Checking.Function(
+    node = node,
+    is_said = true,
+    is_unsaid = true,
+    effect = .sim,
+    outside = "a question to another world",
+    is_unwritten = true,
+  )
+}
+
+/// The node of the type that the input [node] asks for by itself or from each place, or that of any other type.
+export positional fn asked_in(c: &Checking.Checking, node: u32) -> u32 {
+  let type = c.part(node, 0)
+  return if c.kind(type) == .ArrayType then c.part(type, 0) else type
+}
+
+/// Whether the type [node] of a parameter is the number of who asks.
+export positional fn is_asker(c: &Checking.Checking, node: u32) -> bool {
+  let named = if c.kind(node) == .RangedType then c.part(node, 0) else node
+  if c.kind(named) != .NamedType or c.word(named, 0) != word or c.kind(wrap(node - 1)) != .Parameter { return false }
+  return c.meaning(c.name(word)).means == .nothing
+}
+
+// The first parameter of the function [node] that is one, or [nowhere].
+positional fn asker_of(c: &Checking.Checking, node: u32) -> u32 {
+  let all = c.child(node, .Parameters)
+  if all == nowhere { return nowhere }
+  for k in 0..c.count(all) { if is_asker(&c, c.part(c.part(all, k), 0)) { return k } }
+  return nowhere
+}
+
+/// Notes who asks for the function [at], whose parameters are known, or stops if no world can.
+export positional fn note(c: &Checking.Checking, at: u32) {
+  let own = &c.functions.items[at] else { return }
+  let who = asker_of(&c, own.node)
+  if who == nowhere or not c.goes_on() { return }
+  let all = c.child(own.node, .Parameters)
+  let params = c.params_of(own.params)
+  let first = (params[0] else Checking.Param()).type.type
+  let is_owned = Records.may_change(&c, first) and c.row(first).is.of == c.state and c.state != 0
+  // Nobody proves what a question says, so the function cannot ask for it.
+  let is_open = own.opens.count != 0 or own.claims.count != 0
+  if who == 0 or not own.is_exported or own.is_positional or not is_owned or is_open {
+    c.stop(.function_that_another_world_can_ask_for, own.node)
+  }
+  for nth in 0..length(params) {
+    let one = c.part(all, wrap(u32(nth)))
+    let type = c.part(one, 0)
+    if is_asker(&c, type) {
+      let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == 0
+      if nth != who or not is_whole { c.stop(.askers_from_0_up, one) }
+    } else if nth != 0 and not crosses(&c, params[nth].type.type) {
+      c.stop(.value_that_crosses_between_worlds, one)
+    }
+  }
+  let gives = own.gives.type
+  if gives != 0 and not crosses(&c, if Optionals.is_one(&c, gives) then Optionals.inner(&c, gives).type else gives) {
+    c.stop(.value_that_crosses_between_worlds, own.node)
+  }
+  own.asker = wrap(who + 1)
+}
+
+// What names a member of a population names nobody in another world.
+positional fn crosses(c: &Checking.Checking, type: u32) -> bool {
+  return c.row(type).traits & (.kept | .holds_name) == .kept
+}
+
+// ---- What an input holds
+
+/// The type of an input that asks for the function [at] of the module [home], or of this one if that is empty.
+export positional fn record(c: &Checking.Checking, at: u32, home: [u8], name: [u8]) -> u32 {
+  let to = c.functions.get(at) else { return 0 }
+  let types = &c.types[0] else { return 0 }
+  let params = c.params_of(to.params)
+  let given: &[Types.Part] = c.kept.zeros(length(params) - min(length(params), 2))
+  var next: u64 = 0
+  for nth in 1..max(1, length(params)) {
+    if nth + 1 == to.asker { continue }
+    given[next] = Types.Part(name = c.run(c.names.text(params[nth].name)), type = params[nth].type.type) else { break }
+    wrap(next += 1)
+  }
+  let has_answer = to.gives.type != 0
+  let parts: &[Types.Part] = c.kept.zeros(5)
+  if length(parts) != 5 { return 0 }
+  var count: u32 = 3
+  parts[0] = Types.Part(name = c.run("asked"), type = c.plain(.u64))
+  parts[1] = Types.Part(name = c.run("answered"), type = c.plain(.u64))
+  parts[2] = Types.Part(name = c.run("waits"), type = c.plain(.bool))
+  if has_answer {
+    let gives = to.gives.type
+    let kept = if Optionals.is_one(&c, gives) then Payloads.nested(&c, Optionals.inner(&c, gives).type) else gives
+    parts[3] = Types.Part(name = c.run("answer"), type = Payloads.nested(&c, kept))
+    count = 4
+  }
+  if length(given) > 0 {
+    let asked = c.entered(Types.Type(
+      form = .record,
+      name = c.run(c.names.text(Handed.joined(&c, name, ".question", ""))),
+      home = c.run(home),
+      parts = types.enter_parts(given),
+    ))
+    parts[count] = Types.Part(name = c.run("question"), type = Payloads.nested(&c, asked))
+    wrap(count += 1)
+  }
+  return c.entered(Types.Type(
+    form = .record,
+    marks = .asks,
+    name = c.run(name),
+    home = c.run(home),
+    parts = types.enter_parts(parts[0..count]),
+  ))
+}
+
+/// The type of the input [one] if it asks for a function, or 0. The function that asks gets its row.
+export positional fn input(c: &Checking.Checking, one: Checking.Input) -> u32 {
+  let node = asked_in(&c, one.node)
+  if c.kind(node) != .NamedType { return 0 }
+  let what = c.meant(node)
+  if what.means == .later { c.stop(what.why, one.node) }
+  if what.means != .function or not c.goes_on() { return 0 }
+  let to = c.functions.get(what.at) else { return 0 }
+  if to.is_unsaid { c.stop(.functions_that_stopped, one.node) }
+  if to.asker == 0 { c.stop(.function_that_another_world_can_ask_for, one.node) }
+  if not c.goes_on() { return 0 }
+  // `Tide.cast`, or `cast` of this module.
+  let text = c.names.text(to.name)
+  var point = length(text)
+  for k in 0..length(text) { if text[k] == '.' { point = k } }
+  let is_own = point == length(text)
+  let home = if is_own then "" else text[0..point]
+  let name = if is_own then text else text[point + 1..]
+  let type = record(&c, what.at, home, name)
+  let row = &c.functions.items[one.ask] else { return type }
+  let asks = Leads.asking(&c, type)
+  // Two inputs that ask for the same function share it.
+  if c.meaning(asks).means == .nothing and c.goes_on() {
+    row.name = asks
+    row.asks = type
+    row.is_unsaid = false
+    row.params.at = c.params.count
+    let at = c.entered(Types.Type(form = .reference, of = type))
+    c.kept.push(&c.params, Checking.Param(name = c.name("at"), type = Records.said(&c, at)))
+    for part in question(&c, type) {
+      c.kept.push(&c.params, Checking.Param(name = c.name(c.text(part.name)), type = Records.said(&c, part.type)))
+    }
+    row.params.count = sat(c.params.count - row.params.at)
+    row.gives = Records.said(&c, c.plain(.bool))
+    c.mean(asks, .function, one.ask)
+  }
+  return type
+}
+
+// What the question of the record [type] says.
+positional fn question(c: &Checking.Checking, type: u32) -> [Types.Part] {
+  for one in c.members(type) {
+    if c.text(one.name) == "question" { return c.members(Payloads.some(&c, one.type).type) }
+  }
+  return []
+}
+
+/// Has each function that worlds ask for get the row of the one that they reach. The parameters of all are known.
+export positional fn enter(c: &Checking.Checking, count: u32) {
+  for k in 0..count {
+    let row = &c.functions.items[k] else { break }
+    if not row.is_unwritten or row.answers == nowhere { continue }
+    let to = c.functions.get(row.answers) else { continue }
+    if to.is_unsaid or to.asker == 0 { continue }
+    let name = c.names.text(to.name)
+    row.name = Handed.joined(&c, name, "'asked", "")
+    row.asks = record(&c, row.answers, "", name)
+    if not c.goes_on() {
+      let _ = c.is_done(to.name, false)
+      continue
+    }
+    let params = c.params_of(to.params)
+    let own = (params[0] else Checking.Param()).type
+    row.params.at = c.params.count
+    c.kept.push(&c.params, Checking.Param(name = c.name("own"), type = own))
+    c.kept.push(&c.params, Checking.Param(name = c.name("question"), type = Records.said(&c, c.plain(.ptr))))
+    c.kept.push(&c.params, Checking.Param(name = c.name("answer"), type = Records.said(&c, c.plain(.ptr))))
+    c.kept.push(&c.params, Checking.Param(name = c.name(word), type = Records.said(&c, c.plain(.u32))))
+    row.params.count = 4
+    row.is_unsaid = false
+  }
+}
+
+// ---- Their code
+
+/// Writes the code of the function [at], whose parameters are the [Checking.Checking.args].
+export positional fn write(c: &Checking.Checking, at: u32) {
+  let own = c.functions.get(at) else { return }
+  if own.answers == nowhere { ask(&c, own) } else { answer(&c, own) }
+}
+
+positional fn pointed(c: &Checking.Checking, value: u32, bytes: u32, type: u32) -> Checking.Found {
+  var at = c.value(value, c.plain(.ptr), c.draft.here())
+  at.writes = true
+  return Places.past(&c, at, bytes, type)
+}
+
+// Writes the question that the parameters say to the record behind the first one, and gives whether none waits there.
+positional fn ask(c: &Checking.Checking, own: Checking.Function) {
+  let d = &c.draft
+  let line = pointed(&c, c.args.get(0) else nowhere, 0, own.asks)
+  let waits = Places.read(&c, Places.member(&c, line, "waits"), d.here())
+  let was = d.open()
+  let no = d.constant(.bool, 0, c.labels.c)
+  let there = d.shut(was)
+  let _ = d.open()
+  let yes = d.constant(.bool, 1, c.labels.c)
+  Places.write(&c, Places.member(&c, line, "waits"), c.number(.bool, 1, d.here()))
+  if length(question(&c, own.asks)) > 0 {
+    let to = Places.member(&c, line, "question")
+    let some = Payloads.some(&c, to.type)
+    let values = Checking.args_of(&c, 1, c.args.count)
+    let said = Records.given(&c, Records.said(&c, some.type), values, d.here())
+    Places.write(&c, to, Payloads.filled(&c, to.type, some, said))
+  }
+  let free = d.shut(was)
+  if not c.goes_on() { return }
+  d.end(there, Pir.Step(op = .yield), [no])
+  d.end(free, Pir.Step(op = .yield), [yes])
+  let made = d.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.r)
+  let _ = d.branch(waits.value, there, free, [made], .learnt)
+  d.end(0, Pir.Step(op = .leave), [made])
+}
+
+// Calls the function with what the question says, and writes its answer.
+positional fn answer(c: &Checking.Checking, own: Checking.Function) {
+  let d = &c.draft
+  let to = c.functions.get(own.answers) else { return }
+  let from = c.args.count
+  let params = c.params_of(to.params)
+  let asked = c.args.get(1) else nowhere
+  for nth in 0..length(params) {
+    if nth == 0 {
+      c.kept.push(&c.args, c.args.get(0) else nowhere)
+      continue
+    }
+    if nth + 1 == to.asker {
+      // The node numbers those who ask.
+      let who = c.args.get(3) else nowhere
+      d.set_range(who, params[nth].type.limits)
+      let _ = Records.values(&c, c.value(who, params[nth].type.type, d.here()), true)
+      continue
+    }
+    let held = Records.member(&c, own.asks, "question") else Records.Member()
+    let some = Payloads.some(&c, held.type.type).type
+    let place = Places.member(&c, pointed(&c, asked, c.row(held.type.type).room, some), c.names.text(params[nth].name))
+    let _ = Records.values(&c, Places.read(&c, place, d.here()), true)
+  }
+  let found = Handed.call(&c, own.answers, from, 0, nowhere, Pir.Span(), own.node)
+  if to.gives.type != 0 and c.goes_on() {
+    let held = (Records.member(&c, own.asks, "answer") else Records.Member()).type.type
+    let some = Payloads.some(&c, held)
+    let value = if Optionals.is_one(&c, to.gives.type) then Payloads.repacked(&c, found, some.type) else found
+    Places.write(&c, pointed(&c, c.args.get(2) else nowhere, 0, held), Payloads.filled(&c, held, some, value))
+  }
+  d.end(0, Pir.Step(op = .leave), c.draft.code.no_values())
+}

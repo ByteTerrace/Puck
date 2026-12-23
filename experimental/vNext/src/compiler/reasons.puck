@@ -17,6 +17,7 @@ export enum Reason: u16 {
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
+  askers_from_0_up = 314
   at_most_4294967295_calls = 10
   behaviours = 11
   bit_counts_of_other_types = 12
@@ -96,10 +97,12 @@ export enum Reason: u16 {
   function_of_the_value = 65
   function_of_this_module = 66
   function_or_constant_before_its_tests = 271
+  function_that_another_world_can_ask_for = 315
   function_that_gives_a_value = 241
   function_that_puck_can_call = 281
   function_that_the_module_shows = 67
   functions_behind_other_values = 68
+  functions_that_stopped = 316
   functions_that_take_what_stays_in_memory = 242
   handed_functions = 69
   handing_over_functions_that_leave_types_open = 243
@@ -267,6 +270,7 @@ export enum Reason: u16 {
   value_of_the_type_of_its_place = 194
   value_that_a_field_begins_with = 291
   value_that_can_be_kept = 195
+  value_that_crosses_between_worlds = 317
   value_that_fits_its_place = 196
   value_that_has_a_number = 197
   value_that_is_not_none = 198
@@ -334,6 +338,7 @@ const rows: [Row] = [
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
+  (.askers_from_0_up, "not proved: one parameter for the number of who asks, from 0 up", true),
   (.at_most_4294967295_calls, "not proved: at most 4,294,967,295 calls", true),
   (.behaviours, "behaviours", false),
   (.bit_counts_of_other_types, "bit counts of other types", false),
@@ -421,10 +426,12 @@ const rows: [Row] = [
   (.function_of_the_value, "not proved: a function that takes the value before the point", true),
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_or_constant_before_its_tests, "not proved: a function or a constant before its tests", true),
+  (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
   (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
   (.function_that_the_module_shows, "not proved: a function that the module shows", true),
   (.functions_behind_other_values, "functions behind other values", false),
+  (.functions_that_stopped, "functions that the checker did not get through", false),
   (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
   (.handed_functions, "functions that are handed over", false),
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
@@ -592,6 +599,7 @@ const rows: [Row] = [
   (.value_of_the_type_of_its_place, "not proved: a value of the type of its place", true),
   (.value_that_a_field_begins_with, "not proved: a value that a field begins with", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
+  (.value_that_crosses_between_worlds, "not proved: a value that can cross between worlds", true),
   (.value_that_fits_its_place, "not proved: a value that fits its place", true),
   (.value_that_has_a_number, "not proved: a value that has a number", true),
   (.value_that_is_not_none, "not proved: a value that is not none", true),
