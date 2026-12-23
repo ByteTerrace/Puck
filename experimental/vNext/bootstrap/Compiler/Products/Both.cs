@@ -35,9 +35,10 @@ static partial class Both {
 
     /// <summary>
     /// The programs to compare, checked in C#: the compiler's own modules and all that they import, or without what they import the modules under the paths among
-    /// <paramref name="asked"/>, each once. Where <paramref name="asked"/> names modules it is these alone. Or null, with what is wrong in them or not there.
+    /// <paramref name="asked"/>, each once. Where <paramref name="asked"/> names modules it is these alone. Or null, with what is wrong in them or not there. With
+    /// <paramref name="alone"/> the caller looks at the files that are programs of their own itself, so that a path with nothing else is there too.
     /// </summary>
-    static List<Compared>? Checked(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
+    static List<Compared>? Checked(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say, bool alone = false) {
         var (paths, named) = (Paths(home, asked), Named(asked));
         var all = new List<Compared>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -73,7 +74,7 @@ static partial class Both {
             all.Add(new(sources, made, ours));
         }
         // To compare nothing would look as if all of it were the same.
-        string[] none = [.. named.Where(n => !seen.Contains(n)), .. paths.Where(p => named.Count == 0 && !seen.Any(f => Lies(f, p)))];
+        string[] none = [.. named.Where(n => !seen.Contains(n)), .. paths.Where(p => named.Count == 0 && !seen.Any(f => Lies(f, p)) && !(alone && Path.Exists(p) && Alone(home, [p]).Length > 0))];
         if (none.Length > 0) say($"there is no module {string.Join(", ", none)} here");
         return none.Length > 0 ? null : all;
     }
@@ -106,7 +107,7 @@ static partial class Both {
 
     /// <summary>Keeps in <paramref name="shelf"/> all that C# gives. A process that reads sources with code on trial must not write there: what is kept is named by the compiler alone.</summary>
     public static bool Ready(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
-        if (Checked(home, asked, shelf, say) is not { } programs) return false;
+        if (Checked(home, asked, shelf, say, alone: true) is not { } programs) return false;
         Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => p.All[name])), m => Theirs(m, shelf));
         shelf.Write();
         return true;
@@ -116,7 +117,7 @@ static partial class Both {
     /// <returns>Whether C# takes the modules to compare, and Puck no program that C# refuses.</returns>
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var paths = Paths(home, asked);
-        if (Checked(home, asked, shelf, say) is not { } programs) return false;
+        if (Checked(home, asked, shelf, say, alone: true) is not { } programs) return false;
         asked = [.. asked.Where(a => IsName(a) || !Path.Exists(Path.GetFullPath(a, home)))];
         var safe = true;
         if (Alone(home, paths) is { Length: > 0 } alone) {
