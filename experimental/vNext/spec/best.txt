@@ -5,7 +5,7 @@
 # Lattices, Noise, Morton but for decode3 and encode2, and of Bits has_lower_top_bit, bit_length, lowest_bit and spread3. Lattices.hash2_four and Vectors.mix3, which have no code
 # here, are of 2026-12-20, and so is the best.
 # Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
-# our side of every row with a code for the Deck on 2026-12-22, std at 65f5aee0bf: the middle of three such runs, which are 0.5 cycles apart in most rows and 1.6 at most.
+# our side of every row with a code for the Deck on 2026-12-22, std at 65f5aee0bf: the middle of three such runs, which are 0.5 cycles apart in most rows and 1.6 at most. Springs.follow is of 2026-12-22 too, std at b4261b70ba.
 # The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than 0.9 cycles,
 # or 4 where either side guesses wrong in 2 of 100 calls or more, and only where the interval that holds the difference 99 times in 100 leaves out 0. Below that
 # the Deck's clock cannot tell two functions apart (branch deck-clock, design/clock).
@@ -141,7 +141,7 @@ Sha384.finish                      -        -     -     -             -         
 Sha384.hash                        -        -     -     -             -                  -           -      -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; one manifest at a start
 Sha384.update                      -        -     -     -             -                  -           -      -  as Sha384.hash
 Sorts.sort_by_key                  -        -     -     -             -                  -           -      -  all digits counted in one walk, 1000 keys of 40 bits; new keys each time; behind: keys of 16 bits are level, 17400 and 20800
-Springs.follow                     -        -   260     -             -       9803ac7bb031.5d4e      - 251.00  none beside it; e^-x, cosine and sine in closed form
+Springs.follow                     -        -   250     -             -       7c315ee4a0bc.5d4e      - 237.40  none beside it; e^-x, cosine and sine in closed form
 Springs.follow2                    -        -     -     -             -                  -           -      -  as the flat one
 Springs.follow3                    -        -     -     -             -                  -           -      -  as the flat one
 Texts.consume_prefix               -        -     -     -             -                  -           -      -  glibc memcmp, 32 bytes, names of 4 to 40 bytes
