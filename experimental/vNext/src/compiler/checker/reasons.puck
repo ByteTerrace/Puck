@@ -95,7 +95,6 @@ export enum Reason: u16 {
   nothing_known = 116
   number_of_its_type = 120
   number_of_seconds = 376
-  number_of_the_type_u64 = 121
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
   one_number = 125
@@ -131,7 +130,6 @@ export enum Reason: u16 {
   type_for_the_value_of_a_match = 174
   type_of_a_view = 176
   type_of_a_wrap = 177
-  type_or_thing_in_memory = 179
   type_that_foreign_code_knows = 284
   type_whose_size_is_known = 183
   types_of_another_kind = 186
@@ -256,7 +254,6 @@ const rows: [Row] = [
   (.nothing_known, "what no part of the checker knows yet", false),
   (.number_of_its_type, "not proved: a number of its type", true),
   (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
-  (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
   (.one_number, "not proved: one number", true),
@@ -292,7 +289,6 @@ const rows: [Row] = [
   (.type_for_the_value_of_a_match, "not proved: a type for the value of a `match`", true),
   (.type_of_a_view, "not proved: the type of a view", true),
   (.type_of_a_wrap, "not proved: a `wrap` or `sat` in a type that is written there", true),
-  (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
   (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
   (.type_whose_size_is_known, "not proved: a type whose size is known", true),
   (.types_of_another_kind, "types of another kind", false),

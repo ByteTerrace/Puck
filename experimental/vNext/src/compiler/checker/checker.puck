@@ -56,6 +56,7 @@ import Carriers
 import Checking
 import Earlier
 import Heirs
+import Leads
 import TellEarlier
 import TellRecursion
 import Claims
@@ -1028,7 +1029,11 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
       if is_taken {
         TellDeclared.foreign_at_param(&c, one, to.node)
       } else if not Raws.crosses(&c, type, not is_list) {
-        TellTypes.foreign_type(&c, if is_list then c.first(one) else one)
+        if Raws.crosses(&c, type, false) {
+          TellTypes.foreign_range(&c, one)
+        } else {
+          TellTypes.foreign_type(&c, if is_list then c.first(one) else one)
+        }
       }
       if is_list { c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type)) }
       if not is_list { own.gives = type }
@@ -1644,6 +1649,18 @@ positional fn opening(c: &Checking.Checking, name: u32, open: [u8]) -> u32 {
 
 // ---- What holds for all functions together
 
+// The first call in [node] of a function that no simulation may run, or [nowhere].
+positional fn leaving(c: &Checking.Checking, node: u32) -> u32 {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Invoke { continue }
+    let what = Leads.target(&c, at)
+    if what.means != .function { continue }
+    let callee = c.functions.get(what.at) else { continue }
+    if u8(callee.effect) & ~u8(Pir.Effect.sim) != 0 { return at }
+  }
+  return nowhere
+}
+
 // Adds to each of the [count] functions of the module what those that it calls do, and why no shader can run them.
 positional fn effects(c: &Checking.Checking, count: u32) {
   var changed = true
@@ -1665,7 +1682,7 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     }
     // Every machine has to come to the same state.
     if is_played(&c, own) and u8(own.effect) & ~u8(Pir.Effect.sim) != 0 {
-      TellEffects.simulation(&c, k)
+      TellEffects.simulation(&c, k, leaving(&c, own.node))
       let _ = c.is_done(own.name, false)
     }
   }
