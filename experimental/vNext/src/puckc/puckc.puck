@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Answers, Arenas, Asking, Building, Builds, Bytes, Cases, Checkout, Checks, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Images, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Programs, Referring, Rooms, Sessions, Shell, Symbols, Types, Usage, Workspace
+raw module Puckc takes Answers, Arenas, Asking, Boots, Building, Builds, Bytes, Cas, Cases, Checkout, Checks, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Programs, Referring, Replays, Rooms, Root, Running, Runs, Saves, Sessions, Shell, Symbols, Terminal, TrialCode, Types, Usage, Why, Workspace
 import Asking
 import Building
 import Checks
@@ -7,8 +7,10 @@ import Explaining
 import Formats
 import Linking
 import Referring
+import Running
 import Shell
 import Usage
+import Why
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
@@ -28,6 +30,9 @@ fn command(start: ptr) -> u32 {
   if word == "compose" { return Building.compose(&m, rest) }
   if word == "explain" { return Explaining.explain(&m, rest) }
   if word == "format" { return Formats.format(&m, rest) }
+  if word == "run" { return Running.run(&m, rest) }
+  if word == "serve" { return Running.serve(&m, rest) }
+  if word == "why" { return Why.why(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
   if word == "reference" { return Referring.reference(&m, rest) }
   if word == "help" or word == "--help" or word == "-h" {

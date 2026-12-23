@@ -21,7 +21,7 @@ export const fingerprint_bytes: u64 = Xxh128.digest_bytes
 const most_lines: u32 = 16
 const nothing: u32 = greatest(u32)
 
-/// The text of what is said, for a file, and with [is_short] on the terminal no more than some lines of each array.
+/// The text of what is said, for a file, and on the terminal, where it is said too if asked, no more than some lines of each array.
 export struct Told { room: Edited.Room text: Lists.List(u8) }
 
 /// The arena in the snapshot [bytes] of a checkpoint, behind its head.
