@@ -117,7 +117,8 @@ const prime_mx2: u64 = 0x9FB21C651E98DF25
 // Returns the XOR of the two words of chunk [i] of the secret. Each length from 0 to 16 bytes takes chunks of its own.
 fn key(i: u64 in 0..secret_size / chunk) -> u64 {
   let at = i * chunk
-  return load(u64, secret[at..]) ^ load(u64, secret[at + word..])
+  let words = secret[at..at + chunk]
+  return load(u64, words) ^ load(u64, words[word..])
 }
 
 // Returns the XOR of the two halves of a * b.
@@ -409,6 +410,9 @@ export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   h.begin()
 }
 
+// The greatest length in `spec/vectors/xxh3-128/values.txt`: more than four blocks of [stripes_per_block].
+const longest_tested: u32 = 4160
+
 // The input of xxHash's own tests, as long as [out]: the top bytes of [prime32_1] and of what it becomes with each
 // product (XSUM_fillTestBuffer in cli/xsum_sanity_check.c). The factor is the first prime after [prime64_1].
 fn sequence(out: &[u8]) {
@@ -418,9 +422,6 @@ fn sequence(out: &[u8]) {
     wrap(g *= 11400714785074694797)
   }
 }
-
-// The greatest length in `spec/vectors/xxh3-128/values.txt`: more than four blocks of [stripes_per_block].
-const longest_tested: u32 = 4160
 
 // Input in pieces of up to [most] bytes gives what the whole gives, whatever the hasher was used for before: a new one,
 // one that begins again in the middle, and one that is finished are alike.

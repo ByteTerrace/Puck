@@ -11,6 +11,11 @@ import Indexes
 import Lists
 import Views
 
+// The slots of a tested set and how many numbers these hold, and how many keys its steps draw from.
+const tried: u32 = 8
+const tried_most: u32 = 6
+const tried_keys: u32 = 10
+
 /// A set of keys.
 export struct Set {
   /// The keys in the order in which they came. Only this module may change one or the order.
@@ -120,11 +125,6 @@ export fn clear(of: &Set(K)) where K in any {
   of.keys.clear()
   of.index.clear()
 }
-
-// The slots of a tested set and how many numbers these hold, and how many keys its steps draw from.
-const tried: u32 = 8
-const tried_most: u32 = 6
-const tried_keys: u32 = 10
 
 // A set does what a plain row of keys does, in which every search begins at the front. Each step takes one of ten keys.
 // The set is full at [capacity] keys, or at the six numbers that eight slots hold.
