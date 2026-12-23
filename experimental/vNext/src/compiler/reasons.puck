@@ -1,7 +1,7 @@
 /// Why the checker stops at something. `puckc both` groups what is not taken yet by the words of these.
 ///
-/// Add reasons only for unfinished work or lack of room. A proved fault belongs to its subject, which tells it on
-/// the second walk. Remove an old reason when the last place that uses it can tell its fault.
+/// Add reasons only for unfinished work or lack of room. A proved fault belongs to its subject, which tells it on the
+/// second walk. Remove an old reason when the last place that uses it can tell its fault.
 module Reasons
 
 /// Why the checker stops.
@@ -763,7 +763,7 @@ const rows: [Row] = [
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
     true
-  ),
+  )
 ]
 
 /// The words of [why], or nothing for `none`.

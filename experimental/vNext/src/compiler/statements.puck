@@ -531,7 +531,8 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     if was == .whole and Reports.is_on(&c) { Reports.begin(&c, node, at) }
     let before = (c.locals.get(c.left) else Checking.Local()).value
     now = if c.telling and not c.tries then told(&c, at, now)
-        else if was == .whole then statement(&c, at) else second(&c, at, now)
+        else if was == .whole then statement(&c, at)
+        else second(&c, at, now)
     hand_over(&c)
     if not c.goes_on() { return }
     if now.part == .whole and Reports.is_on(&c) { Reports.names(&c, at) }

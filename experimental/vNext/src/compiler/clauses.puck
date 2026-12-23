@@ -64,8 +64,8 @@ export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part
   return asks.claims
 }
 
-/// Whether the type [written] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or `u64
-/// in 0..length(items)`. If so, the function promises that, and [Checking.Function.gives] is set.
+/// Whether the type [written] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or
+/// `u64 in 0..length(items)`. If so, the function promises that, and [Checking.Function.gives] is set.
 export positional fn ended(c: &Checking.Checking, own: &Checking.Function, written: u32) -> bool {
   let optional = c.kind(written) == .MaybeType
   let node = if optional then c.first(written) else written

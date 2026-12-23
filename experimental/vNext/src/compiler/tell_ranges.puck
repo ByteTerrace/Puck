@@ -1,5 +1,5 @@
-/// A declared range and the range the checker proved. The ends are inclusive, in steps of the lane kind.
-/// Only fixed-point ends fit the representation of a literal for certain. A whole sum can go past its type.
+/// A declared range and the range the checker proved. The ends are inclusive, in steps of the lane kind. Only
+/// fixed-point ends fit the representation of a literal for certain. A whole sum can go past its type.
 module TellRanges
 import Bounds
 import Checking
@@ -106,8 +106,14 @@ export positional fn empty(c: &Checking.Checking, node: u32, kind: Kinds.Kind, l
   }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.R015, at.start, at.end, "Range contains no values\nnote: Lower bound {a} exceeds upper bound {b}.",
-      show(&c, kind, Bounds.exactly(low)), show(&c, kind, Bounds.exactly(high)))
+  b.tell(
+    .R015,
+    at.start,
+    at.end,
+    "Range contains no values\nnote: Lower bound {a} exceeds upper bound {b}.",
+    show(&c, kind, Bounds.exactly(low)),
+    show(&c, kind, Bounds.exactly(high)),
+  )
   if low == sat(high + 1) and c.has(node, "..") {
     let dots = c.tree.node(c.part(node, 1)).end
     let end = c.tree.tokens.token(dots).end
@@ -115,7 +121,11 @@ export positional fn empty(c: &Checking.Checking, node: u32, kind: Kinds.Kind, l
   } else {
     let base = Telling.span(&c.tree, c.first(node))
     b.a = b.source[base.start..base.end] else ""
-    b.more(at.start, at.end, "\nhelp: Adjust the bounds so the lower bound does not exceed the upper bound.\nplaceholder: {a}")
+    b.more(
+      at.start,
+      at.end,
+      "\nhelp: Adjust the bounds so the lower bound does not exceed the upper bound.\nplaceholder: {a}",
+    )
   }
 }
 
@@ -146,13 +156,27 @@ export positional fn result_range(
   if is_length { w.write(")") }
   if open { w.write(" - 1") }
   b.c = show(&c, kind, got)
-  b.tell(.R015, at.start, at.end, "Cannot prove that {a} is in the range `{b}`",
-      quote(&c, at, "this result"), w.written() else "")
+  b.tell(
+    .R015,
+    at.start,
+    at.end,
+    "Cannot prove that {a} is in the range `{b}`",
+    quote(&c, at, "this result"),
+    w.written() else "",
+  )
   if has_room {
-    b.more(0, 0, "\nnote: The inferred range is {c}.\nhelp: Use `clamp(...)` to clamp the result to the range, or guard the return with `if`.")
+    b.more(
+      0,
+      0,
+      "\nnote: The inferred range is {c}.\nhelp: Use `clamp(...)` to clamp the result to the range, or guard the return with `if`.",
+    )
     clamp_edit(&c, node, at)
   } else {
-    b.more(0, 0, "\nnote: The inferred range is {c}. The declared range `{b}` may be empty.\nhelp: Ensure the range is nonempty, or make the result optional and return `none` for an empty range.")
+    b.more(
+      0,
+      0,
+      "\nnote: The inferred range is {c}. The declared range `{b}` may be empty.\nhelp: Ensure the range is nonempty, or make the result optional and return `none` for an empty range.",
+    )
     if optional {
       b.more(at.start, at.end, "\nplaceholder: none")
     } else if result_node != Pir.nowhere {
@@ -166,19 +190,34 @@ export positional fn result_range(
 export positional fn callee(c: &Checking.Checking, node: u32, name: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
-  c.told.book.tell(.R015, at.start, at.end,
-      "Callee does not guarantee the return range bound required by `{a}`\nhelp: Use `if let` to unwrap the result and check its range before returning it.\nplaceholder: none",
-      c.names.text(name), "")
+  c.told.book.tell(
+    .R015,
+    at.start,
+    at.end,
+    "Callee does not guarantee the return range bound required by `{a}`\nhelp: Use `if let` to unwrap the result and check its range before returning it.\nplaceholder: none",
+    c.names.text(name),
+    "",
+  )
 }
 
 export positional fn duration(c: &Checking.Checking, node: u32, span: Checking.Found, seconds: bool) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.R015, at.start, at.end, "A `wait` lasts at least one tick\nnote: The inferred range of {a} is {b}.",
-      quote(&c, at, "this number"), show(&c, span.kind, c.range(span)))
-  b.more(at.start, at.end, if seconds then "\nhelp: Declare a range above zero, or wait only if the number is above zero.\nplaceholder: 1"
-      else "\nhelp: Declare a range that starts at 1, or wait only if the number is above zero.\nplaceholder: 1")
+  b.tell(
+    .R015,
+    at.start,
+    at.end,
+    "A `wait` lasts at least one tick\nnote: The inferred range of {a} is {b}.",
+    quote(&c, at, "this number"),
+    show(&c, span.kind, c.range(span)),
+  )
+  b.more(
+    at.start,
+    at.end,
+    if seconds then "\nhelp: Declare a range above zero, or wait only if the number is above zero.\nplaceholder: 1"
+        else "\nhelp: Declare a range that starts at 1, or wait only if the number is above zero.\nplaceholder: 1",
+  )
 }
 
 export positional fn ticks(c: &Checking.Checking, node: u32, most: i256, rate: i256) {
@@ -186,7 +225,12 @@ export positional fn ticks(c: &Checking.Checking, node: u32, most: i256, rate: i
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   b.c = show(&c, .u32, Bounds.exactly(greatest(u32) / max(1, rate)))
-  b.tell(.R015, at.start, at.end,
-      "Cannot prove that this `wait` fits its count of ticks\nnote: It can last {a} ticks at {b} ticks per second, and a `wait` lasts `4294967295` at most.\nhelp: Declare a range for the number of seconds, up to {c}.\nplaceholder: 1",
-      show(&c, .u64, Bounds.exactly(most)), show(&c, .u32, Bounds.exactly(rate)))
+  b.tell(
+    .R015,
+    at.start,
+    at.end,
+    "Cannot prove that this `wait` fits its count of ticks\nnote: It can last {a} ticks at {b} ticks per second, and a `wait` lasts `4294967295` at most.\nhelp: Declare a range for the number of seconds, up to {c}.\nplaceholder: 1",
+    show(&c, .u64, Bounds.exactly(most)),
+    show(&c, .u32, Bounds.exactly(rate)),
+  )
 }

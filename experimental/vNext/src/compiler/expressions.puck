@@ -2324,7 +2324,10 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
       else if place.lanes > 1 then Checking.Want(type = bare, several = true)
       else Checking.Want(type = c.plain(kind), kind = kind, several = true)
   let tuple = ungrouped(&c, first)
-  if not is_fixed and c.kind(tuple) == .Group and c.count(tuple) >= 2 and c.count(tuple) <= Lanes.most
+  if not is_fixed
+      and c.kind(tuple) == .Group
+      and c.count(tuple) >= 2
+      and c.count(tuple) <= Lanes.most
       and is_untyped(&c, tuple) {
     // Whole literals need no common type before clamping. Even a lane outside i32 can finish in a byte.
     let start = c.given.count
