@@ -1,0 +1,4 @@
+module Desk
+state { asked: u32 = 0 }
+// says N002 placeholder
+tick { for asked in 0..3 { let _ = asked } }

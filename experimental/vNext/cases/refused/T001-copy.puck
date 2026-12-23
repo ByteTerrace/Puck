@@ -1,0 +1,20 @@
+// edits mend it
+module Main
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] two: [Unit; 2] }
+fn hurt(unit: &Unit) { unit.hp = 1 }
+begin { let _ = units.add(Unit()) }
+tick {
+  // says T001 suggestion "Write `for u in &units` to change the members, and pass `&u`"
+  for u in units { hurt(unit = u) }
+  let first = two[0]
+  // says T001 suggestion "Write `let first = &two[0]` to change it where it lies, and pass `&first`"
+  hurt(unit = first)
+}
+example {
+  let own = stack(State)
+  begin(own = &own)
+  tick(own = &own)
+  for u in own.units { u.hp == 1 }
+  own.two[0].hp == 1
+}

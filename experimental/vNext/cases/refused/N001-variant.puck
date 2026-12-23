@@ -1,0 +1,10 @@
+// edits mend it
+module Main
+enum Mode { walking running }
+state { mode: Mode = .walking n: u32 = 0 }
+tick {
+  // says N001 suggestion "Write `.running`"
+  mode = running
+  // says N001 suggestion "Write `.walking`"
+  if mode == walking { n = 1 }
+}

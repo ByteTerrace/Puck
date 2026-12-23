@@ -248,7 +248,6 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
     let one = it.members[k]
     let own = before[one.type] else Known()
     if own.why != .none { return own }
-    if one.begins != 0 and c.row(own.type).is.form == .array { return Known(why = .arrays_that_begin_with_values) }
     let start = if one.begins == 0 then 0 else run(&c, one.lanes)
     parts[k] = Types.Part(name = c.run(one.name), type = own.type, start = start)
   }

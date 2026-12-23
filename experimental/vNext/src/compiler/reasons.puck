@@ -38,6 +38,7 @@ export enum Reason: u16 {
   chosen_types = 21
   clamp_of_other_types = 22
   clamp_to_its_place = 23
+  code_that_a_world_can_run = 293
   comparing_vectors = 24
   comparing_views_that_say_how_many_they_show = 237
   comparing_views_without_the_module_views = 238
@@ -74,7 +75,6 @@ export enum Reason: u16 {
   entry_that_the_host_has = 280
   enum_that_keeps_its_variants = 52
   enum_to_match = 53
-  enums = 54
   enums_that_hold_values = 55
   exported_functions_that_are_handed_what_is_no_number = 267
   exported_types_of_another_kind = 56
@@ -128,7 +128,9 @@ export enum Reason: u16 {
   loops_without_a_limit = 90
   loops_without_turns = 91
   loops_without_turns_or_in_memory = 92
+  match_in_an_expression = 294
   match_of_one_arm_that_leaves = 93
+  match_that_is_all_of_its_statement = 295
   member_of_the_open_type = 94
   member_that_there_is = 95
   members_in_their_order = 96
@@ -339,6 +341,7 @@ const rows: [Row] = [
   (.chosen_types, "types that are chosen", false),
   (.clamp_of_other_types, "`clamp` between limits of other types", false),
   (.clamp_to_its_place, "`clamp` to its place", false),
+  (.code_that_a_world_can_run, "not proved: code that a world can run", true),
   (.comparing_vectors, "comparing vectors", false),
   (.comparing_views_that_say_how_many_they_show, "comparing views that say how many they show", false),
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
@@ -375,7 +378,6 @@ const rows: [Row] = [
   (.entry_that_the_host_has, "not proved: an entry that the host has", true),
   (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
   (.enum_to_match, "not proved: an enum to match", true),
-  (.enums, "enums", false),
   (.enums_that_hold_values, "enums that hold values", false),
   (
     .exported_functions_that_are_handed_what_is_no_number,
@@ -433,7 +435,9 @@ const rows: [Row] = [
   (.loops_without_a_limit, "loops without a limit", false),
   (.loops_without_turns, "loops that take no turn", false),
   (.loops_without_turns_or_in_memory, "loops that take no turn, or over what stays in memory", false),
+  (.match_in_an_expression, "a `match` in an expression", false),
   (.match_of_one_arm_that_leaves, "a `match` of one arm that leaves", false),
+  (.match_that_is_all_of_its_statement, "not proved: a `match` that is all of its statement", true),
   (.member_of_the_open_type, "not proved: a member of the open type", true),
   (.member_that_there_is, "not proved: a member that there is", true),
   (.members_in_their_order, "not proved: members in their order", true),

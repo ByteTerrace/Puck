@@ -327,18 +327,26 @@ positional fn number(s: &State) {
   // `f` is a hexadecimal digit too, so a misspelt `fixed64` or `float32` begins one byte earlier.
   if digits > 1 and text[digits - 1] == 'f' and suffix_meant_by(text[digits - 1..]) != "" { digits = digits - 1 }
   let given = text[digits..]
-  let meant = suffix_meant_by(given)
+  // Other languages mark a fraction with `f`. Here the place of a number gives its type.
+  let marks = given == "f"
+  let meant = if marks then "" else suffix_meant_by(given)
   s.book.tell(
     .L002,
     start,
     s.at,
-    if meant == ""
+    if marks
+        then "Unknown numeric type suffix `{a}`\nhelp: Omit the suffix. The number takes the type that its place gives it."
+        else if meant == ""
         then "Unknown numeric type suffix `{a}`\nhelp: Use a full type name such as `0.5fixed64`, or omit the suffix when the context determines the type."
         else "Unknown numeric type suffix `{a}`\nhelp: Did you mean `{b}`?",
     given,
     meant,
   )
-  s.book.more(wrap(start + digits), s.at, if meant == "" then "\nplaceholder: " else "\nsuggestion: {b}")
+  s.book.more(
+    wrap(start + digits),
+    s.at,
+    if marks then "\nsuggestion: " else if meant == "" then "\nplaceholder: " else "\nsuggestion: {b}",
+  )
 }
 
 // ---- strings and letters

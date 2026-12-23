@@ -60,6 +60,7 @@ exercise [clamp](lang.md#built-ins) at the inclusive upper bound.
 With `..` in place of `..=`, it stops one [fixed-point step](arithmetic.md#1-notation) short.
 
 `Ferry(helm = pad)` binds the [seat](lang.md#3-seats) to this instance.
+A module without inputs is written with empty parentheses, `Lamps()`.
 Only `tick` moves the ferry. The [pass](lang.md#passes) can draw several
 frames between ticks. `shown(x)` interpolates the two snapshots.
 

@@ -23,29 +23,45 @@
 /// Words have 32 or 64 bits, and nothing between. A [Width] says which, or the type of the running value where one is
 /// at hand.
 module StateMachines
+import Bits
 
-/// The move that rejects.
-export const reject: u8 = 255
+/// The most states of a machine: a set of them, or of their shifts, has one bit for each in a word of 64 bits.
+export const most_states = bits(u64)
+
+/// The most symbols that a machine reads: the values of a byte.
+export const most_symbols = greatest(u8) + 1
+
+/// The move that rejects. It is no state, since those end at [most_states].
+export const reject: u8 = greatest(u8)
 
 /// How many bits the words of a machine have.
-export enum Width: u32 { narrow = 32 wide = 64 }
+export enum Width: u32 { narrow = bits(u32) wide = bits(u64) }
 
-// The bits at even places.
-const even: u64 = 0x5555555555555555
+// The greatest number of a state or of a shift in a word of 64 bits. All its bits are ones, so `& last` keeps a number in
+// an array of [most_states], and reads the shift in the low bits of a value.
+const last = most_states - 1
+
+// How many low bits of a running value are its shift, in words of 32 and of 64 bits.
+const short_field: u32 = tzcnt(bits(u32))
+const long_field: u32 = tzcnt(bits(u64))
+
+// How many states fit side by side.
+const most_narrow: u32 = bits(u32) / short_field
+const most_wide: u32 = bits(u64) / long_field
 
 /// Returns how many states [table] has for [symbols] symbols, or 0 if it is no table: its length is that many rows of
-/// [symbols] moves, at most 64, and each move is a state of the table or [reject].
-export fn states_of(table: [u8], symbols: u32 in 1..=256) -> u32 in 0..=64 {
+/// [symbols] moves, at most [most_states], and each move is a state of the table or [reject].
+export fn states_of(table: [u8], symbols: u32 in 1..=most_symbols) -> u32 in 0..=most_states {
   let n = length(table)
   let states = n / symbols
-  if n % symbols != 0 or states > 64 { return 0 }
+  if n % symbols != 0 or states > most_states { return 0 }
   return if any(for to in table { to >= states and to != reject }) then 0 else states
 }
 
 /// Returns the shift of [state] in the arrangement side by side, or none if its bits do not fit in a word. These shifts
 /// fit every table of so many states that has no [reject].
-export fn plain_shift(state: u32 in 0..64, width: Width) -> u8? {
-  let field: u32 = if width == .wide then 6 else 5
+export fn plain_shift(state: u32 in 0..most_states, width: Width) -> u8? {
+  let field: u32 = if width == .wide then long_field else short_field
   let shift = state * field
   return if shift > u32(width) - field then none else u8(shift)
 }
@@ -54,23 +70,23 @@ export fn plain_shift(state: u32 in 0..64, width: Width) -> u8? {
 // `v` of `allowed[p]` says that the window at the bit `p` may hold `v`, and the bits past the top of the word are zero.
 // First, from the bottom, the upper halves at each bit from which the bits below can be completed, then from the top
 // each bit is zero unless only a one leaves the rest completable.
-fn least(allowed: [u64; 64], bits: u32 in 32..=64) -> u64? {
+fn least(allowed: [u64; most_states], bits: u32 in bits(u32)..=bits(u64)) -> u64? {
   let half = bits / 2
-  let halves: u64 = greatest(u64) >> (64 - half)
+  let halves: u64 = greatest(u64) >> (bits(u64) - half)
   let low: u64 = half - 1
-  let completes = stack([u64; 65])
+  let completes = stack([u64; most_states + 1])
   completes[0] = halves
   for bit in 0..bits {
     let below = completes[bit]
     let windows = allowed[bit] & (below | wrap(below << half))
-    completes[bit + 1] = extract((windows | (windows >> 1)) & even, even)
+    completes[bit + 1] = Bits.gather2(x = windows | (windows >> 1))
   }
   if completes[bits] & 1 == 0 { return none }
   var word: u64 = 0
   var upper: u64 = 0
   for k in 0..bits {
     let bit: u32 = bits - 1 - k else { break }
-    var window = wrap(upper << 1) & 63
+    var window = wrap(upper << 1) & last
     if (allowed[bit] >> window) & 1 == 0 or (completes[bit] >> (window & low)) & 1 == 0 {
       window = window | 1
       word = word | (1 << bit)
@@ -84,7 +100,13 @@ fn least(allowed: [u64; 64], bits: u32 in 32..=64) -> u64? {
 /// every move of the symbol and keeps a rejected run rejected. Returns none if there is no such word, or if [table] is
 /// no table (see [states_of]), [shifts] has not one shift for each state, all different, or [symbol] is none of its
 /// symbols.
-export fn pack_symbol(table: [u8], symbols: u32 in 1..=256, shifts: [u8], width: Width, symbol: u32 in 0..256) -> u64? {
+export fn pack_symbol(
+  table: [u8],
+  symbols: u32 in 1..=most_symbols,
+  shifts: [u8],
+  width: Width,
+  symbol: u32 in 0..most_symbols,
+) -> u64? {
   let bits = u32(width)
   let states = states_of(table = table, symbols = symbols)
   if states == 0 or length(shifts) != states or symbol >= symbols { return none }
@@ -95,17 +117,17 @@ export fn pack_symbol(table: [u8], symbols: u32 in 1..=256, shifts: [u8], width:
   }
   // A shift without a state holds what keeps a rejected run rejected.
   let empty = if any(for to in table { to == reject }) then ~used else greatest(u64)
-  let allowed = stack([u64; 64])
-  for shift in 0..64 { allowed[shift] = empty }
+  let allowed = stack([u64; most_states])
+  for shift in 0..most_states { allowed[shift] = empty }
   for state in 0..states {
     let to = table[state * symbols + symbol] else { return none }
-    allowed[shifts[state] & 63] = if to < states then 1 << (shifts[to] & 63) else ~used
+    allowed[shifts[state] & last] = if to < states then 1 << (shifts[to] & last) else ~used
   }
   return least(allowed = allowed, bits = bits)
 }
 
 /// Returns whether [shifts] fit [table] in words of [width]: every symbol has its word.
-export fn fits(table: [u8], symbols: u32 in 1..=256, shifts: [u8], width: Width) -> bool {
+export fn fits(table: [u8], symbols: u32 in 1..=most_symbols, shifts: [u8], width: Width) -> bool {
   return all(for symbol in 0..symbols {
     pack_symbol(table = table, symbols = symbols, shifts = shifts, width = width, symbol = symbol) != none
   })
@@ -115,41 +137,45 @@ export fn fits(table: [u8], symbols: u32 in 1..=256, shifts: [u8], width: Width)
 /// shifts likewise. With every state in [states], the result holds the shifts of a run that has not rejected.
 export fn mask_of(shifts: [u8], states: u64) -> u64 {
   var set: u64 = 0
-  for state in 0..length(shifts) bound 64 {
-    if (states >> state) & 1 != 0 { set = set | (1 << (shifts[state] & 63)) }
+  for state in 0..length(shifts) bound most_states {
+    if (states >> state) & 1 != 0 { set = set | (1 << (shifts[state] & last)) }
   }
   return set
 }
 
 /// Returns the state that a run stands in with the value [running], or [reject] if no state of [shifts] is there.
 export fn state_of(shifts: [u8], running: T) -> u8 where T in u32, u64 {
-  for state in 0..length(shifts) bound 64 {
+  for state in 0..length(shifts) bound most_states {
     if shifts[state] == running & (bits(T) - 1) { return u8(state) }
   }
   return reject
 }
 
-// The bits above the shift are never read, 5 bits of a word of 32 and 6 of a word of 64.
+// The bits above the shift are never read.
 property(running: u64) {
-  let short: u32 = running & 0xFFFFFFFF
-  let (low, long) = (short & 31, running & 63)
-  state_of(shifts = tallied, running = short) == (if low % 5 == 0 and low <= 25 then u8(low / 5) else reject)
-  state_of(shifts = tallied, running = running) == (if long % 5 == 0 and long <= 25 then u8(long / 5) else reject)
+  let short: u32 = wrap(running)
+  let (low, long) = (short & (bits(u32) - 1), running & last)
+  state_of(shifts = tallied, running = short) == (if low % short_field == 0 and low / short_field < length(tallied)
+          then u8(low / short_field)
+          else reject)
+  state_of(shifts = tallied, running = running) == (if long % short_field == 0 and long / short_field < length(tallied)
+          then u8(long / short_field)
+          else reject)
 }
 
 // Side by side, the least word of a symbol is the shift that each state moves to, one behind another.
-property(moves: u64, wide: bool, count: u32 in 1..=10) {
+property(moves: u64, wide: bool, count: u32 in 1..=most_wide) {
   let width: Width = if wide then .wide else .narrow
-  let states = min(count, if wide then 10 else 6)
-  let table = stack([u8; 10])
-  let shifts = stack([u8; 10])
+  let states = min(count, if wide then most_wide else most_narrow)
+  let table = stack([u8; most_wide])
+  let shifts = stack([u8; most_wide])
   var word: u64 = 0
   for s in 0..states {
-    let to: u32 = (moves >> (4 * s)) % states
+    let to: u32 = (moves >> (long_field * s)) % states
     table[s] = u8(to)
     shifts[s] = plain_shift(state = s, width = width) else { return false }
     let goal = plain_shift(state = to, width = width) else { return false }
-    word = word | (u64(goal) << (shifts[s] & 63))
+    word = word | (u64(goal) << (shifts[s] & last))
   }
   let own = shifts[0..states]
   pack_symbol(table = table[0..states], symbols = 1, shifts = own, width = width, symbol = 0) == word
@@ -159,7 +185,7 @@ property(moves: u64, wide: bool, count: u32 in 1..=10) {
 
 /// Returns the running value after all of [bytes], from [running]. Only the shift in the low bits of the running value
 /// is read.
-export fn run(words: [T; 256], running: T, bytes: [u8]) -> T where T in u32, u64 {
+export fn run(words: [T; most_symbols], running: T, bytes: [u8]) -> T where T in u32, u64 {
   var state = running
   for i in 0..length(bytes) bound greatest(u32) { state = words[bytes[i]] >> (state & (bits(T) - 1)) }
   return state
@@ -169,18 +195,19 @@ export fn run(words: [T; 256], running: T, bytes: [u8]) -> T where T in u32, u64
 /// with. The four have one length, or nothing runs and the result is none. The streams do not wait for each other, so a
 /// processor takes their steps side by side, as many as it loads words in one cycle. One long stream is cut into four
 /// so: each later part begins a few symbols early in a state that falls into step, where the machine has one.
-export fn run_four(words: [u32; 256], a: [u8], b: [u8], c: [u8], d: [u8], running: u32x4) -> u32x4? {
+export fn run_four(words: [u32; most_symbols], a: [u8], b: [u8], c: [u8], d: [u8], running: u32x4) -> u32x4? {
   let n = length(a)
   if length(b) != n or length(c) != n or length(d) != n { return none }
+  let low: u32 = bits(u32) - 1
   var p = running.x
   var q = running.y
   var r = running.z
   var s = running.w
   for i in 0..n bound greatest(u32) {
-    p = words[a[i]] >> (p & 31)
-    q = words[b[i]] >> (q & 31)
-    r = words[c[i]] >> (r & 31)
-    s = words[d[i]] >> (s & 31)
+    p = words[a[i]] >> (p & low)
+    q = words[b[i]] >> (q & low)
+    r = words[c[i]] >> (r & low)
+    s = words[d[i]] >> (s & low)
   }
   return (p, q, r, s)
 }
@@ -204,9 +231,9 @@ const tallied: [u8; 6] = [for s in 0..6 {
     let shift = plain_shift(state = s, width = .narrow) else reject
     shift
   }]
-const counts: [u32; 256] = [for b in 0..256 {
+const counts: [u32; most_symbols] = [for b in 0..most_symbols {
     let word = pack_symbol(table = tally, symbols = 2, shifts = tallied, width = .narrow, symbol = min(b, 1)) else 0
-    u32(word & 0xFFFFFFFF)
+    wrap(u32(word))
   }]
 const ones: [u8] = [1, 1, 0, 1, 1, 1, 0, 1, 1]
 const shared: [u8] = [0, 0, 5, 10, 15, 20]

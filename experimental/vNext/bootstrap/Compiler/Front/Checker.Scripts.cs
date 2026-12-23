@@ -216,11 +216,14 @@ public sealed partial class Checker {
         var name = current.Name.Split(FunctionSymbol.Made)[0];
         Error("E015", s.Span, new(where == Where.Tick || showing ? "`wait` can stand only in a script" : $"`wait` can stand only in a script, and `{name}` is a function") {
             Note = where == Where.Tick ? "`begin` and `tick` end within the tick in which they began." : showing ? "An example goes on by calling `tick`." : "A function returns to its caller within the same tick.",
-            Help = where == Where.Tick ? "Move this code into a `script` and start it here." : showing ? "Write `for i in 0..n { tick(own = &own) }` to let time pass."
+            Help = where == Where.Tick ? IntoScript : showing ? "Write `for i in 0..n { tick(own = &own) }` to let time pass."
                 : $"Make `{name}` a script, start it, and write `wait until not {name}.running` where its end matters.",
         }, Stand(s.Span, ""));
         return false;
     }
+
+    /// <summary>How code of a tick that has to wait becomes a script. One that each tick starts would begin anew in each and never get past a <c>wait</c>.</summary>
+    string IntoScript => current.Name == "tick" ? "Move this code into a `script`, such as `walk`, and start it with `if not walk.running { walk() }`. Each start begins it anew." : "Move this code into a `script` and start it here.";
 
     /// <summary>What a <c>return</c> gives where the checker is now.</summary>
     Ty Returns => scripting?.Result ?? current.Result;
@@ -491,7 +494,7 @@ public sealed partial class Checker {
             var word = tree.TokenAt(s.First).Span;
             Error("E015", word, new("`until` can stand only in a script") {
                 Note = "It ends a part of a script at one of its `wait`s, and only a script waits.",
-                Help = where == Where.Tick ? "Move this code into a `script` and start it here." : "Ask with `if`, or make this a script.",
+                Help = where == Where.Tick ? IntoScript : "Ask with `if`, or make this a script.",
             }, Stand(word, "if not"));
             return null;
         }

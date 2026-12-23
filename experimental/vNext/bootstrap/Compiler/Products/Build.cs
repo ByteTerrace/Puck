@@ -284,10 +284,11 @@ public static class Builder {
         return stages.Run("optimize", () => WorkedOut.In(linked));
     }
 
-    /// <summary>What is decided about the long loops that a module's tick comes to: whether they run on several cores, or why not.</summary>
-    internal static IReadOnlyList<Splitting.Decision> Loops(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below) {
-        var stages = new Stages();
-        return p.Roots.Contains("tick") ? Splitting.Decide(Folded(Hollowed(p.Pir!), p.Roots, below, stages), p.Roots, stages, null).Decisions : [];
+    /// <summary>What is decided about the long loops of <paramref name="function"/> in a module with a tick: whether they run on several cores, or why not.</summary>
+    internal static IReadOnlyList<Splitting.Decision> Loops(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, string function) {
+        if (!p.Roots.Contains("tick")) return [];
+        var (stages, whole) = (new Stages(), Folded(Hollowed(p.Pir!), p.Roots, below, new Stages()));
+        return Splitting.Decide(whole, p.Roots, stages, null, [.. whole.Functions.Where(f => f.Name.Split(FunctionSymbol.Made)[0] == function)]).Decisions;
     }
 
     static Tiered<MachineCode> Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Pieces? pieces) {
@@ -299,6 +300,9 @@ public static class Builder {
         if (CallRecords.Recorded is { } recording) cpu = recording.Insert(cpu);
         return stages.Run("link", () => Linker.Both(cpu, roots, stages, pieces));
     }
+
+    /// <summary>The machine code of a module for the baseline target, for a product that was made without it.</summary>
+    internal static MachineCode Image(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below) => Coded(Hollowed(p.Pir!), p.Roots, below, new Stages(), null).Low;
 
     /// <summary>Reattaches lazy machine-code loading or recompilation to a product loaded from the build cache.</summary>
     internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf, Pieces? pieces = null) =>

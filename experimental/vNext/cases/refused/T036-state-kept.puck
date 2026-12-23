@@ -1,0 +1,4 @@
+module Desk
+state { asked: u32 = 0 }
+// says T036 placeholder
+tick { let own = &state own.asked = 1 }

@@ -8,7 +8,7 @@ namespace Puck.Compiler.X64;
 /// and Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>. Steam Deck cycle counts take precedence for common instructions.
 /// </remarks>
 public static class Zen2 {
-    const int Alu = 0xF, Jumps = 0x9, One = 2, Two = 4, Loads = 0x30, Stores = 0x40, F0 = 0x80, F1 = 0x100, F2 = 0x200, F3 = 0x400, Roots = 0x800, Quotients = 0x1000, F01 = F0 | F1, F12 = F1 | F2, F23 = F2 | F3, F013 = F01 | F3, Float = F01 | F23;
+    const int Width = 6, Alu = 0xF, Jumps = 0x9, One = 2, Two = 4, Loads = 0x30, Stores = 0x40, F0 = 0x80, F1 = 0x100, F2 = 0x200, F3 = 0x400, Roots = 0x800, Quotients = 0x1000, F01 = F0 | F1, F12 = F1 | F2, F23 = F2 | F3, F013 = F01 | F3, Float = F01 | F23;
     const Uses Into = Uses.RmIn | Uses.RegOut, Both = Into | Uses.RegIn, Set = Uses.Sets, Packs = Both | Uses.Vectors;
 
     /// <summary>The Steam Deck's core.</summary>
@@ -18,13 +18,15 @@ public static class Zen2 {
         // Steam Deck measurements: 6 movs or 6 nops take 1.20 cycles, 4 movs with a fused cmp and je 1.00; 1 xchg with
         // 4 movs, 2 with 2 and 3 alone, 6 operations each, 1.00.
         Dispatch = 5,
-        Operations = 6,
+        Operations = Width,
         Reorder = 224,
         Renames = 108,
         Queues = 4,
         Depth = 16,
         Loads = Loads,
         Stores = Stores,
+        // Beside 29 adds, 4 stores made a loop of 8 cycles take 9 on Steam Deck, and 8 stores 10, of a register, a number or a vector alike; 8 loads or nops added nothing.
+        Data = Alu,
         Jumps = Jumps,
         Kept = 48,
         Load = (4, 5, 7),
@@ -159,7 +161,8 @@ public static class Zen2 {
         (3, 0x38) => new(1, F2, Packs),
         (3, 0x39) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.Vectors),
         (3, 0x4C) => new(1, F0, Packs),  // vpblendvb also reads the mask that its immediate names, which no row can say.
-        (3, 0x44) => new(4, F01, Packs, 6, 4),
+        // On Steam Deck, 1, 2, 4 and 8 pclmulqdq take 2 cycles each, and 2 of them add 2 cycles to 16 adds: their 4 operations share a dispatch cycle with nothing.
+        (3, 0x44) => new(4, F01, Packs, 4, Width),
         (3, 0xF0) => new(1, Alu, Into),
         _ => throw new InvalidOperationException($"Missing Zen 2 timing entry for opcode {i.Map}/0x{i.Opcode:x2}; add a case to {nameof(Zen2)}.{nameof(Rows)}."),
     };

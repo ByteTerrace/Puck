@@ -977,8 +977,14 @@ positional fn is_left(l: &Learned, kept: Kept, name: u32) -> bool {
   return is_left
 }
 
-// Knows only what every place held on both ways.
-positional fn either_memory(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
+/// The same as [recall], but only if nothing was written since [to], on no way that leads here.
+export positional fn recall_since(l: &Learned, d: &Draft.Draft, kept: Kept, to: Mark) {
+  for k in to.memory..max(l.memory.count, to.memory) { if (l.memory.get(k) else Held()).name == 0 { return } }
+  l.recall(&d, kept)
+}
+
+/// Knows only what every place held on both of the ways [a] and [b] that lead here.
+export positional fn either_memory(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
   if not l.writes(a) and not l.writes(b) { return }
   let end = l.memory.count
   let from = end - min(u32(min(length(l.seen()), greatest(u32))), end)

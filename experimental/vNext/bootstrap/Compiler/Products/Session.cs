@@ -179,7 +179,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                     new(other.Standard && !tree.Source.Standard ? $"Module name `{name}` conflicts with a standard-library module" : $"Duplicate {kind} name `{name}`") {
                         Name = name,
                         Places = other == tree.Source ? [(same.Token(TokenKind.Name, 1)!.Value.Span, "first declared here")] : [],
-                        Note = other != tree.Source && !other.Standard ? $"Also declared in `{other.Path}`." : null,
+                        Note = other != tree.Source && !other.Standard ? $"Also declared in `{other.Shown}`." : null,
                         Help = "Choose a distinct name.",
                     }, new Edit(token.Span, name + "2", Trust: Trust.Placeholder));
             }
@@ -242,6 +242,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             }
             return 0;
         });
+        if (errors.Any) words = words.Without(Compiler.Words.Unstarted);
         (errors, words) = Tried(errors, words);
         var planned = new List<WorldProduct>();
         // A world can read what another one exports, so all of them are checked before any is composed.

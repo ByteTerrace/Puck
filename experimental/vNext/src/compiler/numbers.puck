@@ -117,16 +117,19 @@ export positional fn operate(
       c.stop(.more_than_128_bits, node)
       return Checking.Found()
     }
-    let is_cut = a.kind != b.kind and (Operators.is_cut(&c, a, both) or Operators.is_cut(&c, b, both))
+    let is_cut = a.kind != b.kind
+        and (Operators.is_cut(&c, a, both) or (not own.shifts and Operators.is_cut(&c, b, both)))
     let kind = if Operators.width(Operators.said(a)) >= Operators.width(Operators.said(b)) then Operators.said(a)
         else Operators.said(b)
-    let same = Operators.beside(&c, left, right, both)
+    // The count of a shift says nothing of the type that this gives.
+    let same = if own.shifts then Operators.turn_both(&c, left, right, both)
+        else Operators.beside(&c, left, right, both)
     a = same.a
     b = same.b
     let made = whole(&c, op, a, b, want, node)
     return exact(&c, made, if own.shifts then Operators.said(left) else kind, is_cut)
   } else if own.shifts {
-    if c.range(b).within(Bounds.full(a.kind)) { b = Operators.into(&c, b, a.kind) }
+    if c.range(b).within(Bounds.full(a.kind)) { b = Operators.turn(&c, b, a.kind) }
   } else {
     let same = common(&c, a, b)
     a = same.a
@@ -422,6 +425,12 @@ export positional fn compared(
     if not a.kind.is_integer() or not b.kind.is_integer() { c.stop(.comparisons_of_other_values, node) }
     return Longs.compared(&c, op, a, b)
   }
+  if a.kind.is_fixed() != b.kind.is_fixed() {
+    // Beside a fixed-point number stands a whole one that is sure to be one too.
+    let kind = if a.kind.is_fixed() then a.kind else b.kind
+    if a.kind.is_integer() and Fixed.takes(kind, c.range(a)) { a = Fixed.converted(&c, a, kind, node) }
+    if b.kind.is_integer() and Fixed.takes(kind, c.range(b)) { b = Fixed.converted(&c, b, kind, node) }
+  }
   if a.kind != b.kind {
     if not a.kind.is_integer() or not b.kind.is_integer() {
       c.stop(.comparisons_of_other_values, node)
@@ -599,6 +608,15 @@ export positional fn beside(
   return settled(&c, found, wider(kind.is_signed(), found.range, true), node)
 }
 
+// Whether [a] is a `u256` that a shift to the right made at most half of all. Its range cannot say so: the greatest
+// number of a range stands for all above it too.
+positional fn is_halved(c: &Checking.Checking, a: Checking.Found) -> bool {
+  if a.kind != .u256 or a.gives != .value { return false }
+  let maker = c.draft.code.maker(Learned.plain(&c.draft, a.value))
+  if c.draft.code.step(maker).op != .shift_right { return false }
+  return c.draft.known(c.draft.code.read_at(maker, 1)).range.low >= 1
+}
+
 /// What `kind(...)` makes of [a], with [mode] for what does not fit. An `else` around says nothing of that: it is asked
 /// for a value that is not there, and not for one that the source says to be another.
 export positional fn converted(
@@ -628,7 +646,7 @@ export positional fn converted(
   }
   let full = Bounds.full(kind)
   let range = c.range(a)
-  let is_held = Bounds.takes(kind, a.kind, range)
+  let is_held = Bounds.takes(kind, a.kind, range) or (kind == .i256 and is_halved(&c, a))
   if a.gives == .number and not (kind == .u256 and range.low < 0) {
     if is_held or mode == .wrap { return c.number(kind, Bounds.cyclic(kind, a.range.low), a.after) }
   }

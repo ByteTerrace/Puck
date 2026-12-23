@@ -560,13 +560,15 @@ public sealed partial class Checker {
             return Refused();
         }
         if (writes && at.Only) {
-            Error("N011", over.Span, new($"Cannot change the members of `{home.Text}` here, because it is only read") { Help = "Leave the `&` out." }, Replace(over.Span, home.Text));
+            Error("N011", over.Span, new($"Cannot change the members of `{home.Text}` here, because it is only read") {
+                Help = OnlyRead(home) is var (parameter, type) ? $"Give `{parameter}` the type `{type}` to change them, or leave the `&` out to read them." : "Leave the `&` out to read them.",
+            }, Stand(over.Span, home.Text));
             return Refused();
         }
         if (writes && p.Element is not Ty.Record) {
             Error("T048", over.Span, new($"A member of `{home.Text}` is `{p.Element}`, which has no parts to change") {
-                Help = $"Go over `{home.Text}` without `&`, and assign `{home.Text}[id]`.",
-            }, Replace(over.Span, home.Text));
+                Help = $"Write `for ({(idName is { } named ? s.TextOf(named) : "id")}, {s.TextOf(m)}) in {home.Text}`, and assign `{home.Text}[{(idName is { } given ? s.TextOf(given) : "id")}] = ... else {{ continue }}`.",
+            }, pair ? [Replace(over.Span, home.Text)] : [Replace(m.Span, $"(id, {s.TextOf(m)})"), Replace(over.Span, home.Text)]);
             return Refused();
         }
         if (writes) Turned(home, Uses.Writes);

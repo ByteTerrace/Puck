@@ -121,6 +121,7 @@ export fn check(
   c.shown = shown
   c.test = Checking.Test()
   c.function = nowhere
+  c.played = nowhere
   c.chosen = nowhere
   of.asks = module(&c, lent)
   let _ = c.is_done(0, false)
@@ -170,16 +171,16 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   let functions = c.functions.count
   Raws.place(&c)
   Imports.read(&c)
-  Structs.all(&c)
+  let waits = not Structs.all(&c, false)
   let asks = if lent == "" then Workings.asks(&c) else ""
   if asks != "" { return asks }
   let to = stack(Edited.Written)
   let work = stack(Workings.Work)
-  for k in 0..c.constants.count {
-    constant(&c, k)
-    if not c.goes_on() and not c.is_unproved() { work_out(&c, k, &work, lent, &to) }
-    let _ = c.is_done((c.constants.get(k) else Checking.Constant()).name, true)
+  if waits {
+    for k in 0..c.constants.count { if Structs.waits_for(&c, k) { settled(&c, k, &work, lent, &to) } }
+    let _ = Structs.all(&c, true)
   }
+  for k in 0..c.constants.count { settled(&c, k, &work, lent, &to) }
   Workings.finish(&c, &work)
   for k in 0..functions { head(&c, k) }
   for k in 0..c.foreigns.count { foreign_head(&c, k) }
@@ -376,6 +377,14 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     declare_state(&c, node)
     return
   }
+  if kind == .Tick or kind == .Begin {
+    let text = c.word(node, 0)
+    if not is_new(&c, node, text) { return }
+    let _ = c.kept.put(&c.functions, Checking.Function(name = c.name(text), node = node, effect = .sim, outside = ""))
+    // Only an example can call it.
+    c.miss(c.name(text), .function, .worlds)
+    return
+  }
   if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
     if let text = unknown(&c, node) { let _ = c.is_done(c.name(text), true) }
@@ -445,6 +454,15 @@ positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
   let is_twin = what == .function and c.kind(node) == .Function
   if not is_so { c.stop(if is_twin then .shaders else .name_of_its_own, node) }
   return is_so
+}
+
+// Has the constant [at] be known, or notes what stopped that.
+positional fn settled(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [u8], to: &Edited.Written) {
+  let own = c.constants.get(at) else { return }
+  if c.meaning(own.name).means != .constant { return }
+  constant(&c, at)
+  if not c.goes_on() and not c.is_unproved() { work_out(&c, at, &w, lent, &to) }
+  let _ = c.is_done(own.name, true)
 }
 
 positional fn constant(c: &Checking.Checking, at: u32) {
@@ -575,6 +593,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   Versions.again(&c, at)
   own.opens = Opens.declare(&c, own.node)
   own.params.at = c.params.count
+  if is_played(&c, own) { play(&c, own.node) }
   var part = c.first(own.node)
   while part != nowhere and c.goes_on() bound nowhere {
     let kind = c.kind(part)
@@ -631,6 +650,27 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   c.forget(meanings)
 }
 
+// Whether [own] is the `tick` or the `begin` of the module.
+positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
+  return not own.is_test and (c.kind(own.node) == .Tick or c.kind(own.node) == .Begin)
+}
+
+// What the `tick` or `begin` [node] takes: the state, and what the world has besides. The source names neither.
+positional fn play(c: &Checking.Checking, node: u32) {
+  let what = c.meaning(c.name("State"))
+  if what.means == .later { c.stop(what.why, node) }
+  if c.kind(node) == .Tick {
+    // Scripts go on in it, and it hands over what the passes show.
+    if c.child(c.child(0, .Module), .Script) != nowhere { c.stop(.what_scripts_go_on_in, node) }
+    if c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.shaders, node) }
+  }
+  let bare = Records.said(&c, c.plain(.ptr))
+  let lent = Types.Type(form = .reference, of = c.state)
+  let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
+  c.kept.push(&c.params, Checking.Param(name = c.name("self"), type = own))
+  c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
+}
+
 // Writes the code of the function [at] and puts it into the module.
 positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let own = c.functions.get(at) else { return }
@@ -646,7 +686,8 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Versions.again(&c, at)
   let is_value = not (c.kind(own.node) == .Function
       or c.kind(own.node) == .ForeignFunction
-      or c.kind(own.node) == .Example)
+      or c.kind(own.node) == .Example
+      or is_played(&c, own))
   let body = if is_value then own.node else c.child(own.node, .Block)
   Opens.again(&c, own.opens)
   Statements.make_room(&c, body, own.gives)
@@ -658,15 +699,21 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   Rounds.begin(&c)
   let end = c.args.count
+  c.played = nowhere
   var next_at: u32 = 0
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
+    let next = sat(next_at + Records.leaves(&c, param.type.type).count)
+    let values = Checking.args_of(&c, next_at, next)
+    if is_played(&c, own) {
+      if nth == 0 and c.state != 0 { c.played = Locals.declare(&c, param.name, param.type, values, false) }
+      next_at = next
+      continue
+    }
     if not c.is_free(param.name) {
       c.stop(.name_of_its_own, own.node)
       return
     }
-    let next = sat(next_at + Records.leaves(&c, param.type.type).count)
-    let values = Checking.args_of(&c, next_at, next)
     c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
     next_at = next
   }
@@ -683,7 +730,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
   let params = Checking.args_of(&c, 0, end)
-  let results = Statements.values_of(&c, c.result)
+  let results = Locals.values_of(&c, c.result)
   for nth in 0..gives.count {
     c.kept.push(&c.args, (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value)
   }
@@ -870,6 +917,11 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     let row = &c.module.functions.items[k] else { break }
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
+    // Every machine has to come to the same state.
+    if is_played(&c, own) and u8(own.effect) & ~u8(Pir.Effect.sim) != 0 {
+      c.stop(.code_that_a_world_can_run, own.node)
+      let _ = c.is_done(own.name, false)
+    }
   }
 }
 

@@ -3,6 +3,7 @@
 module Matches
 import Checking
 import Enums
+import Locals
 import Numbers
 import Pir
 import Records
@@ -154,4 +155,77 @@ export positional fn valued(c: &Checking.Checking, node: u32) -> u32 {
 export positional fn last_of(c: &Checking.Checking, part: u32) -> u32 {
   let block = c.child(part, .Block)
   return c.part(block, max(c.count(block), 1) - 1)
+}
+
+/// The value of the `match` that was worked out last.
+export positional fn given(c: &Checking.Checking) -> Checking.Found {
+  let own = c.valued.get(wrap(c.valued.count - 1)) else { return Checking.Found() }
+  if own.into == nowhere { return own.found }
+  let from = c.args.count
+  let all = Locals.values_of(&c, own.into)
+  for nth in 0..all.count { c.kept.push(&c.args, (c.locals.get(wrap(all.at + nth)) else Checking.Local()).value) }
+  let values = Checking.args_of(&c, from, c.args.count)
+  c.args.count = min(c.args.count, from)
+  var type = own.type
+  type.type = if type.kind == .none then type.type else c.plain(type.kind)
+  var found = Records.given(&c, type, values, c.draft.here())
+  found.fresh = false
+  return found
+}
+
+/// The value of the `match` [node], which stands in the middle of an expression. [Statements] tries that out first, and
+/// gets the type that is asked for here. Then it runs the arms, and comes back.
+export positional fn inside(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  let own = &c.valued.items[wrap(c.valued.count - 1)] else {
+    c.stop(.match_in_an_expression, node)
+    return Checking.Found()
+  }
+  if own.node == node and own.into != nowhere { return given(&c) }
+  if own.node == node { own.type = if want.type != 0 then Records.said(&c, want.type) else Checking.Said() }
+  c.stop(.match_in_an_expression, node)
+  return Checking.Found()
+}
+
+/// The `match` in the middle of what the statement [node] works out, or [nowhere]. Its arms run before all of that, so
+/// only names may stand in front of it, and nothing on the way to it may say whether it runs.
+export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
+  let kind = c.kind(node)
+  if kind != .Let and kind != .Var and kind != .Assign and kind != .Return and kind != .Call and kind != .Value {
+    return nowhere
+  }
+  let end = c.tree.node(node).next
+  var to = wrap(node + 1)
+  while to < end and c.kind(to) != .Match bound nowhere {
+    let what = c.kind(to)
+    // Blocks have statements of their own.
+    if what == .Handed or what == .Block { return nowhere }
+    wrap(to += 1)
+  }
+  if to >= end { return nowhere }
+  var at = node
+  while at != to bound nowhere {
+    var part = c.first(at)
+    while c.tree.node(part).next <= to bound nowhere {
+      if not is_still(&c, at, part) { return nowhere }
+      part = c.after(at, part)
+    }
+    at = part
+    let what = c.kind(at)
+    // Beside an operator or in what the language does by a name, no place says the type.
+    let is_call = what == .Invoke and c.built_in(at).does == .nothing
+    if at != to and not is_call and what != .Group and what != .Arguments and what != .Argument { return nowhere }
+  }
+  return to
+}
+
+// Whether [part], which stands in [node], only names something: it is the same whenever it is looked at.
+positional fn is_still(c: &Checking.Checking, node: u32, part: u32) -> bool {
+  let is_called = c.kind(part) == .Select and c.kind(node) == .Invoke
+  for at in part..max(part, c.tree.node(part).next) {
+    let kind = c.kind(at)
+    let holds = kind == .Argument or kind == .Group or kind == .Bindings or (is_called and at == part)
+    let names = kind == .Name or kind == .Number or kind == .Text or kind == .NamedType
+    if not holds and not names { return false }
+  }
+  return true
 }

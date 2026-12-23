@@ -1,0 +1,15 @@
+module Main
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] on: u32 = 0 }
+fn put(own: &State) {
+  // says N009 suggestion "Write `own.units`"
+  for u in &units { u.hp = 1 }
+  // says N011 suggestion "Write `own.on`"
+  on = 1
+}
+fn count() -> u32 {
+  var n: u32 = 0
+  // says N009 placeholder "pass `units = units`"
+  for u in units { n = u.hp }
+  return n
+}

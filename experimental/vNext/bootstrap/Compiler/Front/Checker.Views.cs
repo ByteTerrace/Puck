@@ -153,7 +153,8 @@ public sealed partial class Checker {
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
                 return Bad("T032", span, new($"Optional value {Quoted(Text(span), "here")} of type `{maybe}` may be `none`") {
-                    Help = "Unwrap it with `if let`, bind it with `let` and an exiting `else` branch, or drop it with `let _ =`.",
+                    Help = span == dropped ? "Unwrap it with `if let`, bind it with `let` and an exiting `else` branch, or drop it with `let _ =`."
+                        : $"Say what to take instead of `none`, as in `({(Quoted(Text(span), "") is { Length: > 0 } ? Text(span) : "...")} else {(maybe.Of.Pir is null ? "..." : Zero(maybe.Of))})`, unwrap it with `if let`, or bind it with `let` and an exiting `else` branch.",
                 }, fix);
             }
             var (store, name) = Keep(e);
