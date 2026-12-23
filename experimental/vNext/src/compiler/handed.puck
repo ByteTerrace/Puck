@@ -393,18 +393,6 @@ export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
   let reads = stack(Lists.List(u32))
   code.room.push_all(&reads, code.reads(call))
   let before = reads.count
-  // Behind a choice of one of several references, [Rows] reads what it asked or the row that it gave beside it, and
-  // no variable around the block stands for those.
-  for one in found.used() {
-    let kind = code.type(one.value).kind
-    let op = code.step(code.maker(one.value)).op
-    if kind != .bool and (kind != .ptr or op != .branch) { continue }
-    if any(for local in c.locals.used() { local.value != nowhere and code.stand(local.value) == one.value }) {
-      continue
-    }
-    let label = if kind == .bool then c.labels.c else c.labels.p
-    let _ = Locals.hide(&c, label, Records.said(&c, c.plain(kind)), one.value)
-  }
   let locals = stack(Lists.List(u32))
   for k in 0..c.locals.count {
     let local = c.locals.get(k) else { break }
@@ -418,9 +406,15 @@ export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
       code.room.push(&reads, value)
     }
   }
-  if any(for one in found.used() { one.local == nowhere }) {
-    c.stop(.what_a_block_reads_that_no_variable_around_it_is, give.node)
-    return
+  // A start of a script reads what no variable around the block stands for, as where the population lies, or what the
+  // choice of one of several references asked. Each such value gets a local without a name, behind all others.
+  for nth in 0..found.count {
+    let one = &found.items[nth] else { break }
+    if one.local != nowhere { continue }
+    let type = Records.said(&c, c.plain(code.type(one.value).kind))
+    one.local = locals.count
+    code.room.push(&locals, Locals.hide(&c, c.labels.here, type, one.value))
+    code.room.push(&reads, one.value)
   }
   code.set_reads(call, reads.used())
   if let step = &code.steps.items[call] { step.shared = sat(reads.count - before) }

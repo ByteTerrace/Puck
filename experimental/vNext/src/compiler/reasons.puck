@@ -183,7 +183,6 @@ export enum Reason: u16 {
   view_of_whole_numbers = 218
   views = 222
   views_of_one_type = 250
-  what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_table_holds = 224
   what_scripts_go_on_in = 288
   where_clauses = 225
@@ -388,7 +387,6 @@ const rows: [Row] = [
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
   (.views, "views", false),
   (.views_of_one_type, "not proved: views of one type", true),
-  (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
   (.what_a_table_holds, "what a table holds", false),
   (.what_scripts_go_on_in, "what scripts go on in", false),
   (.where_clauses, "`where`", false),
