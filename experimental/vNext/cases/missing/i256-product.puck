@@ -1,7 +1,9 @@
-// A fourth power can fit the destination even when its high words are needed.
+// Missing: `floor` into 256 bits works in 128. A fourth power can fit the destination even when its high words are
+// needed.
 module Powers
 
 fn fourth(x: fixed64) -> i256 {
+  // says R007
   let p: i256 = floor(x * x * x * x)
   return p
 }

@@ -1363,10 +1363,16 @@ positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
 }
 
 /// Checks the blocks of tests of the module at [at] of [Session.parts], which is checked, and tries them. [to] counts
-/// them. Returns `false` if the system gives no memory.
-export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
+/// them if [runs], or else only says what is wrong with them. Returns `false` if the system gives no memory.
+export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> bool {
   let one = &s.parts.items[at] else { return true }
-  if one.state != .checked or one.sort != .module { return true }
+  if one.sort != .module or one.made == 0 or one.is_broken { return true }
+  if one.state != .checked {
+    // What is wrong with its imports would be told again.
+    for link in Pir.each(s.links.items, one.imports) {
+      if (s.parts.get(find(&s, link.name) else nowhere) else Part()).state != .checked { return true }
+    }
+  }
   let place = s.ask(at, .tests)
   if place == 0 { return false }
   one.tested = place
@@ -1386,7 +1392,7 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
     )
     s.room.push(&s.messages, message)
   }
-  if is_wrong { return true }
+  if is_wrong or not runs { return true }
   if made.why != "" or made.checking.stops.count > 0 {
     put_stop(&s, at, &made)
     return true

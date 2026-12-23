@@ -4,6 +4,8 @@
 /// edit is trusted, and texts in double quotes that its problem, note or help holds. `// edits mend it` asks that the
 /// edits of the messages, put in round after round, leave a program that checks.
 raw module Cases
+import Building
+import Builds
 import Lists
 import Excerpts
 import Messages
@@ -222,16 +224,38 @@ export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lis
 export positional fn try_all(s: &Sessions.Session, told: &Tried.Told) -> bool {
   if not s.check() { return false }
   let is_wrong = s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
-  if not is_wrong {
-    let _ = Runs.host(to = &s.host, stack = Shell.stack_bytes)
-    for k in s.order.used() {
-      let part = s.parts.get(k) else { continue }
-      let from = s.sources.get(part.source) else { continue }
-      if from.named and not s.test(k, &told) { return false }
-    }
+  if not is_wrong { let _ = Runs.host(to = &s.host, stack = Shell.stack_bytes) }
+  for k in s.order.used() {
+    let part = s.parts.get(k) else { continue }
+    let from = s.sources.get(part.source) else { continue }
+    if from.named and not s.test(k, not is_wrong, &told) { return false }
   }
   s.check_comments()
   s.settle()
+  return true
+}
+
+/// Has [s] take over the state of the program `NAME.before.puck` beside [path], if there is one: its worlds count as
+/// those that run.
+export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, path: [u8]) -> bool {
+  if not Shell.ends_with(path, ".puck") { return true }
+  let paths = stack([Shell.Path; 1])
+  paths[0] = Shell.Path(text = m.joined(path[0..sat(length(path) - 5)], ".before.puck"))
+  if not Shell.is_file(paths[0].text) { return true }
+  let before = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  let folder = "out/before/o"
+  if not before.open(by = &m.system) or not b.open(&m, "out/before", folder) { return false }
+  if not Workspace.give(&m, &l, &before, paths) or not before.check() { return false }
+  for k in 0..before.parts.count {
+    let part = before.parts.get(k) else { break }
+    if part.sort != .world { continue }
+    let world = stack(Builds.World)
+    if not b.compose(&before, k, false, &world) { return false }
+    if not Building.accept(&m, &s, m.copied(world.name), m.copied(Builds.hex(&m.room, world.digest)), folder) { return false }
+  }
+  b.close()
+  before.close()
   return true
 }
 
@@ -241,7 +265,8 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lis
   paths[0] = Shell.Path(text = path)
   let s = stack(Sessions.Session)
   let told = stack(Tried.Told)
-  if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) or not try_all(&s, &told) {
+  let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
+  if not is_open or not try_all(&s, &told) {
     put(&m, &to, "the system gives no memory to check this\n")
     return
   }
@@ -282,7 +307,8 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
   for round in 0..most_rounds {
     Workspace.replace(&l, path, now)
     let s = stack(Sessions.Session)
-    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) or not s.check() {
+    let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
+    if not is_open or not s.check() {
       put(&m, &to, "the system gives no memory to check what its edits made\n")
       break
     }
