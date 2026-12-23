@@ -141,6 +141,9 @@ static partial class Both {
         var startChecks = new ConcurrentBag<bool>();
         // Of each whole module with passes, whether pass metadata agrees.
         var passChecks = new ConcurrentBag<bool>();
+        // Of each version specialized with a world's numbers, whether all checks agree.
+        var versionChecks = new ConcurrentBag<bool>();
+        var versionRows = new ConcurrentBag<Row>();
         // Of each function with explanation marks, if requested, whether explained PIR matches C#.
         var explainedRows = new ConcurrentBag<(string Module, string Function, string? Diff)>();
         var unexplained = new ConcurrentBag<string>();
@@ -274,6 +277,113 @@ static partial class Both {
                 }
             }
         });
+        Parallel.ForEach(programs.SelectMany(p => p.Made.Versions.Where(v => p.Ours.Contains(v.Product.Name)).Select(v => (p.Made, Version: v))), one => {
+            var (all, v) = (one.Made.Modules, one.Version);
+            var m = v.Product;
+            var name = m.Name;
+            var label = $"{name}({v.World}.{v.Instance})";
+            using var tree = Only(m.Source!, name);
+            ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
+            var checkedAll = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Waits | Front.Asked.Starts | Front.Asked.Passes, interfaces: one.Made.Interfaces.Values, given: v.Numbers);
+            var (text, face, why, where, stops, layout, marks, signatures, notes, scriptWaits, scriptStarts, passShapes) = (checkedAll.Pir, checkedAll.Interface, checkedAll.Why, checkedAll.At, checkedAll.Stops, checkedAll.Layout, checkedAll.Marks, checkedAll.Signatures, checkedAll.Names, checkedAll.Waits, checkedAll.Starts, checkedAll.Passes);
+            answers.Add($"{label} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{Convert.ToHexString(signatures)}\n{stops}\n{why}")}");
+            var original = v.Original.Value;
+            var (theirs, beside) = (original.Functions(false), original.Functions(true));
+            var meant = original.Names;
+            var noted = notes.ToHashSet();
+            names.Add((meant.Count(noted.Contains), meant.Count));
+            if (asked.Contains("names")) {
+                foreach (var r in meant.Where(r => !noted.Contains(r)).Select(r => (Of: "C#  ", Name: r)).Concat(notes.Where(r => !meant.Contains(r)).Select(r => (Of: "Puck", Name: r))).OrderBy(r => r.Name.At.Start)) {
+                    say($"{r.Of} {label} {m.Source!.Path}:{m.Source.Position(r.Name.At.Start).Line} `{m.Source.Slice(r.Name.At)}` in {r.Name.Owner}: {r.Name.Use} {r.Name.Module}.{r.Name.Name} {r.Name.Member}");
+                }
+            }
+            string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
+            var stopped = stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).ToArray();
+            var ok = why is null && stopped.Length == 0;
+            foreach (var s in stopped) versionRows.Add(new(label, s[0].Length > 0 && theirs.ContainsKey(s[0]) ? s[0] : "", Sort.Stopped, s[2], At(int.Parse(s[1]))));
+            if (why is not null && stopped.Length == 0) versionRows.Add(new(label, "", Sort.Stopped, why, At(where)));
+            if (tree.Root.All(SyntaxKind.Module).First().Child(SyntaxKind.State) is not null) {
+                var isLaid = layout.AsSpan().SequenceEqual(m.State.Encode());
+                if (!isLaid) {
+                    ok = false;
+                    versionRows.Add(new(label, "", Sort.Other, $"the layout of its `state` differs {Apart(m.State, layout)}", m.Source!.Path));
+                }
+            }
+            var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
+            var (made, wrong) = Valid(text, marks, why is null, f => theirs.TryGetValue(f, out var his) || beside.TryGetValue(f, out his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null, n => theirs.Values.Any(t => t.Contains($"address @{n}\n", StringComparison.Ordinal)));
+            foreach (var (f, fault) in wrong) {
+                ok = false;
+                versionRows.Add(new(label, f, Sort.Wrong, fault, m.Source!.Path));
+            }
+            var said = Headings(made, why is null);
+            foreach (var (f, code) in taken) {
+                if (!theirs.TryGetValue(f, out var wanted)) continue;
+                if (asked.Contains($"{name}.{f}")) say($"{label}.{f} in C#:\n{wanted}\n\n{label}.{f} in Puck:\n{code}");
+                if (wrong.ContainsKey(f)) continue;
+                var ((his, bare), (_, own)) = (Header(wanted), Header(code.TrimEnd('\n', '}')));
+                string[]? fields = !said.TryGetValue(f, out var ours) || why is not null && his.Depth > 0 ? null : [.. his.Unlike(ours)];
+                var differs = string.Join("\n", new[] { fields is { Length: > 0 } ? string.Join(", ", fields) : null, Differs(bare, own) }.OfType<string>()) is { Length: > 0 } both ? both : null;
+                if (differs is not null && !IsTest(f) && !kept.Contains($"{name}.{f}")) ok = false;
+                versionRows.Add(new(label, f, differs is null ? Sort.Same : Sort.Other, differs ?? "", m.Source!.Path));
+            }
+            var told = taken.Keys.Concat(stopped.Select(s => s[0])).ToHashSet(StringComparer.Ordinal);
+            foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var w && w != f && theirs.ContainsKey(w)))) {
+                ok = false;
+                versionRows.Add(new(label, f, Sort.Stopped, OfItem, m.Source!.Path));
+            }
+            if (why is null && !m.Interface.Encode().AsSpan().SequenceEqual(face)) {
+                ok = false;
+                versionRows.Add(new(label, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
+            }
+            if (why is null && stopped.Length == 0) {
+                var expectedPrivate = m.Internals!;
+                if (!expectedPrivate.Encode().AsSpan().SequenceEqual(signatures)) {
+                    ok = false;
+                    versionRows.Add(new(label, "", Sort.Other, $"the private and test signatures differ {Apart(expectedPrivate, signatures)}", m.Source!.Path));
+                }
+                var (expectedWaits, expectedStarts) = original.Scripts;
+                if (!SameWaits(expectedWaits, scriptWaits)) {
+                    ok = false;
+                    versionRows.Add(new(label, "", Sort.Other, $"the script waits differ (C# {expectedWaits.Length}, Puck {scriptWaits.Length})", m.Source!.Path));
+                }
+                (string From, string[] To)[] gotStarts = [.. scriptStarts.Select(s => (s.From.Length == 0 ? "" : $"{name}.{s.From}", To: s.To.Select(t => $"{name}.{t}").ToArray()))];
+                if (!SameStarts(expectedStarts, gotStarts)) {
+                    ok = false;
+                    versionRows.Add(new(label, "", Sort.Other, $"the script starts differ (C# {FormatStarts(expectedStarts)}, Puck {FormatStarts(gotStarts)})", m.Source!.Path));
+                }
+                var expectedPasses = PassShapesOf(m, original.Main);
+                if ((expectedPasses.Length > 0 || passShapes.Length > 0) && !SamePasses(expectedPasses, passShapes)) {
+                    ok = false;
+                    versionRows.Add(new(label, "", Sort.Other, $"the passes differ {Apart(expectedPasses, passShapes)}", m.Source!.Path));
+                }
+                var csExp = asked.Contains("explained") ? original.Explained() : null;
+                if (asked.Contains("explained") && csExp is null) unexplained.Add(label);
+                if (csExp is not null) {
+                    var exp = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: one.Made.Interfaces.Values, given: v.Numbers);
+                    if (exp.Why is null && exp.Stops.Length == 0) {
+                        var puckExp = Marked(Parser.Parse(exp.Pir), exp.Marks);
+                        Verifier.Verify(puckExp);
+                        var puckBy = puckExp.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+                        foreach (var cf in csExp.Functions) {
+                            if (!puckBy.TryGetValue(cf.Name, out var pf)) {
+                                ok = false;
+                                explainedRows.Add((label, cf.Name, "missing in Puck explained PIR"));
+                                continue;
+                            }
+                            var (_, his) = Header(Printer.Print(new Module(name, [], [cf])).Split("fn @", 2)[1] is var h ? "fn @" + h.TrimEnd('\n', '}') : "");
+                            var (_, own) = Header(Printer.Print(new Module(name, [], [pf])).Split("fn @", 2)[1] is var o ? "fn @" + o.TrimEnd('\n', '}') : "");
+                            var diff = Differs(his, own);
+                            if (diff is not null) ok = false;
+                            explainedRows.Add((label, cf.Name, diff));
+                        }
+                    } else {
+                        ok = false;
+                        explainedRows.Add((label, "", $"stopped: {exp.Why ?? exp.Stops}"));
+                    }
+                }
+            }
+            versionChecks.Add(ok);
+        });
         if (asked.Contains("explained")) {
             foreach (var (module, function, diff) in explainedRows.Where(o => o.Diff is not null).OrderBy(o => o.Module, StringComparer.Ordinal).ThenBy(o => o.Function, StringComparer.Ordinal))
                 say($"EXPLAINED {module}.{function}  {diff}");
@@ -302,11 +412,13 @@ static partial class Both {
         if (asked.Count > 0) {
             foreach (var r in rows.Where(r => r.Sort != Sort.Wrong && (asked.Contains(r.Module) || asked.Any(a => r.Sort == Sort.Stopped && r.Why == a) || r.Sort == Sort.Other && asked.Contains(kept.Contains($"{r.Module}.{r.Function}") ? "kept" : "other") || asked.Contains("same") && r.Sort == Sort.Same)).OrderBy(r => r.At, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal))
                 say($"{(r.Sort == Sort.Same ? "same " : r.Sort == Sort.Other ? "OTHER" : "stops")} {r.Module}.{r.Function}  {(r.Sort == Sort.Same ? "" : $"{r.At}  {r.Why}")}");
+            foreach (var r in versionRows.Where(r => r.Sort != Sort.Wrong && (asked.Contains(r.Module.Split('(')[0]) || asked.Any(a => r.Sort == Sort.Stopped && r.Why == a) || r.Sort == Sort.Other && asked.Contains(kept.Contains($"{r.Module.Split('(')[0]}.{r.Function}") ? "kept" : "other") || asked.Contains("same") && r.Sort == Sort.Same)).OrderBy(r => r.At, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal))
+                say($"{(r.Sort == Sort.Same ? "same " : r.Sort == Sort.Other ? "OTHER" : "stops")} {r.Module}.{r.Function}  {(r.Sort == Sort.Same ? "" : $"{r.At}  {r.Why}")}");
         } else {
-            foreach (var g in rows.Where(r => r.Sort == Sort.Stopped).GroupBy(r => r.Why).OrderByDescending(g => g.Count(r => r.Function.Length > 0)).ThenByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
+            foreach (var g in rows.Concat(versionRows).Where(r => r.Sort == Sort.Stopped).GroupBy(r => r.Why).OrderByDescending(g => g.Count(r => r.Function.Length > 0)).ThenByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
                 say($"{g.Count(r => r.Function.Length > 0),5} functions, {g.Count(r => r.Function.Length == 0),3} others  {g.Key}  ({string.Join(", ", g.OrderBy(r => r.At, StringComparer.Ordinal).Take(2).Select(r => r.At))})");
         }
-        foreach (var r in rows.Where(r => r.Sort == Sort.Wrong).OrderBy(r => r.Module, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal)) say(NoPir(r.Module, r.Function, r.Why));
+        foreach (var r in rows.Concat(versionRows).Where(r => r.Sort == Sort.Wrong).OrderBy(r => r.Module, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal)) say(NoPir(r.Module, r.Function, r.Why));
         var others = rows.Where(r => r.Sort == Sort.Other).Select(r => $"{r.Module}.{r.Function}").ToHashSet(StringComparer.Ordinal);
         if (paths.Length + Named(asked).Count == 0 && kept.Where(k => !others.Contains(k) && programs.Any(p => p.Ours.Contains(k.Split('.')[0]))).Order(StringComparer.Ordinal).ToArray() is { Length: > 0 } past) say($"spec/kept.txt names what is not other than in C#: {string.Join(", ", past)}");
         var seed = Front.Seed;
@@ -324,10 +436,11 @@ static partial class Both {
         if (!waitChecks.IsEmpty) say($"it agrees on script waits of {waitChecks.Count(ok => ok)} of {waitChecks.Count} modules");
         if (!startChecks.IsEmpty) say($"it agrees on script starts of {startChecks.Count(ok => ok)} of {startChecks.Count} modules");
         if (!passChecks.IsEmpty) say($"it agrees on passes of {passChecks.Count(ok => ok)} of {passChecks.Count} modules with passes");
+        if (!versionChecks.IsEmpty) say($"it checks {versionChecks.Count(ok => ok)} of {versionChecks.Count} versions with a world's numbers");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         Console.Error.WriteLine($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
-        return safe && !rows.Any(r => r.Sort == Sort.Wrong);
+        return safe && !rows.Any(r => r.Sort == Sort.Wrong) && !versionRows.Any(r => r.Sort == Sort.Wrong);
     }
 
     /// <summary>The first thing that two layouts of a state say otherwise.</summary>

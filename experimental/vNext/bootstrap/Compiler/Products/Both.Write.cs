@@ -64,6 +64,25 @@ static partial class Both {
                     }
                 }
             }
+            foreach (var v in result.Versions) {
+                var given = v.GivenKey;
+                var stem = $"{v.Product.Name}.{Records.MarksOf(v.Product)}.{Bodies.Hash(given)}";
+                Add("version", FileOf(home, v.Product.Source!), v.World, v.Instance, given, stem);
+                _ = saved.GetOrAdd(stem + ".version", _ => new(() => {
+                    Put(stem + ".product", Records.Of(v.Product));
+                    var original = v.Original.Value;
+                    void Code(string file, Module pir) {
+                        Text(file, Printer.Print(pir));
+                        Put(file + ".marks", Records.Marks(pir));
+                    }
+                    Code(stem + ".pir", original.Main);
+                    if (original.Explained() is { } explained) Code(stem + ".explained.pir", explained);
+                    Text(stem + ".scripts", original.Scripts.Text);
+                    Put(stem + ".names", Records.Of([.. original.Names]));
+                    Put(stem + ".signatures", v.Product.Internals!.Encode());
+                    return true;
+                })).Value;
+            }
             foreach (var d in result.Errors) {
                 Add("error", FileOf(home, d.Source), d.Code, d.Source.Position(d.Span.Start).Line, d.Span.Start, d.Span.End, d.InModule, Uri.EscapeDataString(d.Problem));
             }
