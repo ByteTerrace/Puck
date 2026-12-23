@@ -543,6 +543,18 @@ export struct Place {
   lane: u32 = Checking.nowhere  /// The lane of the vector in [locals] that it is, if it is one.
 }
 
+/// The bare type of a numeric module input (without declared range bounds, keeping enum types intact).
+export positional fn bare_type(c: &Checking.Checking, one: Checking.Input) -> u32 {
+  if c.row(one.type).is.form == .choice { return one.type }
+  let own = c.numbers.get(leaves(&c, one.type).at) else Checking.Said()
+  return c.plain_of(c.held_as(own.kind, own.type))
+}
+
+/// The constant value of a numeric module input, using the world-given bytes when present.
+export positional fn input_value(c: &Checking.Checking, one: Checking.Input) -> Checking.Found {
+  return started(&c, bare_type(&c, one), if one.is_given then one.given else one.start)
+}
+
 /// The place that [node] names.
 export positional fn place(c: &Checking.Checking, node: u32) -> Place {
   return nested_place(&c, node) else Place()
@@ -551,6 +563,12 @@ export positional fn place(c: &Checking.Checking, node: u32) -> Place {
 positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Checking.most_nested bound Views.most {
   let what = c.meant(node)
   if what.means == .constant { return Place(type = (c.constants.get(what.at) else Checking.Constant()).type) }
+  if what.means == .input {
+    let one = c.inputs.get(what.at) else Checking.Input()
+    if one.is_number and one.is_given and not c.unfold_given {
+      return Place(type = said(&c, bare_type(&c, one)))
+    }
+  }
   if c.kind(node) == .Name {
     let own = c.locals.get(what.at) else { return Place() }
     // What a reference leads to lies in memory.
