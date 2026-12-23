@@ -179,8 +179,10 @@ positional fn worked(op: Pir.Op, x: i256, y: i256) -> i256 {
     return if y > 254 then sat(most * 2) else most
   }
   if op == .shift_right { return x >> clamp(y, 0, 255) }
-  if y == 0 or y == -1 { return sat(0 - x) }
-  return max(x, -greatest(i256)) / y
+  // Only a divisor of -1 can put the quotient of the least dividend past the end.
+  if y > 0 { return x / y }
+  if y < -1 { return x / y }
+  return sat(0 - x)
 }
 
 /// The least number of one bits alone that is not below [value].
@@ -327,6 +329,7 @@ example {
   result(.bits_and, some, some) == between(-8, 5)
   result(.remainder, between(0, 100), between(1, 8)) == between(0, 7)
   result(.divide, some, between(0, 9)) == between(-5, 5)
+  result(.divide, any, between(1, greatest(i256))) == any
   result(.bits_or, between(4, 9), between(0, 1)) == Range(low = 4, high = 15, nonzero = true)
   full(.i8) == between(-128, 127) and full(.u128).high == (1i256 << 128) - 1
   between(0, 9).without(0, .u32) == Range(low = 1, high = 9, nonzero = true)
