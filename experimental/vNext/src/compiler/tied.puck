@@ -216,6 +216,39 @@ export positional fn start_fault(c: &Checking.Checking, node: u32, type: u32) {
   if not (explain(&c, node, type, 0) else false) { TellResults.stack_type(&c, node) }
 }
 
+example {
+  // An array takes its element's defaults. Two zero lanes violate low < high.
+  let c = stack(Checking.Checking)
+  let tables = stack([Types.Table; 1])
+  c.types = tables
+  let t = &tables[0]
+  t.arena.over(stack([u8; 4096]))
+  t.runs.items = stack([[u8]; 8])
+  t.runs.count = 1
+  let fields = t.enter_parts([Types.Part(type = 1), Types.Part(type = 1)])
+  let fact = stack([u8; size])
+  store(i128, fact, 1)
+  store(u32, fact[24..], 1)
+  store(u32, fact[32..], t.enter_run("low < high"))
+  store(u32, fact[36..], 1)
+  let pair = Types.Type(form = .record, name = t.enter_run("Pair"), parts = fields, facts = t.enter_run(fact))
+  t.rows.items = stack([
+    Types.Row(is = Types.Type()),
+    Types.Row(is = Types.Type(form = .plain, kind = .u32, lanes = 2), traits = .can_start),
+    Types.Row(is = pair),
+    Types.Row(is = Types.Type(form = .array, of = 2, count = 3))
+  ])
+  c.kept.arena.over(stack([u8; 4096]))
+  var explained = false
+  let fits = c.told.book.supply.run(from = &c.kept.arena.source, work = () {
+    explained = explain(&c, 0, 3, 0) else false
+  })
+  fits and explained and c.told.book.mistakes.count == 1
+  let mistake = c.told.book.mistakes.get(0) else { return false }
+  mistake.code == .R021
+  not (explain(&c, 0, 1, 0) else true)
+}
+
 positional fn explain(
   c: &Checking.Checking,
   node: u32,
