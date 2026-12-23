@@ -900,6 +900,11 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     c.stop(.name_of_its_own, node)
     return
   }
+  let inner = Expressions.ungrouped(&c, last)
+  if not changes and not is_typed and c.names.text(name) == "_" and Expressions.is_room(&c, inner) {
+    drop_room(&c, inner)
+    return
+  }
   var found = Checking.Found()
   var type = Checking.Said()
   if is_typed {
@@ -924,6 +929,30 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   hand_over(&c)
   if not c.goes_on() { return }
   Locals.bind(&c, name, type, found, changes)
+}
+
+// `let _ = room([T; 0], &from, had)`: gives memory back, or asks for some that nobody takes. That there is none goes
+// unseen too, but what the call itself reads needs its proof as anywhere.
+positional fn drop_room(c: &Checking.Checking, node: u32) {
+  let from = c.checks.count
+  let outer = c.drops
+  c.drops = node
+  let _ = Expressions.expression(&c, node, Checking.Want(several = true))
+  c.drops = outer
+  hand_over(&c)
+  if not c.goes_on() { return }
+  let kept = Elses.back(&c, from)
+  var at = c.checks.count
+  while at > from bound nowhere {
+    at -= 1
+    let one = c.checks.get(at) else { break }
+    c.draft.end(one.region, Pir.Step(op = .yield), [])
+    c.draft.region = one.was
+    let _ = c.draft.branch(one.ask, one.region, nowhere, [], .learnt)
+  }
+  c.checks.count = min(c.checks.count, from)
+  // The source may have written before what fails.
+  c.learned.either_memory(&c.draft, kept, Learned.Kept())
 }
 
 // `let (x, y) = spot`: a name for each member.

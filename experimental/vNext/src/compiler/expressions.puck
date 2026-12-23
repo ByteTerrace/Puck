@@ -1002,7 +1002,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   a.range = c.range(a)
   Records.reach(&c, a)
   let yes = c.draft.shut(was)
-  let _ = c.learned.leave(&c.draft, mark)
+  let after_yes = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
   // What names its enum does not need to hear of it.
@@ -1013,7 +1013,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   b.range = c.range(b)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
-  let _ = c.learned.leave(&c.draft, mark)
+  c.learned.either_memory(&c.draft, after_yes, c.learned.leave(&c.draft, mark))
   // Of the calls in a choice those of both ways count, and of those in a statement only the more.
   if has_depth(&c, first, second) and has_depth(&c, second, c.calls.count) {
     return never(&c, .recursion_in_both_ways_of_a_choice, node)
@@ -3408,7 +3408,8 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
   if not c.goes_on() { return Checking.Found() }
   Grants.begins(&c, of.type, node)
   // An allocator that has no room left gives none.
-  if not c.fails { return never(&c, .something_that_can_fail, node) }
+  let drops = c.drops == node
+  if not c.fails and not drops { return never(&c, .something_that_can_fail, node) }
   let steps = &c.draft.code.steps
   var first = steps.count
   var count = Grants.held(&c, strict_fitted(&c, c.part(first_of, 1), Records.said(&c, c.plain(.u64))), first)
@@ -3421,7 +3422,10 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     return never(&c, .struct_that_can_be_written, node)
   }
   let source = Grants.held(&c, Places.address(&c, place), first)
+  let fails = c.fails
+  c.fails = true
   count = Grants.limit(&c, of.type, count, node)
+  c.fails = fails
   var had = Grants.Again()
   var shows = Grants.Again()
   if all == 3 and c.goes_on() {
@@ -3438,7 +3442,16 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     had = Grants.held(&c, whole.at, first)
     shows = Grants.held(&c, whole.length, first)
   }
-  return Grants.room(&c, of.type, count, source, had, shows)
+  c.fails = true
+  let found = Grants.room(&c, of.type, count, source, had, shows)
+  c.fails = fails
+  return found
+}
+
+/// Whether [node] asks a source of memory for room.
+export positional fn is_room(c: &Checking.Checking, node: u32) -> bool {
+  let to = c.part(node, 0)
+  return c.kind(node) == .Invoke and c.kind(to) == .Name and c.built_in(node).does == .grant
 }
 
 // The type of the elements of the list [node], which stands where no place says it: that of the first one that says its
@@ -3788,14 +3801,14 @@ positional fn kept_choice(c: &Checking.Checking, node: u32, type: u32, open: boo
   let a = kept(&c, first, type, open)
   Records.reach(&c, a)
   let yes = c.draft.shut(was)
-  let _ = c.learned.leave(&c.draft, mark)
+  let after_yes = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
   let b = kept(&c, second, type, open)
   Elses.rejoin(&c, outer)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
-  let _ = c.learned.leave(&c.draft, mark)
+  c.learned.either_memory(&c.draft, after_yes, c.learned.leave(&c.draft, mark))
   if not c.goes_on() { return Checking.Found() }
   let answers: Pir.Answers = if by_data(&c, ask, false) then .guessed else .learnt
   let spare: u32 = if not open then 0
@@ -3903,7 +3916,7 @@ positional fn following(
   Elses.rejoin(&c, outer)
   other.range = c.range(other)
   Records.reach(&c, other)
-  let _ = c.learned.leave(&c.draft, mark)
+  c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, mark), Learned.Kept())
   if c.goes_on() and (other.kind != to.kind or (other.gives == .parts and not is_same(&c, other.type, to.type))) {
     return never(&c, .operands_of_one_type, node)
   }
@@ -3931,6 +3944,9 @@ positional fn checked(
   one.range = c.range(one)
   Records.reach(&c, one)
   let kept = Elses.back(&c, from)
+  // Something may have been written before what fails, so the other value knows only what every way left as it was.
+  let mark = c.learned.mark()
+  c.learned.either_memory(&c.draft, kept, Learned.Kept())
   let was = c.draft.open()
   var other = following(&c, node, nth, want, said_of(one))
   let no = c.draft.shut(was)
@@ -3954,13 +3970,13 @@ positional fn checked(
     }
     var made = Gathers.gathered(&c, from, one, other, false, c.name("kept")).value
     made.writes = one.writes
-    c.learned.recall(&c.draft, kept)
+    c.learned.recall_since(&c.draft, kept, mark)
     return Optionals.kept(&c, made)
   }
   // Whether all held is false until then, as the values are zeros.
   let _ = c.draft.constant_after(c.draft.behind_constants(before), .bool, 0, c.labels.c)
   let made = Gathers.gathered(&c, from, one, Checking.Found(), true, c.name("kept"))
-  c.learned.recall(&c.draft, kept)
+  c.learned.recall_since(&c.draft, kept, mark)
   let _ = c.draft.open()
   let yes = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }

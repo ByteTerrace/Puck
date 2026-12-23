@@ -549,6 +549,7 @@ export struct Checking {
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
   fails: bool                    /// Whether what cannot be proved leads to an `else`.
+  drops: u32 = nowhere           /// The call of `room` of which nobody asks whether it gave any.
   asked: bool                    /// Whether something was proved, or asked for, that an `else` is there for.
   checks: Lists.List(Check)      /// What was asked for that, of the values that are worked out now.
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
