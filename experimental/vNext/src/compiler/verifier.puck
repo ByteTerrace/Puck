@@ -166,7 +166,7 @@ const refusals: [Refusal] = [
     "requires argument count `{x}`, one common `float32` scalar or vector type and a result of that type"
   ),
   (.convert, .raw, "n", "cannot convert `{a}` to `{r}`. See `spec/pir.md` §3 for supported conversions."),
-  (.prove, .prove, "a", "needs matching integer or fixed-point input and result types, found `{a}` and `{r}`"),
+  (.prove, .prove, "ar", "needs matching integer or fixed-point input and result types, found `{a}` and `{r}`"),
   (
     .vector,
     .vector,
@@ -585,6 +585,7 @@ positional fn check_types(c: &Check) {
       }
     }
   }
+  if c.told.used == 0 { c.tell("PIR04 {F} `{i}` cannot give `{r}` for these operands") }
 }
 
 // ---- numbers that are proved

@@ -127,7 +127,9 @@ export positional fn proved(c: &Checking.Checking, value: u32, range: Bounds.Ran
   c.draft.code.room.push(&numbers, wrap(u128(range.low)))
   c.draft.code.room.push(&numbers, wrap(u128(range.high)))
   let row = Pir.Step(op = .prove, extra = Pir.Span(at = at, count = 2))
-  return emit(&c, row, [value], kind(&c, value), label)
+  let gives = c.draft.value(c.draft.code.type(value), Bounds.full(kind(&c, value)), c.name(label))
+  put(&c, row, [value], [gives])
+  return gives
 }
 
 /// A word and what it carries to the next one.

@@ -26,6 +26,7 @@ import Said
 import Sorts
 import Supplied
 import Texts
+import Tried
 import Types
 import Unused
 import Verifier
@@ -93,6 +94,7 @@ export struct Session {
   code: Edited.Code
   made: Edited.Written
   merge: Merged.Merge
+  trial: Edited.Room                    /// What the blocks of a module work in while they are tried.
 }
 
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
@@ -103,6 +105,7 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
       and Rooms.open(room = &s.room, by = &s.by, most = 1 << 36)
       and Rooms.open(room = &s.code.room, by = &s.by, most = 1 << 36)
       and Rooms.open(room = &s.merge.room, by = &s.by, most = 1 << 36)
+      and Rooms.open(room = &s.trial, by = &s.by, most = 1 << 36)
 }
 
 positional fn close_at(at: u64) {
@@ -120,6 +123,7 @@ export fn close(s: &Session) {
   }
   for one in s.sources.used() { close_at(one.file) }
   close_at(s.types)
+  s.trial.arena.close()
   s.merge.room.arena.close()
   s.code.room.arena.close()
   s.room.arena.close()
@@ -682,6 +686,100 @@ export fn check(s: &Session) -> bool {
   s.put_in_order()
   for at in s.order.used() { if not s.check_one(at) { return false } }
   return not s.room.full
+}
+
+const failed_example: [u8] = "Example failed\nnote: {a}"
+const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check the result for this input against the condition in `property`."
+const failed_bare: [u8] = "Example failed"
+
+positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
+  return any(for other in s.messages.used() {
+    other.source == source and other.said.code == one.code and other.said.start == one.start
+  })
+}
+
+/// Checks the blocks of tests of the module at [at] of [Session.parts], which is checked, and tries them. [to] counts
+/// them. Returns `false` if the system gives no memory.
+export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
+  let one = &s.parts.items[at] else { return true }
+  if one.state != .checked or one.sort != .module { return true }
+  let place = s.ask(at, .tests)
+  if place == 0 { return false }
+  one.tested = place
+  let made = &checked_at(place)[0]
+  let book = &made.checking.told.book
+  var is_wrong = false
+  for x in book.mistakes.used() {
+    let is_remark = x.code == .E018 or x.code == .T043 or x.code == .X005
+    if not is_remark { is_wrong = true }
+    if is_told(&s, one.source, x) { continue }
+    let message = Message(
+      source = one.source,
+      said = x,
+      words = book.words.used(),
+      edits = book.edits.used(),
+      remark = is_remark,
+    )
+    s.room.push(&s.messages, message)
+  }
+  if is_wrong { return true }
+  if made.why != "" or made.checking.stops.count > 0 {
+    put_stop(&s, at, &made)
+    return true
+  }
+  let c = &made.checking
+  if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return true }
+  if s.linked(at, &c.module, true) == 0 { return true }
+  let failures = stack(Lists.List(Tried.Failure))
+  s.trial.arena.reset(0)
+  s.trial.full = false
+  Tried.run(&c, &s.merge.to, &s.trial, &failures, &to)
+  for x in failures.used() {
+    let text = if x.note == "" then failed_bare else if x.is_property then failed_property else failed_example
+    s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")
+  }
+  return not s.trial.full
+}
+
+// Puts [own], the code of the module at [at], and that of all that it calls into [Session.merge], and closes what they
+// leave open. All blocks of tests stay. Returns how many functions there are.
+positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool) -> u32 {
+  let g = &s.merge
+  Merged.clear(&g)
+  let c = &s.code
+  c.room.arena.reset(0)
+  Edited.forget(&c, &s.made, false)
+  Merged.begin(&g, name_of(s.parts.used(), at))
+  let all = stack(Lists.List(u32))
+  s.room.push(&all, at)
+  var next: u32 = 0
+  while next < all.count bound nowhere {
+    let k = all.items[next] else { break }
+    next += 1
+    let m = if k == at then &own else &checked_at((s.parts.get(k) else Part()).made)[0].checking.module
+    for e in m.externals.used() {
+      if e.convention != .puck { continue }
+      let other = s.behind(Pir.text(of = &m, symbol = e.library)) else { continue }
+      if any(for x in all.used() { x == other }) { continue }
+      s.room.push(&all, other)
+    }
+  }
+  let others = all.used()[1..] else []
+  for k in others { Merged.link(&g, name_of(s.parts.used(), k)) }
+  Merged.add(&g, &own, true, 0)
+  for k in others { Merged.add(&g, &checked_at((s.parts.get(k) else Part()).made)[0].checking.module, false, 0) }
+  let m = &g.to
+  let roots = stack(Lists.List(u32))
+  for f in own.functions.used() {
+    let name = Pir.text(of = &own, symbol = f.name)
+    if not tests or Views.find_index(items = name, predicate = (it) { it == '\'' }) != none {
+      s.room.push(&roots, Merged.symbol_in(&g.room, &m, name))
+    }
+  }
+  Merged.keep(&c.room, &m, roots.used(), false)
+  Supplied.run(&c, &s.made, &m)
+  Merged.keep(&c.room, &m, roots.used(), false)
+  return m.functions.count
 }
 
 /// Puts the modules that the one at [first] reaches behind [to], itself first and then in the order in which its

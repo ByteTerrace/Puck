@@ -1,0 +1,401 @@
+/// Tries the `example` and `property` blocks of a module: on every input there is where they are few, and otherwise on
+/// those that [Drawn] makes. An input for which a block fails is made smaller, and the message shows what is left.
+///
+/// The blocks run in the interpreter, which stops where a claim of the checker does not hold, a loop does not end or
+/// memory is not there. Machine code would only fail in some of these cases, and not say why.
+module Tried
+import Checking
+import Drawn
+import Edited
+import Grammar
+import Interpreter
+import Kinds
+import Lists
+import Merged
+import Pir
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+const base: u64 = 4096
+// The steps that one call may take, all calls for a block, and those that make an input smaller.
+const most_steps: u64 = 10000000
+const most_of_block: u64 = 1 << 28
+const most_smaller: u64 = 20000000
+// How many inputs there may be at most for all of them to be tried, if these are quick.
+const most_whole: u64 = 1 << 22
+// Where a report says these ([Reports]).
+const type_at: u64 = 4
+const left_at: u64 = 32
+const right_at: u64 = 64
+const names_at: i64 = 128
+const name_bytes: u32 = 64
+
+/// What came of the blocks of a module.
+export struct Told {
+  examples: u32
+  properties: u32
+  whole: u32       /// For how many of the properties all inputs were tried.
+  inputs: u64      /// On how many inputs the properties were tried.
+}
+
+/// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
+export struct Failure {
+  is_property: bool = false
+  start: u32 = 0
+  end: u32 = 0
+  note: [u8] = ""
+}
+
+struct Trial {
+  run: Interpreter.Run
+  spent: u64
+  tired: bool
+  line: u32
+  stop: Interpreter.Stop
+}
+
+/// Tries all blocks of [c]. [m] is its code with that of all it calls, without anything left open. [room] is for the
+/// work, and keeps what [failures] shows.
+export positional fn run(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Edited.Room,
+  failures: &Lists.List(Failure),
+  told: &Told,
+) {
+  let rows = Merged.by_symbol(&room, &m)
+  let t = stack(Trial)
+  t.run.module = m
+  t.run.base = base
+  t.run.weight = 1
+  if not t.run.open(from = &room.arena.source) { return }
+  for test in c.tests.used() {
+    if test.sort != .example and test.sort != .property { continue }
+    let own = c.functions.get(test.function) else { continue }
+    if own.is_unsaid { continue }
+    let name = Pir.find(of = &m, name = c.names.text(own.name)) else { continue }
+    let row = rows[name] else 0
+    if row == 0 { continue }
+    let named = numbers(&m, &room, rows, row - 1)
+    let i = stack(Drawn.Inputs)
+    Drawn.list(&c, &i, &room, test.function, named)
+    try_block(&c, &m, &room, &t, &i, test, row - 1, &failures, &told)
+  }
+}
+
+// The whole numbers in the code of the function [first] and of all that it calls.
+positional fn numbers(m: &Pir.Module, room: &Edited.Room, rows: &[u32], first: u32) -> [u256] {
+  let met: &[bool] = room.zeros(m.functions.count)
+  let open = stack(Lists.List(u32))
+  let made = stack(Lists.List(u256))
+  room.push(&open, first)
+  met[first] = true else { return [] }
+  let body = stack(Pir.Body)
+  while open.count > 0 bound nowhere {
+    let at = open.pop() else { break }
+    let f = m.functions.get(at) else { break }
+    if not Pir.show(of = &m, function = f, to = &body) { break }
+    for step in body.steps {
+      if step.op == .call {
+        let row = rows[step.symbol] else 0
+        if row == 0 { continue }
+        let was = met[row - 1] else true
+        if was { continue }
+        met[row - 1] = true else { continue }
+        room.push(&open, row - 1)
+      }
+      if step.op != .constant { continue }
+      let type = (body.values[step.results.at] else Pir.Value()).type
+      if not type.kind.is_integer() and not type.kind.is_fixed() { continue }
+      let bits = u32(8 * type.kind.bytes())
+      for n in Pir.each(body.numbers, step.extra) {
+        var number: u256 = n
+        // The sign goes on in the higher bits.
+        let is_low = not type.kind.is_integer() or type.kind.is_signed()
+        if is_low and bits > 0 and (number >> min(bits - min(bits, 1), 255)) & 1 != 0 {
+          number = number | (~0u256 << min(bits, 255))
+        }
+        if made.count < 256 and not any(for one in made.used() { one == number }) { room.push(&made, number) }
+      }
+    }
+  }
+  return made.used()
+}
+
+// Calls the function [f] with what the frame of [t] holds, and says whether it fails.
+positional fn fails(room: &Edited.Room, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
+  let r = &t.run
+  var lanes: u32 = if takes_report then 1 else 0
+  for leaf in i.leaves.used() { lanes = sat(lanes + u32(leaf.type.lanes)) }
+  let to = r.arguments(lanes, &room.arena.source) else {
+    t.stop = .full
+    return true
+  }
+  var at: u32 = 0
+  for leaf in i.leaves.used() {
+    if leaf.points {
+      to[at] = u128(sat(base + leaf.at)) else { break }
+      wrap(at += 1)
+      continue
+    }
+    let bytes = leaf.type.kind.bytes()
+    for lane in 0..u32(leaf.type.lanes) {
+      to[at] = read(r.memory, sat(leaf.at + lane * bytes), bytes) else { break }
+      wrap(at += 1)
+    }
+  }
+  if takes_report {
+    to[at] = base else {
+      t.stop = .full
+      return true
+    }
+  }
+  r.left = most_steps
+  var stop = r.enter(f, &room.arena.source)
+  if stop == .none { stop = r.go(&room.arena.source) }
+  t.spent = sat(t.spent + sat(most_steps - r.left))
+  t.stop = stop
+  t.tired = stop == .tired
+  if stop == .done {
+    t.line = wrap(u32((r.handed()[0] else 0)))
+    return t.line != 0
+  }
+  t.line = wrap(u32(read(r.memory, 0, 4)))
+  r.unwind(0)
+  return stop != .tired
+}
+
+positional fn read(memory: [u8], at: u32, bytes: u32) -> u128 {
+  var made: u128 = 0
+  for k in 0..min(bytes, 16) { made = made | (u128(memory[sat(at + k)] else 0) << (8 * k)) }
+  return made
+}
+
+positional fn try_block(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Edited.Room,
+  t: &Trial,
+  i: &Drawn.Inputs,
+  test: Checking.Test,
+  f: u32,
+  failures: &Lists.List(Failure),
+  told: &Told,
+) {
+  let frame: &[u8] = room.zeros(i.bytes)
+  t.run.memory = &frame
+  t.spent = 0
+  let now = stack(Drawn.Input)
+  if i.items.count == 0 {
+    sat(told.examples += 1)
+    if t.fails_with(&room, &i, &now, f) { tell(&c, &m, &room, &t, &i, &now, test, f, &failures) }
+    return
+  }
+  // All inputs where they are few, or quick by what the first ones take. That counts steps, so every machine tries the
+  // same.
+  let all = Drawn.whole(&i, most_whole)
+  var is_whole = all != 0 and all <= Drawn.cases
+  var count: u64 = Drawn.cases
+  if i.items.count == 1 and not (i.items.get(0) else Drawn.Item()).many {
+    count = Drawn.cases + (i.items.get(0) else Drawn.Item()).known.count
+  }
+  if is_whole { count = all }
+  var tried: u64 = 0
+  var place: u64 = 0
+  var failed = false
+  while place < count bound greatest(u32) {
+    if is_whole { Drawn.nth(&i, &room, place, &now) } else { Drawn.input(&i, &room, place, &now) }
+    failed = t.fails_with(&room, &i, &now, f)
+    sat(tried += 1)
+    if failed or t.spent > most_of_block { break }
+    sat(place += 1)
+    if not is_whole and place == 4 and all != 0 and sat(all * (t.spent / 4)) <= most_of_block / 4 {
+      is_whole = true
+      count = all
+      place = 0
+    }
+  }
+  sat(told.properties += 1)
+  sat(told.inputs += tried)
+  if is_whole and tried >= count { sat(told.whole += 1) }
+  if not failed { return }
+  // A smaller one that fails too says more.
+  let next = stack(Drawn.Input)
+  let steps = stack(Drawn.Steps)
+  t.spent = 0
+  while t.spent < most_smaller bound 100000 {
+    if not Drawn.smaller(&i, &room, &now, &steps, &next) { break }
+    if not t.fails_with(&room, &i, &next, f) { continue }
+    Edited.empty(&now.numbers, true)
+    Edited.empty(&now.runs, true)
+    room.push_all(&now.numbers, next.numbers.used())
+    room.push_all(&now.runs, next.runs.used())
+    let size = steps.size
+    let item = steps.item
+    let was_cut = not steps.cuts_done and size != 0
+    let again = stack(Drawn.Steps)
+    again.item = item
+    again.cuts_done = not was_cut
+    if was_cut { again.size = size } else { again.number = steps.number }
+    steps = again
+  }
+  if t.fails_with(&room, &i, &now, f) { tell(&c, &m, &room, &t, &i, &now, test, f, &failures) }
+}
+
+positional fn fails_with(t: &Trial, room: &Edited.Room, i: &Drawn.Inputs, now: &Drawn.Input, f: u32) -> bool {
+  let frame = &t.run.memory
+  Drawn.write(&i, &now, &frame)
+  return fails(&room, &i, &t, f, true)
+}
+
+// ---- What a failure shows
+
+positional fn holds(tree: &Grammar.Tree, outer: u32, inner: u32) -> bool {
+  return outer <= inner and inner < tree.node(outer).next
+}
+
+// The statement on the line [line] of the test at [node], counted from 1, or the test itself.
+positional fn stands(c: &Checking.Checking, node: u32, line: u32) -> u32 {
+  let tree = &c.tree
+  let begin = c.start(node)
+  let text = tree.tokens.source
+  var found = nowhere
+  var around = nowhere
+  for block in node..max(node, tree.node(node).next) {
+    if tree.kind(block) != .Block { continue }
+    let end = tree.node(block).next
+    var at = wrap(block + 1)
+    while at < end bound nowhere {
+      let from = c.start(at)
+      let above = text[begin..max(begin, from)] else ""
+      let own = wrap(u32(count(for one in above where one == '\n')) + 1)
+      if own == line {
+        let kind = tree.kind(at)
+        if kind == .For or kind == .While or kind == .If or kind == .Match {
+          if around == nowhere { around = at }
+        } else if found == nowhere {
+          found = at
+        }
+      }
+      at = tree.node(at).next
+    }
+  }
+  return if found != nowhere then found else if around != nowhere then around else node
+}
+
+positional fn why(stop: Interpreter.Stop) -> [u8] {
+  if stop == .fault { return "a `fault` was met" }
+  if stop == .refused { return "a step has no result, since what the checker proved of its operands does not hold" }
+  if stop == .astray { return "it reached memory that is not there" }
+  if stop == .endless { return "a loop asked for a turn past its bound" }
+  if stop == .deep { return "more calls are open than `depth` states" }
+  if stop == .many { return "there were more calls than `calls` states" }
+  if stop == .asks_pointer { return "it called an address where no function of the program lies" }
+  if stop == .full { return "the system gives no memory" }
+  return "it called what only a shader or another system has"
+}
+
+// Writes the value of [type] at [at] of the report.
+positional fn write_reported(w: &Texts.Writer, memory: [u8], type: Pir.Type, at: u32) {
+  let bytes = type.kind.bytes()
+  if type.lanes > 1 { w.write("(") }
+  for k in 0..u32(type.lanes) {
+    if k > 0 { w.write(", ") }
+    var number: u256 = read(memory, sat(at + k * bytes), min(bytes, 16))
+    if bytes > 16 { number = number | (u256(read(memory, sat(at + 16), 16)) << 128) }
+    Drawn.write_number(&w, type.kind, number)
+  }
+  if type.lanes > 1 { w.write(")") }
+}
+
+positional fn tell(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Edited.Room,
+  t: &Trial,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  test: Checking.Test,
+  f: u32,
+  failures: &Lists.List(Failure),
+) {
+  let memory = t.run.memory
+  let at = stands(&c, test.node, t.line)
+  let w = stack(Texts.Writer)
+  w.to = room.zeros(16384)
+  if i.items.count > 0 {
+    w.write("Failing input: `")
+    Drawn.write_input(&c, &w, &now, test.function)
+    w.write("`.")
+  }
+  if t.stop != .done {
+    w.write(if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
+    w.write(why(t.stop))
+    w.write(".")
+  } else {
+    write_observed(&c, &m, &w, memory, test, f, at, i.items.count > 0)
+  }
+  let row = c.tree.node(at)
+  let end = c.tree.tokens.token(wrap(row.end - 1)).end
+  room.push(
+    &failures,
+    Failure(is_property = test.sort == .property, start = c.start(at), end = end, note = w.written() else ""),
+  )
+}
+
+positional fn write_observed(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  w: &Texts.Writer,
+  memory: [u8],
+  test: Checking.Test,
+  f: u32,
+  at: u32,
+  has_input: bool,
+) {
+  let tree = &c.tree
+  let own = m.functions.get(f) else { return }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = own, to = &body) { return }
+  let params = (body.regions[0] else Pir.Region()).params
+  let report = wrap(params.at + sat(params.count - 1))
+  var is_first = true
+  var said: i64 = names_at - 1
+  for step in body.steps {
+    if step.op != .store or step.number <= said { continue }
+    let reads = Pir.each(body.operands, step.operands)
+    let to = reads[1] else nowhere
+    if to != report { continue }
+    said = step.number
+    // The statement that has the name.
+    var node = nowhere
+    for k in test.node..wrap(step.mark + 1) {
+      let kind = tree.kind(k)
+      if (kind == .Let or kind == .For or kind == .Bindings) and holds(&tree, k, step.mark) { node = k }
+    }
+    if node == nowhere or c.start(node) >= c.start(at) { continue }
+    if any(for k in test.node..node {
+      (tree.kind(k) == .For or tree.kind(k) == .Block) and holds(&tree, k, node) and not holds(&tree, k, at)
+    }) {
+      continue
+    }
+    var name = c.word(node, 1)
+    let first = wrap(node + 1)
+    if tree.kind(node) == .Let and tree.kind(first) == .Bindings { name = c.word(first, 1) }
+    let value = reads[0] else 0
+    w.write(if not is_first then ", " else if has_input then " Observed " else "Observed ")
+    is_first = false
+    w.write(name)
+    w.write(" is ")
+    write_reported(&w, memory, (body.values[value] else Pir.Value()).type, wrap(u32(step.number)))
+  }
+  let kind = Kinds.Kind(memory[type_at] else 0) else .none
+  if kind != .none and kind != .bool {
+    w.write(if not is_first then ", " else if has_input then " Observed " else "Observed ")
+    is_first = false
+    write_reported(&w, memory, Pir.single(kind = kind), wrap(u32(left_at)))
+    w.write(" is not ")
+    write_reported(&w, memory, Pir.single(kind = kind), wrap(u32(right_at)))
+  }
+  if not is_first { w.write(".") }
+}

@@ -1,0 +1,96 @@
+/// `puckc check`: checks sources and tries their `example` and `property` blocks.
+raw module Checks
+import Lists
+import Messages
+import Sessions
+import Shell
+import Texts
+import Tried
+import Workspace
+
+struct Options { fix: bool json: bool each: bool say: bool }
+
+positional fn count_of(number: u64, one: [u8], many: [u8]) {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 24])
+  w.write_u64(number)
+  Shell.say(w.written() else "")
+  Shell.say(" ")
+  Shell.say(if number == 1 then one else many)
+}
+
+positional fn praise(told: Tried.Told) {
+  Shell.say("All checks passed.")
+  if told.examples == 0 and told.properties == 0 {
+    Shell.say(" No tests to run.\n")
+    return
+  }
+  if told.examples > 0 {
+    Shell.say(" Ran ")
+    count_of(told.examples, "example", "examples")
+  }
+  if told.properties > 0 {
+    Shell.say(if told.examples > 0 then ", tried " else " Tried ")
+    count_of(told.properties, "`property` test on ", "`property` tests on ")
+    count_of(told.inputs, "input", "inputs")
+    if told.whole > 0 {
+      Shell.say(", all there are for ")
+      count_of(told.whole, "", "")
+    }
+  }
+  Shell.say(".\n")
+}
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  let options = stack(Options)
+  for one in words {
+    let word = one.text
+    if word == "--fix" {
+      options.fix = true
+    } else if word == "--json" {
+      options.json = true
+    } else if word == "--each" {
+      options.each = true
+    } else if word == "--say" {
+      options.say = true
+    } else if (word[0..2] else "") == "--" {
+      let _ = Workspace.refuse(first = "unknown or incomplete option `", second = word, third = "` for `check`")
+      return 2
+    } else {
+      m.room.push(&paths, one)
+    }
+  }
+  if paths.count == 0 {
+    let _ = Workspace.refuse(first = "`check` takes the paths of what it checks", second = "", third = "")
+    return 2
+  }
+  return check_together(&m, options, paths.used())
+}
+
+positional fn check_together(m: &Shell.Shell, options: Options, paths: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  let _ = options
+  if not s.open(by = &m.system) or not Workspace.give(&m, &s, paths) or not s.check() {
+    return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
+  }
+  let told = stack(Tried.Told)
+  // The blocks of the standard library are tried where nothing else is asked for.
+  let own = any(for one in s.sources.used() { not one.standard })
+  for k in s.order.used() {
+    let part = s.parts.get(k) else { continue }
+    let from = s.sources.get(part.source) else { continue }
+    if from.standard and own { continue }
+    if not s.test(k, &told) {
+      return Workspace.refuse(
+        first = "the system gives no memory to try the tests of `",
+        second = part.name,
+        third = "`",
+      )
+    }
+  }
+  if Messages.say(&m, &s) { return 1 }
+  praise(told)
+  return 0
+}
