@@ -1,8 +1,8 @@
 /// The claims that the checker makes of numbers, for front/ranges-hold alone. At the place where the number is
 /// available a call hands it to the witness. Its name gives the module and a position in [Checking.Checking.evidence].
-/// This lets ordinary PIR carry the right values through branches, loops, blocks and versions of open functions.
-/// The calls go in before Endings and Wides. A witness needs the original operands even when the code that runs
-/// uses only some of their bits. A number of 256 bits becomes four arguments like any other such number.
+/// This lets ordinary PIR carry the right values through branches, loops, blocks and versions of open functions. The
+/// calls go in before Endings and Wides. A witness needs the original operands even when the code that runs uses only
+/// some of their bits. A number of 256 bits becomes four arguments like any other such number.
 module Witnesses
 import Bounds
 import Checking
@@ -85,8 +85,8 @@ export enum Proof: u8 {
   continues = 208 present = 209 linear = 210
 }
 
-/// A function, struct or state requires that the weighted sum of the names and the constant be at most zero.
-/// Keep the original coefficients. Substituting a range that the checker thinks exact could conceal its mistake.
+/// A function, struct or state requires that the weighted sum of the names and the constant be at most zero. Keep the
+/// original coefficients. Substituting a range that the checker thinks exact could conceal its mistake.
 export positional fn fact(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found], there: u32) {
   if c.tries or not c.goes_on() { return }
   let first = c.evidence.count
@@ -212,8 +212,14 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
   let start = c.args.count
   c.kept.push(&c.args, made)
   if present { c.kept.push(&c.args, known.present) }
-  if at != nowhere and (op == .nothing or op.within(.add, .greatest) or op == .shift_left or op == .shift_right
-      or op == .negate or op == .absolute or op.within(.convert, .wrap)) {
+  if at != nowhere
+      and (op == .nothing
+          or op.within(.add, .greatest)
+          or op == .shift_left
+          or op == .shift_right
+          or op == .negate
+          or op == .absolute
+          or op.within(.convert, .wrap)) {
     for v in code.reads(at) { c.kept.push(&c.args, v) }
   }
   word(&c, sat(sat(c.args.count - start) - 1))
