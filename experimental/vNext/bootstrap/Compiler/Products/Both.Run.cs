@@ -28,14 +28,23 @@ static partial class Both {
     /// <param name="others">The modules that this one reaches.</param>
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
     /// <param name="bad">Is told of each that is no valid PIR, with the fault.</param>
-    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null) {
+    /// <param name="lacks">Is told of each function of C# that the checker in Puck does not give, with the reason.</param>
+    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null, Action<string, string>? lacks = null) {
         // Of a file with several modules it looks at one, and is given a tree with that alone.
         using var alone = tree.Root.All(SyntaxKind.Module).Count() > 1 ? Only(tree.Source, made.Name) : null;
         tree = alone ?? tree;
         var all = others.Where(o => o.Name != made.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
         var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: tests ? Front.Asked.Tests : Front.Asked.None, interfaces: declared is null ? [] : [declared]);
         var (text, reason, stops, marks) = (r.Pir, r.Why, r.Stops, r.Marks);
-        if (text.Length == 0) return made;
+        // What runs in place of a function that the checker in Puck does not give is that of C#, and shows nothing of Puck.
+        void Lacks(HashSet<string> given) {
+            var whys = stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Where(l => l[0].Length > 0).DistinctBy(l => l[0]).ToDictionary(l => l[0], l => l[2], StringComparer.Ordinal);
+            foreach (var f in made.Functions.Select(f => Whole(f.Name)).Distinct().Where(f => !given.Contains(f))) lacks?.Invoke(f, whys.GetValueOrDefault(f) ?? reason ?? "Puck does not make it");
+        }
+        if (text.Length == 0) {
+            Lacks([]);
+            return made;
+        }
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
         var (puck, wrong) = Valid(text, marks, isWhole, name => made.Functions.FirstOrDefault(f => f.Name == name), name => made.Tables.Any(t => t.Name == name));
@@ -44,6 +53,7 @@ static partial class Both {
         var functions = made.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var (tables, externals) = (made.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal), made.Externals.ToDictionary(e => e.Name, StringComparer.Ordinal));
         var (moreTables, moreExternals) = (puck.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal), puck.Externals.ToDictionary(e => e.Name, StringComparer.Ordinal));
+        Lacks([.. ours.Keys.Select(Whole)]);
         foreach (var whole in puck.Functions.GroupBy(f => Whole(f.Name))) {
             if (whole.Any(f => wrong.ContainsKey(f.Name))) continue;
             var takes = whole.SelectMany(f => f.Takes).OfType<Behaviour>().Select(t => t.Name).ToArray();
@@ -116,7 +126,7 @@ static partial class Both {
         var scripts = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var p in programs) {
             string[] names = [.. p.Ours.Order(StringComparer.Ordinal)];
-            var (left, bad) = (new ConcurrentBag<string>(), new ConcurrentBag<string>());
+            var (left, bad, lacking) = (new ConcurrentBag<string>(), new ConcurrentBag<string>(), new ConcurrentBag<string>());
             var plain = names.AsParallel().AsOrdered().Select(name => {
                 var original = p.Made.Of(name);
                 return new Planting.Made(p.Made.Product, name, Lowering.Passed(original.All, new Stages()));
@@ -124,11 +134,11 @@ static partial class Both {
 
             // Link each caller to the functions its imports supplied. A test may need versions absent from the module alone.
             var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
-            Module Mix(string name, Module made, bool tests, Action<string, string>? stays = null) {
+            Module Mix(string name, Module made, bool tests, Action<string, string>? stays = null, Action<string, string>? lacks = null) {
                 var m = p.All[name];
                 using var tree = Front.Parse(m.Source!, new Diagnostics());
                 var declared = m.Implements is { } face ? p.Made.Interfaces[face] : null;
-                return Mixed(tree, declared, tests, made, products.Values, stays, (f, fault) => bad.Add(NoPir(name, f, fault)));
+                return Mixed(tree, declared, tests, made, products.Values, stays, (f, fault) => bad.Add(NoPir(name, f, fault)), lacks);
             }
             ModuleProduct Make(string name) {
                 if (products.TryGetValue(name, out var known)) return known;
@@ -142,12 +152,15 @@ static partial class Both {
             var mixed = p.Made.Product with { Modules = products };
             var with = names.AsParallel().AsOrdered().Select(name => {
                 var original = p.Made.Of(name);
-                var pir = Mix(name, original.All, original.Tests is not null, (f, why) => left.Add($"{name}.{f}: {why}"));
+                var pir = Mix(name, original.All, original.Tests is not null, (f, why) => left.Add($"{name}.{f}: {why}"), (f, why) => lacking.Add($"{name}.{f}: {why}"));
                 return new Planting.Made(mixed, name, Lowering.Passed(pir, new Stages()));
             }).ToArray();
             good &= bad.IsEmpty;
             foreach (var line in bad.Order(StringComparer.Ordinal)) say(line);
-            foreach (var line in left.Order(StringComparer.Ordinal)) say($"stays that of C#: {line}");
+            // Puck gives another function here, and nobody has run it.
+            good &= left.IsEmpty;
+            foreach (var line in left.Order(StringComparer.Ordinal)) say($"NOT RUN, since it does not fit into the module of C#: {line}");
+            foreach (var line in lacking.Order(StringComparer.Ordinal)) say($"not run, since the checker in Puck does not give it: {line}");
             foreach (var wrong in Trials.Failures(mixed, with)) {
                 good = false;
                 say($"FAILS with the code of the checker in Puck: {wrong}");
@@ -235,19 +248,28 @@ static partial class Both {
             var pair = new Planting.Pair(symbol, one, two);
             var asks = one.Asked(symbol);
             var drawn = Math.Min(pair.Count, pair.Batch);
+            var (tried, stopped) = (0L, 0L);
             foreach (var (count, input) in new (long, Func<long, BigInteger[][]>)[] { (asks.Count, n => asks[(int)n]), (drawn, pair.Nth) }) {
                 for (long at = 0; at < count; at++) {
                     // The machine code tries all of them at once. Once it finds a difference that nobody can read, such as the address of what a function got, the interpreter goes on alone.
-                    if (at == 0 && pair.First(0, count, input) is not { } found) break;
+                    if (at == 0 && pair.First(0, count, input) is null && pair.Ended) {
+                        tried += count;
+                        break;
+                    }
                     if (pair.Differs(input(at))) return (Judged.Wrong, pair.Said(pair.Smaller(input(at), pair.Differs)));
+                    tried++;
+                    if (pair.Stopped) stopped++;
                 }
             }
+            // Two that stop on all that they are given have answered nothing.
+            if (stopped == tried) return (called.Any(IsCalled) ? Judged.Tests : Judged.Unreached, $"both stop on each of {tried} inputs");
             // Only another thread could tell a value from the same one read again.
             var (reads, more) = (Reads(one, f), Reads(two, f));
-            return (Judged.Inputs, $"{drawn} drawn, {asks.Count} of tests{(one.Face.Raw && more > reads ? $"; reads memory in {more} places, and in C# in {reads}" : "")}");
+            return (Judged.Inputs, $"{drawn} drawn, {asks.Count} of tests{(stopped > 0 ? $", both stop on {stopped}" : "")}{(one.Face.Raw && more > reads ? $"; reads memory in {more} places, and in C# in {reads}" : "")}");
         }
-        var name = $"{one.Pir.Name}.{f}";
-        return called.Any(c => Whole(c) == name || isOpen && c.StartsWith($"{name}'", StringComparison.Ordinal)) ? (Judged.Tests, "") : (Judged.Unreached, "");
+        return called.Any(IsCalled) ? (Judged.Tests, "") : (Judged.Unreached, "");
+
+        bool IsCalled(string c) => $"{one.Pir.Name}.{f}" is var name && (Whole(c) == name || isOpen && c.StartsWith($"{name}'", StringComparison.Ordinal));
     }
 
     /// <summary>

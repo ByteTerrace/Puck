@@ -509,16 +509,24 @@ static partial class Planting {
         public BigInteger[][] Nth(long n) => drawn.Whole ? Edges.Nth(drawn.Parts, n) : drawn.Input((int)n);
         public BigInteger[][] Smaller(BigInteger[][] input, Func<BigInteger[][], bool> shows) => runner.Smaller(drawn.Parts, input, shows);
 
+        /// <summary>Whether the machine code came to an end on the inputs of the last <see cref="First"/>. A null from there says nothing of code that no process runs or that did not end.</summary>
+        public bool Ended { get; private set; }
+        /// <summary>Whether both stopped on the last input that the interpreter tried, so that there was no answer to compare.</summary>
+        public bool Stopped { get; private set; }
+
         /// <summary>The first place from <paramref name="from"/> on for whose input the machine code of the two differs, or null.</summary>
         public long? First(long from, long end, Func<long, BigInteger[][]> input) {
+            Ended = true;
             // All at once where nothing has differed yet: the inputs then need not be sent.
             if (from == 0 && drawn.Whole && end == Count) {
                 var how = MachineTrials.Try([(both, drawn)], Silence)[0];
+                Ended = how.How is not (MachineTrials.Ending.NotRun or MachineTrials.Ending.Endless);
                 return how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0 ? null : how.Whole ? how.At : Place(drawn.Input((int)how.At));
             }
             for (; from < end; from += Batch) {
                 var start = from;
                 var how = MachineTrials.Try([(both, drawn with { Whole = false, Drawn = (int)Math.Min(Batch, end - start), Input = n => Twice(input(start + n)) })], Silence)[0];
+                Ended &= how.How is not (MachineTrials.Ending.NotRun or MachineTrials.Ending.Endless);
                 if (how.How is MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped && how.At >= 0) return start + how.At;
             }
             return null;
@@ -550,6 +558,7 @@ static partial class Planting {
         /// <summary>Whether the interpreter finds that they differ, in what a program can read.</summary>
         public bool Differs(BigInteger[][] input) {
             var (one, two) = (Of(false, input), Of(true, input));
+            Stopped = one.Stops && two.Stops;
             return one.Stops != two.Stops || !Same(one.Gives, two.Gives) || !Same(one.Left, two.Left);
         }
 
