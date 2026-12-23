@@ -5,8 +5,9 @@ import Boxes
 
 const one_raw = raw(fixed64(1))
 
-// Maximum distance of 2^14 m for query coordinates, cylinder radius, and cylinder half-height.
-const reach = 16384
+// Maximum distance of 2^14 m for query coordinates, cylinder radius, and cylinder half-height. At twice that, four times
+// the square of a radius in raw steps would no longer fit in an `i64`.
+const reach = 1 << 14
 const most: i64 = raw(fixed64(reach))
 
 /// Returns `at * r / |at|` in raw steps, each lane rounded once: [at] moved onto the circle of radius [r], or `(0, 0)`
@@ -119,7 +120,7 @@ property(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -
     e.normal == (0, if point.y < 0 then -1 else 1, 0) and raw(e.depth) == gap
   } else {
     // Depth rounded once from r - |(x, z)|, and normal lanes rounded once.
-    let depth: i64 in 0..=1 << 18 = raw(e.depth) else { return }
+    let depth: i64 in 0..=4 * one_raw = raw(e.depth) else { return }
     let ahead = 2 * (r - depth)
     ahead == 0 or (ahead - 1) * (ahead - 1) <= 4 * square
     4 * square <= (ahead + 1) * (ahead + 1)

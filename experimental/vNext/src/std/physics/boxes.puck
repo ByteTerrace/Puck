@@ -2,6 +2,8 @@
 /// box with any minimum coordinate greater than its maximum is empty.
 module Boxes
 
+const unit_bits = 62  // after the point of a `unit64`
+
 /// An axis-aligned box defined by minimum and maximum corners, `Box(2)` or `Box(3)`.
 export struct Box { minimum: fixed64xN maximum: fixed64xN } where N in 2..=3
 
@@ -152,7 +154,7 @@ fn narrowed(so_far: Inside, minimum: fixed64, maximum: fixed64, from: fixed64, b
 }
 
 // Converts exact fraction a / b <= 1 to unit64, rounding down.
-fn part(a: u64, b: u64) -> unit64 { return unit_from_raw(wrap(i64((u128(a) << 62) / max(b, 1)))) }
+fn part(a: u64, b: u64) -> unit64 { return unit_from_raw(wrap(i64((u128(a) << unit_bits) / max(b, 1)))) }
 
 // The part of the segment between the box's sides across x and across y. It may be empty: see [span].
 fn clip_xy(of: Box(N), from: fixed64xN, by: fixed64xN) -> Inside? where N in 2..=3 {

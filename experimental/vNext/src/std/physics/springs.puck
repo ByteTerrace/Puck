@@ -15,27 +15,41 @@ export struct Spring {
   rest: fixed64xN = fixed64xN(0)
 } where N in 1..=3
 
+// The most bounce, so that some damping is left, and the least speed in Hz. Both are choices.
+const most_bounce: unit64 = 0.9
+const slowest: fixed64 = 0.01
+
 // Discrete per-tick transition matrix coefficients for position error, velocity, and target delta.
 struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
 
-// Sub-step scale matching fixed64's 2^16 raw steps per unit.
-const finer: fixed64 = 65536  // 2^16
+// The bits after the point of a `fixed64`, of a `unit64` and of a fraction in a `u64`.
+const raw_bits = 16
+const unit_bits = 62
+const word = bits(u64)
+const spare_bits = word - unit_bits
+const full: u64 = 1 << (word - 1)  // 1 in the scale of 2^63, for what may be a whole 1
+
+// Sub-step scale: a raw step holds as many of them as 1 holds raw steps.
+const finer: fixed64 = 1 << raw_bits
 // 2*pi scaled by 2^46 so raw(speed) * (radians / hz) yields angle in unit64 (2^62 scale).
-const cut: i128 = Angles.pi_bits - 46
+const cut: i128 = Angles.pi_bits - (unit_bits - raw_bits)
 const radians: i64 = (2 * Angles.pi + (1 << (cut - 1))) >> cut
 
 // Returns 1 / n! scaled by 2^64.
 fn part(n: u32 in 2..=17) -> u64 {
   var product: u128 = 1
   for i in 2..n + 1 { wrap(product *= i) }
-  return wrap(u64((1 << 64) / max(product, 1)))
+  return wrap(u64((u128(1) << word) / max(product, 1)))
 }
 // Horner coefficients 1/12! .. 1/2! for e^-u (u <= 1/4). What is left out adds less than 2^-54, and the doublings of [bend]
 // leave less than 2^-59 of it.
-const decay: [u64; 11] = [for i in 0..11 { part(n = 12 - i) }]
+const decay_terms = 11
+const doublings = 3
+const decay: [u64; decay_terms] = [for i in 0..decay_terms { part(n = decay_terms + 1 - i) }]
 // At t = v^2 < 1/4, the first omitted terms of cos(v) and sin(v)/v are below 2^-70.
-const wave: [u64; 8] = [for i in 0..8 { part(n = 16 - 2 * i) }]
-const swing: [u64; 8] = [for i in 0..8 { part(n = 17 - 2 * i) }]
+const wave_terms = 8
+const wave: [u64; wave_terms] = [for i in 0..wave_terms { part(n = 2 * (wave_terms - i)) }]
+const swing: [u64; wave_terms] = [for i in 0..wave_terms { part(n = 2 * (wave_terms - i) + 1) }]
 
 // For the sentences: how far the parts of a tick may lie from what they stand for, 1 / e, 2 / pi and (pi / 4)^2.
 const tiny: unit64 = 0.000000000000000004
@@ -44,16 +58,16 @@ const quarter: unit64 = 0.636619772367581343
 const eighth: unit64 = 0.616850275068084914
 
 // Converts a 2^64-scaled fraction <= 1 to unit64 (2^62 scale).
-fn parts(of: u64) -> unit64 { return unit_from_raw(i64(of >> 2)) }
+fn parts(of: u64) -> unit64 { return unit_from_raw(i64(of >> spare_bits)) }
 
 // For e^-x = 1 - x + x^2*q start at u = x/8. Each doubling takes q to ((1 - u*q)^2 + 2*q)/4,
 // shrinking errors in q without subtracting nearly equal numbers for small x.
 fn bend(x: unit64 in 0..) -> unit64 {
-  var u = wrap(u64(raw(x))) >> 1
+  var u = wrap(u64(raw(x))) >> (doublings - spare_bits)
   var q: u64 = 0
-  for i in 0..11 { q = wrap(decay[i] - Integers.high_product(a = u, b = q)) }
-  for i in 0..3 {
-    let k = (1 << 63) - (Integers.high_product(a = u, b = q) >> 1)
+  for i in 0..decay_terms { q = wrap(decay[i] - Integers.high_product(a = u, b = q)) }
+  for i in 0..doublings {
+    let k = full - (Integers.high_product(a = u, b = q) >> 1)
     q = wrap(Integers.high_product(a = k, b = k) + (q >> 1))
     u = u << 1
   }
@@ -80,16 +94,16 @@ struct Swing { sine: unit64 even: unit64 odd: unit64 }
 fn swung(t: u64) -> Swing {
   var even: u64 = 0
   var odd: u64 = 0
-  for i in 0..8 {
+  for i in 0..wave_terms {
     even = wrap(wave[i] - Integers.high_product(a = t, b = even))
     odd = wrap(swing[i] - Integers.high_product(a = t, b = odd))
   }
   // cosine and sine are scaled by 2^63; even and odd by 2^64.
-  let cosine = (1 << 63) - (Integers.high_product(a = t, b = even) >> 1)
-  let sine = (1 << 63) - (Integers.high_product(a = t, b = odd) >> 1)
+  let cosine = full - (Integers.high_product(a = t, b = even) >> 1)
+  let sine = full - (Integers.high_product(a = t, b = odd) >> 1)
   let even2 = Integers.high_product(a = sine, b = sine) << 1
   let odd2 = (odd >> 2) + (Integers.high_product(a = sine, b = even) >> 1)
-  let cosine2 = (1 << 63) - (Integers.high_product(a = t << 2, b = even2) >> 1)
+  let cosine2 = full - (Integers.high_product(a = t << 2, b = even2) >> 1)
   let sine2 = Integers.high_product(a = sine, b = cosine) << 1
   return Swing(
     sine = unit_from_raw(wrap(i64(Integers.high_product(a = sine2, b = cosine2)))),
@@ -113,11 +127,11 @@ example {
 // For position error x and motion y per radian, x' = y and y' = -x - 2*calm*y. Over angle a the response
 // decays by exp(-calm*a) and oscillates through a*sqrt(1 - calm^2). Sum nonnegative terms for 1 - way
 // to avoid cancellation at small angles.
-fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..) -> Tick {
+fn ticked(speed: fixed64, bounce: unit64 in 0..=most_bounce, eager: unit64, hz: u32 in 1..) -> Tick {
   let calm = 1 - bounce
   let drag = calm + calm
   // Use at least 0.01 Hz. Truncate radians / hz before multiplying. The step saturates just below 2 radians.
-  let a = unit_from_raw(sat(raw(max(speed, 0.01)) * (radians / hz)))
+  let a = unit_from_raw(sat(raw(max(speed, slowest)) * (radians / hz)))
   let x = calm * a
   let q = bend(x = x)
   let near = 1 - x * q
@@ -157,7 +171,7 @@ export fn follow(
   spring: Spring(N),
   target: fixed64xN,
   frequency_hz: fixed64,
-  bounce: unit64 in 0..=0.9,
+  bounce: unit64 in 0..=most_bounce,
   response: unit64,
   ticks_per_second: u32 in 1..,
 ) -> Spring(N) where N in 1..=3 {
@@ -182,7 +196,7 @@ property(
   rest: fixed64 in -0.5..=0.5,
   target: fixed64 in -1000..=1000,
   speed: fixed64 in 0..=10,
-  bounce: unit64 in 0..=0.9,
+  bounce: unit64 in 0..=most_bounce,
   hz: u32 in 64..=240,
   at: fixed64,
   fast: fixed64,

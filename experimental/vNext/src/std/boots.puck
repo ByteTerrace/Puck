@@ -11,7 +11,9 @@ export const recording: u32 = 1
 /// Boot flag that lets each world adopt composer plans.
 export const following: u32 = 2
 /// How many worlds a boot record can hold, which is how many places a node has.
-export const worlds_most: u32 = 4096
+export const worlds_most: u32 = Identities.worlds_most
+// The last of the reasons.
+const in_place: u32 = 3
 /// Boot record header.
 export struct Boot {
   version: u32 bytes: u32
@@ -58,7 +60,10 @@ export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
 
 /// Checks boot record structure (ABI06), including entry order, nonzero first family bytes, and nonzero plan digests.
 export fn is_valid(boot: &Boot) -> bool {
-  if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags & ~(recording | following) != 0 {
+  if boot.version != version
+      or boot.reason < 1
+      or boot.reason > in_place
+      or boot.flags & ~(recording | following) != 0 {
     return false
   }
   let all = boot.switches()

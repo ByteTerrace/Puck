@@ -15,12 +15,19 @@ const one_raw = 1 << 16
 
 example { raw(unit64(1)) == one_unit and raw(fixed64(1)) == one_raw }
 
-// 1.0 as a logarithm, in steps of 2^-56.
+// The C# engine kept 56 to 62 bits of a fraction in its logarithms. No reason is recorded for the least of these. At most
+// 57 leave room for -64 in an `i64`.
 const log_bits = 56
-const one_log: i64 = 1 << log_bits
+/// 1.0 as a logarithm, in steps of 2^-56.
+export const one_log: i64 = 1 << log_bits
 
 // The factors that [exp2] multiplies are below 1, so they can use all 64 bits for the fraction: 1.0 would be 2^64.
-const factor_bits = 64
+const factor_bits = bits(u64)
+
+// The greatest exponent of [pow], a choice.
+const most_power = 64
+// The logarithm of 2^-64, a quarter of a step of a `unit64`. [exp2] rounds it and everything below it to 0.
+const lowest: i64 = -(unit_bits + 2) * one_log
 
 // Returns 0.5^(2^-j) as a factor, by taking the square root of 0.5 [j] times, rounded to the nearest each time.
 fn root_of_half(j: u32 in 0..=log_bits) -> u64 {
@@ -106,7 +113,7 @@ export fn exp2(y: i64 in ..=0) -> unit64 in 0..=1 {
   return unit_from_raw(i64(((m >> halvings) + 1) >> 1))
 }
 
-property(y: i64 in -64 * one_log..=0, x: unit64 in least..=1, k: u32 in 0..=unit_bits) {
+property(y: i64 in lowest..=0, x: unit64 in least..=1, k: u32 in 0..=unit_bits) {
   exp2(y = -k * one_log) == unit_from_raw(i64(one_unit >> k))
   // The power of the logarithm of x is x, within relative error 2^-55 plus 1 step.
   let back = exp2(y = log2(x = x))
@@ -129,19 +136,24 @@ example {
 
 /// Returns [x] raised to [p], within relative error `(p + 2) * 2^-56` plus 1 step (2^-62). Returns `1` when `p == 0`,
 /// and [x] when `p == 1`.
-export fn pow(x: unit64 in 0..=1, p: fixed64 in 0..=64) -> unit64 in 0..=1 {
+export fn pow(x: unit64 in 0..=1, p: fixed64 in 0..=most_power) -> unit64 in 0..=1 {
   if p == 0 { return 1 }
   let share: unit64 in least..=1 = x else { return 0 }
   if p == 1 { return share }
-  // The logarithm is at most 0 and p is not negative, so the `else` is only for exponents below -64: 2^-64 is a quarter
-  // of a step and rounds to 0.
-  let exponent: i128 in -64 * one_log..=0 = Integers.nearest_divide(a = log2(x = share) * raw(p), b = one_raw) else {
+  // The logarithm is at most 0 and p is not negative, so the `else` is only for exponents below [lowest].
+  let exponent: i128 in lowest..=0 = Integers.nearest_divide(a = log2(x = share) * raw(p), b = one_raw) else {
     return 0
   }
   return exp2(y = exponent)
 }
 
-property(x: unit64 in 0..=1, a: u32 in 1..=3, b: u32 in 0..=2, p: fixed64 in 0..=32, q: fixed64 in 0..=32) {
+property(
+  x: unit64 in 0..=1,
+  a: u32 in 1..=3,
+  b: u32 in 0..=2,
+  p: fixed64 in 0..=most_power / 2,
+  q: fixed64 in 0..=most_power / 2,
+) {
   // For an exponent a / n with n = 2^b, the n-th power of the result is x^a, within the error that [slack] gives.
   let n = 1 << b
   let ratio = from_raw((i64(a) * one_raw) >> b)
@@ -176,7 +188,8 @@ workload(x: unit64 in 0..=1, e: u32 in 0..=3) {
 
 // Returns how many steps [pow] may be off for its result [r] and the exponent [p]: r * (p + 2) * 2^-56, rounded down,
 // plus 1.
-fn slack(r: u64 in 0..=one_unit, p: fixed64 in 0..=64) -> u64 in 1..=(64 + 2) * (one_unit >> log_bits) + 1 {
+fn slack(r: u64 in 0..=one_unit, p: fixed64 in 0..=most_power) -> u64 in 1..=(most_power + 2) * (one_unit >> log_bits)
+    + 1 {
   return ((r * (raw(p) + 2 * one_raw) / one_raw) >> log_bits) + 1
 }
 
