@@ -211,9 +211,11 @@ export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
     }
     at = part
     let what = c.kind(at)
-    // Beside an operator or in what the language does by a name, no place says the type.
-    let is_call = what == .Invoke and c.built_in(at).does == .nothing
-    if at != to and not is_call and what != .Group and what != .Arguments and what != .Argument { return nowhere }
+    // Beside an operator that runs both sides, or inside a call, the match can run before it.
+    let is_op = what == .Unary or (what == .Binary and c.own(at) != "and" and c.own(at) != "or")
+    if at != to and not is_op and what != .Invoke and what != .Group and what != .Arguments and what != .Argument {
+      return nowhere
+    }
   }
   return to
 }

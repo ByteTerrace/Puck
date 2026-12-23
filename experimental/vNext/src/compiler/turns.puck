@@ -167,8 +167,9 @@ export positional fn follows(c: &Checking.Checking, node: u32) -> bool {
   return false
 }
 
-// Where the number that [term] adds to a place of the type [to] lies: anywhere if that is not proved to be a number.
-positional fn added(c: &Checking.Checking, term: u32, to: Checking.Said) -> Bounds.Range {
+/// Where the number that [term] adds to a place of the type [to] lies: anywhere if that is not proved to be a number.
+export positional fn added(c: &Checking.Checking, term: u32, to: Checking.Said) -> Bounds.Range {
+  let tries = c.tries
   c.tries = false
   let found = Numbers.settled(
     &c,
@@ -176,7 +177,7 @@ positional fn added(c: &Checking.Checking, term: u32, to: Checking.Said) -> Boun
     to.kind,
     term,
   )
-  c.tries = true
+  c.tries = tries
   if not c.goes_on() {
     if c.is_unproved() { c.retry() }
     return Bounds.any

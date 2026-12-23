@@ -12,6 +12,7 @@ import Checking
 import Claims
 import Copies
 import Draft
+import Draws
 import Edited
 import Elses
 import Enums
@@ -32,9 +33,11 @@ import Pir
 import Places
 import Plays
 import Records
+import Repeats
 import Reports
 import Scripts
 import Operators
+import Paces
 import Payloads
 import Optionals
 import Quotes
@@ -168,6 +171,7 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
       return true
     }
     if local == c.ticks and Leads.is_tick(&c, at) { return true }
+    if Draws.counts(&c, at, local) { return true }
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
     if kind == .Discard and local == c.discarded { return true }
@@ -205,7 +209,7 @@ positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
 // ---- Ways
 
 // Where a way began.
-struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
+struct Way { was: u32 stretch: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
 // stood for there is in [Checking.Checking.ended], from [ended] on.
@@ -213,12 +217,16 @@ struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 }
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
-  return save(&c, c.draft.open())
+  let is_stretch = c.draft.region == c.stretch
+  let way = save(&c, c.draft.open())
+  c.stretch = if is_stretch then c.draft.region else nowhere
+  return way
 }
 
 positional fn save(c: &Checking.Checking, was: u32) -> Way {
   let way = Way(
     was = was,
+    stretch = c.stretch,
     mark = c.learned.mark(),
     saved = c.saved.count,
     meanings = c.meanings.count,
@@ -253,6 +261,7 @@ positional fn back(c: &Checking.Checking, way: Way) {
   c.saved.count = min(c.saved.count, way.saved)
   c.forget(way.meanings)
   c.dead = way.dead
+  c.stretch = way.stretch
 }
 
 // Has the local [at] stand for [value].
@@ -1146,7 +1155,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       Copies.anew(&c, there, last)
       return
     }
-    if not is_located and Copies.is_each(&c, there, last) {
+    if not is_located and Expressions.is_each(&c, there.type, last) {
       Copies.each(&c, there, last)
       return
     }
@@ -1155,7 +1164,9 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
       return
     }
+    let step = Paces.step(&c, node)
     let found = fitted(&c, last, Records.said(&c, there.type))
+    c.step = step
     // What is written may have removed members.
     if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
     hand_over(&c)
@@ -2295,7 +2306,7 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
     return Rest()
   }
   let from = c.draft.here()
-  let table = Expressions.table(&c, over)
+  let table = Expressions.flat_table(&c, over)
   let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   Expressions.reads_each(&c, node, over)
   if not c.goes_on() { return Rest() }
@@ -2466,6 +2477,8 @@ positional fn asking(c: &Checking.Checking, node: u32) -> Rest {
 positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   hand_over(&c)
   if not c.goes_on() { return }
+  let paces = c.paces.count
+  Paces.enter(&c, &l)
   let from = c.merged.count
   let pairs = c.pairs.count
   if l.asks == nowhere {
@@ -2517,6 +2530,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
     Turns.pace(&c, &l, l.end.value, l.extra)
   }
   if l.leaves and c.goes_on() { left_behind(&c, &l) }
+  Paces.leave(&c, paces)
   c.merged.count = min(c.merged.count, from)
   c.pairs.count = min(c.pairs.count, pairs)
 }
@@ -2621,6 +2635,9 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
       c.kept.push(&c.args, counter)
     }
     if let known = &c.draft.about.items[counter] { known.counts = true }
+    Repeats.enter(&c, c.args.get(l.params) else nowhere, 0)
+  } else {
+    Repeats.enter(&c, nowhere, l.limit)
   }
   fresh(&c, l.merged)
   l.noted = c.ended.count

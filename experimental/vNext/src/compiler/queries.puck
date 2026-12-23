@@ -10,6 +10,7 @@ import Bounds
 import Builtins
 import Checking
 import Draft
+import Fixed
 import Kinds
 import Learned
 import Locals
@@ -19,6 +20,7 @@ import Optionals
 import Pir
 import Places
 import Records
+import Repeats
 import Tables
 
 const nowhere: u32 = Pir.nowhere
@@ -90,6 +92,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
     counter = q.counter
   }
   if let known = &c.draft.about.items[counter] { known.counts = true }
+  Repeats.enter(&c, q.counter, 0)
   if q.end.gives == .value {
     c.learned.learn(&c.draft, counter, 1 - q.extra, q.end.value)
     // There is no turn unless the end lies past where it begins.
@@ -183,14 +186,17 @@ export positional fn add(c: &Checking.Checking, q: &Query, value: Checking.Found
   match q.way {
     count, sum {
       let more = if q.way == .count then c.number(.u32, 1, c.draft.here()) else value
-      return Operators.work(&c, Operators.Made(op = .add, mode = .wrap, range = Bounds.full(kind)), q.into, more)
+      let mode: Pir.Mode = if q.way == .sum and kind.is_fixed() then .proved else .wrap
+      return Operators.work(&c, Operators.Made(op = .add, mode = mode, range = Bounds.full(kind)), q.into, more)
     }
     any { return if value.gives == .nothing then c.number(.bool, 1, c.draft.here()) else value }
     none, all { return value }
     less, more {
       let is_first = Numbers.joined(&c, .complement, q.seen, Checking.Found())
       let own = Operators.held(&c, value)
-      let is_nearer = Numbers.compared(&c, if q.way == .less then .less else .greater, own, q.into, q.node)
+      let cmp: Pir.Op = if q.way == .less then .less else .greater
+      let is_nearer = if kind.is_fixed() then Fixed.compared(&c, cmp, own, q.into, q.node)
+          else Numbers.compared(&c, cmp, own, q.into, q.node)
       let ask = Numbers.joined(&c, .bits_or, is_first, is_nearer)
       let what = Operators.Made(op = .select, range = Bounds.full(kind))
       return Operators.put(&c, what, [ask.value, own.value, q.into.value], own, q.into)

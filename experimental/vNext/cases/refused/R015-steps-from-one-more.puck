@@ -1,0 +1,11 @@
+// The second loop begins at 1, whatever was known behind the first.
+module Wl
+state { n: u32 in 0..=8 = 0 x: u32 = 0 }
+tick {
+  n = 0
+  for i in 0..8 { n += 1 }
+  x = 3
+  n = 1
+  // says R015 placeholder
+  for i in 0..8 { n += 1 }
+}

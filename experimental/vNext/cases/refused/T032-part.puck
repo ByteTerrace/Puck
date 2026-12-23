@@ -1,0 +1,22 @@
+// Only an `else` around a sum says what then if one part of it is none, and it says nothing of the ways of a choice.
+module Bare
+fn found(of: i64 in 0..=9) -> i64 in 0..=9? { if of == 5 { return none } return of }
+fn more(of: i64 in 0..=9) -> i64 {
+  // says T032 placeholder
+  return of + found(of = of)
+}
+
+module Way
+fn found(of: i64 in 0..=9) -> i64 in 0..=9? { if of == 5 { return none } return of }
+fn more(of: i64 in 0..=9) -> i64 {
+  // says T032 placeholder
+  let one = if of > 3 then found(of = of) else 4
+  return one
+}
+
+module Lanes
+fn found(of: i64x2 in 0..=9) -> i64x2 in 0..=9? { if of.x == 5 { return none } return of }
+fn more(of: i64x2 in 0..=9) -> i64x2 {
+  // says T032 placeholder
+  return of + found(of = of)
+}

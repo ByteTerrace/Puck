@@ -1,6 +1,6 @@
 /// The fields and constant tables a pass reads. On Vulkan a dynamically indexed constant array can cost local memory
 /// per invocation. Like Checker.Calls.cs (Among), split at the middle and choose between two values.
-module Snapshots
+module SnapshotReads
 import Bounds
 import Checking
 import Elses
@@ -20,6 +20,7 @@ import Sampling
 import Scripts
 import Shading
 import Tables
+import Views
 
 /// The four ways of reading a place. Constants do not change between ticks.
 export positional fn moment(name: [u8]) -> Checking.Moment {
@@ -59,7 +60,9 @@ positional fn real(kind: Kinds.Kind, bits: u128) -> u128 {
 positional fn kind_of(c: &Checking.Checking, stored: Kinds.Kind, when: Checking.Moment, node: u32) -> Kinds.Kind {
   let ordinary = stored == .float32 or stored == .i32 or stored == .u32 or stored == .bool
   if ordinary { return stored }
-  if when == .latest and stored.bytes() == 8 and (stored.is_integer() or stored.is_fixed()) { return stored }
+  if (when == .latest or when == .direct) and stored.bytes() == 8 and (stored.is_integer() or stored.is_fixed()) {
+    return stored
+  }
   if when != .direct {
     if stored.is_fixed() { return .float32 }
     if stored.is_integer() and stored.bytes() < 4 { return if stored.is_signed() then .i32 else .u32 }
@@ -140,6 +143,50 @@ export positional fn record(c: &Checking.Checking, own: Checking.Sample) -> Chec
   return named(&c, c.kept.put(&c.samples, own))
 }
 
+/// A choice, comparison or argument needs all the members. The index already belongs to the binding. Keep the struct
+/// type only if each leaf keeps its stored type (Checker.Expressions.cs, Whole).
+export positional fn whole(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
+  let one = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
+  if c.row(one.type).is.form != .record { c.stop(.snapshot_type, node) return Checking.Found() }
+  let first = c.parts.count
+  gather(&c, one, node) else { c.stop(.deep_types, node) }
+  return Records.made(&c, one.type, first)
+}
+
+positional fn gather(
+  c: &Checking.Checking,
+  base: Checking.Sample,
+  node: u32,
+) depth Checking.most_nested bound Views.most {
+  var next = base.offset
+  for part in c.members(base.type) {
+    var one = base
+    one.type = part.type
+    if one.state {
+      let at = Places.member(&c, Checking.Found(type = base.type), c.text(part.name))
+      if at.gives != .place { c.stop(.snapshot_layout, node) return }
+      sat(one.offset += at.offset)
+    } else {
+      one.offset = next
+      sat(next += Records.widths(&c, Records.leaves(&c, part.type)))
+    }
+    let stored = c.row(part.type).is
+    if stored.form == .record {
+      gather(&c, one, node) else { c.stop(.deep_types, node) return }
+    } else {
+      if stored.form != .plain { c.stop(.snapshot_type, node) return }
+      let first = c.parts.count
+      let found = if one.state then taken(&c, record(&c, one), node) else read(&c, one, node)
+      if not c.goes_on() { return }
+      let value = Lanes.opened(&c, found)
+      if value.kind != stored.kind { c.stop(.snapshot_keeps_type, node) return }
+      c.parts.count = min(first, c.parts.count)
+      c.kept.push(&c.parts, value)
+    }
+    if not c.goes_on() { return }
+  }
+}
+
 /// The offset here counts lanes, as in an interface constant. Only the member that somebody reads is converted.
 export positional fn member(c: &Checking.Checking, base: Checking.Found, node: u32) -> Checking.Found {
   var sample = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
@@ -159,7 +206,8 @@ positional fn read(c: &Checking.Checking, sample: Checking.Sample, node: u32) ->
     c.stop(.snapshot_type, node)
     return Checking.Found()
   }
-  let kind = kind_of(&c, stored.kind, if sample.when == .latest then .latest else .now, node)
+  let when = if sample.when == .latest or sample.when == .direct then sample.when else .now
+  let kind = kind_of(&c, stored.kind, when, node)
   if not c.goes_on() { return Checking.Found() }
   let type = Pir.vector(kind = kind, lanes = u8(stored.lanes))
   if sample.table == 0 {

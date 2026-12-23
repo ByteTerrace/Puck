@@ -1,0 +1,10 @@
+// Nobody lists the turns of these loops. The two draws meet at each index that is 3 more than a multiple of 6 and a
+// multiple of 9.
+module Rain
+random land timeless
+state { s: u32 = 0 }
+tick {
+  for i in 0..200000 { s = s ^ random_at(land, u64(6 * i + 3)) }
+  // says R019 placeholder
+  for i in 0..200000 { s = s ^ random_at(land, u64(9 * i)) }
+}

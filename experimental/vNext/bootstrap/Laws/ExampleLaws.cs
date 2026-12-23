@@ -7,9 +7,7 @@ namespace Puck.Laws;
 /// </summary>
 static class ExampleLaws {
     public static void Hold() {
-        // The node and the compiler are separate programs. Each declares its own Plans and Snapshots.
-        var told = Cases.Check(MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"), new Session());
-        told.AddRange(Cases.Check(MappedModules.Sources("src/compiler", "src/std"), new Session()));
+        var told = Cases.Check(MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu", "src/compiler"), new Session());
         Assert.True(told.Count == 0, string.Join('\n', told.Take(5)));
     }
 }

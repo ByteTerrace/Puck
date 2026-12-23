@@ -1,0 +1,18 @@
+// Lanes of whole numbers are fixed-point ones beside these only if each is sure to be one, and nothing was divided.
+module Open
+fn either(b: bool, whole: i64x2, other: fixed64x2) -> fixed64x2 {
+  // says T001 placeholder
+  return if b then whole else other
+}
+
+module Divided
+fn either(b: bool, whole: i32x2 in 0..=9, other: fixed64x2) -> fixed64x2 {
+  // says T001 placeholder
+  return if b then whole / 2 else other
+}
+
+module More
+fn either(b: bool, whole: i32x3 in 0..=9, other: fixed64x2) -> fixed64x2 {
+  // says T001 placeholder
+  return if b then whole else other
+}
