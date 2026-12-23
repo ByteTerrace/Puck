@@ -411,8 +411,11 @@ or a function accepting the full parameter ranges and returning within the
 result range. Prove its required facts (`T046`).
 
 Blocks can run repeatedly or never, in any order. Check limits inside.
-Captured variables written by a block revert to declared ranges afterwards.
-Calls that write them must stand alone and cannot mix with `&State` (`T036`).
+If a block writes a captured variable, the call must stand alone (`T036`).
+Afterwards the checker uses the variable's declared range.
+In a tick, the C# checker also reports
+`T036` for a call that passes both `&state` and a block,
+[even if the block never uses state](../cases/missing/state-and-block.puck).
 Read structs with arrays in place and pass indices for views.
 
 Each final path supplies a value. Blocks exclude `return`, `break` and
