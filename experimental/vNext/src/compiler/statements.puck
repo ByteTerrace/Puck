@@ -1740,11 +1740,15 @@ positional fn nested_hand_over(c: &Checking.Checking, from: u32) depth Checking.
     let call = (c.gives_over.get(at) else Checking.Give()).call
     // The code of a call that was given up is gone.
     let is_there = c.draft.code.place(call).region != nowhere
+    let stirs = c.stirs.count
     while at < end and (c.gives_over.get(at) else Checking.Give()).call == call bound nowhere {
       if is_there { handed(&c, at) }
       wrap(at += 1)
     }
     if is_there { Handed.share(&c, first, at) }
+    if c.goes_on() and Peopled.is_moved(&c, call, stirs) {
+      c.stop(.members_that_stay_while_a_block_runs, (c.gives_over.get(first) else Checking.Give()).node)
+    }
   }
   c.waiting = from
 }

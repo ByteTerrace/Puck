@@ -1,0 +1,29 @@
+// A block leaves the members of a population where the function that runs it may be going over them.
+module Culled
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn each(of: units, do: fn(u: Unit)) { for u in of { do(u = u) } }
+fn f(own: &State) {
+  // says T036 "adds or removes members"
+  each(of = own.units, do = (u) { own.units.clear() })
+}
+
+module Grown
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn grow(of: &units) { of.add(Unit()) }
+fn each(of: &units, do: fn(u: Unit)) { for u in of { do(u = u) } }
+fn f(own: &State) {
+  // says T036 "adds or removes members"
+  each(of = &own.units, do = (u) { grow(of = &own.units) })
+}
+
+module Within
+struct Unit { hp: u32 = 9 }
+struct Camp { army: [Unit; ..=8] }
+state { camps: [Camp; 2] }
+fn each(of: Camp.army, do: fn(u: Unit)) { for u in of { do(u = u) } }
+fn f(own: &State, id: Camp.army.Id) {
+  // says T036 "adds or removes members"
+  each(of = own.camps[0].army, do = (u) { own.camps[1].army.remove(id) })
+}
