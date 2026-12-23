@@ -83,6 +83,7 @@ positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
 
 /// What a scalar, vector, enum or view has been asked to fit.
 export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.Found, to: u32) -> Checking.Found {
+  if found.gives == .nothing { return no_value(&c, node) }
   let is = c.row(found.type).is
   let dest = c.row(to).is
   if c.telling and (is.form == .special or dest.form == .special) {
@@ -736,8 +737,27 @@ export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
       "An array literal cannot replace this buffer\nhelp: Write its elements or pass a view of another buffer.\nplaceholder: ",
     )
   }
+  if c.kind(parent) == .Argument and c.function != Pir.nowhere { return no_elements(&c, node) }
   c.stop(.lists, node)
   return Checking.Found()
+}
+
+/// An array in a struct is written where it lies, so no list becomes one.
+export positional fn no_elements(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T011,
+    "An array in a struct cannot take its elements from a list\nhelp: Leave the member out, and write its elements afterwards.\nplaceholder: ",
+  )
+}
+
+/// The result [node] of the type [type] holds an array, which only lies in memory.
+export positional fn array_result(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let words = "`{a}` holds an array, so a function cannot return it\nhelp: Take a writable reference to where the result goes.\nplaceholder: u32"
+  c.told.book.tell(.T011, at.start, at.end, words, name(&c, type), "")
 }
 
 export positional fn for_script(c: &Checking.Checking, node: u32) {
@@ -1287,6 +1307,87 @@ export positional fn no_stand(c: &Checking.Checking, node: u32) {
   )
 }
 
+// The expression [node] needs a number of a call that gives nothing.
+positional fn nothing(c: &Checking.Checking, node: u32) {
+  let kind = c.kind(node)
+  let words = "A number is needed here, but the call gives no value\nhelp: Give the function a result, or call it on a line of its own.\nplaceholder: 0"
+  stop(&c, node, if kind == .Binary or (kind == .Invoke and c.meant(c.first(node)).means != .function) then .T006 else .T001, words)
+}
+
+export positional fn no_cut(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T019,
+    "`wrap` and `sat` need a whole number here\nhelp: Convert it first, or give the place a range that it fits.\nplaceholder: 0",
+  )
+}
+
+export positional fn no_conversion(c: &Checking.Checking, node: u32, from: Kinds.Kind, to: Kinds.Kind) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let words = "There is no conversion from `{a}` to `{b}`\nhelp: Use `floor` or `round` for a whole number.\nplaceholder: 0"
+  c.told.book.tell(.T001, at.start, at.end, words, from.name(), to.name())
+}
+
+export positional fn no_such_view(c: &Checking.Checking, node: u32, one: u32, two: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let words = "Elements of `{a}` cannot be compared with those of `{b}`\nhelp: Compare views of one type.\nplaceholder: false"
+  c.told.book.tell(.T001, at.start, at.end, words, name(&c, one), name(&c, two))
+}
+
+export positional fn no_member_of_open(c: &Checking.Checking, node: u32, open: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let words = "`{b}` cannot stand for `{a}`\nhelp: Hand over its parts, or write a function for this type.\nplaceholder: 0"
+  c.told.book.tell(.T011, at.start, at.end, words, c.text(c.row(open).is.name), name(&c, type))
+}
+
+export positional fn no_view_of_table(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T011,
+    "The table `{}` cannot be shown as a view\nhelp: Only one whose elements are single numbers can. Go over this one with `for`.\nplaceholder: []",
+  )
+}
+
+export positional fn name_each(c: &Checking.Checking, node: u32, count: u32) {
+  if not start(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.number = count
+  let words = "This needs a name for each of the {number} members\nhelp: Use `_` for one that you do not need, or give the value one name.\nplaceholder: "
+  c.told.book.tell(.T004, at.start, at.end, words, "", "")
+}
+
+export positional fn no_state_here(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T026,
+    "Only a test can make a state of its own\nhelp: Keep what you want to try in fields or in a struct.\nplaceholder: 0",
+  )
+}
+
+export positional fn no_table_type(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .S001,
+    "This table does not say what its elements are\nhelp: Write their type, as in `const all: [i32]`. An exported table and an empty one need it.\nplaceholder: const table: [i32] = [0]",
+  )
+}
+
+export positional fn no_function_here(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T045,
+    "Only a parameter can have the type of a function\nhelp: Hand the function over instead of storing it.\nplaceholder: u32",
+  )
+}
+
 export positional fn no_operation(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(
     &c,
@@ -1803,6 +1904,7 @@ export positional fn numeric(c: &Checking.Checking, node: u32, given: Checking.F
     stop(&c, node, .T001, "This place needs `bool`, but `{}` is a number\nplaceholder: false")
     return
   }
+  if kind == .none { nothing(&c, node) return }
   if not kind.is_integer() or given.gives != .fraction { c.stop(.number_of_its_type, node) return }
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)

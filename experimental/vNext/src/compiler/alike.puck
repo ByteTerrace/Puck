@@ -52,7 +52,7 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   let to = c.row(two.seen.of).is
   let is_same = c.row(one.seen.of).same == c.row(two.seen.of).same or (is.form == .plain and to.form == .plain)
   if not is_same or is.kind != to.kind or is.lanes != to.lanes {
-    c.stop(.views_of_one_type, node)
+    TellTypes.no_such_view(&c, node, one.seen.of, two.seen.of)
     return Checking.Found()
   }
   if not Records.is_bitwise(&c, one.seen.of) {

@@ -1005,6 +1005,10 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind != .Block and kind != .Where {
       own.params.count = sat(c.params.count - own.params.at)
       if not Clauses.ended(&c, &own, part) { own.gives = Expressions.given(&c, part) }
+      let result = c.row(own.gives.type)
+      if (result.is.form == .record or result.is.form == .maybe) and result.traits & .in_place != .none {
+        TellTypes.array_result(&c, part, own.gives.type)
+      }
       Records.shades(&c, at, own.gives.type)
       if own.is_exported { Structs.shown(&c, own.gives.type, part) }
       // The state can change while somebody else has the view.

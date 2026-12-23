@@ -334,6 +334,13 @@ export positional fn wait_here(c: &Checking.Checking, node: u32, script: bool) {
   )
 }
 
+export positional fn too_many(c: &Checking.Checking, end: u32) {
+  if not c.fault(end) { return }
+  let at = Telling.span(&c.tree, end)
+  let words = "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else`.\nplaceholder: 1"
+  c.told.book.tell(.R009, at.start, at.end, words, "", "")
+}
+
 export positional fn turns(c: &Checking.Checking, node: u32, body: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
