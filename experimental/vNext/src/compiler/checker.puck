@@ -640,7 +640,7 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
       let made = c.made.count
       function(&c, count, &to)
       // A table may fail on just one turn. Its parameters disappear when this temporary function is dropped.
-      if c.why == .fault {
+      if c.why == .fault and not Workings.tries_again(&c, &job) {
         c.forget(meanings)
         let first = c.retell()
         function(&c, count, &to)

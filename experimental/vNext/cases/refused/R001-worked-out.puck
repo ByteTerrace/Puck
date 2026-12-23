@@ -1,0 +1,43 @@
+/// What a call in a constant gives is known before the rest is worked out, and has to fit.
+module Sum
+
+fn many(n: u32) -> u32 { return n * 3 % 251 }
+
+// says R001 placeholder
+const more: u8 = many(n = 80) + 100
+
+/// In a table each turn has to fit.
+module Turns
+
+fn many(n: u32) -> u32 { return n * 100 % 251 }
+
+// says R001 placeholder
+const all: [u8; 4] = [for k in 0..4 { many(n = k) * 2 }]
+
+/// A block is code as in any function, which knows of a call only what that says.
+module Block
+
+fn many(n: u32) -> u32 { return n * 3 % 251 }
+
+const more: u8 = {
+  let x = many(n = 3)
+  // says R001 placeholder
+  x
+}
+
+/// The number has to be one that the function takes.
+module Given
+
+fn some(n: u32 in 0..=9) -> u32 { return n }
+fn many(n: u32) -> u32 { return n * 3 % 251 }
+
+// says R015 placeholder
+const one: u8 = some(n = many(n = 4))
+
+/// Zero divides nothing, also where only one turn has it.
+module Divisor
+
+fn many(n: u32) -> u32 { return n * 3 % 251 }
+
+// says R002 placeholder
+const all: [u32; 4] = [for k in 0..4 { 100 / many(n = k) }]
