@@ -2,13 +2,13 @@
 /// says. A mistake in what the worlds use is a number like any other, and only this comparison hears it.
 raw module Outcomes
 import Lists
-import Playing
+import Running
 import Shell
 import Texts
 import Workspace
 
 // Ten minutes at 60 ticks a second.
-const ticks: u64 = 36000
+const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
 const head: [u8] =
   "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n"
 
@@ -33,7 +33,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var is_whole = true
   for folder in folders.used() {
     let told = stack(Lists.List(u8))
-    if not Playing.play(&m, folder.text, ticks, m.joined(home, "/out/states"), &told) {
+    if Running.play_with(&m, played(&m, folder.text, m.joined(home, "/out/states")), &told) != 0 {
       Shell.say(Shell.name_of(folder.text))
       Shell.say(" did not play to its end\n")
       is_whole = false
@@ -93,6 +93,15 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   Shell.say_number(now.count)
   Shell.say(" worlds end in the state that spec/states.txt says\n")
   return 0
+}
+
+// What `puckc run` is given for the world in [folder], with its store under [out].
+positional fn played(m: &Shell.Shell, folder: [u8], out: [u8]) -> [Shell.Path] {
+  let all = stack(Lists.List(Shell.Path))
+  m.room.push(&all, Shell.Path(text = folder))
+  for word in how { m.room.push(&all, Shell.Path(text = word)) }
+  m.room.push(&all, Shell.Path(text = out))
+  return all.used()
 }
 
 // The next line of [rest], without its end.

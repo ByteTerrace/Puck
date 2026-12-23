@@ -2,7 +2,7 @@
 /// log (`spec/frame.md` §7). They name a pass by its number, and the plan by the digest of what it draws.
 ///
 ///     let known = stack(Lists.List(CardTimes.Known))
-///     CardTimes.know(&m, &s, &world, &known)
+///     CardTimes.know(&m, &s, world.part, world.plan, &known)
 ///     CardTimes.say(&m, log, known.used())
 raw module CardTimes
 import Blueprints
@@ -23,15 +23,15 @@ struct Time { report: u32 of: [u8] middle: u64 mean: u64 longest: u64 }
 // Where the first section of a plan begins, behind its sizes.
 const sections: u64 = 32
 
-/// Adds the plan of [world], which [Builds.compose] made from [s], to those that [say] knows.
-export positional fn know(m: &Shell.Shell, s: &Sessions.Session, world: &Builds.World, to: &Lists.List(Known)) {
+/// Adds the plan [bytes], which [Builds.compose] made of the world at [at] of [s], to those that [say] knows.
+export positional fn know(m: &Shell.Shell, s: &Sessions.Session, at: u32, bytes: [u8], to: &Lists.List(Known)) {
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
-  p.read(world.plan, &m.room.arena.source)
-  let sizes = world.plan[16..24] else { return }
+  p.read(bytes, &m.room.arena.source)
+  let sizes = bytes[16..24] else { return }
   if not Blueprints.pass(&p, &plan) { return }
   let begin = sat(sections + u64(load(u32, sizes)))
-  let drawn = world.plan[begin..sat(begin + u64(load(u32, sizes[4..])))] else { return }
+  let drawn = bytes[begin..sat(begin + u64(load(u32, sizes[4..])))] else { return }
   let h = stack(Sha256.Hasher)
   let digest = stack([u8; 32])
   h.update("puck.present.v1\0")
@@ -41,7 +41,7 @@ export positional fn know(m: &Shell.Shell, s: &Sessions.Session, world: &Builds.
   let blocks = plan.blocks
   for k in 1..length(blocks) {
     let key = blocks[k].key
-    let part = s.parts.get(module_of(&s, world.part, key)) else { continue }
+    let part = s.parts.get(module_of(&s, at, key)) else { continue }
     if part.made == 0 { continue }
     let rest = stack(Texts.Cursor)
     rest.rest = Sessions.checked_at(part.made)[0].passes.used()

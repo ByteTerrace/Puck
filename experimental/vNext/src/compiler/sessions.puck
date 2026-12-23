@@ -33,6 +33,7 @@ import Sha256
 import Sorts
 import Supplied
 import Texts
+import TrialCode
 import Tried
 import Types
 import Unused
@@ -131,6 +132,8 @@ export struct Session {
   makes: bool                           /// Whether code is to be made, so that a `migrate` without a state before it is left out.
   extra: Lists.List(u64)                // The arenas of modules that were checked with numbers of a world.
   trial: Edited.Room                    /// What the blocks of a module work in while they are tried.
+  host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
+  coded: TrialCode.Code                 /// Their machine code.
 }
 
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
@@ -1167,9 +1170,13 @@ positional fn number(
   return none
 }
 
+/// Finds the modules, worlds and other parts in the sources, as [check] does. The names of the worlds are known then, so
+/// that [accept] can say what they run before their modules are checked.
+export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() } }
+
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory.
 export fn check(s: &Session) -> bool {
-  s.list_parts()
+  s.list()
   for k in 0..s.parts.count { s.find_before(k) }
   for k in 0..s.parts.count {
     let sort = (s.parts.get(k) else Part()).sort
@@ -1390,7 +1397,8 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
   let failures = stack(Lists.List(Tried.Failure))
   s.trial.arena.reset(0)
   s.trial.full = false
-  Tried.run(&c, &s.merge.to, &s.trial, &failures, &to)
+  TrialCode.clear(&s.coded)
+  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
   for x in failures.used() {
     let text = if x.note == "" then failed_bare else if x.is_property then failed_property else failed_example
     s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")

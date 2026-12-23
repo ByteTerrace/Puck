@@ -15,7 +15,11 @@ const parts: [[u8]] = [
   "/src/std",
   "/src/stub/",
   "/src/stub/faults.puck",
-  "/src/stub/gates.puck"
+  "/src/stub/gates.puck",
+  "/src/stub/cas.puck",
+  "/src/stub/installs.puck",
+  "/src/stub/terminal.puck",
+  "/src/stub/test-root"
 ]
 
 /// `puckc hashes`.

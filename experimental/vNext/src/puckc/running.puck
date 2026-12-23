@@ -1,0 +1,676 @@
+/// `puckc run` and `puckc serve`: plays the worlds of some paths together, and gives them each edit while they run.
+///
+/// The worlds lie in a store of their own, `<out>/run/<world>[+<world>...]`, as an installed game has one
+/// (`spec/release.md` §4). The launcher and the node are made of the checkout. The launcher writes the saves. This
+/// program writes the plans, and names them in the file `edit`, which the node reads (`spec/abi.md` §5).
+raw module Running
+import Building
+import Builds
+import CardTimes
+import Cas
+import Holdings
+import Identities
+import Images
+import Installs
+import Linking
+import Lists
+import Messages
+import Os
+import Resources
+import Root
+import Sessions
+import Sha256
+import Shell
+import Texts
+import Views
+import Workspace
+
+const nowhere: u32 = 0xFFFFFFFF
+const zeros: [u8; 32] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+const node_folders: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
+const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
+const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt"]
+
+struct Options {
+  out: [u8]
+  fresh: bool
+  headless: bool
+  seed: [u8]
+  ticks: u64
+  cores: u64
+  frames: u64
+  low: bool
+}
+
+/// What plays: its store, and the program that runs it on a thread of its own.
+struct Play {
+  root: [u8]
+  objects: [u8]
+  launcher: [u8]
+  arguments: Lists.List(u8)
+  done: u32
+  code: u32
+}
+
+// ---- What every run needs
+
+/// Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
+positional fn checked(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  s: &Sessions.Session,
+  paths: [Shell.Path],
+) -> bool {
+  if not s.open(by = &m.system) {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return false
+  }
+  if not Workspace.give(&m, &l, &s, paths) { return false }
+  s.makes = true
+  if not s.check() {
+    let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return false
+  }
+  return not Messages.say(&m, &s)
+}
+
+// The launcher as a program of this system.
+positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8]) -> [u8] {
+  let paths = stack(Lists.List(Shell.Path))
+  let files = stack(Lists.List(Shell.Path))
+  m.list(m.joined(home, "/src/stub"), false, &files)
+  m.list(m.joined(home, "/src/stub/test-root"), false, &files)
+  m.list(m.joined(m.joined(home, "/src/stub/"), Shell.system), false, &files)
+  for one in files.used() {
+    let is_release = Shell.ends_with(one.text, "/stub/root.puck")
+    if Shell.ends_with(one.text, ".puck") and not is_release { m.room.push(&paths, one) }
+  }
+  let s = stack(Sessions.Session)
+  if not checked(&m, &l, &s, paths.used()) { return "" }
+  let who = stack(Resources.Identity)
+  let file = Linking.program(&m, &s, Linking.entry_of(&s), Shell.system == "win", false, &who)
+  s.close()
+  return file
+}
+
+// The digest of the plan of the node for this system, whose files are put into [objects]. Without a window it draws
+// nothing.
+positional fn node(m: &Shell.Shell, l: &Workspace.Library, home: [u8], out: [u8], objects: [u8], headless: bool) -> [u8] {
+  let scheduler = m.joined(home, "/src/node/scheduler.puck")
+  let text = Workspace.text_at(&m, &l, scheduler) else { return "" }
+  if headless {
+    let one = replaced(&m, text, "\n  Win()\n", "\n  Headless()\n")
+    Workspace.replace(&l, scheduler, replaced(&m, one, "\n  Linux()\n", "\n  Headless()\n"))
+  }
+  let paths = stack(Lists.List(Shell.Path))
+  for part in node_folders { m.room.push(&paths, Shell.Path(text = m.joined(home, part))) }
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  let is_checked = b.open(&m, out, objects) and checked(&m, &l, &s, paths.used())
+  Workspace.replace(&l, scheduler, text)
+  if not is_checked { return "" }
+  let name: [u8] = if Shell.system == "win" then "Windows" else "Linux"
+  var digest: [u8] = ""
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort != .node or one.name != name { continue }
+    let made = stack(Builds.World)
+    if b.compose(&s, k, false, &made) { digest = m.copied(made.digest) }
+  }
+  Shell.warn(b.told.used())
+  b.close()
+  s.close()
+  return digest
+}
+
+// [text] with [to] in each place of [from].
+positional fn replaced(m: &Shell.Shell, text: [u8], from: [u8], to: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    if (text[at..sat(at + length(from))] else "") == from {
+      m.room.push_all(&all, to)
+      at = sat(at + max(length(from), 1))
+    } else {
+      m.room.push(&all, text[at])
+      at += 1
+    }
+  }
+  return all.used()
+}
+
+// ---- The store
+
+// Takes away the worlds of the store and their saves. The objects stay.
+positional fn clear(m: &Shell.Shell, root: [u8]) {
+  let files = stack(Lists.List(Shell.Path))
+  for folder in world_folders {
+    let path = m.joined(root, folder)
+    if Shell.is_folder(path) { m.list_all(path, "", &files) }
+  }
+  for name in world_files {
+    m.room.push(&files, Shell.Path(text = m.joined(root, name)))
+  }
+  for file in files.used() { if Shell.is_file(file.text) { Shell.remove(file.text) } }
+  Shell.remove_folder(m.joined(root, "/saves"))
+}
+
+// The text of [text] with a NUL behind it, which stays.
+positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.joined(text, "\0")) }
+
+// Finds the entry of the world of [family] that runs by itself.
+positional fn entry_of(family: [u8], to: &Installs.World) -> bool {
+  let all = stack(Installs.List)
+  if Installs.list(maker = zeros, to = &all) != .whole { return false }
+  var is_there = false
+  let worlds = all.worlds
+  for k in 0..length(worlds) {
+    let one = &worlds[k]
+    if Identities.family(of = &one.identity) != family { continue }
+    to = one
+    is_there = true
+  }
+  all.drop()
+  return is_there
+}
+
+// Makes the entry of a new world of [family], whose draws follow from [seed].
+positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
+  let one = stack(Installs.World)
+  Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = one.identity.federation)
+  let room = &one.identity.family[0..length(family)] else { return false }
+  Views.copy(to = &room, from = family)
+  one.identity.nonce = seed
+  let lock = Installs.take_lock()
+  if lock == 0 { return false }
+  let made = Installs.make_world(r = &one)
+  Os.close(file = lock)
+  return made == .changed or made == .kept
+}
+
+// The digits of [text] as 16 bytes with zeros behind them, or `false` if they are none.
+positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
+  if length(text) == 0 or length(text) > 32 { return false }
+  for k in 0..length(text) {
+    let c = text[k]
+    let digit: u8 = if c >= '0' and c <= '9' then c - '0'
+        else if c >= 'a' and c <= 'f' then c - 'a' + 10
+        else if c >= 'A' and c <= 'F' then c - 'A' + 10
+        else 255
+    if digit > 15 { return false }
+    to[k / 2] = to[k / 2] | (if k & 1 == 0 then wrap(digit << 4) else digit)
+  }
+  return true
+}
+
+// Writes the release that the store runs: the node and the worlds, with the launcher [active].
+positional fn install(
+  m: &Shell.Shell,
+  p: &Play,
+  node: [u8],
+  s: &Sessions.Session,
+  worlds: [Builds.World],
+  active: [u8],
+  b: &Builds.Build,
+) -> bool {
+  let all = stack(Lists.List(u8))
+  let none_yet = Builds.hex(&m.room, zeros)
+  m.room.push_all(&all, "puck-release 1\nchannel test\nsequence 1\nparent ")
+  m.room.push_all(&all, none_yet)
+  m.room.push_all(&all, "\nstub linux ")
+  m.room.push_all(&all, none_yet)
+  m.room.push_all(&all, " 0\nstub win ")
+  m.room.push_all(&all, none_yet)
+  m.room.push_all(&all, " 0\nnode ")
+  m.room.push_all(&all, Shell.system)
+  put_listed(&m, &all, node, length(b.object(node)))
+  for one in worlds {
+    m.room.push_all(&all, "world ")
+    m.room.push_all(&all, one.name)
+    put_listed(&m, &all, one.digest, length(one.plan))
+  }
+  let manifest = b.put(all.used())
+  let r = stack(Installs.Record)
+  let found = Installs.read(to = &r)
+  if found == .missing and Installs.may_begin(found = found) {
+    let channel = &r.channel[0..4]
+    Views.copy(to = &channel, from = "test")
+  } else if found != .whole {
+    let _ = Installs.refuse(found = found)
+    return false
+  }
+  Views.copy(to = r.active, from = active)
+  Views.copy(to = r.manifest, from = manifest)
+  r.sequence = 1
+  let made = Installs.replace(r = &r)
+  if made == .changed or made == .kept { return true }
+  Installs.refuse_change(consequence = "; nothing runs\n")
+  return false
+}
+
+positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 24])
+  w.write_u64(bytes)
+  m.room.push(&to, ' ')
+  m.room.push_all(&to, Builds.hex(&m.room, digest))
+  m.room.push(&to, ' ')
+  m.room.push_all(&to, w.written() else "")
+  m.room.push(&to, '\n')
+}
+
+// ---- Edits
+
+// Composes the worlds of [s] into [to], by their names in order.
+positional fn compose_all(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, to: &Lists.List(Builds.World)) -> bool {
+  for name in families(&m, &s) {
+    for k in 0..s.parts.count {
+      let one = s.parts.get(k) else { break }
+      if one.sort != .world or one.name != name.text { continue }
+      let world = stack(Builds.World)
+      let was = s.messages.count
+      if not b.compose(&s, k, true, &world) {
+        if s.messages.count > was { let _ = Messages.say(&m, &s) }
+        Shell.warn(b.told.used())
+        return false
+      }
+      m.room.push(&to, world)
+    }
+  }
+  return true
+}
+
+// The names of the worlds in order.
+positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
+  let all = stack(Lists.List(Shell.Path))
+  for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = one.name)) } }
+  if let own = &all.items[0..all.count] { m.sort_paths(&own) }
+  return all.used()
+}
+
+// Names the plans that the worlds are to take, in one step.
+positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Builds.World]) -> bool {
+  let all = stack(Lists.List(u8))
+  for one in worlds {
+    m.room.push_all(&all, one.name)
+    m.room.push(&all, ' ')
+    m.room.push_all(&all, Builds.hex(&m.room, one.digest))
+    m.room.push(&all, '\n')
+  }
+  return m.write(m.joined(root, "/edit"), all.used(), false)
+}
+
+fn play(given: ptr) -> u32 {
+  let p = &view_from_pointer(&[Play], given, 1)[0]
+  let code = Os.run_program(path = address(p.launcher), arguments = p.arguments.used()) else 0xFFFFFFFF
+  p.code = code
+  atomic_exchange(u32, address(p.done), 1)
+  Os.wake(at = address(p.done), count = 1)
+  return 0
+}
+
+positional fn add(m: &Shell.Shell, p: &Play, word: [u8]) { m.room.push_all(&p.arguments, m.joined(word, "\0")) }
+
+positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
+  if number == 0 { return }
+  add(&m, &p, word)
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 24])
+  w.write_u64(number)
+  add(&m, &p, w.written() else "")
+}
+
+// How many bytes the log of the store has.
+positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] { return m.read(m.joined(root, "/log.txt")) else "" }
+
+// Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
+positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]) -> u64 {
+  let log = heard(&m, root)
+  let rest = stack(Texts.Cursor)
+  rest.rest = log[from..] else ""
+  while true bound greatest(u32) {
+    let line = rest.read_until('\n') else { break }
+    for one in known {
+      let front = m.joined(m.joined("world ", one.name), " ")
+      if (line[0..length(front)] else "") != front { continue }
+      let digest = Builds.hex(&m.room, one.digest)
+      let said = m.joined(m.joined(": plan ", digest[0..8] else ""), " accepted ")
+      let at = sat(length(front) + 8)
+      if (line[at..sat(at + length(said))] else "") == said {
+        let _ = Building.head(&m, root, one.name, one.digest)
+      }
+    }
+  }
+  return length(log) - min(length(rest.rest), length(log))
+}
+
+// The texts of the files under [paths] in one, to see whether one has changed.
+positional fn texts_of(m: &Shell.Shell, paths: [Shell.Path]) -> [u8] {
+  let files = stack(Lists.List(Shell.Path))
+  let _ = Workspace.list(&m, paths, &files)
+  let all = stack(Lists.List(u8))
+  for one in files.used() {
+    m.room.push_all(&all, one.text)
+    m.room.push(&all, 0)
+    m.room.push_all(&all, m.read(one.text) else "")
+    m.room.push(&all, 0)
+  }
+  return Images.digest(&m.room, all.used())
+}
+
+// Makes the edit that the files are now, and gives it to the worlds. Returns whether it did.
+positional fn edit(m: &Shell.Shell, p: &Play, paths: [Shell.Path], first: [Shell.Path], known: &Lists.List(Builds.World)) -> bool {
+  let began = Shell.now()
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  if not s.open(by = &m.system) or not b.open(&m, p.root, p.objects) { return false }
+  var is_done = false
+  if Workspace.give(&m, &l, &s, paths) {
+    Building.resume(&m, &s, p.root, p.objects)
+    s.makes = true
+    if s.check() and not Messages.say(&m, &s) {
+      let now = families(&m, &s)
+      var is_same = length(now) == length(first)
+      for k in 0..length(now) { if now[k].text != (first[k] else Shell.Path()).text { is_same = false } }
+      let worlds = stack(Lists.List(Builds.World))
+      if not is_same {
+        Shell.warn("puckc: the edit was not taken: the worlds have to stay the same while they play\n")
+      } else if compose_all(&m, &s, &b, &worlds) and publish(&m, p.root, worlds.used()) {
+        for k in 0..worlds.count {
+          let one = &worlds.items[k] else { break }
+          Building.say_plan(&m, false, &one)
+          m.room.push(&known, Builds.World(
+            name = m.copied(one.name),
+            part = one.part,
+            plan = "",
+            digest = m.copied(one.digest),
+            objects = [],
+            dropped = "",
+          ))
+        }
+        is_done = true
+      }
+    }
+  }
+  b.close()
+  s.close()
+  Shell.say(if is_done then "edit made in " else "the worlds play on as they were; ")
+  Shell.say_number(sat(Shell.now() - began) / 1000000)
+  Shell.say(" ms\n")
+  return is_done
+}
+
+// ---- The commands
+
+positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, paths: &Lists.List(Shell.Path)) -> bool {
+  var at: u64 = 0
+  while at < length(words) bound 4096 {
+    let word = words[at].text
+    let next = (words[at + 1] else Shell.Path()).text
+    at += 1
+    if word == "--fresh" {
+      to.fresh = true
+      continue
+    }
+    if word == "--headless" {
+      to.headless = true
+      continue
+    }
+    if (word[0..2] else "") != "--" {
+      m.room.push(&paths, Shell.Path(text = word))
+      continue
+    }
+    at = sat(at + 1)
+    let number = Texts.parse_u64(text = next) else 0
+    if word == "--out" and next != "" {
+      to.out = next
+    } else if word == "--seed" and next != "" {
+      to.seed = next
+    } else if word == "--ticks" and number > 0 {
+      to.ticks = number
+      to.headless = true
+    } else if word == "--cores" and number > 0 and number <= 64 {
+      to.cores = number
+    } else if word == "--frames" and number > 0 {
+      to.frames = number
+    } else if word == "--end" and next == "low" {
+      to.low = true
+    } else {
+      let _ = Workspace.refuse(first = "cannot take the option `", second = m.joined(m.joined(word, " "), next), third = "`")
+      return false
+    }
+  }
+  if paths.count > 0 { return true }
+  let _ = Workspace.refuse(first = "name a file or a folder with a world", second = "", third = "")
+  return false
+}
+
+/// `puckc run`.
+export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  return play_with(&m, words, stack(Lists.List(u8)))
+}
+
+/// Does what `puckc run` does with [words], and puts what it says of each world at the end of a run with `--ticks`
+/// behind [told] too.
+export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+  let o = stack(Options)
+  o.out = "out"
+  let paths = stack(Lists.List(Shell.Path))
+  if not read_options(&m, words, &o, &paths) { return 2 }
+  let home = Workspace.home(&m)
+  if home == "" {
+    return Workspace.refuse(first = "run needs the checkout, of which it makes the launcher and the node", second = "", third = "")
+  }
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
+  s.list()
+  let names = families(&m, &s)
+  if length(names) == 0 {
+    let _ = Messages.say(&m, &s)
+    return Workspace.refuse(first = "these paths declare no world", second = "", third = "")
+  }
+  let p = stack(Play)
+  let out = m.whole(o.out)
+  p.root = m.joined(out, "/run/")
+  for k in 0..length(names) {
+    if k > 0 { p.root = m.joined(p.root, "+") }
+    p.root = m.joined(p.root, names[k].text)
+  }
+  p.objects = m.joined(p.root, "/objects")
+  Shell.make_folders(m.joined(p.root, "/objects/"))
+  let lock = Os.lock_file(path = ended(&m, m.joined(p.root, "/running")))
+  if lock == 0 { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
+  if o.fresh { clear(&m, p.root) }
+  Cas.set_root(at = ended(&m, p.root))
+  if Cas.enter(create = true) != .good {
+    return Workspace.refuse(first = "the disk of `", second = p.root, third = "` cannot lock files or write them through")
+  }
+  let _ = Installs.finish_round(keeps = false)
+  // The worlds, which are new or go on from their saves.
+  let seed = stack([u8; 16])
+  if o.seed != "" and not read_seed(o.seed, &seed) {
+    return Workspace.refuse(first = "a seed has 1 to 32 hexadecimal digits, not `", second = o.seed, third = "`")
+  }
+  if o.seed == "" { let _ = Os.random(to = &seed[0..4]) }
+  var goes_on = false
+  for name in names {
+    let entry = stack(Installs.World)
+    if not entry_of(name.text, &entry) {
+      if begin(name.text, seed) { continue }
+      return Workspace.refuse(first = "cannot write the entry of the world `", second = name.text, third = "`")
+    }
+    if o.seed != "" and entry.identity.nonce != seed {
+      return Workspace.refuse(first = "the world has another seed; `--fresh --seed ", second = o.seed, third = "` begins a new one")
+    }
+    seed = entry.identity.nonce
+    let last = &checkpoint(&m, p.root, m.copied(entry.newer))[0] else { continue }
+    goes_on = true
+    let plan = Builds.hex(&m.room, last.plan)
+    if not Building.accept(&m, &s, name.text, plan, p.objects) {
+      return Workspace.refuse(
+        first = "the plan that `",
+        second = name.text,
+        third = "` was saved with is not in its store; begin again with `--fresh`",
+      )
+    }
+  }
+  s.makes = true
+  if not s.check() {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  if Messages.say(&m, &s) { return 1 }
+  let b = stack(Builds.Build)
+  if not b.open(&m, out, p.objects) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  let worlds = stack(Lists.List(Builds.World))
+  if not compose_all(&m, &s, &b, &worlds) { return 1 }
+  let plan = node(&m, &l, home, out, p.objects, o.headless)
+  let program = launcher(&m, &l, home)
+  if plan == "" or program == "" { return 1 }
+  p.launcher = m.joined(m.joined(p.root, if Shell.system == "win" then "/puck.exe" else "/puck"), "\0")
+  let file = p.launcher[0..length(p.launcher) - 1] else ""
+  let is_there = (m.read(file) else "") == program
+  if not is_there and not m.write(file, program, true) {
+    return Workspace.refuse(first = "cannot write `", second = file, third = "`")
+  }
+  if not publish(&m, p.root, worlds.used())
+      or not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
+    return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
+  }
+  let text = Builds.hex(&m.room, seed)
+  var digits = length(text)
+  while digits > 1 bound 32 {
+    if text[digits - 1] != '0' { break }
+    digits -= 1
+  }
+  Shell.say("seed ")
+  Shell.say(text[0..digits])
+  Shell.say(", store ")
+  Shell.say(p.root)
+  Shell.say(if goes_on then " (goes on from its save; --fresh begins again)\n" else "\n")
+  add(&m, &p, "run")
+  add(&m, &p, p.root)
+  add(&m, &p, "--follow")
+  add_number(&m, &p, "--ticks", o.ticks)
+  add_number(&m, &p, "--frames", o.frames)
+  add_number(&m, &p, "--cores", o.cores)
+  if o.low {
+    add(&m, &p, "--end")
+    add(&m, &p, "low")
+  }
+  // The launcher hears Ctrl+C itself, saves the worlds and ends. This program waits for that.
+  let _ = Os.listen_quit()
+  let begun = length(heard(&m, p.root))
+  var from = begun
+  let known = stack(Lists.List(Builds.World))
+  m.room.push_all(&known, worlds.used())
+  if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
+    return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
+  }
+  var seen = texts_of(&m, paths.used())
+  let follows = o.ticks == 0 and o.frames == 0
+  while atomic_add(u32, address(p.done), 0) == 0 unbounded {
+    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = 100000000)
+    let mark = m.room.arena.mark()
+    let now = texts_of(&m, paths.used())
+    let is_same = now == seen
+    if is_same { m.room.arena.reset(mark) }
+    from = hear(&m, p.root, from, known.used())
+    if is_same or not follows { continue }
+    seen = now
+    let _ = edit(&m, &p, paths.used(), names, &known)
+  }
+  let _ = hear(&m, p.root, from, known.used())
+  if o.frames != 0 {
+    let drawn = stack(Lists.List(CardTimes.Known))
+    for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) }
+    CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used())
+  }
+  if p.code == 0xFFFFFFFF { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
+  if p.code != 0 or not o.headless { return p.code }
+  return if say_all(&m, &p, names, &told) then 0 else 1
+}
+
+// The checkpoint [digest] of the store, if it is whole.
+positional fn checkpoint(m: &Shell.Shell, root: [u8], digest: [u8]) -> &[Identities.Checkpoint] where length(result) <= 1 {
+  if Views.is_zero(of = digest) { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
+  let bytes = m.read(m.joined(m.joined(root, "/saves/"), Builds.hex(&m.room, digest))) else { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
+  if length(bytes) != size(Identities.Checkpoint) or Images.digest(&m.room, bytes) != digest { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
+  return view_from_pointer(&[Identities.Checkpoint], address(bytes), 1)
+}
+
+// Says what each world holds in its last save, and writes all of it to `state.txt`.
+positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lists.List(u8)) -> bool {
+  let whole = stack(Lists.List(u8))
+  var is_good = true
+  for name in names {
+    let entry = stack(Installs.World)
+    if not entry_of(name.text, &entry) { continue }
+    let c = &checkpoint(&m, p.root, m.copied(entry.newer))[0] else {
+      Shell.warn("puckc: `")
+      Shell.warn(name.text)
+      Shell.warn("` has no save\n")
+      is_good = false
+      continue
+    }
+    let s = stack(Sessions.Session)
+    if not s.open(by = &m.system) { return false }
+    let plan = Builds.hex(&m.room, c.plan)
+    let bytes = m.read(m.joined(m.joined(p.root, "/saves/"), Builds.hex(&m.room, c.snapshot))) else ""
+    if not Building.accept(&m, &s, name.text, plan, p.objects) or Images.digest(&m.room, bytes) != c.snapshot {
+      Shell.warn("puckc: the save of `")
+      Shell.warn(name.text)
+      Shell.warn("` is damaged\n")
+      is_good = false
+      continue
+    }
+    let running = &s.running.items[0] else { continue }
+    let arena = Holdings.arena_of(bytes)
+    let _ = Holdings.say(&m, &running.plan, running.layouts, arena, &whole, true)
+    let id = stack([u8; 32])
+    c.identity.world_id(id)
+    let from = told.count
+    m.room.push_all(&told, name.text)
+    m.room.push_all(&told, " tick ")
+    let tick = stack(Texts.Writer)
+    tick.to = stack([u8; 24])
+    tick.write_u64(c.tick)
+    m.room.push_all(&told, tick.written() else "")
+    m.room.push_all(&told, ", state ")
+    m.room.push_all(&told, Builds.hex(&m.room, c.state))
+    m.room.push_all(&told, ", holds ")
+    m.room.push_all(&told, Builds.hex(&m.room, Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
+    m.room.push(&told, '\n')
+    Shell.say(told.used()[from..] else "")
+    s.close()
+  }
+  let _ = m.write(m.joined(p.root, "/state.txt"), whole.used(), false)
+  return is_good
+}
+
+/// `puckc serve`: composes the worlds of some paths into the folder of `--out` after each change.
+export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let o = stack(Options)
+  o.out = "out"
+  let paths = stack(Lists.List(Shell.Path))
+  if not read_options(&m, words, &o, &paths) { return 2 }
+  let _ = Os.listen_quit()
+  let quit = view_from_pointer(&[u32], Os.quit_cell(), 1)
+  var seen: [u8] = ""
+  while atomic_add(u32, address(quit), 0) == 0 unbounded {
+    let now = texts_of(&m, paths.used())
+    if now != seen {
+      seen = now
+      let _ = Building.compose(&m, words)
+      Shell.say("waiting for the next change; Ctrl+C ends\n")
+    }
+    Os.sleep_ms(milliseconds = 100)
+  }
+  return 0
+}
