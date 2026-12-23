@@ -3609,7 +3609,7 @@ positional fn wrapped(
   let own = widest(&c, node)
   let outer = c.is_alone
   c.is_alone = is_alone
-  let found = low_of(&c, node, own, place, want, at, region, mark, args)
+  let found = low_of(&c, node, own, place, want, at, region, mark, args) else never(&c, .deep_expressions, node)
   c.is_alone = outer
   return found
 }
@@ -3625,7 +3625,7 @@ positional fn low_of(
   region: u32,
   mark: Learned.Mark,
   args: u32,
-) -> Checking.Found {
+) -> Checking.Found depth Checking.most_nested bound Views.most {
   if place.is_integer() and c.why == .operands_of_one_type {
     // Operands that meet in no type of their own do in that of the place, of which their low bits are enough.
     c.why = .none
