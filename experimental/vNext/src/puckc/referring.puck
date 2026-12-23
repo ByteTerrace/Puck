@@ -73,7 +73,7 @@ export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if out == "" { return Usage.tell("reference") }
   let a = stack(Answers.Answer)
   if not a.open(&m, paths.used()) { return 1 }
-  for k in 0..a.table.programs.count { if not Checkout.check(&m, &a.table, k, []) { return 1 } }
+  for k in 0..a.table.programs.count { if not Checkout.check(&m, &a.table, k, [], false) { return 1 } }
   a.table.settle(links = true)
   let j = stack(Job)
   j.out = m.whole(out)

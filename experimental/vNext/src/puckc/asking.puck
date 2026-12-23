@@ -801,7 +801,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
       if not is_equal or q < p { is_within = true }
     }
     if is_within { continue }
-    if not Checkout.check(&m, &t, p, part) { return false }
+    if not Checkout.check(&m, &t, p, part, false) { return false }
   }
   return true
 }

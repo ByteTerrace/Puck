@@ -279,6 +279,8 @@ export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> 
   if not s.open(by = &t.by) { return [] }
   whole.session = u64(address(s))
   s.asked = asked | .names
+  // What asks for the waits plays the program, and has no state from before.
+  s.makes = asked & .waits != .none
   let given = stack(Lists.List(u32))
   for at in Pir.each(t.members.items, whole.files) {
     let is_left_out = length(only) > 0 and not (only[at] else false)
