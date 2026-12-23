@@ -54,6 +54,9 @@ import Asks
 import Bounds
 import Carriers
 import Checking
+import Earlier
+import Heirs
+import TellEarlier
 import TellRecursion
 import Claims
 import Conforms
@@ -150,13 +153,16 @@ export flags Asked: u32 {
   waits = 16
   starts = 32
   passes = 64
+  settled = 256        /// There is nothing to migrate: the block for that is passed over.
 }
 
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
 /// constants take, or nothing before somebody knows of these. [asked] chooses optional outputs (`tests`, `signatures`,
-/// `names`, `explained`, `waits`, `starts`, `passes`). [of] is empty, but for the arena that it lies in, and [tree] and
-/// [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
+/// `names`, `explained`, `waits`, `starts`, `passes`). [before] is the layout of the state that came before, whose
+/// fields `migrate` reads, or nothing: then that is only checked, and is no function of the module. [of] is empty, but
+/// for the arena that it lies in, and [tree] and [shown] have to stay for as long as it. Returns `false` if the system
+/// gives no memory.
 export fn check(
   of: &Checked,
   tree: &Grammar.Tree,
@@ -165,6 +171,7 @@ export fn check(
   lent: [u8],
   asked: Asked,
   by: &Pages.System,
+  before: [u8],
 ) -> bool {
   let c = &of.checking
   if not c.draft.code.room.arena.open(by = &by, most = most_drafted) { return false }
@@ -175,6 +182,9 @@ export fn check(
   c.test = Checking.Test()
   c.function = nowhere
   c.played = nowhere
+  c.writing = nowhere
+  c.before = before
+  c.is_settled = asked & .settled != .none
   c.chosen = nowhere
   c.span = Checking.Span()
   c.explaining = asked & .explained != .none
@@ -376,6 +386,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     for k in 0..c.constants.count { if Structs.waits_for(&c, k) { settled(&c, k, &work, lent, &to) } }
     let _ = Structs.all(&c, true)
   }
+  if c.before != "" and c.child(own, .Migrate) != nowhere { c.older = Earlier.read(&c) }
   Carriers.look(&c)
   for k in 0..c.constants.count { settled(&c, k, &work, lent, &to) }
   Workings.finish(&c, &work)
@@ -392,10 +403,15 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     row.name = c.symbol((c.functions.get(k) else Checking.Function(outside = "")).name)
     c.kept.push(&c.module.functions, row)
   }
+  // A state that is laid out as it was needs no `migrate`: its bytes go on as they are.
+  let is_over = c.is_settled
+      or (c.before != "" and c.state != 0 and Earlier.are_alike(&c, c.before, Sketches.write(&c)))
+  let _ = c.is_done(0, false)
   // Those that are chosen from come behind all others: first what other modules may call, then what calls ask for.
   for is_version in 0..2 {
     for k in 0..functions {
       let one = c.functions.get(k) else { break }
+      if is_over and c.kind(one.node) == .Migrate { continue }
       if (one.several == nowhere) == (is_version == 0) and (is_version == 0 or one.is_exported) { is_asked(&c, k) }
     }
   }
@@ -536,9 +552,61 @@ positional fn is_asked(c: &Checking.Checking, at: u32) {
   c.kept.push(&c.order, at)
 }
 
+// Checks the `migrate` [at] as far as that goes where nobody knows the state before, and keeps no code of it. A value
+// that comes from there is not known, so whatever is done with it is right.
+positional fn draft(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let one = c.functions.get(at) else { return }
+  let meanings = c.meanings.count
+  let calls = c.calls.count
+  let count = c.module.functions.count
+  let said = c.told.book.mistakes.count
+  function(&c, at, &to)
+  if c.why == .earlier_state or Reasons.proves(c.why) {
+    c.forget(meanings)
+    c.calls.count = calls
+    let _ = c.functions.set(index = at, item = one)
+    c.unseen = .none
+    let first = c.retell()
+    function(&c, at, &to)
+    c.told_at(first)
+    if first.why == .earlier_state { c.why = if c.told.book.mistakes.count > said then .fault else c.unseen }
+    c.calls.count = calls
+    let _ = c.functions.set(index = at, item = one)
+  }
+  c.module.functions.count = min(c.module.functions.count, count)
+  let _ = c.is_done(one.name, false)
+  c.forget(meanings)
+}
+
+// Tells which fields the `migrate` [node] gives nothing though nothing else does either.
+positional fn uncovered(c: &Checking.Checking, node: u32) {
+  if c.before == "" or c.state == 0 or c.dead or not c.goes_on() { return }
+  let open = Heirs.open(&c, c.before, Sketches.write(&c))
+  if not c.goes_on() { return }
+  let names: &[[u8]] = c.kept.zeros(length(open))
+  var count: u32 = 0
+  let block = c.child(node, .Block)
+  let all = c.members(c.state)
+  for nth in 0..length(all) {
+    let name = c.text(all[nth].name)
+    let is_whole = c.row(all[nth].type).traits & .in_place == .none
+    let is_given = if is_whole then Statements.covers(&c, wrap(u32(nth)))
+        else any(for at in block..max(block, c.tree.node(block).next) { c.kind(at) == .Name and c.word(at, 0) == name })
+    if is_given or not any(for one in open { one == name }) { continue }
+    names[count] = name else { break }
+    wrap(count += 1)
+  }
+  if count == 0 { return }
+  TellEarlier.uncovered(&c, node, names[0..count] else [], " ")
+}
+
 // Checks what the function [at] does, or notes what stopped that.
 positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let one = c.functions.get(at) else { return }
+  if c.kind(one.node) == .Migrate and c.before == "" {
+    draft(&c, at, &to)
+    return
+  }
   let meanings = c.meanings.count
   let calls = c.calls.count
   let count = c.module.functions.count
@@ -674,6 +742,12 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     if not is_new(&c, node, text) { return }
     let _ = c.kept.put(&c.functions, Checking.Function(name = c.name(text), node = node, effect = .sim, outside = ""))
     c.miss(c.name(text), .function, .test_that_calls_it)
+    return
+  }
+  if kind == .Migrate {
+    if not is_new(&c, node, "migrate") { return }
+    let own = Checking.Function(name = c.name("migrate"), node = node, effect = .sim, outside = "")
+    let _ = c.kept.put(&c.functions, own)
     return
   }
   if kind == .Script {
@@ -1012,15 +1086,15 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   if bad_depth { c.miss(own.name, .function, .fault) }
 }
 
-// Whether [own] is the `tick` or the `begin` of the module, or goes on with a script.
+// Whether [own] is the `tick`, the `begin` or the `migrate` of the module, or goes on with a script.
 positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
   let kind = c.kind(own.node)
-  let is_written = kind == .Tick or kind == .Begin or kind == .Script
+  let is_written = kind == .Tick or kind == .Begin or kind == .Script or kind == .Migrate
   return not own.is_test and is_written and (own.makes == .nothing or own.makes == .tick)
 }
 
 // What the `tick` or `begin` [node], or a script, takes: the state, and what the world has besides. The source names
-// neither. Scripts go on in the tick.
+// neither. Scripts go on in the tick. A `migrate` takes the state that came before in front of them.
 positional fn play(c: &Checking.Checking, node: u32) {
   let what = c.meaning(c.name("State"))
   if what.means == .later { c.stop(what.why, node) }
@@ -1029,6 +1103,14 @@ positional fn play(c: &Checking.Checking, node: u32) {
   let bare = Records.said(&c, c.plain(.ptr))
   let lent = Types.Type(form = .reference, of = c.state)
   let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
+  if c.kind(node) == .Migrate {
+    let was = if c.older == 0 then c.plain(.ptr)
+        else c.entered(Types.Type(form = .reference, marks = .one, of = c.older))
+    c.kept.push(&c.params, Checking.Param(name = c.name("old"), type = Records.said(&c, was)))
+    c.kept.push(&c.params, Checking.Param(name = c.name("new"), type = own))
+    c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
+    return
+  }
   c.kept.push(&c.params, Checking.Param(name = c.name("self"), type = own))
   c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
 }
@@ -1086,18 +1168,27 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let end = c.args.count
   c.played = nowhere
   c.plays = false
+  c.migrates = c.kind(own.node) == .Migrate
+  c.earlier = nowhere
+  c.covered = 0
+  c.covers.count = 0
   var next_at: u32 = 0
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
     let next = sat(next_at + Records.leaves(&c, param.type.type).count)
     let values = Checking.args_of(&c, next_at, next)
-    if nth < 2 and is_played(&c, own) {
-      if nth == 0 and c.state != 0 {
-        c.played = Locals.declare(&c, param.name, param.type, values, false)
-        let lies = c.locals.get(Locals.values_of(&c, c.played).at) else Checking.Local()
-        c.learned.state = lies.own
-        c.learned.state_at = lies.value
+    if c.migrates {
+      if nth == 0 and c.older != 0 { c.earlier = Locals.declare(&c, param.name, param.type, values, false) }
+      if nth == 1 and c.state != 0 { play_on(&c, param, values) }
+      if nth == 2 {
+        c.world = values[0] else nowhere
+        c.plays = true
       }
+      next_at = next
+      continue
+    }
+    if nth < 2 and is_played(&c, own) {
+      if nth == 0 and c.state != 0 { play_on(&c, param, values) }
       if nth == 1 {
         c.world = values[0] else nowhere
         // The script of a struct takes as its last which of all that is.
@@ -1121,7 +1212,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     next_at = next
   }
   Claims.begin(&c)
-  if own.makes == .nothing { Stated.know(&c, Stated.own(&c)) }
+  if own.makes == .nothing and not c.migrates { Stated.know(&c, Stated.own(&c)) }
   if own.is_test { fill(&c, own) }
   if own.makes == .tick {
     Statements.go_on(&c)
@@ -1136,6 +1227,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   } else {
     Statements.block(&c, body)
     Stated.ends(&c, body)
+    if c.migrates { uncovered(&c, own.node) }
     if c.kind(own.node) == .Tick { Statements.go_on(&c) }
   }
   c.forget(meanings)
@@ -1157,6 +1249,8 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     let value = (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value
     c.kept.push(&c.args, if nth == 1 and depth then Shading.behind(&c, value, coord) else value)
   }
+  // The number of what went wrong, of which there is nothing yet.
+  if c.migrates { c.kept.push(&c.args, d.constant(.u32, 0, c.labels.c)) }
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   Escapes.note(&c)
@@ -1165,12 +1259,20 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Wides.split(&c)
   if not c.goes_on() { return }
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
-  Feeds.settle(&c)
+  if not c.migrates { Feeds.settle(&c) }
   if not d.code.write(0, &to) { return }
   let row = &c.functions.items[at] else { return }
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
   let name = if Rounds.is_counted(Rounds.of(&c, at)) then Rounds.again(&c, own.name) else own.name
   put(&c, own, &to, name)
+}
+
+// Has the fields of the state be those behind the parameter [param], whose value is [values].
+positional fn play_on(c: &Checking.Checking, param: Checking.Param, values: [u32]) {
+  c.played = Locals.declare(&c, param.name, param.type, values, false)
+  let lies = c.locals.get(Locals.values_of(&c, c.played).at) else Checking.Local()
+  c.learned.state = lies.own
+  c.learned.state_at = lies.value
 }
 
 // Makes what the block of the test [own] has for the parameters for which something else was drawn.
@@ -1367,6 +1469,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
     type.kind = Limbs.part(one.kind)
     for _ in 0..Limbs.count(one.kind) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
   }
+  if c.kind(own.node) == .Migrate { c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = .u32))) }
   row.gives.count = sat(m.outcomes.count - row.gives.at)
   if own.stage != .none { Passes.bind(&c, own.stage, own.node, &row) }
   let spare = stack(Handed.Spare(fillers = [], distances = []))

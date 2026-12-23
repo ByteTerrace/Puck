@@ -19,6 +19,7 @@ import Bounds
 import Checking
 import Counts
 import Evaluator
+import Heirs
 import Kinds
 import Lanes
 import Limbs
@@ -457,7 +458,7 @@ export positional fn placed(c: &Checking.Checking, found: Checking.Found, type: 
 /// Whether a value of the type [type] stands where one of the type [to] does: what can be written can be read.
 export positional fn stands_for(c: &Checking.Checking, type: u32, to: u32) -> bool {
   let same = c.row(to).same
-  if c.row(type).same == same { return true }
+  if Heirs.are_same(&c, type, to) or Heirs.are_names(&c, type, to) { return true }
   let own = read_only(&c, to)
   return c.row(own).same == same and c.row(read_only(&c, type)).same == same
 }

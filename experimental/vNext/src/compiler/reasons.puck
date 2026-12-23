@@ -51,6 +51,7 @@ export enum Reason: u16 {
   draw_from_the_source = 410
   elements_of_other_values = 44
   elements_that_a_constant_can_hold = 45
+  earlier_state = 456
   else_in_another_type = 47
   else_that_leaves = 48
   ends_of_other_types = 51
@@ -247,6 +248,7 @@ const rows: [Row] = [
   (.depth_of_other_values, "a depth of other values", false),
   (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
+  (.earlier_state, "what the state before was", false),
   (.elements_of_other_values, "elements of other values", false),
   (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
   (.else_in_another_type, "a value with `else` in a place of another type", false),

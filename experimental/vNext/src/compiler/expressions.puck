@@ -11,6 +11,7 @@ import Bounds
 import Builtins
 import Bulk
 import Checking
+import Heirs
 import TellRecursion
 import Counts
 import Claims
@@ -42,6 +43,7 @@ import Numbers
 import Opens
 import Peopled
 import Pir
+import TellEarlier
 import TellEffects
 import TellResults
 import TellScripts
@@ -83,7 +85,7 @@ const nowhere: u32 = Pir.nowhere
 
 /// What the expression [node] gives, whose code is put behind all that is there.
 export positional fn expression(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
-  let found = found_at(&c, node, want)
+  let found = heir(&c, found_at(&c, node, want), want.type)
   if c.telling and found.gives == .value and found.kind.is_integer() {
     let kind = c.kind(node)
     let cut = kind == .Invoke and (c.built_in(node).does == .wrap or c.built_in(node).does == .sat)
@@ -98,6 +100,14 @@ export positional fn expression(c: &Checking.Checking, node: u32, want: Checking
     for nth in 0..Records.count(found) { own.shades(Records.leaf(&c, found, nth).kind) }
   }
   return found
+}
+
+// [found] as one of the type [type] that a place asks for, if that is what a value of the state before goes on as.
+positional fn heir(c: &Checking.Checking, found: Checking.Found, type: u32) -> Checking.Found {
+  var own = found
+  let is_other = c.migrates and c.goes_on() and type != 0 and found.type != type and found.gives == .parts
+  if is_other and is_same(&c, found.type, type) { own.type = type }
+  return own
 }
 
 // The same for what is only a part of what its place keeps.
@@ -318,6 +328,8 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     }
     return kept_as(&c, constant(&c, what.at), after)
   }
+  if Heirs.is_state(&c, node) { return TellEarlier.alone(&c, node) }
+  if is_hidden(&c, node, what) { return TellEarlier.unread(&c, node, what) }
   if c.lying(what) != 0 {
     if c.row(c.lying(what)).is.marks & .asks != .none and c.kind(sat(node - 1)) == .Let {
       return TellTypes.input_value(&c, node)
@@ -338,7 +350,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     c.reaches()
     return c.number(.ptr, 0, after)
   }
-  if text == "state" and c.played != nowhere {
+  if text == "state" and c.played != nowhere and not c.migrates {
     // Only an address or a call on the state can lend it. A field goes by its own name.
     let parent = wrap(node - 1)
     let address = c.kind(parent) == .Unary and c.word(parent, 0) == "&"
@@ -376,6 +388,13 @@ positional fn field(c: &Checking.Checking, node: u32) -> Checking.Found {
     return Places.past(&c, at, 0, one.type)
   }
   return Places.member(&c, played(&c), c.word(node, 0))
+}
+
+// Whether `migrate` cannot read the field or the input [node], which means [what]. It gives the fields what they begin
+// with, so what lies there says nothing yet, but for a population, whose members it makes and goes through.
+positional fn is_hidden(c: &Checking.Checking, node: u32, what: Checking.Meaning) -> bool {
+  if not c.migrates or node == c.writing { return false }
+  return what.means == .input or (what.means == .field and c.row(c.lying(what)).traits & .peopled == .none)
 }
 
 // Whether [node] is the `state` in `step(own = &state)` or `state.step()`. It is no value, and nothing else of the
@@ -2339,8 +2358,11 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
 // script goes on behind the tick.
 positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.Found {
   if c.alone != node { return never(&c, .statement_that_starts_or_stops, node) }
-  if c.kind(script) == .Name and not c.plays { return TellNames.script_in_function(&c, script, node) }
   let starts = script == c.part(node, 0)
+  // `migrate` can only stop one, since those of the state before went on elsewhere.
+  if c.kind(script) == .Name and (not c.plays or (c.migrates and starts)) {
+    return TellNames.script_in_function(&c, script, node)
+  }
   let name = if c.kind(script) == .Name then c.word(script, 0) else Records.selected(&c, script)
   let own = c.scripts.get(Scripts.numbered(&c, name)) else { return Checking.Found() }
   if own.of != 0 and c.kind(script) == .Name { return TellScripts.without_struct(&c, own, starts, node) }
@@ -2351,7 +2373,9 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   let from = c.checks.count
   let nobody = c.nobody
   c.nobody = c.has_rows and not c.fails and not c.tries
+  if c.migrates and not starts { c.writing = rooted(&c, script) }
   let there = located_for(&c, script, Checking.Want(is_base = true))
+  c.writing = nowhere
   c.nobody = nobody
   if there.gives != .place { in_copy(&c, script, own, starts, node) }
   if not c.goes_on() { return Checking.Found() }
@@ -4551,6 +4575,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if type == want.type { return TellTypes.redundant(&c, node, node) }
     return Enums.named(&c, type, Records.selected(&c, node), node)
   }
+  if Heirs.is_state(&c, base) { return of_before(&c, node, want) }
   // The code has its number, and the proofs only know what the member may be.
   let name = Records.selected(&c, node)
   if what.means == .constant and c.function != nowhere {
@@ -4600,6 +4625,21 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   if Tied.names(&c, found.type, name) { Tied.tell(&c, found) }
   return unscripted(&c, Records.part(&c, found, own), want, node)
+}
+
+// The field [node] of the state before, as `old.health` names it.
+positional fn of_before(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  // Without its layout nobody knows what it had.
+  if c.older == 0 {
+    c.stop(.earlier_state, node)
+    return Checking.Found()
+  }
+  let name = Records.selected(&c, node)
+  if Heirs.field(&c, name) == 0 { return TellEarlier.missing(&c, node, name) }
+  References.before(&c, References.last(&c, node), name)
+  var own = Places.member(&c, led_to(&c, c.earlier), name)
+  own.writes = false
+  return unscripted(&c, own, want, node)
 }
 
 // What [found] says of the script of a member, or zero if one of the checks from [from] on says that the member is gone.
@@ -4653,10 +4693,22 @@ export positional fn located(c: &Checking.Checking, node: u32) -> Checking.Found
 /// The place [node] that an assignment writes to. In `x[next()] += 1` the sum reads it as well, and the call runs once.
 export positional fn aimed(c: &Checking.Checking, node: u32) -> Checking.Found {
   c.aim = Checking.Aim()
+  if c.migrates { c.writing = rooted(&c, node) }
   let found = located(&c, node)
+  c.writing = nowhere
   let calls = found.gives == .place and any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Invoke })
   if calls { c.aim = Checking.Aim(node = node, found = found) }
   return found
+}
+
+/// The name that the place [node] begins with, or another node if it begins with none.
+export positional fn rooted(c: &Checking.Checking, node: u32) -> u32 {
+  var at = node
+  while c.kind(at) == .Select
+      or c.kind(at) == .Element
+      or c.kind(at) == .Part
+      or (c.kind(at) == .Group and c.count(at) == 1) bound nowhere { at = c.part(at, 0) }
+  return at
 }
 
 // The same where a place asks for it that has a type.
@@ -4682,10 +4734,10 @@ positional fn nested_located(
   if kind == .Text { return quoted(&c, node) }
   if kind == .Name and c.plays {
     let what = c.meant(node)
+    if is_hidden(&c, node, what) { return TellEarlier.unread(&c, node, what) }
     if c.lying(what) != 0 { return unscripted(&c, field(&c, node), want, node) }
-    if what.means == .nothing and c.word(node, 0) == "state" and c.played != nowhere and is_lent_state(&c, node) {
-      return played(&c)
-    }
+    let is_whole = what.means == .nothing and c.word(node, 0) == "state" and c.played != nowhere and not c.migrates
+    if is_whole and is_lent_state(&c, node) { return played(&c) }
   }
   if kind == .Invoke {
     let there = at_address(&c, node)
@@ -5569,20 +5621,31 @@ export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) 
   if not c.goes_on() { return Pir.nowhere }
   let long = c.proved(from.length)
   let is_as_long = long.is_one() and long.low == is.count
-  if from.of != is.of or not is_as_long or from.at.gives != .value {
-    TellTypes.copy(&c, node, from.of != is.of or (long.is_one() and not is_as_long))
+  let is_other = from.of != is.of and not (c.migrates and Heirs.moves(&c, from.of, is.of))
+  if is_other or not is_as_long or from.at.gives != .value {
+    TellTypes.copy(&c, node, is_other or (long.is_one() and not is_as_long))
   }
   return from.at.value
 }
 
 /// The address of the struct of the type [type] that [node] names, or that was [found].
 export positional fn struct_at(c: &Checking.Checking, type: u32, found: Checking.Found, node: u32) -> u32 {
-  let from = if found.gives != .nothing then found else located(&c, node)
+  var from = if found.gives != .nothing then found else located(&c, node)
+  if c.migrates and from.gives == .place and is_moved(&c, from.type, type) { from.type = type }
   if c.goes_on() and from.gives == .place and from.type != type and Peopled.is_one(&c, type) {
     let _ = TellTypes.mismatch(&c, node, from, type)
   }
   if c.goes_on() and (from.gives != .place or from.type != type) { TellTypes.in_memory(&c, node, from, type) }
   return if c.goes_on() then Places.address(&c, from).value else Pir.nowhere
+}
+
+// Whether `migrate` takes what lies there of the type [from] for one of [to] by its bytes. A population goes on with its
+// number, so that the names of its members do too.
+positional fn is_moved(c: &Checking.Checking, from: u32, to: u32) -> bool {
+  let a = c.row(from).is
+  let b = c.row(to).is
+  if a.form != .population or b.form != .population { return Heirs.moves(&c, from, to) }
+  return a.count == b.count and Heirs.moves(&c, a.of, b.of)
 }
 
 /// How a parameter of the type [said] is handed over: a struct that holds arrays is read where it lies, and so is a
@@ -5912,7 +5975,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   }
   if want.form == .reference {
     let may_change = Records.may_change(&c, to.type)
-    let is_there = found.gives == .place and c.row(found.type).same == c.row(want.of).same
+    let is_there = found.gives == .place and is_same(&c, found.type, want.of)
     if not is_there or (may_change and not (found.writes and is_led)) {
       return TellTypes.reference(
         &c,
@@ -6360,7 +6423,7 @@ positional fn kept_choice(c: &Checking.Checking, node: u32, type: u32, open: boo
   return Optionals.choice(&c, ask, a, b, yes, no, spare, answers)
 }
 
-positional fn is_same(c: &Checking.Checking, a: u32, b: u32) -> bool { return c.row(a).same == c.row(b).same }
+positional fn is_same(c: &Checking.Checking, a: u32, b: u32) -> bool { return Heirs.are_same(&c, a, b) }
 
 // `x else y`: what the first is, or the second where that is none. In a place of an optional type the last may be none.
 positional fn instead(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
