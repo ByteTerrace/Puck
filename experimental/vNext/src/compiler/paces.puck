@@ -11,7 +11,8 @@
 /// 7, since no turn takes that step twice.
 ///
 /// This is only so for a field that no address leads to, where all that the loop does with it are steps by numbers that
-/// are known here, and where it is known how often each of them can run.
+/// are known here, and where it is known how often each of them can run. A loop in which a script waits gives none,
+/// since ticks between its turns may write the field.
 module Paces
 import Bounds
 import Checking
@@ -47,17 +48,15 @@ export positional fn enter(c: &Checking.Checking, loop_: &Turns.Loop) {
     let own = Checking.Pace(spot = place.spot, type = place.type, start = start, gain = all)
     c.draft.code.room.push(&c.paces, own)
   }
-  // The state itself can go anywhere.
-  if c.paces.count > from and any(for node in loop_.node..max(loop_.node, end) {
-        c.kind(node) == .Name and (c.word(node, 0) == "state" or c.word(node, 0) == "self")
-      }) {
+  if c.paces.count > from and any(for node in loop_.node..max(loop_.node, end) { opens(&c, node) }) {
     c.paces.count = min(c.paces.count, from)
   }
 }
 
+// Whether others may write any field at [node]: a tick between two turns of a script that waits, or who gets the state.
 positional fn opens(c: &Checking.Checking, node: u32) -> bool {
   let kind = c.kind(node)
-  return kind == .Wait or kind == .Until or (kind == .Name and c.word(node, 0) == "state")
+  return kind == .Wait or (kind == .Name and (c.word(node, 0) == "state" or c.word(node, 0) == "self"))
 }
 
 /// Says behind a loop where the fields lie that it added to, of which [Checking.Checking.paces] has notes from [from]

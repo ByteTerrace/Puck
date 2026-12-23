@@ -602,6 +602,9 @@ export struct Home { value: u32 = nowhere type: u32 = 0 at: Found = Found() name
 /// do both.
 export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
 
+/// That the function [by] starts or stops the script [script] by the call [node].
+export struct Set { by: u32 = 0 script: u32 = 0 node: u32 = 0 }
+
 /// That the steps from [step] on were written for the statement [node].
 export struct Site { step: u32 = 0 node: u32 = 0 }
 
@@ -683,6 +686,7 @@ export struct Checking {
   rests: Lists.List(Stand)
   stays: Lists.List(Keep)
   fields: Lists.List(Types.Part)  /// The members of the types that are being made for scripts.
+  sets: Lists.List(Set)          /// Which function starts or stops which script.
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)

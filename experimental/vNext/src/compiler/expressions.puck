@@ -2111,7 +2111,9 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   if not starts and c.count(c.part(node, 1)) != 0 { return never(&c, .as_many_values_as_it_takes, node) }
   if not c.goes_on() { return held }
   let there = located_for(&c, script, Checking.Want(is_base = true))
-  if c.goes_on() { Scripts.set(&c, there, starts, held) }
+  if not c.goes_on() { return Checking.Found() }
+  Scripts.set(&c, there, starts, held)
+  c.kept.push(&c.sets, Checking.Set(by = c.function, script = Scripts.numbered(&c, name), node = node))
   return Checking.Found()
 }
 
@@ -3132,8 +3134,9 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   c.keeps = false
   let found = located(&c, node)
   c.keeps = outer
-  // A sum that may leave the type of its operands says none: the place that takes it has to.
-  let is_open = c.why == .sum_in_its_type and is_made_of(&c, node, c.where)
+  // A sum that may leave the type of its operands says none: the place that takes it has to, as it does for `clamp(x)`.
+  let is_asking = c.why == .sum_in_its_type or c.why == .clamp_to_its_place
+  let is_open = is_asking and is_made_of(&c, node, c.where)
   if is_open { c.why = .none }
   if not c.goes_on() { return 0 }
   let _ = c.learned.leave(&c.draft, mark)
@@ -5987,7 +5990,8 @@ export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said
 positional fn alone(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let inner = ungrouped(&c, node)
   let several = Checking.Want(type = if to.kind == .none then to.type else 0, several = true)
-  if to.kind != .none or c.kind(inner) != .Binary or not sign(c.own(inner)).carries { return strict(&c, node, several) }
+  let is_sum_of_numbers = c.kind(inner) == .Binary and sign(c.own(inner)).carries and Lanes.count(&c, to.type) <= 1
+  if to.kind != .none or not is_sum_of_numbers { return strict(&c, node, several) }
   let kind = widest(&c, node).kind
   if not kind.is_integer() or not is_of_one(&c, node, kind) { return strict(&c, node, several) }
   let found = strict(&c, node, Checking.Want(exact = true, is_sum = true))

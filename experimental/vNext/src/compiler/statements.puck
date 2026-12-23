@@ -2787,7 +2787,9 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     Turns.most_turns + 1,
   )
   let is_known = first.gives == .number and end.gives == .number
-  if limit > Turns.most_turns or limit < 1 or (trips > limit and is_known and past(&c, node) == nowhere) {
+  // One that waits in each turn takes one in this tick, and the others later.
+  let is_too_long = trips > limit and is_known and not stops and past(&c, node) == nowhere
+  if limit > Turns.most_turns or limit < 1 or is_too_long {
     c.stop(.limit_for_the_turns_of_a_loop, node)
     return Rest()
   }

@@ -1,0 +1,15 @@
+// A tick between two turns may set the field, so its turns alone do not say how far it gets
+module Climbing
+state { safe: u32 in 0..=8 = 0 }
+script climb() {
+  safe = 0
+  for i: u32 in 0..8 {
+    // says R015 placeholder
+    safe += 1
+    wait 1 tick
+  }
+}
+tick {
+  safe = 5
+  if not climb.running { climb() }
+}

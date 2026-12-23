@@ -1,0 +1,23 @@
+// The answer of a script is what it returned, and nobody else writes it.
+module Wrong
+struct Pair { low: u32 high: u32 }
+state { sum: u32 = 0 }
+script count() -> u32 {
+  wait 1 tick
+  return 3
+}
+script both() -> Pair {
+  wait 1 tick
+  return Pair(low = 1, high = 2)
+}
+fn preset(own: &State) {
+  // says N011
+  own.count.answer = 3
+}
+tick {
+  // says N011
+  count.answer = none
+  // says N011
+  both.answer.low = 4
+  if let pair = both.answer { sum = pair.low }
+}

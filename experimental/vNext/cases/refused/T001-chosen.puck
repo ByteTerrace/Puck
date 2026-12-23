@@ -1,6 +1,20 @@
-// edits mend it
-module Main
-enum Kind { one two }
-positional fn any_of(a: T, b: T) -> T where T in u32, u64 { return a ^ b }
+// Two arguments that name one type have to be of it, and a `clamp` takes its type from the others.
+module Vectors
+fn far(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 { return b.x }
 // says T001 placeholder
-fn f(kind: Kind, n: u32) -> u32 { return any_of(n, match kind { one { 1 } two { 2 } }) }
+fn f(v: unit64x3, w: fixed64x3) -> fixed64 { return far(a = w, b = v) }
+
+module Whole
+fn both(a: T, b: T) -> T where T in integer { return b }
+// says T001 placeholder
+fn f(v: u8, w: u32) -> u32 { return both(a = v, b = w) }
+
+module Clamped
+fn half(t: T) -> T where T in fractional { return clamp(t, -1, 1) }
+// says R018 placeholder
+fn f(v: fixed64) -> fixed64 { return half(t = clamp(v)) }
+
+module Lanes
+fn near(a: fixed64xN in -5..=5, b: unit64xN) -> fixed64 where N in 2..=3 { return a.x }
+// says T001 placeholder
+fn f(v: fixed64x2, w: unit64x3) -> fixed64 { return near(a = clamp(v), b = w) }
