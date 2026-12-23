@@ -185,7 +185,11 @@ export positional fn needs_left(c: &Checking.Checking, node: u32) -> bool {
 // numbers.
 positional fn written(c: &Checking.Checking, first: u32, end: u32, hole: u32) -> Pir.Span {
   let from = c.merged.count
-  for k in 0..c.locals.count { if writes(&c, k, first, end, hole) { c.kept.push(&c.merged, k) } }
+  for k in 0..c.locals.count {
+    // One that a mistake left without a value has none after it either.
+    let is_lost = c.telling and c.row((c.locals.get(k) else Checking.Local()).type).is.form == .special
+    if not is_lost and writes(&c, k, first, end, hole) { c.kept.push(&c.merged, k) }
+  }
   return Pir.Span(at = from, count = sat(c.merged.count - from))
 }
 

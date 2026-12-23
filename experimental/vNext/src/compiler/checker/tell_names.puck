@@ -920,9 +920,11 @@ export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u3
 }
 
 // Whether [name] is a module that is imported and shows nothing. Its import says that nobody has it, or it has mistakes
-// of its own.
+// of its own. Nothing is known of what is made of it in the function that is walked again.
 positional fn missing_import(c: &Checking.Checking, name: [u8]) -> bool {
-  return any(for one in c.modules.used() { c.names.text(one) == name }) and not c.is_shown(name)
+  let is_missing = any(for one in c.modules.used() { c.names.text(one) == name }) and not c.is_shown(name)
+  if is_missing and c.telling { c.told.book.unsure = true }
+  return is_missing
 }
 
 /// Tells `N008` where the random source [node] stands for a value.
@@ -1760,6 +1762,11 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
   if not c.goes_on() { return Checking.Found() }
   if c.row(type).is.form == .open { return TellTypes.open_member(&c, type, name, node) }
   if not fault_here(&c, node) { return Checking.Found() }
+  if type == 0 {
+    // What gives it has a type of a module with mistakes.
+    c.told.book.unsure = true
+    return Checking.Found()
+  }
   let whole = Telling.span(&c.tree, node)
   let mtok = select_member_token(&c, node)
   let b = &c.told.book
