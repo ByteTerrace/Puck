@@ -9,10 +9,17 @@ import Integers
 const one_raw = raw(fixed64(1))
 
 // Core coordinates stay within 2^9 m of the origin; direction lanes stay within 2^14 m (2^30 raw steps).
-const reach = 512
-const half_reach = 256
-const way = 16384
-const one_log: i64 = 1 << 56  // a logarithm's 1, in steps of 2^-56
+/// How far a core reaches from the origin along each axis.
+export const reach = 512
+const half_reach = reach / 2
+/// The most of a direction along each axis.
+export const way = 1 << 14
+// The greatest exponent, a choice.
+const most_exponent = 64
+const unit_bits = 62  // after the point of a `unit64`
+const one_log = Powers.one_log
+// The most that a lane of a direction times one of an extent can be, in raw steps squared.
+const most_weight: i64 = raw(fixed64(way)) * raw(fixed64(half_reach))
 // Smallest positive unit64 value (2^-62).
 const least: unit64 = unit_from_raw(1)
 
@@ -30,7 +37,7 @@ export struct Superellipsoid {
   /// The extent along each axis.
   extent: fixed64x3 in 0..=half_reach
   /// The exponent: 2 is an ellipsoid, and higher ones come nearer a box.
-  exponent: fixed64 in 2..=64
+  exponent: fixed64 in 2..=most_exponent
   /// Half-length of the sweep along y (0 for no sweep).
   along: fixed64 in 0..=half_reach
 }
@@ -132,8 +139,7 @@ fn lane(of: fixed64 in 0..=reach, by: fixed64) -> fixed64 in -reach..=reach {
 // every exponent <= 0.
 fn lobe(s: Superellipsoid, toward: fixed64x3 in -way..=way) -> fixed64x3 in -reach..=reach {
   let e = s.extent
-  // In raw steps squared.
-  let c: i64x3 in 0..=1 << 54 = abs(raw(toward)) * raw(e)
+  let c: i64x3 in 0..=most_weight = abs(raw(toward)) * raw(e)
   let top = max(c.x, c.y, c.z)
   if top == 0 { return (0, lane(of = s.along, by = toward.y), 0) }
   let p = raw(s.exponent)
@@ -142,7 +148,7 @@ fn lobe(s: Superellipsoid, toward: fixed64x3 in -way..=way) -> fixed64x3 in -rea
   let sum = u64(raw(dual(l = l.x, p = p))) + u64(raw(dual(l = l.y, p = p))) + u64(raw(dual(l = l.z, p = p)))
   let quarter: unit64 in 0.25..=0.75 = unit_from_raw(i64((sum + 2) >> 2)) else { return (0, 0, 0) }
   // Because sum(w^q) is in [1, 3], its log2 is in [0, log2(3)] < 2.
-  let scale: i128 in 0..=1 << 56 = Integers.nearest_divide(
+  let scale: i128 in 0..=one_log = Integers.nearest_divide(
     a = (Powers.log2(x = quarter) + 2 * one_log) * one_raw,
     b = i128(p),
   ) else { return (0, 0, 0) }
@@ -153,18 +159,20 @@ fn lobe(s: Superellipsoid, toward: fixed64x3 in -way..=way) -> fixed64x3 in -rea
 }
 
 // log2(c / top) in 2^-56 steps, or sentinel [one_log] (> 0) when [c] is zero or rounds to zero.
-fn logarithm(c: i64 in 0..=1 << 54, top: i64 in 1..=1 << 54) -> i64 {
+fn logarithm(c: i64 in 0..=most_weight, top: i64 in 1..=most_weight) -> i64 {
   // Every lane satisfies c <= top; a ratio rounding to 0 has no finite logarithm.
-  let q: i128 in 1..=1 << 62 = Integers.nearest_divide(a = i128(c) << 62, b = i128(top)) else { return one_log }
+  let q: i128 in 1..=1 << unit_bits = Integers.nearest_divide(a = i128(c) << unit_bits, b = i128(top)) else {
+    return one_log
+  }
   let share: unit64 in least..=1 = unit_from_raw(i64(q))
   return Powers.log2(x = share)
 }
 
 // `w^q`, 2 to the power `l p / (p - 1)`, and 0 for no weight.
-fn dual(l: i64, p: i64 in 2 * one_raw..=64 * one_raw) -> unit64 in 0..=1 {
+fn dual(l: i64, p: i64 in 2 * one_raw..=most_exponent * one_raw) -> unit64 in 0..=1 {
   if l > 0 { return 0 }
   // A power below the least `i64` is far below a step.
-  let y: i128 in -(1 << 63)..=0 = Integers.nearest_divide(a = l * p, b = i128(p) - one_raw) else { return 0 }
+  let y: i128 in least(i64)..=0 = Integers.nearest_divide(a = l * p, b = i128(p) - one_raw) else { return 0 }
   return Powers.exp2(y = y)
 }
 
@@ -172,13 +180,15 @@ fn dual(l: i64, p: i64 in 2 * one_raw..=64 * one_raw) -> unit64 in 0..=1 {
 fn sized(
   e: fixed64 in 0..=half_reach,
   l: i64,
-  p: i64 in 2 * one_raw..=64 * one_raw,
-  scale: i128 in 0..=1 << 56,
+  p: i64 in 2 * one_raw..=most_exponent * one_raw,
+  scale: i128 in 0..=one_log,
 ) -> fixed64 in 0..=half_reach {
   if l > 0 { return 0 }
-  let part: i128 in -(1 << 62)..=0 = Integers.nearest_divide(a = l * one_raw, b = i128(p) - one_raw) else { return 0 }
+  let part: i128 in -unit_bits * one_log..=0 = Integers.nearest_divide(a = l * one_raw, b = i128(p) - one_raw) else {
+    return 0
+  }
   let share = raw(Powers.exp2(y = part - scale))
-  let size = (raw(e) * share + (1 << 61)) >> 62
+  let size = (raw(e) * share + (1 << (unit_bits - 1))) >> unit_bits
   return from_raw(size)
 }
 
