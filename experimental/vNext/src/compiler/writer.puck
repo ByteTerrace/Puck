@@ -86,7 +86,7 @@ positional fn step(w: &Work) -> Machine.Step {
 export positional fn home(w: &Work, value: i32, during: bool) -> Notes.Spot {
   let given = w.choice.given[w.number] else Registers.Given(temps = 0, reloads = 0, count = 0, free = 0)
   if during {
-    let reloads = w.choice.reloads.items[given.reloads..] else { return Notes.Spot() }
+    let reloads = w.choice.reloads.used()[given.reloads..] else { return Notes.Spot() }
     for i in 0..given.count {
       let own = reloads[i] else { break }
       if i64(own.value) == value { return Notes.register(own.register & 31) }
@@ -247,7 +247,7 @@ positional fn temp(w: &Work, k: u8, vector: bool) -> u8 {
   // What lies past its own is a register of the operation after it.
   if k >= (if vector then own.vector_temps else own.temps) { w.short = w.number + 1 else 0 }
   let past = if vector then u32(own.temps) else 0
-  return (w.choice.temps.items[u64(given.temps) + past + k] else 0) & 31
+  return (w.choice.temps.used()[u64(given.temps) + past + k] else 0) & 31
 }
 
 // The next register for what an instruction needs in one.

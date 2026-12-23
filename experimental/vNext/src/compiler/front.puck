@@ -194,7 +194,7 @@ export fn check(
   let marks = room([u32; m.steps.count], &c.kept.arena.source) else []
   var marked: u32 = 0
   for one in m.functions.used() {
-    let steps = Pir.rows(of = m.steps.items, span = one.steps) else []
+    let steps = Pir.rows(of = m.steps.used(), span = one.steps) else []
     for step in steps {
       if marked < length(marks) { marks[marked] = c.tree.tokens.token(c.tree.node(step.mark).first).start }
       wrap(marked += 1)
@@ -635,8 +635,7 @@ export struct Holding {
 /// Counts the numbers that machine code holds ([Held.count]). What it works in lies in an arena, as with [cycles].
 /// Returns how many [Held.Holder] it wrote, or -1 for want of room.
 export fn held(of: &Holding, by: &Pages.System) -> i64 {
-  let holders = stack(Lists.List(Held.Holder))
-  holders.items = of.holders
+  let holders = stack(Lists.List(memory = of.holders))
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &by, most = most_worked) { return -1 }
   let functions = of.functions

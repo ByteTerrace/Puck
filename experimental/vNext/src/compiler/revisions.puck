@@ -76,10 +76,10 @@ export positional fn at(r: &Revision, i: u32) -> Operations.Operation {
 /// The operands that `o` uses, and the values that it defines.
 export positional fn uses(r: &Revision, o: Operations.Operation) -> [Operations.Operand] {
   let from = u64(o.first) + o.defines
-  return r.operands.items[from..from + o.uses] else r.operands.items[0..0]
+  return r.operands.used()[from..from + o.uses] else []
 }
 export positional fn defines(r: &Revision, o: Operations.Operation) -> [Operations.Operand] {
-  return r.operands.items[o.first..u64(o.first) + o.defines] else r.operands.items[0..0]
+  return r.operands.used()[o.first..u64(o.first) + o.defines] else []
 }
 
 /// Operand `k` of those that `o` uses, and value `k` of those that it defines, or -7.
@@ -139,7 +139,7 @@ export positional fn sweep(r: &Revision) {
     if kept <= i { all[kept] = all[i] }
     sat(kept += 1)
   }
-  r.operations.count = min(kept, r.operations.count)
+  r.operations.truncate(kept)
 }
 
 /// Counts the reads of each value.

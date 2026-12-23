@@ -454,7 +454,7 @@ export fn rows(of: [T], span: Span) -> [T]? where T in any {
 /// The text of the symbol numbered [symbol], empty for one that there is not.
 export fn text(of: &Module, symbol: u32) -> [u8] {
   let span = of.symbols.get(symbol) else { return "" }
-  return rows(of = of.text.items, span = span) else ""
+  return rows(of = of.text.used(), span = span) else ""
 }
 
 /// The number of the symbol [name], or `none` if nothing in the module has the name.
@@ -483,7 +483,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
     return number
   }
   // A number without a row would be found for this name again, and given to the next one too.
-  of.text.count = span.at
+  of.text.truncate(span.at)
   let _ = of.symbol_index.remove(hash = (seed) { Hashes.of_text(text = name, seed = seed) }, same = (n) { n == next })
   return none
 }
@@ -513,7 +513,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
             and other.each == like.each
             and other.count == like.count
             and other.align == like.align
-            and (rows(of = of.parts.items, span = other.parts) else []) == parts
+            and (rows(of = of.parts.used(), span = other.parts) else []) == parts
       } else {
         false
       }
@@ -525,7 +525,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
       and Growable.push(to = &of.shapes, item = made, from = &from) {
     return number
   }
-  of.parts.count = made.parts.at
+  of.parts.truncate(made.parts.at)
   let _ = of.shape_index.remove(hash = (seed) { shape_hash(like, parts, seed) }, same = (n) { n == next })
   return none
 }
@@ -597,15 +597,15 @@ export fn finish(of: &Module, function: &Function) {
 /// Shows the code of [function] in [to]. Returns `false` if its rows do not lie in the module's tables.
 export fn show(of: &Module, function: Function, to: &Body) -> bool {
   let f = function
-  to.params = rows(of = of.params.items, span = f.params) else { return false }
-  to.steps = rows(of = of.steps.items, span = f.steps) else { return false }
-  to.values = rows(of = of.values.items, span = f.values) else { return false }
-  to.regions = rows(of = of.regions.items, span = f.regions) else { return false }
-  to.operands = rows(of = of.operands.items, span = f.operands) else { return false }
-  to.numbers = rows(of = of.numbers.items, span = f.numbers) else { return false }
-  to.distances = rows(of = of.distances.items, span = f.distances) else { return false }
-  to.fillers = rows(of = of.fillers.items, span = f.fillers) else { return false }
-  to.names = rows(of = of.names.items, span = f.names) else { return false }
+  to.params = rows(of = of.params.used(), span = f.params) else { return false }
+  to.steps = rows(of = of.steps.used(), span = f.steps) else { return false }
+  to.values = rows(of = of.values.used(), span = f.values) else { return false }
+  to.regions = rows(of = of.regions.used(), span = f.regions) else { return false }
+  to.operands = rows(of = of.operands.used(), span = f.operands) else { return false }
+  to.numbers = rows(of = of.numbers.used(), span = f.numbers) else { return false }
+  to.distances = rows(of = of.distances.used(), span = f.distances) else { return false }
+  to.fillers = rows(of = of.fillers.used(), span = f.fillers) else { return false }
+  to.names = rows(of = of.names.used(), span = f.names) else { return false }
   return true
 }
 

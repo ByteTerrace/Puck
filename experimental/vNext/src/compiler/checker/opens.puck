@@ -89,7 +89,7 @@ positional fn call_it(c: &Checking.Checking, name: u32, type: u32) {
 /// Has the names stand for the types [opens] again.
 export positional fn again(c: &Checking.Checking, opens: Pir.Span) {
   for k in 0..opens.count {
-    let type = c.opens.get(wrap(opens.at + k)) else { break }
+    let type = c.opens.get(opens.at + k) else { break }
     call_it(&c, c.name(c.text(c.row(type).is.name)), type)
   }
 }
@@ -130,7 +130,7 @@ export positional fn compares(c: &Checking.Checking, to: u32, with: u32, node: u
     let type = given[k] else { break }
     if own.node != 0 {
       c.kept.push(&c.closes, Checking.Closes(by = c.function, of = to, open = k, type = type, node = node))
-    } else if c.row(c.opens.get(wrap(own.opens.at + k)) else 0).is.marks & .compared != .none {
+    } else if c.row(c.opens.get(own.opens.at + k) else 0).is.marks & .compared != .none {
       let _ = compared(&c, c.function, type)
     }
   }
@@ -141,9 +141,9 @@ export positional fn compared(c: &Checking.Checking, at: u32, type: u32) -> bool
   let own = c.functions.get(at) else { return false }
   var all = own.compares
   for k in 0..own.opens.count {
-    if has(&c, type, c.opens.get(wrap(own.opens.at + k)) else 0) { all = all | (1u64 << (k & 63)) }
+    if has(&c, type, c.opens.get(own.opens.at + k) else 0) { all = all | (1u64 << (k & 63)) }
   }
-  if let row = &c.functions.items[at] { row.compares = all }
+  if let row = &c.functions.used()[at] { row.compares = all }
   return all != own.compares
 }
 
@@ -164,7 +164,7 @@ export positional fn agree(c: &Checking.Checking) {
     let to = c.functions.get(one.of) else { return }
     if to.compares & (1u64 << (one.open & 63)) == 0 or c.row(one.type).traits & .holds_view == .none { continue }
     if c.final_fault(one.node) {
-      TellTypes.requirement(&c, one.node, c.opens.get(wrap(to.opens.at + one.open)) else 0, one.type, false)
+      TellTypes.requirement(&c, one.node, c.opens.get(to.opens.at + one.open) else 0, one.type, false)
       let _ = c.is_done((c.functions.get(one.by) else Checking.Function(outside = "")).name, false)
     }
   }
@@ -257,7 +257,7 @@ positional fn nested_note(c: &Checking.Checking, type: u32, from: u32) depth Che
   let is = c.row(type).is
   if is.form == .open {
     while c.opens.count <= sat(from + is.count) and c.goes_on() bound nowhere { c.kept.push(&c.opens, 0) }
-    let _ = c.opens.set(index = sat(from + is.count), item = type)
+    let _ = c.opens.set(index = from + is.count, item = type)
   } else if is.form == .record {
     let given = list(&c, is.given)
     for one in given { note(&c, one, from) }
@@ -350,7 +350,7 @@ export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives:
       let one = c.says.get(k) else { break }
       if one.open == number and first.type == 0 { first = one }
     }
-    c.says.count = min(c.says.count, mark)
+    c.says.truncate(mark)
     first.type = bare(&c, first.type)
   }
   if first.type == 0 { TellCalls.no_place(&c, node, open, gives) }

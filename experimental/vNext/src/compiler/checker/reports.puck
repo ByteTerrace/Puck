@@ -130,6 +130,6 @@ export positional fn place(c: &Checking.Checking, at: u32) {
     c.draft.code.remove(at)
     return
   }
-  if let step = &c.draft.code.steps.items[at] { step.number = names_at + name_bytes * nth }
+  if let step = &c.draft.code.steps.used()[at] { step.number = names_at + name_bytes * nth }
   c.test.names = nth + 1
 }

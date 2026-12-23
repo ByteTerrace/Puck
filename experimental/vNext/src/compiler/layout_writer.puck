@@ -683,8 +683,7 @@ export fn check(text: [u8], image: &[u8], room: &Room, out: &[u8]) -> Fault {
 // Whether each type stands where the walk from the last one down leaves it first, so that none is without use.
 positional fn in_order(s: &Work, types: u32) -> bool {
   let uses = s.room.uses
-  let way = stack(Lists.List(Level))
-  way.items = s.room.levels
+  let way = stack(Lists.List(memory = s.room.levels))
   var level = Level(at = sat(types - 1))
   var left_behind: u32 = 0                   // The types that the walk has left: those before this one.
   while true bound greatest(u32) else { return false } {
@@ -708,8 +707,7 @@ positional fn in_order(s: &Work, types: u32) -> bool {
 // are all the same says the runs of the first, and how often. Arrays in an element stay as they are.
 positional fn write_runs(s: &Work, root: u32, image: [u8]) {
   let records = s.written(0, s.used)
-  let way = stack(Lists.List(Level))
-  way.items = s.room.levels
+  let way = stack(Lists.List(memory = s.room.levels))
   let whole = s.known_at(root)
   var level = Level(next = whole.members, left = whole.count, at = 0)
   var done: u64 = 0

@@ -126,7 +126,7 @@ positional fn is_open(c: &Checking.Checking, node: u32) -> bool {
 /// Gives each foreign function a row behind the functions of this module, as those of others have.
 export positional fn place(c: &Checking.Checking) {
   for k in 0..c.foreigns.count {
-    let to = &c.foreigns.items[k] else { break }
+    let to = &c.foreigns.used()[k] else { break }
     let is_positional = c.word(to.node, 0) == "positional"
     let own = Checking.Function(
       name = c.name(c.word(to.node, if is_positional then 2 else 1)),
@@ -208,14 +208,14 @@ export positional fn call(c: &Checking.Checking, at: u32, from: u32) -> Checking
   let step = c.draft.code.append(row, reads, made, c.draft.region)
   c.kept.push(&c.calling, Checking.Called(step = step, at = to.function))
   let found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, own.gives, made, step)
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   return found
 }
 
 // Puts the function [to] among those of others that the code of this module calls.
 positional fn use(c: &Checking.Checking, to: Checking.Foreign, own: Checking.Function) {
   if own.is_used { return }
-  if let one = &c.functions.items[to.function] { one.is_used = true }
+  if let one = &c.functions.used()[to.function] { one.is_used = true }
   let m = &c.module
   let takes = m.types.count
   for one in c.params_of(own.params) { Imports.types(&c, one.type.type) }

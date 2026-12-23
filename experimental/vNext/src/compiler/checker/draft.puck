@@ -115,7 +115,7 @@ export positional fn says(step: Pir.Step, what: u32) -> bool { return step.mark 
 
 // Has the mark of the step [at] say [what].
 positional fn say(d: &Draft, at: u32, what: u32) {
-  if let own = &d.code.steps.items[at] { own.mark = (own.mark & ~(Edited.below_mark - 1)) | what }
+  if let own = &d.code.steps.used()[at] { own.mark = (own.mark & ~(Edited.below_mark - 1)) | what }
 }
 
 /// Has the steps that come now be written for the statement [node].
@@ -154,8 +154,7 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
 }
 
 positional fn empty(of: &Lists.List(T)) where T in any {
-  of.items = of.items[0..0]
-  of.count = 0
+  of = Lists.List(memory = [])
 }
 
 /// Whether something had no room.
@@ -177,7 +176,7 @@ export positional fn known(d: &Draft, value: u32) -> Known { return d.about.get(
 export positional fn lane(d: &Draft, of: u32, nth: u32) -> u32? {
   var at = d.known(of).lanes
   while at != 0 bound nowhere {
-    let own = d.lanes.get(wrap(at - 1)) else { break }
+    let own = d.lanes.get(at - 1) else { break }
     if own.nth == nth { return own.value }
     at = own.next
   }
@@ -186,7 +185,7 @@ export positional fn lane(d: &Draft, of: u32, nth: u32) -> u32? {
 
 /// Has [value] stand for the lane [nth] of the vector [of], or be the same as what does already.
 export positional fn set_lane(d: &Draft, of: u32, nth: u32, value: u32) {
-  if let own = &d.about.items[value] {
+  if let own = &d.about.used()[value] {
     own.vector = sat(of + 1)
     own.nth = nth
   }
@@ -200,7 +199,7 @@ export positional fn set_lane(d: &Draft, of: u32, nth: u32, value: u32) {
 /// Notes that the lane [nth] of the vector [of], of which nothing is known yet, is the number [value], which can be one
 /// of another vector.
 export positional fn keep_lane(d: &Draft, of: u32, nth: u32, value: u32) {
-  let vector = &d.about.items[of] else { return }
+  let vector = &d.about.used()[of] else { return }
   d.code.room.push(&d.lanes, Lane(nth = nth, value = value, next = vector.lanes))
   vector.lanes = d.lanes.count
 }
@@ -209,7 +208,7 @@ export positional fn keep_lane(d: &Draft, of: u32, nth: u32, value: u32) {
 export positional fn set_same(d: &Draft, value: u32, first: u32) {
   if value == first { return }
   let was = known(&d, first).same
-  if let own = &d.about.items[value] { own.same = if was != 0 then was else sat(first + 1) }
+  if let own = &d.about.used()[value] { own.same = if was != 0 then was else sat(first + 1) }
 }
 
 /// Where the numbers that the step [step] reads lay when it was put there.
@@ -220,7 +219,7 @@ export positional fn reach(d: &Draft, step: u32) -> Reach {
 
 /// Has [value] lie in [range] from here on.
 export positional fn set_range(d: &Draft, value: u32, range: Bounds.Range) {
-  let known = &d.about.items[value] else { return }
+  let known = &d.about.used()[value] else { return }
   known.range = d.kept(value, range)
 }
 
@@ -328,13 +327,13 @@ export positional fn become(d: &Draft, value: u32, kind: Kinds.Kind) {
   let type = Pir.single(kind = kind)
   let number = known(&d, value).range.low
   let lanes = d.code.lanes_of(Bounds.bits(kind, number), type)
-  if let step = &d.code.steps.items[d.code.maker(value)] { step.extra = lanes }
+  if let step = &d.code.steps.used()[d.code.maker(value)] { step.extra = lanes }
   d.retype(value, kind)
 }
 
 /// Has [value] be of the type [kind].
 export positional fn retype(d: &Draft, value: u32, kind: Kinds.Kind) {
-  if let row = &d.code.values.items[value] { row.type = Pir.single(kind = kind) }
+  if let row = &d.code.values.used()[value] { row.type = Pir.single(kind = kind) }
 }
 
 /// [value] with a step behind it that says that it lies in [range], for whom the type alone says too little. One that
@@ -522,9 +521,9 @@ export positional fn hoist(d: &Draft, region: u32) {
     }
     if (step.op == .add or step.op == .subtract) and d.code.type(d.code.result(at)).kind.is_integer() {
       if step.mode == .proved {
-        if let own = &d.code.steps.items[at] { own.mode = .wrap }
+        if let own = &d.code.steps.used()[at] { own.mode = .wrap }
         d.say(at, asked)
-        if let known = &d.about.items[d.code.result(at)] { known.fits = true }
+        if let known = &d.about.used()[d.code.result(at)] { known.fits = true }
       }
     }
     if step.op == .nothing { d.say(at, sooner) }
@@ -566,7 +565,7 @@ export positional fn loop(d: &Draft, row: Pir.Step, first: [u32], body: u32, par
 
 /// Has the region [region] be one of the step [by].
 export positional fn owned(d: &Draft, region: u32, by: u32) {
-  if let own = &d.code.regions.items[region] { own.owner = by }
+  if let own = &d.code.regions.used()[region] { own.owner = by }
 }
 
 // ---- The end
@@ -581,19 +580,19 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
   for v in first..max(first, named) {
     let place = d.apart.get(v) else 0
     if place == 0 { d.name_early(v, &names) }
-    for k in 0..(if place == 0 then 0 else 4) { d.name_early(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
+    for k in 0..(if place == 0 then 0 else 4) { d.name_early(d.words.get(place - 1 + k) else nowhere, &names) }
   }
   for v in params {
     let place = d.apart.get(v) else 0
     if place == 0 { d.name(v, &names) }
-    for k in 0..(if place == 0 then 0 else 4) { d.name(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
+    for k in 0..(if place == 0 then 0 else 4) { d.name(d.words.get(place - 1 + k) else nowhere, &names) }
   }
   var walk = d.code.walk(root)
   while walk.at != nowhere bound nowhere {
     let at = walk.at
     let place = d.code.place(at)
     let step = d.code.step(at)
-    let here = d.around.items[wrap(d.around.count - 1)] else Around(region = nowhere, constants = 0)
+    let here = d.around.used()[d.around.count - 1] else Around(region = nowhere, constants = 0)
     if here.region != place.region {
       d.code.room.push(&d.around, Around(region = place.region, constants = d.constants.count))
     }
@@ -606,7 +605,7 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
     }
     let after = d.code.next(walk)
     if walk.done {
-      if let own = &d.code.steps.items[at] { own.mark = d.site(at) }
+      if let own = &d.code.steps.used()[at] { own.mark = d.site(at) }
       if step.op == .nothing or (step.op == .constant and d.is_known(at)) {
         d.code.remove(at)
       } else {
@@ -628,21 +627,21 @@ export positional fn settle(d: &Draft, at: u32) {
   d.code.settle(at)
   let now = d.known(d.code.read_at(at, 0)).label
   if now == was or d.code.step(at).op != .prove { return }
-  if let known = &d.about.items[d.code.result(at)] { if known.label == was { known.label = now } }
+  if let known = &d.about.used()[d.code.result(at)] { if known.label == was { known.label = now } }
 }
 
 // Has the branch whose other way is [region] have none, if all that is left there is its end and that gives nothing.
 positional fn drop_idle(d: &Draft, region: u32) {
   let ends = d.code.ends(region)
   let owner = (d.code.regions.get(region) else Pir.Region()).owner
-  let step = &d.code.steps.items[owner] else { return }
+  let step = &d.code.steps.used()[owner] else { return }
   if step.other == region and ends.first == ends.last and d.code.step(ends.last).operands.count == 0 { step.other = 0 }
 }
 
 // Forgets the constants of the region that ends.
 positional fn leave(d: &Draft) {
   let own = d.around.pop() else { return }
-  d.constants.count = min(d.constants.count, own.constants)
+  d.constants.truncate(own.constants)
 }
 
 // Whether the constant that the step [at] gives has a step already, which is then read in its place. If not, this is it.
@@ -650,11 +649,11 @@ positional fn is_known(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
   let value = d.code.result(at)
   let type = d.code.type(value)
-  let lanes = Pir.rows(of = d.code.numbers.items, span = step.extra) else { return false }
+  let lanes = Pir.rows(of = d.code.numbers.used(), span = step.extra) else { return false }
   for k in 0..d.constants.count {
     let other = d.constants.get(k) else { break }
     if other.type != type { continue }
-    let own = Pir.rows(of = d.code.numbers.items, span = Pir.Span(at = other.at, count = step.extra.count)) else {
+    let own = Pir.rows(of = d.code.numbers.used(), span = Pir.Span(at = other.at, count = step.extra.count)) else {
       continue
     }
     if own == lanes {
@@ -689,13 +688,13 @@ positional fn name(d: &Draft, value: u32, names: &Names.Names) {
   room.push_all(&to, names.text(label))
   d.number(label)
   for one in d.copied.used() {
-    let text = to.items[at..max(at, to.count)] else { return }
+    let text = to.used()[at..max(at, to.count)] else { return }
     if one != label and text == names.text(one) {
       d.number(one)
       break
     }
   }
-  let row = &d.code.values.items[value] else { return }
+  let row = &d.code.values.used()[value] else { return }
   row.name = Pir.Span(at = at, count = wrap(to.count - at))
 }
 
@@ -705,7 +704,7 @@ positional fn number(d: &Draft, label: u32) {
   while d.given.count <= label and not room.full bound nowhere {
     room.push(&d.given, Given(turn = 0, count = 0))
   }
-  let given = &d.given.items[label] else { return }
+  let given = &d.given.used()[label] else { return }
   if given.turn != d.functions {
     given.turn = d.functions
     given.count = 0

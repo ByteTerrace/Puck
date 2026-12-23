@@ -391,7 +391,7 @@ positional fn allocated(c: &Checking.Checking, at: Checking.Found, own: Parts, n
   if not c.goes_on() { return Checking.Found() }
   c.draft.end(yes, Pir.Step(op = .yield), Checking.args_of(&c, found.at, c.args.count))
   c.draft.end(no, Pir.Step(op = .yield), [none_there, never])
-  c.args.count = min(c.args.count, found.at)
+  c.args.truncate(found.at)
   let place = c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), c.name("kept"))
   let there = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.name("kept"))
   let _ = c.draft.branch(has_room, yes, no, [place, there], .learnt)
@@ -667,7 +667,7 @@ export positional fn end_in(c: &Checking.Checking, node: u32) {
       end_by(&c, to.at)
     } else if to.means == .several {
       let all = (c.severals.get(to.at) else Checking.Several()).versions
-      for k in 0..all.count { end_by(&c, (c.versions.get(wrap(all.at + k)) else Checking.Version()).function) }
+      for k in 0..all.count { end_by(&c, (c.versions.get(all.at + k) else Checking.Version()).function) }
     } else if c.kind(callee) == .Select {
       // What a name in [node] stands for is not known yet.
       let name = Records.selected(&c, callee)
@@ -842,7 +842,7 @@ export positional fn moves(c: &Checking.Checking, node: u32, type: u32) -> Moves
     } else if to.means == .several {
       let all = (c.severals.get(to.at) else Checking.Several()).versions
       for k in 0..all.count {
-        let version = c.versions.get(wrap(all.at + k)) else Checking.Version()
+        let version = c.versions.get(all.at + k) else Checking.Version()
         // The checker stopped in what has no function, so there is no code of it.
         if version.function != nowhere and may_move(&c, version.function, type) {
           own = Moves(adds = true, removes = true)
@@ -990,7 +990,7 @@ positional fn now(c: &Checking.Checking, local: u32) -> u32 {
 }
 
 positional fn put(c: &Checking.Checking, local: u32, value: u32) {
-  if let own = &c.locals.items[local] { own.value = value }
+  if let own = &c.locals.used()[local] { own.value = value }
 }
 
 /// Whether no member is left for the loop [own], which looks at the next words for that.

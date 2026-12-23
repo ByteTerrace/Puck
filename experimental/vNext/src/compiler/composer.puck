@@ -616,7 +616,7 @@ positional fn furnish(w: &Work) {
   for i in 0..min(length(places), length(all)) { sat(places[i].at += all[i].at) }
   var next: u32 = 0
   for i in 0..o.seats.count {
-    let one = &o.seats.items[i] else { break }
+    let one = &o.seats.used()[i] else { break }
     let at = all[next].at else 0
     sat(one.offset += at)
     sat(one.players += at)
@@ -624,15 +624,15 @@ positional fn furnish(w: &Work) {
     sat(next += 1)
   }
   for i in 0..o.ports.count {
-    if let one = &o.ports.items[i] { one.offset = all[next].at else 0 }
+    if let one = &o.ports.used()[i] { one.offset = all[next].at else 0 }
     sat(next += 1)
   }
   for i in 0..o.asks.count {
-    if let one = &o.asks.items[i] { one.offset = all[next].at else 0 }
+    if let one = &o.asks.used()[i] { one.offset = all[next].at else 0 }
     sat(next += 1)
   }
   for i in 0..o.answers.count {
-    if let one = &o.answers.items[i] { one.offset = all[next].at else 0 }
+    if let one = &o.answers.used()[i] { one.offset = all[next].at else 0 }
     sat(next += 1)
   }
   w.plan.seats = o.seats.used()
@@ -815,7 +815,7 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
   let question = w.laid(&own, w.question(&own, face.types, f, later))
   own.begin(&w.supply.from)
   let given = w.laid(&own, if gives then w.answer(&own, face.types, f.gives) else Drafts.Part())
-  let last = inside.used()[wrap(inside.count - 1)].at else 0
+  let last = inside.used()[inside.count - 1].at else 0
   w.supply.push(
     &o.answers,
     Blueprints.Answer(

@@ -183,7 +183,7 @@ export positional fn room(
   let reads = Checking.args_of(&c, first, c.args.count)
   let type = Pir.single(kind = .ptr)
   let made = c.draft.put(Pir.Step(op = .call_pointer), reads, type, Bounds.any, c.labels.r)
-  c.args.count = min(c.args.count, first)
+  c.args.truncate(first)
   Places.forget(&c)
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var all = c.value(made, c.plain(.ptr), c.draft.here())

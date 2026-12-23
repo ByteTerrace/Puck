@@ -535,8 +535,8 @@ positional fn quoted(s: &State) {
     wrap(s.at += 1)
     if letter { s.letter_worth(start, worth, told) }
   } else if letter {
-    s.book.mistakes.count = told
-    s.pool.count = worth
+    s.book.mistakes.truncate(told)
+    s.pool.truncate(worth)
     let close = first else s.at
     s.book.tell(
       .L003,
@@ -567,26 +567,18 @@ positional fn quoted(s: &State) {
 positional fn forget_line(s: &State, at: u32) {
   var line = at
   while line > 0 and byte_at(s.source, line - 1) != '\n' bound Views.most { line = line - 1 }
-  let all = s.book.mistakes.used()
-  var kept: u32 = 0
-  for i in 0..length(all) {
-    let one = all[i]
-    if one.start >= line and (one.code == .L001 or one.code == .L002) { continue }
-    all[kept] = one else { break }
-    kept += 1
-  }
-  s.book.mistakes.count = kept
+  let _ = s.book.mistakes.remove_where((it) { it.start >= line and (it.code == .L001 or it.code == .L002) })
 }
 
 // Puts the decimal digits of the letter that began at [start] in the place of what the pool has from [worth] on, or
 // nothing if one more mistake than [told] was told.
 positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
   let close = s.at
-  let pool: [u8] = s.pool.items
-  let value = pool[worth..s.pool.count] else ""
+  let pool: [u8] = s.pool.used()
+  let value = pool[worth..length(pool)] else ""
   let count = Utf8.count(bytes = value)
   let byte = value[0] else 0
-  s.pool.count = worth
+  s.pool.truncate(worth)
   s.at = past(s.source, close, .word)
   if s.book.mistakes.count != told { return }
   if count != 1 {

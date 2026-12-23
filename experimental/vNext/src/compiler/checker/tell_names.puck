@@ -3,6 +3,7 @@ module TellNames
 import Checking
 import Grammar
 import Kinds
+import Lists
 import Pir
 import Records
 import Said
@@ -1556,13 +1557,13 @@ example {
   let c = stack(Checking.Checking)
   let types = stack([Types.Table; 1])
   c.types = types
-  types[0].runs.items = stack(["", "flash'script", "flash'scripts", "script"])
-  types[0].rows.items = stack([
-    Types.Row(is = Types.Type()),
-    Types.Row(is = Types.Type(form = .record, name = 1)),
-    Types.Row(is = Types.Type(form = .record, name = 2)),
-    Types.Row(is = Types.Type(form = .record, name = 3))
-  ])
+  types[0].runs = Lists.List(memory = stack(["", "flash'script", "flash'scripts", "script"]), count = 4)
+  types[0].rows = Lists.List(memory = stack([
+      Types.Row(is = Types.Type()),
+      Types.Row(is = Types.Type(form = .record, name = 1)),
+      Types.Row(is = Types.Type(form = .record, name = 2)),
+      Types.Row(is = Types.Type(form = .record, name = 3))
+    ]), count = 4)
   is_script_struct_name(&c, 1)
   not is_script_struct_name(&c, 2) and not is_script_struct_name(&c, 3)
 }
@@ -2047,7 +2048,7 @@ export positional fn missing_owner_field(c: &Checking.Checking, owner_id: u32, n
   let mtok = select_member_token(&c, node)
   let whole = Telling.span(&c.tree, node)
   let name = Records.selected(&c, node)
-  let inp = c.inputs.get(sat(owner_id - 1)) else Checking.Input()
+  let inp = c.inputs.get(owner_id - 1) else Checking.Input()
   let mod_name = c.text(c.row(inp.type).is.name)
   let state_key = join_dot(&c, mod_name, "State")
   let what = c.meaning(c.name(state_key))

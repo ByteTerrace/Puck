@@ -232,7 +232,7 @@ export positional fn type(d: &Draft, types: [Interfaces.Type], type: u32) -> Par
   let way = stack(Lists.List(Step))
   if not Growable.push(to = &way, item = Step(type = type), from = &d.pen.from) { d.pen.short = true }
   while way.count != 0 bound greatest(u32) {
-    let step = &way.items[way.count - 1] else { break }
+    let step = &way.used()[way.count - 1] else { break }
     let of = types[step.type] else {
       d.wrong = true
       break

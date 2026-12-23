@@ -76,11 +76,11 @@ struct Block {
 // ---- Notes
 
 positional fn has(b: &Block, value: u32, place: Place) -> u32 {
-  return wrap((b.has.get(wrap(value * most_places + u8(place))) else 0) - 1)
+  return wrap((b.has.get(value * most_places + u8(place)) else 0) - 1)
 }
 
 positional fn note(c: &Edited.Code, b: &Block, value: u32, place: Place, is: u32) -> u32 {
-  let at = wrap(value * most_places + u8(place))
+  let at: u32 = wrap(value * most_places + u8(place))
   while b.has.count <= at and not c.room.full bound nowhere { c.room.push(&b.has, 0) }
   let _ = b.has.set(index = at, item = wrap(is + 1))
   c.room.push(&b.noted, at)
@@ -143,7 +143,7 @@ positional fn fork(c: &Edited.Code, b: &Block, condition: u32, row: Pir.Step) ->
   let at = c.append(row, [condition], c.no_values(), b.to)
   let region = c.region(at)
   let other = c.region(at)
-  if let made = &c.steps.items[at] {
+  if let made = &c.steps.used()[at] {
     made.op = .branch
     made.region = region
     made.other = other
@@ -753,14 +753,14 @@ positional fn both(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   b.deep += 1 else { return }
   if not is_gone(&c, &l, at, step.region) { walk(&c, &l, &b, step.region) }
   let middle = b.waiting.count
-  for k in start..middle { if let one = &b.waiting.items[k] { one.hidden = true } }
+  for k in start..middle { if let one = &b.waiting.used()[k] { one.hidden = true } }
   if step.other != 0 and not is_gone(&c, &l, at, step.other) { walk(&c, &l, &b, step.other) }
   b.deep = sat(b.deep - 1)
   let stores = stack(Lists.List(Waiting))
   for k in start..b.waiting.count {
     c.room.push(&stores, b.waiting.get(k) else Waiting(row = 0, value = 0, at = 0, hidden = false))
   }
-  b.waiting.count = min(b.waiting.count, start)
+  b.waiting.truncate(start)
   for one in stores.used() {
     // The first to a place does it for both sides.
     let first = place_of(stores.used(), one.row, true)
@@ -835,10 +835,10 @@ positional fn share(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
       c.room.push(&gives, lanes(&c, &l, &b, c.end_read(region, k), known_by(&b, c.type(c.give_at(at, k)))))
     }
     yields(&c, &b, gives.used())
-    l.facts.known.count = min(known, l.facts.known.count)
+    l.facts.known.truncate(known)
     b.since = since
-    b.loaded.count = min(loaded, b.loaded.count)
-    b.sure.count = min(sure, b.sure.count)
+    b.loaded.truncate(loaded)
+    b.sure.truncate(sure)
     forget(&b, noted)
   }
   if b.waiting.count != waits { b.unfit = true }
@@ -1161,7 +1161,7 @@ positional fn block(c: &Edited.Code, l: &Apart.Loop, b: &Block, index: u32) {
   }
   walk(&c, &l, &b, l.body)
   for k in 0..l.carries.count {
-    let carry = &l.carries.items[k] else { return }
+    let carry = &l.carries.used()[k] else { return }
     if carry.way != .gathers or b.unfit { continue }
     let next = c.end_read(l.body, k)
     let param = c.params(l.body)[k + indexed] else nowhere
@@ -1201,7 +1201,7 @@ positional fn all_apart(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32) -
 positional fn resume(c: &Edited.Code, b: &Block, at: u32, start: u32, given: [u32], most: i64, limit: i64) {
   let step = c.step(at)
   c.set_reads(at, given)
-  if let row = &c.steps.items[at] { row.number = most }
+  if let row = &c.steps.used()[at] { row.number = most }
   if step.traits & .indexed != .indexed { return }
   let last = c.ends(step.region).last
   let index = c.params(step.region)[0] else nowhere
@@ -1230,7 +1230,7 @@ positional fn resume(c: &Edited.Code, b: &Block, at: u32, start: u32, given: [u3
   c.room.push_all(&nexts, c.reads(last)[0..step.operands.count] else c.no_values())
   c.room.push(&nexts, goes.get(1) else nowhere)
   c.set_reads(last, nexts.used())
-  if let row = &c.steps.items[last] { row.traits = .optional }
+  if let row = &c.steps.used()[last] { row.traits = .optional }
   let starts = stack(Lists.List(u32))
   c.room.push(&starts, start)
   c.room.push_all(&starts, given)
@@ -1240,7 +1240,7 @@ positional fn resume(c: &Edited.Code, b: &Block, at: u32, start: u32, given: [u3
   c.room.push(&gives, c.fresh(c.type(index), nowhere, "^b", c.copies))
   c.room.push_all(&gives, c.gives(at))
   c.set_gives(at, gives.used())
-  if let row = &c.steps.items[at] { row.traits = .ends }
+  if let row = &c.steps.used()[at] { row.traits = .ends }
 }
 
 // Whether [at] is an innermost loop that may have enough turns, reads and writes numbers of one size, and leaves
@@ -1490,7 +1490,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     wrap(c.copies += 1)
     c.copy_step(at, front, "^b", c.copies)
     let ahead = c.ends(front).last
-    if let row = &c.steps.items[ahead] { row.number = b.from }
+    if let row = &c.steps.used()[ahead] { row.number = b.from }
     starts.count = 0
     c.room.push_all(&starts, c.gives(ahead))
     if b.from <= 2 { Loops.write_out(&c, ahead, u32(clamp(b.from, 0, 2))) }
@@ -1528,7 +1528,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
 
   // The blocks, and the turn behind them.
   for k in 0..l.carries.count {
-    let carry = &l.carries.items[k] else { return false }
+    let carry = &l.carries.used()[k] else { return false }
     if carry.way != .gathers { continue }
     carry.lanes = if carry.op == .add then number(&c, &b, Pir.vector(kind = .u64, lanes = 4), 0)
         else if carry.op == .bits_or then number(&c, &b, c.type(starts.get(k) else nowhere), 0)
@@ -1555,7 +1555,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     )
     let loop = c.append(row, reads.used(), c.no_values(), laned)
     let body = c.region(loop)
-    if let made = &c.steps.items[loop] { made.region = body }
+    if let made = &c.steps.used()[loop] { made.region = body }
     let params = stack(Lists.List(u32))
     let gives = stack(Lists.List(u32))
     for v in reads.used() {
@@ -1567,7 +1567,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     c.set_gives(loop, gives.used())
     var nth: u32 = 1
     for k in 0..l.carries.count {
-      let carry = &l.carries.items[k] else { return false }
+      let carry = &l.carries.used()[k] else { return false }
       if carry.way != .gathers { continue }
       carry.lanes = params.get(nth) else nowhere
       wrap(nth += 1)
@@ -1601,7 +1601,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     b.to = laned
     nth = 1
     for k in 0..l.carries.count {
-      let carry = &l.carries.items[k] else { return false }
+      let carry = &l.carries.used()[k] else { return false }
       if carry.way != .gathers { continue }
       carry.lanes = gives.get(nth) else nowhere
       wrap(nth += 1)
@@ -1638,7 +1638,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     join(&c, &b, tail, laned)
     var nth: u32 = 0
     for k in 0..l.carries.count {
-      let carry = &l.carries.items[k] else { return false }
+      let carry = &l.carries.used()[k] else { return false }
       if carry.way != .gathers { continue }
       carry.lanes = c.give_at(tail, nth)
       wrap(nth += 1)
@@ -1725,7 +1725,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       else max(width, enough)
   if step.mean != 0 {
     let rest = usual - fixed64(i64(floor(usual / width)) * width)
-    if let row = &c.steps.items[at] {
+    if let row = &c.steps.used()[at] {
       row.mean = 1
           + (if usual < enough then (if few_too then min(usual, 1) else usual)
               else if l.leaves then 1

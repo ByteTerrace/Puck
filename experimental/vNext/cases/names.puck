@@ -100,8 +100,7 @@ example {
   gone.key == "list"
 
   // Texts by themselves.
-  let words = stack(Lists.List([u8]))
-  words.items = stack([[u8]; 4])
+  let words = stack(Lists.List(memory = stack([[u8]; 4])))
   words.push("two")
   words.push("a")
   words.push("three")
@@ -118,8 +117,7 @@ example {
 // A list on the stack may show a buffer beside it: both end with the function.
 fn letters(a: u8, b: u8) -> u8 {
   let text = stack([a, b])
-  let list = stack(Lists.List(Part))
-  list.items = stack([Part; 2])
+  let list = stack(Lists.List(memory = stack([Part; 2])))
   if not list.push(Part(key = text[0..1])) or not list.push(Part(key = text[1..2])) { return 0 }
   let last = list.pop() else { return 0 }
   let key = last.key

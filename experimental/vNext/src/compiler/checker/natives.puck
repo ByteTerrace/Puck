@@ -140,7 +140,7 @@ export positional fn marked(c: &Checking.Checking, found: Checking.Found, is_cut
   if not is_cut or found.kind == .bool { return found }
   var own = found
   own.is_cut = true
-  if found.gives == .value { if let known = &c.draft.about.items[found.value] { known.is_cut = true } }
+  if found.gives == .value { if let known = &c.draft.about.used()[found.value] { known.is_cut = true } }
   return own
 }
 

@@ -127,8 +127,8 @@ export positional fn enter(c: &Checking.Checking, w: &Work, lent: [u8]) {
 
 // Has nothing lie in the module that is written now.
 positional fn again(c: &Checking.Checking) {
-  for k in 0..c.functions.count { if let one = &c.functions.items[k] { one.is_used = false } }
-  for k in 0..c.tables.count { if let one = &c.tables.items[k] { one.is_laid = false } }
+  for k in 0..c.functions.count { if let one = &c.functions.used()[k] { one.is_used = false } }
+  for k in 0..c.tables.count { if let one = &c.tables.used()[k] { one.is_laid = false } }
 }
 
 positional fn meet(c: &Checking.Checking, w: &Work, it: Next) {
@@ -140,7 +140,7 @@ positional fn meet(c: &Checking.Checking, w: &Work, it: Next) {
     return
   }
   met[it.at] = true else { return }
-  if not is_function { if let row = &c.constants.items[it.at] { row.circle = .waits } }
+  if not is_function { if let row = &c.constants.used()[it.at] { row.circle = .waits } }
   // What another module shows has no node.
   if node == 0 { return }
   let whole = c.tree.node(node)
@@ -152,13 +152,13 @@ positional fn meet(c: &Checking.Checking, w: &Work, it: Next) {
 /// What is to do next. What a function calls is written before it, but for those that call it in turn.
 export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
   while w.stands.count > 0 and c.goes_on() bound nowhere {
-    let own = &w.stands.items[w.stands.count - 1] else { break }
+    let own = &w.stands.used()[w.stands.count - 1] else { break }
     let token = own.token
     let it = own.next
     if token >= own.end {
       let _ = w.stands.pop()
       if it.task == .constant {
-        if let row = &c.constants.items[it.at] { if row.circle == .waits { row.circle = .none } }
+        if let row = &c.constants.used()[it.at] { if row.circle == .waits { row.circle = .none } }
       }
       return it
     }
@@ -174,7 +174,7 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
       // Which version it is depends on the types there, so all of them are met.
       let many = c.severals.get(what.at) else Checking.Several()
       for k in 0..many.versions.count {
-        let one = c.versions.get(wrap(many.versions.at + k)) else { break }
+        let one = c.versions.get(many.versions.at + k) else { break }
         if one.function != nowhere { meet(&c, &w, Next(task = .write, at = one.function)) }
       }
     }
@@ -299,7 +299,7 @@ positional fn ready(c: &Checking.Checking, to: &Job) {
   let all = Records.leaves(&c, to.type.type)
   to.can_run = true
   for nth in 0..all.count {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
+    let kind = (c.numbers.get(all.at + nth) else Checking.Said()).kind
     if not kind.is_integer() and not kind.is_fixed() and kind != .bool { to.can_run = false }
   }
   to.made = c.kept.zeros(u64(to.count) * to.lanes)
@@ -309,7 +309,7 @@ positional fn ready(c: &Checking.Checking, to: &Job) {
 positional fn width(c: &Checking.Checking, type: u32) -> u32 {
   let all = Records.leaves(&c, type)
   var count: u32 = 0
-  for nth in 0..all.count { count = sat(count + Records.width(c.numbers.get(wrap(all.at + nth)) else Checking.Said())) }
+  for nth in 0..all.count { count = sat(count + Records.width(c.numbers.get(all.at + nth) else Checking.Said())) }
   return count
 }
 
@@ -335,7 +335,7 @@ positional fn turns_of(job: &Job, turn: u32) -> u32 {
   var all: u32 = 1
   var at = turn
   while at != 0 bound nowhere {
-    let one = job.cells.turns.get(wrap(at - 1)) else { break }
+    let one = job.cells.turns.get(at - 1) else { break }
     all = sat(all * one.count)
     at = one.outer
   }
@@ -348,7 +348,7 @@ positional fn place(job: &Job, cell: Listings.Cell, nth: u32) -> u32 {
   var left = nth
   var at = cell.turn
   while at != 0 bound nowhere {
-    let one = job.cells.turns.get(wrap(at - 1)) else { break }
+    let one = job.cells.turns.get(at - 1) else { break }
     let count = max(one.count, 1)
     to = sat(to + sat(left % count * one.stride))
     left /= count
@@ -446,7 +446,7 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
   var left = job.turn
   var turn = cell.turn
   while turn != 0 bound nowhere {
-    let one = job.cells.turns.get(wrap(turn - 1)) else { break }
+    let one = job.cells.turns.get(turn - 1) else { break }
     let count = max(one.count, 1)
     let nth = i256(one.first) + left % count
     left /= count
@@ -548,14 +548,14 @@ positional fn hand(job: &Job, cell: Listings.Cell, nth: u32, r: &Interpreter.Run
   var at = cell.turn
   while at != 0 bound nowhere {
     wrap(count += 1)
-    let one = job.cells.turns.get(wrap(at - 1)) else { break }
+    let one = job.cells.turns.get(at - 1) else { break }
     at = one.outer
   }
   let to = r.arguments(count, &from) else { return false }
   var left = nth
   at = cell.turn
   for k in 0..length(to) {
-    let one = job.cells.turns.get(wrap(at - 1)) else { break }
+    let one = job.cells.turns.get(at - 1) else { break }
     to[k] = u128(one.first) + left % max(one.count, 1)
     left /= max(one.count, 1)
     at = one.outer
@@ -567,7 +567,7 @@ positional fn hand(job: &Job, cell: Listings.Cell, nth: u32, r: &Interpreter.Run
 // text to those that it calls, or a part of one, and they may have buffers of their own.
 positional fn reaches_memory(c: &Checking.Checking, entry: u32) -> bool {
   let last = c.module.functions.get(entry) else { return false }
-  let steps = Pir.rows(of = c.module.steps.items, span = last.steps) else { return false }
+  let steps = Pir.rows(of = c.module.steps.used(), span = last.steps) else { return false }
   return any(for step in steps {
     step.op.within(.load, .index) and step.op != .lookup and step.op != .address and step.op != .index
   })
@@ -582,7 +582,7 @@ positional fn told(stop: Interpreter.Stop, why: Reasons.Reason) -> Reasons.Reaso
 
 /// Has the constant [at] be what was worked out for [job].
 export positional fn close(c: &Checking.Checking, job: &Job, at: u32) {
-  let row = &c.constants.items[at] else { return }
+  let row = &c.constants.used()[at] else { return }
   if job.is_no_list {
     c.why = .fault
     c.where = job.value
@@ -614,11 +614,11 @@ export positional fn finish(c: &Checking.Checking, w: &Work) {
   // What functions handed over went with the module that was thrown away.
   c.done_fillers = c.module.fillers.count
   c.done_distances = c.module.distances.count
-  c.flows.count = w.flows
-  c.origins.count = w.seen
-  c.loose.count = w.loose
-  c.calls.count = w.calls
-  c.closes.count = w.closes
+  c.flows.truncate(w.flows)
+  c.origins.truncate(w.seen)
+  c.loose.truncate(w.loose)
+  c.calls.truncate(w.calls)
+  c.closes.truncate(w.closes)
   again(&c)
   for one in c.constants.used() { if one.node != 0 and one.table != 0 { Tables.lay(&c, wrap(one.table - 1)) } }
 }

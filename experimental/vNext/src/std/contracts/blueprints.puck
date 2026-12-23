@@ -296,7 +296,7 @@ fn part(p: &Pens.Pen, size_at: u64, said: u32, each: fn()) -> bool {
   each()
   if not p.writes { return not p.short and not p.bytes.cut and left - length(p.bytes.rest) == said }
   if p.short { return false }
-  let size = &p.text.items[size_at..size_at + size(u32)] else { return false }
+  let size = &p.text.used()[size_at..size_at + size(u32)] else { return false }
   store(u32, size, wrap(p.text.count - from))
   return true
 }

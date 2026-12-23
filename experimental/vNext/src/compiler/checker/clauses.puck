@@ -200,7 +200,7 @@ export positional fn ended(c: &Checking.Checking, own: &Checking.Function, writt
   gather_in(&c, own, &sum, last, -1, true)
   if not c.goes_on() { return true }
   let high = sum.names[0]
-  let param = c.params.get(wrap(own.params.at + high.of)) else Checking.Param()
+  let param = c.params.get(own.params.at + high.of) else Checking.Param()
   if (is_length and own.gives.kind != .u64) or (not is_length and param.type.kind != own.gives.kind) {
     TellTypes.return_bound(&c, node, last, own.gives.kind)
   }

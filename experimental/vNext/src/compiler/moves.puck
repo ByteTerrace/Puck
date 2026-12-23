@@ -213,7 +213,7 @@ positional fn arrives(drawn: u32, free: u32) -> bool {
   // What each register and each slot holds, told by the number of the one that had it first.
   let holds = stack([u32; 48])
   for i: u32 in 0..48 { holds[i] = i }
-  let made = n.body.items[0..n.body.count] else { return false }
+  let made = n.body.used()
   for one in made {
     let to = (if one.a == Assembler.memory then word_at(one.disp) else word(one.a)) % 48
     let from = (if one.b == Assembler.memory then word_at(one.disp) else word(one.b)) % 48

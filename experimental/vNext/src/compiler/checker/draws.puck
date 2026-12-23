@@ -100,7 +100,7 @@ export positional fn begin(c: &Checking.Checking, node: u32, world: u32, number:
   )
   c.counts.at = c.locals.count
   for at in node..end {
-    let own = &c.sources.items[Counts.counted(&c, at)] else { continue }
+    let own = &c.sources.used()[Counts.counted(&c, at)] else { continue }
     if own.count >= c.counts.at and own.count < c.locals.count { continue }
     let line = stack(Texts.Writer)
     line.to = c.kept.zeros(sat(length(c.names.text(own.name)) + 6))
@@ -139,7 +139,7 @@ export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Fo
   if c.migrates { let _ = TellNames.source(&c, first) }
   if not c.plays or c.in_constant() { TellEffects.draw(&c, node) }
   let nth = Counts.source_of(&c, first)
-  let own = &c.sources.items[nth] else {
+  let own = &c.sources.used()[nth] else {
     c.stop(.source_of_the_module, first)
     return Checking.Found()
   }
@@ -162,7 +162,7 @@ export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Fo
     c.kept.push(&c.indices, Checking.Drew(mark = c.draft.here(), node = node, source = nth, index = at))
   }
   // A place of another type takes the whole word, though its last steps lost bits.
-  if let known = &c.draft.about.items[word] { known.placed = true }
+  if let known = &c.draft.about.used()[word] { known.placed = true }
   var found = c.value(word, c.plain(.u32), c.draft.code.maker(word))
   found.fresh = true
   found.ease = .asked

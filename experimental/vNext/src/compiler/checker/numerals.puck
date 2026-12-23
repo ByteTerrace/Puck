@@ -26,7 +26,7 @@ export positional fn of(c: &Checking.Checking, all: [u32]) -> Draft.Number {
 }
 
 export positional fn word(c: &Checking.Checking, number: Draft.Number, nth: u32) -> u32 {
-  return c.draft.words.get(wrap(number.at + nth)) else nowhere
+  return c.draft.words.get(number.at + nth) else nowhere
 }
 
 export positional fn top(c: &Checking.Checking, number: Draft.Number) -> u32 {
@@ -657,6 +657,6 @@ positional fn by_bits(c: &Checking.Checking, n: Draft.Number, d: Draft.Number) -
   for k in 0..2 * count { gives[k] = made(&c, .u64, "division") }
   let row = Pir.Step(op = .loop, traits = .indexed, region = body, number = 64 * i64(count))
   put(&c, row, starts[0..2 * count], gives[0..2 * count])
-  if let own = &code.regions.items[body] { own.owner = code.maker(gives[0]) }
+  if let own = &code.regions.used()[body] { own.owner = code.maker(gives[0]) }
   return (of(&c, gives[0..count]), of(&c, gives[count..2 * count]))
 }

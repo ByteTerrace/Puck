@@ -163,7 +163,7 @@ positional fn exact(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Ki
   own.said = if kind == found.kind then .none else kind
   if not is_cut { return own }
   own.is_cut = true
-  if own.gives == .value { if let known = &c.draft.about.items[own.value] { known.is_cut = true } }
+  if own.gives == .value { if let known = &c.draft.about.used()[own.value] { known.is_cut = true } }
   return own
 }
 
@@ -426,7 +426,7 @@ positional fn worked(
   if not own.divides and not own.shifts and mode != .saturate {
     let sum = Operators.work(&c, what, a, b)
     if own.checks and want.mode == .wrap {
-      if let known = &c.draft.about.items[sum.value] { known.is_free = true }
+      if let known = &c.draft.about.used()[sum.value] { known.is_free = true }
     }
     return sum
   }
@@ -577,7 +577,7 @@ export positional fn chosen(
   type: u32,
   at: u32,
 ) -> Checking.Found {
-  if let known = &c.draft.about.items[made] { known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0) }
+  if let known = &c.draft.about.used()[made] { known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0) }
   var found = c.value(made, type, at)
   found.fresh = true
   found.ease = .asked
@@ -943,7 +943,7 @@ export positional fn as_made(
   a: Checking.Found,
   range: Bounds.Range,
 ) -> Checking.Found {
-  if let known = &c.draft.about.items[value] { known.range = range }
+  if let known = &c.draft.about.used()[value] { known.range = range }
   var found = c.value(value, c.plain(a.kind), c.draft.here())
   found.fresh = true
   found.ease = a.ease

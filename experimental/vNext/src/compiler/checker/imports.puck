@@ -117,7 +117,7 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
     let first = c.meaning(under(&c, one.module, it.name[0..length]))
     let second = c.meaning(under(&c, one.module, it.name))
     if first.means != .function or second.means != .function { continue }
-    if let own = &c.functions.items[first.at] { own.twin = second.at }
+    if let own = &c.functions.used()[first.at] { own.twin = second.at }
   }
   for it in face.scripts { script(&c, under(&c, one.module, it.name), it, types) }
   for it in face.generics {
@@ -503,7 +503,7 @@ positional fn number_of(text: [u8]) -> i256 {
 
 /// Puts the function [at], which another module shows, among those of others that the code of this one calls.
 export positional fn use(c: &Checking.Checking, at: u32) {
-  let own = &c.functions.items[at] else { return }
+  let own = &c.functions.used()[at] else { return }
   if own.is_used or own.node != 0 { return }
   own.is_used = true
   let m = &c.module
@@ -529,7 +529,7 @@ export positional fn use(c: &Checking.Checking, at: u32) {
 export positional fn types(c: &Checking.Checking, type: u32) {
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
-    let one = c.numbers.get(wrap(all.at + nth)) else { break }
+    let one = c.numbers.get(all.at + nth) else { break }
     var own = c.held_as(one.kind, one.type)
     own.kind = Limbs.part(one.kind)
     for _ in 0..Limbs.count(one.kind) { c.kept.push(&c.module.types, own) }

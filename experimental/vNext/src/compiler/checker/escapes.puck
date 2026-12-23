@@ -213,7 +213,7 @@ positional fn fit(c: &Checking.Checking, from: u32, to: u32, is_given: bool) -> 
     if made.behind & own == 0 and goes_behind(&c, one.view, to, is_given) { made.behind = made.behind | own }
     for at in here.used() {
       if not at.view.writes or at.view.open or not Loans.views(&c, at.view.of) { continue }
-      let row = wrap(made.at + at.deep)
+      let row: u32 = wrap(made.at + at.deep)
       let known = c.masks.get(row) else 0
       if known & own == 0 and goes(&c, one.view, at.view.of, is_given) {
         let _ = c.masks.set(index = row, item = known | own)
@@ -258,7 +258,7 @@ export positional fn note(c: &Checking.Checking) {
   put(&c, .out, n.elsewhere, 0)
   var nth: u32 = 0
   for k in 0..own.params.count {
-    let param = c.params.get(wrap(own.params.at + k)) else { break }
+    let param = c.params.get(own.params.at + k) else { break }
     let count = if Handed.is_one(&c, param.type.type) then 0 else Records.leaves(&c, param.type.type).count
     if param.levels > 0 {
       if count == 0 { put(&c, .lent, sat(n.params + k), param.lent) }
@@ -287,7 +287,7 @@ export positional fn note(c: &Checking.Checking) {
   if (lends > Loans.most_apart or n.stacks > Loans.most_apart) and c.goes_on() {
     c.stop(.more_than_64_buffers_in_one_function, own.node)
   }
-  let row = &c.functions.items[c.function] else { return }
+  let row = &c.functions.used()[c.function] else { return }
   row.flows = Pir.Span(at = from, count = sat(c.flows.count - from))
   Loans.open(&c, &row, lends, n.stacks, n.next)
 }
@@ -383,7 +383,7 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
 
 // Notes that the block with the number [at] makes the buffer [nth].
 positional fn hold(c: &Checking.Checking, n: &Notes, at: u32, nth: u32) {
-  let own = wrap(n.insides + at)
+  let own: u32 = wrap(n.insides + at)
   let _ = c.insides.set(index = own, item = (c.insides.get(own) else 0) | Loans.bit(nth))
 }
 
@@ -412,7 +412,7 @@ positional fn call(c: &Checking.Checking, n: &Notes, at: u32) {
   // It calls what this function was given for a parameter, of which nothing is known here.
   let own = c.functions.get(c.function) else { return }
   for k in 0..own.params.count {
-    let param = c.params.get(wrap(own.params.at + k)) else { break }
+    let param = c.params.get(own.params.at + k) else { break }
     if not Handed.is_one(&c, param.type.type) { continue }
     if Handed.opening(&c, own.name, param.name) != code.step(at).symbol { continue }
     let types = stack(Lists.List(u32))
@@ -461,7 +461,7 @@ positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], giv
       for at in 0..into {
         for deep in 0..count {
           // What it shows already lies there.
-          if (k == m and deep == at + 1) or (c.masks.get(sat(has.at + at)) else 0) & Loans.bit(deep) == 0 { continue }
+          if (k == m and deep == at + 1) or (c.masks.get(has.at + at) else 0) & Loans.bit(deep) == 0 { continue }
           let is_known = at < there.levels
           let bits = if is_known then bits_of(param, deep) else 0
           tie(&c, .stored, sat(from + deep), sat(to + at), sat(there.lent + at), bits)
@@ -498,7 +498,7 @@ positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], giv
 
 positional fn param_of(c: &Checking.Checking, params: Pir.Span, nth: u64) -> Checking.Param {
   if nth >= params.count { return Checking.Param() }
-  return c.params.get(wrap(params.at + nth)) else Checking.Param()
+  return c.params.get(params.at + nth) else Checking.Param()
 }
 
 // The bit of the buffer that the parameter [param] shows at [deep], or none if only the types of a call have views there.
@@ -639,11 +639,11 @@ positional fn close(c: &Checking.Checking, n: &Notes, at: u32) {
   // The blocks in it stand behind it.
   for k in wrap(at + 1)..max(wrap(at + 1), c.blocks.count) {
     let other = c.blocks.get(k) else { break }
-    let held = c.insides.get(wrap(n.insides + k)) else 0
+    let held = c.insides.get(n.insides + k) else 0
     if held == 0 or not is_within(&c, other, at) { continue }
-    let _ = c.insides.set(index = wrap(n.insides + at), item = (c.insides.get(wrap(n.insides + at)) else 0) | held)
+    let _ = c.insides.set(index = wrap(n.insides + at), item = (c.insides.get(n.insides + at) else 0) | held)
   }
-  let own = wrap(n.insides + at)
+  let own: u32 = wrap(n.insides + at)
   let is_empty = (c.insides.get(own) else 0) == 0
   let code = &c.draft.code
   let last = code.reads(code.ends(one.region).last)
@@ -705,11 +705,11 @@ export positional fn again(c: &Checking.Checking, at: u32) {
 
 // Whether a function that the function [at] calls was found to keep more in the turn [since] or later.
 positional fn calls_moved(c: &Checking.Checking, at: u32, since: u32) -> bool {
-  let own = &c.functions.items[at] else { return false }
-  let rows = Pir.rows(of = c.flows.items, span = own.flows) else []
+  let own = &c.functions.used()[at] else { return false }
+  let rows = Pir.rows(of = c.flows.used(), span = own.flows) else []
   for one in rows {
     if one.goes != .called { continue }
-    let to = &c.functions.items[one.by] else { continue }
+    let to = &c.functions.used()[one.by] else { continue }
     if to.moved >= since { return true }
   }
   return false
@@ -728,15 +728,15 @@ struct Lead {
 // Goes along the flows of the function [at] until it finds nothing new. Returns whether it keeps more than was known. The
 // [last] time it only looks for what is left behind.
 positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> bool {
-  let own = &c.functions.items[at] else { return false }
-  let rows = Pir.rows(of = c.flows.items, span = own.flows) else []
+  let own = &c.functions.used()[at] else { return false }
+  let rows = Pir.rows(of = c.flows.used(), span = own.flows) else []
   if length(rows) == 0 { return false }
   let l = stack(Lead)
   l.lends = own.lends
   l.buffers = own.buffers
   l.own = l.lends + 2
   l.first = l.own + l.buffers
-  l.all = c.origins.items[own.leads_to.at..sat(own.leads_to.at + own.leads_to.count)] else { return false }
+  l.all = c.origins.used()[own.leads_to.at..sat(own.leads_to.at + own.leads_to.count)] else { return false }
   var grows = true
   var leaks = false
   while grows bound nowhere {
@@ -813,7 +813,7 @@ positional fn called(c: &Checking.Checking, l: &Lead, one: Checking.Flow, tell: 
   let ties = c.calls_to.get(one.to) else { return Found() }
   var is_bare = true
   var held: u32 = 0
-  if let to = &c.functions.items[one.by] {
+  if let to = &c.functions.used()[one.by] {
     // A failed body has no flows. Do not mistake it for foreign code that can keep every argument.
     if to.leads_to.count == 0 and c.stops.count != 0 and c.kind(to.node) == .Function { return Found() }
     is_bare = Loans.is_bare(&to)
@@ -821,14 +821,14 @@ positional fn called(c: &Checking.Checking, l: &Lead, one: Checking.Flow, tell: 
   }
   var found = Found()
   for k in 0..ties.count {
-    let tie = c.ties.get(sat(ties.at + k)) else { break }
+    let tie = c.ties.get(ties.at + k) else { break }
     let place = sat(one.from + tie.to)
     if tie.ends == .taken {
       let at = l.all[value(&l, place)] else { continue }
       if store_in(&l, Checking.Origin(out = true), at) { found.grows = true }
       continue
     }
-    if not is_bare and (c.origins.get(sat(held + tie.row)) else Checking.Origin()).lent & tie.bit == 0 { continue }
+    if not is_bare and (c.origins.get(held + tie.row) else Checking.Origin()).lent & tie.bit == 0 { continue }
     if is_bare and tie.ends == .found { continue }
     let from = l.all[value(&l, sat(one.from + tie.from))] else { continue }
     if tie.ends == .given {

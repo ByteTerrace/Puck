@@ -112,7 +112,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
     q.counter = c.draft.value(Pir.single(kind = kind), q.range, q.name)
     counter = q.counter
   }
-  if let known = &c.draft.about.items[counter] { known.counts = true }
+  if let known = &c.draft.about.used()[counter] { known.counts = true }
   Repeats.enter(&c, q.counter, 0)
   if q.end.gives == .value {
     c.learned.learn(&c.draft, counter, 1 - q.extra, q.end.value)
@@ -187,7 +187,7 @@ positional fn fresh(c: &Checking.Checking, at: u32) -> u32 {
 }
 
 positional fn set(c: &Checking.Checking, local: u32, value: u32) {
-  if let own = &c.locals.items[local] { own.value = value }
+  if let own = &c.locals.used()[local] { own.value = value }
 }
 
 /// Goes on where the turn has a member, whose names stand for it.
@@ -413,11 +413,11 @@ export positional fn close(
   if last != nowhere { c.kept.push(&c.args, last) }
   let row = Pir.Step(op = .next, traits = if last == nowhere then .none else .optional)
   c.draft.end(c.draft.region, row, Checking.args_of(&c, from, c.args.count))
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   let turn = Counts.shut(&c, q.middle)
   let _ = c.learned.leave(&c.draft, q.mark)
   c.forget(q.meanings)
-  c.locals.count = min(c.locals.count, q.locals)
+  c.locals.truncate(q.locals)
   // What the first turn begins with is there before the ends of the loop are worked out.
   let is_seen = if is_two then start(&c, &q, .bool, 0) else nowhere
   let begins = start(&c, &q, kind, if q.way == .all then 1 else 0)
@@ -463,7 +463,7 @@ export positional fn close(
     Checking.args_of(&c, params, gives),
     Checking.args_of(&c, gives, c.args.count),
   )
-  c.args.count = min(c.args.count, firsts)
+  c.args.truncate(firsts)
   if not q.is_indexed {
     let yes = Counts.shut(&c, q.outer)
     let _ = c.draft.open()
@@ -483,7 +483,7 @@ positional fn rows(c: &Checking.Checking, all: [u32]) -> [u32] {
   let from = c.args.count
   for one in all { push(&c, one) }
   let made = Checking.args_of(&c, from, c.args.count)
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   return made
 }
 

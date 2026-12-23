@@ -51,19 +51,19 @@ const first_slots: u64 = 16
 /// Gives [of] capacity for at least [least] elements. Returns `false`, and changes nothing, if [from] cannot supply the
 /// memory.
 export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
-  let have = length(of.items)
+  let own = of
+  let have = length(own.memory)
   if least <= have { return true }
-  // Twice the capacity, so that pushes copy in all no more than twice what they bring. Where that is refused, as near
-  // the end of an arena, what is needed may still fit.
+  // Twice the capacity, so that pushes copy in all no more than twice what they bring.
   let wanted = max(least, have * 2, first_capacity)
-  return moved(of = &of, count = wanted, from = &from)
-      or (least < wanted and moved(of = &of, count = least, from = &from))
-}
-
-// Moves the elements of [of] into memory for [count] of them, or lets that memory grow in place.
-fn moved(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
-  let more = room([T; count], &from, of.items) else { return false }
-  of.items = more
+  let more = room([T; wanted], &from, own.memory) else {
+    // Near the end of an arena, what is needed may still fit.
+    if least == wanted { return false }
+    let enough = room([T; least], &from, own.memory) else { return false }
+    of = Lists.List(memory = enough, count = own.count)
+    return true
+  }
+  of = Lists.List(memory = more, count = own.count)
   return true
 }
 
@@ -77,9 +77,8 @@ export fn free_room(block: &[T], from: &Memory.Source) where T in zeroed {
 /// Gives the memory of [of] back to [from], the source that it came from, and leaves the list empty, without capacity.
 /// An arena takes back only what lies at its end, so of several lists free the one that grew last first.
 export fn free(of: &Lists.List(T), from: &Memory.Source) where T in zeroed {
-  free_room(block = of.items, from = &from)
-  of.items = []
-  of.count = 0
+  free_room(block = of.memory, from = &from)
+  of = Lists.List(memory = [])
 }
 
 /// Puts [item] at the end of [to], which takes more memory from [from] if it is full. Returns `false`, and changes
@@ -114,8 +113,7 @@ export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool
 }
 
 example {
-  let text = stack(Lists.List(u8))
-  text.items = stack([u8; 64])
+  let text = stack(Lists.List(memory = stack([u8; 64])))
   // A list that has the capacity already never asks its source, so one without functions serves.
   let from = stack(Memory.Source)
   push_all(to = &text, items = "a text of more than one vector of 32 bytes, ", from = &from)
@@ -125,8 +123,8 @@ example {
 
 /// Puts [item] at [index] of [to], and those from there on one place back. The list takes more memory from [from] if it
 /// is full. Returns `false`, and changes nothing, if [index] lies past the end or there is no memory.
-export fn insert(to: &Lists.List(T), index: u32, item: T, from: &Memory.Source) -> bool where T in zeroed {
-  if index > to.count or not reserve(of = &to, least = to.count + 1, from = &from) { return false }
+export fn insert(to: &Lists.List(T), index: i64, item: T, from: &Memory.Source) -> bool where T in zeroed {
+  if index < 0 or index > to.count or not reserve(of = &to, least = to.count + 1, from = &from) { return false }
   return to.insert(index = index, item = item)
 }
 
@@ -136,11 +134,9 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65552])[0..bytes + 16])
   let grown = stack(Lists.List(Pair))
-  let whole = stack(Lists.List(Pair))
-  whole.items = stack([Pair; 600])
+  let whole = stack(Lists.List(memory = stack([Pair; 600])))
   let text = stack(Lists.List(u8))
-  let plain = stack(Lists.List(u8))
-  plain.items = stack([u8; 1800])
+  let plain = stack(Lists.List(memory = stack([u8; 1800])))
   for i in 0..steps {
     let draw = hash(wrap(seed + i))
     let kind = draw % 16
@@ -160,7 +156,7 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
     } else if kind == 11 {
       let least = (draw >> 32) % 700
       fits = reserve(of = &grown, least = least, from = &arena.source)
-      fits == (length(grown.items) >= least)
+      fits == (length(grown.memory) >= least)
     } else {
       fits = push_all(to = &text, items = part, from = &arena.source)
       if fits { plain.push_all(part) }
@@ -340,7 +336,7 @@ export fn update(
   from: &Memory.Source,
 ) -> bool where K in zeroed, V in zeroed {
   let at = find_or_put(into = &into, key = key, first = first, from = &from) else { return false }
-  let entries = into.entries.items
+  let entries = into.entries.used()
   entries[at].value = next(was = entries[at].value) else { return false }
   return true
 }
@@ -452,7 +448,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   arena.over(stack([u8; 131088])[0..bytes + 16])
   let grown = stack(Maps.Map(u32, u32))
   let whole = stack(Maps.Map(u32, u32))
-  whole.entries.items = stack([Maps.Entry(u32, u32); 1024])
+  whole.entries = Lists.List(memory = stack([Maps.Entry(u32, u32); 1024]))
   whole.index.slots = stack([u64; 1024])
   let index = stack(Indexes.Index)
   arena.source.secret = seed

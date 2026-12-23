@@ -96,14 +96,14 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   if takes_work {
     all.ease = .asked
     // What is worked out ahead of the comparison makes it one that hangs on what a program works with.
-    if let known = &c.draft.about.items[all.value] { known.fresh = 0 }
+    if let known = &c.draft.about.used()[all.value] { known.fresh = 0 }
   }
   return all
 }
 
 // [found] as a condition that no processor learns to guess.
 positional fn unguessed(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
-  if found.gives == .value { if let known = &c.draft.about.items[found.value] { known.ask = 0 } }
+  if found.gives == .value { if let known = &c.draft.about.used()[found.value] { known.ask = 0 } }
   return found
 }
 

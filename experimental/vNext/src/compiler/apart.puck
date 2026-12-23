@@ -145,12 +145,12 @@ positional fn start(l: &Loop) -> Line { return Line(terms = Pir.Span(at = l.term
 
 /// The term [nth] of [line].
 export positional fn term_at(l: &Loop, line: Line, nth: u32) -> Term {
-  return l.terms.get(wrap(line.terms.at + nth)) else Term()
+  return l.terms.get(line.terms.at + nth) else Term()
 }
 
 positional fn put_term(c: &Edited.Code, l: &Loop, line: &Line, term: Term) {
   for k in 0..line.terms.count {
-    let one = &l.terms.items[u64(line.terms.at) + k] else { return }
+    let one = &l.terms.used()[u64(line.terms.at) + k] else { return }
     if one.of == term.of and one.turns == term.turns {
       one.by = sat(one.by + term.by)
       one.claim = one.claim.meet(term.claim)
@@ -593,7 +593,7 @@ positional fn meeting(c: &Edited.Code, l: &Loop, x: Span, y: Span) {
   let a = if x.base <= y.base then x else y
   let b = if x.base <= y.base then y else x
   for k in 0..l.meetings.count {
-    let one = &l.meetings.items[k] else { return }
+    let one = &l.meetings.used()[k] else { return }
     if one.a.base == a.base and one.b.base == b.base {
       one.a.from = min(one.a.from, a.from)
       one.a.past = max(one.a.past, a.past)

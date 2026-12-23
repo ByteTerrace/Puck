@@ -9,6 +9,7 @@ module Tied
 import Checking
 import Claims
 import Lanes
+import Lists
 import Opens
 import Pir
 import Places
@@ -168,7 +169,7 @@ export positional fn prove_given(c: &Checking.Checking, type: u32, given: [Check
       let part = given[name.of] else Checking.Found()
       let of = (c.members(type)[name.of] else Types.Part()).type
       if c.row(of).traits & .in_place != .none { c.stop(.values_in_memory, node) return }
-      let own = c.numbers.get(wrap(Records.leaves(&c, of).at + name.leaf)) else Checking.Said()
+      let own = c.numbers.get(Records.leaves(&c, of).at + name.leaf) else Checking.Said()
       values[k] = if part.gives == .nothing then c.number(own.kind, first(&c, c.members(type), name), c.draft.here())
           else if name.lane == 0 then Records.leaf(&c, part, name.leaf)
           else Lanes.told(&c, Records.leaf(&c, part, name.leaf), name.lane - 1)
@@ -183,7 +184,7 @@ export positional fn prove_given(c: &Checking.Checking, type: u32, given: [Check
 /// Has it known what a struct says of its member that lies at [place] beside the others. Nothing is read for that: what
 /// the others hold is a number that whoever reads them later finds again.
 export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
-  let own = c.besides.get(sat(place.beside - 1)) else { return }
+  let own = c.besides.get(place.beside - 1) else { return }
   if Opens.is_open(&c, own.whole.type) or not c.goes_on() { return }
   Places.offsets(&c, own.whole)
   for nth in 0..count(&c, own.whole.type) {
@@ -196,7 +197,7 @@ export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
 
 /// Proves that what a struct says holds after [found] is written to its member that lies at [place], as it does before.
 export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u32, found: Checking.Found, node: u32) {
-  let own = c.besides.get(sat(place.beside - 1)) else { return }
+  let own = c.besides.get(place.beside - 1) else { return }
   let type = own.whole.type
   if Opens.is_open(&c, type) { c.stop(.where_clauses, node) }
   if not c.goes_on() { return }
@@ -249,7 +250,7 @@ export positional fn hold(
 positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed) -> Checking.Found {
   let nth = leaf_of(&c, whole.type, name)
   let of = (c.members(whole.type)[name.of] else Types.Part()).type
-  let own = c.numbers.get(wrap(Records.leaves(&c, of).at + name.leaf)) else Checking.Said()
+  let own = c.numbers.get(Records.leaves(&c, of).at + name.leaf) else Checking.Said()
   var place = whole
   place.type = own.type
   place.offset = (c.ways.get(nth) else Checking.Way()).offset
@@ -304,8 +305,7 @@ example {
   c.types = tables
   let t = &tables[0]
   t.arena.over(stack([u8; 4096]))
-  t.runs.items = stack([[u8]; 8])
-  t.runs.count = 1
+  t.runs = Lists.List(memory = stack([[u8]; 8]), count = 1)
   let fields = t.enter_parts([Types.Part(type = 1), Types.Part(type = 1)])
   let fact = stack([u8; size])
   store(i128, fact, 1)
@@ -319,12 +319,12 @@ example {
     store(u32, name[16..], 1)
   }
   let pair = Types.Type(form = .record, name = t.enter_run("Pair"), parts = fields, facts = t.enter_run(fact))
-  t.rows.items = stack([
-    Types.Row(is = Types.Type()),
-    Types.Row(is = Types.Type(form = .plain, kind = .u32, lanes = 2), traits = .can_start),
-    Types.Row(is = pair),
-    Types.Row(is = Types.Type(form = .array, of = 2, count = 3))
-  ])
+  t.rows = Lists.List(memory = stack([
+      Types.Row(is = Types.Type()),
+      Types.Row(is = Types.Type(form = .plain, kind = .u32, lanes = 2), traits = .can_start),
+      Types.Row(is = pair),
+      Types.Row(is = Types.Type(form = .array, of = 2, count = 3))
+    ]), count = 4)
   c.kept.arena.over(stack([u8; 4096]))
   var explained = false
   let fits = c.told.book.supply.run(from = &c.kept.arena.source, work = () {
