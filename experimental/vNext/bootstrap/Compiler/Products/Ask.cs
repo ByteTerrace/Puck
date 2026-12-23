@@ -95,12 +95,12 @@ public sealed partial class ReferencePages {
             var image = page.Machine ??= Uncoded ? Builder.Image(page.Placed!, Beside(page)) : null;
             if (image is null || !image.Functions.Any(f => f.Name == function)) {
                 if (!separate.TryGetValue((page, function), out image)) {
-                    image = X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false);
+                    image = X64.Linker.Compile(Inliner.Run(page.Product!.Inside.Pir(), [function]), [function], false);
                     separate.Add((page, function), image);
                 }
             }
             Cost? Slowest(Pir.External e) {
-                var made = page.Imports.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, longest, elements, turns)).ToList();
+                var made = page.Imports.Where(p => p.Product is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, longest, elements, turns)).ToList();
                 return made.Count > 1 ? made.MaxBy(c => Time(c, e.Symbol, false)) : made.FirstOrDefault();
             }
             priced.Add((page, function, longest, elements, turns), cost = new(image, X64.Zen2.Core) { Elements = elements, Turns = turns, Others = Slowest });
@@ -120,10 +120,10 @@ public sealed partial class ReferencePages {
     /// <summary>The modules of the program that <paramref name="page"/> was checked in.</summary>
     IReadOnlyDictionary<string, ModuleProduct> Beside(Page page) => compiled.First(c => ReferenceEquals(c.Modules.GetValueOrDefault(page.Name), page.Product)).Modules;
 
-    IEnumerable<(FunctionSymbol Function, bool Called)> Versions(string name, ModuleSymbol several) {
-        var called = several.Functions.Append(several.Tick).Append(several.Begin).OfType<FunctionSymbol>().SelectMany(f => f.Calls).Select(c => c.Callee.Name)
+    IEnumerable<(Inside.One Function, bool Called)> Versions(string name, ModuleProduct several) {
+        var called = several.Inside.Called
             .Concat(pages.Values.Where(p => p.Product?.Imports.Contains(several.Name) == true).SelectMany(p => p.Product!.Pir!.Externals).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
-        return several.Functions.Where(f => f.Of?.Name == name).Select(f => (f, called.Contains(f.Name)));
+        return several.Inside.Functions.Where(f => f.Of == name).Select(f => (f, called.Contains(f.Name)));
     }
 
     string Version(Page page, bool named, Choice choice, string name, Pir.Effect effect) {
@@ -331,12 +331,12 @@ public sealed partial class ReferencePages {
 
     /// <summary>Says of a declaration what only a check knows, from what <see cref="Load(IReadOnlyList{List{Source}}, HashSet{string})"/> found of it and of the <paramref name="constants"/> that may be made of it.</summary>
     void Tell(Named n, IReadOnlyList<Named> constants, Func<Page, int, string> where, Action<string> say) {
-        var (name, symbol, item) = (n.Path[1], n.Page.Symbol, n.Path.Length == 2);
+        var (name, inside, item) = (n.Path[1], n.Page.Product?.Inside, n.Path.Length == 2);
         // A constant that is a formula says what the formula gives.
-        if (item && n.Item.Kind == SyntaxKind.Constant && symbol?.Worth.GetValueOrDefault(name) is { } worth && n.Item.Nodes is [.., var formula] && formula.Text.Trim() != worth) {
+        if (item && n.Item.Kind == SyntaxKind.Constant && inside?.Worth(name) is { } worth && n.Item.Nodes is [.., var formula] && formula.Text.Trim() != worth) {
             say($"  It is worth `{worth}`.");
         }
-        var function = item ? symbol?.Functions.Append(symbol.Tick).Append(symbol.Begin).FirstOrDefault(f => f?.Name == name) : null;
+        var function = item ? inside?.Functions.FirstOrDefault(f => f.Name == name) : null;
         if (function is not null) {
             say($"  This function {Does(function.Effect)}.");
             var calls = n.Page.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => o.To == n.Page ? o.Name.Name : $"{o.To.Name}.{o.Name.Name}").Distinct().ToList();
@@ -360,18 +360,18 @@ public sealed partial class ReferencePages {
         if (through.Sum(t => t.Uses.Count) is > 0 and var more) {
             say($"  {more} more {(more == 1 ? "use" : "uses")} through constants that are made of it:");
             foreach (var (constant, of) in through) {
-                say($"    {constant.Text}{(constant.Page.Symbol?.Worth.GetValueOrDefault(constant.Path[1]) is { } value ? $" = {value}" : "")}  " + string.Join("; ", of.GroupBy(u => u.From).OrderBy(g => g.Key.File, StringComparer.Ordinal).Select(m => Lines(m, " ", ", "))));
+                say($"    {constant.Text}{(constant.Page.Product?.Inside.Worth(constant.Path[1]) is { } value ? $" = {value}" : "")}  " + string.Join("; ", of.GroupBy(u => u.From).OrderBy(g => g.Key.File, StringComparer.Ordinal).Select(m => Lines(m, " ", ", "))));
             }
         }
-        if (item && symbol is not null && n.Item.Child(SyntaxKind.Where) is not null) {
-            var versions = Versions(name, symbol).Where(v => v.Called).ToList();
-            say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(v => v.Function.Chosen!.Value is var c ? Version(n.Page, c.Name.Length > 0, new Choice(c.Kind, c.Lanes), v.Function.Name, v.Function.Effect) : ""))}.");
+        if (item && n.Page.Product is { } several && n.Item.Child(SyntaxKind.Where) is not null) {
+            var versions = Versions(name, several).Where(v => v.Called).ToList();
+            say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(v => v.Function is var c ? Version(n.Page, c.Named, c.Choice, c.Name, c.Effect) : ""))}.");
         }
         if (function is not null && !function.Effect.HasFlag(Pir.Effect.Gpu) && !IsCompiler(n.Page)) {
             var (cost, time) = Estimate(n.Page, name);
             var of = n.Page.Syntax.Tree.Source;
             string Line(int at) => $"{where(n.Page, at)}  {of.Text[at..].Split('\n')[0].TrimEnd()}";
-            if (symbol!.Numbers.Count > 0 && name is "tick" or "begin") time += " (using default module numbers; run `puckc compose` for per-instance estimates)";
+            if (n.Page.Product!.Interface.Numbers.Count > 0 && name is "tick" or "begin") time += " (using default module numbers; run `puckc compose` for per-instance estimates)";
             say($"  Estimated Steam Deck time (spec/budget.md §2): {time}. Top lines by estimated time:");
             var lines = cost.Lines(name);
             foreach (var line in lines.Select(l => l.Key == 0 ? new(n.Item.Span.Start, l.Value) : l)  // Charge code before the first mark to the declaration.

@@ -1,0 +1,29 @@
+// A module without a `state` has the state of its scripts, which starts over like any other: no script of it runs then.
+module Rounds
+
+script lap(waits: u32 in 1..=5) {
+  for turn in 0..waits { wait 1 }
+  state = State()
+}
+
+script bell(times: u32 in 0..8) {
+  for turn in 0..times { wait 2 }
+}
+
+begin {
+  lap(waits = 3)
+  bell(times = 7)
+}
+
+tick { }
+
+example {
+  let own = stack(State)
+  own.lap.running
+  tick(own = &own)
+  tick(own = &own)
+  own.lap.running and own.bell.running
+  tick(own = &own)
+  tick(own = &own)
+  not own.lap.running and not own.bell.running
+}

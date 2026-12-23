@@ -46,6 +46,8 @@ static partial class Both {
                     }
                     Code(stem + ".pir", original.Main);
                     if (original.Tests is { } tests) Code(stem + ".tests.pir", tests);
+                    if (original.Explained() is { } explained) Code(stem + ".explained.pir", explained);
+                    Text(stem + ".scripts", original.Scripts.Text);
                     Put(stem + ".names", Records.Of([.. original.Names]));
                     Put(stem + ".signatures", m.Internals!.Encode());
                     return original.Tests is not null;

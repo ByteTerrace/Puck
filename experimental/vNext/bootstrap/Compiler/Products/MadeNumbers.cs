@@ -58,7 +58,7 @@ internal sealed class MadeNumbers {
             return made.All;
         }
         // The modules that were asked for: those of the paths, and not the standard ones that they import, unless only those were given.
-        var given = made.Modules.Values.Where(m => m.Symbol is { Source.Standard: false }).ToList();
+        var given = made.Modules.Values.Where(m => m.Source is { Standard: false }).ToList();
         var modules = (given.Count > 0 ? given : [.. made.Modules.Values]).OrderBy(m => m.Name, StringComparer.Ordinal).ToList();
 
         // ---- the constants of the PIR after the passes

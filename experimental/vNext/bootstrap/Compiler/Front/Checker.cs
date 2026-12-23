@@ -1035,6 +1035,7 @@ public sealed partial class Checker {
             }
             module.Types[name] = made.Homed(module.Name);
         }
+        if (OwnState() is { IsBroken: false } mine) module.Holds = mine.Homed(module.Name);
         if (module.Syntax.Child(SyntaxKind.State) is { Exported: true } block && OwnState() is { IsBroken: false } state) {
             foreach (var f in block.All(SyntaxKind.Field).Where(f => f.Nodes.Count > 0)) {
                 Rests(Quiet().InState(f), f.Nodes[0].Span, $"state field `{f.Name()}`");
@@ -1059,10 +1060,9 @@ public sealed partial class Checker {
             }
         }
         foreach (var (name, value) in constantValues) {
-            if (value is { Type: { IsUnknown: false, HoldsView: false } type } known && IsConstant(known) && type.Pir is { IsVector: false, IsWide: false } scalar
+            if (value is { Type: { IsUnknown: false, HoldsView: false } type } known && IsConstant(known) && type.Pir is { IsVector: false, IsWide: false }
                 && Constants(known, type) is { Length: 1 } lanes && lanes[0] is { Count: 1 } words) {
-                module.Worth[name] = Pir.Literals.Print(scalar, words[0]);
-                module.WorthBits[name] = (scalar, words[0]);
+                module.Worth[name] = new InterfaceConstant(name, type.Homed(module.Name), words);
             }
         }
         foreach (var f in module.Functions.Where(Crosses)) {

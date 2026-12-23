@@ -26,7 +26,7 @@ public sealed partial class ReferencePages {
     static string Kinded(Page page, string name, Syntax item) => item.Kind == SyntaxKind.Function ? "function"
         : TableOf(page, name) is not null || item.Nodes is [.., { Kind: SyntaxKind.List }] ? "table" : "constant";
 
-    static Table? TableOf(Page page, string name) => page.Symbol?.Tables.FirstOrDefault(t => t.Name == name);
+    static Table? TableOf(Page page, string name) => page.Product?.Inside.Tables.FirstOrDefault(t => t.Name == name);
 
     List<Thing> Things() {
         var things = new List<Thing>();
@@ -38,7 +38,7 @@ public sealed partial class ReferencePages {
         return things;
     }
 
-    ModuleSymbol? StandardModule(string name) => pages.Values.FirstOrDefault(p => p.Name == name && p.Syntax.Tree.Source.Standard)?.Symbol;
+    ModuleProduct? StandardModule(string name) => pages.Values.FirstOrDefault(p => p.Name == name && p.Syntax.Tree.Source.Standard)?.Product;
 
     /// <summary>One of the programs, without the modules of the library that it does not import.</summary>
     /// <param name="Worlds">The names of its worlds.</param>
@@ -79,8 +79,8 @@ public sealed partial class ReferencePages {
         var all = new List<Often> { ticks };
         if (pages.Values.FirstOrDefault(p => p.Name == "Front" && IsCompiler(p)) is not null) {
             List<Source> Sources(Func<Page, bool> which) => [.. pages.Values.Where(which).Select(p => p.Syntax.Tree.Source).DistinctBy(s => s.Path)];
-            var by = pages.Values.Where(p => p.Symbol is not null && (IsCompiler(p) || p.Syntax.Tree.Source.Standard)).DistinctBy(p => p.Name).ToDictionary(p => p.Name, StringComparer.Ordinal);
-            all.Add(Often.Reading(Sources(IsCompiler), Sources(p => p.Syntax.Tree.Source.Standard), n => by.TryGetValue(n, out var p) ? (Lowering.Lower(p.Symbol!), p.File) : null, shelf)!);
+            var by = pages.Values.Where(p => p.Product is not null && (IsCompiler(p) || p.Syntax.Tree.Source.Standard)).DistinctBy(p => p.Name).ToDictionary(p => p.Name, StringComparer.Ordinal);
+            all.Add(Often.Reading(Sources(IsCompiler), Sources(p => p.Syntax.Tree.Source.Standard), n => by.TryGetValue(n, out var p) ? (p.Product!.Inside.Pir(), p.File) : null, shelf)!);
         }
         shelf.Write();
         return all;
@@ -114,7 +114,7 @@ public sealed partial class ReferencePages {
         if (IsNode(from)) return callee is not null && often.Node.ContainsKey(callee) ? 0 : null;
         // A function that no world reaches does not run. One that only shaders or frames call was not looked for.
         var plays = often.Files.ContainsKey(from.File) || from.Syntax.Tree.Source.Standard;
-        return plays && from.Symbol?.Functions.FirstOrDefault(f => Reach.Written(f.Name) == name) is { } f && (f.Effect & Pir.Effect.Floats) == 0 ? 0 : null;
+        return plays && item.Kind is not (SyntaxKind.Tick or SyntaxKind.Begin) && from.Product?.Inside.Functions.FirstOrDefault(f => Reach.Written(f.Name) == name) is { } f && (f.Effect & Pir.Effect.Floats) == 0 ? 0 : null;
         static bool IsPass(Syntax? s) => s is { Kind: SyntaxKind.Pass or SyntaxKind.Draw or SyntaxKind.Vertex or SyntaxKind.Fragment or SyntaxKind.Kernel };
     }
 
@@ -144,7 +144,7 @@ public sealed partial class ReferencePages {
     static string Said(Thing t) {
         var (page, name) = (t.Of.Page, t.Of.Path[1]);
         if (t.Kind == "table" && TableOf(page, name) is { } table) return $"{t.Of.Text} [{table.Element}; {N(table.Values.Count / Math.Max(1, table.Element.Lanes))}]";
-        return t.Kind == "constant" && page.Symbol?.Worth.GetValueOrDefault(name) is { } worth ? $"{t.Of.Text} = {worth}" : t.Of.Text;
+        return t.Kind == "constant" && page.Product?.Inside.Worth(name) is { } worth ? $"{t.Of.Text} = {worth}" : t.Of.Text;
     }
 
     /// <summary>Prints the table that <paramref name="what"/> narrows, or all three kinds of named things for an empty one.</summary>
@@ -221,7 +221,7 @@ public sealed partial class ReferencePages {
         }
         // A number that several constants name is either one thing defined more than once, which wants one definition and
         // other names made of it, or several things that happen to be equal. Only the author knows which; the list shows where to look.
-        var named = pages.Values.Where(p => p.Symbol is not null).SelectMany(p => p.Symbol!.Worth.Select(w => (Name: $"{p.Name}.{w.Key}", Worth: w.Value))).Distinct().OrderBy(w => w.Name, StringComparer.Ordinal)
+        var named = pages.Values.Where(p => p.Product is not null).SelectMany(p => p.Product!.Inside.Numbers.Keys.Select(n => (Name: $"{p.Name}.{n}", Worth: p.Product.Inside.Worth(n)!))).Distinct().OrderBy(w => w.Name, StringComparer.Ordinal)
             .GroupBy(w => w.Worth).Where(g => g.Count() > 1).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).ToList();
         if (named.Count > 0) {
             say("");
