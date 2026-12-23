@@ -25,6 +25,7 @@ Expressions.frame
 Expressions.quoted
 Expressions.sign
 Faces.nested_type'recursive
+Fixed.nearest
 Flags.run
 Flags.turns
 Form.new_line
@@ -33,10 +34,7 @@ Front.check_world
 Front.layout
 Front.rested
 Grammar.check_tree
-Grids.add
-Grids.remove
-Grids.set
-Grids.shifts_small
+Growable.moved_ring
 Held.join
 Imports.function
 Imports.kind_of
@@ -66,6 +64,7 @@ Rings.after
 Rings.past_end
 Rounds.leads
 Rules.one
+Rules.worked
 Schedules.reorder
 Sha256.compress_sha_ni
 ShaderWords.unique

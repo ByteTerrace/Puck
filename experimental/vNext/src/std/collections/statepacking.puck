@@ -10,6 +10,7 @@
 /// The search is long: the machine of the module Utf8 takes 47,755,244 walks. So run it once, write the shifts that it
 /// finds beside the table, and let [StateMachines.pack_symbol] make the words from them.
 module StatePacking
+import Bits
 import StateMachines
 
 /// What [find_shifts] came to.
@@ -25,46 +26,56 @@ export enum Outcome {
   wrong_table
 }
 
-// The bits at even places.
-const even: u64 = 0x5555555555555555
+const most_states = StateMachines.most_states
+const most_symbols = StateMachines.most_symbols
+// The greatest number of a state or a shift. All its bits are ones, so `& last` keeps a number in an array.
+const last = most_states - 1
 
 // No state, or no shift.
-const nothing: u8 = 255
+const nothing: u8 = greatest(u8)
+
+// Few enough walks for a test, and enough for the small tables here.
+const brief: u64 = 4096
+// The states of the drawn table. With the move that rejects, three bits name them all.
+const drawn: u32 = 7
 
 // The sets of windows that a set of upper halves reaches: the half `u` reaches the windows `2u` and `2u + 1`.
-fn doubled(halves: u64) -> u64 { return wrap(deposit(halves & 0xFFFFFFFF, even) * 3) }
+fn doubled(halves: u64) -> u64 {
+  let first = Bits.spread2(x = wrap(halves))
+  return first | (first << 1)
+}
 
 // What the search holds: the moves by class of symbols, the shifts given so far, and the shifts still open to each
 // state at each depth.
 struct Search {
   // The moves of each class of symbols with equal moves, by state. Classes are numbered as their first symbols come.
-  columns: [[u8; 64]; 256]
-  classes: u32 in 0..=256 = 0
-  states: u32 in 0..=64 = 0
+  columns: [[u8; most_states]; most_symbols]
+  classes: u32 in 0..=most_symbols = 0
+  states: u32 in 0..=most_states = 0
   width: StateMachines.Width = .narrow
   // Whether no move rejects: then no shift has to keep a rejected run rejected.
   all: bool = false
   // The shift of each state, and the state at each shift, or [nothing].
-  shifts: [u8; 64]
-  state_at: [u8; 64]
+  shifts: [u8; most_states]
+  state_at: [u8; most_states]
   // The shifts that a state has.
   used: u64 = 0
   // For the class that is walked: the values that a state which may still come to a shift could need there.
-  open: [u64; 64]
+  open: [u64; most_states]
   // The shifts open to each state at each depth: a child's are filtered from its parent's.
-  domains: [[u64; 64]; 65]
+  domains: [[u64; most_states]; most_states + 1]
   // The walks left, and whether they ran out.
   left: u64 = 0
   spent: bool = false
 }
 
-fn put(s: &Search, state: u32 in 0..64, shift: u32 in 0..64) {
+fn put(s: &Search, state: u32 in 0..most_states, shift: u32 in 0..most_states) {
   s.shifts[state] = u8(shift)
   s.state_at[shift] = u8(state)
   s.used = s.used | (1 << shift)
 }
 
-fn lift(s: &Search, state: u32 in 0..64, shift: u32 in 0..64) {
+fn lift(s: &Search, state: u32 in 0..most_states, shift: u32 in 0..most_states) {
   s.shifts[state] = nothing
   s.state_at[shift] = nothing
   s.used = s.used & ~(u64(1) << shift)
@@ -74,13 +85,13 @@ fn lift(s: &Search, state: u32 in 0..64, shift: u32 in 0..64) {
 // state that the class moves it to, or, for a rejecting move and for a state not placed yet, any shift that no state
 // has. A shift without a state needs such a value too, to keep a rejected run rejected, unless, while states are
 // still to be placed ([narrowed]), one that may come here moves to a placed state: `open` holds those.
-fn allowed_now(s: &Search, class: u32 in 0..256, shift: u32 in 0..64, narrowed: bool) -> u64 {
+fn allowed_now(s: &Search, class: u32 in 0..most_symbols, shift: u32 in 0..most_states, narrowed: bool) -> u64 {
   let state = s.state_at[shift]
   if state != nothing {
-    let to = s.columns[class][state & 63]
+    let to = s.columns[class][state & last]
     if to != StateMachines.reject {
-      let there = s.shifts[to & 63]
-      if there != nothing { return 1 << (there & 63) }
+      let there = s.shifts[to & last]
+      if there != nothing { return 1 << (there & last) }
     }
     return ~s.used
   }
@@ -90,23 +101,23 @@ fn allowed_now(s: &Search, class: u32 in 0..256, shift: u32 in 0..64, narrowed: 
 
 // Whether some word holds every window of class [class] now: one walk of the patience. [depth] names the open shifts
 // that count while [narrowed].
-fn walks(s: &Search, class: u32 in 0..256, depth: u32 in 0..=64, narrowed: bool) -> bool {
+fn walks(s: &Search, class: u32 in 0..most_symbols, depth: u32 in 0..=most_states, narrowed: bool) -> bool {
   if s.left == 0 {
     s.spent = true
     return false
   }
   s.left -= 1
   if narrowed and not s.all {
-    for shift in 0..64 { s.open[shift] = 0 }
+    for shift in 0..most_states { s.open[shift] = 0 }
     for state in 0..s.states {
       let to = s.columns[class][state]
       if s.shifts[state] != nothing or to == StateMachines.reject { continue }
-      let there = s.shifts[to & 63]
+      let there = s.shifts[to & last]
       if there == nothing { continue }
-      let value: u64 = 1 << (there & 63)
+      let value: u64 = 1 << (there & last)
       var rest = s.domains[depth][state] & ~s.used
-      while rest != 0 bound 64 {
-        let at = tzcnt(rest) & 63
+      while rest != 0 bound most_states {
+        let at = tzcnt(rest) & last
         s.open[at] = s.open[at] | value
         rest = rest & wrap(rest - 1)
       }
@@ -114,7 +125,7 @@ fn walks(s: &Search, class: u32 in 0..256, depth: u32 in 0..=64, narrowed: bool)
   }
   let bits = u32(s.width)
   let half = bits / 2
-  let halves: u64 = greatest(u64) >> (64 - half)
+  let halves: u64 = greatest(u64) >> (bits(u64) - half)
   var reach: u64 = 1
   for k in 0..bits {
     let shift: u32 = bits - 1 - k else { return false }
@@ -125,7 +136,7 @@ fn walks(s: &Search, class: u32 in 0..256, depth: u32 in 0..=64, narrowed: bool)
   return true
 }
 
-fn all_walk(s: &Search, depth: u32 in 0..=64, narrowed: bool) -> bool {
+fn all_walk(s: &Search, depth: u32 in 0..=most_states, narrowed: bool) -> bool {
   for class in 0..s.classes {
     if not s.walks(class = class, depth = depth, narrowed = narrowed) { return false }
   }
@@ -134,18 +145,18 @@ fn all_walk(s: &Search, depth: u32 in 0..=64, narrowed: bool) -> bool {
 
 // Places the [left] states that have no shift yet. Of each, the shifts stay open where every class still walks with
 // the state there, and the state with the fewest goes next, lowest shift first.
-fn assign(s: &Search, left: u32 in 0..=64) -> bool depth left + 1 bound 4294967295 {
+fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound greatest(u32) {
   if left == 0 { return s.all_walk(depth = 0, narrowed = false) }
   let depth: u32 = s.states - left else { return false }
-  if depth >= 64 { return false }
-  var best: u32 in 0..=64 = 64
-  var fewest: u64 = 65
+  if depth >= most_states { return false }
+  var best: u32 in 0..=most_states = most_states
+  var fewest: u64 = most_states + 1
   for state in 0..s.states {
     if s.shifts[state] != nothing { continue }
     var kept: u64 = 0
     var rest = s.domains[depth][state] & ~s.used
-    while rest != 0 bound 64 {
-      let at = u32(tzcnt(rest) & 63)
+    while rest != 0 bound most_states {
+      let at = u32(tzcnt(rest) & last)
       s.put(state = state, shift = at)
       if s.all_walk(depth = depth, narrowed = true) { kept = kept | (1 << at) }
       s.lift(state = state, shift = at)
@@ -154,15 +165,15 @@ fn assign(s: &Search, left: u32 in 0..=64) -> bool depth left + 1 bound 42949672
     if s.spent or kept == 0 { return false }
     s.domains[depth + 1][state] = kept
     let open = popcount(kept)
-    if best == 64 or open < fewest {
+    if best == most_states or open < fewest {
       best = state
       fewest = open
     }
   }
-  if best == 64 { return false }
+  if best == most_states { return false }
   var rest = s.domains[depth + 1][best]
-  while rest != 0 bound 64 {
-    let at = u32(tzcnt(rest) & 63)
+  while rest != 0 bound most_states {
+    let at = u32(tzcnt(rest) & last)
     s.put(state = best, shift = at)
     let found = s.assign(left - 1) else {
       s.spent = true
@@ -185,7 +196,7 @@ fn assign(s: &Search, left: u32 in 0..=64) -> bool depth left + 1 bound 42949672
 /// longer than anybody waits.
 export fn find_shifts(
   table: [u8],
-  symbols: u32 in 1..=256,
+  symbols: u32 in 1..=most_symbols,
   width: StateMachines.Width,
   patience: u64,
   into: &[u8],
@@ -209,14 +220,14 @@ export fn find_shifts(
   for symbol in 0..symbols {
     let class = s.classes
     // There are at most as many classes as symbols, so neither `else` is ever taken.
-    if class >= 256 { return .wrong_table }
+    if class >= most_symbols { return .wrong_table }
     for state in 0..states { s.columns[class][state] = table[state * symbols + symbol] else { return .wrong_table } }
     if not any(for known in 0..class { s.columns[known] == s.columns[class] }) { s.classes = class + 1 }
   }
-  for state in 0..64 {
+  for state in 0..most_states {
     s.shifts[state] = nothing
     s.state_at[state] = nothing
-    s.domains[0][state] = greatest(u64) >> (64 - u32(width))
+    s.domains[0][state] = greatest(u64) >> (bits(u64) - u32(width))
   }
   if not s.assign(states) { return if s.spent then .given_up else .impossible }
   for state in 0..states { into[state] = s.shifts[state] }
@@ -226,14 +237,14 @@ export fn find_shifts(
 // Whether a walk of 16 symbols goes by the words where it goes by the table, and stays rejected: for seven states, more
 // than lie side by side in 32 bits, over two symbols. A move is three bits of [moves], and seven rejects.
 property(moves: u64, wide: bool, walk: u32) {
-  let table = stack([u8; 14])
-  for i in 0..14 {
-    let to = (moves >> (3 * i)) & 7
-    table[i] = if to == 7 then StateMachines.reject else u8(to)
+  let table = stack([u8; 2 * drawn])
+  for i in 0..2 * drawn {
+    let to = (moves >> (3 * i)) & drawn
+    table[i] = if to == drawn then StateMachines.reject else u8(to)
   }
-  let shifts = stack([u8; 7])
+  let shifts = stack([u8; drawn])
   let width: StateMachines.Width = if wide then .wide else .narrow
-  let outcome = find_shifts(table = table, symbols = 2, width = width, patience = 4096, into = &shifts)
+  let outcome = find_shifts(table = table, symbols = 2, width = width, patience = brief, into = &shifts)
   outcome != .wrong_table
   if outcome != .found { return true }
   StateMachines.fits(table = table, symbols = 2, shifts = shifts, width = width)
@@ -253,7 +264,7 @@ property(moves: u64, wide: bool, walk: u32) {
     now = word >> (now & (u32(width) - 1))
     if state != StateMachines.reject { state = table[state * 2 + symbol] else StateMachines.reject }
     let met = if wide then StateMachines.state_of(shifts = shifts, running = now)
-        else StateMachines.state_of(shifts = shifts, running = u32(now & 0xFFFFFFFF))
+        else StateMachines.state_of(shifts = shifts, running = wrap(u32(now)))
     met == state
   }
 }
@@ -263,13 +274,13 @@ const round: [u8; 9] = [0, 1, 1, 1, 2, 2, 2, 0, StateMachines.reject]
 
 example {
   let shifts = stack([u8; 3])
-  find_shifts(table = round, symbols = 3, width = .narrow, patience = 4096, into = &shifts) == .found
+  find_shifts(table = round, symbols = 3, width = .narrow, patience = brief, into = &shifts) == .found
   StateMachines.fits(table = round, symbols = 3, shifts = shifts, width = .narrow)
   let live = StateMachines.mask_of(shifts = shifts, states = 7)
   let after = StateMachines.pack_symbol(table = round, symbols = 3, shifts = shifts, width = .narrow, symbol = 2) else 0
   // The symbol 2 moves the first state to the second, and in the last it rejects, for good.
   let next: u64 = after >> (shifts[0] & 31)
-  StateMachines.state_of(shifts = shifts, running = u32(next & 0xFFFFFFFF)) == 1
+  StateMachines.state_of(shifts = shifts, running = wrap(u32(next))) == 1
   let lost = (after >> (shifts[2] & 31)) & 31
   (live >> lost) & 1 == 0
   let stays = StateMachines.pack_symbol(table = round, symbols = 3, shifts = shifts, width = .narrow, symbol = 0) else 0
@@ -281,9 +292,9 @@ const full: [u8; 32] = [for s in 0..32 { if s == 31 then StateMachines.reject el
 
 example {
   let shifts = stack([u8; 32])
-  find_shifts(table = full, symbols = 1, width = .narrow, patience = 4096, into = &shifts) == .impossible
+  find_shifts(table = full, symbols = 1, width = .narrow, patience = brief, into = &shifts) == .impossible
   find_shifts(table = round, symbols = 3, width = .narrow, patience = 1, into = &shifts[0..3]) == .given_up
   // Nine moves are no rows of two, and three states have three shifts.
-  find_shifts(table = round, symbols = 2, width = .narrow, patience = 4096, into = &shifts[0..3]) == .wrong_table
-  find_shifts(table = round, symbols = 3, width = .narrow, patience = 4096, into = &shifts[0..2]) == .wrong_table
+  find_shifts(table = round, symbols = 2, width = .narrow, patience = brief, into = &shifts[0..3]) == .wrong_table
+  find_shifts(table = round, symbols = 3, width = .narrow, patience = brief, into = &shifts[0..2]) == .wrong_table
 }
