@@ -58,12 +58,12 @@ export positional fn one(c: &Checking.Checking, t: Turn, at: Checking.Found, num
 // A loop over the bits of a word, from the lowest up, whose code comes between [bits] and [last]. It can carry one more
 // value.
 struct Bits {
-  first: u32                    /// The word in front of it,
-  started: u32 = nowhere        /// and what it carries there, if that is anything.
-  outer: u32 = 0                /// The region around it, and the one that runs if there is any bit.
+  first: u32                    // The word in front of it,
+  started: u32 = nowhere        // and what it carries there, if that is anything.
+  outer: u32 = 0                // The region around it, and the one that runs if there is any bit.
   middle: u32 = 0
-  left: u32 = 0                 /// The bits that are left,
-  carried: u32 = nowhere        /// and what is carried, at the beginning of a turn.
+  left: u32 = 0                 // The bits that are left,
+  carried: u32 = nowhere        // and what is carried, at the beginning of a turn.
   own: Peopled.Lowest           // The place whose turn it is.
 }
 

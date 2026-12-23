@@ -145,7 +145,7 @@ export positional fn both(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> 
 // ---- Code that runs only sometimes
 
 /// Code that runs only where [ask] holds, between [when] and [over].
-export struct When { ask: u32 = nowhere was: u32 = 0 mark: Learned.Mark = Learned.Mark(0, 0, 0, 0) }
+export struct When { ask: u32 = nowhere was: u32 = 0 mark: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0) }
 
 /// Begins that code.
 export positional fn when(c: &Checking.Checking, ask: u32) -> When {
