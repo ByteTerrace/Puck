@@ -1,0 +1,5 @@
+module Desk
+state { asked: u32 = 0 }
+fn ask(own: &State, by: u32) -> u32 { own.asked = by return by }
+// says T036 placeholder
+tick { asked = ask(own = &state, by = 2) + asked }
