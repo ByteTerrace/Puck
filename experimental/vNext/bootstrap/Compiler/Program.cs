@@ -198,11 +198,11 @@ public static class Program {
     internal const string OnTrial = "PUCK_BOTH";
 
     /// <summary>The commands that take a module on trial from the checker in Puck alone (<see cref="Session.ByPuck"/>).</summary>
-    static readonly string[] Taken = ["check", "build", "compose", "ask", "rename", "change", "move", "uses", "find", "facts", "reference", "prices", "run", "why"];
+    static readonly string[] Taken = ["check", "build", "compose", "ask", "rename", "change", "move", "uses", "find", "facts", "reference", "prices", "run", "why", "link", "serve", "states", "times", "ahead", "plant"];
 
     /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
     static string? Trial(string[] args) => args switch {
-        [var command, ..] when (command is "both" or "hashes" or "link" || Taken.Contains(command)) && Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
+        [var command, ..] when (command is "both" or "hashes" || Taken.Contains(command)) && Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
         ["seed", var file] => file,
         ["seed", var code, _] => code,
         _ => null,
