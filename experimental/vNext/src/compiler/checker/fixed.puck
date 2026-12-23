@@ -160,6 +160,19 @@ struct Decimal { over: i256 in 0..=1 << 180 = 0 under: i256 in 1..=1 << 180 = 1 
 /// Whether [text] says a fraction by two whole numbers, as [kept] has it.
 export positional fn is_quotient(text: [u8]) -> bool { return any(for byte in text { byte == '/' }) }
 
+/// The number [a] without its type, which loses nothing. What is no number of a fixed point or whole stays as it is.
+export positional fn typeless(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+  if not a.range.is_one() or not (a.kind.is_integer() or a.kind.is_fixed()) { return a }
+  if a.kind.is_integer() { return c.number(.none, a.range.low, a.after) }
+  return Checking.Found(
+    gives = .fraction,
+    fresh = true,
+    after = a.after,
+    range = Bounds.exactly(1),
+    plan = c.plans.number(&c.kept, a.range.low, Planning.scale(a.kind), a.after),
+  )
+}
+
 /// The number without a type that [a] is, whose formula goes with its function, as one that a constant keeps: two whole
 /// numbers, of which the first is divided by the second.
 export positional fn kept(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {

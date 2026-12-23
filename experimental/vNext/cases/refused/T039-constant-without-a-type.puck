@@ -1,0 +1,6 @@
+// What a function gave has no type once a constant without one holds it.
+module Typeless
+const count = tzcnt(u64(4096))
+fn low() -> u32 {
+  return wrap(count) // says T039 "requires a concrete integer type"
+}

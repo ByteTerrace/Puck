@@ -1,0 +1,9 @@
+// What constants give is exact, and the place that takes it has to hold it.
+module Exact
+const page: u32 = 65536
+fn all() -> u32 {
+  return page * page // says T002 "outside the range of `u32`"
+}
+fn below(v: u32) -> u32 {
+  return min(v, page - 65537) // says T002 "outside the range of `u32`"
+}

@@ -124,8 +124,11 @@ Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Pare
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
-It may contain literals, `bits(T)`, other untyped constants, `+ - * / % << >> & | ^`, `min`, `max`, `abs`, and `clamp`.
-If its formula names typed constants of one type and no lone bare number, it takes that type (`const in_page = page - 1` is `u64` if `page: u64`).
+A constant has a type only if one is written. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
+It may contain whatever a typed constant may, except a block. `wrap(n)`, `sat(n)` and `~n` need a type, so write one there (`const n: u32 = ...`).
+Integers made only of constants and plain numbers with `+ - * / % << >> & | ^`, `min`, `max`, `abs`, and `clamp` are exact, also where constants have types:
+with `const edge: u32 = 65536`, both `-edge` and `edge * edge` are allowed, and the place that takes the result has to hold it.
+A result that fits the type of its constants keeps that type. Inside `wrap` and `sat` the type counts as it does for variables.
 
 ### Ranges
 

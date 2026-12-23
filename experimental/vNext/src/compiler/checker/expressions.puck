@@ -638,6 +638,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   }
   if let row = &c.constants.used()[at] { row.is_begun = false }
   if not c.goes_on() { return Checking.Found() }
+  // Only a type that is written stays with a constant. What a function or `tzcnt` gave is a number like one that stands
+  // there.
+  if c.count(it.node) == 1 and found.gives == .number { found = Fixed.typeless(&c, found) }
   if found.gives == .fraction and found.plan != 0 { found = Fixed.kept(&c, found, value) }
   if found.gives == .value { return never(&c, .worked_out_constants, value) }
   if c.row(found.type).traits & .holds_address != .none {
@@ -1112,6 +1115,9 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     if length(token) >= 64 and magnitude(token) == 1u256 << 255 { return c.number(.none, least(i256), before) }
   }
   let a = if_there(&c, expression(&c, inner, own))
+  if text == "-" and want.mode == .proved and a.gives == .number and a.kind.is_integer() and is_known(&c, inner) {
+    return at_home(&c, c.number(.none, sat(0 - a.range.low), a.after), a.kind)
+  }
   if Lanes.is_one(&c, a) {
     if text == "-" { return Lanewise.opposite(&c, a, before, want, node) }
     let one = Lanes.opened(&c, a)
@@ -1192,6 +1198,100 @@ positional fn beside(c: &Checking.Checking, want: Checking.Want, found: Checking
   return other
 }
 
+// Whether [node] is made of named constants and of numbers without a type alone, so that its value is known here.
+positional fn is_known(c: &Checking.Checking, node: u32) -> bool {
+  let end = c.tree.node(node).next
+  var at = node
+  while at < end bound nowhere {
+    let kind = c.kind(at)
+    let next = c.tree.node(at).next
+    if kind == .Name or kind == .Select {
+      let what = c.meant(at)
+      if what.means != .constant or not is_whole(glanced(&c, what.at)) { return false }
+      at = next
+    } else if kind == .Number {
+      if not is_untyped(&c, at) { return false }
+      at = next
+    } else if kind == .Invoke {
+      let does = c.built_in(at).does
+      if does != .extreme and does != .clamp and does != .absolute and does != .bits and does != .end { return false }
+      // What is called gives no number, and what `bits` asks is a type.
+      at = if does == .bits or does == .end then next else c.part(at, 1)
+    } else {
+      if kind != .Group and kind != .Binary and kind != .Unary and kind != .Arguments and kind != .Argument {
+        return false
+      }
+      wrap(at += 1)
+    }
+  }
+  return true
+}
+
+// The number [found] without a type as one of [kind], if that holds it. Between constants nothing else is lost.
+positional fn at_home(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
+  if found.gives != .whole { return found }
+  // Beside a type, a division of integers gives an integer, and no place asks for what it dropped.
+  return c.number(if found.range.within(Bounds.full(kind)) then kind else .none, found.range.low, found.after)
+}
+
+// `page * page` for constants of which one has a type: what numbers without an end give, which has that type only if
+// it fits there. The place that takes it asks for more. None for all else.
+positional fn exact(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: u32,
+  right: u32,
+  node: u32,
+  want: Checking.Want,
+) -> Checking.Found? {
+  if want.mode != .proved or is_untyped(&c, node) or not is_known(&c, node) { return none }
+  let one = expression(&c, left, Checking.Want())
+  let two = expression(&c, right, Checking.Want())
+  if not c.goes_on() { return Checking.Found() }
+  if not is_whole(one) or not is_whole(two) { return none }
+  let shifts = op == .shift_left or op == .shift_right
+  let kind = if one.kind == .none then two.kind
+      else if two.kind == .none or shifts or one.kind.bytes() >= two.kind.bytes() then one.kind
+      else two.kind
+  var a = one
+  var b = two
+  if a.gives == .number { a = c.number(.none, a.range.low, a.after) }
+  if b.gives == .number { b = c.number(.none, b.range.low, b.after) }
+  let made = Natives.operated(&c, op, a, b, want, node)
+  return if kind == .none then made else at_home(&c, made, kind)
+}
+
+// The same for the call [node] of `min`, `max`, `clamp` or `abs`.
+positional fn exact_call(
+  c: &Checking.Checking,
+  of: Builtins.BuiltIn,
+  node: u32,
+  want: Checking.Want,
+) -> Checking.Found? {
+  if want.mode != .proved or is_untyped(&c, node) or not is_known(&c, node) { return none }
+  let count = c.count(c.part(node, 1))
+  if count > 3 or (of.does == .clamp and count != 3) { return none }
+  let all = stack([Checking.Found; 3])
+  var kind: Kinds.Kind = .none
+  for k in 0..count {
+    let one = expression(&c, argument(&c, node, k), Checking.Want())
+    if not c.goes_on() { return Checking.Found() }
+    if not is_whole(one) { return none }
+    if one.kind != .none and (kind == .none or one.kind.bytes() > kind.bytes()) { kind = one.kind }
+    all[k] = c.number(.none, one.range.low, one.after)
+  }
+  if of.does == .clamp { return at_home(&c, Natives.clamped(&c, all[0], all[1], all[2], want, node), kind) }
+  if of.does == .absolute { return at_home(&c, Natives.absolute(&c, all[0], want, node), kind) }
+  var made = all[0]
+  for k in 1..count { made = Natives.operated(&c, of.op, made, all[k], want, node) }
+  return at_home(&c, made, kind)
+}
+
+// Whether [found] is one integer that is known.
+positional fn is_whole(found: Checking.Found) -> bool {
+  return found.gives == .whole or (found.gives == .number and found.kind.is_integer() and found.range.is_one())
+}
+
 positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let left = c.part(node, 0)
   let right = c.part(node, 1)
@@ -1212,6 +1312,7 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     asked.kind = .none
     asked.type = 0
   }
+  if let known = exact(&c, op, left, right, node, want) { return known }
   let is_bare = is_untyped(&c, left)
   if op == .multiply and not is_bare and not is_untyped(&c, right) { asked.is_aside = true }
   let from = c.draft.here()
@@ -2752,6 +2853,7 @@ positional fn native(
     wrap { return lost(&c, wrapped(&c, first, .none, want, true, node)) }
     sat { return saturated(&c, first, want, node) }
     extreme {
+      if let known = exact_call(&c, of, node, want) { return known }
       let count = c.count(c.part(node, 1))
       var own = want
       own.exact = want.exact and count == 2
@@ -2779,6 +2881,7 @@ positional fn native(
       let count = c.count(c.part(node, 1))
       if count == 1 { return within_place(&c, first, want, node) }
       if count != 3 { return TellCalls.builtin_count(&c, node, 3) }
+      if let known = exact_call(&c, of, node, want) { return known }
       var own = want
       if own.kind == .none and Lanes.count(&c, own.type) == 0 and is_untyped(&c, first) {
         own.kind = peer_kind(&c, node, 3)
@@ -2806,6 +2909,7 @@ positional fn native(
     }
     direction { return Lanewise.direction(&c, laned(&c, first, Checking.Want()), node) }
     absolute {
+      if let known = exact_call(&c, of, node, want) { return known }
       let a = laned(&c, first, want)
       return if Lanes.is_one(&c, a) then Lanewise.absolute(&c, a, node) else Natives.absolute(&c, a, want, node)
     }
