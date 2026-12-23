@@ -385,7 +385,7 @@ positional fn worked(
     return exact(&c, if fits then Operators.turn(&c, found, kind) else found, kind, is_cut)
   }
   var mode: Pir.Mode = .proved
-  if not fits and (own.checks or op == .shift_left) {
+  if (not fits and (own.checks or op == .shift_left)) or (op == .shift_left and made.is_empty()) {
     mode = if op == .shift_left then .wrap else want.mode
   }
   if mode == .proved and own.checks and not fits and not c.tries {

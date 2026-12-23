@@ -69,8 +69,10 @@ export positional fn number(c: &Checking.Checking, found: Checking.Found, node: 
 export positional fn numbers(c: &Checking.Checking, type: u32) -> Bounds.Range {
   let all = c.variants(type)
   let first = all[0] else { return Bounds.any }
-  let last = all[wrap(length(all) - 1)] else { return Bounds.any }
-  return Bounds.between(c.limit_of(first.number), c.limit_of(last.number))
+  // An interface can list variants in declaration order.
+  var range = Bounds.exactly(c.limit_of(first.number))
+  for one in all { range = range.join(Bounds.exactly(c.limit_of(one.number))) }
+  return range
 }
 
 /// What `Kind(...)` makes of the number [found], which is of the type in which [type] counts where that is a set of
