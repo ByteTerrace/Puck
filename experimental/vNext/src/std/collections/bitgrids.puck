@@ -181,15 +181,19 @@ property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
               | reach_diagonal_from_all(cells = y, taken = taken)
 }
 
-// The module Grids gives the same on a grid of this size, one direction at a time.
+// The module Grids gives the same on a grid of this size, one direction at a time: the sides come first there, and then
+// as many corners. Its memory is one word of cells and two words for each direction.
 property(cells: u64, taken: u64) {
   let grid = stack(Grids.Shape)
-  grid.lay_out(rectangle = Grids.Rectangle(rows = side, columns = side, directions = 8), memory = stack([u64; 17]))
+  grid.lay_out(
+    rectangle = Grids.Rectangle(rows = side, columns = side, directions = Grids.most_directions),
+    memory = stack([u64; 1 + 2 * Grids.most_directions]),
+  )
   var straight: u64 = 0
   var diagonal: u64 = 0
-  for direction in 0..4 {
+  for direction in 0..Grids.sides {
     straight = straight | grid.trace_small(cells = cells, taken = taken, direction = direction)
-    diagonal = diagonal | grid.trace_small(cells = cells, taken = taken, direction = direction + 4)
+    diagonal = diagonal | grid.trace_small(cells = cells, taken = taken, direction = direction + Grids.sides)
   }
   reach_straight_from_all(cells = cells, taken = taken) == straight
   reach_diagonal_from_all(cells = cells, taken = taken) == diagonal
