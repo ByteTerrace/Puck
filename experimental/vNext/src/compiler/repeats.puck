@@ -14,6 +14,7 @@ import Draft
 import Growable
 import Integers
 import Pir
+import TellMath
 import Sets
 import Views
 
@@ -151,12 +152,12 @@ export positional fn check(c: &Checking.Checking) {
     if not c.goes_on() { return }
     lay(&c, own, &line)
     if not line.is_known { continue }
-    if line.repeats or not is_spread(&c, &line) { c.stop(.index_of_its_own, own.node) }
+    if line.repeats or not is_spread(&c, &line) { TellMath.repeated(&c, own.node, nowhere) }
     for before in 0..k {
       let one = c.indices.get(before) else { break }
       if one.source != own.source or one.node == own.node { continue }
       lay(&c, one, &other)
-      if other.is_known and meets(&c, &other, &line) { c.stop(.index_of_its_own, own.node) }
+      if other.is_known and meets(&c, &other, &line) { TellMath.repeated(&c, own.node, one.node) }
     }
   }
 }

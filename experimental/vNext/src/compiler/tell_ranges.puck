@@ -30,7 +30,7 @@ positional fn write(w: &Texts.Writer, kind: Kinds.Kind, n: i256) {
   w.write(digits[i..])
 }
 
-positional fn show(c: &Checking.Checking, kind: Kinds.Kind, r: Bounds.Range) -> [u8] {
+export positional fn show(c: &Checking.Checking, kind: Kinds.Kind, r: Bounds.Range) -> [u8] {
   let w = stack(Texts.Writer)
   w.to = c.kept.zeros(168)
   let full = Bounds.full(kind)

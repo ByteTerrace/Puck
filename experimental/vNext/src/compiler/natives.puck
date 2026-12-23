@@ -10,6 +10,7 @@ import Kinds
 import Numbers
 import Operators
 import Pir
+import TellMath
 import Reasons
 import Reals
 import Records
@@ -136,7 +137,7 @@ export positional fn extreme(
   )
   if want.exact {
     let kind = Numbers.meeting(&c, paired.a, paired.b, want)
-    if kind == .none { return never(&c, .more_than_128_bits, node) }
+    if kind == .none { return TellMath.together(&c, node) }
     paired = Operators.beside(&c, paired.a, paired.b, kind)
   }
   return marked(&c, Numbers.extreme(&c, op, paired.a, paired.b, node), one.is_cut or two.is_cut)
@@ -179,11 +180,11 @@ export positional fn clamped(
     if value.kind != low.kind or value.kind != high.kind { return never(&c, .clamp_of_other_types, node) }
   } else if value.kind != low.kind or value.kind != high.kind {
     let part = Numbers.meeting(&c, value, low, want)
-    if part == .none { return never(&c, .more_than_128_bits, node) }
+    if part == .none { return TellMath.together(&c, node) }
     var met = value
     met.kind = part
     let kind = Numbers.meeting(&c, met, high, want)
-    if kind == .none { return never(&c, .more_than_128_bits, node) }
+    if kind == .none { return TellMath.together(&c, node) }
     value = Operators.into(&c, value, kind)
     low = Operators.into(&c, low, kind)
     high = Operators.into(&c, high, kind)

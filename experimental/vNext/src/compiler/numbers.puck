@@ -14,6 +14,7 @@ import Limbs
 import Longs
 import Names
 import Pir
+import TellMath
 import Operators
 import Reals
 import TellRanges
@@ -122,7 +123,7 @@ export positional fn operate(
     let both = meeting(&c, a, b, want)
     if both == .none and want.is_sum { return Longs.sum(&c, op, left, right, node) }
     if both == .none {
-      c.stop(.more_than_128_bits, node)
+      let _ = TellMath.together(&c, node)
       return Checking.Found()
     }
     let is_cut = a.kind != b.kind
@@ -314,15 +315,15 @@ positional fn worked(
   let x = c.range(a)
   let y = c.range(b)
   if own.shifts and not y.within(Bounds.between(0, i256(Operators.width(kind)) - 1)) {
-    return c.unproved(.count_of_a_shift, a, node)
+    return TellMath.shift(&c, node, a, b, Operators.width(kind))
   }
   if own.divides and not y.excludes_zero() {
-    return c.unproved(.divisor_other_than_zero, a, node)
+    return TellMath.divisor(&c, node, a, b, true)
   }
   // The least number of a signed type has no opposite there.
   let flips = own.divides and kind.is_signed() and x.low == full.low and y.low <= -1 and y.high >= -1
   if flips and not want.exact {
-    return c.unproved(.division_that_fits, a, node)
+    return TellMath.division(&c, node, a)
   }
   let made = exactly(&c, op, a, b)
   let fits = Bounds.fits(op, made, kind, x, y)
@@ -337,7 +338,7 @@ positional fn worked(
     let wide = wider(kind.is_signed(), x.join(y).join(all), grows(want, a.kind, b.kind))
     if wide == .none and want.is_sum and not flips { return Longs.sum(&c, op, a, b, node) }
     if wide == .none {
-      c.stop(.more_than_128_bits, node)
+      let _ = TellMath.together(&c, node)
       return a
     }
     if wide.bytes() > 16 and kind.bytes() <= 16 { c.outside("arithmetic past 128 bits in the function body") }
@@ -354,7 +355,7 @@ positional fn worked(
     mode = if op == .shift_left then .wrap else want.mode
   }
   if mode == .proved and own.checks and not fits and not c.tries {
-    c.stop(.sum_in_its_type, node)
+    let _ = TellMath.sum(&c, node, kind, made)
     return a
   }
   // `1u256 << 255` is more than any number here, so a step gives it.
@@ -556,7 +557,7 @@ export positional fn placed(
     var fits = own
     fits.kind = to.kind
     fits.type = to.type
-    return c.unproved(.value_that_fits_its_place, fits, node)
+    return TellMath.fit(&c, node, own, to.kind, fits)
   }
   if c.fails and own.gives == .value and not range.within(to.limits) {
     return Elses.within(&c, Operators.into(&c, own, to.kind), to.limits)
@@ -662,7 +663,7 @@ export positional fn converted(
   var fits = a
   fits.kind = kind
   fits.type = Operators.as_many(&c, a, kind)
-  return c.unproved(.converted_number_that_fits, fits, node)
+  return TellMath.fit(&c, node, a, kind, fits)
 }
 
 /// [value] held between [low] and [high], which are of its type.
@@ -694,7 +695,7 @@ export positional fn limited(
         or low.gives != .value
         or high.gives != .value
         or not c.learned.proves(&c.draft, low.value, 0, high.value) {
-      return c.unproved(.limits_in_their_order, value, node)
+      return TellMath.limits(&c, node, value, low, high)
     }
   }
   return if is_inside then value else between_ends(&c, value, low, high)
@@ -773,7 +774,7 @@ export positional fn absolute(c: &Checking.Checking, a: Checking.Found, node: u3
     return a
   }
   if range.low == Bounds.full(a.kind).low {
-    return c.unproved(.number_that_has_an_opposite, a, node)
+    return TellMath.opposite(&c, node, a)
   }
   if a.gives == .number and c.function == nowhere {
     return c.number(a.kind, max(a.range.low, sat(0 - a.range.low)), a.after)

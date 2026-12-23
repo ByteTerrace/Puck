@@ -42,7 +42,6 @@ export enum Reason: u16 {
   choices_of_optional_views = 236
   chosen_types = 21
   clamp_of_other_types = 22
-  clamp_to_its_place = 23
   code_that_a_world_can_run = 293
   comparing_views_without_the_module_views = 238
   comparing_what_views_of_other_values_show = 239
@@ -65,16 +64,11 @@ export enum Reason: u16 {
   conversion_that_there_is = 31
   conversions_of_256_bits = 32
   conversions_of_other_values = 33
-  converted_number_that_fits = 34
-  count_of_a_shift = 35
-  decimal_of_nine_places = 330
   deep_expressions = 37
   deep_statements = 38
   deep_types = 39
   depth_of_1_to_65536 = 40
   depth_of_other_values = 41
-  division_that_fits = 42
-  divisor_other_than_zero = 43
   draw_count = 362
   draw_from_the_source = 410
   draw_in_a_block = 416
@@ -98,8 +92,6 @@ export enum Reason: u16 {
   field_that_every_machine_has_alike = 290
   fixed_point_number = 60
   floats = 61
-  formula_of_256_bits = 331
-  formula_that_can_be_equal = 332
   formulas = 63
   fragment_only = 368
   from_1_to_256_variants = 64
@@ -127,7 +119,6 @@ export enum Reason: u16 {
   in_a_stage = 366
   in_other_places = 72
   index_of_a_timeless_draw = 413
-  index_of_its_own = 415
   input_that_a_test_gives = 401
   isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
@@ -135,7 +126,6 @@ export enum Reason: u16 {
   lengths_of_another_kind = 76
   let_for_a_place = 245
   limit_for_the_turns_of_a_loop = 77
-  limits_in_their_order = 78
   limits_without_numbers = 79
   line_for_each_statement_of_a_test = 272
   list = 80
@@ -197,7 +187,6 @@ export enum Reason: u16 {
   number_of_seconds = 376
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
-  number_that_has_an_opposite = 122
   number_that_such_a_type_stands_beside = 421
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
@@ -234,7 +223,6 @@ export enum Reason: u16 {
   result_that_nobody_takes = 147
   result_without_views = 286
   root_of_a_number_below_zero = 333
-  rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
   screen_options = 361
@@ -276,7 +264,6 @@ export enum Reason: u16 {
   struct_without_views = 162
   structs_where_numbers_stand = 163
   structs_without_members = 164
-  sum_in_its_type = 165
   sum_min_and_max_of_other_values = 166
   table_of_single_numbers = 167
   table_where_a_value_stands = 168
@@ -316,7 +303,6 @@ export enum Reason: u16 {
   value_that_a_field_begins_with = 291
   value_that_can_be_kept = 195
   value_that_crosses_between_worlds = 317
-  value_that_fits_its_place = 196
   value_that_has_a_number = 197
   value_that_is_not_none = 198
   value_that_may_be_none = 199
@@ -405,7 +391,6 @@ const rows: [Row] = [
   (.choices_of_optional_views, "choices of optional views", false),
   (.chosen_types, "types that are chosen", false),
   (.clamp_of_other_types, "`clamp` between limits of other types", false),
-  (.clamp_to_its_place, "`clamp` to its place", false),
   (.code_that_a_world_can_run, "not proved: code that a world can run", true),
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
   (.comparing_what_views_of_other_values_show, "comparing what views of other values show", false),
@@ -428,16 +413,11 @@ const rows: [Row] = [
   (.conversion_that_there_is, "not proved: a conversion that there is", true),
   (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
   (.conversions_of_other_values, "conversions of other values", false),
-  (.converted_number_that_fits, "not proved: a number that fits the type it is converted to", true),
-  (.count_of_a_shift, "not proved: the count of a shift", true),
-  (.decimal_of_nine_places, "not proved: a decimal of at most nine places in a formula", true),
   (.deep_expressions, "expressions that are nested too deeply", false),
   (.deep_statements, "statements that are nested too deeply", false),
   (.deep_types, "types that are nested too deeply", false),
   (.depth_of_1_to_65536, "not proved: a depth of 1 to 65,536", true),
   (.depth_of_other_values, "a depth of other values", false),
-  (.division_that_fits, "not proved: a division that fits", true),
-  (.divisor_other_than_zero, "not proved: a divisor other than zero", true),
   (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
   (.draw_in_a_block, "a random draw in a block that is handed over", false),
@@ -465,8 +445,6 @@ const rows: [Row] = [
   (.field_that_every_machine_has_alike, "not proved: a field that every machine has alike", true),
   (.fixed_point_number, "not proved: a fixed-point number", true),
   (.floats, "floating-point numbers", false),
-  (.formula_of_256_bits, "not proved: a formula of at most 256 bits", true),
-  (.formula_that_can_be_equal, "not proved: a formula that can equal the other side", true),
   (.formulas, "formulas", false),
   (.fragment_only, "not proved: discard in a fragment stage", true),
   (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
@@ -494,7 +472,6 @@ const rows: [Row] = [
   (.in_a_stage, "not proved: a shader stage around this expression", true),
   (.in_other_places, "`&` in other places", false),
   (.index_of_a_timeless_draw, "not proved: an index for a draw from a timeless source", true),
-  (.index_of_its_own, "not proved: an index of its own for each random draw", true),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
   (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
@@ -502,7 +479,6 @@ const rows: [Row] = [
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.let_for_a_place, "not proved: a `let` for a place", true),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
-  (.limits_in_their_order, "not proved: limits in their order", true),
   (.limits_without_numbers, "limits of a type that are no numbers", false),
   (.line_for_each_statement_of_a_test, "not proved: a line for each statement of a test", true),
   (.list, "not proved: a list", true),
@@ -568,7 +544,6 @@ const rows: [Row] = [
   (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_a_type, "not proved: a number that has a type", true),
-  (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
   (.number_that_such_a_type_stands_beside, "not proved: a number that such a type stands beside", true),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
@@ -605,7 +580,6 @@ const rows: [Row] = [
   (.result_that_nobody_takes, "a result that nobody takes", false),
   (.result_without_views, "not proved: a result without views", true),
   (.root_of_a_number_below_zero, "not proved: a number with a root", true),
-  (.rounded_number_that_fits, "not proved: a number that fits the type it is rounded in", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
@@ -651,7 +625,6 @@ const rows: [Row] = [
   (.struct_without_views, "not proved: a struct without views", true),
   (.structs_where_numbers_stand, "structs where numbers stand", false),
   (.structs_without_members, "structs without members", false),
-  (.sum_in_its_type, "not proved: a sum in its type", true),
   (.sum_min_and_max_of_other_values, "`sum`, `min` and `max` of other values", false),
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.table_where_a_value_stands, "a table where a value stands", false),
@@ -691,7 +664,6 @@ const rows: [Row] = [
   (.value_that_a_field_begins_with, "not proved: a value that a field begins with", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
   (.value_that_crosses_between_worlds, "not proved: a value that can cross between worlds", true),
-  (.value_that_fits_its_place, "not proved: a value that fits its place", true),
   (.value_that_has_a_number, "not proved: a value that has a number", true),
   (.value_that_is_not_none, "not proved: a value that is not none", true),
   (.value_that_may_be_none, "not proved: a value that may be none", true),

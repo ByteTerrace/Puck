@@ -40,6 +40,7 @@ import Numbers
 import Opens
 import Peopled
 import Pir
+import TellMath
 import Places
 import Reals
 import Shading
@@ -390,7 +391,7 @@ positional fn deferred(
 ) -> Checking.Found {
   let kind = c.draft.code.type(local.low).kind
   if Bounds.takes(kind, found.kind, c.range(found)) { return Operators.into(&c, found, kind) }
-  return never(&c, .sum_in_its_type, node)
+  return TellMath.sum(&c, node, kind, c.range(found))
 }
 
 /// What the constant [at] is, which is worked out when somebody first asks.
@@ -2319,7 +2320,7 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
   let kind = place.kind
   let is_fixed = kind.is_fixed() and place.low != 0
   if want.is_beside or place.form != .plain or not (kind.is_integer() or is_fixed) {
-    return never(&c, .clamp_to_its_place, node)
+    return TellMath.short_clamp(&c, node)
   }
   // The type of a whole number is its own, since one of any type goes to the nearest end.
   let bare = Lanes.bare(&c, want.type)
@@ -2352,7 +2353,7 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
     return never(&c, .structs_where_numbers_stand, node)
   }
   if not Numbers.is_bare(value) and not is_fixed and not Lanes.is_one(&c, value) and is_untyped(&c, first) {
-    return never(&c, .clamp_to_its_place, node)
+    return TellMath.short_clamp(&c, node)
   }
   return Lanewise.nearest(&c, value, want.type, node)
 }
@@ -3100,9 +3101,9 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   let found = located(&c, node)
   c.keeps = outer
   // A sum that may leave the type of its operands says none: the place that takes it has to, as it does for `clamp(x)`.
-  let is_asking = c.why == .sum_in_its_type or c.why == .clamp_to_its_place
+  let is_asking = c.why == .fault and c.told.needs != .neither
   let is_open = is_asking and is_made_of(&c, node, c.where)
-  if is_open { c.why = .none }
+  if is_open { c.retry() }
   if not c.goes_on() { return 0 }
   let _ = c.learned.leave(&c.draft, mark)
   c.draft.cut(from)
