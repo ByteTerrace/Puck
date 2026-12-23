@@ -25,8 +25,11 @@ import Programs
 import Rooms
 import Selection
 import Sha256
+import Shares
+import Supplied
 import Texts
 import Views
+import Worked
 
 const nowhere: u32 = Pir.nowhere
 const page: u32 = 4096
@@ -89,6 +92,12 @@ export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool 
     m.functions.items[k] = made else { break }
   }
   Merged.keep(&w.code.room, &m, w.roots.used(), true)
+  Supplied.run(&w.code, &w.made, &m)
+  let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
+  // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
+  if any(for name in names { name == "tick" }) {
+    Shares.run(&w.code, &w.made, &m, false, stack(Lists.List(Shares.Decision)))
+  }
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &told) { return false }
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)

@@ -117,16 +117,18 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   if Cas.enter(create = true) != .good or not Cas.make_folder("/objects", "") {
     return refuse("cannot use the store `", path, "`")
   }
-  let _ = Serving.serve(start = start, root = key, ipv4 = to.ipv4, port = to.port, told = (_) {
-    Shell.say("puck-channel serving ")
-    Shell.say(path)
-    Shell.say(" on ")
-    Shell.say(server)
-    Shell.say(", root ")
-    Shell.say(root)
-    Shell.say("\n")
-  })
-  return refuse("cannot listen on `", server, "`")
+  if Serving.open(start = start, root = key, ipv4 = to.ipv4, port = to.port) == none {
+    return refuse("cannot listen on `", server, "`")
+  }
+  Shell.say("puck-channel serving ")
+  Shell.say(path)
+  Shell.say(" on ")
+  Shell.say(server)
+  Shell.say(", root ")
+  Shell.say(root)
+  Shell.say("\n")
+  Serving.serve()
+  return 0
 }
 
 // ---- Keys

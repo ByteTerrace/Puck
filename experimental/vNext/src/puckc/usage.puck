@@ -145,6 +145,38 @@ const lines: [Line] = [
   ),
   ("link", false, "                                          console) and the optional product identity flags."),
   (
+    "states",
+    true,
+    "puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,"
+  ),
+  (
+    "states",
+    true,
+    "                                          and name those that end in another state than spec/states.txt says. --keep writes it."
+  ),
+  (
+    "times",
+    true,
+    "puckc times [--keep] [--runs n]           Time each stage of a build of std, the node and each world, with nothing kept"
+  ),
+  (
+    "times",
+    true,
+    "                                          from before and then with what that kept, as the least of n builds (default 7). Say"
+  ),
+  ("times", true, "                                          which are slower than spec/times.txt. --keep writes it."),
+  (
+    "hashes",
+    true,
+    "puckc hashes                              Link the compiler and compose every world twice, with two numbers that the tables of"
+  ),
+  (
+    "hashes",
+    true,
+    "                                          the compiler hash from, and compare: a hash may decide how long something takes and"
+  ),
+  ("hashes", true, "                                          nothing else."),
+  (
     "",
     false,
     "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."

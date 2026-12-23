@@ -27,27 +27,27 @@ struct Server {
   held: u32            // The lock of the records.
   news: u32            // Counts the heads and reports that came.
   start: ptr
+  door: u64            // The socket that listens.
   root: [u8; P384.key_bytes]
 }
 cell server
 
-/// Serves the store, which is entered already, at [ipv4] and [port] with [root], and does not return unless it cannot.
-/// Once it listens it tells [told] the port that it got.
-export fn serve(
-  start: ptr,
-  root: [u8; P384.key_bytes],
-  ipv4: u32,
-  port: u32 in 0..=65535,
-  told: fn(port: u32),
-) -> bool {
+/// Opens the door of the store, which is entered already, at [ipv4] and [port] with [root]. Returns the port that it
+/// got, or `none` if it cannot listen there. [serve] then answers.
+export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=65535) -> u16? {
   let own = &Server(address(server))
   own.start = start
   own.root = root
   let at = stack(16)
   Connections.write_place(at, ipv4, port)
-  let socket = Os.listen(at = at)
-  if socket == 0 { return false }
-  told(port = bswap(load(u16, at + 2)))
+  own.door = Os.listen(at = at)
+  if own.door == 0 { return none }
+  return bswap(load(u16, at + 2))
+}
+
+/// Answers all who come to the door that [open] made. It does not return.
+export fn serve() {
+  let socket = (&Server(address(server))).door
   while true unbounded {
     let _ = Os.poll(s = socket, sends = false, milliseconds = 1000)
     while true unbounded {
@@ -56,7 +56,6 @@ export fn serve(
       if not Os.thread(start = address(converse), given = ptr(one), stack = 1 << 21) { Os.close_socket(s = one) }
     }
   }
-  return true
 }
 
 fn lock() {
