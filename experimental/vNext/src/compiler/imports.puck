@@ -369,6 +369,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
     is_positional = it.positional,
     effect = effect,
     outside = it.outside,
+    asker = it.asker,
   )
   for k in 0..length(it.takes) {
     let type = (types[it.takes[k]] else Known()).type

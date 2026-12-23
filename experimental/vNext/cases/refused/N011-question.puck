@@ -1,0 +1,7 @@
+// Only `ask` writes a question, and only the node an answer.
+module Written
+export state { n: u32 = 0 }
+export fn cast(own: &State, who: asker in 0..4) -> u32 { return who }
+input net: cast
+// says N011 placeholder
+tick { net.waits = false }

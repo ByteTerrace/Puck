@@ -1,0 +1,6 @@
+// Nobody proves what comes from another world.
+module Proved
+export state { n: u32 = 0 }
+// says T047 placeholder
+export fn cast(own: &State, who: asker in 0..4, size: u32) -> u32 where size < 4 { return size }
+tick { }

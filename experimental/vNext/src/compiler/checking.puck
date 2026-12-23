@@ -210,6 +210,7 @@ export struct Input {
   shows: u32 = 0           /// For an array of another world, the view of it that may be none, which reading it gives.
   start: u32 = 0           /// That number, as [Types.Part.start] has it.
   value: u32 = nowhere     /// In `tick` and `begin`, the value that is the number or the address.
+  ask: u32 = nowhere       /// The row that waits for the function by which it asks another world.
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
 }
 
@@ -347,6 +348,10 @@ export struct Function {
   version: u32 = nowhere        /// Which one of [Checking.versions] it is.
   is_value: bool = false        /// Whether it gives the value of a constant, which it runs for, and nobody calls it.
   is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
+  asker: u32 = 0                /// 1 more than the parameter that says who asks, or 0 if no world can.
+  is_unwritten: bool = false    /// Whether no source writes it, but [Asks]:
+  asks: u32 = 0                 /// the function by which an input with this record asks,
+  answers: u32 = nowhere        /// or the one that worlds reach for this function.
   is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
 }
 
