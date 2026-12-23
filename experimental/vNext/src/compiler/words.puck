@@ -256,8 +256,14 @@ positional fn is_bidi(scalar: u32) -> bool {
       or (scalar >= 0x2066 and scalar <= 0x2069)
 }
 
-// Unicode gives twelve scalars the property Bidi_Control.
-example { count(for scalar in 0..Utf8.scalar_end where is_bidi(scalar)) == 12 }
+// Check each run and the ordinary characters on either side within the interpreter's step limit.
+example {
+  for scalar in 0x061B..=0x061D { is_bidi(scalar) == (scalar == 0x061C) }
+  for scalar in 0x200D..=0x2010 { is_bidi(scalar) == (scalar == 0x200E or scalar == 0x200F) }
+  for scalar in 0x2029..=0x202F { is_bidi(scalar) == (scalar != 0x2029 and scalar != 0x202F) }
+  for scalar in 0x2065..=0x206A { is_bidi(scalar) == (scalar != 0x2065 and scalar != 0x206A) }
+  not is_bidi(Utf8.scalar_end - 1)
+}
 
 // Whether a scalar past ASCII is a space, or a byte order mark.
 positional fn is_space(scalar: u32) -> bool {
@@ -963,6 +969,8 @@ example {
   made.tokens.lies(index = 1, kind = .Name, start = 7, length = 3)
   made.tokens.lies(index = 4, kind = .OpenParen, start = 17, length = 1)
   made.tokens.lies(index = 9, kind = .Arrow, start = 26, length = 2)
+  not made.tokens.lies(index = 9, kind = .Arrow, start = 26, length = 1)
+  not made.tokens.lies(index = 9, kind = .Name, start = 26, length = 2)
   made.tokens.lies(index = 11, kind = .OpenBrace, start = 33, length = 1)
   made.tokens.lies(index = 12, kind = .Name, start = 37, length = 6)
   made.tokens.lies(index = 14, kind = .Plus, start = 46, length = 1)

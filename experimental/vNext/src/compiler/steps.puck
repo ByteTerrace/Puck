@@ -200,7 +200,12 @@ export const all: [Row] = [
 ]
 
 // Whether each row of [all] stands at the place that its operation numbers, from 1.
-example { all(for k in 0..length(all) { u8(all[k].op) == k + 1 }) }
+example {
+  all(for k in 0..length(all) { u8(all[k].op) == k + 1 })
+  word_of(.constant) == "const"
+  word_of(.leave) == "return"
+  named("sub") == .subtract and named("subtract") == .nothing
+}
 
 /// The word for [op] in the text.
 export positional fn word_of(op: Pir.Op) -> [u8] {
