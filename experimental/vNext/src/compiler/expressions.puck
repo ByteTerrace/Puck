@@ -159,14 +159,16 @@ positional fn nested(
   if c.lane != 0 and not is_by_lanes(&c, node) { return lane_of(&c, node, want) }
   if kind == .Number { return literal(&c, node) }
   if kind == .Name { return named(&c, node, want) }
-  if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
-  if kind == .Group and is_by_order(&c, want.type) { return made(&c, want.type, node, false, node) }
-  let record = c.row(want.type).is
-  // The struct of a few addresses has no name in the source, and takes them as they stand.
-  if kind == .Group and record.form == .record and c.text(record.name) != "(,)" {
-    return TellCalls.named_record(&c, node, want.type)
+  if kind == .Group {
+    if c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
+    if is_by_order(&c, want.type) { return made(&c, want.type, node, false, node) }
+    // The struct of a few addresses has no name in the source, and takes them as they stand.
+    let expected = c.row(want.type).is
+    if expected.form == .record and c.text(expected.name) != Checking.tuple_name {
+      return TellCalls.named_record(&c, node, want.type)
+    }
+    return tuple(&c, node, want)
   }
-  if kind == .Group { return tuple(&c, node, want) }
   if kind == .Text and want.kind == .ptr and c.function != nowhere { return ended(&c, node) }
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
     let from = c.draft.here()
@@ -1150,7 +1152,7 @@ positional fn beside_each_other(c: &Checking.Checking, of: u32, first: u32) -> C
   let types = &c.types[0] else { return Checking.Found() }
   let type = c.entered(Types.Type(
     form = .record,
-    name = c.run("(,)"),
+    name = c.run(Checking.tuple_name),
     home = c.run(""),
     parts = types.enter_parts(parts[0..count]),
   ))

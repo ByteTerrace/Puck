@@ -406,6 +406,16 @@ public sealed class Trials {
         return [.. wrong.All.OrderBy(d => d.Source.Path, StringComparer.Ordinal).ThenBy(d => d.Span.Start)];
     }
 
+    /// <summary>Runs the tests of a comparison using just their interfaces and PIR, including for a saved program.</summary>
+    internal static IEnumerable<string> Failures(Compiled c, IEnumerable<Planting.Made> modules) {
+        var roots = modules.SelectMany(m => m.Blocks.Select(b => (Function: b, Pir: m.Pir, Key: m.Bodies[b.Name]))).ToList();
+        foreach (var ((f, pir, _), (_, tested)) in roots.Zip(Look(c, roots))) {
+            if (tested.Wrong is not { } wrong) continue;
+            var input = wrong.Input is { } given ? Edges.Said(f.Names!.Zip(f.Parameters), given) : "";
+            yield return $"{pir.Name}.{f.Name}, line {wrong.Line} of the test: {wrong.Stops ?? "test failed"}{(input.Length > 0 ? $" for {input}" : "")}";
+        }
+    }
+
     /// <summary>A block of <paramref name="code"/> with its inputs: at least <paramref name="drawn"/> drawn ones, and all where they are few enough and <paramref name="all"/> allows it.</summary>
     internal static MachineTrials.Block Block(Module code, string name, IReadOnlyList<Ty> takes, int drawn = 0, bool all = true) {
         var parts = Parts(code, takes);

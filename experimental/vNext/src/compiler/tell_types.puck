@@ -51,6 +51,14 @@ positional fn write(c: &Checking.Checking, w: &Texts.Writer, type: u32) depth Ch
     if is.form == .array or is.marks & .sized != .none { w.write("; ") w.write_u64(is.count) }
     if list { w.write("]") }
     if is.form == .maybe { w.write("?") }
+  } else if is.form == .record and c.text(is.name) == Checking.tuple_name {
+    w.write("(")
+    let parts = c.members_of(is.parts)
+    for k in 0..length(parts) {
+      if k != 0 { w.write(", ") }
+      write(&c, &w, parts[k].type) else { w.write("...") }
+    }
+    w.write(")")
   } else if is.name != 0 {
     if c.text(is.home) != "" { w.write(c.text(is.home)) w.write(".") }
     w.write(c.text(is.name))
