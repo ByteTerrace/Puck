@@ -18,7 +18,9 @@ import Optionals
 import Payloads
 import Pir
 import Records
+import TellDeclared
 import TellNames
+import TellTypes
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -45,7 +47,7 @@ export positional fn owner(c: &Checking.Checking, at: u32) {
   let module = c.child(0, .Module)
   var item = c.first(module)
   while item != nowhere bound nowhere {
-    if c.kind(item) == .Import and c.word(item, 1) == text { c.stop(.name_of_its_own, item) }
+    if c.kind(item) == .Import and c.word(item, 1) == text { TellDeclared.redundant_import(&c, item, text) }
     item = c.after(module, item)
   }
   if c.goes_on() { Imports.bring(&c, name) }
@@ -59,7 +61,7 @@ export positional fn owners(c: &Checking.Checking) {
     if not one.is_owner or c.meaning(one.name).means != .input { continue }
     let name = c.word(c.part(one.node, 0), 0)
     if not any(for other in c.owners.used() { c.names.text(other) == name }) {
-      c.stop(.module_with_a_state, one.node)
+      TellTypes.input_owner(&c, one.node)
     }
     one.type = Imports.owner_of(&c, name)
     let _ = c.is_done(one.name, true)

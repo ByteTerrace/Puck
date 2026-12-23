@@ -1,0 +1,510 @@
+/// Which effects an entry point can have, including effects of the functions it calls.
+module TellEffects
+import Checking
+import Pir
+import Telling
+import TellRanges
+
+const nowhere: u32 = Pir.nowhere
+
+// These travel with a function through the module interface.
+export const negative_remainder: [u8] = "integer remainder with possibly negative operands in the function body"
+export const recursive: [u8] = "recursion"
+
+export positional fn state(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let type = Telling.span(&c.tree, c.first(node))
+  let b = &c.told.book
+  b.tell(
+    .E001,
+    at.start,
+    at.end,
+    "State field `{a}` cannot have type {b}\nnote: State must agree on every machine. It cannot hold floats, addresses or views.\nhelp: Store fixed-point numbers or indices instead.",
+    c.word(node, 0),
+    TellRanges.quote(&c, type, "this type"),
+  )
+  b.more(type.start, type.end, "\nplaceholder: fixed64")
+}
+
+export positional fn simulation(c: &Checking.Checking, index: u32) {
+  let own = c.functions.get(index) else { return }
+  if not c.final_fault(own.node) { return }
+  let at = Telling.span(&c.tree, own.node)
+  c.told.book.tell(
+    .E002,
+    at.start,
+    at.end,
+    "The simulation cannot run `{a}`\nnote: A calculation or a call here depends on the machine.\nhelp: Keep addresses, system calls and floating-point arithmetic out of the simulation.\nplaceholder: ",
+    c.names.text(own.name),
+    "",
+  )
+}
+
+export positional fn query(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let name = c.word(node, 0)
+  b.tell(
+    .E002,
+    at.start,
+    at.end,
+    if c.kind(node) == .Match
+        then "A constant cannot contain a `match`\nhelp: Make the choice in a function or write its result here."
+        else "A constant cannot run a loop for `{a}`\nhelp: Run the loop in a function or write its result here.",
+    name,
+    "",
+  )
+  b.more(at.start, at.end, if name == "any" or name == "all" then "\nplaceholder: false" else "\nplaceholder: 0")
+  return Checking.Found()
+}
+
+export positional fn draw(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .E005,
+    at.start,
+    at.end,
+    "Cannot draw a random number here\nhelp: Draw it in `begin`, `tick` or a script and pass it as an argument.\nplaceholder: 0u32",
+    "",
+    "",
+  )
+}
+
+export positional fn field(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let own = c.functions.get(c.function) else Checking.Function(outside = "")
+  if own.stage != .none {
+    b.tell(
+      .E005,
+      at.start,
+      at.end,
+      "A shader cannot read {a} directly\nhelp: Read a snapshot with `shown` or `latest`.\nsuggestion: shown({})",
+      TellRanges.quote(&c, at, "this field"),
+      "",
+    )
+  } else {
+    b.tell(
+      .E005,
+      at.start,
+      at.end,
+      "Cannot read {a} here\nhelp: Pass its value from `tick` or `begin` as an argument.\nplaceholder: 0",
+      TellRanges.quote(&c, at, "this field"),
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
+export positional fn stage(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  if c.kind(node) == .Invoke and c.built_in(node).does == .snapshot {
+    let part = Telling.span(&c.tree, c.first(c.first(c.part(node, 1))))
+    b.tell(
+      .E001,
+      at.start,
+      at.end,
+      "Only a shader can read a snapshot with `{a}`\nhelp: Use the value itself here.\nplaceholder: {b}",
+      c.word(node, 0),
+      b.source[part.start..part.end] else "",
+    )
+  } else {
+    b.tell(
+      .E006,
+      at.start,
+      at.end,
+      "`{a}` needs a shader stage\nhelp: Use it inside a pass.\nplaceholder: 0",
+      c.word(node, 0),
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
+export positional fn mismatch(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .E003,
+    at.start,
+    at.end,
+    "The vertex outputs and fragment inputs do not match\nhelp: Use the same names, types and order for the values passed between stages.\nplaceholder: float32",
+    "",
+    "",
+  )
+}
+
+export positional fn shader(c: &Checking.Checking, index: u32) {
+  let own = c.functions.get(index) else { return }
+  if not c.final_fault(own.node) { return }
+  let b = &c.told.book
+  let why = if own.cycle != 0 then recursive
+      else if own.outside == "" then "an operation that depends on the machine"
+      else own.outside
+  let params = c.child(own.node, .Parameters)
+  let name = if params == nowhere then c.names.text(own.name)
+      else c.tree.tokens.text(sat(c.tree.node(params).first - 1))
+  var site = own.node
+  // The effect of a helper reaches its callers. Name the operation only if it is unambiguous here.
+  var count: u32 = 0
+  for part in own.node..max(own.node, c.tree.node(own.node).next) {
+    let remainder = c.kind(part) == .Binary and c.own(part) == "%" and why == negative_remainder
+    let call = c.kind(part) == .Invoke and why == recursive and c.word(part, 0) == name
+    if remainder or call {
+      site = part
+      wrap(count += 1)
+    }
+  }
+  if count != 1 { site = own.node }
+  let at = Telling.span(&c.tree, site)
+  b.tell(.E003, at.start, at.end, "A shader cannot use {a}", why, "")
+  b.more(
+    at.start,
+    at.end,
+    if why == recursive then "\nhelp: Use a bounded loop instead of a recursive call.\nplaceholder: 0"
+        else if site != own.node
+        then "\nhelp: Make both operands nonnegative before taking the remainder.\nplaceholder: 0"
+        else "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0",
+  )
+}
+
+export enum Read { place wide different changes order table gpu }
+export positional fn read(c: &Checking.Checking, node: u32, why: Read) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let b = &c.told.book
+  let at = Telling.span(&c.tree, node)
+  let what = TellRanges.quote(&c, at, "this expression")
+  match why {
+    table {
+      b.tell(
+        .E003,
+        at.start,
+        at.end,
+        "A shader table can have at most 256 elements\nhelp: Use a smaller table or read a state field.\nplaceholder: 0",
+        "",
+        "",
+      )
+    }
+    order {
+      b.tell(
+        .E003,
+        at.start,
+        at.end,
+        "A compute pass cannot read {a} yet\nhelp: Read the output of an earlier pass.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    gpu {
+      b.tell(
+        .E003,
+        at.start,
+        at.end,
+        "Cannot run {a} here\nhelp: Move the calculation into a shader.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    different {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "Cannot interpolate the difference {a}\nhelp: Subtract two matching `fixed64` state fields inside `shown`.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    changes {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "A member of {a} changes type when read in a shader\nhelp: Read the members you need separately.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    wide {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "The integer in {a} is too wide for this snapshot\nhelp: Use at most 32 bits with `shown` or 64 with `latest`.\nplaceholder: 0",
+        what,
+        "",
+      )
+    }
+    place {
+      b.tell(
+        .E007,
+        at.start,
+        at.end,
+        "Cannot take a snapshot of {a}\nhelp: Use a state field, constant or numeric input. A local value needs no snapshot.",
+        what,
+        "",
+      )
+      let call = TellRanges.parent(&c, TellRanges.parent(&c, TellRanges.parent(&c, node)))
+      if c.kind(call) == .Invoke and c.built_in(call).does == .snapshot {
+        let whole = Telling.span(&c.tree, call)
+        b.more(whole.start, whole.end, "\nplaceholder: 0")
+      } else {
+        b.more(at.start, at.end, "\nplaceholder: 0")
+      }
+    }
+  }
+  return Checking.Found()
+}
+
+export positional fn immutable(c: &Checking.Checking, node: u32, value: u32) {
+  if not c.fault(value) { return }
+  let at = Telling.span(&c.tree, value)
+  let b = &c.told.book
+  b.tell(
+    .E007,
+    at.start,
+    at.end,
+    "The snapshot bound to `{a}` cannot change\nhelp: Bind it with `let`.",
+    c.word(node, 1),
+    "",
+  )
+  let word = c.tree.tokens.token(c.tree.node(node).first)
+  b.more(word.start, word.end, "\nsuggestion: let")
+}
+
+export positional fn discard_here(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .E013,
+    at.start,
+    at.end,
+    "Only a fragment stage can `discard`\nhelp: Move the test into the fragment stage.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+export positional fn foreign_block(c: &Checking.Checking, node: u32, all: u32, fixed: bool) {
+  if not c.final_fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let word = c.tree.tokens.token(sat(c.tree.node(all).first + 1))
+  let b = &c.told.book
+  if fixed {
+    b.tell(
+      .E009,
+      at.start,
+      at.end,
+      "This module cannot select the `{a}` calling convention\nhelp: Use the portable `c` convention here.",
+      c.word(all, 1),
+      "",
+    )
+  } else {
+    b.tell(
+      .E008,
+      at.start,
+      at.end,
+      "Cannot use the `{a}` convention for this declaration\nhelp: Choose a convention that supports the function signature and whether it has a body.",
+      c.word(all, 1),
+      "",
+    )
+  }
+  b.more(word.start, word.end, if c.word(all, 1) == "c" then "\nplaceholder: win64" else "\nplaceholder: c")
+}
+
+export positional fn wait_here(c: &Checking.Checking, node: u32, script: bool) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .E015,
+    at.start,
+    at.end,
+    if script
+        then "The script cannot resume here\nhelp: Move the wait out of the expression or block argument.\nplaceholder: "
+        else "Only a script can wait\nhelp: Move the wait into a script or check the condition each tick.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+export positional fn turns(c: &Checking.Checking, node: u32, body: u32) {
+  if not c.fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .R009,
+    at.start,
+    at.end,
+    "This loop can start another turn without waiting\nhelp: Wait on every path to the next turn or bound the loop.",
+    "",
+    "",
+  )
+  let start = c.start(body)
+  b.more(start, start, "\nplaceholder: bound 100 ")
+}
+
+export positional fn self(c: &Checking.Checking, node: u32, own: Checking.Script, by: u32) {
+  if not c.final_fault(node) { return }
+  var site = node
+  let first = if by == own.function then by else through(&c, own.function, by)
+  if by != own.function {
+    for part in own.node..max(own.node, c.tree.node(own.node).next) {
+      if c.kind(part) != .Invoke { continue }
+      let what = c.meant(c.first(part))
+      if what.means == .function and what.at == first { site = part break }
+    }
+  }
+  let at = Telling.span(&c.tree, site)
+  let b = &c.told.book
+  b.tell(
+    .E016,
+    at.start,
+    at.end,
+    if by == own.function then "Script `{a}` can start or stop itself"
+        else "Script `{a}` can start or stop itself through `{b}`",
+    c.names.text(own.name),
+    c.names.text((c.functions.get(first) else Checking.Function(outside = "")).name),
+  )
+  b.more(
+    at.start,
+    at.end,
+    "\nnote: The next wait would overwrite the new state.\nhelp: Start or stop it from outside the script.\nplaceholder: ",
+  )
+  if node != site {
+    let call = Telling.span(&c.tree, node)
+    b.more(call.start, call.end, "\nplace: changes the script here")
+  }
+}
+
+// A private script can only be started here. Calls in its own body do not start it for the first time.
+// Look at call nodes, including those of member scripts for which the checker cannot yet generate code.
+export positional fn idle(c: &Checking.Checking, module_at: u32) {
+  if c.told.book.mistakes.count != 0 or (c.scripts.count == 0 and not c.scripts_stopped) { return }
+  for stop in c.stops.used() { if stop.why != .what_scripts_go_on_in { return } }
+  if not c.scripts_stopped {
+    // The sets already name the script of each call. A stop does not start one.
+    for k in 0..c.scripts.count {
+      let own = c.scripts.get(k) else { break }
+      if own.is_exported { continue }
+      if not any(for one in c.sets.used() { one.script == k and one.by != own.function and starts(&c, one.node) }) {
+        idle_at(&c, own.node)
+      }
+    }
+    return
+  }
+  var node = c.first(module_at)
+  while node != nowhere bound nowhere {
+    if c.kind(node) == .Script and c.word(node, 0) != "export" { unstarted(&c, module_at, node) }
+    node = c.after(module_at, node)
+  }
+}
+
+positional fn starts(c: &Checking.Checking, node: u32) -> bool {
+  let called = c.first(node)
+  return c.kind(called) == .Name or c.tree.tokens.text(sat(c.tree.node(called).end - 1)) != "stop"
+}
+
+positional fn unstarted(c: &Checking.Checking, module_at: u32, node: u32) {
+  let name = c.word(node, 1)
+  for at in module_at..max(module_at, c.tree.node(module_at).next) {
+    if c.kind(at) != .Invoke or (at >= node and at < c.tree.node(node).next) { continue }
+    let called = c.first(at)
+    if c.tree.tokens.text(sat(c.tree.node(called).end - 1)) == name { return }
+  }
+  idle_at(&c, node)
+}
+
+positional fn idle_at(c: &Checking.Checking, node: u32) {
+  let name = c.word(node, 1)
+  let token = c.tree.tokens.token(sat(c.tree.node(node).first + 1))
+  let params = c.child(node, .Parameters)
+  let member = params != nowhere
+      and any(for p in params..max(params, c.tree.node(params).next) { c.kind(p) == .ReferenceType })
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  b.tell(
+    .E018,
+    token.start,
+    token.end,
+    "Nothing starts script `{a}`\nnote: A script waits for a call before its first turn.",
+    name,
+    if c.count(params) > 0 then "..." else "",
+  )
+  b.more(
+    token.start,
+    token.end,
+    if member then "\nhelp: Start it on a member, as in `cars[i].{a}(...)`."
+        else "\nhelp: Start it from `begin` or in `tick` with `if not {a}.running { {a}({b}) }`.",
+  )
+}
+
+export positional fn host(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .E009,
+    at.start,
+    at.end,
+    "This module cannot use a system-specific call\nhelp: Move the call into a module that reaches the system.\nplaceholder: 0",
+    "",
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn varying(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .E003,
+    at.start,
+    at.end,
+    "Cannot pass {a} from vertex to fragment\nhelp: Pass a `float32`, `i32` or `u32` value or a vector of one of those types.\nplaceholder: float32",
+    TellRanges.quote(&c, at, "this type"),
+    "",
+  )
+}
+
+// Follow the checked calls backwards, only after a script was found to affect itself.
+// The first call out of the script is the one its author can change.
+positional fn through(c: &Checking.Checking, start: u32, by: u32) -> u32 {
+  let reaches: &[bool] = c.kept.zeros(c.functions.count)
+  reaches[by] = true else { return by }
+  for _ in 0..c.functions.count {
+    var changed = false
+    for k in 0..c.functions.count {
+      if (reaches[k] else true) { continue }
+      let own = c.functions.get(k) else { continue }
+      for called in c.calls_of(own.calls) {
+        if not (reaches[called] else false) { continue }
+        if k == start { return called }
+        reaches[k] = true else { return by }
+        changed = true
+        break
+      }
+    }
+    if not changed { break }
+  }
+  return by
+}
+
+// The annotation and the expression that failed to fit it are independent obligations.
+export positional fn local(c: &Checking.Checking, node: u32, type: Checking.Said) {
+  if not c.plays or not type.kind.is_float() { return }
+  let at = Telling.span(&c.tree, c.first(node))
+  c.told.book.tell(
+    .E001,
+    at.start,
+    at.end,
+    "A simulation variable cannot have type `{a}`\nhelp: Use fixed-point arithmetic so all machines agree.\nplaceholder: fixed64",
+    type.kind.name(),
+    "",
+  )
+}

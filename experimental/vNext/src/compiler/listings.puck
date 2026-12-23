@@ -11,6 +11,7 @@ import Lists
 import Pir
 import Records
 import Tables
+import TellTypes
 import Types
 import Views
 
@@ -50,8 +51,8 @@ positional fn nested_read(
   turn: u32,
 ) depth Checking.most_nested bound Views.most {
   if c.kind(node) == .Text {
-    if of != c.plain(.u8) { c.stop(.list, node) }
-    if length(text(&c, node)) != count { c.stop(.as_many_elements_as_the_table_has, node) }
+    if of != c.plain(.u8) { TellTypes.elements(&c, node, count, length(text(&c, node)), true) }
+    if length(text(&c, node)) != count { TellTypes.elements(&c, node, count, length(text(&c, node)), true) }
     if c.goes_on() { c.kept.push(&to.cells, Cell(node = node, at = at, turn = turn)) }
     return
   }
@@ -67,7 +68,7 @@ positional fn nested_read(
     let own = Turn(node = first, outer = turn, first = low, count = turns(&c, first), stride = size)
     if not c.goes_on() { return }
     if own.count != count {
-      c.stop(.as_many_elements_as_the_table_has, node)
+      TellTypes.elements(&c, node, count, own.count, false)
       return
     }
     let inner = wrap(c.kept.put(&to.turns, own) + 1)
@@ -84,7 +85,7 @@ positional fn nested_read(
     nested_read(&c, &to, one, row.of, row.count, at, inner)
     return
   }
-  if c.count(node) != count { c.stop(.as_many_elements_as_the_table_has, node) }
+  if c.count(node) != count { TellTypes.elements(&c, node, count, c.count(node), false) }
   var next = first
   var place = at
   while next != nowhere and c.goes_on() bound nowhere {

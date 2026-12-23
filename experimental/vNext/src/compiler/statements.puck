@@ -31,6 +31,7 @@ import Natives
 import Numbers
 import Peopled
 import Pir
+import TellEffects
 import TellResults
 import Places
 import Plays
@@ -45,6 +46,7 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import TellDeclared
 import TellFlow
 import TellNames
 import TellRanges
@@ -812,7 +814,9 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if kind == .Let or kind == .Var {
     local(&c, node, kind == .Var)
   } else if kind == .Assign {
+    let outer = c.aim
     assign(&c, node)
+    c.aim = outer
   } else if kind == .If {
     nested_if(&c, node) else { c.stop(.deep_statements, node) }
   } else if kind == .Return {
@@ -834,7 +838,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
       if c.goes_on() { leave(&c, answer) }
     }
   } else if kind == .Discard {
-    if c.discarded == nowhere { c.stop(.fragment_only, node) return Rest() }
+    if c.discarded == nowhere { TellEffects.discard_here(&c, node) return Rest() }
     set(&c, c.discarded, c.draft.constant(.bool, 1, c.labels.c))
     flag(&c, returns)
   } else if kind == .Break or kind == .Continue {
@@ -847,7 +851,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if kind == .While {
     return asking(&c, node)
   } else if kind == .Wait {
-    if c.is_script { wait(&c, node) } else { c.stop(.script_around_this_wait, node) }
+    if c.is_script { wait(&c, node) } else { TellEffects.wait_here(&c, node, false) }
   } else if kind == .Until {
     enter_until(&c, node)
   } else if kind == .Match {
@@ -869,7 +873,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if kind == .Call or kind == .Value {
     let is_step = is_step_for_all(&c, c.part(node, 0))
     let found = Expressions.expression(&c, c.part(node, 0), Checking.Want(several = is_step))
-    if found.gives != .nothing and not is_step { c.stop(.result_that_nobody_takes, node) }
+    if found.gives != .nothing and not is_step { TellTypes.unused(&c, node, found) }
   } else {
     c.stop(Expressions.not_yet(kind), node)
   }
@@ -1008,12 +1012,12 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   let is_typed = c.kind(first) != .Missing and Expressions.is_type(c.kind(first))
   let is_crowd = Peopled.is_crowd(&c, node)
   if first == nowhere or (is_typed and first == last and not is_crowd) {
-    if first == nowhere { TellResults.binding(&c, node) } else { c.stop(.variable_without_a_value, node) }
+    if first == nowhere { TellResults.binding(&c, node) } else { unassigned(&c, node) }
     return
   }
   let name = c.name(c.word(node, 1))
   if not c.is_free(name) {
-    c.stop(.name_of_its_own, node)
+    TellDeclared.duplicate_name(&c, node, c.names.text(name))
     return
   }
   if is_crowd {
@@ -1031,6 +1035,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   if is_typed {
     type = Expressions.said(&c, first)
     found = fitted(&c, last, type)
+    if c.telling and c.why == .fault { TellEffects.local(&c, node, type) }
   } else if c.kind(last) == .Match or c.kind(last) == .Block {
     found = Matches.given(&c)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
@@ -1039,25 +1044,52 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     if not c.goes_on() { return }
     found = Expressions.valued(&c, last, Expressions.binding(&c, last))
     if found.gives == .sampled {
-      if changes { c.stop(.snapshot_record, last) return }
+      if changes { TellEffects.immutable(&c, node, last) return }
       hand_over(&c)
       if name != c.name("_") { c.mean(name, .sampled, found.value) }
       return
     }
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
-  if changes and found.is_shown_tag { c.stop(.snapshot_enum, last) return }
-  if c.goes_on() and found.gives == .nothing { c.stop(.value, node) }
+  if changes and found.is_shown_tag { TellEffects.immutable(&c, node, last) return }
+  if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, last) }
   if not is_typed and Payloads.is_optional(&c, type.type) {
     // Only what nobody looks at may be none here.
-    if c.names.text(name) != "_" { c.stop(.value_that_is_not_none, node) }
+    if c.names.text(name) != "_" { let _ = TellTypes.missing(&c, last) }
     found = Payloads.opened(&c, found)
     type.type = found.type
   }
-  if changes and not is_typed and Borrows.is_steady(&c, type.type) { c.stop(.let_for_a_place, node) }
+  if changes and not is_typed and Borrows.is_steady(&c, type.type) { TellTypes.steady(&c, node, type.type) }
   hand_over(&c)
   if not c.goes_on() { return }
+  if Optionals.is_one(&c, type.type) and c.names.text(name) != "_" { let _ = TellTypes.missing(&c, last) return }
   Locals.bind(&c, name, type, found, changes)
+}
+
+// Before any branches or writes, a read in the following expression has no path from an assignment.
+// Leave the other cases for definite assignment across blocks.
+positional fn unassigned(c: &Checking.Checking, node: u32) {
+  let name = c.word(node, 1)
+  let next = c.after(TellRanges.parent(&c, node), node)
+  let kind = c.kind(next)
+  let plain = kind == .Assign and c.count(next) == 2 and c.kind(c.first(next)) == .Name
+  if (plain or kind == .Return or kind == .Let or kind == .Var) and name != "_" and c.is_free(c.name(name)) {
+    let value = c.part(next, sat(c.count(next) - 1))
+    var callee = nowhere
+    for at in value..max(value, c.tree.node(value).next) {
+      let what = c.kind(at)
+      if what == .Name {
+        if at != callee and c.word(at, 0) == name { TellResults.unassigned(&c, node, at) return }
+      } else if what == .Invoke {
+        callee = c.first(at)
+      } else if what == .Binary {
+        if c.own(at) == "and" or c.own(at) == "or" { break }
+      } else if what != .Arguments and what != .Argument and what != .Group and what != .Unary and what != .Number {
+        break
+      }
+    }
+  }
+  c.stop(.variable_without_a_value, node)
 }
 
 // `let _ = room([T; 0], &from, had)`: gives memory back, or asks for some that nobody takes. That there is none goes
@@ -1107,7 +1139,7 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   }
   for k in 0..length(members) {
     let name = c.name(c.word(names, wrap(u32(2 * k + 1))))
-    if not c.is_free(name) { c.stop(.name_of_its_own, node) }
+    if not c.is_free(name) { TellDeclared.duplicate_name(&c, node, c.names.text(name)) }
     let own = Records.member(&c, found.type, c.text(members[k].name)) else { return }
     Locals.bind(&c, name, own.type, Records.part(&c, found, own), changes)
   }
@@ -1128,7 +1160,7 @@ positional fn apart(c: &Checking.Checking, names: u32, found: Checking.Found, ch
   for k in 0..count {
     let name = c.name(c.word(names, wrap(2 * k + 1)))
     if c.names.text(name) == "_" { continue }
-    if not c.is_free(name) { c.stop(.name_of_its_own, names) }
+    if not c.is_free(name) { TellDeclared.duplicate_name(&c, names, c.names.text(name)) }
     let part = Lanes.lane(&c, one, k)
     Locals.bind(&c, name, Records.said(&c, part.type), part, changes)
   }
@@ -1156,12 +1188,6 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
-// Whether the assignment [node] is a step, such as `x += 1`, of a place in which something is called.
-positional fn steps_a_call(c: &Checking.Checking, node: u32) -> bool {
-  let to = c.target(node)
-  return to != c.part(node, 0) and any(for at in to..max(to, c.tree.node(to).next) { c.kind(at) == .Invoke })
-}
-
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
   if Afresh.is_one(&c, node) {
@@ -1181,7 +1207,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let own = c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)
     let is_located = own.node == last and own.there.gives != .nothing
     if is_located and lane != nowhere { c.stop(.where_clauses, node) return }
-    let into = if is_located then own.there else Expressions.located(&c, member)
+    let into = if is_located then own.there else Expressions.aimed(&c, member)
     if lane != nowhere and lane >= Lanes.count(&c, into.type) { c.stop(.member_that_there_is, target) return }
     let there = if lane == nowhere then into else Places.lane(&c, into, lane)
     if there.gives != .place or not there.writes { TellNames.cannot_write_place(&c, node, target, there) }
@@ -1208,11 +1234,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       return
     }
     let step = Paces.step(&c, node)
-    let stepped = c.stepped
-    // The value reads the same place, and what is called in it runs once.
-    if steps_a_call(&c, node) { c.stepped = Checking.Stepped(node = c.target(node), there = there) }
     let found = fitted(&c, last, Records.said(&c, there.type))
-    c.stepped = stepped
     c.step = step
     // What is written may have removed members.
     if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
@@ -1262,11 +1284,11 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   c.fails = true
   let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
   c.fails = fails
-  if found.gives != .nothing { c.stop(.result_that_nobody_takes, node) }
+  if found.gives != .nothing { TellTypes.unused(&c, node, found) }
   if c.checks.count > wrap(from + 1) { c.stop(.call_where_several_things_can_fail, node) }
   if not c.goes_on() { return }
   let check = c.checks.get(from) else {
-    c.stop(.something_that_can_fail, node)
+    let _ = TellTypes.sure(&c, node, c.first(node), true)
     return
   }
   let kept = c.learned.put_off(&c.draft, check.mark)
@@ -1378,7 +1400,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
 positional fn bind_asked(c: &Checking.Checking, node: u32, own: Asked) {
   if c.kind(c.first(node)) == .Bindings { c.stop(.values_of_several_parts, node) }
   let name = c.name(c.word(node, 1))
-  if not c.is_free(name) { c.stop(.name_of_its_own, node) }
+  if not c.is_free(name) { TellDeclared.duplicate_name(&c, node, c.names.text(name)) }
   if not c.goes_on() { return }
   if own.value.gives == .sampled {
     if name != c.name("_") { c.mean(name, .sampled, own.value.value) }
@@ -1415,7 +1437,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     if to.locals.count == 0 {
       let fails = c.fails
       c.fails = true
-      own.there = Expressions.located(&c, c.target(of))
+      own.there = Expressions.aimed(&c, c.target(of))
       c.fails = fails
       own.type = Records.said(&c, own.there.type)
     }
@@ -1445,7 +1467,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if not c.goes_on() { return }
   if own.there.gives == .place { c.draft.lower(first_step, own.there.value) }
   if c.checks.count == from {
-    if not c.asked and not c.turn.is_tried { c.stop(.something_that_can_fail, of) }
+    if not c.asked and not c.turn.is_tried { let _ = TellTypes.sure(&c, of, value, true) }
     unused(&c, node)
     if not c.goes_on() { return }
   }
@@ -1543,14 +1565,14 @@ positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Foun
   let name = Matches.names(&c, part)
   if name != 0 {
     let holds = Enums.find(&c, of.type, c.word(c.first(part), 0)) else { return }
-    if not c.is_free(name) { c.stop(.name_of_its_own, part) }
+    if not c.is_free(name) { TellDeclared.duplicate_name(&c, part, c.names.text(name)) }
     if c.goes_on() { Locals.bind(&c, name, Records.said(&c, holds.type), Payloads.taken(&c, of, holds), false) }
   }
   nested_block(&c, c.child(part, .Block)) else { c.stop(.deep_statements, part) }
   c.forget(meanings)
   let is_value = (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node == node
   if is_value and not c.dead and c.kind(Matches.last_of(&c, part)) != .Value {
-    c.stop(.value_at_the_end_of_each_arm, part)
+    TellTypes.empty_arm(&c, part)
   }
 }
 
@@ -1655,7 +1677,7 @@ positional fn asked_inside(
   of: u32,
   node: u32,
 ) -> Checking.Said depth Checking.most_nested bound Views.most {
-  if may_leave(&c, node) { c.stop(.match_that_is_all_of_its_statement, node) }
+  if may_leave(&c, node) { TellTypes.match_leaves(&c, node) }
   let end = c.tree.node(node).next
   if any(for k in 0..c.locals.count { writes(&c, k, node, end, nowhere) }) { c.stop(.match_in_an_expression, node) }
   if not c.goes_on() { return Checking.Said() }
@@ -1669,7 +1691,7 @@ positional fn asked_inside(
 // Works out the `match` [node], which stands in [of]. Its arms put their last values into a local. What [of] says of it
 // is [said].
 positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking.Valued) {
-  if Matches.valued(&c, node) == nowhere { c.stop(.value_of_some_arm, node) }
+  if Matches.valued(&c, node) == nowhere { TellTypes.no_arm(&c, node) }
   var own = said
   own.node = node
   own.is_said = own.type.type != 0
@@ -1809,7 +1831,7 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
     own.type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
     own.is_said = true
-    if Payloads.is_optional(&c, found.type) { c.stop(.value_that_is_not_none, value) }
+    if Payloads.is_optional(&c, found.type) { let _ = TellTypes.missing(&c, value) }
   }
   if own.into != nowhere { keep_in(&c, Locals.values_of(&c, own.into), found) }
 }
@@ -1884,7 +1906,7 @@ positional fn nested_hand_over(c: &Checking.Checking, from: u32) depth Checking.
     }
     if is_there { Handed.share(&c, first, at) }
     if c.goes_on() and Peopled.is_moved(&c, call, stirs) {
-      c.stop(.members_that_stay_while_a_block_runs, (c.gives_over.get(first) else Checking.Give()).node)
+      TellTypes.members(&c, (c.gives_over.get(first) else Checking.Give()).node)
     }
   }
   c.waiting = from
@@ -2004,7 +2026,7 @@ positional fn take_given(c: &Checking.Checking, give: Checking.Give) {
       is_told = true
     }
     if c.names.text(name) != "_" {
-      if not c.is_free(name) { c.stop(.name_of_its_own, node) }
+      if not c.is_free(name) { TellDeclared.duplicate_name(&c, node, c.names.text(name)) }
       c.mean(name, .local, Locals.declare(&c, name, type, values, false))
     }
     c.args.count = min(c.args.count, all.at)
@@ -2084,7 +2106,7 @@ struct Goes { own: Checking.Script stand: Checking.Stand held: Checking.Found }
 positional fn take_over(c: &Checking.Checking, own: Checking.Script, held: Checking.Found) {
   for param in c.params_of(own.takes) {
     let part = Records.member(&c, held.type, c.names.text(param.name)) else { continue }
-    if not c.is_free(param.name) { c.stop(.name_of_its_own, own.node) }
+    if not c.is_free(param.name) { TellDeclared.duplicate_name(&c, own.node, c.names.text(param.name)) }
     Locals.bind(&c, param.name, param.type, Records.part(&c, held, part), false)
   }
 }
@@ -2246,7 +2268,7 @@ positional fn wait(c: &Checking.Checking, node: u32) {
   let own = c.scripts.get(c.script) else { return }
   let nth = Stands.number(&c, own, node)
   if nth == 0 {
-    c.stop(.place_where_a_script_can_wait, node)
+    TellEffects.wait_here(&c, node, true)
     return
   }
   let lasts = if Stands.asks(&c, node) then c.number(.u64, 1, c.draft.here()) else lasting(&c, node)
@@ -2267,6 +2289,7 @@ positional fn kept_at(c: &Checking.Checking, stand: Checking.Stand, type: u32, o
     let keep = c.stays.get(wrap(stand.kept.at + k)) else { break }
     let one = c.scopes.get(keep.scoped) else { break }
     if one.type == 0 { TellResults.wait_type(&c, one.node, stand.node) }
+    if c.row(one.type).is.marks & .fails != .none { TellResults.kept(&c, one.node, stand.node) }
     if not c.goes_on() { return Checking.Found() }
     let to = Records.said(&c, one.type)
     let own = c.meaning(if one.sort == .end then Stands.end_of(&c, one.node) else one.name)
@@ -2329,7 +2352,7 @@ positional fn stand(
 // asked where the script enters it, and then in each tick in which it stands inside.
 positional fn enter_until(c: &Checking.Checking, node: u32) {
   if not c.is_script {
-    c.stop(.script_around_this_wait, node)
+    TellEffects.wait_here(&c, node, false)
     return
   }
   var end = Checking.Found()
@@ -2463,7 +2486,7 @@ positional fn is_bounded(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) == .While {
     let said = c.part(node, 1)
     if c.word(said, 0) == "unbounded" and c.kind(said) != .Missing { c.stop(.limit_for_the_turns_of_a_loop, node) }
-    if c.kind(said) == .Missing and passes(&c, body(&c, node)) { c.stop(.wait_in_each_turn_or_a_bound, node) }
+    if c.kind(said) == .Missing and passes(&c, body(&c, node)) { TellEffects.turns(&c, node, body(&c, node)) }
   }
   return c.goes_on()
 }
@@ -2691,7 +2714,8 @@ positional fn peopled(c: &Checking.Checking, node: u32, over: u32, type: u32) {
   if not c.goes_on() { return }
   let of = c.row(c.row(type).is.of)
   if at.gives != .place or at.type != type { c.stop(.populations, node) }
-  if writes and (not at.writes or of.is.form != .record) { TellNames.cannot_change_members(&c, node, over) }
+  if writes and of.is.form != .record { TellTypes.loop_member(&c, node) }
+  if writes and not at.writes { TellNames.cannot_change_members(&c, node, over) }
   if of.traits & .holds_view != .none { c.stop(.members_that_stay_in_memory, node) }
   let does = Peopled.moves(&c, body(&c, node), type)
   // The function has a local for how a turn is left only if it was seen in front of it that one is.
@@ -2757,7 +2781,8 @@ positional fn meet_one(c: &Checking.Checking, l: &Turns.Loop, name: Checking.Fou
   let one = Peopled.visited(&c, l.people, name)
   let id = c.name(Peopled.told(&c, l.node))
   let each = c.name(Peopled.each(&c, l.node))
-  if not c.is_free(id) or not c.is_free(each) { c.stop(.name_of_its_own, l.node) }
+  if not c.is_free(id) { TellDeclared.duplicate_name(&c, l.node, c.names.text(id)) }
+  if not c.is_free(each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(each)) }
   Locals.bind(&c, id, Records.said(&c, name.type), name, false)
   Locals.bind(&c, each, Records.said(&c, one.type), one, false)
   block(&c, l.body)
@@ -2789,7 +2814,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let high = c.after(node, low)
   let said = c.after(node, high)
   if said == nowhere {
-    if waits(&c, node) { c.stop(.place_where_a_script_can_wait, node) }
+    if waits(&c, node) { TellEffects.wait_here(&c, node, true) }
     return walking(&c, node, low)
   }
   let waits = waits(&c, node)
@@ -2971,7 +2996,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
 }
 
 positional fn named_each(c: &Checking.Checking, l: &Turns.Loop, found: Checking.Found) {
-  if not c.is_free(l.each) { c.stop(.name_of_its_own, l.node) }
+  if not c.is_free(l.each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(l.each)) }
   Locals.bind(&c, l.each, Records.said(&c, Records.read_only(&c, l.walks.of)), found, false)
 }
 
@@ -3290,7 +3315,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     }
     if how != .gains { Turns.pace(&c, &l, counter, 0) }
     // The source does not name the turns of a loop over a population.
-    if not is_visit and not c.is_free(l.name) { c.stop(.name_of_its_own, l.node) }
+    if not is_visit and not c.is_free(l.name) { TellDeclared.duplicate_name(&c, l.node, c.names.text(l.name)) }
     if not is_visit and c.names.text(l.name) != "_" {
       counts = Locals.declare(&c, l.name, l.type, [counter], false)
       c.mean(l.name, .local, counts)

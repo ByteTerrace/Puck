@@ -36,6 +36,7 @@ import PirText
 import Reasons
 import Records
 import Tables
+import TellTypes
 import Texts
 import Types
 
@@ -239,7 +240,7 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
     let inferred = inferred_type(&c, value)
     let is = c.row(inferred).is
     if inferred == 0 or is.form != .plain or is.lanes != 1 {
-      c.stop(.constant_with_its_type, value)
+      if c.kind(value) == .Block { TellTypes.constant_block(&c, value) } else { c.stop(.constant_with_its_type, value) }
       return
     }
     to.type = Records.said(&c, c.plain(is.kind))
@@ -259,7 +260,7 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
       if cells.of != of { to.row = of }
       to.type = Records.said(&c, cells.of)
       let all = u64(count) * cells.count
-      if c.kind(value) != .List or first == nowhere { c.stop(.worked_out_constants, value) }
+      if c.kind(value) != .List or first == nowhere { TellTypes.brackets(&c, value) }
       if all == 0 or all > Tables.most { c.stop(.as_many_elements_as_the_table_has, value) }
       if c.goes_on() and not Tables.can_be(&c, cells.of) { c.stop(.elements_that_a_constant_can_hold, it.node) }
       if not c.goes_on() { return }

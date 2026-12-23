@@ -6,6 +6,7 @@ import Checking
 import Grammar
 import Lists
 import Pir
+import TellDeclared
 
 const nowhere: u32 = Pir.nowhere
 
@@ -21,14 +22,14 @@ export positional fn retired(c: &Checking.Checking, block: u32, kind: Grammar.Sy
   }
   part = c.first(block)
   while part != nowhere bound nowhere {
-    if c.kind(part) == kind or c.kind(part) == .Retired { take(&c, &all, c.child(part, .Lineage)) }
+    if c.kind(part) == kind or c.kind(part) == .Retired { take(&c, &all, c.child(part, .Lineage), false) }
     part = c.after(block, part)
   }
   let from = all.count
   part = c.first(block)
   while part != nowhere bound nowhere {
     if c.kind(part) == .Retired {
-      if kind == .EnumValue { note(&c, &all, c.word(part, 1), part) } else { take(&c, &all, part) }
+      if kind == .EnumValue { note(&c, &all, c.word(part, 1), part, part, true) } else { take(&c, &all, part, true) }
     }
     part = c.after(block, part)
   }
@@ -74,17 +75,17 @@ positional fn entered(c: &Checking.Checking, all: [u32]) -> u32 {
 }
 
 // Notes each name in [node], or nothing if that is [Pir.nowhere].
-positional fn take(c: &Checking.Checking, all: &Lists.List(u32), node: u32) {
+positional fn take(c: &Checking.Checking, all: &Lists.List(u32), node: u32, is_retired: bool) {
   if node == nowhere { return }
   var one = c.first(node)
   while one != nowhere bound nowhere {
-    if c.kind(one) == .Name { note(&c, &all, c.word(one, 0), one) }
+    if c.kind(one) == .Name { note(&c, &all, c.word(one, 0), node, one, is_retired) }
     one = c.after(node, one)
   }
 }
 
-positional fn note(c: &Checking.Checking, all: &Lists.List(u32), name: [u8], node: u32) {
+positional fn note(c: &Checking.Checking, all: &Lists.List(u32), name: [u8], parent: u32, node: u32, is_retired: bool) {
   let run = c.run(name)
-  if any(for one in all.used() { one == run }) { c.stop(.name_of_its_own, node) }
+  if any(for one in all.used() { one == run }) { TellDeclared.lineage_conflict(&c, parent, node, is_retired) }
   c.kept.push(&all, run)
 }
