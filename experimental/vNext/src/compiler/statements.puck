@@ -3462,7 +3462,6 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     // the same makes the `else` wrong, and one that falls gives it something to do.
     if not c.turn.is_sure { Expressions.learn(&c, asked, true) }
     Counts.cut(&c, from)
-    if how != .gains and l.is_limited() { Turns.reach(&c, &l, l.limit - 1) }
   } else {
     if l.end.gives == .value {
       c.learned.learn(&c.draft, counter, 1 - l.extra, l.end.value)
@@ -3499,7 +3498,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   } else if l.asks == nowhere and l.count == nowhere {
     block(&c, l.body)
   } else {
-    counts_turn(&c, &l)
+    counts_turn(&c, &l, how != .gains and l.asks != nowhere)
   }
   Reports.place(&c, told)
   if not c.dead { Turns.note(&c) }
@@ -3523,7 +3522,7 @@ positional fn counted(c: &Checking.Checking, l: &Turns.Loop, index: u32, turns: 
 }
 
 // The body of a loop that asks how many turns there were, if it has a limit. One that counts has begun one more then.
-positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
+positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop, reaches: bool) {
   if not l.is_limited() {
     block(&c, l.body)
     return
@@ -3545,7 +3544,9 @@ positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
   let yes = finish(&c, one, merged)
   let two = begin(&c)
   meet(&c, ask, merged, yes, finish(&c, two, merged), .learnt)
+  // The last condition may still be true after all turns. Only the body knows another turn remains.
   if l.over == nowhere {
+    if reaches { Turns.reach(&c, &l, l.limit - 1) }
     let single = c.draft.constant(.u32, 1, c.labels.c)
     set(&c, l.count, c.draft.put(next, [turns, single], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t))
     block(&c, l.body)
@@ -3556,6 +3557,7 @@ positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
   let rest = written(&c, l.body, c.tree.node(l.body).next, nowhere)
   c.kept.push(&c.merged, l.count)
   let guard = enter(&c, Pir.Span(at = rest.at, count = sat(rest.count + 1)))
+  if reaches { Turns.reach(&c, &l, l.limit - 1) }
   let single = c.draft.constant(.u32, 1, c.labels.c)
   set(&c, l.count, c.draft.put(next, [turns, single], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t))
   block(&c, l.body)
