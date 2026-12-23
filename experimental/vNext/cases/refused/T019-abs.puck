@@ -1,0 +1,9 @@
+// edits mend it
+module Main
+// says T019 suggestion
+fn size(n: u32) -> u32 { return abs(n) }
+// says T019 suggestion
+fn lanes(n: u32x3) -> u32x3 { return abs(n) }
+// says T019 suggestion
+fn far(n: u8) -> bool { return abs(n) > 3 }
+fn apart(a: u32, b: u32) -> i64 { return abs(i64(a) - b) }

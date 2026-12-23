@@ -1,0 +1,11 @@
+// edits mend it
+module Main
+const all: [u32] = [1, 2, 3]
+// says E002 placeholder
+const sums: u32 = 1 + sum(for i in 0..8 { i })
+// says E002 placeholder
+const has: bool = any(for x in all { x > 2 })
+// says E002 placeholder
+const list: [u32; 2] = [count(for i in 0..8 where i > 3), 1]
+// says E002 placeholder
+const each: [u32] = [for i in 0..4 { count(for k in 0..i) }]

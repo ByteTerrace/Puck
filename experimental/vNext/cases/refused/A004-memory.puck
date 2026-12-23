@@ -1,0 +1,4 @@
+// edits mend it
+module Main
+// says A004 placeholder
+const buffer: u64 = length(stack([u32; 4]))

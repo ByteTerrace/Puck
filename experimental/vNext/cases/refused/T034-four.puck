@@ -1,0 +1,14 @@
+// edits mend it
+module Main
+// says T034 placeholder
+fn product(a: u64x4) -> u64x4 { return wrap(a * 3) }
+// says T034 placeholder
+fn by_lane(a: u64x4, b: u64x4) -> u64x4 { return a >> (b & 63) }
+// says T034 placeholder
+fn by_name(a: u64x4, n: u64 in 0..=63) -> u64x4 { return a >> n }
+// says T034 placeholder
+fn halves(a: u64x4) -> u64x4 { return a / 2 }
+// says T034 placeholder
+fn chosen(a: Tx4) -> Tx4 where T in u32, u64 { return wrap(a - (a >> 1)) }
+fn low(a: u64x4) -> u64x4 { return (a & 0xffffffff) * (a >> 32) }
+fn bits(a: u64x4) -> u64x4 { return wrap((a << 3) + (~a ^ 5)) }

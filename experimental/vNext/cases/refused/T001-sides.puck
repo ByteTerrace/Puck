@@ -1,0 +1,14 @@
+// edits mend it
+module Rows
+struct Row { v: [u32; 3] w: [u32; 4] }
+// All of an array says how many elements it has, and a part of it does not.
+fn part(row: &Row, on: bool) -> u64 {
+  // says T001 placeholder
+  let rows = if on then row.v[..] else row.v[1..]
+  return length(rows)
+}
+fn lengths(row: &Row, on: bool) -> u32 {
+  // says T001 placeholder
+  let rows = if on then row.v[..] else row.w[..]
+  return rows[1]
+}
