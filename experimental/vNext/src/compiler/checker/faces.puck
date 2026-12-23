@@ -483,7 +483,9 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
     for at in 0..c.constants.count {
       let one = c.constants.get(at) else { break }
       let name = c.names.text(one.name)
-      if is_told(&c, &f, one) and Views.is_less(a = last, b = name) and (next == nowhere or Views.is_less(a = name, b = best)) {
+      if is_told(&c, &f, one)
+          and Views.is_less(a = last, b = name)
+          and (next == nowhere or Views.is_less(a = name, b = best)) {
         next = at
         from_input = false
         best = name
@@ -493,7 +495,9 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
       for at in 0..c.inputs.count {
         let one = c.inputs.get(at) else { break }
         let name = c.names.text(one.name)
-        if is_given_number(&c, one) and Views.is_less(a = last, b = name) and (next == nowhere or Views.is_less(a = name, b = best)) {
+        if is_given_number(&c, one)
+            and Views.is_less(a = last, b = name)
+            and (next == nowhere or Views.is_less(a = name, b = best)) {
           next = at
           from_input = true
           best = name

@@ -486,7 +486,11 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
   }
   let order = &pairs.used()
   let scratch: &[u32] = m.room.zeros(2 * u64(pairs.count))
-  let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  let _ = Sorts.sort_with_scratch(
+    items = &order,
+    scratch = &scratch,
+    less = (a, b) { Views.is_less(a = a.name, b = b.name) },
+  )
   let title: [u8] = if upper then "block (upper target, Zen 4)" else "block (baseline target, Zen 2)"
   var width = length(title)
   for one in pairs.used() { width = max(width, length(one.name)) }
