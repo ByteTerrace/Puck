@@ -315,6 +315,7 @@ export struct Param {
   type: Said = Said()
   lent: u32 = 0    /// The first of the buffers that it shows, one behind the other,
   levels: u32 = 0  /// and how many there are.
+  fills: u32 = 0   /// The type that its name has in the block of a test, if something else is drawn for it, or 0.
 }
 
 /// That something in a call gives [type] for the open type with the number [open], and whether that has to be [exactly]
