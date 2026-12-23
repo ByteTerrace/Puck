@@ -829,6 +829,14 @@ export positional fn fault(c: &Checking, at: u32) -> bool {
   return c.telling
 }
 
+/// A completed declaration or a check of finished code has no body to replay.
+export positional fn final_fault(c: &Checking, node: u32) -> bool {
+  if not c.goes_on() { return false }
+  let _ = c.fault(node)
+  c.told.book.source = c.tree.tokens.source
+  return true
+}
+
 /// Withdraws an attempt. The first walk may try more than one type even in a good program.
 export positional fn retry(c: &Checking) {
   if c.telling and c.why == .fault { c.told.undo() }

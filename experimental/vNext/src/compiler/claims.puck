@@ -13,6 +13,7 @@ import Numbers
 import Operators
 import Optionals
 import Pir
+import TellResults
 import Places
 import Records
 import TellRanges
@@ -106,7 +107,7 @@ export positional fn begin(c: &Checking.Checking) {
 export positional fn ask(c: &Checking.Checking, args: Of, node: u32) {
   for one in of(&c, args.claims) {
     if promises(one) or holds(&c, args, one, Checking.Found()) { continue }
-    c.stop(.what_a_function_asks_of_its_arguments, node)
+    TellResults.promise(&c, node, one, false)
   }
 }
 
@@ -150,7 +151,7 @@ export positional fn keep(c: &Checking.Checking, found: Checking.Found, node: u3
   answer = found
   for one in of(&c, own.claims) {
     if not promises(one) or holds(&c, Of(claims = own.claims, params = own.params), one, answer) { continue }
-    if not bound_of(&c, own, one, &answer, node) { c.stop(.what_a_function_promises_of_its_result, node) }
+    if not bound_of(&c, own, one, &answer, node) { TellResults.promise(&c, node, one, true) }
   }
   return answer
 }

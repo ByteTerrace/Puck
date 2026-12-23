@@ -14,6 +14,7 @@ import Kinds
 import Limbs
 import Lists
 import Pir
+import TellResults
 import Places
 import Records
 import Tables
@@ -39,11 +40,11 @@ export positional fn array(c: &Checking.Checking, node: u32, type: u32) -> u32 {
   if not is_listed and not is_number {
     // Of a struct and of flags only `0` can be said, which has each element begin as its type says.
     if not is_zero(&c, node) or of.traits & (.has_zero | .can_start) != (.has_zero | .can_start) {
-      c.stop(.value_that_a_field_begins_with, node)
+      TellResults.begins(&c, node, true)
     }
     return 0
   }
-  if of.traits & .in_place != .none { c.stop(.value_that_a_field_begins_with, node) }
+  if of.traits & .in_place != .none { TellResults.begins(&c, node, true) }
   if of.traits & (.holds_view | .holds_address | .open | .floating) != .none {
     c.stop(.arrays_that_begin_with_values, node)
   }

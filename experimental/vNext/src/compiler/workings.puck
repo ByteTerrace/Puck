@@ -25,6 +25,7 @@ import Listings
 import Lists
 import Memory
 import Pir
+import TellResults
 import PirText
 import Reasons
 import Records
@@ -325,7 +326,7 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
     c.why = .none
   }
   if not job.can_run { c.stop(.worked_out_constants, job.value) }
-  if w.is_barred { c.stop(.constant_without_addresses, job.value) }
+  if w.is_barred { let _ = TellResults.constant(&c, job.value, true) }
   if not c.goes_on() { return false }
   var left = job.turn
   var turn = cell.turn
@@ -373,7 +374,7 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job) {
     }
     return
   }
-  if w.is_barred or (job.is_value and reaches_memory(&c)) { c.stop(.constant_without_addresses, job.value) }
+  if w.is_barred or (job.is_value and reaches_memory(&c)) { let _ = TellResults.constant(&c, job.value, true) }
   let r = stack(Interpreter.Run)
   let from = &c.kept.arena.source
   r.module = c.module

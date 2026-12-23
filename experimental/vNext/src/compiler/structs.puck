@@ -12,6 +12,7 @@ import Lineages
 import Lists
 import Opens
 import Pir
+import TellResults
 import Records
 import Scripts
 import Stands
@@ -132,6 +133,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     if kind != .Member and kind != .Field { c.stop(Expressions.not_yet(kind), part) }
     if not c.goes_on() { return }
     parts[k] = if kind == .Field then field(&c, part) else member(&c, part)
+    if c.why == .fault and parts[k].type != 0 { let _ = c.is_done(0, false) }
     if any(for before in 0..k { parts[before].name == parts[k].name }) { c.stop(.name_of_its_own, part) }
     part = c.after(own.node, part)
   }
@@ -241,7 +243,10 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   if not c.goes_on() { return Types.Part() }
   let is_said = begun(&c, node) != nowhere
   if row.traits & .in_place == .none {
-    if not is_said and row.traits & .begins == .none { c.stop(.value_that_a_field_begins_with, node) }
+    if not is_said and row.traits & .begins == .none {
+      TellResults.begins(&c, node, false)
+      let _ = c.is_done(0, false)
+    }
     var own = member(&c, node)
     c.kept.push(&c.starts, own.start)
     own.start = 0
@@ -256,7 +261,7 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   let is_apart = is_said and run == 0 and (not is_zero or row.traits & .begins_apart != .none)
   let is_known = if is_array and is_bare_enum(&c, cell) then is_said or (c.is_raw and can_start)
       else not is_unsaid(&c, type) and (can_start or not is_array or (is_said and not is_zero))
-  if is_apart or not is_known { c.stop(.value_that_a_field_begins_with, node) }
+  if is_apart or not is_known { TellResults.begins(&c, node, is_said) }
   c.kept.push(&c.starts, run)
   return Types.Part(name = c.run(c.word(node, 0)), type = type, was = Lineages.earlier(&c, node, false))
 }
