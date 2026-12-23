@@ -67,7 +67,7 @@ public sealed partial class Lowering {
             var symbol = new FunctionSymbol($"{root.function.Name}{FunctionSymbol.Block}{root.blocks.Count + 1}", root.function.Syntax) { Result = h.As.Gives, Body = h.Body, Any = root.function.Any };
             var at = root.blocks.Count;
             root.blocks.Add(null!);  // Its place, before the blocks in it.
-            var b = new Body(owner, symbol) { around = this, at = this.at };
+            var b = new Body(owner, symbol, this.at) { around = this };
             foreach (var p in h.Takes) {
                 b.Set(p, [.. p.Type.Leaves.Select(t => b.Parameter(p.Name, t))]);
             }

@@ -243,7 +243,8 @@ export struct Step {
   /// How many operands of a [Op.call] the functions among its fillers change. They follow the arguments.
   carried: u32 = 0
   shared: u32 = 0  /// How many of them those functions only read. They come last.
-  /// Where it comes from: a number that only who gave it reads, or 0. In a module it is one of [Module.marks].
+  /// Where it comes from: a number that only who gave it reads, or 0. In a module that passes take it is one of
+  /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
   number: i64 = 0  /// The number that its [op] speaks of.
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], or how often the
