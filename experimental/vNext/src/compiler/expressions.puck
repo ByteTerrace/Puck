@@ -3239,7 +3239,8 @@ positional fn as_count(c: &Checking.Checking, found: Checking.Found) -> Checking
   return Operators.turn(&c, again(&c, found), .u64)
 }
 
-// What [end] adds to [first], if it is made as such a sum, or nothing: that very value, for in a raw module it may not be read again.
+// What [end] adds to [first], if it is made as such a sum, or nothing. It is that very value, for in a raw module the
+// number may not be read again.
 positional fn added(c: &Checking.Checking, first: Checking.Found, end: Checking.Found) -> Checking.Found {
   if first.gives != .value or end.gives != .value { return Checking.Found() }
   let at = c.draft.code.maker(end.value)
