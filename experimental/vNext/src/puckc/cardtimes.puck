@@ -1,0 +1,228 @@
+/// Tells how long each pass of the worlds took on the graphics card, from the lines that a node writes about it to its
+/// log (`spec/frame.md` §7). They name a pass by its number, and the plan by the digest of what it draws.
+///
+///     let known = stack(Lists.List(CardTimes.Known))
+///     CardTimes.know(&m, &s, &world, &known)
+///     CardTimes.say(&m, log, known.used())
+raw module CardTimes
+import Blueprints
+import Lists
+import Pens
+import Sessions
+import Sha256
+import Shell
+import Texts
+import Builds
+
+/// A plan that the node can draw: its passes by their numbers, and its budget as text.
+export struct Known { schema: [u8] names: [Shell.Path] budget: [u8] }
+
+// The times of a pass in one report, in hundredths of a microsecond.
+struct Time { report: u32 of: [u8] middle: u64 mean: u64 longest: u64 }
+
+// Where the first section of a plan begins, behind its sizes.
+const sections: u64 = 32
+
+/// Adds the plan of [world], which [Builds.compose] made from [s], to those that [say] knows.
+export positional fn know(m: &Shell.Shell, s: &Sessions.Session, world: &Builds.World, to: &Lists.List(Known)) {
+  let plan = stack(Blueprints.Plan)
+  let p = stack(Pens.Pen)
+  p.read(world.plan, &m.room.arena.source)
+  let sizes = world.plan[16..24] else { return }
+  if not Blueprints.pass(&p, &plan) { return }
+  let begin = sat(sections + u64(load(u32, sizes)))
+  let drawn = world.plan[begin..sat(begin + u64(load(u32, sizes[4..])))] else { return }
+  let h = stack(Sha256.Hasher)
+  let digest = stack([u8; 32])
+  h.update("puck.present.v1\0")
+  h.update(drawn)
+  h.finish(digest)
+  let names = stack(Lists.List(Shell.Path))
+  let blocks = plan.blocks
+  for k in 1..length(blocks) {
+    let key = blocks[k].key
+    let part = s.parts.get(module_of(&s, world.part, key)) else { continue }
+    if part.made == 0 { continue }
+    let rest = stack(Texts.Cursor)
+    rest.rest = Sessions.checked_at(part.made)[0].passes.used()
+    while true bound greatest(u32) {
+      let line = stack(Texts.Cursor)
+      line.rest = rest.read_until('\n') else { break }
+      let name = line.read_until('\t') else { break }
+      m.room.push(&names, Shell.Path(text = m.joined(m.joined(key, "."), name)))
+    }
+  }
+  let budget = stack(Lists.List(u8))
+  let targets = plan.targets
+  for one in targets {
+    if one.frame == 0 { continue }
+    if budget.count != 0 { m.room.push_all(&budget, ", ") }
+    m.room.push_all(&budget, "budget ")
+    put_time(&m, &budget, one.frame / 10)
+    m.room.push_all(&budget, " @ ")
+    m.room.push_all(&budget, one.profile)
+  }
+  let text = Builds.hex(&m.room, digest)
+  m.room.push(&to, Known(schema = text[0..8] else "", names = names.used(), budget = budget.used()))
+}
+
+// The module of the instance [key] of the world at [world], as its place in [Sessions.Session.parts].
+positional fn module_of(s: &Sessions.Session, world: u32, key: [u8]) -> u32 {
+  let part = s.parts.get(world) else { return greatest(u32) }
+  let realm = &Sessions.realm_at(part.realm)[0]
+  let names = s.known()
+  for one in realm.work.world.instances.used() {
+    if one.key == key { return names[one.module] else greatest(u32) }
+  }
+  return greatest(u32)
+}
+
+/// Says a table of all reports in [log] of what was drawn last: for each pass the middle of the reports' middles, that of
+/// their means, the least and the greatest mean, and the longest time of all. The first report is left out if there are
+/// others, as the card has not reached its clock by then.
+export positional fn say(m: &Shell.Shell, log: [u8], known: [Known]) {
+  let all = stack(Lists.List(Time))
+  let schemas = stack(Lists.List(Shell.Path))
+  let frames = stack(Lists.List(u64))
+  let lines = stack(Texts.Cursor)
+  lines.rest = log
+  while true bound greatest(u32) {
+    let line = stack(Texts.Cursor)
+    line.rest = lines.read_until('\n') else { break }
+    read(&m, &line, known, &all, &schemas, &frames)
+  }
+  if schemas.count == 0 { return }
+  let last = schemas.items[schemas.count - 1] else { return }
+  let own = stack(Lists.List(u32))
+  for k in 0..schemas.count { if (schemas.items[k] else last).text == last.text { m.room.push(&own, k) } }
+  let from: u64 = if own.count > 1 then 1 else 0
+  let reports = own.used()[from..] else []
+  var drawn: u64 = 0
+  for k in reports { drawn = sat(drawn + (frames.items[k] else 0)) }
+  let passes = stack(Lists.List(Shell.Path))
+  for one in all.used() {
+    if not any(for k in reports { k == one.report }) or any(for x in passes.used() { x.text == one.of }) { continue }
+    m.room.push(&passes, Shell.Path(text = one.of))
+  }
+  let head = stack(Lists.List(u8))
+  let longest_name = max(for x in passes.used() { length(x.text) }) else 0
+  let wide: u64 in 0..=4096 = clamp(longest_name, 14, 4096)
+  put_padded(&m, &head, "us on the card", wide, false)
+  m.room.push_all(&head, "   middle     mean    least greatest  longest   of ")
+  put_number(&m, &head, length(reports))
+  m.room.push_all(&head, " reports, ")
+  put_number(&m, &head, drawn)
+  m.room.push_all(&head, " frames\n")
+  Shell.say(head.used())
+  for pass in passes.used() {
+    let middles = stack(Lists.List(u64))
+    let means = stack(Lists.List(u64))
+    var longest: u64 = 0
+    for one in all.used() {
+      if one.of != pass.text or not any(for k in reports { k == one.report }) { continue }
+      put_in_order(&m, &middles, one.middle)
+      put_in_order(&m, &means, one.mean)
+      longest = max(longest, one.longest)
+    }
+    let line = stack(Lists.List(u8))
+    put_padded(&m, &line, pass.text, wide, false)
+    let middle = middles.items[middles.count / 2] else 0
+    let mean = means.items[means.count / 2] else 0
+    let least = means.items[0] else 0
+    let greatest_one = means.items[sat(means.count - 1)] else 0
+    let times = stack([middle, mean, least, greatest_one, longest])
+    for time in times {
+      let text = stack(Lists.List(u8))
+      put_time(&m, &text, time)
+      m.room.push(&line, ' ')
+      put_padded(&m, &line, text.used(), 8, true)
+    }
+    if pass.text == "all" {
+      for one in known {
+        if one.schema != last.text or one.budget == "" { continue }
+        m.room.push_all(&line, "   ")
+        m.room.push_all(&line, one.budget)
+      }
+    }
+    m.room.push(&line, '\n')
+    Shell.say(line.used())
+  }
+}
+
+// Reads `passes: <n> frames of <8 digits>, us middle/mean/longest: 0 1.00/1.00/1.00 all 1.00/1.00/1.00`, or nothing.
+positional fn read(
+  m: &Shell.Shell,
+  line: &Texts.Cursor,
+  known: [Known],
+  to: &Lists.List(Time),
+  schemas: &Lists.List(Shell.Path),
+  frames: &Lists.List(u64),
+) {
+  if not line.consume_prefix("passes: ") { return }
+  let count = Texts.parse_u64(text = line.read_until(' ') else "") else { return }
+  if not line.consume_prefix("frames of ") { return }
+  let schema = line.read_until(',') else { return }
+  if not line.consume_prefix(" us middle/mean/longest: ") { return }
+  let report = schemas.count
+  m.room.push(&schemas, Shell.Path(text = schema))
+  m.room.push(&frames, count)
+  while length(line.rest) > 0 bound 4096 {
+    let of = line.read_until(' ') else { return }
+    let middle = hundredths(line.read_until('/') else "")
+    let mean = hundredths(line.read_until('/') else "")
+    var end = line.rest
+    if let one = line.read_until(' ') { end = one } else { line.rest = "" }
+    if (end[length(end) - 1] else ' ') == '\r' { end = end[0..length(end) - 1] else end }
+    var name = of
+    if let nth = Texts.parse_u64(text = of) {
+      for one in known { if one.schema == schema { name = (one.names[nth] else Shell.Path(text = of)).text } }
+    }
+    m.room.push(&to, Time(report = report, of = name, middle = middle, mean = mean, longest = hundredths(end)))
+  }
+}
+
+// `12.34` as 1234.
+positional fn hundredths(text: [u8]) -> u64 {
+  let rest = stack(Texts.Cursor)
+  rest.rest = text
+  let first = rest.read_until('.') else text
+  return sat(sat((Texts.parse_u64(text = first) else 0) * 100) + (Texts.parse_u64(text = rest.rest) else 0))
+}
+
+positional fn put_in_order(m: &Shell.Shell, to: &Lists.List(u64), number: u64) {
+  m.room.push(&to, number)
+  var at = u64(to.count)
+  while at >= 2 bound greatest(u32) {
+    let before = to.items[at - 2] else { break }
+    if before <= number { break }
+    to.items[at - 1] = before else { break }
+    to.items[at - 2] = number else { break }
+    at -= 1
+  }
+}
+
+positional fn put_number(m: &Shell.Shell, to: &Lists.List(u8), number: u64) {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 24])
+  w.write_u64(number)
+  m.room.push_all(&to, w.written() else "")
+}
+
+// So many hundredths, with as many digits behind the point as are worth it.
+positional fn put_time(m: &Shell.Shell, to: &Lists.List(u8), time: u64) {
+  if time >= 100000 {
+    put_number(&m, &to, sat(time + 50) / 100)
+    return
+  }
+  put_number(&m, &to, time / 100)
+  m.room.push(&to, '.')
+  put_number(&m, &to, time / 10 % 10)
+  if time < 10000 { put_number(&m, &to, time % 10) }
+}
+
+positional fn put_padded(m: &Shell.Shell, to: &Lists.List(u8), text: [u8], wide: u64 in 0..=4096, before: bool) {
+  let blanks = wide - min(length(text), wide)
+  if before { for _ in 0..blanks { m.room.push(&to, ' ') } }
+  m.room.push_all(&to, text)
+  if not before { for _ in 0..blanks { m.room.push(&to, ' ') } }
+}

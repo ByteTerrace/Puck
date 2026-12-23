@@ -1,0 +1,129 @@
+/// `puckc states`: plays every world of the checkout and names those that end in another state than `spec/states.txt`
+/// says. A mistake in what the worlds use is a number like any other, and only this comparison hears it.
+raw module Outcomes
+import Lists
+import Playing
+import Shell
+import Texts
+import Workspace
+
+// Ten minutes at 60 ticks a second.
+const ticks: u64 = 36000
+const head: [u8] =
+  "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n"
+
+/// `puckc states`.
+export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  var keep = false
+  for word in words {
+    if word.text != "--keep" {
+      let _ = Workspace.refuse(first = "states takes `--keep` or nothing, not `", second = word.text, third = "`")
+      return 2
+    }
+    keep = true
+  }
+  let home = Workspace.home(&m)
+  if home == "" {
+    return Workspace.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
+  }
+  let folders = stack(Lists.List(Shell.Path))
+  m.list(m.joined(home, "/worlds"), true, &folders)
+  if let all = &folders.items[0..folders.count] { m.sort_paths(&all) }
+  let now = stack(Lists.List(Shell.Path))
+  var is_whole = true
+  for folder in folders.used() {
+    let told = stack(Lists.List(u8))
+    if not Playing.play(&m, folder.text, ticks, m.joined(home, "/out/states"), &told) {
+      Shell.say(Shell.name_of(folder.text))
+      Shell.say(" did not play to its end\n")
+      is_whole = false
+      continue
+    }
+    let rest = stack(Texts.Cursor)
+    rest.rest = told.used()
+    while length(rest.rest) > 0 bound greatest(u32) {
+      if let one = shortened(&m, line_of(&rest)) { m.room.push(&now, Shell.Path(text = one)) }
+    }
+  }
+  if let all = &now.items[0..now.count] { m.sort_paths(&all) }
+  let file = m.joined(home, "/spec/states.txt")
+  let was = stack(Lists.List(Shell.Path))
+  let rest = stack(Texts.Cursor)
+  rest.rest = m.read(file) else ""
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = line_of(&rest)
+    if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }
+  }
+  var differ: u32 = 0
+  for one in now.used() {
+    let before = found(was.used(), world_of(one.text))
+    if before == one.text { continue }
+    wrap(differ += 1)
+    Shell.say(world_of(one.text))
+    if before == "" {
+      Shell.say(" is new: `")
+    } else {
+      Shell.say(" ends in another state: `")
+      Shell.say(before)
+      Shell.say("` before, now `")
+    }
+    Shell.say(one.text)
+    Shell.say("`\n")
+  }
+  // A world that did not play has said so already, under the name of its folder.
+  if not is_whole { return 1 }
+  for one in was.used() {
+    if found(now.used(), world_of(one.text)) != "" { continue }
+    wrap(differ += 1)
+    Shell.say(world_of(one.text))
+    Shell.say(" is gone\n")
+  }
+  if keep {
+    let all = stack(Lists.List(u8))
+    m.room.push_all(&all, head)
+    for one in now.used() {
+      m.room.push_all(&all, one.text)
+      m.room.push(&all, '\n')
+    }
+    if m.write(file, all.used(), false) { return 0 }
+    return Workspace.refuse(first = "cannot write `", second = file, third = "`")
+  }
+  if differ != 0 { return 1 }
+  Shell.say("all ")
+  Shell.say_number(now.count)
+  Shell.say(" worlds end in the state that spec/states.txt says\n")
+  return 0
+}
+
+// The next line of [rest], without its end.
+positional fn line_of(rest: &Texts.Cursor) -> [u8] {
+  if let line = rest.read_until('\n') { return line }
+  let line = rest.rest
+  rest.rest = ""
+  return line
+}
+
+// `<name> tick <n> holds <hex>` of what a run says of a world at its end, or `none` for another line.
+positional fn shortened(m: &Shell.Shell, line: [u8]) -> [u8]? {
+  let state = place_of(line, ", state ") else { return none }
+  let holds = place_of(line, ", holds ") else { return none }
+  if place_of(line, " tick ") == none { return none }
+  return m.joined(line[0..state] else "", line[holds + 1..] else "")
+}
+
+// Where [word] begins in [line].
+positional fn place_of(line: [u8], word: [u8]) -> u64? {
+  for k in 0..length(line) { if (line[k..sat(k + length(word))] else "") == word { return k } }
+  return none
+}
+
+// The world that a line is of, with its key if it has one.
+positional fn world_of(line: [u8]) -> [u8] {
+  let end = place_of(line, " tick ") else 0
+  return line[0..end] else ""
+}
+
+positional fn found(lines: [Shell.Path], world: [u8]) -> [u8] {
+  for one in lines { if world_of(one.text) == world { return one.text } }
+  return ""
+}
