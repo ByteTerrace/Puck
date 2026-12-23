@@ -204,17 +204,18 @@ export positional fn limits(
       "\nnote: The lower bound is {a} and the upper bound is {b}.\nhelp: Put the smaller bound first in each lane.",
     )
     let args = c.part(node, 1)
-    if value.gives == .value and c.draft.code.type(value.value).lanes > 1 {
-      let inner = Telling.span(&c.tree, c.first(c.first(args)))
-      b.a = b.source[inner.start..inner.end] else ""
-      b.more(at.start, at.end, "\nplaceholder: {a}")
-      return value
-    }
+    let inner = Telling.span(&c.tree, c.first(c.first(args)))
     let first = Telling.span(&c.tree, c.part(args, 1))
     let last = Telling.span(&c.tree, c.part(args, 2))
     b.a = b.source[first.start..first.end] else ""
     b.b = b.source[last.start..last.end] else ""
-    b.more(first.start, last.end, "\nplaceholder: min({a}, {b}), max({a}, {b})")
+    // Do not duplicate either bound. They may have effects, or still have overlapping ranges.
+    if low.gives == .number and high.gives == .number {
+      b.more(first.start, last.end, "\nplaceholder: {b}, {a}")
+    } else {
+      b.c = b.source[inner.start..inner.end] else ""
+      b.more(at.start, at.end, "\nplaceholder: min(max({c}, {a}), {b})")
+    }
   }
   return value
 }

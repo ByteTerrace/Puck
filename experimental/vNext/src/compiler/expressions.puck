@@ -3100,7 +3100,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     let own = Checking.Want(type = want.type, kind = want.kind)
     var one = expression(&c, c.part(inner, 0), own)
     let two = expression(&c, c.part(inner, 1), beside(&c, own, one))
-    if is_untyped(&c, inner) { return never(&c, .sat_of_numbers_without_a_type, node) }
+    if is_untyped(&c, inner) { return TellTypes.needs_width(&c, node, inner, want.kind) }
     if Numbers.is_bare(one) and Numbers.is_bare(two) {
       let named = named_in(&c, inner)
       if named != .none { one = Numbers.settled(&c, one, named, c.part(inner, 0)) }
@@ -3329,7 +3329,7 @@ positional fn low_of(
       let named = named_in(&c, node)
       if named != .none { return low(&c, node, named) }
     }
-    if c.built_in(at).does == .wrap { return never(&c, .wrap_of_numbers_without_a_type, at) }
+    if c.built_in(at).does == .wrap { return TellTypes.needs_width(&c, at, inner, place) }
     return if is_plain then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
   }
   if Lanes.opened(&c, own).kind.is_fixed() {

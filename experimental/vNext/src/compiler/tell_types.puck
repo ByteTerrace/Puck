@@ -1165,6 +1165,33 @@ positional fn width(c: &Checking.Checking, fallback: [u8]) -> [u8] {
   return if word == "" then fallback else word
 }
 
+// Give one operand a width. Casting the result would still leave the operation without one.
+export positional fn needs_width(c: &Checking.Checking, node: u32, inner: u32, kind: Kinds.Kind) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let type = width(&c, if kind.is_integer() then kind.name() else "u64")
+  b.tell(
+    .T039,
+    at.start,
+    at.end,
+    "`{a}` requires a concrete integer type\nhelp: Give one operand a type, for example `{b}`.",
+    source(&c, c.first(node)),
+    type,
+  )
+  var part = inner
+  while part < c.tree.node(inner).next bound Pir.nowhere {
+    let form = c.kind(part)
+    if form == .Number or (form == .Name and c.meant(part).means == .constant) or form == .Select {
+      let number = Telling.span(&c.tree, part)
+      b.more(number.start, number.end, "\nplaceholder: {b}({})")
+      break
+    }
+    part = if form == .Conditional then c.tree.node(c.first(part)).next else wrap(part + 1)
+  }
+  return Checking.Found()
+}
+
 export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
@@ -1750,6 +1777,7 @@ export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kin
     at.start,
     at.end,
     if parent != Pir.nowhere and c.kind(parent) == .EnumValue then "\nplaceholder: greatest({a})"
+        else if c.kind(node) == .Invoke and c.kind_named(node) == kind then "\nplaceholder: {a}(0)"
         else "\nplaceholder: 0",
   )
 }

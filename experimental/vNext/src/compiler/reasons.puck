@@ -136,7 +136,6 @@ export enum Reason: u16 {
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
   result = 145
-  sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
   screen_options = 361
   set_of_flags = 151
@@ -194,7 +193,6 @@ export enum Reason: u16 {
   worked_out_constants = 228
   workload_that_ends_with_its_call = 278
   worlds = 229
-  wrap_of_numbers_without_a_type = 232
   wrap_or_sat_of_whole_numbers = 231
   versions_that_a_call_can_tell_apart = 439
 }
@@ -338,7 +336,6 @@ const rows: [Row] = [
   (.raw_modules, "raw modules", false),
   (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
   (.result, "not proved: a result", true),
-  (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
   (.set_of_flags, "not proved: a set of flags", true),
@@ -400,7 +397,6 @@ const rows: [Row] = [
   (.worked_out_constants, "constants that have to be worked out", false),
   (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
   (.worlds, "worlds", false),
-  (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false),
   (
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
