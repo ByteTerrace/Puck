@@ -1,0 +1,8 @@
+module Wrong
+// What was known of the whole vector does not hold behind a lane that is written.
+fn f(v: i32x2 in 0..8, x: i32) -> i32x2 in 0..8 {
+  var own = v
+  own.x = x
+  // says R015 placeholder
+  return own
+}
