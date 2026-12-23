@@ -218,9 +218,10 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     let _ = c.is_done(0, false)
     at = c.after(own, at)
   }
-  Afresh.declare(&c, own)
   Asks.place(&c)
   Scripts.place(&c)
+  // Behind the scripts, which give a module without a `state` one.
+  Afresh.declare(&c, own)
   // The functions of other modules stand behind these.
   let functions = c.functions.count
   c.own_functions = functions

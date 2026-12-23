@@ -102,7 +102,7 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     public InterfaceExport? Signature(string name) => Interface.Exports.FirstOrDefault(e => e.Name == name)
         ?? Interface.Generics.SelectMany(g => g.Versions).Select(v => v.As).FirstOrDefault(e => e.Name == name)
         ?? Internals?.Exports.FirstOrDefault(e => e.Name == name);
-    /// <summary>Type-checked module symbol used to locate composer errors in source.</summary>
+    /// <summary>What the checker in C# made of the module. A product of the checker in Puck (<see cref="Session.ByPuck"/>) has none, and whoever asks for it says so.</summary>
     public ModuleSymbol? Symbol { get => symbol ??= LateSymbol?.Invoke(); init => symbol = value; }
     ModuleSymbol? symbol;
     /// <summary>Returns whether the currently materialized symbol is <paramref name="of"/> without invoking the lazy checker.</summary>
@@ -119,6 +119,14 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     public ModuleSymbol? Examples { get; init; }
     /// <summary>Checks the module with its test functions, for one who needs them also where <see cref="Examples"/> has none.</summary>
     internal Func<ModuleSymbol?>? LateExamples { get; init; }
+    /// <summary>What the tools ask of the code beyond the interface.</summary>
+    internal Inside Inside { get => inside ??= Inside.Of(Symbol!); init => inside = value; }
+    Inside? inside;
+    /// <summary>The blocks of tests as they were checked, or null for a module without one.</summary>
+    internal Tests? Tests { get => tests ??= Examples is { } checkedBlocks ? Tests.Of(checkedBlocks) : null; init => tests = value; }
+    Tests? tests;
+    /// <summary>What the names in the code and in the blocks of tests stand for, where the checker gave that with the module (<see cref="Session.NamesOf"/>).</summary>
+    internal Func<IReadOnlyCollection<Reference>>? LateNames { get; init; }
     /// <summary>Whether this check reused passing tests from the on-disk cache.</summary>
     internal bool TestsCached { get; init; }
     /// <summary>What the tests of this module can reach, or null for a module without a block.</summary>
@@ -158,6 +166,20 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     }
 }
 
+/// <summary>What a build reads of a checked module, whichever checker that was.</summary>
+/// <param name="Face">Makes the interface that others see, which is that of the declaration where the module implements one.</param>
+/// <param name="Exported">The functions of the image in its order, and then <paramref name="Asked"/>, the entries of those that other worlds ask.</param>
+/// <param name="Open">The first exported function whose callers need its body, with what makes it so, or null.</param>
+/// <param name="Passes">The drawings, asked for where shaders are made.</param>
+sealed record Checked(string Name, Syntax Syntax, Module Pir, Func<ModuleInterface> Face, LayoutDescriptor? State, IReadOnlyList<string> Exported, IReadOnlyList<string> Asked,
+    bool Ticks, bool Begins, bool Migrates, Seq<string> Imports, (string Name, string What)? Open, Func<IReadOnlyList<PassShape>> Passes) {
+    public IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Relied { get; init; } = new Dictionary<string, IReadOnlyList<(string, Digest)>>();
+    public ModuleSymbol? Symbol { get; init; }
+}
+
+/// <summary>A drawing or a kernel before its shaders are made, which are the functions <paramref name="Vertex"/>, also of a kernel, and <paramref name="Fragment"/>.</summary>
+sealed record PassShape(PassProduct Of, string Vertex, string? Fragment);
+
 /// <summary>Compiles one checked module into its build artifacts.</summary>
 public static class Builder {
     /// <summary>Computes the source digest (<c>spec/plan.md §1</c>) from tokens and line breaks, omitting <c>example</c> blocks unless <paramref name="examples"/> is true.</summary>
@@ -194,25 +216,39 @@ public static class Builder {
         var pir = given is null && before?.Was(symbol) == true ? before.Pir! : Lowering.Lower(symbol, given, stages, below.Values);
         if (Both.Mixes) relied = Compiler.Relied.With(pir, relied, faces, below);
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
+        // The declaration fixes the binding hash. The module still reports its own raw status.
+        return Build(new Checked(symbol.Name, symbol.Syntax, pir, () => implemented is null ? FaceOf(symbol) : InterfaceChecker.Conform(FaceOf(symbol), implemented), symbol.State, ExportsOf(symbol),
+            [.. symbol.Functions.Where(f => f.Asker is not null).Concat(symbol.Functions.Where(f => f.Script is { Exported: true })).Select(f => f.Name)],
+            symbol.Tick is not null, symbol.Begin is not null, symbol.Migrate is not null, symbol.Imports.Concat(symbol.Through).ToArray(),
+            symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && (f.Any.Count > 0 || f.Parameters.Any(p => p.Type is Ty.Behaviour))) is { } open
+                ? (open.Of?.Name ?? open.Name, open.Of is not null ? "generic function" : open.Any.Count == 0 ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
+            () => [.. symbol.Passes.Select(p => Shape(symbol, p))]) { Relied = relied, Symbol = symbol }, faces, stages, implemented, below, before, shelf, given, pieces, beside, coded) with {
+            LateInternals = Once<ModuleInterface?>(() => PrivateFaceOf(symbol)),
+        };
+    }
+
+    /// <summary>Generates the code of a module that either checker took.</summary>
+    internal static ModuleProduct Build(Checked of, Func<string, ModuleInterface?> faces, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, bool beside = false, bool coded = true) {
+        var pir = of.Pir;
+        var raw = of.Syntax.Child(SyntaxKind.Raw) is not null;
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
-        var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
-        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && (f.Any.Count > 0 || f.Parameters.Any(p => p.Type is Ty.Behaviour))) is { } copied) {
-            var why = implemented is not null ? "this module implements an interface" : symbol.Raw ? "this module is `raw`"
+        var travels = !raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
+        if (!travels && of.Open is var (copied, what)) {
+            var why = implemented is not null ? "this module implements an interface" : raw ? "this module is `raw`"
                 : $"this module calls non-inlinable `{pir.Externals.First(e => !Travels(e, below)).Library}`";
-            throw new Refusal("T040", $"Cannot export {(copied.Of is not null ? "generic function" : copied.Any.Count == 0 ? "a function that takes behaviour," : "a function that leaves a type open,")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
+            throw new Refusal("T040", $"Cannot export {what} `{copied}` because {why}; export it from a module whose bodies can be inlined");
         }
-        var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
-        var exported = ExportsOf(symbol);
+        var state = of.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
+        var exported = of.Exported;
         // Keep `begin` and `migrate` after public exports so only plan operations refer to those ordinals. The entries of askable functions come before them.
-        string[] asked = [.. symbol.Functions.Where(f => f.Asker is not null).Concat(symbol.Functions.Where(f => f.Script is { Exported: true })).Select(f => f.Name + FunctionSymbol.Asked)];
-        string[] hidden = [.. asked, .. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        string[] asked = [.. of.Asked.Select(f => f + FunctionSymbol.Asked)];
+        string[] hidden = [.. asked, .. of.Begins ? ["begin"] : Array.Empty<string>(), .. of.Migrates ? ["migrate"] : Array.Empty<string>()];
         string[] roots = [.. exported, .. hidden];
         var hollow = Hollowed(pir);
         // Non-traveling modules stay behind call slots, so their bodies do not affect this module's machine key.
         var alone = coded ? stages.Run("hash", () => Bodies.Of(hollow, e => Travels(e, below) ? BodyOf(e, below) : null)) : bodies;
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
-        // The declaration fixes the binding hash. The module still reports its own raw status.
-        var face = implemented is null ? FaceOf(symbol) : InterfaceChecker.Conform(FaceOf(symbol), implemented);
+        var face = of.Face();
         // Only the source of the task is kept with the product, and not the work, which holds the product before.
         var making = coded ? new TaskCompletionSource<Generated>() : null;
         // A recording numbers the functions it meets, and a test that watches the emitter is told of one after the other.
@@ -228,12 +264,11 @@ public static class Builder {
         } else {
             making.SetResult(Generate());
         }
-        return new ModuleProduct(symbol.Name, face, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : (uint)(roots.Length - 1), symbol.Imports.Concat(symbol.Through).ToArray()) {
-            Making = making?.Task, Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
-            Pir = pir, Given = given, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = symbol, Relied = relied,
-            LateInternals = Once<ModuleInterface?>(() => PrivateFaceOf(symbol)),
+        return new ModuleProduct(of.Name, face, state, of.Ticks ? 0 : Block.None, of.Migrates ? (uint)(roots.Length - 1) : Block.None, of.Imports) {
+            Making = making?.Task, Begin = of.Begins ? (uint)(exported.Count + asked.Length) : Block.None,
+            Pir = pir, Given = given, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = of.Symbol, Relied = of.Relied,
             Travels = travels, Implements = implemented?.Name,
-            Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
+            Takes = of.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
         };
 
         Generated Generate() {
@@ -256,7 +291,8 @@ public static class Builder {
                 }
                 return made;
             }
-            var stagesOf = symbol.Passes.Select(p => (Vertex: Shader((p.Kernel ?? p.Vertex!).Name), Fragment: p.Kernel is null ? Shader(p.Fragment!.Name) : null)).ToArray();
+            var shapes = of.Passes();
+            var stagesOf = shapes.Select(p => (Vertex: Shader(p.Vertex), Fragment: p.Fragment is { } fragment ? Shader(fragment) : null)).ToArray();
             return stages.Run("link", () => {
                 var bytes = new Dictionary<Digest, byte[]>();
                 Digest Add(byte[] b) {
@@ -280,7 +316,7 @@ public static class Builder {
                     upperName = Add(upper.Encode());
                 }
                 Add(state.Encode());
-                var passes = symbol.Passes.Zip(stagesOf, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
+                var passes = shapes.Zip(stagesOf, (p, s) => p.Of with { Vertex = Add(s.Vertex), Fragment = s.Fragment is null ? Digest.Zero : Add(s.Fragment) }).ToArray();
                 return new Generated(name, upperName, passes, code, image, upper, shaders, bytes);
             });
         }
@@ -357,7 +393,7 @@ public static class Builder {
 
     static Seq<(string, Ty)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => (i.Name, i.Type.Homed(symbol.Name))).ToArray();
 
-    /// <summary>Builds the signatures of private authored functions and test blocks in interface format (PUCKIFC 0D).</summary>
+    /// <summary>Builds the signatures of private authored functions and test blocks in interface format (PUCKIFC 0D), with the private constants of one number and the state.</summary>
     public static ModuleInterface PrivateFaceOf(ModuleSymbol symbol) {
         var exports = symbol.Functions
             .Where(f => f.Test is not null || Usuals.IsBlock(f.Name)
@@ -371,16 +407,16 @@ public static class Builder {
                     Names = ps.Select(p => p.Name).ToArray(),
                 };
             }).ToArray();
-        return new ModuleInterface(symbol.Name, Seq<(string, Ty)>.Empty, exports, Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, symbol.Raw);
+        return new ModuleInterface(symbol.Name, Seq<(string, Ty)>.Empty, exports, symbol.Holds is { } state && !symbol.Types.ContainsKey("State") ? new[] { state } : Seq<Ty>.Empty, symbol.Worth.Values.Where(c => !symbol.Constants.ContainsKey(c.Name)).ToArray(), symbol.Raw);
     }
 
     static Seq<InterfaceConstant> NumbersOf(ModuleSymbol symbol) => symbol.Numbers.Select(n => new InterfaceConstant(n.Variable.Name, n.Variable.Type.Homed(symbol.Name), n.Start ?? Seq<UInt128>.Empty)).ToArray();
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
 
-    static PassProduct Pass(ModuleSymbol symbol, PassSymbol pass, byte[] vertex, byte[]? fragment, Func<byte[], Digest> add) {
+    static PassShape Shape(ModuleSymbol symbol, PassSymbol pass) {
         var (fields, size) = pass.Shown(symbol.State);
-        return new PassProduct(pass.Name, pass.Clear, pass.Depth, pass.Blend, fields, size, (uint)(pass.Kernel is null ? pass.Draw : pass.Elements), (uint)(pass.Kernel is null ? pass.Instances : pass.Words), add(vertex), fragment is null ? Digest.Zero : add(fragment));
+        return new(new PassProduct(pass.Name, pass.Clear, pass.Depth, pass.Blend, fields, size, (uint)(pass.Kernel is null ? pass.Draw : pass.Elements), (uint)(pass.Kernel is null ? pass.Instances : pass.Words), Digest.Zero, Digest.Zero), (pass.Kernel ?? pass.Vertex!).Name, pass.Kernel is null ? pass.Fragment!.Name : null);
     }
 
     /// <summary>Links a program and its imports into the code of a program of its own for <paramref name="platform"/>, of which <see cref="Front.Executable"/> makes a file.</summary>

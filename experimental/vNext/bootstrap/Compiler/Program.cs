@@ -175,8 +175,9 @@ public static class Program {
         try {
             // Before any thread reads a source, since what `Ahead` begins reads some.
             if (Trial(args) is { } trial) Front.From = trial;
-            // A world that `puckc both --run` plays is made of what the checker in Puck gives, and so is what these commands tell of.
-            Both.Mixes = args is ["run" or "ask" or "why", ..] && Front.From is not null;
+            // Until the checker in Puck says what a pass reads, a world is played with its functions in the modules of C#, as `puckc both --run` does.
+            Both.Mixes = args is ["run" or "why", ..] && Front.From is not null;
+            Session.ByPuck = Front.From is not null && Taken.Contains(args[0]);
             if (Environment.GetEnvironmentVariable(Both.MixesBy) is { Length: > 0 } mixes) Both.Mix(mixes);
             if (Environment.GetEnvironmentVariable(Both.MarksIn) is { Length: > 0 } marks) Both.Mark(marks);
             var directory = Environment.CurrentDirectory;
@@ -196,9 +197,12 @@ public static class Program {
     /// <summary>What names the file with the seed on trial to a process that `puckc both` starts, and to those that this one starts.</summary>
     internal const string OnTrial = "PUCK_BOTH";
 
+    /// <summary>The commands that take a module on trial from the checker in Puck alone (<see cref="Session.ByPuck"/>).</summary>
+    static readonly string[] Taken = ["check", "build", "compose", "ask", "rename", "change", "move", "uses", "find", "facts", "reference", "prices"];
+
     /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
     static string? Trial(string[] args) => args switch {
-        ["both" or "run" or "ask" or "why" or "hashes" or "link", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
+        [var command, ..] when (command is "both" or "run" or "why" or "hashes" or "link" || Taken.Contains(command)) && Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
         ["seed", var file] => file,
         ["seed", var code, _] => code,
         _ => null,

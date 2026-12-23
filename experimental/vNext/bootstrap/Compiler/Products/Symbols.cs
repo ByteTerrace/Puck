@@ -12,12 +12,11 @@ public sealed partial class ReferencePages {
         public string Name { get; } = syntax.Name(1) ?? "";
         public int Line(int at) => Syntax.Tree.Source.Position(at).Line;
         public ModuleInterface? Face { get; set; }
-        /// <summary>What the module came to in the first program that has it, or null for an interface. One from the build cache is checked when its <see cref="Symbol"/> is asked for.</summary>
+        /// <summary>What the module came to in the first program that has it, or null for an interface. One from the build cache is checked when it is asked for more than its interface.</summary>
         public ModuleProduct? Product { get; set; }
-        public ModuleSymbol? Symbol => Product?.Symbol;
         public X64.MachineCode? Machine { get; set; }
         /// <summary><see cref="Product"/> with the places in its code as its source stands. In the build cache they can be those before an edit of a comment.</summary>
-        public ModuleProduct? Placed => field ??= Product is { } p ? p with { Pir = Lowering.Lower(p.Symbol!) } : null;
+        public ModuleProduct? Placed => field ??= Product is { } p ? p with { Pir = p.Inside.Pir() } : null;
         /// <summary>All resolved references in this module, including locals.</summary>
         public HashSet<Reference> Notes { get; } = [];
         /// <summary>Outgoing and incoming cross-item references across loaded programs.</summary>

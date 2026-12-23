@@ -74,7 +74,8 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
 }
 
 /// Writes the signatures of private functions and test blocks (`example`, `property`, `workload`) to [to] using the
-/// interface format. References to private structs and `State` stay references instead of turning into `ptr` or owner.
+/// interface format, the private constants of one number and the state. References to private structs and `State` stay
+/// references instead of turning into `ptr` or owner.
 export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
   let f = stack(Face)
   f.is_private = true
@@ -128,6 +129,13 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
     private_function(&c, &f, idx, &functions[at]) else { break }
   }
   f.it.functions = functions
+  let own = c.structs.get(c.meaning(c.name("State")).at) else Checking.Struct()
+  if c.state != 0 and not own.is_exported {
+    let shown: &[u32] = c.kept.zeros(1)
+    if length(shown) > 0 { shown[0] = type(&c, &f, c.state) }
+    f.it.exported = shown
+  }
+  constants(&c, &f)
   f.it.types = f.types.items[0..f.types.count] else []
   let pen = stack(Pens.Pen)
   pen.write(&c.kept.arena.source)
@@ -323,7 +331,8 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   for k in 0..min(length(takes), length(params)) { takes[k] = type(&c, &f, params[k].type.type) }
   for k in 0..min(length(names), length(params)) { names[k] = c.names.text(params[k].name) }
   to.name = c.names.text(of.name)
-  to.signature = signature(&c, of, params)
+  // One that leaves types open has other numbers for each caller.
+  to.signature = if of.opens.count != 0 then "fn()->()" else signature(&c, of, params)
   to.takes = takes
   to.gives = type(&c, &f, of.gives.type)
   // The code of those that leave types open, are chosen from or run in shaders goes to who calls them. All others are
@@ -445,9 +454,21 @@ positional fn exported(c: &Checking.Checking, f: &Face) -> [u32] {
   return all
 }
 
-// The exported constants, in the order of their names.
+// Whether [one] is a constant of this module that stands for one number of a type.
+positional fn is_number(c: &Checking.Checking, one: Checking.Constant) -> bool {
+  if one.node == 0 or one.type.type == 0 or one.table != 0 { return false }
+  let is = c.row(one.type.type).is
+  if is.form != .plain or is.lanes != 1 { return false }
+  return length(c.text(if one.start != 0 then one.start else Records.constant(&c, one.found))) == 16
+}
+
+positional fn is_told(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> bool {
+  return if f.is_private then not one.is_exported and is_number(&c, one) else one.is_exported
+}
+
+// The constants that [f] tells of, in the order of their names: the exported ones, or the private ones of one number.
 positional fn constants(c: &Checking.Checking, f: &Face) {
-  let count = count(for one in c.constants.used() where one.is_exported)
+  let count = count(for one in c.constants.used() where is_told(&c, &f, one))
   let all: &[Interfaces.Constant] = c.kept.zeros(count)
   var last: [u8] = ""
   for k in 0..length(all) {
@@ -456,7 +477,7 @@ positional fn constants(c: &Checking.Checking, f: &Face) {
     for at in 0..c.constants.count {
       let one = c.constants.get(at) else { break }
       let name = c.names.text(one.name)
-      if one.is_exported and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
+      if is_told(&c, &f, one) and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
         next = at
         best = name
       }

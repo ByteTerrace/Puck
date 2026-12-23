@@ -232,7 +232,7 @@ public sealed partial class ReferencePages {
             Ty.Array a => Holds(a.Element, at), Ty.Population p => Holds(p.Element, at), Ty.Maybe m => Holds(m.Of, at), _ => false,
         };
         var played = Stateful;
-        return pages.Values.Any(p => played.Contains(p.Name) && p.Symbol is { } s && (p == n.Page && n.Path[1] == "state" || s.Fields.Any(f => Holds(f.Variable.Type, p.Name))));
+        return pages.Values.Any(p => played.Contains(p.Name) && p.Product is { } s && (p == n.Page && n.Path[1] == "state" || s.Inside.State.Any(t => Holds(t, p.Name))));
     }
 
     /// <summary>Applies queued edits and formats each modified source file when it parses cleanly.</summary>
