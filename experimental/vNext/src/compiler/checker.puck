@@ -596,23 +596,20 @@ positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Ed
 // Has the constant [at] be what its code gives.
 positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited.Written) {
   let job = stack(Workings.Job)
-  Workings.plan(&c, &w, at, &job)
-  var nth: u32 = 0
-  while c.goes_on() and nth < job.parts bound nowhere {
-    let parts = job.parts
+  Workings.plan(&c, at, &job)
+  while Workings.goes_on(&c, &job) bound nowhere {
     let count = c.functions.count
     let meanings = c.meanings.count
     let functions = c.module.functions.count
-    if Workings.open(&c, &job, nth) {
+    if Workings.open(&c, &w, &job) {
       function(&c, count, &to)
       c.forget(meanings)
       c.functions.count = min(c.functions.count, count)
       c.function = nowhere
-      Workings.run(&c, &w, &job, nth)
+      Workings.run(&c, &w, &job)
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
       c.module.functions.count = min(c.module.functions.count, functions)
     }
-    if job.parts == parts { wrap(nth += 1) }
   }
   Workings.close(&c, &job, at)
 }

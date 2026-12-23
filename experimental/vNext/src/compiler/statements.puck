@@ -2253,7 +2253,7 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
     return Rest()
   }
   let from = c.draft.here()
-  let table = Expressions.table(&c, over)
+  let table = Expressions.flat_table(&c, over)
   let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   Expressions.reads_each(&c, node, over)
   if not c.goes_on() { return Rest() }

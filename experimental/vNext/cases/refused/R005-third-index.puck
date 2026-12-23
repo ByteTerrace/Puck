@@ -1,0 +1,7 @@
+// The last index would still lie in the table as a whole, but not in its own row.
+module Tower
+const rooms: [[[u8; 2]; 3]; 4] = [for z in 0..4 { [for y in 0..3 { [y, z] }] }]
+fn room(z: u32 in 0..3) -> u8 {
+  // says R005 placeholder
+  return rooms[z][1][2]
+}

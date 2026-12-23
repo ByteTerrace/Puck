@@ -445,17 +445,9 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   var count: u32 = 0
   if says {
     if c.kind(c.part(type, 0)) == .ArrayType {
-      let inner = c.first(type)
-      if it.is_exported or said(&c, c.first(inner)).type != c.plain(.u8) {
-        c.stop(.tables_of_tables, it.node)
-        return 0
-      }
-      if c.kind(type) == .ArrayType and count_of(&c, c.part(type, 1), Tables.most) != c.count(value) {
-        c.stop(.as_many_elements_as_the_table_has, value)
-        return 0
-      }
-      let across = count_of(&c, c.part(inner, 1), Tables.most)
-      return if c.goes_on() then Tables.lines(&c, it.name, value, across) else 0
+      // [Listings] knows rows.
+      c.stop(.worked_out_constants, value)
+      return 0
     }
     of = said(&c, c.part(type, 0))
     if c.kind(type) == .ArrayType { count = count_of(&c, c.part(type, 1), Tables.most) }
@@ -498,14 +490,14 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   return Tables.add(&c, it.name, of.type, many, values, "")
 }
 
-/// 1 more than the number of the table that [node] names, or 0 if it names none.
-export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
-  let own = any_table(&c, node)
-  if own != 0 and Tables.across(&c, own) != 0 { c.stop(.tables_of_tables, node) return 0 }
-  return own
+/// The same, but 0 also for a table of tables, whose rows are arrays and are read where they lie.
+export positional fn flat_table(c: &Checking.Checking, node: u32) -> u32 {
+  let own = table(&c, node)
+  return if own == 0 or Tables.row_of(&c, own) != 0 then 0 else own
 }
 
-positional fn any_table(c: &Checking.Checking, node: u32) -> u32 {
+/// 1 more than the number of the table that [node] names, or 0 if it names none.
+export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
   let what = c.meant(node)
   if what.means != .constant { return 0 }
@@ -1154,7 +1146,7 @@ positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, 
   }
   let is_name = c.kind(inner) == .Name
   let base = if c.kind(inner) == .Part then ungrouped(&c, c.part(inner, 0)) else inner
-  let table = if c.kind(base) == .Name then table(&c, base) else 0
+  let table = if c.kind(base) == .Name then flat_table(&c, base) else 0
   let is_told = is_name or (own.seen.length.gives == .number and is_start(&c, own.seen.at))
   if table != 0 and is_told and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
     let bytes = Tables.bytes(&c, table)
@@ -2148,7 +2140,7 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
 // `length(v)`: how many a view or a table shows.
 positional fn measured(c: &Checking.Checking, first: u32) -> Checking.Found {
   let from = c.draft.here()
-  let table = any_table(&c, first)
+  let table = table(&c, first)
   if table != 0 { return Tables.size(&c, table) }
   let all = seen(&c, first)
   var number = all.length
@@ -2297,7 +2289,7 @@ export positional fn reads_each(c: &Checking.Checking, node: u32, over: u32) {
 // The same for a loop over the elements of what [over] is.
 positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   let from = c.draft.here()
-  let table = table(&c, over)
+  let table = flat_table(&c, over)
   let all = if table == 0 then seen(&c, over) else Tables.rows(&c, table)
   reads_each(&c, q.node, over)
   if not c.goes_on() { return }
@@ -3705,11 +3697,8 @@ positional fn snapshot(
     return SnapshotReads.apart(&c, a, b, node)
   }
   if c.kind(node) == .Element {
-    if let cell = text_cell(&c, node, when) { return cell }
-    let table = table(&c, c.first(node))
-    if table != 0 {
-      return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), when)
-    }
+    let table = table_with(&c, node)
+    if table != 0 { return element_of(&c, table, node, Tables.whole(&c, table), when) }
     let base = snapshot(&c, c.first(node), when, false)
     let is = c.row(base.type).is
     if asks_member and base.gives == .sampled and is.form == .population {
@@ -3770,11 +3759,11 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if Lanes.is_one(&c, found) { return lane(&c, found, Lanes.nth(name), node) }
     return never(&c, .members_of_constants, node)
   }
-  let table = if c.kind(base) == .Element then table(&c, c.part(base, 0)) else 0
+  let table = table_with(&c, base)
   if table != 0 {
     // Of an element all is read, but what shows something is read alone.
     let own = Records.member(&c, Tables.whole(&c, table).type.type, name) else Records.Member()
-    if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own, .direct) }
+    if Records.is_view(&c, own.type.type) { return element_of(&c, table, base, own, .direct) }
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
   if found.gives == .sampled { return SnapshotReads.taken(&c, SnapshotReads.inside(&c, found, node), node) }
@@ -4067,10 +4056,26 @@ positional fn subscript(c: &Checking.Checking, node: u32, count: u32) -> Checkin
 positional fn shader_index(c: &Checking.Checking, node: u32, count: u32) -> Checking.Found {
   let nth = subscript(&c, node, count)
   if not c.goes_on() { return Checking.Found() }
-  return Elses.within(&c, nth, Bounds.between(0, i256(count) - 1))
+  let ends = Bounds.between(0, i256(count) - 1)
+  if nth.gives == .value and not c.range(nth).within(ends) { let _ = c.draft.constant(nth.kind, 0, c.labels.c) }
+  return Elses.within(&c, nth, ends)
 }
 
-// `rows[i]`: the [part] of an element of the table with the number [table] - 1.
+// 1 more than the number of the table that [node] reads an element of, or 0: `rows[i]`, or `rows[y][x]` of a table of
+// tables. One of the rows of that is no element.
+positional fn table_with(c: &Checking.Checking, node: u32) -> u32 {
+  var at = node
+  var depth: u32 = 0
+  while c.kind(at) == .Element bound nowhere {
+    at = c.first(at)
+    sat(depth += 1)
+  }
+  if depth == 0 { return 0 }
+  let table = table(&c, at)
+  return if table != 0 and Tables.levels(&c, table) == depth then table else 0
+}
+
+// The [part] of the element that [node] reads of the table with the number [table] - 1.
 positional fn element_of(
   c: &Checking.Checking,
   table: u32,
@@ -4079,12 +4084,14 @@ positional fn element_of(
   when: Checking.Moment,
 ) -> Checking.Found {
   let count = Tables.count(&c, table)
-  var nth = subscript(&c, node, count)
+  let row = Tables.row_of(&c, table)
+  var nth = if row == 0 then subscript(&c, c.part(node, 1), count) else subscripts(&c, table, node)
   if not c.goes_on() { return nth }
   let ends = Bounds.between(0, i256(count) - 1)
   let is_named = nth.gives != .value or nth.ease == .always
   // Each column is read with the same number.
-  if nth.gives == .value and (nth.ease != .always or not c.range(nth).within(ends)) {
+  let is_again = if row == 0 then nth.ease != .always else part.leaves.count > 1
+  if nth.gives == .value and (is_again or not c.range(nth).within(ends)) {
     let _ = c.draft.constant(nth.kind, 0, c.labels.c)
     nth.ease = .always
     nth.fresh = false
@@ -4098,26 +4105,28 @@ positional fn element_of(
   return own
 }
 
-// Both indices into a fixed-length row must fit before the row and column become one table index.
-positional fn text_cell(c: &Checking.Checking, node: u32, when: Checking.Moment) -> Checking.Found? {
-  let near = c.first(node)
-  if c.kind(near) != .Element { return none }
-  let table = any_table(&c, c.first(near))
-  let width = Tables.across(&c, table)
-  if width == 0 { return none }
-  let row = shader_index(&c, c.part(near, 1), Tables.count(&c, table) / width)
-  if not c.goes_on() { return Checking.Found() }
-  let start = Tables.start_of(&c, row, width)
-  let col = shader_index(&c, c.part(node, 1), width)
-  if not c.goes_on() { return Checking.Found() }
-  let index = Tables.cell(&c, start, col)
-  if Shading.stage(&c) != .none { return SnapshotReads.element(&c, table, index, when, node) }
-  return Tables.element(&c, table, index, Tables.whole(&c, table))
+// Which of all elements `rows[y][x]` in [node] is, where each index has to lie in its own row.
+positional fn subscripts(c: &Checking.Checking, table: u32, node: u32) -> Checking.Found {
+  let levels = Tables.levels(&c, table)
+  var count = Tables.length_of(&c, table)
+  var row = Tables.row_of(&c, table)
+  var all = Checking.Found()
+  for level in 0..levels bound Checking.most_nested {
+    var at = node
+    for _ in level + 1..levels { at = c.first(at) }
+    if level > 0 { all = Tables.start_of(&c, all, count) }
+    let nth = shader_index(&c, c.part(at, 1), count)
+    if not c.goes_on() { return Checking.Found() }
+    all = if level == 0 then Operators.turn(&c, nth, .u32) else Tables.cell(&c, all, nth)
+    let is = c.row(row).is
+    count = is.count
+    row = is.of
+  }
+  return all
 }
 
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
-  if let cell = text_cell(&c, node, .direct) { return cell }
   if Peopled.is_named(&c, node) { return of_people(&c, node, false) }
   if c.kind(c.first(node)) == .Name and Shading.stage(&c) != .none {
     let what = c.meant(c.first(node))
@@ -4129,8 +4138,8 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
       return if c.goes_on() then Shading.computed(&c, what.at, nth, node) else Checking.Found()
     }
   }
-  let table = table(&c, c.part(node, 0))
-  if table != 0 { return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), .direct) }
+  let table = table_with(&c, node)
+  if table != 0 { return element_of(&c, table, node, Tables.whole(&c, table), .direct) }
   let all = seen(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)

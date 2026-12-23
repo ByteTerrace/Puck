@@ -274,7 +274,6 @@ export enum Reason: u16 {
   sum_min_and_max_of_other_values = 166
   table_of_single_numbers = 167
   table_where_a_value_stands = 168
-  tables_of_tables = 169
   test_that_calls_it = 400
   two_sets_of_the_same_flags = 170
   type_for_a_sum_with_else = 171
@@ -646,7 +645,6 @@ const rows: [Row] = [
   (.sum_min_and_max_of_other_values, "`sum`, `min` and `max` of other values", false),
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.table_where_a_value_stands, "a table where a value stands", false),
-  (.tables_of_tables, "tables of tables", false),
   (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.two_sets_of_the_same_flags, "not proved: two sets of the same flags", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
