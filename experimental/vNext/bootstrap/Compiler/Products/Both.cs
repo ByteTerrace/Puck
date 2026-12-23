@@ -19,18 +19,23 @@ static partial class Both {
     /// <summary>The reasons of functions that C# makes and that the checker in Puck does not name: the item that they stand for, or their whole file, is not for it yet.</summary>
     const string OfItem = "never reached: made of an item that stopped", OfFile = "never reached: beside a `world` or `node` in one file, which is not looked at at all";
 
-    /// <summary>What <paramref name="asked"/> names as files and directories. The name of a module begins with a capital.</summary>
+    /// <summary>What <paramref name="asked"/> names as files and directories.</summary>
     static string[] Paths(string home, IReadOnlyList<string> asked) =>
-        [.. asked.Where(a => !char.IsUpper(a[0])).Select(a => Path.GetFullPath(a, home)).Where(Path.Exists)];
+        [.. asked.Where(a => !IsName(a)).Select(a => (Said: a, Path: Path.GetFullPath(a, home)))
+            // The rest are words that say what to tell. One that is written as a path is a mistake in one.
+            .Where(a => Path.Exists(a.Path) || !a.Said.Contains(' ') && (a.Said.Contains('/') || a.Said.EndsWith(".puck", StringComparison.Ordinal))).Select(a => a.Path)];
+
+    /// <summary>Whether this is the name of a module, which begins with a capital, and no path, which can begin with that of a drive.</summary>
+    static bool IsName(string asked) => char.IsUpper(asked[0]) && !Path.IsPathRooted(asked);
 
     static bool Lies(string file, string path) => file == path || file.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
-    /// <summary>The modules that <paramref name="asked"/> names, by themselves or with a function. The names of modules begin with a capital.</summary>
-    static HashSet<string> Named(IReadOnlyList<string> asked) => [.. asked.Where(a => char.IsUpper(a[0])).Select(a => a.Split('.')[0])];
+    /// <summary>The modules that <paramref name="asked"/> names, by themselves or with a function.</summary>
+    static HashSet<string> Named(IReadOnlyList<string> asked) => [.. asked.Where(IsName).Select(a => a.Split('.')[0])];
 
     /// <summary>
     /// The programs to compare, checked in C#: the compiler's own modules and all that they import, or without what they import the modules under the paths among
-    /// <paramref name="asked"/>, each once. Where <paramref name="asked"/> names modules it is these alone. Or null, with what is wrong in them.
+    /// <paramref name="asked"/>, each once. Where <paramref name="asked"/> names modules it is these alone. Or null, with what is wrong in them or not there.
     /// </summary>
     static List<Compared>? Checked(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var (paths, named) = (Paths(home, asked), Named(asked));
@@ -67,9 +72,14 @@ static partial class Both {
             }
             all.Add(new(sources, made, ours));
         }
-        if (named.Where(n => !seen.Contains(n)).ToArray() is { Length: > 0 } none) say($"there is no module {string.Join(", ", none)} here");
-        return all;
+        // To compare nothing would look as if all of it were the same.
+        string[] none = [.. named.Where(n => !seen.Contains(n)), .. paths.Where(p => named.Count == 0 && !seen.Any(f => Lies(f, p)))];
+        if (none.Length > 0) say($"there is no module {string.Join(", ", none)} here");
+        return none.Length > 0 ? null : all;
     }
+
+    /// <summary>The files under <paramref name="paths"/> that no program of the checkout has. Each is a program of its own, such as a case.</summary>
+    static string[] Alone(string home, string[] paths) => paths.Length == 0 ? [] : [.. Files.Given(paths).Except(Programs.All(home).SelectMany(Files.Given))];
 
     /// <summary>The functions that somebody looked at and that stay other than in C#, since what Puck makes of them is right and as good or better.</summary>
     static HashSet<string> Kept(string home) => [.. File.ReadLines(Path.Combine(home, "spec", "kept.txt")).Select(l => l.Split('#')[0].Trim()).Where(l => l.Length > 0)];
@@ -102,11 +112,18 @@ static partial class Both {
         return true;
     }
 
-    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ but those of <c>spec/kept.txt</c>, `kept` for these, `same` for those that do not differ, or `whole` for the modules of which all is the same. Nothing asks for the sums. Files and directories are what to compare instead of the compiler.</param>
+    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ but those of <c>spec/kept.txt</c>, `kept` for these, `same` for those that do not differ, or `whole` for the modules of which all is the same. Nothing asks for the sums. Files and directories are what to compare instead of the compiler. Of files that are programs of their own and that C# refuses, <see cref="Refusals"/> says what Puck does.</param>
+    /// <returns>Whether C# takes the modules to compare, and Puck no program that C# refuses.</returns>
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var paths = Paths(home, asked);
         if (Checked(home, asked, shelf, say) is not { } programs) return false;
-        asked = [.. asked.Where(a => char.IsUpper(a[0]) || !Path.Exists(Path.GetFullPath(a, home)))];
+        asked = [.. asked.Where(a => IsName(a) || !Path.Exists(Path.GetFullPath(a, home)))];
+        var safe = true;
+        if (Alone(home, paths) is { Length: > 0 } alone) {
+            (var taken, safe) = Refusals.Say(home, alone, [.. paths.Where(File.Exists).Select(p => Path.GetRelativePath(home, p).Replace('\\', '/'))], asked, say);
+            programs.AddRange(taken.Select(t => new Compared(t.Sources, t.Made, [.. t.Own])));
+            if (programs.Count == 0) return safe;
+        }
         var kept = Kept(home);
         var rows = new ConcurrentBag<Row>();
         var whole = new ConcurrentBag<string>();
@@ -182,7 +199,7 @@ static partial class Both {
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
-        return true;
+        return safe;
     }
 
     /// <summary>The first thing that two interfaces say otherwise.</summary>

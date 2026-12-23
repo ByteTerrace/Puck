@@ -14,7 +14,7 @@ import Measures
 import Memory
 import Pir
 import PirText
-import Rooms
+import Supplies
 import Steps
 import Texts
 
@@ -249,7 +249,7 @@ struct Check {
   module: Pir.Module
   places: &[Place]
   edges: Lists.List(Edge)
-  room: Rooms.Room
+  supply: Supplies.Supply
   told: Texts.Writer
   // The function under way, what it is held to, and how many types it leaves open.
   function: Pir.Function
@@ -678,24 +678,24 @@ positional fn forget(c: &Check) {
 }
 
 positional fn have_value(c: &Check, number: u32) {
-  c.room.push(&c.values, number)
-  c.room.push(&c.have, c.type_of(number))
+  c.supply.push(&c.values, number)
+  c.supply.push(&c.have, c.type_of(number))
 }
 
 // Wants a type for each of the values from [span] on.
 positional fn want_values(c: &Check, span: Pir.Span) {
-  for k in 0..span.count { c.room.push(&c.want, c.type_of(wrap(span.at + k))) }
+  for k in 0..span.count { c.supply.push(&c.want, c.type_of(wrap(span.at + k))) }
 }
 
 // Wants the type of each operand of the step from [first] up to [end].
 positional fn want_operands(c: &Check, first: u32, end: u32) {
-  for k in first..max(first, end) { c.room.push(&c.want, c.operand(k)) }
+  for k in first..max(first, end) { c.supply.push(&c.want, c.operand(k)) }
 }
 
 // The parts of the shape [number] that are one value each.
 positional fn want_parts(c: &Check, number: u32) depth 64 bound 1048576 {
   let shape = c.module.shapes.get(number) else Pir.Shape()
-  if shape.type.kind != .none { c.room.push(&c.want, shape.type) }
+  if shape.type.kind != .none { c.supply.push(&c.want, shape.type) }
   let parts = shape.parts
   for k in 0..parts.count {
     want_parts(&c, c.module.parts.get(wrap(parts.at + k)) else 0) else { return }
@@ -705,7 +705,7 @@ positional fn want_parts(c: &Check, number: u32) depth 64 bound 1048576 {
 // Wants [type] of a callee: what the call hands over where that is open.
 positional fn want_given(c: &Check, type: Pir.Type) {
   if type.kind != .open {
-    c.room.push(&c.want, type)
+    c.supply.push(&c.want, type)
     return
   }
   var left = type.open
@@ -725,7 +725,7 @@ positional fn want_given(c: &Check, type: Pir.Type) {
 
 // Adds the types of the module that [span] says to [to] as they are.
 positional fn add_types(c: &Check, to: &Lists.List(Pir.Type), span: Pir.Span) {
-  for k in 0..span.count { c.room.push(&to, c.module.types.get(wrap(span.at + k)) else Pir.Type()) }
+  for k in 0..span.count { c.supply.push(&to, c.module.types.get(wrap(span.at + k)) else Pir.Type()) }
 }
 
 // Wants the types of the module that [span] says, as the call has them.
@@ -874,13 +874,13 @@ positional fn check_filler(c: &Check, g: Pir.Function, asks: Pir.Opening, symbol
   let behind = wrap(step.operands.count - step.shared)
   let changed = wrap(behind - step.carried)
   let values = Pir.rows(of = c.module.values.used(), span = block.values) else []
-  for k in 0..block.params.count { c.room.push(&c.have, (values[k] else Pir.Value()).type) }
+  for k in 0..block.params.count { c.supply.push(&c.have, (values[k] else Pir.Value()).type) }
   c.want_types(asks.takes)
   c.want_operands(changed, step.operands.count)
   let takes_well = c.is_same()
   c.forget()
   for k in 0..block.gives.count {
-    c.room.push(&c.have, (c.module.outcomes.get(wrap(block.gives.at + k)) else Pir.Outcome()).type)
+    c.supply.push(&c.have, (c.module.outcomes.get(wrap(block.gives.at + k)) else Pir.Outcome()).type)
   }
   c.want_types(asks.gives)
   c.want_operands(changed, behind)
@@ -906,8 +906,8 @@ positional fn check_split(c: &Check) {
     "PIR09 Function @{f} (`{E}`) cannot split its steps into @{s} (`{w}`).",
   )
   let word = Pir.single(kind = .u32)
-  c.room.push(&c.have, Pir.single(kind = .ptr))
-  for _ in 0..4 { c.room.push(&c.have, word) }
+  c.supply.push(&c.have, Pir.single(kind = .ptr))
+  for _ in 0..4 { c.supply.push(&c.have, word) }
   c.want_params(steps)
   let takes = c.want.count
   c.want_outcomes(steps)
@@ -1075,7 +1075,7 @@ positional fn check_end(c: &Check) {
   for k in 0..count { c.have_value(c.read(k)) }
   if ending.op == .leave {
     for k in 0..c.function.gives.count {
-      c.room.push(&c.want, (c.module.outcomes.get(wrap(c.function.gives.at + k)) else Pir.Outcome()).type)
+      c.supply.push(&c.want, (c.module.outcomes.get(wrap(c.function.gives.at + k)) else Pir.Outcome()).type)
     }
     c.match_lists("the function's results")
   } else if ending.op == .yield {
@@ -1471,14 +1471,14 @@ positional fn note_edge(c: &Check, from: u32, symbol: u32, is_called: bool) {
   let place = c.place(symbol)
   let to: u32 = place.function - 1 else { return }
   let edge = Edge(from = from, to = to, is_called = is_called)
-  c.room.push(&c.edges, edge)
+  c.supply.push(&c.edges, edge)
 }
 
-// Says that the calls could not be searched, for want of memory or since they are too many. A cycle that nobody looked
-// for has to stop the module as one that was found does.
+// Says that the calls could not be searched. A cycle that nobody looked for has to stop the module as one that was found
+// does. If they are not too many, there was no memory.
 positional fn tell_unsearched(c: &Check) {
   if c.module.functions.count <= Cycles.most_names and c.edges.count <= Cycles.most_calls {
-    c.room.run_out()
+    c.supply.mark_short()
     return
   }
   c.x = Cycles.most_names
@@ -1510,11 +1510,9 @@ positional fn function_at(c: &Check, at: u32) -> Pir.Function { return c.module.
 // there is no room for the search or the module is past the limits of [Cycles.number].
 fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> u32? {
   let edges = c.edges.used()
-  let names: &[Cycles.Name] = c.room.zeros(length(cycle))
-  let calls = room([Cycles.Call; length(edges)], &c.room.from) else {
-    c.room.run_out()
-    return none
-  }
+  let names: &[Cycles.Name] = c.supply.zeros(length(cycle))
+  let calls: &[Cycles.Call] = c.supply.zeros(length(edges))
+  if length(calls) != length(edges) or c.supply.short { return none }
   for k in 0..length(names) {
     let span = c.module.symbols.get(c.function_at(wrap(u32(k))).name) else Pir.Span()
     names[k] = Cycles.Name(start = span.at, end = wrap(span.at + span.count))
@@ -1528,7 +1526,7 @@ fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> u3
     used += 1
   }
   let text = c.module.text.used()
-  return Cycles.number(text = text, names = names, calls = calls[0..used], cycle = &cycle, from = &c.room.from)
+  return Cycles.number(text = text, names = names, calls = calls[0..used], cycle = &cycle, from = &c.supply.from)
 }
 
 // Writes the shortest way from the function [from] back to itself through functions that [within] takes.
@@ -1536,14 +1534,9 @@ fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
   let edges = c.edges.used()
   let count = c.module.functions.count
   // One more than the function from which the search reached each, and the functions in the order in which it did.
-  let before = room([u32; count], &c.room.from) else {
-    c.room.run_out()
-    return
-  }
-  let waiting = room([u32; u64(count) + 1], &c.room.from) else {
-    c.room.run_out()
-    return
-  }
+  let before: &[u32] = c.supply.zeros(count)
+  let waiting: &[u32] = c.supply.zeros(u64(count) + 1)
+  if length(waiting) != u64(count) + 1 { return }
   waiting[0] = from
   var known: u64 = 1
   for k in 0..u64(count) + 1 {
@@ -1575,14 +1568,9 @@ fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
 // Holds every cycle of calls to a known depth, and shaders to have none (`spec/pir.md` §3.11).
 positional fn check_cycles(c: &Check) {
   let count = c.module.functions.count
-  let cycle = room([u32; count], &c.room.from) else {
-    c.room.run_out()
-    return
-  }
-  let proved = room([u32; count], &c.room.from) else {
-    c.room.run_out()
-    return
-  }
+  let cycle: &[u32] = c.supply.zeros(count)
+  let proved: &[u32] = c.supply.zeros(count)
+  if length(cycle) != count or length(proved) != count { return }
   let found = number_cycles(c = &c, cycle = &cycle, counts = (_) { true }) else {
     c.tell_unsearched()
     return
@@ -1657,7 +1645,7 @@ positional fn check_limits(c: &Check, cycle: [u32], counted: bool) {
 
 // Holds every function that a shader runs to what shaders allow.
 positional fn check_shaders(c: &Check) {
-  let is_shader: &[bool] = c.room.zeros(c.module.functions.count)
+  let is_shader: &[bool] = c.supply.zeros(c.module.functions.count)
   for k in 0..length(is_shader) { is_shader[k] = c.function_at(wrap(u32(k))).effect == .gpu }
   let edges = c.edges.used()
   for _ in 0..greatest(u32) {
@@ -1677,7 +1665,7 @@ export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> 
   let c = stack(Check)
   c.module = of
   c.told = told
-  let fits = c.room.attempt(from = &from, work = () { c.check_module() })
+  let fits = c.supply.run(from = &from, work = () { c.check_module() })
   told = c.told
   if fits { return told.used == 0 }
   // What was found in lists that end too early may be no mistake.
@@ -1688,7 +1676,7 @@ export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> 
 }
 
 positional fn check_module(c: &Check) {
-  c.places = c.room.zeros(c.module.symbols.count)
+  c.places = c.supply.zeros(c.module.symbols.count)
   c.declare()
   for k in 0..c.module.functions.count {
     let f = c.function_at(k)

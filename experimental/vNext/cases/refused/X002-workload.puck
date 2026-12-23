@@ -1,0 +1,5 @@
+raw module Main
+cell box
+fn masked(n: u32) -> u64 { return u64(address(box)) & n }
+// says X002 placeholder
+workload(n: u32) { masked(n = n) }

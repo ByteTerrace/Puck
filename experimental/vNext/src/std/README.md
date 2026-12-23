@@ -24,7 +24,7 @@ Which of two neighbours to take:
   turn in a state and a [ring](collections/rings.puck) for the same outside it, a [map](collections/maps.puck) for
   what is found by a key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck)
   finds by a key what already lies in numbered places, such as texts.
-- [Growable](collections/growable.puck) where one of these has to grow, and [Rooms](collections/rooms.puck) where a job
+- [Growable](collections/growable.puck) where one of these has to grow, and [Supplies](collections/supplies.puck) where a job
   fills many of them and asks once, at its end, whether there was memory.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) has faster tables for the lines from one cell on 8x8 cells.

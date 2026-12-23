@@ -1,0 +1,6 @@
+module Rows
+fn given(v: [u32; 3], w: [u32], on: bool) -> u64 {
+  // says T001 placeholder
+  let rows = if on then v[..] else w[..]
+  return length(rows)
+}

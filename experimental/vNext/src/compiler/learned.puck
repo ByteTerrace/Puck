@@ -41,7 +41,8 @@ export positional struct Was { value: u32 range: Bounds.Range proved: Bounds.Ran
 
 /// A condition: a comparison of two values, or [Pir.Op.bits_and], [Pir.Op.bits_or] and [Pir.Op.complement] of others.
 /// Or, for [Pir.Op.prove], that [a] and [more] is at most [b], of which one may be 0 instead, for [nowhere]: that says
-/// nothing where it does not hold.
+/// nothing where it does not hold. For the first two [more] is one above a condition that is so too where the whole
+/// says how both are, or 0.
 export positional struct Ask { op: Pir.Op a: u32 b: u32 more: i256 }
 
 /// A condition and whether it holds.
@@ -493,6 +494,27 @@ positional fn of_both(l: &Learned, d: &Draft.Draft, x: Term, y: Term, sum: u32) 
   return l.range(&d, value).plus(more, d.code.type(value).kind)
 }
 
+/// The greatest number that `a + b` can be where [a] is known to be at most a difference of which [b] is taken: `n < 64
+/// - used` says that `n + used` is less than 64.
+export positional fn reaches(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
+  let x = term(&d, a)
+  let y = term(&d, b)
+  var most = greatest(i256)
+  if x.of == nowhere or y.of == nowhere { return most }
+  var at = Draft.known(&d, x.of).up
+  while at != 0 bound nowhere {
+    let fact = l.facts.get(wrap(at - 1)) else { break }
+    at = fact.up
+    let own = halves(&d, fact.high, .subtract) else { continue }
+    if own.b.of != y.of { continue }
+    let more = sat(sat(sat(x.plus + y.plus) - own.b.plus) - fact.gap)
+    let all = if own.a.of == nowhere then Bounds.exactly(own.a.plus)
+        else l.range(&d, own.a.of).plus(own.a.plus, d.code.type(own.a.of).kind)
+    if not all.is_empty() and all.high < greatest(i256) { most = min(most, sat(all.high + more)) }
+  }
+  return most
+}
+
 // The two values that the exact sum or difference [value] is made of.
 positional fn halves(d: &Draft.Draft, value: u32, op: Pir.Op) -> Halves? {
   let at = d.code.maker(value)
@@ -777,6 +799,12 @@ export positional fn promise(l: &Learned, d: &Draft.Draft, value: u32, a: u32, m
   if let own = &l.asks.items[Draft.known(&d, value).ask] { own.more = more }
 }
 
+/// Has the condition [value], which joins others, say [told] too where it says how all of them are.
+export positional fn add_to(l: &Learned, d: &Draft.Draft, value: u32, told: u32) {
+  let own = &l.asks.items[Draft.known(&d, value).ask] else { return }
+  if own.op == .bits_and or own.op == .bits_or { own.more = i256(told) + 1 }
+}
+
 /// The comparison that holds where [op] does not.
 export positional fn opposite(op: Pir.Op) -> Pir.Op {
   if op == .equal { return .unequal }
@@ -802,6 +830,7 @@ export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds:
       d.code.room.push(&l.todo, (ask.a, not one.holds))
     } else if ask.op == .bits_and or ask.op == .bits_or {
       if (ask.op == .bits_and) != one.holds { continue }
+      if ask.more > 0 { d.code.room.push(&l.todo, (sat(u32(ask.more - 1)), one.holds)) }
       d.code.room.push(&l.todo, (ask.b, one.holds))
       d.code.room.push(&l.todo, (ask.a, one.holds))
     } else {

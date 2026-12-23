@@ -1,12 +1,17 @@
 /// Arrays, and structs that hold some, that are assigned whole: `h.state = initial`. No value of them is ever made.
-/// Their bytes go from the one place to the other in words of up to 16, from the first to the last.
+/// Their bytes go from the one place to the other in words of up to 16, from the first to the last. `h.sums = 0` has
+/// every element begin with the one value.
 module Copies
+import Begins
 import Bounds
 import Checking
 import Expressions
 import Kinds
+import Leads
+import Operators
 import Pir
 import Places
+import Records
 import Types
 
 // The most bytes that are copied one word after the other. More of them take a loop.
@@ -42,11 +47,138 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   let _ = c.draft.constant(.u32, 0, c.labels.c)
 }
 
+/// Whether [node] is one value for every element of the array [to], and not another array.
+export positional fn is_each(c: &Checking.Checking, to: Checking.Found, node: u32) -> bool {
+  let row = c.row(to.type)
+  if to.gives != .place or row.is.form != .array or c.row(row.is.of).traits & .in_place != .none { return false }
+  let type = Leads.before(&c, Expressions.ungrouped(&c, node))
+  if Expressions.table(&c, node) != 0 or not c.goes_on() { return false }
+  if type != 0 {
+    let form = c.row(type).is.form
+    return form != .array and form != .view and form != .reference
+  }
+  let kind = c.kind(node)
+  return kind != .Part and kind != .Text and kind != .List and kind != .Invoke
+}
+
+/// Has every element of the array [to] be what [node] gives.
+export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  let is = c.row(to.type).is
+  let bytes = c.row(to.type).bytes
+  let into = Operators.held(&c, Places.address(&c, to))
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let found = Expressions.fitted(&c, node, Records.said(&c, is.of))
+  let values = Records.values(&c, found, false)
+  if not c.goes_on() { return }
+  let is_zero = all(for value in Checking.args_of(&c, values.at, c.args.count) {
+    c.draft.known(value).range == Bounds.exactly(0) and not c.draft.code.type(value).kind.is_float()
+  })
+  // Between the members of a struct may be bytes that no value has.
+  if is_zero or not Records.is_bitwise(&c, is.of) { clear(&c, into.value, bytes) }
+  if not is_zero {
+    let turns = Bounds.between(0, i256(is.count) - 1)
+    let outer = c.draft.open()
+    let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
+    let step = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
+    let nth = c.value(step, c.plain(.u64), c.draft.code.maker(step))
+    Places.write(&c, Places.step(&c, into, nth, is.of, 0, none), found)
+    c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+    let turn = c.draft.shut(outer)
+    let row = Pir.Step(op = .loop, traits = .indexed, number = is.count)
+    let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
+  }
+  c.args.count = min(c.args.count, values.at)
+  Places.wrote(&c, to)
+}
+
+/// Whether [node] is `T()` for what lies at [to], a struct `T` that stays there or an array of such.
+export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u32) -> bool {
+  let row = c.row(to.type)
+  if to.gives != .place or c.kind(node) != .Invoke or c.count(c.part(node, 1)) != 0 { return false }
+  let type = if row.is.form == .array then row.is.of else to.type
+  let of = c.row(type)
+  if of.is.form != .record or of.traits & .in_place == .none { return false }
+  let what = c.meant(c.part(node, 0))
+  return what.means == .type and (c.structs.get(what.at) else Checking.Struct()).type == type
+}
+
+/// Has the struct at [to], or each of the array there, begin again as its members say.
+export positional fn anew(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  let row = c.row(to.type)
+  let is_array = row.is.form == .array
+  let type = if is_array then row.is.of else to.type
+  let of = c.row(type)
+  let begins = all(for one in c.members(type) {
+    one.start != 0 or c.row(one.type).traits & (.in_place | .can_start) == (.in_place | .can_start)
+  })
+  if not begins or of.is.facts != 0 or of.traits & (.open | .peopled) != .none { c.stop(.values_in_memory, node) }
+  if not c.goes_on() { return }
+  let into = Operators.held(&c, Places.address(&c, to))
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  clear(&c, into.value, row.bytes)
+  if is_array { Begins.elements(&c, into, type, row.is.count) } else { Begins.one(&c, into, type) }
+  Places.wrote(&c, to)
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+}
+
+// Has the [bytes] from the address [into] on be zeros.
+positional fn clear(c: &Checking.Checking, into: u32, bytes: u32) {
+  let words = if bytes > unrolled then bytes / 16 else 0
+  if words != 0 {
+    let outer = c.draft.open()
+    let counter = c.draft.value(Pir.single(kind = .u32), Bounds.between(0, i256(words) - 1), c.labels.k)
+    let step = Pir.Step(op = .index, number = 16)
+    let there = c.draft.put(step, [into, counter], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    zero(&c, there, 0, 16)
+    c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+    let turn = c.draft.shut(outer)
+    let row = Pir.Step(op = .loop, traits = .indexed, number = words)
+    let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
+  }
+  var at = 16 * words
+  while at < bytes bound unrolled {
+    let size = word_size(bytes - at)
+    zero(&c, into, at, size)
+    at = min(at + size, bytes)
+  }
+}
+
+positional fn zero(c: &Checking.Checking, into: u32, at: u32, size: u32) {
+  let type = word_type(size)
+  let value = c.draft.code.result(c.draft.typed_after(c.draft.here(), type, 0, c.labels.c))
+  let store = Pir.Step(op = .store, number = at)
+  let _ = c.draft.code.append(store, [value, into], c.draft.code.no_values(), c.draft.region)
+}
+
+/// Copies what [node] names to where the view [to] shows, which says how many elements it has and can be written.
+export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  let is = c.row(to.type).is
+  let bytes = sat(i64(is.count) * Records.stride(&c, is.of))
+  let of = c.row(is.of)
+  if of.traits & (.holds_view | .holds_address | .open | .peopled) != .none or bytes > greatest(u32) {
+    c.stop(.values_in_memory, node)
+  }
+  if not c.goes_on() { return }
+  let seen = Places.seen(&c, to)
+  let into = Operators.held(&c, seen.at).value
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let from = array(&c, is, node)
+  if not c.goes_on() { return }
+  let all = u32(clamp(bytes, 0, greatest(u32)))
+  let words = if all > unrolled then all / 16 else 0
+  if words != 0 { loop_over(&c, into, from, words) }
+  rest(&c, into, from, 16 * words, all)
+  // It may show any place.
+  Places.forget(&c)
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+}
+
 // The address of the elements that [node] shows, if they are as many as the array [is] has and of its type.
 positional fn array(c: &Checking.Checking, is: Types.Type, node: u32) -> u32 {
   let from = Expressions.seen(&c, node)
   if not c.goes_on() { return Pir.nowhere }
-  let is_as_long = from.length.gives == .number and from.length.range.low == is.count
+  let long = c.proved(from.length)
+  let is_as_long = long.is_one() and long.low == is.count
   if from.of != is.of or not is_as_long or from.at.gives != .value { c.stop(.values_in_memory, node) }
   return from.at.value
 }
@@ -76,8 +208,7 @@ positional fn loop_over(c: &Checking.Checking, into: u32, from: u32, words: u32)
 positional fn rest(c: &Checking.Checking, into: u32, from: u32, first: u32, end: u32) {
   var at = first
   while at < end bound unrolled {
-    let left = end - at
-    let size: u32 in 1..=16 = if left >= 16 then 16 else if left >= 8 then 8 else if left >= 4 then 4 else min(left, 2)
+    let size = word_size(end - at)
     word(&c, into, from, at, size)
     at = min(at + size, end)
   }
@@ -85,10 +216,19 @@ positional fn rest(c: &Checking.Checking, into: u32, from: u32, first: u32, end:
 
 // Copies the word of [size] bytes that lies [at] bytes behind the address [from] to where it lies behind [into].
 positional fn word(c: &Checking.Checking, into: u32, from: u32, at: u32, size: u32) {
-  let type = if size == 16 then Pir.vector(kind = .u32, lanes = 4) else Pir.single(kind = word_of(size))
+  let type = word_type(size)
   let value = c.draft.put(Pir.Step(op = .load, number = at), [from], type, Bounds.full(type.kind), c.labels.t)
   let store = Pir.Step(op = .store, number = at)
   let _ = c.draft.code.append(store, [value, into], c.draft.code.no_values(), c.draft.region)
+}
+
+// The longest word that [left] bytes have room for.
+positional fn word_size(left: u32 in 1..=greatest(u32)) -> u32 in 1..=16 {
+  return if left >= 16 then 16 else if left >= 8 then 8 else if left >= 4 then 4 else min(left, 2)
+}
+
+positional fn word_type(size: u32) -> Pir.Type {
+  return if size == 16 then Pir.vector(kind = .u32, lanes = 4) else Pir.single(kind = word_of(size))
 }
 
 positional fn word_of(bytes: u32) -> Kinds.Kind {

@@ -1,0 +1,11 @@
+// edits mend it
+raw module Main
+fn waits() -> u32 {
+  var n: u32 = 0
+  while n < 4 unbounded { n = n + 1 }
+  return n
+}
+example {
+  // says X002 placeholder
+  waits() == 4
+}

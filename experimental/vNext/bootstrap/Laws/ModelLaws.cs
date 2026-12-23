@@ -23,6 +23,45 @@ public static class ModelLaws {
         Products();
         Reloads();
         Slices();
+        Loops();
+    }
+
+    // Holds the models to the loops of `spec/loops.txt`: one turn of each, as the mean over the slots at which a dispatch group can
+    // begin. Their jumps always go the same way: `je` is never taken, and any other is. A loop that a processor has not timed has "-".
+    static void Loops() {
+        var lines = File.ReadAllLines(Path.Combine(Paths.Root, "spec", "loops.txt"));
+        var loops = lines.Select((l, k) => (Line: l, At: k)).Where(l => l.Line.Length > 0 && (char.IsAsciiDigit(l.Line[0]) || l.Line[0] == '-'))
+            .Select(l => (Parts: l.Line.Split(' ', 5), Hex: lines[l.At + 1].Trim())).ToList();
+        static double Turn(Core core, string hex) {
+            var code = Convert.FromHexString(hex);
+            var steps = Instruction.All(code, 0, code.Length);
+            var forms = core.Of([.. steps]);
+            return Enumerable.Range(0, core.Dispatch).Average(slot => {
+                var (p, early) = (new Pipeline(core, slot), 0UL);
+                for (var turn = 0; turn < 600; turn++) {
+                    if (turn == 200) early = p.Cycles;
+                    for (var k = 0; k < steps.Count; k++) {
+                        p.Run(steps[k], forms[k]);
+                        if (!steps[k].IsJump || steps[k].Opcode == 0x74) continue;
+                        p.Taken();
+                        for (var to = steps[k].Target; k + 1 < steps.Count && steps[k + 1].At < to;) k++;
+                    }
+                }
+                return (p.Cycles - early) / 400.0;
+            });
+        }
+        Assert.True(loops.Count > 0, "spec/loops.txt has no loop");
+        var wrong = new List<string>();
+        foreach (var (core, column) in new[] { (Zen4.Core, 0), (Zen2.Core, 2) }) {
+            var now = loops.Where(l => l.Parts[column] != "-").AsParallel().AsOrdered().Select(l => (l.Parts, Said: MeasuredLaws.Said(Turn(core, l.Hex)))).ToList();
+            wrong.AddRange(now.Where(l => l.Parts[column + 1] == "-").Select(l => $"{core.Name}: the loop `{l.Parts[4]}` is timed, and not what the model says of it: write {l.Said} in its line"));
+            var timed = now.Where(l => l.Parts[column + 1] != "-").Select(l => (Name: l.Parts[4], Measured: MeasuredLaws.Read(l.Parts[column]), Then: MeasuredLaws.Read(l.Parts[column + 1]), Now: MeasuredLaws.Read(l.Said))).ToList();
+            var (says, worse) = MeasuredLaws.Held($"{core.Name}, {timed.Count} loops of spec/loops.txt", timed);
+            if (worse is not null) wrong.Add(worse);
+            Console.WriteLine($"x86/model: {says}");
+            foreach (var t in timed) Console.WriteLine($"  {t.Name,-46} measured {MeasuredLaws.Said(t.Measured),6}  model {MeasuredLaws.Said(t.Now),6}{(t.Now == t.Then ? "" : $", {MeasuredLaws.Said(t.Then)} when it was timed")}");
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
 
     // A loop over a slice has as many turns as the ends of the slice allow, also where a function gets the slice that knows nothing of it, with its body in the caller or called.
