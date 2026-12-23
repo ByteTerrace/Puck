@@ -52,14 +52,16 @@ positional fn write_size(to: &[u64], a: [u64]) {
   if is_below_zero(a) { turn(to, a) } else { let _ = BigIntegers.add(a = a, b = [], out = to) }
 }
 
-// Writes the product of [a] and [b] to [to]. Each of them has at most 256 bits beside its sign.
-positional fn multiply(to: &[u64], a: [u64], b: [u64]) {
+// A comparison may multiply a partial product that already has more than four words.
+// Keep the ninth word for the sign and reject a product that would overwrite it.
+positional fn multiply(to: &[u64], a: [u64], b: [u64]) -> bool {
   let x = stack([u64; end_words])
   let y = stack([u64; end_words])
   write_size(x, a)
   write_size(y, b)
-  let _ = BigIntegers.multiply(a = x, b = y, out = to)
+  if not BigIntegers.multiply(a = x, b = y, out = to) or (to[most_words] else 1) != 0 { return false }
   if is_below_zero(a) != is_below_zero(b) { turn(to, to) }
+  return true
 }
 
 positional fn is_less(a: [u64], b: [u64]) -> bool {
@@ -93,7 +95,7 @@ positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Ends) {
 }
 
 // Writes where the numbers lie that [op] makes of those between [a] and [b].
-positional fn make(op: Pir.Op, a: &Ends, b: &Ends, to: &Ends) {
+positional fn make(op: Pir.Op, a: &Ends, b: &Ends, to: &Ends) -> bool {
   if op == .add {
     let _ = BigIntegers.add(a = a.low, b = b.low, out = to.low)
     let _ = BigIntegers.add(a = a.high, b = b.high, out = to.high)
@@ -103,11 +105,14 @@ positional fn make(op: Pir.Op, a: &Ends, b: &Ends, to: &Ends) {
   } else {
     let made = stack([u64; end_words])
     for k in 0..4 {
-      multiply(made, if k < 2 then a.low[..] else a.high[..], if k % 2 == 0 then b.low[..] else b.high[..])
+      if not multiply(made, if k < 2 then a.low[..] else a.high[..], if k % 2 == 0 then b.low[..] else b.high[..]) {
+        return false
+      }
       if k == 0 or is_less(made, to.low) { to.low = made }
       if k == 0 or is_less(to.high, made) { to.high = made }
     }
   }
+  return true
 }
 
 /// The sum, the difference or the product of [a] and [b], as [op] says, with all of its words.
@@ -119,8 +124,7 @@ export positional fn sum(
   node: u32,
 ) -> Checking.Found {
   let is_known = op == .add or op == .subtract or op == .multiply
-  let is_long = is_one(&c, a) or is_one(&c, b)
-  if not is_known or not a.kind.is_integer() or not b.kind.is_integer() or (is_long and op == .multiply) {
+  if not is_known or not a.kind.is_integer() or not b.kind.is_integer() {
     c.stop(.more_than_256_bits, node)
   }
   if not c.goes_on() { return Checking.Found() }
@@ -133,7 +137,10 @@ export positional fn sum(
   let ends = stack(Ends)
   write_ends(&c, x, &one)
   write_ends(&c, y, &two)
-  make(op, &one, &two, &ends)
+  if not make(op, &one, &two, &ends) {
+    c.stop(.more_than_256_bits, node)
+    return Checking.Found()
+  }
   if op == .multiply and x.value == y.value { ends.low = 0 }
   let has_sign = op == .subtract or is_below_zero(ends.low)
   let bits = max(length_of(ends.low), length_of(ends.high)) + (if has_sign then 1 else 0)

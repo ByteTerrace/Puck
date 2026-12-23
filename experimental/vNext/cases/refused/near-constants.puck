@@ -124,5 +124,11 @@ struct R { a: [u8] b: u32 }
 // says T001, T001
 const r: [R] = [("ab", 1), ("c", 2)]
 const n: u32 = r[1].b
+fn f() -> u32 { return n }
+// Only a well-formed row can say the string is empty. See named-rows.puck for the nonempty case.
+module Constants26
+struct R { a: [u8] b: u32 }
+const r: [R] = [R(a = "ab", b = 1), R(a = "", b = 2)]
+// says R011
 const m: u8 = r[1].a[0]
-fn f() -> u32 { return n + m }
+fn f() -> u8 { return m }

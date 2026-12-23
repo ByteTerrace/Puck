@@ -193,8 +193,15 @@ positional fn chosen(c: &Checking.Checking, f: Planning.Node, bits: u32, end: u3
   for _ in 0..f.lanes { let _ = Numerals.number(&c, 0, bits) }
   // What comes behind the choice goes behind all of it.
   c.plans.is_begun = true
-  let yes = way(&c, f.a, f, f.yes, bits, count)
-  let no = way(&c, f.b, f, f.no, bits, count)
+  // Folding min or max can copy a choice before take_choice attaches its regions. Only the original
+  // knows where the arms compute their values, including the condition of a nested choice.
+  var choice = f
+  while choice.written != 0 bound nowhere {
+    let pair = c.plans.node(choice.written)
+    choice = c.plans.node(if pair.known == 1 then pair.a else pair.b)
+  }
+  let yes = way(&c, f.a, f, choice.yes, bits, count)
+  let no = way(&c, f.b, f, choice.no, bits, count)
   let kind: Kinds.Kind = if bits <= 64 then .i64 else if bits <= 128 then .i128 else .u64
   for k in 0..count { results[k] = c.draft.value(Pir.single(kind = kind), Bounds.full(kind), c.name("choice")) }
   Numerals.put(&c, Pir.Step(op = .branch, region = yes, other = no), [ask], results[0..count])
@@ -1047,6 +1054,8 @@ positional fn whole(c: &Checking.Checking, n: Draft.Number, own: Planning.End) -
   if own.mode == .saturate {
     let full = Bounds.full(own.kind)
     for k in 0..2 {
+      // The formula itself fits in 256 signed bits. Only the lower bound of u256 can cut it.
+      if Limbs.is_wide(own.kind) and (own.kind == .i256 or k == 0) { continue }
       let end = if k == 0 then full.high else full.low
       let has = Bounds.full(Numerals.kind(&c, Numerals.word(&c, made, 0)))
       if made.count == 1 and (if k == 0 then end >= has.high else end <= has.low) { continue }
@@ -1056,7 +1065,15 @@ positional fn whole(c: &Checking.Checking, n: Draft.Number, own: Planning.End) -
     }
   }
   let bits = 8 * own.kind.bytes()
-  return Numerals.cast(&c, Numerals.word(&c, Numerals.resized(&c, made, bits), 0), own.kind)
+  let all = Numerals.resized(&c, made, bits)
+  if Limbs.is_wide(own.kind) {
+    // Wides splits this temporary vector back into words. Converting only the first loses the sign
+    // of a negative result, as well as every bit of the magnitude above the first word.
+    let words = stack([u32; Limbs.words])
+    for k in 0..Limbs.words { words[k] = Numerals.word(&c, all, k) }
+    return Numerals.emit(&c, Pir.Step(op = .vector), words, own.kind, "rounded")
+  }
+  return Numerals.cast(&c, Numerals.word(&c, all, 0), own.kind)
 }
 
 /// Whether the step [step] is where a formula ends.

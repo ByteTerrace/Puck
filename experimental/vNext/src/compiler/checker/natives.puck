@@ -46,6 +46,10 @@ export positional fn operated(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
+  if one.gives == .nothing or two.gives == .nothing {
+    TellTypes.no_number(&c, node, if one.gives == .nothing then one else two)
+    return Checking.Found()
+  }
   if Numbers.is_bare(one) and Numbers.is_bare(two) and (one.gives == .fraction or two.gives == .fraction) {
     return Fixed.bare(&c, op, one, two, node)
   }
@@ -55,7 +59,16 @@ export positional fn operated(
     return Fixed.operate(&c, op, a, Fixed.factor(&c, two, op, want.kind, node), want, node)
   }
   if one.gives == .whole and two.gives == .whole {
-    if op == .divide and want.kind.is_fixed() { return never(&c, .formulas, node) }
+    if (op == .divide or op == .remainder) and two.range.low == 0 {
+      return TellMath.divisor(&c, node, one, two, false)
+    }
+    if (op == .shift_left or op == .shift_right) and (two.range.low < 0 or two.range.low > 255) {
+      return TellMath.shift(&c, node, one, two, 256)
+    }
+    if op == .divide and want.kind.is_fixed() and Bounds.number(.remainder, one.range.low, two.range.low) != 0 {
+      TellTypes.division(&c, node, want.kind)
+      return one
+    }
     let made = Bounds.number(op, one.range.low, two.range.low) else {
       return never(&c, .more_than_256_bits, node)
     }
@@ -101,11 +114,25 @@ export positional fn pair(
     return (never(&c, .formulas, node), b)
   }
   if exact {
-    if Numbers.is_bare(a) { return (Numbers.beside(&c, a, b.kind, node), b) }
-    return (a, Numbers.beside(&c, b, a.kind, node))
+    if Numbers.is_bare(a) { return (peer(&c, a, b, node), b) }
+    return (a, peer(&c, b, a, node))
   }
   if Numbers.is_bare(a) { return (Numbers.settled(&c, a, b.kind, node), b) }
   return (a, Numbers.settled(&c, b, a.kind, node))
+}
+
+// The wider type used to work a sum out is not a request to widen a literal next to the sum.
+positional fn peer(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
+  var made = Numbers.beside(&c, a, b.kind, node)
+  if a.gives == .whole and b.said.is_integer() and a.range.within(Bounds.full(b.said)) { made.said = b.said }
+  return made
+}
+
+// The wider of the two operand types in the source, before either was extended for an exact sum.
+positional fn wider(a: Checking.Found, b: Checking.Found) -> Kinds.Kind {
+  let x = Operators.said(a)
+  let y = Operators.said(b)
+  return if x.bytes() >= y.bytes() then x else y
 }
 
 /// [found], made of numbers of which a `wrap` or a `sat` gave one if [is_cut], also where no step reads that one.
@@ -129,7 +156,11 @@ export positional fn extreme(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return one }
-  if one.gives == .whole and two.gives == .whole { return operated(&c, op, one, two, want, node) }
+  if one.gives == .nothing or two.gives == .nothing {
+    TellTypes.no_number(&c, node, if one.gives == .nothing then one else two)
+    return Checking.Found()
+  }
+  if Numbers.is_bare(one) and Numbers.is_bare(two) { return operated(&c, op, one, two, want, node) }
   var paired = pair(
     &c,
     fractional(&c, one, two, want.kind, node),
@@ -137,12 +168,18 @@ export positional fn extreme(
     want.exact,
     node,
   )
-  if want.exact and paired.a.kind.is_integer() and paired.b.kind.is_integer() {
+  // Integer meeting compares raw endpoints. For a fixed point the integer first
+  // needs its scale, even when its raw bits would fit the other type.
+  let source = wider(paired.a, paired.b)
+  let exact = want.exact and paired.a.kind.is_integer() and paired.b.kind.is_integer()
+  if exact {
     let kind = Numbers.meeting(&c, paired.a, paired.b, want)
     if kind == .none { return TellMath.together(&c, node) }
     paired = Operators.beside(&c, paired.a, paired.b, kind)
   }
-  return marked(&c, Numbers.extreme(&c, op, paired.a, paired.b, node), one.is_cut or two.is_cut)
+  var made = Numbers.extreme(&c, op, paired.a, paired.b, node)
+  if exact { made.said = if source == made.kind then .none else source }
+  return marked(&c, made, one.is_cut or two.is_cut)
 }
 
 /// [of] between [from] and [to].
@@ -159,6 +196,7 @@ export positional fn clamped(
   var high = to
   if not c.goes_on() { return value }
   if value.gives == .whole and low.gives == .whole and high.gives == .whole {
+    if low.range.low > high.range.low { return TellMath.limits(&c, node, value, low, high) }
     let least = operated(&c, .greatest, value, low, want, node)
     return operated(&c, .least, least, high, want, node)
   }
@@ -168,11 +206,16 @@ export positional fn clamped(
   var own = if value.kind != .none then value.kind else if low.kind != .none then low.kind else high.kind
   if Numbers.is_bare(value) { value = Numbers.settled(&c, value, own, node) }
   if Numbers.is_bare(low) {
-    low = if want.exact then Numbers.beside(&c, low, value.kind, node) else Numbers.settled(&c, low, own, node)
+    low = if want.exact then peer(&c, low, value, node) else Numbers.settled(&c, low, own, node)
   }
   if Numbers.is_bare(high) {
-    high = if want.exact then Numbers.beside(&c, high, value.kind, node) else Numbers.settled(&c, high, own, node)
+    high = if want.exact then peer(&c, high, value, node) else Numbers.settled(&c, high, own, node)
   }
+  if value.kind.is_fixed() {
+    return marked(&c, Fixed.limited(&c, value, low, high, node), value.is_cut or low.is_cut or high.is_cut)
+  }
+  let ends = wider(low, high)
+  let source = if ends.bytes() > Operators.said(value).bytes() then ends else Operators.said(value)
   if not want.exact {
     // The wider of two types is that of the value from there on, and so of both ends.
     for _ in 0..2 {
@@ -190,11 +233,16 @@ export positional fn clamped(
     met.kind = part
     let kind = Numbers.meeting(&c, met, high, want)
     if kind == .none { return TellMath.together(&c, node) }
-    value = Operators.into(&c, value, kind)
-    low = Operators.into(&c, low, kind)
-    high = Operators.into(&c, high, kind)
+    Operators.meets(&c, value, source)
+    Operators.meets(&c, low, source)
+    Operators.meets(&c, high, source)
+    value = Operators.turn(&c, value, kind)
+    low = Operators.turn(&c, low, kind)
+    high = Operators.turn(&c, high, kind)
   }
-  return marked(&c, Numbers.limited(&c, value, low, high, node), value.is_cut or low.is_cut or high.is_cut)
+  var made = Numbers.limited(&c, value, low, high, node)
+  if want.exact and source.is_integer() { made.said = if source == made.kind then .none else source }
+  return marked(&c, made, value.is_cut or low.is_cut or high.is_cut)
 }
 
 /// The square root of [a].
@@ -206,7 +254,7 @@ export positional fn rooted(
 ) -> Checking.Found {
   let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
   if own.kind.is_fixed() { return Fixed.root(&c, own, node) }
-  if Numbers.is_bare(own) { return TellTypes.untyped_root(&c, node) }
+  if Numbers.is_bare(own) { return TellTypes.fractional_argument(&c, node, false) }
   if not own.kind.is_float() { return TellTypes.root(&c, node) }
   return Reals.single(&c, .root, own, node)
 }
@@ -223,6 +271,7 @@ export positional fn absolute(
   if a.kind.is_integer() and not a.kind.is_signed() { return if c.weighs then a else TellTypes.unsigned_abs(&c, node) }
   if a.kind == .bool { TellTypes.no_number(&c, node, a) return Checking.Found() }
   if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
+  if a.gives == .fraction { return Fixed.bare_absolute(&c, a, node) }
   if want.mode == .wrap and a.kind.is_integer() and a.kind.is_signed() and c.range(a).low == Bounds.full(a.kind).low {
     let x = Operators.held(&c, a)
     let neg = Numbers.operate(&c, .subtract, c.number(x.kind, 0, x.after), x, Checking.Want(mode = .wrap), node)
@@ -284,8 +333,13 @@ export positional fn whole(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  let own = if Numbers.is_bare(a) then Numbers.settled(&c, a, .fixed64, node) else a
-  return Fixed.whole(&c, op, own, if want.kind.is_integer() then want.kind else .i64, want.mode, node)
+  // The place supplies the width of the result. It says nothing of the scale of the argument.
+  if Numbers.is_bare(a) or a.kind.is_integer() {
+    return TellTypes.fractional_argument(&c, node, a.gives != .fraction)
+  }
+  // The other side of a comparison is not a destination. Swapping the sides must not change where sat stops.
+  let kind = if want.kind.is_integer() and not want.is_beside then want.kind else .i64
+  return Fixed.whole(&c, op, a, kind, want.mode, node)
 }
 
 /// What is asked of a word that [of] takes. Without a type of its own a number has that of its place, if that is one of

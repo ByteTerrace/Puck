@@ -76,6 +76,7 @@ export positional fn name(c: &Checking.Checking, type: u32) -> [u8] {
 }
 
 positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
+  if found.gives == .nothing { return "nothing" }
   if found.gives == .whole { return "integer" }
   if found.gives == .fraction { return "fraction" }
   return if found.type == 0 and found.kind != .none then found.kind.name() else name(&c, found.type)
@@ -506,6 +507,11 @@ export positional fn maybe_place(c: &Checking.Checking, node: u32) {
   )
 }
 
+export positional fn built_in_place(c: &Checking.Checking, node: u32) {
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(.T011, at.start, at.end, "This struct needs a place to be built in\nhelp: Assign it directly to its destination.", "", "")
+}
+
 export positional fn other_record(c: &Checking.Checking, node: u32, type: u32, made: u32) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
@@ -815,6 +821,10 @@ export positional fn private_script(c: &Checking.Checking, node: u32) {
 
 export positional fn script_bound(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T001, "The loop needs an integer here, but `{}` is a view\nplaceholder: 1")
+}
+
+export positional fn condition(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T001, "A condition needs a `bool`\nhelp: Compare the value with the one you expect.\nplaceholder: false")
 }
 
 export positional fn script_condition(c: &Checking.Checking, node: u32) {
@@ -1240,6 +1250,34 @@ positional fn width(c: &Checking.Checking, fallback: [u8]) -> [u8] {
   return if word == "" then fallback else word
 }
 
+// Give one operand a width. Casting the result would still leave the operation without one.
+export positional fn needs_width(c: &Checking.Checking, node: u32, inner: u32, kind: Kinds.Kind) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  let type = width(&c, if kind.is_integer() then kind.name() else "u64")
+  b.tell(
+    .T039,
+    at.start,
+    at.end,
+    "`{a}` requires a concrete integer type\nhelp: Give one operand a type, for example `{b}`.",
+    source(&c, c.first(node)),
+    type,
+  )
+  var part = inner
+  while part < c.tree.node(inner).next bound Pir.nowhere {
+    let form = c.kind(part)
+    if form == .Number or (form == .Name and c.meant(part).means == .constant) or form == .Select {
+      let number = Telling.span(&c.tree, part)
+      b.a = source(&c, part)
+      b.more(number.start, number.end, "\nplaceholder: {b}({a})")
+      break
+    }
+    part = if form == .Conditional then c.tree.node(c.first(part)).next else wrap(part + 1)
+  }
+  return Checking.Found()
+}
+
 export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
@@ -1255,16 +1293,20 @@ export positional fn complement(c: &Checking.Checking, node: u32, kind: Kinds.Ki
   return Checking.Found()
 }
 
-export positional fn untyped_root(c: &Checking.Checking, node: u32) -> Checking.Found {
+export positional fn untyped_decimal(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T039, "This decimal needs a type\nhelp: Give the argument a type.\nplaceholder: fixed64({})")
+}
+
+export positional fn fractional_argument(c: &Checking.Checking, node: u32, integer: bool) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, c.first(c.first(c.part(node, 1))))
   c.told.book.tell(
-    .T039,
+    if integer then .T001 else .T039,
     at.start,
     at.end,
-    "`sqrt` needs a fixed-point or floating-point argument\nhelp: Give the argument a type.\nplaceholder: {a}({})",
+    "`{b}` needs a fixed-point or floating-point argument\nhelp: Give the argument a type.\nplaceholder: {a}({})",
     width(&c, "fixed64"),
-    "",
+    c.word(node, 0),
   )
   return Checking.Found()
 }
@@ -1440,17 +1482,12 @@ export positional fn no_operation(c: &Checking.Checking, node: u32) -> Checking.
   )
 }
 
-export positional fn no_width(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(
-    &c,
-    node,
-    .T039,
-    "These numbers have no type, so nothing says how many bits to keep\nhelp: Give one of them a type, as in `5u8`.\nplaceholder: 0",
-  )
-}
-
 export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(&c, node, .T022, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0")
+}
+
+export positional fn missing_operand(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T001, "A call that gives nothing cannot supply this operand\nhelp: Use a call that returns a value.")
 }
 
 export positional fn missing(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -1827,7 +1864,7 @@ export positional fn matched(c: &Checking.Checking, node: u32, type: u32) {
     at.start,
     at.end,
     "`match` needs an enum, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
-    name(&c, type),
+    if type == 0 then "nothing" else name(&c, type),
     "",
   )
 }
@@ -1964,6 +2001,10 @@ export positional fn zeroed(c: &Checking.Checking, node: u32, type: u32) {
   }
 }
 
+export positional fn magnitude(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T002, "This integer needs more than 256 bits\nplaceholder: 0")
+}
+
 export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
@@ -1981,6 +2022,7 @@ export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kin
     at.start,
     at.end,
     if parent != Pir.nowhere and c.kind(parent) == .EnumValue then "\nplaceholder: greatest({a})"
+        else if c.kind(node) == .Invoke and c.kind_named(node) == kind then "\nplaceholder: {a}(0)"
         else "\nplaceholder: 0",
   )
 }

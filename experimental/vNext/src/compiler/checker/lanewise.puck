@@ -37,6 +37,25 @@ export positional fn operated(
   var b = Lanes.opened(&c, two)
   if not c.goes_on() { return Checking.Found() }
   let is_wide = Lanes.are_four(&c, a) or Lanes.are_four(&c, b)
+  // Constant division needs no u64x4 instruction. Fold the four quotients or remainders
+  // with the scalar rules, including the check for a zero divisor in any lane.
+  if is_wide and (op == .divide or op == .remainder)
+      and (Lanes.is_known(&c, one) or a.gives == .number or a.gives == .whole)
+      and (Lanes.is_known(&c, two) or b.gives == .number or b.gives == .whole) {
+    let first = c.given.count
+    for k in 0..4 {
+      let x = Lanes.lane(&c, one, k)
+      let y = Lanes.lane(&c, two, k)
+      let part = Natives.operated(&c, op, x, y, Checking.Want(kind = .u64), node)
+      if not c.goes_on() { c.given.count = min(first, c.given.count) return part }
+      c.kept.push(&c.given, part)
+    }
+    Lanes.forget(&c, one)
+    Lanes.forget(&c, two)
+    let all = Lanes.gathered(&c, .u64, first)
+    c.given.count = min(first, c.given.count)
+    return all
+  }
   if op == .multiply and is_wide and max(c.range(a).high, c.range(b).high) <= greatest(u32) {
     a = Operators.held(&c, Numbers.settled(&c, a, .u64, node))
     b = Operators.held(&c, Numbers.settled(&c, b, .u64, node))

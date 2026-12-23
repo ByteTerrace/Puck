@@ -422,6 +422,16 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
   }
   var params = Pir.Span(at = c.params.count)
   if job.is_table and cell.turn == 0 {
+    // A constant table needs only the bits. The upper half of u256 has no signed range to give fitted.
+    if job.type.type == c.plain(.u256) and c.kind(node) == .Number {
+      if let n = Expressions.magnitude(c.word(node, 0)) {
+        let entry = c.number(.u256, wrap(i256(n)), c.draft.here())
+        if Tables.put(&c, job.made, cell.at, job.type.type, entry) {
+          step(&c, &job)
+          return false
+        }
+      }
+    }
     let found = Expressions.fitted(&c, node, job.type)
     if c.goes_on() and Tables.put(&c, job.made, cell.at, job.type.type, found) {
       step(&c, &job)

@@ -571,6 +571,7 @@ positional fn narrow(c: &Checking.Checking, place: Learned.Spot, value: u32) {
 /// Whether [place] lies in a field without arrays of the state that `tick` and `begin` have, or in an input without
 /// any.
 export positional fn is_alone(c: &Checking.Checking, place: Learned.Spot) -> bool {
+  if c.is_raw { return false }
   if c.plays and place.root != 0 {
     for one in c.inputs.used() {
       if one.root == place.root { return c.row(one.type).traits & .in_place == .none }
@@ -739,6 +740,7 @@ export positional fn forget_all(c: &Checking.Checking) { c.learned.wrote_all(&c.
 
 /// The same where only the module of an input has written, which does not reach the state of this one.
 export positional fn forget_outside(c: &Checking.Checking) {
+  if c.is_raw { forget(&c) return }
   c.learned.wrote(&c.draft, Learned.Spot(root = sat(c.learned.outside.at + 1)), 0)
 }
 

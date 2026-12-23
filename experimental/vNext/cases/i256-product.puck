@@ -1,0 +1,14 @@
+// A fourth power can fit the destination even when its high words are needed.
+// The checker in C# requires the intermediate result to fit i128.
+module Powers
+
+fn fourth(x: fixed64) -> i256 {
+  let p: i256 = floor(x * x * x * x)
+  return p
+}
+
+example {
+  fourth(x = 0.5) == 0
+  fourth(x = -1.5) == 5
+  fourth(x = 1099511627776) == (1i256 << 160)
+}

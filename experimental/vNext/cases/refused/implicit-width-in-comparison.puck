@@ -1,0 +1,12 @@
+module BesideRounded
+// says T050
+fn f(a: i32, x: fixed64) -> bool { return wrap(a + a) < sat(round(x)) }
+module BesideTruncated
+// says T050
+fn f(n: i256, limit: u32) -> bool { return limit < wrap(u16(n)) }
+module NestedWidth
+// The inner wrap has no destination. The widest operand is the i64 result of floor.
+fn f(b: bool, mask: u8, y: fixed64) -> u16 {
+  // says R001
+  return if b then 0 else wrap(u16(mask) - sat(floor(y)))
+}

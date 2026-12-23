@@ -359,6 +359,12 @@ export positional fn proved(c: &Checking.Checking, a: Checking.Found, always: bo
   if a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant { return a.value }
   let range = c.range(a)
   if not always and (range.is_empty() or Bounds.full(a.kind).within(range)) { return a.value }
-  if range.is_empty() { c.stop(.value_where_nothing_gets_to, 0) }
+  // There is no interval to put in a prove step on a path that cannot run. A division
+  // or shift must still have a valid operand even if the step is hoisted.
+  if range.is_empty() {
+    let type = c.draft.code.type(a.value)
+    let here = if after == nowhere then c.draft.here() else after
+    return c.draft.code.result(c.draft.typed_after(here, type, 1, c.labels.c))
+  }
   return c.draft.prove(a.value, range, always, after)
 }

@@ -1,0 +1,12 @@
+module RoundedUnsigned
+
+fn down(x: fixed64) -> u256 { return sat(floor(x)) }
+fn near(x: fixed64) -> u256 { return sat(round(x)) }
+
+example {
+  down(x = -0.25) == 0
+  down(x = 1.75) == 1
+  near(x = -1.5) == 0
+  near(x = 1.5) == 2
+  near(x = 2.5) == 2
+}

@@ -1,0 +1,12 @@
+module NestedFormula
+
+// The lower bound of clamp is redundant. The comparison inside the first arm must survive it.
+fn part(a: fixed64 in 0.., b: fixed64, u: unit64, q: unit64) -> fixed64 {
+  return clamp(if a < b then (if u < q then a else b) * 0.5 else 0, -1, 1.5)
+}
+
+example {
+  part(a = 1, b = 4, u = 0, q = 1) == 0.5
+  part(a = 1, b = 4, u = 1, q = 0) == 1.5
+  part(a = 4, b = 1, u = 0, q = 1) == 0
+}

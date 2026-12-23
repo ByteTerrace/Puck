@@ -32,7 +32,7 @@ positional fn needs(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bou
   }
   b.more(0, 0, "\nhelp: Narrow the operands, use a wider type or decide how to handle overflow.")
   let conversion = kind.is_integer() and c.kind(node) == .Invoke and c.word(c.first(node), 0) == kind.name()
-  if conversion or c.tree.adds(wrap(node - 1)) {
+  if conversion or c.tree.adds(wrap(node - 1)) or (c.kind(node) == .Unary and c.word(node, 0) == "-") {
     b.more(at.start, at.end, "\nplaceholder: sat({})")
   } else if kind.is_fixed() {
     b.more(at.start, at.end, "\nplaceholder: 0")
@@ -204,17 +204,18 @@ export positional fn limits(
       "\nnote: The lower bound is {a} and the upper bound is {b}.\nhelp: Put the smaller bound first in each lane.",
     )
     let args = c.part(node, 1)
-    if value.gives == .value and c.draft.code.type(value.value).lanes > 1 {
-      let inner = Telling.span(&c.tree, c.first(c.first(args)))
-      b.a = b.source[inner.start..inner.end] else ""
-      b.more(at.start, at.end, "\nplaceholder: {a}")
-      return value
-    }
+    let inner = Telling.span(&c.tree, c.first(c.first(args)))
     let first = Telling.span(&c.tree, c.part(args, 1))
     let last = Telling.span(&c.tree, c.part(args, 2))
     b.a = b.source[first.start..first.end] else ""
     b.b = b.source[last.start..last.end] else ""
-    b.more(first.start, last.end, "\nplaceholder: min({a}, {b}), max({a}, {b})")
+    // Do not duplicate either bound. They may have effects, or still have overlapping ranges.
+    if (low.gives == .number and high.gives == .number) or (low.gives == .whole and high.gives == .whole) {
+      b.more(first.start, last.end, "\nplaceholder: {b}, {a}")
+    } else {
+      b.c = b.source[inner.start..inner.end] else ""
+      b.more(at.start, at.end, "\nplaceholder: min(max({c}, {a}), {b})")
+    }
   }
   return value
 }

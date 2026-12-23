@@ -585,6 +585,7 @@ export positional fn value(c: &Checking.Checking, node: u32) {
   }
   c.draft.stands(node)
   let found = Expressions.fitted(&c, node, c.gives)
+  hand_over(&c)
   if c.goes_on() { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
 
@@ -1260,6 +1261,7 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   let is_given = c.kind(c.part(node, 2)) == .Block
   let found = if is_given or is_match then Matches.given(&c)
       else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
+  if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, c.part(node, 1)) return }
   if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
     if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, c.part(node, 1)) }
     if found.gives != .parts { TellTypes.parts(&c, node, found) } else { c.stop(.values_of_several_parts, node) }
@@ -1542,6 +1544,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
   if Expressions.is_type(c.kind(first)) and first != last { own.type = Expressions.said(&c, first) }
   let from = c.checks.count
   var found = Expressions.asked_for(&c, last, own.type)
+  if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, last) }
   if not c.goes_on() { return own }
   if own.type.type == 0 and c.checks.count == from and Optionals.is_one(&c, found.type) {
     let opened = Optionals.opened(&c, found)
@@ -1652,6 +1655,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if not c.goes_on() { return }
   if own.there.gives == .place { c.draft.lower(first_step, own.there.value) }
   if c.checks.count == from {
+    if found.gives == .nothing { let _ = TellTypes.no_value(&c, value) return }
     if not c.asked and not c.turn.is_tried { let _ = TellTypes.sure(&c, of, value, true) }
     unused(&c, node)
     if not c.goes_on() { return }
@@ -1697,8 +1701,6 @@ positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nest
   if is_there { found.gives = .parts } else { found = Expressions.expression(&c, asked, Checking.Want(several = true)) }
   hand_over(&c)
   Matches.verify(&c, node, found)
-  // What stands behind the `match` would stand behind what leaves in that arm.
-  if c.count(node) == 2 and may_leave(&c, c.part(node, 1)) { c.stop(.match_of_one_arm_that_leaves, node) }
   if not c.goes_on() { return }
   // What is no variable is worked out once, before all arms.
   let is_named = Records.place(&c, Expressions.ungrouped(&c, asked)).locals.count > 0
@@ -1725,19 +1727,22 @@ positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.F
 // The arms of [node] from [part] on, each asked for if none before it was. The last one needs no question.
 positional fn tried(c: &Checking.Checking, node: u32, part: u32, of: Checking.Found, one: Checking.Found) {
   let next = c.after(node, part)
-  if next == nowhere {
+  // A lone arm has no test. Give it a region of its own if it can leave, so that what follows
+  // the match still has a place outside the arm, as it does with two or more arms.
+  let alone = c.count(node) == 2
+  if next == nowhere and (not alone or not may_leave(&c, part)) {
     arm(&c, node, part, of)
     return
   }
-  let ask = Matches.asks(&c, part, of.type, one)
+  let test = if alone then c.draft.constant(.bool, 1, c.labels.c) else Matches.asks(&c, part, of.type, one).value
   let merged = written(&c, part, c.tree.node(node).next, nowhere)
   let first = begin(&c)
   arm(&c, node, part, of)
   let yes = finish(&c, first, merged)
   let second = begin(&c)
-  nested_tried(&c, node, next, of, one) else { c.stop(.deep_statements, node) }
+  if not alone { nested_tried(&c, node, next, of, one) else { c.stop(.deep_statements, node) } }
   let no = finish(&c, second, merged)
-  meet(&c, ask.value, merged, yes, no, .guessed)
+  meet(&c, test, merged, yes, no, .guessed)
   c.merged.count = min(c.merged.count, merged.at)
 }
 
@@ -3225,6 +3230,10 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let is_limited = c.kind(said) != .Block
   let limited = if is_limited then Expressions.expression(&c, said, Checking.Want()) else Checking.Found()
   if not c.goes_on() { return Rest() }
+  if first.kind != end.kind and first.kind.is_integer() and end.kind.is_integer() {
+    let _ = TellTypes.mismatch(&c, high, end, first.type)
+    return Rest()
+  }
   if first.kind != end.kind or not first.kind.is_integer() or (is_limited and not limited.range.is_one()) {
     c.stop(.loop_that_counts_in_one_type, node)
     return Rest()
@@ -3247,12 +3256,6 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     c.stop(.limit_for_the_turns_of_a_loop, node)
     return Rest()
   }
-  // Both leave code out that [may_return] and [writes] have counted on.
-  if is_known and trips <= 0 { c.stop(.loops_without_turns, node) }
-  if trips <= limit and past(&c, node) != nowhere {
-    c.stop(.needless_way_out_of_a_loop, node)
-  }
-  if not c.goes_on() { return Rest() }
   var own = Turns.Loop(
     node = node,
     body = body(&c, node),
@@ -3265,7 +3268,8 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     first = first,
     end = end,
     extra = extra,
-    is_indexed = is_known and trips <= limit,
+    // An empty loop still checks its body. The ordinary entry test guards the first turn.
+    is_indexed = is_known and trips > 0 and trips <= limit,
     narrows = trips > 0,
   )
   let whole = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
@@ -3276,6 +3280,12 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     return Rest()
   }
   if trips <= limit {
+    // Check the handler even when the limit cannot be exceeded. Keep its exits in the same
+    // control flow that may_return and writes saw, under a condition that folds to false.
+    if past(&c, node) != nowhere {
+      exceeded(&c, c.draft.constant(.bool, 0, c.labels.any), node, nth)
+      return Rest(part = .turns, loop_ = own)
+    }
     whole = own
     whole_loop(&c, &whole)
     return Rest()
@@ -3331,14 +3341,15 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   }
   let from = c.draft.here()
   let table = Expressions.flat_table(&c, over)
+  let base = if c.kind(over) == .Unary and c.word(over, 0) == "&" then c.first(over) else over
   if table == 0 {
-    let base = if c.kind(over) == .Unary then c.first(over) else over
     if Expressions.table(&c, base) != 0 {
       if c.kind(over) == .Unary { Expressions.reads_each(&c, node, over) } else { TellTypes.nested_rows(&c, node) }
       if not c.goes_on() { return Rest() }
     }
   }
-  let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
+  // Check the slice itself before asking whether the loop can change its elements.
+  let all = if table == 0 then Expressions.seen(&c, base) else Tables.rows(&c, table)
   Expressions.reads_each(&c, node, over)
   if not c.goes_on() { return Rest() }
   // A place that takes no code of its own is worked out again in each turn.

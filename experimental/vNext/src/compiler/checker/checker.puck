@@ -1084,8 +1084,15 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       own.params.count = sat(c.params.count - own.params.at)
       if not Clauses.ended(&c, &own, part) { own.gives = Expressions.given(&c, part) }
       let result = c.row(own.gives.type)
-      if (result.is.form == .record or result.is.form == .maybe) and result.traits & .in_place != .none {
+      if c.goes_on() and (result.is.form == .record or result.is.form == .maybe) and result.traits & .in_place != .none {
         TellTypes.array_result(&c, part, own.gives.type)
+        // No storage can be allocated for this result. A constructor returned directly also lacks a destination.
+        let block = c.child(own.node, .Block)
+        for k in block..max(block, c.tree.node(block).next) {
+          if c.kind(k) != .Return or c.count(k) == 0 { continue }
+          let value = Expressions.ungrouped(&c, c.first(k))
+          if Expressions.initial_type(&c, value) != 0 { TellTypes.built_in_place(&c, value) }
+        }
       }
       Records.shades(&c, at, own.gives.type)
       if own.is_exported { Structs.shown(&c, own.gives.type, part) }
@@ -1309,7 +1316,10 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
 
 // Has the fields of the state be those behind the parameter [param], whose value is [values].
 positional fn play_on(c: &Checking.Checking, param: Checking.Param, values: [u32]) {
-  c.played = Locals.declare(&c, param.name, param.type, values, false)
+  // The implicit state parameter is not a use of an address by the author, even in a raw module.
+  let state_local = Checking.Local(label = param.name, type = param.type.type, is_named = true)
+  c.played = if c.migrates then Locals.declare(&c, param.name, param.type, values, false)
+      else Locals.stand(&c, state_local, values)
   let lies = c.locals.get(Locals.values_of(&c, c.played).at) else Checking.Local()
   c.learned.state = lies.own
   c.learned.state_at = lies.value

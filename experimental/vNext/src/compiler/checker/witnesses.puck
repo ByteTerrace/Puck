@@ -192,7 +192,7 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
   word(&c, d.site(at))
   let known = d.known(made)
   let actual = if op == .wrap and known.fits then Pir.Op.convert else op
-  let present = known.present != nowhere and (at == nowhere or op == .call or op == .branch)
+  let present = known.present != nowhere and (at == nowhere or op == .call or op == .branch or op == .select)
   word(&c, if present then u8(Proof.present) else if at == nowhere then u8(Pir.Op.constant) else u8(actual))
   word(&c, u8(step.mode))
   type_of(&c, made)

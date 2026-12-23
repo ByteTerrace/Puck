@@ -84,6 +84,10 @@ export positional fn by_length(c: &Checking.Checking, found: Checking.Found) -> 
   let none_ = Operators.held(&c, c.number(.u64, greatest(u64), c.draft.here()))
   let what = Operators.Made(op = .select, range = Bounds.full(.u64), early = true)
   let own = Operators.put(&c, what, [there.value, count.value, none_.value], count, none_)
+  // The bound in opened holds only when the call gave a view. Otherwise this length is greatest(u64).
+  if c.witness {
+    if let known = &c.draft.about.items[own.value] { known.present = there.value }
+  }
   let from = c.parts.count
   c.kept.push(&c.parts, Records.leaf(&c, found, 0))
   c.kept.push(&c.parts, own)

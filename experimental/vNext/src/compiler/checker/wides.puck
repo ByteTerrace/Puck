@@ -328,9 +328,33 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
   return a
 }
 
+// A magnitude with either of its upper words set exceeds every finite float32.
+positional fn floated(c: &Checking.Checking, x: Draft.Number, signed: bool) -> Draft.Number {
+  let below = if signed then Numerals.below_zero(&c, x) else nowhere
+  let size_ = if signed then Numerals.magnitude(&c, x, below) else x
+  let low = Numerals.pair(&c, Numerals.word(&c, size_, 0), Numerals.word(&c, size_, 1), .u128)
+  let high = Numerals.term(&c, .bits_or, Numerals.word(&c, size_, 2), Numerals.word(&c, size_, 3))
+  let over = Numerals.test(&c, .unequal, high, Numerals.constant(&c, .u64, 0))
+  let near = Numerals.turned(&c, low, .float32, .convert)
+  let n = Numerals.take(&c, over, Numerals.constant(&c, .float32, 0x7f800000), near)
+  if not signed { return Numerals.of(&c, [n]) }
+  let neg = Numerals.emit(&c, Pir.Step(op = .negate), [n], .float32, "negative")
+  return Numerals.of(&c, [Numerals.take(&c, below, neg, n)])
+}
+
 // The number of the type [to] that a conversion makes of [value].
 positional fn converted(c: &Checking.Checking, at: u32, op: Pir.Op, value: u32, to: Kinds.Kind) -> Draft.Number {
   let from = Numerals.kind(&c, value)
+  if to == .float32 { return floated(&c, whole(&c, value), from.is_signed()) }
+  if to.is_fixed() {
+    // Every whole number outside i64 already saturates in fixed point. Narrow before taking the low word.
+    let all = whole(&c, value)
+    let high = extreme(&c, .least, all, Numerals.number(&c, greatest(i64), 256), from.is_signed())
+    let near = if from.is_signed() then extreme(&c, .greatest, high, Numerals.number(&c, least(i64), 256), true)
+        else high
+    let one = Numerals.cast(&c, Numerals.word(&c, near, 0), .i64)
+    return Numerals.of(&c, [Numerals.turned(&c, one, to, .convert)])
+  }
   let is_number = from.is_integer() or from == .bool
   if not is_number or not to.is_integer() { c.stop(.conversions_of_256_bits, 0) }
   var x = whole(&c, value)

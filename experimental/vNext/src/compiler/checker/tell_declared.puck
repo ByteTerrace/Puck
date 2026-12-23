@@ -399,6 +399,11 @@ export positional fn cyclic_constant(c: &Checking.Checking, at: u32, value_node:
   )
 }
 
+export positional fn cyclic_read(c: &Checking.Checking, node: u32, name: u32) {
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(.N006, at.start, at.end, "This call reads `{a}` before its value is known", c.names.text(name), "")
+}
+
 /// Tells `N006` when a struct or enum depends on its own definition.
 export positional fn cyclic_type(c: &Checking.Checking, node: u32, name: [u8]) {
   if not fault_here(&c, node) { return }

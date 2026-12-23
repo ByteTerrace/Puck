@@ -88,7 +88,6 @@ export enum Reason: u16 {
   loops_without_turns = 91
   loops_without_turns_or_in_memory = 92
   match_in_an_expression = 294
-  match_of_one_arm_that_leaves = 93
   member_of_a_population = 323
   member_that_there_is = 95
   members_in_their_order = 96
@@ -104,7 +103,6 @@ export enum Reason: u16 {
   name_for_each_argument = 107
   name_for_each_value_that_a_block_is_given = 246
   name_for_each_workload = 273
-  needless_way_out_of_a_loop = 114
   no_room = 115
   nothing_known = 116
   number_of_bytes = 119
@@ -131,7 +129,6 @@ export enum Reason: u16 {
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
   result = 145
-  sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
   screen_options = 361
   set_of_flags = 151
@@ -164,7 +161,6 @@ export enum Reason: u16 {
   value_for_each_member = 191
   value_that_can_be_kept = 195
   value_that_may_be_none = 199
-  value_where_nothing_gets_to = 200
   values_in_memory = 202
   values_of_several_parts = 203
   values_that_have_an_order = 204
@@ -184,7 +180,6 @@ export enum Reason: u16 {
   worked_out_constants = 228
   workload_that_ends_with_its_call = 278
   worlds = 229
-  wrap_of_numbers_without_a_type = 232
   wrap_or_sat_of_whole_numbers = 231
   write_that_a_turn_did_not_say = 3
   versions_that_a_call_can_tell_apart = 439
@@ -281,7 +276,6 @@ const rows: [Row] = [
   (.loops_without_turns, "loops that take no turn", false),
   (.loops_without_turns_or_in_memory, "loops that take no turn, or over what stays in memory", false),
   (.match_in_an_expression, "a `match` in an expression", false),
-  (.match_of_one_arm_that_leaves, "a `match` of one arm that leaves", false),
   (.member_of_a_population, "not proved: a member of a population", true),
   (.member_that_there_is, "not proved: a member that there is", true),
   (.members_in_their_order, "not proved: members in their order", true),
@@ -297,7 +291,6 @@ const rows: [Row] = [
   (.name_for_each_argument, "not proved: a name for each argument", true),
   (.name_for_each_value_that_a_block_is_given, "not proved: a name for each value that a block is given", true),
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
-  (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
   (.no_room, "no room", false),
   (.nothing_known, "what no part of the checker knows yet", false),
   (.number_of_bytes, "not proved: a number of bytes", true),
@@ -324,7 +317,6 @@ const rows: [Row] = [
   (.raw_modules, "raw modules", false),
   (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
   (.result, "not proved: a result", true),
-  (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
   (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
   (.set_of_flags, "not proved: a set of flags", true),
@@ -357,7 +349,6 @@ const rows: [Row] = [
   (.value_for_each_member, "not proved: a value for each member", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
   (.value_that_may_be_none, "not proved: a value that may be none", true),
-  (.value_where_nothing_gets_to, "a value where nothing gets to", false),
   (.values_in_memory, "arrays and other values that stay in memory", false),
   (.values_of_several_parts, "values of several parts", false),
   (.values_that_have_an_order, "not proved: values that have an order", true),
@@ -382,7 +373,6 @@ const rows: [Row] = [
   (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
   (.write_that_a_turn_did_not_say, "a write in a loop or a block to what a reference leads into", false),
   (.worlds, "worlds", false),
-  (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false),
   (
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",

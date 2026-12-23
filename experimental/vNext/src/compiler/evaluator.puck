@@ -325,7 +325,7 @@ positional fn alone(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256? {
 }
 
 // What an operation on the bits of words gives.
-positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
+export positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
   var made: u128 = 0
   if op == .checksum {
     made = x ^ y

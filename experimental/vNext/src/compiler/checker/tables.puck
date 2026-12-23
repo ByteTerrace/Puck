@@ -476,7 +476,8 @@ positional fn number_at(c: &Checking.Checking, of: Checking.Table, nth: Checking
   var index = nth
   index.after = c.draft.here()
   let row = Pir.Step(op = .lookup, symbol = c.symbol(one.name))
-  let at = Operators.proved(&c, index, true, nowhere)
+  let at = if c.range(index).is_empty() then c.draft.constant(index.kind, 0, c.labels.c)
+      else Operators.proved(&c, index, true, nowhere)
   let value = c.draft.put(row, [at], Pir.single(kind = one.kind), one.range, c.labels.t)
   var found = c.value(value, c.plain(one.kind), c.draft.code.maker(value))
   found.ease = .asked

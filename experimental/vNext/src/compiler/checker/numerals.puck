@@ -391,13 +391,13 @@ export positional fn product(
   a_signed: bool,
   b_signed: bool,
 ) -> Draft.Number {
-  let x_count = min(a.count, count, 4)
-  let y_count = min(b.count, count, 4)
+  let x_count = min(a.count, count)
+  let y_count = min(b.count, count)
   let x_top = if a_signed and a.count <= count then sat(a.count - 1) else nowhere
   let y_top = if b_signed and b.count <= count then sat(b.count - 1) else nowhere
-  // Which words the products of a layer are of, as `4 * i + j + 1`. They do not overlap, so one chain adds them all.
-  let layers = stack([u32; 64])
-  var layer_count: u32 in 0..=8 = 0
+  // Each column has at most eight products and the previous column can occupy as many layers with high words.
+  let layers = stack([u32; 128])
+  var layer_count: u32 in 0..=16 = 0
   var last = nowhere
   for at in 0..count {
     for i in 0..x_count {
@@ -419,8 +419,8 @@ export positional fn product(
         to = l
         break
       }
-      layers[8 * to + at] = 4 * i + j + 1 else { continue }
-      if to == layer_count { layer_count = min(layer_count + 1, 8) }
+      layers[8 * to + at] = 8 * i + j + 1 else { continue }
+      if to == layer_count { layer_count = min(layer_count + 1, 16) }
     }
   }
   let all = stack([u32; 8])
@@ -437,8 +437,8 @@ export positional fn product(
       high = nowhere
       let of = layers[8 * l + at]
       if of != 0 {
-        let i = (of - 1) / 4
-        let j = (of - 1) % 4
+        let i = (of - 1) / 8
+        let j = (of - 1) % 8
         let x = word(&c, a, i)
         let y = word(&c, b, j)
         let is_both = i == x_top and j == y_top
