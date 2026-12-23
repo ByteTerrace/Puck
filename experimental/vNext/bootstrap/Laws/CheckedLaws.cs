@@ -70,10 +70,10 @@ static class CheckedLaws {
         foreach (var source in sources) {
             using var tree = Front.Parse(source, new Diagnostics());
             var name = tree.Root.Nodes[0].Name(1)!;
-            var (_, face, why, at, _, _, _, _) = Front.Checked(tree, [.. made.Modules.Values.Select(m => m.Interface).Where(i => i.Module != name)]);
-            if (why is not null) throw new LawFailure($"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}: {why}");
+            var r = Front.Checked(tree, [.. made.Modules.Values.Select(m => m.Interface).Where(i => i.Module != name)]);
+            if (r.Why is not null) throw new LawFailure($"{source.Path}:{source.Position(Math.Min(r.At, source.Text.Length)).Line}: {r.Why}");
             var wanted = made.Modules[name].Interface;
-            if (!wanted.Encode().AsSpan().SequenceEqual(face)) throw new LawFailure($"{name}: interfaces differ {Both.Apart(wanted, face)}");
+            if (!wanted.Encode().AsSpan().SequenceEqual(r.Interface)) throw new LawFailure($"{name}: interfaces differ {Both.Apart(wanted, r.Interface)}");
         }
         foreach (var text in Narrow) {
             var source = new Source("narrow.puck", $"module Narrow\n{text}\n");

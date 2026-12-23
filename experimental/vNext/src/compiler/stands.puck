@@ -22,6 +22,7 @@ import Matches
 import Payloads
 import Pir
 import Records
+import Rows
 import Scripts
 import Sha256
 import TellTypes
@@ -59,7 +60,7 @@ export positional fn find(c: &Checking.Checking, nth: u32) {
   let given = c.child(own.node, .Parameters)
   var one = if given == nowhere then nowhere else c.first(given)
   while one != nowhere bound nowhere {
-    if one != own.led { declared(&c, c.name(c.word(one, 0)), one, block, end, .parameter) }
+    if one != own.led and one != own.named { declared(&c, c.name(c.word(one, 0)), one, block, end, .parameter) }
     one = c.after(given, one)
   }
   for at in own.node..end {
@@ -299,7 +300,7 @@ export positional fn is_member(c: &Checking.Checking, nth: u32, node: u32) -> bo
   }
   one = if given == nowhere then nowhere else c.first(given)
   while one != nowhere bound nowhere {
-    if one != own.led and c.part(one, 0) == node { return true }
+    if one != own.led and one != own.named and c.part(one, 0) == node { return true }
     one = c.after(given, one)
   }
   return any(for k in 0..own.scope.count { says_type(&c, own, wrap(own.scope.at + k), node) })
@@ -380,7 +381,7 @@ export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
   }
   own.type = c.entered(Types.Type(
     form = .record,
-    name = c.run(c.names.text(Handed.joined(&c, name, Scripts.suffix, ""))),
+    name = c.run(c.names.text(Handed.joined(&c, name, Rows.script_suffix, ""))),
     home = c.run(""),
     parts = types.enter_parts(c.fields.items[from..max(from, c.fields.count)] else []),
   ))
@@ -396,7 +397,7 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
     if c.kind(part) == .Parameters {
       var one = c.first(part)
       while one != nowhere bound nowhere {
-        if one == own.led {
+        if one == own.led or one == own.named {
           one = c.after(part, one)
           continue
         }

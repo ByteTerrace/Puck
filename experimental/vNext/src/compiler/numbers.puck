@@ -19,6 +19,7 @@ import TellEffects
 import TellMath
 import Operators
 import Reals
+import Sums
 import TellRanges
 import TellTypes
 
@@ -269,6 +270,20 @@ positional fn between(c: &Checking.Checking, low: u32, high: u32, parts: bool) -
   return Middle(low, high, if parts and c.learned.proves(&c.draft, low, 1, high) then 1 else 0)
 }
 
+// Where [op] of [a] and [b] lies, of which [made] is known, by what claims say of sums that they are in.
+positional fn claimed(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  made: Bounds.Range,
+) -> Bounds.Range {
+  if c.learned.known.count == 0 or (op != .add and op != .subtract) { return made }
+  if a.gives != .value or b.gives != .value or not Learned.is_whole(&c.draft, a.value) { return made }
+  let all = made.meet(Sums.total(&c.learned, &c.draft, a.value, b.value, if op == .add then 1 else -1))
+  return if all.is_empty() then made else all
+}
+
 // The operator [op] of two whole numbers of one type, and what is known of its result beside them.
 positional fn whole(
   c: &Checking.Checking,
@@ -332,7 +347,7 @@ positional fn worked(
   if flips and not want.exact and not c.spreads {
     return TellMath.division(&c, node, a)
   }
-  let made = exactly(&c, op, a, b)
+  let made = claimed(&c, op, a, b, exactly(&c, op, a, b))
   let fits = Bounds.fits(op, made, kind, x, y)
       or (op == .add
           and kind.bytes() > 16
@@ -523,7 +538,7 @@ export positional fn met(
   b: Checking.Found,
   own: u32,
 ) -> Checking.Found {
-  if b.ease != .asked and not Counts.is_drawn(&c, own) {
+  if not c.explaining and b.ease != .asked and not Counts.is_drawn(&c, own) {
     c.draft.hoist(own)
     return joined(&c, op, a, b)
   }

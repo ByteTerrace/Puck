@@ -152,19 +152,21 @@ const tries: u32 = 64
 
 // Returns true when no promotion remains pending.
 fn promote() -> bool {
+  let mine = &Trying(address(trying))
+  let r = stack(Installs.Record)
   for attempt in 0..tries {
-    let code = promote_once()
+    if r.read() != .whole { return false }
+    if not promote_once(r = &r, mine = &mine) { return true }
+    let code = r.replace()
+    if code == .kept { Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n") }
     if code != .changed { return code == .kept }
   }
   return false
 }
 
-fn promote_once() -> Installs.Replaced {
-  let mine = &Trying(address(trying))
-  let r = stack(Installs.Record)
-  if r.read() != .whole { return .refused }
-  // Do not promote if this trial already settled or was replaced by a different staged trial.
-  if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release { return .kept }
+// Only the process running this exact trial may replace the active pair.
+fn promote_once(r: &Installs.Record, mine: &Trying) -> bool {
+  if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release { return false }
   r.previous = r.active
   r.active = r.trial
   r.trial = 0
@@ -175,9 +177,26 @@ fn promote_once() -> Installs.Replaced {
     r.tried = 0
     r.tried_sequence = 0
   }
-  let code = r.replace()
-  if code == .kept { Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n") }
-  return code
+  return true
+}
+
+example {
+  let r = stack(Installs.Record)
+  let mine = stack(Trying)
+  r.active[0] = 3
+  r.trial[1] = 7
+  r.tried[2] = 9
+  r.tried_sequence = 15
+  r.attempts = 2
+  mine.stub = r.trial
+  not promote_once(r = &r, mine = &mine)
+  r.active[0] == 3 and r.trial[1] == 7 and r.tried[2] == 9 and r.attempts == 2
+  mine.release = r.tried
+  promote_once(r = &r, mine = &mine)
+  r.previous[0] == 3 and r.active == mine.stub and r.manifest == mine.release and r.sequence == 15
+  Views.is_zero(of = r.trial) and Views.is_zero(of = r.tried) and r.tried_sequence == 0 and r.attempts == 0
+  not promote_once(r = &r, mine = &mine)
+  r.previous[0] == 3
 }
 
 // Returns true if head matches this run's boot entry for the world of, or if the boot record or the entry is absent. A

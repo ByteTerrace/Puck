@@ -701,7 +701,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 return p with { ExamplesAsked = asked, Reached = reach, TestsCached = (ours || !source.Standard) && syntax.All(SyntaxKind.Example).Any(s => !Checker.IsUsual(s)) };
             }
             var examples = Examples(wrong, p.Answers);
-            p = p with { Examples = examples, Reached = Reach.Of(examples!), ExamplesAsked = examples!.Asked, Aside = wrong.All,
+            p = p with { Examples = examples, Reached = Reach.Of(examples!, Reach.StartsOf(examples!)), ExamplesAsked = examples!.Asked, Aside = wrong.All,
                 Internals = null, LateInternals = Builder.Once<ModuleInterface?>(() => Builder.PrivateFaceOf(examples!)) };
             if (wrong.Any || shelf is null) {
                 return p;

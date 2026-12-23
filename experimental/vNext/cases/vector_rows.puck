@@ -13,5 +13,5 @@ module Steps
 export struct Step { delta: i32x2 cost: u32 }
 export const path: [Step] = [
   Step(delta = (-2, 6), cost = 4),
-  Step(delta = (7, -5), cost = 8),
+  Step(delta = (7, -5), cost = 8)
 ]

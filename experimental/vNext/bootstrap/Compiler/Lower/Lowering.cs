@@ -45,7 +45,11 @@ public sealed partial class Lowering {
     public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null, IEnumerable<ModuleProduct>? others = null) {
         stages ??= new Stages();
         var made = stages.Run("lower", () => new Lowering(module, given).Module());
-        if (Both.Mixes && given is null && others is not null) made = Both.Mixed(module, made, others);
+        if (Both.Mixes && given is null && others is not null) made = Both.Mixed(module.Syntax.Tree, module.Declared, module.Functions.Any(f => f.Test is not null), made, others);
+        return Passed(made, stages);
+    }
+
+    internal static Module Passed(Module made, Stages stages) {
         made = stages.Run("optimize", () => made with { Functions = made.Functions.Select(f => cleaned.GetValue(f, Rows.Cleaned)).ToArray() });
         stages.Run("lower", () => Verifier.Verify(made));
         return made;
@@ -433,7 +437,8 @@ public sealed partial class Lowering {
                     Repeat r => NeedsFlag(r.Body, true),
                     _ => false,
                 };
-                if (nested) {
+                // The loop of a query stands in an expression, and one over a population breaks after its last member.
+                if (nested || Expressions(list[i]).SelectMany(Firsts).Any(s => NeedsFlag(new[] { s }, false))) {
                     return true;
                 }
             }

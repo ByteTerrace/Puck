@@ -3,7 +3,7 @@
 ///     struct Pairs { keys: &[u64] ids: &[u32] } where length(ids) == length(keys)
 ///
 /// It holds in every value of the struct. So it is proved where one is made and known where a member is read, and no
-/// member that it names is written alone. In [Types.Type.facts] stand the claims as bytes, 40 for each, in which a
+/// member that it names is written alone. In [Types.Type.facts] stand the claims as bytes, [size] for each, in which a
 /// member goes by its number.
 module Tied
 import Checking
@@ -19,7 +19,11 @@ import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere
-const size: u32 = 40
+
+// The number and the text of a claim take 24 bytes, and each of its names 24 more.
+const head: u32 = 24
+const name_size: u32 = 24
+const size: u32 = head + Checking.most_claimed * name_size
 
 /// The claims [all] as [Types.Type.facts].
 export positional fn pack(c: &Checking.Checking, all: Pir.Span) -> u32 {
@@ -29,13 +33,17 @@ export positional fn pack(c: &Checking.Checking, all: Pir.Span) -> u32 {
   for k in 0..length(claims) {
     let one = claims[k]
     let to = &bytes[k * size..k * size + size] else { break }
-    store(i128, &to[0..16], clamp(one.gap, -(1i256 << 96), 1i256 << 96))
-    store(u32, &to[16..20], one.low.of)
-    store(u32, &to[20..24], one.low.leaf)
-    store(u32, &to[24..28], one.high.of)
-    store(u32, &to[28..32], one.high.leaf)
-    store(u32, &to[32..36], one.said)
-    store(u32, &to[36..40], one.lane)
+    store(i128, &to[0..16], clamp(one.plus))
+    store(u32, &to[16..20], one.said)
+    for nth in 0..Checking.most_claimed {
+      let name = Checking.claimed(one, nth)
+      let from = head + nth * name_size
+      let into = &to[from..from + name_size]
+      store(i64, &into[0..8], name.times)
+      store(u32, &into[8..12], name.of)
+      store(u32, &into[12..16], name.leaf)
+      store(u32, &into[16..20], name.lane)
+    }
   }
   return c.run(bytes)
 }
@@ -50,35 +58,52 @@ export positional fn count(c: &Checking.Checking, type: u32) -> u32 {
 export positional fn at(c: &Checking.Checking, type: u32, nth: u32) -> Checking.Claim {
   let all = c.text(c.row(type).is.facts)
   let from = all[u64(nth) * size..u64(nth) * size + size] else { return Checking.Claim() }
-  return Checking.Claim(
-    low = Checking.Claimed(of = load(u32, from[16..20]), leaf = load(u32, from[20..24])),
-    high = Checking.Claimed(of = load(u32, from[24..28]), leaf = load(u32, from[28..32])),
-    gap = load(i128, from[0..16]),
-    said = load(u32, from[32..36]),
-    lane = load(u32, from[36..40]),
-  )
+  let one = stack(Checking.Claim)
+  one.plus = load(i128, from[0..16])
+  one.said = load(u32, from[16..20])
+  for k in 0..Checking.most_claimed {
+    let part = from[head + k * name_size..head + (k + 1) * name_size]
+    let name = Checking.Claimed(
+      of = load(u32, part[8..12]),
+      leaf = load(u32, part[12..16]),
+      lane = load(u32, part[16..20]),
+      times = load(i64, part[0..8]),
+    )
+    Checking.claim_name(&one, k, name)
+  }
+  return one
 }
 
 /// Whether what a struct of the members [parts] begins with is not as its [claims] say, and whether zeros are not.
 export positional fn marks(c: &Checking.Checking, claims: [Checking.Claim], parts: [Types.Part]) -> Types.Marks {
   var all: Types.Marks = .none
   for one in claims {
-    if one.gap > 0 { all = all | .fails_zero }
-    if first(&c, parts, one.low, one.lane) + one.gap > first(&c, parts, one.high, one.lane) { all = all | .fails }
+    if one.plus > 0 { all = all | .fails_zero }
+    if is_broken(&c, parts, one) { all = all | .fails }
   }
   return all
 }
 
+/// Whether the claim [one] does not hold for what the members [parts] begin with.
+export positional fn is_broken(c: &Checking.Checking, parts: [Types.Part], one: Checking.Claim) -> bool {
+  var sum = one.plus
+  for nth in 0..Checking.most_claimed {
+    let name = Checking.claimed(one, nth)
+    if name.times != 0 { sum = sat(sum + sat(first(&c, parts, name) * i256(name.times))) }
+  }
+  return sum > 0
+}
+
 // The number that [name] begins as in a struct of the members [parts], and zero where nothing is said.
-positional fn first(c: &Checking.Checking, parts: [Types.Part], name: Checking.Claimed, lane: u32) -> i128 {
+positional fn first(c: &Checking.Checking, parts: [Types.Part], name: Checking.Claimed) -> i256 {
   let part = parts[name.of] else { return 0 }
   // Each lane in a comparison is numbered from one. A missing default is all zeros.
-  if lane != 0 {
+  if name.lane != 0 {
     if part.start == 0 { return 0 }
     let kind = c.row(part.type).is.kind
-    return clamp(Records.number_at(&c, kind, c.text(part.start), lane - 1).range.low)
+    return Records.number_at(&c, kind, c.text(part.start), name.lane - 1).range.low
   }
-  return clamp(Records.leaf(&c, Records.started(&c, part.type, part.start), name.leaf).range.low)
+  return Records.leaf(&c, Records.started(&c, part.type, part.start), name.leaf).range.low
 }
 
 /// Whether a claim of the struct [type] names its member [name].
@@ -87,21 +112,31 @@ export positional fn names(c: &Checking.Checking, type: u32, name: [u8]) -> bool
   let all = c.members(type)
   for nth in 0..count(&c, type) {
     let one = at(&c, type, nth)
-    for k in 0..length(all) { if all[k].name == run and (one.low.of == k or one.high.of == k) { return true } }
+    for k in 0..Checking.most_claimed {
+      let of = Checking.claimed(one, k)
+      if of.times != 0 and (all[of.of] else Types.Part()).name == run { return true }
+    }
   }
   return false
 }
 
-// The number that [name] is in the value [whole] of a struct.
-positional fn number(
+// Puts what the names of [one] are in the value [whole] of a struct in [values]. Code can only read them if it [runs].
+positional fn fill(
   c: &Checking.Checking,
   whole: Checking.Found,
-  name: Checking.Claimed,
-  lane: u32,
-) -> Checking.Found {
-  if name.of == nowhere { return c.number(.i64, 0, c.draft.here()) }
-  let part = Records.leaf(&c, whole, leaf_of(&c, whole.type, name))
-  return if lane == 0 then part else Lanes.lane(&c, part, lane - 1)
+  one: Checking.Claim,
+  values: &[Checking.Found],
+  runs: bool,
+) {
+  for nth in 0..Checking.most_claimed {
+    let name = Checking.claimed(one, nth)
+    let slot = &values[nth] else { break }
+    if name.times == 0 { continue }
+    let part = Records.leaf(&c, whole, leaf_of(&c, whole.type, name))
+    slot = if name.lane == 0 then part
+        else if runs then Lanes.lane(&c, part, name.lane - 1)
+        else Lanes.told(&c, part, name.lane - 1)
+  }
 }
 
 /// Proves what the struct says of the value [whole] that is made of it. Where an `else` is around, it is asked.
@@ -109,10 +144,11 @@ export positional fn prove(c: &Checking.Checking, whole: Checking.Found, node: u
   for nth in 0..count(&c, whole.type) {
     if not c.goes_on() { return }
     let one = at(&c, whole.type, nth)
-    let a = number(&c, whole, one.low, one.lane)
-    let b = number(&c, whole, one.high, one.lane)
-    if a.gives != .nothing and b.gives != .nothing and Places.is_inside(&c, a, one.gap, b) { continue }
-    if not Claims.put(&c, a, one.gap, b) {
+    let values = stack([Checking.Found; Checking.most_claimed])
+    fill(&c, whole, one, &values, false)
+    if Claims.shows(&c, one, values) { continue }
+    if c.fails { fill(&c, whole, one, &values, true) }
+    if not Claims.put(&c, one, values) {
       TellInvariants.relation(&c, node, whole.type, one)
       return
     }
@@ -127,7 +163,9 @@ export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
   let whole = around(&c, place, own)
   for nth in 0..count(&c, own.type) {
     let one = at(&c, own.type, nth)
-    Claims.tie(&c, held(&c, whole, one.low, one.lane), one.gap, held(&c, whole, one.high, one.lane), nowhere)
+    let values = stack([Checking.Found; Checking.most_claimed])
+    hold(&c, whole, one, &values)
+    Claims.tell(&c, one, values, nowhere)
   }
 }
 
@@ -146,20 +184,20 @@ export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u3
   let end = sat(first + Records.leaves(&c, place.type).count)
   for nth in 0..count(&c, own.type) {
     let one = at(&c, own.type, nth)
-    // A claim counts lanes from one. A write to one lane leaves all the others as they were.
-    if lane != nowhere and one.lane != lane + 1 { continue }
-    let sides = stack([Checking.Found; 2])
-    for k in 0..2 {
-      let name = if k == 0 then one.low else one.high
-      let leaf = if name.of == nowhere then nowhere else leaf_of(&c, own.type, name)
-      if leaf >= first and leaf < end {
-        let value = Records.leaf(&c, found, leaf - first)
-        sides[k] = if lane != nowhere or one.lane == 0 then value else Lanes.lane(&c, value, one.lane - 1)
-      } else {
-        sides[k] = held(&c, whole, name, one.lane)
-      }
+    let values = stack([Checking.Found; Checking.most_claimed])
+    hold(&c, whole, one, &values)
+    var is_changed = false
+    for k in 0..Checking.most_claimed {
+      let name = Checking.claimed(one, k)
+      if name.times == 0 { continue }
+      let leaf = leaf_of(&c, own.type, name)
+      // A claim counts lanes from one. A write to one lane leaves all the others as they were.
+      if leaf < first or leaf >= end or (lane != nowhere and name.lane != lane + 1) { continue }
+      let value = Records.leaf(&c, found, leaf - first)
+      is_changed = true
+      values[k] = if lane != nowhere or name.lane == 0 then value else Lanes.told(&c, value, name.lane - 1)
     }
-    if not Places.is_inside(&c, sides[0], one.gap, sides[1]) {
+    if is_changed and not Claims.shows(&c, one, values) {
       TellInvariants.relation(&c, node, own.type, one)
       return
     }
@@ -176,17 +214,30 @@ positional fn around(c: &Checking.Checking, place: Checking.Found, own: Checking
   return whole
 }
 
-// The number that [name] is in the struct that lies at [whole], as [around] gives it.
-positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed, lane: u32) -> Checking.Found {
-  if name.of == nowhere { return c.number(.i64, 0, c.draft.here()) }
+/// Puts what the names of [one] are in the struct that lies at [whole], in [values], once [Places.offsets] has said
+/// where its numbers lie.
+export positional fn hold(
+  c: &Checking.Checking,
+  whole: Checking.Found,
+  one: Checking.Claim,
+  values: &[Checking.Found],
+) {
+  for nth in 0..Checking.most_claimed {
+    let name = Checking.claimed(one, nth)
+    if name.times == 0 { continue }
+    if let slot = &values[nth] { slot = held(&c, whole, name) }
+  }
+}
+
+positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed) -> Checking.Found {
   let nth = leaf_of(&c, whole.type, name)
   let own = c.numbers.get(wrap(Records.leaves(&c, whole.type).at + nth)) else Checking.Said()
   var place = whole
   place.type = own.type
   place.offset = (c.ways.get(nth) else Checking.Way()).offset
-  if lane != 0 {
+  if name.lane != 0 {
     let scalar = Lanes.of_one(&c, own.type)
-    place.offset = sat(place.offset + sat((lane - 1) * scalar.kind.bytes()))
+    place.offset = sat(place.offset + sat((name.lane - 1) * scalar.kind.bytes()))
     place.type = scalar.type
     return Places.unread(&c, place, scalar)
   }
@@ -205,7 +256,9 @@ positional fn leaf_of(c: &Checking.Checking, type: u32, name: Checking.Claimed) 
 export positional fn tell(c: &Checking.Checking, whole: Checking.Found) {
   for nth in 0..count(&c, whole.type) {
     let one = at(&c, whole.type, nth)
-    Claims.tie(&c, number(&c, whole, one.low, one.lane), one.gap, number(&c, whole, one.high, one.lane), nowhere)
+    let values = stack([Checking.Found; Checking.most_claimed])
+    fill(&c, whole, one, &values, false)
+    Claims.tell(&c, one, values, nowhere)
   }
 }
 
@@ -228,9 +281,15 @@ example {
   let fields = t.enter_parts([Types.Part(type = 1), Types.Part(type = 1)])
   let fact = stack([u8; size])
   store(i128, fact, 1)
-  store(u32, fact[24..], 1)
-  store(u32, fact[32..], t.enter_run("low < high"))
-  store(u32, fact[36..], 1)
+  store(u32, fact[16..], t.enter_run("low < high"))
+  for nth in 0..2 {
+    // The first lane of each: one counts 1, and the other -1.
+    let from = head + nth * name_size
+    let name = &fact[from..from + name_size]
+    store(i64, name, if nth == 0 then 1 else -1)
+    store(u32, name[8..], nth)
+    store(u32, name[16..], 1)
+  }
   let pair = Types.Type(form = .record, name = t.enter_run("Pair"), parts = fields, facts = t.enter_run(fact))
   t.rows.items = stack([
     Types.Row(is = Types.Type()),
@@ -271,8 +330,7 @@ positional fn explain(
   let parts = c.members(type)
   for nth in 0..count(&c, type) {
     let one = at(&c, type, nth)
-    let fails = if tag != 0 then one.gap > 0
-        else first(&c, parts, one.low, one.lane) + one.gap > first(&c, parts, one.high, one.lane)
+    let fails = if tag != 0 then one.plus > 0 else is_broken(&c, parts, one)
     if fails {
       TellInvariants.begins(&c, node, type, one, tag)
       return true

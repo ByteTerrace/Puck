@@ -884,7 +884,7 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
     r.asked = wrap(u64(first))
     return .fault
   }
-  if op != .split or step.extra.count > 0 { return .unknown }
+  if op != .split { return .unknown }
   if r.splits { return .asks_split }
   let to = &r.lanes.items[r.end..u64(r.end) + 4] else { return .full }
   let count = to[1]
@@ -898,6 +898,8 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
   to[1] = 0
   to[2] = count
   to[3] = 0
+  // Handed over are the context, where the range begins and ends, and its place.
+  r.given.count = 4
   return r.calls_to(r.addresses[step.symbol] else 0, &from)
 }
 

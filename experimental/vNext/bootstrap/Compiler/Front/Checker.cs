@@ -341,26 +341,6 @@ public sealed partial class Checker {
 
     string Fresh(string name) => Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n));
 
-    /// <summary>Evaluates a world-supplied module number argument, or returns null after reporting an error.</summary>
-    internal static Seq<UInt128>? NumberOf(Syntax value, Ty type, string name, IReadOnlyDictionary<string, ModuleInterface> modules, Diagnostics diagnostics) {
-        var c = new Checker(value, diagnostics, new Doors(modules, [.. modules.Keys]), null, null, null);
-        foreach (var m in modules.Keys) {
-            c.declared.Add(m, ("an import", default));
-            c.module.Imports.Add(m);
-        }
-        // Out-of-range checks use the world's error wording below.
-        if (c.ConstantExpression(value, type is Ty.Plain p ? p.Bare : type, $"input `{name}`") is not { Type.IsUnknown: false } known) {
-            return null;
-        }
-        var lanes = Lanes(known, type);
-        if (type is Ty.Plain { Limits: { } within } of && Literals.Numbers(of.Type, lanes).Where(n => n < within.Low || n > within.High).Select(n => (BigInteger?)n).FirstOrDefault() is { } outside) {
-            string Said(BigInteger n) => Bounds.Spell(of.Type.Kind, n);
-            c.Error("T002", value.Span, new($"Value `{Said(outside)}` for `{name}` is outside `{Said(within.Low)}..={Said(within.High)}`") { Help = $"Pass a value in `{Said(within.Low)}..={Said(within.High)}`." }, of.Type.IsVector ? Stand(value.Span, Zero(type)) : Stand(value.Span, Said(outside < within.Low ? within.Low : within.High)));
-            return null;
-        }
-        return lanes;
-    }
-
     /// <summary>Returns all lanes of a constant expression, broadcasting scalars to fill vectors.</summary>
     static Seq<UInt128> Lanes(Expr known, Ty type) => type.Pir is { IsWide: true } ? Constants(known, type).SelectMany(w => w).ToArray() : Constants(known, type)[0] is var l && l.Count == type.Held!.Lanes ? l : Enumerable.Repeat(l[0], type.Held!.Lanes).ToArray();
 
@@ -742,7 +722,7 @@ public sealed partial class Checker {
         }
         // A tick finds who is due by rows that lie behind each population whose members have scripts: those of the state in the
         // state, those of a struct in the struct, so that each struct holds the rows of its own populations.
-        if (members.Count > 0 && RowsOf(members.Select(x => x.Type)) is { } due) members.Add(new Ty.Member(Scripts.Rows, due, Seq<string>.Empty) { Start = due.Starts.ToArray() });
+        if (members.Count > 0 && RowsOf(members.Select(x => x.Type)) is { } due) members.Add(new Ty.Member(Scripts.Rows, due, Seq<string>.Empty) { Start = Ty.U64.Starts.ToArray() });
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }

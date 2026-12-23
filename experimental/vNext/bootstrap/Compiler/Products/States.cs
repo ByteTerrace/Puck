@@ -43,7 +43,7 @@ static partial class States {
     /// Plays the worlds of each of <paramref name="cases"/> with the code of C# and with that of the checker on trial that this process works with, and names those
     /// that end in another state. Returns whether none does.
     /// </summary>
-    public static bool Alike(string home, IReadOnlyList<string> cases, Action<string> say) {
+    public static bool Alike(string home, IReadOnlyList<string> cases, Action<string> say, string? against) {
         if (cases.Count == 0) return true;
         // A store lies deep below its folder, and in that of a checkout some paths would be longer than Windows takes.
         var folder = Directory.CreateTempSubdirectory("puck").FullName;
@@ -51,7 +51,7 @@ static partial class States {
             var (his, own) = (Of(false), Of(true));
             return (Name: Path.GetRelativePath(home, file).Replace('\\', '/'), His: his, Own: own);
             (string World, int Code, string[] States, string Said) Of(bool onTrial) =>
-                Play(home, file, Path.Combine(folder, $"{nth}{(onTrial ? 'b' : 'a')}"), ticks: TicksOfCases, onTrial: onTrial);
+                Play(home, file, Path.Combine(folder, $"{nth}{(onTrial ? 'b' : 'a')}"), ticks: TicksOfCases, onTrial: onTrial, against: against);
         }).ToArray();
         Directory.Delete(folder, true);
         var good = true;
@@ -117,12 +117,15 @@ static partial class States {
         return alike && apart.Length == 0 && all[0].States.Length == all[1].States.Length;
     }
 
-    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null, ulong ticks = Ticks, bool onTrial = true, string? idles = null) {
+    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null, ulong ticks = Ticks, bool onTrial = true, string? against = null, string? idles = null) {
         var world = Path.GetFileName(folder);
         var start = MachineTrials.Itself(typeof(States).Assembly.Location, ["run", folder, "--ticks", $"{ticks}", "--fresh", "--seed", "7", "--out", to ?? Path.Combine(home, "out", "states")]);
         if (hashed is { } seed) start.Environment[Front.HashedBy] = $"{seed}";
         // Without this name it works with the seed of its own.
-        if (!onTrial) start.Environment.Remove(Program.OnTrial);
+        if (!onTrial) {
+            start.Environment.Remove(Program.OnTrial);
+            if (against is not null) start.Environment[Both.SavedWorlds] = against;
+        }
         if (idles is not null) start.Environment[Both.IdlesBy] = idles;
         // The process that stands by serves one command at a time.
         start.Environment["PUCK_ALONE"] = "1";

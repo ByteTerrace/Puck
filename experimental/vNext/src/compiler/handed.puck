@@ -28,6 +28,7 @@ import Payloads
 import Pir
 import Places
 import Records
+import Rows
 import Rounds
 import TellTypes
 import Texts
@@ -170,6 +171,7 @@ export positional fn call(
   node: u32,
 ) -> Checking.Found {
   let to = c.functions.get(at) else { return Checking.Found() }
+  if c.has_rows { lends(&c, to, node) }
   c.kept.push(&c.calls, at)
   Opens.compares(&c, at, with, node)
   Imports.use(&c, at)
@@ -203,6 +205,15 @@ export positional fn call(
   if to.claims.count > 0 { found = Claims.known(&c, args, found) }
   c.args.count = min(c.args.count, from)
   return if is_flagged and c.goes_on() then Optionals.by_length(&c, found) else found
+}
+
+// Stops at the call [node] of [to] if that can write to a script that a member of a population may have.
+positional fn lends(c: &Checking.Checking, to: Checking.Function, node: u32) {
+  for one in c.params_of(to.params) {
+    let is = c.row(one.type.type).is
+    let is_lent = is.form == .reference or (is.form == .view and is.marks & .writes != .none)
+    if is_lent and is.of != c.state { Rows.stop(&c, is.of, node) }
+  }
 }
 
 // ---- The blocks

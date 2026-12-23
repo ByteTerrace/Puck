@@ -20,8 +20,8 @@ input cleared: u32?
 tick { if cleared == none and not raid.waits { let _ = raid.ask(party = 7) } }
 world hall {
   rate 60
-  port raid from new dungeon.clear // says W016
-  port cleared from dungeon.cleared // says W016
+  port raid from new dungeon.clear  // says W016
+  port cleared from dungeon.cleared  // says W016
   Raid(raid = raid, cleared = cleared)
   budget { cpu 8 KiB, gpu 1 MiB }
 }

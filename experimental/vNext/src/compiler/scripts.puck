@@ -16,6 +16,7 @@ import Pir
 import TellEffects
 import Places
 import Records
+import Rows
 import TellDeclared
 import TellNames
 import TellTypes
@@ -40,9 +41,6 @@ const rate: [u8] = "'rate"
 const most_rate: u32 = 50400
 const usual_rate: u32 = 60
 
-/// How the name of the type of a field ends.
-export const suffix: [u8] = "'script"
-
 /// The member with what a script returned last, if it returns something. It is none from its start until then.
 export const answer: [u8] = "answer"
 
@@ -53,7 +51,9 @@ export const clock_name: [u8] = "_clock"
 
 /// Notes the script [node], which has the name [name].
 export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
-  let led = led_by(&c, node)
+  let given = c.child(node, .Parameters)
+  let first = if given == nowhere then nowhere else c.first(given)
+  let led = led_by(&c, node, given, first)
   if not c.goes_on() {
     c.scripts_stopped = true
     let _ = c.is_done(name, true)
@@ -67,6 +67,7 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
     is_exported = c.word(node, 0) == "export",
     of = if led == nowhere then 0 else c.name(c.word(c.first(c.part(led, 0)), 0)),
     led = led,
+    named = if led == nowhere or led == first then nowhere else first,
   )
   // Nobody can name that of a struct without the struct.
   if led == nowhere { c.mean(name, .field, 0) } else { c.miss(name, .field, .what_scripts_go_on_in) }
@@ -74,19 +75,17 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
 }
 
 // The parameter that says of which struct each has the script [node], or [nowhere].
-positional fn led_by(c: &Checking.Checking, node: u32) -> u32 {
-  let given = c.child(node, .Parameters)
-  let first = if given == nowhere then nowhere else c.first(given)
+positional fn led_by(c: &Checking.Checking, node: u32, given: u32, first: u32) -> u32 {
   if first == nowhere { return nowhere }
   let is_led = c.kind(c.part(first, 0)) == .ReferenceType
   // One that is a member of a population can have its name in front of it.
   let next = c.after(given, first)
-  if not is_led and next != nowhere and c.kind(c.part(next, 0)) == .ReferenceType {
-    c.stop(.what_scripts_go_on_in, node)
-  }
+  let is_name = c.kind(c.part(first, 0)) == .NamedType and c.has(c.part(first, 0), ".")
+  let is_named = is_name and next != nowhere and c.kind(c.part(next, 0)) == .ReferenceType
+  if not is_led and not is_named { return nowhere }
   // No other world can ask for the script of a struct.
-  if is_led and c.word(node, 0) == "export" { TellTypes.for_script(&c, node) }
-  return if is_led then first else nowhere
+  if c.word(node, 0) == "export" { TellTypes.for_script(&c, node) }
+  return if is_led then first else next
 }
 
 /// How many scripts each struct [name] has, or how many the module has once, if that is 0.
@@ -251,14 +250,14 @@ export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
 }
 
 /// Whether [type] is what a state or a struct has for a script, also that of another module.
-export positional fn is_any(c: &Checking.Checking, type: u32) -> bool { return called_by(&c, type) != "" }
+export positional fn is_any(c: &Checking.Checking, type: u32) -> bool { return Rows.is_script(&c, type) }
 
 // The name of the script for which a state or a struct has [type], or nothing.
 positional fn called_by(c: &Checking.Checking, type: u32) -> [u8] {
   let is = c.row(type).is
   let name = c.text(is.name)
-  let end = sat(length(name) - length(suffix))
-  return if is.form == .record and name[end..] == suffix then name[0..end] else ""
+  let end = sat(length(name) - length(Rows.script_suffix))
+  return if is.form == .record and name[end..] == Rows.script_suffix then name[0..end] else ""
 }
 
 /// The number of the script [name] of the module, or [Pir.nowhere].

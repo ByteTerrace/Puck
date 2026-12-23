@@ -51,6 +51,14 @@ positional fn write(c: &Checking.Checking, w: &Texts.Writer, type: u32) depth Ch
     if is.form == .array or is.marks & .sized != .none { w.write("; ") w.write_u64(is.count) }
     if list { w.write("]") }
     if is.form == .maybe { w.write("?") }
+  } else if is.form == .record and c.text(is.name) == Checking.tuple_name {
+    w.write("(")
+    let parts = c.members_of(is.parts)
+    for k in 0..length(parts) {
+      if k != 0 { w.write(", ") }
+      write(&c, &w, parts[k].type) else { w.write("...") }
+    }
+    w.write(")")
   } else if is.name != 0 {
     if c.text(is.home) != "" { w.write(c.text(is.home)) w.write(".") }
     w.write(c.text(is.name))
@@ -718,7 +726,10 @@ export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
 export positional fn for_script(c: &Checking.Checking, node: u32) {
   let params = c.child(node, .Parameters)
   let first = c.first(params)
-  let per_member = first != Pir.nowhere and c.kind(c.first(first)) == .ReferenceType
+  // The name of a member can stand in front of it.
+  let next = if first == Pir.nowhere then Pir.nowhere else c.after(params, first)
+  let per_member = (first != Pir.nowhere and c.kind(c.first(first)) == .ReferenceType)
+      or (next != Pir.nowhere and c.kind(c.first(next)) == .ReferenceType)
   let block = c.child(node, .Block)
   let gives = params != Pir.nowhere and c.after(node, params) != block
   if c.word(node, 0) != "export" or (gives and not per_member) {
@@ -841,6 +852,26 @@ export positional fn local_population(c: &Checking.Checking, node: u32) -> Check
     node,
     .T048,
     "The member type holds a population, so its population cannot be a local\nhelp: Declare it in the state instead.\nplaceholder: ",
+  )
+}
+
+/// Tells `T048` at [node], the type of the members of a population that hold others whose members have scripts.
+export positional fn waiting_members(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T048,
+    "A struct with a population whose members have scripts cannot be a member of a population\nnote: The scripts of a population are found in the state and in its structs, not in the members of another one.\nhelp: Keep that population in a field of `state`, or in a struct that lies in the state.\nplaceholder: u32",
+  )
+}
+
+/// Tells `T048` at the variable [node], a population whose members have scripts.
+export positional fn waiting_local(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T048,
+    "The member type has a script, so its population cannot be a local\nnote: A script waits beyond the block in which the local lives.\nhelp: Make it a field of `state`, or a member of a struct in the state.\nplaceholder: ",
   )
 }
 
@@ -1011,6 +1042,30 @@ export positional fn receiver(c: &Checking.Checking, node: u32, own: u32) -> Che
     "",
   )
   return Checking.Found()
+}
+
+// Comparing vectors already gives one truth value. Keep the comparison grouped inside a larger expression.
+export positional fn shorter(c: &Checking.Checking, node: u32, comparison: u32, every: bool) {
+  if c.tries { return }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let words = if every then "`==` already compares every lane\nhelp: Leave out `all`.\nfix: ({a})"
+      else "`!=` holds if any lane differs\nhelp: Leave out `any`.\nfix: ({a})"
+  b.tell(.T043, at.start, at.end, words, source(&c, comparison), "")
+}
+
+export positional fn lent(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .T045,
+    at.start,
+    at.end,
+    "A behaviour cannot take or return `{}`\nhelp: Pass an index and read the element inside the block.\nplaceholder: u32",
+    "",
+    "",
+  )
 }
 
 export positional fn private(c: &Checking.Checking, node: u32, type: u32) {
@@ -1921,7 +1976,21 @@ positional fn signed_width(to: Kinds.Kind) -> Kinds.Kind {
 }
 
 export positional fn entry(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T017, "`entry` needs one `ptr` parameter and must return `u32`")
+  if not start(&c, node) { return }
+  let head = c.tree.tokens.token(c.tree.node(node).first)
+  let whole = Telling.span(&c.tree, node)
+  let block = c.child(node, .Block)
+  let end = if block != Pir.nowhere then c.tree.tokens.token(c.tree.node(block).first).start else whole.end
+  let b = &c.told.book
+  b.tell(
+    .T017,
+    head.start,
+    head.end,
+    "`entry` requires one `ptr` parameter and a `u32` result\nnote: `entry` receives the platform start value and returns the exit code.\nhelp: Declare `entry(start: ptr) -> u32 { ... }`.",
+    "",
+    "",
+  )
+  b.more(whole.start, end, "\nplaceholder: entry(start: ptr) -> u32 ")
 }
 
 export positional fn block_exit(c: &Checking.Checking, node: u32) {
@@ -2039,15 +2108,6 @@ export positional fn borrowed_input(c: &Checking.Checking, node: u32) -> bool {
     )
   }
   return true
-}
-
-export positional fn state_where(c: &Checking.Checking, node: u32) {
-  stop(
-    &c,
-    node,
-    .T047,
-    "A state condition can name only whole numeric fields\nhelp: Move this comparison to the struct that owns the field.\nplaceholder: ",
-  )
 }
 
 export positional fn nested_rows(c: &Checking.Checking, node: u32) {

@@ -30,23 +30,40 @@ fn check_signer(m: &Release.Manifest) -> Release.Refusal {
   let text = stack(Texts.Cursor)
   let fetched = present(name = m.signer, most = Http.text_most, to = &text)
   if fetched != .none { return fetched }
-  let refused = check_certificate(text = text.rest, m = &m)
+  let c = stack(Release.Certificate)
+  let parsed = Release.certificate(text = text.rest, c = &c)
+  let refused = if parsed != .none then parsed
+      else check_certificate(c = &c, m = &m, root = root_key(), now = Os.unix_seconds())
   Cas.drop(file = text.rest)
   return refused
 }
 
 // Verifies the signer certificate against Root.point() (REL11), channel (REL12), expiry (REL13), and both P-384
 // signatures (REL14).
-fn check_certificate(text: [u8], m: &Release.Manifest) -> Release.Refusal {
-  let c = stack(Release.Certificate)
-  let refused = Release.certificate(text = text, c = &c)
-  return if refused != .none then refused
-      else if c.root != root_key() then .other_root
+fn check_certificate(c: &Release.Certificate, m: &Release.Manifest, root: [u8], now: u64) -> Release.Refusal {
+  return if c.root != root then .other_root
       else if not c.may_sign(m.channel) then .no_signer
-      else if Os.unix_seconds() > c.not_after then .expired
+      else if now > c.not_after then .expired
       else if not P384.verify(message = c.signed, signature = c.signature, key = c.root)
           or not P384.verify(message = m.signed, signature = m.signature, key = c.key) then .unsigned
       else .none
+}
+
+example {
+  let c = stack(Release.Certificate)
+  let m = stack(Release.Manifest)
+  let root = stack([u8; P384.key_bytes])
+  c.root[0] = 4
+  c.channels = "main,preview"
+  c.not_after = 25
+  m.channel = "pre"
+  check_certificate(c = &c, m = &m, root = root, now = 26) == .other_root
+  root[0] = 4
+  check_certificate(c = &c, m = &m, root = root, now = 26) == .no_signer
+  m.channel = "preview"
+  check_certificate(c = &c, m = &m, root = root, now = 26) == .expired
+  // At the last allowed second it is the missing signature that disqualifies the certificate.
+  check_certificate(c = &c, m = &m, root = root, now = 25) == .unsigned
 }
 
 /// Parses [head] into [m], verifies its channel, signer, and lineage, and fetches all required objects into the store.

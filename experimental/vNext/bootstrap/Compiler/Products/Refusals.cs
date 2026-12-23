@@ -24,38 +24,23 @@ static class Refusals {
     const string Parser = "found by the parser, which both checkers have", Word = "in a comment", Import = "in a module that imports one with mistakes",
         Around = "between modules, or in the code that is made of one";
 
-    /// <summary>Whether <paramref name="session"/> or what follows it finds the mistakes of a module's code, and which.</summary>
-    sealed class Heard {
-        readonly HashSet<(Source, string, int)> all = [];
-        readonly HashSet<string> silent = new(StringComparer.Ordinal);
-        public void Note(ModuleSymbol module, IReadOnlyList<Diagnostic> said) {
-            foreach (var d in said) all.Add((d.Source, d.Code, d.Span.Start));
-            if (module.Silent is not null) silent.Add(module.Name);
-        }
-        public bool Has(Diagnostic d, string module) => silent.Contains(module) || all.Contains((d.Source, d.Code, d.Span.Start));
-    }
 
     /// <summary>
     /// Checks each of <paramref name="files"/> as a program with the standard modules that it needs, and says what Puck does with those that C# refuses. Gives those that C# takes,
     /// with the names of their own modules, and whether Puck takes none of the others. <paramref name="named"/> are files to tell all of, and <paramref name="asked"/> has reasons
     /// or `refuses`, `stops`, `misses`, `takes` or `beside`, to list the places of.
     /// </summary>
-    public static (List<(Source[] Sources, Compiled Made, string[] Own)> Taken, bool Good) Say(string home, IReadOnlyList<string> files, IReadOnlyCollection<string> named, IReadOnlyList<string> asked, Action<string> say) {
+    public static (List<(Source[] Sources, Both.Answer Made, string[] Own)> Taken, bool Good) Say(Both.Answers reference, string home, IReadOnlyList<string> files, IReadOnlyCollection<string> named, IReadOnlyList<string> asked, Action<string> say) {
         var programs = files.Select(f => Files.Find([f]).Select(x => Files.Read(home, x)).ToArray()).ToArray();
         // What they share is checked once.
-        var shared = new Session { Uncoded = true };
-        shared.Check([.. programs.SelectMany(p => p).Where(s => s.Standard).Distinct()]);
-        var taken = new ConcurrentBag<(Source[], Compiled, string[])>();
+        reference.Share(programs);
+        var taken = new ConcurrentBag<(Source[], Both.Answer, string[])>();
         var mistakes = new ConcurrentBag<Mistake>();
         var cases = new ConcurrentBag<(string File, bool Right, string? Report)>();
         Parallel.For(0, programs.Length, i => {
             var source = programs[i].First(s => s.Path == Path.GetRelativePath(home, files[i]).Replace('\\', '/'));
-            var heard = new Heard();
-            var session = new Session { Uncoded = true, Rechecks = (module, said, _) => heard.Note(module, said) };
-            session.Follow(shared);
-            var made = session.Check(programs[i]);
-            // Some mistakes only show where code is made.
-            if (made.All.Count == 0 && Cases.Speaks(source)) made = new Session().Check(programs[i]);
+            var result = reference.Check(programs[i], source);
+            var made = result.Product;
             var parsed = new Diagnostics();
             using var tree = Front.Parse(source, parsed);
             var answers = new Dictionary<string, Answer>(StringComparer.Ordinal);
@@ -64,8 +49,8 @@ static class Refusals {
                 if (!answers.TryGetValue(name, out var answer)) answers.Add(name, answer = Check(source, name, made, words));
                 return answer;
             }
-            if (made.All.Count == 0) taken.Add((programs[i], made, [.. tree.Root.All(SyntaxKind.Module).Select(m => m.Name(1)!)]));
-            else foreach (var m in Judged(tree, parsed.Any, made, heard, Ask)) mistakes.Add(m);
+            if (result.Errors.Length == 0) taken.Add((programs[i], result, [.. tree.Root.All(SyntaxKind.Module).Select(m => m.Name(1)!)]));
+            else foreach (var m in Judged(tree, parsed.Any, result, Ask)) mistakes.Add(m);
             if (!Cases.Speaks(source)) return;
             // Ask even about items where C# found nothing. Extra messages also fail a case.
             if (parsed.Any) words.AddRange(parsed.All);
@@ -79,7 +64,7 @@ static class Refusals {
             Cases.Mend([source], Errors(said), next => Recheck(next[0], made), differences);
             var right = differences.Count == 0;
             var list = named.Contains(source.Path) || !right && asked.Contains("says");
-            cases.Add((source.Path, right, list ? $"{source.Path}\nC#:\n{Report(made.Said)}\nPuck:\n{Report(said)}\n{string.Join('\n', differences)}" : null));
+            cases.Add((source.Path, right, list ? $"{source.Path}\nC#:\n{result.Report}\nPuck:\n{Report(said)}\n{string.Join('\n', differences)}" : null));
         });
         foreach (var item in cases.Where(c => c.Report is not null).OrderBy(c => c.File, StringComparer.Ordinal)) say(item.Report!);
         if (!cases.IsEmpty) say($"Puck says what {cases.Count(c => c.Right)} of {cases.Count} cases expect, including the repairs they ask for (`puckc both <path> says` lists differences)");
@@ -118,11 +103,11 @@ static class Refusals {
         }
     }
 
-    static IEnumerable<Mistake> Judged(Tree tree, bool wrong, Compiled made, Heard heard, Func<string, Answer> ask) {
+    static IEnumerable<Mistake> Judged(Tree tree, bool wrong, Both.Answer result, Func<string, Answer> ask) {
         var source = tree.Source;
         var items = tree.Root.Nodes;
         var matched = new HashSet<Diagnostic>();
-        foreach (var d in made.All.SelectMany(d => d.Also.Prepend(d))) {
+        foreach (var d in result.Errors) {
             var line = d.Source.Position(d.Span.Start).Line;
             Mistake Told(Does? does, string why, int at = 0) => new(source.Path, line, $"{d.Code} {d.Problem}", does, why, at);
             if (wrong) { yield return Told(null, Parser); continue; }
@@ -133,8 +118,8 @@ static class Refusals {
             var name = item.Name(1)!;
             // What a module does not do of its interface is found where its own is made, and said at its name.
             var conforms = item.Has("implements") && item.Token(TokenKind.Name, 1)?.Span == d.Span;
-            if (!conforms && !heard.Has(d, name)) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
-            if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && o.Name(1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
+            if (!conforms && !d.InModule) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
+            if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && o.Name(1) == i.Name) && !result.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
             var (all, messages) = ask(name);
             if (all.Count == 0) { yield return Told(Does.Takes, ""); continue; }
             var part = item.Nodes.FindLastIndex(n => n.Span.Start <= d.Span.Start);
@@ -163,7 +148,8 @@ static class Refusals {
         using var tree = Both.Only(source, name);
         var local = new Diagnostics();
         var shown = repaired?.Values.AsEnumerable() ?? made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface);
-        var (_, face, why, at, stops, _, _, _) = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, said: local, interfaces: made.Interfaces.Values);
+        var r = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Tests, said: local, interfaces: made.Interfaces.Values);
+        var (face, why, at, stops) = (r.Interface, r.Why, r.At, r.Stops);
         // Only blanked the other modules. Convert byte offsets with that tree, but group and edit the original source.
         words.AddRange([.. local.All.Select(d => d with { Source = source })]);
         if (repaired is not null && why is null) repaired[name] = ModuleInterface.Decode(face);

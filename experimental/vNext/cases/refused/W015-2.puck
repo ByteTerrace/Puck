@@ -24,7 +24,7 @@ tick {
 world hall {
   rate 60
   port duel from new duel.play
-  port left from new duel.left // says W015
+  port left from new duel.left  // says W015
   Hall(duel = duel, left = left)
   budget { cpu 8 KiB, gpu 1 MiB }
 }

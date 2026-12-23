@@ -1,0 +1,40 @@
+/// What a state says of its fields still holds where two ways meet, if both of them left it so. No function proves it
+/// there again: each way knows it of what it wrote.
+module StatedOnBothWays
+
+state {
+  held: u32 in 0..=100 = 90
+  lent: u32 in 0..=100 = 0
+  lost: u32 in 0..=100 = 10
+  low: u32 in 0..=100 = 1
+  high: u32 in 0..=100 = 5
+} where held + lent + lost == 100 and low <= high
+
+// Whether nothing is missing, which the state says to whoever has it.
+fn is_whole(own: &State) -> bool { return own.held + own.lent + own.lost == 100 and own.low <= own.high }
+
+tick {
+  if held >= 3 and lent <= 97 {
+    held = held - 3
+    lent = lent + 3
+  }
+  if lent > 5 {
+    let back = lent / 2
+    lent = lent - back
+    held = held + back
+  } else if high <= 97 {
+    high = high + 3
+  }
+  if low < 50 {
+    low = 7
+    high = 9
+  }
+  if is_whole(own = &state) { held = 100 - lent - lost }
+}
+
+example {
+  let own = stack(State)
+  is_whole(own = &own)
+  own.held == 90 and own.lent == 0 and own.lost == 10
+  is_whole(own = &own)
+}
