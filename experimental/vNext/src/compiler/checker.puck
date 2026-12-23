@@ -997,9 +997,9 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if c.kept.full or c.draft.is_full() { c.no_room() }
   if c.telling {
     // A discarded expression at the end still leaves the function without a return.
-    if gives.count > 0 and not c.dead and not is_value and c.goes_on() and c.count(body) != 0 {
-      let last = c.kind(c.part(body, sat(c.count(body) - 1)))
-      if last == .Call or last == .Value { TellResults.result(&c, own.node) }
+    if gives.count > 0 and not c.dead and c.kind(own.node) == .Function and c.goes_on() and c.count(body) != 0 {
+      let last = c.part(body, sat(c.count(body) - 1))
+      if c.kind(last) == .Value and c.kind(c.first(last)) == .Invoke { TellResults.result(&c, own.node) }
     }
     return
   }
