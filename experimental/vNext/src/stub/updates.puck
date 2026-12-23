@@ -54,7 +54,7 @@ fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
   }
   let staged = m.has_stub and r.active != m.stub
   if staged and not stage(name = m.stub) { return true }
-  return install(was = &r, text = head.rest, m = &m, name = name, staged = staged)
+  return replace_head(was = &r, text = head.rest, m = &m, name = name, staged = staged)
 }
 
 // Fetches and verifies the channel head if it differs from the active manifest and any pending or rolled-back trial.
@@ -140,7 +140,7 @@ fn stage(name: [u8; 32]) -> bool {
 
 // Re-reads the install record before replacing so concurrent saves are preserved. If another process already changed
 // the active launcher, trial, or manifest, defers to that update.
-fn install(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [u8; 32], staged: bool) -> bool {
+fn replace_head(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [u8; 32], staged: bool) -> bool {
   if not staged {
     // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has
     // yet harms nobody.
