@@ -54,7 +54,7 @@ fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
   }
   let staged = m.has_stub and r.active != m.stub
   if staged and not stage(name = m.stub) { return true }
-  return publish(was = &r, text = head.rest, m = &m, name = name, staged = staged)
+  return install(was = &r, text = head.rest, m = &m, name = name, staged = staged)
 }
 
 // Fetches and verifies the channel head if it differs from the active manifest and any pending or rolled-back trial.
@@ -140,7 +140,7 @@ fn stage(name: [u8; 32]) -> bool {
 
 // Re-reads the install record before replacing so concurrent saves are preserved. If another process already changed
 // the active launcher, trial, or manifest, defers to that update.
-fn publish(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [u8; 32], staged: bool) -> bool {
+fn install(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [u8; 32], staged: bool) -> bool {
   if not staged {
     // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has
     // yet harms nobody.
@@ -157,23 +157,11 @@ fn publish(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [u8; 3
       replaced = .refused
       break
     }
-    if was.active != fresh.active { return false }
-    if was.trial != fresh.trial or was.manifest != fresh.manifest or was.tried != fresh.tried {
+    let next = publish(was = &was, fresh = &fresh, m = &m, name = name, staged = staged)
+    if next == .restart { return false }
+    if next == .superseded {
       Terminal.say(text = "another copy of the game updated this install meanwhile; running what it installed\n")
       return true
-    }
-    fresh.attempts = 0
-    if staged {
-      fresh.trial = m.stub
-      fresh.tried = name
-      fresh.tried_sequence = m.sequence
-    } else {
-      // Clear any waiting trial when a non-stub release supersedes it.
-      fresh.trial = 0
-      fresh.tried = 0
-      fresh.tried_sequence = 0
-      fresh.manifest = name
-      fresh.sequence = m.sequence
     }
     replaced = fresh.replace()
     if replaced != .changed { break }
@@ -186,6 +174,61 @@ fn publish(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [u8; 3
   Terminal.say_name(before = "", name = name, after = "\n")
   if staged { Terminal.say_name(before = "staged stub ", name = m.stub, after = "; restarting into it\n") }
   return not staged
+}
+
+enum Publication { restart superseded write }
+
+// Decide against the record just read. Only a write changes it.
+fn publish(
+  was: &Installs.Record,
+  fresh: &Installs.Record,
+  m: &Release.Manifest,
+  name: [u8; 32],
+  staged: bool,
+) -> Publication {
+  if was.active != fresh.active { return .restart }
+  if was.trial != fresh.trial or was.manifest != fresh.manifest or was.tried != fresh.tried { return .superseded }
+  fresh.attempts = 0
+  if staged {
+    fresh.trial = m.stub
+    fresh.tried = name
+    fresh.tried_sequence = m.sequence
+  } else {
+    // Clear any waiting trial when a non-stub release supersedes it.
+    fresh.trial = 0
+    fresh.tried = 0
+    fresh.tried_sequence = 0
+    fresh.manifest = name
+    fresh.sequence = m.sequence
+  }
+  return .write
+}
+
+example {
+  let was = stack(Installs.Record)
+  let fresh = stack(Installs.Record)
+  let m = stack(Release.Manifest)
+  m.stub[1] = 4
+  m.sequence = 21
+  let name = stack([u8; 32])
+  name[0] = 5
+  fresh.active[0] = 8
+  fresh.attempts = 2
+  fresh.number = 7
+  publish(was = &was, fresh = &fresh, m = &m, name = name, staged = true) == .restart
+  fresh.attempts == 2 and Views.is_zero(of = fresh.trial)
+  was.active = fresh.active
+  publish(was = &was, fresh = &fresh, m = &m, name = name, staged = true) == .write
+  fresh.trial == m.stub and fresh.tried == name and fresh.tried_sequence == 21
+  fresh.attempts == 0 and fresh.sequence == 0 and fresh.number == 7
+  m.sequence = 22
+  publish(was = &was, fresh = &fresh, m = &m, name = name, staged = false) == .superseded
+  fresh.tried_sequence == 21 and fresh.sequence == 0
+  was.trial = fresh.trial
+  was.tried = fresh.tried
+  publish(was = &was, fresh = &fresh, m = &m, name = name, staged = false) == .write
+  fresh.manifest == name and fresh.sequence == 22 and fresh.active[0] == 8
+  Views.is_zero(of = fresh.trial) and Views.is_zero(of = fresh.tried) and fresh.tried_sequence == 0
 }
 
 /// Lists the worlds of the index that run by themselves into [to], once each world family listed in manifest [text] has
