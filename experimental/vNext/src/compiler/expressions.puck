@@ -932,6 +932,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       if not has_type and (kind == .none or (kind.is_integer() and own.kind.is_fixed())) { kind = own.kind }
     }
   }
+  if kind == .none and want.several { kind = want.kind }
   if kind == .none { return never(&c, .vectors, node) }
   let first = c.given.count
   let outer = c.cuts
@@ -1972,6 +1973,19 @@ positional fn takes(c: &Checking.Checking, at: u32, count: u32, all: u32) -> boo
   return true
 }
 
+// The element kind of the first typed peer argument (preferring fixed-point) in a multi-argument built-in call.
+positional fn peer_kind(c: &Checking.Checking, node: u32, count: u32) -> Kinds.Kind {
+  var best: Kinds.Kind = .none
+  for nth in 1..count {
+    let arg = argument(&c, node, nth)
+    if is_untyped(&c, arg) { continue }
+    let k = c.row(typed(&c, arg)).is.kind
+    if k.is_fixed() { return k }
+    if k != .none and best == .none { best = k }
+  }
+  return best
+}
+
 // What [of] gives for the call [node], whose first value is [first].
 positional fn native(
   c: &Checking.Checking,
@@ -1999,6 +2013,9 @@ positional fn native(
       let count = c.count(c.part(node, 1))
       var own = want
       own.exact = want.exact and count == 2
+      if own.kind == .none and Lanes.count(&c, own.type) == 0 and is_untyped(&c, first) {
+        own.kind = peer_kind(&c, node, count)
+      }
       var a = laned(&c, first, own)
       for nth in 1..count {
         let b = laned(&c, argument(&c, node, nth), beside(&c, own, a))
@@ -2011,7 +2028,11 @@ positional fn native(
       let count = c.count(c.part(node, 1))
       if count == 1 { return within_place(&c, first, want, node) }
       if count != 3 { return never(&c, .as_many_values_as_it_takes, node) }
-      let a = laned(&c, first, want)
+      var own = want
+      if own.kind == .none and Lanes.count(&c, own.type) == 0 and is_untyped(&c, first) {
+        own.kind = peer_kind(&c, node, 3)
+      }
+      let a = laned(&c, first, own)
       let low = laned(&c, argument(&c, node, 1), beside(&c, want, a))
       let high = laned(&c, argument(&c, node, 2), beside(&c, want, a))
       if Lanes.is_one(&c, a) or Lanes.is_one(&c, low) or Lanes.is_one(&c, high) {

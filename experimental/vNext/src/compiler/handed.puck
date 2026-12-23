@@ -243,6 +243,7 @@ positional fn nested_ends(c: &Checking.Checking, node: u32) depth Checking.most_
 /// Whether the call [node], or whatever it is, gives something.
 export positional fn gives(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) != .Invoke { return true }
+  if c.built_in(node).does == .store { return false }
   let given = Leads.given(&c, c.part(node, 0))
   if given != 0 { return c.row(given).is.of != 0 }
   var to = Leads.target(&c, node)
