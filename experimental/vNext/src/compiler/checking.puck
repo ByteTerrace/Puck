@@ -143,8 +143,9 @@ export struct Found {
   beside: u32 = 0
 }
 
-/// A member of a struct of [type] that says something of it: it lies [offset] bytes behind where the struct begins.
-export struct Beside { type: u32 offset: u32 }
+/// A member of the struct that lies at [whole] and says something of it: it lies [offset] bytes behind where that begins.
+/// The place of a member may go by an address of its own, which does not say where the struct is.
+export struct Beside { whole: Found offset: u32 }
 
 /// What a place asks of the expression that stands in it.
 export struct Want {

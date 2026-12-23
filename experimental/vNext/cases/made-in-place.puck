@@ -1,0 +1,43 @@
+module S
+struct Strip { row: [u16; 4] = 1 from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 } where from <= to
+struct Two { a: u32x2 = (1, 2) b: u32 in 0..9 = 1 c: [u8; 5] = 7 d: Strip } where a.x <= b
+state { strips: [Strip; ..=3] kept: Strip two: Two all: [Strip; 3] }
+tick { }
+example {
+  let own = stack(State)
+  let id = own.strips.add(Strip(from = 4, to = 7)) else { return false }
+  own.kept = Strip(to = 9)
+  let one = own.strips[id] else { return false }
+  one.to - one.from == 3
+  own.two = Two(b = 5)
+  own.two.b == 5
+  own.two = Two(a = (0, 5), b = 5, d = Strip(from = 1))
+  own.two.a.y + own.two.b + own.two.d.from == 11
+  own.all = Strip(from = 2)
+  own.all[2].to - own.all[1].from == 1
+}
+fn put(own: &State, a: u32 in 0..=9, b: u32 in 0..=9) {
+  if a <= b { own.kept = Strip(from = a, to = b) }
+  if own.kept.from > 0 { own.kept = Strip(from = own.kept.from - 1, to = own.kept.to) }
+}
+example {
+  let own = stack(State)
+  put(own = &own, a = 4, b = 5)
+  own.kept.from == 3
+  own.kept.row[2] = 8
+  own.kept.to = 7
+  own.kept.from = own.kept.to
+  own.kept.from == 7
+}
+
+module Held
+state { row: [u16; 4] = 1 people: [u32; ..=3] low: u32 in 0..=9 = 0 high: u32 in 0..=9 = 3 } where low <= high
+tick { if low < high { low = low + 1 } people.add(high - low) }
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  own.low == 2
+  own.row[3] == 1
+  sum(for p in own.people { p % 10 }) == 3
+}

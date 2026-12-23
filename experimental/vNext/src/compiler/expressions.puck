@@ -4548,7 +4548,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if found.gives == .place {
     var own = Places.member(&c, found, name)
     if own.gives == .place and Tied.names(&c, found.type, name) {
-      let one = Checking.Beside(type = found.type, offset = sat(own.offset - found.offset))
+      let one = Checking.Beside(whole = found, offset = Places.offset_of(&c, found.type, name))
       own.beside = wrap(c.kept.put(&c.besides, one) + 1)
     }
     return if own.gives == .nothing then TellNames.missing_member(&c, found.type, name, node)
@@ -4584,7 +4584,7 @@ positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32, node:
     // What the struct around it says of the lane is known of what is read there.
     if found.beside != 0 {
       var one = c.besides.get(wrap(found.beside - 1)) else { return there }
-      one.offset = sat(one.offset + sat(there.offset - found.offset))
+      one.offset = sat(one.offset + sat(nth * Lanes.of_one(&c, found.type).kind.bytes()))
       there.beside = wrap(c.kept.put(&c.besides, one) + 1)
     }
     return there
@@ -5405,10 +5405,8 @@ positional fn nested_initial(
   node: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let row = c.row(type)
-  if row.is.facts != 0 or row.traits & (.open | .holds_view) != .none {
-    if row.is.marks & .fails != .none and c.count(c.part(node, 1)) == 0 { Tied.start_fault(&c, node, type) }
-    return never(&c, .values_in_memory, node)
-  }
+  if row.is.marks & .fails != .none and c.count(c.part(node, 1)) == 0 { Tied.start_fault(&c, node, type) }
+  if row.traits & (.open | .holds_view) != .none { return never(&c, .values_in_memory, node) }
   let members = c.members(type)
   let values: &[Checking.Found] = c.kept.zeros(length(members))
   let all = c.part(node, 1)
@@ -5444,6 +5442,7 @@ positional fn nested_initial(
     let needs: Types.Traits = if traits & .in_place != .none then .can_start else .begins
     if traits & needs == .none { let _ = TellCalls.missing_member(&c, type, all, members[k].name) }
   }
+  Tied.prove_given(&c, type, values, node)
   if not c.goes_on() { return Checking.Found() }
   let from = c.parts.count
   for one in values { c.kept.push(&c.parts, one) }
