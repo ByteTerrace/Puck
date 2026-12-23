@@ -47,6 +47,8 @@ export positional fn operated(
   c.fails = false
   var own = want
   own.exact = false
+  // The type of the place says what a number without a type is beside a `unit64`.
+  if own.kind == .none and want.type != 0 and (a.kind == .unit64 or b.kind == .unit64) { own.kind = c.row(want.type).is.kind }
   let carries = op == .add or op == .subtract or op == .multiply
   if c.spreads and carries and own.mode == .proved and not a.kind.is_fixed() and not b.kind.is_fixed() {
     own.mode = .wrap
