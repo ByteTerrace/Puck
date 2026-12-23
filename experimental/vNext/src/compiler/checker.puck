@@ -932,6 +932,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.sites.count = 0
   c.indices.count = 0
   c.laps.count = 0
+  c.paces = Lists.List(items = [], count = 0)
   c.counts = Pir.Span()
   c.stretch = c.draft.region
   c.returned.count = 0
