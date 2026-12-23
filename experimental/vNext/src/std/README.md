@@ -32,7 +32,7 @@ Which of two neighbours to take:
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
 - `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh128](hashing/xxh128.puck) to tell data apart in files
-  and states, and [Sha256](crypto/sha256.puck) where someone could gain by two that are alike.
+  and states, and [Sha256](hashing/sha256.puck) where someone could gain by two that are alike.
   [Lattices](maths/lattices.puck) gives a number for a place, and [Trials](maths/trials.puck) the numbers of a test.
 - A [list](collections/lists.puck) for what is read in order, a [queue](collections/queues.puck) for what waits its
   turn in a state and a [ring](collections/rings.puck) for the same outside it, a [map](collections/maps.puck) for
