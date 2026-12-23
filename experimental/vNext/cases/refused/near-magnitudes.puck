@@ -1,0 +1,31 @@
+// What `abs` takes and gives. Each module is a program of its own, and has to be refused.
+module Magnitudes1
+// says T019
+fn f(n: u32) -> u32 { return abs(n) }
+module Magnitudes2
+// says T019
+fn f(n: u32x3) -> u32x3 { return abs(n) }
+module Magnitudes3
+// says T019
+fn f(n: u8) -> i32 { return abs(n) }
+module Magnitudes4
+// says T019
+fn f(n: u64) -> u64 { return sat(abs(n)) }
+module Magnitudes5
+// says T019
+fn f(n: u32) -> bool { return abs(n) > 3 }
+module Magnitudes6
+// says T019
+fn f(n: T) -> T where T in unsigned { return abs(n) }
+module Magnitudes7
+// says T019
+fn f() -> u32 { return abs(3u32) }
+module Magnitudes8
+// says T006
+fn f(a: bool) -> bool { return abs(a) }
+module Magnitudes9
+// says R001
+fn f(a: u32, b: u32) -> u32 { return u32(abs(a - b)) }
+module Magnitudes10
+// says R001
+fn f(a: u32) -> u32 { return -a }

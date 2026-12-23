@@ -1,0 +1,21 @@
+// Types that a function leaves open. Each module is a program of its own, and has to be refused.
+module Opens1
+struct Two { a: T b: T } where T in any
+// says E004
+fn f(x: T, n: u32) -> u32 depth 9 where T in any { if n == 0 { return 0 } return f(x = Two(a = x, b = x), n = n - 1) }
+fn g() -> u32 { return f(x = 1u8, n = 3) }
+module Opens2
+// says E017
+fn f(x: [T], n: u32) -> u32 depth n where T in any { if n == 0 { return 0 } return f(x = x, n = n - 1) }
+module Opens3
+struct Two { a: T b: T } where T in any
+// says E017
+fn f(x: T, n: u32) -> u32 depth n where T in any { if n == 0 { return 0 } return g(x = Two(a = x, b = x), n = n - 1) }
+// says E017
+fn g(x: T, n: u32) -> u32 depth n where T in any { if n == 0 { return 0 } return f(x = 1u8, n = n - 1) }
+module Opens4
+// says E017
+fn f(x: T, n: u32) -> u32 depth n where T in any { if n == 0 { return 0 } return f(x = 1u8, n = n - 1) }
+module Opens5
+// says E017, T011
+fn f(x: [T], n: u32) -> u32 depth n where T in any { if n == 0 { return 0 } let y = [x, x] return f(x = y, n = n - 1) }
