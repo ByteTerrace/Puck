@@ -227,8 +227,9 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     // Flags and the variants of an enum are one number, which has no step until one reads it.
     return if Enums.is_choice(&c, found.type) then Records.behind(&c, found, after) else Records.held(&c, found)
   }
-  if what.means == .field and c.played != nowhere { return Places.read(&c, field(&c, node), after) }
+  if c.lying(what) != 0 { return Places.read(&c, field(&c, node), after) }
   if what.means == .later { return never(&c, what.why, node) }
+  if what.means == .field or what.means == .input { return never(&c, .field_or_input_in_tick, node) }
   let text = c.word(node, 0)
   if text == "true" or text == "false" { return c.number(.bool, if text == "true" then 1 else 0, after) }
   if text == "null" {
@@ -238,8 +239,15 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   return never(&c, .names_of_other_things, node)
 }
 
-// The field [node] of the state, which `tick` and `begin` name by itself.
+// The field [node] of the state, or the input, which `tick` and `begin` name by itself.
 positional fn field(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let what = c.meant(node)
+  if what.means == .input {
+    let one = c.inputs.get(what.at) else Checking.Input()
+    var at = c.value(one.value, c.plain(.ptr), c.draft.here())
+    at.spot = Places.root(&c, one.root, one.value)
+    return Places.past(&c, at, 0, one.type)
+  }
   return Places.member(&c, played(&c), c.word(node, 0))
 }
 
@@ -255,28 +263,27 @@ positional fn is_lent_state(c: &Checking.Checking, node: u32) -> bool {
   return any(for nth in 0..c.count(all) { c.part(c.part(all, nth), 0) == before })
 }
 
-// Whether [node] is a field that `tick` and `begin` name, or a part of one, of which there is no `&`: only what holds
-// arrays is always in its place.
+// Whether [node] is a field or an input that `tick` and `begin` name, or a part of one, of which there is no `&`: only
+// what holds arrays is always in its place.
 positional fn is_value_field(c: &Checking.Checking, node: u32) -> bool {
-  if c.played == nowhere { return false }
+  if not c.plays { return false }
   var at = node
   while c.kind(at) == .Select or (c.kind(at) == .Group and c.count(at) == 1) bound nowhere { at = c.part(at, 0) }
   let what = if c.kind(at) == .Name then c.meant(at) else Checking.Meaning()
-  if what.means != .field { return false }
-  let type = (c.members(c.state)[what.at] else Types.Part()).type
-  return c.row(type).traits & .in_place == .none
+  let type = c.lying(what)
+  return type != 0 and c.row(type).traits & .in_place == .none
 }
 
-// Whether what [node] shows is a field that `tick` and `begin` name, or lies in one.
+// Whether what [node] shows is a field or an input that `tick` and `begin` name, or lies in one.
 positional fn lies_in_field(c: &Checking.Checking, node: u32) -> bool {
-  if c.played == nowhere { return false }
+  if not c.plays { return false }
   var at = node
   while c.kind(at) != .Name bound nowhere {
     let kind = c.kind(at)
     if kind != .Part and kind != .Element and kind != .Select and kind != .Group { return false }
     at = c.part(at, 0)
   }
-  return c.meant(at).means == .field
+  return c.lying(c.meant(at)) != 0
 }
 
 // Where the state lies that `tick` and `begin` have.
@@ -505,13 +512,14 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
 }
 
 // The type of views, arrays or references that [node] says. Only a parameter can be a reference, or a view that says
-// how many it shows, and only a member can be an array.
+// how many it shows, and only a member or an input can be an array.
 positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   let around = c.kind(wrap(node - 1))
   let inner = if c.kind(node) == .ReferenceType then c.part(node, 0) else node
   let is_sized = c.kind(inner) == .ArrayType
   let is_one = c.kind(inner) != .ViewType and not is_sized
-  let is_part = is_sized and inner == node and (around == .Member or around == .Field or around == .ArrayType)
+  let is_kept = around == .Member or around == .Field or around == .ArrayType or around == .Input
+  let is_part = is_sized and inner == node and is_kept
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
     return Checking.Said()
@@ -2841,10 +2849,12 @@ positional fn nested_located(
   if kind == .Element { return element(&c, node) }
   if kind == .Part { return part_of(&c, node, c.row(want.type).is.marks & .writes != .none) }
   if kind == .Text { return quoted(&c, node) }
-  if kind == .Name and c.played != nowhere {
+  if kind == .Name and c.plays {
     let what = c.meant(node)
-    if what.means == .field { return field(&c, node) }
-    if what.means == .nothing and c.word(node, 0) == "state" and is_lent_state(&c, node) { return played(&c) }
+    if c.lying(what) != 0 { return field(&c, node) }
+    if what.means == .nothing and c.word(node, 0) == "state" and c.played != nowhere and is_lent_state(&c, node) {
+      return played(&c)
+    }
   }
   if kind == .Invoke {
     let there = at_address(&c, node)

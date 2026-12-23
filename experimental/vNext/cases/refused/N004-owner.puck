@@ -1,0 +1,6 @@
+// No module has this name.
+module Reader
+// says N004 placeholder
+input keys: Nowhere
+state { n: u32 = 0 }
+tick { n = keys.n }

@@ -34,12 +34,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   let f = stack(Face)
   f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
   if c.is_raw { f.it.marks = Interfaces.raw }
-  let inputs: &[Interfaces.Input] = c.kept.zeros(c.inputs.count)
-  for k in 0..length(inputs) {
-    let one = c.inputs.get(u32(k)) else { break }
-    inputs[k] = Interfaces.Input(name = c.names.text(one.name), type = type(&c, &f, one.type))
-  }
-  f.it.inputs = inputs
+  f.it.inputs = inputs(&c, &f)
   let count = count(for one in c.functions.used() where one.is_exported and one.several == nowhere)
   let ticks: u32 = if c.child(c.child(0, .Module), .Tick) == nowhere then 0 else 1
   let functions: &[Interfaces.Function] = c.kept.zeros(sat(count + ticks))
@@ -55,11 +50,41 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   generics(&c, &f)
   f.it.exported = exported(&c, &f)
   constants(&c, &f)
+  f.it.numbers = numbers(&c, &f)
   f.it.types = f.types.items[0..f.types.count] else []
   let pen = stack(Pens.Pen)
   pen.write(&c.kept.arena.source)
   if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
   to = pen.text
+}
+
+// ---- What a world gives
+
+positional fn inputs(c: &Checking.Checking, f: &Face) -> [Interfaces.Input] {
+  let all: &[Interfaces.Input] = c.kept.zeros(count(for one in c.inputs.used() where not one.is_number))
+  var at: u32 = 0
+  for one in c.inputs.used() {
+    if one.is_number { continue }
+    all[at] = Interfaces.Input(name = c.names.text(one.name), type = type(&c, &f, one.type)) else { break }
+    wrap(at += 1)
+  }
+  return all
+}
+
+// The numbers, each with what it is where the world says nothing, if the source says so.
+positional fn numbers(c: &Checking.Checking, f: &Face) -> [Interfaces.Constant] {
+  let all: &[Interfaces.Constant] = c.kept.zeros(count(for one in c.inputs.used() where one.is_number))
+  var at: u32 = 0
+  for one in c.inputs.used() {
+    if not one.is_number { continue }
+    all[at] = Interfaces.Constant(
+      name = c.names.text(one.name),
+      type = type(&c, &f, one.type),
+      lanes = if one.is_begun then lanes(&c, one.start) else [],
+    ) else { break }
+    wrap(at += 1)
+  }
+  return all
 }
 
 // ---- Functions

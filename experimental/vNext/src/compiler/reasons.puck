@@ -13,6 +13,7 @@ export enum Reason: u16 {
   all_of_a_view_as_a_part_of_it = 4
   arguments_that_agree_on_a_type = 5
   arm_for_each_variant = 6
+  arrays_of_other_worlds = 300
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
@@ -81,6 +82,7 @@ export enum Reason: u16 {
   far_places = 57
   far_steps = 58
   far_steps_back = 59
+  field_or_input_in_tick = 301
   field_that_every_machine_has_alike = 290
   fixed_point_number = 60
   floats = 61
@@ -234,6 +236,7 @@ export enum Reason: u16 {
   type_of_which_zero_is_a_value = 178
   type_or_thing_in_memory = 179
   type_that_all_bits_are_a_value_of = 180
+  type_that_an_input_can_have = 299
   type_that_can_be_drawn = 275
   type_that_foreign_code_knows = 284
   type_that_others_can_name = 181
@@ -315,6 +318,7 @@ const rows: [Row] = [
   (.all_of_a_view_as_a_part_of_it, "all of a view as a part of it", false),
   (.arguments_that_agree_on_a_type, "not proved: arguments that agree on a type", true),
   (.arm_for_each_variant, "not proved: an arm for each variant", true),
+  (.arrays_of_other_worlds, "inputs that are arrays of other worlds", false),
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
@@ -391,6 +395,7 @@ const rows: [Row] = [
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
   (.far_steps_back, "steps back by numbers that an `i64` may not hold", false),
+  (.field_or_input_in_tick, "not proved: a field or an input that `tick` or `begin` names", true),
   (.field_that_every_machine_has_alike, "not proved: a field that every machine has alike", true),
   (.fixed_point_number, "not proved: a fixed-point number", true),
   (.floats, "floating-point numbers", false),
@@ -544,6 +549,7 @@ const rows: [Row] = [
   (.type_of_which_zero_is_a_value, "not proved: a type of which zero is a value", true),
   (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
   (.type_that_all_bits_are_a_value_of, "not proved: a type that all bits are a value of", true),
+  (.type_that_an_input_can_have, "not proved: a type that an input can have", true),
   (.type_that_can_be_drawn, "not proved: a type whose values can be drawn", true),
   (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
   (.type_that_others_can_name, "not proved: a type that others can name", true),

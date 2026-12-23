@@ -73,7 +73,8 @@ export struct Held {
   name: u32 = 0
   since: u32 = 0         /// What [Learned.names] was then.
   is_gone: bool = false  /// Whether the code that read [value] may not have run.
-  /// Whether it lies in a field without arrays of the state that `tick` and `begin` have. No address leads there.
+  /// Whether it lies in a field without arrays of the state that `tick` and `begin` have, or in an input without any
+  /// that nobody writes. No address leads there.
   is_alone: bool = false
 }
 
@@ -916,13 +917,22 @@ export positional fn wrote(l: &Learned, d: &Draft.Draft, spot: Spot, bytes: u32)
   d.code.room.push(&l.memory, Held())
   for k in from..end {
     let one = l.memory.get(k) else { break }
-    let is_left = (one.is_alone and spot.root != l.state) or l.are_apart(&d, one.spot, one.bytes, spot, bytes)
+    let is_alone = one.is_alone and (spot.root != l.state or one.spot.root != l.state)
+    let is_left = is_alone or l.are_apart(&d, one.spot, one.bytes, spot, bytes)
     if one.name != 0 and is_left { d.code.room.push(&l.memory, one) }
   }
 }
 
-/// Forgets what every place holds, wherever it lies.
-export positional fn wrote_all(l: &Learned, d: &Draft.Draft) { d.code.room.push(&l.memory, Held()) }
+/// Forgets what every place holds, wherever it lies, but in an input that nobody writes.
+export positional fn wrote_all(l: &Learned, d: &Draft.Draft) {
+  let end = l.memory.count
+  let from = end - min(u32(min(length(l.seen()), greatest(u32))), end)
+  d.code.room.push(&l.memory, Held())
+  for k in from..end {
+    let one = l.memory.get(k) else { break }
+    if one.name != 0 and one.is_alone and one.spot.root != l.state { d.code.room.push(&l.memory, one) }
+  }
+}
 
 // How many bytes each that the name [name] counts is worth in all of [strides].
 positional fn sum(strides: [Stride], name: u32) -> i256 {
