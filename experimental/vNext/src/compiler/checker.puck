@@ -26,7 +26,7 @@
 /// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
 ///
 /// [Passes] links vertex outputs to fragment inputs. Each stage is checked like a function. [Shading] emits the steps
-/// that depend on the device and [Snapshots] chooses among constant rows without a memory read.
+/// that depend on the device and [SnapshotReads] chooses among constant rows without a memory read.
 ///
 /// A struct is no value of its own in the code: it is the numbers that it is made of, one behind the other, and
 /// [Records] makes it of them and takes them out. What an expression gives is one number or a row of `Checking.parts`
@@ -75,7 +75,7 @@ import Pages
 import Opens
 import Passes
 import Shading
-import Snapshots
+import SnapshotReads
 import Pir
 import Plays
 import Places
@@ -237,7 +237,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
       if called < functions and (c.functions.get(called) else done).several != nowhere { is_asked(&c, called) }
     }
   }
-  if Snapshots.repack(&c) {
+  if SnapshotReads.repack(&c) {
     for k in 0..functions {
       let one = c.functions.get(k) else { break }
       let drawing = c.graphics.get(one.of_pass) else { continue }
@@ -790,7 +790,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.ticks = nowhere
   if own.is_test { Plays.begin(&c, own.node) }
   if own.stage != .none {
-    Snapshots.prepare(&c, own.of_pass)
+    SnapshotReads.prepare(&c, own.of_pass)
     let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
     if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
   }

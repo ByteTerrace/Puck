@@ -1,6 +1,6 @@
 /// The fields and constant tables a pass reads. On Vulkan a dynamically indexed constant array can cost local memory
 /// per invocation. Like Checker.Calls.cs (Among), split at the middle and choose between two values.
-module Snapshots
+module SnapshotReads
 import Bounds
 import Checking
 import Elses

@@ -12,7 +12,7 @@ import Kinds
 import Numbers
 import Operators
 import Pir
-import Plans
+import Planning
 
 const nowhere: u32 = Pir.nowhere
 
@@ -229,7 +229,7 @@ positional fn planned(c: &Checking.Checking, first: u32, is_known: bool) -> u32 
     let own = c.plans.node(plan)
     let inner = if is_known and own.op == .lanes then own.count else 0
     for nth in 0..max(inner, 1) {
-      if count < most { parts[count] = if inner == 0 then plan else Plans.part(own, nth) }
+      if count < most { parts[count] = if inner == 0 then plan else Planning.part(own, nth) }
       sat(count += 1)
     }
   }
