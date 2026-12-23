@@ -470,7 +470,8 @@ let slot = Views.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 
 `match` yields the chosen arm's last expression, including in arguments
 (`T022`). When it supplies the whole statement value, an arm may instead
-`return`, `break` or `continue`. Constants and shaders exclude it (`E002`).
+`return`, `break` or `continue`. The place says its type, or else the first arm.
+Constants exclude it (`E002`).
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -609,7 +610,7 @@ const largest: u32 = {
   [traveling bodies](plan.md#1-products-and-their-keys), passing tables as
   views or blocks. The [limit](../src/compiler/checker/workings.puck) is 4,194,304 steps per call.
 
-Shader functions run lane-wise: `sqrt` (0 below 0), `fract`, `smoothstep(from, to, x)`, `pow(x, y)` (`x >= 0`), `exp`, `sin_turns`, `cos_turns`, `angle_turns` (device rounding, angles in turns), and saturating `floor`/`round` returning `i32`/`u32`.
+Shader functions run lane-wise: `sqrt` (0 below 0), `fract`, `smoothstep(from, to, x)`, `pow(x, y)` (`x >= 0`), `exp`, `sin_turns`, `cos_turns`, `angle_turns` (device rounding, angles in turns), and `sat(floor(x))` and `sat(round(x))`, which give `i32` or `u32`.
 A floating-point overload immediately follows its fixed-point function with identical names and `float32` replacing fixed-point types.
 
 ### Random draws

@@ -113,7 +113,7 @@ export positional fn converted(
 ) -> Checking.Found {
   if not c.goes_on() or a.kind == kind { return a }
   if kind != .float32 or not (a.kind.is_integer() or a.kind.is_fixed()) {
-    c.stop(.conversions_of_other_values, node)
+    TellTypes.no_conversion(&c, node, a.kind, kind)
     return a
   }
   // A known number is one of 32 bits, since a shader has no smaller ones.

@@ -1195,7 +1195,7 @@ positional fn narrow(
   mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
-  if a.kind.is_float() { return TellMath.rounded(&c, node, kind, a, false) }
+  if a.kind.is_float() { return TellMath.endless(&c, node) }
   if not a.kind.is_fixed() { c.stop(.fixed_point_number, node) }
   let plan = plan_of(&c, a, node)
   if (a.is_formula and not fits(&c, plan, 1, node)) or not c.goes_on() { return a }

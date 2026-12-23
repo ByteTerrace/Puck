@@ -3232,7 +3232,9 @@ positional fn conversion(
   }
   let is_real = kind == .float32 and mode == .proved and not c.cuts
   if not kind.is_integer() and not kind.is_fixed() and not is_real {
-    return never(&c, .conversions_of_other_values, node)
+    if kind == .bool { return TellTypes.no_bool(&c, node, inner) }
+    return if mode == .proved and not c.cuts then never(&c, .conversions_of_other_values, node)
+        else TellTypes.no_cut(&c, node)
   }
   if c.cuts and not kind.is_fixed() {
     return wrapped(&c, inner, kind, Checking.Want(), c.is_alone, node)

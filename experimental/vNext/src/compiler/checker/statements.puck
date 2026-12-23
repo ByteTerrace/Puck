@@ -49,6 +49,7 @@ import Rows
 import Repeats
 import Reports
 import Scripts
+import Shading
 import SnapshotReads
 import Stands
 import Operators
@@ -2225,7 +2226,10 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
     found = Expressions.fitted(&c, value, own.type)
   } else {
     found = Expressions.expression(&c, value, Checking.Want(several = true))
-    if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
+    if found.gives == .fraction and Shading.stage(&c) == .none { TellTypes.untyped_decimal(&c, value) return }
+    if Numbers.is_bare(found) {
+      found = Numbers.settled(&c, found, if found.gives == .fraction then .float32 else .i32, value)
+    }
     own.type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
     own.is_said = true
     if Payloads.is_optional(&c, found.type) { let _ = TellTypes.missing(&c, value) }
