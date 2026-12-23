@@ -116,13 +116,13 @@ positional fn heir(c: &Checking.Checking, found: Checking.Found, type: u32) -> C
 // The same for what is only a part of what its place keeps.
 positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
-  let found = nested(&c, node, want) else never(&c, .deep_expressions, node)
+  var found = nested(&c, node, want) else never(&c, .deep_expressions, node)
   // What stops deep in a step does not know of which node that is.
   if not c.goes_on() and c.where == 0 { c.where = node }
   if found.gives == .sampled {
     if want.is_base { return found }
-    if not want.several { return never(&c, .snapshot_member, node) }
-    return SnapshotReads.whole(&c, found, node)
+    found = SnapshotReads.whole(&c, found, node)
+    if want.several or not c.goes_on() { return found }
   }
   if found.gives == .parts and not want.several {
     let one = if_there(&c, found)
@@ -7042,8 +7042,9 @@ export positional fn said_of(found: Checking.Found) -> Checking.Said {
 
 /// A population slot can be unwrapped only as the subject of the binding. Its members need a live slot.
 export positional fn asked_for(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
-  if to.type == 0 and Shading.stage(&c) != .none and c.kind(node) == .Invoke and c.built_in(node).does == .snapshot {
-    return expression(&c, node, Checking.Want(several = true, is_base = true, asks_member = true))
+  let inner = ungrouped(&c, node)
+  if to.type == 0 and SnapshotReads.is_asked(&c, inner) {
+    return expression(&c, node, Checking.Want(several = true, is_base = true, asks_member = c.kind(inner) == .Invoke))
   }
   return failing(&c, node, to)
 }

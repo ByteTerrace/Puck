@@ -1,0 +1,5 @@
+module Refused
+pass rows: compute(3) {
+  // says E003 placeholder "A `kernel` gives a number or a vector of 32 or 64 bits, and `u8` is none"
+  kernel(i: element_index) -> u8 { 3 }
+}

@@ -488,7 +488,7 @@ export positional fn block_names(c: &Checking.Checking, node: u32, need: u64) {
     .T018,
     at.start,
     at.end,
-    "This block is given {a} values and has to name each\nhelp: Write `_` for one that it does not need.",
+    "This block has to name as many values as it is given, which is {a}\nhelp: Write `_` for one that it does not need.",
     decimal(&c, need),
     "",
   )

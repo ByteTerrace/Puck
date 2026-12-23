@@ -354,6 +354,24 @@ export positional fn bad_convention(c: &Checking.Checking, all: u32, is_puck_lib
   )
 }
 
+/// Tells `N005` where the pass [node] is neither a graphics pass nor a compute pass.
+export positional fn pass_kind(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let say = "There is no pass of the kind `{a}`\nhelp: Write `graphics(screen)`, or `compute(n)` for `n` elements."
+  c.told.book.tell(.N005, at.start, at.end, say, c.word(node, 3), "")
+}
+
+/// Tells `T018` where the options [args] of a graphics pass do not begin with the screen.
+export positional fn no_screen(c: &Checking.Checking, args: u32) {
+  if not fault_here(&c, args) { return }
+  let at = Telling.span(&c.tree, args)
+  let b = &c.told.book
+  b.tell(.T018, at.start, at.end, "The first option of a graphics pass is `screen`, which it draws on", "", "")
+  let inside = min(at.start + 1, at.end)
+  b.more(inside, inside, if c.count(args) == 0 then "\nsuggestion: screen" else "\nsuggestion: screen, ")
+}
+
 /// Tells `N005` for an invalid vertex input or shader output binding.
 export positional fn bad_stage_binding(c: &Checking.Checking, node: u32, expected: [u8]) {
   if not fault_here(&c, node) { return }
@@ -452,6 +470,11 @@ export positional fn missing_graphics_item(c: &Checking.Checking, node: u32) {
       else if c.child(node, .Fragment) == nowhere then "fragment"
       else "draw"
   let at = Telling.span(&c.tree, node)
+  if c.child(node, .Draw) != nowhere and missing == "draw" {
+    let say = "A graphics pass has one `vertex`, one `fragment` and one `draw`\nhelp: Give what is more a pass of its own."
+    c.told.book.tell(.N012, at.start, at.end, say, "", "")
+    return
+  }
   c.told.book.tell(
     .N012,
     at.start,

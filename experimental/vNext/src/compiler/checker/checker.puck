@@ -346,16 +346,8 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
   labels(&c)
   c.speak()
   let own = c.child(0, .Module)
-  // [Worlds] checks a world or a node beside the module, whose code is the same with and without them.
-  var beside = c.first(0)
-  while beside != nowhere bound nowhere {
-    let kind = c.kind(beside)
-    if beside != own and kind != .World and kind != .Node and kind != .Interface {
-      c.stop(.worlds, beside)
-      let _ = c.is_done(c.name(c.word(beside, 1)), false)
-    }
-    beside = c.after(0, beside)
-  }
+  // [Worlds] checks a world or a node beside the module, whose code is the same with and without them. The parser tells
+  // of all else that stands there.
   if own == nowhere {
     interface(&c, c.child(0, .Interface))
     return ""
@@ -994,7 +986,13 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
 // Works out what the function [at] takes and gives, once.
 positional fn head(c: &Checking.Checking, at: u32) {
   if (c.functions.get(at) else Checking.Function(outside = "")).is_said { return }
+  let said = c.told.book.mistakes.count
   signature(&c, at)
+  if c.why == .fault and c.told.book.mistakes.count == said {
+    let first = c.retell()
+    signature(&c, at)
+    c.told_at(first)
+  }
   let one = &c.functions.items[at] else { return }
   if c.kind(one.node) == .ForeignFunction { Raws.entered(&c, at) }
   one.is_said = true
@@ -1448,6 +1446,8 @@ positional fn examine(c: &Checking.Checking) {
     let sets = c.sets.count
     Examples.begin(&c, test)
     if test.sort != .copy {
+      // As with any function, what is wrong with a type here is told at once.
+      c.function = nowhere
       signature(&c, test.function)
       Examples.complete(&c, test)
     }

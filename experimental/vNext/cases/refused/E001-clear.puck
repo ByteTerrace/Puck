@@ -1,0 +1,8 @@
+module Refused
+state { dusk: fixed64 = 0 }
+// says E001 placeholder
+pass sky: graphics(screen, clear = (shown(dusk), 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (1, 0, 0, 1) }
+  draw 3
+}

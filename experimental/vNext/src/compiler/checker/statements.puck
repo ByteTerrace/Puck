@@ -49,6 +49,7 @@ import Rows
 import Repeats
 import Reports
 import Scripts
+import SnapshotReads
 import Stands
 import Operators
 import Paces
@@ -1569,6 +1570,12 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
     own.type = Expressions.said_of(own.value)
     return own
   }
+  if found.gives == .sampled and c.checks.count == from and Payloads.is_optional(&c, found.type) {
+    own.there = SnapshotReads.is_there(&c, found, last)
+    own.value = SnapshotReads.held_in(&c, found, Payloads.some(&c, found.type), last)
+    own.type = Expressions.said_of(own.value)
+    return own
+  }
   if found.gives != .sampled { found = Expressions.taken(&c, found, own.type, last) }
   if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, last) }
   if c.goes_on() and c.checks.count == from { c.stop(.something_that_can_fail, node) }
@@ -1714,20 +1721,40 @@ positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nest
   if Peopled.is_past(&c, lies) { lies = TellFlow.gone(&c, whole) }
   if is_there { lies = Insides.asked(&c, lies, whole) }
   var found = lies
-  if is_there { found.gives = .parts } else { found = Expressions.expression(&c, asked, Checking.Want(several = true)) }
+  if is_there {
+    found.gives = .parts
+  } else {
+    found = value_asked(&c, asked)
+  }
   hand_over(&c)
   Matches.verify(&c, node, found)
   if not c.goes_on() { return }
+  if found.gives == .sampled {
+    let one = Records.leaf(&c, stored(&c, SnapshotReads.variant(&c, found, asked)), 0)
+    if c.goes_on() { chosen(&c, node, found, one) }
+    return
+  }
   // What is no variable is worked out once, before all arms.
   let is_named = Records.place(&c, Expressions.ungrouped(&c, asked)).locals.count > 0
   let of = if is_there then lies else if is_named then found else stored(&c, found)
   let tag = if is_there then Insides.tag(&c, of) else if Payloads.is_one(&c, of.type) then Payloads.tag(&c, of) else of
   let one = Records.leaf(&c, if is_there or Payloads.is_one(&c, of.type) then stored(&c, tag) else of, 0)
+  chosen(&c, node, of, one)
+}
+
+// The arms of [node] for the value [of], whose variant has the number [one].
+positional fn chosen(c: &Checking.Checking, node: u32, of: Checking.Found, one: Checking.Found) {
   if length(c.variants(of.type)) <= Matches.most_tried {
-    tried(&c, node, c.after(node, asked), of, one)
+    tried(&c, node, c.after(node, c.first(node)), of, one)
   } else {
     searched(&c, node, of, one)
   }
+}
+
+// The value that a `match` asks for its variant. In a shader it can be a snapshot, which each arm reads by itself.
+positional fn value_asked(c: &Checking.Checking, asked: u32) -> Checking.Found {
+  let is_base = SnapshotReads.is_asked(&c, Expressions.ungrouped(&c, asked))
+  return Expressions.expression(&c, asked, Checking.Want(several = true, is_base = is_base))
 }
 
 // The numbers of [found] as those of a new variable.
@@ -1782,6 +1809,13 @@ positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Foun
     if c.goes_on() and of.gives == .place {
       let own = Insides.taken(&c, of, holds)
       Locals.bind(&c, name, Records.said(&c, own.type), own, false)
+    } else if c.goes_on() and of.gives == .sampled {
+      let own = SnapshotReads.held_in(&c, of, holds, c.child(part, .Bindings))
+      if own.gives == .sampled {
+        c.mean(name, .sampled, own.value)
+      } else if c.goes_on() {
+        Locals.bind(&c, name, Expressions.said_of(own), own, false)
+      }
     } else if c.goes_on() {
       Locals.bind(&c, name, Records.said(&c, holds.type), Payloads.taken(&c, of, holds), false)
     }
@@ -2162,7 +2196,7 @@ positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
   if part == nowhere { return Checking.Said() }
   let trial = try_out(&c)
   c.kept.push(&c.valued, Checking.Valued(node = node))
-  arm(&c, node, part, Expressions.expression(&c, c.first(node), Checking.Want(several = true)))
+  arm(&c, node, part, value_asked(&c, c.first(node)))
   return given_up(&c, trial).type
 }
 

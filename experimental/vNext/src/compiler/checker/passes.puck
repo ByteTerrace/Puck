@@ -10,6 +10,7 @@ import TellResults
 import Records
 import TellCalls
 import TellDeclared
+import TellTypes
 import Texts
 import Types
 
@@ -39,7 +40,11 @@ positional fn stage(c: &Checking.Checking, pass_node: u32, node: u32, which: Pir
 export positional fn declare(c: &Checking.Checking, node: u32) {
   if c.word(node, 3) == "compute" {
     let k = c.child(node, .Kernel)
-    if k == nowhere or c.count(node) != 2 { c.stop(.compute_items, node) return }
+    if k == nowhere or c.count(node) != 2 {
+      let words = "A compute pass has one `kernel` and nothing else\nhelp: Write it as in `kernel(i: element_index) -> u32 { u32(i) }`."
+      TellTypes.stop(&c, node, .N012, words)
+      return
+    }
     c.mean(c.name(c.word(node, 1)), .computed, c.graphics.count)
     let at = c.functions.count
     stage(&c, node, k, .compute)
@@ -47,7 +52,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
     return
   }
   c.miss(c.name(c.word(node, 1)), .nothing, .shaders)
-  if c.word(node, 3) != "graphics" { c.stop(.shaders, node) return }
+  if c.word(node, 3) != "graphics" { TellDeclared.pass_kind(&c, node) return }
   let v = c.child(node, .Vertex)
   let f = c.child(node, .Fragment)
   if v == nowhere or f == nowhere or c.child(node, .Draw) == nowhere or c.count(node) != 4 {
@@ -72,6 +77,10 @@ positional fn word(c: &Checking.Checking, node: u32) -> [u8] {
 
 // Draw counts fit u32. A vertex or instance index in the shader is an i32 (Checker.Statements.cs, Pass).
 positional fn count(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) == .Group and c.count(node) != 1 {
+    TellResults.count(&c, node, greatest(u32), true)
+    return 1
+  }
   let n = Expressions.expression(&c, node, Checking.Want(type = c.plain(.i64), kind = .i64))
   let integer = n.gives == .whole or (n.gives == .number and n.kind.is_integer())
   if not integer or n.digits != 0 or n.range.low < 1 or n.range.low > greatest(u32) {
@@ -85,7 +94,7 @@ positional fn settings(c: &Checking.Checking, drawing: &Checking.Graphics, first
   let args = c.child(drawing.node, .Arguments)
   let screen = c.first(args)
   if screen == nowhere or c.own(screen) != "" or word(&c, c.first(screen)) != "screen" {
-    c.stop(.screen_options, args)
+    TellDeclared.no_screen(&c, args)
     return
   }
   var at = c.after(args, screen)
@@ -99,9 +108,18 @@ positional fn settings(c: &Checking.Checking, drawing: &Checking.Graphics, first
       drawing.blend = if option == "over" then .over else .add
     } else if name == "clear" and first {
       let found = Expressions.fitted(&c, value, colour)
+      // What a call gives is worked out after the passes.
+      if c.why == .worked_out_constants { c.why = .none }
       if not c.goes_on() { return }
-      drawing.clear = Records.constant(&c, found)
-      if drawing.clear == 0 { c.stop(.screen_options, value) }
+      drawing.clear = if found.gives == .nothing then 0 else Records.constant(&c, found)
+      if drawing.clear == 0 {
+        TellTypes.stop(
+          &c,
+          value,
+          .T018,
+          "The color that clears the screen takes its numbers themselves\nhelp: Draw a triangle over the whole screen for a color that is worked out.\nplaceholder: (0, 0, 0, 1)",
+        )
+      }
     } else {
       TellCalls.option(&c, at)
     }
@@ -111,7 +129,14 @@ positional fn settings(c: &Checking.Checking, drawing: &Checking.Graphics, first
   drawing.vertices = count(&c, c.first(draw))
   let instances = c.part(draw, 1)
   if instances != nowhere {
-    if keyword(&c, draw, 1) != "instances" { c.stop(.draw_count, draw) }
+    if keyword(&c, draw, 1) != "instances" {
+      TellTypes.stop(
+        &c,
+        draw,
+        .T018,
+        "The second count of a `draw` is that of `instances`\nhelp: Write it as in `draw 3, instances = 2`.",
+      )
+    }
     drawing.instances = count(&c, instances)
   }
 }
@@ -168,13 +193,17 @@ const most_elements: u32 = 65535 * group
 positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &Checking.Graphics) {
   let args = c.child(drawing.node, .Arguments)
   let params = c.child(own.node, .Parameters)
-  if args != nowhere and c.count(args) != 1 { TellCalls.one_count(&c, args) return }
-  if args == nowhere
-      or params == nowhere
-      or c.own(c.first(args)) != ""
-      or c.count(params) != 1
-      or word(&c, c.first(c.first(params))) != "element_index" {
-    c.stop(.compute_items, own.node)
+  if args == nowhere or c.count(args) != 1 or c.own(c.first(args)) != "" {
+    TellCalls.one_count(&c, if args == nowhere then drawing.node else args)
+    return
+  }
+  if params == nowhere or c.count(params) != 1 or word(&c, c.first(c.first(params))) != "element_index" {
+    TellTypes.stop(
+      &c,
+      if params == nowhere then own.node else params,
+      .N005,
+      "A `kernel` takes the number of its element and nothing else\nplaceholder: (i: element_index)",
+    )
     return
   }
   let n = count(&c, c.first(c.first(args)))
@@ -186,7 +215,12 @@ positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &C
       or is.lanes > 4
       or (is.kind.bytes() != 4 and is.kind.bytes() != 8)
       or not (is.kind.is_integer() or is.kind == .float32 or is.kind == .fixed64 or is.kind == .unit64) {
-    c.stop(.compute_result, own.node)
+    TellTypes.stop(
+      &c,
+      c.part(own.node, 1),
+      .E003,
+      "A `kernel` gives a number or a vector of 32 or 64 bits, and `{}` is none\nplaceholder: u32",
+    )
     return
   }
   drawing.words = sat(is.lanes * (is.kind.bytes() / 4))
@@ -206,7 +240,9 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
     let previous = c.graphics.get(own.of_pass - 1) else { c.no_room() return }
     let word = u64(previous.first_word) + u64(previous.elements) * previous.words
     if word > greatest(i32) or (previous.kernel != nowhere and previous.elements == 0) {
-      c.stop(.compute_count, node)
+      let words = "The compute passes of this module have too many elements together\nhelp: Lower the count of one."
+      if previous.kernel != nowhere and previous.elements == 0 { c.stop(.fault, node) }
+      TellTypes.stop(&c, node, .T018, words)
       return
     }
     drawing.first_word = u32(word)

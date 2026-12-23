@@ -1,0 +1,4 @@
+interface Deep { fn at(n: u8 in 0..=3) -> u32 }
+// says T025 "but interface `Deep` declares `fn(u8 in 0..=3) -> u32`"
+module Refused implements Deep
+export fn at(n: u8) -> u32 { return n }

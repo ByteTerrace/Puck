@@ -1,0 +1,7 @@
+interface Deep { fn at(a: u32) -> u32 }
+module Refused
+// says N004 suggestion "Module `Sea` implements an interface, and others call it by that"
+import Sea
+export fn go() -> u32 { return Sea.at(a = 3) }
+module Sea implements Deep
+export fn at(a: u32) -> u32 { return a }
