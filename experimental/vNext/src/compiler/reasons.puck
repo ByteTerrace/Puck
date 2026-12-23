@@ -107,7 +107,6 @@ export enum Reason: u16 {
   name_for_each_member = 108
   name_for_each_value_that_a_block_is_given = 246
   name_for_each_workload = 273
-  needless_way_out_of_a_loop = 114
   no_room = 115
   nothing_known = 116
   number_of_bytes = 119
@@ -308,7 +307,6 @@ const rows: [Row] = [
   (.name_for_each_member, "not proved: a name for each member", true),
   (.name_for_each_value_that_a_block_is_given, "not proved: a name for each value that a block is given", true),
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
-  (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
   (.no_room, "no room", false),
   (.nothing_known, "what no part of the checker knows yet", false),
   (.number_of_bytes, "not proved: a number of bytes", true),

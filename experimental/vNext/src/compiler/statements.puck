@@ -2992,12 +2992,6 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     c.stop(.limit_for_the_turns_of_a_loop, node)
     return Rest()
   }
-  // Both leave code out that [may_return] and [writes] have counted on.
-  if is_known and trips <= 0 { c.stop(.loops_without_turns, node) }
-  if trips <= limit and past(&c, node) != nowhere {
-    c.stop(.needless_way_out_of_a_loop, node)
-  }
-  if not c.goes_on() { return Rest() }
   var own = Turns.Loop(
     node = node,
     body = body(&c, node),
@@ -3010,7 +3004,8 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     first = first,
     end = end,
     extra = extra,
-    is_indexed = is_known and trips <= limit,
+    // An empty loop still checks its body. The ordinary entry test guards the first turn.
+    is_indexed = is_known and trips > 0 and trips <= limit,
     narrows = trips > 0,
   )
   let whole = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
@@ -3021,6 +3016,12 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     return Rest()
   }
   if trips <= limit {
+    // Check the handler even when the limit cannot be exceeded. Keep its exits in the same
+    // control flow that may_return and writes saw, under a condition that folds to false.
+    if past(&c, node) != nowhere {
+      exceeded(&c, c.draft.constant(.bool, 0, c.labels.any), node, nth)
+      return Rest(part = .turns, loop_ = own)
+    }
     whole = own
     whole_loop(&c, &whole)
     return Rest()
