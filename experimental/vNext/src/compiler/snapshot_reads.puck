@@ -59,7 +59,9 @@ positional fn real(kind: Kinds.Kind, bits: u128) -> u128 {
 positional fn kind_of(c: &Checking.Checking, stored: Kinds.Kind, when: Checking.Moment, node: u32) -> Kinds.Kind {
   let ordinary = stored == .float32 or stored == .i32 or stored == .u32 or stored == .bool
   if ordinary { return stored }
-  if when == .latest and stored.bytes() == 8 and (stored.is_integer() or stored.is_fixed()) { return stored }
+  if (when == .latest or when == .direct) and stored.bytes() == 8 and (stored.is_integer() or stored.is_fixed()) {
+    return stored
+  }
   if when != .direct {
     if stored.is_fixed() { return .float32 }
     if stored.is_integer() and stored.bytes() < 4 { return if stored.is_signed() then .i32 else .u32 }
@@ -159,7 +161,8 @@ positional fn read(c: &Checking.Checking, sample: Checking.Sample, node: u32) ->
     c.stop(.snapshot_type, node)
     return Checking.Found()
   }
-  let kind = kind_of(&c, stored.kind, if sample.when == .latest then .latest else .now, node)
+  let when = if sample.when == .latest or sample.when == .direct then sample.when else .now
+  let kind = kind_of(&c, stored.kind, when, node)
   if not c.goes_on() { return Checking.Found() }
   let type = Pir.vector(kind = kind, lanes = u8(stored.lanes))
   if sample.table == 0 {
