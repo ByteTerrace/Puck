@@ -113,7 +113,6 @@ export enum Reason: u16 {
   function_that_another_world_can_ask_for = 315
   function_that_gives_a_value = 241
   function_that_puck_can_call = 281
-  function_that_the_module_shows = 67
   functions_behind_other_values = 68
   functions_that_stopped = 316
   functions_that_take_what_stays_in_memory = 242
@@ -124,7 +123,6 @@ export enum Reason: u16 {
   handing_over_functions_with_a_where = 259
   hashing_without_the_module_hashes = 268
   host_as_a_parameter = 282
-  import_of_a_module_that_there_is = 70
   imports = 71
   in_a_stage = 366
   in_other_places = 72
@@ -187,7 +185,6 @@ export enum Reason: u16 {
   name_of_at_most_64_bytes = 289
   name_of_its_own = 109
   name_that_the_module_shows = 111
-  names_of_other_things = 112
   nearer_call = 113
   needless_way_out_of_a_loop = 114
   no_room = 115
@@ -260,13 +257,11 @@ export enum Reason: u16 {
   snapshot_type = 369
   snapshot_width = 424
   something_that_can_fail = 154
-  something_that_lies_in_memory = 155
   source_of_the_module = 412
   stack_of_begun_values = 156
   stack_of_other_values = 157
   stage_binding = 363
   state_as_the_first_parameter = 285
-  state_behind_an_address = 287
   state_that_a_test_makes = 388
   state_that_starts_over = 373
   state_that_the_module_shows = 297
@@ -308,7 +303,6 @@ export enum Reason: u16 {
   type_without_views = 185
   types_of_another_kind = 186
   types_or_lanes_that_a_where_can_list = 419
-  types_with_a_name = 187
   use_of_the_open_type = 188
   value = 189
   value_at_each_end_of_a_block = 248
@@ -486,7 +480,6 @@ const rows: [Row] = [
   (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
   (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
-  (.function_that_the_module_shows, "not proved: a function that the module shows", true),
   (.functions_behind_other_values, "functions behind other values", false),
   (.functions_that_stopped, "functions that the checker did not get through", false),
   (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
@@ -497,7 +490,6 @@ const rows: [Row] = [
   (.handing_over_functions_with_a_where, "handing over functions with a `where`", false),
   (.hashing_without_the_module_hashes, "`hash` without the module `Hashes`", false),
   (.host_as_a_parameter, "not proved: a `Host` as a parameter", true),
-  (.import_of_a_module_that_there_is, "not proved: an import of a module that there is", true),
   (.imports, "imports", false),
   (.in_a_stage, "not proved: a shader stage around this expression", true),
   (.in_other_places, "`&` in other places", false),
@@ -564,7 +556,6 @@ const rows: [Row] = [
   (.name_of_at_most_64_bytes, "not proved: a name of at most 64 bytes", true),
   (.name_of_its_own, "not proved: a name of its own", true),
   (.name_that_the_module_shows, "not proved: a name that the module shows", true),
-  (.names_of_other_things, "names of other things", false),
   (.nearer_call, "not proved: a call that is nearer to the end of its depth", true),
   (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
   (.no_room, "no room", false),
@@ -637,13 +628,11 @@ const rows: [Row] = [
   (.snapshot_type, "the type or place of a shader read", false),
   (.snapshot_width, "not proved: an integer of at most 32 bits in `shown`, or at most 64 bits in `latest`", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
-  (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
   (.source_of_the_module, "not proved: a random source of the module", true),
   (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
   (.stack_of_other_values, "`stack` of other values", false),
   (.stage_binding, "not proved: vertex and instance indices, vertex position and fragment colour", true),
   (.state_as_the_first_parameter, "not proved: a `&State` as the first parameter", true),
-  (.state_behind_an_address, "not proved: a state behind an address", true),
   (.state_that_a_test_makes, "not proved: a state that a test makes", true),
   (.state_that_starts_over, "not proved: a state that starts over", true),
   (.state_that_the_module_shows, "not proved: a state that its module shows", true),
@@ -685,7 +674,6 @@ const rows: [Row] = [
   (.type_without_views, "not proved: a type without views", true),
   (.types_of_another_kind, "types of another kind", false),
   (.types_or_lanes_that_a_where_can_list, "not proved: types or lanes that a `where` can list", true),
-  (.types_with_a_name, "types with a name", false),
   (.use_of_the_open_type, "not proved: a parameter or a result of the open type", true),
   (.value, "not proved: a value", true),
   (.value_at_each_end_of_a_block, "not proved: a value at each end of a block", true),

@@ -170,7 +170,7 @@ export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, 
 export positional fn of_place(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
   reach(&c, node)
-  if found.gives != .place { c.stop(.something_that_lies_in_memory, node) }
+  if found.gives != .place { TellNames.not_in_memory(&c, node) }
   if not c.goes_on() { return Checking.Found() }
   var own = Places.address(&c, found)
   own.fresh = own.fresh and c.row(found.type).is.form == .array

@@ -3,7 +3,7 @@ module Telling
 import Grammar
 import Said
 
-export struct Told { book: Said.Book before: Said.Mark }
+export struct Told { book: Said.Book before: Said.Mark deferred_owner: u32 = 0 }
 
 /// A trial that changed its mind drops the whole fault, including all its edits.
 export positional fn begin(t: &Told) { t.before = t.book.mark() }

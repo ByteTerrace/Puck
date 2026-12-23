@@ -92,6 +92,7 @@ import Sketches
 import Statements
 import Structs
 import Supplies
+import TellNames
 import Versions
 import Texts
 import Types
@@ -153,6 +154,7 @@ export fn check(
     let _ = c.is_done(0, false)
     if goes_on { Faces.write(&c, &of.interface) }
     if tests and of.asks == "" { examine(&c) }
+    TellNames.flush_deferred(&c)
   })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why

@@ -303,7 +303,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     c.reaches()
     return c.number(.ptr, 0, after)
   }
-  return never(&c, .names_of_other_things, node)
+  return TellNames.unknown_name(&c, node, want)
 }
 
 // The array of another world that the input [at] shows: where it lies, and whether it is there.
@@ -591,7 +591,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   if what.means == .state {
     // A state lies in one place, which a function is handed as `&State`. There are no values of the type.
     let is_there = not ranged and whole.next == named + 1 and c.kind(wrap(node - 1)) == .ReferenceType
-    if not is_there { c.stop(.state_behind_an_address, node) }
+    if not is_there { TellNames.state_as_value(&c, node) }
     return Checking.Said(type = c.state)
   }
   if what.means == .family and not ranged {
@@ -620,7 +620,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let is_word = whole.next == named + 1 and whole.end == whole.first + 1
   let of = if is_word and kind == .none then Versions.vector(&c, c.word(named, 0)) else Pir.single(kind = kind)
   if not is_word or of.kind == .none {
-    c.stop(.types_with_a_name, node)
+    TellNames.unknown_type(&c, node, named)
     return Checking.Said()
   }
   let is_real = of.kind == .float32 and not ranged
@@ -2081,7 +2081,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   }
   let of = c.built_in(node)
   if of.does == .query { return over_lanes(&c, of.way, first, want, node) }
-  if of.does == .nothing { return never(&c, .built_ins, node) }
+  if of.does == .nothing { return TellNames.unknown_function(&c, node, callee) }
   if of.is_raw and not c.is_raw { return never(&c, .raw_module_around_an_address, node) }
   let count = c.count(c.part(node, 1))
   let is_taken = if of.more then count >= of.takes else count == of.takes
@@ -2700,7 +2700,7 @@ positional fn memory_type(c: &Checking.Checking, node: u32) -> u32 {
   let row = c.row(type)
   let is_one = row.is.form == .plain or (row.is.form == .choice and row.traits & .holds == .none)
   if type == 0 or not is_one or row.is.kind.is_float() {
-    c.stop(.numbers_of_other_types_in_memory, node)
+    TellNames.not_memory_type(&c, node, type)
   }
   return type
 }
@@ -3361,7 +3361,7 @@ positional fn given_type(c: &Checking.Checking, node: u32) -> u32 depth Checking
 // `x.f(...)`, which hands `x` to that function first.
 positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node: u32) -> Checking.Found {
   let x = c.part(callee, 0)
-  if c.meant(x).means == .module { return never(&c, .function_that_the_module_shows, node) }
+  if c.meant(x).means == .module { return TellNames.not_module_function(&c, node, callee) }
   let first = before(&c, x)
   let own = if first == 0 then Leads.leader(&c, x) else first
   let type = if Leads.is_owner(&c, own) then own else Leads.led(&c, own)

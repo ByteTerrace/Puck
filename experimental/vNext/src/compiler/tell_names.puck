@@ -577,3 +577,702 @@ export positional fn cannot_pass_view(c: &Checking.Checking, node: u32, to_type:
   )
   return Checking.Found()
 }
+
+// ---- Spelling and lookup helpers
+
+positional fn fault_here(c: &Checking.Checking, node: u32) -> bool {
+  if not c.goes_on() { return false }
+  if c.fault(node) { return true }
+  if c.function != nowhere { return false }
+  c.told.book.source = c.tree.tokens.source
+  return true
+}
+
+positional fn edit_distance(a: [u8], b: [u8]) -> u32 {
+  let n = length(a)
+  let m = length(b)
+  if n <= 1 or m <= 1 or n > 64 or m > 64 { return 99 }
+  let prev2 = stack([u8; 65])
+  let prev = stack([u8; 65])
+  let cur = stack([u8; 65])
+  for j in 0..=m { prev[j] = u8(j) }
+  for i in 1..=n {
+    cur[0] = u8(i)
+    for j in 1..=m {
+      let cost: u8 = if a[i - 1] == b[j - 1] then 0 else 1
+      var best = min(min(sat(prev[j] + 1), sat(cur[j - 1] + 1)), sat(prev[j - 1] + cost))
+      if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1] {
+        best = min(best, sat(prev2[j - 2] + 1))
+      }
+      cur[j] = best
+    }
+    for j in 0..=m {
+      prev2[j] = prev[j]
+      prev[j] = cur[j]
+    }
+  }
+  return cur[m]
+}
+
+positional fn is_near(a: [u8], b: [u8]) -> u32 {
+  if a == b { return 99 }
+  let d = edit_distance(a, b)
+  let small = min(length(a), length(b))
+  let big = max(length(a), length(b))
+  let limit: u32 = if small <= 3 then 1 else 2
+  return if d <= limit and sat(u64(d) * 2) <= big then d else 99
+}
+
+positional fn has_char(text: [u8], ch: u8) -> bool {
+  return any(for b in text { b == ch })
+}
+
+positional fn after_dot(full: [u8], prefix: [u8]) -> [u8] {
+  let plen = length(prefix)
+  if length(full) <= plen + 1 or full[plen] != '.' { return "" }
+  for i in 0..plen { if full[i] != prefix[i] { return "" } }
+  return full[plen + 1..]
+}
+
+const common_builtins: [[u8]] = [
+  "clamp",
+  "min",
+  "max",
+  "abs",
+  "wrap",
+  "sat",
+  "sum",
+  "count",
+  "any",
+  "all",
+  "length",
+  "isqrt",
+  "round",
+  "floor",
+  "ceil",
+  "stack",
+  "address",
+  "load",
+  "store",
+  "next_random",
+  "random_at",
+]
+
+const plain_types: [[u8]] = [
+  "u8",
+  "u16",
+  "u32",
+  "u64",
+  "u128",
+  "i8",
+  "i16",
+  "i32",
+  "i64",
+  "i128",
+  "i256",
+  "fixed32",
+  "fixed64",
+  "float32",
+  "bool",
+  "ptr",
+]
+
+positional fn near_visible(c: &Checking.Checking, target: [u8]) -> [u8] {
+  var best: u32 = 99
+  var found: [u8] = ""
+  for one in c.locals.used() {
+    let text = c.names.text(one.label)
+    if not one.is_named or text == "" { continue }
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  for one in c.constants.used() {
+    let text = c.names.text(one.name)
+    if text == "" or has_char(text, '.') { continue }
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  if c.plays and c.state != 0 {
+    for one in c.members(c.state) {
+      let text = c.text(one.name)
+      let d = is_near(target, text)
+      if d < best {
+        best = d
+        found = text
+      }
+    }
+  }
+  if c.plays {
+    for one in c.inputs.used() {
+      let text = c.names.text(one.name)
+      let d = is_near(target, text)
+      if d < best {
+        best = d
+        found = text
+      }
+    }
+  }
+  return found
+}
+
+positional fn near_callable(c: &Checking.Checking, target: [u8]) -> [u8] {
+  var best: u32 = 99
+  var found: [u8] = ""
+  for one in c.functions.used() {
+    let text = c.names.text(one.name)
+    if length(text) == 0 or text[0] == '\'' or has_char(text, '.') { continue }
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  for text in common_builtins {
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  return found
+}
+
+positional fn near_type(c: &Checking.Checking, target: [u8]) -> [u8] {
+  var best: u32 = 99
+  var found: [u8] = ""
+  for one in c.structs.used() {
+    let text = c.names.text(one.name)
+    if length(text) == 0 or has_char(text, '.') or text == "Host" or text == "State" { continue }
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  for text in plain_types {
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  return found
+}
+
+positional fn near_module_type(c: &Checking.Checking, mod_name: [u8], target: [u8]) -> [u8] {
+  var best: u32 = 99
+  var found: [u8] = ""
+  for one in c.meanings.used() {
+    if one.means != .type or one.name == 0 { continue }
+    let suffix = after_dot(c.names.text(one.name), mod_name)
+    if suffix == "" { continue }
+    let d = is_near(target, suffix)
+    if d < best {
+      best = d
+      found = suffix
+    }
+  }
+  return found
+}
+
+positional fn near_shown_module(c: &Checking.Checking, target: [u8]) -> [u8] {
+  let own = c.word(c.child(0, .Module), 1)
+  var best: u32 = 99
+  var found: [u8] = ""
+  for one in c.shown {
+    if one.module == own or one.module == "" { continue }
+    let d = is_near(target, one.module)
+    if d < best {
+      best = d
+      found = one.module
+    }
+  }
+  return found
+}
+
+positional fn near_imported_module(c: &Checking.Checking, target: [u8]) -> [u8] {
+  var best: u32 = 99
+  var found: [u8] = ""
+  for name in c.modules.used() {
+    let text = c.names.text(name)
+    let d = is_near(target, text)
+    if d < best {
+      best = d
+      found = text
+    }
+  }
+  return found
+}
+
+positional fn vector_alias(name: [u8]) -> [u8] {
+  if name == "vec2" { return "fixed64x2" }
+  if name == "vec3" { return "fixed64x3" }
+  if name == "vec4" { return "fixed64x4" }
+  if name == "ivec2" { return "i32x2" }
+  if name == "ivec3" { return "i32x3" }
+  if name == "ivec4" { return "i32x4" }
+  if name == "uvec2" { return "u32x2" }
+  if name == "uvec3" { return "u32x3" }
+  if name == "uvec4" { return "u32x4" }
+  return ""
+}
+
+positional fn find_variant_enum(c: &Checking.Checking, name: [u8], want_type: u32) -> [u8] {
+  if want_type != 0 {
+    let is = c.row(want_type).is
+    if is.form == .choice {
+      for part in c.variants(want_type) {
+        if c.text(part.name) == name { return c.text(is.name) }
+      }
+      return ""
+    }
+    if is.form == .plain and (is.kind.is_integer() or is.kind.is_fixed() or is.kind.is_float()) { return "" }
+  }
+  var found: [u8] = ""
+  var count: u32 = 0
+  for one in c.structs.used() {
+    if one.type == 0 or c.row(one.type).is.form != .choice { continue }
+    if has_char(c.names.text(one.name), '.') { continue }
+    for part in c.variants(one.type) {
+      if c.text(part.name) == name {
+        found = c.names.text(one.name)
+        wrap(count += 1)
+        break
+      }
+    }
+  }
+  return if count == 1 then found else ""
+}
+
+positional fn header_end(c: &Checking.Checking) -> u32 {
+  let mod_node = c.child(0, .Module)
+  let whole = c.tree.node(mod_node)
+  var ti = whole.first
+  while ti < whole.end and c.tree.tokens.text(ti) != "module" bound nowhere { ti = wrap(ti + 1) }
+  return c.tree.tokens.token(min(wrap(ti + 1), max(whole.end, 1) - 1)).end
+}
+
+// ---- N001, N008, N004: names, uses, and modules
+
+/// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
+export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  if not fault_here(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let what = c.meant(node)
+  let text = text_of(&c, node)
+  if what.means == .function or what.means == .several or what.means == .foreign {
+    c.told.book.tell(
+      .N008,
+      at.start,
+      at.end,
+      "Expected a value, but `{a}` is a function\nhelp: Call it with arguments.\nplaceholder: 0",
+      text,
+      "",
+    )
+    return Checking.Found()
+  }
+  if what.means == .type or what.means == .family or what.means == .kind {
+    c.told.book.tell(.N008, at.start, at.end, "Expected a value, but `{a}` is a type\nplaceholder: 0", text, "")
+    return Checking.Found()
+  }
+  if what.means == .cell {
+    c.told.book.tell(.N008, at.start, at.end, "Expected a value, but `{a}` is a cell\nplaceholder: 0", text, "")
+    return Checking.Found()
+  }
+  if text == "none" {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "`none` needs an optional type here\nnote: `none` is valid only where an optional type `T?` is expected.\nhelp: Give the binding an optional type or use `if let` to test an optional value.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return Checking.Found()
+  }
+  if text == "state" and c.plays and c.state != 0 {
+    let is_assign_select = node >= 2
+        and c.kind(wrap(node - 1)) == .Select
+        and c.kind(wrap(node - 2)) == .Assign
+        and c.part(wrap(node - 1), 0) == node
+    if is_assign_select {
+      let sel = wrap(node - 1)
+      let field_start = c.tree.tokens.token(max(c.tree.node(sel).end, 1) - 1).start
+      c.told.book.tell(
+        .N001,
+        at.start,
+        at.end,
+        "Cannot find `state` in this scope\nhelp: The fields of the state go by their own names here. Leave out `state.`.",
+        "",
+        "",
+      )
+      c.told.book.more(at.start, field_start, "\nsuggestion: ")
+    } else {
+      c.told.book.tell(
+        .N001,
+        at.start,
+        at.end,
+        "Cannot find `state` in this scope\nhelp: The fields of the state go by their own names here. Leave out `state.`.\nplaceholder: 0",
+        "",
+        "",
+      )
+    }
+    return Checking.Found()
+  }
+  if text == "own" and (c.plays or c.is_script) and node >= 1 and c.kind(wrap(node - 1)) == .Assign {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find `own` in this scope\nhelp: Write `state = State()`.\nplaceholder: state",
+      "",
+      "",
+    )
+    return Checking.Found()
+  }
+  let choice = find_variant_enum(&c, text, want.type)
+  if choice != "" {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find `{a}` in this scope\nnote: `{a}` is a variant of `{b}`.\nhelp: Write `.{a}`.\nsuggestion: .{a}",
+      text,
+      choice,
+    )
+    return Checking.Found()
+  }
+  let near = near_visible(&c, text)
+  if near != "" {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find `{a}` in this scope\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      text,
+      near,
+    )
+  } else {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find `{a}` in this scope\nhelp: Check the spelling and where the name is declared.\nplaceholder: 0",
+      text,
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
+/// Tells `N001` when calling an unknown function or `State()` / `random(...)`.
+export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  if not fault_here(&c, node) { return Checking.Found() }
+  let call_span = Telling.span(&c.tree, node)
+  let at = Telling.span(&c.tree, callee)
+  let name = text_of(&c, callee)
+  if name == "State" {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find function `State`\nhelp: The start value of a state can only be assigned to it. Write `state = State()`.",
+      "",
+      "",
+    )
+    c.told.book.more(call_span.start, call_span.end, "\nplaceholder: 0")
+    return Checking.Found()
+  }
+  if name == "random" or name == "rand" {
+    let sea = if c.sources.count > 0 then c.names.text((c.sources.get(0) else Checking.RandomSource()).name) else "sea"
+    let args = c.part(node, 1)
+    let below = if c.count(args) == 1 then text_of(&c, c.part(args, 0)) else "6"
+    let w = stack(Texts.Writer)
+    w.to = c.kept.zeros(sat(length(sea) + 16))
+    w.write("next_random(")
+    w.write(sea)
+    w.write(")")
+    let draw = w.written() else "next_random(sea)"
+    let b = &c.told.book
+    b.c = below
+    b.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find function `{a}`\nnote: A number at random is drawn from a source that the module declares, so that a replay draws the same.\nhelp: `{b}` gives any `u32`, and `Chance.below(draw = {b}, n = {c})` one below `{c}`, with `import Chance`.",
+      name,
+      draw,
+    )
+    b.more(call_span.start, call_span.end, "\nplaceholder: {b}")
+    return Checking.Found()
+  }
+  let near = near_callable(&c, name)
+  if near != "" {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find function `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      name,
+      near,
+    )
+  } else {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Cannot find function `{a}`\nhelp: Check the function name and qualify imported functions with their module.",
+      name,
+      "",
+    )
+    c.told.book.more(call_span.start, call_span.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
+/// Tells `N001` when `State` is used as a value type instead of `&State`.
+export positional fn state_as_value(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .N001,
+    at.start,
+    at.end,
+    "`State` is no type of a value\nnote: The state of a module lies in one place, and a function reaches it there.\nhelp: Take it as `&State`, and pass `&state` in `tick`.",
+    "",
+    "",
+  )
+  c.told.book.more(at.start, at.start, "\nsuggestion: &")
+}
+
+/// Tells `N001` or `N010` when a type name is unknown, unimported, or not exported.
+export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) {
+  if not fault_here(&c, node) { return }
+  let whole = c.tree.node(named)
+  let at = Telling.span(&c.tree, named)
+  if whole.end > wrap(whole.first + 1) {
+    let mod_tok = c.tree.tokens.token(whole.first)
+    let mod_name = c.word(named, 0)
+    let type_tok = c.tree.tokens.token(wrap(whole.end - 1))
+    let type_word = c.tree.tokens.text(wrap(whole.end - 1))
+    if c.meaning(c.name(mod_name)).means == .module {
+      let near = near_module_type(&c, mod_name, type_word)
+      let b = &c.told.book
+      if near != "" {
+        b.tell(.N010, type_tok.start, type_tok.end, "Module `{a}` does not export type `{b}`", mod_name, type_word)
+        b.c = near
+        b.more(type_tok.start, type_tok.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
+      } else {
+        b.tell(
+          .N010,
+          type_tok.start,
+          type_tok.end,
+          "Module `{a}` does not export type `{b}`\nhelp: Export the type in `{a}` or use another type.",
+          mod_name,
+          type_word,
+        )
+        b.more(at.start, at.end, "\nplaceholder: u32")
+      }
+      return
+    }
+    if any(for s in c.shown { s.module == mod_name }) {
+      let hdr_end = header_end(&c)
+      c.told.book.tell(
+        .N001,
+        mod_tok.start,
+        mod_tok.end,
+        "Module `{a}` is not imported\nhelp: Add `import {a}` at the top of this module.",
+        mod_name,
+        "",
+      )
+      c.told.book.more(hdr_end, hdr_end, "\nsuggestion: \nimport {a}")
+      return
+    }
+    let near = near_imported_module(&c, mod_name)
+    if near != "" {
+      c.told.book.tell(
+        .N001,
+        mod_tok.start,
+        mod_tok.end,
+        "Cannot find imported module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+        mod_name,
+        near,
+      )
+    } else {
+      c.told.book.tell(
+        .N001,
+        mod_tok.start,
+        mod_tok.end,
+        "Cannot find imported module `{a}`\nhelp: Check the module name and import it.",
+        mod_name,
+        "",
+      )
+      c.told.book.more(at.start, at.end, "\nplaceholder: u32")
+    }
+    return
+  }
+  let name = c.word(named, 0)
+  let alias = vector_alias(name)
+  if alias != "" {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Unknown type `{a}`\nhelp: Did you mean `{b}`?\nplaceholder: {b}",
+      name,
+      alias,
+    )
+    return
+  }
+  let near = near_type(&c, name)
+  if near != "" {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Unknown type `{a}`\nhelp: Did you mean `{b}`?\nplaceholder: {b}",
+      name,
+      near,
+    )
+  } else {
+    c.told.book.tell(
+      .N001,
+      at.start,
+      at.end,
+      "Unknown type `{a}`\nhelp: Check the spelling and qualify imported types with their module name.\nplaceholder: fixed64",
+      name,
+      "",
+    )
+  }
+}
+
+/// Tells `N008` when calling a module constant or `N010` when calling an unexported module function.
+export positional fn not_module_function(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  if not fault_here(&c, node) { return Checking.Found() }
+  let call_span = Telling.span(&c.tree, node)
+  let at = Telling.span(&c.tree, callee)
+  let full = text_of(&c, callee)
+  if c.meant(callee).means == .constant {
+    c.told.book.tell(
+      .N008,
+      at.start,
+      at.end,
+      "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses.",
+      full,
+      "",
+    )
+    c.told.book.more(call_span.start, call_span.end, "\nsuggestion: {a}")
+  } else {
+    let mod_name = text_of(&c, c.part(callee, 0))
+    let fn_name = Records.selected(&c, callee)
+    c.told.book.tell(
+      .N010,
+      at.start,
+      at.end,
+      "Module `{a}` does not export function `{b}`\nhelp: Check the function name in `{a}`.",
+      mod_name,
+      fn_name,
+    )
+    c.told.book.more(call_span.start, call_span.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
+/// Tells `N008` when `load` or `store` names a struct instead of a scalar type.
+export positional fn not_memory_type(c: &Checking.Checking, node: u32, type: u32) {
+  if not fault_here(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let name = text_of(&c, node)
+  c.told.book.tell(
+    .N008,
+    at.start,
+    at.end,
+    "Cannot load or store struct `{a}` directly\nhelp: Access members through `{a}(p)`.\nplaceholder: u32",
+    name,
+    "",
+  )
+}
+
+/// Tells `N008` when `address(...)` is applied to an expression not backed by memory.
+export positional fn not_in_memory(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .N008,
+    at.start,
+    at.end,
+    "Cannot take the address of this expression\nhelp: Pass a function, table, cell, or memory-backed place.\nplaceholder: null",
+    "",
+    "",
+  )
+}
+
+/// Tells `N004` when an `import` names a module that does not exist.
+export positional fn missing_module(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let name_tok = c.tree.tokens.token(wrap(c.tree.node(node).first + 1))
+  let name = c.word(node, 1)
+  let near = near_shown_module(&c, name)
+  let stmt = Telling.span(&c.tree, node)
+  if near != "" {
+    c.told.book.tell(
+      .N004,
+      name_tok.start,
+      name_tok.end,
+      "Cannot find module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      name,
+      near,
+    )
+  } else {
+    c.told.book.tell(
+      .N004,
+      name_tok.start,
+      name_tok.end,
+      "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line.",
+      name,
+      "",
+    )
+    c.told.book.more(stmt.start, stmt.end, "\nplaceholder: ")
+  }
+}
+
+/// Defers `N004` for an unknown owner input module until checking finishes, so real faults in the module take precedence.
+export positional fn missing_owner(c: &Checking.Checking, node: u32) {
+  if c.told.deferred_owner == 0 { c.told.deferred_owner = node }
+  c.stop(.fault, node)
+}
+
+/// Emits a deferred `N004` for an unknown owner input module if no other diagnostic was reported.
+export positional fn flush_deferred(c: &Checking.Checking) {
+  if c.told.deferred_owner == 0 or c.told.book.mistakes.count > 0 { return }
+  c.told.book.source = c.tree.tokens.source
+  let type_node = c.part(c.told.deferred_owner, 0)
+  let at = Telling.span(&c.tree, type_node)
+  let name = text_of(&c, type_node)
+  let near = near_shown_module(&c, name)
+  if near != "" {
+    c.told.book.tell(
+      .N004,
+      at.start,
+      at.end,
+      "Unknown module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      name,
+      near,
+    )
+  } else {
+    c.told.book.tell(
+      .N004,
+      at.start,
+      at.end,
+      "Unknown module `{a}`\nnote: An unqualified input type can name a local type or an owner module.\nhelp: Pass the folder containing that module.\nplaceholder: u32",
+      name,
+      "",
+    )
+  }
+}
