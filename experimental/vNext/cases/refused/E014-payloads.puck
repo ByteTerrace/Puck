@@ -1,0 +1,367 @@
+// A reference to what an optional or an enum holds ends where that may have changed. One module for each way.
+// An element of the same type is written. The index may be the same one.
+module Written
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2], i: u32) {
+  if let u = &v[0] {
+    v[i & 1] = none
+    // says E014
+    u.hp = 1
+  }
+}
+
+// Another view may show the same storage.
+module Through
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2], w: &[Unit?]) {
+  if let u = &v[0] {
+    if length(w) > 0 { w[0] = none }
+    // says E014
+    u.hp = 1
+  }
+}
+
+// What holds the optional is written whole.
+module Whole
+struct Unit { hp: u32 = 0 }
+struct Seat { unit: Unit? = none n: u32 = 0 }
+fn f(v: &Seat, w: &Seat) {
+  if let u = &v.unit {
+    w = Seat()
+    // says E014
+    u.hp = 1
+  }
+}
+
+// It is written with a copy of what lies elsewhere.
+module Copied
+struct Unit { hp: u32 = 0 }
+struct Seat { unit: Unit? = none n: u32 = 0 }
+fn f(v: &Seat, w: &Seat) {
+  if let u = &v.unit {
+    v = w
+    // says E014
+    u.hp = 1
+  }
+}
+
+// The optional around the one that is asked is written.
+module Inner
+struct Pay { sum: u32 = 0 }
+struct Unit { pay: Pay? = none }
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    if let p = &u.pay {
+      v[0] = none
+      // says E014
+      p.sum = 1
+    }
+  }
+}
+
+// An enum gets another variant.
+module Variant
+struct Spot { x: u32 = 0 }
+enum Goal { idle at(Spot) near(Spot) }
+fn f(v: &[Goal; 2]) {
+  match &v[0] {
+    at(s) {
+      v[1] = .near(Spot(x = 2))
+      // says E014
+      s.x = 1
+    }
+    near(s) { s.x = 2 }
+    idle { }
+  }
+}
+
+// A reference is no better for reading.
+module Read
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2]) -> u32 {
+  if let u = &v[0] {
+    v[1] = none
+    // says E014
+    return u.hp
+  }
+  return 0
+}
+
+// A call is handed a view of it.
+module Called
+struct Unit { hp: u32 = 0 }
+fn clear(v: &[Unit?]) { if length(v) > 0 { v[0] = none } }
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    clear(v = &v)
+    // says E014
+    u.hp = 1
+  }
+}
+
+// A struct that is handed over holds the view.
+module Bagged
+struct Unit { hp: u32 = 0 }
+struct Bag { all: &[Unit?] }
+fn clear(bag: Bag) { if length(bag.all) > 0 { bag.all[0] = none } }
+fn f(v: &[Unit?]) {
+  if length(v) == 0 { return }
+  if let u = &v[0] {
+    clear(bag = Bag(all = &v))
+    // says E014
+    u.hp = 1
+  }
+}
+
+// The reference itself is handed over beside it.
+module Beside
+struct Unit { hp: u32 = 0 }
+fn both(v: &[Unit?], u: &Unit) {
+  if length(v) > 0 { v[0] = none }
+  u.hp = 1
+}
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    // says E014
+    both(v = &v, u = &u)
+  }
+}
+
+// The call stands in the value that is written.
+module Amidst
+struct Unit { hp: u32 = 0 }
+fn next(v: &[Unit?]) -> u32 {
+  if length(v) > 0 { v[0] = none }
+  return 3
+}
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    // says E014
+    u.hp = next(v = &v)
+  }
+}
+
+// A function for any type is handed it.
+module Opened
+struct Unit { hp: u32 = 0 }
+struct Seat { unit: Unit? = none n: u32 = 0 }
+fn fill(v: &[T], with: T) where T in any { for i in 0..length(v) { v[i] = with } }
+fn f(v: &[Seat; 2]) {
+  if let u = &v[0].unit {
+    fill(v = &v, with = Seat())
+    // says E014
+    u.hp = 1
+  }
+}
+
+// A block that is handed over writes it.
+module Handed
+struct Unit { hp: u32 = 0 }
+fn run(do: fn()) { do() }
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    run(do = () { v[0] = none })
+    // says E014
+    u.hp = 1
+  }
+}
+
+// A block may run again behind its own write.
+module Within
+struct Unit { hp: u32 = 0 }
+fn run(do: fn()) {
+  do()
+  do()
+}
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    run(do = () {
+      // says E014
+      u.hp = 1
+      v[0] = none
+    })
+  }
+}
+
+// One block writes it, and the other runs behind that.
+module Other
+struct Unit { hp: u32 = 0 }
+fn run(do: fn(), last: fn()) {
+  do()
+  last()
+}
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    run(do = () { v[0] = none }, last = () {
+      // says E014
+      u.hp = 1
+    })
+  }
+}
+
+// A block that the function was given may write everything.
+module Given
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2], by: fn()) {
+  if let u = &v[0] {
+    by()
+    // says E014
+    u.hp = 1
+  }
+}
+
+// It may also do so where it is handed on.
+module Onward
+struct Unit { hp: u32 = 0 }
+fn run(do: fn()) { do() }
+fn f(v: &[Unit?; 2], by: fn()) {
+  if let u = &v[0] {
+    run(do = by)
+    // says E014
+    u.hp = 1
+  }
+}
+
+// The next turn of a loop comes behind a write further down.
+module Turn
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    for i in 0..3 {
+      // says E014
+      u.hp = i
+      v[1] = none
+    }
+  }
+}
+
+// What a loop asks is asked again as well.
+module Asked
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    // says E014
+    while u.hp > 3 bound 4 { v[1] = none }
+  }
+}
+
+// The loop around writes what the one in it uses.
+module Outer
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    for i in 0..3 {
+      for j in 0..2 {
+        // says E014
+        u.hp = i + j
+      }
+      v[1] = none
+    }
+  }
+}
+
+// A call in a turn does.
+module Turned
+struct Unit { hp: u32 = 0 }
+fn clear(v: &[Unit?]) { if length(v) > 0 { v[0] = none } }
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] {
+    for i in 0..3 {
+      // says E014
+      u.hp = i
+      clear(v = &v)
+    }
+  }
+}
+
+// A turn that leaves the loop wrote.
+module Left
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2], x: bool) {
+  if let u = &v[0] {
+    for i in 0..3 {
+      if x {
+        v[1] = none
+        break
+      }
+    }
+    // says E014
+    u.hp = 1
+  }
+}
+
+// Only one branch writes.
+module Maybe
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2], x: bool) {
+  if let u = &v[0] {
+    if x { v[1] = none }
+    // says E014
+    u.hp = 1
+  }
+}
+
+// The reference is one of two.
+module Chosen
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2], w: &Unit) {
+  let u = &v[0] else &w
+  v[1] = none
+  // says E014
+  u.hp = 1
+}
+
+// The member that holds the optional is removed.
+module Removed
+struct Pay { sum: u32 = 0 }
+struct Unit { pay: Pay? = none }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id) {
+  let u = &own.units[id] else { return }
+  if let p = &u.pay {
+    own.units.remove(id)
+    // says E014
+    p.sum = 1
+  }
+}
+
+// One is added.
+module Joined
+struct Pay { sum: u32 = 0 }
+struct Unit { pay: Pay? = none }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id) {
+  let u = &own.units[id] else { return }
+  if let p = &u.pay {
+    let _ = own.units.add(Unit())
+    // says E014
+    p.sum = 1
+  }
+}
+
+// A call is handed the state that holds it.
+module Owned
+struct Unit { hp: u32 = 0 }
+struct Seat { unit: Unit? = none n: u32 = 0 }
+state { seats: [Seat; 4] }
+fn leave(own: &State) { own.seats[0].unit = none }
+fn f(own: &State) {
+  if let u = &own.seats[0].unit {
+    leave(own = &own)
+    // says E014
+    u.hp = 1
+  }
+}
+
+// A tick writes a field of the state by its name.
+module Ticked
+struct Unit { hp: u32 = 0 }
+struct Seat { unit: Unit? = none n: u32 = 0 }
+state { seats: [Seat; 4] }
+tick {
+  if let u = &seats[0].unit {
+    seats[1].unit = none
+    // says E014
+    u.hp = 1
+  }
+}

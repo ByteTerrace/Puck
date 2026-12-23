@@ -222,6 +222,7 @@ export struct Job {
   is_value: bool       /// Whether the function that was opened last is an expression, and no code of a block.
   can_run: bool        /// Whether code that runs here can give such a value.
   node: u32            /// The value of the function that was opened last.
+  is_no_list: bool     /// Whether it is a table whose value is no list. That is said, and only the value is looked at.
   knows_calls: bool    /// Whether the calls in it run first, for each turn by itself.
   calls: Lists.List(Call)
   call: u32            /// Which of them is next.
@@ -263,6 +264,18 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
           else if c.kind(first) == .For then Listings.turns(&c, first)
           else c.count(value)
       let cells = Records.cells(&c, of)
+      if c.kind(value) != .List and c.kind(value) != .Text and c.goes_on() {
+        TellTypes.no_list(&c, value, if is_said then c.part(type, 1) else nowhere, count, cells.of != of)
+        if cells.of != of { return }
+        // What is wrong with the value itself is said as well.
+        c.why = .none
+        to.is_no_list = true
+        to.type = Records.said(&c, of)
+        to.count = 1
+        c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
+        ready(&c, &to)
+        return
+      }
       if cells.of != of { to.row = of }
       to.type = Records.said(&c, cells.of)
       let all = u64(count) * cells.count
@@ -277,7 +290,11 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
       c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
     }
   }
-  if not c.goes_on() { return }
+  if c.goes_on() { ready(&c, &to) }
+}
+
+// Has the room for what [to] makes.
+positional fn ready(c: &Checking.Checking, to: &Job) {
   to.lanes = width(&c, to.type.type)
   let all = Records.leaves(&c, to.type.type)
   to.can_run = true
@@ -556,6 +573,10 @@ positional fn told(stop: Interpreter.Stop, why: Reasons.Reason) -> Reasons.Reaso
 /// Has the constant [at] be what was worked out for [job].
 export positional fn close(c: &Checking.Checking, job: &Job, at: u32) {
   let row = &c.constants.items[at] else { return }
+  if job.is_no_list {
+    c.why = .fault
+    c.where = job.value
+  }
   if not c.goes_on() { return }
   if job.is_table {
     let table = Tables.add(&c, row.name, job.type.type, job.count, job.made, "")

@@ -23,6 +23,8 @@ static partial class Both {
     /// <summary>The variable that names a script, as <c>Module.function</c>, whose steps do nothing in a world that is played to see whether it notices.</summary>
     internal const string IdlesBy = "PUCK_BOTH_IDLES";
     internal static string? Idles { get; } = Environment.GetEnvironmentVariable(IdlesBy) is { Length: > 0 } name ? name : null;
+    /// <summary>The module <paramref name="m"/> with the script of <see cref="Idles"/> doing nothing, if it has that.</summary>
+    internal static Module Idled(Module m) => Idles is { } idle && idle.StartsWith($"{m.Name}.", StringComparison.Ordinal) ? Wrong(m, idle[(m.Name.Length + 1)..]) : m;
 
     /// <summary>The name of the function in which a block or a function that begins the counts of a recursion was written, which has to come from the same checker.</summary>
     static string Whole(string function) => new[] { "'block", Cycle.Suffix }.Select(s => function.IndexOf(s, StringComparison.Ordinal)).Where(at => at > 0).DefaultIfEmpty(function.Length).Min() is var at ? function[..at] : function;
@@ -84,7 +86,7 @@ static partial class Both {
         }
         string[] order = [.. made.Functions.Select(f => f.Name)];
         var mixed = made with { Functions = [.. order.Select(n => functions[n]), .. functions.Where(f => !order.Contains(f.Key)).Select(f => f.Value)], Tables = [.. tables.Values], Externals = [.. externals.Values] };
-        return Idles is { } idle && idle.StartsWith($"{made.Name}.", StringComparison.Ordinal) ? Wrong(mixed, idle[(made.Name.Length + 1)..]) : mixed;
+        return Idled(mixed);
 
         // Why a function cannot stand in the module of C#, or null.
         string? Unlike(Function f, string[] takes) {
