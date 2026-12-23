@@ -327,8 +327,8 @@ positional fn lead(c: &Check, room: &Edited.Room, token: u32, path: [u8]) -> Led
   return Led(found = true)
 }
 
-// Whether [name] is a word of the language.
-positional fn is_word(name: [u8]) -> bool {
+/// Whether [name] is a word of the language.
+export positional fn is_word(name: [u8]) -> bool {
   if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == name }) { return true }
   if any(for k in 0..length(Grammar.items) { Grammar.items[k] == name }) { return true }
   if Near.holds("Host State none timeless screen_size", name) { return true }

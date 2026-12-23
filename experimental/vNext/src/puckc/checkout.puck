@@ -21,7 +21,7 @@ const ours: [[u8]] = [
 // Puts the paths in [line], with a blank between them, behind [to], each below [root].
 positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List(Shell.Path)) {
   var from: u64 = 0
-  for k in 0..sat(length(line) + 1) {
+  for k in 0..wrap(u32(length(line)) + 1) {
     if (line[k] else ' ') != ' ' { continue }
     let word = line[from..k] else ""
     from = k + 1
@@ -91,7 +91,7 @@ export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
 /// Checks the program [program] of [t], or only the files that [only] says yes to, and says what is wrong with it.
 /// Returns whether nothing is.
 export positional fn check(m: &Shell.Shell, t: &Symbols.Table, program: u32, only: [bool]) -> bool {
-  let made = t.check(program = program, only = only, asked = .tests)
+  let made = t.check(program = program, only = only, asked = .tests | .signatures)
   if length(made) == 0 {
     let _ = Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
     return false

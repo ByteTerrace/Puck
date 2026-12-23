@@ -812,6 +812,8 @@ positional fn needs_body(form: Interfaces.Form) -> bool {
 
 // Tells that the module at [at] exports a function whose callers need its body, though none may take it.
 positional fn tell_open(s: &Session, at: u32) -> bool {
+  // An example may call what the exports of its module do not, and stays where it is.
+  if s.asked & .tests != .none { return false }
   let one = &s.parts.items[at] else { return false }
   let face = stack(Interfaces.Interface)
   if not s.read_face(one.shown, &face) { return false }

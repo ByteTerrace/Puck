@@ -340,7 +340,7 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
   let all = stack(Taking)
   for k in 0..s.parts.count {
     let part = s.parts.get(k) else { break }
-    if part.sort != .module or part.made == 0 or part.state != .checked { continue }
+    if u8(part.sort) > u8(Sessions.Sort.platform) or part.made == 0 or part.state != .checked { continue }
     let from = page_of(&t, &s, given, k) else { continue }
     let page = &t.pages.items[from] else { continue }
     if page.made == 0 {
@@ -348,6 +348,7 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
       page.session = u64(address(s))
       page.part = k
     }
+    if part.sort != .module { continue }
     let tree = &t.tree(page.source)[0].tree
     let node = page.node
     var item = next_item(&tree, node, nowhere)
