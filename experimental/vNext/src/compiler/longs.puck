@@ -26,23 +26,13 @@ export positional fn is_one(c: &Checking.Checking, a: Checking.Found) -> bool {
 // How large a number can be: its size is at most 2 to the [bits], and less than that where it [is_less].
 struct Size { bits: u32 in 0..=256 is_less: bool }
 
-// How many bits a number that is not negative has.
-positional fn length_of(number: i256) -> u32 in 0..=256 {
-  for k in 0..Limbs.words {
-    let nth = Limbs.words - 1 - k
-    let word = Limbs.word_of(number, nth)
-    if word != 0 { return min(64 * nth + 64 - lzcnt(word), 256) }
-  }
-  return 0
-}
-
 positional fn size(range: Bounds.Range, kind: Kinds.Kind) -> Size {
   // The ranges end before the numbers of this type do.
   if kind == .u256 and range.high == greatest(i256) { return Size(bits = 256, is_less = true) }
-  let up = length_of(max(range.high, 0))
+  let up = Limbs.length_of(max(range.high, 0))
   if range.low >= 0 { return Size(bits = up, is_less = true) }
   let below = -1 - range.low
-  let down = length_of(below)
+  let down = Limbs.length_of(below)
   let is_power = below & wrap(below + 1) == 0
   return Size(bits = max(up, down), is_less = up > down or not is_power)
 }

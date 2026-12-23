@@ -17,6 +17,7 @@ import Lists
 import Maps
 import Names
 import Pir
+import Plans
 import Reasons
 import Types
 
@@ -95,6 +96,7 @@ export struct Found {
   range: Bounds.Range = Bounds.Range()
   /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
   is_formula: bool = false
+  plan: u32 = 0          /// Which one in [Plans.Plans.nodes], or 0 for one that nothing can be made of yet.
   // Of an address and of what lies there.
   spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
   offset: u32 = 0
@@ -121,6 +123,8 @@ export struct Want {
   is_alone: bool = false
   /// Whether [type] is that of what stands beside it, and not that of the place.
   is_beside: bool = false
+  /// Whether [kind] is that of the other factor of a product, which says nothing of a fraction beside a whole number.
+  is_factor: bool = false
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
   /// Whether each value around an `else` goes into a place of [kind] by itself, so that one that does not fit takes the
@@ -537,6 +541,7 @@ export struct Checking {
   lanes: u32                     /// How many there are then,
   lane_kind: Kinds.Kind          /// and of which type each is.
   steady: Lists.List(Steady)     /// What was worked out in front of the lanes, since it is no operator of numbers.
+  laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
   /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
   spreads: bool
   tests: Lists.List(Test)
@@ -565,6 +570,7 @@ export struct Checking {
   module: Pir.Module
   // Of the function that is checked.
   draft: Draft.Draft
+  plans: Plans.Plans             /// Its formulas.
   learned: Learned.Learned
   locals: Lists.List(Local)
   function: u32                  /// Its number, or [nowhere] while constants are worked out.

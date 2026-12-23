@@ -53,6 +53,7 @@ import Claims
 import Clauses
 import Draft
 import Edited
+import Endings
 import Escapes
 import Examples
 import Expressions
@@ -773,6 +774,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   Escapes.note(&c)
+  Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
@@ -812,6 +814,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let own = c.functions.get(at) else { return }
   c.draft.begin(&to)
   c.learned.begin()
+  c.plans.begin()
   c.function = at
   c.gives = own.gives
   c.result = nowhere

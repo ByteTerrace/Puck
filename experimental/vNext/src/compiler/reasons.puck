@@ -62,6 +62,7 @@ export enum Reason: u16 {
   conversions_of_other_values = 33
   converted_number_that_fits = 34
   count_of_a_shift = 35
+  decimal_of_nine_places = 330
   deep_expressions = 37
   deep_statements = 38
   deep_types = 39
@@ -91,6 +92,8 @@ export enum Reason: u16 {
   fixed_point_number = 60
   floats = 61
   floats_and_addresses = 62
+  formula_of_256_bits = 331
+  formula_that_can_be_equal = 332
   formulas = 63
   from_1_to_256_variants = 64
   function_of_the_type_that_is_asked_for = 240
@@ -211,7 +214,7 @@ export enum Reason: u16 {
   result_at_each_end = 146
   result_that_nobody_takes = 147
   result_without_views = 286
-  roots_of_fixed_point_numbers = 269
+  root_of_a_number_below_zero = 333
   rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
@@ -317,6 +320,7 @@ export enum Reason: u16 {
   workload_that_ends_with_its_call = 278
   worlds = 229
   wrap_of_a_choice = 230
+  whole_numbers_beside_fixed_point_ones = 334
   wrap_of_fixed_point_numbers = 231
   wrap_of_numbers_without_a_type = 232
 }
@@ -386,6 +390,7 @@ const rows: [Row] = [
   (.conversions_of_other_values, "conversions of other values", false),
   (.converted_number_that_fits, "not proved: a number that fits the type it is converted to", true),
   (.count_of_a_shift, "not proved: the count of a shift", true),
+  (.decimal_of_nine_places, "not proved: a decimal of at most nine places in a formula", true),
   (.deep_expressions, "expressions that are nested too deeply", false),
   (.deep_statements, "statements that are nested too deeply", false),
   (.deep_types, "types that are nested too deeply", false),
@@ -419,6 +424,8 @@ const rows: [Row] = [
   (.fixed_point_number, "not proved: a fixed-point number", true),
   (.floats, "floating-point numbers", false),
   (.floats_and_addresses, "floating-point numbers and addresses", false),
+  (.formula_of_256_bits, "not proved: a formula of at most 256 bits", true),
+  (.formula_that_can_be_equal, "not proved: a formula that can equal the other side", true),
   (.formulas, "formulas", false),
   (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
   (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
@@ -539,7 +546,7 @@ const rows: [Row] = [
   (.result_at_each_end, "not proved: a result at each end", true),
   (.result_that_nobody_takes, "a result that nobody takes", false),
   (.result_without_views, "not proved: a result without views", true),
-  (.roots_of_fixed_point_numbers, "roots of fixed-point numbers", false),
+  (.root_of_a_number_below_zero, "not proved: a number with a root", true),
   (.rounded_number_that_fits, "not proved: a number that fits the type it is rounded in", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
@@ -645,6 +652,7 @@ const rows: [Row] = [
   (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
   (.worlds, "worlds", false),
   (.wrap_of_a_choice, "`wrap` of a choice", false),
+  (.whole_numbers_beside_fixed_point_ones, "not proved: a whole number that fits beside a fixed-point one", true),
   (.wrap_of_fixed_point_numbers, "`wrap` and `sat` of fixed-point numbers", false),
   (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false)
 ]
