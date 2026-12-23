@@ -133,7 +133,7 @@ static partial class Both {
             var called = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
             Parallel.ForEach(with.SelectMany(w => w.Blocks.Select(b => (w, b))), x => {
                 var code = x.w.Linked(x.b.Name);
-                var block = Trials.Block(code, x.b.Name, [.. x.b.Parameters.SkipLast(1).Select(q => q.Type)]);
+                var block = Trials.Block(code, x.b.Name, [.. x.b.Parameters]);
                 var runner = new Trials.Runner(code, block.Name, block.Takes, _ => true, (f, _) => called.TryAdd(code.Functions.First(g => g.Name == f).Name.Contains('.') ? f : $"{x.w.Examples.Name}.{f}", true)) { Most = MostSteps };
                 for (var n = 0; n < Math.Min(MostDrawn, block.Drawn) && runner.Spent < MostSteps; n++) runner.Fails(block.Input(n));
             });
@@ -142,7 +142,7 @@ static partial class Both {
             Parallel.ForEach(plain.Zip(with).SelectMany(m => Others(m.First, m.Second).Select(f => (m.First, m.Second, f))), new() { MaxDegreeOfParallelism = Together }, x => {
                 var (one, two, f) = x;
                 var name = $"{one.Examples.Name}.{f}";
-                var symbol = one.Examples.Functions.FirstOrDefault(g => g.Name == f);
+                var symbol = one.Signature(f);
                 var (how, said) = Judge(one, two, f, symbol, called.Keys);
                 judged.Add((name, IsTest(f), how, said));
             });
@@ -182,7 +182,7 @@ static partial class Both {
     }
 
     /// <summary>What running a function both ways shows.</summary>
-    static (Judged, string) Judge(Planting.Made one, Planting.Made two, string f, FunctionSymbol? symbol, ICollection<string> called) {
+    static (Judged, string) Judge(Planting.Made one, Planting.Made two, string f, InterfaceExport? symbol, ICollection<string> called) {
         var isOpen = one.Pir.Functions.Any(g => Whole(g.Name) == f && g.IsOpen);
         // No processor runs a shader, but what the graphics card gets of both can be compared. What only shaders call is in the code of these.
         if (one.Pir.Functions.Where(g => Whole(g.Name) == f && g.Stage != Stage.None).Select(g => g.Name).ToArray() is { Length: > 0 } stages) {
@@ -192,7 +192,7 @@ static partial class Both {
         }
         if (one.Pir.Functions.Any(g => Whole(g.Name) == f && g.Effect == Effect.Gpu)) return (Judged.Unreached, "of shaders");
         if (Code(one, f) is var (code, versions) && Code(two, f)?.Code == code) return (Judged.Code, isOpen ? $"{versions} versions" : "");
-        if (symbol?.Test is not null) return Alike(one, two, symbol);
+        if (symbol is not null && Trials.IsTestBlock(symbol.Name)) return Alike(one, two, symbol);
         if (symbol is not null && Planting.Pair.Runs(symbol)) {
             var pair = new Planting.Pair(symbol, one, two);
             var asks = one.Asked(symbol);
@@ -234,8 +234,8 @@ static partial class Both {
     /// Whether a test of the checker in Puck fails where that of C# does. Since both pass as the functions are, each function that the test calls is made to give something
     /// else, one after the other: a test that asks nothing would still pass. A function that only one of them calls says nothing, as where the other compares a short text in place.
     /// </summary>
-    static (Judged, string) Alike(Planting.Made one, Planting.Made two, FunctionSymbol test) {
-        List<Ty> takes = [.. test.Parameters.SkipLast(1).Select(p => p.Type)];
+    static (Judged, string) Alike(Planting.Made one, Planting.Made two, InterfaceExport test) {
+        List<Ty> takes = [.. test.Parameters];
         var (first, second) = (one.Linked(test.Name), two.Linked(test.Name));
         var block = Trials.Block(first, test.Name, takes);
         var (tried, failed) = (0, 0);
