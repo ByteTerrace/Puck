@@ -355,15 +355,15 @@ example {
   grid.width == 131072 and grid.most == 65536 and grid.count == 4
   (sweep[0] & slot_mask) == 0 and (sweep[1] & slot_mask) == 3 and (sweep[2] & slot_mask) == 1
   // 0 overlaps 3 and 1, and 3 overlaps 1; 1 and 2 are both inactive; 0 and 2 have a 1 m gap (x = 1 to 2).
-  let found = grid.pairs(budget = 8, out = out) else { return }
+  let found = grid.pairs(budget = 8, out = out) else { return false }
   found.count == 3 and not found.candidate_limit_reached and not found.output_full
   out[0] == Pair(first = 0, second = 3) and out[1] == Pair(first = 0, second = 1)
   out[2] == Pair(first = 3, second = 1)
   // With budget 1, each sphere emits only its first overlapping pair and sets `candidate_limit_reached`.
-  let one = grid.pairs(budget = 1, out = out) else { return }
+  let one = grid.pairs(budget = 1, out = out) else { return false }
   one.count == 2 and one.candidate_limit_reached and out[1].first == 3
   // Truncating `out` to length 1 sets `output_full`.
-  let short = grid.pairs(budget = 8, out = out[0..1]) else { return }
+  let short = grid.pairs(budget = 8, out = out[0..1]) else { return false }
   short.output_full and short.count == 1
   let empty = grid.pairs(budget = 0, out = out) else { return false }
   empty.count == 0 and empty.candidate_limit_reached and not empty.output_full
@@ -390,7 +390,7 @@ example {
   all.lend(&grid, balls)
   grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids)
   let out = stack([Pair; 2])
-  let found = grid.pairs(budget = 1, out = out) else { return }
+  let found = grid.pairs(budget = 1, out = out) else { return false }
   found.count == 1 and out[0] == Pair(first = 0, second = 1)
 }
 
