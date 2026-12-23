@@ -414,16 +414,16 @@ positional fn unwind(k: &Walk, placed: [Assembler.Placed], to: &Lists.List(u8), 
   var words: u32 = 0
   for u in k.unwound.items { if u.note != 0 { sat(words += 1 + u32(u.words)) } }
   let start = placed[k.prologue] else Assembler.Placed(at = 0, size = 0, field = 0)
-  var fits = Growable.push_bytes(to = &to, bytes = [1, u8(start.at & 0xFF), u8(words & 0xFF), 0], from = &from)
+  var fits = Growable.push_all(to = &to, items = [1, u8(start.at & 0xFF), u8(words & 0xFF), 0], from = &from)
   for i in 0..k.unwound.count {
     let u = k.unwound.items[k.unwound.count - 1 - i] else { break }
     let at = (placed[u.note] else start).at
-    fits = fits and Growable.push_bytes(to = &to, bytes = [u8(at & 0xFF), u.code], from = &from)
+    fits = fits and Growable.push_all(to = &to, items = [u8(at & 0xFF), u.code], from = &from)
     let more = stack([u8; 4])
     for j: u32 in 0..4 { more[j] = u8((u.more >> (8 * j)) & 0xFF) }
-    fits = fits and Growable.push_bytes(to = &to, bytes = more[0..2 * u32(min(u.words, 2))], from = &from)
+    fits = fits and Growable.push_all(to = &to, items = more[0..2 * u32(min(u.words, 2))], from = &from)
   }
-  if to.count % 4 != 0 { fits = fits and Growable.push_bytes(to = &to, bytes = [0, 0], from = &from) }
+  if to.count % 4 != 0 { fits = fits and Growable.push_all(to = &to, items = [0, 0], from = &from) }
   if not fits { k.w.notes.full = true }
 }
 

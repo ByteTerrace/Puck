@@ -44,9 +44,14 @@ const lead_e0: u8 = 8
 const lead_ed: u8 = 9
 const lead_f0: u8 = 10
 const lead_f4: u8 = 11
+const states: u32 = lead_f4 + 1
+
+const most_symbols = StateMachines.most_symbols
+// The low bits of a running value, which are its shift: `state & in_word`.
+const in_word: u32 = bits(u32) - 1
 
 // The state that [byte] moves [state] to, or [StateMachines.reject].
-fn move(state: u32 in 0..12, byte: u32 in 0..256) -> u8 {
+fn move(state: u32 in 0..states, byte: u32 in 0..most_symbols) -> u8 {
   if state == between or state == coming {
     if byte < 0x80 { return between }
     if byte < 0xC0 { return if state == coming then coming else StateMachines.reject }
@@ -64,25 +69,33 @@ fn move(state: u32 in 0..12, byte: u32 in 0..256) -> u8 {
 }
 
 // The state after a tail that the state takes, for those that take one.
-const after_tail: [u8; 12] = [
+const after_tail: [u8; states] = [
   between, coming, between, two_of_three, between, two_of_four, three_of_four, between, two_of_three, two_of_three,
   two_of_four, two_of_four
 ]
 
-// The moves, a row of 256 for each state.
-const moves: [u8; 3072] = [for i in 0..3072 { move(state = i / 256, byte = i % 256) }]
+// The moves, a row for each state.
+const moves: [u8; states * most_symbols] = [
+  for i in 0..states * most_symbols { move(state = i / most_symbols, byte = i % most_symbols) }
+]
 
 // The shifts of the twelve states in a word of 32 bits. The search of the module StatePacking finds them from [moves]
 // alone, in 47,755,244 walks: too long for a constant, which is given 4,194,304 steps for a call, and for a program to
 // wait for at its start. So they stand here. The words are worked out from [moves] under them, and if they did not fit
 // [moves], no word would be made and the example below would fail.
-const shifts: [u8; 12] = [2, 16, 13, 7, 30, 9, 15, 0, 22, 19, 26, 20]
+const shifts: [u8; states] = [2, 16, 13, 7, 30, 9, 15, 0, 22, 19, 26, 20]
 
 /// The word of each byte: a step shifts the word of the byte right by the low 5 bits of the running value.
-export const words: [u32; 256] = [for b in 0..256 {
-    let word = StateMachines.pack_symbol(table = moves, symbols = 256, shifts = shifts, width = .narrow, symbol = b)
+export const words: [u32; most_symbols] = [for b in 0..most_symbols {
+    let word = StateMachines.pack_symbol(
+      table = moves,
+      symbols = most_symbols,
+      shifts = shifts,
+      width = .narrow,
+      symbol = b,
+    )
         else 0
-    u32(word & 0xFFFFFFFF)
+    wrap(u32(word))
   }]
 
 /// The running value between scalars: where a run starts, and where a run of whole scalars ends.
@@ -94,39 +107,39 @@ export const midway: u32 = shifts[coming]
 // The shifts that a state has.
 const live: u32 = {
   var set: u32 = 0
-  for s in 0..12 { set = set | (1 << (shifts[s] & 31)) }
+  for s in 0..states { set = set | (1 << (shifts[s] & in_word)) }
   set
 }
 
 // How many bytes of a scalar each state has taken, and the same by the place of the state.
-const taken_in: [u8; 12] = [0, 0, 1, 1, 2, 1, 2, 3, 1, 1, 1, 1]
-const taken: [u8; 32] = [for p in 0..32 { taken_at(place = p) }]
+const taken_in: [u8; states] = [0, 0, 1, 1, 2, 1, 2, 3, 1, 1, 1, 1]
+const taken: [u8; bits(u32)] = [for p in 0..bits(u32) { taken_at(place = p) }]
 
-fn taken_at(place: u32 in 0..32) -> u8 {
-  for s in 0..12 { if shifts[s] == place { return taken_in[s] } }
+fn taken_at(place: u32 in 0..bits(u32)) -> u8 {
+  for s in 0..states { if shifts[s] == place { return taken_in[s] } }
   return 0
 }
 
 const high: u64 = 0x8080808080808080
 
 example {
-  StateMachines.fits(table = moves, symbols = 256, shifts = shifts, width = .narrow)
+  StateMachines.fits(table = moves, symbols = most_symbols, shifts = shifts, width = .narrow)
   rejected(state = step(state = start, byte = 0x80))
   begun(state = step(state = step(state = start, byte = 0xF1), byte = 0x80)) == 2
   whole(state = step(state = step(state = start, byte = 0xC3), byte = 0xA9))
 }
 
 /// Returns the running value after [byte].
-export fn step(state: u32, byte: u8) -> u32 { return words[byte] >> (state & 31) }
+export fn step(state: u32, byte: u8) -> u32 { return words[byte] >> (state & in_word) }
 
 /// Returns whether a run has met a byte that no well-formed text has there. It stays so under every byte.
-export fn rejected(state: u32) -> bool { return (live >> (state & 31)) & 1 == 0 }
+export fn rejected(state: u32) -> bool { return (live >> (state & in_word)) & 1 == 0 }
 
 /// Returns whether a run stands between scalars.
-export fn whole(state: u32) -> bool { return state & 31 == start }
+export fn whole(state: u32) -> bool { return state & in_word == start }
 
 /// Returns how many bytes of a scalar that is not whole yet a run has taken, 0 between scalars.
-export fn begun(state: u32) -> u32 in 0..=3 { return min(taken[state & 31], 3) }
+export fn begun(state: u32) -> u32 in 0..=3 { return min(taken[state & in_word], 3) }
 
 /// Returns the first place at or after [from] whose byte is past ASCII, or the length of [bytes].
 export fn past_ascii(bytes: [u8], from: u32) -> u32 {

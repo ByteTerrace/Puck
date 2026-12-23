@@ -27,8 +27,8 @@ const nowhere: u32 = Pir.nowhere
 const always: u32 = 8
 // The largest function without loops and calls that goes into an innermost loop, however often it is called.
 const in_loop: u32 = 80
-// How much all copies of a function may add together: of one without loops and calls more, since the registers of its
-// caller need not be saved then.
+// How much all copies of a function may add together, also those that went in already: of one without loops and calls
+// more, and without what the calls of it took, since the registers of its caller need not be saved then.
 const growth: u32 = 16
 const growth_of_leaf: u32 = 192
 const largest: u32 = 256
@@ -53,7 +53,9 @@ struct Own {
   met: Met = .new
   leaf: bool = false    // It has no loops and calls, once short loops are written out.
   size: u32 = 0
-  calls: u32 = 0    // How many calls of it there are.
+  params: u32 = 0
+  hands_on: bool = false  // Every way through it makes a call that is left ([is_left]).
+  calls: u32 = 0    // How many calls of it there are once what goes in everywhere has gone in ([make]).
   circles: bool = false  // A call of it stands in what it calls itself.
   runs: bool = false    // A function that runs calls it.
   given: u32 = 0        // Where the ranges of what all calls hand over begin, from 1, or 0.
@@ -85,6 +87,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
     let said = says[k] else .none
     let own = &all[one.name] else { return }
     own.row = k + 1
+    own.params = length(body.params)
     own.kept = said & .kept == .kept
     own.wide = is_wide(&body)
     own.apart = said & .stays == .stays or one.depth != 0 or any(for s in body.steps { s.op == .stack })
@@ -250,6 +253,16 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
   Unused.remove(&c)
   if c.changed { write(&c, &to, &m, wrap(own.row - 1)) }
   own.size = size_of(&c)
+  own.hands_on = any(for at in c.order(0) { c.place(at).region == 0 and is_left(&c, all, at) })
+  if (own.size <= always or own.wide) and not own.apart {
+    // It goes in everywhere, and each copy brings the calls that are left in it. Those of its own body, which goes away
+    // unless it is kept, are counted already.
+    let more = if own.kept then own.calls else sat(own.calls - 1)
+    for at in c.order(0) {
+      if c.step(at).op != .call { continue }
+      if let called = &all[c.step(at).symbol] { called.calls = sat(called.calls + more) }
+    }
+  }
   Loops.unroll(&c, false)
   Loops.unroll(&c, true)
   own.leaf = not any(for at in c.order(0) { c.step(at).op.within(.call, .split) or c.step(at).op == .loop })
@@ -295,6 +308,7 @@ positional fn visit(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at
   if step.op == .call {
     let own = all[step.symbol] else { return false }
     if own.row == 0 or own.apart or not goes_in(&w, own) { return false }
+    if own.hands_on and stays_aside(&c, all, &w, at) { return false }
     put_in(&c, &m, &all, &w, at)
     return true
   }
@@ -394,7 +408,28 @@ positional fn goes_in(w: &Caller, own: Own) -> bool {
   let added = if own.kept then own.calls else sat(own.calls - 1)
   if size <= always or not fits { return size <= always }
   if leaf and w.inner != nowhere { return true }
-  return not w.thin and size <= largest and size * added <= (if leaf then growth_of_leaf else growth)
+  let grows = if leaf then (size - always) * added <= growth_of_leaf else size * added <= growth
+  return not w.thin and size <= largest and grows
+}
+
+// Whether the step [at] is a call and stays one as far as that is known: only a function without calls may still go in.
+positional fn is_left(c: &Edited.Code, all: [Own], at: u32) -> bool {
+  let step = c.step(at)
+  return step.op.within(.call_pointer, .split) or (step.op == .call and not (all[step.symbol] else Own()).leaf)
+}
+
+// Whether the function that the step [at] calls, in which every way makes a call that is left, stays one itself. This is
+// so on the side of a branch that makes such a call while the other does not, as in `has_place or found_place()`: that
+// side seldom runs (Ball and Larus, Branch Prediction for Free, 1993, the heuristic of calls). Its registers are saved
+// for a call in any case, so a copy saves no more than the call itself and the moves of what it hands over.
+positional fn stays_aside(c: &Edited.Code, all: [Own], w: &Caller, at: u32) -> bool {
+  let called = all[c.step(at).symbol] else { return false }
+  if called.wide or called.size <= called.params + 1 or (called.calls <= 1 and not w.thin) { return false }
+  let region = c.place(at).region
+  let step = c.step((c.regions.get(region) else Pir.Region()).owner)
+  if step.op != .branch { return false }
+  let other = if step.region == region then step.other else step.region
+  return other == 0 or not any(for one in c.order(other) { is_left(&c, all, one) })
 }
 
 // Puts the function that the step [at] calls in its place.
@@ -403,8 +438,6 @@ positional fn put_in(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, a
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = m.functions.get(own.row - 1) else Pir.Function(), to = &body) { return }
   wrap(w.size += own.size)
-  wrap(own.calls -= 1)
-  if own.calls != 0 or own.kept { count_calls(&all, &body) }
   wrap(c.copies += 1)
   let first = c.steps.count
   let region = c.bring(&body, at, ".i", c.copies)

@@ -8,11 +8,15 @@
 /// one. What depends on the lane is worked out for both sides of a branch and blended. A load that only some lanes make
 /// must lie where memory can be read ([Apart.is_readable]), and a store that only some make writes back what stands
 /// there in the others. No other core writes there meanwhile, for [Apart] counts such a place as written by every turn.
+///
+/// A loop that only copies has no turns left where it has too few for 32 bytes, either: two words that may overlap, one
+/// from the first number on and one up to the last, copy whatever is no longer than both.
 module Abreast
 import Apart
 import Edited
 import Evaluator
 import Facts
+import Kinds
 import Lists
 import Loops
 import Pir
@@ -1164,6 +1168,84 @@ positional fn repeats(l: &Apart.Loop) -> bool {
   return true
 }
 
+// Whether each turn of the loop copies one number, from a buffer that the loop does not write, and does nothing else but
+// count.
+positional fn copies(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
+  if l.accesses.count != 2 or l.leaves or any(for one in l.carries.used() { one.way != .counts }) { return false }
+  let one = l.accesses.get(0) else { return false }
+  let two = l.accesses.get(1) else { return false }
+  let from = if one.writes then two else one
+  let to = if one.writes then one else two
+  return to.writes
+      and not from.writes
+      and c.read_at(to.at, 0) == c.result(from.at)
+      and c.place(from.at).region == l.body
+      and c.place(to.at).region == l.body
+      and is_plain(&c, &l, &b, from)
+      and is_plain(&c, &l, &b, to)
+}
+
+// What [copy_few] copies two of, from the widest on.
+const few_words: [Kinds.Kind] = [.u128, .u64, .u32, .u16]
+
+// Copies all numbers up to the turn [final] where they are at least 2 and too few for a block. Ends the region that
+// steps go to with what the loop hands on, the turn from which on it goes on, and whether it does: [starts] where it
+// has to do all turns itself.
+positional fn copy_few(c: &Edited.Code, l: &Apart.Loop, b: &Block, final: u32, starts: [u32]) {
+  let rungs = stack(Lists.List(u32))
+  let around = stack(Lists.List(u32))
+  for kind in few_words {
+    if kind.bytes() <= b.bytes { break }
+    let count_of = kind.bytes() / clamp(b.bytes, 1, 8)
+    let less = i64(count_of) - 1
+    let past = two(&c, &b, .subtract, final, word(&c, &b, less))
+    let rung = fork(
+      &c,
+      &b,
+      two(&c, &b, .less, past, word(&c, &b, i64(b.width) - less)),
+      Pir.Step(mark = c.step(l.at).mark),
+    )
+    c.room.push(&rungs, rung)
+    c.room.push(&around, b.to)
+    b.to = c.step(rung).region
+    let all = two(&c, &b, .add, turned(&c, &b, .wrap, final, Pir.single(kind = .u32)), count(&c, &b, 1))
+    let first = count(&c, &b, 0)
+    let last = two(&c, &b, .subtract, all, count(&c, &b, count_of))
+    let type = Pir.single(kind = kind)
+    let held = stack([nowhere, nowhere])
+    for writes in stack([false, true]) {
+      for one in l.accesses.used() {
+        if one.writes != writes { continue }
+        for k in 0..2 {
+          b.index = if k == 0 then first else last
+          let row = Pir.Step(op = if writes then .store else .load, mark = c.step(one.at).mark)
+          let at = address(&c, &l, &b, one.near)
+          if writes {
+            let _ = c.append(row, [held[k], at], c.no_values(), b.to)
+          } else {
+            held[k] = put(&c, &b, row, [at], type)
+          }
+        }
+      }
+    }
+    let hands = stack(Lists.List(u32))
+    for k in 0..l.carries.count {
+      let carry = l.carries.get(k) else { break }
+      c.room.push(&hands, settled(&c, &b, carry, starts[k] else nowhere, all))
+    }
+    c.room.push(&hands, all)
+    c.room.push(&hands, truth(&c, &b, false))
+    yields(&c, &b, hands.used())
+    b.to = c.step(rung).other
+  }
+  yields(&c, &b, starts)
+  while rungs.count != 0 bound 4 {
+    let rung = rungs.pop() else { return }
+    join(&c, &b, rung, around.pop() else nowhere)
+    yields(&c, &b, c.gives(rung))
+  }
+}
+
 // Has blocks do as many turns of the loop as they can. Before them stands one question: are there enough turns for a
 // block, and are the views apart? Where a turn reads what the loop writes, or a sum counts each turn, a last block would do
 // turns twice, and the loop itself goes on where the blocks end. It also does the turn that leaves, and the last one,
@@ -1228,7 +1310,12 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     let past = two(&c, &b, .subtract, final, word(&c, &b, least - 1))
     goes = two(&c, &b, .less, past, word(&c, &b, most - (least - 1)))
   }
-  if l.meetings.count != 0 {
+  let few_too = again and not known and b.bytes < 16 and copies(&c, &l, &b)
+  var apart = nowhere
+  if few_too and l.meetings.count != 0 {
+    apart = all_apart(&c, &l, &b, final)
+    goes = two(&c, &b, .bits_and, goes, apart)
+  } else if l.meetings.count != 0 {
     let asks = fork(&c, &b, goes, Pir.Step(mark = step.mark, mean = often))
     b.to = c.step(asks).region
     yields(&c, &b, [all_apart(&c, &l, &b, final)])
@@ -1381,7 +1468,22 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   b.to = c.step(main).other
   c.room.push(&starts, count(&c, &b, b.from))
   c.room.push(&starts, truth(&c, &b, true))
-  yields(&c, &b, starts.used())
+  if few_too {
+    let side = b.to
+    if apart == nowhere {
+      copy_few(&c, &l, &b, final, starts.used())
+    } else {
+      let asks = fork(&c, &b, apart, Pir.Step(mark = step.mark))
+      b.to = c.step(asks).region
+      copy_few(&c, &l, &b, final, starts.used())
+      b.to = c.step(asks).other
+      yields(&c, &b, starts.used())
+      join(&c, &b, asks, side)
+      yields(&c, &b, c.gives(asks))
+    }
+  } else {
+    yields(&c, &b, starts.used())
+  }
   join(&c, &b, main, front)
   if b.unfit or c.room.full { return false }
 
@@ -1394,7 +1496,8 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   if step.mean != 0 {
     let rest = usual - fixed64(i64(floor(usual / width)) * width)
     if let row = &c.steps.items[at] {
-      row.mean = 1 + (if usual < least then usual else if l.leaves then 1 else max(rest, 1))
+      row.mean = 1
+          + (if usual < least then (if few_too then min(usual, 1) else usual) else if l.leaves then 1 else max(rest, 1))
     }
   }
   let begun = c.gives(main)[0..l.carries.count] else c.no_values()

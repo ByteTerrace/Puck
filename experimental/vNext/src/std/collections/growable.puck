@@ -23,6 +23,9 @@
 ///     buffer.over(room = stack([u8; 1024]), next = &heap.source)
 ///     if not Growable.push(to = &names, item = name, from = &buffer.source) { return none }
 ///
+/// [free], [free_ring], [free_numbers], [free_map] and [free_set] give the memory back. A heap needs that for each of
+/// them. An arena does not: it frees all of it at once when it is reset or closed.
+///
 /// A view of a list that has grown since can show memory that is no longer its own. An arena keeps the old memory, with
 /// the elements as they were, until it is next reset or closed. A heap frees it at once, so a view of it is a view of
 /// nothing, and a part of a list cannot be put at its own end.
@@ -40,7 +43,6 @@ import Rings
 import Sets
 import Lists
 import Maps
-import Views
 
 // The least capacity that a list gets at first, and the least slots that an index gets.
 const first_capacity: u64 = 8
@@ -63,6 +65,19 @@ fn moved(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T i
   let more = room([T; count], &from, of.items) else { return false }
   of.items = more
   return true
+}
+
+/// Gives the memory of [of] back to [from], the source that it came from, and leaves the list empty, without capacity.
+/// An arena takes back only what lies at its end, so of several lists free the one that grew last first.
+export fn free(of: &Lists.List(T), from: &Memory.Source) where T in zeroed {
+  give_back(block = of.items, from = &from)
+  of.items = []
+  of.count = 0
+}
+
+// An empty view is no memory: with one, `room` would ask for some.
+fn give_back(block: &[T], from: &Memory.Source) where T in zeroed {
+  if length(block) != 0 { let _ = room([T; 0], &from, block) }
 }
 
 /// Puts [item] at the end of [to], which takes more memory from [from] if it is full. Returns `false`, and changes
@@ -96,23 +111,13 @@ export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool
   return reserve(of = &to, least = to.count + length(items), from = &from) and to.push_all(items)
 }
 
-/// Puts [bytes] at the end of [to] as [push_all] does, many of them at a time: what text is made with.
-export fn push_bytes(to: &Lists.List(u8), bytes: [u8], from: &Memory.Source) -> bool {
-  let count = to.count
-  if not reserve(of = &to, least = count + length(bytes), from = &from) { return false }
-  let free = to.items[count..count + length(bytes)] else { return false }
-  to.count = count + length(bytes)
-  Views.copy(to = free, from = bytes)
-  return true
-}
-
 example {
   let text = stack(Lists.List(u8))
   text.items = stack([u8; 64])
   // A list that has the capacity already never asks its source, so one without functions serves.
   let from = stack(Memory.Source)
-  push_bytes(to = &text, bytes = "a text of more than one vector of 32 bytes, ", from = &from)
-  push_bytes(to = &text, bytes = "and more", from = &from)
+  push_all(to = &text, items = "a text of more than one vector of 32 bytes, ", from = &from)
+  push_all(to = &text, items = "and more", from = &from)
   text.used() == "a text of more than one vector of 32 bytes, and more"
 }
 
@@ -154,11 +159,8 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
       let least = (draw >> 32) % 700
       fits = reserve(of = &grown, least = least, from = &arena.source)
       fits == (length(grown.items) >= least)
-    } else if kind < 14 {
-      fits = push_all(to = &text, items = part, from = &arena.source)
-      if fits { plain.push_all(part) }
     } else {
-      fits = push_bytes(to = &text, bytes = part, from = &arena.source)
+      fits = push_all(to = &text, items = part, from = &arena.source)
       if fits { plain.push_all(part) }
     }
     fits or bytes < 65536
@@ -189,8 +191,16 @@ fn moved_ring(of: &Rings.Ring(T), count: u64, from: &Memory.Source) -> bool wher
   }
   let more = room([T; count], &from) else { return false }
   if not of.move_into(more) { return false }
-  let _ = room([T; 0], &from, before)
+  give_back(block = before, from = &from)
   return true
+}
+
+/// Gives the memory of [of] back to [from], the source that it came from, and leaves the ring empty, without capacity.
+export fn free_ring(of: &Rings.Ring(T), from: &Memory.Source) where T in zeroed {
+  give_back(block = of.items, from = &from)
+  of.items = []
+  of.head = 0
+  of.count = 0
 }
 
 /// Puts [item] at the end of [to], which takes more memory from [from] if it is full. Returns `false`, and changes
@@ -235,8 +245,16 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
   let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
   let more = room([u64; slots], &from) else { return false }
   if not of.move_into(more) { return false }
-  if length(before) != 0 { let _ = room([u64; 0], &from, before) }
+  give_back(block = before, from = &from)
   return true
+}
+
+/// Gives the memory of [of] back to [from], the source that it came from, and leaves the index empty, without slots.
+/// Its seed stays.
+export fn free_numbers(of: &Indexes.Index, from: &Memory.Source) {
+  give_back(block = of.slots, from = &from)
+  of.slots = []
+  of.count = 0
 }
 
 /// Puts [number] into the index by [hash]. An index that is full takes more memory from [from]. Like [Indexes.insert]
@@ -356,12 +374,49 @@ example {
   for i in 0..60u32 { map.get(i) == i * 3 + 2 }
 }
 
+/// Gives the memory of [of] back to [from], the source that it came from, and leaves the map empty, without capacity.
+export fn free_map(of: &Maps.Map(K, V), from: &Memory.Source) where K in zeroed, V in zeroed {
+  free(of = &of.entries, from = &from)
+  free_numbers(of = &of.index, from = &from)
+}
+
 /// Adds [key] and returns whether it is new, as [Sets.add] does. A set that is full takes more memory from [from].
 /// Returns `none`, and changes nothing that the set holds, if there is none.
 export fn add(to: &Sets.Set(K), key: K, from: &Memory.Source) -> bool? where K in zeroed {
   if let is_new = to.add(key) { return is_new }
   if not reserve_one_more(of = &to.keys, index = &to.index, from = &from) { return none }
   return to.add(key)
+}
+
+/// Gives the memory of [of] back to [from], the source that it came from, and leaves the set empty, without capacity.
+export fn free_set(of: &Sets.Set(K), from: &Memory.Source) where K in zeroed {
+  free(of = &of.keys, from = &from)
+  free_numbers(of = &of.index, from = &from)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let list = stack(Lists.List(u32))
+  let ring = stack(Rings.Ring(u32))
+  let map = stack(Maps.Map(u32, u32))
+  let set = stack(Sets.Set(u32))
+  for round in 0..2u32 {
+    push(to = &list, item = round, from = &arena.source)
+    push_ring(to = &ring, item = round, from = &arena.source)
+    put(into = &map, key = round, value = 7, from = &arena.source)
+    add(to = &set, key = round, from = &arena.source) == true
+    // Each holds what this round put into it and nothing else.
+    list.count == 1 and list.get(0) == round and ring.pop() == round and map.get(round) == 7 and set.contains(round)
+    // The last one first, so that the arena gets all of it back. What is empty already costs nothing.
+    free_set(of = &set, from = &arena.source)
+    free_map(of = &map, from = &arena.source)
+    free_ring(of = &ring, from = &arena.source)
+    free(of = &list, from = &arena.source)
+    free(of = &list, from = &arena.source)
+    arena.in_use() == 0
+    map.count() == 0 and not set.contains(round) and list.get(0) == none
+  }
 }
 
 // A set that grows in an arena of [bytes] bytes holds each key that was added and not taken out, and nothing else. Where

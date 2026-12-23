@@ -144,7 +144,7 @@ positional fn joined(a: u64, kind: Words.TokenKind, b: u64) -> u64? {
 }
 
 positional fn spell(to: &Found, text: [u8], from: &Memory.Source) -> bool {
-  return Growable.push_bytes(to = &to.pool, bytes = text, from = &from)
+  return Growable.push_all(to = &to.pool, items = text, from = &from)
 }
 
 // The spelling of the use [k].
