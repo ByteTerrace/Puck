@@ -29,6 +29,10 @@ public static class Zen4 {
         // 96 entries shared between the ALUs and the AGUs, four queues of 24, Zen 3's layout, which Zen 4 keeps.
         Queues = 4,
         Depth = 24,
+        // AMD's guide for Zen 3 (56665, §2.10.1): a queue takes at most two instructions a cycle, and those of ALU0 to ALU2 serve the three AGUs too. Zen 4 is
+        // said to keep that layout (Chips and Cheese); AMD's own guide for Zen 4 (57647) was not read. With both, spec/loops.txt is 12.7 % off and not 14.0 %.
+        Takes = 2,
+        Shared = 0x7,
         Loads = Loads,
         Stores = Stores,
         Data = 0,  // Not measured.

@@ -61,8 +61,8 @@ public sealed class Pipeline {
 
     /// <summary>Makes this pipeline, of the same core, a copy of <paramref name="o"/>.</summary>
     void Fill(Pipeline o) {
-        (Slot, Known, fooled, taken, judged, Past, now, retired, given, started, filled, order, writes, stores, owed, top, copied) =
-            (o.Slot, o.Known.Copy(), o.fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.given, o.started, o.filled, o.order, o.writes, o.stores, o.owed, o.top, true);
+        (Slot, Known, fooled, taken, judged, Past, now, retired, given, started, filled, counted, took, order, writes, stores, owed, top, copied) =
+            (o.Slot, o.Known.Copy(), o.fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.given, o.started, o.filled, o.counted, o.took, o.order, o.writes, o.stores, o.owed, o.top, true);
         o.ready.CopyTo(ready);
         o.ended.CopyTo(ended);
         o.wrote.CopyTo(wrote);
@@ -215,24 +215,38 @@ public sealed class Pipeline {
         }
     }
 
-    /// <summary>Least-loaded eligible ALU queue at <c>now</c> and its earliest-free slot.</summary>
-    (int Place, int Spot) Queue(int places) {
-        var (best, least, spot) = (0, int.MaxValue, 0);
-        var depth = Core.Depth;
-        for (var one = 0; one < Core.Queues; one++) {
-            if ((places >> one & 1) == 0) {
-                continue;
+    /// <summary>The cycle that <see cref="took"/> is of, and how many instructions each ALU queue took in it, four bits a queue.</summary>
+    long counted = -1;
+    int took;
+
+    /// <summary>The least-loaded of the ALU queues <paramref name="places"/> at <c>now</c>, and its earliest-free slot. Where each has taken all that it takes in a cycle
+    /// (<see cref="Core.Takes"/>), dispatch waits for the next one with this instruction of <paramref name="counts"/> operations.</summary>
+    (int Place, int Spot) Queue(int places, int counts) {
+        while (true) {
+            if (counted != now) {
+                (counted, took) = (now, 0);
             }
-            var (wait, first) = (0, one * depth);
-            for (var k = one * depth; k < one * depth + depth; k++) {
-                wait += queue[k] >= now ? 1 : 0;
-                first = queue[k] < queue[first] ? k : first;
+            var (best, least, spot) = (-1, int.MaxValue, 0);
+            var depth = Core.Depth;
+            for (var one = 0; one < Core.Queues; one++) {
+                if ((places >> one & 1) == 0 || (took >> 4 * one & 15) >= Core.Takes) {
+                    continue;
+                }
+                var (wait, first) = (0, one * depth);
+                for (var k = one * depth; k < one * depth + depth; k++) {
+                    wait += queue[k] >= now ? 1 : 0;
+                    first = queue[k] < queue[first] ? k : first;
+                }
+                if (wait < least) {
+                    (best, least, spot) = (one, wait, first);
+                }
             }
-            if (wait < least) {
-                (best, least, spot) = (1 << one, wait, first);
+            if (best >= 0) {
+                took += 1 << 4 * best;
+                return (1 << best, spot);
             }
+            Next(now + 1, counts);
         }
-        return (best, spot);
     }
 
     void Start(int counts) {
@@ -263,8 +277,12 @@ public sealed class Pipeline {
         var stack = i.Map == 0 ? i.Opcode is >= 0x50 and < 0x58 || i.IsCall ? -8 : i.Opcode is >= 0x58 and < 0x60 || i.IsReturn ? 8 : 0 : 0;
         Start(f.Counts);
         var (places, spot) = (f.Places, 0);
-        if (places > 0 && places <= alu) {
-            (places, spot) = Queue(places);
+        var works = places > 0 && places <= alu;
+        // A load or a store waits in a queue that serves an AGU, with the operation that it is folded into if that can go there.
+        var shared = Core.Shared != 0 && (stack != 0 || i.Memory && (uses & (Uses.RmIn | Uses.RmOut)) != 0 && !(i.Map == 0 && i.Opcode == 0x8D)) ? Core.Shared : 0;
+        if (works || shared != 0) {
+            (var chosen, spot) = Queue(!works ? shared : (places & shared) != 0 ? places & shared : places, f.Counts);
+            places = works ? chosen : places;
             Held(queue[spot], f.Counts);
         }
         var writesWhole = (uses & (Uses.RegOut | Uses.RmOut | Uses.AxOut)) != 0 && !(i.Memory && !uses.HasFlag(Uses.RegOut));
@@ -298,6 +316,9 @@ public sealed class Pipeline {
             (inputs, reads, stored) = (address, false, false);
         }
         var place = stack != 0 ? new((Known[4].Of, -1, Known[4].By + (stack < 0 ? -8 : 0)), 8, default, 0) : i.Memory ? new(Known.Address(i), i.Size, (i.Base < 0 ? 0 : wroteTo[i.Base], i.Index < 0 ? 0 : wroteTo[i.Index]), i.Disp) : default(Place);
+        if (!works && shared != 0) {
+            queue[spot] = Math.Max(start, address);
+        }
         if (reads) {
             // A mov or a pop loads into a register alone; any other load is folded into what reads it.
             var folded = stack != 8 && !(i.Map == 0 && i.Opcode == 0x8B);
@@ -306,7 +327,7 @@ public sealed class Pipeline {
         var done = Math.Max(start, inputs);
         if (f.Places != 0) {
             var at = Free(places, Math.Max(start, inputs), f.Holds);
-            if (places <= alu) {
+            if (works) {
                 queue[spot] = at;
             }
             done = at + f.Latency;

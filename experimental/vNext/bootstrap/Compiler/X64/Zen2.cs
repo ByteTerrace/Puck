@@ -23,6 +23,8 @@ public static class Zen2 {
         Renames = 108,
         Queues = 4,
         Depth = 16,
+        Takes = 5,  // No limit but that of dispatch: none was measured.
+        Shared = 0,
         Loads = Loads,
         Stores = Stores,
         // Beside 29 adds, 4 stores made a loop of 8 cycles take 9 on Steam Deck, and 8 stores 10, of a register, a number or a vector alike; 8 loads or nops added nothing.
