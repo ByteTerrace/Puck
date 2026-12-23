@@ -152,7 +152,10 @@ positional fn left_out(c: &Checking.Checking, node: u32) {
     for at in node..max(node, c.tree.node(node).next) {
       if c.kind(at) != .Invoke or c.word(at, 0) != "stack" { continue }
       let of = c.part(c.part(c.part(at, 1), 0), 0)
-      if of != nowhere and c.word(of, 0) == "State" { TellDeclared.begin_left_out(&c, at, c.names.text(one.name)) return }
+      if of != nowhere and c.word(of, 0) == "State" {
+        TellDeclared.begin_left_out(&c, at, c.names.text(one.name))
+        return
+      }
     }
     return
   }

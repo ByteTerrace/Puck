@@ -399,7 +399,7 @@ public static class SourcePrograms {
             Neighbour();
             sb.Append("raw module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append(Maker("Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
             if (!node && !walks) sb.Append("struct Mark { pos: fixed64x2 active: bool phase: Phase = .k0 }\nfn first(row: [Mark; 8]) -> fixed64 { return row[0].pos.x }\n");
-            sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
+            sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\nfn seat(room: &Room, at: u32) -> i64 {{ return room.seats[at] else 0 }}\n"
                 : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "u64x4" => "(0, 0, 0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}  {(walks ? Arrays : TickArrays)}\n}}\n");
             sb.Append($"const primes: [u32; 5] = [2, 3, 5, 7, 11]\nconst phases: [Phase; 3] = [{Any("Phase")}, {Any("Phase")}, {Any("Phase")}]\nfn none(v: i32) {{ let same = v }}\n");
             if (walks) {
@@ -471,9 +471,9 @@ public static class SourcePrograms {
         return BigInteger.Min(BigInteger.Max(v, low), high);
     }
 
-    // Runs 20 programs (10 tick/raw-struct and 10 array-walking), iteratively repaired with compiler edits.
+    // Runs 60 programs (30 tick/raw-struct and 30 array-walking), iteratively repaired with compiler edits.
     // The interpreter also runs each one after every pass of the back end, which finds a pass that claims an unproved result (Passes).
-    public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(10, 1)}");
+    public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(30, 1)}");
 
     // Checks 2 * programs generated two-module cases for the given seed.
     public static Beliefs Check(int programs, int seed) {

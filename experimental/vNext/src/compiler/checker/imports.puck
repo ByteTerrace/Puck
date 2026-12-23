@@ -36,9 +36,7 @@ import Views
 /// Has the name of the module that the item [node] imports stand for it.
 export positional fn declare(c: &Checking.Checking, node: u32) {
   let name = c.name(c.word(node, 1))
-  if not any(for one in c.shown { one.module == c.names.text(name) }) {
-    TellNames.missing_module(&c, node)
-  }
+  if not c.is_known(c.names.text(name)) { TellNames.missing_module(&c, node) }
   c.mean(name, .module, 0)
   see(&c, name)
 }
@@ -58,13 +56,13 @@ export positional fn owner_of(c: &Checking.Checking, name: [u8]) -> u32 {
 /// views calls a function of `Views`, `hash` those of `Hashes`, and a population those of `Populations`, which nobody
 /// has to import for that.
 export positional fn read(c: &Checking.Checking) {
-  if any(for one in c.shown { one.module == "Views" }) { see(&c, c.name("Views")) }
-  if any(for one in c.shown { one.module == "Hashes" }) { see(&c, c.name("Hashes")) }
-  if any(for one in c.shown { one.module == "Populations" }) { see(&c, c.name("Populations")) }
+  if c.is_shown("Views") { see(&c, c.name("Views")) }
+  if c.is_shown("Hashes") { see(&c, c.name("Hashes")) }
+  if c.is_shown("Populations") { see(&c, c.name("Populations")) }
   var at: u32 = 0
   while at < c.modules.count and c.goes_on() bound greatest(u32) {
     let name = c.names.text(c.modules.get(at) else 0)
-    for one in c.shown { if one.module == name { show(&c, one) } }
+    for one in c.shown { if one.module == name and length(one.interface) > 0 { show(&c, one) } }
     wrap(at += 1)
   }
 }
@@ -375,7 +373,12 @@ positional fn choice(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
   )
 }
 
-positional fn variants(c: &Checking.Checking, all: [Interfaces.Variant], before: [Known], kind: Kinds.Kind) -> [Types.Part] {
+positional fn variants(
+  c: &Checking.Checking,
+  all: [Interfaces.Variant],
+  before: [Known],
+  kind: Kinds.Kind,
+) -> [Types.Part] {
   let parts: &[Types.Part] = c.kept.zeros(length(all))
   for k in 0..min(length(parts), length(all)) {
     let type = if all[k].type == 0 then 0 else (before[wrap(all[k].type - 1)] else Known()).type

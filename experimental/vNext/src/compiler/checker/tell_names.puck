@@ -6,6 +6,7 @@ import Kinds
 import Pir
 import Records
 import Said
+import TellTypes
 import Telling
 import Texts
 import Types
@@ -918,10 +919,10 @@ export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u3
   return Checking.Found()
 }
 
-// Whether [name] is a module that is imported and that nobody has. The import says so, once.
+// Whether [name] is a module that is imported and shows nothing. Its import says that nobody has it, or it has mistakes
+// of its own.
 positional fn missing_import(c: &Checking.Checking, name: [u8]) -> bool {
-  return any(for one in c.modules.used() { c.names.text(one) == name })
-      and not any(for one in c.shown { one.module == name })
+  return any(for one in c.modules.used() { c.names.text(one) == name }) and not c.is_shown(name)
 }
 
 /// Tells `N008` where the random source [node] stands for a value.
@@ -967,6 +968,12 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
       "",
       "",
     )
+    return Checking.Found()
+  }
+  if text == "state" and c.plays and c.state == 0 and node > 0 and c.kind(wrap(node - 1)) == .Unary {
+    let given = Telling.span(&c.tree, wrap(node - 1))
+    let words = "This module has no `state` block\nhelp: Declare one, or leave `&state` out.\nplaceholder: 0"
+    c.told.book.tell(.T036, given.start, given.end, words, "", "")
     return Checking.Found()
   }
   if text == "state" and c.plays and c.state != 0 {
@@ -1062,12 +1069,6 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
   let call_span = Telling.span(&c.tree, node)
   let at = Telling.span(&c.tree, callee)
   let name = text_of(&c, callee)
-  if c.meant(callee).means == .constant {
-    let words = "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses."
-    c.told.book.tell(.N008, at.start, at.end, words, name, "")
-    c.told.book.more(call_span.start, call_span.end, "\nsuggestion: {a}")
-    return Checking.Found()
-  }
   if name == "State" {
     c.told.book.tell(
       .N001,
@@ -1101,6 +1102,17 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
       draw,
     )
     b.more(call_span.start, call_span.end, "\nplaceholder: {b}")
+    return Checking.Found()
+  }
+  let what = c.meaning(c.name(name))
+  let means = what.means
+  // A local that a mistake left without a type is passed over.
+  if means == .local and c.row((c.locals.get(what.at) else Checking.Local()).type).is.form == .special {
+    return Checking.Found()
+  }
+  if c.kind(callee) == .Name and (means == .constant or means == .local or means == .field or means == .input) {
+    c.told.book.tell(.N008, at.start, at.end, "`{a}` is a value and cannot be called", name, "")
+    c.told.book.more(call_span.start, call_span.end, "\nhelp: Leave out the parentheses.\nplaceholder: {a}")
     return Checking.Found()
   }
   let near = near_callable(&c, name)
@@ -1183,6 +1195,7 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
     let mod_name = c.word(named, 0)
     let type_tok = c.tree.tokens.token(wrap(whole.end - 1))
     let type_word = c.tree.tokens.text(wrap(whole.end - 1))
+    if missing_import(&c, mod_name) { return }
     if c.meaning(c.name(mod_name)).means == .module {
       let near = near_module_type(&c, mod_name, type_word)
       let b = &c.told.book
@@ -1203,7 +1216,7 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
       }
       return
     }
-    if any(for s in c.shown { s.module == mod_name }) {
+    if c.is_known(mod_name) {
       let hdr_end = header_end(&c)
       c.told.book.tell(
         .N001,
@@ -1216,7 +1229,6 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
       c.told.book.more(hdr_end, hdr_end, "\nsuggestion: \nimport {a}")
       return
     }
-    if missing_import(&c, mod_name) { return }
     let near = near_imported_module(&c, mod_name)
     if near != "" {
       c.told.book.tell(
@@ -1293,6 +1305,7 @@ export positional fn not_module_function(c: &Checking.Checking, node: u32, calle
     c.told.book.more(call_span.start, call_span.end, "\nsuggestion: {a}")
   } else {
     let mod_name = text_of(&c, c.part(callee, 0))
+    if missing_import(&c, mod_name) { return Checking.Found() }
     let fn_name = Records.selected(&c, callee)
     c.told.book.tell(
       .N010,
@@ -1368,7 +1381,7 @@ export positional fn missing_module(c: &Checking.Checking, node: u32) {
 /// Defers `N004` for an unknown owner input module until checking finishes, so real faults in the module take
 /// precedence.
 export positional fn missing_owner(c: &Checking.Checking, node: u32) {
-  if c.told.deferred_owner == 0 { c.told.deferred_owner = node }
+  if c.told.deferred_owner == 0 and not c.is_known(c.word(c.part(node, 0), 0)) { c.told.deferred_owner = node }
   c.stop(.fault, node)
 }
 
@@ -1744,7 +1757,9 @@ export positional fn missing_script_member(c: &Checking.Checking, node: u32, nam
 
 /// Tells `N010` (or `N008` for an uncalled host entry) when a member or lane does not exist on [type].
 export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
-  if not c.goes_on() or not fault_here(&c, node) { return Checking.Found() }
+  if not c.goes_on() { return Checking.Found() }
+  if c.row(type).is.form == .open { return TellTypes.open_member(&c, type, name, node) }
+  if not fault_here(&c, node) { return Checking.Found() }
   let whole = Telling.span(&c.tree, node)
   let mtok = select_member_token(&c, node)
   let b = &c.told.book
@@ -1753,11 +1768,6 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
     return Checking.Found()
   }
   let is = c.row(type).is
-  if is.form == .open {
-    let words = "Code that leaves `{a}` open knows no member `{b}` of it\nhelp: Hand over a function that reads it, or name the type."
-    b.tell(.T049, mtok.start, mtok.end, words, c.text(is.name), name)
-    return Checking.Found()
-  }
   if is.form == .plain and is.lanes > 1 {
     let owner = qualified_type_name(&c, type)
     b.tell(.N010, mtok.start, mtok.end, "Vector `{a}` has no lane `{b}`\nplaceholder: x", owner, name)
@@ -1794,10 +1804,11 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, name: [u8]
 /// Tells `N010` (or `N008` for an uncalled host entry) when selecting a member on a value without members.
 export positional fn not_member_base(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
+  let name = Records.selected(&c, node)
+  if c.row(found.type).is.form == .open { return TellTypes.open_member(&c, found.type, name, node) }
   if not fault_here(&c, node) { return Checking.Found() }
   let whole = Telling.span(&c.tree, node)
   let mtok = select_member_token(&c, node)
-  let name = Records.selected(&c, node)
   let b = &c.told.book
   if is_host_type(&c, found.type) {
     b.tell(.N008, whole.start, whole.end, "Host entry `{a}` requires a call\nplaceholder: 0", name, "")
@@ -1813,6 +1824,7 @@ export positional fn not_member_base(c: &Checking.Checking, found: Checking.Foun
 export positional fn missing_module_member(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
   let mod_name = text_of(&c, c.part(node, 0))
+  if missing_import(&c, mod_name) { return Checking.Found() }
   let name = Records.selected(&c, node)
   let mtok = select_member_token(&c, node)
   let whole = Telling.span(&c.tree, node)

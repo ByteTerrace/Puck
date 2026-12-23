@@ -101,7 +101,11 @@ sealed class WitnessPrograms {
             }
             if (call.Callee.Contains(Marker, StringComparison.Ordinal)) {
                 reads.TryGetValue(frame, out var saved);
-                claims.GetOrAdd(call.Callee, Read).Hold(w, given, saved);
+                try {
+                    claims.GetOrAdd(call.Callee, Read).Hold(w, given, saved);
+                } catch (RangeWitness.Underclaim e) {
+                    throw new RangeWitness.Underclaim($"in {call.Callee[..call.Callee.LastIndexOf(Marker, StringComparison.Ordinal)]}, {e.Message}");
+                }
                 return [];
             }
             if (!code.Functions.Any(f => f.Name == call.Callee)) throw new RangeWitness.Uncovered($"a call outside the program to {call.Callee}");

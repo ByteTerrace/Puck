@@ -31,6 +31,14 @@ positional fn needs(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bou
     b.more(0, 0, "\nnote: The inferred range is {c}.")
   }
   b.more(0, 0, "\nhelp: Narrow the operands, use a wider type or decide how to handle overflow.")
+  let callee = c.first(node)
+  if kind.is_integer() and c.kind(node) == .Invoke and c.meant(callee).means == .type {
+    // The number of an enum or of flags is what does not fit, and not the value that it stands for.
+    let own = Telling.span(&c.tree, c.first(c.first(c.part(node, 1))))
+    b.d = b.source[own.start..own.end] else ""
+    b.more(own.start, own.end, "\nplaceholder: sat({b}({d}))")
+    return
+  }
   let conversion = kind.is_integer() and c.kind(node) == .Invoke and c.word(c.first(node), 0) == kind.name()
   if conversion or c.tree.adds(wrap(node - 1)) or (c.kind(node) == .Unary and c.word(node, 0) == "-") {
     b.more(at.start, at.end, "\nplaceholder: sat({})")

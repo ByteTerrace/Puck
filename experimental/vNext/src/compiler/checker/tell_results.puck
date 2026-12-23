@@ -201,17 +201,6 @@ export positional fn unassigned(c: &Checking.Checking, node: u32, read: u32) {
   b.more(declared.end, declared.end, "\nplaceholder:  = {a}")
 }
 
-/// Tells `A001` where the variable [node] begins without a value.
-export positional fn unset(c: &Checking.Checking, node: u32) {
-  if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
-  let b = &c.told.book
-  b.tell(.A001, at.start, at.end, "`{a}` begins without a value\nhelp: Give it one here.", c.word(node, 1), "")
-  let type = c.first(node)
-  b.a = if c.kind(type) == .ViewType then "[]" else if c.word(type, 0) == "bool" then "false" else "0"
-  b.more(at.end, at.end, "\nplaceholder:  = {a}")
-}
-
 export positional fn binding(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)

@@ -464,6 +464,8 @@ public static class Program {
                 var start = MachineTrials.Itself(typeof(Program).Assembly.Location, args);
                 start.CreateNoWindow = false;
                 start.Environment[OnTrial] = trial;
+                // Two checkers over all programs hold more than one build may. The number is hexadecimal.
+                start.Environment["DOTNET_GCHeapHardLimit"] = "100000000";
                 using var process = System.Diagnostics.Process.Start(start)!;
                 process.WaitForExit();
                 return process.ExitCode;

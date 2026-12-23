@@ -78,7 +78,7 @@ R008 A stack buffer, array, view, struct or stack frame is larger than its limit
 R009 A loop may exceed its `bound`, or a counted loop without one may take more than 4,294,967,295 iterations.
 R011 A view index, slice end or byte range of `load` or `store` may fall outside the view.
 R012 A slice may start after it ends.
-R013 A function taking or returning `u64x4` must be inlined into callers, so it must stay small and allocate no stack buffer.
+R013 The compiler cannot work this out in one piece: split it. A function taking or returning `u64x4` must be inlined into callers, so it must stay small and allocate no stack buffer.
 R014 The argument to `sqrt` may be negative.
 R015 A value may fall outside a declared range `in a..b`, or a range holds no values.
 R016 An exact fixed-point formula needs more than 256 bits, or a decimal has more than nine digits after the point.

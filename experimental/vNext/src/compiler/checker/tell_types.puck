@@ -4,6 +4,7 @@ module TellTypes
 import Checking
 import Kinds
 import Pir
+import Reasons
 import Said
 import Telling
 import Texts
@@ -23,6 +24,37 @@ export positional fn start(c: &Checking.Checking, node: u32) -> bool {
 export positional fn source(c: &Checking.Checking, node: u32) -> [u8] {
   let at = Telling.span(&c.tree, node)
   return c.tree.tokens.source[at.start..at.end] else ""
+}
+
+/// Tells `R013` where the checker stops in the function [node] for a reason that nothing has told. One such message is
+/// enough: who calls the function stops for the same reason.
+export positional fn beyond(c: &Checking.Checking, node: u32) {
+  if c.why == .none or c.why == .fault or c.why == .earlier_state or c.tries { return }
+  if any(for one in c.told.book.mistakes.used() { one.code != .X005 }) { return }
+  let where = if c.where == 0 then node else c.where
+  let at = Telling.span(&c.tree, where)
+  let words = Reasons.words(c.why)
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  if Reasons.proves(c.why) {
+    let what = words[length("not proved: ")..] else words
+    b.tell(.R013, at.start, at.end, "The checker cannot prove what this needs\nnote: It needs {a}.", what, "")
+  } else {
+    b.tell(.R013, at.start, at.end, "This is more than the checker can work out\nnote: It stops at {a}.", words, "")
+  }
+  b.more(0, 0, "\nhelp: Split it with `let`, and give its parts types of their own.")
+  let kind = c.kind(where)
+  let is_value = kind == .Number
+      or kind == .Name
+      or kind == .Unary
+      or kind == .Binary
+      or kind == .Conditional
+      or kind == .Invoke
+      or kind == .Select
+      or kind == .Element
+      or kind == .Group
+      or kind == .List
+  if is_value { b.more(at.start, at.end, "\nplaceholder: 0") }
 }
 
 /// A fault with the same span for the problem and its edit.
@@ -509,7 +541,14 @@ export positional fn maybe_place(c: &Checking.Checking, node: u32) {
 
 export positional fn built_in_place(c: &Checking.Checking, node: u32) {
   let at = Telling.span(&c.tree, node)
-  c.told.book.tell(.T011, at.start, at.end, "This struct needs a place to be built in\nhelp: Assign it directly to its destination.", "", "")
+  c.told.book.tell(
+    .T011,
+    at.start,
+    at.end,
+    "This struct needs a place to be built in\nhelp: Assign it directly to its destination.",
+    "",
+    "",
+  )
 }
 
 export positional fn other_record(c: &Checking.Checking, node: u32, type: u32, made: u32) {
@@ -718,17 +757,8 @@ export positional fn copied(c: &Checking.Checking, node: u32, type: u32) -> Chec
   return Checking.Found()
 }
 
-/// Tells `T011` where a list stands for a vector.
-export positional fn vector_list(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(&c, node, .T011, "A list is no vector\nhelp: Write the lanes in parentheses, as in `(1, 2)`.")
-}
-
-/// Tells `T045` where a function that this one is given is taken for a value.
-export positional fn kept_function(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(&c, node, .T045, "A function that is handed over can only be called or handed on\nhelp: Use its own name.")
-}
-
-export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
+/// A list stands where a [type] is wanted, or 0 where nobody knows of what.
+export positional fn list(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   let parent = enclosing(&c, node)
   if c.kind(parent) == .Let or c.kind(parent) == .Var {
     if not start(&c, node) { return Checking.Found() }
@@ -754,7 +784,40 @@ export positional fn list(c: &Checking.Checking, node: u32) -> Checking.Found {
     )
   }
   if c.kind(parent) == .Argument and c.function != Pir.nowhere { return no_elements(&c, node) }
-  c.stop(.lists, node)
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  if type == 0 {
+    b.tell(.T011, at.start, at.end, "Nothing says what the elements of this list are\nplaceholder: 0", "", "")
+    return Checking.Found()
+  }
+  b.tell(.T011, at.start, at.end, "Expected `{a}`, but found a list", name(&c, type), "")
+  if c.row(type).is.lanes > 1 {
+    b.c = c.tree.tokens.source[at.start + 1..sat(at.end - 1)] else ""
+    b.more(at.start, at.end, "\nhelp: Write a vector in parentheses.\nplaceholder: ({c})")
+  } else {
+    b.more(at.start, at.end, "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}
+
+/// A function that was handed over is there only while compiling, so nothing can keep it.
+export positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let words = "`{a}` can only be called or handed on\nhelp: Call it, or give it to a parameter of the same type.\nplaceholder: 0"
+  c.told.book.tell(.T045, at.start, at.end, words, c.word(node, 0), "")
+  return Checking.Found()
+}
+
+/// Only the caller knows what members a type has that is left open.
+export positional fn open_member(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let whole = Telling.span(&c.tree, node)
+  let last = c.tree.tokens.token(max(c.tree.node(node).end, 1) - 1)
+  let words = "Nobody knows here whether `{a}` has a member `{b}`\nnote: The caller chooses the type.\nhelp: Take the value as a parameter, or a function that reads it."
+  c.told.book.tell(.T049, last.start, last.end, words, c.text(c.row(type).is.name), name)
+  c.told.book.more(whole.start, whole.end, "\nplaceholder: 0")
   return Checking.Found()
 }
 
@@ -834,7 +897,12 @@ export positional fn script_bound(c: &Checking.Checking, node: u32) {
 }
 
 export positional fn condition(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(&c, node, .T001, "A condition needs a `bool`\nhelp: Compare the value with the one you expect.\nplaceholder: false")
+  return wrong(
+    &c,
+    node,
+    .T001,
+    "A condition needs a `bool`\nhelp: Compare the value with the one you expect.\nplaceholder: false",
+  )
 }
 
 export positional fn script_condition(c: &Checking.Checking, node: u32) {
@@ -1180,11 +1248,6 @@ export positional fn enclosing(c: &Checking.Checking, node: u32) -> u32 {
   return Pir.nowhere
 }
 
-/// Tells `T036` where a `tick` lends the state of a module that has none.
-export positional fn no_state(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(&c, node, .T036, "This module has no `state` to pass\nhelp: Give it a `state` block.\nplaceholder: 0")
-}
-
 export positional fn state(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(
     &c,
@@ -1502,7 +1565,12 @@ export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Foun
 }
 
 export positional fn missing_operand(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(&c, node, .T001, "A call that gives nothing cannot supply this operand\nhelp: Use a call that returns a value.")
+  return wrong(
+    &c,
+    node,
+    .T001,
+    "A call that gives nothing cannot supply this operand\nhelp: Use a call that returns a value.",
+  )
 }
 
 export positional fn missing(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -1554,6 +1622,23 @@ export positional fn room(c: &Checking.Checking, node: u32) -> Checking.Found {
 
 export positional fn payload(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T039, "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}(0)")
+}
+
+export positional fn no_payload(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let words = "This variant holds no value\nhelp: Leave out the parentheses.\nplaceholder: {a}"
+  c.told.book.tell(.T039, at.start, at.end, words, source(&c, callee), "")
+  return Checking.Found()
+}
+
+export positional fn one_payload(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T039,
+    "A variant holds one value, which is written without a name\nhelp: Use a struct for several values.",
+  )
 }
 
 export positional fn match_leaves(c: &Checking.Checking, node: u32) {
@@ -2269,19 +2354,24 @@ export positional fn return_bound(c: &Checking.Checking, node: u32, bound_node: 
   b.more(range.start, range.end, "\nplaceholder: {a}")
 }
 
-/// Show both widths at the operation that chose the narrower one, even when a local carries it to the use.
-export positional fn widen(c: &Checking.Checking, node: u32, from: Kinds.Kind, to: Kinds.Kind) {
-  if node == Pir.nowhere and c.telling { c.stop(.type_of_a_wrap, 0) return }
-  if not start(&c, if node == Pir.nowhere then 0 else node) or node == Pir.nowhere { return }
-  let call = c.kind(node) == .Invoke
-  let word = if call then c.word(node, 0) else c.own(node)
-  var first = if call then c.first(c.first(c.part(node, 1))) else node
+/// The first operand of the operation [node], which gives it its type.
+export positional fn first_in(c: &Checking.Checking, node: u32) -> u32 {
+  var first = if c.kind(node) == .Invoke then c.first(c.first(c.part(node, 1))) else node
   while first != Pir.nowhere bound Views.most {
     let kind = c.kind(first)
     if kind != .Binary and kind != .Unary and kind != .Group { break }
     let left = c.first(first)
     first = if kind == .Binary and c.kind(left) == .Number then c.part(first, 1) else left
   }
+  return first
+}
+
+/// Show both widths at the operation that chose the narrower one, even when a local carries it to the use.
+export positional fn widen(c: &Checking.Checking, node: u32, from: Kinds.Kind, to: Kinds.Kind) {
+  if node == Pir.nowhere and c.telling { c.stop(.type_of_a_wrap, 0) return }
+  if not start(&c, if node == Pir.nowhere then 0 else node) or node == Pir.nowhere { return }
+  let word = if c.kind(node) == .Invoke then c.word(node, 0) else c.own(node)
+  let first = first_in(&c, node)
   let at = Telling.span(&c.tree, node)
   let part = Telling.span(&c.tree, first)
   let b = &c.told.book
@@ -2310,7 +2400,7 @@ export positional fn widen(c: &Checking.Checking, node: u32, from: Kinds.Kind, t
   b.more(part.start, part.end, "\nsuggestion: {a}({c})")
 }
 
-positional fn signed_width(to: Kinds.Kind) -> Kinds.Kind {
+export positional fn signed_width(to: Kinds.Kind) -> Kinds.Kind {
   if to == .u16 { return .i16 }
   if to == .u32 { return .i32 }
   if to == .u64 { return .i64 }

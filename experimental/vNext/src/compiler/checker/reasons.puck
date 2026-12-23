@@ -113,7 +113,6 @@ export enum Reason: u16 {
   of_other_values = 124
   one_number = 125
   one_thing_to_make_room_for = 126
-  one_value_without_a_name = 127
   one_variant_that_holds_a_value = 128
   operands_of_one_type = 130
   operator_of_its_type = 131
@@ -167,7 +166,6 @@ export enum Reason: u16 {
   variable_without_a_value = 206
   variables_that_a_script_did_not_keep = 406
   variables_that_lead_to_another_member_of_a_population_later = 327
-  variant_that_holds_a_value = 209
   vectors = 213
   view_of_whole_numbers = 218
   views = 222
@@ -301,7 +299,6 @@ const rows: [Row] = [
   (.of_other_values, "`~` of other values", false),
   (.one_number, "not proved: one number", true),
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
-  (.one_value_without_a_name, "not proved: one value without a name", true),
   (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
   (.operands_of_one_type, "not proved: operands of one type", true),
   (.operator_of_its_type, "not proved: an operator of its type", true),
@@ -359,7 +356,6 @@ const rows: [Row] = [
     "variables that lead to another member of a population later",
     false
   ),
-  (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),
   (.vectors, "vectors", false),
   (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
   (.views, "views", false),

@@ -9,8 +9,8 @@ namespace Puck.Laws;
 static partial class CaseLaws {
     /// <summary>The cases that the checker in Puck does not judge as they say yet. It names only the first fault, or says the wrong one. One that comes right has to leave this list.</summary>
     static readonly string[] Open = [
-        "E003-long-lanes", "N004-1", "S003-1", "S003-2", "T033-own-bits", "T048-crew-scripted", "beacons-shown", "fact-variable-multiplier", "i256-product",
-        "match-numbers", "near-held-values", "obstacle-1", "open-type-with-array", "reference-to-local",
+        "E003-long-lanes", "S003-1", "S003-2", "T033-own-bits", "T048-crew-scripted", "beacons-shown", "fact-variable-multiplier", "i256-product",
+        "match-numbers", "obstacle-1", "open-type-with-array", "reference-to-local",
     ];
 
     /// <summary>The command does the work, as for an author.</summary>

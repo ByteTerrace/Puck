@@ -218,9 +218,7 @@ positional fn nested(
       return Places.view(&c, want.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
     }
   }
-  if kind == .List {
-    return if Lanes.count(&c, want.type) > 1 then TellTypes.vector_list(&c, node) else TellTypes.list(&c, node)
-  }
+  if kind == .List { return TellTypes.list(&c, node, want.type) }
   return never(&c, not_yet(kind), node)
 }
 
@@ -357,8 +355,8 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       TellMath.low_only(&c, node, kind)
       return Checking.Found()
     }
+    if Handed.is_one(&c, local.type) { return TellTypes.behaviour(&c, node) }
     if local.parts.count == 0 and local.value == nowhere {
-      if Handed.is_one(&c, local.type) { return TellTypes.kept_function(&c, node) }
       // What it was made of comes from a state that nobody knows here.
       return never(&c, if c.migrates and c.older == 0 then .earlier_state else .name_before_its_value, node)
     }
@@ -445,16 +443,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let receiver = c.kind(parent) == .Select and c.kind(wrap(parent - 1)) == .Invoke
     if (address or receiver) and not is_lent_state(&c, node) { return TellTypes.state(&c, node) }
   }
-  if text == "state" and c.state == 0 and c.kind(wrap(node - 1)) == .Unary and is_played(&c) {
-    return TellTypes.no_state(&c, node)
-  }
   return TellNames.unknown_name(&c, node, want)
-}
-
-// Whether this is the code of `tick` or `begin`.
-positional fn is_played(c: &Checking.Checking) -> bool {
-  let kind = c.kind((c.functions.get(c.function) else Checking.Function(outside = "")).node)
-  return kind == .Tick or kind == .Begin
 }
 
 // The array of another world that the input [at] shows: where it lies, and whether it is there.
@@ -1476,8 +1465,8 @@ positional fn beside_it(
   }
   // A choice between bare numbers gets a working type for its two paths. It cannot supply
   // the missing type of a decimal in a comparison of two untyped expressions.
-  if (Numbers.is_bare(one) and Numbers.is_bare(two)) or ((one.kind.is_fixed() or two.kind.is_fixed())
-      and is_untyped(&c, c.first(node)) and is_untyped(&c, right)) {
+  if (Numbers.is_bare(one) and Numbers.is_bare(two))
+      or ((one.kind.is_fixed() or two.kind.is_fixed()) and is_untyped(&c, c.first(node)) and is_untyped(&c, right)) {
     return TellTypes.literal_pair(&c, node)
   }
   let paired = Natives.pair(
@@ -1914,7 +1903,8 @@ export positional fn choice(
   if Numbers.is_bare(a) and Numbers.is_bare(b) {
     let decimal = a.gives == .fraction or b.gives == .fraction
     let kind: Kinds.Kind = if decimal and not want.kind.is_fixed() and not want.kind.is_float() then .fixed64
-        else if want.kind == .none then .i32 else want.kind
+        else if want.kind == .none then .i32
+        else want.kind
     a = Numbers.beside(&c, a, kind, node)
     b = Numbers.beside(&c, b, kind, node)
   } else {
@@ -3181,14 +3171,14 @@ export positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
 // The variant [name] of the enum [type] with the value that the call [node] gives it.
 positional fn filling(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
   let all = c.part(node, 1)
-  let own = Enums.find(&c, type, name) else Types.Part()
+  let own = Enums.find(&c, type, name) else { return Enums.named(&c, type, name, c.first(node)) }
   References.member(&c, References.last(&c, c.first(node)), type, name)
-  if own.type == 0 { return never(&c, .variant_that_holds_a_value, node) }
+  if own.type == 0 { return TellTypes.no_payload(&c, node, c.first(node)) }
   if c.count(all) == 0 and own.begins != 0 {
     return Payloads.filled(&c, type, own, Records.begun(&c, Types.Part(type = own.type, start = own.start)))
   }
   if c.count(all) != 1 or c.tree.own_token(c.part(all, 0)) != none {
-    return never(&c, .one_value_without_a_name, node)
+    return TellTypes.one_payload(&c, node)
   }
   let found = strict_fitted(&c, c.part(c.part(all, 0), 0), Records.said(&c, own.type))
   Records.shades(&c, c.function, own.type)
@@ -3712,7 +3702,8 @@ positional fn low_of(
   // In wrap(i128(n)) the author has widened n explicitly, even when n names an earlier wrap.
   // A sum in the same position still needs its low bits worked out in the wider type.
   let inner = ungrouped(&c, node)
-  if own.kind.bytes() < place.bytes() and c.kind_named(at) == place
+  if own.kind.bytes() < place.bytes()
+      and c.kind_named(at) == place
       and (c.kind(inner) == .Name or c.kind(inner) == .Select or is_wrap(&c, inner)) {
     return Numbers.converted(&c, strict(&c, inner, Checking.Want()), place, .wrap, at)
   }

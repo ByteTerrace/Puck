@@ -143,7 +143,7 @@ static class WitnessLaws {
     /// <paramref name="which"/> names the program in a failure.
     /// </summary>
     static void Ask(Tally tally, WitnessPrograms programs, ModuleProduct module, InterfaceExport f, int runs, int most, int seed, string which, Func<string> text) {
-        // The last parameter of an example, a `property` or a `workload` is the address of its report.
+        // An example, a `property` or a `workload` also takes the address of its report, which is no parameter of the block.
         var made = Trials.IsTestBlock(f.Name) || Usuals.IsBlock(f.Name);
         var rng = new Random(seed);
         var (witness, steps) = (new RangeWitness(), new StepWitness());
@@ -155,7 +155,7 @@ static class WitnessLaws {
             var code = programs.Function(module.Name, f.Name);
             // Each type is as good as another for one that the function leaves open: with a room of its own it moves all that lies behind it.
             with = code.Types == 0 ? null : [.. Enumerable.Range(0, code.Types).Select(_ => Stand[rng.Next(Stand.Length)])];
-            takes = [.. (made ? f.Parameters.SkipLast(1) : f.Parameters).Select(t => with is null ? t : t.Closed(with))];
+            takes = [.. f.Parameters.Select(t => with is null ? t : t.Closed(with))];
             if (takes.FirstOrDefault(t => !Drawable(t)) is { } odd) throw new RangeWitness.Uncovered($"an argument of type `{odd}`");
             if (code.Takes.Any(t => t is not AnyType)) throw new RangeWitness.Uncovered("behaviour");
             if (with is null && takes.Sum(t => t.Leaves.Count()) + (made ? 1 : 0) != code.Params.Count) throw new RangeWitness.Uncovered("more than its arguments, such as the state");
@@ -591,7 +591,7 @@ static class WitnessLaws {
     public static void Hold(int seed, int rounds, int runs, int most) {
         var said = new List<string>();
         void Say(string name, Tally t) {
-            Assert.True(t.Functions > 3 * t.Left.Count, $"seed {seed}, {name}: only {t.Functions} functions ran, and {t.Left.Count} did not: {string.Join(", ", t.Left.Take(20))}");
+            Assert.True(t.Functions > 3 * t.Left.Count, $"seed {seed}, {name}: only {t.Functions} functions ran, and {t.Left.Count} did not: {string.Join(", ", t.Left.GroupBy(l => l[(l.IndexOf('(') + 1)..]).OrderByDescending(g => g.Count()).Take(20).Select(g => $"{g.Count()} times {g.First()}"))}");
             Assert.True(t.Held > 0, $"seed {seed}, {name}: no claim of the checker was tested. {t.Left.FirstOrDefault()}");
             said.Add($"{name}: {t.Functions} functions, {t.Calls} calls, {t.Held} values ({t.Undrawn} draws without a call, {t.Stopped} stopped{(t.Left.Count == 0 ? "" : $", {t.Left.Count} of std not run")})");
         }

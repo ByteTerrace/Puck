@@ -658,7 +658,8 @@ export positional fn operate(
   if known and c.goes_on() {
     let apart = c.learned.apart(&c.draft, a.value, b.value)
     if not a.is_formula and not b.is_formula and apart != Bounds.any {
-      if c.witness { Witnesses.pair(&c, .difference, a.value, b.value, apart) }
+      // Of two constants nothing stays that could be watched.
+      if c.witness and not c.plans.node(plan).constant { Witnesses.pair(&c, .difference, a.value, b.value, apart) }
       c.plans.meet_steps(plan, apart, Planning.scale(kind))
     }
   }
@@ -1231,7 +1232,12 @@ positional fn narrow(
   if a.gives == .number { return c.number(kind, range.low, a.after) }
   // A single stored fixed-point number rounds to at most 48 bits. Extend that signed word.
   if kind.bytes() > 16 {
-    let one = Operators.work(&c, Operators.Made(op = op, kind = .i64, range = range, ease = .asked), a, Checking.Found())
+    let one = Operators.work(
+      &c,
+      Operators.Made(op = op, kind = .i64, range = range, ease = .asked),
+      a,
+      Checking.Found(),
+    )
     return Operators.convert(&c, .convert, one, kind, range)
   }
   return Operators.work(&c, Operators.Made(op = op, kind = kind, range = range, ease = .asked), a, Checking.Found())

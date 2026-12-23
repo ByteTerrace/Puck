@@ -1,0 +1,12 @@
+// The condition of a loop is the second value of a sum with its carry. The first is 0 where the loop goes on.
+raw module CarryLoops
+fn turned(on: bool, given: i64) -> i64 {
+  while add_carry(a = 18446744073709551615, b = 0, carry = true).carry bound 5 else { return given } {
+    if on { break }
+  }
+  return -1
+}
+example {
+  turned(on = true, given = 9) == -1
+  turned(on = false, given = 9) == 9
+}

@@ -644,6 +644,7 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   // Its row takes the place that waits for it.
   if let row = c.module.functions.get(count) { let _ = c.module.functions.set(index = at, item = row) }
   c.module.functions.count = min(c.module.functions.count, count)
+  TellTypes.beyond(&c, one.node)
   if c.is_done(one.name, false) and not one.is_unsaid { return }
   c.forget(meanings)
   c.calls.count = calls
@@ -1084,7 +1085,9 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       own.params.count = sat(c.params.count - own.params.at)
       if not Clauses.ended(&c, &own, part) { own.gives = Expressions.given(&c, part) }
       let result = c.row(own.gives.type)
-      if c.goes_on() and (result.is.form == .record or result.is.form == .maybe) and result.traits & .in_place != .none {
+      if c.goes_on()
+          and (result.is.form == .record or result.is.form == .maybe)
+          and result.traits & .in_place != .none {
         TellTypes.array_result(&c, part, own.gives.type)
         // No storage can be allocated for this result. A constructor returned directly also lacks a destination.
         let block = c.child(own.node, .Block)

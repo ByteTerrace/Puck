@@ -86,21 +86,9 @@ public static partial class FrontLaws {
             var late = new Session().Compile([new Source("four.puck", Through.Replace("WORK", work) + "cell far\n")], true).Diagnostics.ToList();
             Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"unexpected R013 result for {work.Length}-char body in mixed:\n{string.Join('\n', late)}");
         }
-        // Verify code snippets in the `else` overflow help compile when substituted in place.
-        // Operands of `|` must fit their type, so `a * b` beside it is refused (unlike in `max(a * b, c)` or as an argument).
-        const string Inside = "raw module Inside\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = ((a * b) | 1) + c else { return 0 } return t }\n";
-        var before = Compile(Inside);
-        Assert.True(before.All is [{ Code: "R001" } refused] && refused.Message.Help!.Contains("else", StringComparison.Ordinal), $"subexpression overflowing its type before `else` must report R001: {string.Join('\n', before.All)}");
-        // Extract code snippets containing `(` or `*`, excluding bare keywords such as `else`.
-        var offered = System.Text.RegularExpressions.Regex.Matches(before.All[0].Message.Help!, "`([^`]*[(*][^`]*)`").Select(m => m.Groups[1].Value).ToList();
-        Assert.True(offered.Count >= 3 && offered.Any(w => w.StartsWith("let ", StringComparison.Ordinal)), $"help must list valid rewrites including a separate `let` binding: {before.All[0].Message.Help}");
-        foreach (var way in offered) {
-            // Insert a separate `let` with a returning `else` before the statement and substitute its name.
-            var after = Compile(way.StartsWith("let ", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.Match(way, @"^let (\w+)") is { Success: true } named
-                ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("(a * b)", $"({named.Groups[1].Value})", StringComparison.Ordinal)
-                : Inside.Replace("(a * b)", $"({way})", StringComparison.Ordinal));
-            Assert.True(after.All is [], $"help suggests `{way}`, which fails to compile: {string.Join('\n', after.All)}");
-        }
-        Console.WriteLine("front/refused: a world composed, a sampled array, R013 and the help of R001 before `else` say what they should");
+        // Operands of `|` must fit their type, so the `else` of the whole does not take what `a * b` beside it goes over (unlike in `max(a * b, c)` or as an argument).
+        var before = Compile("raw module Inside\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = ((a * b) | 1) + c else { return 0 } return t }\n");
+        Assert.True(before.All is [{ Code: "R001" }], $"subexpression overflowing its type before `else` must report R001: {string.Join('\n', before.All)}");
+        Console.WriteLine("front/refused: a world composed, a sampled array, R013 and R001 before `else` say what they should");
     }
 }

@@ -250,7 +250,11 @@ positional fn wait(c: &Checking.Checking, at: u32, end: u32) {
 
 positional fn waited(c: &Checking.Checking, at: u32, end: u32) -> bool depth 100 bound nowhere {
   let f = c.plans.node(at)
-  if f.op == .read or f.op == .select { go_behind(&c, end, f.after) }
+  // The place that gave a name its value counts too: the one that reads the name can lie in a way of a choice.
+  if f.op == .read or f.op == .select {
+    go_behind(&c, end, c.draft.code.maker(c.draft.code.stand(f.value)))
+    go_behind(&c, end, f.after)
+  }
   for k in 0..f.count {
     let is_done = waited(&c, Planning.part(f, k), end) else false
     if not is_done { return false }
@@ -260,8 +264,9 @@ positional fn waited(c: &Checking.Checking, at: u32, end: u32) -> bool depth 100
 
 // The numbers of what the formula reads.
 positional fn read(c: &Checking.Checking, f: Planning.Node, asks: Asks) -> Pir.Span {
-  go_behind(&c, asks.end, f.after)
   let value = c.draft.code.stand(f.value)
+  go_behind(&c, asks.end, c.draft.code.maker(value))
+  go_behind(&c, asks.end, f.after)
   let code = &c.draft.code
   let maker = code.maker(value)
   // A lane that has no name is only taken where its number is asked for.

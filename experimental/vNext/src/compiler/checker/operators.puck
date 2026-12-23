@@ -157,12 +157,13 @@ export positional fn said(a: Checking.Found) -> Kinds.Kind { return if a.said ==
 /// there.
 export positional fn meets(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) {
   if not c.weighs and width(kind) > width(said(a)) and is_cut(&c, a, kind) {
-    TellTypes.widen(&c, if c.width_node == nowhere then narrowing(&c) else c.width_node, said(a), kind)
+    TellTypes.widen(&c, if c.width_node == nowhere then narrowing(&c, kind) else c.width_node, said(a), kind)
   }
 }
 
-// The last operation up to the end of the statement at hand that keeps to the type of its operands, or [nowhere].
-positional fn narrowing(c: &Checking.Checking) -> u32 {
+// The last operation up to the end of the statement at hand that keeps to the type of its operands and is not of the
+// type [wide], or [nowhere].
+positional fn narrowing(c: &Checking.Checking, wide: Kinds.Kind) -> u32 {
   if not c.telling { return nowhere }
   let own = c.functions.get(c.function) else { return nowhere }
   let here = c.draft.standing()
@@ -171,7 +172,13 @@ positional fn narrowing(c: &Checking.Checking) -> u32 {
   for at in own.node..max(own.node, end) {
     let kind = c.kind(at)
     let is_call = kind == .Invoke and (c.built_in(at).does == .wrap or c.built_in(at).does == .sat)
-    if is_call or (kind == .Unary and c.word(at, 0) == "~") or (kind == .Binary and c.own(at) == "<<") { last = at }
+    if is_call or (kind == .Unary and c.word(at, 0) == "~") or (kind == .Binary and c.own(at) == "<<") {
+      // One that begins with a number of the wider type is not the one.
+      let first = TellTypes.first_in(&c, at)
+      let is_wide = c.kind(first) == .Invoke
+          and (c.word(first, 0) == wide.name() or c.word(first, 0) == TellTypes.signed_width(wide).name())
+      if not is_wide { last = at }
+    }
   }
   return last
 }

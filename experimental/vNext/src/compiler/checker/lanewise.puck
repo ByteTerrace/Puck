@@ -39,7 +39,8 @@ export positional fn operated(
   let is_wide = Lanes.are_four(&c, a) or Lanes.are_four(&c, b)
   // Constant division needs no u64x4 instruction. Fold the four quotients or remainders
   // with the scalar rules, including the check for a zero divisor in any lane.
-  if is_wide and (op == .divide or op == .remainder)
+  if is_wide
+      and (op == .divide or op == .remainder)
       and (Lanes.is_known(&c, one) or a.gives == .number or a.gives == .whole)
       and (Lanes.is_known(&c, two) or b.gives == .number or b.gives == .whole) {
     let first = c.given.count

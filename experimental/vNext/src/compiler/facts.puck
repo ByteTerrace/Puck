@@ -416,7 +416,8 @@ positional fn stops(f: &Facts, c: &Edited.Code, at: u32) -> bool {
   if let number = f.number_on_way(&c, condition) { return number == 0 }
   let test = f.within(&c, at, condition)
   let op = c.step(test).op
-  if test == nowhere or not Edited.is_expression(op) { return false }
+  // A sum with its carry gives two values, and the condition can be the second.
+  if test == nowhere or not Edited.is_expression(op) or c.give_count(test) != 1 { return false }
   c.begin()
   for v in c.reads(test) {
     if f.number_on_way(&c, v) == none { return false }

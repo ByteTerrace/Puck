@@ -26,7 +26,7 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
   if found.gives != .parts or is.form != .choice or is.marks & (.set | .optional) != .none {
     TellTypes.matched(&c, node, found.type)
     // An else arm is invalid independently of what the match is over.
-    if c.telling {
+    if c.telling and found.type != 0 {
       var arm = c.after(node, c.first(node))
       while arm != nowhere bound nowhere {
         if c.kind(arm) != .Arm { TellResults.extra(&c, arm) }

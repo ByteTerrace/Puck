@@ -1,0 +1,44 @@
+// A choice that is part of a formula runs behind what each of its ways reads, also what only a name brings into the way.
+raw module ChosenParts
+struct Box { on: bool g: fixed64 h: fixed64 list: [fixed64; 4] }
+export fn a(s: &Box, k: u32) -> fixed64 {
+  let on = s.on
+  let g = s.g
+  let h = s.h
+  return (if on then s.list[k & 3] else g) * h
+}
+export fn b(s: &Box, k: u32 in 1..=9) -> fixed64 {
+  let on = s.on
+  let g = s.g
+  let h = s.h
+  return (if on then g else h) + 1
+}
+export fn c(s: &Box, k: u32) -> fixed64 {
+  let on = s.on
+  let list = s.list[0..k] else { return 0 }
+  let g = s.g
+  return (if on and k > 1 then list[k - 1] else g) + g
+}
+export fn d(s: &Box, k: u32) -> fixed64 {
+  let on = s.on
+  let far = s.list[k & 3]
+  let g = s.g
+  let h = s.h
+  return (if on and k > 0 then (if far > 0 then g else h) else s.list[(k / 2) & 3]) * g + h
+}
+example {
+  let s = stack(Box)
+  s.on = false
+  s.g = -300
+  s.h = 2
+  s.list[1] = 5
+  a(s = &s, k = 1) == -600
+  b(s = &s, k = 3) == 3
+  c(s = &s, k = 2) == -600
+  d(s = &s, k = 2) == -1498
+  s.on = true
+  a(s = &s, k = 1) == 10
+  b(s = &s, k = 3) == -299
+  c(s = &s, k = 2) == -295
+  d(s = &s, k = 1) == 90002
+}
