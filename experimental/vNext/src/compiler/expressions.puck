@@ -1933,7 +1933,7 @@ positional fn native(
     snapshot {
       if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
       let when = Snapshots.moment(c.word(node, 0))
-      let found = snapshot(&c, first, when) else never(&c, .deep_expressions, first)
+      let found = snapshot(&c, first, when, want.asks_member) else never(&c, .deep_expressions, first)
       return Snapshots.taken(&c, found, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
@@ -3619,10 +3619,11 @@ positional fn snapshot(
   c: &Checking.Checking,
   node: u32,
   when: Checking.Moment,
+  asks_member: bool,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if c.kind(node) == .Binary and c.own(node) == "-" and when != .latest {
-    let a = snapshot(&c, c.first(node), when)
-    let b = snapshot(&c, c.part(node, 1), when)
+    let a = snapshot(&c, c.first(node), when, false)
+    let b = snapshot(&c, c.part(node, 1), when, false)
     return Snapshots.apart(&c, a, b, node)
   }
   if c.kind(node) == .Element {
@@ -3630,8 +3631,17 @@ positional fn snapshot(
     if table != 0 {
       return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), when)
     }
-    let base = snapshot(&c, c.first(node), when)
+    let base = snapshot(&c, c.first(node), when, false)
     let is = c.row(base.type).is
+    if asks_member and base.gives == .sampled and is.form == .population {
+      let fails = c.fails
+      let from = c.checks.count
+      c.fails = true
+      let nth = subscript(&c, c.part(node, 1), is.count)
+      c.fails = fails
+      if not c.goes_on() or c.checks.count != from { return never(&c, .snapshot_type, node) }
+      return Snapshots.present(&c, base, nth, node)
+    }
     if base.gives != .sampled or is.form != .array { return never(&c, .snapshot_type, node) }
     let nth = shader_index(&c, c.part(node, 1), is.count)
     return if c.goes_on() then Snapshots.indexed(&c, base, nth, node) else Checking.Found()
@@ -3652,7 +3662,7 @@ positional fn snapshot(
     }
     if what.means == .local or what.means == .sampled { return never(&c, .snapshot_type, node) }
     if c.kind(node) == .Select {
-      let base = snapshot(&c, c.first(node), when)
+      let base = snapshot(&c, c.first(node), when, false)
       if not c.goes_on() { return Checking.Found() }
       if base.gives == .sampled { return Snapshots.inside(&c, base, node) }
       if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }
@@ -5243,6 +5253,14 @@ positional fn checked(
 /// The type of [found].
 export positional fn said_of(found: Checking.Found) -> Checking.Said {
   return Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
+}
+
+/// A population slot can be unwrapped only as the subject of the binding. Its members need a live slot.
+export positional fn asked_for(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+  if to.type == 0 and Shading.stage(&c) != .none and c.kind(node) == .Invoke and c.built_in(node).does == .snapshot {
+    return expression(&c, node, Checking.Want(several = true, is_base = true, asks_member = true))
+  }
+  return failing(&c, node, to)
 }
 
 /// What [node] gives, where an `else` or an `if` says what then if that is none, or if something in it does not hold.

@@ -141,8 +141,9 @@ export fn check(
   c.span = Checking.Span()
   of.asks = module(&c, lent)
   let _ = c.is_done(0, false)
-  let goes_on = c.stops.count == 0
-  of.layout = Sketches.write(&c)
+  let needs_clock = Snapshots.needs_clock(&c)
+  let goes_on = c.stops.count == 0 and not needs_clock
+  if needs_clock { c.stop(.snapshot_layout, 0) } else { of.layout = Sketches.write(&c) }
   let _ = c.is_done(0, false)
   if goes_on { Faces.write(&c, &of.interface) }
   if tests and of.asks == "" { examine(&c) }
@@ -742,6 +743,7 @@ positional fn play(c: &Checking.Checking, node: u32) {
   if what.means == .later { c.stop(what.why, node) }
   // Scripts run in the tick. The frame program copies the fields for the passes separately.
   if c.kind(node) == .Tick and c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
+  if c.kind(node) == .Tick and Snapshots.needs_clock(&c) { c.stop(.snapshot_layout, node) }
   let bare = Records.said(&c, c.plain(.ptr))
   let lent = Types.Type(form = .reference, of = c.state)
   let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare

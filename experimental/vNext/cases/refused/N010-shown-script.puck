@@ -1,0 +1,7 @@
+module Paint
+state { lit: bool = false }
+script flash() { wait 2 }
+pass lamps: compute(3) {
+  // says N010 placeholder
+  kernel(i: element_index) -> u32 { shown(flash.missing) }
+}

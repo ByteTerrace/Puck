@@ -146,9 +146,9 @@ export positional fn taken(c: &Checking.Checking, type: u32, does: Change) -> Ch
 // ---- Where its parts lie
 
 // What stands behind each other in a population, by the bytes before it, and the bytes from one member to the next.
-struct Parts { rows: u32 = 0 ages: u32 = 0 number: u32 = 0 first: u32 = 0 step: u32 = 0 }
+export struct Parts { rows: u32 = 0 ages: u32 = 0 number: u32 = 0 first: u32 = 0 step: u32 = 0 }
 
-positional fn parts_of(c: &Checking.Checking, type: u32) -> Parts {
+export positional fn parts_of(c: &Checking.Checking, type: u32) -> Parts {
   let is = c.row(type).is
   let of = c.row(is.of)
   let count: u32 in 0..=Measures.most_slots = clamp(is.count, 0, Measures.most_slots)
