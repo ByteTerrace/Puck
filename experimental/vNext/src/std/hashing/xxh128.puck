@@ -4,6 +4,7 @@
 /// [hash] for one view, or [update] and [finish] for chunks. Lanes wrap modulo 2^64. The 16 output bytes are
 /// big-endian, as printed by xxh128sum.
 module Xxh128
+import Multipliers
 import Primes
 import Sha384
 
@@ -78,12 +79,8 @@ fn prime_after_both(high: u64, low: u64) -> u64 { return prime_after(n = (high <
 // The first prime is the largest one below 2^32 divided by the golden ratio. The next three are the first primes after
 // multipliers of older hash functions: two of MurmurHash3, and one of Thomas Wang. The last is a prime that Bob Jenkins
 // used in a hash function for integers.
-const one: u128 = 1 << bits(u32)
-const prime32_1: u64 = {
-  let prime = Primes.previous_prime(n = (isqrt(5 * one * one) - one) / 2) else 0
-  prime
-}
-const prime32_2: u64 = prime_after(n = 0x85EBCA6B)
+const prime32_1: u64 = Multipliers.golden_prime
+const prime32_2: u64 = Multipliers.murmur_prime
 const prime32_3: u64 = prime_after(n = 0xC2B2AE35)
 const prime32_4: u64 = prime_after(n = 0x27D4EB2D)
 const prime32_5: u64 = 0x165667B1
@@ -413,13 +410,15 @@ export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
 // The greatest length in `spec/vectors/xxh3-128/values.txt`: more than four blocks of [stripes_per_block].
 const longest_tested: u32 = 4160
 
+const next_factor: u64 = prime_after(n = prime64_1)
+
 // The input of xxHash's own tests, as long as [out]: the top bytes of [prime32_1] and of what it becomes with each
-// product (XSUM_fillTestBuffer in cli/xsum_sanity_check.c). The factor is the first prime after [prime64_1].
+// product with [next_factor] (XSUM_fillTestBuffer in cli/xsum_sanity_check.c).
 fn sequence(out: &[u8]) {
   var g: u64 = prime32_1
   for i in 0..length(out) {
     out[i] = u8(g >> (bits(u64) - bits(u8)))
-    wrap(g *= 11400714785074694797)
+    wrap(g *= next_factor)
   }
 }
 

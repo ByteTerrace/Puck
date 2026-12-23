@@ -22,7 +22,7 @@ const length_bytes = size(u128)
 // Where the length stands in its block.
 const length_at = block_bytes - length_bytes
 // The bit 1 that follows the message (5.1.2), and the zeros that fill its byte.
-const end_mark: u8 = 0x80
+const end_mark: u8 = 1 << (bits(u8) - 1)
 
 /// Incremental SHA-384 state. A new one is ready for [update].
 export struct Hasher {

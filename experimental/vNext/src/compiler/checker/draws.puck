@@ -15,6 +15,7 @@
 module Draws
 import Bounds
 import Builtins
+import Chance
 import Checking
 import Counts
 import Kinds
@@ -36,11 +37,6 @@ const nowhere: u32 = Pir.nowhere
 // Where the world has the number of the tick and the three words of the instance.
 const tick: i64 = 0
 const instance: i64 = 16
-
-// Philox4x32-10: what a round multiplies by, and what each one adds to the two words of the key.
-const rounds: u32 = 10
-const factors: u32x2 = (0xD2511F53, 0xCD9E8D57)
-const steps: u32x2 = (0x9E3779B9, 0xBB67AE85)
 
 // How many indices of a source one run of the script of a struct has to itself.
 const drawn_by_one: u32 = 1 << 16
@@ -253,13 +249,13 @@ positional fn philox(c: &Checking.Checking, own: Checking.RandomSource, index: u
   var w0 = low(&c, at)
   var w1 = if own.is_timeless then high(&c, at) else low(&c, c.drawing.tick)
   var w2 = if own.is_timeless then c.draft.constant(.u32, 0, c.labels.c) else high(&c, c.drawing.tick)
-  for round in 0..rounds {
+  for round in 0..Chance.rounds {
     if round > 0 {
-      key_a = stepped(&c, key_a, steps.x)
-      key_b = stepped(&c, key_b, steps.y)
+      key_a = stepped(&c, key_a, Chance.key_steps.x)
+      key_b = stepped(&c, key_b, Chance.key_steps.y)
     }
-    let one = times(&c, w0, factors.x)
-    let two = times(&c, w2, factors.y)
+    let one = times(&c, w0, Chance.multipliers.x)
+    let two = times(&c, w2, Chance.multipliers.y)
     w0 = mixed(&c, mixed(&c, high(&c, two), w1), key_a)
     w1 = low(&c, two)
     w2 = mixed(&c, mixed(&c, high(&c, one), w3), key_b)

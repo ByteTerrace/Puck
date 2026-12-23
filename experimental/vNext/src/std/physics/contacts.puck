@@ -22,8 +22,8 @@ const apart_most = 1024
 const point_most = 4096
 const edge_most = 2 * point_most
 // The bits after the point of a `fixed64` and of a `unit64`.
-const raw_bits = 16
-const unit_bits = 62
+const raw_bits = Bits.fixed64_fraction
+const unit_bits = Bits.unit64_fraction
 // The same in raw steps.
 const point = point_most << raw_bits
 const edge = edge_most << raw_bits
