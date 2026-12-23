@@ -53,6 +53,14 @@ public sealed class Known {
     public Compared? Flags { get; private set; }
 
     public Known() => (registers, words, limits, names) = ([.. Enumerable.Range(1, 16).Select(r => new Past(r, 0))], ImmutableDictionary<long, Past>.Empty, ImmutableDictionary<long, long>.Empty, [17]);
+    /// <summary>What a function knows when it is called with <paramref name="arguments"/> (<see cref="Arguments"/>) and nothing else is known of its caller.</summary>
+    public Known((Past, Past, Past, Past, Past, Past) arguments) : this() {
+        var (a, b, c, d, e, f) = arguments;
+        foreach (var (r, p) in (ReadOnlySpan<(Gpr, Past)>)[(Gpr.Rdi, a), (Gpr.Rsi, b), (Gpr.Rdx, c), (Gpr.Rcx, d), (Gpr.R8, e), (Gpr.R9, f)]) {
+            if (p.IsNumber) registers[(int)r] = p;
+            else if (p.Of == -2) limits = limits.SetItem(registers[(int)r].Of, p.By);
+        }
+    }
     Known(Known o) => (registers, words, limits, changes, names, Flags) = ([.. o.registers], o.words, o.limits, o.changes, o.names, o.Flags);
     public Known Copy() => new(this);
     public Past this[int register] => registers[register];

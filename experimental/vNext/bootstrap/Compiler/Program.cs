@@ -126,11 +126,12 @@ public static class Program {
                                                   List each place whose code is that expression, such as "max(x, y) - min(x, y)", with how often
                                                   it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The
                                                   letters a to k are constants, the others any values.
-        puckc facts ["<condition>"] [--by <column>] [--upper] [<path>...] [--most n]
+        puckc facts ["<condition>"] [--by <column>] [--sizes] [--upper] [<path>...] [--most n]
                                                   Tell of functions as machine code: what one costs in a tick, its size, registers, spills, calls,
                                                   the checks that nothing proved and its dear instructions, ranked by the first or by a column. A
                                                   condition such as "leaf and spills > 0" or "Lists and checks" narrows them, and lists the source
                                                   lines of checks and dear instructions that it names. An unknown word lists the columns.
+                                                  --sizes leaves out every time and count of runs, and so is the fastest.
                                                   --upper tells of the code for the upper target (Zen 4).
         puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once
                                                   that has made itself again. puckc reads sources with the seed that it was built with, so build it again after.
@@ -234,6 +235,7 @@ public static class Program {
         var say = false;
         var most = 24;
         string? by = null;
+        var timed = true;
         var (fresh, frames, headless, seed, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -298,6 +300,7 @@ public static class Program {
                 case "--keep" when args[0] is "prices" or "times" or "states": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
+                case "--sizes" when args[0] == "facts": timed = false; break;
                 case "--by" when args[0] == "facts" && i + 1 < args.Length: by = args[++i]; break;
                 case "--most" when args[0] is "uses" or "find" or "facts" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
@@ -409,7 +412,7 @@ public static class Program {
             }
             var condition = others is [var said] ? said : "";
             paths.RemoveAll(others.Contains);
-            return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
+            return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, timed, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
         }
         if (args is ["both", ..]) {
             if (Programs.Home() is not { } at) throw new IOException("both must be run inside a Puck vNext checkout");
