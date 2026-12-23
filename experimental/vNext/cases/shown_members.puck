@@ -30,3 +30,10 @@ pass spots: compute(3) {
     return 0
   }
 }
+// The fourth invocation has no corresponding slot.
+pass extra: compute(4) {
+  kernel(i: element_index) -> float32 {
+    if let ball = shown(balls[i]) { return ball.x }
+    return 0
+  }
+}
