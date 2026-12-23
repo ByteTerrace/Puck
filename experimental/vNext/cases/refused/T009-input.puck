@@ -1,0 +1,27 @@
+// A seat gives zeros where nobody plays, and a value of another world is none until it is there.
+module Late
+export struct Pad { n: u32 = 3 }
+// says T009 placeholder
+input pad: Pad
+tick { }
+
+module Whole
+export struct Pad { n: u32 = 0 }
+// says T009 placeholder
+input pads: [Pad; 2]
+tick { }
+
+module Numbers
+// says T009 placeholder
+input pads: [u32?; 2]
+tick { }
+
+module Begun
+// says T009 placeholder
+input sea: u32? = 3
+tick { }
+
+module View
+// says T009 placeholder
+input text: [u8]
+tick { }

@@ -199,10 +199,20 @@ export struct Struct {
   is_begun: bool = false  /// Whether somebody works [type] out.
 }
 
-/// The numbers that a value of [type] is, in [Checking.numbers]. What an instance is given by the world: here the state
-/// of the module [type] leads to, from the item [node].
-export struct Input { name: u32 = 0 node: u32 = nowhere type: u32 = 0 }
+/// What a world gives an instance, from the item [node].
+export struct Input {
+  name: u32 = 0
+  node: u32 = nowhere
+  type: u32 = 0
+  is_owner: bool = false   /// Whether it is the state of another module, of which [type] is the owner.
+  is_number: bool = false  /// Whether it is a constant of the code of each instance.
+  is_begun: bool = false   /// Whether the source says which number it is where the world says none.
+  start: u32 = 0           /// That number, as [Types.Part.start] has it.
+  value: u32 = nowhere     /// In `tick` and `begin`, the value that is the number or the address.
+  root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
+}
 
+/// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
 
 /// A constant of the module, or one that another module shows, which has no node.
@@ -492,6 +502,7 @@ export struct Checking {
   now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
   structs: Lists.List(Struct)
   state: u32                     /// The type of the module's own state, or 0.
+  plays: bool                    /// Whether the function that is checked is `tick` or `begin`.
   /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
   played: u32
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
@@ -847,7 +858,7 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   let is_called = means == .function or means == .several or means == .foreign
   // Only `tick` and `begin` read a field of the state by its name.
   return is_called
-      or ((means == .field or means == .input) and c.played == nowhere)
+      or ((means == .field or means == .input) and not c.plays)
       or means == .nothing
       or means == .built_in
       or means == .kind
@@ -949,6 +960,20 @@ export positional fn members(c: &Checking, type: u32) -> [Types.Part] {
   let types = &c.types[0] else { return [] }
   let is = types.row(type).is
   return types.parts(if is.form == .record then is.parts else 0)
+}
+
+/// The members or variants in the run [parts].
+export positional fn members_of(c: &Checking, parts: u32) -> [Types.Part] {
+  let types = &c.types[0] else { return [] }
+  return types.parts(parts)
+}
+
+/// The type of what [what] stands for, if that lies in memory and only `tick` and `begin` name it, or else 0.
+export positional fn lying(c: &Checking, what: Meaning) -> u32 {
+  if what.means == .field and c.played != nowhere {
+    return (c.members(c.state)[what.at] else Types.Part()).type
+  }
+  return if what.means == .input and c.plays then (c.inputs.get(what.at) else Input()).type else 0
 }
 
 /// The variants of the enum [type].

@@ -1,0 +1,4 @@
+module Beyond
+// says R015 placeholder
+input speed: u32 in 0..=9 = 12
+tick { }

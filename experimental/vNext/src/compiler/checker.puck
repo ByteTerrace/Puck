@@ -57,6 +57,7 @@ import Examples
 import Expressions
 import Grammar
 import Faces
+import Feeds
 import Handed
 import Imports
 import Learned
@@ -170,17 +171,9 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   // The functions of other modules stand behind these.
   let functions = c.functions.count
   Raws.place(&c)
-  for one in c.inputs.used() {
-    Imports.owner(&c, one.node)
-    let _ = c.is_done(one.name, true)
-  }
+  for k in 0..c.inputs.count { Feeds.owner(&c, k) }
   Imports.read(&c)
-  for k in 0..c.inputs.count {
-    let one = &c.inputs.items[k] else { break }
-    if c.meaning(one.name).means != .input { continue }
-    one.type = Imports.owned(&c, one.node)
-    let _ = c.is_done(one.name, true)
-  }
+  Feeds.owners(&c)
   let waits = not Structs.all(&c, false)
   let asks = if lent == "" then Workings.asks(&c) else ""
   if asks != "" { return asks }
@@ -192,6 +185,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   }
   for k in 0..c.constants.count { settled(&c, k, &work, lent, &to) }
   Workings.finish(&c, &work)
+  Feeds.others(&c)
   for k in 0..functions { head(&c, k) }
   for k in 0..c.foreigns.count { foreign_head(&c, k) }
   for one in c.severals.used() { Versions.differ(&c, one) }
@@ -694,22 +688,6 @@ positional fn play(c: &Checking.Checking, node: u32) {
   c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
 }
 
-// Bytes of what a world has for each instance, before the addresses of its inputs (spec/abi.md).
-const before_inputs: u32 = 40
-
-// Has the inputs of the module stand for what the addresses behind [env] lead to.
-positional fn find_inputs(c: &Checking.Checking, env: u32) {
-  c.learned.outside.at = c.learned.names
-  for k in 0..c.inputs.count {
-    let one = c.inputs.get(k) else { break }
-    if c.meaning(one.name).means != .input { continue }
-    let step = Pir.Step(op = .load, number = before_inputs + i64(k) * 8)
-    let at = c.draft.put(step, [env], Pir.single(kind = .ptr), Bounds.any, one.name)
-    c.mean(one.name, .local, Locals.declare(&c, one.name, Records.said(&c, one.type), [at], false))
-  }
-  c.learned.outside.count = sat(c.learned.names - c.learned.outside.at)
-}
-
 // Writes the code of the function [at] and puts it into the module.
 positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let own = c.functions.get(at) else { return }
@@ -739,6 +717,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Rounds.begin(&c)
   let end = c.args.count
   c.played = nowhere
+  c.plays = false
   var next_at: u32 = 0
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
@@ -751,7 +730,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
         c.learned.state = lies.own
         c.learned.state_at = lies.value
       }
-      if nth == 1 { find_inputs(&c, values[0] else nowhere) }
+      if nth == 1 { Feeds.find(&c, values[0] else nowhere) }
       next_at = next
       continue
     }
@@ -785,6 +764,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Wides.split(&c)
   if not c.goes_on() { return }
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
+  Feeds.settle(&c)
   if not d.code.write(0, &to) { return }
   let row = &c.functions.items[at] else { return }
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))

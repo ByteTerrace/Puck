@@ -1,0 +1,6 @@
+// The number is three here, but a world can say zero.
+module Shares
+input among: u32 in 0..=9 = 3
+state { n: u32 = 0 }
+// says R002 placeholder
+tick { n = 100 / among }
