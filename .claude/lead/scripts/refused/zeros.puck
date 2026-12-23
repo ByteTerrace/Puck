@@ -1,0 +1,67 @@
+module T
+enum Way { one two }
+enum Off: u8 { one = 1  two = 2 }
+struct Mark { n: u32 = 0 aside: bool = false }
+struct Five { n: u32 = 5 }
+struct Bare { n: u32 }
+// ---
+struct A1 { all: [Mark; 4] = 0 }
+fn a1() -> u32 { let a = stack(A1)  return a.all[1].n }
+
+struct A2 { all: [Five; 4] = 0 }
+fn a2() -> u32 { let a = stack(A2)  return a.all[1].n }
+
+struct A3 { all: [Bare; 4] = 0 }
+fn a3() -> u32 { let a = stack(A3)  return a.all[1].n }
+
+struct A4 { all: [Way; 4] = 0 }
+fn a4() -> bool { let a = stack(A4)  return a.all[1] == .one }
+
+struct A5 { all: [Off; 4] = 0 }
+fn a5() -> bool { let a = stack(A5)  return a.all[1] == .one }
+
+struct A6 { all: [[u32; 2]; 4] = 0 }
+fn a6() -> u32 { let a = stack(A6)  return a.all[1][1] }
+
+struct A7 { all: [[Mark; 2]; 4] = 0 }
+fn a7() -> u32 { let a = stack(A7)  return a.all[1][1].n }
+
+struct A8 { all: [&[u8]; 4] = 0 }
+fn a8() -> u64 { let a = stack(A8)  return length(a.all[1]) }
+
+struct A9 { all: [fixed64; 4] = 0 }
+fn a9() -> fixed64 { let a = stack(A9)  return a.all[1] }
+
+struct B1 { all: [bool; 4] = 0 }
+fn b1() -> bool { let a = stack(B1)  return a.all[1] }
+
+struct B2 { all: [bool; 4] = false }
+fn b2() -> bool { let a = stack(B2)  return a.all[1] }
+
+struct B3 { one: Mark = 0 }
+fn b3() -> bool { let a = stack(B3)  return a.one.n == 0 }
+
+struct B4 { all: [Mark; 4] = 1 }
+fn b4() -> u32 { let a = stack(B4)  return a.all[1].n }
+
+struct B5 { all: [Mark; 4] = Mark(n = 0) }
+fn b5() -> u32 { let a = stack(B5)  return a.all[1].n }
+
+struct B6 { all: [[Off; 2]; 4] = 0 }
+fn b6() -> bool { let a = stack(B6)  return a.all[1][0] == .one }
+
+struct Has { way: Off }
+struct B7 { all: [Has; 4] = 0 }
+fn b7() -> bool { let a = stack(B7)  return a.all[1].way == .one }
+
+struct B8 { all: [Mark; 4] = 0  one: u32 }
+fn b8(b: &B8) -> u32 { return b.all[1].n }
+
+struct B9 { all: [&Mark; 4] = 0 }
+fn b9(b: &B9) -> u32 { return b.all[1].n }
+
+struct C1 { all: [u32?; 4] = 0 }
+fn c1(b: &C1) -> u32 { return b.all[1] else 3 }
+
+struct Holds { all: [Has; 4] = 0 }
+fn c2() -> bool { let a = stack(Holds)  return a.all[1].way == .one }
