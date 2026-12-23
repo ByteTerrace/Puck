@@ -173,10 +173,20 @@ export fn open(by: &Pages.System) -> ptr {
   let t = &view_from_pointer(&[Table], place, 1)[0]
   if not t.rows_room.open(by = &by, most = most_bytes)
       or not t.runs_room.open(by = &by, most = most_bytes)
-      or not t.work.open(by = &by, most = most_bytes) {
+      or not t.work.open(by = &by, most = most_bytes)
+      or not t.start() {
+    t.close()
     return null
   }
-  return if t.start() then place else null
+  return place
+}
+
+/// Gives back all memory of [t], which lies in it itself.
+export positional fn close(t: &Table) {
+  t.work.close()
+  t.runs_room.close()
+  t.rows_room.close()
+  t.arena.close()
 }
 
 // Enters the type and the run that are none, and the empty run.

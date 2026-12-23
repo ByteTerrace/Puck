@@ -4,6 +4,7 @@
 /// (`spec/release.md` §4). The launcher and the node are made of the checkout. The launcher writes the saves. This
 /// program writes the plans, and names them in the file `edit`, which the node reads (`spec/abi.md` §5).
 raw module Running
+import Arenas
 import Building
 import Builds
 import CardTimes
@@ -17,10 +18,12 @@ import Lists
 import Messages
 import Os
 import Resources
+import Rooms
 import Root
 import Sessions
 import Sha256
 import Shell
+import Supplies
 import Texts
 import Views
 import Workspace
@@ -338,8 +341,12 @@ positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]
   return length(log) - min(length(rest.rest), length(log))
 }
 
-// The texts of the files under [paths] in one, to see whether one has changed.
-positional fn texts_of(m: &Shell.Shell, paths: [Shell.Path]) -> [u8] {
+// What the files that are followed held when they were looked at last, as a digest.
+struct Watch { seen: [u8; Sha256.digest_bytes] }
+
+// The digest of the files under [paths], with their names.
+positional fn look(m: &Shell.Shell, paths: [Shell.Path], to: &[u8; Sha256.digest_bytes]) {
+  let mark = m.arena.mark()
   let files = stack(Lists.List(Shell.Path))
   let _ = Workspace.list(&m, paths, &files)
   let all = stack(Lists.List(u8))
@@ -349,8 +356,29 @@ positional fn texts_of(m: &Shell.Shell, paths: [Shell.Path]) -> [u8] {
     m.room.push_all(&all, m.read(one.text) else "")
     m.room.push(&all, 0)
   }
-  return Images.digest(&m.room, all.used())
+  Sha256.hash(data = all.used(), out = to)
+  m.arena.reset(mark)
 }
+
+// Whether the files under [paths] hold something else than at the last call. An editor empties a file before it writes
+// it, so after a change this waits until two looks see the same.
+positional fn has_changed(m: &Shell.Shell, w: &Watch, paths: [Shell.Path]) -> bool {
+  let now = stack([u8; Sha256.digest_bytes])
+  look(&m, paths, now)
+  if now == w.seen { return false }
+  let before = stack([u8; Sha256.digest_bytes])
+  while now != before bound 500 {
+    before = now
+    Os.sleep_ms(milliseconds = 2)
+    look(&m, paths, now)
+  }
+  w.seen = now
+  return true
+}
+
+// How long to wait before the next look, in nanoseconds, if the last one took [spent]: looking takes a tenth of the time
+// of one processor at most, and a save waits for 5 ms at most where the files are few.
+fn pause(spent: u64) -> u64 { return clamp(sat(spent * 10), 5000000, 100000000) }
 
 // Makes the edit that the files are now, and gives it to the worlds. Returns whether it did.
 positional fn edit(
@@ -359,6 +387,7 @@ positional fn edit(
   paths: [Shell.Path],
   first: [Shell.Path],
   known: &Lists.List(Builds.World),
+  kept: &Supplies.Supply,
 ) -> bool {
   let began = Shell.now()
   let l = stack(Workspace.Library)
@@ -381,13 +410,13 @@ positional fn edit(
         for k in 0..worlds.count {
           let one = &worlds.used()[k] else { break }
           Building.say_plan(&m, false, &one)
-          m.room.push(
+          kept.push(
             &known,
             Builds.World(
-              name = m.room.copy(one.name),
+              name = kept.copy(one.name),
               part = one.part,
               plan = "",
-              digest = m.room.copy(one.digest),
+              digest = kept.copy(one.digest),
               objects = [],
               dropped = "",
             ),
@@ -589,23 +618,30 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let _ = Os.listen_quit()
   let begun = length(heard(&m, p.root))
   var from = begun
+  // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
+  let kept_arena = stack(Arenas.Arena)
+  let kept = stack(Supplies.Supply)
+  if not Rooms.open(arena = &kept_arena, supply = &kept, by = &m.system, most = 1 << 36) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
   let known = stack(Lists.List(Builds.World))
-  m.room.push_all(&known, worlds.used())
+  kept.push_all(&known, worlds.used())
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  var seen = texts_of(&m, paths.used())
+  let watch = stack(Watch)
+  look(&m, paths.used(), &watch.seen)
   let follows = o.ticks == 0 and o.frames == 0
+  var wait = pause(spent = 0)
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
-    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = 100000000)
+    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = wait)
+    let began = Shell.now()
     let mark = m.arena.mark()
-    let now = texts_of(&m, paths.used())
-    let is_same = now == seen
-    if is_same { m.arena.reset(mark) }
+    let is_new = follows and has_changed(&m, &watch, paths.used())
     from = hear(&m, p.root, from, known.used())
-    if is_same or not follows { continue }
-    seen = now
-    let _ = edit(&m, &p, paths.used(), names, &known)
+    wait = pause(spent = sat(Shell.now() - began))
+    if is_new { let _ = edit(&m, &p, paths.used(), names, &known, &kept) }
+    m.arena.reset(mark)
   }
   let _ = hear(&m, p.root, from, known.used())
   if o.frames != 0 {
@@ -693,15 +729,18 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not read_options(&m, words, &o, &paths) { return 2 }
   let _ = Os.listen_quit()
   let quit = view_from_pointer(&[u32], Os.quit_cell(), 1)
-  var seen: [u8] = ""
+  let watch = stack(Watch)
   while atomic_add(u32, address(quit), 0) == 0 unbounded {
-    let now = texts_of(&m, paths.used())
-    if now != seen {
-      seen = now
+    let began = Shell.now()
+    let mark = m.arena.mark()
+    let is_new = has_changed(&m, &watch, paths.used())
+    let wait = pause(spent = sat(Shell.now() - began))
+    if is_new {
       let _ = Building.compose(&m, words)
       Shell.say("waiting for the next change; Ctrl+C ends\n")
     }
-    Os.sleep_ms(milliseconds = 100)
+    m.arena.reset(mark)
+    Os.sleep_ms(milliseconds = clamp(wait / 1000000))
   }
   return 0
 }

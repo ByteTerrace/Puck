@@ -169,7 +169,7 @@ export fn close(s: &Session) {
   }
   for one in s.sources.used() { close_at(one.file) }
   for at in s.extra.used() { close_at(at) }
-  close_at(s.types)
+  if s.types != 0 { view_from_pointer(&[Types.Table], ptr(s.types), 1)[0].close() }
   s.trial_arena.close()
   s.merge.arena.close()
   s.code.arena.close()
