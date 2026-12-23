@@ -4013,11 +4013,13 @@ export positional fn initial_type(c: &Checking.Checking, node: u32) -> u32 {
   return if row.is.form == .record and row.traits & .in_place != .none then type else 0
 }
 
-/// Values written over the start values of [type]. Read them all before zeroing the destination, since an argument
-/// can read the very member being replaced.
+/// Values written over the start values of [type]. Read them all before zeroing the destination, since an argument can
+/// read the very member being replaced.
 export positional fn initial(c: &Checking.Checking, type: u32, node: u32) -> [Checking.Found] {
   let row = c.row(type)
-  if row.is.facts != 0 or row.traits & (.open | .peopled | .holds_view) != .none or row.is.marks & .positional != .none {
+  if row.is.facts != 0
+      or row.traits & (.open | .peopled | .holds_view) != .none
+      or row.is.marks & .positional != .none {
     c.stop(.values_in_memory, node)
     return []
   }
