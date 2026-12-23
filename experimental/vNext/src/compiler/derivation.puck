@@ -8,6 +8,7 @@
 /// The types of both plans lie in one table, in which types that say the same are one ([opened]). So a type is a number
 /// here, and has changed if it is another number.
 raw module Derivation
+import Arenas
 import Bits
 import Growable
 import Indexes
@@ -274,6 +275,26 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   }
   let root = places[l.root] else { return none }
   return root
+}
+
+// A state with one u32 field x. The table keeps the descriptor that gave it the type.
+const one_field: [u8] = [
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 2, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0,
+  0, 18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'x', 1, 0, 'x', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+example {
+  let w = stack(Work)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  var right = false
+  let fits = w.supply.run(from = &arena.source, work = () {
+    w.types = w.supply.zeros(4)
+    right = w.opened(one_field) == 1 and w.opened(one_field) == 1 and w.opened(one_field[0..50]) == none
+  })
+  fits and right and w.known == 2
+  let field = w.type(1).parts[0] else { return false }
+  field.key == "x" and field.of == 0 and w.type(field.of).bytes == 4
 }
 
 // The number of [pools]: two types have the same one only if they hold the same pools in the same order.
@@ -1166,6 +1187,34 @@ positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> boo
     }
   }
   return false
+}
+
+example {
+  // A term at byte 5 names the second byte of x. It was at byte 1 before x moved.
+  let facts = stack([u8; 36])
+  store(u16, facts, 1)
+  store(u16, facts[18..], 1)
+  store(u32, facts[20..], 1)
+  let was = Type(parts = stack([Part(key = "x", of = 0)]), facts = facts)
+  let now = Type(parts = stack([Part(key = "x", of = 0, at = 4)]))
+  let next = stack([u8; 34])
+  Views.copy(to = next, from = facts[2..])
+  store(u32, next[18..], 5)
+  let w = stack(Work)
+  w.types = stack([Type(bytes = 4)])
+  let r = stack(Reader.Cursor)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 128]))
+  var same = false
+  var changed = false
+  let fits = w.supply.run(from = &arena.source, work = () {
+    r.open(next)
+    same = w.was_said(was, now, &r)
+    next[0] = 1
+    r.open(next)
+    changed = w.was_said(was, now, &r)
+  })
+  fits and same and not changed and not r.cut and length(r.rest) == 0
 }
 
 // Sees to what a struct says of its members, unless it said the same of the same numbers before. An author's run mends

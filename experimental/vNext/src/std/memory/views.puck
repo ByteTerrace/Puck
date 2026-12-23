@@ -90,6 +90,13 @@ property(of: [u32]) {
   find(items = of, predicate = (it) { it % 3 != 0 and it % 4 == least }) == found
 }
 
+example {
+  let items = stack([9u32, 2, 8, 4, 3])
+  // Skip 2 and 3. The first multiple of four wins the tie.
+  min_where(items = items, predicate = (it) { it > 3 }, less = (a, b) { a % 4 < b % 4 }) == 8
+  min_where(items = items, predicate = (it) { it > 9 }, less = (a, b) { a < b }) == none
+}
+
 /// Turns the order of the elements around.
 export fn reverse(items: &[T]) where T in any {
   let n = length(items)

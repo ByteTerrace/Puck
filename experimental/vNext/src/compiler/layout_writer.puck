@@ -200,6 +200,18 @@ positional fn carry_key(s: &Work) -> [u8] {
   return key
 }
 
+example {
+  let s = stack(Work)
+  s.draft = stack([1u8, 0, 'a', 1, 0, 'b', 1, 0, 'a'])
+  s.r.open(s.draft)
+  s.keys.slots = stack([u64; 8])
+  s.out = stack([u8; 9])
+  s.carry_key() == "a" and s.carry_key() == "b"
+  s.room.fault == .none and s.written(2, 6) == stack([97u8, 1, 0, 98])
+  s.carry_key() == "a" and s.room.fault == .twice
+  s.written(8, 10) == ""
+}
+
 positional fn carry_keys(s: &Work) {
   s.each(count = s.carry_half(), do = (_) { let _ = s.carry_key() })
 }

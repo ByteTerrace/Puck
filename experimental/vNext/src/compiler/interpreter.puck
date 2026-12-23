@@ -964,8 +964,13 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
       let opening = r.module.openings.get(wrap(callee.takes.at + k)) else { return .unknown }
       let filler = fillers[wrap(step.extra.at + k)] else { return .unknown }
       let shape = r.module.shapes.get(filler.shape) else Pir.Shape()
-      if not opening.is_type or shape.type.lanes != 1 or shape.type.kind == .open or shape.type.kind == .none
-          or shape.type.kind.bytes() > 16 { copies = false }
+      if not opening.is_type
+          or shape.type.lanes != 1
+          or shape.type.kind == .open
+          or shape.type.kind == .none
+          or shape.type.kind.bytes() > 16 {
+        copies = false
+      }
     }
     if copies { return r.begin(function, &from) }
   }

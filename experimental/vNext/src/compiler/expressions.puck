@@ -549,8 +549,11 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   if c.goes_on() and not Tables.can_be(&c, of.type) { c.stop(.elements_that_a_constant_can_hold, it.node) }
   let is_text = c.kind(value) == .Text
   if c.kind(value) != .List and not is_text {
-    if c.kind(value) == .Number and c.kind(type) == .ViewType { TellTypes.constant_type(&c, type) }
-    else { TellTypes.brackets(&c, value) }
+    if c.kind(value) == .Number and c.kind(type) == .ViewType {
+      TellTypes.constant_type(&c, type)
+    } else {
+      TellTypes.brackets(&c, value)
+    }
   }
   if c.kind(first) == .For { c.stop(.worked_out_constants, value) }
   if is_text and of.type != c.plain(.u8) { c.stop(.list, value) }
@@ -683,8 +686,11 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let of = if is_word and kind == .none then Versions.vector(&c, c.word(named, 0)) else Pir.single(kind = kind)
   if not is_word or of.kind == .none {
     let text = c.word(named, 0)
-    if is_word and (text == "pool" or text == "handle" or text == "array") { TellTypes.unknown(&c, node) }
-    else { TellNames.unknown_type(&c, node, named) }
+    if is_word and (text == "pool" or text == "handle" or text == "array") {
+      TellTypes.unknown(&c, node)
+    } else {
+      TellNames.unknown_type(&c, node, named)
+    }
     return Checking.Said()
   }
   let is_real = of.kind == .float32 and not ranged
@@ -5743,7 +5749,13 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     let may_change = Records.may_change(&c, to.type)
     let is_there = found.gives == .place and c.row(found.type).same == c.row(want.of).same
     if not is_there or (may_change and not (found.writes and is_led)) {
-      return TellTypes.reference(&c, node, found, to.type, if c.telling then TellNames.copied_from(&c, node) else nowhere)
+      return TellTypes.reference(
+        &c,
+        node,
+        found,
+        to.type,
+        if c.telling then TellNames.copied_from(&c, node) else nowhere,
+      )
     }
     let parts = c.parts.count
     c.kept.push(&c.parts, Places.address(&c, found))
