@@ -469,7 +469,8 @@ positional fn take_choice(
     var here = code.ends(region).first
     while here != nowhere bound nowhere {
       let row = code.step(here)
-      if row.op != .constant and (row.op != .nothing or row.results.count > 0) { is_idle = false }
+      // A nested choice can still read a constant condition in this region.
+      if row.op != .nothing or row.results.count > 0 { is_idle = false }
       here = code.place(here).after
     }
     if is_idle { continue }

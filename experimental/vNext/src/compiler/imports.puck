@@ -346,8 +346,8 @@ positional fn choice(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
     let of = before[wrap(one.type - 1)] else Known()
     if of.why != .none { return of }
   }
-  let parts = variants(&c, it.variants, before)
-  let retired = variants(&c, it.retired, before)
+  let parts = variants(&c, it.variants, before, kind_of(it.kind))
+  let retired = variants(&c, it.retired, before, kind_of(it.kind))
   see(&c, c.name(it.home))
   let types = &c.types[0] else { return Known() }
   return Known(
@@ -365,7 +365,7 @@ positional fn choice(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
   )
 }
 
-positional fn variants(c: &Checking.Checking, all: [Interfaces.Variant], before: [Known]) -> [Types.Part] {
+positional fn variants(c: &Checking.Checking, all: [Interfaces.Variant], before: [Known], kind: Kinds.Kind) -> [Types.Part] {
   let parts: &[Types.Part] = c.kept.zeros(length(all))
   for k in 0..min(length(parts), length(all)) {
     let type = if all[k].type == 0 then 0 else (before[wrap(all[k].type - 1)] else Known()).type
@@ -374,7 +374,8 @@ positional fn variants(c: &Checking.Checking, all: [Interfaces.Variant], before:
       type = type,
       was = Lineages.listed(&c, all[k].was),
       bare = Lineages.listed(&c, all[k].bare),
-      number = c.limit(all[k].number),
+      // The interface carries the bits, even for the negative variants of a signed enum.
+      number = c.limit(if kind.is_signed() then Bounds.cyclic(kind, all[k].number) else all[k].number),
     )
     parts[k] = if type == 0 then own else Payloads.begins(&c, own)
   }
