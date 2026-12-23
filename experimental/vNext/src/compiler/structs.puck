@@ -2,6 +2,7 @@
 /// with its fields as members. Enums stand among them, and what they are says [Variants]. One that stands in another is
 /// known before it, in whatever order the source has them. What a value of such a type is stands in [Records].
 module Structs
+import Arenas
 import Carriers
 import Checking
 import Claims
@@ -347,8 +348,13 @@ export positional fn is_private(c: &Checking.Checking, type: u32) -> bool {
 
 /// Stops the checker if others are shown [type] at [node] and it holds a struct that only this module can name.
 export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
+  // A caller hands on a borrowed reference or a block. A struct read in place, marked one, is an ordinary value.
+  let is = c.row(type).is
+  if c.kind(node) == .Parameter and (is.form == .behaviour or (is.form == .reference and is.marks & .one == .none)) {
+    return
+  }
   for one in c.structs.used() {
-    if one.node != 0 and not one.is_exported and holds(&c, type, one.type) {
+    if one.node != 0 and one.type != 0 and not one.is_exported and holds(&c, type, one.type) {
       TellTypes.private(&c, node, one.type)
     }
   }
@@ -364,16 +370,50 @@ positional fn nested_holds(
   one: u32,
 ) -> bool depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
-  // Whoever takes a struct where it lies is given it, and whoever takes a `&T` only hands it on.
-  let is_there = is.form == .reference and is.marks & .one != .none
-  let is_row = is.form == .array or is.form == .table or is.form == .view
-  let types = &c.types[0] else { return true }
-  return type == one
-      or ((is_there or is_row or is.form == .maybe) and holds(&c, is.of, one))
-      or any(for given in types.types(is.given) { holds(&c, given, one) })
-      or (not any(for named in c.structs.used() { named.type == type and named.node != 0 and named.is_exported })
-          and (any(for part in c.members(type) { holds(&c, part.type, one) })
-              or any(for part in c.variants(type) where part.type != 0 { holds(&c, part.type, one) })))
+  if type == one { return true }
+  if is.of != 0 and holds(&c, is.of, one) { return true }
+  if is.given != 0 {
+    if Opens.is_one(&c, type, one) { return true }
+    if any(for given in Opens.list(&c, is.given) { holds(&c, given, one) }) { return true }
+  }
+  // A stored optional is a choice whose payload is in its parts. Tuples and behaviours have parts too.
+  // Members of a named declaration are checked at that declaration, once.
+  let tuple = is.form == .record and (is.name == 0 or c.text(is.name) == "(,)")
+  if not tuple and is.form != .behaviour and is.marks & .optional == .none { return false }
+  return any(for part in c.members_of(is.parts) where part.type != 0 { holds(&c, part.type, one) })
+}
+
+example {
+  let c = stack(Checking.Checking)
+  let tables = stack([Types.Table; 1])
+  c.types = tables
+  let t = &tables[0]
+  t.arena.over(stack([u8; 4096]))
+  t.runs.items = stack([[u8]; 16])
+  t.runs.count = 1
+  let parts = t.enter_parts([Types.Part(), Types.Part(type = 1)])
+  let given = t.enter_types([1u32])
+  t.rows.items = stack([
+    Types.Row(is = Types.Type()),
+    Types.Row(is = Types.Type(form = .choice, name = t.enter_run("Hidden"))),
+    Types.Row(is = Types.Type(form = .maybe, of = 1)),
+    Types.Row(is = Types.Type(form = .choice, marks = .optional, parts = parts)),
+    Types.Row(is = Types.Type(form = .view, of = 3)),
+    Types.Row(is = Types.Type(form = .array, of = 1, count = 2)),
+    Types.Row(is = Types.Type(form = .table, of = 1, count = 4)),
+    Types.Row(is = Types.Type(form = .reference, of = 5)),
+    Types.Row(is = Types.Type(form = .population, of = 1)),
+    Types.Row(is = Types.Type(form = .record, name = t.enter_run("(,)"), parts = parts)),
+    Types.Row(is = Types.Type(form = .behaviour, parts = parts)),
+    Types.Row(is = Types.Type(form = .behaviour, of = 1)),
+    Types.Row(is = Types.Type(form = .record, name = t.enter_run("Pair"), given = given)),
+    Types.Row(is = Types.Type(form = .record, name = t.enter_run("Shown"), parts = parts))
+  ])
+  for k in 2..13 {
+    holds(&c, k, 1)
+    not holds(&c, k, 13)
+  }
+  not holds(&c, 13, 1)
 }
 
 // A single argument could name the address to read. More than one member does not prevent that reading
