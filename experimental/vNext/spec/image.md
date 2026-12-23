@@ -54,11 +54,27 @@ Require `begin < end ≤ text size`. Rows and version-1 `UNWIND_INFO`
 are 4-aligned in const with at least four bytes per unwind header.
 Linux uses frame pointers.
 
-[Both readers](../src/stub/pkm.puck) check the header and derived RVAs
-before tables, text, padding, constants, trailing bytes and unwind rows.
-For a nonzero `word1` in a `split` import the [C# reader](../bootstrap/Formats/Pkm.cs)
-reports `PKM10` and the stub `PKM14`. The stub checks the actual signature
-at map time (`PKM23`).
+When decoding an image, `host.map` returns the [stub's](../src/stub/pkm.puck)
+first failure in this order. Check records in file order, one at a time.
+
+| Read or check | Failures in order |
+|---|---|
+| Magic | Fewer than 8 bytes (`PKM01`), wrong magic (`PKM02`) |
+| Header | Fewer than 96 bytes (`PKM01`), bad size, flags, ISA or page (`PKM03`), nonzero bytes in `88..96` (`PKM10`) |
+| Layout | Wrong const or binding RVA (`PKM04`), excessive extent (`PKM12`), either table cut short (`PKM01`) |
+| Each import | Nonzero final word (`PKM10`), unknown kind (`PKM07`), then check that kind below |
+| 1 function | Nonzero `word1` (`PKM10`) |
+| 2 cell | Nonzero interface, signature or `word0` (`PKM08`), then nonzero `word1` (`PKM10`) |
+| 3 platform | Invalid interface, signature or thunk RVAs (`PKM13`) |
+| 4 split | Nonzero interface, zero signature or either word nonzero (`PKM14`) |
+| Each export | Wrong ordinal (`PKM05`), wrong kind (`PKM03`), misaligned, empty or out-of-bounds range (`PKM06`) |
+| Text, padding, const | Short text or padding (`PKM01`), nonzero padding (`PKM10`), short const (`PKM01`) |
+| End of file | Trailing bytes (`PKM11`), invalid unwind table (`PKM09`) |
+
+The [C# reader](../bootstrap/Formats/Pkm.cs) checks header fields as it
+reads them, so `PKM03` can precede a later short read. For `split` it
+checks the exact signature (`PKM14`) before `word1` (`PKM10`).
+The stub checks the exact signature when binding (`PKM23`).
 
 ## 3. Mapped layout
 
