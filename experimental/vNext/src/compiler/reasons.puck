@@ -77,9 +77,7 @@ export enum Reason: u16 {
   divisor_other_than_zero = 43
   draw_count = 362
   draw_from_the_source = 410
-  draw_in_a_block = 416
   draw_of_a_tick = 411
-  draw_that_may_not_run = 417
   elements_of_other_values = 44
   elements_that_a_constant_can_hold = 45
   elements_that_a_view_can_have = 46
@@ -136,6 +134,7 @@ export enum Reason: u16 {
   isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
   largest_number_of_members = 372
+  layout_of_what_a_seat_gives = 434
   lengths_of_another_kind = 76
   let_for_a_place = 245
   limit_for_the_turns_of_a_loop = 77
@@ -450,9 +449,7 @@ const rows: [Row] = [
   (.divisor_other_than_zero, "not proved: a divisor other than zero", true),
   (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
-  (.draw_in_a_block, "a random draw in a block that is handed over", false),
   (.draw_of_a_tick, "not proved: a random draw in `begin`, `tick` or a script", true),
-  (.draw_that_may_not_run, "`next_random` in a part of an expression that may not run", false),
   (.elements_of_other_values, "elements of other values", false),
   (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
   (.elements_that_a_view_can_have, "not proved: as many elements as a view can have", true),
@@ -513,6 +510,7 @@ const rows: [Row] = [
   (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
   (.largest_number_of_members, "not proved: a largest number of members", true),
+  (.layout_of_what_a_seat_gives, "not proved: a `[u8; 32]` for the layout of what a seat can give", true),
   (.lengths_of_another_kind, "lengths of another kind", false),
   (.let_for_a_place, "not proved: a `let` for a place", true),
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),

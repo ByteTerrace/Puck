@@ -443,9 +443,9 @@ export positional fn each_record(types: [Interfaces.Type], type: u32) -> u32 {
   return Interfaces.held_by(types, of.of) else type
 }
 
-// Whether players can give values of the type: a struct that begins as zeros, or an array with an optional one for each
-// of several players.
-positional fn is_seat(types: [Interfaces.Type], type: u32) -> bool {
+/// Whether players can give values of the type: a struct that begins as zeros, or an array with an optional one for
+/// each of several players.
+export positional fn is_seat(types: [Interfaces.Type], type: u32) -> bool {
   let of = types[type] else { return false }
   let one = types[each_record(types, type)] else { return false }
   let holds = Interfaces.is_record(one.form) or one.form == .member
