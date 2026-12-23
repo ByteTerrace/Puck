@@ -337,7 +337,15 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     if one.is_number and (c.plays or Shading.stage(&c) != .none) {
       if Shading.stage(&c) != .none {
         let leaf = c.row(Records.bare_type(&c, one)).is
-        let fits = leaf.form == .plain and (leaf.kind == .bool or leaf.kind == .float32 or leaf.kind == .i32 or leaf.kind == .u32 or leaf.kind == .i64 or leaf.kind == .u64 or leaf.kind == .fixed64 or leaf.kind == .unit64)
+        let fits = leaf.form == .plain
+            and (leaf.kind == .bool
+                or leaf.kind == .float32
+                or leaf.kind == .i32
+                or leaf.kind == .u32
+                or leaf.kind == .i64
+                or leaf.kind == .u64
+                or leaf.kind == .fixed64
+                or leaf.kind == .unit64)
         if not fits {
           let _ = TellEffects.read(&c, node, .changes)
           return Checking.Found()

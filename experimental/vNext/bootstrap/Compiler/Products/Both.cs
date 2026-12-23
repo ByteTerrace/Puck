@@ -323,7 +323,7 @@ static partial class Both {
             var (theirs, beside) = (original.Functions(false), original.Functions(true));
             var meant = original.Names;
             var noted = notes.ToHashSet();
-            names.Add((meant.Count(noted.Contains), meant.Count));
+            names.Add((meant.Count(noted.Contains), meant.Count, noted.Count(r => !meant.Contains(r))));
             if (asked.Contains("names")) {
                 foreach (var r in meant.Where(r => !noted.Contains(r)).Select(r => (Of: "C#  ", Name: r)).Concat(notes.Where(r => !meant.Contains(r)).Select(r => (Of: "Puck", Name: r))).OrderBy(r => r.Name.At.Start)) {
                     say($"{r.Of} {label} {m.Source!.Path}:{m.Source.Position(r.Name.At.Start).Line} `{m.Source.Slice(r.Name.At)}` in {r.Name.Owner}: {r.Name.Use} {r.Name.Module}.{r.Name.Name} {r.Name.Member}");
@@ -346,6 +346,10 @@ static partial class Both {
             foreach (var (f, fault) in wrong) {
                 ok = false;
                 versionRows.Add(new(label, f, Sort.Wrong, fault, m.Source!.Path));
+            }
+            foreach (var apart in Beside(original, made)) {
+                ok = false;
+                versionRows.Add(new(label, "", Sort.Other, apart, m.Source!.Path));
             }
             var said = Headings(made, why is null);
             foreach (var (f, code) in taken) {

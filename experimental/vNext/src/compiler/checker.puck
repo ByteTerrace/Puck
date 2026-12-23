@@ -158,9 +158,9 @@ export flags Asked: u32 {
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
 /// constants take, or nothing before somebody knows of these. [asked] chooses optional outputs (`tests`, `signatures`,
-/// `names`, `explained`, `waits`, `starts`, `passes`, `witness`, `unfolded`). [given] encodes world-supplied values for numeric
-/// inputs. [of] is empty, but for the arena that it lies in, and [tree] and [shown] have to stay for as long as it.
-/// Returns `false` if the system gives no memory.
+/// `names`, `explained`, `waits`, `starts`, `passes`, `witness`, `unfolded`). [given] encodes world-supplied values for
+/// numeric inputs. [of] is empty, but for the arena that it lies in, and [tree] and [shown] have to stay for as long as
+/// it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
   tree: &Grammar.Tree,

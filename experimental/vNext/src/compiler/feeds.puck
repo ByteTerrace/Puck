@@ -173,8 +173,8 @@ positional fn number(c: &Checking.Checking, type: u32) -> Checking.Said {
   return c.numbers.get(Records.leaves(&c, type).at) else Checking.Said()
 }
 
-/// Applies world-supplied values to numeric inputs in declaration order (followed by `'rate` if present).
-/// Validates count, lane counts, ranges, enum membership, booleans, and finite floats.
+/// Applies world-supplied values to numeric inputs in declaration order (followed by `'rate` if present). Validates
+/// count, lane counts, ranges, enum membership, booleans, and finite floats.
 export positional fn give(c: &Checking.Checking, raw: [u8]) {
   if length(raw) == 0 { return }
   let head = raw[0..4] else { c.stop(.input_that_was_given, 0) return }
@@ -189,13 +189,19 @@ export positional fn give(c: &Checking.Checking, raw: [u8]) {
       return
     }
     wrap(seen += 1)
-    let len_bytes = raw[pos..pos + 4] else { c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node) return }
+    let len_bytes = raw[pos..pos + 4] else {
+      c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
+      return
+    }
     let lanes = load(u32, len_bytes)
     sat(pos += 4)
     let own = number(&c, one.type)
     let expected = c.held_as(own.kind, own.type).lanes
     let size = u64(lanes) * 16
-    let data = raw[pos..pos + size] else { c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node) return }
+    let data = raw[pos..pos + size] else {
+      c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
+      return
+    }
     sat(pos += size)
     if lanes != expected {
       c.stop(.input_that_was_given, if one.node == nowhere then 0 else one.node)
@@ -298,7 +304,8 @@ export positional fn find(c: &Checking.Checking, env: u32) {
   c.learned.outside.count = sat(c.learned.names - c.learned.outside.at)
 }
 
-/// Has each number be the constant that it is where the world says nothing, or what the world gave it. The code is finished.
+/// Has each number be the constant that it is where the world says nothing, or what the world gave it. The code is
+/// finished.
 export positional fn settle(c: &Checking.Checking) {
   if not c.plays { return }
   for one in c.inputs.used() {
