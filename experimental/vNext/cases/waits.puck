@@ -1,0 +1,119 @@
+/// Scripts that wait in every place where one can: in the turns of loops within loops, in the arm of a `match`, within
+/// one `until` and another and in their `else`, and behind a `return`. They begin again and again, and each time
+/// elsewhere.
+module Waits
+
+enum Way { left right(u32) up(i32) }
+struct Pair { a: u64 = 1 b: fixed64 = 0.5 }
+state {
+  x: u32 = 77
+  hurt: bool = false
+  alert: bool = false
+  way: Way = .left
+  steps: u32 = 0
+  rests: u32 = 0
+  flees: u32 = 0
+  t: i32 = 0
+  grid: [u32; 8]
+}
+script patrol() {
+  until hurt {
+    until alert {
+      while true {
+        wait 2 ticks
+        wrap(steps += 1)
+      }
+    } else {
+      wait 3 ticks
+      wrap(rests += 1)
+    }
+    wait until not alert
+    wrap(rests += 100)
+  } else {
+    wrap(flees += 1)
+    wait 1 tick
+  }
+  wrap(flees += 1000)
+}
+script timed(n: u32 in 1..=9) -> u32 {
+  var got: u32 = 0
+  until 2 seconds {
+    until x % 9 == 0 {
+      for i: u32 in 0..=n { wait n ticks wrap(got += i) }
+      return got
+    } else {
+      wrap(got += 50)
+    }
+    wait 0.5 seconds
+    wrap(got += 7)
+  }
+  let more: u32 = got
+  wait n ticks
+  return wrap(more + 1)
+}
+script turn(p: Pair, w: Way) {
+  match w {
+    left { wait 2 ticks t = sat(t + 1) }
+    right(k) {
+      let much: u32 = k
+      for j: i32 in -3..3 {
+        if j == 0 { continue }
+        wait 1 tick
+        t = wrap(t + j)
+        if u32(t & 255) == much { return }
+      }
+    }
+    up(a) {
+      t = wrap(t + a)
+      for j: u32 in 0..8 { grid[j] = wrap(grid[j] + j) }
+      wait until x % 5 == 1
+      t = wrap(t + 3)
+    }
+  }
+  var q: Pair = p
+  q.a = wrap(q.a + 2)
+  wait 1 tick
+  t = wrap(t + i32(wrap(q.a) & 7) + 1)
+  if q.b > 0.75 { wait 2 ticks t = wrap(t * 3) }
+}
+script loops() {
+  var k: u32 = 0
+  while true bound 9 {
+    k = wrap(k + 1)
+    for i: u32 in 0..4 {
+      if k % 5 == i { break }
+      for j: u32 in 0..i {
+        if (x >> 9) % 3 == 0 { wait 1 tick }
+        grid[j] = wrap(grid[j] + 1)
+      }
+    }
+    if k > 20 { return }
+    if k % 3 == 0 { wait 2 ticks }
+  }
+  t = 4
+}
+tick {
+  x = wrap(x * 1664525 + 1013904223)
+  let y = x >> 8
+  hurt = y % 47 == 0
+  alert = y % 11 < 2
+  way = if y % 3 == 0 then .left else if y % 3 == 1 then .right(y & 255) else .up(i32(y % 50))
+  if y % 13 == 0 and not patrol.running { patrol() }
+  if y % 23 == 0 and not timed.running { timed(n = y % 9 + 1) }
+  if y % 19 == 0 and not turn.running { turn(p = Pair(a = y, b = 0.25 * (y % 5)), w = way) }
+  if y % 37 == 0 and not loops.running { loops() }
+  if timed.answer == 7 { wrap(steps += 5) }
+}
+
+example {
+  let own = stack(State)
+  for i in 0..3000 { tick(own = &own) }
+  own.steps == 196
+  own.rests == 12324
+  own.flees == 145023
+  own.t == 1684057766
+  own.timed.answer == none
+  own.grid[0] == 0
+  own.grid[3] == 0
+  own.grid[7] == 0
+}
