@@ -379,7 +379,7 @@ positional fn goes_on(f: &Facts, c: &Edited.Code, at: u32, p: u32, next: u32, st
 }
 
 // What stands for [value] on this way through a loop.
-positional fn on_way(f: &Facts, value: u32) -> u32 {
+export positional fn on_way(f: &Facts, value: u32) -> u32 {
   var v = value
   for _ in 0..nowhere {
     let about = &f.about.items[v] else { return v }
@@ -394,13 +394,13 @@ positional fn number_on_way(f: &Facts, c: &Edited.Code, value: u32) -> i128? {
 }
 
 // The step in the loop [at] that gives [value], or [Pir.nowhere].
-positional fn within(f: &Facts, c: &Edited.Code, at: u32, value: u32) -> u32 {
+export positional fn within(f: &Facts, c: &Edited.Code, at: u32, value: u32) -> u32 {
   let maker = c.maker(f.on_way(value))
   return if maker != nowhere and c.within(maker, c.step(at).region) then maker else nowhere
 }
 
 // Has the results of the branch [at] be those of its side [region], or themselves again for 0.
-positional fn take(f: &Facts, c: &Edited.Code, at: u32, region: u32) {
+export positional fn take(f: &Facts, c: &Edited.Code, at: u32, region: u32) {
   for k in 0..c.give_count(at) {
     if let about = &f.about.items[c.give_at(at, k)] {
       about.arm = if region == 0 then nowhere else c.end_read(region, k)

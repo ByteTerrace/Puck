@@ -979,6 +979,113 @@ positional fn narrow(c: &Edited.Code, b: &Block, value: u32, type: Pir.Type) -> 
   return if is_whole(type) and type.kind.bytes() <= 8 then turned(&c, &b, .wrap, value, type) else refuse(&b)
 }
 
+// Walks the branches of [cond] inside [l] and appends each leaving path's resolved carry values to [paths].
+positional fn walk_exits(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  cond: u32,
+  paths: &Lists.List(u32),
+  left: u32 in 0..=40,
+) -> bool depth 41 bound 65536 {
+  let v = l.facts.on_way(cond)
+  if let number = Facts.constant(&c, c.stand(v)) {
+    if number != 0 { return true }
+    if l.carries.count == 0 or paths.count / l.carries.count >= 16 { return false }
+    for k in 0..l.carries.count { c.room.push(&paths, l.facts.on_way(c.end_read(l.body, k))) }
+    return true
+  }
+  if any(for one in l.counting.used() { one == v }) { return true }
+  let maker = l.facts.within(&c, l.at, v)
+  let step = c.step(maker)
+  if step.op == .branch and step.other != 0 and left != 0 {
+    l.facts.take(&c, maker, step.region)
+    let one = walk_exits(&c, &l, v, &paths, left - 1)
+    l.facts.take(&c, maker, step.other)
+    let two = if one then walk_exits(&c, &l, v, &paths, left - 1) else false
+    l.facts.take(&c, maker, 0)
+    return one and two
+  }
+  return false
+}
+
+// Whether every exit of [l] has no stores and yields the same [exits] for every carry.
+positional fn same_exit(c: &Edited.Code, l: &Apart.Loop, exits: &Lists.List(Apart.Line)) -> bool {
+  if not l.leaves or l.carries.count == 0 { return false }
+  if any(for at in c.order(l.body) { c.step(at).op == .store }) { return false }
+  let paths = stack(Lists.List(u32))
+  if not walk_exits(&c, &l, c.end_read(l.body, l.carries.count), &paths, 40) or paths.count == 0 { return false }
+  let n = l.carries.count
+  if n == 0 { return false }
+  var at: u32 = 0
+  for p in 0..(paths.count / n) {
+    for k in 0..n {
+      let vk = paths.get(at) else nowhere
+      wrap(at += 1)
+      let ty = c.type(c.read_at(l.at, k))
+      var line = Apart.Line()
+      if ty.kind == .bool {
+        let num = Facts.constant(&c, c.stand(vk)) else { return false }
+        line = Apart.Line(plus = num)
+      } else if is_whole(ty) and ty.kind.bytes() <= 8 {
+        line = l.follow_near(&c, vk)
+        if not line.known { return false }
+        if line.plus < least(i64) or line.plus > greatest(u64) { return false }
+        if line.turn < least(i64) or line.turn > greatest(i64) { return false }
+        for t in 0..line.terms.count {
+          let term = l.term_at(line, t)
+          let of_ty = c.type(term.of)
+          if term.turns or l.is_inside(&c, term.of) or not is_whole(of_ty) or of_ty.kind.bytes() > 8 {
+            return false
+          }
+          if term.by < least(i64) or term.by > greatest(i64) { return false }
+        }
+      } else {
+        return false
+      }
+      if p == 0 {
+        c.room.push(&exits, line)
+      } else if not Apart.is_same(&c, &l, exits.get(k) else Apart.Line(), line) {
+        return false
+      }
+    }
+  }
+  return exits.count == n
+}
+
+// Computes the carry value described by [line] at the leaving turn [turn].
+positional fn exit_value(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  b: &Block,
+  line: Apart.Line,
+  type: Pir.Type,
+  turn: u32,
+) -> u32 {
+  if type.kind == .bool { return truth(&c, &b, line.plus != 0) }
+  if line.terms.count == 0 and line.turn == 0 {
+    return number(&c, &b, type, Evaluator.bits(type.kind, line.plus))
+  }
+  let wide = Pir.single(kind = .u64)
+  var total = word(&c, &b, line.plus)
+  var has_any = line.plus != 0
+  for k in 0..line.terms.count {
+    let one = l.term_at(line, k)
+    let from = c.type(one.of)
+    var part = if from.kind.is_signed()
+        then turned(&c, &b, .wrap, turned(&c, &b, .convert, one.of, Pir.single(kind = .i64)), wide)
+        else turned(&c, &b, .convert, one.of, wide)
+    if one.by != 1 { part = two(&c, &b, .multiply, part, word(&c, &b, one.by)) }
+    total = if not has_any then part else two(&c, &b, .add, total, part)
+    has_any = true
+  }
+  if line.turn != 0 {
+    var part = turned(&c, &b, .convert, turn, wide)
+    if line.turn != 1 { part = two(&c, &b, .multiply, part, word(&c, &b, line.turn)) }
+    total = if not has_any then part else two(&c, &b, .add, total, part)
+  }
+  return narrow(&c, &b, total, type)
+}
+
 // What the loop carries, where it began with [start], after [turns] turns, and what the lanes gathered.
 positional fn settled(c: &Edited.Code, b: &Block, carry: Apart.Carry, start: u32, turns: u32) -> u32 {
   let type = c.type(start)
@@ -1525,22 +1632,55 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     past = if known then count(&c, &b, limit) else two(&c, &b, .add, last, count(&c, &b, 1))
     left = truth(&c, &b, known and limit < turns)
   }
+  var direct = false
   if l.leaves {
-    // The first turn of the last block that leaves, or the one behind it if none does: without a set bit the count is 32.
-    let lane = put(&c, &b, Pir.Step(op = .trailing_zeros), [leave], Pir.single(kind = .u32))
-    let first = two(&c, &b, .shift_right, lane, count(&c, &b, i64(trailing(b.bytes))))
-    past = two(&c, &b, .add, two(&c, &b, .subtract, past, count(&c, &b, width)), first)
-    left = if stays then truth(&c, &b, true) else two(&c, &b, .at_most, past, last)
+    let exits = stack(Lists.List(Apart.Line))
+    if not stays and b.from == 0 and same_exit(&c, &l, &exits) {
+      let hit = fork(&c, &b, two(&c, &b, .unequal, leave, count(&c, &b, 0)), Pir.Step(mark = step.mark))
+      b.to = c.step(hit).region
+      let lane = put(&c, &b, Pir.Step(op = .trailing_zeros), [leave], Pir.single(kind = .u32))
+      let first = if b.bytes == 1 then lane else two(&c, &b, .shift_right, lane, count(&c, &b, i64(trailing(b.bytes))))
+      let found = two(&c, &b, .add, two(&c, &b, .subtract, past, count(&c, &b, width)), first)
+      let found_hands = stack(Lists.List(u32))
+      for k in 0..l.carries.count {
+        let line = exits.get(k) else Apart.Line()
+        c.room.push(&found_hands, exit_value(&c, &l, &b, line, c.type(starts.get(k) else nowhere), found))
+      }
+      c.room.push(&found_hands, found)
+      c.room.push(&found_hands, truth(&c, &b, false))
+      yields(&c, &b, found_hands.used())
+      b.to = c.step(hit).other
+      let done = if b.from == 0 then past else two(&c, &b, .subtract, past, count(&c, &b, b.from))
+      let more_hands = stack(Lists.List(u32))
+      for k in 0..l.carries.count {
+        let carry = l.carries.get(k) else { return false }
+        c.room.push(&more_hands, settled(&c, &b, carry, starts.get(k) else nowhere, done))
+      }
+      c.room.push(&more_hands, past)
+      c.room.push(&more_hands, two(&c, &b, .at_most, past, last))
+      yields(&c, &b, more_hands.used())
+      join(&c, &b, hit, laned)
+      yields(&c, &b, c.gives(hit))
+      direct = true
+    } else {
+      // The first turn of the last block that leaves, or the one behind it if none does: without a set bit the count is 32.
+      let lane = put(&c, &b, Pir.Step(op = .trailing_zeros), [leave], Pir.single(kind = .u32))
+      let first = two(&c, &b, .shift_right, lane, count(&c, &b, i64(trailing(b.bytes))))
+      past = two(&c, &b, .add, two(&c, &b, .subtract, past, count(&c, &b, width)), first)
+      left = if stays then truth(&c, &b, true) else two(&c, &b, .at_most, past, last)
+    }
   }
-  let done = if b.from == 0 then past else two(&c, &b, .subtract, past, count(&c, &b, b.from))
-  let hands = stack(Lists.List(u32))
-  for k in 0..l.carries.count {
-    let carry = l.carries.get(k) else { return false }
-    c.room.push(&hands, settled(&c, &b, carry, starts.get(k) else nowhere, done))
+  if not direct {
+    let done = if b.from == 0 then past else two(&c, &b, .subtract, past, count(&c, &b, b.from))
+    let hands = stack(Lists.List(u32))
+    for k in 0..l.carries.count {
+      let carry = l.carries.get(k) else { return false }
+      c.room.push(&hands, settled(&c, &b, carry, starts.get(k) else nowhere, done))
+    }
+    c.room.push(&hands, past)
+    c.room.push(&hands, left)
+    yields(&c, &b, hands.used())
   }
-  c.room.push(&hands, past)
-  c.room.push(&hands, left)
-  yields(&c, &b, hands.used())
   b.to = c.step(main).other
   c.room.push(&starts, count(&c, &b, b.from))
   c.room.push(&starts, truth(&c, &b, true))
