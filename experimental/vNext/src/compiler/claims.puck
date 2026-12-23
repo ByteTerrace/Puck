@@ -85,7 +85,15 @@ export positional fn tie(c: &Checking.Checking, a: Checking.Found, more: i256, b
 export positional fn begin(c: &Checking.Checking) {
   let own = c.functions.get(c.function) else { return }
   for one in of(&c, own.claims) {
-    if not promises(one) { learn(&c, Of(claims = own.claims, params = own.params), one, Checking.Found(), nowhere) }
+    if promises(one) { continue }
+    let all = Of(claims = own.claims, params = own.params)
+    // If those before it prove its opposite, nothing can call the function.
+    let low = number(&c, all, one.high, Checking.Found())
+    if Places.is_inside(&c, low, sat(1 - one.gap), number(&c, all, one.low, Checking.Found())) {
+      c.stop(.arguments_that_its_where_allows, own.node)
+      return
+    }
+    learn(&c, all, one, Checking.Found(), nowhere)
   }
 }
 

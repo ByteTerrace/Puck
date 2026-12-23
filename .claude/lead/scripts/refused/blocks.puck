@@ -1,0 +1,19 @@
+module T
+positional fn each(n: u32, do: fn(k: u32)) { for k in 0..n { do(k = k) } }
+positional fn wide(n: u32, do: fn(k: i256) -> i256) -> i256 { return do(k = 1i256 << 200) }
+// ---
+fn a1(n: u32) -> i256 { var sum: i256 = 0  each(n, (k) { sum = sat(sum + k) })  return sum }
+
+fn a2(n: u32, by: i256) -> u32 { var sum = 0u32  each(n, (k) { if by > k { sum = k } })  return sum }
+
+fn a3(n: u32, by: i256) -> i256 { var sum: i256 = by  var one = 1u32  each(n, (k) { if by > k { sum = sat(sum - by) one = k } })  return sat(sum + one) }
+
+fn a4(n: u32) -> i256 { return wide(n, (k) { sat(k + 1) }) }
+
+fn a5(n: u32, by: u256) -> u256 { let top = by >> 3  var x = by  each(n, (k) { x = x ^ (top << (k & 7)) })  return x }
+
+fn a6(n: u32, by: i256) -> i256 { var x = by  each(n, (k) { each(k, (j) { x = sat(x + by) }) })  return x }
+
+fn a7(n: u32, by: i256) -> i256 { var x = by  let y = n  each(n, (k) { x = sat(x + y) })  each(n, (k) { x = sat(x - by) })  return x }
+
+fn a8(n: u32, by: i256) -> i256 { var x = by  each(n, (k) { x = x + by })  return x }

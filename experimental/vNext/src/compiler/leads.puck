@@ -22,9 +22,8 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   let what = if kind == .Name or kind == .Select then c.meant(node) else Checking.Meaning()
   if what.means == .local { return (c.locals.get(what.at) else Checking.Local()).type }
   if what.means == .constant { return (c.constants.get(what.at) else Checking.Constant()).type.type }
-  if what.means == .field and c.played != nowhere {
-    return (c.members(c.state)[what.at] else Types.Part()).type
-  }
+  let lying = c.lying(what)
+  if lying != 0 { return lying }
   if what.means != .nothing { return 0 }
   if kind == .Select {
     let run = c.run(Records.selected(&c, node))
@@ -36,12 +35,29 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
     return if is.form == .view or is.form == .array then is.of else 0
   }
   if kind != .Invoke { return 0 }
+  if c.built_in(node).does == .claim { return claimed(&c, node) }
   let given_ = given(&c, c.part(node, 0))
   if given_ != 0 { return c.row(given_).is.of }
   let to = target(&c, node)
   if to.means == .type { return (c.structs.get(to.at) else Checking.Struct()).type }
   if to.means == .several { return shared(&c, to.at) }
   return if to.means == .function then (c.functions.get(to.at) else Checking.Function(outside = "")).gives.type else 0
+}
+
+// The type of `view_from_pointer(&[T], p, n)`, or 0 where `T` is no struct or enum with a name.
+positional fn claimed(c: &Checking.Checking, node: u32) -> u32 {
+  let all = c.part(node, 1)
+  if c.count(all) == 0 { return 0 }
+  let first = c.part(c.part(all, 0), 0)
+  let writes = c.kind(first) == .Unary and c.word(first, 0) == "&"
+  let shape = if writes then c.part(first, 0) else first
+  if c.kind(shape) != .ViewType { return 0 }
+  let one = c.first(shape)
+  if c.kind(one) != .NamedType { return 0 }
+  let what = c.meant(one)
+  let of = if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
+  if of == 0 { return 0 }
+  return c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
 }
 
 // The type of what all versions of the function [at] of [Checking.Checking.severals] give, or 0.

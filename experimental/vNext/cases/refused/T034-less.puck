@@ -1,0 +1,7 @@
+module Main
+fn less(a: u64x4) -> u64x4 {
+  var b = a
+  // says T034 placeholder
+  wrap(b -= 1)
+  return b
+}

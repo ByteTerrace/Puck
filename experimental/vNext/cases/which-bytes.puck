@@ -1,0 +1,170 @@
+/// Which bytes of a row match, one bit for each. The compiler tests 32 at a time where it can, and what it makes must
+/// say the same as the loops that begin at the end, which it leaves as they are.
+module WhichBytes
+
+// The bytes of 32 that are [that].
+fn same(of: [u8; 32], that: u8) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[i] == that { bits = bits | (u32(1) << i) } }
+  return bits
+}
+
+fn same_back(of: [u8; 32], that: u8) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[31 - i] == that { bits = bits | (u32(1) << (31 - i)) } }
+  return bits
+}
+
+fn is_special(c: u8) -> bool { return c == '"' or c == '\\' or c < 0x20 }
+
+// The bytes of 64 that end a run of plain text.
+fn special(of: [u8; 64]) -> u64 {
+  var bits: u64 = 0
+  for i in 0..64 { if of[i] == '"' or of[i] == '\\' or of[i] < 0x20 { bits = bits | (u64(1) << i) } }
+  return bits
+}
+
+fn special_back(of: [u8; 64]) -> u64 {
+  var bits: u64 = 0
+  for i in 0..64 { if is_special(c = of[63 - i]) { bits = bits | (u64(1) << (63 - i)) } }
+  return bits
+}
+
+// The digits among 40 bytes, from bit 3 on, beside the bits that [before] has.
+fn digits(of: [u8; 40], before: u64) -> u64 {
+  var bits = before
+  for i in 0..40 { bits = bits | (if of[i] >= '0' and of[i] <= '9' then u64(1) << (i + 3) else 0) }
+  return bits
+}
+
+fn digits_back(of: [u8; 40], before: u64) -> u64 {
+  var bits = before
+  for i in 0..40 {
+    let c = of[39 - i]
+    if c >= '0' and c <= '9' { bits = bits | (u64(1) << (42 - i)) }
+  }
+  return bits
+}
+
+// The same from a truth value, for the first 64 bytes at most.
+fn above(of: [u8], than: u8) -> u64 {
+  var bits: u64 = 0
+  for i in 0..min(length(of), 64) { bits = bits | (u64(of[i] > than) << i) }
+  return bits
+}
+
+fn above_back(of: [u8], than: u8) -> u64 {
+  let count = min(length(of), 64)
+  var bits: u64 = 0
+  for i in 0..count { bits = bits | (u64(of[count - 1 - i] > than) << (count - 1 - i)) }
+  return bits
+}
+
+// The first byte from [at] on that ends a run of plain text, or the length of [of].
+fn first_special(of: [u8], at: u32) -> u64 {
+  for i in u64(at)..length(of) { if of[i] == '"' or of[i] == '\\' or of[i] < 0x20 { return i } }
+  return length(of)
+}
+
+fn first_special_back(of: [u8], at: u32) -> u64 {
+  var found = length(of)
+  for i in 0..length(of) {
+    let k = length(of) - 1 - i
+    if k >= at and is_special(c = of[k]) { found = k }
+  }
+  return found
+}
+
+fn is_word(c: u8) -> bool { return (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' }
+
+// The bytes of 32 that lie in one of two ranges or are one more.
+fn words(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 {
+    let c = of[i]
+    if (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' { bits = bits | (u32(1) << i) }
+  }
+  return bits
+}
+
+fn words_back(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if is_word(c = of[31 - i]) { bits = bits | (u32(1) << (31 - i)) } }
+  return bits
+}
+
+// The bytes of 32 that are not written in plain text.
+fn strange(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[i] < 0x20 or of[i] > 0x7E { bits = bits | (u32(1) << i) } }
+  return bits
+}
+
+fn strange_back(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[31 - i] < 0x20 or of[31 - i] > 0x7E { bits = bits | (u32(1) << (31 - i)) } }
+  return bits
+}
+
+// The first byte that belongs to a word, or the length of [of].
+fn first_word(of: [u8]) -> u64 {
+  for i in 0..length(of) {
+    let c = of[i]
+    if (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' { return i }
+  }
+  return length(of)
+}
+
+fn first_word_back(of: [u8]) -> u64 {
+  var found = length(of)
+  for i in 0..length(of) { if is_word(c = of[length(of) - 1 - i]) { found = length(of) - 1 - i } }
+  return found
+}
+
+// Bytes that matter: the ends of each range that is asked about, and the least and the greatest.
+const near: [u8; 16] = [0, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x2F, 0x30, 0x39, 0x3A, 0x5B, 0x5C, 0x5D, 0x7E, 0x7F, 0xFF]
+
+// Fills [to] with such bytes, or as [drawn] has them.
+fn draw(to: &[u8], drawn: [u8], plain: bool) {
+  for i in 0..length(to) {
+    let byte = drawn[i] else drawn[i % 7] else 0
+    to[i] = if plain then byte else near[byte & 15]
+  }
+}
+
+property(drawn: [u8], plain: bool, at: u32 in 0..=64) {
+  let text = stack([u8; 128])
+  draw(to = text, drawn = drawn, plain = plain)
+  let some = text[at..at + 32]
+  let that = text[at + 17]
+  same(of = some, that = that) == same_back(of = some, that = that)
+  words(of = some) == words_back(of = some)
+  strange(of = some) == strange_back(of = some)
+  special(of = text[at..at + 64]) == special_back(of = text[at..at + 64])
+  digits(of = text[at..at + 40], before = 1u64 << (at % 64)) == digits_back(
+        of = text[at..at + 40],
+        before = 1u64 << (at % 64),
+      )
+}
+
+property(drawn: [u8], plain: bool, at: u32 in 0..=63, count: u32 in 0..=65, than: u8) {
+  let text = stack([u8; 128])
+  draw(to = text, drawn = drawn, plain = plain)
+  let some = text[at..at + count]
+  above(of = some, than = than) == above_back(of = some, than = than)
+  first_word(of = some) == first_word_back(of = some)
+  first_special(of = some, at = min(at, count)) == first_special_back(of = some, at = min(at, count))
+}
+
+example {
+  let text = stack([u8; 64])
+  for i in 0..64 { text[i] = 'a' }
+  special(of = text) == 0 and first_special(of = text, at = 0) == 64
+  text[0] = '"'
+  text[63] = '\\'
+  special(of = text) == 0x8000000000000001
+  text[31] = 0x1F
+  text[32] = 0x20
+  special(of = text) == 0x8000000080000001
+  same(of = text[0..32], that = 0x1F) == 0x80000000
+}

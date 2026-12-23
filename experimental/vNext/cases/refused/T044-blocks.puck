@@ -1,0 +1,24 @@
+// edits mend it
+module Main
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+fn pick(n: u32, by: fn(i: u32) -> u32) -> u32 { return by(i = n) }
+fn returns() -> u32 {
+  var sum: u32 = 0
+  // says T044 placeholder
+  each(n = 3, do = (i) { if i == 0 { return } sum = wrap(sum + i) })
+  return sum
+}
+fn breaks() {
+  // The loop is around the call, and not in the block.
+  // says T044 placeholder
+  for k in 0..3 { each(n = 3, do = (i) { if i > 1 { break } }) }
+}
+fn gives() -> u32 {
+  // says T044 placeholder
+  return pick(n = 3, by = (i) { if i > 3 { return 1 } i })
+}
+fn inside() -> u32 {
+  var sum: u32 = 0
+  each(n = 3, do = (i) { for k in 0..i { if k > 5 { break } sum = wrap(sum + k) } })
+  return sum
+}

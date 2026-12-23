@@ -1,0 +1,191 @@
+module T
+import Views
+import Lists
+const nowhere: u32 = greatest(u32)
+struct List { items: &[u8] = [] count: u32 = 0 }
+// ---
+fn a1(there: [u8], text: [u8]) -> u64 {
+  var shared = min(length(there), max(length(text), 1) - 1)
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    if end == text { break }
+    shared -= 1
+  }
+  return length(there) - shared
+}
+
+fn a2(there: [u8], text: [u8]) -> u64 {
+  var shared = length(there)
+  while shared > 0 bound greatest(u32) {
+    if there[length(there) - shared] == 3 { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn a3(there: [u8], text: [u8]) -> u64 {
+  var shared = length(there)
+  while shared > 0 bound greatest(u32) {
+    if there[length(there) - shared] == 3 { break }
+    shared += 1
+  }
+  return shared
+}
+
+fn a4(there: [u8], text: [u8]) -> u64 {
+  var shared = min(length(there), length(text))
+  while shared > 0 bound greatest(u32) {
+    if there[length(there) - shared] == text[length(text) - shared] { break }
+    shared = shared / 2
+  }
+  return shared
+}
+
+fn a5(there: [u8], text: [u8]) -> u64 {
+  var shared = length(text)
+  while shared > 0 bound greatest(u32) {
+    if there[length(there) - shared] == 3 { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn a6(one: [u8], text: [u8]) -> u64 {
+  var there = one
+  var shared = min(length(there), length(text))
+  while shared > 0 bound greatest(u32) {
+    if there[length(there) - shared] == 3 { break }
+    there = there[1..]
+    shared -= 1
+  }
+  return shared
+}
+
+fn a7(one: [u8], text: [u8]) -> u64 {
+  var there = one
+  var shared = min(length(there), length(text))
+  while shared > 0 bound greatest(u32) {
+    if there[length(there) - shared] == 3 { break }
+    there = text
+    shared -= 1
+  }
+  return shared
+}
+
+fn a8(there: [u8], text: [u8]) -> u64 {
+  var low = 0u64
+  var high = min(length(there), 100)
+  while low < high bound 100 {
+    if there[low] == there[high - 1] { low += 1 } else { high -= 1 }
+  }
+  return length(there) - low
+}
+
+fn a9(own: List, text: [u8]) -> u64 {
+  var shared = min(length(own.items), length(text))
+  while shared > 0 bound greatest(u32) {
+    if own.items[length(own.items) - shared] == 3 { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn b1(pool: &Lists.List(u8), text: [u8]) -> u64 {
+  let there = pool.used()
+  let size = length(text)
+  var shared = min(length(there), max(size, 1) - 1)
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    let begin = text[0..shared] else ""
+    if end == begin { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn b2(there: [u8], text: [u8]) -> u64 {
+  let size = length(text)
+  var shared = min(length(there), max(size, 1) - 1)
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    let begin = text[0..shared] else ""
+    if end == begin { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn b3(there: [u8], text: [u8]) -> u64 {
+  var shared = min(length(there), max(length(text), 1) - 1)
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    let begin = text[0..shared] else ""
+    if end == begin { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn b4(there: [u8], text: [u8]) -> u64 {
+  var shared = min(length(there), max(length(text), 1) - 1)
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    let begin = text[0..shared] else ""
+    if length(end) == length(begin) + 1 { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn b5(there: [u8], text: [u8]) -> u64 {
+  var shared = min(length(there), length(text))
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    if end == text { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn b6(there: [u8], text: [u8]) -> u64 {
+  let size = length(text)
+  var shared = min(length(there), max(size, 1) - 1)
+  while shared > 0 bound nowhere {
+    let end = there[length(there) - shared..]
+    let begin = text[0..shared] else ""
+    if end == begin { break }
+    shared -= 1
+  }
+  return shared
+}
+
+fn c2(one: [u8], text: [u8]) -> u64 {
+  var there = one
+  var shared = min(length(there), length(text))
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    there = end[1..]
+    shared -= 1
+  }
+  return shared
+}
+
+fn c3(there: [u8], text: [u8]) -> u64 {
+  var shared = max(length(there), length(text))
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    let _ = end
+    shared -= 1
+  }
+  return shared
+}
+
+fn c4(there: [u8], text: [u8]) -> u64 {
+  var shared = min(length(there), length(text))
+  while shared > 0 bound greatest(u32) {
+    let end = there[length(there) - shared..]
+    if length(end) > 5 { shared = length(text) }
+    shared = shared / 2
+  }
+  return shared
+}

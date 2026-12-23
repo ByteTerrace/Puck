@@ -1,0 +1,9 @@
+// edits mend it
+raw module Main
+cell box
+fn at() -> u64 { return u64(address(box)) }
+fn through() -> u64 { return at() }
+example {
+  // says X002 placeholder
+  through() == 0
+}

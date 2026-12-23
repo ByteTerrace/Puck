@@ -28,13 +28,30 @@ export positional fn elements(c: &Checking.Checking, at: Checking.Found, type: u
   if not c.goes_on() or count == 0 or c.row(type).traits & .begins_apart == .none { return }
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let _ = c.draft.constant(.u64, 0, c.labels.c)
+  turned(&c, at, type, count) else { c.stop(.deep_types, 0) }
+}
+
+/// The same for the one value of [type] at the address [at].
+export positional fn one(c: &Checking.Checking, at: Checking.Found, type: u32) {
+  if not c.goes_on() or c.row(type).traits & .begins_apart == .none { return }
+  let own = stack(Element(at = at, nth = c.number(.u64, 0, c.draft.here()), of = type))
+  part(&c, &own, 0, type, 0) else { c.stop(.deep_types, 0) }
+}
+
+// Has a loop write what the [count] elements begin with.
+positional fn turned(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  type: u32,
+  count: u32,
+) depth Checking.most_nested bound Views.most {
   let turns = Bounds.between(0, i256(count) - 1)
   let outer = c.draft.open()
   let mark = c.learned.mark()
   let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
   let step = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
   let own = stack(Element(at = at, nth = c.value(step, c.plain(.u64), c.draft.code.maker(step)), of = type))
-  part(&c, &own, 0, type, 0) else { c.stop(.deep_types, 0) }
+  part(&c, &own, 0, type, 0)
   c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
   let turn = c.draft.shut(outer)
   let _ = c.learned.leave(&c.draft, mark)
@@ -71,7 +88,10 @@ positional fn part(
     return
   }
   if is_apart {
-    c.stop(.stack_of_begun_values, 0)
+    if run != 0 or row.is.form != .array { c.stop(.stack_of_begun_values, 0) }
+    if not c.goes_on() { return }
+    let first = Places.past(&c, Places.step(&c, own.at, own.nth, own.of, 0, none), offset, type)
+    turned(&c, Places.address(&c, first), row.is.of, row.is.count)
     return
   }
   let at = Places.past(&c, Places.step(&c, own.at, own.nth, own.of, 0, none), offset, type)

@@ -1,0 +1,10 @@
+// edits mend it
+module Main
+// says T040 placeholder
+fn lanes(a: u32) -> u32 where N in 2..=4 { return a }
+// says T040 placeholder
+fn both(a: T) -> u32 where T in unsigned, N in 2..=4 { return 1 }
+fn vector(a: TxN) -> u32 where T in u8, u16, N in 2..=4 { return 1 }
+// Only the limits say which one is meant, and a call has none.
+// says T040 placeholder
+fn limits(a: u32 in 0..=bits(T)) -> u32 where T in unsigned { return a }

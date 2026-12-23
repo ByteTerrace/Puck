@@ -1,0 +1,5 @@
+module Wrong
+fn f(v: i32x3 in 0..4) -> i32x2 in 0..4 {
+  // says T001 placeholder
+  return v
+}
