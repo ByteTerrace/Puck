@@ -119,6 +119,13 @@ export positional fn put_copy(from: &Room, of: &Lists.List(T)) -> [T] where T in
   return made
 }
 
+/// [items] in a place of their own.
+export positional fn put_copy_of(from: &Room, items: [T]) -> [T] where T in zeroed {
+  let made: &[T] = from.zeros(length(items))
+  for k in 0..length(items) { made[k] = items[k] else { break } }
+  return made
+}
+
 /// Has [of], whose rows lie elsewhere, hold them here, where it can grow.
 export positional fn take_in(from: &Room, of: &Lists.List(T)) where T in zeroed {
   let given = of.used()

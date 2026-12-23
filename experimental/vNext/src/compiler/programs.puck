@@ -12,6 +12,7 @@
 raw module Programs
 import Arenas
 import Backend
+import Blocks
 import Edited
 import Elf
 import Executables
@@ -117,6 +118,7 @@ export positional fn weave(
     if is_kept { says[k] = .kept else { break } }
   }
   Inliner.run(&c, &to, &m, says)
+  Blocks.run(&c, &to, &m, stays)
   Merged.keep(&c.room, &m, roots, false)
   if c.room.full {
     told.write("the system gives no memory for the code")

@@ -25,6 +25,10 @@ const nowhere: u32 = Pir.nowhere
 // Sizes are sums of [Edited.cost]. The frame, the moves and the spills of a call cost about as much as [always], so a
 // function that is no larger goes in everywhere.
 const always: u32 = 8
+// The size up to which a part of a function without calls goes in, where a call needs only some of its results, and the
+// number of results from which on this is asked.
+const small_part: u32 = 24
+const most_whole: u32 = 4
 // The largest function without loops and calls that goes into an innermost loop, however often it is called.
 const in_loop: u32 = 80
 // How much all copies of a function may add together, also those that went in already: of one without loops and calls
@@ -251,6 +255,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
     }
   }
   Unused.remove(&c)
+  if narrow(&c, &m, &all, &w) { Unused.remove(&c) }
   if c.changed { write(&c, &to, &m, wrap(own.row - 1)) }
   own.size = size_of(&c)
   own.hands_on = any(for at in c.order(0) { c.place(at).region == 0 and is_left(&c, all, at) })
@@ -269,8 +274,9 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
   if own.leaf { own.size = size_of(&c) }
 }
 
-// Puts the function [number] behind all others, with only the names and numbers that it still has.
-positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, number: u32) {
+/// Puts the function in row [number] of [m], as [c] has it, behind all others, with only the names and numbers that it
+/// still has.
+export positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, number: u32) {
   if not Edited.write(&c, 0, &to) { return }
   let made = stack(Pir.Function)
   made = Pir.begin(of = &m)
@@ -298,6 +304,82 @@ positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, number
   row.operands = made.operands
   row.numbers = made.numbers
   row.names = made.names
+}
+
+// Puts a function without calls in the place of each call that needs only some of its results, where what gives those is
+// no larger than [small_part]: `c.step(at).op` reads one number then and does not copy the whole row. Returns whether there was
+// one.
+positional fn narrow(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller) -> bool {
+  let order = c.order(0)
+  if not any(for at in order { c.step(at).op == .call and c.give_count(at) >= most_whole }) { return false }
+  let read: &[bool] = c.room.zeros(c.values.count)
+  for at in order { for v in c.reads(at) { read[v] = true else { return false } } }
+  var found = false
+  for at in order {
+    c.settle(at)
+    let step = c.step(at)
+    if step.op != .call { continue }
+    let gives = c.gives(at)
+    let own = all[step.symbol] else { continue }
+    if length(gives) < most_whole or length(gives) > 128 or own.row == 0 or own.apart or not own.leaf { continue }
+    if w.size + small_part > whole or not any(for v in gives { not (read[v] else true) }) { continue }
+    var needed: u128 = 0
+    for k in 0..min(length(gives), 128) {
+      let is_read = read[gives[k]] else true
+      if is_read { needed = needed | (1u128 << k) }
+    }
+    let size = size_for(&c, &m, m.functions.get(own.row - 1) else Pir.Function(), needed)
+    if size > small_part { continue }
+    put_in(&c, &m, &all, &w, at)
+    wrap(w.size -= own.size)
+    wrap(w.size += size)
+    found = true
+  }
+  if found { for at in c.order(0) { c.settle(at) } }
+  return found
+}
+
+// The size of what [f] does for those of its results that [needed] has a bit for, or [whole] where it does more than to
+// work out numbers, or has loops.
+positional fn size_for(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, needed: u128) -> u32 {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return whole }
+  let values: &[bool] = c.room.zeros(length(body.values))
+  // The branch that each step ends a side of, and one more.
+  let ends: &[u32] = c.room.zeros(length(body.steps))
+  for one in body.regions {
+    if one.owner != nowhere { ends[wrap(one.end - 1)] = wrap(one.owner + 1) else { return whole } }
+  }
+  var size: u32 = 0
+  let rows = body.steps
+  for i in 0..length(rows) {
+    let at = length(rows) - 1 - i
+    let step = rows[at]
+    let op = step.op
+    let reads = Pir.reads(of = &body, step = step)
+    let first = if op == .yield then (body.steps[wrap((ends[at] else 0) - 1)] else Pir.Step()).results.at
+        else step.results.at
+    if op == .leave or op == .yield {
+      for k in 0..min(length(reads), 128) {
+        let is_given = values[wrap(first + k)] else false
+        let asked = if op == .leave then (needed >> k) & 1 != 0 else is_given
+        if asked { values[reads[k]] = true else { return whole } }
+      }
+      continue
+    }
+    var lanes: u32 = 0
+    for k in 0..step.results.count {
+      let place = wrap(first + k)
+      let is_read = values[place] else false
+      if is_read { wrap(lanes += (body.values[place] else Pir.Value()).type.lanes) }
+    }
+    if op == .loop or op.within(.store, .exchange_if) or op.within(.call, .split) or op == .fault { return whole }
+    if lanes == 0 { continue }
+    for v in reads { values[v] = true else { return whole } }
+    let is_free = op == .constant or op == .prove or op == .vector or op == .extract or op == .insert
+    if not is_free { wrap(size += if op == .branch then 1 else lanes) }
+  }
+  return size
 }
 
 // Looks at the step [at], and returns whether others stand in its place now.
