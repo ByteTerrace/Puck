@@ -27,7 +27,7 @@ public static class Times {
         ("edit-tick", "slice", "worlds/slice/slice.puck", "pos = clamp(pos + vel, (-1, -1), (1, 1))", "pos = clamp(pos + vel, (-1, -1), (1, 0.5))"),
         ("edit-line", "nightshift", "worlds/nightshift/moths.puck", "inertia = 0.4,", "inertia = 0.41,"),
         ("edit-const", "nightshift", "worlds/nightshift/greenhouse.puck", "export const radius = 0.3", "export const radius = 0.31"),
-        ("edit-sentence", "node", "src/std/presentslots.puck", "-> u64 in 0..=4294967302 {", "-> u64 in 0..=4294967303 {"),
+        ("edit-sentence", "node", "src/std/contracts/presentslots.puck", "-> u64 in 0..=4294967302 {", "-> u64 in 0..=4294967303 {"),
     ];
 
     /// <summary>Returns the baseline column for a timed stage name.</summary>

@@ -4,14 +4,14 @@
 /// All indexed views reference the caller's plan bytes, which must remain valid for the lifetime of the [Plan].
 raw module Plans
 import Bytes
+import Integers
 import Layouts
+import Migrations
 import Origins
-import Programs
 import Reader
 import Refusals
 import Sha256
 import Views
-import Integers
 
 /// Execution plan target kind.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }
@@ -404,7 +404,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   p.programs = r.rest
   for i in 0..p.program_count {
     let origin = r.take(32)
-    let program = Programs.take_program(r = &r, arena = p.arena, takes = (act, block) {
+    let program = Migrations.take_program(r = &r, arena = p.arena, takes = (act, block) {
       p.has_place(act = act, block = block)
     })
     if length(program) == 0 { return .migration }
@@ -415,7 +415,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 }
 
 // Whether a step of a migration program can be for [block].
-fn has_place(p: &Plan, act: Programs.Act, block: u32) -> bool {
+fn has_place(p: &Plan, act: Migrations.Act, block: u32) -> bool {
   let one = &p.blocks[block] else { return false }
   return if act == .call then one.migrate != none else act != .begin or block > 0
 }
@@ -920,12 +920,12 @@ export fn input_most(p: &Plan) -> u64 {
 /// Returns the migration program slice whose source arena digest equals [origin], or `none` if absent.
 export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   let r = stack(Reader.Cursor)
-  let op = stack(Programs.Op)
+  let op = stack(Migrations.Op)
   r.open(p.programs)
   for i in 0..p.program_count {
     let same = r.take(32) == origin
     let begin = r.rest
-    for k in 0..Reader.entries(r = &r) { Programs.next(r = &r, op = &op) }
+    for k in 0..Reader.entries(r = &r) { Migrations.next(r = &r, op = &op) }
     if same {
       let whole = begin[0..wrap(length(begin) - length(r.rest))] else { return none }
       return whole

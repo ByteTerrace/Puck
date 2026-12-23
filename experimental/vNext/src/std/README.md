@@ -8,6 +8,9 @@ supplies system function addresses to [Pages](memory/pages.puck).
 Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
+[Contracts](contracts/) say what two programs hand each other, such as the launcher and
+the node, or the compiler and the node: both sides take it from there.
+
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
 Which of two neighbours to take:

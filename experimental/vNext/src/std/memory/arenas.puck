@@ -25,8 +25,9 @@
 /// for reuse. That lets [take] return zeroed memory without clearing it again. `room` uses those zero bytes directly
 /// and skips struct defaults.
 ///
-/// Only one thread may use an arena at a time. The language cannot detect stale views after [reset] or [close]. A world
-/// cannot import a `raw` module or store views in `state`, so a `tick` cannot use an arena.
+/// Only one thread may use an arena at a time. The language cannot detect stale views after [reset] or [close], and
+/// [Pages.System.strict] helps to find them. A world cannot import a `raw` module or store views in `state`, so a
+/// `tick` cannot use an arena.
 ///
 /// See Hanson, Fast Allocation and Deallocation of Memory Based on Object Lifetimes (1990), and Tofte and Talpin on
 /// regions (1997).
@@ -200,9 +201,11 @@ export fn reset(of: &Arena, to: u64) {
   if of.by != null {
     // A partial page must stay committed even if that leaves more than [kept] bytes above the mark.
     let ready = of.ready
-    let stay = min((to + kept + (Pages.page - 1)) / Pages.page * Pages.page, ready)
+    let system = &Pages.System(of.by)
+    let spare = if system.strict then 0 else kept
+    let stay = min((to + spare + (Pages.page - 1)) / Pages.page * Pages.page, ready)
     if stay < ready {
-      Pages.decommit(by = &Pages.System(of.by), at = base + stay, bytes = ready - stay)
+      Pages.decommit(by = &system, at = base + stay, bytes = ready - stay)
       of.ready = stay
     }
   }
@@ -318,6 +321,23 @@ example {
   let again = room([u8; 1], &arena.source) else { return }
   again[0] == 0
   arena.peak == 104
+}
+
+// A reset keeps pages for speed, and with [Pages.System.strict] only the one that the mark lies in. This system gives and
+// takes none, which [Arena.ready] does not tell.
+property(strict: bool, to: u32 in 0..=12000) {
+  let bytes = stack([u8; 16384])
+  let system = stack(Pages.System)
+  system.strict = strict
+  let arena = stack(Arena)
+  arena.over(bytes)
+  arena.by = address(system)
+  let ready = arena.held()
+  let _ = arena.take(12000)
+  arena.reset(to)
+  let page = Pages.page
+  arena.held() == (if strict and to < 12000 then min((to + (page - 1)) / page * page, ready) else ready)
+  arena.by = null
 }
 
 /// Closes [of] and invalidates all its views. Releases the entire reservation and all committed pages. A buffer

@@ -3,8 +3,8 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world stroll, code b4039a36b5110a8db10e6e4861eee9b8a076db75234ae67efc29dbf8559682d2
-machine AMD Custom CPU 1772, with the target's features (Zen 2: sha, no avx512)
+world stroll, code a08d7056420a4d3a9c96123efeab1026603dcdcf3af2524eb3c902c86b693d64
+machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Integers.high_product 88.00 a tick, 52800 calls (a, b)
   9223372036854775808, 9223372036854775808 × 3600

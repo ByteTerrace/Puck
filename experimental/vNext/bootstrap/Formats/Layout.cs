@@ -198,7 +198,7 @@ public sealed record HandleType(string Pool, int Capacity) : LType {
 }
 
 /// <summary>
-/// Sizes, alignments and places of layout types. The rules are <c>src/std/measures.puck</c>, by which the node opens a layout; this walks a type and asks them for
+/// Sizes, alignments and places of layout types. The rules are <c>src/std/contracts/measures.puck</c>, by which the node opens a layout; this walks a type and asks them for
 /// each part (<see cref="Rules"/>).
 /// </summary>
 public static class Measure {

@@ -3,8 +3,8 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world pinball, code d90b7ed0604f99a56e284ab2fb662cc3642d98c36c40c001354e1c1e29ae5740
-machine AMD Custom CPU 1772, with the target's features (Zen 2: sha, no avx512)
+world pinball, code cbc04bfaba9d998e8c99d76a49340447dd8f77576f7186c3fab4fc550e246461
+machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Angles.circle 3.85 a tick, 2308 calls (angle)
   3919933115663279718 × 1030
@@ -3127,6 +3127,26 @@ Measures.whole 0.03 a tick, 19 calls (bytes, align)
   ask 138: 0 / 19
 Measures.width 0.15 a tick, 90 calls (kind)
   ask 52: 90 / 90
+Migrations.next 0.01 a tick, 4 calls (r[0].length, op[0], op[12], op[16], op[112], op[120], op[128])
+  ask 109: 4 / 4
+  ask 166: 0 / 4, 0 / 4, 0 / 4, 0 / 4, 4 / 4, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0
+  ask 297: 0 / 0
+  ask 960: 0 / 0
+Migrations.take_program'simulation'block1 0.00 a tick, 2 calls (arena, r[0].length, r[16], with.1[64].length)
+  ask 0: 2 / 2, 2 / 2
+  ask 149: 2 / 2, 2 / 2, 2 / 2
+  ask 206: 0 / 2
+  ask 263: 0 / 2, 2 / 2, 2 / 2, 2 / 2, 2 / 2, 0 / 2, 0 / 2
+  ask 400: 0 / 2
+  ask 425: 2 / 2
+  loop 149: 2 / 2
+Migrations.writes 0.00 a tick, 2 calls (arena, op[0], op[8], op[12], op[16], op[20], op[24], op[28], op[48], op[72], op[112], op[120], op[136])
+  ask 135: 0 / 2, 0 / 2, 0 / 2, 0 / 2, 2 / 2, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0
+  ask 237: 0 / 0, 0 / 0, 0 / 0, 0 / 0
+  ask 549: 0 / 0
+  ask 666: 0 / 0
+  ask 707: 0 / 0
+  ask 845: 0 / 0, 0 / 0
 PresentSlots.at 1.00 a tick, 600 calls (i, count)
   0, 856 × 93
   1, 856 × 93
@@ -3272,26 +3292,6 @@ PresentSlots.try_acquire_write_slot 1.00 a tick, 600 calls (count, region[0])
   ask 0: 0 / 600
   ask 411: 600 / 600
   loop 116: 600 / 600
-Programs.next 0.01 a tick, 4 calls (r[0].length, op[0], op[12], op[16], op[112], op[120], op[128])
-  ask 109: 4 / 4
-  ask 166: 0 / 4, 0 / 4, 0 / 4, 0 / 4, 4 / 4, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0
-  ask 297: 0 / 0
-  ask 960: 0 / 0
-Programs.take_program'simulation'block1 0.00 a tick, 2 calls (arena, r[0].length, r[16], with.1[64].length)
-  ask 0: 2 / 2, 2 / 2
-  ask 149: 2 / 2, 2 / 2, 2 / 2
-  ask 206: 0 / 2
-  ask 263: 0 / 2, 2 / 2, 2 / 2, 2 / 2, 2 / 2, 0 / 2, 0 / 2
-  ask 400: 0 / 2
-  ask 425: 2 / 2
-  loop 149: 2 / 2
-Programs.writes 0.00 a tick, 2 calls (arena, op[0], op[8], op[12], op[16], op[20], op[24], op[28], op[48], op[72], op[112], op[120], op[136])
-  ask 135: 0 / 2, 0 / 2, 0 / 2, 0 / 2, 2 / 2, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0
-  ask 237: 0 / 0, 0 / 0, 0 / 0, 0 / 0
-  ask 549: 0 / 0
-  ask 666: 0 / 0
-  ask 707: 0 / 0
-  ask 845: 0 / 0, 0 / 0
 Reader.byte 2.00 a tick, 1200 calls (r[0].length)
   15 × 558
   ask 58: 1200 / 1200

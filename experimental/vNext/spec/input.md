@@ -3,7 +3,7 @@
 ## 1. Identities
 
 ```
-identity = federation[32] ‖ maker[32] ‖ family[64] ‖ nonce[16]           (144 bytes, src/std/identities.puck)
+identity = federation[32] ‖ maker[32] ‖ family[64] ‖ nonce[16]           (144 bytes, src/std/contracts/identities.puck)
 WorldId  = SHA-256(tag("puck.world.v2") ‖ identity)
 NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 ```

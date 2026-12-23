@@ -1,7 +1,7 @@
 namespace Puck.Formats;
 
 /// <summary>
-/// Programs that take the state of one plan to another (<c>spec/plan.md §6</c>). <c>src/std/programs.puck</c> checks and runs them, for the node and here, and
+/// Programs that take the state of one plan to another (<c>spec/plan.md §6</c>). <c>src/std/contracts/migrations.puck</c> checks and runs them, for the node and here, and
 /// <c>src/compiler/derivation.puck</c> derives them. The compiler sets what enters both when it is loaded.
 /// </summary>
 public static class MigrationProgram {

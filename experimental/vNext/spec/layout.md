@@ -36,7 +36,7 @@ to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
 
 ## 3. Pools, handles, generations
 
-[Measures](../src/std/measures.puck) lays out a [population](lang.md#populations)
+[Measures](../src/std/contracts/measures.puck) lays out a [population](lang.md#populations)
 as `pool<T, N>`. Let `W = ceil(N / 64)` and `stride = round(s, a)`.
 
 | Offset | Field |

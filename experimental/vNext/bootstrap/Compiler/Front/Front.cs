@@ -46,6 +46,8 @@ public static unsafe partial class Front {
     static ulong Hashed => Environment.GetEnvironmentVariable(HashedBy) is { Length: > 0 } said ? ulong.Parse(said, System.Globalization.CultureInfo.InvariantCulture) : 0;
     /// <summary>The variable that gives <see cref="Hashed"/> another number, for the processes of <c>puckc hashes</c>.</summary>
     public const string HashedBy = "PUCK_HASHES";
+    /// <summary>The variable that, set to 1, has the arenas of the front end keep no page behind their marks (<c>Pages.System.strict</c>), so that a view which is used too long faults.</summary>
+    const string StrictBy = "PUCK_STRICT_MEMORY";
 
     /// <summary>The code, where each function that <c>src/compiler/front.puck</c> exports is entered in it, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
     sealed record Made(Mapped Code, Dictionary<string, nint> Entries, nint System);
@@ -76,7 +78,8 @@ public static unsafe partial class Front {
         var from = NativeLibrary.Load(library);
         nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)).Select(at => OperatingSystem.IsWindows() ? Bridge(at) : at), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
-        ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, ulong, void>)entries["system"])(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3], Hashed);
+        ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, ulong, byte, void>)entries["system"])(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3], Hashed,
+            (byte)(Environment.GetEnvironmentVariable(StrictBy) == "1" ? 1 : 0));
         return new Made(code, entries, system);
     });
 
@@ -277,7 +280,7 @@ public static unsafe partial class Front {
         StateHash.Hashes = Fingerprinted;
         Measure.Rules = table => {
             if (Entered("measure") == 0) {
-                throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose bootstrap/seed is whole");
+                throw new InvalidOperationException("this puckc was built with a seed from before src/std/contracts/measures.puck was in it: build it from a tree whose bootstrap/seed is whole");
             }
             fixed (uint* t = table) return ((delegate* unmanaged<nint, long>)Entered("measure"))((nint)t) == 0;
         };
@@ -408,7 +411,7 @@ public static unsafe partial class Front {
         return Laid(Entered("layout_check"), text, types, 0, [], size, text.Length, (_, _, image) => new ReadOnlySpan<byte>((void*)image, size).ToArray());
     }
 
-    /// <summary>What is wrong with <paramref name="value"/>, by <c>src/std/layouts.puck</c>.</summary>
+    /// <summary>What is wrong with <paramref name="value"/>, by <c>src/std/contracts/layouts.puck</c>.</summary>
     static (int Wrong, int At, string Path) Mistake(byte[] layout, ReadOnlySpan<byte> value) {
         if (Entered("layout_value") == 0) throw Older("front.puck");
         var types = (int)BitConverter.ToUInt32(layout, 20);
@@ -421,7 +424,7 @@ public static unsafe partial class Front {
         }
     }
 
-    /// <summary>The fingerprint of <paramref name="arena"/>, by <c>src/std/fingerprints.puck</c>.</summary>
+    /// <summary>The fingerprint of <paramref name="arena"/>, by <c>src/std/contracts/fingerprints.puck</c>.</summary>
     static Fingerprint Fingerprinted(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena) {
         if (Entered("fingerprint") == 0) throw Older("front.puck");
         Span<byte> to = stackalloc byte[Fingerprint.Size];

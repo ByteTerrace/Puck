@@ -6,7 +6,7 @@ public static class StateHash {
     /// <summary>The bytes of an arena are a multiple of this many.</summary>
     public const int Line = 64;
 
-    /// <summary>Writes the fingerprint of an arena: <c>src/std/fingerprints.puck</c>, which the compiler sets when it is loaded.</summary>
+    /// <summary>Writes the fingerprint of an arena: <c>src/std/contracts/fingerprints.puck</c>, which the compiler sets when it is loaded.</summary>
     public delegate Fingerprint Hasher(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena);
     public static Hasher? Hashes { get; set; }
 
@@ -16,7 +16,7 @@ public static class StateHash {
         : LayoutDescriptor.Given(Hashes)(world, tick, simPlan, arena);
 }
 
-/// <summary>Validates restored block or snapshot bytes against a <see cref="LayoutDescriptor"/>, by <c>src/std/layouts.puck</c>, which the node loads a state with.</summary>
+/// <summary>Validates restored block or snapshot bytes against a <see cref="LayoutDescriptor"/>, by <c>src/std/contracts/layouts.puck</c>, which the node loads a state with.</summary>
 public static class Restore {
     /// <summary>Finds what is wrong with a value of a layout: the number of a <c>Layouts.Wrong</c>, or 0, where it lies and the keys that lead to it.</summary>
     public delegate (int Wrong, int At, string Path) Finder(byte[] layout, ReadOnlySpan<byte> value);
@@ -38,7 +38,7 @@ public static class Restore {
     }
 }
 
-/// <summary>What a present slot takes: a 64-byte header followed by the previous state, padding to 8 bytes and the current state (<c>src/std/presentslots.puck</c>).</summary>
+/// <summary>What a present slot takes: a 64-byte header followed by the previous state, padding to 8 bytes and the current state (<c>src/std/contracts/presentslots.puck</c>).</summary>
 public static class PresentSlot {
     public static int Size(int presentSize) => 64 + (presentSize + 7) / 8 * 8 + presentSize;
 

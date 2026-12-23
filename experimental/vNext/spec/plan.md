@@ -1,7 +1,7 @@
 # Plan
 
 The [composer](../src/compiler/composer.puck) writes immutable plans with
-[Blueprints](../src/std/blueprints.puck). [Plan.cs](../bootstrap/Formats/Plan.cs)
+[Blueprints](../src/std/contracts/blueprints.puck). [Plan.cs](../bootstrap/Formats/Plan.cs)
 and the [node](../src/node/plans.puck) read the same bytes. A switch takes effect at a tick boundary.
 
 ## 1. Products and their keys
@@ -268,7 +268,7 @@ offset `to`. Both ranges must fit (`PLN08`).
 Before execution, check writes against the new arena and reads against
 the read-only predecessor (`PLN11`). Zero gaps and apply the new defaults.
 Each program starts with `u32 count`, then `count` operations. Each starts with a
-[little-endian u32 opcode](../src/std/programs.puck) followed by its payload.
+[little-endian u32 opcode](../src/std/contracts/migrations.puck) followed by its payload.
 
 | Op | Payload | Effect |
 |---|---|---|

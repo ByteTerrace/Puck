@@ -19,7 +19,7 @@ import Literals
 import Maps
 import Measures
 import Memory
-import Programs
+import Migrations
 import Reader
 import Supplies
 import Texts
@@ -535,7 +535,7 @@ positional fn words(w: &Work, all: [u32]) {
 }
 
 // Begins a step with the numbers that it has. The texts and the bytes that it says come next.
-positional fn step(w: &Work, act: Programs.Act, numbers: [u32]) {
+positional fn step(w: &Work, act: Migrations.Act, numbers: [u32]) {
   wrap(w.to.steps += 1)
   w.words([u32(act)])
   w.words(numbers)
@@ -562,7 +562,7 @@ positional fn gone(w: &Work, from: u32, count: u32, kept: u32, path: [u8], began
 // its bytes it says so.
 struct Head { at: u32 steps: u32 says: u32 }
 
-positional fn head(w: &Work, act: Programs.Act, numbers: [u32]) -> Head {
+positional fn head(w: &Work, act: Migrations.Act, numbers: [u32]) -> Head {
   let head = Head(at = w.to.program.count, steps = w.to.steps, says = if act == .repeat then 16 else 20)
   w.step(act, numbers)
   return head
@@ -721,7 +721,7 @@ positional fn rows_over(w: &Work, o: Value, n: Value, asks: bool) {
     w.copy(o, 0, n, 0, count * row.stride)
     return
   }
-  let head = w.repeat(count, row, row_now, Programs.every)
+  let head = w.repeat(count, row, row_now, Migrations.every)
   if asks {
     w.copy(o, answered_at, n, asked_at, 8)
     w.copy(o, answered_at, n, answered_at, 8)
@@ -811,7 +811,7 @@ positional fn array(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool 
     w.copy(o, 0, n, 0, count * stride)
   } else if count > 1 and not w.repeating and changes(a, b) and a.pools == b.pools {
     // One that holds a pool that changes is repeated over its slots, so the elements around it are written one by one.
-    let head = w.repeat(count, a, b, Programs.every)
+    let head = w.repeat(count, a, b, Migrations.every)
     w.repeating = true
     if not w.value(o.inside(was.of, 0), n.inside(now.of, 0)) { return false }
     w.repeating = false
@@ -930,7 +930,7 @@ positional fn numbers(w: &Work, o: Value, was: Type, n: Value, now: Type, count:
   if held and (not w.cuts or was.form == .flags) { return false }
   let size = to.bytes()
   if wide {
-    let act: Programs.Act = if u32(from) & 1 == 1 then .sext else .zext
+    let act: Migrations.Act = if u32(from) & 1 == 1 then .sext else .zext
     w.step(act, [o.at, n.at, count, from.bytes() | (size << 8)])
   } else {
     w.copy(o, 0, n, 0, u64(count) * size)

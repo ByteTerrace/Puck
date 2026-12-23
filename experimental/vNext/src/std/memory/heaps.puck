@@ -8,7 +8,7 @@
 ///       return false
 ///     }
 ///     ...
-///     let _ = room([u64; 0], &heap.source, names)
+///     Growable.free_room(block = names, from = &heap.source)
 ///     Heaps.close(of = &heap)
 ///
 /// Each core allocates from its own heap but can [free] or [resize] a block from any heap. The design follows Leijen,

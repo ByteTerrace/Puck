@@ -1,6 +1,6 @@
 /// Programs that take the state of one plan to another (`spec/plan.md` §6): reads them, checks that they stay within
 /// both arenas, and runs them. The node loads a state with them, and the compiler checks and replays them.
-module Programs
+module Migrations
 import Layouts
 import Measures
 import Reader

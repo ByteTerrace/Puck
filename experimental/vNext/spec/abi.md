@@ -68,7 +68,7 @@ MigrateEnv, 8-aligned
 ```
 
 The stub’s [boot record](../bootstrap/Formats/Boot.cs) stays read-only until `run` returns.
-[Boots](../src/std/boots.puck) requires nonempty families and nonzero starting
+[Boots](../src/std/contracts/boots.puck) requires nonempty families and nonzero starting
 and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5.
 
 ```
@@ -211,7 +211,7 @@ compare the digest to `host_interface_hash`. Return 5 on mismatch (`ABI01`).
 | `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count` on the caller and helpers. Join before returning (§8). |
 | `attempt` | [Protect](#9-a-fault-in-the-code-of-a-world) `target(context)` of type `fn(ptr)->()` on up to 16 threads with sufficient stack. Calls cannot nest. Return 0 on success or the UTF-8 byte count in the 256-byte error buffer on a fault in the specified plan. |
 
-Each [save record](../src/std/identities.puck) has this layout.
+Each [save record](../src/std/contracts/identities.puck) has this layout.
 
 ```
 0          bytes[304] body       the checkpoint; the stub fills in the last 32, the name of the snapshot

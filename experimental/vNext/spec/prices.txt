@@ -13,7 +13,7 @@ Arenas.is_open                                     1.8                 1.8
 Arenas.mark                                        1.1                 1.1
 Arenas.open                                        16.3                16.3
 Arenas.over                                        5.3                 5.3
-Arenas.reset                                       17.8 + 0.6 each     17.8 + 0.6 each
+Arenas.reset                                       20.3 + 0.6 each     20.3 + 0.6 each
 Arenas.resize                                      34.7 + 0.5 each     34.7 + 0.5 each
 Arenas.root                                        54.6                54.6
 Arenas.take                                        31.1                31.1
@@ -65,8 +65,8 @@ Bits.reverse                                       3.3                 3.3
 Bits.spread2                                       2.9                 2.9
 Bits.spread2 by the worlds                         2.9                 2.9  512.00 a tick
 Bits.spread3                                       4.3                 4.3
-Blueprints.pass                                    3810794.0 at 100 each  3810794.0 at 100 each
-Blueprints.pass_frame                              30641.7 at 100 each  30641.7 at 100 each
+Blueprints.pass                                    3698952.1 at 100 each  3698952.1 at 100 each
+Blueprints.pass_frame                              29587.4 at 100 each  29587.4 at 100 each
 Boots.entries                                      1.8                 1.8
 Boots.entries by the worlds                        1.8                 1.8  0.01 a tick
 Boots.follow                                       1.8                 1.8
@@ -205,6 +205,7 @@ Growable.free for u32                              3.2                 3.2
 Growable.free_map for u32 to u32                   5.3                 5.3
 Growable.free_numbers                              3.2                 3.2
 Growable.free_ring for u32                         3.5                 3.5
+Growable.free_room for u32                         1.8                 1.8
 Growable.free_set for u32                          5.3                 5.3
 Growable.insert for u32                            5.9 + 0.6 each      5.9 + 0.6 each
 Growable.push for u32                              13.0                13.0
@@ -283,13 +284,13 @@ Layouts.advance by the worlds                      20.2                10954771.
 Layouts.begin                                      108978.3 at 100 each  108978.3 at 100 each
 Layouts.begin by the worlds                        10.1                108978.3 at 100 each  0.01 a tick
 Layouts.defaults                                   no limit known      no limit known
-Layouts.defaults by the worlds                     16830.1             no limit known  0.00 a tick
+Layouts.defaults by the worlds                     16835.1             no limit known  0.00 a tick
 Layouts.forget                                     no limit known      no limit known
 Layouts.holds                                      no limit known      no limit known
-Layouts.holds by the worlds                        16821.4             no limit known  0.01 a tick
+Layouts.holds by the worlds                        16832.3             no limit known  0.01 a tick
 Layouts.kept                                       35808.8 at 100 each  35808.8 at 100 each
 Layouts.mistake                                    no limit known      no limit known
-Layouts.mistake by the worlds                      16823.9             no limit known  0.01 a tick
+Layouts.mistake by the worlds                      16824.1             no limit known  0.01 a tick
 Layouts.offset_of                                  55058.5 at 100 each  55058.5 at 100 each
 Layouts.open                                       25165816.6 at 100 each  25165816.6 at 100 each
 Layouts.open by the worlds                         229.8               25165816.6 at 100 each  0.01 a tick
@@ -353,6 +354,12 @@ Measures.vector                                    6.7                 6.7
 Measures.vector by the worlds                      1.5                 6.7  0.01 a tick, 0.0 with `gpu` written in
 Measures.width                                     3.2                 3.2
 Measures.width by the worlds                       1.5                 3.2  0.07 a tick
+Migrations.cuts                                    0.0 + 67.0 each     0.0 + 67.0 each
+Migrations.next                                    67.5                67.5
+Migrations.next by the worlds                      8.1                 67.5  0.01 a tick
+Migrations.reads                                   7.4 + 74.8 each     7.4 + 74.8 each
+Migrations.writes                                  23.3                23.3
+Migrations.writes by the worlds                    2.9                 23.3  0.00 a tick
 Morton.decode2                                     7.5                 7.5
 Morton.decode3                                     8.9                 8.9
 Morton.encode2                                     4.3                 4.3
@@ -379,23 +386,23 @@ P384.signature_form                                18.3                18.3
 P384.verify                                        779185.5 + 604.2 each  779185.5 + 604.2 each
 Pages.commit                                       2.7                 2.7
 Pages.decommit                                     7.8 + 0.3 each      7.8 + 0.3 each
-Pages.linux                                        2.7                 2.7
+Pages.linux                                        3.0                 3.0
 Pages.release                                      1.7                 1.7
 Pages.reserve                                      10.3                10.3
 Pages.whole                                        2.7                 2.7
-Pages.windows                                      2.1                 2.1
-Pens.byte                                          33.5                33.5
+Pages.windows                                      2.4                 2.4
+Pens.byte                                          31.5                31.5
 Pens.digest                                        22.6 + 0.4 each     22.6 + 0.4 each
-Pens.flag                                          36.1                36.1
-Pens.half                                          33.3                33.3
+Pens.flag                                          33.9                33.9
+Pens.half                                          31.3                31.3
 Pens.is_whole                                      1.5                 1.5
-Pens.long                                          35.3                35.3
-Pens.long_text                                     51.2 + 0.4 each     51.2 + 0.4 each
+Pens.long                                          30.6                30.6
+Pens.long_text                                     49.2 + 0.4 each     49.2 + 0.4 each
 Pens.raw_bytes                                     18.2 + 0.4 each     18.2 + 0.4 each
 Pens.read                                          2.8                 2.8
-Pens.string                                        51.5 + 0.4 each     51.5 + 0.4 each
-Pens.strings                                       8753.7 at 100 each  8753.7 at 100 each
-Pens.word                                          33.0                33.0
+Pens.string                                        49.5 + 0.4 each     49.5 + 0.4 each
+Pens.strings                                       8574.6 at 100 each  8574.6 at 100 each
+Pens.word                                          31.0                31.0
 Pens.write                                         6.0                 6.0
 Populations.allocate                               5.5 + 2.1 each      5.5 + 2.1 each
 Populations.allocate by the worlds                 5.1                 5.5 + 2.1 each  0.01 a tick
@@ -434,12 +441,6 @@ Primes.nth                                         20532231.7          20567567.
 Primes.previous_prime                              3896932.0           3900393.1
 Primes.prime_factor                                339882.6 + 157164.9 each  417473.5 + 202144.7 each
 Primes.root_fraction                               20546657.2          20567634.9
-Programs.cuts                                      0.0 + 67.0 each     0.0 + 67.0 each
-Programs.next                                      67.5                67.5
-Programs.next by the worlds                        8.1                 67.5  0.01 a tick
-Programs.reads                                     7.4 + 74.8 each     7.4 + 74.8 each
-Programs.writes                                    23.3                23.3
-Programs.writes by the worlds                      2.9                 23.3  0.00 a tick
 Queues.clear for u32                               17.2                17.2
 Queues.get for u32                                 5.2                 5.2
 Queues.pop for u32                                 2.7                 2.7

@@ -4,31 +4,31 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, PassTimes, Plans, PresentSlots, WorldSets, Snapshots, Swapchains, Vk, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, WorldSets, Snapshots, Swapchains, Vk, Win
 import Boots
 import Bytes
 import Devices
 import Frames
 import Identities
 import Inputs
+import Integers
 import Layouts
-import Os
 import Migrations
+import Origins
+import Os
+import PlanMigrations
 import Plans
 import Players
-import Origins
-import Programs
 import PresentSlots
 import Reader
 import Refusals
-import WorldSets
 import Sha256
 import Snapshots
 import Sorts
 import States
 import Texts
 import Views
-import Integers
+import WorldSets
 import Xxh128
 
 // Lifecycle states documented in src/node/README.md.
@@ -793,7 +793,7 @@ positional fn assemble(
     let was = &w.generations[i]
     if g.shape != was.shape {
       k.program = p.program(was.shape) else { return .unmigrated }
-      if not Programs.reads(program = k.program, arena = was.arena) { return .migration }
+      if not Migrations.reads(program = k.program, arena = was.arena) { return .migration }
     }
   }
   why = mapped(host, &node, &g, &p)
@@ -923,10 +923,10 @@ positional fn mapped(host: Host, node: &State, g: &Generation, p: &Plans.Plan) -
   }
   let program = p.program(nothing[..]) else { return .none }
   let r = stack(Reader.Cursor)
-  let op = stack(Programs.Op)
+  let op = stack(Migrations.Op)
   r.open(program)
   for k in 0..r.entries() bound 4294967295 {
-    Programs.next(r = &r, op = &op)
+    Migrations.next(r = &r, op = &op)
     if op.act != .begin { continue }
     let i = p.step_of(op.block) else { return .exports }
     let start = host.export(handle = g.mapped, block = op.block, ordinal = op.count)
@@ -2410,12 +2410,12 @@ struct Move { kit: ptr before: [u8] after: &[u8] env: ptr done: bool }
 fn run_migration(context: ptr) {
   let m = &view_from_pointer(&[Move], context, 1)[0]
   let k = &view_from_pointer(&[Kit], m.kit, 1)[0]
-  m.done = Migrations.run(
+  m.done = PlanMigrations.run(
     program = k.program,
     before = m.before,
     after = m.after,
     p = &k.plan,
-    env = &Migrations.Env(m.env),
+    env = &PlanMigrations.Env(m.env),
   )
 }
 
@@ -2430,7 +2430,7 @@ positional fn carry(host: Host, node: &State, w: &World, a: &Generation, b: &Gen
     Views.copy(to = arena(&b), from = arena(&a))
   } else {
     b.number_pools(t)      // A population that is carried over keeps the one that it has.
-    let env = stack(Migrations.Env)
+    let env = stack(PlanMigrations.Env)
     env.tick = t
     env.world = address(w.id)
     env.reason = address(w.candidate.reason)
