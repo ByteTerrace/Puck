@@ -32,8 +32,8 @@ public sealed partial class Checker {
             Noted(at, its, member, null, use);
             return;
         }
-        // The name of a member of a population has parts, and the answer of a script is its own: nothing in the source declares them.
-        if (ScriptSymbol.Is(type) || type is Ty.Record { Name: var own } && own.Contains('.')) return;
+        // The name of a member of a population has parts, and the answer of a script is its own: nothing in the source declares them. What `open.question` has are the parameters of `open`.
+        if (ScriptSymbol.Is(type) || type is Ty.Record { Name: var own } && own.Contains('.') && !own.EndsWith(".question", StringComparison.Ordinal)) return;
         var (home, name) = type switch { Ty.Record r => (r.Home, r.Name), Ty.Enum e => (e.Home, e.Name), _ => (null, "") };
         Noted(at, home, name, member, use);
     }
