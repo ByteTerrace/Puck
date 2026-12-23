@@ -302,8 +302,8 @@ positional fn stub(
       return none
     }
     let is_signed = Pe.is_signed(file = held.body)
-    if let was = stamped(&m, held.body, "0.0.0.0", "") {
-      let now = stamped(&m, given, "0.0.0.0", "") else ""
+    if let was = stamped(&m, held.body, "0.0.0.0", "0.0.0.0") {
+      let now = stamped(&m, given, "0.0.0.0", "0.0.0.0") else ""
       if was == now and (not stamping.signs or (is_signed and Signing.is_trusted(&m, held.body))) { return held.body }
     }
     if is_signed and not stamping.signs {
