@@ -1,0 +1,4 @@
+module Repro
+
+// says T019 placeholder
+fn turned(x: fixed64x2) -> fixed64x2 { return wrap(x * 2 + (0.5, 1)) }

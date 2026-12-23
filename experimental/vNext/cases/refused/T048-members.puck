@@ -1,0 +1,49 @@
+// A member may be gone, and what a population has is counted.
+module Stale
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id) -> u32 {
+  own.units.remove(id)
+  // says T048 "may be gone"
+  return own.units[id].hp
+}
+
+module Changed
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(own: &State, id: units.Id) {
+  // says T048 "may be gone"
+  own.units[id].hp = 1
+}
+
+module Other
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] ships: [Unit; ..=8] }
+fn f(own: &State, id: units.Id) -> bool {
+  // says T001
+  return own.ships.remove(id)
+}
+
+module Open
+struct Unit { hp: u32 = 9 }
+// says T048
+state { units: [Unit; ..8] }
+
+module Unproved
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] n: u32 = 3 }
+// says T048
+fn f(own: &State, id: units.Id) -> Unit { return own.units[id] }
+
+module Number
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+// says T001
+fn f(own: &State, n: u32) -> bool { return own.units.remove(n) }
+
+module Whole
+state { hits: [u32; ..=8] }
+fn f(own: &State) {
+  // says T048
+  for (id, n) in &own.hits { own.hits.remove(id) }
+}

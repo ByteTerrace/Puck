@@ -1,0 +1,12 @@
+module ink
+pass dots: compute(3) {
+  kernel(i: element_index) -> i32x2 { (i, i) }
+}
+pass hue: compute(3) {
+  kernel(i: element_index) -> float32 { float32(dots[i].x) }
+}
+pass lines: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), hue[i], 1) }
+  fragment -> color0 { (1, 1, 1, 1) }
+  draw 3
+}

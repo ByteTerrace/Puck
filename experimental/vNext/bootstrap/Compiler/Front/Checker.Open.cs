@@ -302,12 +302,14 @@ public sealed partial class Checker {
         lending.ForEach(w => w.Of.Keeps = []);
         foreach (var w in walks.Where(w => !w.Walk.Lends)) w.Of.Keeps = [];
         for (var waiting = lending; waiting.Count > 0;) {
-            var grown = waiting.Where(w => w.Walk.Walk().ToList() is var keeps && !w.Of.Keeps!.IsSupersetOf(keeps) && Union(w.Of.Keeps, keeps)).Select(w => w.Of).ToHashSet();
+            // What a walk finds of the others is what they were known to keep before this round, so the walks of a round go side by side.
+            var found = waiting.AsParallel().AsOrdered().Select(w => (w.Of, Keeps: w.Walk.Walk().ToList())).ToList();
+            var grown = found.Where(w => !w.Of.Keeps!.IsSupersetOf(w.Keeps) && Union(w.Of.Keeps, w.Keeps)).Select(w => w.Of).ToHashSet();
             waiting = lending.Where(w => w.Of.Calls.Any(c => grown.Contains(c.Callee))).ToList();
         }
         var told = new HashSet<Span>();
+        Parallel.ForEach(walks, w => _ = w.Walk.Walk().Count());
         foreach (var (f, walk) in walks) {
-            _ = walk.Walk().Count();
             // A body that was kept has the places that it had in its source.
             var (of, by) = (f.Walked!, unused.GetValueOrDefault(f, f.Syntax).Span.Start - (f.Kept?.Symbol ?? f).Syntax.Span.Start);
             walk.Check((at, message) => {

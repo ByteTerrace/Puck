@@ -124,14 +124,32 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     public Digest HashOf(string name) => declared.TryGetValue(name, out var known) ? known : declared[name] = new ModuleInterface(module, Seq<(string, Ty)>.Empty,
         exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw) { Scripts = Scripts.Where(e => e.Name == name).ToArray(), Generics = Generics.Where(g => g.Name == name).ToArray() }.Hash;
 
+    /// <summary>Tells types apart as they do themselves, but hashes only what stands first in them: a struct such as that of a checker leads to hundreds of others.</summary>
+    sealed class ByName : IEqualityComparer<Ty> {
+        public static readonly ByName One = new();
+        public bool Equals(Ty? a, Ty? b) => ReferenceEquals(a, b) || a is not null && a.Equals(b);
+        public int GetHashCode(Ty t) => t switch {
+            Ty.Record r => HashCode.Combine(3, r.Name, r.Home, r.Members.Count, r.Of.Count),
+            Ty.Enum e => HashCode.Combine(4, e.Name, e.Home, e.Values.Count),
+            Ty.View v => HashCode.Combine(5, GetHashCode(v.Element)),
+            Ty.Ref r => HashCode.Combine(6, GetHashCode(r.Target)),
+            Ty.Array a => HashCode.Combine(7, GetHashCode(a.Element)),
+            Ty.Maybe m => HashCode.Combine(8, GetHashCode(m.Of)),
+            Ty.Plain or Ty.Special or Ty.Open => t.GetHashCode(),
+            _ => t.GetType().GetHashCode(),
+        };
+    }
+
     public byte[] Encode() {
-        var (table, index) = (new ByteWriter(), new Dictionary<Ty, int>());
+        var (table, index, met) = (new ByteWriter(), new Dictionary<Ty, int>(ByName.One), new Dictionary<Ty, int>(ReferenceEqualityComparer.Instance));
         // The child precedes the type that names it in the table.
         ByteWriter With(int tag, Ty child) {
             var at = Of(child);
             return table.U8(tag).U32(at);
         }
-        int Of(Ty t) {
+        // Most types are met again as the same object.
+        int Of(Ty t) => met.TryGetValue(t, out var at) ? at : met[t] = Placed(t);
+        int Placed(Ty t) {
             if (index.TryGetValue(t, out var known)) {
                 return known;
             }

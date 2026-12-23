@@ -1,0 +1,8 @@
+module Repro
+
+flags Kind: u8 {
+  one = 1 from single
+  // says F002 placeholder
+  retired single = 4
+}
+fn number(k: Kind) -> u8 { return u8(k) }

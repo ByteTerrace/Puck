@@ -46,6 +46,8 @@ export enum Means: u8 {
   field = 13     /// A field of that state: the member with this number.
   input = 14     /// [Checking.inputs]. Only `tick` and `begin` name one.
   family = 15    /// Structs with a number of lanes ([Families]).
+  sampled = 16   /// A record in a shader. Its members are read where they are used.
+  computed = 17  /// A compute pass in [Checking.graphics].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -67,6 +69,17 @@ export enum Gives: u8 {
   value = 4      /// A value of the code.
   parts = 5      /// Several numbers, which stand at [Found.parts].
   place = 6      /// What lies in memory [Found.offset] bytes behind the address [Found.value]. `Places` reads it.
+  sampled = 7    /// [Found.value] names a row of [Checking.samples].
+}
+
+/// A record read through a shader table or a constant. Its index is evaluated once, before any member is read.
+export struct Sample {
+  type: u32
+  table: u32 = 0
+  index: u32 = nowhere
+  start: u32 = 0
+  offset: u32 = 0
+  latest: bool = false
 }
 
 /// Whether what an expression runs can run where nobody asks for it.
@@ -223,6 +236,14 @@ export struct Input {
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
 }
 
+/// A script of the module. The state has a field of its name for it, behind those that the source has there.
+export struct Script {
+  name: u32 = 0
+  node: u32 = 0
+  function: u32 = nowhere  /// What goes on with it up to its next `wait`, in [Checking.functions].
+  type: u32 = 0            /// What the field is, once the state is known.
+}
+
 /// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
 
@@ -325,6 +346,10 @@ export struct Graphics {
   depth: bool = false
   blend: Blend = .none
   push: u32 = 0
+  kernel: u32 = nowhere
+  elements: u32 = 0
+  first_word: u32 = 0
+  words: u32 = 0
 }
 
 export enum Blend: u8 { none = 0 over = 1 add = 2 }
@@ -488,6 +513,13 @@ export enum Goes: u8 {
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
 export struct Flow { goes: Goes from: u32 = 0 to: u32 = 0 by: u32 = nowhere node: u32 = 0 }
 
+/// That the member at the address [value] is the one that [name] names in the population [at], which is of [type].
+export struct Home { value: u32 = nowhere type: u32 = 0 at: Found = Found() name: Found = Found() }
+
+/// That the code took members out of the populations of [type], or added some, or called the function [by], which may
+/// do both.
+export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
+
 /// That the steps from [step] on were written for the statement [node].
 export struct Site { step: u32 = 0 node: u32 = 0 }
 
@@ -551,10 +583,17 @@ export struct Checking {
   /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
   played: u32
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
+  world: u32                     /// There, the value that leads to what the world has besides the state.
+  scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
+  scripts_stopped: bool          /// Whether there are others, which the checker cannot do yet.
+  /// Whether the function that is checked goes on with a script, and whether that runs to its end from here.
+  is_script: bool
+  is_last: bool
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
+  samples: Lists.List(Sample)
   functions: Lists.List(Function)
   graphics: Lists.List(Graphics)
   severals: Lists.List(Several)
@@ -621,6 +660,8 @@ export struct Checking {
   named: Lists.List(Named)       /// What its variables were by now.
   calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
+  homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
+  stirs: Lists.List(Stir)        /// What it did with populations by now.
   sites: Lists.List(Site)        /// The statements that its steps were written for, in the order of the steps.
   returned: Lists.List(Returned)  /// What its statements have it give.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
@@ -944,7 +985,11 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
 /// What [name] stands for before a `(`, where no variable, constant or field can stand.
 export positional fn called(c: &Checking, name: u32) -> Meaning {
   var what = c.meaning(name)
-  while what.means == .local or what.means == .constant or what.means == .field or what.means == .input bound nowhere {
+  while what.means == .local
+      or what.means == .sampled
+      or what.means == .constant
+      or what.means == .field
+      or what.means == .input bound nowhere {
     what = c.meanings.get(what.was) else Meaning()
   }
   return what
@@ -1002,7 +1047,10 @@ export positional fn speak(c: &Checking) {
 /// `Slot(p) = one`, which alone has a value behind a call.
 export positional fn target(c: &Checking, node: u32) -> u32 {
   var at = c.part(node, 0)
-  if c.kind(at) == .Invoke and c.count(node) == 1 { at = c.part(c.part(c.part(at, 1), 0), 0) }
+  // Behind the step there can be an `else`.
+  if c.kind(at) == .Invoke and (c.count(node) == 1 or c.kind(c.part(node, 1)) == .Block) {
+    at = c.part(c.part(c.part(at, 1), 0), 0)
+  }
   return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
 }
 
