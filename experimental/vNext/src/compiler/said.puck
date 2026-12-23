@@ -143,17 +143,6 @@ export positional fn put(b: &Book, text: [u8]) {
   b.supply.push_all(&b.words, text)
 }
 
-const digits = "0123456789ABCDEF"
-
-positional fn put_number(b: &Book, n: u32, base: u32 in 2..=16) {
-  var unit: u32 = 1
-  while unit <= n / base bound 32 { sat(unit *= base) }
-  while unit > 0 bound 32 {
-    b.supply.push(&b.words, digits[n / unit % base])
-    unit /= base
-  }
-}
-
 // The letter [literal] as a string, where `"` needs a backslash and `'` none.
 positional fn put_string(b: &Book, literal: [u8]) {
   let last = length(literal) - 1 else { return }
@@ -211,7 +200,11 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
     } else if mark == texts_from + 5 {
       b.put_string(here)
     } else if mark < length(marks) {
-      b.put_number(b.number, if mark == texts_from + 6 then 10 else 16)
+      let digits = stack([u8; Texts.longest_number])
+      b.put(
+        if mark == texts_from + 6 then Texts.decimal(b.number, digits)
+            else Texts.hexadecimal(value = b.number, least = 1, capitals = true, to = digits),
+      )
     } else if here == "" and rest.consume_prefix("`{}`") {
       b.put("end of file")
     } else {

@@ -190,19 +190,12 @@ positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
   return made == .changed or made == .kept
 }
 
-// The digits of [text] as 16 bytes with zeros behind them, or `false` if they are none.
-positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
+/// Reads the 1 to 32 digits in base 16 of [text] as 16 bytes, with zeros behind them. Returns `false` for another text.
+export positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
   if length(text) == 0 or length(text) > 32 { return false }
-  for k in 0..length(text) {
-    let c = text[k]
-    let digit: u8 = if c >= '0' and c <= '9' then c - '0'
-        else if c >= 'a' and c <= 'f' then c - 'a' + 10
-        else if c >= 'A' and c <= 'F' then c - 'A' + 10
-        else 255
-    if digit > 15 { return false }
-    to[k / 2] = to[k / 2] | (if k & 1 == 0 then wrap(digit << 4) else digit)
-  }
-  return true
+  let all = stack([u8; 32])
+  for k in 0..32 { all[k] = text[k] else '0' }
+  return Texts.read_hex(text = all, to = to)
 }
 
 // Writes the release that the store runs: the node and the worlds, with the launcher [active].

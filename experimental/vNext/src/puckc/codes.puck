@@ -17,6 +17,7 @@ import Sessions
 import Sha256
 import Shell
 import Symbols
+import Texts
 import Workspace
 
 const nowhere: u32 = Pir.nowhere
@@ -216,13 +217,10 @@ export positional fn write_step(
   name: [u8],
   constants: [Constant],
 ) {
-  let digits = "0123456789abcdef"
+  let digits = stack([u8; Texts.longest_number])
   let at = wrap(i.at - origin)
   p.write("  ")
-  for k in 0..4 {
-    let digit = (at >> (12 - 4 * k)) & 15
-    p.write(digits[digit..digit + 1])
-  }
+  p.write(Texts.hexadecimal(value = at & 0xFFFF, least = 4, capitals = false, to = digits))
   p.write("  ")
   let line = stack(Lists.List(u8))
   Listing.write(r = &p.room, to = &line, i = i, origin = origin, name = name)

@@ -110,7 +110,7 @@ positional fn operand(
       formula(&r, &b, steps, at, &said, inner, &to)
       if one != step.results.at {
         r.push(&to, '.')
-        r.push(&to, '0' + wrap(u8(one - step.results.at)) % 10)
+        r.push_number(&to, sat(one - step.results.at))
       }
       return
     }

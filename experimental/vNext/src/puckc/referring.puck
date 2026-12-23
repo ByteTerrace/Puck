@@ -236,10 +236,9 @@ positional fn url(a: &Answers.Answer, path: [u8]) -> [u8] {
     if is_plain(c) {
       a.table.room.push(&all, c)
     } else {
-      let digits = "0123456789ABCDEF"
+      let digits = stack([u8; Texts.longest_number])
       a.table.room.push(&all, '%')
-      a.table.room.push(&all, digits[c >> 4])
-      a.table.room.push(&all, digits[c & 15])
+      a.table.room.push_all(&all, Texts.hexadecimal(value = c, least = 2, capitals = true, to = digits))
     }
   }
   return all.used()
