@@ -173,6 +173,8 @@ static partial class Both {
     /// <summary>What running a function both ways shows.</summary>
     static (Judged, string) Judge(Planting.Made one, Planting.Made two, string f, FunctionSymbol? symbol, ICollection<string> called) {
         var isOpen = one.Pir.Functions.Any(g => Whole(g.Name) == f && g.IsOpen);
+        // No processor runs a shader.
+        if (one.Pir.Functions.Any(g => Whole(g.Name) == f && (g.Stage != Stage.None || g.Effect == Effect.Gpu))) return (Judged.Unreached, "a shader");
         if (Code(one, f) is var (code, versions) && Code(two, f)?.Code == code) return (Judged.Code, isOpen ? $"{versions} versions" : "");
         if (symbol?.Test is not null) return Alike(one, two, symbol);
         if (symbol is not null && Planting.Pair.Runs(symbol)) {

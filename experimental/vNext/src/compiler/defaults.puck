@@ -141,6 +141,13 @@ export positional fn image(c: &Checking.Checking) -> [u8] {
   return bytes
 }
 
+/// The bytes that a place of [type] begins as where nothing says more than its type.
+export positional fn begun(c: &Checking.Checking, type: u32) -> [u8] {
+  let bytes: &[u8] = c.kept.zeros(c.row(type).bytes)
+  lay(&c, bytes, 0, type, 0) else { c.stop(.deep_types, 0) }
+  return bytes
+}
+
 // Writes what a place of [type] that lies at [at] in [to] begins with where that is not zero: the numbers in the run
 // [run], or what its type says.
 positional fn lay(

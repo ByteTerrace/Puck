@@ -42,6 +42,7 @@ export positional fn begin(c: &Checking.Checking, node: u32) {
   })
   if not asks { return }
   let first = c.draft.constant(.u64, 1, c.labels.c)
+  let _ = c.draft.constant(.u64, 0, c.labels.c)
   c.ticks = Locals.hide(&c, c.name("tick'"), Records.said(&c, c.plain(.u64)), first)
 }
 

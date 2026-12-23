@@ -1,0 +1,7 @@
+module Lamps
+state { lit: bool = false }
+script flash() { wait 2 }
+pass ink: compute(3) {
+  // says E005 suggestion
+  kernel(i: element_index) -> u32 { flash.ticks_left }
+}

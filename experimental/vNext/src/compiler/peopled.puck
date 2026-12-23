@@ -59,8 +59,13 @@ export positional fn is_said(c: &Checking.Checking, node: u32) -> bool {
   return sign == "..=" or sign == ".."
 }
 
-/// The type that [node] says for a field of the state or for a member of a struct, which is a population of members of
-/// the type [of], at most [count].
+/// Whether [node] is `var units: [Unit; ..=8]`, a population that lives as long as its block runs.
+export positional fn is_crowd(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Var and c.count(node) == 1 and is_said(&c, c.first(node))
+}
+
+/// The type that [node] says for a field of the state, for a member of a struct or for a variable, which is a
+/// population of members of the type [of], at most [count].
 export positional fn type_of(c: &Checking.Checking, of: u32, count: u32, node: u32) -> u32 {
   if c.row(of).traits & .lodges == .none { c.stop(.member_of_a_population, node) }
   let sign = c.tree.tokens.text(wrap(c.tree.node(c.part(node, 0)).end + 1))
@@ -70,8 +75,9 @@ export positional fn type_of(c: &Checking.Checking, of: u32, count: u32, node: u
   return c.entered(Types.Type(form = .population, of = of, count = count, name = name, home = c.run("")))
 }
 
-// What the population is called that the field or the member [node] holds: `flock`, or `Camp.army`.
+// What the population is called that the field, the member or the variable [node] holds: `flock`, or `Camp.army`.
 positional fn name_of(c: &Checking.Checking, node: u32) -> [u8] {
+  if c.kind(node) == .Var { return c.word(node, 1) }
   for one in c.structs.used() {
     if c.kind(one.node) != .Struct or node < one.node or node >= c.tree.node(one.node).next { continue }
     return c.names.text(Imports.under(&c, c.names.text(one.name), c.word(node, 0)))
@@ -195,9 +201,9 @@ export positional fn taken(c: &Checking.Checking, type: u32, does: Change) -> Ch
 // ---- Where its parts lie
 
 // What stands behind each other in a population, by the bytes before it, and the bytes from one member to the next.
-struct Parts { rows: u32 = 0 ages: u32 = 0 number: u32 = 0 first: u32 = 0 step: u32 = 0 }
+export struct Parts { rows: u32 = 0 ages: u32 = 0 number: u32 = 0 first: u32 = 0 step: u32 = 0 }
 
-positional fn parts_of(c: &Checking.Checking, type: u32) -> Parts {
+export positional fn parts_of(c: &Checking.Checking, type: u32) -> Parts {
   let is = c.row(type).is
   let of = c.row(is.of)
   let count: u32 in 0..=Measures.most_slots = clamp(is.count, 0, Measures.most_slots)
@@ -276,6 +282,15 @@ export positional fn count(c: &Checking.Checking, at: Checking.Found, node: u32)
 
 /// Removes all members of the population at [at].
 export positional fn clear(c: &Checking.Checking, at: Checking.Found, node: u32) {
+  empty(&c, at, node)
+  if not c.goes_on() { return }
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+  Places.wrote(&c, at)
+  end(&c, at.type)
+}
+
+/// The same without a word to who reads the place again.
+export positional fn empty(c: &Checking.Checking, at: Checking.Found, node: u32) {
   let own = parts_of(&c, at.type)
   let from = c.args.count
   show(&c, past(&c, at, 0), own.rows, .u64, true)
@@ -283,10 +298,6 @@ export positional fn clear(c: &Checking.Checking, at: Checking.Found, node: u32)
   c.kept.push(&c.args, c.draft.constant(.u64, own.step, c.labels.c))
   let _ = call(&c, "clear", from, node)
   c.kept.push(&c.stirs, Checking.Stir(type = at.type))
-  if not c.goes_on() { return }
-  let _ = c.draft.constant(.u32, 0, c.labels.c)
-  Places.wrote(&c, at)
-  end(&c, at.type)
 }
 
 // Whether the member lives that [name] names, a value that stands for itself.
@@ -316,51 +327,178 @@ positional fn slot(c: &Checking.Checking, name: Checking.Found) -> u32 {
   return Operators.proved(&c, Records.leaf(&c, name, 0), false, c.draft.here())
 }
 
-/// Adds [value] to the population at [at], if there is room, and returns the name of the new member. Without [is_told]
-/// nobody asks for that.
-export positional fn add(
-  c: &Checking.Checking,
-  at: Checking.Found,
-  value: Checking.Found,
-  is_told: bool,
-  node: u32,
-) -> Checking.Found {
+/// A member that is being added: the population [at], the address [there] of its place, which holds zeros, what
+/// `allocate` gave, and what is needed to go on behind the code that runs where there is a place.
+export struct New {
+  at: Checking.Found
+  there: Checking.Found = Checking.Found()
+  taken: Optionals.Opened = Optionals.Opened()
+  age: u32 = nowhere
+  none_yet: u32 = nowhere
+  was: u32 = nowhere
+}
+
+/// Takes a place for one more member of the population at [at], if there is room. What it is to hold is worked out by
+/// now, and is written there before [come].
+export positional fn coming(c: &Checking.Checking, at: Checking.Found, node: u32) -> New {
+  var one = New(at = at)
   let own = parts_of(&c, at.type)
-  let is = c.row(at.type).is
-  if c.row(is.of).traits & (.in_place | .peopled) != .none { c.stop(.members_that_stay_in_memory, node) }
+  let count = c.row(at.type).is.count
+  one.taken = Optionals.opened(&c, allocated(&c, at, own, node))
+  if not c.goes_on() { return one }
+  c.kept.push(&c.stirs, Checking.Stir(type = at.type, adds = true))
+  one.none_yet = c.draft.constant(.u32, 0, c.labels.c)
+  one.was = c.draft.open()
+  let ages = past(&c, at, own.ages)
+  one.age = load(&c, index(&c, ages, place(&c, one.taken.value, count), 4), 0, .u32).value
+  let to = past(&c, at, own.first)
+  one.there = index(&c, to, place(&c, one.taken.value, count), own.step)
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  return one
+}
+
+/// The name of the member [one], which has all that it holds. Without [is_told] nobody asks for that.
+export positional fn come(c: &Checking.Checking, one: New, is_told: bool, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
+  let own = parts_of(&c, one.at.type)
+  let is = c.row(one.at.type).is
+  numbered(&c, one.at, own, one.there, is.of, 0) else { c.stop(.deep_types, node) }
+  let yes = c.draft.shut(one.was)
+  let _ = c.draft.open()
+  let no = c.draft.shut(one.was)
+  if not c.goes_on() { return Checking.Found() }
+  c.draft.end(yes, Pir.Step(op = .yield), [one.age])
+  c.draft.end(no, Pir.Step(op = .yield), [one.none_yet])
+  let given = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), c.name("kept"))
+  let _ = c.draft.branch(one.taken.there.value, yes, no, [given], .learnt)
+  Places.wrote(&c, one.at)
+  if not is_told { return Checking.Found() }
+  let parts = c.parts.count
+  c.kept.push(&c.parts, place(&c, one.taken.value, is.count))
+  c.kept.push(&c.parts, c.value(given, c.plain(.u32), c.draft.here()))
+  c.kept.push(&c.parts, load(&c, Places.address(&c, one.at), own.number, .u64))
+  c.kept.push(&c.parts, one.taken.there)
+  return Records.made(&c, Optionals.type_of(&c, names_of(&c, one.at.type)), parts)
+}
+
+/// [value] as one that stands for itself, for a member that is added.
+export positional fn member_of(c: &Checking.Checking, value: Checking.Found) -> Checking.Found {
   let first = Records.held(&c, value)
   for nth in 0..Records.count(first) { Records.zero(&c, Records.leaf(&c, first, nth)) }
-  let from = c.args.count
-  show(&c, past(&c, at, 0), own.rows, .u64, true)
-  show(&c, past(&c, at, own.ages), is.count, .u32, true)
-  let taken = Optionals.opened(&c, call(&c, "allocate", from, node))
-  if not c.goes_on() { return Checking.Found() }
-  c.kept.push(&c.stirs, Checking.Stir(type = at.type, adds = true))
-  let none_yet = c.draft.constant(.u32, 0, c.labels.c)
+  return first
+}
+
+// The place that a new member of the population at [at] gets, if there is one. Members that hold populations give each
+// of these a number: how many were made here, behind the number of this one. No number is given twice, so that there is
+// no place any more after 2^32 - 1 of them.
+positional fn allocated(c: &Checking.Checking, at: Checking.Found, own: Parts, node: u32) -> Checking.Found {
+  let is = c.row(at.type).is
+  let many = pools(&c, is.of) else 0
+  if many == 0 { return taking(&c, at, own, node) }
+  let none_there = c.draft.constant(.u64, 0, c.labels.c)
+  let never = c.draft.constant(.bool, 0, c.labels.c)
+  let made = load(&c, Places.address(&c, at), sat(own.number + 8), .u64)
+  let last = c.draft.constant(.u64, i256(greatest(u32)) - many, c.labels.c)
+  let has_room = ask(&c, .at_most, made.value, last)
   let was = c.draft.open()
-  let ages = past(&c, at, own.ages)
-  let age = load(&c, index(&c, ages, place(&c, taken.value, is.count), 4), 0, .u32)
-  let to = past(&c, at, own.first)
-  let there = index(&c, to, place(&c, taken.value, is.count), own.step)
-  let _ = c.draft.constant(.ptr, 0, c.labels.c)
-  Places.write(&c, Places.past(&c, there, 0, is.of), first)
+  let found = Records.values(&c, taking(&c, at, own, node), false)
   let yes = c.draft.shut(was)
   let _ = c.draft.open()
   let no = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
-  c.draft.end(yes, Pir.Step(op = .yield), [age.value])
-  c.draft.end(no, Pir.Step(op = .yield), [none_yet])
-  let given = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), c.name("kept"))
-  let _ = c.draft.branch(taken.there.value, yes, no, [given], .learnt)
-  Places.wrote(&c, at)
-  if not is_told { return Checking.Found() }
+  c.draft.end(yes, Pir.Step(op = .yield), Checking.args_of(&c, found.at, c.args.count))
+  c.draft.end(no, Pir.Step(op = .yield), [none_there, never])
+  c.args.count = min(c.args.count, found.at)
+  let place = c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), c.name("kept"))
+  let there = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.name("kept"))
+  let _ = c.draft.branch(has_room, yes, no, [place, there], .learnt)
   let parts = c.parts.count
-  c.kept.push(&c.parts, place(&c, taken.value, is.count))
-  c.kept.push(&c.parts, c.value(given, c.plain(.u32), c.draft.here()))
-  c.kept.push(&c.parts, load(&c, Places.address(&c, at), own.number, .u64))
-  c.kept.push(&c.parts, taken.there)
-  return Records.made(&c, Optionals.type_of(&c, names_of(&c, at.type)), parts)
+  c.kept.push(&c.parts, c.value(place, c.plain(.u64), c.draft.here()))
+  c.kept.push(&c.parts, c.value(there, c.plain(.bool), c.draft.here()))
+  return Records.made(&c, Optionals.type_of(&c, c.plain(.u64)), parts)
+}
+
+positional fn taking(c: &Checking.Checking, at: Checking.Found, own: Parts, node: u32) -> Checking.Found {
+  let from = c.args.count
+  show(&c, past(&c, at, 0), own.rows, .u64, true)
+  show(&c, past(&c, at, own.ages), c.row(at.type).is.count, .u32, true)
+  return call(&c, "allocate", from, node)
+}
+
+/// Whether [type] is a population that is a field of the state, and does not lie in a struct.
+export positional fn is_field(c: &Checking.Checking, type: u32) -> bool {
+  return is_one(&c, type) and not any(for byte in c.text(c.row(type).is.name) { byte == '.' })
+}
+
+/// Notes that all members of the populations in a place of [type] are others now.
+export positional fn replaced(c: &Checking.Checking, type: u32) {
+  c.kept.push(&c.stirs, Checking.Stir(type = type, adds = true))
+  c.kept.push(&c.stirs, Checking.Stir(type = type))
+  end(&c, 0)
+}
+
+// How many populations lie in a value of [type].
+positional fn pools(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if row.traits & .peopled == .none { return 0 }
+  if row.is.form == .population { return 1 }
+  if row.is.form == .array {
+    let each = pools(&c, row.is.of) else 0
+    return sat(row.is.count * each)
+  }
+  var all: u32 = 0
+  for one in c.members(type) {
+    let each = pools(&c, one.type) else 0
+    all = sat(all + each)
+  }
+  return all
+}
+
+// Gives a number to each population in the new member [there] of the one at [at], in the part of the type [type] that
+// lies [offset] bytes behind its beginning.
+positional fn numbered(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  own: Parts,
+  there: Checking.Found,
+  type: u32,
+  offset: u32,
+) depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if row.traits & .peopled == .none or not c.goes_on() { return }
+  if row.is.form == .population {
+    let base = Places.address(&c, at)
+    let made = load(&c, base, sat(own.number + 8), .u64)
+    let next = more(&c, made.value, c.draft.constant(.u64, 1, c.labels.c))
+    stored(&c, next, base, sat(own.number + 8))
+    let number = load(&c, base, own.number, .u64)
+    let again = load(&c, base, sat(own.number + 8), .u64)
+    stored(&c, more(&c, number.value, again.value), there, sat(offset + parts_of(&c, type).number))
+    return
+  }
+  if row.is.form == .array {
+    for nth in 0..row.is.count {
+      let next = sat(offset + sat(nth * Records.stride(&c, row.is.of)))
+      numbered(&c, at, own, there, row.is.of, next) else { c.stop(.deep_types, 0) }
+    }
+    return
+  }
+  var next = offset
+  for one in c.members(type) {
+    next = Places.aligned(&c, next, one.type)
+    numbered(&c, at, own, there, one.type, next) else { c.stop(.deep_types, 0) }
+    next = sat(next + c.row(one.type).bytes)
+  }
+}
+
+positional fn more(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  let row = Pir.Step(op = .add, mode = .wrap)
+  return c.draft.put(row, [a, b], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
+}
+
+positional fn stored(c: &Checking.Checking, value: u32, to: Checking.Found, bytes: u32) {
+  let row = Pir.Step(op = .store, number = bytes)
+  let _ = c.draft.code.append(row, [value, to.value], c.draft.code.no_values(), c.draft.region)
 }
 
 // The place [of], which `allocate` gave, as the u32 that a name has.
@@ -388,6 +526,18 @@ export positional fn found(
   c.kept.push(&c.homes, Checking.Home(value = there.value, type = at.type, at = at, name = id))
   c.learned.begin_life(&c.draft, there.value)
   return there
+}
+
+/// The place [found] itself, or what only reads the struct with arrays there where that lies in a member of a
+/// population: no value of such a struct is ever made.
+export positional fn shown(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  let row = c.row(found.type)
+  if found.gives != .place or row.is.form != .record or row.traits & .in_place == .none { return found }
+  if row.traits & .holds_view != .none or not leads_to(&c, found.value, false) { return found }
+  let at = Places.address(&c, found)
+  let parts = c.parts.count
+  c.kept.push(&c.parts, at)
+  return Records.made(&c, c.entered(Types.Type(form = .reference, marks = .one, of = found.type)), parts)
 }
 
 /// Asks again whether the member lives that [there] leads to, which [found] gave, where it may have been removed since.
@@ -518,6 +668,7 @@ export positional fn end_by(c: &Checking.Checking, at: u32) {
 export positional fn end_in(c: &Checking.Checking, node: u32) {
   if c.homes.count == 0 { return }
   for at in node..max(node, c.tree.node(node).next) {
+    if rewritten(&c, at) != 0 { end(&c, 0) }
     if c.kind(at) != .Invoke or c.built_in(at).does != .nothing { continue }
     let callee = c.part(at, 0)
     let to = Leads.target(&c, at)
@@ -665,10 +816,21 @@ export positional fn skips(c: &Checking.Checking, node: u32) -> bool {
   return does.removes or not does.adds
 }
 
+// The type of the place with populations that the assignment [node] writes to, as `camps[i] = Camp()` does, or 0.
+positional fn rewritten(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Assign { return 0 }
+  let to = c.target(node)
+  let is_state = c.kind(to) == .Name and c.word(to, 0) == "state" and c.plays
+  let type = if is_state then c.state else Leads.led(&c, Leads.before(&c, to))
+  return if c.row(type).traits & .peopled != .none then type else 0
+}
+
 /// What [node] may do with the populations of [type].
 export positional fn moves(c: &Checking.Checking, node: u32, type: u32) -> Moves {
   var own = Moves()
   for at in node..max(node, c.tree.node(node).next) {
+    let of = rewritten(&c, at)
+    if of != 0 and may_hold(&c, of, type) { own = Moves(adds = true, removes = true) }
     if c.kind(at) != .Invoke or c.built_in(at).does != .nothing { continue }
     let callee = c.part(at, 0)
     let to = target(&c, at)
@@ -678,7 +840,10 @@ export positional fn moves(c: &Checking.Checking, node: u32, type: u32) -> Moves
       let all = (c.severals.get(to.at) else Checking.Several()).versions
       for k in 0..all.count {
         let version = c.versions.get(wrap(all.at + k)) else Checking.Version()
-        if may_move(&c, version.function, type) { own = Moves(adds = true, removes = true) }
+        // The checker stopped in what has no function, so there is no code of it.
+        if version.function != nowhere and may_move(&c, version.function, type) {
+          own = Moves(adds = true, removes = true)
+        }
       }
     } else if c.kind(callee) == .Select and lies_in(&c, c.part(callee, 0)) == type {
       let name = Records.selected(&c, callee)
@@ -729,7 +894,7 @@ positional fn element_of(c: &Checking.Checking, type: u32) -> u32 {
 }
 
 // The same as [lies_in] of the name [node]: of what the function is given, of the last `let` or `for` in front that has
-// it, or of the state.
+// it, of the last population that is a variable, or of the state.
 positional fn of_name(c: &Checking.Checking, node: u32) -> u32 {
   let text = c.word(node, 0)
   let name = c.name(text)
@@ -739,7 +904,15 @@ positional fn of_name(c: &Checking.Checking, node: u32) -> u32 {
   for at in own.node..max(own.node, node) {
     let is_let = c.kind(at) == .Let and c.word(at, 1) == text and c.word(at, 2) == "="
     let is_each = c.kind(at) == .For and c.count(at) == 2 and node < c.tree.node(at).next and each(&c, at) == text
-    if is_let or is_each { last = at }
+    if is_let or is_each or (is_crowd(&c, at) and c.word(at, 1) == text) { last = at }
+  }
+  if c.kind(last) == .Var {
+    // Nobody has worked out how many there can be, and nobody asks.
+    let one = c.part(c.first(last), 0)
+    let what = if c.kind(one) == .NamedType then c.meant(one) else Checking.Meaning()
+    let of = if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
+    let as_one = Types.Type(form = .population, of = of, count = 1, name = c.run(text), home = c.run(""))
+    return if of == 0 then 0 else c.entered(as_one)
   }
   if last != nowhere {
     let from = lies_in(&c, c.part(last, 0))
@@ -954,10 +1127,11 @@ export positional fn is_there(c: &Checking.Checking, own: Round, name: Checking.
 export positional fn visited(c: &Checking.Checking, own: Round, name: Checking.Found) -> Checking.Found {
   let from = c.draft.here()
   let there = member(&c, own.at, parts_of(&c, own.at.type), Records.leaf(&c, name, 0))
-  if not own.writes { return Places.read(&c, there, from) }
+  let is_value = c.row(there.type).traits & .in_place == .none
+  if not own.writes and is_value { return Places.read(&c, there, from) }
   c.kept.push(&c.homes, Checking.Home(value = there.value, type = own.at.type, at = own.at, name = name))
   c.learned.begin_life(&c.draft, there.value)
-  return Borrows.taken(&c, there, 0)
+  return if own.writes then Borrows.taken(&c, there, 0) else shown(&c, there)
 }
 
 /// Whether the code from [from] on did more with the population of the loop [own] than was seen in front of it.

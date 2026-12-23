@@ -379,7 +379,7 @@ positional fn goes_on(f: &Facts, c: &Edited.Code, at: u32, p: u32, next: u32, st
 }
 
 // What stands for [value] on this way through a loop.
-positional fn on_way(f: &Facts, value: u32) -> u32 {
+export positional fn on_way(f: &Facts, value: u32) -> u32 {
   var v = value
   for _ in 0..nowhere {
     let about = &f.about.items[v] else { return v }
@@ -394,13 +394,13 @@ positional fn number_on_way(f: &Facts, c: &Edited.Code, value: u32) -> i128? {
 }
 
 // The step in the loop [at] that gives [value], or [Pir.nowhere].
-positional fn within(f: &Facts, c: &Edited.Code, at: u32, value: u32) -> u32 {
+export positional fn within(f: &Facts, c: &Edited.Code, at: u32, value: u32) -> u32 {
   let maker = c.maker(f.on_way(value))
   return if maker != nowhere and c.within(maker, c.step(at).region) then maker else nowhere
 }
 
 // Has the results of the branch [at] be those of its side [region], or themselves again for 0.
-positional fn take(f: &Facts, c: &Edited.Code, at: u32, region: u32) {
+export positional fn take(f: &Facts, c: &Edited.Code, at: u32, region: u32) {
   for k in 0..c.give_count(at) {
     if let about = &f.about.items[c.give_at(at, k)] {
       about.arm = if region == 0 then nowhere else c.end_read(region, k)
@@ -474,6 +474,37 @@ positional fn gained(
   return unknown
 }
 
+// Whether the loop [at] leaves [value] at [p] or [start] on every way through it that goes on.
+positional fn keeps(
+  f: &Facts,
+  c: &Edited.Code,
+  at: u32,
+  value: u32,
+  p: u32,
+  start: u32,
+  left: u32 in 0..=40,
+) -> bool depth 41 bound 65536 {
+  if f.stops(&c, at) { return true }
+  if f.left == 0 { return false }
+  wrap(f.left -= 1)
+  let v = f.on_way(value)
+  if v == p or c.stand(v) == c.stand(start) { return true }
+  if let a = constant(&c, v) { if let b = constant(&c, start) { if a == b { return true } } }
+  let maker = f.within(&c, at, v)
+  let step = c.step(maker)
+  if step.op == .prove and left != 0 { return f.keeps(&c, at, c.read_at(maker, 0), p, start, left - 1) }
+  if (step.op == .select or (step.op == .branch and step.other != 0)) and left != 0 {
+    let branches = step.op == .branch
+    if branches { f.take(&c, maker, step.region) }
+    let one = f.keeps(&c, at, if branches then v else c.read_at(maker, 1), p, start, left - 1)
+    if branches { f.take(&c, maker, step.other) }
+    let two = f.keeps(&c, at, if branches then v else c.read_at(maker, 2), p, start, left - 1)
+    if branches { f.take(&c, maker, 0) }
+    return one and two
+  }
+  return false
+}
+
 /// How much more the loop [at] has in [slot] with each turn after which it goes on, if that is one number. For [wraps]
 /// it may hold in the low bits alone.
 export positional fn step_of(f: &Facts, c: &Edited.Code, at: u32, slot: Edited.Slot, wraps: bool) -> i128? {
@@ -484,7 +515,9 @@ export positional fn step_of(f: &Facts, c: &Edited.Code, at: u32, slot: Edited.S
   let down = f.gained(&c, at, slot.next, slot.param, false, deepest)
   f.wraps = false
   if up == nowhere and down == nowhere { return 0 }
-  return if up != unknown and up != nowhere and down == wrap(0 - up) then up else none
+  if up != unknown and up != nowhere and down == wrap(0 - up) { return up }
+  f.left = most_steps
+  return if f.keeps(&c, at, slot.next, slot.param, slot.start, deepest) then 0 else none
 }
 
 // A comparison that a loop goes on by. [ends] is one for a way that takes no other turn.

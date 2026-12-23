@@ -654,19 +654,6 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
   let _ = c.is_done(own.name, true)
 }
 
-// How the parameter [node] of the type [said] is handed over: a struct that holds arrays is read where it lies, and so
-// is a population.
-positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
-  let row = c.row(said.type)
-  if row.traits & .in_place == .none or not c.goes_on() { return said }
-  let is_struct = row.is.form == .record and row.traits & .holds_view == .none and row.is.marks & .asks == .none
-  if not is_struct and row.is.form != .population {
-    c.stop(.functions_that_take_what_stays_in_memory, node)
-    return said
-  }
-  return Records.said(&c, c.entered(Types.Type(form = .reference, marks = .one, of = said.type)))
-}
-
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
@@ -692,7 +679,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     if kind == .Parameters {
       var one = c.first(part)
       while one != nowhere and c.goes_on() bound nowhere {
-        let type = in_its_place(&c, Expressions.said(&c, c.part(one, 0)), one)
+        let type = Expressions.in_its_place(&c, Expressions.said(&c, c.part(one, 0)), one)
         let param = Checking.Param(name = c.name(c.word(one, 0)), type = type)
         c.kept.push(&c.params, param)
         Records.shades(&c, at, param.type.type)
