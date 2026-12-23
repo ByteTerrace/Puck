@@ -1,6 +1,6 @@
-/// `puckc uses numbers`: the whole numbers as the sources write them, ranked by how often they run, beside how often the
-/// code of each module holds them, and what the machine code does with each shape of them. It is a report: it decides
-/// nothing and changes no code.
+/// `puckc uses numbers`: the whole numbers as the sources write them, ranked by how often they run, beside how often
+/// the code of each module holds them, and what the machine code does with each shape of them. It is a report: it
+/// decides nothing and changes no code.
 raw module Numbered
 import Answers
 import Backend
@@ -28,17 +28,32 @@ const shape_names: [[u8]] = ["0", "1", "another single bit", "every bit below on
 positional struct Longer { form: [u8] instead: [u8] }
 
 const longer: [Longer] = [
-  ("`mov r, 0` (5 or 7 bytes)", "`xor r, r` (2 or 3 bytes) does it wherever no flag is still needed, which this count does not look at"),
+  (
+    "`mov r, 0` (5 or 7 bytes)",
+    "`xor r, r` (2 or 3 bytes) does it wherever no flag is still needed, which this count does not look at"
+  ),
   ("`movabs r, n` (10 bytes) of a number that fits 32 bits", "`mov r32, n` (5 bytes) does it"),
-  ("`movabs r, n` (10 bytes) of a negative number that fits 32 bits", "`mov r64, n` with a 32-bit number (7 bytes) does it"),
+  (
+    "`movabs r, n` (10 bytes) of a negative number that fits 32 bits",
+    "`mov r64, n` with a 32-bit number (7 bytes) does it"
+  ),
   ("`movabs r, n` (10 bytes) of a single bit", "`xor r, r` and `bts r, k` (7 or 8 bytes, two instructions) do it"),
-  ("`movabs r, n` (10 bytes) of every bit below one", "`or r, -1` and `shr r, k` (8 bytes, two instructions) do it, or `bzhi` where a register holds the count"),
+  (
+    "`movabs r, n` (10 bytes) of every bit below one",
+    "`or r, -1` and `shr r, k` (8 bytes, two instructions) do it, or `bzhi` where a register holds the count"
+  ),
   ("a 32-bit number in an instruction where 8 bits hold it", "the form with an 8-bit number is 3 bytes shorter"),
   ("`and r, 0xFF` or `and r, 0xFFFF` (6 bytes)", "`movzx` (3 or 4 bytes) does it"),
   ("`cmp r, 0`", "`test r, r` is a byte shorter"),
   ("`imul r, r, n` with n a single bit (3 cycles)", "`shl` or `lea` does it in 1"),
-  ("`movabs r, n` (10 bytes) of a number that the same function has loaded before", "a register that keeps it saves the load"),
-  ("`movabs r, n` (10 bytes) of a number that a register holds on every way there", "the load can go, or be a copy of 3 bytes"),
+  (
+    "`movabs r, n` (10 bytes) of a number that the same function has loaded before",
+    "a register that keeps it saves the load"
+  ),
+  (
+    "`movabs r, n` (10 bytes) of a number that a register holds on every way there",
+    "the load can go, or be a copy of 3 bytes"
+  )
 ]
 
 // How often the code has a form of [longer], in how many functions, and the one with most of them.
@@ -130,7 +145,9 @@ positional fn compile(
         longer = counts,
         holders = &made.holders,
         from = &r.arena.source,
-      ) { return false }
+      ) {
+        return false
+      }
       let title = Pir.text(of = &w.merge.to, symbol = one.piece.name)
       for k in 0..length(counts) {
         let times = counts[k]
@@ -328,7 +345,10 @@ positional fn say_spellings(a: &Answers.Answer, ways: [Uses.Way], pool: [u8]) {
     var best = nowhere
     for k in 0..u32(min(length(ways), 1 << 24)) {
       if any(for x in taken { x == k }) { continue }
-      if ways[k].sum.count > ((ways[best] else Uses.Way(sum = Uses.Sum(runs = 0, count = 0, unknown = 0), text = 0, length = 0)).sum.count) { best = k }
+      if ways[k].sum.count > ((ways[best]
+              else Uses.Way(sum = Uses.Sum(runs = 0, count = 0, unknown = 0), text = 0, length = 0)).sum.count) {
+        best = k
+      }
     }
     let way = ways[best] else { break }
     taken[n] = best
@@ -425,7 +445,7 @@ positional fn share(a: &Answers.Answer, part: u64, whole: u64) -> [u8] {
 positional struct Head { text: [u8] columns: u32 }
 
 const heads: [Head] = [
-  ("written", 8), ("share", 7), ("made", 7), ("share", 7), ("8 bits", 8), ("32 bits", 8), ("64 bits", 8),
+  ("written", 8), ("share", 7), ("made", 7), ("share", 7), ("8 bits", 8), ("32 bits", 8), ("64 bits", 8)
 ]
 
 positional fn say_shapes(a: &Answers.Answer, made: &Made, written: [u32; 5]) {
@@ -489,7 +509,7 @@ positional fn say_shapes(a: &Answers.Answer, made: &Made, written: [u32; 5]) {
     Form(f.extended, " `movzx` for the low 8 or 16 bits and "),
     Form(f.low, " `bzhi` for every bit below one. Tables beside the code give "),
     Form(f.tables, " numbers and "),
-    Form(f.vector_tables, " vectors."),
+    Form(f.vector_tables, " vectors.")
   ])
   for one in forms {
     a.say(Columns.grouped(&r, one.number))
@@ -520,7 +540,9 @@ positional fn say_longer(a: &Answers.Answer, made: &Made, most: u32) {
     let form = longer[best] else { break }
     let one = made.cases[best] else { break }
     done[best] = true else { break }
-    if n == 0 { a.say("\nWhere the code is longer than its numbers need, each with the function that has most of it:\n") }
+    if n == 0 {
+      a.say("\nWhere the code is longer than its numbers need, each with the function that has most of it:\n")
+    }
     let line = stack(Lists.List(u8))
     Columns.right(&r, &line, Columns.grouped(&r, count), 8)
     a.say(line.used())

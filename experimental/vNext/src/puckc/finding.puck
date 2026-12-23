@@ -1,8 +1,8 @@
 /// `puckc find`: every place in the sources whose code is an expression of the form that rules are written in
 /// ([Rules]), with how often it runs, what it costs and the machine code that it becomes.
 ///
-/// The code is what the checker makes of each function, before any call is inlined or any rule applied, so each place is
-/// one of the source. Places with the same operations on the same types are one form.
+/// The code is what the checker makes of each function, before any call is inlined or any rule applied, so each place
+/// is one of the source. Places with the same operations on the same types are one form.
 raw module Finding
 import Alone
 import Answers
@@ -303,7 +303,10 @@ positional fn say_spot(a: &Answers.Answer, spot: Spot) {
   a.say(own.name)
   a.say(".")
   let module = &Sessions.checked_at(own.made)[0].checking.module
-  a.say(Symbols.written(Pir.text(of = &module, symbol = (module.functions.get(spot.function) else Pir.Function()).name)))
+  a.say(Symbols.written(Pir.text(
+    of = &module,
+    symbol = (module.functions.get(spot.function) else Pir.Function()).name,
+  )))
   if spot.times > 1 { a.say_count(" (", spot.times, " times)") }
   a.say("  ")
   let text = a.table.text_of(spot.page)

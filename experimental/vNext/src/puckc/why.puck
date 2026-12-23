@@ -31,9 +31,7 @@ import Views
 import Workspace
 
 const nowhere: u32 = 0xFFFFFFFF
-const zeros: [u8; 32] = [
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-]
+const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 // How long to wait for the save that a node makes when a world stops, and how long between two looks.
 const patience: u32 = 3000
 const each_look: u32 = 20
@@ -237,7 +235,13 @@ positional fn simulation_digest(text: [u8], to: &[u8; 32]) {
 }
 
 // Has [h] begin with the save [last]. One of the plan before comes to this one as the node brings it there.
-positional fn restore(m: &Shell.Shell, p: &Program, root: [u8], last: &Identities.Checkpoint, h: &Replays.History) -> bool {
+positional fn restore(
+  m: &Shell.Shell,
+  p: &Program,
+  root: [u8],
+  last: &Identities.Checkpoint,
+  h: &Replays.History,
+) -> bool {
   let arena = Saves.arena_of(&m, root, &last) else {
     h.trouble = "The state of the save is damaged. Restore the save or use --seed."
     return false
@@ -300,18 +304,21 @@ positional fn answer(
     }
     one.generation = generation
     let ended = h.removal(&of)
-    say(&m, [
-      field,
-      " = none after tick ",
-      when,
-      " (member ",
-      number(&m, one.place),
-      ":",
-      number(&m, generation),
-      if ended == 0 then " already gone at the save at tick " else " gone, removed at tick ",
-      number(&m, if ended == 0 then h.start else ended),
-      ")"
-    ])
+    say(
+      &m,
+      [
+        field,
+        " = none after tick ",
+        when,
+        " (member ",
+        number(&m, one.place),
+        ":",
+        number(&m, generation),
+        if ended == 0 then " already gone at the save at tick " else " gone, removed at tick ",
+        number(&m, if ended == 0 then h.start else ended),
+        ")"
+      ],
+    )
     if ended == 0 { return true }
     beside.removed = of
     beside.has_removed = true
@@ -320,17 +327,20 @@ positional fn answer(
   let written = Located.written(&h.map, &of, h.memory, h.times)
   if of.script != nowhere {
     let since = h.times[of.at] else 0
-    say(&m, [
-      field,
-      " = ",
-      Located.script_value(&m.room, &of, h.memory, tick),
-      " after tick ",
-      when,
-      " (script state here ",
-      if since > 0 then "since tick " else if h.start != 0 then "already in the save at tick " else "never started",
-      if since > 0 then number(&m, since) else if h.start != 0 then start else "",
-      ")"
-    ])
+    say(
+      &m,
+      [
+        field,
+        " = ",
+        Located.script_value(&m.room, &of, h.memory, tick),
+        " after tick ",
+        when,
+        " (script state here ",
+        if since > 0 then "since tick " else if h.start != 0 then "already in the save at tick " else "never started",
+        if since > 0 then number(&m, since) else if h.start != 0 then start else "",
+        ")"
+      ],
+    )
     let script = stack(Located.Script)
     script = area.scripts[of.script] else { return false }
     if let wait = Located.wait_of(&script, of.place_at, of.at, h.memory) {
@@ -339,12 +349,15 @@ positional fn answer(
       let is_until = (unit.text[wait..u64(wait) + 5] else "") == "until"
       let site = stack(Slices.Site)
       Slices.find_site(h.units, area.part, wait, &site)
-      say(&m, [
-        "  ",
-        Slices.told(&m.room, h.units, &site),
-        if is_until then "  first check at tick " else "  due at tick ",
-        number(&m, due)
-      ])
+      say(
+        &m,
+        [
+          "  ",
+          Slices.told(&m.room, h.units, &site),
+          if is_until then "  first check at tick " else "  due at tick ",
+          number(&m, due)
+        ],
+      )
       // A test that does not hold leaves the state as it is, so what is told is the test of this very tick.
       if is_until and tick >= due and tick > since and tick > h.start {
         beside.is_waiting = true
@@ -353,18 +366,21 @@ positional fn answer(
     }
     return since == 0 or told(&m, &h, since, of.at, deeper, &beside)
   }
-  say(&m, [
-    field,
-    " = ",
-    Located.value(&m.room, &h.map, &of, h.memory),
-    " after tick ",
-    when,
-    if written.tick > 0 then " (last written at tick "
-        else if h.start != 0 then " (already in the save at tick "
-        else " (never written",
-    if written.tick > 0 then number(&m, written.tick) else if h.start != 0 then start else "",
-    ")"
-  ])
+  say(
+    &m,
+    [
+      field,
+      " = ",
+      Located.value(&m.room, &h.map, &of, h.memory),
+      " after tick ",
+      when,
+      if written.tick > 0 then " (last written at tick "
+          else if h.start != 0 then " (already in the save at tick "
+          else " (never written",
+      if written.tick > 0 then number(&m, written.tick) else if h.start != 0 then start else "",
+      ")"
+    ],
+  )
   return written.tick == 0 or told(&m, &h, written.tick, written.at, deeper, &beside)
 }
 
@@ -432,11 +448,13 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
         return refuse(&m, ["The save is at tick ", at, ". Give --seed ", nonce, " or a recording to start earlier."])
       }
       if last.plan != p.world.digest {
-        return refuse(&m, [
-          "The save at tick ",
-          at,
-          " belongs to another plan. Give the sources at that save. A migration needs its plans and switch tick."
-        ])
+        return refuse(
+          &m,
+          [
+            "The save at tick ", at,
+            " belongs to another plan. Give the sources at that save. A migration needs its plans and switch tick."
+          ],
+        )
       }
       let own = stack([u8; 32])
       entry.identity.world_id(own)
@@ -452,11 +470,13 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
   if tape == "" and not is_saved {
     identity_of(p.plan.family, if o.seed == "" then "0" else o.seed, &identity)
     if length(p.plan.ports) > 0 or length(p.plan.asks) > 0 or length(p.plan.answers) > 0 {
-      say(&m, [
-        "Playing ",
-        p.plan.family,
-        " without other worlds. Give --recording for delivered samples, questions and answers."
-      ])
+      say(
+        &m,
+        [
+          "Playing ", p.plan.family,
+          " without other worlds. Give --recording for delivered samples, questions and answers."
+        ],
+      )
     }
   }
   let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
@@ -496,15 +516,18 @@ positional fn after(
   if not h.back_before(failed) { return refuse(&m, [h.trouble]) }
   explain_stop(&m, &p, &h, stop)
   let tick = number(&m, failed)
-  return refuse(&m, [
-    "`",
-    field,
-    "` has no value after tick ",
-    tick,
-    ", because that tick did not end. Ask about tick ",
-    number(&m, sat(failed - 1)),
-    " or an earlier one."
-  ])
+  return refuse(
+    &m,
+    [
+      "`",
+      field,
+      "` has no value after tick ",
+      tick,
+      ", because that tick did not end. Ask about tick ",
+      number(&m, sat(failed - 1)),
+      " or an earlier one."
+    ],
+  )
 }
 
 positional fn compare(
@@ -530,13 +553,10 @@ positional fn compare(
     if length(families(&m, &other.plain)) != 1 { family = p.plan.family }
     if not choose(&m, &other, family) { return false }
     if other.plan.family != p.plan.family {
-      return refuse(&m, [
-        "Compare two versions of `",
-        p.plan.family,
-        "`. The second world is `",
-        other.plan.family,
-        "`."
-      ])
+      return refuse(
+        &m,
+        ["Compare two versions of `", p.plan.family, "`. The second world is `", other.plan.family, "`."],
+      )
     }
   }
   let second = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
@@ -552,7 +572,8 @@ positional fn compare(
   let b = &target.place
   let is_all = a.member.is_there and a.member.place == Located.counted
   let is_other = b.member.is_there and b.member.place == Located.counted
-  if a.asked != b.asked or is_all != is_other
+  if a.asked != b.asked
+      or is_all != is_other
       or (a.asked == "" and not is_all and not Located.is_alike(&h.map, &a, &second.map, &b)) {
     return refuse(&m, ["The type of `", field, "` changed. Select a field with the same type in both worlds."])
   }
@@ -609,7 +630,9 @@ positional fn read_stop(line: [u8], to: &Stopped) -> bool {
   to.plan = r.read_until(' ') else { return false }
   if not is_hex(to.plan, 8) or not r.consume_prefix("failed: ") { return false }
   to.cause = r.rest
-  if (to.cause[sat(length(to.cause) - 1)..] else "") == "\r" { to.cause = to.cause[0..sat(length(to.cause) - 1)] else "" }
+  if (to.cause[sat(length(to.cause) - 1)..] else "") == "\r" {
+    to.cause = to.cause[0..sat(length(to.cause) - 1)] else ""
+  }
   let tail = sat(length(to.cause) - (length(input_front) + 64))
   if (to.cause[tail..sat(tail + length(input_front))] else "") == input_front {
     to.input = to.cause[sat(tail + length(input_front))..] else ""
@@ -645,13 +668,10 @@ positional fn what(m: &Shell.Shell, cause: [u8]) -> [u8] {
     if fault.source == "" {
       return Lines.joined(&m.room, ["a loop in `", fault.name, "` needs more iterations than its `bound` allows"])
     }
-    return Lines.joined(&m.room, [
-      "`",
-      fault.name,
-      "` draws from `",
-      fault.source,
-      "` more often in one tick than a random source allows"
-    ])
+    return Lines.joined(
+      &m.room,
+      ["`", fault.name, "` draws from `", fault.source, "` more often in one tick than a random source allows"],
+    )
   }
   for k in 0..length(cause) {
     if (cause[k..k + length(image_front)] else "") == image_front { return cause[0..k] }
@@ -708,17 +728,20 @@ positional fn without_brace(line: [u8]) -> [u8] {
 }
 
 positional fn say_head(m: &Shell.Shell, stop: Stopped) {
-  say(&m, [
-    "World `",
-    stop.world,
-    "` stopped after tick ",
-    number(&m, stop.tick),
-    ". Tick ",
-    number(&m, sat(stop.tick + 1)),
-    " did not end: ",
-    what(&m, stop.cause),
-    "."
-  ])
+  say(
+    &m,
+    [
+      "World `",
+      stop.world,
+      "` stopped after tick ",
+      number(&m, stop.tick),
+      ". Tick ",
+      number(&m, sat(stop.tick + 1)),
+      " did not end: ",
+      what(&m, stop.cause),
+      "."
+    ],
+  )
 }
 
 // Says what is known of a tick that failed without playing it.
@@ -735,21 +758,16 @@ positional fn explain_stop(m: &Shell.Shell, p: &Program, h: &Replays.History, st
   if went == .failed and site.line != 0 {
     say_head(&m, stop)
     let values = h.slice.failed_with
-    say(&m, [
-      "  ",
-      without_brace(Slices.told(&m.room, h.units, &site)),
-      if values == "" then "" else "      ",
-      values
-    ])
+    say(&m, ["  ", without_brace(Slices.told(&m.room, h.units, &site)), if values == "" then "" else "      ", values])
     return
   }
   say_unplayed(&m, &p, stop)
   if went != .on { return }
   // The machine code stopped where the interpreter does not.
   say(&m, [
-    "  puckc completes this tick when it interprets the code, so this is an error of puckc and not of your code. ",
-    "Report it with the sources and the saves."
-  ])
+      "  puckc completes this tick when it interprets the code, so this is an error of puckc and not of your code. ",
+      "Report it with the sources and the saves.",
+    ])
 }
 
 // Tells why the world of [p] stopped, whose store is [root].
@@ -804,7 +822,8 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   if o.tape != "" {
     let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
     let tape = read_tape(&m, o.tape, &identity)
-    if tape == "" or not choose(&m, &p, if o.world != "" then o.world else m.copied(Identities.family(of = &identity))) {
+    if tape == ""
+        or not choose(&m, &p, if o.world != "" then o.world else m.copied(Identities.family(of = &identity))) {
       return false
     }
     let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
@@ -812,11 +831,14 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
     if not h.take_tape(tape, 0) { return refuse(&m, [h.trouble]) }
     let count = h.taped()
     if count == 0 or not h.ends_failed() {
-      return refuse(&m, [
-        "No tick failed in this recording of ",
-        number(&m, count),
-        " ticks. Give a field and a tick to ask about a value."
-      ])
+      return refuse(
+        &m,
+        [
+          "No tick failed in this recording of ",
+          number(&m, count),
+          " ticks. Give a field and a tick to ask about a value."
+        ],
+      )
     }
     if h.play_to(sat(count - 1)) != .on { return stopped_at(&m, &h, path) }
     let fault = h.cause_of_next()
@@ -850,32 +872,30 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
     }
   }
   if not is_there {
-    return refuse(&m, [
-      "`",
-      p.plan.family,
-      "` did not stop in the last run in `",
-      root,
-      "`. Give a field and a tick to ask about a value."
-    ])
+    return refuse(
+      &m,
+      [
+        "`", p.plan.family, "` did not stop in the last run in `", root,
+        "`. Give a field and a tick to ask about a value."
+      ],
+    )
   }
   let own = Builds.hex(&m.room, p.world.digest)[0..8] else ""
   if stop.plan != own {
-    return refuse(&m, [
-      "`",
-      p.plan.family,
-      "` stopped with plan ",
-      stop.plan,
-      ", and these sources give plan ",
-      own,
-      ". Give the sources as they were."
-    ])
+    return refuse(
+      &m,
+      [
+        "`", p.plan.family, "` stopped with plan ", stop.plan, ", and these sources give plan ", own,
+        ". Give the sources as they were."
+      ],
+    )
   }
   return explain_run(&m, &p, root, stop)
 }
 
-/// Tells of [line], which the node of the store [root] logged, why its world stopped or why the `migrate` of an edit was
-/// refused. [path] has the sources as they were then, and [out] is the folder of what was made. Returns `false` for a
-/// line that tells of neither.
+/// Tells of [line], which the node of the store [root] logged, why its world stopped or why the `migrate` of an edit
+/// was refused. [path] has the sources as they were then, and [out] is the folder of what was made. Returns `false` for
+/// a line that tells of neither.
 export positional fn heard(m: &Shell.Shell, line: [u8], path: [u8], out: [u8], root: [u8]) -> bool {
   let stop = stack(Stopped)
   if read_stop(line, &stop) {
@@ -890,13 +910,16 @@ export positional fn heard(m: &Shell.Shell, line: [u8], path: [u8], out: [u8], r
   for k in 0..length(r.rest) {
     if (r.rest[k..k + length(front)] else "") != front { continue }
     let cause = r.rest[sat(k + length(front))..] else ""
-    say(&m, [
-      "World `",
-      world,
-      "` keeps the code from before this edit, because its `migrate` did not end: ",
-      what(&m, cause),
-      "."
-    ])
+    say(
+      &m,
+      [
+        "World `",
+        world,
+        "` keeps the code from before this edit, because its `migrate` did not end: ",
+        what(&m, cause),
+        "."
+      ],
+    )
     let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
     if not compile(&m, path, out, &p) { return true }
     let at = line_of(&m, &p, cause)
@@ -960,6 +983,7 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return 2
   }
   let path = (paths.get(0) else Shell.Path()).text
-  let is_done = if is_stop then tell_stop(&m, &o, path) else explain(&m, &o, path, (paths.get(1) else Shell.Path()).text)
+  let is_done = if is_stop then tell_stop(&m, &o, path)
+      else explain(&m, &o, path, (paths.get(1) else Shell.Path()).text)
   return if is_done then 0 else 1
 }

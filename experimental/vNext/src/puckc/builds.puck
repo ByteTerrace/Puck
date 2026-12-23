@@ -53,7 +53,7 @@ export struct Build {
   folder: [u8]         /// Where the files go that are named by their digests.
   own: [u8]            // The digest of this compiler.
   made: Lists.List(Made)
-  told: Lists.List(u8) /// Why there is no code, if so.
+  told: Lists.List(u8)  /// Why there is no code, if so.
   is_lean: bool        /// Whether to keep nothing for the next command.
 }
 

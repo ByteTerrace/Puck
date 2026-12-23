@@ -127,8 +127,8 @@ export positional fn said(a: &Answer, of: u32, node: u32) -> [u8] {
   return Documents.said(&a.table.room, &a.table.tree(page(&a, of).source)[0].tree, node)
 }
 
-/// How [node], an item of the page [of], is declared: its text without `export` and without its block. [values] says how
-/// many values a constant may have to be shown with them.
+/// How [node], an item of the page [of], is declared: its text without `export` and without its block. [values] says
+/// how many values a constant may have to be shown with them.
 export positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [u8] {
   let tree = &a.table.tree(page(&a, of).source)[0].tree
   var whole = Symbols.span_of(&tree, node)

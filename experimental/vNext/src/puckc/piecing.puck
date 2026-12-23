@@ -212,14 +212,7 @@ positional fn fill(of: &[T], b: &Pir.Body, region: u32, with: T) where T in any 
 }
 
 // Adds the operations of a function to the list, each with how often it runs in one call.
-positional fn flatten(
-  w: &Work,
-  a: &Answers.Answer,
-  b: &Pir.Body,
-  number: u32,
-  names: [Selection.Entry],
-  first: u32,
-) {
+positional fn flatten(w: &Work, a: &Answers.Answer, b: &Pir.Body, number: u32, names: [Selection.Entry], first: u32) {
   let r = &a.table.room
   let steps = b.steps
   let runs: &[u64] = r.zeros(length(steps))
@@ -232,7 +225,9 @@ positional fn flatten(
     let step = steps[k]
     let often = runs[k] else { break }
     if step.op == .branch {
-      let held = if step.mean != 0 then scaled(often, step.mean) else if step.answers == .mostly then often else often / 2
+      let held = if step.mean != 0 then scaled(often, step.mean)
+          else if step.answers == .mostly then often
+          else often / 2
       fill(&runs, &b, step.region, held)
       fill(&runs, &b, step.other, sat(often - held))
     } else if step.op == .loop {
@@ -340,7 +335,15 @@ positional fn steps_of(w: &Work, r: &Edited.Room, members: [u32], use: Uses.Use)
 }
 
 // What the places of [row] whose operations are in no other piece yet run together, and whether to take them now.
-positional fn free(w: &Work, uses: [Uses.Use], next: [u32], members: [u32], row: &Row, taken: &[bool], takes: bool) -> u64 {
+positional fn free(
+  w: &Work,
+  uses: [Uses.Use],
+  next: [u32],
+  members: [u32],
+  row: &Row,
+  taken: &[bool],
+  takes: bool,
+) -> u64 {
   var runs: u64 = 0
   var places: u32 = 0
   var at = row.first
@@ -484,7 +487,7 @@ positional fn rank(
 positional struct Head { text: [u8] columns: u32 }
 
 const heads: [Head] = [
-  ("cycles a tick", 13), ("so far", 7), ("runs a tick", 12), ("places", 7), ("Zen 2", 6), ("Zen 4", 6), ("bytes", 6),
+  ("cycles a tick", 13), ("so far", 7), ("runs a tick", 12), ("places", 7), ("Zen 2", 6), ("Zen 4", 6), ("bytes", 6)
 ]
 
 positional fn say_rows(

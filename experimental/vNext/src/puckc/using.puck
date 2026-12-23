@@ -150,7 +150,10 @@ positional fn named(a: &Answers.Answer, c: &Often.Counts, kind: u32, most: u32) 
     if callee != "" {
       for x in c.outside.used() {
         if x.name != callee { continue }
-        r.push(&all, Uses.Use(thing = k, way = greatest(u64), runs = x.runs, text = nowhere, length = 0, at = 0, count = 0))
+        r.push(
+          &all,
+          Uses.Use(thing = k, way = greatest(u64), runs = x.runs, text = nowhere, length = 0, at = 0, count = 0),
+        )
       }
     }
     if let thing = &things.items[k] { thing.is_used = all.count != before }
@@ -207,7 +210,10 @@ positional fn sharing(a: &Answers.Answer, c: &Often.Counts, x: Symbols.Reference
   let all = a.table.references.used()
   var same: u64 = 0
   let some = a.table.outgoing(x.from)
-  let first = Views.partition_point(items = some, before = (it) { (all[it] else Symbols.Reference()).start < span.start })
+  let first = Views.partition_point(
+    items = some,
+    before = (it) { (all[it] else Symbols.Reference()).start < span.start },
+  )
   for k in first..length(some) {
     let one = all[some[k]] else { break }
     if one.start >= span.end { break }
