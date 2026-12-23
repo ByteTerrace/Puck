@@ -4,6 +4,7 @@ module Shading
 import Bounds
 import Checking
 import Lanes
+import Numbers
 import Operators
 import Pir
 
@@ -96,4 +97,84 @@ export positional fn behind(c: &Checking.Checking, place: u32, own: u32) -> u32 
   let far = d.put(Pir.Step(op = .least), [near, limit], type, Bounds.any, label)
   let zero = d.constant(.float32, 0, c.labels.c)
   return d.put(Pir.Step(op = .greatest), [far, zero], type, Bounds.any, label)
+}
+
+// The nearest binary32 values to 2*pi and to the reciprocal of that rounded constant.
+const turn: u32 = 0x40C90FDB
+const inverse_turn: u32 = 0x3E22F983
+
+positional fn with_number(c: &Checking.Checking, op: Pir.Op, a: u32, bits: u32) -> u32 {
+  let type = c.draft.code.type(a)
+  let step = c.draft.typed_after(c.draft.here(), type, bits, c.labels.c)
+  return c.draft.put(Pir.Step(op = op), [a, c.draft.code.result(step)], type, Bounds.any, c.labels.t)
+}
+
+// A zero vector has angle zero even on a device whose atan2(0, 0) says otherwise.
+positional fn angle(c: &Checking.Checking, vector: u32) -> u32 {
+  let d = &c.draft
+  let x = component(&c, vector, 0)
+  let y = component(&c, vector, 1)
+  let zero = d.constant(.float32, 0, c.labels.c)
+  let flag = Pir.single(kind = .bool)
+  let type = Pir.single(kind = .float32)
+  let a = d.put(Pir.Step(op = .equal), [x, zero], flag, Bounds.full(.bool), c.name("none"))
+  let b = d.put(Pir.Step(op = .equal), [y, zero], flag, Bounds.full(.bool), c.name("none"))
+  let absent = d.put(Pir.Step(op = .bits_and), [a, b], flag, Bounds.full(.bool), c.name("nowhere"))
+  let radians = d.put(Pir.Step(op = .shade_angle), [y, x], type, Bounds.any, c.labels.t)
+  let turns = with_number(&c, .multiply, radians, inverse_turn)
+  return d.put(Pir.Step(op = .select), [absent, zero, turns], type, Bounds.any, c.labels.t)
+}
+
+/// Chooses the type from the operands, then from the place of a call with only untyped arguments.
+/// A scalar edge or exponent is evaluated once and repeated in each lane.
+export positional fn math(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  args: [Checking.Found],
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let own = &c.functions.items[c.function] else { c.stop(.on_gpu, node) return Checking.Found() }
+  if c.in_constant() or (own.effect != .pure and own.effect != .floats and own.effect != .gpu) {
+    c.stop(.on_gpu, node)
+    return Checking.Found()
+  }
+  own.effect = .gpu
+  own.needs_gpu = true
+  c.leaves_tests()
+  var lanes: u32 = 0
+  for arg in args {
+    if Numbers.is_bare(arg) { continue }
+    if Lanes.opened(&c, arg).kind != .float32 { c.stop(.operands_of_one_type, node) return Checking.Found() }
+    lanes = max(lanes, Lanes.count(&c, arg.type))
+  }
+  if lanes == 0 and c.row(want.type).is.kind == .float32 { lanes = Lanes.count(&c, want.type) }
+  lanes = max(lanes, 1)
+  if (op == .shade_angle and lanes != 2) or lanes > 4 { c.stop(.operands_of_one_type, node) return Checking.Found() }
+  let reads = stack([u32; 3])
+  let count = min(length(args), 3)
+  for k in 0..count {
+    let one = Numbers.settled(&c, args[k], .float32, node)
+    let a = Operators.held(&c, Lanes.opened(&c, one))
+    if not c.goes_on() { return Checking.Found() }
+    if c.draft.code.type(a.value).lanes == lanes {
+      reads[k] = a.value
+    } else if (op == .shade_power or op == .shade_smoothstep) and not Lanes.is_one(&c, one) {
+      let repeated = stack([u32; 4])
+      for nth in 0..4 { repeated[nth] = a.value }
+      let type = Pir.vector(kind = .float32, lanes = clamp(lanes))
+      reads[k] = c.draft.put(Pir.Step(op = .vector), repeated[0..min(lanes, 4)], type, Bounds.any, c.labels.t)
+    } else {
+      c.stop(.operands_of_one_type, node)
+      return Checking.Found()
+    }
+  }
+  let type = c.draft.code.type(reads[0])
+  if op == .shade_angle { return result(&c, angle(&c, reads[0])) }
+  if op == .shade_power { reads[0] = with_number(&c, .greatest, reads[0], 0) }
+  if op == .shade_sine or op == .shade_cosine {
+    let part = c.draft.put(Pir.Step(op = .shade_fraction), [reads[0]], type, Bounds.any, c.labels.t)
+    reads[0] = with_number(&c, .multiply, part, turn)
+  }
+  return result(&c, c.draft.put(Pir.Step(op = op), reads[0..count], type, Bounds.any, c.labels.t))
 }

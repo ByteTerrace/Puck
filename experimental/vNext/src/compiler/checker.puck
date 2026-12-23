@@ -964,7 +964,7 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     let row = &c.module.functions.items[k] else { break }
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
-    if own.stage != .none and (own.effect != .gpu or own.outside != "") {
+    if (own.stage != .none or own.needs_gpu) and (own.effect != .gpu or own.outside != "") {
       c.stop(.on_gpu, own.node)
       let _ = c.is_done(own.name, false)
     }
@@ -984,7 +984,8 @@ positional fn add(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool 
     if to < first or to >= end { continue }
     let callee = c.functions.get(to) else { continue }
     own.effect = Pir.Effect(u8(own.effect) | u8(callee.effect)) else .node
+    if callee.needs_gpu or callee.effect == .gpu { own.needs_gpu = true }
     if own.outside == "" { own.outside = callee.outside }
   }
-  return own.effect != was.effect or own.outside != was.outside
+  return own.effect != was.effect or own.outside != was.outside or own.needs_gpu != was.needs_gpu
 }

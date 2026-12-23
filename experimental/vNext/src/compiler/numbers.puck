@@ -682,6 +682,12 @@ export positional fn limited(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return value }
+  if value.kind.is_float() {
+    let a = Operators.held(&c, value)
+    let b = Operators.held(&c, low)
+    let d = Operators.held(&c, high)
+    return Operators.put(&c, Operators.Made(op = .clamp, range = Bounds.any), [a.value, b.value, d.value], a, b)
+  }
   let x = c.range(value)
   let from = c.range(low)
   let to = c.range(high)

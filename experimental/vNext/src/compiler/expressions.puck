@@ -824,7 +824,10 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       if not c.goes_on() { return one }
       if Lanes.is_one(&c, one) { is_vector[k] = true }
       let own = Lanes.opened(&c, one)
-      if own.gives == .fraction or (Numbers.is_bare(own) and c.has(part, "/")) { return never(&c, .formulas, part) }
+      if own.gives == .fraction and kind == .none and Shading.stage(&c) != .none { kind = .float32 }
+      if (own.gives == .fraction and kind != .float32) or (Numbers.is_bare(own) and c.has(part, "/")) {
+        return never(&c, .formulas, part)
+      }
       if own.gives == .parts or own.gives == .nothing { return never(&c, .vectors, part) }
       if not has_type and (kind == .none or (kind.is_integer() and own.kind.is_fixed())) { kind = own.kind }
     }
@@ -1388,7 +1391,6 @@ positional fn over_lanes(
   if c.lanes == 1 { return expression(&c, of, want) }
   let lanes = c.lanes
   let kind = c.lane_kind
-  if kind.is_float() { return never(&c, .floats, node) }
   let kept = c.steady.count
   in_front(&c, of, disturbs(&c, of))
   var own = want
@@ -1781,7 +1783,19 @@ positional fn native(
       }
       return Natives.clamped(&c, a, low, high, want, node)
     }
-    square { return Natives.rooted(&c, expression(&c, first, want), want, node) }
+    shade {
+      let count = min(c.count(c.part(node, 1)), 3)
+      let args = stack([Checking.Found; 3])
+      for k in 0..count {
+        args[k] = expression(&c, argument(&c, node, k), Checking.Want(several = true))
+        if not c.goes_on() { return Checking.Found() }
+      }
+      return Shading.math(&c, of.op, args[0..count], want, node)
+    }
+    square {
+      let a = expression(&c, first, want)
+      return Lanes.closed(&c, Natives.rooted(&c, Lanes.opened(&c, a), want, node))
+    }
     absolute {
       let a = laned(&c, first, want)
       return if Lanes.is_one(&c, a) then Lanewise.absolute(&c, a, node) else Natives.absolute(&c, a, want, node)
@@ -3928,6 +3942,7 @@ export positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Foun
   let want = if is_choice then Checking.Want(type = c.plain(named), kind = named, several = true)
       else Checking.Want(several = true)
   let found = expression(&c, node, want)
+  if found.gives == .fraction and Shading.stage(&c) != .none { return Numbers.settled(&c, found, .float32, node) }
   if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, named, node) else found }
   let why = c.why
   let where_ = c.where

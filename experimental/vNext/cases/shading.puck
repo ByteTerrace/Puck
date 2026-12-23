@@ -1,0 +1,16 @@
+module lights
+pass glow: graphics(screen) {
+  vertex(i: vertex_index) -> (position, point: float32x2) {
+    let p = corner(i)
+    ((p, 0, 1), p)
+  }
+  fragment(point: float32x2) -> color0 {
+    let a = angle_turns(point)
+    let r = sqrt(sum(point * point))
+    let c = clamp(abs(-point), 0, 1)
+    let light = exp(-r) * smoothstep(0, 1, fract(r))
+    let t = sin_turns(a) + cos_turns(a)
+    (pow(c, 2), light, t)
+  }
+  draw 3
+}

@@ -47,6 +47,7 @@ export enum Does: u8 {
   square = 32    /// Gives the square root as a number of the same type.
   corner = 33    /// Makes one corner of a triangle.
   snapshot = 34  /// Reads a place as it was shown.
+  shade = 35     /// Computes with floating-point numbers in a shader.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -153,6 +154,13 @@ export const rows: [Row] = [
   Row(text = "isqrt", is = BuiltIn(does = .root)),
   Row(text = "sqrt", is = BuiltIn(does = .square)),
   Row(text = "corner", is = BuiltIn(does = .corner)),
+  Row(text = "sin_turns", is = BuiltIn(does = .shade, op = .shade_sine)),
+  Row(text = "cos_turns", is = BuiltIn(does = .shade, op = .shade_cosine)),
+  Row(text = "angle_turns", is = BuiltIn(does = .shade, op = .shade_angle)),
+  Row(text = "fract", is = BuiltIn(does = .shade, op = .shade_fraction)),
+  Row(text = "exp", is = BuiltIn(does = .shade, op = .shade_exponential)),
+  Row(text = "pow", is = BuiltIn(does = .shade, op = .shade_power, takes = 2)),
+  Row(text = "smoothstep", is = BuiltIn(does = .shade, op = .shade_smoothstep, takes = 3)),
   Row(text = "shown", is = BuiltIn(does = .snapshot)),
   Row(text = "shown_now", is = BuiltIn(does = .snapshot)),
   Row(text = "shown_before", is = BuiltIn(does = .snapshot)),
