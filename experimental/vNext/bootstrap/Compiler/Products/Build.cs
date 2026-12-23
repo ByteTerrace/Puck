@@ -232,7 +232,7 @@ public static class Builder {
                 shelf?.Keep("machine", machineKey, () => Records.Of(made));
                 return made;
             }
-            var code = before is not null && before.MachineKey == machineKey ? before.Machines! : shelf?.Take("machine", machineKey) is { } kept ? Records.Machines(kept) : Compiled();
+            var code = before is not null && before.MachineKey == machineKey ? before.Machines! : KeptMachines(shelf, machineKey) ?? Compiled();
             // Link each shader stage with its callees, including imports. Plans cannot bind shader calls at runtime.
             var shaders = new Dictionary<Digest, byte[]>();
             byte[] Shader(string stage) {
@@ -306,7 +306,10 @@ public static class Builder {
 
     /// <summary>Reattaches lazy machine-code loading or recompilation to a product loaded from the build cache.</summary>
     internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf, Pieces? pieces = null) =>
-        p with { LateMachines = Once(() => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machines(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages, pieces)) };
+        p with { LateMachines = Once(() => KeptMachines(shelf, p.MachineKey) ?? Coded(Hollowed(p.Pir!), p.Roots, below, stages, pieces)) };
+
+    /// <summary>The machine code in the build cache, or null. It does not hold what <see cref="Emitter.Keeps"/> asks for.</summary>
+    static Tiered<MachineCode>? KeptMachines(Shelf? shelf, Digest key) => !Emitter.Keeps.Value && shelf?.Take("machine", key) is { } kept ? Records.Machines(kept) : null;
 
     /// <summary>Works something out once, however many threads and copies of a product ask for it.</summary>
     internal static Func<T> Once<T>(Func<T> make) {

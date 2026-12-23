@@ -42,7 +42,9 @@ operations are not matched.
 `puckc facts` lists code twins when a condition names `same` or `alike` (an unknown word lists the columns).
 A function that every caller has the body of is told as it would stand alone: `in its callers`.
 `at 100 each` says that nobody knows how often a loop turns and 100 are taken, and `no limit known` that not even
-that gives a time. The reference shows the machine code of each function of the library
+that gives a time. The times of the functions of the compiler and of the node are rough: a call has one time for the
+same arguments, whoever makes it. `--sizes` leaves out every time and is the fastest, and leaves out what every caller has
+the body of. The build cache keeps the times by the code, so a second run prices what changed. The reference shows the machine code of each function of the library
 that calls nothing and has at most 40 instructions.
 
 ## Playing worlds

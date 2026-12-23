@@ -1,0 +1,26 @@
+// The first element of a list that no place says a type for names its enum, and the others need not.
+module Stacks
+
+enum Kind: u32 { low = 0 middle = 1 high = 2 }
+
+// Counts the variants of a list that come before [last].
+fn before(last: Kind) -> u32 {
+  var count: u32 = 0
+  for kind in stack([Kind.low, .middle, .high]) {
+    if u32(kind) < u32(last) { count = wrap(count + 1) }
+  }
+  return count
+}
+
+// So does the first one that a choice gives.
+fn chosen(is_high: bool) -> u32 {
+  var sum: u32 = 0
+  for kind in stack([if is_high then Kind.high else .middle, .low]) { sum = wrap(sum + u32(kind)) }
+  return sum
+}
+
+example {
+  before(last = .high) == 2
+  chosen(is_high = true) == 2
+  chosen(is_high = false) == 1
+}

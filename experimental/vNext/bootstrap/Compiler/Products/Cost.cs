@@ -26,11 +26,18 @@ public sealed class Cost(MachineCode code, Core core) {
     public Func<External, Cost?> Others { get; init; } = _ => null;
     /// <summary>The cost of <paramref name="code"/> and of the images of <paramref name="modules"/> that it calls, each of them made once.</summary>
     /// <param name="elements">Sets <see cref="Elements"/>, and <paramref name="turns"/>, <paramref name="cores"/> and <paramref name="watched"/> their like, for all of them.</param>
-    public static Cost Of(MachineCode code, Core core, IReadOnlyDictionary<string, ModuleProduct> modules, Tier? tier = null, ulong? elements = null, double? turns = null, int cores = 1, int watched = 32) {
+    public static Cost Of(MachineCode code, Core core, IReadOnlyDictionary<string, ModuleProduct> modules, Tier? tier = null, ulong? elements = null, double? turns = null, int cores = 1, int watched = 32) =>
+        For(core, modules, tier, elements, turns, cores, watched)(code);
+
+    /// <summary>The same for the code of several functions, which share the costs of the images that they call.</summary>
+    /// <param name="shares">Sets <see cref="Shares"/>. The same code then has one cost, however often it is asked for.</param>
+    public static Func<MachineCode, Cost> For(Core core, IReadOnlyDictionary<string, ModuleProduct> modules, Tier? tier = null, ulong? elements = null, double? turns = null, int cores = 1, int watched = 32, bool shares = false) {
         var made = new ConcurrentDictionary<string, Cost?>(StringComparer.Ordinal);
-        Cost One(MachineCode code) => new(code, core) { Elements = elements, Turns = turns, Cores = cores, Watched = watched, Others = e => made.GetOrAdd(e.Library, Image) };
+        var had = new ConcurrentDictionary<MachineCode, Cost>(ReferenceEqualityComparer.Instance);
+        Cost New(MachineCode code) => new(code, core) { Elements = elements, Turns = turns, Cores = cores, Watched = watched, Shares = shares, Others = e => made.GetOrAdd(e.Library, Image) };
         Cost? Image(string name) => modules.TryGetValue(name, out var m) && (tier == Tier.Upper ? m.Machines?.Upper : m.Machine) is { } code ? One(code) : null;
-        return One(code);
+        Cost One(MachineCode code) => shares ? had.GetOrAdd(code, New) : New(code);
+        return One;
     }
     /// <summary>The iterations after which a loop without a repeating period is taken to go on as it did (<see cref="Rounds"/>). Each loop inside another multiplies the walks by it,
     /// so from the fourth on it is no more than <see cref="Deep"/>, which moves a time by some percent.</summary>
@@ -76,6 +83,27 @@ public sealed class Cost(MachineCode code, Core core) {
     /// Calls estimated while walking a loop that may be re-walked (<see cref="Turn"/>), recorded per thread so they can be invalidated on re-walk.
     /// </summary>
     [ThreadStatic] static List<(Cost Cost, (int, int, bool, bool, Flip?, (Past, Past, Past, Past, Past, Past)) Key)>? journal;
+    /// <summary>
+    /// Whether a call that takes long has one time for the same arguments, whoever makes it, so that the functions of a program share the times of what they call. Without it a time
+    /// is that of the first call that was walked, with what its caller left in the pipeline, and belongs to the one function that was asked for. For <see cref="Own(string, out bool)"/> alone, and only where <see cref="Watched"/> is no more than <see cref="Deep"/>, as it
+    /// would else depend on the loops around the call.
+    /// </summary>
+    /// <remarks>Of 326 functions of the compiler that take 20 ns and more, 311 have the same time as without it to within a tenth, and the other 15 have 0.67 to 2 times that.</remarks>
+    public bool Shares { get; init; }
+    readonly ConcurrentDictionary<(int, (Past, Past, Past, Past, Past, Past)), Lazy<(ulong Time, bool IsUnknown)>> shared = [];
+    /// <summary>Whether the call that is walked on this thread met what makes a time unknown (<see cref="IsUnknown"/>).</summary>
+    [ThreadStatic] static bool unknown;
+
+    /// <summary>The time of a call that finds nothing in the pipeline, with what its arguments say.</summary>
+    (ulong Time, bool IsUnknown) Alone(int offset, (Past, Past, Past, Past, Past, Past) arguments) {
+        var outer = unknown;
+        unknown = false;
+        try {
+            return (Whole(offset, new(new(Core, 0) { Known = new(arguments) }, null, false), null).At.Cycles, unknown);
+        } finally {
+            unknown = outer;
+        }
+    }
     /// <summary>Nesting depth of active loops on this thread that may be re-walked.</summary>
     [ThreadStatic] static int keeping;
     /// <summary>
@@ -134,10 +162,14 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     /// <summary>As <see cref="About"/>, without the calls that a function on a cycle of calls makes of its cycle. <see langword="null"/> where it calls such a cycle, whose calls nobody knows.</summary>
-    public ulong? Own(string function) {
+    /// <param name="isUnknown">What <see cref="IsUnknown"/> says of this function alone.</param>
+    public ulong? Own(string function, out bool isUnknown) {
         Resolve();
+        unknown = false;
         var graph = GraphOf(Function(function).Offset);
-        return Core.Picoseconds(Run(graph, new(new(Core, 0), null, false) { Cycle = graph.Function.Cycle.Number }, null).At.Cycles) is not ulong.MaxValue and var time ? time : null;
+        var took = Run(graph, new(new(Core, 0), null, false) { Cycle = graph.Function.Cycle.Number }, null).At.Cycles;
+        isUnknown = unknown;
+        return Core.Picoseconds(took) is not ulong.MaxValue and var time ? time : null;
     }
 
     /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group.</summary>
@@ -433,7 +465,7 @@ public sealed class Cost(MachineCode code, Core core) {
                     // Use the `workload` block's measured iteration count; data-dependent exits still pay a misprediction.
                     (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
                 } else if ((turns >= Nobody || turns > Many && loop.Turns == ushort.MaxValue) is var endless && (endless || turns > Many && tests.Any(t => !t.Faults && Counts(t, names, back.At.Known) && Until(t, names, back.At.Known, false) == ulong.MaxValue))) {
-                    IsUnknown = true;
+                    IsUnknown = unknown = true;
                     IsEndless |= endless;
                     turns = Elements ?? turns;
                 } else if (!way.Longest && ended) {
@@ -580,6 +612,18 @@ public sealed class Cost(MachineCode code, Core core) {
     Way Into(int offset, Way way, int line) {
         if (way.Cycle != 0 && GraphOf(offset).Function.Cycle.Number == way.Cycle) {
             way.At.Wait(0);
+            return way;
+        }
+        if (Shares) {
+            var arguments = way.At.Known.Arguments;
+            var alone = shared.GetOrAdd((offset, arguments), _ => new(() => Alone(offset, arguments))).Value;
+            unknown |= alone.IsUnknown;
+            if (alone.Time > Long) {
+                way.At.Wait(alone.Time);
+                return way;
+            }
+            way = Whole(offset, way, line);
+            way.At.Known.Forget();
             return way;
         }
         var key = (offset, way.At.Slot, way.Longest, way.At.Fooled, way.Flipped, way.At.Known.Arguments);
