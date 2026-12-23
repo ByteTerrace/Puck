@@ -794,6 +794,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   let meanings = c.meanings.count
   Versions.again(&c, at)
   own.opens = Opens.declare(&c, own.node)
+  var bad_depth = false
   own.params.at = c.params.count
   if is_played(&c, own) { play(&c, own.node) }
   var part = c.first(own.node)
@@ -817,6 +818,11 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Depth {
       own.params.count = sat(c.params.count - own.params.at)
       Recursion.state(&c, at, part)
+      if c.why == .fault and c.where == part {
+        // The signature still says enough to check the body, but no call can rely on this depth.
+        let _ = c.is_done(own.name, false)
+        bad_depth = true
+      }
     } else if kind == .Bound {
       Recursion.state_total(&c, at, part)
     } else if kind == .Fact {
@@ -859,6 +865,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     if not is_said { TellCalls.unused(&c, own.node, own.name, c.text(c.row(open).is.name)) }
   }
   c.forget(meanings)
+  if bad_depth { c.miss(own.name, .function, .fault) }
 }
 
 // Whether [own] is the `tick` or the `begin` of the module, or goes on with a script.
