@@ -140,7 +140,7 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
       let to = c.calls.get(call) else { break }
       if (parts[k] else 0) == 0 or (parts[to] else 0) != (parts[k] else 0) { continue }
       if own.depth == 0 or at(&c, to).depth == 0 {
-        TellRecursion.cycle(&c, k, false)
+        if own.needs_gpu { TellEffects.shader(&c, k) } else { TellRecursion.cycle(&c, k, false) }
       }
       if any(for one in c.loose.used() { one == call }) {
         TellRecursion.cycle(&c, k, true)

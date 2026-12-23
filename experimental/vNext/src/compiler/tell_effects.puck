@@ -144,13 +144,18 @@ export positional fn shader(c: &Checking.Checking, index: u32) {
   let own = c.functions.get(index) else { return }
   if not c.final_fault(own.node) { return }
   let b = &c.told.book
-  let why = if own.outside == "" then "an operation that depends on the machine" else own.outside
+  let why = if own.cycle != 0 then recursive
+      else if own.outside == "" then "an operation that depends on the machine"
+      else own.outside
+  let params = c.child(own.node, .Parameters)
+  let name = if params == nowhere then c.names.text(own.name)
+      else c.tree.tokens.text(sat(c.tree.node(params).first - 1))
   var site = own.node
   // The effect of a helper reaches its callers. Name the operation only if it is unambiguous here.
   var count: u32 = 0
   for part in own.node..max(own.node, c.tree.node(own.node).next) {
     let remainder = c.kind(part) == .Binary and c.own(part) == "%" and why == negative_remainder
-    let call = c.kind(part) == .Invoke and why == recursive and c.word(part, 0) == c.names.text(own.name)
+    let call = c.kind(part) == .Invoke and why == recursive and c.word(part, 0) == name
     if remainder or call {
       site = part
       wrap(count += 1)
@@ -348,11 +353,12 @@ export positional fn turns(c: &Checking.Checking, node: u32, body: u32) {
 export positional fn self(c: &Checking.Checking, node: u32, own: Checking.Script, by: u32) {
   if not c.final_fault(node) { return }
   var site = node
+  let first = if by == own.function then by else through(&c, own.function, by)
   if by != own.function {
     for part in own.node..max(own.node, c.tree.node(own.node).next) {
       if c.kind(part) != .Invoke { continue }
       let what = c.meant(c.first(part))
-      if what.means == .function and what.at == by { site = part break }
+      if what.means == .function and what.at == first { site = part break }
     }
   }
   let at = Telling.span(&c.tree, site)
@@ -361,9 +367,15 @@ export positional fn self(c: &Checking.Checking, node: u32, own: Checking.Script
     .E016,
     at.start,
     at.end,
-    "Script `{a}` can start or stop itself\nnote: The next wait would overwrite the new state.\nhelp: Start or stop it from outside the script.\nplaceholder: ",
+    if by == own.function then "Script `{a}` can start or stop itself"
+        else "Script `{a}` can start or stop itself through `{b}`",
     c.names.text(own.name),
-    "",
+    c.names.text((c.functions.get(first) else Checking.Function(outside = "")).name),
+  )
+  b.more(
+    at.start,
+    at.end,
+    "\nnote: The next wait would overwrite the new state.\nhelp: Start or stop it from outside the script.\nplaceholder: ",
   )
   if node != site {
     let call = Telling.span(&c.tree, node)
@@ -380,6 +392,7 @@ export positional fn idle(c: &Checking.Checking, module_at: u32) {
     // The sets already name the script of each call. A stop does not start one.
     for k in 0..c.scripts.count {
       let own = c.scripts.get(k) else { break }
+      if own.is_exported { continue }
       if not any(for one in c.sets.used() { one.script == k and one.by != own.function and starts(&c, one.node) }) {
         idle_at(&c, own.node)
       }
@@ -457,4 +470,27 @@ export positional fn varying(c: &Checking.Checking, node: u32) {
     TellRanges.quote(&c, at, "this type"),
     "",
   )
+}
+
+// Follow the checked calls backwards, only after a script was found to affect itself.
+// The first call out of the script is the one its author can change.
+positional fn through(c: &Checking.Checking, start: u32, by: u32) -> u32 {
+  let reaches: &[bool] = c.kept.zeros(c.functions.count)
+  reaches[by] = true else { return by }
+  for _ in 0..c.functions.count {
+    var changed = false
+    for k in 0..c.functions.count {
+      if (reaches[k] else true) { continue }
+      let own = c.functions.get(k) else { continue }
+      for called in c.calls_of(own.calls) {
+        if not (reaches[called] else false) { continue }
+        if k == start { return called }
+        reaches[k] = true else { return by }
+        changed = true
+        break
+      }
+    }
+    if not changed { break }
+  }
+  return by
 }

@@ -11,6 +11,7 @@
 ///
 /// All of this follows from the text and the types that it names, before the checker looks at any statement.
 module Stands
+import Asks
 import Bounds
 import Checking
 import Expressions
@@ -332,7 +333,9 @@ export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
   c.kept.push(&c.fields, Types.Part(name = c.run("due"), type = c.plain(.u64)))
   c.kept.push(&c.fields, Types.Part(name = c.run("at"), type = choice))
   if own.gives.type != 0 {
-    let answer = Payloads.optional_type(&c, own.gives.type, own.node)
+    // None is an answer too, if the script says so.
+    let answer = if Payloads.is_optional(&c, own.gives.type) then Payloads.nested(&c, own.gives.type)
+        else Payloads.optional_type(&c, own.gives.type, own.node)
     c.kept.push(&c.fields, Types.Part(name = c.run(Scripts.answer), type = answer))
   }
   own.type = c.entered(Types.Type(
@@ -359,13 +362,14 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
         one = c.after(part, one)
       }
     } else if c.kind(part) == .Fact {
-      c.stop(.what_scripts_go_on_in, part)
+      c.stop(if own.is_exported then .function_that_another_world_can_ask_for else .what_scripts_go_on_in, part)
     } else if c.kind(part) != .Block {
       own.gives = Expressions.said(&c, part)
     }
     part = c.after(own.node, part)
   }
   own.takes.count = sat(c.params.count - own.takes.at)
+  Asks.note_script(&c, &own)
 }
 
 // Whether the state can keep a value of [type].

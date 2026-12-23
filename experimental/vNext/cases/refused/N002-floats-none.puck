@@ -1,0 +1,7 @@
+/// The second one is for floating-point numbers.
+module NoFloats
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+
+// says N002 placeholder
+fn half(x: fixed32) -> fixed32 { return x * 0.5 }

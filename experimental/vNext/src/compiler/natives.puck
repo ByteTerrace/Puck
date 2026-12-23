@@ -14,6 +14,7 @@ import TellMath
 import Reasons
 import Reals
 import Records
+import TellTypes
 import Types
 import Wordwise
 
@@ -82,7 +83,8 @@ export positional fn fractional(
   to: Kinds.Kind,
   node: u32,
 ) -> Checking.Found {
-  if one.gives != .fraction or not other.kind.is_integer() or not (to == .none or to.is_fixed()) { return one }
+  if one.gives != .fraction or not other.kind.is_integer() { return one }
+  if to != .none and not to.is_fixed() { return TellTypes.fraction(&c, node, to) }
   return Fixed.number(&c, one, if to == .none then .fixed64 else to, node)
 }
 
@@ -201,7 +203,7 @@ export positional fn rooted(
 ) -> Checking.Found {
   let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
   if own.kind.is_fixed() { return Fixed.root(&c, own, node) }
-  if not own.kind.is_float() { return never(&c, .root_of_a_number_below_zero, node) }
+  if not own.kind.is_float() { return TellTypes.root(&c, node) }
   return Reals.single(&c, .root, own, node)
 }
 
@@ -212,8 +214,14 @@ export positional fn absolute(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
+  if want.exact and a.kind.is_integer() and not a.kind.is_signed() and a.said.is_signed() { return a }
   if a.kind.is_integer() and not a.kind.is_signed() { return never(&c, .signed_number, node) }
   if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
+  if want.mode == .wrap and a.kind.is_integer() and a.kind.is_signed() and c.range(a).low == Bounds.full(a.kind).low {
+    let x = Operators.held(&c, a)
+    let neg = Numbers.operate(&c, .subtract, c.number(x.kind, 0, x.after), x, Checking.Want(mode = .wrap), node)
+    return marked(&c, Numbers.extreme(&c, .greatest, x, neg, node), a.is_cut)
+  }
   if want.exact and a.kind.is_integer() and c.range(a).low == Bounds.full(a.kind).low {
     // The least number of a type has its opposite in the next one.
     let range = c.range(a)
@@ -271,7 +279,7 @@ export positional fn whole(
   node: u32,
 ) -> Checking.Found {
   let own = if Numbers.is_bare(a) then Numbers.settled(&c, a, .fixed64, node) else a
-  return Fixed.whole(&c, op, own, if want.kind.is_integer() then want.kind else .i64, node)
+  return Fixed.whole(&c, op, own, if want.kind.is_integer() then want.kind else .i64, want.mode, node)
 }
 
 /// What is asked of a word that [of] takes. Without a type of its own a number has that of its place, if that is one of

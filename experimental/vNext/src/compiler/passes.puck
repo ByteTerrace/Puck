@@ -8,6 +8,7 @@ import Pir
 import TellEffects
 import TellResults
 import Records
+import TellCalls
 import Texts
 import Types
 
@@ -249,7 +250,7 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
     let type = if vertex then index(&c, p, &drawing) else passed(&c, p)
     if not vertex {
       let out = c.members(given)[sat(own.params.count + 1)] else { TellEffects.mismatch(&c, p) return }
-      if c.text(out.name) != name or out.type != type.type { TellEffects.mismatch(&c, p) }
+      if c.text(out.name) != name or out.type != type.type { TellCalls.input(&c, p, c.text(out.name), out.type) }
     }
     c.kept.push(&c.params, Checking.Param(name = c.name(name), type = type))
     own.params.count = sat(c.params.count - own.params.at)

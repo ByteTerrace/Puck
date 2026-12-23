@@ -38,6 +38,7 @@ export struct Known {
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
   words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it.
   ask: u32 = 0    /// What `Learned` knows of a condition by, or 0.
+  tell: u32 = 0   /// What `Learned` knows of a choice result by, or 0.
   seen: u32 = 0   /// How much `Learned` knew when it last worked out [range].
   way: i256 = 0   /// How far `Learned` got on the way to it,
   turn: u32 = 0   /// and in which search.

@@ -18,6 +18,7 @@ import Operators
 import Pir
 import TellMath
 import Planning
+import TellTypes
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -978,7 +979,7 @@ export positional fn takes(kind: Kinds.Kind, range: Bounds.Range) -> bool {
 /// was divided may have lost a fraction there.
 export positional fn placed(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
   if not takes(kind, c.range(a)) or divides(&c, a) {
-    c.stop(.value_of_the_type_of_its_place, node)
+    let _ = TellTypes.mismatch(&c, node, a, c.plain(kind))
     return a
   }
   let steps = Bounds.result(.multiply, c.range(a), Bounds.exactly(Planning.scale(kind)))
@@ -1097,7 +1098,7 @@ positional fn low_bits(c: &Checking.Checking, plan: u32) -> i256 {
 /// The steps of [a] as a number, or a number as steps of [kind].
 export positional fn raw(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
   if (if kind == .i64 then not a.kind.is_fixed() or a.kind == .fixed32 else a.kind != .i64) {
-    c.stop(.bits_of_a_type_that_has_them, node)
+    TellTypes.raw(&c, node)
     return a
   }
   let x = c.range(a)
@@ -1114,6 +1115,7 @@ export positional fn whole(
   op: Pir.Op,
   a: Checking.Found,
   kind: Kinds.Kind,
+  mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
   if a.kind.is_float() { return TellMath.rounded(&c, node, kind, a, false) }
@@ -1122,11 +1124,29 @@ export positional fn whole(
   if (a.is_formula and not fits(&c, plan, 1, node)) or not c.goes_on() { return a }
   let how: Planning.Rounds = if op == .round then .nearest else .floor
   let range = c.plans.rounded(c.plans.node(plan), 1, how)
-  if not range.within(Bounds.full(kind)) {
-    var fits = a
-    fits.kind = kind
-    fits.type = Operators.as_many(&c, a, kind)
-    return TellMath.rounded(&c, node, kind, fits, true)
+  let full = Bounds.full(kind)
+  if not range.within(full) {
+    if mode == .proved {
+      var fits = a
+      fits.kind = kind
+      fits.type = Operators.as_many(&c, a, kind)
+      return TellMath.rounded(&c, node, kind, fits, true)
+    }
+    let out = if mode == .saturate then range.saturate(full) else full
+    if a.is_formula {
+      let own = c.plans.node(plan)
+      return stored(&c, a, plan, Planning.End(f = plan, how = how, mode = mode, kind = kind, lanes = own.lanes), out)
+    }
+    if a.gives == .number {
+      return c.number(kind, if mode == .saturate then out.low else Bounds.cyclic(kind, range.low), a.after)
+    }
+    let wide = Operators.work(
+      &c,
+      Operators.Made(op = op, kind = .i64, range = range, ease = .asked),
+      a,
+      Checking.Found(),
+    )
+    return Operators.convert(&c, if mode == .saturate then .narrow else .wrap, wide, kind, out)
   }
   if a.is_formula {
     let own = c.plans.node(plan)
