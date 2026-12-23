@@ -828,6 +828,15 @@ See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroi
 ## 9. Interfaces
 
 Import interfaces by name; implement after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
+
+```puck
+interface Tides {
+  fn now() -> u64
+  fn height(at: u64) -> u32 in 0..=100 pure
+}
+```
+
+An implementation has these functions in this order, with the same ranges, and exports nothing else.
 Neither side exports types or constants; signatures exclude structs and enums. Functions default to node effect; `pure` impls may use scratch. Floating-point ops require a float type in the signature.
 
 ## 10. Exports, enums and flag sets

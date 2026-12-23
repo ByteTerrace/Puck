@@ -1,0 +1,6 @@
+module Refused
+struct Ring { items: [T; 4] from: u32 } where T in any
+fn clear(ring: &Ring(T)) where T in any {
+  // says T049 "How the arrays of this struct begin depends on a type left open"
+  ring = Ring(from = 3)
+}

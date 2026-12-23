@@ -1657,7 +1657,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if Copies.takes(&c, own.there) {
     let fails = c.fails
     c.fails = true
-    let type = if Copies.is_anew(&c, own.there, value) then Expressions.initial_type(&c, value) else 0
+    let type = if Copies.is_anew(&c, own.there, value) then Records.cells(&c, own.there.type).of else 0
     found = if type != 0 then Expressions.initial(&c, type, value) else Expressions.located(&c, value)
     c.fails = fails
   } else {

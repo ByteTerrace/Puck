@@ -1,0 +1,5 @@
+raw module Refused
+export fn first(p: ptr) -> u8 {
+  // says T020 placeholder "A value of type `ptr` has no elements"
+  return p[0]
+}

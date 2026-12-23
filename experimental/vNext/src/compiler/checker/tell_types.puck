@@ -2038,6 +2038,16 @@ export positional fn redundant(c: &Checking.Checking, node: u32, callee: u32) ->
   return Checking.Found()
 }
 
+/// Tells that the struct with arrays which [node] makes depends on a type left open.
+export positional fn open_start(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T049,
+    "How the arrays of this struct begin depends on a type left open\nhelp: Set its members one by one, or make the struct in the caller.",
+  )
+}
+
 export positional fn packed(c: &Checking.Checking, node: u32) {
   stop(
     &c,
@@ -2432,6 +2442,9 @@ export positional fn not_list(c: &Checking.Checking, node: u32, found: Checking.
   let all = Telling.span(&c.tree, parent)
   let b = &c.told.book
   b.tell(.T020, at.start, at.end, "A value of type `{a}` has no elements", actual(&c, found), "")
+  if found.gives != .parts and found.kind == .ptr {
+    b.more(at.start, at.start, "\nhelp: Read what lies there with `load(u8, {})`, and write it with `store`.")
+  }
   if parent == Pir.nowhere or (c.kind(parent) != .Part and c.kind(parent) != .Element) {
     b.more(at.start, at.end, "\nplaceholder: \"\"")
     return

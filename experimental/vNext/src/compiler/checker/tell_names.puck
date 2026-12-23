@@ -1694,7 +1694,14 @@ export positional fn field_or_input(c: &Checking.Checking, node: u32, what: Chec
       )
       b.more(at.start, at.start, "\nsuggestion: {b}.")
     } else {
-      let ft = qualified_type_name(&c, field_type(&c, name))
+      let type = field_type(&c, name)
+      let form = c.row(type).is.form
+      if form != .population and (form == .array or c.row(type).traits & .in_place != .none) {
+        let say = "Function cannot access state field `{a}` directly\nhelp: Take the parameter `own: &State` and write `own.{a}`. Callers in `tick` pass `own = &state`.\nplaceholder: 0"
+        b.tell(.N009, at.start, at.end, say, name, "")
+        return Checking.Found()
+      }
+      let ft = qualified_type_name(&c, type)
       b.tell(
         .N009,
         at.start,

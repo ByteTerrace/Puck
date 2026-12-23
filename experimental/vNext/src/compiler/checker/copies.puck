@@ -100,7 +100,7 @@ export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u3
   let type = Records.cells(&c, to.type).of
   let of = c.row(type)
   if of.is.form != .record or of.traits & .in_place == .none { return false }
-  let made = Expressions.initial_type(&c, node)
+  let made = Expressions.initial_as(&c, node, type)
   if made != 0 and made != type { TellTypes.other_record(&c, node, type, made) }
   return made == type
 }
