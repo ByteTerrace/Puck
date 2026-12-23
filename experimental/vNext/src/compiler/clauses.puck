@@ -6,6 +6,7 @@ import Expressions
 import Optionals
 import Pir
 import Records
+import TellTypes
 import Texts
 import Types
 
@@ -127,7 +128,7 @@ export positional fn ended(c: &Checking.Checking, own: &Checking.Function, writt
   let high = atom(&c, &own, last)
   let param = c.params.get(wrap(own.params.at + high.of.of)) else Checking.Param()
   if (is_length and own.gives.kind != .u64) or (not is_length and param.type.kind != own.gives.kind) {
-    c.stop(.where_of_other_sums, node)
+    TellTypes.return_bound(&c, node, last, own.gives.kind)
   }
   let is_in = c.has(node, "..=")
   if optional { own.gives = Checking.Said(type = Optionals.type_of(&c, own.gives.type)) }

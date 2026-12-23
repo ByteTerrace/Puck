@@ -140,7 +140,7 @@ export positional fn second(
     let many = c.severals.get(what.at) else { return false }
     if many.has_floats or not is_one(&c, node) or floats(&c, many.node) { return false }
     if not are_named_alike(&c, many.node, node) {
-      c.stop(.names_of_the_function_before, node)
+      TellCalls.same_parameters(&c, many.node, node)
     }
     declare(&c, name, node, is_exported, is_positional, what.at)
     return true
@@ -148,7 +148,7 @@ export positional fn second(
   let first = c.functions.get(what.at) else { return false }
   if first.twin != nowhere or c.child(node, .Where) != nowhere or floats(&c, first.node) { return false }
   if not are_named_alike(&c, first.node, node) {
-    c.stop(.names_of_the_function_before, node)
+    TellCalls.same_parameters(&c, first.node, node)
   }
   let own = Checking.Function(
     name = Handed.joined(&c, c.names.text(name), Checking.floating, ""),
