@@ -1,0 +1,34 @@
+raw module Peeks
+export fn one() -> u32 { return 1 }
+module Counts
+import Peeks
+state { n: u32 = 0 }
+tick { n = Peeks.one() }
+module Turns
+import Counts
+state { n: u32 = 0 }
+tick { n = 1 }
+raw module Pokes
+state { n: u32 = 0 }
+tick { n = 1 }
+// What the instance brings along,
+world Bay {
+  rate 60
+  // says W013 no edit
+  count: Counts()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+// what it is itself,
+world Cove {
+  rate 60
+  // says W013 no edit
+  Pokes()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+// and what a module that it imports brings along.
+world Dune {
+  rate 60
+  // says W013 no edit
+  Turns()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

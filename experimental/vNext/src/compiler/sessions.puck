@@ -706,7 +706,7 @@ positional fn put_lent(s: &Session, to: &Lists.List(u32), at: u32) {
 export positional fn allows(s: &Session, program: u32, name: [u8]) -> bool {
   let one = s.parts.get(program) else { return false }
   let tree = &file_at(one.file)[0].tree
-  let clause = child(&tree, one.node, .Takes)
+  let clause = child(&tree, one_module(&tree), .Takes)
   if clause == nowhere { return false }
   let row = tree.node(clause)
   for k in row.first..max(row.first, row.end) { if tree.tokens.text(k) == name { return true } }
@@ -719,21 +719,6 @@ export positional fn has_block(s: &Session, at: u32, kind: Grammar.SyntaxKind) -
   if one.file == 0 { return false }
   let tree = &file_at(one.file)[0].tree
   return child(&tree, one_module(&tree), kind) != nowhere
-}
-
-/// The raw modules that the program of the module at [at] allows.
-export positional fn allowed(s: &Session, at: u32) -> [[u8]] {
-  let all = stack(Lists.List([u8]))
-  let one = s.parts.get(at) else { return [] }
-  let tree = &file_at(one.file)[0].tree
-  let clause = child(&tree, one_module(&tree), .Takes)
-  if clause == nowhere { return [] }
-  let row = tree.node(clause)
-  for k in row.first..max(row.first, row.end) {
-    let name = tree.tokens.text(k)
-    if name != "," and name != "takes" { s.room.push(&all, name) }
-  }
-  return all.used()
 }
 
 /// Whether other modules may take the code of the module at [at] of [Session.parts] into their own.
@@ -1062,6 +1047,9 @@ positional fn check_world(s: &Session, at: u32) -> bool {
   }
   w.homes = &all.used()
   if not w.check(own) { return false }
+  if w.book.mistakes.count == 0 and not w.book.supply.run(from = &w.from, work = () { s.permit(&w, names) }) {
+    return false
+  }
   let book = &w.book
   tell(&s, one.source, book.mistakes.used(), book.edits.used(), book.words.used())
   one.state = if book.mistakes.count == 0 then .checked else .failed
@@ -1074,6 +1062,69 @@ positional fn check_world(s: &Session, at: u32) -> bool {
     }
   }
   return true
+}
+
+// Tells the first instance that brings along a raw module: a world can use none, and a node those that the module of its
+// first instance allows. [names] are the parts that the numbers of [Worlds.Work.known] stand for.
+positional fn permit(s: &Session, w: &Worlds.Work, names: [u32]) {
+  let all = w.world.instances.used()
+  let is_node = w.tree.kind(w.at) == .Node
+  let first = all[0] else { return }
+  let entry = if is_node then (names[first.module] else nowhere) else nowhere
+  let reached = stack(Lists.List(u32))
+  for i in all {
+    let from = reached.count
+    let module = names[i.module] else nowhere
+    s.bring(module, &reached)
+    for k in from..reached.count {
+      let at = reached.get(k) else { break }
+      let part = s.parts.get(at) else { continue }
+      if not part.is_raw or at == entry or (is_node and s.allows(entry, part.name)) { continue }
+      let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`"
+          else "World cannot use raw module `{b}`"
+      let user = if at == module then "" else "\nnote: Module `{c}` uses it, directly or through others."
+      let help = if is_node
+          then "\nhelp: Review `{b}` and add it to the `takes` list of `{a}`, or remove the dependency."
+          else "\nhelp: Remove the raw dependency or replace it with a safe module."
+      let named = stack([(s.parts.get(entry) else Part()).name, part.name, (s.parts.get(module) else Part()).name])
+      w.tell(.W013, w.name_span(i.at), w.text([say, user, help]), named)
+      return
+    }
+  }
+}
+
+/// The modules and interfaces that the module at [at] of [Session.parts] uses: those that it imports, and then those
+/// whose functions its code calls without that.
+export positional fn uses(s: &Session, at: u32) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  let one = s.parts.get(at) else { return [] }
+  for k in 0..one.imports.count {
+    s.room.push(&all, (s.links.get(wrap(one.imports.at + k)) else Link()).name)
+  }
+  if one.made == 0 { return all.used() }
+  let m = &checked_at(one.made)[0].checking.module
+  for e in m.externals.used() {
+    let library = Pir.text(of = &m, symbol = e.library)
+    if e.convention == .puck and not any(for x in all.used() { x == library }) { s.room.push(&all, library) }
+  }
+  return all.used()
+}
+
+// Puts the modules that the one at [first] uses behind [to], itself first, but for those that are there. An interface
+// leads nowhere: what implements it is no choice of the module.
+positional fn bring(s: &Session, first: u32, to: &Lists.List(u32)) {
+  var next = to.count
+  if any(for x in to.used() { x == first }) { return }
+  s.room.push(&to, first)
+  while next < to.count bound nowhere {
+    let at = to.get(next) else { return }
+    wrap(next += 1)
+    for name in s.uses(at) {
+      let other = s.find(name) else { continue }
+      if (s.parts.get(other) else Part()).sort != .module or any(for x in to.used() { x == other }) { continue }
+      s.room.push(&to, other)
+    }
+  }
 }
 
 positional fn put_number(s: &Session, to: &Lists.List(u8), number: u32) {

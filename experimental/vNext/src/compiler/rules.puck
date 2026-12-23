@@ -22,13 +22,15 @@ import Words
 // rule takes the place of did. Otherwise, and inside `wrap`, its low bits are the result. Behind `when` a rule can ask:
 //
 // - `low(x)`, `high(x)`: between which numbers `x` lies. `nonzero(x)`: whether it is known not to be zero.
-// - `bits(x)`, `top(x)`, `unsigned(x)`: the bits of its type, the greatest number of that, and whether it has no sign.
+// - `bits(x)`, `top(x)`, `unsigned(x)`: the bits of its type, the greatest number of one of up to 64 bits, and
+//   whether it has no sign.
 // - `exact(x)`: the rule holds for fixed-point numbers too. `any(x)`: it holds for every type. Without either, all
 //   values are whole numbers or truth values.
 // - `once`: no operation below the outermost has a result that something else uses.
 // - [fits]: all operations claim that their results fit.
 //
-// They are tried from the first on.
+// They are tried from the first on. `rule_trials.puck` tries each by itself on code of every type, and tells one that is
+// wrong or that never holds.
 
 /// The rules of the compiler.
 export const table: [u8] = """
@@ -44,7 +46,7 @@ x >> 0 => x
 rotl(x, 0) => x
 rotr(x, 0) => x
 x - x => 0
-0 - x => -x when fits
+0 - x => -x when fits and not unsigned(x)
 x + a + b => x + (a + b) when once
 x - a - b => x - (a + b) when once
 x + a - b => x + (a - b) when once
@@ -89,13 +91,13 @@ x != 0 => true when nonzero(x)
 not x <= y => x > y when once
 not x < y => x >= y when once
 not x == y => x != y when once
-x <= a and y <= a => (x | y) <= a when once and unsigned(x) and power(a + 1) and bits(x) == bits(y)
-a <= x or a <= y => a <= (x | y) when once and unsigned(x) and power(a) and bits(x) == bits(y)
+x <= a and y <= a => (x | y) <= a when once and unsigned(x) and unsigned(y) and power(a + 1) and bits(x) == bits(y)
+a <= x or a <= y => a <= (x | y) when once and unsigned(x) and unsigned(y) and power(a) and bits(x) == bits(y)
 x == 0 and y == 0 => (word(x) | word(y)) == 0 when once and bits(x) >= 32 and bits(x) <= 64 and bits(x) == bits(y) and exact(x)
 x != 0 or y != 0 => (word(x) | word(y)) != 0 when once and bits(x) >= 32 and bits(x) <= 64 and bits(x) == bits(y) and exact(x)
 x <= a or y <= a => (i64(x) | i64(y)) <= a when once and a == -1 and bits(x) == 64 and bits(y) == 64 and exact(x)
 x >= 0 and y >= 0 => (i64(x) | i64(y)) >= 0 when once and not unsigned(x) and not unsigned(y) and bits(x) == 64 and bits(y) == 64 and exact(x)
-a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and bits(x) <= 64 and exact(x)
+a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and top(x) > 1 and bits(x) <= 64 and exact(x)
 x <= a or b <= x => wrap(u64(x) - (a + 1)) > b - a - 2 when a + 1 < b and bits(x) <= 64 and exact(x)
 if true then x else y => x when any(x)
 if false then x else y => y when any(x)
@@ -328,8 +330,8 @@ export fn find(terms: [Term], rule: u32, nodes: [Node], root: u32, found: &Found
   return false
 }
 
-// The comparison that says the same of its operands the other way round, and any other operation as it is.
-fn mirrored(op: Pir.Op) -> Pir.Op {
+/// The comparison that says the same of its operands the other way round, and any other operation as it is.
+export fn mirrored(op: Pir.Op) -> Pir.Op {
   return if op == .less then .greater
       else if op == .greater then .less
       else if op == .at_most then .at_least

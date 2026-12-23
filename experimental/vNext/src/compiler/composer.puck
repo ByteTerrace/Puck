@@ -96,7 +96,6 @@ export struct Sheet {
   binding: [u8]        /// The digest by which others import it.
   raw: bool            /// Whether it works with raw memory.
   uses: [[u8]]         /// The modules that it imports.
-  takes: [[u8]]        /// Those with raw memory that it allows, if it is the entry of a node.
   state: [u8]          /// The descriptor of its state.
   image: [u8]
   upper: [u8]
@@ -139,7 +138,6 @@ export positional fn pass_sheet(p: &Pens.Pen, it: &Sheet) {
     binding = p.digest(it.binding),
     raw = p.flag(it.raw),
     uses = p.strings(it.uses),
-    takes = p.strings(it.takes),
     state = p.long_text(it.state),
     image = p.digest(it.image),
     upper = p.digest(it.upper),
@@ -284,50 +282,21 @@ positional fn declare(w: &Work) {
   w.plan.pools = pools
 }
 
-// ---- What a world or a node may have
+// ---- What a node may have
 
-// Checks what each instance brings along.
+// Checks what each instance of a node brings along.
 positional fn permit(w: &Work) {
-  let is_node = w.plan.kind == .node
   let all = w.instances()
-  let root = w.sheet_at(if is_node then 0 else Blueprints.none)
-  let seen: &[bool] = w.supply.zeros(length(w.sheets))
   for i in 0..length(all) {
     let sheet = w.sheet_at(i)
     let at = w.world.name_span(all[i].at)
-    let raw = w.denied(sheet.name, root, seen)
-    if raw != "" {
-      let say = if is_node
-          then "Node entry `{a}` does not allow raw module `{b}`\nhelp: Review the raw dependency and the `takes` list of `{a}`."
-          else "World cannot use raw module `{b}`\nhelp: Remove the raw dependency or replace it with a safe module."
-      let _ = w.refuse(.W013, at, say, [root.name, raw])
-      return
-    }
-    if not is_node or (length(sheet.passes) == 0 and sheet.begin == Blueprints.none) { continue }
+    if length(sheet.passes) == 0 and sheet.begin == Blueprints.none { continue }
     let what = if length(sheet.passes) != 0 then "a graphics pass" else "a `begin` block"
     let say = "Module `{a}` defines {b}, which is allowed only in a world\nhelp: Instantiate this module in a `world` instead of a `node`."
     if w.refuse(.W010, at, say, [sheet.name, what]) {
       w.world.more(Worlds.span(&w.world.tree, all[i].at), "\nplaceholder: ")
     }
   }
-}
-
-// A module that [name] is or imports and that works with raw memory, which [root] does not allow, or nothing. Those
-// that are [seen] have been asked.
-positional fn denied(w: &Work, name: [u8], root: Sheet, seen: &[bool]) -> [u8] {
-  let way = stack(Lists.List([u8]))
-  w.supply.push(&way, name)
-  while true bound Views.most {
-    let next = way.pop() else { break }
-    let number = w.sheet_of(next)
-    let one = w.sheets[number] else { continue }
-    let is_seen = seen[number] else true
-    if is_seen { continue }
-    if number < length(seen) { seen[number] = true }
-    if one.raw and one.name != root.name and not any(for it in root.takes where it == one.name) { return one.name }
-    for it in one.uses { w.supply.push(&way, it) }
-  }
-  return ""
 }
 
 // Checks that the entry of a node has as many worlds in its state as the node says.
@@ -1353,8 +1322,10 @@ positional fn compose_all(w: &Work, order: &Order) {
   let code = w.code
   for i in 0..length(code) { code[i] = Blueprints.none }
   w.declare()
-  if w.plan.kind == .node { w.matches() }
-  w.permit()
+  if w.plan.kind == .node {
+    w.matches()
+    w.permit()
+  }
   w.furnish()
   w.place()
   w.exports()
