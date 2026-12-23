@@ -1777,10 +1777,6 @@ positional fn nested_front(
 ) -> bool depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
   if not c.goes_on() or kind == .Number { return true }
-  if kind == .Conditional {
-    c.stop(.built_ins, node)
-    return true
-  }
   let is_way = is_by_lanes(&c, node)
   if kind == .Group or (is_way and kind != .Invoke) {
     for k in 0..c.count(node) { in_front(&c, c.part(node, k), disturbed) }
@@ -1795,7 +1791,13 @@ positional fn nested_front(
   let is_number = kind == .Name and c.meant(node).means == .constant
   let lies = (kind == .Name or kind == .Select or kind == .Element) and not disturbed
   if is_number or lies or (kind == .Invoke and filled_with(&c, node) != nowhere) { return true }
-  let found = expression(&c, node, Checking.Want(several = true))
+  let own_want = if kind == .Conditional and c.lanes > 1 and c.lane_kind != .none
+      then Checking.Want(
+        type = c.plain_of(Pir.vector(kind = c.lane_kind, lanes = u8(clamp(c.lanes, 1, 4)))),
+        several = true,
+      )
+      else Checking.Want(several = true)
+  let found = expression(&c, node, own_want)
   if not c.goes_on() { return true }
   if found.gives == .parts and not Lanes.is_one(&c, found) {
     c.stop(.structs_where_numbers_stand, node)
