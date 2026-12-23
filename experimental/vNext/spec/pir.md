@@ -86,10 +86,24 @@ cell and function addresses, atomics and indirect `callptr` calls require
 
 ### 3.3 Proved facts
 
-`%d = prove %b, lo, hi[, nonzero]` gives alias `%d` inclusive per-lane bounds (and optional nonzero flag). Verifier checks type match and `lo ≤ hi` (`PIR04`), accepting only constants and `prove` results for preconditions (`PIR13`):
+`%d = prove %b, lo, hi[, nonzero]` names `%b` with inclusive bounds for
+each lane. The verifier checks types and `lo ≤ hi` (`PIR04`). It rejects
+claims that contradict known bounds (`PIR13`). Only constants and `prove`
+results supply bounds for the following checks.
 
-- Integer/fixed division and integer remainder need nonzero divisors; signed division and remainder also exclude `−1` or prove dividend `> MIN`. Shifts need `[0, w − 1]`; table lookups need `[0, count − 1]`.
-- Unmarked integer `add`/`sub`/`mul`/`shl` assert exact fit (back end trusts, interpreter checks `FIX06`). Lowering may strip `.sat`/`.wrap` when proved in range. Fixed products also check pre-scale single-word fit including rounding bias. The verifier (`PIR13`) checks `prove`, fixed `sqrt ≥ 0`, `div`/`rem`, shifts, and `lookup`; the front end and interpreter check `neg`, `abs`, `round`, `floor`, and `clamp` order (`FIX04`/`FIX06`).
+- Fixed-point `sqrt` needs a nonnegative operand.
+- Integer and fixed-point divisors must be nonzero. For signed `div` and
+  `rem`, exclude `−1` or prove the dividend exceeds `MIN`.
+- Shift counts must be below the lane width and table indices below the
+  entry count. Both must be nonnegative.
+
+Unmarked integer `add`, `sub`, `mul` and `shl` assert that the result fits.
+The back end trusts this assertion. The interpreter checks it (`FIX06`).
+Lowering can drop `.sat` or `.wrap` when the result fits. Allow for rounding
+bias when sizing fixed products before scaling.
+
+The front end and interpreter check `neg`, `abs`, `round`, `floor` and the
+order of `clamp` bounds (`FIX04` or `FIX06`).
 
 ### 3.4 Words that threads share
 

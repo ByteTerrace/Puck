@@ -217,8 +217,9 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
   the right side. `+=`, `-=`, `*=`, `/=`, `wrap(x += e)` and `sat(x += e)` are statements.
 - Name arguments and struct members in declaration order (`T033`).
   Evaluation follows written order. The [checker](../bootstrap/Compiler/Front/Checker.Calls.cs)
-  allows some permutations that preserve the order of effects, as in
-  `Part(was = r.names(), key = r.string())`. If refused, bind values first.
+  permits some calls out of order when reordering could change the result,
+  as in `Part(was = r.names(), key = r.string())`. If the checker refuses the
+  call, bind the arguments that must run first.
 - Type arguments come first and take no name. `positional fn` and variadic
   foreign functions take unnamed arguments, including blocks. Built-ins are
   positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid`
@@ -537,9 +538,10 @@ They have no vectors, shaders, loop counters, enum backing types or `where` fact
 
 ### Built-ins
 
-Type names convert values. A vector type given one scalar broadcasts it once (`fixed64x3(r)`, `u32xN(seed)`); calls never broadcast implicitly.
+Type names convert values. A vector type given one scalar broadcasts it
+once (`fixed64x3(r)`, `u32xN(seed)`). Calls never broadcast implicitly.
 See [arithmetic](arithmetic.md) for numeric results, including
-[`unit_vector`](arithmetic.md#vectors) and [`mul_wide`](arithmetic.md#3-integers).
+[`unit_vector`](arithmetic.md#vectors) and [wide products](arithmetic.md#3-integers).
 
 `add_carry` and `sub_borrow` take `a`, `b` and a boolean `carry` or `borrow`.
 

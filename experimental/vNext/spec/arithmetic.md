@@ -95,7 +95,7 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 |---|---|
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
 | `raw` / `unit_from_raw` | `unit64` ↔ `i64` unchanged |
-| stored `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
+| stored `fixed64` → `unit64` / reverse | [Source](../src/compiler/fixed.puck) must prove `−131072 ≤ raw ≤ 131071`. [PIR](../src/compiler/evaluator.puck) shifts left 46 and saturates. The reverse gives `RNE(raw / 2^46)`. |
 | integer `i` → `unit64` | [Source](../bootstrap/Compiler/Front/Checker.Calls.cs) requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../bootstrap/Formats/Fixed.cs) clamps `i × 2^62` to signed 64 bits. |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |

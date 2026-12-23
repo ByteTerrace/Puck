@@ -3,7 +3,7 @@
 [Make a world](spec/author.md) · [Language reference](spec/lang.md) · [Engine contracts](spec/README.md)
 
 [Set up puckc](spec/author.md#set-up) here. Use `puckc ask Gamepads` for a
-module's exports or `puckc ask clamp` for a built-in. For a browsable index,
+module's exports or `puckc ask mul_wide` for a built-in. For a browsable index,
 `puckc reference` writes `out/index.md` and `out/types.md`.
 
 The [compiler](bootstrap/Compiler/README.md) builds the [standard modules](src/std/README.md)
