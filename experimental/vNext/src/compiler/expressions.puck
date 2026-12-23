@@ -799,7 +799,7 @@ positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Said {
     if not c.goes_on() { return Checking.Said() }
     if own.type == said.type and is_lent(&c, own.type) {
       TellTypes.lent(&c, c.part(one, 0))
-      if c.tries or c.function != nowhere { return Checking.Said() }
+      if c.tries { return Checking.Said() }
       let _ = c.is_done(0, false)
       bad_parameter = true
     }
