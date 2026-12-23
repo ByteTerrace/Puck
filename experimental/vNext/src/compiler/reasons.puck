@@ -220,6 +220,8 @@ export enum Reason: u16 {
   stack_of_other_values = 157
   state_as_the_first_parameter = 285
   state_behind_an_address = 287
+  state_that_a_test_makes = 321
+  state_that_starts_over = 322
   state_that_the_module_shows = 297
   statements_that_nothing_gets_to = 158
   states_of_other_modules_in_tests = 313
@@ -543,6 +545,8 @@ const rows: [Row] = [
   (.stack_of_other_values, "`stack` of other values", false),
   (.state_as_the_first_parameter, "not proved: a `&State` as the first parameter", true),
   (.state_behind_an_address, "not proved: a state behind an address", true),
+  (.state_that_a_test_makes, "not proved: a state that a test makes", true),
+  (.state_that_starts_over, "not proved: a state that starts over", true),
   (.state_that_the_module_shows, "not proved: a state that its module shows", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),

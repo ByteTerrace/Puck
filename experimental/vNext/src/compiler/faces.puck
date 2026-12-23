@@ -542,12 +542,7 @@ positional fn begins(c: &Checking.Checking, part: Types.Part) -> u32 {
   if part.start == 0 { return 0 }
   let is = c.row(part.type).is
   if is.form != .array { return 1 }
-  let all = Records.leaves(&c, is.of)
-  var room: u64 = 0
-  for nth in 0..all.count {
-    let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
-    wrap(room += 16 * u64(one.lanes) * Limbs.count(one.kind))
-  }
+  let room = Records.run_bytes(&c, Records.cells(&c, part.type).of)
   return if length(c.text(part.start)) > room then 2 else 1
 }
 
