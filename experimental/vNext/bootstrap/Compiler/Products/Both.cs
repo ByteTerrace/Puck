@@ -21,7 +21,9 @@ static partial class Both {
 
     /// <summary>What <paramref name="asked"/> names as files and directories. The name of a module begins with a capital.</summary>
     static string[] Paths(string home, IReadOnlyList<string> asked) =>
-        [.. asked.Where(a => !char.IsUpper(a[0])).Select(a => Path.GetFullPath(a, home)).Where(Path.Exists)];
+        [.. asked.Where(a => !char.IsUpper(a[0])).Select(a => (Said: a, Path: Path.GetFullPath(a, home)))
+            // The rest are words that say what to tell. One that is written as a path is a mistake in one.
+            .Where(a => Path.Exists(a.Path) || !a.Said.Contains(' ') && (a.Said.Contains('/') || a.Said.EndsWith(".puck", StringComparison.Ordinal))).Select(a => a.Path)];
 
     static bool Lies(string file, string path) => file == path || file.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
@@ -30,7 +32,7 @@ static partial class Both {
 
     /// <summary>
     /// The programs to compare, checked in C#: the compiler's own modules and all that they import, or without what they import the modules under the paths among
-    /// <paramref name="asked"/>, each once. Where <paramref name="asked"/> names modules it is these alone. Or null, with what is wrong in them.
+    /// <paramref name="asked"/>, each once. Where <paramref name="asked"/> names modules it is these alone. Or null, with what is wrong in them or not there.
     /// </summary>
     static List<Compared>? Checked(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var (paths, named) = (Paths(home, asked), Named(asked));
@@ -67,8 +69,10 @@ static partial class Both {
             }
             all.Add(new(sources, made, ours));
         }
-        if (named.Where(n => !seen.Contains(n)).ToArray() is { Length: > 0 } none) say($"there is no module {string.Join(", ", none)} here");
-        return all;
+        // To compare nothing would look as if all of it were the same.
+        string[] none = [.. named.Where(n => !seen.Contains(n)), .. paths.Where(p => named.Count == 0 && !seen.Any(f => Lies(f, p)))];
+        if (none.Length > 0) say($"there is no module {string.Join(", ", none)} here");
+        return none.Length > 0 ? null : all;
     }
 
     /// <summary>The functions that somebody looked at and that stay other than in C#, since what Puck makes of them is right and as good or better.</summary>
