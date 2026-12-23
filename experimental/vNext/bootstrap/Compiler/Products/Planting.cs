@@ -130,10 +130,10 @@ static partial class Planting {
         /// <summary>The names of the functions that are there for the blocks alone: private ones without a block of their own, which only blocks reach.</summary>
         public HashSet<string> Helpers { get; }
 
-        public Made(Compiled all, string name) {
+        public Made(Compiled all, string name, Module? original = null, ModuleSymbol? signatures = null) {
             var product = all.Modules[name];
-            (All, Examples) = (all, product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!);
-            Pir = Lowering.Lower(Examples, others: all.Modules.Values);
+            (All, Examples) = (all, signatures ?? product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!);
+            Pir = original ?? Lowering.Lower(Examples, others: all.Modules.Values);
             versions = new(() => {
                 var from = new Dictionary<string, string>(StringComparer.Ordinal);
                 var empty = Pir.Functions.Where(f => f.IsOpen).Select(f => f.Name).ToHashSet(StringComparer.Ordinal);

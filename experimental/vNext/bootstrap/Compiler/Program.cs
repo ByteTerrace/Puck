@@ -423,7 +423,8 @@ public static class Program {
             if (Programs.Home() is not { } at) throw new IOException("both must be run inside a Puck vNext checkout");
             if (Front.From is not null) {
                 if (upper) Console.WriteLine("this runs the checker's code for the upper target (Zen 4)");
-                return (say ? Both.Run(at, paths, Shelf.Of(output), Console.WriteLine) : Both.Say(at, paths, Shelf.Of(output), Console.WriteLine)) ? 0 : 1;
+                var reference = Both.From(Shelf.Of(output));
+                return (say ? Both.Run(at, paths, reference, Console.WriteLine) : Both.Say(at, paths, reference, Console.WriteLine)) ? 0 : 1;
             }
             if (upper && !X64.Tier.UpperRuns) {
                 Console.Error.WriteLine("puckc: this processor does not run the code for the upper target (Zen 4). Leave out --upper to run the checker's code for Zen 2.");

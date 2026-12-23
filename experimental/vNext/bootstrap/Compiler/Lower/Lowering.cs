@@ -46,6 +46,10 @@ public sealed partial class Lowering {
         stages ??= new Stages();
         var made = stages.Run("lower", () => new Lowering(module, given).Module());
         if (Both.Mixes && given is null && others is not null) made = Both.Mixed(module, made, others);
+        return Passed(made, stages);
+    }
+
+    internal static Module Passed(Module made, Stages stages) {
         made = stages.Run("optimize", () => made with { Functions = made.Functions.Select(f => cleaned.GetValue(f, Rows.Cleaned)).ToArray() });
         stages.Run("lower", () => Verifier.Verify(made));
         return made;

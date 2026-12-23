@@ -1,0 +1,36 @@
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+static partial class Both {
+    /// <summary>The bodies before the first pass. Checking the tests can add versions that no ordinary call needs.</summary>
+    internal sealed record Original(Module Main, Module? Tests, ModuleSymbol Signatures) {
+        public Module All => Tests ?? Main;
+
+        public Dictionary<string, string> Functions(bool beside) {
+            IEnumerable<Function> chosen = beside ? (Tests?.Functions ?? []).Where(f => !IsTest(f.Name))
+                : Main.Functions.Concat((Tests?.Functions ?? []).Where(f => IsTest(f.Name)));
+            return chosen.ToDictionary(f => f.Name, f => {
+                var text = Printer.Print(new Module(Main.Name, [], new[] { f }));
+                return text[text.IndexOf("fn @", StringComparison.Ordinal)..].TrimEnd('\n', '}');
+            }, StringComparer.Ordinal);
+        }
+    }
+
+    internal sealed record Fault(Source Source, Span Span, string Code, string Problem, bool InModule);
+    internal sealed record Reference(Compiled Product, IReadOnlyDictionary<string, Lazy<Original>> Originals, Fault[] Errors, string Report) {
+        public bool Succeeded => Product.Succeeded && Errors.Length == 0;
+        public IReadOnlyDictionary<string, ModuleProduct> Modules => Product.Modules;
+        public IReadOnlyDictionary<string, DeclaredInterface> Interfaces => Product.Interfaces;
+        public Original Of(string name) => Originals[name].Value;
+    }
+
+    internal static Answers From(Shelf shelf) => new Current(shelf);
+
+    /// <summary>The only questions about the reference checker. Each standalone file has its own module namespace.</summary>
+    internal abstract class Answers {
+        public virtual void Share(Source[][] programs) { }
+        public abstract Reference Check(Source[] sources, Source? alone = null);
+    }
+}

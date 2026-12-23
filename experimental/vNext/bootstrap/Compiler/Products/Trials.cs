@@ -351,7 +351,7 @@ public sealed class Trials {
 
     /// <summary>Executes uncached examples and <c>property</c> properties in <paramref name="c"/> and returns failing diagnostics sorted by location.</summary>
     /// <param name="only">Which modules to try, or null for those of the standard library where there is no other and else for all but these.</param>
-    internal IReadOnlyList<Diagnostic> Try(Compiled c, Func<ModuleProduct, bool>? only = null) {
+    internal IReadOnlyList<Diagnostic> Try(Compiled c, Func<ModuleProduct, bool>? only = null, IReadOnlyDictionary<string, Module>? tests = null) {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
         // Test standard-library examples only when checking std directly, not for importing worlds.
         var ours = c.Modules.Values.All(m => m.Source!.Standard);
@@ -364,7 +364,7 @@ public sealed class Trials {
         var linked = all.AsParallel().Select(m => {
             Digest? Body(External e) => c.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
             var stands = modules.TryGetValue(m.Name, out var had) && ReferenceEquals(had.Examples, m.Examples);
-            var pir = stands ? had.Pir : Lowering.Lower(m.Examples!, others: c.Modules.Values);
+            var pir = stands ? had.Pir : tests?[m.Name] ?? Lowering.Lower(m.Examples!, others: c.Modules.Values);
             var below = Hash(string.Join('\n', pir.Externals.Select(Body)));
             if (stands && had.Below == below) return (Module: m, Pir: pir, Below: below, Roots: []);
             var bodies = Bodies.Of(pir, Body);

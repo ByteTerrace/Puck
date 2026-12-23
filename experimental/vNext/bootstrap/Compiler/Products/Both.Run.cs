@@ -24,12 +24,12 @@ static partial class Both {
     /// <param name="others">The modules that this one reaches.</param>
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
     /// <param name="bad">Is told of each that is no valid PIR, with the fault.</param>
-    internal static Module Mixed(ModuleSymbol symbol, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null) {
+    internal static Module Mixed(ModuleSymbol symbol, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null, bool tests = true) {
         var tree = symbol.Syntax.Tree;
         // Of a file with several modules it looks at the first.
         if (tree.Root.All(SyntaxKind.Module).First().Id != symbol.Syntax.Id) return made;
         var all = others.Where(o => o.Name != symbol.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var (text, _, reason, _, stops, _, marks) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: symbol.Functions.Any(f => f.Test is not null), interfaces: symbol.Declared is { } face ? [face] : []);
+        var (text, _, reason, _, stops, _, marks) = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: tests && symbol.Functions.Any(f => f.Test is not null), interfaces: symbol.Declared is { } face ? [face] : []);
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
@@ -89,45 +89,61 @@ static partial class Both {
     /// Compiles the modules that `puckc both` compares with the functions of the checker in Puck, runs their tests, and says of each function that is other than in C#
     /// whether it is the same machine code, gives the same for the same inputs, is only called by tests, or by none.
     /// </summary>
-    public static bool Run(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
-        if (Checked(home, asked, shelf, say, alone: true) is not { } programs) return false;
+    public static bool Run(string home, IReadOnlyList<string> asked, Answers reference, Action<string> say) {
+        if (Checked(home, asked, reference, say, alone: true) is not { } programs) return false;
         var kept = Kept(home);
         var good = true;
         // Each file that no program of the checkout has, such as a case, is one of its own.
-        var alone = Alone(home, Paths(home, asked)).AsParallel().AsOrdered().Select(file => {
-            Source[] sources = [.. Files.Find([file]).Select(f => Files.Read(home, f))];
-            using var tree = Front.Parse(sources.First(s => s.Path == Path.GetRelativePath(home, file).Replace('\\', '/')), new Diagnostics());
-            return (File: file, HasWorld: tree.Root.All(SyntaxKind.World).Any(), Program: new Compared(sources, new Session { Uncoded = true }.Check(sources), [.. tree.Root.All(SyntaxKind.Module).Select(m => m.Name(1)!)]));
+        var files = Alone(home, Paths(home, asked));
+        var each = files.Select(f => Files.Find([f]).Select(x => Files.Read(home, x)).ToArray()).ToArray();
+        reference.Share(each);
+        var alone = files.AsParallel().AsOrdered().Select((file, i) => {
+            var sources = each[i];
+            var source = sources.First(s => s.Path == Path.GetRelativePath(home, file).Replace('\\', '/'));
+            using var tree = Front.Parse(source, new Diagnostics());
+            return (File: file, HasWorld: tree.Root.All(SyntaxKind.World).Any(), Program: new Compared(sources, reference.Check(sources, source), [.. tree.Root.All(SyntaxKind.Module).Select(m => m.Name(1)!)]));
         }).ToArray();
         foreach (var one in alone.Where(p => !p.Program.Made.Succeeded)) say($"not run, since C# refuses it: {string.Join(", ", one.Program.Ours)}");
         programs.AddRange(alone.Select(p => p.Program).Where(p => p.Made.Succeeded));
         var all = new List<(string Function, bool Test, Judged How, string Said)>();
         foreach (var p in programs) {
             string[] names = [.. p.Ours.Order(StringComparer.Ordinal)];
-            var plain = names.AsParallel().AsOrdered().Select(n => new Planting.Made(p.Made, n)).ToArray();
-            // The tables and the tests of these are made before the other way begins, since it is one for the whole process.
-            Mixes = true;
-            var mixed = new Session { Uncoded = true }.Check(p.Sources);
-            // The code of the checker in Puck is in all that these reach too, and one module without code leaves those that reach it without any.
-            if (names.Where(n => !mixed.Modules.ContainsKey(n)).ToArray() is { Length: > 0 } lost) {
-                good = false;
-                foreach (var name in lost) say($"WRONG {name}: it does not compile with the code of the checker in Puck, or something that it reaches does not");
-                foreach (var d in mixed.Diagnostics) say(d.ToString()!);
-                names = [.. names.Except(lost)];
-                plain = [.. plain.Where(m => names.Contains(m.Examples.Name))];
-            }
-            var with = names.AsParallel().AsOrdered().Select(n => new Planting.Made(mixed, n)).ToArray();
             var (left, bad) = (new ConcurrentBag<string>(), new ConcurrentBag<string>());
-            Parallel.ForEach(with, w => Mixed(w.Examples, Lowering.Unpassed(w.Examples), mixed.Modules.Values, (f, why) => left.Add($"{w.Examples.Name}.{f}: {why}"), (f, fault) => bad.Add(NoPir(w.Examples.Name, f, fault))));
-            Parallel.ForEach(mixed.Modules.Values.Where(m => !names.Contains(m.Name)), m => Mixed(m.Symbol!, Lowering.Unpassed(m.Symbol!), mixed.Modules.Values, bad: (f, fault) => bad.Add(NoPir(m.Name, f, fault))));
+            var tests = new ConcurrentDictionary<string, Module>(StringComparer.Ordinal);
+            var plain = names.AsParallel().AsOrdered().Select(name => {
+                var original = p.Made.Of(name);
+                return new Planting.Made(p.Made.Product, name, Lowering.Passed(original.All, new Stages()), original.Signatures);
+            }).ToArray();
+
+            // Link each caller to the functions its imports supplied. A test may need versions absent from the module alone.
+            var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
+            ModuleProduct Make(string name) {
+                if (products.TryGetValue(name, out var known)) return known;
+                var m = p.All[name];
+                var original = p.Made.Of(name);
+                foreach (var other in m.Imports.Where(p.All.ContainsKey)) Make(other);
+                var pir = Mixed(original.Signatures, original.Main, products.Values, bad: (f, fault) => bad.Add(NoPir(name, f, fault)), tests: false);
+                pir = Lowering.Passed(pir, new Stages());
+                return products[name] = m with {
+                    Pir = pir, Bodies = Bodies.Of(pir, e => Builder.BodyOf(e, products)),
+                    Symbol = original.Signatures, Examples = original.Tests is null ? null : original.Signatures,
+                };
+            }
+            foreach (var name in p.All.Keys) Make(name);
+            var mixed = p.Made.Product with { Modules = products };
+            var with = names.AsParallel().AsOrdered().Select(name => {
+                var original = p.Made.Of(name);
+                var pir = Mixed(original.Signatures, original.All, products.Values, (f, why) => left.Add($"{name}.{f}: {why}"), (f, fault) => bad.Add(NoPir(name, f, fault)));
+                tests[name] = Lowering.Passed(pir, new Stages());
+                return new Planting.Made(mixed, name, tests[name], original.Signatures);
+            }).ToArray();
             good &= bad.IsEmpty;
             foreach (var line in bad.Order(StringComparer.Ordinal)) say(line);
             foreach (var line in left.Order(StringComparer.Ordinal)) say($"stays that of C#: {line}");
-            foreach (var wrong in new Trials().Try(mixed, m => p.Ours.Contains(m.Name))) {
+            foreach (var wrong in new Trials().Try(mixed, m => p.Ours.Contains(m.Name), tests)) {
                 good = false;
                 say($"FAILS with the code of the checker in Puck: {wrong}");
             }
-            Mixes = false;
 
             // Which functions each test calls, as the interpreter sees it.
             var called = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
