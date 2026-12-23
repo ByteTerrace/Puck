@@ -1,6 +1,7 @@
 /// `puckc check`: checks sources and tries their `example` and `property` blocks.
 raw module Checks
 import Cases
+import Linking
 import Lists
 import Messages
 import Sessions
@@ -124,6 +125,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   if not Workspace.give(&m, &l, &s, paths) { return 2 }
+  Linking.tell(&m, &s, "reading")
   if length(paths) == 1 and not Cases.recall(&m, &l, &s, (paths[0]).text) {
     return Workspace.refuse(first = "cannot compose the program before this one", second = "", third = "")
   }
@@ -131,6 +133,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   if not Cases.try_all(&s, &told) {
     return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
   }
+  Linking.tell(&m, &s, "checking and trying the tests")
   if any(for one in s.sources.used() { one.named and Cases.speaks(one.text) }) {
     let said = stack(Lists.List(u8))
     Cases.differences(&m, &s, &said)

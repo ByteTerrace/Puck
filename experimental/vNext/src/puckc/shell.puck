@@ -29,6 +29,7 @@ export struct Shell {
   arena: Arenas.Arena
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
+  tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
   start: ptr      // Where the system put the arguments.
 }
 
@@ -46,6 +47,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.system.secret = Texts.parse_u64(text = number) else 0
   let strict = Os.variable(name = "PUCK_STRICT_MEMORY", to = &word) else ""
   m.system.strict = strict == "1"
+  let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
+  m.tells_memory = map == "1"
   m.start = start
   if not m.arena.open(by = &m.system, most = 1 << 36) { return false }
   m.room.open(&m.arena.source)

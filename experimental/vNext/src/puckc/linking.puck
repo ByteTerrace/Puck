@@ -1,6 +1,7 @@
 /// `puckc link`: an entry module and all that it imports as a program for Windows or Linux.
 raw module Linking
 import Lists
+import MemoryMap
 import Messages
 import Paths
 import Shell
@@ -63,10 +64,12 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  tell(&m, &s, "reading")
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
+  tell(&m, &s, "checking")
   let main = entry_of(&s)
   let first = s.parts.get(main) else { return 1 }
   if out == "" { out = m.room.joined([first.name, if platform == "windows" then ".exe" else ""]) }
@@ -79,6 +82,43 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   Shell.say("\n")
   s.close()
   return 0
+}
+
+/// Says what memory holds after [phase], if somebody asks for that ([MemoryMap]).
+export positional fn tell(m: &Shell.Shell, s: &Sessions.Session, phase: [u8]) {
+  let r = stack(MemoryMap.Map)
+  if not r.open(&m) { return }
+  r.shell(&m)
+  r.session(&s)
+  r.say(phase)
+}
+
+// The same with what a program is made in.
+positional fn tell_work(m: &Shell.Shell, s: &Sessions.Session, w: &Programs.Work, phase: [u8]) {
+  let r = stack(MemoryMap.Map)
+  if not r.open(&m) { return }
+  r.shell(&m)
+  r.session(&s)
+  r.work(&w)
+  r.say(phase)
+}
+
+const phases: [[u8]] = [
+  "making the versions",
+  "inlining",
+  "handing blocks over",
+  "verifying",
+  "making and placing the machine code",
+]
+
+// Who [ended] looks at.
+struct Watched { shell: ptr session: ptr work: ptr }
+
+fn ended(given: u64, phase: u32) {
+  let w = view_from_pointer([Watched], ptr(given), 1)[0]
+  let m = &view_from_pointer(&[Shell.Shell], w.shell, 1)[0]
+  let s = &view_from_pointer(&[Sessions.Session], w.session, 1)[0]
+  tell_work(&m, &s, &view_from_pointer(&[Programs.Work], w.work, 1)[0], phases[phase] else "")
 }
 
 /// The one module of [s] that has an `entry`, or a number past the last once it said that there is none or another.
@@ -138,9 +178,16 @@ export positional fn program(
   for k in reached.used() {
     w.add(&Sessions.checked_at((s.parts.get(k) else first).made)[0].checking.module, k == main)
   }
+  tell_work(&m, &s, &w, "joining the modules")
+  let watched = stack(Watched)
+  watched.shell = address(m)
+  watched.session = address(s)
+  watched.work = address(w)
+  if m.tells_memory { w.watch = Programs.Watch(call = u64(address(ended)), given = u64(address(watched))) }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   var made: [u8] = ""
   if let file = w.write(who = &who, window = window, told = &told) {
+    tell_work(&m, &s, &w, "writing the file")
     made = m.room.copy(file)
   } else {
     let _ = Workspace.refuse(first = told.shortened(), second = "", third = "")

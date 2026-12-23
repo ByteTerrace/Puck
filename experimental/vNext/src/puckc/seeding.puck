@@ -110,10 +110,12 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
       return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     }
     if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
+    Linking.tell(&m, &s, "reading")
     if not s.check() {
       return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     }
     if Messages.say(&m, &s) { return 1 }
+    Linking.tell(&m, &s, "checking")
     let who = stack(Resources.Identity)
     let file = Linking.program(&m, &s, Linking.entry_of(&s), is_windows, false, &who)
     s.close()
