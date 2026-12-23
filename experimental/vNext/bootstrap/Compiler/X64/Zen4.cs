@@ -29,6 +29,10 @@ public static class Zen4 {
         // 96 entries shared between the ALUs and the AGUs, four queues of 24, Zen 3's layout, which Zen 4 keeps.
         Queues = 4,
         Depth = 24,
+        // AMD's guide for Zen 3 (56665, §2.10.1): a queue takes at most two instructions a cycle, and those of ALU0 to ALU2 serve the three AGUs too. Zen 4 is
+        // said to keep that layout (Chips and Cheese); AMD's own guide for Zen 4 (57647) was not read. With both, spec/loops.txt is 12.7 % off and not 14.0 %.
+        Takes = 2,
+        Shared = 0x7,
         Loads = Loads,
         Stores = Stores,
         Data = 0,  // Not measured.
@@ -189,7 +193,8 @@ public static class Zen4 {
         // Measured here (design/zen4/evex): vpternlogd and vpternlogq take a cycle through each input, four each cycle, and two of 64 bytes.
         (3, 0x25) => new(1, Float, Both | Uses.FirstIn | Uses.Vectors, i.Size == 64 ? 2 : 1),
         (3, 0x4C) => new(1, F01, Packs),  // vpblendvb also reads the mask that its immediate names, which no row can say.
-        (3, 0x44) => new(4, F01, Packs, 6, 4),
+        // Measured on the Steam Machine: pclmulqdq and vpclmulqdq 4 cycles in a chain, one each 2 cycles side by side.
+        (3, 0x44) => new(4, F01, Packs, 4, 4),
         // uops.info: rorx on ALU1 or ALU2.
         (3, 0xF0) => new(1, One | Two, Into),
         _ => throw new InvalidOperationException($"Missing Zen 4 timing entry for opcode {i.Map}/0x{i.Opcode:x2}; add a case to {nameof(Zen4)}.{nameof(Rows)}."),

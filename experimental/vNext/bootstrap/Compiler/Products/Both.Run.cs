@@ -33,7 +33,7 @@ static partial class Both {
         if (text.Length == 0) return made;
         // A test that stopped changes nothing for the functions.
         var isWhole = reason is null || stops.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } stopped && stopped.All(l => IsTest(l.Split('\t')[0]));
-        var (puck, wrong) = Valid(text, isWhole, name => made.Functions.FirstOrDefault(f => f.Name == name));
+        var (puck, wrong) = Valid(text, isWhole, name => made.Functions.FirstOrDefault(f => f.Name == name), name => made.Tables.Any(t => t.Name == name));
         foreach (var (f, fault) in wrong) bad?.Invoke(f, fault);
         var ours = puck.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var functions = made.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);

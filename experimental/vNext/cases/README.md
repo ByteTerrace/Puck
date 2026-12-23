@@ -1,8 +1,8 @@
 # Cases
 
-Add a file for each language test. `puckc check --each cases` checks
-files independently with their standard imports. Without expectations,
-the program and its tests must pass. Put refusals under `refused/` by code.
+`puckc check --each cases` checks files independently with their standard
+imports. Without expectations, the program and its tests must pass.
+Put refusals under `refused/` by code.
 Keep a reproducer of a missing rule in `missing/` until the compiler accepts
 it, then move it out and remove the expectations.
 `puckc both cases/refused` asks the checker in Puck about each refused case.
@@ -23,14 +23,14 @@ fn left(bag: u32, taken: u32) -> u32 {
 - After the code, optionally specify `fix`, `suggestion`, `placeholder` or
   `no edit`, then quoted fragments of the problem, note or help. Separate
   multiple expectations with commas.
-- `// edits mend it` requires repeated rounds of edits to produce a valid
-  program. Review `--say` output before keeping it; it records current
+- `// edits mend it` applies edits in rounds. Any remaining diagnostics fail
+  the case. Review `--say` output before keeping it; it records current
   behaviour, including mistakes.
 
 ## Pages
 
-`puckc check --each` checks fenced `puck` blocks in `README.md`, `cases/`,
-`spec/`, `design/`, or any given page. In a `puck` fence, `module` or `raw module` after comments
+`puckc check --each <path>` checks fenced `puck` blocks in the named page
+or directory tree. In a `puck` fence, `module` or `raw module` after comments
 starts a complete case. Otherwise each blank-line-separated paragraph
 must parse as module items, state or world members, or function statements.
 Use `...` for omitted code in fragments.

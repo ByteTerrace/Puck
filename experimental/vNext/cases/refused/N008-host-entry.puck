@@ -1,0 +1,4 @@
+// edits mend it
+raw module Main
+// says N008 placeholder
+fn f(host: Host) -> u32 { return host.release }

@@ -17,6 +17,7 @@ export enum Reason: u16 {
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
+  askers_from_0_up = 314
   at_most_4294967295_calls = 10
   behaviours = 11
   bit_counts_of_other_types = 12
@@ -32,6 +33,7 @@ export enum Reason: u16 {
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
   call_where_several_things_can_fail = 254
+  call_without_blocks_that_takes_the_state = 320
   calls_of_a_function_that_nothing_says = 265
   calls_of_other_things = 19
   calls_with_blocks_that_are_counted_while_they_run = 235
@@ -60,6 +62,7 @@ export enum Reason: u16 {
   conversions_of_other_values = 33
   converted_number_that_fits = 34
   count_of_a_shift = 35
+  decimal_of_nine_places = 330
   deep_expressions = 37
   deep_statements = 38
   deep_types = 39
@@ -89,16 +92,20 @@ export enum Reason: u16 {
   fixed_point_number = 60
   floats = 61
   floats_and_addresses = 62
+  formula_of_256_bits = 331
+  formula_that_can_be_equal = 332
   formulas = 63
   from_1_to_256_variants = 64
   function_of_the_type_that_is_asked_for = 240
   function_of_the_value = 65
   function_of_this_module = 66
   function_or_constant_before_its_tests = 271
+  function_that_another_world_can_ask_for = 315
   function_that_gives_a_value = 241
   function_that_puck_can_call = 281
   function_that_the_module_shows = 67
   functions_behind_other_values = 68
+  functions_that_stopped = 316
   functions_that_take_what_stays_in_memory = 242
   handed_functions = 69
   handing_over_functions_that_leave_types_open = 243
@@ -172,6 +179,7 @@ export enum Reason: u16 {
   number_of_32_or_64_bits = 118
   number_of_bytes = 119
   number_of_its_type = 120
+  number_of_lanes_that_there_is = 321
   number_of_the_type_u64 = 121
   number_that_has_a_type = 305
   number_that_has_an_opposite = 122
@@ -206,24 +214,24 @@ export enum Reason: u16 {
   result_at_each_end = 146
   result_that_nobody_takes = 147
   result_without_views = 286
-  roots_of_fixed_point_numbers = 269
+  root_of_a_number_below_zero = 333
   rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
   set_of_flags = 151
   shaders = 152
-  graphics_items = 314
-  screen_options = 315
-  draw_count = 316
-  stage_binding = 317
-  matching_stages = 318
-  on_gpu = 319
-  in_a_stage = 320
-  snapshot_layout = 321
-  fragment_only = 322
-  snapshot_type = 323
-  shader_table = 324
-  vector_table = 325
+  graphics_items = 360
+  screen_options = 361
+  draw_count = 362
+  stage_binding = 363
+  matching_stages = 364
+  on_gpu = 365
+  in_a_stage = 366
+  snapshot_layout = 367
+  fragment_only = 368
+  snapshot_type = 369
+  shader_table = 370
+  vector_table = 371
   signed_number = 153
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
@@ -276,6 +284,7 @@ export enum Reason: u16 {
   value_of_the_type_of_its_place = 194
   value_that_a_field_begins_with = 291
   value_that_can_be_kept = 195
+  value_that_crosses_between_worlds = 317
   value_that_fits_its_place = 196
   value_that_has_a_number = 197
   value_that_is_not_none = 198
@@ -323,6 +332,7 @@ export enum Reason: u16 {
   workload_that_ends_with_its_call = 278
   worlds = 229
   wrap_of_a_choice = 230
+  whole_numbers_beside_fixed_point_ones = 334
   wrap_of_fixed_point_numbers = 231
   wrap_of_numbers_without_a_type = 232
 }
@@ -343,6 +353,7 @@ const rows: [Row] = [
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
+  (.askers_from_0_up, "not proved: one parameter for the number of who asks, from 0 up", true),
   (.at_most_4294967295_calls, "not proved: at most 4,294,967,295 calls", true),
   (.behaviours, "behaviours", false),
   (.bit_counts_of_other_types, "bit counts of other types", false),
@@ -362,6 +373,7 @@ const rows: [Row] = [
     true
   ),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
+  (.call_without_blocks_that_takes_the_state, "not proved: a call without blocks that takes the state", true),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
@@ -390,6 +402,7 @@ const rows: [Row] = [
   (.conversions_of_other_values, "conversions of other values", false),
   (.converted_number_that_fits, "not proved: a number that fits the type it is converted to", true),
   (.count_of_a_shift, "not proved: the count of a shift", true),
+  (.decimal_of_nine_places, "not proved: a decimal of at most nine places in a formula", true),
   (.deep_expressions, "expressions that are nested too deeply", false),
   (.deep_statements, "statements that are nested too deeply", false),
   (.deep_types, "types that are nested too deeply", false),
@@ -423,16 +436,20 @@ const rows: [Row] = [
   (.fixed_point_number, "not proved: a fixed-point number", true),
   (.floats, "floating-point numbers", false),
   (.floats_and_addresses, "floating-point numbers and addresses", false),
+  (.formula_of_256_bits, "not proved: a formula of at most 256 bits", true),
+  (.formula_that_can_be_equal, "not proved: a formula that can equal the other side", true),
   (.formulas, "formulas", false),
   (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
   (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
   (.function_of_the_value, "not proved: a function that takes the value before the point", true),
   (.function_of_this_module, "not proved: a function of this module", true),
   (.function_or_constant_before_its_tests, "not proved: a function or a constant before its tests", true),
+  (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
   (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
   (.function_that_the_module_shows, "not proved: a function that the module shows", true),
   (.functions_behind_other_values, "functions behind other values", false),
+  (.functions_that_stopped, "functions that the checker did not get through", false),
   (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
   (.handed_functions, "functions that are handed over", false),
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
@@ -506,6 +523,7 @@ const rows: [Row] = [
   (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
   (.number_of_bytes, "not proved: a number of bytes", true),
   (.number_of_its_type, "not proved: a number of its type", true),
+  (.number_of_lanes_that_there_is, "not proved: a number of lanes that the struct has", true),
   (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
   (.number_that_has_a_type, "not proved: a number that has a type", true),
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
@@ -540,7 +558,7 @@ const rows: [Row] = [
   (.result_at_each_end, "not proved: a result at each end", true),
   (.result_that_nobody_takes, "a result that nobody takes", false),
   (.result_without_views, "not proved: a result without views", true),
-  (.roots_of_fixed_point_numbers, "roots of fixed-point numbers", false),
+  (.root_of_a_number_below_zero, "not proved: a number with a root", true),
   (.rounded_number_that_fits, "not proved: a number that fits the type it is rounded in", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
@@ -610,6 +628,7 @@ const rows: [Row] = [
   (.value_of_the_type_of_its_place, "not proved: a value of the type of its place", true),
   (.value_that_a_field_begins_with, "not proved: a value that a field begins with", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
+  (.value_that_crosses_between_worlds, "not proved: a value that can cross between worlds", true),
   (.value_that_fits_its_place, "not proved: a value that fits its place", true),
   (.value_that_has_a_number, "not proved: a value that has a number", true),
   (.value_that_is_not_none, "not proved: a value that is not none", true),
@@ -657,6 +676,7 @@ const rows: [Row] = [
   (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
   (.worlds, "worlds", false),
   (.wrap_of_a_choice, "`wrap` of a choice", false),
+  (.whole_numbers_beside_fixed_point_ones, "not proved: a whole number that fits beside a fixed-point one", true),
   (.wrap_of_fixed_point_numbers, "`wrap` and `sat` of fixed-point numbers", false),
   (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false)
 ]

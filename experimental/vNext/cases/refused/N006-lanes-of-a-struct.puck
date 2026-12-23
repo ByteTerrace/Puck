@@ -1,0 +1,4 @@
+// It would hold itself.
+module Nested
+// says N006 placeholder
+struct Box { low: fixed64xN more: Box(N) } where N in 2..=3

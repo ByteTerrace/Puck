@@ -5,9 +5,11 @@
 ///     w.items[k].write(text)     // `write` of the module with the type of the items.
 module Leads
 import Checking
+import Families
 import Imports
 import Pir
 import Records
+import Texts
 import Types
 import Views
 
@@ -104,6 +106,29 @@ export positional fn leads(c: &Checking.Checking, type: u32) -> bool {
   return form == .record or form == .choice or is_owner(&c, type)
 }
 
+/// The type of what stands before the point in `x.f(...)`, as far as it says which module has `f`: of several structs
+/// in a family any.
+export positional fn leader(c: &Checking.Checking, node: u32) -> u32 {
+  let own = before(&c, node)
+  if own != 0 { return own }
+  var at = node
+  while c.kind(at) == .Group and c.count(at) == 1 bound nowhere { at = c.part(at, 0) }
+  if c.kind(at) != .Invoke { return 0 }
+  let what = if c.kind(c.part(at, 0)) == .Name then c.called(c.name(c.word(c.part(at, 0), 0)))
+      else c.meant(c.part(at, 0))
+  if what.means == .family { return Families.some(&c, what.name) }
+  if what.means != .several { return 0 }
+  let many = c.severals.get(what.at) else { return 0 }
+  var type: u32 = 0
+  for k in 0..many.versions.count {
+    let it = c.versions.get(wrap(many.versions.at + k)) else { break }
+    let gives = (c.functions.get(it.function) else Checking.Function(outside = "")).gives.type
+    if type != 0 and gives != type and not Families.are_kin(&c, type, gives) { return 0 }
+    type = gives
+  }
+  return type
+}
+
 /// What the call [node] calls. For `x.f(...)` that is the `f` of the module that declares the type of `x`.
 export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
   let callee = c.part(node, 0)
@@ -111,14 +136,27 @@ export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meanin
   if c.kind(callee) != .Select { return Checking.Meaning() }
   let what = c.meant(callee)
   if what.means != .nothing { return what }
-  let own = before(&c, c.part(callee, 0))
+  let own = leader(&c, c.part(callee, 0))
   let type = if is_owner(&c, own) then own else led(&c, own)
   return if leads(&c, type) then of(&c, type, Records.selected(&c, callee)) else Checking.Meaning()
+}
+
+/// The name of the function by which an input with the record [type] asks another world, such as `Tide_cast'ask`.
+export positional fn asking(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(c.text(is.home)) + length(c.text(is.name)) + 5)
+  line.write(c.text(is.home))
+  line.write("_")
+  line.write(c.text(is.name))
+  line.write("'ask")
+  return c.name(line.written() else "")
 }
 
 /// The function [name] of the module that declares [type], or whose state it is.
 export positional fn of(c: &Checking.Checking, type: u32, name: [u8]) -> Checking.Meaning {
   let is = c.row(type).is
+  if is.marks & .asks != .none { return if name == "ask" then c.called(asking(&c, type)) else Checking.Meaning() }
   let home = c.text(if is.form == .owner then is.name else is.home)
   return c.called(if home == "" then c.name(name) else Imports.under(&c, home, name))
 }

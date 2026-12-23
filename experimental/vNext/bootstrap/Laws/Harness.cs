@@ -225,24 +225,12 @@ public static class MappedModules {
     // Compiles std once, without a world.
     public static Made<Compiled> Std { get; } = new(() => new Session().Compile(Sources("src/std"), false) is { Succeeded: true } c ? c : throw new LawFailure("std is refused"));
 
-    /// <summary>A text of the module <c>Try</c> compiled with the modules of <paramref name="folder"/> that it imports.</summary>
+    /// <summary>Compiles the module <c>Try</c> with the modules it needs from <paramref name="folders"/>.</summary>
     public static Compiled Tried(string text, params string[] folders) {
         var entered = new Source("entered.puck", text);
-        var made = new Session().Compile(Reached([entered, .. Sources(folders)], "Try"), false);
+        var made = new Session().Compile(Files.Needed([entered, .. Sources(folders)], "Try"), false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
         return made;
-    }
-
-    /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
-    public static Source[] Reached(IEnumerable<Source> all, params string[] names) {
-        static IEnumerable<string> Said(Source s, string word) => System.Text.RegularExpressions.Regex.Matches(s.Text, $@"^(?:raw )?{word} (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline).Select(m => m.Groups[1].Value);
-        var by = all.ToDictionary(s => Said(s, "module").First(), StringComparer.Ordinal);
-        var reached = new HashSet<string>(StringComparer.Ordinal);
-        void Reach(string name) {
-            if (by.TryGetValue(name, out var s) && reached.Add(name)) foreach (var import in Said(s, "import")) Reach(import);
-        }
-        foreach (var name in names) Reach(name);
-        return [.. reached.Select(n => by[n])];
     }
 
     // Loads all source files under the given directories relative to experimental/vNext.

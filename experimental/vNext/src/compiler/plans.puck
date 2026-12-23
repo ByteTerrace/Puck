@@ -1,0 +1,664 @@
+/// The formulas of fixed-point numbers in the function that is checked (`spec/arithmetic.md` §2). A formula is exact
+/// until a place stores it, so each part of it stands here with the step that it counts in and between which numbers of
+/// these it lies. [Formulas] finds both, for one part after the other.
+///
+/// All numbers here have 256 bits at most, as those of a formula must. [Plans.full] says that one had more.
+module Plans
+import Bounds
+import Edited
+import Formulas
+import Kinds
+import Limbs
+import Lists
+import Pir
+import Wholes
+
+/// A fraction of the number 1, or a multiple of it, that a part counts in: `over / under`, without a common factor.
+export struct Step { over: i256 = 1 under: i256 = 1 }
+
+/// A part of a formula. The first one of [Plans.nodes] is none.
+export struct Node {
+  op: Formulas.Op = .number
+  constant: bool = false
+  nonzero: bool = false       /// Whether zero is not between [low] and [high], also where it is not outside of these.
+  is_free: bool = true        /// Whether what it reads costs nothing, so that its parts have no order.
+  is_name: bool = false       /// Whether it reads what a name stands for, and not what a call or the memory gives.
+  lanes: u32 in 0..=4 = 1
+  known: u32 = 0              /// What `Formulas.finish` found out about its parts.
+  /// How many parts it is made of, and which of [Plans.nodes] they are. Only a vector has more than two.
+  count: u32 in 0..=4 = 0
+  a: u32 = 0
+  b: u32 = 0
+  c: u32 = 0
+  d: u32 = 0
+  /// The least or greatest of two parts that this one, a copy of the one of them that it always is, stands for.
+  written: u32 = 0
+  name: u32 = 0               /// The first part that reads the same value or is the same number.
+  size: u32 = 0               /// How many rows it takes on the desk.
+  /// How many registers it takes to work it out, where its parts ask for them one behind the other.
+  need: u32 = 0
+  value: u32 = 0              /// The value that it reads, or the condition that it chooses by.
+  after: u32 = 0              /// The step behind which it is read.
+  step: Step = Step()
+  low: i256 = 0
+  high: i256 = 0
+}
+
+/// How a formula becomes a number of whole steps.
+export enum Rounds: u8 { nearest = 0 floor = 1 root = 2 }
+
+/// Where a formula ends: in a number that a place stores, or in the answer of a comparison with another one. Such an
+/// end has one step in the code until the function is whole, which reads all that the formula does. [Endings] puts what
+/// works it out in place of that.
+export struct End {
+  f: u32 = 0               /// In [Plans.nodes].
+  by: u32 = 0              /// What it is divided by, or 0,
+  other: u32 = 0           /// and what it is compared with.
+  op: Pir.Op = .nothing    /// The comparison.
+  how: Rounds = .nearest
+  mode: Pir.Mode = .proved  /// What becomes of a number that is outside of its type.
+  kind: Kinds.Kind = .none
+  lanes: u32 in 0..=4 = 1
+  /// Whether it is one difference that only fits because of what is known of its two numbers together.
+  is_apart: bool = false
+}
+
+/// How many bits a number of a formula may have.
+export const most_bits: u32 = 256
+
+// How many parts a formula may have.
+const most_parts: u32 = 1024
+
+export struct Plans {
+  nodes: Lists.List(Node)
+  rows: &[Formulas.Node]      // The room of [desk].
+  desk: Formulas.Desk
+  ends: Lists.List(End)
+  waits: Lists.List(Wait)     // What is laid out on the desk next.
+  is_begun: bool              /// Whether [Draft.Draft.before] was moved to where the steps of an end go.
+  full: bool                  /// Whether a number had no room in its 256 bits, or a formula on the desk.
+}
+
+// The part [node], which goes to the row [at].
+export struct Wait { node: u32 at: u32 }
+
+/// Forgets all formulas, since another function begins.
+export positional fn begin(p: &Plans) {
+  p.nodes.count = 0
+  p.ends.count = 0
+  p.full = false
+}
+
+export positional fn node(p: &Plans, at: u32) -> Node { return p.nodes.get(at) else Node() }
+
+/// The part of [f] at [nth], as one of [Plans.nodes].
+export positional fn part(f: Node, nth: u32) -> u32 {
+  return if nth == 0 then f.a else if nth == 1 then f.b else if nth == 2 then f.c else f.d
+}
+
+/// How many steps of [kind] are the number 1. A whole number counts by itself.
+export positional fn scale(kind: Kinds.Kind) -> i256 in 1..=1 << 62 {
+  return if not kind.is_fixed() then 1 else if kind == .unit64 then 1i256 << 62 else 65536
+}
+
+// ---- Numbers
+
+/// Whether [number] is a power of two.
+export positional fn is_power(number: i256) -> bool { return number > 0 and number & (number - 1) == 0 }
+
+/// `a * b`, or the end of all numbers that it goes past.
+export positional fn product(p: &Plans, a: i256, b: i256) -> i256 {
+  if a == 1 { return b }
+  if b == 1 { return a }
+  let all = sat(a * b)
+  if all == greatest(i256) or all == least(i256) { p.full = true }
+  return all
+}
+
+/// How many bits the number `a * b` has with its sign, or more than any formula may have.
+export positional fn width(a: i256, b: i256) -> u32 {
+  let all = sat(a * b)
+  return if all == greatest(i256) or all == least(i256) then most_bits + 1 else Limbs.length_of(all) + 1
+}
+
+/// The greatest number that divides both, of which one is not zero.
+export positional fn common(a: i256, b: i256) -> i256 {
+  var x: u256 = wrap(u256(abs(max(a, -greatest(i256)))))
+  var y: u256 = wrap(u256(abs(max(b, -greatest(i256)))))
+  if x == 0 { return wrap(i256(y)) }
+  if y == 0 { return wrap(i256(x)) }
+  let twos = min(tzcnt(x), tzcnt(y))
+  x = x >> min(tzcnt(x), 255)
+  // The greater one becomes less by a bit at least.
+  while y != 0 bound 512 {
+    y = y >> min(tzcnt(y), 255)
+    if x == 1 or y == 1 {
+      x = 1
+      break
+    }
+    let less = min(x, y)
+    y = max(x, y) - less
+    x = less
+  }
+  return wrap(i256(x << min(twos, 255)))
+}
+
+/// `n / d` for a [d] above zero, or the number below.
+export positional fn below(n: i256, d: i256) -> i256 {
+  if d <= 1 { return n }
+  if is_power(d) { return n >> sat(Limbs.length_of(d) - 1) }
+  return if n % d < 0 then sat(n / d - 1) else n / d
+}
+
+/// The number that is nearest to `n / d` for a [d] above zero, and the even one from the middle.
+export positional fn nearest(n: i256, d: i256) -> i256 {
+  if d <= 1 { return n }
+  let low = below(n, d)
+  let rest: i256 = wrap(n - wrap(low * d))
+  let more: i256 = wrap(d - rest)
+  return if rest > more or (rest == more and low & 1 != 0) then sat(low + 1) else low
+}
+
+/// The number that is nearest to the root of `n / d` for a [d] above zero, up to 2^63, or 0 for a number below zero.
+export positional fn root(n: i256, d: i256) -> i256 {
+  if n <= 0 { return 0 }
+  let whole = below(n, d)
+  var low: i256 in 0..1 << 63 = 0
+  for k in 0..63 {
+    let next = min(low | (1i256 << (62 - k)), (1i256 << 63) - 1)
+    if next * next <= whole { low = next }
+  }
+  // The middle to the next one is the root of a fourth more than this, which for a `d` of 1 is no whole number.
+  let edge = low * low + low
+  let rest: i256 = wrap(n - wrap(whole * max(d, 1)))
+  let is_even = d % 4 == 0 and rest == d / 4
+  let is_past = rest > d / 4 or (is_even and low & 1 != 0)
+  return if whole > edge or (whole == edge and d > 1 and is_past) then low + 1 else low
+}
+
+// ---- Steps
+
+/// The step `over / under` of numbers above zero.
+export positional fn step(over: i256, under: i256) -> Step {
+  let both = max(common(over, under), 1)
+  if both == 1 { return Step(over = over, under = under) }
+  return Step(over = over / both, under = under / both)
+}
+
+/// The step that is [by] times [a].
+export positional fn times(p: &Plans, a: Step, by: Step) -> Step {
+  let x = step(a.over, by.under)
+  let y = step(by.over, a.under)
+  return Step(over = p.product(x.over, y.over), under = p.product(x.under, y.under))
+}
+
+/// The step of [f] where [scale] of its steps are the number 1.
+export positional fn to(p: &Plans, f: Node, scale: i256) -> Step {
+  return p.times(f.step, Step(over = scale, under = 1))
+}
+
+/// How many times the step [unit], of which it is a multiple, [f] counts by one. A zero counts by any.
+export positional fn count(p: &Plans, f: Node, unit: Step) -> i256 {
+  if is_zero(f) { return 0 }
+  if f.step == unit { return 1 }
+  let by = p.times(f.step, Step(over = unit.under, under = unit.over))
+  return by.over
+}
+
+/// The greatest step of which those of [a] and [b] are both multiples.
+export positional fn shared(p: &Plans, a: Node, b: Node) -> Step {
+  if is_zero(a) or a.step == b.step { return b.step }
+  if is_zero(b) { return a.step }
+  let under = max(common(a.step.under, b.step.under), 1)
+  let over = common(a.step.over, b.step.over)
+  return Step(over = over, under = p.product(a.step.under / under, b.step.under))
+}
+
+// ---- What is known of a part
+
+export positional fn is_zero(f: Node) -> bool { return f.op == .number and f.low == 0 }
+
+export positional fn is_empty(f: Node) -> bool { return f.low > f.high }
+
+/// Whether [f] has a value other than zero wherever it is asked for.
+export positional fn excludes_zero(f: Node) -> bool { return f.nonzero or f.low > 0 or f.high < 0 }
+
+/// The numbers of [f] in steps of which it counts [by] by one.
+export positional fn range(p: &Plans, f: Node, by: i256) -> Bounds.Range {
+  if is_empty(f) { return Bounds.nothing }
+  let low = p.product(f.low, by)
+  let high = p.product(f.high, by)
+  return Bounds.Range(low = min(low, high), high = max(low, high), nonzero = f.nonzero)
+}
+
+/// How many bits those numbers have with their sign.
+export positional fn wide(f: Node, by: i256) -> u32 { return max(width(f.low, by), width(f.high, by)) }
+
+/// How many bits it takes to work [f] out.
+export positional fn bits(p: &Plans, f: Node) -> u32 {
+  var most = wide(f, 1)
+  if f.op == .multiply { return most }
+  for k in 0..f.count {
+    let part = p.node(part(f, k))
+    most = max(most, wide(part, p.count(part, f.step)))
+  }
+  return most
+}
+
+/// How many bits it takes to round [f], which counts in steps of [by] of the place.
+export positional fn end_bits(p: &Plans, f: Node, by: Step) -> u32 {
+  let low = sat(f.low * by.over)
+  let high = sat(sat(f.high * by.over) + by.under / 2)
+  if low == least(i256) or high == greatest(i256) or low == greatest(i256) { return most_bits + 1 }
+  return max(p.bits(f), max(Limbs.length_of(low), Limbs.length_of(high)) + 1, Limbs.length_of(by.under) + 1)
+}
+
+/// Between which steps of a place, of which [scale] are the number 1, [f] lies once it is rounded.
+export positional fn rounded(p: &Plans, f: Node, scale: i256, how: Rounds) -> Bounds.Range {
+  if is_empty(f) { return Bounds.nothing }
+  let own = p.to(f, if how == .root then p.product(scale, scale) else scale)
+  let low = ended(p.product(f.low, own.over), own.under, how)
+  let high = ended(p.product(f.high, own.over), own.under, how)
+  let nonzero = excludes_zero(f) and ended(own.over, own.under, how) != 0
+  return Bounds.Range(low = low, high = high, nonzero = nonzero)
+}
+
+positional fn ended(n: i256, d: i256, how: Rounds) -> i256 {
+  return match how {
+    nearest { nearest(n, d) }
+    floor { below(n, d) }
+    root { root(n, d) }
+  }
+}
+
+/// The least range of whole steps, of which [scale] are the number 1, that has all values of [f].
+export positional fn around(p: &Plans, f: Node, scale: i256) -> Bounds.Range {
+  if is_empty(f) { return Bounds.nothing }
+  let own = p.to(f, scale)
+  let low = below(p.product(f.low, own.over), own.under)
+  let high = sat(0 - below(sat(0 - p.product(f.high, own.over)), own.under))
+  return Bounds.Range(low = low, high = high, nonzero = excludes_zero(f))
+}
+
+/// Whether [f] can lie between two steps of a place, of which [scale] are the number 1.
+export positional fn is_between(p: &Plans, f: Node, scale: i256) -> bool {
+  let under = p.to(f, scale).under
+  if under == 1 { return false }
+  if f.low == f.high { return f.low % max(under, 1) != 0 }
+  // Two halves that are the same number make a whole one.
+  let is_double = f.op == .add and f.known == 1 and f.written == 0
+  return not is_double or p.to(p.node(f.a), p.product(2, scale)).under != 1
+}
+
+/// Adds the values that the formula [at] reads to [all]. False if there is no room.
+export positional fn reads(p: &Plans, room: &Edited.Room, at: u32, all: &Lists.List(u32)) -> bool {
+  p.waits.count = 0
+  if at != 0 { room.push(&p.waits, Wait(node = at, at = 0)) }
+  while p.waits.count > 0 bound most_parts {
+    let one = p.waits.pop() else { break }
+    let f = p.node(one.node)
+    if f.op == .read or f.op == .select { room.push(&all, f.value) }
+    for k in 0..f.count { room.push(&p.waits, Wait(node = part(f, sat(f.count - 1 - k)), at = 0)) }
+  }
+  return not room.full
+}
+
+// ---- What formulas are made of
+
+positional fn push(p: &Plans, room: &Edited.Room, f: Node) -> u32 {
+  if p.nodes.count == 0 { room.push(&p.nodes, Node()) }
+  return room.put(&p.nodes, f)
+}
+
+/// The number `n / d`, which stands behind the step [after].
+export positional fn number(p: &Plans, room: &Edited.Room, n: i256, d: i256, after: u32) -> u32 {
+  let sign: i256 = if n > 0 then 1 else if n < 0 then -1 else 0
+  let own = if n == 0 then Step() else step(abs(max(n, -greatest(i256))), d)
+  var name = max(p.nodes.count, 1)
+  for k in 1..p.nodes.count {
+    let one = p.node(k)
+    if one.op == .number and one.low == sign and one.step == own {
+      name = one.name
+      break
+    }
+  }
+  return p.push(
+    &room,
+    Node(
+      constant = true,
+      nonzero = sign != 0,
+      name = name,
+      size = 1,
+      after = after,
+      step = own,
+      low = sign,
+      high = sign,
+    ),
+  )
+}
+
+/// A value of the code with [lanes], of which [scale] steps are the number 1 and which lies in [range].
+export struct Read {
+  value: u32
+  after: u32
+  lanes: u32 in 1..=4 = 1
+  is_free: bool = false
+  is_name: bool = false
+  scale: i256 = 1
+  range: Bounds.Range
+  same: u32 = 0    /// A part that reads the same value, or 0.
+}
+
+export positional fn read(p: &Plans, room: &Edited.Room, of: Read) -> u32 {
+  let at = max(p.nodes.count, 1)
+  return p.push(
+    &room,
+    Node(
+      op = .read,
+      nonzero = of.range.nonzero,
+      is_free = of.is_free,
+      is_name = of.is_name,
+      lanes = of.lanes,
+      name = if of.same == 0 then at else p.node(of.same).name,
+      size = 1,
+      need = 1,
+      value = of.value,
+      after = of.after,
+      step = Step(over = 1, under = of.scale),
+      low = of.range.low,
+      high = of.range.high,
+    ),
+  )
+}
+
+// What the operator of [f] makes of its parts, with the step and the numbers that [Formulas] finds.
+positional fn made(p: &Plans, room: &Edited.Room, f: Node) -> u32 {
+  if p.full or room.full { return 0 }
+  var own = f
+  own.size = 1
+  own.constant = f.op == .lanes
+  var lanes: u32 = 0
+  for k in 0..f.count {
+    let one = p.node(part(f, k))
+    own.constant = own.constant and one.constant
+    own.is_free = own.is_free and one.is_free
+    lanes = if f.op == .lanes then sat(lanes + one.lanes) else max(lanes, one.lanes)
+    sat(own.size += one.size)
+  }
+  // More than two lanes are the first and the rest.
+  if f.op == .lanes { sat(own.size += sat(f.count - 2)) }
+  own.lanes = clamp(lanes, 1, 4)
+  own.name = p.nodes.count
+  own.need = p.needed(f)
+  let at = p.push(&room, own)
+  if own.size > most_parts or not p.open(&room) {
+    p.full = true
+    return 0
+  }
+  p.lay(&room, at, own.size)
+  p.desk.nodes = &p.rows[0..own.size] else { return 0 }
+  own.known = p.desk.finish()
+  let row = p.rows[own.size - 1] else Formulas.Node()
+  own.step = Step(over = p.taken(row.over), under = p.taken(row.under))
+  own.low = p.taken(row.range.low)
+  own.high = p.taken(row.range.high)
+  own.nonzero = row.range.nonzero
+  if own.low > own.high {
+    own.low = 1
+    own.high = 0
+  }
+  if p.desk.pool.full { p.full = true }
+  if let to = &p.nodes.items[at] { to = own }
+  return at
+}
+
+// How many registers it takes to work out [f] from its parts, the one that asks for the most first: each of the others
+// waits for one register less.
+positional fn needed(p: &Plans, f: Node) -> u32 {
+  var most: u32 = 1
+  for k in 0..f.count {
+    let own = p.node(part(f, k)).need
+    var before: u32 = 0
+    for l in 0..f.count {
+      let other = p.node(part(f, l)).need
+      if other > own or (other == own and l < k) { sat(before += 1) }
+    }
+    most = max(most, sat(own + before))
+  }
+  return most
+}
+
+positional fn open(p: &Plans, room: &Edited.Room) -> bool {
+  if length(p.rows) > 0 { return true }
+  if not p.desk.open(nodes = most_parts, from = &room.arena.source) { return false }
+  p.rows = p.desk.nodes
+  return true
+}
+
+// Lays the part [root], which takes [count] rows, out on the desk: each part behind those that it is made of, the
+// second of which come first.
+positional fn lay(p: &Plans, room: &Edited.Room, root: u32, count: u32) {
+  p.desk.pool.used = 0
+  p.desk.pool.full = false
+  p.waits.count = 0
+  room.push(&p.waits, Wait(node = root, at = sat(count - 1)))
+  while p.waits.count > 0 bound most_parts {
+    let one = p.waits.pop() else { return }
+    let own = p.node(one.node)
+    // One that stands for the least or the greatest of two is laid out as that, with its own step and numbers.
+    let from = if own.written == 0 then own else p.node(own.written)
+    let is_named = from.op == .number or from.op == .read or from.op == .select
+    let is_new = one.node == root
+    var row = Formulas.Node(
+      op = from.op,
+      constant = own.constant,
+      folded = own.written != 0,
+      name = if is_named then from.name else 0,
+      lanes = own.lanes,
+      over = p.given(if is_new then 0 else own.step.over),
+      under = p.given(if is_new then 0 else own.step.under),
+      range = Formulas.Range(low = p.given(own.low), high = p.given(own.high), nonzero = own.nonzero),
+    )
+    var place = one.at
+    for k in 0..from.count {
+      let first = part(from, k)
+      let behind = sat(place - 1)
+      let second = sat(behind - p.node(first).size)
+      room.push(&p.waits, Wait(node = first, at = behind))
+      row.a = behind
+      row.b = if from.count == 1 then behind else second
+      p.set_row(place, row)
+      if k + 2 >= from.count {
+        if from.count > 1 { room.push(&p.waits, Wait(node = part(from, k + 1), at = second)) }
+        break
+      }
+      place = second
+      row.lanes = sat(row.lanes - p.node(first).lanes)
+    }
+    if from.count == 0 { p.set_row(place, row) }
+  }
+}
+
+positional fn set_row(p: &Plans, at: u32, row: Formulas.Node) {
+  if let to = &p.rows[at] { to = row } else { p.full = true }
+}
+
+// The number [value] on the desk.
+positional fn given(p: &Plans, value: i256) -> Wholes.Whole {
+  if value == 0 { return Wholes.Whole() }
+  let words: u256 = wrap(u256(abs(max(value, -greatest(i256)))))
+  let pool = &p.desk.pool
+  let at = pool.used
+  let to = &pool.words[at..at + 4] else {
+    pool.full = true
+    return Wholes.Whole()
+  }
+  var count: i32 in 0..=4 = 0
+  for k in 0..4 {
+    to[k] = wrap(u64(words >> (64 * u32(k))))
+    if to[k] != 0 { count = i32(k) + 1 }
+  }
+  pool.used = sat(at + u32(count))
+  return Wholes.Whole(at = at, size = if value < 0 then -count else count)
+}
+
+// The number that [value] is on the desk.
+positional fn taken(p: &Plans, value: Wholes.Whole) -> i256 {
+  let count = sat(abs(value.size))
+  var all: u256 = 0
+  for k in 0..4u32 { if k < count { all = all | (u256(p.desk.pool.words[value.at + k] else 0) << (64 * k)) } }
+  if count > 4 or all > u256(greatest(i256)) {
+    p.full = true
+    return 0
+  }
+  let made: i256 = wrap(i256(all))
+  return if value.size < 0 then -made else made
+}
+
+/// Has [at] lie in [range] too, which counts steps of a place of which [scale] are the number 1.
+export positional fn meet_steps(p: &Plans, at: u32, range: Bounds.Range, scale: i256) {
+  let step = p.to(p.node(at), scale)
+  var own = Bounds.Range(low = least(i256), high = greatest(i256), nonzero = range.nonzero)
+  let low = sat(sat(0 - range.low) * step.under)
+  let high = sat(range.high * step.under)
+  if range.is_empty() {
+    own = Bounds.nothing
+  } else {
+    if low < greatest(i256) { own.low = sat(0 - below(low, step.over)) }
+    if high < greatest(i256) { own.high = below(high, step.over) }
+  }
+  p.meet(at, own)
+}
+
+/// Has the sum [at] lie between its part [start] and the number [end].
+export positional fn meet_ends(p: &Plans, at: u32, start: Node, end: Node) {
+  let step = p.node(at).step
+  let first = p.range(start, p.count(start, step))
+  let by = p.times(end.step, Step(over = step.under, under = step.over))
+  let low = below(p.product(end.low, by.over), by.under)
+  let high = sat(0 - below(sat(0 - p.product(end.high, by.over)), by.under))
+  let all = first.join(Bounds.Range(low = low, high = high))
+  p.meet(at, Bounds.between(all.low, all.high))
+}
+
+// Has [at] lie in [range] too, which counts in its steps.
+positional fn meet(p: &Plans, at: u32, range: Bounds.Range) {
+  let f = &p.nodes.items[at] else { return }
+  let both = Bounds.meet(Bounds.Range(low = f.low, high = f.high, nonzero = f.nonzero), range)
+  f.low = both.low
+  f.high = both.high
+  f.nonzero = both.nonzero
+}
+
+/// One of [a] and [b], as the condition [value] says.
+export positional fn select(p: &Plans, room: &Edited.Room, value: u32, a: u32, b: u32) -> u32 {
+  return if p.full then 0 else p.made(&room, Node(op = .select, count = 2, a = a, b = b, value = value))
+}
+
+// Lane [nth] of the constant [f], or [f] itself if it is one number.
+positional fn lane(p: &Plans, f: Node, nth: u32) -> Node { return if f.op == .lanes then p.node(part(f, nth)) else f }
+
+// The constants [a] to [d] as [lanes] of one.
+positional fn packed(p: &Plans, room: &Edited.Room, lanes: u32 in 1..=4, a: u32, b: u32, c: u32, d: u32) -> u32 {
+  if lanes == 1 { return a }
+  return p.made(&room, Node(op = .lanes, count = lanes, a = a, b = b, c = c, d = d))
+}
+
+/// What the operator [op] makes of [a] and [b].
+export positional fn binary(p: &Plans, room: &Edited.Room, op: Formulas.Op, a: u32, b: u32) -> u32 {
+  let x = p.node(a)
+  let y = p.node(b)
+  if p.full { return 0 }
+  if x.constant and y.constant {
+    let lanes = max(x.lanes, y.lanes)
+    var all = u32x4(0)
+    for k in 0..lanes {
+      let one = p.numbers(&room, op, p.lane(x, k), p.lane(y, k))
+      if k == 0 { all.x = one } else if k == 1 { all.y = one } else if k == 2 { all.z = one } else { all.w = one }
+    }
+    return p.packed(&room, clamp(lanes, 1, 4), all.x, all.y, all.z, all.w)
+  }
+  if op == .multiply {
+    var one = p.coefficient(&room, a)
+    var two = p.coefficient(&room, b)
+    if p.node(one).op == .number {
+      let number = one
+      one = two
+      two = number
+    }
+    return p.made(&room, Node(op = .multiply, count = 2, a = one, b = two))
+  }
+  let all = p.made(&room, Node(op = op, count = 2, a = a, b = b))
+  let own = p.node(all)
+  if (op != .least and op != .greatest) or own.known == 0 { return all }
+  // One of the two always is it, and that alone is worked out.
+  var one = if own.known == 1 then x else y
+  one.written = all
+  one.size = own.size
+  return p.push(&room, one)
+}
+
+// What [op] makes of the numbers [x] and [y].
+positional fn numbers(p: &Plans, room: &Edited.Room, op: Formulas.Op, x: Node, y: Node) -> u32 {
+  if op == .multiply {
+    let all = p.times(x.step, y.step)
+    let sign = clamp(x.low, -1, 1) * clamp(y.low, -1, 1)
+    return p.number(&room, clamp(all.over, 0, greatest(i256)) * sign, all.under, y.after)
+  }
+  let unit = p.shared(x, y)
+  let one = p.product(x.low, p.count(x, unit))
+  let two = p.product(y.low, p.count(y, unit))
+  let made: i256 = match op {
+    add { sat(one + two) }
+    subtract { sat(one - two) }
+    least { min(one, two) }
+    greatest { max(one, two) }
+    number, read, multiply, negate, absolute, select, lanes { 0 }
+  }
+  return p.number(&room, p.product(made, unit.over), unit.under, y.after)
+}
+
+// The name [at] as a number, if it is known to stand for one: that takes no more bits then.
+positional fn coefficient(p: &Plans, room: &Edited.Room, at: u32) -> u32 {
+  let f = p.node(at)
+  if f.op != .read or not f.is_name or f.lanes != 1 or f.low != f.high { return at }
+  return p.number(&room, f.low, f.step.under, f.after)
+}
+
+/// What [op] makes of [a]: the number without its sign, or with the other one.
+export positional fn unary(p: &Plans, room: &Edited.Room, op: Formulas.Op, a: u32) -> u32 {
+  let x = p.node(a)
+  if p.full { return 0 }
+  if not x.constant { return p.made(&room, Node(op = op, count = 1, a = a)) }
+  return p.each(&room, x, op == .absolute, false)
+}
+
+/// The constant `1 / a`.
+export positional fn reciprocal(p: &Plans, room: &Edited.Room, a: u32) -> u32 {
+  return p.each(&room, p.node(a), false, true)
+}
+
+positional fn each(p: &Plans, room: &Edited.Room, x: Node, is_absolute: bool, is_turned: bool) -> u32 {
+  var all = u32x4(0)
+  for k in 0..x.lanes {
+    let f = p.lane(x, k)
+    let low = clamp(f.low, -1, 1)
+    let over = if is_turned then f.step.under else f.step.over
+    let under = if is_turned then f.step.over else f.step.under
+    let sign: i256 in -1..=1 = if is_turned then low else if is_absolute then abs(low) else -low
+    let one = p.number(&room, if sign < 0 then sat(0 - over) else sign * over, under, f.after)
+    if k == 0 { all.x = one } else if k == 1 { all.y = one } else if k == 2 { all.z = one } else { all.w = one }
+  }
+  return p.packed(&room, clamp(x.lanes, 1, 4), all.x, all.y, all.z, all.w)
+}
+
+/// The vector of [count] parts of one lane, or of constants.
+export positional fn joined(p: &Plans, room: &Edited.Room, count: u32 in 2..=4, a: u32, b: u32, c: u32, d: u32) -> u32 {
+  return p.packed(&room, count, a, b, c, d)
+}
+
+/// Whether `low` is at most `high`: 1 if their ranges say so, 2 if only their difference does, and 0 if none does.
+export positional fn order(p: &Plans, room: &Edited.Room, low: u32, high: u32) -> u32 {
+  if p.full { return 0 }
+  return p.node(p.made(&room, Node(op = .subtract, count = 2, a = high, b = low))).known
+}

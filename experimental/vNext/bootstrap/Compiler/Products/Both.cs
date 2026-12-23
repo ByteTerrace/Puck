@@ -16,8 +16,8 @@ static partial class Both {
         public IReadOnlyDictionary<string, ModuleProduct> All => Made.Modules;
     }
 
-    /// <summary>The reasons of functions that C# makes and that the checker in Puck does not name: the item that they stand for, or their whole file, is not for it yet.</summary>
-    const string OfItem = "never reached: made of an item that stopped", OfFile = "never reached: beside a `world` or `node` in one file, which is not looked at at all";
+    /// <summary>The reason of functions that C# makes and that the checker in Puck does not name: the item that they stand for is not for it yet.</summary>
+    const string OfItem = "never reached: made of an item that stopped";
 
     /// <summary>What <paramref name="asked"/> names as files and directories.</summary>
     static string[] Paths(string home, IReadOnlyList<string> asked) =>
@@ -163,7 +163,7 @@ static partial class Both {
             var good = true;
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             // A test that stopped changes nothing for the functions.
-            var (made, wrong) = Valid(text, why is null, f => theirs.TryGetValue(f, out var his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null);
+            var (made, wrong) = Valid(text, why is null, f => theirs.TryGetValue(f, out var his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null, name => theirs.Values.Any(t => t.Contains($"address @{name}\n", StringComparison.Ordinal)));
             foreach (var (f, fault) in wrong) rows.Add(new(name, f, Sort.Wrong, fault, m.Source!.Path));
             if (wrong.Count > 0) good = false;
             var said = Headings(made, why is null);
@@ -185,7 +185,7 @@ static partial class Both {
             }
             // Nothing may be left out in silence: what C# makes and Puck neither gives nor says anything of is not taken.
             var told = taken.Keys.Concat(stopped.Select(s => s[0])).ToHashSet(StringComparer.Ordinal);
-            foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, tree.Root.Nodes.Count() > 1 ? OfFile : OfItem, m.Source!.Path));
+            foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, OfItem, m.Source!.Path));
             if (why is null && good) {
                 if (m.Interface.Encode().AsSpan().SequenceEqual(face)) { if (!lays) whole.Add(name); }
                 else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
@@ -264,7 +264,8 @@ static partial class Both {
     /// </summary>
     /// <param name="whole">Whether it takes the whole module. Elsewhere it does not know what a function does as a whole, so that this is taken from C#.</param>
     /// <param name="theirs">The function as C# gives it, whose code nobody asks for.</param>
-    static (Module Made, Dictionary<string, string> Wrong) Valid(string text, bool whole, Func<string, Function?> theirs) {
+    /// <param name="has">Whether C# has a table of this name. The checker in Puck writes the messages of recursion only where it takes the whole module.</param>
+    static (Module Made, Dictionary<string, string> Wrong) Valid(string text, bool whole, Func<string, Function?> theirs, Func<string, bool> has) {
         var wrong = new Dictionary<string, string>(StringComparer.Ordinal);
         if (text.Length == 0) return (new("m", [], []), wrong);
         Module made;
@@ -289,14 +290,24 @@ static partial class Both {
         }
         made = made with { Functions = [.. made.Functions.Select(f => wrong.ContainsKey(f.Name) ? Zeros(f) : f)] };
         var known = made.Functions.Select(f => f.Name).Concat(made.Tables.Select(t => t.Name)).Concat(made.Externals.Select(e => e.Name)).Concat(made.Cells).ToHashSet(StringComparer.Ordinal);
-        Function[] outside = [.. made.Functions.SelectMany(f => Bodies.Uses(f).Except(f.Takes.OfType<Behaviour>().Select(t => t.Name))).Where(known.Add).Select(theirs).OfType<Function>().Select(Zeros)];
+        string[] missing = [.. made.Functions.SelectMany(f => Bodies.Uses(f).Except(f.Takes.OfType<Behaviour>().Select(t => t.Name))).Where(known.Add)];
+        Function[] outside = [.. missing.Select(theirs).OfType<Function>().Select(Zeros)];
+        Table[] messages = whole ? [] : [.. missing.Where(has).Select(name => new Table(name, PType.Of(Kind.U8), [0]))];
         Function As(Function f) => whole ? f : theirs(f.Name) is { } his ? f with { Effect = his.Effect, Inbound = his.Inbound, Depth = his.Depth, Counted = his.Counted, Calls = his.Calls } : f with { Effect = theirs(Whole(f.Name))?.Effect ?? f.Effect };
+        var asked = made.Functions.ToDictionary(f => f.Name, As, StringComparer.Ordinal);
+        var cleaned = new HashSet<string>(StringComparer.Ordinal);
         while (true) {
             try {
-                Verifier.Verify(made with { Functions = [.. made.Functions.Select(As), .. outside] });
-                return (made, wrong);
-            } catch (Refusal e) when (Named().Match(e.Text) is { Success: true } at && made.Functions.FirstOrDefault(f => f.Name == at.Groups[1].Value) is { } bad && wrong.TryAdd(bad.Name, e.Message)) {
-                made = made with { Functions = [.. made.Functions.Select(f => f == bad ? Zeros(f) : f)] };
+                Verifier.Verify(made with { Functions = [.. asked.Values, .. outside], Tables = [.. made.Tables, .. messages] });
+                return (made with { Functions = [.. made.Functions.Select(f => wrong.ContainsKey(f.Name) ? Zeros(f) : f)] }, wrong);
+            } catch (Refusal e) when (Named().Match(e.Text) is { Success: true } at && asked.GetValueOrDefault(at.Groups[1].Value) is { } bad && !wrong.ContainsKey(bad.Name)) {
+                // What nothing reads does not count for the effect: the compiler drops it before it verifies.
+                if (e.Code == "PIR08" && cleaned.Add(bad.Name)) {
+                    asked[bad.Name] = Rows.Cleaned(bad);
+                } else {
+                    wrong.Add(bad.Name, e.Message);
+                    asked[bad.Name] = Zeros(bad);
+                }
             } catch (Refusal e) {
                 // What is wrong with the module and with no function of it.
                 wrong.TryAdd("", e.Message);

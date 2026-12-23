@@ -14,6 +14,9 @@ import Steps
 
 const nowhere: u32 = Pir.nowhere
 
+// How many steps behind a lane [is_same] looks at: its own and a conversion or two, as a formula writes them.
+const most_steps: u32 = 4
+
 /// How many bits a number of [kind] has.
 export positional fn width(kind: Kinds.Kind) -> u32 { return 8 * kind.bytes() }
 
@@ -53,6 +56,23 @@ positional fn addressed(c: &Checking.Checking, a: Checking.Found) -> Checking.Fo
 export positional fn is_known(c: &Checking.Checking, a: Checking.Found) -> bool {
   return a.gives == .number
       or (a.gives == .value and a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant)
+}
+
+/// Whether [a] and [b] are the same number, where each time that a lane is named has a step of its own.
+export positional fn is_same(c: &Checking.Checking, a: u32, b: u32) -> bool {
+  var x = a
+  var y = b
+  while x != y bound most_steps {
+    let one = c.draft.code.maker(x)
+    let two = c.draft.code.maker(y)
+    let step = c.draft.code.step(one)
+    let other = c.draft.code.step(two)
+    let is_like = step.op == other.op and step.number == other.number and c.draft.code.type(x) == c.draft.code.type(y)
+    if not is_like or (step.op != .extract and step.op != .convert) { return false }
+    x = c.draft.code.read_at(one, 0)
+    y = c.draft.code.read_at(two, 0)
+  }
+  return x == y
 }
 
 /// Has the vector of numbers [a] stand nowhere, since what is made of it is known without it.

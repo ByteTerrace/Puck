@@ -1,0 +1,10 @@
+// The record of a question lies where the node reads it. A copy would ask nobody.
+module Copied
+export state { n: u32 = 0 }
+export fn cast(own: &State, who: asker in 0..4) -> u32 { return who }
+input net: cast
+tick {
+  // says T011 placeholder
+  let copy = net
+  if copy.waits { n = 1 }
+}

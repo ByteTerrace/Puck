@@ -1,0 +1,12 @@
+// edits mend it
+module Main
+struct Own { n: u32 = 0 }
+positional fn put(own: &Own, by: u32) -> u32 {
+  own.n = by
+  return by
+}
+fn f(own: &Own, k: u32) -> u32 {
+  // says T011 placeholder
+  let all = [1, put(&own, 3)]
+  return all[k & 1]
+}

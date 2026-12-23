@@ -1,0 +1,4 @@
+// edits mend it
+raw module Main
+// says T001 placeholder
+fn f(host: Host) -> u64 { return u64(host) }

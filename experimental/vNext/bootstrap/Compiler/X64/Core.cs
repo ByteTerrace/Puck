@@ -42,6 +42,10 @@ public sealed class Core {
     /// <summary>Gets the number of ALU scheduler queues (one per ALU). ALUs occupy the lowest bits of a row's unit mask.</summary>
     public required int Queues { get; init; }
     public required int Depth { get; init; }
+    /// <summary>Gets the most instructions that one of those queues takes in a cycle.</summary>
+    public required int Takes { get; init; }
+    /// <summary>Gets the mask of those queues in which loads and stores wait too, until their address is there, or 0 where they have queues of their own.</summary>
+    public required int Shared { get; init; }
     /// <summary>Gets the unit masks for loads and stores.</summary>
     public required int Loads { get; init; }
     public required int Stores { get; init; }
@@ -79,7 +83,7 @@ public sealed class Core {
     /// Every member is required, so new properties must be copied here.
     /// </summary>
     public Core Learned() => new() {
-        Name = Name + ", its cases learned", Clock = Clock, Dispatch = Dispatch, Operations = Operations, Reorder = Reorder, Renames = Renames, Queues = Queues, Depth = Depth,
+        Name = Name + ", its cases learned", Clock = Clock, Dispatch = Dispatch, Operations = Operations, Reorder = Reorder, Renames = Renames, Queues = Queues, Depth = Depth, Takes = Takes, Shared = Shared,
         Loads = Loads, Stores = Stores, Data = Data, Jumps = Jumps, Kept = Kept, Load = Load, Forward = Forward, Divide = Divide, High = High, Scatter = Scatter,
         Miss = (0, 0, 0), Rows = Rows, Fuses = Fuses,
     };

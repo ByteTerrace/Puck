@@ -5,6 +5,7 @@ module Faces
 import Bounds
 import Checking
 import Claims
+import Fixed
 import Integers
 import Interfaces
 import Kinds
@@ -154,6 +155,7 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   to.positional = of.is_positional
   to.names = names
   to.outside = of.outside
+  to.asker = of.asker
   to.facts = facts(&c, Claims.of(&c, of.claims), of.node)
 }
 
@@ -349,9 +351,16 @@ positional fn ratio(c: &Checking.Checking, one: Checking.Constant) -> Ratio {
   var places: u32 = 0
   var is_behind = false
   let digits = c.text(one.found.digits)
-  if length(digits) > 38 { c.stop(.more_than_128_bits, one.node) }
+  let is_quotient = Fixed.is_quotient(digits)
+  if length(digits) > 38 and not is_quotient { c.stop(.more_than_128_bits, one.node) }
+  var is_under = false
   for byte in digits {
-    if byte == '.' {
+    if byte == '/' {
+      is_under = true
+      under = 0
+    } else if is_under {
+      under = sat(sat(under * 10) + wrap(u128(byte) - '0'))
+    } else if byte == '.' {
       is_behind = true
     } else if byte != '_' {
       over = sat(sat(over * 10) + wrap(u128(byte) - '0'))
@@ -452,7 +461,9 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.home = if c.text(row.is.home) == "" then f.it.module else c.text(row.is.home)
     made.name = c.text(row.is.name)
     made.members = members(&c, &f, row.is.parts)
-    made.form = if any(for one in made.members where one.begins != 0) then .begun else .record
+    made.form = if row.is.marks & .asks != .none then .asking
+        else if any(for one in made.members where one.begins != 0) then .begun
+        else .record
     if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
     let says: &[Checking.Claim] = c.kept.zeros(Tied.count(&c, of))
     for k in 0..length(says) { says[k] = Tied.at(&c, of, wrap(u32(k))) }
