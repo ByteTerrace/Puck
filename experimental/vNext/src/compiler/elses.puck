@@ -70,12 +70,21 @@ export positional fn speak(c: &Checking.Checking, was: Outer) {
   c.tries = was.tries
 }
 
-/// Has nothing lead to the `else` around, for code that does not always run. What this returns goes back into
-/// [Checking.Checking.fails] behind it.
-export positional fn aside(c: &Checking.Checking) -> bool {
-  let was = c.fails
+/// What an `else` around asks of the code that always runs.
+export positional struct Around { fails: bool keeps: bool }
+
+/// Begins code that does not always run, up to [rejoin]: nothing in it leads to the `else` around, and what it works out
+/// has no variable, which would be there without it.
+export positional fn aside(c: &Checking.Checking) -> Around {
+  let was = Around(c.fails, c.keeps)
   c.fails = false
+  c.keeps = false
   return was
+}
+
+export positional fn rejoin(c: &Checking.Checking, was: Around) {
+  c.fails = was.fails
+  c.keeps = was.keeps
 }
 
 /// Goes back to where nothing of the checks from [from] on was asked, and forgets what they said. What is known where

@@ -943,7 +943,7 @@ positional fn behind(c: &Checking.Checking, a: Checking.Found, right: u32, is_an
   let was = c.draft.open()
   let outer = Elses.aside(&c)
   let b = Operators.held(&c, condition(&c, right))
-  c.fails = outer
+  Elses.rejoin(&c, outer)
   let own = c.draft.shut(was)
   c.learned.recall(&c.draft, c.learned.leave(&c.draft, mark))
   if not c.goes_on() { return Checking.Found() }
@@ -998,7 +998,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   let is_told = a.gives != .parts or not Enums.is_choice(&c, a.type) or is_untyped(&c, c.part(node, 2))
   let beside = if is_told then Natives.beside(want, a) else want
   var b = valued(&c, c.part(node, 2), way(&c, c.part(node, 2), beside, cut))
-  c.fails = outer
+  Elses.rejoin(&c, outer)
   b.range = c.range(b)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
@@ -1373,16 +1373,13 @@ positional fn an_address(c: &Checking.Checking) -> Checking.Said {
 positional fn query(c: &Checking.Checking, by: Builtins.BuiltIn, of: u32, node: u32) -> Checking.Found {
   if by.way == .none { return never(&c, .built_ins, node) }
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
-  let fails = Elses.aside(&c)
+  let outer = Elses.aside(&c)
   let cuts = c.cuts
-  let keeps = c.keeps
   c.cuts = false
-  c.keeps = false
   let q = stack(Queries.Query(way = by.way, text = c.name(c.word(node, 0)), node = of))
   let found = turned(&c, &q)
-  c.fails = fails
+  Elses.rejoin(&c, outer)
   c.cuts = cuts
-  c.keeps = keeps
   return found
 }
 
@@ -3030,7 +3027,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     if more != nowhere {
       let outer = Elses.aside(&c)
       count = counted(&c, more)
-      c.fails = outer
+      Elses.rejoin(&c, outer)
     } else {
       let range = sizes(&c, first, end, all.length)
       let what = Operators.Made(op = .subtract, range = range, ease = .early, early = true)
@@ -3667,7 +3664,7 @@ positional fn kept_choice(c: &Checking.Checking, node: u32, type: u32, open: boo
   learn(&c, ask, false)
   let _ = c.draft.open()
   let b = kept(&c, second, type, open)
-  c.fails = outer
+  Elses.rejoin(&c, outer)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
   let _ = c.learned.leave(&c.draft, mark)
@@ -3765,7 +3762,7 @@ positional fn following(
   var other = if alternative(&c, node, wrap(nth + 2)) != nowhere
       then (rather(&c, node, wrap(nth + 1), want) else never(&c, .deep_expressions, node))
       else strict_fitted(&c, next, to)
-  c.fails = outer
+  Elses.rejoin(&c, outer)
   other.range = c.range(other)
   Records.reach(&c, other)
   let _ = c.learned.leave(&c.draft, mark)
