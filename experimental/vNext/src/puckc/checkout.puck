@@ -1,0 +1,102 @@
+/// The programs that `ask`, `reference`, `uses`, `find` and the refactorings work on: those that the words of the
+/// command name, with `--and` between them, or all that the checkout has.
+raw module Checkout
+import Lists
+import Messages
+import Sessions
+import Shell
+import Symbols
+import Workspace
+
+// Each line is a program, and the last one the compiler. `*` stands for all files right in a folder. Each folder of
+// `worlds` is a program too.
+const ours: [[u8]] = [
+  "src/node src/std src/os src/gpu",
+  "src/stub/* src/stub/win src/stub/test-root src/std",
+  "src/stub/* src/stub/linux src/stub/test-root src/std",
+  "src/selector src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/installs.puck src/stub/terminal.puck src/stub/win",
+  "src/puckc src/compiler src/std src/stub/win src/stub/faults.puck src/stub/gates.puck",
+]
+
+// Puts the paths in [line], with a blank between them, behind [to], each below [root].
+positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List(Shell.Path)) {
+  var from: u64 = 0
+  for k in 0..sat(length(line) + 1) {
+    if (line[k] else ' ') != ' ' { continue }
+    let word = line[from..k] else ""
+    from = k + 1
+    if word == "" { continue }
+    let path = m.joined(m.joined(root, "/"), word)
+    if not Shell.ends_with(path, "/*") {
+      m.room.push(&to, Shell.Path(text = path))
+      continue
+    }
+    let all = stack(Lists.List(Shell.Path))
+    m.list(path[0..length(path) - 2] else "", false, &all)
+    for one in all.used() { if Shell.ends_with(one.text, ".puck") { m.room.push(&to, one) } }
+  }
+}
+
+positional fn add(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Table, paths: [Shell.Path]) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  let _ = Workspace.gather(&m, &l, paths, &files) else { return false }
+  t.begin_program()
+  for one in files.used() {
+    let text = Workspace.text_at(&m, &l, one.text) else ""
+    if not t.give(path = m.shown(one.text), text = text, standard = Workspace.is_standard(&l, one.text)) {
+      let _ = Workspace.refuse(first = "the system gives no memory to read `", second = m.shown(one.text), third = "`")
+      return false
+    }
+  }
+  return true
+}
+
+/// Reads the programs that [words] name into [t], which it opens. Returns `false` once it said why not.
+export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Table, words: [Shell.Path]) -> bool {
+  if not t.open(by = &m.system) {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return false
+  }
+  if length(words) > 0 {
+    let paths = stack(Lists.List(Shell.Path))
+    for k in 0..sat(length(words) + 1) {
+      let word = (words[k] else Shell.Path(text = "--and"))
+      if word.text != "--and" {
+        m.room.push(&paths, word)
+        continue
+      }
+      if paths.count > 0 and not add(&m, &l, &t, paths.used()) { return false }
+      paths.count = 0
+    }
+    return true
+  }
+  let root = Workspace.home(&m)
+  if root == "" {
+    let _ = Workspace.refuse(first = "outside of a checkout this needs a path", second = "", third = "")
+    return false
+  }
+  for line in ours {
+    let paths = stack(Lists.List(Shell.Path))
+    put_paths(&m, root, line, &paths)
+    if not add(&m, &l, &t, paths.used()) { return false }
+  }
+  let worlds = stack(Lists.List(Shell.Path))
+  m.list(m.joined(root, "/worlds"), true, &worlds)
+  let sorted = &worlds.items[0..worlds.count] else { return false }
+  m.sort_paths(&sorted)
+  for k in 0..length(sorted) { if not add(&m, &l, &t, sorted[k..k + 1]) { return false } }
+  return true
+}
+
+/// Checks the program [program] of [t], or only the files that [only] says yes to, and says what is wrong with it.
+/// Returns whether nothing is.
+export positional fn check(m: &Shell.Shell, t: &Symbols.Table, program: u32, only: [bool]) -> bool {
+  let made = t.check(program = program, only = only, asked = .tests)
+  if length(made) == 0 {
+    let _ = Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
+    return false
+  }
+  if not Symbols.is_wrong(&made[0]) { return true }
+  let _ = Messages.say(&m, &made[0])
+  return false
+}

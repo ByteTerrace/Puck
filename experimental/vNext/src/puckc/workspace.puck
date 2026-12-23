@@ -131,16 +131,15 @@ export positional fn text_at(m: &Shell.Shell, l: &Library, path: [u8]) -> [u8]? 
   return text
 }
 
-/// Gives [s] the files of [paths], and those of the standard library whose modules they import. Returns `false` once it
-/// said why not.
-export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, paths: [Shell.Path]) -> bool {
-  let files = stack(Lists.List(Shell.Path))
+/// Puts the files of [paths] behind [files], and those of the standard library whose modules they import. Returns how
+/// many of the first are, or `none` once it said which path names nothing.
+export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], files: &Lists.List(Shell.Path)) -> u32? {
   let missing = list(&m, paths, &files)
   if missing != "" {
     let _ = refuse(first = "path not found: `", second = missing, third = "`")
-    return false
+    return none
   }
-  let sorted = &files.items[0..files.count] else { return false }
+  let sorted = &files.items[0..files.count] else { return none }
   m.sort_paths(&sorted)
   let count = files.count
   let own = stack(Lists.List(Volume))
@@ -150,24 +149,40 @@ export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
   var next: u32 = 0
   while next < files.count bound greatest(u32) {
     let path = (files.items[next] else Shell.Path()).text
-    let shown = m.shown(path)
-    let text = text_at(&m, &l, path) else {
-      let _ = refuse(first = "cannot read `", second = shown, third = "`")
-      return false
-    }
-    let is_named = next < count
-    let is_standard = any(for one in l.volumes.used() { one.path == path })
     next += 1
-    if not s.give(path = shown, text = text, standard = is_standard, named = is_named) {
-      let _ = refuse(first = "the system gives no memory to read `", second = shown, third = "`")
-      return false
-    }
     let rest = stack([[u8]; 1])
     let line = stack([[u8]; 1])
-    rest[0] = text
+    rest[0] = text_at(&m, &l, path) else {
+      let _ = refuse(first = "cannot read `", second = m.shown(path), third = "`")
+      return none
+    }
     while split_line(&rest, &line) bound greatest(u32) {
       let one = line[0]
       ask_for(&m, &l, own.used(), &files, word_after(one, "import "))
+    }
+  }
+  return count
+}
+
+/// Whether the file at [path] is of the standard library.
+export positional fn is_standard(l: &Library, path: [u8]) -> bool {
+  return any(for one in l.volumes.used() { one.path == path })
+}
+
+/// Gives [s] the files of [paths], and those of the standard library whose modules they import. Returns `false` once it
+/// said why not.
+export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, paths: [Shell.Path]) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  let count = gather(&m, &l, paths, &files) else { return false }
+  let own = stack(Lists.List(Volume))
+  for k in 0..files.count {
+    let path = (files.items[k] else Shell.Path()).text
+    let shown = m.shown(path)
+    let text = text_at(&m, &l, path) else ""
+    if k < count { list_modules(&m, path, text, &own) }
+    if not s.give(path = shown, text = text, standard = is_standard(&l, path), named = k < count) {
+      let _ = refuse(first = "the system gives no memory to read `", second = shown, third = "`")
+      return false
     }
   }
   // Of the others the names are known, and a link in a comment may lead into one.
