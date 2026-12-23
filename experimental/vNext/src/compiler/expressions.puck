@@ -1144,8 +1144,8 @@ positional fn facing(
   left: u32,
   right: u32,
 ) -> Checking.Want {
-  if asked.type == 0 and (is_nameless(&c, left) or qualified(&c, left))
-      and not qualified(&c, right) and not is_untyped(&c, right) {
+  if asked.type == 0 and (is_nameless(&c, left) or (qualified(&c, left) and not qualified(&c, right)))
+      and not is_untyped(&c, right) {
     let named = probed(&c, right)
     if Enums.is_choice(&c, named) { return beside(&c, asked, Checking.Found(gives = .parts, type = named)) }
   }
@@ -3006,8 +3006,8 @@ positional fn conversion(
     return expression(&c, inner, Checking.Want(type = type, kind = kind, several = true))
   }
   // A choice between numbers without a type is one of the type that they are converted to.
-  let is_choice = c.kind(simple) == .Conditional
-  let own = if is_choice then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
+  let is_typed = c.kind(simple) == .Conditional or (kind == .u256 and c.kind(simple) == .Number)
+  let own = if is_typed then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
   let found = if_there(&c, expression(&c, inner, own))
   if Lanes.is_one(&c, found) { return Lanewise.converted(&c, found, kind, mode, node) }
   let a = if found.gives == .parts then Enums.number(&c, found, node) else found
@@ -3407,13 +3407,12 @@ positional fn low_of(
   if not c.goes_on() { return own }
   if Numbers.is_bare(own) {
     let inner = ungrouped(&c, node)
-    let is_plain = c.kind(inner) == .Number or (c.kind(inner) == .Unary and c.kind(c.part(inner, 0)) == .Number)
     if place == .none {
       let named = named_in(&c, node)
       if named != .none { return low(&c, node, named) }
     }
     if c.built_in(at).does == .wrap { return TellTypes.needs_width(&c, at, inner, place) }
-    return if is_plain then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
+    return if own.gives == .fraction then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
   }
   if Lanes.opened(&c, own).kind.is_fixed() {
     let fixed = cutting(&c, node, Checking.Want(type = want.type, kind = want.kind, several = true))
@@ -3445,6 +3444,11 @@ positional fn low_of(
 positional fn cut(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
   if not c.goes_on() or found.kind == kind { return found }
   if Numbers.is_bare(found) or found.gives == .number {
+    if kind == .u256 and found.range.low < 0 {
+      // The high half of a u256 has no signed endpoint. Its complement does.
+      let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
+      return Operators.work(&c, what, c.number(.u256, ~found.range.low, found.after), Checking.Found())
+    }
     return c.number(kind, Bounds.cyclic(kind, found.range.low), found.after)
   }
   if Bounds.takes(kind, found.kind, c.range(found)) { return Operators.into(&c, found, kind) }

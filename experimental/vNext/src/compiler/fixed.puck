@@ -41,7 +41,8 @@ export positional fn number(
 ) -> Checking.Found {
   let full = Bounds.full(kind)
   if found.gives == .fraction and found.plan != 0 {
-    if kind != .fixed64 and kind != .unit64 { TellTypes.fixed32_op(&c, node) }
+    // A constant min, max or clamp has no storage type until it is rounded here.
+    if kind == .fixed32 and not c.plans.node(found.plan).constant { TellTypes.fixed32_op(&c, node) }
     if kind == .unit64 and found.said == .fixed64 { c.stop(.number_of_its_type, node) }
     if not c.goes_on() { return found }
     return made(&c, found.plan, kind, .always, found, Checking.Found(), node)
