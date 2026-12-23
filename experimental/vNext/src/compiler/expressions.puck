@@ -4347,12 +4347,13 @@ positional fn ahead(
   let param = c.params.get(wrap(own.params.at + (term & ~Checking.is_less))) else Checking.Param()
   let local = c.locals.get(c.meaning(param.name).at) else Checking.Local()
   let here = c.range(c.value(local.value, local.type, nowhere))
-  if is_taken {
-    let least = sat(here.high - c.range(found).low)
-    return if found.gives == .value then min(least, c.learned.apart(&c.draft, local.value, found.value).high) else least
-  }
-  let most = sat(c.range(found).high - here.low)
-  return if found.gives == .value then min(most, c.learned.apart(&c.draft, found.value, local.value).high) else most
+  let most = if is_taken then sat(here.high - c.range(found).low) else sat(c.range(found).high - here.low)
+  if found.gives != .value { return most }
+  let a = if is_taken then local.value else found.value
+  let b = if is_taken then found.value else local.value
+  let apart = c.learned.apart(&c.draft, a, b)
+  if c.witness { Witnesses.pair(&c, .difference, a, b, apart) }
+  return min(most, apart.high)
 }
 
 // Whether [type] is a struct that is written without the names of its members.
@@ -5090,12 +5091,14 @@ positional fn part_of(c: &Checking.Checking, node: u32, writes: bool) -> Checkin
   if high != nowhere and not Places.is_inside(&c, end, past, all.length) {
     TellRanges.outside(&c, high, end, c.range(all.length), past, true)
   }
+  if c.witness and high != nowhere { Witnesses.order(&c, end, past, all.length) }
   if past != 0 { end = past_it(&c, end, all.length) }
   // What is added is counted below, so it is no negative number.
   let more = if high == nowhere or past != 0 or not stays then nowhere else beyond(&c, first, low, high)
   if more == nowhere and not Places.is_inside(&c, first, 0, end) {
     TellRanges.start(&c, node, first, end)
   }
+  if c.witness { Witnesses.order(&c, first, 0, end) }
   if not c.goes_on() { return Checking.Found() }
   var count = Checking.Found()
   if first.gives == .number and end.gives == .number {
@@ -5104,7 +5107,8 @@ positional fn part_of(c: &Checking.Checking, node: u32, writes: bool) -> Checkin
     count = end
   } else {
     if more != nowhere {
-      Counts.cut(&c, mark)
+      // The witness checks the original end even when the length alone will do.
+      if not c.witness { Counts.cut(&c, mark) }
       count = counted(&c, more)
     } else {
       let begin = if takes_work then first else counted(&c, low)
@@ -5147,6 +5151,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
   if high != nowhere and not Places.is_inside(&c, end, past, all.length) {
     Elses.compare(&c, if past != 0 then .less else .at_most, as_count(&c, end), all.length)
   }
+  if c.witness and high != nowhere { Witnesses.order(&c, end, past, all.length) }
   if past != 0 and c.goes_on() { end = past_it(&c, as_count(&c, end), all.length) }
   let more = if high == nowhere or past != 0 or not stays or not c.goes_on() then nowhere
       else beyond(&c, first, low, high)
@@ -5154,6 +5159,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     let begin = as_count(&c, first)
     Elses.compare(&c, .at_most, begin, as_count(&c, end))
   }
+  if c.witness { Witnesses.order(&c, first, 0, end) }
   if not c.goes_on() { return Checking.Found() }
   let is_all = first.gives == .number and first.range.low == 0
   let at = if is_all then all.at else Places.address(&c, stepped(&c, all, as_count(&c, first), low))

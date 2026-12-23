@@ -21,6 +21,7 @@ import TellNames
 import TellRanges
 import TellTypes
 import Types
+import Witnesses
 
 const nowhere: u32 = Pir.nowhere
 
@@ -128,10 +129,11 @@ positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u3
     if c.fails {
       let least = c.number(.u64, if count == 1 then 0 else count, c.draft.here())
       Elses.compare(&c, if count == 1 then .less else .at_most, least, all.length)
-      return c.goes_on()
+    } else {
+      TellRanges.access(&c, node, c.range(all.length), count)
     }
-    TellRanges.access(&c, node, c.range(all.length), count)
   }
+  if c.witness { Witnesses.order(&c, c.number(.u64, count, nowhere), 0, all.length) }
   return c.goes_on()
 }
 
