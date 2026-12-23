@@ -15,6 +15,7 @@ import Payloads
 import Pir
 import Records
 import TellCalls
+import TellDeclared
 import TellTypes
 import Types
 import Views
@@ -72,7 +73,7 @@ positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
   let text = c.word(node, 1)
   let name = c.name(text)
   if not c.is_unsaid(name) or c.meaning(name).means == .kind {
-    c.stop(.name_of_its_own, node)
+    TellDeclared.duplicate_name(&c, node, c.names.text(name))
   }
   if number > 63 { c.stop(.more_than_64_open_types, node) }
   let marks: Types.Marks = if group == "zeroed" then .zeroed else .none

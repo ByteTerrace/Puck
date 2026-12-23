@@ -1570,6 +1570,25 @@ export positional fn script_in_function(c: &Checking.Checking, script: u32, node
   return Checking.Found()
 }
 
+/// Tells `N009` when a module tries to start one of its own exported scripts.
+export positional fn exported_script_call(c: &Checking.Checking, script: u32, node: u32) -> Checking.Found {
+  if not c.fault(script) { return Checking.Found() }
+  let name = text_of(&c, script)
+  let at = Telling.span(&c.tree, script)
+  let call_span = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .N009,
+    at.start,
+    at.end,
+    "This module cannot start `{a}`, which it exports\nnote: It runs for the world that asked, and what it returns is the answer.\nhelp: Ask for it from another world, or start a script without `export` here.",
+    name,
+    "",
+  )
+  b.more(call_span.start, call_span.end, "\nplaceholder: ")
+  return Checking.Found()
+}
+
 /// Tells `N009` when a function reads `.ticks_left` on a script.
 export positional fn ticks_left_in_function(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
