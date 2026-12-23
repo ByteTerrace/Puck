@@ -108,6 +108,7 @@ import Texts
 import Types
 import Wides
 import Workings
+import Stated
 
 const nowhere: u32 = Pir.nowhere
 
@@ -978,6 +979,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     next_at = next
   }
   Claims.begin(&c)
+  if own.makes == .nothing { Stated.know(&c, Stated.own(&c)) }
   if own.is_test { fill(&c, own) }
   if own.makes == .tick {
     Statements.go_on(&c)
@@ -991,6 +993,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     Statements.script(&c, own.node)
   } else {
     Statements.block(&c, body)
+    Stated.ends(&c, body)
     if c.kind(own.node) == .Tick { Statements.go_on(&c) }
   }
   c.forget(meanings)

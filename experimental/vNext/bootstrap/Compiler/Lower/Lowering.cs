@@ -437,7 +437,8 @@ public sealed partial class Lowering {
                     Repeat r => NeedsFlag(r.Body, true),
                     _ => false,
                 };
-                if (nested) {
+                // The loop of a query stands in an expression, and one over a population breaks after its last member.
+                if (nested || Expressions(list[i]).SelectMany(Firsts).Any(s => NeedsFlag(new[] { s }, false))) {
                     return true;
                 }
             }

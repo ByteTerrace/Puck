@@ -2096,15 +2096,6 @@ export positional fn borrowed_input(c: &Checking.Checking, node: u32) -> bool {
   return true
 }
 
-export positional fn state_where(c: &Checking.Checking, node: u32) {
-  stop(
-    &c,
-    node,
-    .T047,
-    "A state condition can name only whole numeric fields\nhelp: Move this comparison to the struct that owns the field.\nplaceholder: ",
-  )
-}
-
 export positional fn nested_rows(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T048, "A row of this table is itself an array\nhelp: Loop over the row indices.\nplaceholder: ")
 }

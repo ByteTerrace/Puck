@@ -1,0 +1,38 @@
+// Of a lane a `where` says how it stands beside others, and its range stays that of the vector.
+module One
+// says R001 placeholder
+fn f(a: u32x2) -> u32 where a.x <= 5 { return a.x * 9 }
+
+module Summed
+// says R001 placeholder
+fn f(a: u32x2) -> u32 where a.x + a.y <= 5 { return a.x * 9 }
+
+module NamedLane
+// says R001 placeholder
+fn f(a: u32x2) -> u32 where a.x + a.y <= 5 { let x = a.x return x * 9 }
+
+module Each
+// says R001 placeholder
+fn f(a: u32x2) -> u32 where all(a <= 5) { return a.x * 9 }
+
+module Both
+// says R001 placeholder
+fn f(a: u32x2) -> u32 where all(a <= 5) { return a.y * a.x }
+
+module Several
+// says R001 placeholder
+fn f(a: u32x2) -> u32 where a.x <= 5 and a.y <= 7 { return a.x * a.y }
+
+module Whole
+// says R001 placeholder
+fn f(a: u32x2) -> u32x2 where all(a <= 5) { return a * 9 }
+
+module Asked
+// says R001 placeholder
+fn f(a: u32x2) -> u32 { if u64(a.x) + a.y <= 5 { return a.x * 9 } return 0 }
+
+module InStruct
+struct B { low: u32x2 high: u32x2 } where low.x <= 5
+// says R001 placeholder
+fn f(b: B) -> u32 { return b.low.x * 9 }
+fn g(b: &B) -> u32 { return b.low.x * 9 }

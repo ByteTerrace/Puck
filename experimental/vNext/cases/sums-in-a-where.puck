@@ -1,0 +1,74 @@
+/// What a `where` says of sums, of the lanes of vectors and of numbers that count steps, and what follows from it.
+module Sums_In_A_Where
+
+/// A pile of [free] coins and [held] ones, of which there are [all].
+export struct Pile { free: u32 held: u32 all: u32 } where free + held <= all
+
+/// A box that is nowhere inside out.
+export struct Box { low: u32x2 high: u32x2 } where all(low <= high)
+
+/// What is neither [free] nor [held].
+export fn rest_of(free: u32, held: u32, all: u32) -> u32 where free + held <= all { return all - free - held }
+
+/// The same for a pile.
+export fn rest(of: Pile) -> u32 { return of.all - of.free - of.held }
+
+/// The same for any numbers, or 0 where there are too many.
+export fn asked(free: u32, held: u32, all: u32) -> u32 {
+  return rest_of(free = free, held = held, all = all) else 0
+}
+
+/// How large [box] is.
+export fn size(box: Box) -> u32x2 { return box.high - box.low }
+
+/// The box between two corners.
+export fn between(a: u32x2, b: u32x2) -> Box { return Box(low = min(a, b), high = max(a, b)) }
+
+/// How far the lanes of [ends] are apart.
+export fn apart(ends: u32x2) -> u32 where ends.x <= ends.y { return ends.y - ends.x }
+
+/// The same, or 0 where they are not in order.
+export fn asked_apart(ends: u32x2) -> u32 { return apart(ends = ends) else 0 }
+
+/// [a] and three times [b], which stay below [c].
+export fn weighed(a: u64, b: i64, c: i32) -> bool where 3 * a - b <= 7 * c + 5 { return true }
+
+/// The same, or `false` where they do not.
+export fn is_light(a: u64, b: i64, c: i32) -> bool { return weighed(a = a, b = b, c = c) else false }
+
+/// Whether [a] and [n] steps are below [b].
+export fn climbed(a: fixed64, n: i16, b: fixed64) -> bool where a + n <= b { return true }
+
+/// The same, or `false` where they are not.
+export fn climbs(a: fixed64, n: i16, b: fixed64) -> bool { return climbed(a = a, n = n, b = b) else false }
+
+/// Whether all of [parts] are at most [most] together, which each caller proves or asks.
+export fn sum_fits(parts: i32x3, most: i32) -> bool where sum(parts) <= most { return true }
+
+/// The same, or `false` where they are not.
+export fn asked_sum(parts: i32x3, most: i32) -> bool { return sum_fits(parts = parts, most = most) else false }
+
+/// The sum of two numbers, which says so.
+export fn both(a: u32, b: u32) -> u64 where result <= a + b { return u64(a) + b }
+
+/// It fits, since the function says how large it is.
+export fn small(a: u32 in 0..9, b: u32 in 0..9) -> u32 { return u32(both(a = a, b = b)) }
+
+example {
+  asked(free = 2, held = 3, all = 9) == 4
+  asked(free = 7, held = 3, all = 9) == 0
+  asked(free = greatest(u32), held = 1, all = 0) == 0
+  rest(of = Pile(free = 1, held = 2, all = 10)) == 7
+  size(box = between(a = (5, 1), b = (2, 8))) == (3, 7)
+  asked_apart(ends = (2, 9)) == 7
+  asked_apart(ends = (9, 2)) == 0
+  is_light(a = 4, b = 0, c = 1)
+  not is_light(a = 5, b = 0, c = 1)
+  is_light(a = 5, b = 3, c = 1)
+  not is_light(a = greatest(u64), b = least(i64), c = greatest(i32))
+  climbs(a = 0.5, n = 2, b = 2.5)
+  not climbs(a = 0.5, n = 2, b = 2.25)
+  asked_sum(parts = (1, 2, 3), most = 6)
+  not asked_sum(parts = (greatest(i32), 2, 3), most = greatest(i32))
+  small(a = 3, b = 4) == 7
+}

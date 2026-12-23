@@ -58,6 +58,8 @@ import Tied
 import Turns
 import Types
 import Views
+import Stated
+import TellInvariants
 
 const nowhere: u32 = Pir.nowhere
 
@@ -231,8 +233,8 @@ positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
 struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
-// stood for there is in [Checking.Checking.ended], from [ended] on.
-struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 }
+// stood for there is in [Checking.Checking.ended], from [ended] on. What it still knew of the state is [told].
+struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 told: u64 }
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
@@ -255,6 +257,7 @@ positional fn save(c: &Checking.Checking, was: u32) -> Way {
 // Goes back to where [way] began.
 positional fn finish(c: &Checking.Checking, way: Way, merged: Pir.Span) -> Went {
   let from = c.ended.count
+  let told = Stated.told(&c)
   for k in 0..merged.count {
     let value = (c.locals.get(c.merged.get(wrap(merged.at + k)) else 0) else Checking.Local()).value
     let end = Checking.End(value = value, range = c.learned.range(&c.draft, value))
@@ -265,6 +268,7 @@ positional fn finish(c: &Checking.Checking, way: Way, merged: Pir.Span) -> Went 
     kept = c.learned.leave(&c.draft, way.mark),
     dead = c.dead,
     ended = from,
+    told = told,
   )
   back(&c, way)
   return went
@@ -360,6 +364,8 @@ positional fn meet(c: &Checking.Checking, ask: u32, all: Pir.Span, yes: Went, no
     c.learned.again(&c.draft, if yes.dead then no.kept else yes.kept)
   } else {
     c.learned.either(&c.draft, yes.kept, no.kept)
+    // What either way wrote has other names here.
+    if c.learned.writes(yes.kept) or c.learned.writes(no.kept) { Stated.still(&c, yes.told & no.told) }
   }
   for k in 0..merged.count {
     let value = current(&c, merged, k)
@@ -824,6 +830,10 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     claim(&c, node)
   } else if kind == .Let or kind == .Var {
     local(&c, node, kind == .Var)
+    // A state that a test makes begins as the module says.
+    if c.is_test_run() and c.state_claims.count > 0 and is_stack(&c, node) and c.goes_on() {
+      Stated.know(&c, Stated.behind(&c, c.meaning(c.name(c.word(node, 1))).at))
+    }
   } else if kind == .Assign {
     let outer = c.aim
     assign(&c, node)
@@ -843,9 +853,11 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
       flag(&c, returns)
     } else if c.count(node) == 0 {
       if c.gives.type != 0 { c.stop(.result, node) }
+      Stated.keep(&c, Stated.own(&c), node, "at this `return`")
       flag(&c, returns)
     } else {
       let answer = answer_of(&c, node)
+      Stated.keep(&c, Stated.own(&c), node, "at this `return`")
       if c.goes_on() { leave(&c, answer) }
     }
   } else if kind == .Discard {
@@ -1207,6 +1219,15 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
 
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
+  if c.is_script and c.kind(c.target(node)) == .Name {
+    let field = c.meant(c.target(node))
+    if field.means == .field {
+      if let one = Stated.names(&c, field.at) {
+        TellInvariants.script_writes(&c, node, c.word(c.target(node), 0), one)
+        return
+      }
+    }
+  }
   if Afresh.is_one(&c, node) {
     Afresh.assign(&c, node)
     return
@@ -1349,14 +1370,24 @@ positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_ne
     Expressions.learn(&c, ask, true)
   }
   block(&c, c.part(node, 1))
+  var is_kept = not binds and Stated.stands(&c)
   let yes = finish(&c, one, merged)
   let two = begin(&c)
   if not binds { Expressions.learn(&c, ask, false) }
   let other = c.part(node, 2)
   if other != nowhere { if c.kind(other) == .If { let _ = statement(&c, other) } else { block(&c, other) } }
+  is_kept = is_kept and Stated.stands(&c)
   let no = finish(&c, two, merged)
   meet(&c, ask.value, merged, yes, no, if not binds and Expressions.by_data(&c, ask, true) then .guessed else .learnt)
   c.merged.count = min(c.merged.count, merged.at)
+  // What either way wrote has other names here, of which the state says the same.
+  if is_kept and not c.dead { Stated.know(&c, Stated.own(&c)) }
+}
+
+// Whether the `let` [node] is of `stack(...)`.
+positional fn is_stack(c: &Checking.Checking, node: u32) -> bool {
+  let value = c.part(node, max(c.count(node), 1) - 1)
+  return c.kind(node) == .Let and c.kind(value) == .Invoke and c.word(value, 0) == "stack"
 }
 
 // ---- Optional values
@@ -1789,6 +1820,10 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
       if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
     }
   }
+  // Nothing gets behind a `return`, and what a call was not given as it should be is told once.
+  if kind == .Return and not c.is_script { flag(&c, returns) }
+  if c.state_handed { Stated.know(&c, Stated.own(&c)) }
+  c.state_handed = false
   return Rest()
 }
 
@@ -2777,22 +2812,17 @@ export positional fn go_on(c: &Checking.Checking) {
 
 // A `for` over the members of the population [type].
 positional fn peopled(c: &Checking.Checking, node: u32, over: u32, type: u32) {
-  let writes = c.kind(over) == .Unary
-  let at = Expressions.located(&c, if writes then c.part(over, 0) else over)
-  if not c.goes_on() { return }
-  let of = c.row(c.row(type).is.of)
-  if at.gives != .place or at.type != type { c.stop(.populations, node) }
-  if writes and of.is.form != .record { TellTypes.loop_member(&c, node) }
-  if writes and not at.writes { TellNames.cannot_change_members(&c, node, over) }
-  if of.traits & .holds_view != .none { c.stop(.members_that_stay_in_memory, node) }
-  let does = Peopled.moves(&c, body(&c, node), type)
+  let does = Peopled.moves(&c, node, type)
+  let round = Expressions.round(&c, node, over, type)
   // The function has a local for how a turn is left only if it was seen in front of it that one is.
   if (does.removes or not does.adds) and not c.leaves {
     c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, node)
   }
   if not c.goes_on() { return }
   let whole = stack(Turns.Loop(node = node, body = body(&c, node), limit = 1, turns = 1))
-  whole.people = Peopled.Round(at = at, writes = writes, adds = does.adds, removes = does.removes)
+  whole.people = round
+  whole.people.adds = does.adds
+  whole.people.removes = does.removes
   let many = Peopled.enter(&c, &whole.people, node)
   if not c.goes_on() { return }
   whole.limit = clamp(c.row(type).is.count, 1, Turns.most_turns)
@@ -3222,7 +3252,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   if c.tries {
     // The loop around this one is tried, for which it is enough to know what this one comes to.
     let args = c.args.count
-    let _ = nested_turn(&c, &l, .gains) else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0)
+    let _ = nested_turn(&c, &l, .gains) else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0, told = 0)
     c.args.count = min(c.args.count, args)
     l.gains = l.noted
     fresh(&c, l.merged)
@@ -3315,7 +3345,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   c.telling = false
   c.tries = how == .gains
   c.gained.clear()
-  let _ = nested_turn(&c, &l, how) else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0)
+  let _ = nested_turn(&c, &l, how) else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0, told = 0)
   c.tries = false
   c.draft.cut(from)
   c.gives_over.count = min(c.gives_over.count, handed)

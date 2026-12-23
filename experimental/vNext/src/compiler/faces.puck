@@ -193,6 +193,7 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
     bare[k] = Interfaces.Member(name = fields[k].name, type = fields[k].type, was = fields[k].was)
   }
   made.members = bare
+  made.facts = facts(&c, Claims.of(&c, c.state_claims), 0)
   c.kept.push(&f.types, made)
   f.it.types = f.types.items[0..f.types.count] else []
   // What follows from a type is found on its way into the bytes.
@@ -341,21 +342,19 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   to.facts = facts(&c, Claims.of(&c, of.claims), of.node)
 }
 
-// What it says of its numbers. The names stand in the order of the parameters, behind the result.
+// What it says of its numbers.
 positional fn facts(c: &Checking.Checking, all: [Checking.Claim], node: u32) -> [Interfaces.Fact] {
   let made: &[Interfaces.Fact] = c.kept.zeros(length(all))
   for k in 0..min(length(made), length(all)) {
     let one = all[k]
-    let a = one.low
-    let b = one.high
-    let low = Interfaces.Term(of = place_of(a), leaf = a.leaf, times = "1", lane = one.lane)
-    let high = Interfaces.Term(of = place_of(b), leaf = b.leaf, times = "-1", lane = one.lane)
-    let is_before = low.of < high.of or (low.of == high.of and low.leaf < high.leaf)
-    let terms: &[Interfaces.Term] = c.kept.zeros((if a.of == nowhere then 0 else 1)
-        + (if b.of == nowhere then 0 else 1))
-    terms[0] = if a.of == nowhere or (b.of != nowhere and not is_before) then high else low else { continue }
-    if length(terms) > 1 { terms[1] = if is_before then high else low }
-    made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, one.gap, node), terms = terms)
+    let count = count(for nth in 0..Checking.most_claimed where Checking.claimed(one, nth).times != 0)
+    let terms: &[Interfaces.Term] = c.kept.zeros(count)
+    for nth in 0..min(length(terms), Checking.most_claimed) {
+      let name = Checking.claimed(one, u32(nth))
+      let times = digits(&c, name.times, node)
+      terms[nth] = Interfaces.Term(of = place_of(name), leaf = name.leaf, times = times, lane = name.lane)
+    }
+    made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, one.plus, node), terms = terms)
   }
   return made
 }
