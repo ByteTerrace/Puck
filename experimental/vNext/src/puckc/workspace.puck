@@ -1,5 +1,7 @@
 /// The sources that a command works on: the files of its paths, and those of the standard library that these ask for.
 raw module Workspace
+import Comments
+import Files
 import Lists
 import Shell
 import Sessions
@@ -103,16 +105,21 @@ export positional fn open_library(m: &Shell.Shell, l: &Library) {
   m.list_all(m.joined(root, "/src/std"), ".puck", &files)
   for file in files.used() {
     let text = text_at(&m, &l, file.text) else { continue }
-    let rest = stack([[u8]; 1])
-    let line = stack([[u8]; 1])
-    rest[0] = text
-    while split_line(&rest, &line) bound greatest(u32) {
-      let one = line[0]
-      var name = word_after(one, "module ")
-      if name == "" { name = word_after(one, "raw module ") }
-      if name == "" { name = word_after(one, "interface ") }
-      if name != "" { m.room.push(&l.volumes, Volume(name = name, path = file.text)) }
-    }
+    list_modules(&m, file.text, text, &l.volumes)
+  }
+}
+
+// Puts the modules and interfaces of [text], the file at [path], behind [to].
+positional fn list_modules(m: &Shell.Shell, path: [u8], text: [u8], to: &Lists.List(Volume)) {
+  let rest = stack([[u8]; 1])
+  let line = stack([[u8]; 1])
+  rest[0] = text
+  while split_line(&rest, &line) bound greatest(u32) {
+    let one = line[0]
+    var name = word_after(one, "module ")
+    if name == "" { name = word_after(one, "raw module ") }
+    if name == "" { name = word_after(one, "interface ") }
+    if name != "" { m.room.push(&to, Volume(name = name, path = path)) }
   }
 }
 
@@ -136,8 +143,10 @@ export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
   let sorted = &files.items[0..files.count] else { return false }
   m.sort_paths(&sorted)
   let count = files.count
+  let own = stack(Lists.List(Volume))
+  for file in files.used() { list_modules(&m, file.text, text_at(&m, &l, file.text) else "", &own) }
   // What code uses without an import.
-  for name in Sessions.uncalled { ask_for(&m, &l, &files, name) }
+  for name in Sessions.uncalled { ask_for(&m, &l, own.used(), &files, name) }
   var next: u32 = 0
   while next < files.count bound greatest(u32) {
     let path = (files.items[next] else Shell.Path()).text
@@ -158,20 +167,49 @@ export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
     rest[0] = text
     while split_line(&rest, &line) bound greatest(u32) {
       let one = line[0]
-      ask_for(&m, &l, &files, word_after(one, "import "))
-      // A module of the same name shows that the name is taken.
-      if is_named and not is_standard {
-        ask_for(&m, &l, &files, word_after(one, "module "))
-        ask_for(&m, &l, &files, word_after(one, "raw module "))
-      }
+      ask_for(&m, &l, own.used(), &files, word_after(one, "import "))
     }
+  }
+  // Of the others the names are known, and a link in a comment may lead into one.
+  for one in l.volumes.used() {
+    let is_there = any(for file in files.used() { file.text == one.path })
+    if is_there or any(for other in own.used() { other.name == one.name }) { continue }
+    let top = if is_linked(&m, &l, files.items[0..count] else [], one.name) then top_of(&m, &l, one) else Comments.Top(name = one.name)
+    s.room.push(&s.beyond, top)
   }
   return true
 }
 
+// Whether a comment of [files] may have a link to the module [name].
+positional fn is_linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], name: [u8]) -> bool {
+  for file in files {
+    let text = text_at(&m, &l, file.text) else { continue }
+    for k in 0..length(text) {
+      if text[k] != '[' { continue }
+      let rest = text[k + 1..]
+      if (rest[0..length(name)] else "") == name and not is_name(rest[length(name)] else ' ') { return true }
+    }
+  }
+  return false
+}
+
+// The module of [one], whose file is read.
+positional fn top_of(m: &Shell.Shell, l: &Library, one: Volume) -> Comments.Top {
+  let text = text_at(&m, &l, one.path) else { return Comments.Top(name = one.name) }
+  let at = u64(Files.read(source = text, asked = .tree, by = &m.system))
+  if at == 0 { return Comments.Top(name = one.name) }
+  return Comments.Top(name = one.name, file = at, node = Comments.node_of(at, one.name))
+}
+
 // Puts the file that has the module [name] of the standard library behind [files], if it is not there.
-positional fn ask_for(m: &Shell.Shell, l: &Library, files: &Lists.List(Shell.Path), name: [u8]) {
-  if name == "" { return }
+positional fn ask_for(
+  m: &Shell.Shell,
+  l: &Library,
+  own: [Volume],
+  files: &Lists.List(Shell.Path),
+  name: [u8],
+) {
+  if name == "" or any(for one in own { one.name == name }) { return }
   for one in l.volumes.used() {
     if one.name != name or any(for file in files.used() { file.text == one.path }) { continue }
     m.room.push(&files, Shell.Path(text = one.path))

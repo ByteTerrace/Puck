@@ -81,6 +81,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
     if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
     if not s.check() { return false }
     s.check_comments()
+    s.settle()
     var is_changed = false
     for k in 0..s.sources.count {
       let from = s.sources.get(k) else { break }

@@ -15,6 +15,7 @@ import Checker
 import Comments
 import Checking
 import Edited
+import Excerpts
 import Files
 import Grammar
 import Lists
@@ -61,6 +62,7 @@ export struct Part {
   state: State = .waiting
   is_raw: bool = false
   has_entry: bool = false
+  is_broken: bool = false  /// Whether its file cannot be read as it stands. It is checked for other mistakes, and none use it.
   source: u32 = 0  /// In [Session.sources].
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
@@ -89,6 +91,7 @@ export struct Session {
   order: Lists.List(u32)                /// The modules, each behind those that it imports.
   messages: Lists.List(Message)
   stops: Lists.List(u8)                 /// Where the checker stopped without a message, a line for each.
+  beyond: Lists.List(Comments.Top)      /// Modules that can be had and that nothing imports, for names that are near.
   asked: Checker.Asked                  /// What the checker is asked for of each module beside its code.
   tests: bool                           /// Whether to check `property` and `example` too.
   book: Said.Book
@@ -279,6 +282,24 @@ positional fn only(s: &Session, source: u32, node: u32) -> u64 {
   return u64(Files.read(source = text, asked = .tree, by = &s.by))
 }
 
+// The bytes of the item of a module that has the byte [at].
+positional fn item_around(tree: &Grammar.Tree, at: u32) -> Grammar.Span {
+  let end = tree.node(0).next
+  var id: u32 = 1
+  while id < end bound nowhere {
+    let one = tree.node(id)
+    let first = tree.tokens.token(one.first).start
+    let last = tree.tokens.token(sat(one.end - 1)).end
+    if last <= at {
+      id = one.next
+      continue
+    }
+    if tree.kind(id) != .Module { return Grammar.Span(first, last) }
+    id = wrap(id + 1)
+  }
+  return Grammar.Span(0, 0)
+}
+
 // Tells a mistake of its own in the bytes [start]..[end] of [source], as [Said.tell] takes it.
 fn say(s: &Session, source: u32, code: Said.Code, start: u32, end: u32, text: [u8], first: [u8], second: [u8]) {
   let from = s.sources.get(source) else { return }
@@ -286,7 +307,11 @@ fn say(s: &Session, source: u32, code: Said.Code, start: u32, end: u32, text: [u
   let empty = stack(Said.Book)
   b = empty
   b.source = from.text
-  let _ = b.supply.run(from = &s.room.arena.source, work = () { Said.tell(&b, code, start, end, text, first, second) })
+  let item = if code == .N013 then item_around(&file_at(from.file)[0].tree, start) else Grammar.Span(0, 0)
+  let _ = b.supply.run(from = &s.room.arena.source, work = () {
+    Said.tell(&b, code, start, end, text, first, second)
+    if item.end > 0 { Said.more(&b, item.start, item.end, "\nplaceholder: ") }
+  })
   tell(&s, source, b.mistakes.used(), b.edits.used(), b.words.used())
 }
 
@@ -358,8 +383,7 @@ positional fn list_parts(s: &Session) {
     let links = s.read_links(&file_at(from.file)[0].tree, one.node)
     one.imports = links
     one.file = s.only(one.source, one.node)
-    let has_mistakes = length(file_at(from.file)[0].mistakes) > 0
-    if has_mistakes { one.state = .failed }
+    one.is_broken = length(file_at(from.file)[0].mistakes) > 0
   }
 }
 
@@ -444,13 +468,25 @@ positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
     if u8(one.sort) > u8(Sort.platform) or k == at { continue }
     // One that implements an interface is seen as that.
     let bytes: [u8] = if one.state == .checked and one.implements == "" then one.shown else ""
-    s.room.push(&all, Checking.Shown(module = one.name, interface = bytes))
+    var known = one.name
+    if one.implements != "" {
+      // Others call it by the interface, which its name says here.
+      let whole = stack(Lists.List(u8))
+      s.room.push_all(&whole, one.name)
+      s.room.push_all(&whole, " implements ")
+      s.room.push_all(&whole, one.implements)
+      known = whole.used()
+    }
+    s.room.push(&all, Checking.Shown(module = known, interface = bytes))
     if one.sort != .module and one.state == .checked {
       let name = stack(Lists.List(u8))
       s.room.push_all(&name, "interface ")
       s.room.push_all(&name, one.name)
       s.room.push(&all, Checking.Shown(module = name.used(), interface = one.shown))
     }
+  }
+  for one in s.beyond.used() {
+    if not s.has(one.name) { s.room.push(&all, Checking.Shown(module = one.name, interface = "")) }
   }
   return all.used()
 }
@@ -673,7 +709,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     return true
   }
   one.shown = made.interface.used()
-  one.state = if cut then .failed else .checked
+  one.state = if cut or one.is_broken then .failed else .checked
   if one.sort == .module { clean(&s, &made.checking.module, &made.checking.kept) }
   return true
 }
@@ -690,15 +726,148 @@ export fn check(s: &Session) -> bool {
   return not s.room.full
 }
 
+const most_tried: u32 = 16
+
+/// Drops the remarks that wait until nothing is wrong, and tries the edits that claim to mend something: one whose text
+/// cannot be read stays a placeholder, and one that brings another mistake a suggestion. Only for sources that were asked
+/// for. It checks the program again for each, so it has [most_tried] tries.
+export fn settle(s: &Session) {
+  if not any(for one in s.messages.used() { not one.remark }) { return }
+  let kept = stack(Lists.List(Message))
+  for one in s.messages.used() { if one.said.code != .E018 { s.room.push(&kept, one) } }
+  Edited.empty(&s.messages, true)
+  s.room.push_all(&s.messages, kept.used())
+  for source in 0..s.sources.count {
+    if not (s.sources.get(source) else Source()).named { continue }
+    let claims = stack(Lists.List(u32))
+    for k in 0..s.messages.count { if s.claims(source, k) { s.room.push(&claims, k) } }
+    if claims.count == 0 or (claims.count > 1 and s.left(source, claims.used()) == .fix) { continue }
+    for n in 0..claims.count {
+      let at = claims.items[n] else { break }
+      let was = Excerpts.trust(s.edits_of(at))
+      var trust: Said.Trust = if was == .fix then .suggestion else .fix
+      if n < most_tried {
+        let own = stack([u32; 1])
+        own[0] = at
+        trust = s.left(source, own)
+      }
+      if trust == .fix { continue }
+      s.trust(at, if was == .suggestion then .placeholder else trust)
+    }
+  }
+}
+
+positional fn edits_of(s: &Session, at: u32) -> [Said.Edit] {
+  let one = s.messages.get(at) else { return [] }
+  return Excerpts.mends(&s.room, one.said, one.edits)
+}
+
+positional fn claims(s: &Session, source: u32, at: u32) -> bool {
+  let one = s.messages.get(at) else { return false }
+  if one.source != source or one.remark or one.said.code == .D002 or one.said.code == .D003 { return false }
+  let edits = s.edits_of(at)
+  if length(edits) == 0 { return false }
+  let trust = Excerpts.trust(edits)
+  return trust == .fix or (trust == .suggestion and (one.said.code == .S001 or one.said.code == .S002))
+}
+
+// Has the edits of the message [at] be trusted no more than [trust].
+positional fn trust(s: &Session, at: u32, trust: Said.Trust) {
+  let one = &s.messages.items[at] else { return }
+  let made: &[Said.Edit] = s.room.zeros(length(one.edits))
+  for k in 0..length(made) {
+    var edit = one.edits[k] else { break }
+    if edit.trust != .place { edit.trust = trust }
+    made[k] = edit
+  }
+  one.edits = made
+}
+
+// What the edits of the messages [all] of [source] may claim.
+positional fn left(s: &Session, source: u32, all: [u32]) -> Said.Trust {
+  let text = s.with_edits(source, all)
+  let t = stack(Session)
+  var trust = Said.Trust.fix
+  if not t.open(by = &s.by) { return trust }
+  for k in 0..s.sources.count {
+    let from = s.sources.get(k) else { break }
+    let own = if k == source then text else from.text
+    if not t.give(path = from.path, text = own, standard = from.standard, named = from.named) { break }
+  }
+  let mistakes = file_at((t.sources.get(source) else Source()).file)[0].mistakes
+  let words = file_at((t.sources.get(source) else Source()).file)[0].words
+  if any(for x in mistakes { is_new(&s, x, words) }) {
+    trust = .placeholder
+  } else {
+    for one in s.beyond.used() { t.room.push(&t.beyond, one) }
+    if t.check() {
+      let is_worse = any(for x in t.messages.used() {
+        not x.remark and x.source == source and is_new(&s, x.said, x.words)
+      })
+      if is_worse { trust = .suggestion }
+    }
+  }
+  t.close()
+  return trust
+}
+
+positional fn run_of(words: [u8], run: Said.Run) -> [u8] {
+  let from = words[run.start..] else ""
+  return from[0..run.length] else from
+}
+
+positional fn is_new(s: &Session, one: Said.Mistake, words: [u8]) -> bool {
+  let problem = run_of(words, one.problem)
+  return not any(for was in s.messages.used() {
+    was.said.code == one.code and run_of(was.words, was.said.problem) == problem
+  })
+}
+
+/// The text of [source] with the edits of the messages [all]. Of messages whose edits overlap only the first is taken.
+export positional fn with_edits(s: &Session, source: u32, all: [u32]) -> [u8] {
+  let from = (s.sources.get(source) else Source()).text
+  let taken = stack(Lists.List(Said.Edit))
+  let words = stack(Lists.List(u8))
+  for k in all {
+    let one = s.messages.get(k) else { break }
+    let mends = s.edits_of(k)
+    let is_apart = all_apart(mends, taken.used())
+    if one.source != source or not is_apart { continue }
+    for e in mends {
+      let own = run_of(one.words, e.text)
+      let run = Said.Run(words.count, wrap(u32(length(own))))
+      s.room.push_all(&words, own)
+      var kept = e
+      kept.text = run
+      s.room.push(&taken, kept)
+    }
+  }
+  return if taken.count == 0 then from else Excerpts.mended(&s.room, from, taken.used(), words.used())
+}
+
+positional fn all_apart(mends: [Said.Edit], taken: [Said.Edit]) -> bool {
+  for e in mends {
+    for t in taken {
+      let is_apart = (e.end <= t.start or e.start >= t.end) and (e.start != t.start or e.end != t.end)
+      if not is_apart { return false }
+    }
+  }
+  return true
+}
+
 /// Checks the comments of the sources that the caller named.
 export fn check_comments(s: &Session) {
-  let tops: &[Comments.Top] = s.room.zeros(s.parts.count)
-  for k in 0..length(tops) {
+  let tops: &[Comments.Top] = s.room.zeros(u64(s.parts.count) + s.beyond.count)
+  for k in 0..s.beyond.count {
+    let one = s.beyond.get(k) else { break }
+    if not s.has(one.name) { tops[u64(s.parts.count) + k] = one else { break } }
+  }
+  for k in 0..s.parts.count {
     let one = s.parts.get(k) else { break }
     // A world has no names that others link to.
     if u8(one.sort) > u8(Sort.platform) { continue }
     let from = s.sources.get(one.source) else { break }
-    tops[k] = Comments.Top(name = one.name, file = from.file, node = one.node)
+    tops[k] = Comments.Top(name = one.name, file = from.file, node = one.node) else { break }
   }
   for k in 0..s.sources.count {
     let from = s.sources.get(k) else { break }

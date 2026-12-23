@@ -68,31 +68,16 @@ export positional fn trust(m: &Shell.Shell, s: &Sessions.Session, at: u32) -> [u
   return if least == .fix then "fix" else if least == .suggestion then "suggestion" else "placeholder"
 }
 
-/// The text of the source [at] of [s] with the edits of its messages, or only of those that are fixes. Of messages
-/// whose edits overlap only the first is taken.
+/// The text of the source [at] of [s] with the edits of its messages, or only of those that are fixes.
 export positional fn applied(m: &Shell.Shell, s: &Sessions.Session, at: u32, stand_ins: bool) -> [u8] {
-  let from = (s.sources.get(at) else Sessions.Source()).text
-  let taken = stack(Lists.List(Said.Edit))
-  let words = stack(Lists.List(u8))
+  let taken = stack(Lists.List(u32))
   for k in sorted(&m, &s) {
     let one = s.messages.get(k) else { break }
     if one.source != at { continue }
     let mends = Excerpts.mends(&m.room, one.said, one.edits)
-    if length(mends) == 0 or (not stand_ins and Excerpts.trust(mends) != .fix) { continue }
-    let is_apart = all(for e in mends {
-      all(for t in taken.used() { (e.end <= t.start or e.start >= t.end) and (e.start != t.start or e.end != t.end) })
-    })
-    if not is_apart { continue }
-    for e in mends {
-      let own = text_of(one, e.text)
-      let run = Said.Run(words.count, wrap(u32(length(own))))
-      m.room.push_all(&words, own)
-      var kept = e
-      kept.text = run
-      m.room.push(&taken, kept)
-    }
+    if length(mends) > 0 and (stand_ins or Excerpts.trust(mends) == .fix) { m.room.push(&taken, k) }
   }
-  return if taken.count == 0 then from else Excerpts.mended(&m.room, from, taken.used(), words.used())
+  return Sessions.with_edits(&s, at, taken.used())
 }
 
 /// Writes the message at [at] of [s] behind [p], with the others of [also].

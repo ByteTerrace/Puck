@@ -229,6 +229,7 @@ export positional fn try_all(s: &Sessions.Session, told: &Tried.Told) -> bool {
     }
   }
   s.check_comments()
+  s.settle()
   return true
 }
 
@@ -262,6 +263,14 @@ positional fn named_source(s: &Sessions.Session) -> u32 {
   return 0
 }
 
+// The messages that are no remarks.
+positional fn errors(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
+  let made = stack(Lists.List(u32))
+  let all = s.messages.used()
+  for k in Messages.sorted(&m, &s) { if k < length(all) and not all[k].remark { m.room.push(&made, k) } }
+  return made.used()
+}
+
 // Puts the edits into the program at [path], round after round.
 positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Session, path: [u8], to: &Lists.List(u8)) {
   let was = (first.sources.get(named_source(&first)) else Sessions.Source()).text
@@ -276,7 +285,8 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
       break
     }
     s.check_comments()
-    let left = Messages.sorted(&m, &s)
+    s.settle()
+    let left = errors(&m, &s)
     var is_last = length(left) == 0 or round + 1 == most_rounds or s.stops.count > 0
     let next = m.copied(Messages.applied(&m, &s, named_source(&s), true))
     if next == now { is_last = true }

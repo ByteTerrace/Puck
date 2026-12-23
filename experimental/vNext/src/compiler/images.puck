@@ -1,0 +1,314 @@
+/// Makes the image of a module (`spec/image.md`): its code with that of all modules which others may take into their own,
+/// once for every processor and once more for those with the upper instructions, if that code is another.
+///
+///     work.open(by = &by, windows = true)
+///     work.begin("Game")
+///     work.join("Lists")
+///     work.add(&game, true)
+///     work.add(&lists, false)
+///     if not work.make(roots, &told) { ... }
+///     let bytes = work.encode(false, &face)
+///     work.close()
+raw module Images
+import Arenas
+import Backend
+import Closed
+import Composer
+import Conventions
+import Edited
+import Linker
+import Lists
+import Merged
+import Pages
+import Pir
+import Programs
+import Rooms
+import Selection
+import Sha256
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+const page: u32 = 4096
+const magic: [u8] = "PUCKPKM\x02"
+const header_bytes: u32 = 96
+const import_bytes: u32 = 80
+const export_bytes: u32 = 48
+const digest_bytes: u64 = Sha256.digest_bytes
+
+/// What an image is made in. It is large and stays where it is while it is open.
+export struct Work {
+  merge: Merged.Merge
+  code: Edited.Code
+  made: Edited.Written
+  linker: Linker.Linker
+  low: Linker.Linked
+  upper: Linker.Linked
+  roots: Lists.List(u32)
+  is_two: bool         /// Whether the code for the upper instructions is another one.
+}
+
+/// Opens [w] for images. Returns `false` if the system gives no memory.
+export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
+  let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
+  return Rooms.open(room = &w.merge.room, by = &by, most = 1 << 36)
+      and Rooms.open(room = &w.code.room, by = &by, most = 1 << 36)
+      and w.linker.open(target = Backend.Target(executable = false, platform = platform, upper = false), by = &by)
+}
+
+/// Gives back what [open] took.
+export fn close(w: &Work) {
+  w.linker.close()
+  w.code.room.arena.close()
+  w.merge.room.arena.close()
+}
+
+/// Begins with the name of the module that the image is of.
+export positional fn begin(w: &Work, name: [u8]) { Merged.begin(&w.merge, name) }
+
+/// Says that the code of the module [name] goes into the image too.
+export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
+
+/// Adds the code of a module. The first is the one that the image is of.
+export positional fn add(w: &Work, m: &Pir.Module, first: bool) { Merged.add(&w.merge, &m, first, 0) }
+
+/// Makes the code of the functions [names], which are the exports in their order. Returns `false`, and tells why, if
+/// there is none.
+export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool {
+  let m = &w.merge.to
+  for name in names { w.code.room.push(&w.roots, Merged.symbol_in(&w.merge.room, &m, name)) }
+  // What only shaders call keeps its place among the exports, and has no machine code.
+  for k in 0..m.functions.count {
+    let f = m.functions.items[k] else { break }
+    if f.effect != .gpu or f.stage != .none { continue }
+    let made = Closed.hollow(&w.merge.room, &m, f)
+    m.functions.items[k] = made else { break }
+  }
+  Merged.keep(&w.code.room, &m, w.roots.used(), true)
+  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &told) { return false }
+  let l = &w.linker
+  l.names = Selection.index(&l.room, &m)
+  if not Linker.link(&l, &m, w.roots.used(), &w.low, &told) { return false }
+  if not any(for one in l.low.used() { one.differs }) { return true }
+  l.target.upper = true
+  if not Linker.link(&l, &m, w.roots.used(), &w.upper, &told) { return false }
+  w.is_two = true
+  return true
+}
+
+/// Writes the digest of [text] to a text of its own in [room].
+export positional fn digest(room: &Edited.Room, text: [u8]) -> [u8] {
+  let made: &[u8] = room.zeros(digest_bytes)
+  if let out = &made[0..digest_bytes] { Sha256.hash(data = text, out = out) }
+  return made
+}
+
+// The digest by which both sides of a call know its signature.
+positional fn signature(room: &Edited.Room, s: &Conventions.Signature) -> [u8] {
+  let w = stack(Texts.Writer)
+  w.to = room.zeros(256 + 32 * (length(s.takes) + length(s.gives)))
+  w.write("puck.sig.v2\0")
+  Conventions.write_hashed(w = &w, s = &s)
+  return digest(&room, w.written() else "")
+}
+
+positional fn put(room: &Edited.Room, to: &Lists.List(u8), number: u64) {
+  let four = stack([u8; 4])
+  store(u32, four, wrap(number))
+  room.push_all(&to, four)
+}
+
+positional fn align(room: &Edited.Room, to: &Lists.List(u8), by: u32) {
+  while to.count % max(by, 1) != 0 and not room.full bound page { room.push(&to, 0) }
+}
+
+positional fn pages(bytes: u32) -> u32 { return sat(sat(bytes + (page - 1)) / page * page) }
+
+/// What an image takes from others and shows of itself beside its code.
+export struct Face {
+  binding: [u8]        /// The digest of the interface by which others know its module.
+  is_raw: bool
+  /// For each function of another module that the code calls: its library, its name, the digest of its interface, and
+  /// its number there.
+  others: [Other]
+}
+export struct Other { library: [u8] symbol: [u8] binding: [u8] ordinal: u32 }
+
+positional fn offset_of(linked: &Linker.Linked, symbol: u32) -> u32 {
+  let place = linked.placed_at.get(symbol) else 0
+  if place == 0 { return 0 }
+  return (linked.functions.get(place - 1) else Linker.Placed()).offset
+}
+
+positional fn place_of(of: [u32], symbol: u32) -> u32 {
+  return Views.find_index(items = of, predicate = (it) { it == symbol }) else nowhere
+}
+
+/// The bytes of the image, of the code for the [upper] instructions or for all processors. [imports] gets what it takes
+/// from others. Returns nothing where the code names something that is not there.
+export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.List(Composer.Import)) -> [u8] {
+  let linked = if upper then &w.upper else &w.low
+  let room = &w.linker.room
+  let m = &w.merge.to
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, linked.text.used())
+  let constants = stack(Lists.List(u8))
+  room.push_all(&constants, linked.tables.used())
+  align(&room, &constants, 4)
+  let constants_at = pages(text.count)
+  let infos = stack(Lists.List(u32))
+  for one in linked.functions.used() {
+    if not one.stands or length(one.piece.unwind) == 0 { continue }
+    room.push(&infos, constants.count)
+    room.push_all(&constants, one.piece.unwind)
+  }
+  let rows_at: u32 = if infos.count == 0 then 0 else sat(constants_at + constants.count)
+  var nth: u32 = 0
+  for one in linked.functions.used() {
+    if not one.stands or length(one.piece.unwind) == 0 { continue }
+    put(&room, &constants, one.offset)
+    put(&room, &constants, sat(one.offset + length(one.piece.bytes)))
+    put(&room, &constants, sat(u64(constants_at) + (infos.get(nth) else 0)))
+    nth = sat(nth + 1)
+  }
+  let slots_at = sat(constants_at + pages(constants.count))
+  // The slots: functions of other modules, those of the system, the one that runs a loop on several cores, and cells.
+  let table = stack(Lists.List(u8))
+  let nothing: &[u8] = room.zeros(digest_bytes)
+  let calls = stack(Lists.List(u32))
+  let others = face.others
+  for e in m.externals.used() {
+    if e.convention != .puck { continue }
+    room.push(&calls, e.name)
+    let library = Pir.text(of = &m, symbol = e.library)
+    let symbol = Pir.text(of = &m, symbol = e.symbol)
+    let at = Views.find_index(items = others, predicate = (it) { it.library == library and it.symbol == symbol }) else {
+      return ""
+    }
+    let s = stack(Conventions.Signature)
+    let _ = Linker.signature_outside(&room, &m, e, &s)
+    room.push_all(&table, others[at].binding)
+    room.push_all(&table, signature(&room, &s))
+    for n in stack([Composer.of_function, others[at].ordinal, 0, 0]) { put(&room, &table, n) }
+    let one = Composer.Import(kind = Composer.of_function, binding = others[at].binding, ordinal = others[at].ordinal)
+    room.push(&imports, one)
+  }
+  let platforms = w.linker.platforms.used()
+  for symbol in platforms {
+    let own = Pir.text(of = &m, symbol = symbol)
+    let s = stack(Conventions.Signature)
+    Linker.read_signature(&room, own, &s)
+    let linux = named(&w, "out sysv ", own[2..] else "")
+    let windows = named(&w, "out win64 ", own[2..] else "")
+    room.push_all(&table, nothing)
+    room.push_all(&table, signature(&room, &s))
+    for n in stack([Composer.of_platform, offset_of(&linked, linux), offset_of(&linked, windows), 0]) {
+      put(&room, &table, n)
+    }
+    room.push(&imports, Composer.Import(kind = Composer.of_platform, binding = nothing, ordinal = offset_of(&linked, linux)))
+  }
+  let split_at = sat(calls.count + length(platforms))
+  if linked.splits {
+    let s = stack(Conventions.Signature)
+    Linker.read_signature(&room, "fn(ptr,u32,u32,u32,ptr)->u32", &s)
+    room.push_all(&table, nothing)
+    room.push_all(&table, signature(&room, &s))
+    for n in stack([Composer.of_split, 0, 0, 0]) { put(&room, &table, n) }
+    room.push(&imports, Composer.Import(kind = Composer.of_split, binding = nothing, ordinal = 0))
+  }
+  let cells_at = sat(split_at + if linked.splits then 1 else 0)
+  for _ in m.cells.used() {
+    room.push_all(&table, nothing)
+    room.push_all(&table, nothing)
+    for n in stack([Composer.of_cell, 0, 0, 0]) { put(&room, &table, n) }
+    room.push(&imports, Composer.Import(kind = Composer.of_cell, binding = nothing, ordinal = 0))
+  }
+  for x in linked.fixups.used() {
+    var target: i64 = 0
+    if x.sort == .table {
+      let begins = linked.tables_at.get(x.symbol) else 0
+      if begins == 0 { return "" }
+      target = i64(constants_at) + begins - 1
+    } else {
+      let name = Pir.text(of = &m, symbol = x.symbol)
+      var slot = if x.sort == .cell then place_of(m.cells.used(), x.symbol) else place_of(calls.used(), x.symbol)
+      if x.sort == .cell {
+        slot = sat(slot + cells_at)
+      } else if slot == nowhere {
+        if (name[0..6] else "") == "split " { slot = split_at } else {
+          slot = sat(calls.count + place_of(platforms, x.symbol))
+        }
+      }
+      if slot >= table.count / import_bytes { return "" }
+      target = i64(slots_at) + 8 * i64(slot)
+    }
+    let own = &text.items[x.at..u64(x.at) + 4] else { return "" }
+    store(i32, own, wrap(i32(target + x.past - i64(x.next))))
+  }
+  let out = stack(Lists.List(u8))
+  room.push_all(&out, magic)
+  let isa: u32 = if upper then 2 else 1
+  for n in stack([header_bytes, if face.is_raw then 1 else 0, isa, page]) { put(&room, &out, n) }
+  room.push_all(&out, face.binding)
+  let count = table.count / import_bytes
+  for n in stack([text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, infos.count, 0, 0]) {
+    put(&room, &out, n)
+  }
+  room.push_all(&out, table.used())
+  for k in 0..w.roots.count {
+    let symbol = w.roots.get(k) else { break }
+    let place = linked.placed_at.get(symbol) else 0
+    let one = linked.functions.get(sat(place - 1)) else { return "" }
+    let s = stack(Conventions.Signature)
+    let f = m.functions.items[Views.find_index(items = m.functions.used(), predicate = (it) { it.name == symbol }) else nowhere] else {
+      return ""
+    }
+    let _ = Linker.signature_of(&room, &m, f, &s)
+    for n in stack([k, 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { put(&room, &out, n) }
+    room.push_all(&out, signature(&room, &s))
+  }
+  align(&room, &out, 16)
+  room.push_all(&out, text.used())
+  align(&room, &out, 16)
+  room.push_all(&out, constants.used())
+  return if room.full then "" else out.used()
+}
+
+positional fn named(w: &Work, first: [u8], last: [u8]) -> u32 {
+  let all = stack(Lists.List(u8))
+  w.linker.room.push_all(&all, first)
+  w.linker.room.push_all(&all, last)
+  return Merged.symbol_in(&w.linker.room, &w.merge.to, all.used())
+}
+
+/// The functions of the image in the room [to], with the most stack that each takes.
+export positional fn functions(w: &Work, upper: bool, to: &Edited.Room) -> [Composer.Function] {
+  let linked = if upper then &w.upper else &w.low
+  let m = &w.merge.to
+  let all = stack(Lists.List(Composer.Function))
+  for one in linked.functions.used() {
+    let calls = stack(Lists.List(Composer.Call))
+    for k in one.outside.at..sat(one.outside.at + one.outside.count) {
+      let there = linked.outside.get(k) else { break }
+      for e in m.externals.used() {
+        if e.name != there.symbol { continue }
+        let call = Composer.Call(
+          module = copied(&to, Pir.text(of = &m, symbol = e.library)),
+          name = copied(&to, Pir.text(of = &m, symbol = e.symbol)),
+          stack = there.stack,
+        )
+        to.push(&calls, call)
+      }
+    }
+    let name = copied(&to, Pir.text(of = &m, symbol = one.piece.name))
+    to.push(&all, Composer.Function(name = name, stack = one.stack, calls = calls.used()))
+  }
+  return all.used()
+}
+
+/// [text] in [room].
+export positional fn copied(room: &Edited.Room, text: [u8]) -> [u8] {
+  let made: &[u8] = room.zeros(length(text))
+  Views.copy(to = &made, from = text)
+  return made
+}

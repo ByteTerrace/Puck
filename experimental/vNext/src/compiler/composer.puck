@@ -1,12 +1,11 @@
 /// Composes a world (`spec/plan.md`): from what its source declares ([Worlds]) and what was made of its modules comes
 /// the plan that a node runs.
 ///
-/// Beside the world it takes an order: a text with a [Sheet] for each module, for each instance the number of its
-/// sheet, and the running plan with its layouts, if there is one. A sheet says what the compiler made of a module, and
-/// nothing of how.
+/// Beside the world it takes an [Order]: a [Sheet] for each module, for each instance the number of its sheet, and the
+/// running plan with its layouts, if there is one. A sheet says what the compiler made of a module, and nothing of how.
 ///
 ///     let made = stack(Composer.Composed)
-///     Composer.compose(of = &checked, order = text, to = &made, from = &arena.source)
+///     Composer.compose(of = &checked, order = &order, to = &made, from = &arena.source)
 ///     if made.stop != .none { return none }
 ///     let plan = made.plan
 ///
@@ -62,53 +61,66 @@ export struct Laid { name: [u8] text: [u8] bytes: u32 }
 
 // ---- What was made of the modules
 
-// An import of an image: which of the four it is, and for a function its number in the module with that interface.
-struct Import { kind: u32 binding: [u8] ordinal: u32 }
-const of_function: u32 = 1
-const of_cell: u32 = 2
-const of_platform: u32 = 3
-const of_split: u32 = 4
+/// An import of an image: which of the four it is, and for a function its number in the module with that interface.
+export struct Import { kind: u32 binding: [u8] ordinal: u32 }
+export const of_function: u32 = 1
+export const of_cell: u32 = 2
+export const of_platform: u32 = 3
+export const of_split: u32 = 4
 
-// A part of the state that a pass shows: the member [member] of the module's own state, or of the module that the
-// input [input] names. It lies at [offset] in what the pass reads.
-struct Shown { input: u32 member: u32 offset: u32 bytes: u32 }
-// A pass: its shaders, how often they run, and what they read, [bytes] in all.
-struct Pass {
+/// A part of the state that a pass shows: the member [member] of the module's own state, or of the module that the
+/// input [input] names. It lies at [offset] in what the pass reads.
+export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 }
+/// A pass: its shaders, how often they run, and what they read, [bytes] in all.
+export struct Pass {
   vertex: [u8]
   fragment: [u8]
   vertices: u32
   instances: u32
   mode: u32
   blend: u32
-  clear: [u32]         // The four numbers of a colour, or nothing.
+  clear: [u32]         /// The four numbers of a colour, or nothing.
   bytes: u32
   shown: [Shown]
 }
 
-// A call of a function of another module, and how much stack the caller has in use by then.
-struct Call { module: [u8] name: [u8] stack: u64 }
-struct Function { name: [u8] stack: u64 calls: [Call] }
+/// A call of a function of another module, and how much stack the caller has in use by then.
+export struct Call { module: [u8] name: [u8] stack: u64 }
+/// A function of an image, and the most stack that it takes with all that it calls there.
+export struct Function { name: [u8] stack: u64 calls: [Call] }
 
-// What was made of a module.
-struct Sheet {
+/// What was made of a module.
+export struct Sheet {
   name: [u8]
-  implements: [u8]     // The interface that it implements, if it does.
-  binding: [u8]        // The digest by which others import it.
-  raw: bool            // Whether it works with raw memory,
-  uses: [[u8]]         // the modules that it imports,
-  takes: [[u8]]        // and those with raw memory that it allows, if it is the entry of a node.
-  state: [u8]          // The descriptor of its state.
+  implements: [u8]     /// The interface that it implements, if it does.
+  binding: [u8]        /// The digest by which others import it.
+  raw: bool            /// Whether it works with raw memory.
+  uses: [[u8]]         /// The modules that it imports.
+  takes: [[u8]]        /// Those with raw memory that it allows, if it is the entry of a node.
+  state: [u8]          /// The descriptor of its state.
   image: [u8]
   upper: [u8]
   tick: u32
   begin: u32
   migrate: u32
-  migrated: [u8]       // What its `migrate` says, if it has one.
+  migrated: [u8]       /// What its `migrate` says, if it has one.
   imports: [Import]
   passes: [Pass]
-  // Its functions, in the image for every processor, and in the other one if that has code of its own.
-  functions: [Function]
-  more: [Function]
+  functions: [Function]   /// Those in the image for every processor.
+  more: [Function]        /// Those in the other one, if that has code of its own.
+}
+
+/// What is composed beside a world: the sheets of its modules, and then those of instances that give one its numbers,
+/// [modules] being how many of the first there are; the sheet of each instance; and the running plan with its layouts
+/// and the module of each of its blocks, if there is one.
+export struct Order {
+  modules: u32
+  sheets: [Sheet]
+  chosen: [u32]
+  cuts: bool           /// Whether a state may lose what no longer fits.
+  before: [u8]
+  layouts: [[u8]]
+  kinds: [[u8]]
 }
 
 positional fn functions(p: &Pens.Pen, items: [Function]) -> [Function] {
@@ -119,8 +131,9 @@ positional fn functions(p: &Pens.Pen, items: [Function]) -> [Function] {
   })
 }
 
-positional fn sheet(p: &Pens.Pen, it: Sheet) -> Sheet {
-  return Sheet(
+/// Writes or reads a sheet, for one that is kept.
+export positional fn pass_sheet(p: &Pens.Pen, it: &Sheet) {
+  it = Sheet(
     name = p.string(it.name),
     implements = p.string(it.implements),
     binding = p.digest(it.binding),
@@ -1311,12 +1324,12 @@ positional fn afford(w: &Work) {
 
 /// Composes the world or the node [of], which has no mistakes, by the [order] for it into [to], with memory from
 /// [from].
-export fn compose(of: &Worlds.Work, order: [u8], to: &Composed, from: &Memory.Source) {
+export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.Source) {
   let w = stack(Work)
   w.world = of
   // What is told goes to the book of the check, and all else to [from].
   let fits = w.supply.run(from = &from, work = () {
-    let told = w.world.book.supply.run(from = &w.world.from, work = () { w.compose_all(order) })
+    let told = w.world.book.supply.run(from = &w.world.from, work = () { w.compose_all(&order) })
     if not told { w.supply.mark_short() }
   })
   if not fits { w.halt(.room) }
@@ -1324,19 +1337,17 @@ export fn compose(of: &Worlds.Work, order: [u8], to: &Composed, from: &Memory.So
   to = w.to
 }
 
-positional fn compose_all(w: &Work, order: [u8]) {
-  let p = stack(Pens.Pen)
-  p.read(order, &w.supply.from)
-  w.modules = p.word(0)
-  w.sheets = p.list(items = [], each = (it) { sheet(&p, it) })
-  w.chosen = p.list(items = [], each = (n) { p.word(n) })
-  w.cuts = p.word(0) != 0
-  w.text = p.long_text("")
-  let layouts: [[u8]] = p.list(items = [], each = (it) { p.long_text(it) })
+positional fn compose_all(w: &Work, order: &Order) {
+  w.modules = order.modules
+  w.sheets = order.sheets
+  w.chosen = order.chosen
+  w.cuts = order.cuts
+  w.text = order.before
+  let layouts = order.layouts
   for text in layouts { w.supply.push(&w.theirs, w.as_laid(text)) }
-  w.kinds = p.strings([])
-  if not p.is_whole() or p.bytes.rest != "" { w.halt(if p.short then .room else .order) }
+  w.kinds = order.kinds
   if w.text != "" {
+    let p = stack(Pens.Pen)
     p.read(w.text, &w.supply.from)
     if not Blueprints.pass(&p, &w.before) { w.halt(if p.short then .room else .order) }
   }
