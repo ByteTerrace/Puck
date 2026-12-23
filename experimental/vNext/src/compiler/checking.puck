@@ -322,6 +322,7 @@ export struct Constant {
   table: u32 = 0           /// 1 more than the number of its elements in [Checking.tables], if it is a table.
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
+  is_begun: bool = false
 }
 
 /// The numbers at one place in all elements of a table, which are a table of the module.

@@ -60,7 +60,6 @@ export enum Reason: u16 {
   constant_without_a_loop = 300
   constant_without_addresses = 30
   constant_without_open_types = 301
-  convention_that_there_is = 279
   conversion_that_there_is = 31
   conversions_of_256_bits = 32
   conversions_of_other_values = 33
@@ -78,7 +77,6 @@ export enum Reason: u16 {
   else_that_leaves = 48
   end_of_recursion = 49
   ends_of_other_types = 51
-  enum_that_keeps_its_variants = 52
   enum_to_match = 53
   exported_functions_that_are_handed_what_is_no_number = 267
   exported_types_of_another_kind = 56
@@ -100,7 +98,6 @@ export enum Reason: u16 {
   function_that_puck_can_call = 281
   functions_that_stopped = 316
   functions_that_take_what_stays_in_memory = 242
-  graphics_items = 360
   handed_functions = 69
   handing_over_functions_that_leave_types_open = 243
   handing_over_functions_whose_calls_are_counted = 244
@@ -155,14 +152,11 @@ export enum Reason: u16 {
   more_than_64_buffers_in_one_function = 266
   more_than_64_open_types = 103
   mul_wide_of_other_values = 104
-  name_and_a_number_of_its_own = 105
   name_before_its_value = 106
   name_for_each_argument = 107
   name_for_each_member = 108
   name_for_each_value_that_a_block_is_given = 246
   name_for_each_workload = 273
-  name_of_at_most_64_bytes = 289
-  name_of_its_own = 109
   nearer_call = 113
   needless_way_out_of_a_loop = 114
   no_room = 115
@@ -233,7 +227,6 @@ export enum Reason: u16 {
   source_of_the_module = 412
   stack_of_begun_values = 156
   stack_of_other_values = 157
-  stage_binding = 363
   state_as_the_first_parameter = 285
   state_that_a_test_makes = 388
   state_that_starts_over = 373
@@ -242,7 +235,6 @@ export enum Reason: u16 {
   states_of_other_modules_in_tests = 313
   states_of_other_types = 389
   struct_that_can_be_written = 159
-  struct_that_does_not_hold_itself = 160
   struct_with_two_members = 161
   struct_without_views = 162
   structs_where_numbers_stand = 163
@@ -388,7 +380,6 @@ const rows: [Row] = [
   (.constant_without_a_loop, "not proved: a constant without a loop or a `match` in it", true),
   (.constant_without_addresses, "not proved: a constant without addresses", true),
   (.constant_without_open_types, "not proved: a constant that calls no function with an open type", true),
-  (.convention_that_there_is, "not proved: a convention that there is", true),
   (.conversion_that_there_is, "not proved: a conversion that there is", true),
   (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
   (.conversions_of_other_values, "conversions of other values", false),
@@ -406,7 +397,6 @@ const rows: [Row] = [
   (.else_that_leaves, "not proved: an `else` that leaves", true),
   (.end_of_recursion, "not proved: an end of calls that go in circles", true),
   (.ends_of_other_types, "ends of other types", false),
-  (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
   (.enum_to_match, "not proved: an enum to match", true),
   (
     .exported_functions_that_are_handed_what_is_no_number,
@@ -432,7 +422,6 @@ const rows: [Row] = [
   (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
   (.functions_that_stopped, "functions that the checker did not get through", false),
   (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
-  (.graphics_items, "not proved: one vertex, fragment and draw in a graphics pass", true),
   (.handed_functions, "functions that are handed over", false),
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
   (.handing_over_functions_whose_calls_are_counted, "handing over functions whose calls are counted", false),
@@ -491,14 +480,11 @@ const rows: [Row] = [
   (.more_than_64_buffers_in_one_function, "more than 64 buffers in one function", false),
   (.more_than_64_open_types, "more than 64 open types", false),
   (.mul_wide_of_other_values, "`mul_wide` of other values", false),
-  (.name_and_a_number_of_its_own, "not proved: a name and a number of its own", true),
   (.name_before_its_value, "a name before its value", false),
   (.name_for_each_argument, "not proved: a name for each argument", true),
   (.name_for_each_member, "not proved: a name for each member", true),
   (.name_for_each_value_that_a_block_is_given, "not proved: a name for each value that a block is given", true),
   (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
-  (.name_of_at_most_64_bytes, "not proved: a name of at most 64 bytes", true),
-  (.name_of_its_own, "not proved: a name of its own", true),
   (.nearer_call, "not proved: a call that is nearer to the end of its depth", true),
   (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
   (.no_room, "no room", false),
@@ -569,7 +555,6 @@ const rows: [Row] = [
   (.source_of_the_module, "not proved: a random source of the module", true),
   (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
   (.stack_of_other_values, "`stack` of other values", false),
-  (.stage_binding, "not proved: vertex and instance indices, vertex position and fragment colour", true),
   (.state_as_the_first_parameter, "not proved: a `&State` as the first parameter", true),
   (.state_that_a_test_makes, "not proved: a state that a test makes", true),
   (.state_that_starts_over, "not proved: a state that starts over", true),
@@ -578,7 +563,6 @@ const rows: [Row] = [
   (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.states_of_other_types, "states of other types", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
-  (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
   (.struct_with_two_members, "not proved: a struct with two members", true),
   (.struct_without_views, "not proved: a struct without views", true),
   (.structs_where_numbers_stand, "structs where numbers stand", false),

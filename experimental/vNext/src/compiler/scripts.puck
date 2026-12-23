@@ -15,6 +15,7 @@ import Payloads
 import Pir
 import Places
 import Records
+import TellDeclared
 import TellNames
 import Types
 
@@ -81,7 +82,7 @@ export positional fn place(c: &Checking.Checking) {
     if c.is_unsaid(own.name) {
       c.mean(own.name, .state, c.kept.put(&c.structs, own))
     } else {
-      c.stop(.name_of_its_own, own.node)
+      TellDeclared.duplicate_name(&c, own.node, "State")
       let _ = c.is_done(0, false)
       return
     }

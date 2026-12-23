@@ -6,6 +6,7 @@ import Expressions
 import Grammar
 import Pir
 import Records
+import TellDeclared
 import Texts
 import Types
 
@@ -47,7 +48,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
   let v = c.child(node, .Vertex)
   let f = c.child(node, .Fragment)
   if v == nowhere or f == nowhere or c.child(node, .Draw) == nowhere or c.count(node) != 4 {
-    c.stop(.graphics_items, node)
+    TellDeclared.missing_graphics_item(&c, node)
     return
   }
   stage(&c, node, v, .vertex)
@@ -115,7 +116,9 @@ positional fn settings(c: &Checking.Checking, drawing: &Checking.Graphics, first
 // The two index inputs have the same representation but generally different bounds.
 positional fn index(c: &Checking.Checking, node: u32, drawing: &Checking.Graphics) -> Checking.Said {
   let name = word(&c, c.first(node))
-  if name != "vertex_index" and name != "instance_index" { c.stop(.stage_binding, node) }
+  if name != "vertex_index" and name != "instance_index" {
+    TellDeclared.bad_stage_binding(&c, node, "vertex_index")
+  }
   let n = if name == "vertex_index" then drawing.vertices else drawing.instances
   let last = c.limit(i256(n) - 1)
   return Records.said(&c, c.entered(Types.Type(form = .plain, kind = .i32, lanes = 1, low = c.limit(0), high = last)))
@@ -212,18 +215,21 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
   if vertex {
     let earlier = c.graphics.items[0..own.of_pass] else { c.no_room() return }
     settings(&c, &drawing, all(for item in earlier { item.kernel != nowhere }), four)
-    if keyword(&c, node, 1) != "position" { c.stop(.stage_binding, node) }
+    if keyword(&c, node, 1) != "position" { TellDeclared.bad_stage_binding(&c, node, "position") }
     if not c.goes_on() { return }
     own.gives = outputs(&c, node, four)
   } else {
     let before = c.functions.get(sat(at - 1)) else { c.no_room() return }
     if before.is_unsaid { c.stop(.matching_stages, node) return }
     given = before.gives.type
-    if keyword(&c, node, 1) != "color0" { c.stop(.stage_binding, node) }
+    if keyword(&c, node, 1) != "color0" { TellDeclared.bad_stage_binding(&c, node, "color0") }
     let second = keyword(&c, node, 2)
     own.gives = four
     if second != "" {
-      if second != "position" or not drawing.depth { c.stop(.stage_binding, node) return }
+      if second != "position" or not drawing.depth {
+        TellDeclared.bad_stage_binding(&c, node, "position")
+        return
+      }
       let types = &c.types[0] else { return }
       let colour = Types.Part(name = c.run("color0"), type = four.type)
       let place = Types.Part(name = c.run("position"), type = four.type)

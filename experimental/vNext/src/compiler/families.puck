@@ -8,6 +8,7 @@
 /// several numbers of lanes, [Checking.Checking.span] says what `N` is.
 module Families
 import Checking
+import TellDeclared
 import Texts
 
 const nowhere: u32 = Checking.nowhere
@@ -36,7 +37,7 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
   let word = c.word(part, 1)
   let means = c.meaning(c.name(word)).means
   // Behind `Box(` the number of lanes comes before all else that has its name.
-  if means == .built_in or means == .kind { c.stop(.name_of_its_own, part) }
+  if means == .built_in or means == .kind { TellDeclared.duplicate_name(&c, part, c.word(part, 0)) }
   if means == .later { c.stop(.chosen_types, part) }
   var has_one = false
   var one = c.first(node)
@@ -140,7 +141,7 @@ export positional fn of(c: &Checking.Checking, name: u32, lanes: u32, node: u32)
     return 0
   }
   let own = (c.structs.get(what.at) else Checking.Struct()).type
-  if own == 0 { c.stop(.struct_that_does_not_hold_itself, node) }
+  if own == 0 { TellDeclared.cyclic_type(&c, node, c.word(node, 0)) }
   return own
 }
 

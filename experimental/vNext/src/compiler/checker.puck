@@ -93,6 +93,7 @@ import Sketches
 import Statements
 import Structs
 import Supplies
+import TellDeclared
 import TellNames
 import Versions
 import Texts
@@ -488,7 +489,9 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let is_positional = c.word(node, from) == "positional"
   let text = c.word(node, from + (if is_positional then 2 else 1))
   let name = c.name(text)
-  if kind == .Function and (text == "tick" or text == "migrate") { c.stop(.name_of_its_own, node) }
+  if kind == .Function and (text == "tick" or text == "migrate") {
+    TellDeclared.reserved_function_name(&c, node, text)
+  }
   if not is_new(&c, node, text) { return }
   if kind == .Struct and Families.is_one(&c, node) {
     Families.declare(&c, name, node, is_exported, is_positional)
@@ -547,7 +550,9 @@ positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
   let is_so = c.is_unsaid(c.name(text)) and text != Hosts.digest_name
   // One of two functions of a name can be for shaders.
   let is_twin = what == .function and c.kind(node) == .Function
-  if not is_so { c.stop(if is_twin then .shaders else .name_of_its_own, node) }
+  if not is_so {
+    if is_twin { c.stop(.shaders, node) } else { TellDeclared.duplicate_name(&c, node, text) }
+  }
   return is_so
 }
 
@@ -681,7 +686,11 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
     while one != nowhere and c.goes_on() bound nowhere {
       let type = Expressions.said(&c, if is_list then c.part(one, 0) else one)
       let is_taken = is_list and not to.has_library and c.word(one, 0) == "at"
-      if is_taken or not Raws.crosses(&c, type, not is_list) { c.stop(.type_that_foreign_code_knows, one) }
+      if is_taken {
+        TellDeclared.foreign_at_param(&c, one, to.node)
+      } else if not Raws.crosses(&c, type, not is_list) {
+        c.stop(.type_that_foreign_code_knows, one)
+      }
       if is_list { c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type)) }
       if not is_list { own.gives = type }
       one = if is_list then c.after(part, one) else nowhere
@@ -865,7 +874,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       continue
     }
     if not c.is_free(param.name) {
-      c.stop(.name_of_its_own, own.node)
+      TellDeclared.duplicate_name(&c, own.node, c.names.text(param.name))
       return
     }
     if own.stage == .compute {

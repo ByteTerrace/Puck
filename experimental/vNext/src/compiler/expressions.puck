@@ -58,6 +58,7 @@ import Reasons
 import Rounds
 import Scripts
 import Tables
+import TellDeclared
 import TellFlow
 import TellNames
 import TellRanges
@@ -417,9 +418,15 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   if it.start != 0 { return Records.begun(&c, Types.Part(type = it.type.type, start = it.start)) }
   if it.is_worked { return it.found }
   let value = c.part(it.node, if c.count(it.node) > 1 then 1 else 0)
+  if it.is_begun {
+    TellDeclared.cyclic_constant(&c, at, value)
+    return Checking.Found()
+  }
+  if let row = &c.constants.items[at] { row.is_begun = true }
   if is_table(&c, it.node) {
     let table = tabled(&c, it, value)
     let row = &c.constants.items[at] else { return Checking.Found() }
+    row.is_begun = false
     if table == 0 or not c.goes_on() { return Checking.Found() }
     Tables.lay(&c, wrap(table - 1))
     row.table = table
@@ -436,8 +443,12 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = expression(&c, value, Checking.Want(several = true))
     // What holds a text is a constant like a number, and all else says its type.
     let holds_text = c.row(found.type).traits & (.holds_view | .constant) == (.holds_view | .constant)
-    if found.gives == .parts and not holds_text { return never(&c, .constant_with_its_type, value) }
+    if found.gives == .parts and not holds_text {
+      if let row = &c.constants.items[at] { row.is_begun = false }
+      return never(&c, .constant_with_its_type, value)
+    }
   }
+  if let row = &c.constants.items[at] { row.is_begun = false }
   if not c.goes_on() { return Checking.Found() }
   if found.gives == .fraction and found.plan != 0 { found = Fixed.kept(&c, found, value) }
   if found.gives == .value { return never(&c, .worked_out_constants, value) }
@@ -604,7 +615,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   }
   if what.means == .type and not ranged {
     var type = (c.structs.get(what.at) else Checking.Struct()).type
-    if type == 0 { c.stop(.struct_that_does_not_hold_itself, node) }
+    if type == 0 { TellDeclared.cyclic_type(&c, node, c.word(node, 0)) }
     if whole.next > named + 1 or (Opens.is_open(&c, type) and c.row(type).is.form != .open) {
       let given: &[u32] = c.kept.zeros(c.count(named))
       for k in 0..length(given) {

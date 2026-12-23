@@ -44,6 +44,7 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import TellDeclared
 import TellFlow
 import TellNames
 import TellRanges
@@ -1010,7 +1011,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   }
   let name = c.name(c.word(node, 1))
   if not c.is_free(name) {
-    c.stop(.name_of_its_own, node)
+    TellDeclared.duplicate_name(&c, node, c.names.text(name))
     return
   }
   if is_crowd {
@@ -1104,7 +1105,7 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   }
   for k in 0..length(members) {
     let name = c.name(c.word(names, wrap(u32(2 * k + 1))))
-    if not c.is_free(name) { c.stop(.name_of_its_own, node) }
+    if not c.is_free(name) { TellDeclared.duplicate_name(&c, node, c.names.text(name)) }
     let own = Records.member(&c, found.type, c.text(members[k].name)) else { return }
     Locals.bind(&c, name, own.type, Records.part(&c, found, own), changes)
   }
@@ -1125,7 +1126,7 @@ positional fn apart(c: &Checking.Checking, names: u32, found: Checking.Found, ch
   for k in 0..count {
     let name = c.name(c.word(names, wrap(2 * k + 1)))
     if c.names.text(name) == "_" { continue }
-    if not c.is_free(name) { c.stop(.name_of_its_own, names) }
+    if not c.is_free(name) { TellDeclared.duplicate_name(&c, names, c.names.text(name)) }
     let part = Lanes.lane(&c, one, k)
     Locals.bind(&c, name, Records.said(&c, part.type), part, changes)
   }
@@ -1366,7 +1367,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
 positional fn bind_asked(c: &Checking.Checking, node: u32, own: Asked) {
   if c.kind(c.first(node)) == .Bindings { c.stop(.values_of_several_parts, node) }
   let name = c.name(c.word(node, 1))
-  if not c.is_free(name) { c.stop(.name_of_its_own, node) }
+  if not c.is_free(name) { TellDeclared.duplicate_name(&c, node, c.names.text(name)) }
   if not c.goes_on() { return }
   if own.value.gives == .sampled {
     if name != c.name("_") { c.mean(name, .sampled, own.value.value) }
@@ -1531,7 +1532,7 @@ positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Foun
   let name = Matches.names(&c, part)
   if name != 0 {
     let holds = Enums.find(&c, of.type, c.word(c.first(part), 0)) else { return }
-    if not c.is_free(name) { c.stop(.name_of_its_own, part) }
+    if not c.is_free(name) { TellDeclared.duplicate_name(&c, part, c.names.text(name)) }
     if c.goes_on() { Locals.bind(&c, name, Records.said(&c, holds.type), Payloads.taken(&c, of, holds), false) }
   }
   nested_block(&c, c.child(part, .Block)) else { c.stop(.deep_statements, part) }
@@ -1992,7 +1993,7 @@ positional fn take_given(c: &Checking.Checking, give: Checking.Give) {
       is_told = true
     }
     if c.names.text(name) != "_" {
-      if not c.is_free(name) { c.stop(.name_of_its_own, node) }
+      if not c.is_free(name) { TellDeclared.duplicate_name(&c, node, c.names.text(name)) }
       c.mean(name, .local, Locals.declare(&c, name, type, values, false))
     }
     c.args.count = min(c.args.count, all.at)
@@ -2072,7 +2073,7 @@ struct Goes { own: Checking.Script stand: Checking.Stand held: Checking.Found }
 positional fn take_over(c: &Checking.Checking, own: Checking.Script, held: Checking.Found) {
   for param in c.params_of(own.takes) {
     let part = Records.member(&c, held.type, c.names.text(param.name)) else { continue }
-    if not c.is_free(param.name) { c.stop(.name_of_its_own, own.node) }
+    if not c.is_free(param.name) { TellDeclared.duplicate_name(&c, own.node, c.names.text(param.name)) }
     Locals.bind(&c, param.name, param.type, Records.part(&c, held, part), false)
   }
 }
@@ -2745,7 +2746,8 @@ positional fn meet_one(c: &Checking.Checking, l: &Turns.Loop, name: Checking.Fou
   let one = Peopled.visited(&c, l.people, name)
   let id = c.name(Peopled.told(&c, l.node))
   let each = c.name(Peopled.each(&c, l.node))
-  if not c.is_free(id) or not c.is_free(each) { c.stop(.name_of_its_own, l.node) }
+  if not c.is_free(id) { TellDeclared.duplicate_name(&c, l.node, c.names.text(id)) }
+  if not c.is_free(each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(each)) }
   Locals.bind(&c, id, Records.said(&c, name.type), name, false)
   Locals.bind(&c, each, Records.said(&c, one.type), one, false)
   block(&c, l.body)
@@ -2959,7 +2961,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
 }
 
 positional fn named_each(c: &Checking.Checking, l: &Turns.Loop, found: Checking.Found) {
-  if not c.is_free(l.each) { c.stop(.name_of_its_own, l.node) }
+  if not c.is_free(l.each) { TellDeclared.duplicate_name(&c, l.node, c.names.text(l.each)) }
   Locals.bind(&c, l.each, Records.said(&c, Records.read_only(&c, l.walks.of)), found, false)
 }
 
@@ -3277,7 +3279,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     }
     if how != .gains { Turns.pace(&c, &l, counter, 0) }
     // The source does not name the turns of a loop over a population.
-    if not is_visit and not c.is_free(l.name) { c.stop(.name_of_its_own, l.node) }
+    if not is_visit and not c.is_free(l.name) { TellDeclared.duplicate_name(&c, l.node, c.names.text(l.name)) }
     if not is_visit and c.names.text(l.name) != "_" {
       counts = Locals.declare(&c, l.name, l.type, [counter], false)
       c.mean(l.name, .local, counts)

@@ -18,6 +18,7 @@ import Optionals
 import Payloads
 import Pir
 import Records
+import TellDeclared
 import TellNames
 import Types
 
@@ -45,7 +46,7 @@ export positional fn owner(c: &Checking.Checking, at: u32) {
   let module = c.child(0, .Module)
   var item = c.first(module)
   while item != nowhere bound nowhere {
-    if c.kind(item) == .Import and c.word(item, 1) == text { c.stop(.name_of_its_own, item) }
+    if c.kind(item) == .Import and c.word(item, 1) == text { TellDeclared.redundant_import(&c, item, text) }
     item = c.after(module, item)
   }
   if c.goes_on() { Imports.bring(&c, name) }

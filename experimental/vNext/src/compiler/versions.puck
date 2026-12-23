@@ -17,6 +17,7 @@ import Payloads
 import Optionals
 import Pir
 import Records
+import TellDeclared
 import Texts
 import Views
 
@@ -50,7 +51,7 @@ export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
 positional fn named(c: &Checking.Checking, node: u32) -> [u8] { return c.word(node, 1) }
 
 positional fn is_free(c: &Checking.Checking, name: [u8], node: u32) {
-  if c.meaning(c.name(name)).means != .nothing { c.stop(.name_of_its_own, node) }
+  if c.meaning(c.name(name)).means != .nothing { TellDeclared.duplicate_name(&c, node, name) }
 }
 
 // Whether something in [node] is a vector of the type [name], or with [is_ranged] whether it has limits.
