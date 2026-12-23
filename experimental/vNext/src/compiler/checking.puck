@@ -239,8 +239,9 @@ export struct Closes { by: u32 of: u32 open: u32 type: u32 node: u32 }
 /// Where a number of a value lies in memory: [offset] bytes behind what [past] says, in [Pir.Module.distances].
 export struct Way { offset: u32 = 0 past: Pir.Span = Pir.Span() }
 
-/// A `match` that is the value of a statement, and the local that its arms put that into. While that is [nowhere] they
-/// are only asked for its type. Of the block of an `else`, the value in front of it, and the checks that lead there.
+/// A `match` that is a value in a statement, and the local that its arms put that into. While that is [nowhere], arms
+/// or statement are only asked for its type. Of the block of an `else`, the value in front of it, and the checks that
+/// lead there.
 export struct Valued {
   node: u32
   into: u32 = nowhere

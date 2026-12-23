@@ -652,7 +652,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
   let params = Checking.args_of(&c, 0, end)
-  let results = Statements.values_of(&c, c.result)
+  let results = Locals.values_of(&c, c.result)
   for nth in 0..gives.count {
     c.kept.push(&c.args, (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value)
   }

@@ -28,6 +28,7 @@ import Leads
 import Learned
 import Limbs
 import Longs
+import Matches
 import Natives
 import Numbers
 import Opens
@@ -123,6 +124,7 @@ positional fn nested(
     return invoke(&c, node, want)
   }
   if kind == .Instead { return instead(&c, node, want) }
+  if kind == .Match { return Matches.inside(&c, node, want) }
   return never(&c, not_yet(kind), node)
 }
 
@@ -132,7 +134,6 @@ struct Later { kind: Grammar.SyntaxKind what: Reasons.Reason }
 const later: [Later] = [
   Later(kind = .List, what = .lists),
   Later(kind = .Handed, what = .handed_functions),
-  Later(kind = .Match, what = .enums),
   Later(kind = .Interface, what = .behaviours),
   Later(kind = .Foreign, what = .raw_modules),
   Later(kind = .Cell, what = .raw_modules),
