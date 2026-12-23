@@ -179,7 +179,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                     new(other.Standard && !tree.Source.Standard ? $"Module name `{name}` conflicts with a standard-library module" : $"Duplicate {kind} name `{name}`") {
                         Name = name,
                         Places = other == tree.Source ? [(same.Token(TokenKind.Name, 1)!.Value.Span, "first declared here")] : [],
-                        Note = other != tree.Source && !other.Standard ? $"Also declared in `{other.Path}`." : null,
+                        Note = other != tree.Source && !other.Standard ? $"Also declared in `{other.Shown}`." : null,
                         Help = "Choose a distinct name.",
                     }, new Edit(token.Span, name + "2", Trust: Trust.Placeholder));
             }

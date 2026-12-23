@@ -34,9 +34,18 @@ public sealed class Source : IEquatable<Source> {
     }
 
     public string Path { get; }
+    /// <summary>The file on disk from which the text was read, or null.</summary>
+    public string? File { get; init; }
+    /// <summary>The path for a person or an editor to open from the working directory. <see cref="Path"/> starts at the folder that all files of the program share.</summary>
+    public string Shown => File is null ? Path : ToOpen(File);
+    /// <summary>The path from the working directory to a file, or the whole path if that is shorter.</summary>
+    internal static string ToOpen(string file) {
+        var (here, whole) = (System.IO.Path.GetRelativePath(Environment.CurrentDirectory, file), System.IO.Path.GetFullPath(file));
+        return (here.Length <= whole.Length ? here : whole).Replace('\\', '/');
+    }
     /// <summary>Gets whether this file is a standard-library module under <c>src/std</c>.</summary>
     public bool Standard { get; init; }
-    internal Source WithText(string text) => text == Text ? this : new Source(Path, text) { Standard = Standard };
+    internal Source WithText(string text) => text == Text ? this : new Source(Path, text) { Standard = Standard, File = File };
     public string Text { get; }
     public string Slice(Span s) => Text[s.Start..s.End];
 
@@ -114,7 +123,7 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
     /// <summary>Formats terminal output starting with <c>path:line:column: error CODE: problem</c> or its <c>info</c> equivalent.</summary>
     public override string ToString() {
         var (line, column) = Source.Position(Span.Start);
-        var text = new System.Text.StringBuilder($"{Source.Path}:{line}:{column}: {(Remark ? "info" : "error")} {Code}: {Problem}");
+        var text = new System.Text.StringBuilder($"{Source.Shown}:{line}:{column}: {(Remark ? "info" : "error")} {Code}: {Problem}");
         Excerpt.Show(text, Source, Span);
         foreach (var (span, label) in Message.Places) {
             var (l, c) = Source.Position(span.Start);
@@ -128,7 +137,7 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
             text.Append($"\n  note: {note}");
         }
         if (Also.Count > 0) {
-            text.Append("\n  note: Also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
+            text.Append("\n  note: Also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Shown}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
         }
         if (Message.Help is { } help) {
             text.Append($"\n  help: {help}");

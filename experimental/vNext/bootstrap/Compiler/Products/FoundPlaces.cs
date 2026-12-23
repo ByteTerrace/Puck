@@ -61,7 +61,7 @@ public sealed partial class ReferencePages {
             foreach (var (s, times) in f.Spots.OrderByDescending(s => s.Spot.Runs[0] ?? 0).ThenByDescending(s => s.Spot.Runs[^1] ?? 0).ThenBy(s => s.Spot.From.File, StringComparer.Ordinal).ThenBy(s => s.Spot.At).Take(most)) {
                 var source = s.From.Syntax.Tree.Source;
                 var text = source.Text[s.At..].Split('\n')[0].Trim();
-                say($"  {string.Concat(s.Runs.Select(r => $"{(r is { } n ? Few(n / Often.Unit) : "-"),12} "))} {source.Path}:{source.Position(s.At).Line} {s.From.Name}.{s.Function}{(times > 1 ? $" ({times} times)" : "")}  {(text.Length > 90 ? text[..87] + "..." : text)}");
+                say($"  {string.Concat(s.Runs.Select(r => $"{(r is { } n ? Few(n / Often.Unit) : "-"),12} "))} {source.Shown}:{source.Position(s.At).Line} {s.From.Name}.{s.Function}{(times > 1 ? $" ({times} times)" : "")}  {(text.Length > 90 ? text[..87] + "..." : text)}");
             }
             if (f.Spots.Count > most) say($"  and {N(f.Spots.Count - most)} more");
         }

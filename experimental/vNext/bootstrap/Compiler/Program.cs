@@ -546,7 +546,7 @@ public static class Program {
                 wrong.AddRange(d.All);
                 if (now is not null && now != s.Text) {
                     other = true;
-                    Console.WriteLine($"{(fix ? "formatting" : "needs formatting:")} {Path.Combine(root, s.Path)}");
+                    Console.WriteLine($"{(fix ? "formatting" : "needs formatting:")} {s.Shown}");
                     if (fix) {
                         File.WriteAllText(Path.Combine(root, s.Path), now, new UTF8Encoding(false));
                     }
@@ -641,7 +641,7 @@ public static class Program {
         var (asked, found, silent) = (sources.Where((_, i) => given.Contains(Path.GetFullPath(files[i]))).ToList(), 0, new List<string>());
         foreach (var s in asked) {
             if (Planting.Say(sources, s, only, all, Console.WriteLine) is { } places) found += places;
-            else silent.Add(s.Path);
+            else silent.Add(s.Shown);
         }
         if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `property` and no `example`" : "none of these has a `property` or an `example`");
         if (silent.Count > 0) Console.WriteLine($"{silent.Count} {(silent.Count == 1 ? "file has" : "files have")} no `property` and no `example`: {string.Join(", ", silent)}");
@@ -700,7 +700,7 @@ public static class Program {
             foreach (var (now, _) in next.Zip(sources).Where(p => p.First.Text != p.Second.Text)) {
                 File.WriteAllText(Path.Combine(root, now.Path), now.Text, new UTF8Encoding(false));
                 if (!json) {
-                    Console.WriteLine($"applied fixes to {Path.Combine(root, now.Path)}");
+                    Console.WriteLine($"applied fixes to {now.Shown}");
                 }
             }
             sources = next;
@@ -716,7 +716,7 @@ public static class Program {
     /// nothing of what they do.</summary>
     static string Untested(List<Source> sources, string root) {
         var bare = sources.Where(s => !Standard(s, root)
-            && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Path.Replace('\\', '/')}`").ToList();
+            && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Shown}`").ToList();
         return bare.Count == 0 ? "" : $" {string.Join(", ", bare)} {(bare.Count == 1 ? "has" : "have")} no `property` and no `example`.";
     }
 
@@ -731,7 +731,7 @@ public static class Program {
             using (var w = new Utf8JsonWriter(stream)) {
                 w.WriteStartObject();
                 w.WriteString("code", d.Code);
-                w.WriteString("path", d.Source.Path);
+                w.WriteString("path", d.Source.Shown);
                 Where(w, d.Source, d.Span);
                 w.WriteString("problem", d.Problem);
                 if (d.Message.For is { } of) {
@@ -762,7 +762,7 @@ public static class Program {
                     w.WriteStartArray("also");
                     foreach (var a in d.Also) {
                         w.WriteStartObject();
-                        w.WriteString("path", a.Source.Path);
+                        w.WriteString("path", a.Source.Shown);
                         Where(w, a.Source, a.Span);
                         w.WriteEndObject();
                     }
