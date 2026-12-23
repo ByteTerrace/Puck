@@ -183,7 +183,8 @@ export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   }
   Shell.say(p.text.used())
   p.room.arena.close()
-  if s.stops.count > 0 {
+  // What stops behind a mistake of the program may follow from it.
+  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
     Shell.warn("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     Shell.warn(s.stops.used())
   }
@@ -215,7 +216,8 @@ export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
       write(&p, &s, k, also.used())
     }
   }
-  if s.stops.count > 0 {
+  // What stops behind a mistake of the program may follow from it.
+  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
     p.write("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     p.write(s.stops.used())
   }

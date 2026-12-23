@@ -13,16 +13,25 @@ import Shell
 import Workspace
 
 const parts: [[u8]] = [
-  "/src/puckc", "/src/compiler", "/src/std", "/src/stub/gates.puck", "/src/stub/faults.puck", "/src/stub/cas.puck",
-  "/src/stub/installs.puck", "/src/stub/terminal.puck", "/src/stub/test-root/root.puck",
+  "/src/puckc",
+  "/src/compiler",
+  "/src/std",
+  "/src/stub/gates.puck",
+  "/src/stub/faults.puck",
+  "/src/stub/cas.puck",
+  "/src/stub/installs.puck",
+  "/src/stub/terminal.puck",
+  "/src/stub/test-root/root.puck",
 ]
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
 
-/// Does the command with these arguments and returns its exit code. `--make` with a folder only writes the programs that
-/// this compiler makes there.
+/// Does the command with these arguments and returns its exit code. `--make` with a folder only writes the programs
+/// that this compiler makes there.
 export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let home = Workspace.home(&m)
-  if home == "" { return Workspace.refuse(first = "seed needs the checkout, whose sources it compiles", second = "", third = "") }
+  if home == "" {
+    return Workspace.refuse(first = "seed needs the checkout, whose sources it compiles", second = "", third = "")
+  }
   if length(words) == 2 and (words[0]).text == "--make" {
     return make(&m, home, (words[1]).text)
   }
@@ -42,7 +51,11 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if once_more != 0 { return once_more }
     last = second
     if not is_same(&m, second, third) {
-      return Workspace.refuse(first = "the compiler does not make itself again: compare 2 and 3 in `", second = out, third = "`")
+      return Workspace.refuse(
+        first = "the compiler does not make itself again: compare 2 and 3 in `",
+        second = out,
+        third = "`",
+      )
     }
   }
   var is_new = false
@@ -90,7 +103,9 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     let l = stack(Workspace.Library)
     Workspace.open_library(&m, &l)
     let s = stack(Sessions.Session)
-    if not s.open(by = &m.system) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+    if not s.open(by = &m.system) {
+      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    }
     if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
     if not s.check() {
       return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")

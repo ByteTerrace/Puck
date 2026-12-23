@@ -252,7 +252,9 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
     if part.sort != .world { continue }
     let world = stack(Builds.World)
     if not b.compose(&before, k, false, &world) { return false }
-    if not Building.accept(&m, &s, m.copied(world.name), m.copied(Builds.hex(&m.room, world.digest)), folder) { return false }
+    if not Building.accept(&m, &s, m.copied(world.name), m.copied(Builds.hex(&m.room, world.digest)), folder) {
+      return false
+    }
   }
   b.close()
   before.close()
