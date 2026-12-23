@@ -13,11 +13,20 @@ export positional fn promise(c: &Checking.Checking, node: u32, claim: Checking.C
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.R020, at.start, at.end,
-      if gives then "Cannot prove the promised `{a}` for result {b}" else "Cannot prove `{a}` for call {b}",
-      c.text(claim.said), TellRanges.quote(&c, at, "here"))
-  b.more(at.start, at.end, if gives then "\nhelp: Check the result before returning it or weaken the promise.\nplaceholder: 0"
-      else "\nhelp: Check the required relation before making this call.\nplaceholder: ")
+  b.tell(
+    .R020,
+    at.start,
+    at.end,
+    if gives then "Cannot prove the promised `{a}` for result {b}" else "Cannot prove `{a}` for call {b}",
+    c.text(claim.said),
+    TellRanges.quote(&c, at, "here"),
+  )
+  b.more(
+    at.start,
+    at.end,
+    if gives then "\nhelp: Check the result before returning it or weaken the promise.\nplaceholder: 0"
+        else "\nhelp: Check the required relation before making this call.\nplaceholder: ",
+  )
 }
 
 /// A compile-time count in a type or on a draw, bound or stack allocation.
@@ -26,8 +35,14 @@ export positional fn count(c: &Checking.Checking, node: u32, most: u32, declarat
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   b.number = most
-  b.tell(.R008, at.start, at.end, "Expected a constant count in `1..={number}`, found {a}\nhelp: Use a positive whole number within the limit.",
-      TellRanges.quote(&c, at, "a value outside that requirement"), "")
+  b.tell(
+    .R008,
+    at.start,
+    at.end,
+    "Expected a constant count in `1..={number}`, found {a}\nhelp: Use a positive whole number within the limit.",
+    TellRanges.quote(&c, at, "a value outside that requirement"),
+    "",
+  )
   let call = TellRanges.parent(&c, TellRanges.parent(&c, node))
   let stack_ = TellRanges.parent(&c, call)
   if c.kind(stack_) == .Invoke and c.word(stack_, 0) == "stack" {
@@ -45,7 +60,14 @@ export positional fn room_for(c: &Checking.Checking, node: u32, most: i256) -> C
     let count = Telling.span(&c.tree, c.part(arg, 1))
     let b = &c.told.book
     b.number = clamp(most, 0, greatest(u32))
-    b.tell(.R008, at.start, at.end, "Cannot prove the stack buffer fits in 1048576 bytes\nnote: There is room for at most {number} elements.\nhelp: Limit the length or use a buffer supplied by the caller.", "", "")
+    b.tell(
+      .R008,
+      at.start,
+      at.end,
+      "Cannot prove the stack buffer fits in 1048576 bytes\nnote: There is room for at most {number} elements.\nhelp: Limit the length or use a buffer supplied by the caller.",
+      "",
+      "",
+    )
     b.more(count.start, count.end, "\nplaceholder: 1")
   }
   return Checking.Found()
@@ -59,11 +81,35 @@ export positional fn begins(c: &Checking.Checking, node: u32, invalid: bool) {
   if invalid {
     let part = if field then c.part(node, 1) else node
     let value = Telling.span(&c.tree, part)
-    b.tell(.A004, at.start, at.end, "Invalid array initializer {a}\nhelp: Supply each element or use the defaults of the element type.",
-        TellRanges.quote(&c, value, "here"), "")
+    b.tell(
+      .A004,
+      at.start,
+      at.end,
+      "Invalid array initializer {a}\nhelp: Supply each element or use the defaults of the element type.",
+      TellRanges.quote(&c, value, "here"),
+      "",
+    )
     b.more(value.start, value.end, "\nplaceholder: 0")
+  } else if c.kind(c.first(node)) == .ArrayType {
+    let of = Telling.span(&c.tree, c.first(c.first(node)))
+    b.tell(
+      .A003,
+      at.start,
+      at.end,
+      "Array `{a}` cannot start with the defaults of {b}\nhelp: Give the elements valid initial values or choose a type that can start at zero.",
+      c.word(node, 0),
+      TellRanges.quote(&c, of, "its elements"),
+    )
+    b.more(of.start, of.end, "\nplaceholder: u8")
   } else {
-    b.tell(.A003, at.start, at.end, "State field `{a}` needs an initial value\nhelp: Give the field a value allowed by its type.", c.word(node, 0), "")
+    b.tell(
+      .A003,
+      at.start,
+      at.end,
+      "State field `{a}` needs an initial value\nhelp: Give the field a value allowed by its type.",
+      c.word(node, 0),
+      "",
+    )
     b.more(at.end, at.end, "\nplaceholder:  = 0")
   }
 }
@@ -73,19 +119,31 @@ export positional fn variant(c: &Checking.Checking, node: u32, nth: u32) {
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
   b.number = nth
-  b.tell(.A003, at.start, at.end, "Variant `{a}` needs an explicit number\nhelp: Give each variant a distinct number.", c.word(node, 0), "")
+  b.tell(
+    .A003,
+    at.start,
+    at.end,
+    "Variant `{a}` needs an explicit number\nhelp: Give each variant a distinct number.",
+    c.word(node, 0),
+    "",
+  )
   b.more(at.end, at.end, "\nplaceholder:  = {number}")
 }
 
 export positional fn stack_type(c: &Checking.Checking, node: u32) {
-  if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let arg = c.first(c.first(c.part(node, 1)))
   let element = if c.kind(arg) == .ArrayType then c.first(arg) else arg
   let named = Telling.span(&c.tree, element)
   let b = &c.told.book
-  b.tell(.A003, at.start, at.end, "Cannot initialize a stack buffer of {a}\nnote: The type has no default and zero is no value of this type.\nhelp: Supply initial values or choose an element type that can start at zero.",
-      TellRanges.quote(&c, named, "this type"), "")
+  b.tell(
+    .A003,
+    at.start,
+    at.end,
+    "Cannot initialize a buffer of {a}\nnote: Here zero is no value of this type.\nhelp: Supply initial values or choose an element type that can start at zero.",
+    TellRanges.quote(&c, named, "this type"),
+    "",
+  )
   b.more(named.start, named.end, "\nplaceholder: u8")
 }
 
@@ -93,8 +151,14 @@ export positional fn constant(c: &Checking.Checking, node: u32, computed: bool) 
   if not (if computed then c.final_fault(node) else start(&c, node)) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.A004, at.start, at.end, "Cannot evaluate {a} as a constant\nhelp: Use a compile-time value without access to runtime storage, or compute it in a function.",
-      TellRanges.quote(&c, at, "this expression"), "")
+  b.tell(
+    .A004,
+    at.start,
+    at.end,
+    "Cannot evaluate {a} as a constant\nhelp: Use a compile-time value without access to runtime storage, or compute it in a function.",
+    TellRanges.quote(&c, at, "this expression"),
+    "",
+  )
   var whole = node
   while whole != Pir.nowhere and c.kind(whole) != .Constant bound Pir.nowhere { whole = TellRanges.parent(&c, whole) }
   let value = if whole == Pir.nowhere then node else c.part(whole, sat(c.count(whole) - 1))
@@ -107,14 +171,28 @@ export positional fn binding(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.A008, at.start, at.end, "Binding `{a}` needs a type or an initial value\nhelp: Give it a value when you declare it.", c.word(node, 1), "")
+  b.tell(
+    .A008,
+    at.start,
+    at.end,
+    "Binding `{a}` needs a type or an initial value\nhelp: Give it a value when you declare it.",
+    c.word(node, 1),
+    "",
+  )
   b.more(at.end, at.end, "\nplaceholder:  = 0")
 }
 
 export positional fn unreachable(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
-  c.told.book.tell(.A006, at.start, at.end, "No path reaches this statement\nhelp: Remove it or move it before the exit.\nplaceholder: ", "", "")
+  c.told.book.tell(
+    .A006,
+    at.start,
+    at.end,
+    "No path reaches this statement\nhelp: Remove it or move it before the exit.\nplaceholder: ",
+    "",
+    "",
+  )
 }
 
 export positional fn result(c: &Checking.Checking, node: u32) {
@@ -122,7 +200,14 @@ export positional fn result(c: &Checking.Checking, node: u32) {
   let at = Telling.span(&c.tree, node)
   let own = c.functions.get(c.function) else Checking.Function(outside = "")
   let b = &c.told.book
-  b.tell(.A007, at.start, at.end, "A path through `{a}` ends without a result\nhelp: Return a value on every path.", c.names.text(own.name), "")
+  b.tell(
+    .A007,
+    at.start,
+    at.end,
+    "A path through `{a}` ends without a result\nhelp: Return a value on every path.",
+    c.names.text(own.name),
+    "",
+  )
   let end = sat(at.end - 1)
   b.more(end, end, "\nplaceholder:  return 0 ")
 }
@@ -130,14 +215,28 @@ export positional fn result(c: &Checking.Checking, node: u32) {
 export positional fn condition(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
-  c.told.book.tell(.A007, at.start, at.end, "This test returns without a condition\nhelp: Say when the test passes.\nplaceholder: return true", "", "")
+  c.told.book.tell(
+    .A007,
+    at.start,
+    at.end,
+    "This test returns without a condition\nhelp: Say when the test passes.\nplaceholder: return true",
+    "",
+    "",
+  )
 }
 
 export positional fn otherwise(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.A011, at.start, at.end, "This `else` can fall through without a value\nhelp: Leave the block on every path through the `else`.", "", "")
+  b.tell(
+    .A011,
+    at.start,
+    at.end,
+    "This `else` can fall through without a value\nhelp: Leave the block on every path through the `else`.",
+    "",
+    "",
+  )
   let end = sat(at.end - 1)
   b.more(end, end, "\nplaceholder:  return 0 ")
 }
@@ -145,13 +244,27 @@ export positional fn otherwise(c: &Checking.Checking, node: u32) {
 export positional fn extra(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
-  c.told.book.tell(.A012, at.start, at.end, "A `match` arm must name a variant\nhelp: Remove the `else` arm and cover the remaining variants by name.\nplaceholder: ", "", "")
+  c.told.book.tell(
+    .A012,
+    at.start,
+    at.end,
+    "A `match` arm must name a variant\nhelp: Remove the `else` arm and cover the remaining variants by name.\nplaceholder: ",
+    "",
+    "",
+  )
 }
 
 export positional fn missing(c: &Checking.Checking, node: u32, name: [u8]) {
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  b.tell(.A010, at.start, at.end, "This `match` has no arm for `{a}`\nhelp: Add an arm for each missing variant.", name, "")
+  b.tell(
+    .A010,
+    at.start,
+    at.end,
+    "This `match` has no arm for `{a}`\nhelp: Add an arm for each missing variant.",
+    name,
+    "",
+  )
   let end = sat(at.end - 1)
   b.more(end, end, "\nplaceholder:  {a} { } ")
 }
@@ -166,7 +279,14 @@ export positional fn wait_type(c: &Checking.Checking, node: u32, wait_at: u32) {
   let end = c.tree.tokens.token(sat(first + 1)).end
   let value = c.part(node, sat(c.count(node) - 1))
   if c.kind(value) == .Unary and c.word(value, 0) == "&" {
-    b.tell(.A013, at.start, at.end, "The reference `{a}` cannot be kept across a `wait`\nhelp: Bind the reference again after the wait.", name, "")
+    b.tell(
+      .A013,
+      at.start,
+      at.end,
+      "The reference `{a}` cannot be kept across a `wait`\nhelp: Bind the reference again after the wait.",
+      name,
+      "",
+    )
     b.more(at.start, at.end, "\nplaceholder: ")
     if wait_at != Pir.nowhere {
       let after = Telling.span(&c.tree, wait_at).end
@@ -174,12 +294,26 @@ export positional fn wait_type(c: &Checking.Checking, node: u32, wait_at: u32) {
     }
     return
   }
-  b.tell(.A013, at.start, at.end, "`{a}` needs an explicit type to be kept across a `wait`\nhelp: Declare the type that will be saved between ticks.", name, "")
+  b.tell(
+    .A013,
+    at.start,
+    at.end,
+    "`{a}` needs an explicit type to be kept across a `wait`\nhelp: Declare the type that will be saved between ticks.",
+    name,
+    "",
+  )
   b.more(end, end, if counter then "\nplaceholder: : u64" else "\nplaceholder: : u32")
 }
 
 export positional fn loop(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
-  c.told.book.tell(.A005, at.start, at.end, "`{}` is outside a loop\nhelp: Move it into the loop it should affect or remove it.\nplaceholder: ", "", "")
+  c.told.book.tell(
+    .A005,
+    at.start,
+    at.end,
+    "`{}` is outside a loop\nhelp: Move it into the loop it should affect or remove it.\nplaceholder: ",
+    "",
+    "",
+  )
 }

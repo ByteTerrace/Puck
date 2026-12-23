@@ -165,7 +165,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   ))
   // Where a member has to be given, it is asked where one is made.
   if c.goes_on() and begins & .fails != .none and c.row(type).traits & .begins != .none {
-    c.stop(.members_that_begin_as_their_struct_says, c.child(own.node, .Fact))
+    Tied.start_fault(&c, c.child(own.node, .Fact), type)
     return
   }
   if is_state { c.state = type }

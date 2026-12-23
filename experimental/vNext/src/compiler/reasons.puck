@@ -144,7 +144,6 @@ export enum Reason: u16 {
   members_in_their_order = 96
   members_of_constants = 97
   members_of_other_values = 98
-  members_that_begin_as_their_struct_says = 435
   members_that_begin_with_a_text = 99
   members_that_stay_in_memory = 325
   members_that_stay_while_a_block_runs = 387
@@ -315,7 +314,6 @@ export enum Reason: u16 {
   views_of_one_type = 250
   wait_in_each_turn_or_a_bound = 407
   what_a_block_reads_that_no_variable_around_it_is = 251
-  what_a_struct_says_of_its_members = 264
   what_a_table_holds = 224
   what_no_test_can_do = 276
   what_scripts_go_on_in = 288
@@ -486,7 +484,6 @@ const rows: [Row] = [
   (.members_in_their_order, "not proved: members in their order", true),
   (.members_of_constants, "members of constants", false),
   (.members_of_other_values, "members of other values", false),
-  (.members_that_begin_as_their_struct_says, "not proved: members that begin as their struct says", true),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_that_stay_in_memory, "members that stay in memory", false),
   (.members_that_stay_while_a_block_runs, "not proved: members that stay while a block runs", true),
@@ -669,7 +666,6 @@ const rows: [Row] = [
   (.views_of_one_type, "not proved: views of one type", true),
   (.wait_in_each_turn_or_a_bound, "not proved: a `wait` in each turn of a loop, or a bound", true),
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
-  (.what_a_struct_says_of_its_members, "not proved: what a struct says of its members", true),
   (.what_a_table_holds, "what a table holds", false),
   (.what_no_test_can_do, "what no test can do", false),
   (.what_scripts_go_on_in, "what scripts go on in", false),

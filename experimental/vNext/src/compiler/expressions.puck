@@ -5019,6 +5019,7 @@ positional fn nested_initial(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let row = c.row(type)
   if row.is.facts != 0 or row.traits & (.open | .holds_view) != .none {
+    if row.is.marks & .fails != .none and c.count(c.part(node, 1)) == 0 { Tied.start_fault(&c, node, type) }
     return never(&c, .values_in_memory, node)
   }
   let members = c.members(type)
@@ -5362,7 +5363,7 @@ positional fn is_state(c: &Checking.Checking, node: u32, type: u32) -> bool {
 positional fn starts(c: &Checking.Checking, type: u32, node: u32) -> bool {
   let traits = c.row(type).traits
   if traits & .can_start != .none or traits & (.begins_apart | .has_zero) == .has_zero { return true }
-  TellResults.stack_type(&c, node)
+  Tied.start_fault(&c, node, type)
   return false
 }
 
