@@ -17,10 +17,10 @@ import Memory
 import Moves
 import Notes
 import Operations
-import Pir
 import Registers
 import Revisions
 import Shortcuts
+import Spans
 import Writer
 
 /// What a test asks of an operation besides what its instructions do. The registers get a number that nothing else has,
@@ -160,15 +160,15 @@ positional fn together(f: &Operations.Function, a: Operations.Operation, b: Oper
   return true
 }
 
-positional fn places_of(f: &Operations.Function, span: Pir.Span) -> [Operations.Place] {
-  return f.places[span.at..u64(span.at) + span.count] else f.places[0..0]
+positional fn places_of(f: &Operations.Function, span: Spans.Span) -> [Operations.Place] {
+  return span.each(f.places)
 }
 
 positional fn call_of(f: &Operations.Function, o: Operations.Operation) -> Operations.Call {
   return f.calls[o.call]
       else Operations.Call(
-        arguments = Pir.Span(),
-        results = Pir.Span(),
+        arguments = Spans.Span(),
+        results = Spans.Span(),
         target = Machine.nothing,
         thunk = Machine.nothing,
         through = false,

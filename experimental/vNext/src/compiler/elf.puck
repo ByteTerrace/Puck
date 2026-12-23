@@ -10,6 +10,7 @@
 raw module Elf
 import Executables
 import Memory
+import Spans
 import Texts
 
 const page: u64 = 4096
@@ -182,7 +183,7 @@ const forms: [Form] = [
 struct Part { at: u64 in 0..=Executables.far = 0 size: u64 in 0..=Executables.far = 0 title: u32 = 0 }
 
 // A version of a library that imports ask for, and where its text lies among the strings.
-struct Pair { library: u32 version: Executables.Run text: u32 = 0 }
+struct Pair { library: u32 version: Spans.Span text: u32 = 0 }
 
 // The file in the making. All of it is written twice. The first time the tape has no room and only counts, and what
 // stands here of parts further on is not known yet. The second time it is.
@@ -347,7 +348,7 @@ positional fn put_frames(f: &File, image: &Executables.Image) {
       t.put(after_move)
       var last: u32 = 4
       for k in 0..one.returns.count {
-        let place = image.returns[one.returns.start + k] else { break }
+        let place = image.returns[one.returns.at + k] else { break }
         advance(&t, wrap(place - last))
         t.put(at_return)
         advance(&t, 1)

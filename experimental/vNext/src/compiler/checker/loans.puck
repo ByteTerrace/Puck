@@ -8,7 +8,7 @@ module Loans
 import Checking
 import Interfaces
 import Lists
-import Pir
+import Spans
 import Views
 
 /// How many buffers of a function are told apart, of its own and of its parameters.
@@ -65,7 +65,7 @@ export positional fn lend(c: &Checking.Checking, at: u32) -> u32 {
 export positional fn open(c: &Checking.Checking, row: &Checking.Function, lends: u32, buffers: u32, count: u32) {
   row.lends = min(lends, most_apart)
   row.buffers = min(buffers, most_apart)
-  row.leads_to = Pir.Span(at = c.origins.count, count = sat(sat(row.lends + row.buffers + 2) + count))
+  row.leads_to = Spans.Span(at = c.origins.count, count = sat(sat(row.lends + row.buffers + 2) + count))
   for _ in 0..row.leads_to.count { c.kept.push(&c.origins, Checking.Origin()) }
   // Each buffer that a parameter shows lies in the one before.
   for k in 0..row.params.count {
@@ -95,7 +95,7 @@ const result_there: u32 = 255
 const room_there: u32 = 254
 
 // The place [at] of the parameter [into], as the number of its buffer or in place of one.
-positional fn row_of(c: &Checking.Checking, params: Pir.Span, lends: u32, into: u32, at: u32) -> u32? {
+positional fn row_of(c: &Checking.Checking, params: Spans.Span, lends: u32, into: u32, at: u32) -> u32? {
   if into == result_there { return result(lends) }
   if into == room_there { return room_of(lends) }
   if into >= params.count { return none }

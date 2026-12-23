@@ -191,7 +191,7 @@ export positional fn numbers(m: &Pir.Module, room: &Edited.Room, rows: &[u32], f
       let type = (body.values[step.results.at] else Pir.Value()).type
       if not type.kind.is_integer() and not type.kind.is_fixed() { continue }
       let bits = u32(8 * type.kind.bytes())
-      for n in Pir.each(body.numbers, step.extra) {
+      for n in step.extra.each(body.numbers) {
         var number: u256 = n
         // The sign goes on in the higher bits.
         let is_low = not type.kind.is_integer() or type.kind.is_signed()
@@ -593,7 +593,7 @@ positional fn write_observed(
   var said: i64 = names_at - 1
   for step in body.steps {
     if step.op != .store or step.number <= said { continue }
-    let reads = Pir.each(body.operands, step.operands)
+    let reads = step.operands.each(body.operands)
     let to = reads[1] else nowhere
     if to != report { continue }
     said = step.number

@@ -11,6 +11,7 @@ import Lists
 import Merged
 import Pir
 import PirText
+import Spans
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -27,18 +28,18 @@ struct Leaf { type: Pir.Type at: u64 }
 
 // A version that something calls: of the function in row [of], by its [name]. A block belongs to the function that it
 // is written in, whose version has the name [root], and closes with it.
-struct Need { of: u32 name: u32 root: u32 types: Pir.Span }
+struct Need { of: u32 name: u32 root: u32 types: Spans.Span }
 
 struct Closer {
   needs: Lists.List(Need)
   types: Lists.List(u32)       // The shapes that versions are for, one version after the other.
   leaves: Lists.List(Leaf)
-  own: Lists.List(Pir.Span)    // The leaves of each type of the version that is being made.
+  own: Lists.List(Spans.Span)    // The leaves of each type of the version that is being made.
   shapes: Lists.List(u32)
   text: Lists.List(u8)
   rows: &[u32]                 // The place of each function by its symbol, counted from 1.
-  parts: &[Pir.Span]           // What each value of the function as written is now, in [Edited.Code.operands].
-  given: Pir.Span              // The types of this version, in [types].
+  parts: &[Spans.Span]           // What each value of the function as written is now, in [Edited.Code.operands].
+  given: Spans.Span              // The types of this version, in [types].
   written: u32                 // How long the name is that all of the function as written begins with.
   root: u32
   from: u32                    // The symbol of the function as written.
@@ -59,7 +60,7 @@ export positional fn measure(m: &Pir.Module, number: u32) -> Extent depth deepes
     return Extent(bytes = sat(rounded(each) * shape.count), align = each.align)
   }
   var made = Extent(align = max(shape.align, 1))
-  for part in Pir.each(m.parts.used(), shape.parts) {
+  for part in shape.parts.each(m.parts.used()) {
     let one = measure(&m, part)
     made.bytes = sat(up(made.bytes, one.align) + one.bytes)
     made.align = max(made.align, one.align)
@@ -81,7 +82,7 @@ export positional fn stride(m: &Pir.Module, number: u32) -> u64 { return rounded
 // Where part [nth] of a shape begins, or for the number of parts where they end.
 positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
   let shape = m.shapes.get(number) else { return 0 }
-  let parts = Pir.each(m.parts.used(), shape.parts)
+  let parts = shape.parts.each(m.parts.used())
   if length(parts) <= nth { return measure(&m, number).bytes }
   var end: u64 = 0
   for k in 0..=nth {
@@ -96,17 +97,17 @@ positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
 // The shape [number] with the types of the version for those that it leaves open.
 positional fn close(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u32) -> u32 depth deepest bound most_shapes {
   let shape = m.shapes.get(number) else { return 0 }
-  if shape.type.kind == .open { return Pir.each(s.types.used(), s.given)[shape.type.open] else 0 }
+  if shape.type.kind == .open { return s.given.each(s.types.used())[shape.type.open] else 0 }
   if shape.type.kind != .none or number == 0 { return number }
   var made = shape
   made.each = close(&c, &m, &s, shape.each)
   let start = s.shapes.count
   for k in 0..shape.parts.count {
-    let part = Pir.each(m.parts.used(), shape.parts)[k] else { break }
+    let part = shape.parts.each(m.parts.used())[k] else { break }
     let one = close(&c, &m, &s, part)
     c.room.push(&s.shapes, one)
   }
-  let parts = Pir.each(s.shapes.used(), Pir.Span(at = start, count = shape.parts.count))
+  let parts = Spans.each(span = Spans.Span(at = start, count = shape.parts.count), items = s.shapes.used())
   let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.room.arena.source) else {
     c.room.full = true
     return 0
@@ -129,7 +130,7 @@ positional fn gather(
     return
   }
   for k in 0..shape.parts.count {
-    let part = Pir.each(m.parts.used(), shape.parts)[k] else { break }
+    let part = shape.parts.each(m.parts.used())[k] else { break }
     gather(&c, &m, &s, part, sat(at + offset(&m, number, k)))
   }
 }
@@ -192,14 +193,14 @@ positional fn is_inside(m: &Pir.Module, s: &Closer, called: u32) -> bool {
 
 // ---- Values
 
-positional fn parts(c: &Edited.Code, s: &Closer, value: u32) -> Pir.Span {
-  return s.parts[value] else Pir.Span()
+positional fn parts(c: &Edited.Code, s: &Closer, value: u32) -> Spans.Span {
+  return s.parts[value] else Spans.Span()
 }
 
 // The values that [value] is now, where it is defined.
-positional fn define(c: &Edited.Code, s: &Closer, value: u32) -> Pir.Span {
+positional fn define(c: &Edited.Code, s: &Closer, value: u32) -> Spans.Span {
   let type = c.type(value)
-  let leaves = s.own.get(type.open) else Pir.Span()
+  let leaves = s.own.get(type.open) else Spans.Span()
   let at = c.operands.count
   // The new values first, since each puts its name into other tables only.
   for k in 0..leaves.count {
@@ -207,13 +208,13 @@ positional fn define(c: &Edited.Code, s: &Closer, value: u32) -> Pir.Span {
     let one = if leaves.count == 1 then c.fresh(leaf.type, value, "", 0) else c.fresh_part(leaf.type, value, k)
     c.room.push(&c.operands, one)
   }
-  let made = Pir.Span(at = at, count = wrap(c.operands.count - at))
+  let made = Spans.since(at = at, end = c.operands.count)
   s.parts[value] = made else { return made }
   return made
 }
 
 // The list [span] with what each value is now. If [defines] says so they are defined here.
-positional fn listed(c: &Edited.Code, s: &Closer, span: Pir.Span, defines: bool) -> Pir.Span {
+positional fn listed(c: &Edited.Code, s: &Closer, span: Spans.Span, defines: bool) -> Spans.Span {
   if not any(for v in c.listed(span) { c.type(v).kind == .open }) { return span }
   if defines {
     for k in 0..span.count {
@@ -231,7 +232,7 @@ positional fn listed(c: &Edited.Code, s: &Closer, span: Pir.Span, defines: bool)
     let now = parts(&c, &s, v)
     for n in 0..now.count { c.room.push(&c.operands, c.listed(now)[n] else 0) }
   }
-  return Pir.Span(at = at, count = wrap(c.operands.count - at))
+  return Spans.since(at = at, end = c.operands.count)
 }
 
 positional fn params(c: &Edited.Code, s: &Closer, region: u32) {
@@ -246,7 +247,7 @@ positional fn params(c: &Edited.Code, s: &Closer, region: u32) {
 positional fn beyond(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body, row: Pir.Step) -> i64 {
   var all = i128(row.number)
   for k in 0..row.extra.count {
-    let one = Pir.each(body.distances, row.extra)[k] else { break }
+    let one = row.extra.each(body.distances)[k] else { break }
     let shape = close(&c, &m, &s, one.shape)
     let bytes = if one.part then i128(offset(&m, shape, one.nth)) else i128(one.nth) * stride(&m, shape)
     all = sat(all + bytes)
@@ -275,7 +276,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
       if row.extra.count != 0 {
         if let step = &c.steps.used()[at] {
           step.number = bytes
-          step.extra = Pir.Span()
+          step.extra = Spans.Span()
         }
       }
       return
@@ -283,7 +284,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     let number = if row.op == .store then stored else result
     let type = c.type(number)
     let now = if row.op == .store then parts(&c, &s, stored) else define(&c, &s, result)
-    let leaves = s.own.get(type.open) else Pir.Span()
+    let leaves = s.own.get(type.open) else Spans.Span()
     for k in 0..now.count {
       let v = c.listed(now)[k] else { break }
       let leaf = s.leaves.get(wrap(leaves.at + k)) else { break }
@@ -503,9 +504,9 @@ positional fn hash(c: &Edited.Code, m: &Pir.Module, s: &Closer, at: u32) {
 positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body, at: u32) {
   let row = c.step(at)
   let handed = sat(sat(row.operands.count - row.carried) - row.shared)
-  let first = Pir.Span(at = row.operands.at, count = u32(handed))
-  let carried = Pir.Span(at = wrap(first.at + first.count), count = row.carried)
-  let shared = Pir.Span(at = wrap(carried.at + carried.count), count = row.shared)
+  let first = Spans.Span(at = row.operands.at, count = u32(handed))
+  let carried = Spans.Span(at = wrap(first.at + first.count), count = row.carried)
+  let shared = Spans.Span(at = wrap(carried.at + carried.count), count = row.shared)
   let a = listed(&c, &s, first, false)
   let b = listed(&c, &s, carried, false)
   let d = listed(&c, &s, shared, false)
@@ -514,7 +515,7 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
     for k in 0..a.count { c.room.push(&c.operands, c.listed(a)[k] else 0) }
     for k in 0..b.count { c.room.push(&c.operands, c.listed(b)[k] else 0) }
     for k in 0..d.count { c.room.push(&c.operands, c.listed(d)[k] else 0) }
-    let all = Pir.Span(at = at_all, count = wrap(c.operands.count - at_all))
+    let all = Spans.since(at = at_all, end = c.operands.count)
     c.set_reads(at, c.listed(all))
   }
   var callee = row.symbol
@@ -523,13 +524,13 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
   // The shapes of the types that it hands over.
   let start = s.types.count
   for k in 0..row.extra.count {
-    let one = Pir.each(body.fillers, row.extra)[k] else { break }
+    let one = row.extra.each(body.fillers)[k] else { break }
     if one.shape != 0 {
       let shape = close(&c, &m, &s, one.shape)
       c.room.push(&s.types, shape)
     }
   }
-  let given = Pir.Span(at = start, count = wrap(s.types.count - start))
+  let given = Spans.since(at = start, end = s.types.count)
   let here = given.count != 0 and is_here
   if here {
     let name = named(&c, &m, &s, callee, given)
@@ -539,10 +540,10 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
   let behind = s.fillers.count
   var nth: u32 = 0
   for k in 0..row.extra.count {
-    let one = Pir.each(body.fillers, row.extra)[k] else { break }
+    let one = row.extra.each(body.fillers)[k] else { break }
     if one.shape != 0 {
       if not here {
-        c.room.push(&s.fillers, Pir.Filler(shape = Pir.each(s.types.used(), given)[nth] else 0))
+        c.room.push(&s.fillers, Pir.Filler(shape = given.each(s.types.used())[nth] else 0))
       }
       wrap(nth += 1)
       continue
@@ -559,17 +560,17 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
     step.symbol = callee
     step.carried = b.count
     step.shared = d.count
-    step.extra = Pir.Span(at = behind, count = wrap(s.fillers.count - behind))
+    step.extra = Spans.since(at = behind, end = s.fillers.count)
   }
 }
 
 // The name of the version of [of] for the shapes [given].
-positional fn named(c: &Edited.Code, m: &Pir.Module, s: &Closer, of: u32, given: Pir.Span) -> u32 {
+positional fn named(c: &Edited.Code, m: &Pir.Module, s: &Closer, of: u32, given: Spans.Span) -> u32 {
   Edited.empty(&s.text, true)
   c.room.push_all(&s.text, Pir.text(of = &m, symbol = of))
   for k in 0..given.count {
     c.room.push_all(&s.text, "'")
-    let shape = Pir.each(s.types.used(), given)[k] else { break }
+    let shape = given.each(s.types.used())[k] else { break }
     write_name(&c, &m, &s, shape)
   }
   return Merged.symbol_in(&c.room, &m, s.text.used())
@@ -597,12 +598,12 @@ export positional fn hollow(room: &Edited.Room, m: &Pir.Module, f: Pir.Function)
 }
 
 positional fn takes_types(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in Pir.each(m.openings.used(), f.takes) { one.is_type })
+  return any(for one in f.takes.each(m.openings.used()) { one.is_type })
 }
 
 // Whether [f] hands something over in a call.
 positional fn hands(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in Pir.each(m.steps.used(), f.steps) { one.op == .call and one.extra.count != 0 })
+  return any(for one in f.steps.each(m.steps.used()) { one.op == .call and one.extra.count != 0 })
 }
 
 positional fn version(
@@ -629,10 +630,10 @@ positional fn version(
   Edited.empty(&s.fillers, true)
   var floats = false
   for k in 0..need.types.count {
-    let shape = Pir.each(s.types.used(), need.types)[k] else { break }
+    let shape = need.types.each(s.types.used())[k] else { break }
     let at = s.leaves.count
     gather(&c, &m, &s, shape, 0)
-    c.room.push(&s.own, Pir.Span(at = at, count = wrap(s.leaves.count - at)))
+    c.room.push(&s.own, Spans.since(at = at, end = s.leaves.count))
   }
   if any(for one in s.leaves.used() { one.type.kind.is_float() }) { floats = true }
   // What is said of the parameters, one for each value that they are now.
@@ -645,7 +646,7 @@ positional fn version(
     for k in 0..f.params.count {
       let type = (body.values[k] else Pir.Value()).type
       places[k] = next else { break }
-      let now = s.own.get(type.open) else Pir.Span()
+      let now = s.own.get(type.open) else Spans.Span()
       wrap(next += if type.kind == .open then now.count else 1)
     }
     for k in 0..f.params.count {
@@ -653,7 +654,7 @@ positional fn version(
       var param = body.params[k] else Pir.Param()
       param.binding = Pir.Binding()
       if type.kind == .open {
-        let now = s.own.get(type.open) else Pir.Span()
+        let now = s.own.get(type.open) else Spans.Span()
         for _ in 0..now.count { c.room.push(&m.params, Pir.Param()) }
         continue
       }
@@ -667,12 +668,12 @@ positional fn version(
     made.params.count = wrap(m.params.count - made.params.at)
     made.gives.at = m.outcomes.count
     for k in 0..f.gives.count {
-      let one = Pir.each(m.outcomes.used(), f.gives)[k] else { break }
+      let one = f.gives.each(m.outcomes.used())[k] else { break }
       if one.type.kind != .open {
         c.room.push(&m.outcomes, Pir.Outcome(type = one.type))
         continue
       }
-      let leaves = s.own.get(one.type.open) else Pir.Span()
+      let leaves = s.own.get(one.type.open) else Spans.Span()
       for n in 0..leaves.count {
         let leaf = s.leaves.get(wrap(leaves.at + n)) else { break }
         c.room.push(&m.outcomes, Pir.Outcome(type = leaf.type))
@@ -721,28 +722,28 @@ positional fn with_floats(of: Pir.Effect) -> Pir.Effect {
   return if of == .pure then .floats else if of == .sim then .present else of
 }
 
-positional fn typed(c: &Edited.Code, m: &Pir.Module, s: &Closer, span: Pir.Span) -> Pir.Span {
+positional fn typed(c: &Edited.Code, m: &Pir.Module, s: &Closer, span: Spans.Span) -> Spans.Span {
   let at = m.types.count
   for k in 0..span.count {
-    let one = Pir.each(m.types.used(), span)[k] else { break }
+    let one = span.each(m.types.used())[k] else { break }
     if one.kind != .open {
       c.room.push(&m.types, one)
       continue
     }
-    let leaves = s.own.get(one.open) else Pir.Span()
+    let leaves = s.own.get(one.open) else Spans.Span()
     for n in 0..leaves.count {
       let leaf = s.leaves.get(wrap(leaves.at + n)) else { break }
       c.room.push(&m.types, leaf.type)
     }
   }
-  return Pir.Span(at = at, count = wrap(m.types.count - at))
+  return Spans.since(at = at, end = m.types.count)
 }
 
 // What a version still leaves open: the functions that it calls.
 positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Function, made: &Pir.Function) {
   let at = m.openings.count
   for k in 0..f.takes.count {
-    let one = Pir.each(m.openings.used(), f.takes)[k] else { break }
+    let one = f.takes.each(m.openings.used())[k] else { break }
     if one.is_type { continue }
     let opening = Pir.Opening(
       name = inside(&c, &m, &s, one.name),
@@ -751,7 +752,7 @@ positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Funct
     )
     c.room.push(&m.openings, opening)
   }
-  made.takes = Pir.Span(at = at, count = wrap(m.openings.count - at))
+  made.takes = Spans.since(at = at, end = m.openings.count)
 }
 
 /// Leaves no open type in [m]: a function that had any is an empty one of its name now, and behind the others stand the

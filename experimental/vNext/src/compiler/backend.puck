@@ -19,6 +19,7 @@ import Pir
 import Regions
 import Rules
 import Selection
+import Spans
 import Unused
 import Values
 
@@ -45,7 +46,7 @@ export struct Bench {
   made: Emitter.Made        /// The code.
   differs: bool             /// Whether the other target may get other code.
   members: Lists.List(Member)
-  tables: Lists.List(Pir.Span)
+  tables: Lists.List(Spans.Span)
 }
 
 /// Opens [b]. Returns `false` if the system gives no memory.
@@ -73,7 +74,7 @@ positional fn member(b: &Bench, m: &Pir.Module, names: [Selection.Entry], row: P
     // Its numbers are known to the passes.
     let at = c.numbers.count
     if entry.what == .table { if let table = m.tables.used()[entry.row] { put_numbers(&c, &m, table) } }
-    c.room.push(&b.tables, Pir.Span(at = at, count = wrap(c.numbers.count - at)))
+    c.room.push(&b.tables, Spans.since(at = at, end = c.numbers.count))
     made = b.tables.count
   }
   if row.op == .call {

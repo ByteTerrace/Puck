@@ -21,6 +21,7 @@ import Pir
 import Records
 import Rooms
 import Sessions
+import Spans
 import Texts
 import Tried
 import Views
@@ -246,7 +247,7 @@ positional fn is_helper(b: &Bench, c: &Checking.Checking, m: &Pir.Module, name: 
 // The hash of what the function in [row] of [m] is by itself: its code with the names that it calls.
 positional fn named_hash(m: &Pir.Module, known: &Meanings.Known, rows: [u32], row: u32) -> u64 {
   var so = known.own[row] else 0
-  for symbol in Pir.each(known.met.used(), known.spans[row] else Pir.Span()) {
+  for symbol in Spans.each(span = known.spans[row] else Spans.Span(), items = known.met.used()) {
     let is_function = (rows[symbol] else 0) != 0
     let thing: u64? = if is_function then none else Meanings.of_thing(&m, symbol)
     so = Meanings.with(so, thing else Meanings.of_text(Pir.text(of = &m, symbol = symbol)))
@@ -590,7 +591,7 @@ positional fn is_same(a: &Drawn.Input, b: &Drawn.Input) -> bool {
   if a.numbers.count != b.numbers.count or a.runs.count != b.runs.count { return false }
   for k in 0..a.numbers.count { if (a.numbers.get(k) else 0) != (b.numbers.get(k) else 0) { return false } }
   for k in 0..a.runs.count {
-    if (a.runs.get(k) else Pir.Span()).count != (b.runs.get(k) else Pir.Span()).count { return false }
+    if (a.runs.get(k) else Spans.Span()).count != (b.runs.get(k) else Spans.Span()).count { return false }
   }
   return true
 }
@@ -696,16 +697,16 @@ positional fn param_of(c: &Checking.Checking, f: u32, name: u32) -> u32 {
 }
 
 // Which of the items of an input of the function [f] are of its parameter [nth].
-positional fn items_of(b: &Bench, c: &Checking.Checking, f: u32, nth: u32) -> Pir.Span {
+positional fn items_of(b: &Bench, c: &Checking.Checking, f: u32, nth: u32) -> Spans.Span {
   let params = c.params_of((c.functions.get(f) else Checking.Function(outside = "")).params)
   var at: u32 = 0
   for k in 0..length(params) {
     let i = stack(Drawn.Inputs)
     Drawn.list_value(&c, &i, &b.work, params[k].type.type)
-    if k == nth { return Pir.Span(at = at, count = i.items.count) }
+    if k == nth { return Spans.Span(at = at, count = i.items.count) }
     at = sat(at + i.items.count)
   }
-  return Pir.Span()
+  return Spans.Span()
 }
 
 // Whether an author has said of the input [given] that nothing is promised for it: every sentence takes what the
@@ -771,7 +772,7 @@ positional fn ends_without(
           if there != nowhere and not limits.closed and wrap(number - limits.low) > limits.span { return false }
           b.work.push(&put_in.numbers, number)
         }
-        b.work.push(&put_in.runs, Pir.Span(at = at, count = wrap(put_in.numbers.count - at)))
+        b.work.push(&put_in.runs, Spans.since(at = at, end = put_in.numbers.count))
       }
     }
     let to = &b.sentence.run.memory

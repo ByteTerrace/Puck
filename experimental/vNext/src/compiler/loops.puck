@@ -7,6 +7,7 @@ module Loops
 import Edited
 import Kinds
 import Pir
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -56,7 +57,7 @@ positional fn is_whole(kind: Kinds.Kind) -> bool { return kind.is_integer() or k
 
 // Puts a turn of the loop [step] at the end of the region [to], with [given] for what it carries, and gives what the
 // next one gets.
-positional fn turn(c: &Edited.Code, step: Pir.Step, to: u32, index: u32, given: Pir.Span, tag: [u8]) -> Pir.Span {
+positional fn turn(c: &Edited.Code, step: Pir.Step, to: u32, index: u32, given: Spans.Span, tag: [u8]) -> Spans.Span {
   c.begin()
   wrap(c.copies += 1)
   let params = c.params(step.region)
@@ -65,7 +66,7 @@ positional fn turn(c: &Edited.Code, step: Pir.Step, to: u32, index: u32, given: 
   for k in 0..given.count { c.set_now(params[k + first] else nowhere, c.listed(given)[k] else nowhere) }
   let ends = c.ends(step.region)
   if ends.first != ends.last { c.copy(ends.first, ends.last, to, tag, c.copies) }
-  let next = Pir.Span(at = c.operands.count, count = given.count)
+  let next = Spans.Span(at = c.operands.count, count = given.count)
   for v in c.reads(ends.last) { c.room.push(&c.operands, c.now(v)) }
   return next
 }
@@ -97,7 +98,7 @@ positional fn pair(c: &Edited.Code, at: u32) {
   let first = indexes(step)
   let params = (c.regions.get(step.region) else Pir.Region()).params
   let index = c.params(step.region)[0] else nowhere
-  let carried = Pir.Span(at = wrap(params.at + first), count = step.operands.count)
+  let carried = Spans.Span(at = wrap(params.at + first), count = step.operands.count)
   let between = turn(&c, step, made, index, carried, "^t")
   let odd = if first == 1 then plus(&c, index, 1, made) else nowhere
   let after = turn(&c, step, made, odd, between, "^t")
@@ -119,10 +120,10 @@ positional fn pair(c: &Edited.Code, at: u32) {
 }
 
 // The list of [first] and then [rest].
-positional fn behind(c: &Edited.Code, first: u32, rest: [u32]) -> Pir.Span {
+positional fn behind(c: &Edited.Code, first: u32, rest: [u32]) -> Spans.Span {
   let at = c.room.put(&c.operands, first)
   c.room.push_all(&c.operands, rest)
-  return Pir.Span(at = at, count = wrap(c.operands.count - at))
+  return Spans.since(at = at, end = c.operands.count)
 }
 
 // The constant [number] at the end of the region [to], named after [like].

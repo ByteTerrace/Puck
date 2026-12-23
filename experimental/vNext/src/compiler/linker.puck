@@ -23,6 +23,7 @@ import Routines
 import Rules
 import Selection
 import Sorts
+import Spans
 import Texts
 import Thunks
 import Views
@@ -74,7 +75,7 @@ export struct Placed {
   offset: u32
   stands: bool           /// Whether the code there is its own, and not that of another version.
   stack: u64             /// The most that it takes, with all that it calls here.
-  outside: Pir.Span      /// In [Linked.outside].
+  outside: Spans.Span      /// In [Linked.outside].
   cycle: u32             /// The number of the cycle of calls that it lies on, or 0.
 }
 
@@ -162,14 +163,14 @@ export positional fn signature_of(
 ) -> bool {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  let values = Pir.each(m.values.used(), f.values)
+  let values = f.values.each(m.values.used())
   s.convention = .puck
   s.takes = []
   s.gives = []
   s.variadic = false
-  if any(for one in Pir.each(m.openings.used(), f.takes) { one.is_type }) { return true }
+  if any(for one in f.takes.each(m.openings.used()) { one.is_type }) { return true }
   for k in 0..f.params.count { if not put_words(&room, &takes, (values[k] else Pir.Value()).type) { return false } }
-  for one in Pir.each(m.outcomes.used(), f.gives) { if not put_words(&room, &gives, one.type) { return false } }
+  for one in f.gives.each(m.outcomes.used()) { if not put_words(&room, &gives, one.type) { return false } }
   s.takes = takes.used()
   s.gives = gives.used()
   return true
@@ -184,8 +185,8 @@ export positional fn signature_outside(
 ) -> bool {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  for one in Pir.each(m.types.used(), e.takes) { if not put_words(&room, &takes, one) { return false } }
-  for one in Pir.each(m.types.used(), e.gives) { if not put_words(&room, &gives, one) { return false } }
+  for one in e.takes.each(m.types.used()) { if not put_words(&room, &takes, one) { return false } }
+  for one in e.gives.each(m.types.used()) { if not put_words(&room, &gives, one) { return false } }
   s.convention = e.convention
   s.variadic = e.variadic
   s.takes = takes.used()
@@ -335,9 +336,9 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     let called = l.named(&m, text[3..] else "")
     let of = l.names[called] else Selection.Entry()
     let f = m.functions.used()[of.row] else { return none }
-    let values = Pir.each(m.values.used(), f.values)
+    let values = f.values.each(m.values.used())
     let packed = any(for k in 0..f.params.count { (values[k] else Pir.Value()).type.lanes > 1 })
-        or any(for one in Pir.each(m.outcomes.used(), f.gives) { one.type.lanes > 1 })
+        or any(for one in f.gives.each(m.outcomes.used()) { one.type.lanes > 1 })
     if packed or not signature_of(&l.room, &m, f, &s) {
       told.write("ABI03 Foreign callers must pass and return vectors by pointer")
       return none
@@ -442,7 +443,7 @@ struct Plan {
   offsets: &[u32]
   known: &[bool]
   stacks: &[u64]
-  outside: &[Pir.Span]
+  outside: &[Spans.Span]
   ways: &[u64]
 }
 
@@ -685,14 +686,16 @@ positional fn under(
     if callee == 0 or (cycle != 0 and (p.cycle[callee - 1] else 0) == cycle) { continue }
     l.measure(&m, &p, &to, callee - 1)
     most = max(most, sat(above + (p.stacks[callee - 1] else 0)))
-    let theirs = p.outside[callee - 1] else Pir.Span()
+    let theirs = p.outside[callee - 1] else Spans.Span()
     for k in 0..theirs.count {
       let other = to.outside.get(wrap(theirs.at + k)) else { break }
       l.put_outside(&outside, other.symbol, sat(sat(frame + above) + other.stack))
     }
   }
   if one.row != 0
-      and any(for step in Pir.each(m.steps.used(), function_at(&m, &p, place).steps) { step.op == .call_pointer }) {
+      and any(for step in Spans.each(span = function_at(&m, &p, place).steps, items = m.steps.used()) {
+        step.op == .call_pointer
+      }) {
     most = max(most, foreign_stack)
   }
   return most
@@ -801,7 +804,7 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
       offset = p.offsets[k] else 0,
       stands = first(&p, k) == k,
       stack = p.stacks[k] else 0,
-      outside = p.outside[k] else Pir.Span(),
+      outside = p.outside[k] else Spans.Span(),
       cycle = p.cycle[k] else 0,
     )
     enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
@@ -809,8 +812,8 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
   for table in m.tables.used() {
     align(&l.room, &to.tables, 16, 0)
     enter(&l.room, &to.tables_at, table.name, wrap(to.tables.count + 1))
-    let bytes = Pir.Span(at = table.at, count = sat(table.count * table.type.kind.bytes()))
-    l.room.push_all(&to.tables, Pir.each(m.data.used(), bytes))
+    let bytes = Spans.Span(at = table.at, count = sat(table.count * table.type.kind.bytes()))
+    l.room.push_all(&to.tables, bytes.each(m.data.used()))
   }
   // Vector constants follow, one copy of each, aligned to their size so that no load lies across two lines.
   let pooled = stack(Lists.List(Constant))
@@ -839,7 +842,7 @@ export positional fn link(l: &Linker, m: &Pir.Module, roots: [u32], to: &Linked,
   return not l.room.full
 }
 
-positional fn name_in(text: [u8], symbols: [Pir.Span], symbol: u32) -> [u8] {
+positional fn name_in(text: [u8], symbols: [Spans.Span], symbol: u32) -> [u8] {
   let span = symbols[symbol] else { return "" }
-  return Pir.each(text, span)
+  return span.each(text)
 }

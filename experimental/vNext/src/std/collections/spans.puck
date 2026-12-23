@@ -1,0 +1,58 @@
+/// Some elements of a list that lie one after another.
+///
+/// Many small groups are kept well in one large list: whoever has a group says where it begins and how many it has, and
+/// not the elements themselves. A [Span] stays right when the list grows and moves, and it can be saved.
+///
+///     struct Order { name: [u8] parts: Spans.Span }
+///
+///     let before = parts.count
+///     ... push the parts of one order ...
+///     let order = Order(name = name, parts = Spans.since(at = before, end = parts.count))
+///
+///     for part in order.parts.each(parts.used()) { ... }
+///     let own = order.parts.of(parts.used()) else { return none }
+///
+/// A span knows nothing of the list that it is meant for, nor whether it reaches past its end. That comes out where it
+/// is used.
+module Spans
+
+/// The [count] elements from the place [at] on.
+export struct Span { at: u32 = 0 count: u32 = 0 }
+
+/// Returns the span of what was put into a list since it had [at] elements, now that it has [end]. It is empty if the
+/// list has fewer than before.
+export fn since(at: u32, end: u32) -> Span { return Span(at = at, count = sat(end - at)) }
+
+/// Returns the elements of [items] that [span] names, or `none` if [items] ends before the last of them.
+export fn of(span: Span, items: [T]) -> [T]? where T in any {
+  let part = items[span.at..u64(span.at) + span.count] else { return none }
+  return part
+}
+
+/// Returns the same as [of], but no elements where that has `none`. It is for spans that are known to fit, such as
+/// those that the same code made: a span that does not would look like an empty one.
+export fn each(span: Span, items: [T]) -> [T] where T in any {
+  return of(span = span, items = items) else items[0..0]
+}
+
+// Beside the elements that a loop finds by their places. Both ends may lie anywhere, also where a sum passes 32 bits.
+property(items: [u16], at: u32, count: u32) {
+  let span = Span(at = at, count = count)
+  let all = span.each(items)
+  if u64(at) + count > length(items) {
+    if let _ = span.of(items) { return false }
+    return length(all) == 0
+  }
+  let own = span.of(items) else { return false }
+  length(own) == count and own == all
+  for i in 0..length(own) { own[i] == (items[u64(at) + i] else ~own[i]) }
+}
+
+example {
+  let text = "one two three"
+  Span(at = 4, count = 3).of(text) == "two"
+  Span(at = 13).of(text) == ""
+  Span(at = 8, count = 6).each(text) == ""
+  Span(at = greatest(u32), count = greatest(u32)).each(text) == ""
+  since(at = 4, end = 7) == Span(at = 4, count = 3) and since(at = 7, end = 4) == Span(at = 7)
+}

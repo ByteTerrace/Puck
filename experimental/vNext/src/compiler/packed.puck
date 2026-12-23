@@ -7,6 +7,7 @@ import Lists
 import Memory
 import Pir
 import Regions
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -376,7 +377,7 @@ positional fn input(of: Cell, nth: u32) -> u32 {
 
 // An operation of a region: the value it gives, how often the logic of the region reads that, whether it has to be a
 // value, and in [Logic.cuts] the ways to work it out, the best first, with the value itself behind them.
-struct Node { step: u32 value: u32 inner: u32 = 0 stands: bool = false cuts: Pir.Span = Pir.Span() share: u32 = 0 }
+struct Node { step: u32 value: u32 inner: u32 = 0 stands: bool = false cuts: Spans.Span = Spans.Span() share: u32 = 0 }
 
 struct Logic {
   // How often each value is read, and the number of its [Node] in the region at hand, from 1.
@@ -478,7 +479,7 @@ positional fn node_of(l: &Logic, value: u32) -> u32 { return l.nodes[value] else
 positional fn find_cuts(c: &Edited.Code, l: &Logic, k: u32) {
   let node = l.own.get(k) else { return }
   let op = c.step(node.step).op
-  let nothing = Pir.Span(at = 0, count = 1)
+  let nothing = Spans.Span(at = 0, count = 1)
   let first = cuts_of(&c, &l, c.read_at(node.step, 0))
   let second = if op == .complement then nothing else cuts_of(&c, &l, c.read_at(node.step, 1))
   let third = if op == .lanes_blend then cuts_of(&c, &l, c.read_at(node.step, 2)) else nothing
@@ -512,7 +513,7 @@ positional fn find_cuts(c: &Edited.Code, l: &Logic, k: u32) {
   let own = &l.own.used()[k] else { return }
   own.stands = node.inner == 0 or (l.uses[node.value] else 0) != node.inner
   own.share = if own.stands then 0 else best.cost / max(node.inner, 1)
-  own.cuts = Pir.Span(at = from, count = wrap(l.cuts.count - from))
+  own.cuts = Spans.since(at = from, end = l.cuts.count)
 }
 
 positional fn itself(value: u32) -> Cell {
@@ -520,19 +521,19 @@ positional fn itself(value: u32) -> Cell {
 }
 
 // Where in [Logic.cuts] the ways to work out [value] are.
-positional fn cuts_of(c: &Edited.Code, l: &Logic, value: u32) -> Pir.Span {
+positional fn cuts_of(c: &Edited.Code, l: &Logic, value: u32) -> Spans.Span {
   if let node = l.own.get(node_of(&l, value) - 1) { return node.cuts }
   var cell = itself(value)
   let step = c.step(c.maker(value))
   if step.op == .constant and is_packed(c.type(value)) {
-    let lanes = Pir.rows(of = c.numbers.used(), span = step.extra) else []
+    let lanes = step.extra.of(c.numbers.used()) else []
     let lane = lanes[0] else 1
     let full = (1u128 << (8 * min(c.type(value).kind.bytes(), 8))) - 1
     if (lane == 0 or lane == full) and all(for one in lanes { one == lane }) {
       cell = Cell(table = if lane == 0 then 0 else 0xFF)
     }
   }
-  return Pir.Span(at = c.room.put(&l.cuts, cell), count = 1)
+  return Spans.Span(at = c.room.put(&l.cuts, cell), count = 1)
 }
 
 // Puts [cell] among the ways from [from] on, if it reads other values than each of them and is among the cheapest.
@@ -639,7 +640,7 @@ positional fn behind(c: &Edited.Code, value: u32) -> u32 {
 // Whether [value] is a constant of which each lane is between [low] and [high].
 positional fn is_between(c: &Edited.Code, value: u32, low: u128, high: u128) -> bool {
   let step = c.step(c.maker(behind(&c, value)))
-  let lanes = Pir.rows(of = c.numbers.used(), span = step.extra) else { return false }
+  let lanes = step.extra.of(c.numbers.used()) else { return false }
   return step.op == .constant and all(for lane in lanes { lane >= low and lane <= high })
 }
 

@@ -29,6 +29,7 @@ import Peopled
 import Places
 import Records
 import Repeats
+import Spans
 import Tables
 import TellDeclared
 import TellMath
@@ -82,8 +83,8 @@ export struct Query {
   mark: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
   picked: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
   picks: Checking.Found = Checking.Found()  /// What `where` asks.
-  inside: Pir.Span = Pir.Span()  /// What the loop itself comes to, in [Checking.Checking.args].
-  drawn: Pir.Span = Pir.Span()  /// The counts of random draws that a turn changes, in [Checking.Checking.turning].
+  inside: Spans.Span = Spans.Span()  /// What the loop itself comes to, in [Checking.Checking.args].
+  drawn: Spans.Span = Spans.Span()  /// The counts of random draws that a turn changes, in [Checking.Checking.turning].
   inner: u32 = nowhere       /// The region of a turn, around what `where` picks.
   meanings: u32 = 0
   locals: u32 = 0
@@ -252,7 +253,7 @@ positional fn meet(c: &Checking.Checking, q: &Query, name: Checking.Found) {
 
 // Ends what a turn does with its member, which comes to [come], or to [other] without one. Returns what the turn comes
 // to. All three stand in [Checking.Checking.args].
-positional fn part(c: &Checking.Checking, q: &Query, come: Pir.Span, other: Pir.Span) -> Pir.Span {
+positional fn part(c: &Checking.Checking, q: &Query, come: Spans.Span, other: Spans.Span) -> Spans.Span {
   if Peopled.is_more(&c, q.people, q.stirs) {
     c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, q.node)
   }
@@ -274,22 +275,22 @@ positional fn part(c: &Checking.Checking, q: &Query, come: Pir.Span, other: Pir.
 }
 
 // New values of the types of [all], of which nothing is known. They stand behind [Checking.Checking.args].
-positional fn again_as(c: &Checking.Checking, q: &Query, all: Pir.Span) -> Pir.Span {
+positional fn again_as(c: &Checking.Checking, q: &Query, all: Spans.Span) -> Spans.Span {
   let from = c.args.count
   for nth in 0..all.count {
     let type = c.draft.code.type(c.args.get(wrap(all.at + nth)) else nowhere)
     let label = if nth == 1 and is_end(q.way) then c.name("seen") else q.text
     push(&c, c.draft.value(type, Bounds.full(type.kind), named_so(&c, &q, label)))
   }
-  return Pir.Span(at = from, count = sat(c.args.count - from))
+  return Spans.since(at = from, end = c.args.count)
 }
 
 // Puts [one] and [two], if they are values, behind [Checking.Checking.args].
-positional fn both(c: &Checking.Checking, one: u32, two: u32) -> Pir.Span {
+positional fn both(c: &Checking.Checking, one: u32, two: u32) -> Spans.Span {
   let from = c.args.count
   push(&c, one)
   push(&c, two)
-  return Pir.Span(at = from, count = sat(c.args.count - from))
+  return Spans.since(at = from, end = c.args.count)
 }
 
 // The counter of a turn, for a loop from one number to another.
@@ -488,7 +489,7 @@ positional fn learn_counter(c: &Checking.Checking, q: &Query, value: u32, there:
 
 // Ends what `where` picks, which comes to [now], and to [other] without it, and what the turn does with a member.
 // Returns what the turn comes to.
-positional fn turned(c: &Checking.Checking, q: &Query, now: Pir.Span, other: Pir.Span) -> Pir.Span {
+positional fn turned(c: &Checking.Checking, q: &Query, now: Spans.Span, other: Spans.Span) -> Spans.Span {
   var come = now
   if q.inner != nowhere {
     let yes = Counts.shut(&c, q.inner)
@@ -505,7 +506,7 @@ positional fn turned(c: &Checking.Checking, q: &Query, now: Pir.Span, other: Pir
 
 // Ends the region of the turn, which comes to [come]. The next one begins if there is one, and not where [over] holds,
 // if that is a value.
-positional fn end_turn(c: &Checking.Checking, q: &Query, come: Pir.Span, over: u32) {
+positional fn end_turn(c: &Checking.Checking, q: &Query, come: Spans.Span, over: u32) {
   var last = nowhere
   if q.begins.left != nowhere {
     let stays = Pir.Step(op = .less)
@@ -538,7 +539,7 @@ positional fn end_turn(c: &Checking.Checking, q: &Query, come: Pir.Span, over: u
 }
 
 // Puts the loop, whose first turn begins with [begins] for [params]. Returns what it comes to.
-positional fn whole(c: &Checking.Checking, q: &Query, begins: Pir.Span, params: Pir.Span) -> Pir.Span {
+positional fn whole(c: &Checking.Checking, q: &Query, begins: Spans.Span, params: Spans.Span) -> Spans.Span {
   let turn = Counts.shut(&c, q.middle)
   let _ = c.learned.leave(&c.draft, q.mark)
   c.forget(q.meanings)
@@ -594,7 +595,7 @@ positional fn whole(c: &Checking.Checking, q: &Query, begins: Pir.Span, params: 
 }
 
 // [one], if that is a value, and those of [all] in [Checking.Checking.args], for a step to read or to give.
-positional fn rows(c: &Checking.Checking, one: u32, all: Pir.Span) -> [u32] {
+positional fn rows(c: &Checking.Checking, one: u32, all: Spans.Span) -> [u32] {
   let from = c.args.count
   push(&c, one)
   push_each(&c, all)
@@ -603,7 +604,7 @@ positional fn rows(c: &Checking.Checking, one: u32, all: Pir.Span) -> [u32] {
   return made
 }
 
-positional fn push_each(c: &Checking.Checking, all: Pir.Span) {
+positional fn push_each(c: &Checking.Checking, all: Spans.Span) {
   for nth in 0..all.count { push(&c, c.args.get(wrap(all.at + nth)) else nowhere) }
 }
 
@@ -650,7 +651,7 @@ positional fn again_without(c: &Checking.Checking, q: &Query, over: u32) -> u32 
   let was = c.draft.open()
   let is_more = again(&c, &q)
   push(&c, is_more)
-  let on = Pir.Span(at = from, count = 2)
+  let on = Spans.Span(at = from, count = 2)
   let no = c.draft.shut(was)
   let _ = c.draft.open()
   let ends = both(&c, q.counter, c.draft.constant(.bool, 0, c.labels.c))

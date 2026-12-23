@@ -6,6 +6,7 @@ import Lanes
 import Numbers
 import Operators
 import Pir
+import Spans
 import TellEffects
 import TellTypes
 
@@ -58,7 +59,7 @@ positional fn frame(c: &Checking.Checking) -> u32 {
     let member = Pir.Member(name = c.symbol(c.name(fields[k])), offset = u32(k) * word_bytes, type = type)
     c.kept.push(&c.module.members, member)
   }
-  let span = Pir.Span(at = first, count = u32(count))
+  let span = Spans.Span(at = first, count = u32(count))
   c.kept.push(&c.module.pushes, Pir.Push(name = name, size = u32(count) * word_bytes, members = span))
   return name
 }

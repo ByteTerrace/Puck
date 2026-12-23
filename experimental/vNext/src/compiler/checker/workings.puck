@@ -35,6 +35,7 @@ import TellResults
 import PirText
 import Reasons
 import Records
+import Spans
 import Tables
 import TellTypes
 import Texts
@@ -422,7 +423,7 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
     step(&c, &job)
     return false
   }
-  var params = Pir.Span(at = c.params.count)
+  var params = Spans.Span(at = c.params.count)
   if job.is_table and cell.turn == 0 {
     // A constant table needs only the bits. The upper half of u256 has no signed range to give fitted.
     if job.type.type == c.plain(.u256) and c.kind(node) == .Number {
@@ -505,7 +506,7 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, entry: u32)
   let from = &c.kept.arena.source
   r.module = c.module
   r.memory = []
-  r.given = Pir.Span()
+  r.given = Spans.Span()
   if not Interpreter.open(r = &r, from = &from) { c.no_room() }
   let begin = if job.is_apart then job.turn else 0
   for nth in begin..max(begin, if job.is_apart then sat(begin + 1) else all) {
@@ -569,7 +570,7 @@ positional fn hand(job: &Job, cell: Listings.Cell, nth: u32, r: &Interpreter.Run
 // text to those that it calls, or a part of one, and they may have buffers of their own.
 positional fn reaches_memory(c: &Checking.Checking, entry: u32) -> bool {
   let last = c.module.functions.get(entry) else { return false }
-  let steps = Pir.rows(of = c.module.steps.used(), span = last.steps) else { return false }
+  let steps = last.steps.of(c.module.steps.used()) else { return false }
   return any(for step in steps {
     step.op.within(.load, .index) and step.op != .lookup and step.op != .address and step.op != .index
   })

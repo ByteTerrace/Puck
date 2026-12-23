@@ -19,6 +19,7 @@ import Lists
 import Literals
 import Memory
 import Pir
+import Spans
 import Steps
 import Texts
 import Views
@@ -321,10 +322,10 @@ positional fn keep(s: &Scribe, to: &Lists.List(T), item: T) where T in zeroed {
 }
 
 // The number that the next row of a table gets in a function whose rows [span] has, where [count] rows are there.
-positional fn next(count: u32, span: Pir.Span) -> u32 { return sat(count - span.at) }
+positional fn next(count: u32, span: Spans.Span) -> u32 { return sat(count - span.at) }
 
 // Row [number] of the function whose rows [span] has, or [empty] where it is yet to be read.
-positional fn row(of: &Lists.List(T), span: Pir.Span, number: u32, empty: T) -> T where T in any {
+positional fn row(of: &Lists.List(T), span: Spans.Span, number: u32, empty: T) -> T where T in any {
   return of.get(span.at + number) else empty
 }
 
@@ -340,23 +341,23 @@ positional fn step_at(s: &Scribe, number: u32) -> Pir.Step {
 
 // The rows of a part of the text: [span], or none yet where they are to be read, at the end of a table that has [count]
 // rows of which [own] belong to the function.
-positional fn begun(s: &Scribe, span: Pir.Span, count: u32, own: Pir.Span) -> Pir.Span {
-  return if s.is_writing then span else Pir.Span(at = next(count, own))
+positional fn begun(s: &Scribe, span: Spans.Span, count: u32, own: Spans.Span) -> Spans.Span {
+  return if s.is_writing then span else Spans.Span(at = next(count, own))
 }
 
 // Goes over one thing or more with commas between them, by [do], which gets the row of each. They begin where [span]
 // does, and it says how many are to be written. Returns their rows.
-fn several(s: &Scribe, span: Pir.Span, do: fn(at: u32)) -> Pir.Span {
+fn several(s: &Scribe, span: Spans.Span, do: fn(at: u32)) -> Spans.Span {
   for n in 1..greatest(u32) {
     do(at = wrap(span.at + n - 1))
-    if not s.has(", ", n < span.count) { return Pir.Span(at = span.at, count = n) }
+    if not s.has(", ", n < span.count) { return Spans.Span(at = span.at, count = n) }
   }
   return span
 }
 
 // Goes over a list behind its parenthesis: any number of things, as [several] does, and the parenthesis at its end.
-fn list(s: &Scribe, span: Pir.Span, do: fn(at: u32)) -> Pir.Span {
-  if s.has(")", span.count == 0) { return Pir.Span(at = span.at) }
+fn list(s: &Scribe, span: Spans.Span, do: fn(at: u32)) -> Spans.Span {
+  if s.has(")", span.count == 0) { return Spans.Span(at = span.at) }
   let made = s.several(span = span, do = do)
   s.says(")")
   return made
@@ -366,8 +367,8 @@ positional fn type_row(s: &Scribe, at: u32) {
   s.keep(&s.module.types, s.type(s.module.types.get(at) else Pir.Type()))
 }
 
-positional fn types(s: &Scribe, span: Pir.Span) -> Pir.Span {
-  let all = s.begun(span, s.module.types.count, Pir.Span())
+positional fn types(s: &Scribe, span: Spans.Span) -> Spans.Span {
+  let all = s.begun(span, s.module.types.count, Spans.Span())
   return s.list(span = all, do = (at) { s.type_row(at) })
 }
 
@@ -440,8 +441,8 @@ positional fn holds(s: &Scribe, bytes: u32) -> u32 {
 
 positional fn name_of(s: &Scribe, number: u32) -> [u8] {
   let span = s.value_at(number).name
-  let own = Pir.Span(at = wrap(s.function.names.at + span.at), count = span.count)
-  return Pir.rows(of = s.module.names.used(), span = own) else ""
+  let own = Spans.Span(at = wrap(s.function.names.at + span.at), count = span.count)
+  return own.of(s.module.names.used()) else ""
 }
 
 // Whether [number] is a value of this function, and has the name [name].
@@ -502,7 +503,7 @@ positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
   let name = s.name_here()
   if name == "" { s.miss(.name) }
   let place = s.module.values.count
-  let span = Pir.Span(at = next(s.module.names.count, s.function.names), count = u32(length(name))) else { return }
+  let span = Spans.Span(at = next(s.module.names.count, s.function.names), count = u32(length(name))) else { return }
   let own: u32 in 0..=Indexes.most = place else {
     s.miss(.room)
     return
@@ -534,7 +535,7 @@ positional fn typed(s: &Scribe, number: u32) { s.set_type(number, s.type(s.value
 
 // Goes over a type for each result of [step], or nothing where it has none.
 positional fn result_types(s: &Scribe, step: Pir.Step) {
-  var made = Pir.Span(at = step.results.at)
+  var made = Spans.Span(at = step.results.at)
   if s.has(" -> (", step.results.count > 0) {
     made = s.list(span = step.results, do = (at) { s.typed(at) })
   }
@@ -551,7 +552,7 @@ positional fn use(s: &Scribe) {
 }
 
 positional fn values(s: &Scribe, count: u32) {
-  let _ = s.several(span = Pir.Span(count = count), do = (_) { s.use() })
+  let _ = s.several(span = Spans.Span(count = count), do = (_) { s.use() })
 }
 
 // The type of the value that row [at] of the module's `operands` names.
@@ -562,7 +563,7 @@ positional fn operand_type(s: &Scribe, at: u32) -> Pir.Type {
 // Goes over a list of [count] values behind [text], and returns how many there are.
 positional fn handed(s: &Scribe, text: [u8], count: u32) -> u32 {
   s.says(text)
-  return s.list(span = Pir.Span(count = count), do = (_) { s.use() }).count
+  return s.list(span = Spans.Span(count = count), do = (_) { s.use() }).count
 }
 
 // Goes over [text], which says [trait] of the step. Returns whether it stands there.
@@ -602,7 +603,7 @@ positional fn loop_head(s: &Scribe, step: &Pir.Step, own: u32) {
     let _ = s.marks(&step, " ends", .ends)
   }
   let counters: u32 = if is_indexed then 1 else 0
-  let rest = Pir.Span(at = wrap(params.at + counters), count = wrap(params.count - counters))
+  let rest = Spans.Span(at = wrap(params.at + counters), count = wrap(params.count - counters))
   if s.has(" carry(", params.count > counters) {
     let _ = s.list(span = rest, do = (at) { s.carried(at, region) })
   }
@@ -647,7 +648,7 @@ positional fn distances(s: &Scribe, step: &Pir.Step) {
 positional fn numbers(s: &Scribe, step: &Pir.Step, count: u32, kind: Kinds.Kind) {
   let own = s.function.numbers
   let all = s.begun(step.extra, s.module.numbers.count, own)
-  step.extra = Pir.Span(at = all.at, count = count)
+  step.extra = Spans.Span(at = all.at, count = count)
   for k in 0..count {
     if k > 0 { s.says(", ") }
     s.keep(&s.module.numbers, s.literal(kind, row(&s.module.numbers, own, wrap(all.at + k), 0)))
@@ -802,7 +803,7 @@ positional fn step(s: &Scribe, own: u32) {
   s.parts(&step, own, row.form)
   if step.op == .branch { step.region = s.begin_region(step.region, own) }
   if not s.is_writing {
-    step.operands = Pir.Span(at = next(first, s.function.operands), count = sat(s.operand - first))
+    step.operands = Spans.Span(at = next(first, s.function.operands), count = sat(s.operand - first))
     s.give_types(step, row.gives, first)
     s.keep(&s.module.steps, step)
   }
@@ -815,7 +816,7 @@ positional fn step(s: &Scribe, own: u32) {
 positional fn begin_region(s: &Scribe, number: u32, owner: u32) -> u32 {
   if s.is_writing { return number }
   let own = next(s.module.regions.count, s.function.regions)
-  let params = Pir.Span(at = next(s.module.values.count, s.function.values))
+  let params = Spans.Span(at = next(s.module.values.count, s.function.values))
   s.keep(&s.module.regions, Pir.Region(params = params, owner = owner, parent = s.region))
   return own
 }
@@ -976,7 +977,7 @@ positional fn push_block(s: &Scribe, at: u32) {
   push.name = s.word(push.name)
   push.size = s.number_after(" size ", push.size)
   s.says(" {\n")
-  push.members = s.begun(push.members, s.module.members.count, Pir.Span())
+  push.members = s.begun(push.members, s.module.members.count, Spans.Span())
   for k in 0..greatest(u32) {
     if s.has("}\n", k == push.members.count) or s.fault.wanted != .nothing { break }
     var member = s.module.members.get(push.members.at + k) else Pir.Member()
@@ -1002,7 +1003,7 @@ positional fn table(s: &Scribe, at: u32) {
   if not s.has("]", table.count == 0) {
     let bytes = min(table.type.kind.bytes(), 16)
     let low = stack([u8; 16])
-    let rows = s.several(span = Pir.Span(count = table.count), do = (k) {
+    let rows = s.several(span = Spans.Span(count = table.count), do = (k) {
       let from = table.at + k * bytes
       let data = s.module.data.used()
       let own = data[from..from + bytes] else []
@@ -1037,9 +1038,9 @@ positional fn external(s: &Scribe, at: u32) {
   e.versioned = s.has(" version ", e.versioned)
   if e.versioned { e.version = s.quoted(e.version) }
   s.says(" (")
-  e.takes = s.begun(e.takes, s.module.types.count, Pir.Span())
+  e.takes = s.begun(e.takes, s.module.types.count, Spans.Span())
   let behind = wrap(e.takes.at + e.takes.count)
-  let all = Pir.Span(at = e.takes.at, count = wrap(e.takes.count + (if e.variadic then 1 else 0)))
+  let all = Spans.Span(at = e.takes.at, count = wrap(e.takes.count + (if e.variadic then 1 else 0)))
   let _ = s.list(span = all, do = (row) {
     if s.has("...", row == behind) {
       e.variadic = true

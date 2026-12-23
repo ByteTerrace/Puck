@@ -18,6 +18,7 @@ import Lists
 import Loops
 import Pir
 import Ranges
+import Spans
 import Unused
 
 const nowhere: u32 = Pir.nowhere
@@ -118,7 +119,10 @@ positional fn list(c: &Edited.Code, m: &Pir.Module, all: &[Own], order: &Lists.L
         continue
       }
       own.met = .open
-      let steps = Pir.rows(of = m.steps.used(), span = (m.functions.get(own.row - 1) else Pir.Function()).steps) else {
+      let steps = Spans.of(
+        span = (m.functions.get(own.row - 1) else Pir.Function()).steps,
+        items = m.steps.used(),
+      ) else {
         break
       }
       // The last is done first.
@@ -215,7 +219,7 @@ positional fn is_wide(body: &Pir.Body) -> bool {
   let params = (body.regions[0] else Pir.Region()).params
   let last = body.steps[wrap(length(body.steps) - 1)] else { return false }
   let word = Pir.vector(kind = .u64, lanes = 4)
-  let given = Pir.rows(of = body.values, span = params) else { return false }
+  let given = params.of(body.values) else { return false }
   return any(for v in given { v.type == word })
       or any(for v in Pir.reads(of = &body, step = last) { (body.values[v] else Pir.Value()).type == word })
 }
@@ -276,14 +280,14 @@ positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, number
   made = Pir.begin(of = &m)
   for v in to.values.used() {
     var value = v
-    value.name = c.room.put_all(&m.names, Pir.rows(of = c.names.used(), span = v.name) else "")
+    value.name = c.room.put_all(&m.names, v.name.of(c.names.used()) else "")
     wrap(value.name.at -= made.names.at)
     c.room.push(&m.values, value)
   }
   for s in to.steps.used() {
     var step = s
     if s.op == .constant or s.op == .prove {
-      step.extra = c.room.put_all(&m.numbers, Pir.rows(of = c.numbers.used(), span = s.extra) else [])
+      step.extra = c.room.put_all(&m.numbers, s.extra.of(c.numbers.used()) else [])
       wrap(step.extra.at -= made.numbers.at)
     }
     c.room.push(&m.steps, step)

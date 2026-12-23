@@ -18,6 +18,7 @@ import Measures
 import Memory
 import Merged
 import Pir
+import Spans
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -74,8 +75,8 @@ export struct Site { unit: u32 line: u32 function: [u8] op: Pir.Op }
 /// Why something has the value that it has. The cause 0 is none.
 export struct Cause {
   text: [u8]
-  parents: Pir.Span    /// in [Slice.links]
-  parts: Pir.Span      /// for a vector the causes of its lanes, or nothing
+  parents: Spans.Span    /// in [Slice.links]
+  parts: Spans.Span      /// for a vector the causes of its lanes, or nothing
   tick: u64            /// the earlier tick that wrote what this read at the byte [at] of the arena, or 0
   at: u32
   series: u32          /// the series of writes to which this belongs, or 0
@@ -103,7 +104,7 @@ export struct Series { by: u64 count: u64 before: u32 within: u32 last: u32 next
 
 // A loop that runs. [around] is the one around it, and [depth] how many those are.
 export struct Turns {
-  by: u64 frame: u32 around: u32 depth: u32 carried: Pir.Span turn: u64 counter: [u8] counts: u32 start: u32
+  by: u64 frame: u32 around: u32 depth: u32 carried: Spans.Span turn: u64 counter: [u8] counts: u32 start: u32
 }
 
 export struct Frame {
@@ -232,7 +233,7 @@ positional fn cause(s: &Slice, at: u32) -> Cause {
 }
 
 /// The causes behind [span].
-export positional fn linked(s: &Slice, span: Pir.Span) -> [u32] { return Pir.each(s.links.used(), span) }
+export positional fn linked(s: &Slice, span: Spans.Span) -> [u32] { return span.each(s.links.used()) }
 
 /// The series numbered [at].
 export positional fn series_at(s: &Slice, at: u32) -> Series {
@@ -241,7 +242,7 @@ export positional fn series_at(s: &Slice, at: u32) -> Series {
 }
 
 // Puts [all] behind the links, but for those that are none and those that are there already.
-positional fn link(s: &Slice, all: [u32]) -> Pir.Span {
+positional fn link(s: &Slice, all: [u32]) -> Spans.Span {
   let at = s.links.count
   for one in all {
     if one == 0 { continue }
@@ -249,7 +250,7 @@ positional fn link(s: &Slice, all: [u32]) -> Pir.Span {
     if any(for x in there { x == one }) { continue }
     s.room.push(&s.links, one)
   }
-  return Pir.Span(at = at, count = wrap(s.links.count - at))
+  return Spans.since(at = at, end = s.links.count)
 }
 
 positional fn add(s: &Slice, one: Cause) -> u32 {
@@ -527,7 +528,7 @@ positional fn lane_at(c: &Code, value: u32, lane: u32) -> u128 {
 }
 
 positional fn label(c: &Code, value: u32) -> [u8] {
-  return Pir.each(c.run.body.names, (c.run.body.values[value] else Pir.Value()).name)
+  return Spans.each(span = (c.run.body.values[value] else Pir.Value()).name, items = c.run.body.names)
 }
 
 // Numbers of one kind as an author reads it, with the steps behind it that a fixed-point one counts.
@@ -1123,7 +1124,7 @@ positional fn open_frame(s: &Slice, c: &Code, invoked: Site) {
   s.room.push(&s.frames, made)
 }
 
-positional fn params_of(c: &Code, region: u32) -> Pir.Span {
+positional fn params_of(c: &Code, region: u32) -> Spans.Span {
   return (c.run.body.regions[region] else Pir.Region()).params
 }
 

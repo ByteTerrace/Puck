@@ -518,7 +518,7 @@ positional fn by_path(a: &Answers.Answer) -> [u32] {
 // Whether a program has both files.
 positional fn is_beside(a: &Answers.Answer, one: u32, other: u32) -> bool {
   for program in a.table.programs.used() {
-    let files = Pir.each(a.table.members.used(), program.files)
+    let files = program.files.each(a.table.members.used())
     if any(for x in files { x == one }) and any(for x in files { x == other }) { return true }
   }
   return false
@@ -718,7 +718,7 @@ positional fn has_at(all: [bool], at: u64) -> bool { return all[at] else false }
 positional fn spread(a: &Answers.Answer, program: Symbols.Program, named: [bool], marks: &[bool], back: bool) {
   let t = &a.table
   let wide = u64(t.pages.count)
-  let files = Pir.each(t.members.used(), program.files)
+  let files = program.files.each(t.members.used())
   for _ in 0..length(files) {
     var is_changed = false
     for from in files {
@@ -748,7 +748,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
   let parts: &[bool] = t.room.zeros(count * t.programs.count)
   for p in 0..t.programs.count {
     let program = t.programs.get(p) else { break }
-    let files = Pir.each(t.members.used(), program.files)
+    let files = program.files.each(t.members.used())
     let part = &parts[count * p..count * p + count] else { break }
     for n in wanted {
       let own = page(&a, n.page)

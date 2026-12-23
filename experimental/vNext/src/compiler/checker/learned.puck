@@ -23,6 +23,7 @@ import Draft
 import Edited
 import Lists
 import Pir
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -36,7 +37,7 @@ export positional struct Fact { low: u32 high: u32 gap: i256 }
 export positional struct Part { of: u32 times: i256 }
 
 /// That the values that [parts] of [Learned.parts] lists and [plus] are at most 0 together.
-export positional struct Sum { parts: Pir.Span plus: i256 }
+export positional struct Sum { parts: Spans.Span plus: i256 }
 
 /// A fact, with the one before it that says something of the same [low], and of the same [high], as [Draft.Known.up]
 /// has it. A question reads only those of the values that it gets to.
@@ -82,10 +83,10 @@ export positional struct Mark { facts: u32 changed: u32 memory: u32 sums: u32 na
 
 /// What was known only behind a condition, for [again].
 export struct Kept {
-  facts: Pir.Span = Pir.Span()
-  ranges: Pir.Span = Pir.Span()
-  memory: Pir.Span = Pir.Span()
-  sums: Pir.Span = Pir.Span()
+  facts: Spans.Span = Spans.Span()
+  ranges: Spans.Span = Spans.Span()
+  memory: Spans.Span = Spans.Span()
+  sums: Spans.Span = Spans.Span()
 }
 
 /// What the name of a value has more than its number.
@@ -96,7 +97,7 @@ export positional struct Stride { name: u32 value: u32 times: i256 }
 
 /// A place in memory: [past] bytes behind the address [value] that the name [root] stands for, and the [Stride]s [by]
 /// more. Nobody knows which place it is where [root] is 0.
-export struct Spot { root: u32 = 0 value: u32 = nowhere past: i256 = 0 by: Pir.Span = Pir.Span() }
+export struct Spot { root: u32 = 0 value: u32 = nowhere past: i256 = 0 by: Spans.Span = Spans.Span() }
 
 /// That [spot] holds [value], which is of the type [type] in the table of types and has [bytes], and goes by the name
 /// [name]. Without a name it says that something was written, and that nothing before it counts.
@@ -141,7 +142,7 @@ export struct Learned {
   strides: Lists.List(Stride)   /// Those of all spots.
   state: u32                    /// The name of the module's own state, where `tick` and `begin` are checked, or 0.
   state_at: u32                 /// The address of it.
-  outside: Pir.Span             /// The names of its inputs. No other module has that state, so none lies in it.
+  outside: Spans.Span             /// The names of its inputs. No other module has that state, so none lies in it.
   names: u32                    /// How many names were given, each of which stands for one place or variable.
   changes: u32                  /// How often something new was known.
   turn: u32                     /// How many questions there were.
@@ -781,10 +782,10 @@ export positional fn put_off(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept { r
 
 positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
   var kept = Kept(
-    facts = Pir.Span(at = l.kept_facts.count),
-    ranges = Pir.Span(at = l.kept_ranges.count),
-    memory = Pir.Span(at = l.kept_memory.count),
-    sums = Pir.Span(at = l.kept_sums.count),
+    facts = Spans.Span(at = l.kept_facts.count),
+    ranges = Spans.Span(at = l.kept_ranges.count),
+    memory = Spans.Span(at = l.kept_memory.count),
+    sums = Spans.Span(at = l.kept_sums.count),
   )
   let room = &d.code.room
   for k in to.sums..max(l.known.count, to.sums) { room.push(&l.kept_sums, l.known.get(k) else 0) }
@@ -1068,7 +1069,7 @@ export positional fn promise(l: &Learned, d: &Draft.Draft, value: u32, a: u32, m
 export positional fn new_sum(l: &Learned, d: &Draft.Draft, parts: [Part], plus: i256) -> u32 {
   let at = l.parts.count
   for one in parts { d.code.room.push(&l.parts, one) }
-  return d.code.room.put(&l.sums, (Pir.Span(at = at, count = sat(l.parts.count - at)), plus))
+  return d.code.room.put(&l.sums, (Spans.since(at = at, end = l.parts.count), plus))
 }
 
 /// Has it known that the sum [nth] is at most 0 where the condition [value] holds.
@@ -1303,7 +1304,7 @@ positional fn seen(l: &Learned) -> [Held] {
 }
 
 positional fn strides_of(l: &Learned, spot: Spot) -> [Stride] {
-  return Pir.rows(of = l.strides.used(), span = spot.by) else []
+  return spot.by.of(l.strides.used()) else []
 }
 
 /// What the place [spot] of a [type] is known to hold.
@@ -1408,13 +1409,13 @@ export positional fn recall(l: &Learned, d: &Draft.Draft, kept: Kept) {
 
 /// Whether a place was written before [kept] was taken back.
 export positional fn writes(l: &Learned, kept: Kept) -> bool {
-  let rows = Pir.rows(of = l.kept_memory.used(), span = kept.memory) else []
+  let rows = kept.memory.of(l.kept_memory.used()) else []
   return any(for one in rows { one.name == 0 })
 }
 
 // Whether what goes by [name] was still known where [kept] was taken back.
 positional fn is_left(l: &Learned, kept: Kept, name: u32) -> bool {
-  let rows = Pir.rows(of = l.kept_memory.used(), span = kept.memory) else []
+  let rows = kept.memory.of(l.kept_memory.used()) else []
   var is_left = true
   for one in rows { if one.name == 0 { is_left = false } else if one.name == name { is_left = true } }
   return is_left
@@ -1446,7 +1447,7 @@ export positional fn either_memory(l: &Learned, d: &Draft.Draft, a: Kept, b: Kep
 // Knows that the members live which did where [kept] was taken back, but for those that the rows of [Learned.memory]
 // from [from] to before [end] knew before that way began.
 positional fn live_on(l: &Learned, d: &Draft.Draft, kept: Kept, from: u32, end: u32) {
-  let rows = Pir.rows(of = l.kept_memory.used(), span = kept.memory) else []
+  let rows = kept.memory.of(l.kept_memory.used()) else []
   for one in rows {
     if not one.lives or not l.is_left(kept, one.name) or l.is_alive(one.value) { continue }
     var is_older = false

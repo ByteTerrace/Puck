@@ -239,7 +239,7 @@ positional fn flatten(w: &Work, a: &Answers.Answer, b: &Pir.Body, number: u32, n
     }
     fill(&regions, &b, step.region, step.region)
     fill(&regions, &b, step.other, step.other)
-    let reads = Pir.each(b.operands, step.operands)
+    let reads = step.operands.each(b.operands)
     // What is proved about a value makes no code: the value stands for itself.
     if step.op == .prove {
       let there = made_of(&w, &made, reads[0] else nowhere)
@@ -287,7 +287,7 @@ positional fn type_of(b: &Pir.Body, value: u32) -> Pir.Type { return (b.values[v
 positional fn role_of(b: &Pir.Body, step: Pir.Step) -> Pieces.Role {
   let op = step.op
   if op == .constant { return .constant }
-  let reads = Pir.each(b.operands, step.operands)
+  let reads = step.operands.each(b.operands)
   let is_alike = type_of(&b, reads[0] else nowhere) == type_of(&b, reads[1] else nowhere)
   if (op.trades() and is_alike) or op == .multiply_wide or op == .multiply_carryless or op == .lanes_equal {
     return .commutes
@@ -315,7 +315,7 @@ positional fn kind_of(b: &Pir.Body, step: Pir.Step) -> u64 {
     for c in Alone.kind_of(&b, step) { h = Hashes.fold_word(h, c, 0) }
     return h
   }
-  for v in Pir.each(b.operands, step.operands) {
+  for v in step.operands.each(b.operands) {
     let type = type_of(&b, v)
     h = Hashes.fold_word(h, (u64(u8(type.kind)) << 8) | type.lanes, 0)
   }

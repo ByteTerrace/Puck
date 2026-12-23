@@ -22,6 +22,7 @@ import Pir
 import Programs
 import Rooms
 import Selection
+import Spans
 import Texts
 import Views
 
@@ -125,12 +126,12 @@ export fn is_whole(c: &Code) -> bool {
   return not any(for one in c.merge.to.externals.used() { one.convention == .puck })
 }
 
-positional fn put_name(c: &Code, f: &Pir.Function, number: u32) -> Pir.Span {
+positional fn put_name(c: &Code, f: &Pir.Function, number: u32) -> Spans.Span {
   let m = &c.merge.to
   let at = wrap(m.names.count - f.names.at)
   c.merge.room.push_all(&m.names, "v")
   c.merge.room.put_number(&m.names, number)
-  return Pir.Span(at = at, count = wrap(m.names.count - f.names.at - at))
+  return Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
 }
 
 positional fn put_value(c: &Code, f: &Pir.Function, number: u32, type: Pir.Type, step: u32) {
@@ -161,8 +162,8 @@ export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
     room.push(&m.operands, 0)
     let row = Pir.Step(
       op = if leaf.points then .offset else .load,
-      results = Pir.Span(at = k + 1, count = 1),
-      operands = Pir.Span(at = k, count = 1),
+      results = Spans.Span(at = k + 1, count = 1),
+      operands = Spans.Span(at = k, count = 1),
       number = leaf.at,
     )
     room.push(&m.steps, row)
@@ -171,12 +172,12 @@ export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
   put_value(&c, &f, line, Pir.single(kind = .u32), count)
   for k in 0..count { room.push(&m.operands, k + 1) }
   room.push(&m.operands, 0)
-  let handed = Pir.Span(at = count, count = line)
-  let call = Pir.Step(op = .call, results = Pir.Span(at = line, count = 1), operands = handed, symbol = block)
+  let handed = Spans.Span(at = count, count = line)
+  let call = Pir.Step(op = .call, results = Spans.Span(at = line, count = 1), operands = handed, symbol = block)
   room.push(&m.steps, call)
   room.push(&m.operands, line)
-  room.push(&m.steps, Pir.Step(op = .leave, operands = Pir.Span(at = wrap(2 * count + 1), count = 1)))
-  let whole = Pir.Region(params = Pir.Span(at = 0, count = 1), end = wrap(count + 2), owner = nowhere)
+  room.push(&m.steps, Pir.Step(op = .leave, operands = Spans.Span(at = wrap(2 * count + 1), count = 1)))
+  let whole = Pir.Region(params = Spans.Span(at = 0, count = 1), end = wrap(count + 2), owner = nowhere)
   room.push(&m.regions, whole)
   room.push(&m.params, Pir.Param())
   f.params.count = 1

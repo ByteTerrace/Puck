@@ -10,6 +10,7 @@ module Executables
 import Growable
 import Indexes
 import Memory
+import Spans
 import Texts
 import Views
 
@@ -22,9 +23,6 @@ export const most_imports: u32 = 1 << 20
 /// The most bytes that a program can take in memory: code reaches everything with a signed distance of 32 bits.
 export const most_bytes: u64 = 2147479551
 
-/// A run of elements in one of the pools of an [Image].
-export struct Run { start: u32 = 0 count: u32 = 0 }
-
 /// A function in the code, which spans the bytes from [begin] on.
 export struct Function {
   begin: u32
@@ -33,14 +31,14 @@ export struct Function {
   name: u32
   /// Its bytes of the unwind data. A function that has none never moves the stack pointer. Every other one but the
   /// entry begins with the four bytes that save RBP and copy RSP to it.
-  unwind: Run
+  unwind: Spans.Span
   /// Its elements of the returns of the image.
-  returns: Run
+  returns: Spans.Span
 }
 
 /// A function of the system: its library, its name there, and the version that an ELF file can ask for. Each is a run
 /// of the texts of the image.
-export struct Import { library: Run symbol: Run version: Run }
+export struct Import { library: Spans.Span symbol: Spans.Span version: Spans.Span }
 
 /// What a place in the code leads to.
 export enum Target: u32 { code = 0 constants = 1 data = 2 import = 3 }
@@ -70,9 +68,9 @@ export struct Image {
   fixups: [Fixup]
 }
 
-/// Returns the text that [run] names, or an empty one if it leaves the pool.
-export fn text(of: &Image, run: Run) -> [u8] {
-  return of.texts[run.start..run.start + run.count] else ""
+/// Returns the text that [span] names, or an empty one if it leaves the pool.
+export fn text(of: &Image, span: Spans.Span) -> [u8] {
+  return span.of(of.texts) else ""
 }
 
 // ---- What is not known before it is written
@@ -157,7 +155,7 @@ export struct Slots {
   /// For each slot, where it lies, counted from where the program is loaded. The writer of the file fills this in.
   places: &[u64]
   /// The names of the libraries, each as the first import has it.
-  libraries: &[Run]
+  libraries: &[Spans.Span]
 }
 
 // Whether [name] has a character, and none but the printable ones of ASCII without the space.
@@ -199,7 +197,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
   let imports = room([Import; n], &from) else { return false }
   let homes = room([u32; n], &from) else { return false }
   let places = room([u64; n], &from) else { return false }
-  let libraries = room([Run; n], &from) else { return false }
+  let libraries = room([Spans.Span; n], &from) else { return false }
   var count: u32 = 0
   var named: u32 = 0
   for i in 0..n {

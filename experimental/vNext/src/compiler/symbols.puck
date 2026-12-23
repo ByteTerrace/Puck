@@ -27,6 +27,7 @@ import References
 import Rooms
 import Sessions
 import Sorts
+import Spans
 import Texts
 import Views
 
@@ -38,11 +39,11 @@ export struct Source {
   text: [u8] = ""
   standard: bool = false     /// Whether it is of the standard library.
   file: u64 = 0              /// The address of its [Files.File].
-  pages: Pir.Span = Pir.Span()  /// In [Table.pages].
+  pages: Spans.Span = Spans.Span()  /// In [Table.pages].
 }
 
 /// A program: its files in [Table.members], and the address of its [Sessions.Session] once it is checked.
-export struct Program { files: Pir.Span = Pir.Span() session: u64 = 0 }
+export struct Program { files: Spans.Span = Spans.Span() session: u64 = 0 }
 
 /// A module, an interface, a world or a node.
 export struct Page {
@@ -119,7 +120,7 @@ export positional fn session_at(at: u64) -> &[Sessions.Session] where length(res
 
 /// Begins the next program, whose files [give] adds.
 export fn begin_program(t: &Table) {
-  t.room.push(&t.programs, Program(files = Pir.Span(at = t.members.count, count = 0)))
+  t.room.push(&t.programs, Program(files = Spans.Span(at = t.members.count, count = 0)))
 }
 
 /// Adds a file to the last program. [path] and [text] have to stay. Returns `false` if there is no memory.
@@ -133,7 +134,7 @@ export fn give(t: &Table, path: [u8], text: [u8], standard: bool) -> bool {
     at = t.sources.count
     let from = t.pages.count
     list_pages(&t, at, file)
-    let pages = Pir.Span(at = from, count = wrap(t.pages.count - from))
+    let pages = Spans.since(at = from, end = t.pages.count)
     t.room.push(&t.sources, Source(path = path, text = text, standard = standard, file = file, pages = pages))
   }
   t.room.push(&t.members, at)
@@ -282,7 +283,7 @@ export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> 
   // What asks for the waits plays the program, and has no state from before.
   s.makes = asked & .waits != .none
   let given = stack(Lists.List(u32))
-  for at in Pir.each(t.members.used(), whole.files) {
+  for at in whole.files.each(t.members.used()) {
     let is_left_out = length(only) > 0 and not (only[at] else false)
     if is_left_out { continue }
     let one = t.sources.get(at) else { continue }
@@ -306,7 +307,7 @@ export positional fn is_wrong(s: &Sessions.Session) -> bool {
 }
 
 // Where the pages lie in [Taking.targets] that the name of a module leads to.
-struct Home { name: [u8] = "" targets: Pir.Span = Pir.Span() }
+struct Home { name: [u8] = "" targets: Spans.Span = Spans.Span() }
 
 struct Taking { homes: Lists.List(Home) targets: Lists.List(u32) }
 
@@ -321,7 +322,7 @@ positional fn page_of(t: &Table, s: &Sessions.Session, given: [u32], at: u32) ->
 }
 
 positional fn homes(t: &Table, s: &Sessions.Session, given: [u32], all: &Taking, name: [u8]) -> [u32] {
-  for one in all.homes.used() { if one.name == name { return Pir.each(all.targets.used(), one.targets) } }
+  for one in all.homes.used() { if one.name == name { return one.targets.each(all.targets.used()) } }
   let from = all.targets.count
   if name == "host" {
     for k in 0..t.pages.count { if (t.pages.get(k) else Page()).name == "Host" { t.room.push(&all.targets, k) } }
@@ -332,9 +333,9 @@ positional fn homes(t: &Table, s: &Sessions.Session, given: [u32], all: &Taking,
       if let page = page_of(&t, &s, given, k) { t.room.push(&all.targets, page) }
     }
   }
-  let targets = Pir.Span(at = from, count = wrap(all.targets.count - from))
+  let targets = Spans.since(at = from, end = all.targets.count)
   t.room.push(&all.homes, Home(name = name, targets = targets))
-  return Pir.each(all.targets.used(), targets)
+  return targets.each(all.targets.used())
 }
 
 // Takes what the names in the modules of [s] stand for.
@@ -427,7 +428,7 @@ export positional fn written(name: [u8]) -> [u8] {
 // The modules and interfaces that a link in a file of [program] can name, its own first.
 positional fn tops(t: &Table, program: Program) -> [Comments.Top] {
   let all = stack(Lists.List(Comments.Top))
-  let own = Pir.each(t.members.used(), program.files)
+  let own = program.files.each(t.members.used())
   for others in 0..2 {
     for one in t.pages.used() {
       if one.kind != .Module and one.kind != .Interface { continue }
@@ -452,7 +453,7 @@ positional fn follow(t: &Table) {
   let done: &[bool] = t.room.zeros(t.sources.count)
   for program in t.programs.used() {
     let near = tops(&t, program)
-    for source in Pir.each(t.members.used(), program.files) {
+    for source in program.files.each(t.members.used()) {
       let is_done = done[source] else true
       if is_done { continue }
       done[source] = true else { continue }

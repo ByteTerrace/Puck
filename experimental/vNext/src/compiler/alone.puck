@@ -15,6 +15,7 @@ import Merged
 import Pages
 import Pir
 import PirText
+import Spans
 import Steps
 import Texts
 
@@ -45,7 +46,7 @@ export positional fn maker(b: &Pir.Body, value: u32) -> u32? {
 /// mask.
 export positional fn kind_of(b: &Pir.Body, step: Pir.Step) -> [u8] {
   let type = (b.values[step.results.at] else Pir.Value()).type
-  let lanes = Pir.each(b.numbers, step.extra)
+  let lanes = step.extra.each(b.numbers)
   let value = lanes[0] else 0
   if any(for x in lanes { x != value }) { return "#" }
   if value == 0 { return "0" }
@@ -137,7 +138,7 @@ positional fn formula(
   to: &Lists.List(u8),
 ) depth 40 bound 1 << 20 {
   let step = b.steps[at] else { return }
-  let reads = Pir.each(b.operands, step.operands)
+  let reads = step.operands.each(b.operands)
   let type = (b.values[step.results.at] else Pir.Value()).type
   let first = reads[0] else nowhere
   let second = reads[1] else nowhere
@@ -238,7 +239,7 @@ positional fn add_step(g: &Merged.Merge, d: &Draft, row: Pir.Step, reads: [u32],
   let at = wrap(g.to.steps.count - d.steps)
   step.operands = g.room.put_all(&g.to.operands, reads)
   step.operands.at = wrap(step.operands.at - d.operands)
-  step.results = Pir.Span(at = wrap(g.to.values.count - d.values), count = wrap(u32(length(gives))))
+  step.results = Spans.Span(at = wrap(g.to.values.count - d.values), count = wrap(u32(length(gives))))
   for type in gives { let _ = add_value(&g, &d, type, at) }
   g.room.push(&g.to.steps, step)
   return step.results.at
@@ -259,7 +260,7 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
   d.numbers = m.numbers.count
   var f = Pir.Function(name = g.main, effect = .present)
   f.params.at = m.params.count
-  f.regions = Pir.Span(at = m.regions.count, count = 1)
+  f.regions = Spans.Span(at = m.regions.count, count = 1)
   let end = steps[length(steps) - 1] else { return false }
   let last = b.steps[end] else { return false }
   // The parameters come before all other values.
@@ -270,7 +271,7 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
     let is_shaped = step.shape != 0
         or ((step.op == .load or step.op == .store or step.op == .offset) and step.extra.count != 0)
     if is_shaped or step.region != 0 { return false }
-    for was in Pir.each(b.operands, step.operands) {
+    for was in step.operands.each(b.operands) {
       let value = behind(&b, was)
       let made = maker(&b, value) else nowhere
       if any(for x in steps { x == made }) or any(for x in taken.used() { x == value }) { continue }
@@ -282,7 +283,7 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
       g.room.push(&m.params, Pir.Param())
     }
   }
-  let results = Pir.each(b.values, last.results)
+  let results = last.results.each(b.values)
   let to = stack(Lists.List(u32))
   for one in results {
     if one.type.lanes == 1 { continue }
@@ -331,7 +332,7 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
     for at in steps {
       let step = b.steps[at] else { return false }
       let reads = stack(Lists.List(u32))
-      for was in Pir.each(b.operands, step.operands) {
+      for was in step.operands.each(b.operands) {
         let value = behind(&b, was)
         if let now = d.find(value) {
           g.room.push(&reads, proved(&g, &d, &b, was, now))
@@ -365,14 +366,14 @@ positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) 
   }
   f.gives.count = wrap(m.outcomes.count - f.gives.at)
   let _ = add_step(&g, &d, Pir.Step(op = .leave), gives.used(), [])
-  f.steps = Pir.Span(at = d.steps, count = wrap(m.steps.count - d.steps))
-  f.values = Pir.Span(at = d.values, count = wrap(m.values.count - d.values))
-  f.operands = Pir.Span(at = d.operands, count = wrap(m.operands.count - d.operands))
-  f.numbers = Pir.Span(at = d.numbers, count = wrap(m.numbers.count - d.numbers))
+  f.steps = Spans.since(at = d.steps, end = m.steps.count)
+  f.values = Spans.since(at = d.values, end = m.values.count)
+  f.operands = Spans.since(at = d.operands, end = m.operands.count)
+  f.numbers = Spans.since(at = d.numbers, end = m.numbers.count)
   g.room.push(
     &m.regions,
     Pir.Region(
-      params = Pir.Span(at = 0, count = f.params.count),
+      params = Spans.Span(at = 0, count = f.params.count),
       first = 0,
       end = f.steps.count,
       owner = nowhere,
@@ -398,11 +399,11 @@ positional fn add_copy(g: &Merged.Merge, d: &Draft, b: &Pir.Body, step: Pir.Step
   row.holds = 0
   row.buffer = 0
   if step.op == .constant or step.op == .prove {
-    row.extra = g.room.put_all(&g.to.numbers, Pir.each(b.numbers, step.extra))
+    row.extra = g.room.put_all(&g.to.numbers, step.extra.each(b.numbers))
     row.extra.at = wrap(row.extra.at - d.numbers)
   }
   let gives = stack(Lists.List(Pir.Type))
-  for one in Pir.each(b.values, step.results) { g.room.push(&gives, one.type) }
+  for one in step.results.each(b.values) { g.room.push(&gives, one.type) }
   return add_step(&g, &d, row, reads, gives.used())
 }
 

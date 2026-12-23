@@ -19,6 +19,7 @@ import Payloads
 import Pir
 import Places
 import Records
+import Spans
 import TellNames
 import TellTypes
 import Types
@@ -93,7 +94,7 @@ positional fn held(c: &Checking.Checking, at: Checking.Found, type: u32) -> Chec
 
 /// Ends all that the call of a function with the parameters [params] may write, which gets the types of the run [with]
 /// for those that it leaves open, and the blocks from [handed] on.
-export positional fn called(c: &Checking.Checking, params: Pir.Span, with: u32, handed: u32) {
+export positional fn called(c: &Checking.Checking, params: Spans.Span, with: u32, handed: u32) {
   if not is_any(&c) { return }
   for k in handed..max(handed, c.gives_over.count) {
     let node = (c.gives_over.get(k) else Checking.Give()).node

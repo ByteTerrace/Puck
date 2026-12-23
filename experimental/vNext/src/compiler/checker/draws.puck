@@ -27,6 +27,7 @@ import Quotes
 import Records
 import Repeats
 import Sha256
+import Spans
 import TellScripts
 import TellTypes
 import Texts
@@ -88,7 +89,7 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
 /// on `next_random` counts from 0 for each source. The script of a struct counts from [drawn_by_one] for each struct
 /// before its own, and [number] is how many of these there are. For any other block that is [nowhere].
 export positional fn begin(c: &Checking.Checking, node: u32, world: u32, number: u32) {
-  c.counts = Pir.Span()
+  c.counts = Spans.Span()
   if c.sources.count == 0 { return }
   let end = max(node, c.tree.node(node).next)
   if not any(for at in node..end { c.kind(at) == .Invoke and is_draw(c.built_in(at).does) }) { return }

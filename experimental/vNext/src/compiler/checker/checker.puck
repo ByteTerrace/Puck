@@ -99,6 +99,7 @@ import Recursion
 import Rounds
 import Scripts
 import Sketches
+import Spans
 import Statements
 import Structs
 import Supplies
@@ -519,8 +520,8 @@ positional fn enter(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
   let end = c.args.count
   name_like(&c, at, end)
-  let opens = Pir.rows(of = c.opens.used(), span = own.opens) else []
-  let extra = if length(opens) == 0 then Pir.Span() else Opens.fillers(&c, Opens.listed(&c, opens))
+  let opens = own.opens.of(c.opens.used()) else []
+  let extra = if length(opens) == 0 then Spans.Span() else Opens.fillers(&c, Opens.listed(&c, opens))
   let _ = Rounds.enter(&c, at, extra)
   let params = Checking.args_of(&c, 0, end)
   c.draft.code.set_params(0, params)
@@ -670,7 +671,7 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
         let _ = c.is_done(own.name, false)
       }
     }
-    done.calls = Pir.Span()
+    done.calls = Spans.Span()
   }
   // Its names and shapes stay: their indexes are written in place, and would know numbers that are gone.
   let now = c.module
@@ -1322,7 +1323,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if not c.migrates { Feeds.settle(&c) }
   if not d.code.write(0, &to) { return }
   let row = &c.functions.used()[at] else { return }
-  row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
+  row.calls = Spans.since(at = calls, end = c.calls.count)
   let name = if Rounds.is_counted(Rounds.of(&c, at)) then Rounds.again(&c, own.name) else own.name
   put(&c, own, &to, name)
 }
@@ -1369,7 +1370,7 @@ positional fn unwritten(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
   if not c.draft.code.write(0, &to) { return }
   let row = &c.functions.used()[at] else { return }
-  row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
+  row.calls = Spans.since(at = calls, end = c.calls.count)
   put(&c, own, &to, own.name)
 }
 
@@ -1411,7 +1412,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.indices.count = 0
   c.laps.count = 0
   c.paces = Lists.List(memory = [])
-  c.counts = Pir.Span()
+  c.counts = Spans.Span()
   c.returned.count = 0
   c.valued.count = 0
   c.checks.count = 0

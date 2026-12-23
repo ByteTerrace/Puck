@@ -21,6 +21,7 @@ import Lists
 import Loops
 import Pir
 import Ranges
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 // Up to as many turns a condition on the number of a turn is worked out at each.
@@ -926,7 +927,7 @@ positional fn marked(
   let set = turned(&c, &b, to, put(&c, &b, Pir.Step(op = .lanes_bits), [these], Pir.single(kind = .u32)), type)
   var first = turned(&c, &b, to, b.index, type)
   if plus != 0 { first = two(&c, &b, .add, first, number(&c, &b, type, u128(plus))) }
-  let ends = Pir.Span(at = c.numbers.count, count = 2)
+  let ends = Spans.Span(at = c.numbers.count, count = 2)
   c.room.push(&c.numbers, 0)
   c.room.push(&c.numbers, bits - 1)
   return two(&c, &b, .shift_left, set, put(&c, &b, Pir.Step(op = .prove, extra = ends), [first], type))

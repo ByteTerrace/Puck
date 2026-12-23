@@ -6,6 +6,7 @@ module Operations
 import Kinds
 import Machine
 import Pir
+import Spans
 
 /// What an operation does.
 export enum Code: u8 {
@@ -157,8 +158,8 @@ export struct Place { number: u32 in_register: bool }
 /// Whom a [Code.call] calls, and where it leaves the operands and takes the results.
 export struct Call {
   /// Those of the operands, in [Function.places], and of the results. A pointer to call comes last.
-  arguments: Pir.Span = Pir.Span()
-  results: Pir.Span = Pir.Span()
+  arguments: Spans.Span = Spans.Span()
+  results: Spans.Span = Spans.Span()
   target: u32 = Machine.nothing  /// The symbol to call, or [Machine.nothing] for a pointer,
   thunk: u32 = Machine.nothing   /// or one to call with that in r11.
   through: bool = false          /// Whether the address of the target lies at the symbol.

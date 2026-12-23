@@ -4,6 +4,7 @@ import Builtins
 import Checking
 import Orders
 import Pir
+import Spans
 import TellNames
 import TellTypes
 import Telling
@@ -288,7 +289,7 @@ export positional fn choose(c: &Checking.Checking, node: u32, types: [u32], resu
 export positional fn wrong_param(
   c: &Checking.Checking,
   all: u32,
-  params: Pir.Span,
+  params: Spans.Span,
   led: u32,
   one: u32,
 ) -> Checking.Found {
@@ -300,7 +301,7 @@ export positional fn wrong_param(
   return Checking.Found()
 }
 
-export positional fn order(c: &Checking.Checking, all: u32, type: u32, params: Pir.Span, led: u32) -> Checking.Found {
+export positional fn order(c: &Checking.Checking, all: u32, type: u32, params: Spans.Span, led: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let total = if type != 0 then length(c.members(type)) else u64(params.count)
   let crosses = type == 0 and Orders.params_cross(&c, params, led, all)
@@ -361,7 +362,7 @@ export positional fn named(c: &Checking.Checking, one: u32, name: [u8]) -> Check
 export positional fn names(
   c: &Checking.Checking,
   all: u32,
-  params: Pir.Span,
+  params: Spans.Span,
   led: u32,
   one: u32,
   name: [u8],
@@ -447,7 +448,7 @@ export positional fn arguments(
   c: &Checking.Checking,
   node: u32,
   all: u32,
-  params: Pir.Span,
+  params: Spans.Span,
   led: u32,
 ) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }

@@ -20,6 +20,7 @@ import Opens
 import Operators
 import Pir
 import Records
+import Spans
 import Sums
 import Types
 import Views
@@ -168,7 +169,7 @@ positional fn moved(c: &Checking.Checking, was: Learned.Spot, bytes: i256, by: u
   var own = was
   own.past = sat(was.past + bytes)
   let count = sat(c.learned.strides.count - by)
-  if count > 0 { own.by = Pir.Span(at = by, count = count) }
+  if count > 0 { own.by = Spans.Span(at = by, count = count) }
   return c.learned.new_spot(&c.draft, own)
 }
 
@@ -310,7 +311,10 @@ positional fn way(c: &Checking.Checking, at: Checking.Found) -> Checking.Way {
   let from = rows.count
   if at.over.shape != 0 { c.kept.push(&rows, at.over) }
   c.kept.push_all(&rows, c.path.used())
-  return Checking.Way(offset = at.offset, past = Pir.Span(at = sat(from - c.distances), count = sat(rows.count - from)))
+  return Checking.Way(
+    offset = at.offset,
+    past = Spans.Span(at = sat(from - c.distances), count = sat(rows.count - from)),
+  )
 }
 
 // Puts where each number of the place [at] lies behind [Checking.Checking.ways], where something in it is open.

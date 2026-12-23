@@ -25,6 +25,7 @@ import Pir
 import Resources
 import Rooms
 import Selection
+import Spans
 import Supplied
 import Texts
 import Verifier
@@ -92,7 +93,7 @@ positional fn put_exit(w: &Work) {
     one.versioned = true
   }
   let code = Pir.Type(kind = if windows then .u32 else .i32)
-  one.takes = Pir.Span(at = w.merge.room.put(&m.types, code), count = 1)
+  one.takes = Spans.Span(at = w.merge.room.put(&m.types, code), count = 1)
   w.merge.room.push(&m.externals, one)
 }
 
@@ -172,9 +173,8 @@ positional fn place_of(of: [u32], symbol: u32) -> u32 {
 }
 
 // Puts [text] behind the texts of the image.
-positional fn put_text(w: &Work, to: &Lists.List(u8), text: [u8]) -> Executables.Run {
-  let span = w.linker.room.put_all(&to, text)
-  return Executables.Run(start = span.at, count = span.count)
+positional fn put_text(w: &Work, to: &Lists.List(u8), text: [u8]) -> Spans.Span {
+  return w.linker.room.put_all(&to, text)
 }
 
 // What was linked, as the writers of files take it.
@@ -196,8 +196,8 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
       begin = one.offset,
       size = wrap(u32(length(piece.bytes))),
       name = names.count,
-      unwind = Executables.Run(start = unwind.count, count = 0),
-      returns = Executables.Run(start = returns.count, count = 0),
+      unwind = Spans.Span(at = unwind.count),
+      returns = Spans.Span(at = returns.count),
     )
     for c in Pir.text(of = &m, symbol = piece.name) { room.push(&names, if c == ' ' then ':' else c) }
     room.push(&names, 0)

@@ -16,6 +16,7 @@ import Grammar
 import Operators
 import Pir
 import Records
+import Spans
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -71,7 +72,7 @@ export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Ope
   c.args.truncate(values.at)
   let own = Records.made(&c, found.type, from)
   let count = if is_long then sat(last + 1) else last
-  let of = Records.Member(type = inner(&c, found.type), leaves = Pir.Span(at = 0, count = count))
+  let of = Records.Member(type = inner(&c, found.type), leaves = Spans.Span(at = 0, count = count))
   let flag = Records.leaf(&c, own, last)
   return Opened(there = if is_long then is_there(&c, flag) else flag, value = Records.part(&c, own, of), whole = own)
 }

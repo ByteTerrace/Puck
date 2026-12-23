@@ -20,6 +20,7 @@ import Pir
 import TellEffects
 import Places
 import Records
+import Spans
 import TellDeclared
 import TellFlow
 import TellTypes
@@ -230,8 +231,8 @@ positional fn use(c: &Checking.Checking, to: Checking.Foreign, own: Checking.Fun
     library = c.symbol(to.library),
     symbol = c.symbol(to.symbol),
     version = if to.versioned then c.symbol(to.version) else 0,
-    takes = Pir.Span(at = takes, count = sat(gives - takes)),
-    gives = Pir.Span(at = gives, count = sat(m.types.count - gives)),
+    takes = Spans.Span(at = takes, count = sat(gives - takes)),
+    gives = Spans.since(at = gives, end = m.types.count),
   )
   c.kept.push(&m.externals, row)
 }

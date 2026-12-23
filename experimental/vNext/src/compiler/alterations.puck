@@ -13,6 +13,7 @@ import Meanings
 import Merged
 import Pir
 import Sessions
+import Spans
 import Symbols
 import Views
 
@@ -265,8 +266,8 @@ positional fn is_same_symbol(names: &Names, a: &Side, x: u32, b: &Side, y: u32) 
 
 positional fn is_same(names: &Names, a: &Side, i: u32, b: &Side, j: u32) -> bool {
   if (a.known.own[i] else 0) != (b.known.own[j] else 1) { return false }
-  let first = Pir.each(a.known.met.used(), a.known.spans[i] else Pir.Span())
-  let second = Pir.each(b.known.met.used(), b.known.spans[j] else Pir.Span())
+  let first = Spans.each(span = a.known.spans[i] else Spans.Span(), items = a.known.met.used())
+  let second = Spans.each(span = b.known.spans[j] else Spans.Span(), items = b.known.met.used())
   if length(first) != length(second) { return false }
   for k in 0..length(first) {
     let other = second[k] else { return false }

@@ -17,6 +17,7 @@ import Pir
 import Planning
 import Records
 import References
+import Spans
 import TellInvariants
 import TellNames
 import TellRanges
@@ -116,8 +117,8 @@ positional fn read_of(c: &Checking.Checking, own: &Checking.Function, node: u32,
 }
 
 /// What the struct or the state [node] with the members [parts] says of them, in [Checking.Checking.claims].
-export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part], whose: Whose) -> Pir.Span {
-  var own = Checking.Function(params = Pir.Span(at = c.params.count), outside = "")
+export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part], whose: Whose) -> Spans.Span {
+  var own = Checking.Function(params = Spans.Span(at = c.params.count), outside = "")
   for one in parts {
     c.kept.push(&c.params, Checking.Param(name = c.name(c.text(one.name)), type = Records.said(&c, one.type)))
   }

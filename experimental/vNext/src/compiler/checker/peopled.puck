@@ -30,6 +30,7 @@ import Pir
 import Places
 import Records
 import Rows
+import Spans
 import TellTypes
 import Types
 import Views
@@ -245,7 +246,7 @@ positional fn call(c: &Checking.Checking, name: [u8], from: u32, node: u32) -> C
   let what = c.called(Imports.under(&c, keeper, name))
   if what.means != .function { c.stop(.populations_without_their_module, node) }
   if not c.goes_on() { return Checking.Found() }
-  return Handed.call(&c, what.at, from, 0, nowhere, Pir.Span(), node)
+  return Handed.call(&c, what.at, from, 0, nowhere, Spans.Span(), node)
 }
 
 // ---- What is done with it

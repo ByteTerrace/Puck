@@ -19,6 +19,7 @@ import Machine
 import Operations
 import Pir
 import Ranges
+import Spans
 import Texts
 import Views
 
@@ -57,7 +58,7 @@ export enum Fault: u32 {
 }
 
 export struct Note {
-  lanes: Pir.Span = Pir.Span()
+  lanes: Spans.Span = Spans.Span()
   uses: u32 = 0
   reached: u32 = 0         // How many of them take it as an address,
   shuffled: u32 = 0        // or as a lane that a shuffle takes from the vector.
@@ -104,7 +105,7 @@ struct Pair {
 }
 
 struct Quotient { quotient: Pair rest: Pair }
-export struct Division { kind: Kinds.Kind x: Pir.Span y: Pir.Span quotient: Pir.Span rest: Pir.Span }
+export struct Division { kind: Kinds.Kind x: Spans.Span y: Spans.Span quotient: Spans.Span rest: Spans.Span }
 export struct Spread { kind: Kinds.Kind scalar: Operations.Operand whole: Operations.Operand }
 export struct Later { label: u32 region: u32 }
 export struct Early { marker: u32 operation: Operations.Operation }
@@ -113,7 +114,7 @@ export struct Early { marker: u32 operation: Operations.Operation }
 export struct Way { region: u32 at: u32 arm: u32 parent: u32 }
 
 // What is left to do behind a loop: the way out with what it hands on, or an arm that ends the loop.
-struct Leaving { label: u32 given: Pir.Span arm: u32 = 0 goes_on: u32 = nowhere way: u32 = 0 seldom: bool = false }
+struct Leaving { label: u32 given: Spans.Span arm: u32 = 0 goes_on: u32 = nowhere way: u32 = 0 seldom: bool = false }
 struct Turn { at: u32 given: u32 }
 
 // A loop that is being chosen for.
@@ -167,7 +168,7 @@ export struct Work {
   b: Pir.Body
   notes: &[Note]
   own: Lists.List(u32)     // The steps of each region, without those within,
-  owned: &[Pir.Span]       // and where they stand there.
+  owned: &[Spans.Span]       // and where they stand there.
   lanes: Lists.List(Operations.Operand)
   known: Lists.List(Known)
   addresses: Lists.List(Address)
@@ -488,7 +489,7 @@ positional fn set(s: &Work, value: u32, lanes: [Operations.Operand]) {
   s.set_span(value, s.room.put_all(&s.lanes, lanes))
 }
 
-positional fn set_span(s: &Work, value: u32, span: Pir.Span) {
+positional fn set_span(s: &Work, value: u32, span: Spans.Span) {
   let note = &s.notes[value] else { return }
   note.lanes = span
 }
@@ -508,7 +509,7 @@ positional fn define(s: &Work, value: u32) {
     let made = s.new(part(type.kind))
     s.room.push(&s.lanes, made)
   }
-  s.set_span(value, Pir.Span(at = at, count = wrap(s.lanes.count - at)))
+  s.set_span(value, Spans.since(at = at, end = s.lanes.count))
 }
 
 // Puts the operands of [value] behind [to].
@@ -541,13 +542,13 @@ positional fn list_steps(s: &Work) {
       s.room.push(&s.own, k)
       k = max(Pir.after(of = &s.b, at = k), sat(k + 1))
     }
-    if let span = &s.owned[r] { span = Pir.Span(at = at, count = wrap(s.own.count - at)) }
+    if let span = &s.owned[r] { span = Spans.since(at = at, end = s.own.count) }
   }
 }
 
 positional fn steps_in(s: &Work, region: u32) -> [u32] {
   let span = s.owned[region] else { return [] }
-  return Pir.rows(of = s.own.used(), span = span) else []
+  return span.of(s.own.used()) else []
 }
 
 // The step that ends [region].
@@ -737,7 +738,7 @@ positional fn work_out(s: &Work, step: Pir.Step) {
     known[k].type = s.type_of(operand)
     known[k].lanes = bits[k..k + 1]
   }
-  let proved = Pir.rows(of = s.b.numbers, span = step.extra) else []
+  let proved = step.extra.of(s.b.numbers) else []
   let to = stack([u128; Evaluator.most_lanes])
   let count = Evaluator.evaluate(
     step = step,
@@ -1086,7 +1087,7 @@ positional fn routine(s: &Work, name: [u8], args: [Operations.Operand], gives: [
   let l = stack(Conventions.Locator)
   let at = s.places.count
   for _ in 0..length(args) { s.room.push(&s.places, l.take(.puck, .u64)) }
-  let taken = Pir.Span(at = at, count = wrap(s.places.count - at))
+  let taken = Spans.since(at = at, end = s.places.count)
   let target = s.named(.function, name, 1)
   s.call(
     to.used(),
@@ -1247,7 +1248,7 @@ positional fn convert_pair(s: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kin
 
 // ---- Quotients
 
-positional fn same_lanes(s: &Work, a: Pir.Span, b: Pir.Span) -> bool {
+positional fn same_lanes(s: &Work, a: Spans.Span, b: Spans.Span) -> bool {
   if a.count != b.count { return false }
   for k in 0..a.count {
     if (s.lanes.get(a.at + k) else no_operand) != (s.lanes.get(b.at + k) else no_operand) { return false }
@@ -1256,7 +1257,7 @@ positional fn same_lanes(s: &Work, a: Pir.Span, b: Pir.Span) -> bool {
 }
 
 // Divides, and gives what `step` asks for of quotient and rest. A division of the same numbers before it does for both.
-positional fn divide(s: &Work, step: Pir.Step) -> Pir.Span {
+positional fn divide(s: &Work, step: Pir.Step) -> Spans.Span {
   let value = result(step)
   let type = s.type_of(value)
   let kind = type.kind
@@ -1788,7 +1789,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
       return true
     }
     if op == .divide or op == .remainder {
-      let lanes = Pir.rows(of = s.lanes.used(), span = s.divide(step)) else []
+      let lanes = Spans.of(span = s.divide(step), items = s.lanes.used()) else []
       s.set(value, [s.pack(kind, .build, 0, lanes)])
       return true
     }
@@ -2214,7 +2215,7 @@ positional fn arrive(s: &Work, first: u32, count: u32, to: &Lists.List(Operation
       s.room.push(&s.lanes, made)
       s.room.push(&to, made)
     }
-    s.set_span(value, Pir.Span(at = at, count = 4))
+    s.set_span(value, Spans.Span(at = at, count = 4))
   }
 }
 
@@ -2224,7 +2225,7 @@ positional fn arrived(s: &Work, first: u32, count: u32) {
     let value = wrap(first + k)
     let type = s.type_of(value)
     if not is_packed(type) or s.note(value).loose { continue }
-    let lanes = Pir.rows(of = s.lanes.used(), span = s.note(value).lanes) else []
+    let lanes = Spans.of(span = s.note(value).lanes, items = s.lanes.used()) else []
     s.set(value, [s.pack(type.kind, .build, 0, lanes)])
   }
 }
@@ -2245,17 +2246,17 @@ positional fn parameters(s: &Work) {
   s.arrived(entry.params.at, entry.params.count)
 }
 
-positional fn places_for(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Pir.Span {
+positional fn places_for(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Spans.Span {
   let at = s.places.count
   for kind in kinds { s.room.push(&s.places, l.take(.puck, kind)) }
-  return Pir.Span(at = at, count = wrap(s.places.count - at))
+  return Spans.since(at = at, end = s.places.count)
 }
 
-positional fn places_from(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Pir.Span {
+positional fn places_from(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Spans.Span {
   l.begin_results()
   let at = s.places.count
   for kind in kinds { s.room.push(&s.places, l.give(kind)) }
-  return Pir.Span(at = at, count = wrap(s.places.count - at))
+  return Spans.since(at = at, end = s.places.count)
 }
 
 positional fn leave(s: &Work, step: Pir.Step) {
@@ -2449,7 +2450,7 @@ positional fn select_constant(s: &Work, step: Pir.Step) {
       )
     }
   }
-  s.set_span(value, Pir.Span(at = at, count = wrap(s.lanes.count - at)))
+  s.set_span(value, Spans.since(at = at, end = s.lanes.count))
 }
 
 // One operand of a step of which only the low bits are read.
@@ -2521,7 +2522,7 @@ positional fn select_unary(s: &Work, step: Pir.Step) {
     let first = s.routine_at(directions[lanes - 2], uses.used(), places[0..lanes], places[0..lanes])
     let at = s.lanes.count
     for k in 0..lanes { s.room.push(&s.lanes, register(wrap(first + k))) }
-    s.set_span(value, Pir.Span(at = at, count = lanes))
+    s.set_span(value, Spans.Span(at = at, count = lanes))
     return
   }
   if op == .whole_root and from == Pir.single(kind = .u64) {
@@ -2959,7 +2960,7 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
   if op == .extract {
     let each = parts(type.kind) * type.lanes
     let span = s.note(a).lanes
-    s.set_span(value, Pir.Span(at = wrap(u32(span.at + step.number * parts(type.kind))), count = each))
+    s.set_span(value, Spans.Span(at = wrap(u32(span.at + step.number * parts(type.kind))), count = each))
     return
   }
   if op == .insert {
@@ -3270,7 +3271,7 @@ positional fn loop_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
       continue
     }
     s.mark(way.label, false)
-    s.moves(round.results.used(), Pir.rows(of = s.lanes.used(), span = way.given) else [])
+    s.moves(round.results.used(), way.given.of(s.lanes.used()) else [])
     s.jump(round.end)
   }
   s.mark(round.end, false)
@@ -3319,7 +3320,7 @@ positional fn ending(
   )
   let other = Leaving(
     label = away,
-    given = Pir.Span(),
+    given = Spans.Span(),
     arm = second,
     goes_on = if second_answer == nowhere then goes_on else second_answer,
     way = second_way,

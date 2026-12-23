@@ -20,6 +20,7 @@ import Leads
 import Pir
 import Quotes
 import Records
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -49,7 +50,8 @@ export positional fn find(c: &Checking.Checking, count: u32) {
 
 // The functions that the function [at] calls, in the order in which it does.
 positional fn leads(c: &Checking.Checking, at: u32) -> [u32] {
-  return Pir.rows(of = c.leads.used(), span = (c.functions.get(at) else Checking.Function(outside = "")).leads) else []
+  return Spans.of(span = (c.functions.get(at) else Checking.Function(outside = "")).leads, items = c.leads.used())
+      else []
 }
 
 // Notes which of the first [count] functions the function [at] calls. What a call is given is worked out before it.
@@ -82,7 +84,7 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
   c.args.truncate(open)
   c.forget(meanings)
   c.locals.truncate(locals)
-  if let row = &c.functions.used()[at] { row.leads = Pir.Span(at = first, count = sat(c.leads.count - first)) }
+  if let row = &c.functions.used()[at] { row.leads = Spans.since(at = first, end = c.leads.count) }
 }
 
 // The function that the call [node] calls, or [nowhere]. Of `x.f(...)` that is the `f` of this module where the first
@@ -353,8 +355,8 @@ positional fn way(c: &Checking.Checking, at: u32) {
 
 /// Writes the code of the function that those outside the cycle of the function [at] call. What that is given stands in
 /// [Checking.Checking.args]. Returns what it gives.
-export positional fn enter(c: &Checking.Checking, at: u32, extra: Pir.Span) -> Pir.Span {
-  let own = c.functions.get(at) else { return Pir.Span() }
+export positional fn enter(c: &Checking.Checking, at: u32, extra: Spans.Span) -> Spans.Span {
+  let own = c.functions.get(at) else { return Spans.Span() }
   let cycle = of(&c, at)
   if cycle.depth > 0 {
     c.kept.push(&c.args, c.draft.constant(.u32, cycle.depth - (if own.counts then 1i64 else 0), c.labels.c))

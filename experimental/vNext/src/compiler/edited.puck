@@ -22,6 +22,7 @@ import Kinds
 import Lists
 import Memory
 import Pir
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 const tens: [u32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
@@ -39,7 +40,7 @@ export struct Ends { first: u32 = nowhere last: u32 = nowhere }
 export struct Note {
   turn: u32 = 0
   now: u32 = nowhere  /// The value that stands for it.
-  known: Pir.Span = Pir.Span()  /// Its lanes in [Code.numbers].
+  known: Spans.Span = Spans.Span()  /// Its lanes in [Code.numbers].
   marked: u32 = 0  /// The turn in which [mark] was called.
 }
 
@@ -94,10 +95,10 @@ export positional fn push_all(from: &Room, to: &Lists.List(T), items: [T]) where
 }
 
 /// Puts [items] at the end of [to] and returns their place there.
-export positional fn put_all(from: &Room, to: &Lists.List(T), items: [T]) -> Pir.Span where T in zeroed {
+export positional fn put_all(from: &Room, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
   let at = to.count
   from.push_all(&to, items)
-  return Pir.Span(at = at, count = wrap(to.count - at))
+  return Spans.since(at = at, end = to.count)
 }
 
 /// Takes [count] zeros. Where there is no room for them it gives none, and [Room.full] says so.
@@ -127,11 +128,11 @@ export positional fn take_in(from: &Room, of: &Lists.List(T)) where T in zeroed 
 }
 
 /// Puts [items] behind [Code.operands].
-export positional fn list(c: &Code, items: [u32]) -> Pir.Span { return c.room.put_all(&c.operands, items) }
+export positional fn list(c: &Code, items: [u32]) -> Spans.Span { return c.room.put_all(&c.operands, items) }
 
 /// The values of a list.
-export positional fn listed(c: &Code, span: Pir.Span) -> [u32] {
-  return Pir.rows(of = c.operands.used(), span = span) else []
+export positional fn listed(c: &Code, span: Spans.Span) -> [u32] {
+  return span.of(c.operands.used()) else []
 }
 
 /// The marked ones of [items] as a list, or behind the one before it if no other list was made since.
@@ -257,7 +258,7 @@ export positional fn fresh_part(c: &Code, type: Pir.Type, like: u32, nth: u32) -
 positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], number: u32) -> u32 {
   let at = c.names.count
   let before = (c.values.get(like) else Pir.Value()).name
-  let start = Pir.rows(of = c.names.used(), span = before) else ""
+  let start = before.of(c.names.used()) else ""
   c.room.push_all(&c.names, start)
   if nth != nowhere {
     c.room.push_all(&c.names, ".")
@@ -265,7 +266,7 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
   }
   c.room.push_all(&c.names, tag)
   if number != 0 { c.write_number(number) }
-  let name = Pir.Span(at = at, count = wrap(c.names.count - at))
+  let name = Spans.since(at = at, end = c.names.count)
   c.room.push(&c.notes, Note())
   return c.room.put(&c.values, Pir.Value(type = type, name = name, step = nowhere))
 }
@@ -281,10 +282,10 @@ export positional fn put_number(from: &Room, to: &Lists.List(u8), number: u32) {
 }
 
 /// Puts [value] into the lanes that [type] has, as the numbers of a constant.
-export positional fn lanes_of(c: &Code, value: u128, type: Pir.Type) -> Pir.Span {
+export positional fn lanes_of(c: &Code, value: u128, type: Pir.Type) -> Spans.Span {
   let at = c.numbers.count
   for _ in 0..type.lanes { c.room.push(&c.numbers, value) }
-  return Pir.Span(at = at, count = type.lanes)
+  return Spans.Span(at = at, count = type.lanes)
 }
 
 /// No values.
@@ -539,11 +540,11 @@ export positional fn is_marked(c: &Code, value: u32) -> bool {
 /// The lanes of [value] where they are known: it is a constant, or this turn found them. Empty otherwise, and for a
 /// floating-point number.
 export positional fn known(c: &Code, value: u32) -> [u128] {
-  return Pir.rows(of = c.numbers.used(), span = c.known_at(value)) else []
+  return Spans.of(span = c.known_at(value), items = c.numbers.used()) else []
 }
 
 /// Where [known] has them in [Code.numbers].
-export positional fn known_at(c: &Code, value: u32) -> Pir.Span {
+export positional fn known_at(c: &Code, value: u32) -> Spans.Span {
   let noted = c.note(value).known
   let step = c.step(c.maker(value))
   return if noted.count == 0 and step.op == .constant and not c.type(value).kind.is_float() then step.extra else noted
@@ -586,7 +587,7 @@ export positional fn work_out(c: &Code, at: u32) {
     d.type = c.type(third)
     d.lanes = c.known(third)
     if length(a.lanes) == 0 or length(b.lanes) == 0 or length(d.lanes) == 0 { return }
-    let proved = Pir.rows(of = c.numbers.used(), span = step.extra) else a.lanes[0..0]
+    let proved = step.extra.of(c.numbers.used()) else a.lanes[0..0]
     count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &d, proved = proved, to = &found)
   }
   // A step with two results gives one lane for each.
@@ -594,7 +595,7 @@ export positional fn work_out(c: &Code, at: u32) {
   if count == 0 or results == 0 { return }
   let each = if results == 1 then count else 1
   for k in 0..results {
-    let span = Pir.Span(at = c.numbers.count, count = each)
+    let span = Spans.Span(at = c.numbers.count, count = each)
     for lane in 0..each { c.room.push(&c.numbers, found[wrap(k + lane)] else 0) }
     let value = c.listed(step.results)[k] else { return }
     var note = c.note(value)
@@ -684,7 +685,7 @@ export positional fn copy(c: &Code, first: u32, end: u32, to: u32, tag: [u8], nu
 }
 
 // Puts a new value in the place of each of a list, and has it stand for the old one.
-positional fn renewed(c: &Code, span: Pir.Span, tag: [u8], number: u32) {
+positional fn renewed(c: &Code, span: Spans.Span, tag: [u8], number: u32) {
   for k in 0..span.count {
     let place = u64(span.at) + k
     let was = c.operands.used()[place] else { return }
@@ -755,7 +756,7 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
   for v in body.values {
     var value = v
     if number != 0 {
-      value.name = c.room.put_all(&c.names, Pir.rows(of = body.names, span = v.name) else "")
+      value.name = c.room.put_all(&c.names, v.name.of(body.names) else "")
       c.room.push_all(&c.names, tag)
       c.write_number(number)
       value.name.count = wrap(c.names.count - value.name.at)
@@ -858,7 +859,14 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
 }
 
 // Gives the values of a list their numbers, one after another.
-positional fn numbered(c: &Code, span: Pir.Span, step: u32, region: u32, numbers: &[u32], to: &Written) -> Pir.Span {
+positional fn numbered(
+  c: &Code,
+  span: Spans.Span,
+  step: u32,
+  region: u32,
+  numbers: &[u32],
+  to: &Written,
+) -> Spans.Span {
   let at = to.values.count
   for v in c.listed(span) {
     var value = c.values.get(v) else Pir.Value()
@@ -867,7 +875,7 @@ positional fn numbered(c: &Code, span: Pir.Span, step: u32, region: u32, numbers
     numbers[v] = to.values.count else { continue }
     c.room.push(&to.values, value)
   }
-  return Pir.Span(at = at, count = wrap(to.values.count - at))
+  return Spans.since(at = at, end = to.values.count)
 }
 
 /// Puts [to], with the numbers and names of [c], behind the rows of [m].

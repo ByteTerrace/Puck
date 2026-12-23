@@ -189,7 +189,7 @@ positional fn note_places(p: &Excerpts.Page, pools: &CallRecords.Pools, pool: u3
     }
     if best == 0 { best = first }
     if best != byte { continue }
-    for c in Pir.each(pools.counts.used(), one.each) {
+    for c in one.each.each(pools.counts.used()) {
       p.write("; ")
       if one.what == .ask {
         p.write("evaluated ")

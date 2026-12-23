@@ -31,6 +31,7 @@ import Rooms
 import Said
 import Sha256
 import Sorts
+import Spans
 import Supplied
 import Texts
 import TrialCode
@@ -75,7 +76,7 @@ export struct Part {
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
   implements: [u8] = ""  /// The interface that it implements, or nothing.
-  imports: Pir.Span = Pir.Span()  /// In [Session.links].
+  imports: Spans.Span = Spans.Span()  /// In [Session.links].
   /// The address of the [Checker.Checked] of the module without its blocks of tests, or 0, and that of the one with
   /// them.
   made: u64 = 0
@@ -267,7 +268,7 @@ positional fn put_link(s: &Session, tree: &Grammar.Tree, from: u32, name: [u8], 
 }
 
 // Puts what [module] imports behind [Session.links], also the owners of its inputs and what its populations call.
-positional fn read_links(s: &Session, tree: &Grammar.Tree, module: u32) -> Pir.Span {
+positional fn read_links(s: &Session, tree: &Grammar.Tree, module: u32) -> Spans.Span {
   let from = s.links.count
   let whole = tree.node(module)
   var at = wrap(module + 1)
@@ -291,7 +292,7 @@ positional fn read_links(s: &Session, tree: &Grammar.Tree, module: u32) -> Pir.S
     put_link(&s, &tree, from, "Populations", tree.node(id).first)
     break
   }
-  return Pir.Span(at = from, count = wrap(s.links.count - from))
+  return Spans.since(at = from, end = s.links.count)
 }
 
 // Whether a file has the module or interface [name].
@@ -652,7 +653,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
 }
 
 positional fn has_open_type(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in Pir.each(m.openings.used(), f.takes) { one.is_type })
+  return any(for one in f.takes.each(m.openings.used()) { one.is_type })
 }
 
 positional fn is_left_open(m: &Pir.Module, written: [Pir.Function], name: u32) -> bool {
@@ -789,7 +790,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
   if one.state == .failed { return true }
   one.state = .failed
-  let links = Pir.each(s.links.used(), one.imports)
+  let links = one.imports.each(s.links.used())
   var cut = false
   for link in links {
     let other = s.parts.get(find(&s, link.name) else nowhere) else Part(state = .checked)
@@ -1382,7 +1383,7 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   if one.sort != .module or one.made == 0 or one.is_broken { return true }
   if one.state != .checked {
     // What is wrong with its imports would be told again.
-    for link in Pir.each(s.links.used(), one.imports) {
+    for link in one.imports.each(s.links.used()) {
       if (s.parts.get(find(&s, link.name) else nowhere) else Part()).state != .checked { return true }
     }
   }

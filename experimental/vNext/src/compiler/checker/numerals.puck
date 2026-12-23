@@ -10,6 +10,7 @@ import Draft
 import Kinds
 import Limbs
 import Pir
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -126,7 +127,7 @@ export positional fn proved(c: &Checking.Checking, value: u32, range: Bounds.Ran
   let at = numbers.count
   c.draft.code.room.push(&numbers, wrap(u128(range.low)))
   c.draft.code.room.push(&numbers, wrap(u128(range.high)))
-  let row = Pir.Step(op = .prove, extra = Pir.Span(at = at, count = 2))
+  let row = Pir.Step(op = .prove, extra = Spans.Span(at = at, count = 2))
   let gives = c.draft.value(c.draft.code.type(value), Bounds.full(kind(&c, value)), c.name(label))
   put(&c, row, [value], [gives])
   return gives

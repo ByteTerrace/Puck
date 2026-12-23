@@ -15,6 +15,7 @@ import Pir
 import Priced
 import Sessions
 import Sha256
+import Spans
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -68,7 +69,7 @@ positional fn draw(i: &Drawn.Inputs, r: &Edited.Room, d: &Dice, to: &Drawn.Input
     var n: u256 = 0
     for _ in 0..5 { n = (n << 32) | roll(&d) }
     let far = if one.span == greatest(u256) then n else n % max(sat(one.span + 1), 1)
-    r.push(&to.runs, Pir.Span(at = to.numbers.count, count = 1))
+    r.push(&to.runs, Spans.Span(at = to.numbers.count, count = 1))
     r.push(&to.numbers, wrap(one.low + far))
   }
 }
@@ -152,7 +153,7 @@ positional fn gather(
 struct Measured { seen: &[Interpreter.Seen] nones: u32 }
 
 positional fn returns_none(m: &Pir.Module, f: Pir.Function) -> bool {
-  let gives = Pir.each(m.outcomes.used(), f.gives)
+  let gives = f.gives.each(m.outcomes.used())
   let last = gives[sat(u64(f.gives.count) - 1)] else { return false }
   return f.gives.count > 1 and last.type.kind == .bool and last.type.lanes == 1
 }

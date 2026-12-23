@@ -21,6 +21,7 @@ import Optionals
 import Payloads
 import Pir
 import Records
+import Spans
 import TellDeclared
 import TellNames
 import TellRanges
@@ -318,7 +319,7 @@ export positional fn settle(c: &Checking.Checking) {
       let lane = bytes[16 * u64(k)..16 * u64(k) + 16] else { break }
       c.draft.code.room.push(&c.draft.code.numbers, load(u128, lane))
     }
-    let lanes = Pir.Span(at = first, count = sat(c.draft.code.numbers.count - first))
+    let lanes = Spans.since(at = first, end = c.draft.code.numbers.count)
     c.draft.code.become(at, Pir.Step(op = .constant, extra = lanes), c.draft.code.no_values())
   }
 }

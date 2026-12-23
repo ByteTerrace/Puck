@@ -12,6 +12,7 @@ import Lists
 import Literals
 import Pir
 import Records
+import Spans
 import Texts
 import Trials
 import Types
@@ -39,8 +40,8 @@ export struct Item {
   span: u256 = 0           /// and how many more there are.
   closed: bool = false     /// Whether it is always one of [known].
   chooses: bool = false    /// Whether others are there or not by its number.
-  known: Pir.Span = Pir.Span()   /// In [Inputs.known].
-  element: Pir.Span = Pir.Span()  /// In [Inputs.inner].
+  known: Spans.Span = Spans.Span()   /// In [Inputs.known].
+  element: Spans.Span = Spans.Span()  /// In [Inputs.inner].
   length_at: u32 = 0       /// Where the length lies,
   stride: u32 = 0          /// and how many bytes each element takes.
 }
@@ -58,7 +59,7 @@ export struct Inputs {
 }
 
 /// One input. The numbers of the item `k` begin at `runs[k].at`.
-export struct Input { numbers: Lists.List(u256) runs: Lists.List(Pir.Span) }
+export struct Input { numbers: Lists.List(u256) runs: Lists.List(Spans.Span) }
 
 positional fn rounded(bytes: u32) -> u32 { return sat(sat(bytes + (slot - 1)) / slot * slot) }
 
@@ -214,7 +215,7 @@ positional fn take(
     r.push(&i.leaves, Leaf(type = Pir.single(kind = .u64), at = length))
     let first = i.inner.count
     spots(&c, &i, &r, &i.inner, is.of, 0, nowhere, 0)
-    let element = Pir.Span(at = first, count = wrap(i.inner.count - first))
+    let element = Spans.since(at = first, end = i.inner.count)
     r.push(
       &i.items,
       Item(many = true, type = type, at = at, tag = tag, element = element, length_at = length, stride = each),
@@ -243,7 +244,7 @@ positional fn know(i: &Inputs, r: &Edited.Room, one: &Item, named: [u256], is_el
   if not is_element {
     if one.span < cases {
       for k in 0..cases { if k <= one.span { r.push(&i.known, wrap(one.low + k)) } }
-      one.known = Pir.Span(at = first, count = wrap(i.known.count - first))
+      one.known = Spans.since(at = first, end = i.known.count)
       return
     }
     let u = unit(one.kind)
@@ -276,7 +277,7 @@ positional fn know(i: &Inputs, r: &Edited.Room, one: &Item, named: [u256], is_el
     put_known(&i, &r, &one, first, wrap(n - 1))
     put_known(&i, &r, &one, first, wrap(n + 1))
   }
-  one.known = Pir.Span(at = first, count = wrap(i.known.count - first))
+  one.known = Spans.since(at = first, end = i.known.count)
 }
 
 positional fn put_known(i: &Inputs, r: &Edited.Room, one: &Item, first: u32, n: u256) {
@@ -424,7 +425,7 @@ export positional fn input(i: &Inputs, r: &Edited.Room, nth: u64, to: &Input) {
     let only = items[0]
     // A number alone begins with all that are known.
     if not only.many and nth < only.known.count {
-      r.push(&to.runs, Pir.Span(at = 0, count = 1))
+      r.push(&to.runs, Spans.Span(at = 0, count = 1))
       r.push(&to.numbers, known(&i, only, wrap(u32(nth))))
       return
     }
@@ -434,7 +435,7 @@ export positional fn input(i: &Inputs, r: &Edited.Room, nth: u64, to: &Input) {
   for one in items {
     let at = to.numbers.count
     if one.many { draw_many(&i, &r, &d, one, &to) } else { r.push(&to.numbers, draw(&i, &r, &d, one)) }
-    r.push(&to.runs, Pir.Span(at = at, count = wrap(to.numbers.count - at)))
+    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
   }
 }
 
@@ -455,7 +456,7 @@ export positional fn nth(i: &Inputs, r: &Edited.Room, place: u64, to: &Input) {
     own[at] = if one.closed then known(&i, one, wrap(u32(digit))) else wrap(one.low + digit) else { break }
   }
   for n in own {
-    r.push(&to.runs, Pir.Span(at = to.numbers.count, count = 1))
+    r.push(&to.runs, Spans.Span(at = to.numbers.count, count = 1))
     r.push(&to.numbers, n)
   }
 }
@@ -480,7 +481,7 @@ export positional fn turn(i: &Inputs, place: u64, frame: &[u8]) {
 // ---- In memory
 
 positional fn number_of(to: &Input, item: u32) -> u256 {
-  let run = to.runs.get(item) else Pir.Span()
+  let run = to.runs.get(item) else Spans.Span()
   return to.numbers.get(run.at) else 0
 }
 
@@ -657,7 +658,7 @@ export positional fn write_number(w: &Texts.Writer, kind: Kinds.Kind, number: u2
 }
 
 // Reads the numbers of an input one after the other.
-struct Reading { item: u32 inner: u32 run: Pir.Span many: bool }
+struct Reading { item: u32 inner: u32 run: Spans.Span many: bool }
 
 positional fn read(from: &Input, at: &Reading) -> u256 {
   if at.many {
@@ -743,7 +744,7 @@ positional fn write_value(
     return
   }
   if is.form == .view {
-    let run = from.runs.get(at.item) else Pir.Span()
+    let run = from.runs.get(at.item) else Spans.Span()
     wrap(at.item += 1)
     if not shows { return }
     if c.row(is.of).is.kind == .u8 and c.row(is.of).is.form == .plain {
@@ -866,7 +867,7 @@ export positional fn read_back(i: &Inputs, r: &Edited.Room, frame: [u8], to: &In
     } else {
       r.push(&to.numbers, read_number(frame, one.at, one.kind))
     }
-    r.push(&to.runs, Pir.Span(at = at, count = wrap(to.numbers.count - at)))
+    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
   }
   for k in 0..i.items.count {
     if is_there(&i, &to, k) { continue }

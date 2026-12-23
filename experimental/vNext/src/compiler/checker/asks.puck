@@ -20,6 +20,7 @@ import Pir
 import Places
 import Records
 import Scripts
+import Spans
 import TellTypes
 import Types
 
@@ -443,7 +444,7 @@ positional fn answer(c: &Checking.Checking, own: Checking.Function) {
     }
     let _ = Records.values(&c, said(&c, own.asks, asked, params[nth].name), true)
   }
-  let found = Handed.call(&c, own.answers, from, 0, nowhere, Pir.Span(), own.node)
+  let found = Handed.call(&c, own.answers, from, 0, nowhere, Spans.Span(), own.node)
   if to.gives.type != 0 and c.goes_on() {
     let held = (Records.member(&c, own.asks, "answer") else Records.Member()).type.type
     let some = Payloads.some(&c, held)

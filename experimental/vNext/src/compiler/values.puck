@@ -16,6 +16,7 @@ import Lists
 import Pir
 import Ranges
 import Rules
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -35,7 +36,7 @@ export struct Given {
   rules: &[Rules.Term]
   /// The tables that [Pir.Op.lookup] reads, by their number in [Pir.Step.member], from 1. Each is a part of
   /// [Edited.Code.numbers].
-  tables: &[Pir.Span]
+  tables: &[Spans.Span]
   told: bool  /// Whether an offset that says what its result holds stays where it is.
   /// Whether the one rule is only looked for. No other is tried, and equal steps stay.
   asks: bool
@@ -235,8 +236,8 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
     if line.lined { set_line(&w, result, line.line) }
   } else if op == .lookup and not type.kind.is_float() {
     if let index = Facts.constant(&c, first) {
-      let table = w.given.tables[wrap(step.member - 1)] else Pir.Span()
-      let numbers = Pir.rows(of = c.numbers.used(), span = table) else []
+      let table = w.given.tables[wrap(step.member - 1)] else Spans.Span()
+      let numbers = table.of(c.numbers.used()) else []
       if let number = numbers[wrap(u64(index))] { become_number(&c, at, number) }
     }
   } else if op == .multiply_wide {
@@ -343,8 +344,8 @@ positional fn hash_of(c: &Edited.Code, w: &Work, at: u32) -> u64 {
 
 positional fn numbers_of(c: &Edited.Code, at: u32) -> [u128] {
   let step = c.step(at)
-  let span = if step.op == .constant or step.op == .prove then step.extra else Pir.Span()
-  return Pir.rows(of = c.numbers.used(), span = span) else []
+  let span = if step.op == .constant or step.op == .prove then step.extra else Spans.Span()
+  return span.of(c.numbers.used()) else []
 }
 
 positional fn is_equal(c: &Edited.Code, w: &Work, a: u32, b: u32) -> bool {

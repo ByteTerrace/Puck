@@ -30,12 +30,10 @@ import Indexes
 import Kinds
 import Lists
 import Memory
+import Spans
 
 /// In place of the number of a value, a step or a region: there is none.
 export const nowhere: u32 = greatest(u32)
-
-/// Rows of a table that stand one after another: [count] of them from [at] on.
-export struct Span { at: u32 = 0 count: u32 = 0 }
 
 /// The type of a value.
 export struct Type {
@@ -229,9 +227,9 @@ export struct Step {
   answers: Answers = .learnt
   convention: Convention = .puck
   traits: Traits = .none
-  results: Span = Span()  /// The values that it defines.
-  operands: Span = Span()  /// The values that it reads, in [Body.operands].
-  extra: Span = Span()  /// What else belongs to it, in the table that its [op] names.
+  results: Spans.Span = Spans.Span()  /// The values that it defines.
+  operands: Spans.Span = Spans.Span()  /// The values that it reads, in [Body.operands].
+  extra: Spans.Span = Spans.Span()  /// What else belongs to it, in the table that its [op] names.
   region: u32 = 0  /// The first region that belongs to it, or 0: region 0 is the function's own.
   other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or 0.
   symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's [Module.symbols].
@@ -255,14 +253,14 @@ export struct Step {
 /// A value.
 export struct Value {
   type: Type = Type()
-  name: Span = Span()  /// Its name, in the [Module.names] of the function.
+  name: Spans.Span = Spans.Span()  /// Its name, in the [Module.names] of the function.
   step: u32 = 0  /// The step that defines it, or [nowhere] for a parameter of its region.
   region: u32 = 0  /// The region in which it is defined. It can be read there and in the regions within.
 }
 
 /// A region: steps that run one after another, of which the last ends it.
 export struct Region {
-  params: Span = Span()  /// The values that it starts with.
+  params: Spans.Span = Spans.Span()  /// The values that it starts with.
   first: u32 = 0  /// Its first step.
   end: u32 = 0  /// The step after its last, or 0 while it is being written.
   owner: u32 = 0  /// The step that it belongs to, or [nowhere] for the function's own.
@@ -282,8 +280,8 @@ export struct Filler {
 export struct Opening {
   name: u32 = 0  /// Its name, in [Module.symbols].
   is_type: bool = false  /// Whether it is a type.
-  takes: Span = Span()  /// The types of the function's parameters, in [Module.types].
-  gives: Span = Span()  /// The types of its results, in [Module.types].
+  takes: Spans.Span = Spans.Span()  /// The types of the function's parameters, in [Module.types].
+  gives: Spans.Span = Spans.Span()  /// The types of its results, in [Module.types].
 }
 
 /// What a parameter or result of a shader stage is bound to.
@@ -317,24 +315,24 @@ export struct Function {
   local: u32x3 = u32x3(0)  /// The size of a group of a compute stage.
   depth: u32 = 0  /// The most of its calls that are open at once, or 0 for one that states none.
   calls: u64 = 0  /// The most calls in all from one from outside, or 0.
-  params: Span = Span()  /// In [Module.params].
-  gives: Span = Span()  /// Its results, in [Module.outcomes].
-  takes: Span = Span()  /// What it leaves open, in [Module.openings].
-  steps: Span = Span()
-  values: Span = Span()
-  regions: Span = Span()
-  operands: Span = Span()
-  numbers: Span = Span()
-  distances: Span = Span()
-  fillers: Span = Span()
-  names: Span = Span()
+  params: Spans.Span = Spans.Span()  /// In [Module.params].
+  gives: Spans.Span = Spans.Span()  /// Its results, in [Module.outcomes].
+  takes: Spans.Span = Spans.Span()  /// What it leaves open, in [Module.openings].
+  steps: Spans.Span = Spans.Span()
+  values: Spans.Span = Spans.Span()
+  regions: Spans.Span = Spans.Span()
+  operands: Spans.Span = Spans.Span()
+  numbers: Spans.Span = Spans.Span()
+  distances: Spans.Span = Spans.Span()
+  fillers: Spans.Span = Spans.Span()
+  names: Spans.Span = Spans.Span()
 }
 
 /// A push block, and a member of one.
 export struct Push {
   name: u32 = 0  /// Its name, in [Module.symbols].
   size: u32 = 0  /// Its bytes.
-  members: Span = Span()  /// In [Module.members].
+  members: Spans.Span = Spans.Span()  /// In [Module.members].
 }
 
 /// A member of a push block.
@@ -362,8 +360,8 @@ export struct External {
   library: u32 = 0  /// The module or library, in [Module.symbols].
   symbol: u32 = 0  /// Its name there, in [Module.symbols].
   version: u32 = 0  /// The version of the symbol, in [Module.symbols].
-  takes: Span = Span()  /// The types of its parameters, in [Module.types].
-  gives: Span = Span()  /// The types of its results, in [Module.types].
+  takes: Spans.Span = Spans.Span()  /// The types of its parameters, in [Module.types].
+  gives: Spans.Span = Spans.Span()  /// The types of its results, in [Module.types].
 }
 
 /// How a type lies in memory (`spec/pir.md` §3.8): one value, elements in a row, or parts one after another. Equal
@@ -372,7 +370,7 @@ export struct Shape {
   type: Type = Type()  /// The one value, or the kind `none`.
   each: u32 = 0  /// The shape of an element, or 0 where it has parts.
   count: u32 = 0  /// How many elements.
-  parts: Span = Span()  /// The shapes of the parts, in [Module.parts].
+  parts: Spans.Span = Spans.Span()  /// The shapes of the parts, in [Module.parts].
   align: u32 = 0  /// The least alignment of the whole in bytes, for one with parts.
 }
 
@@ -387,7 +385,7 @@ export struct Mark {
 export struct Module {
   name: u32            /// Its name, in [symbols].
   text: Lists.List(u8)           /// The bytes of the names in [symbols].
-  symbols: Lists.List(Span)      /// Each name that stands in the module, once, in [text].
+  symbols: Lists.List(Spans.Span)      /// Each name that stands in the module, once, in [text].
   symbol_index: Indexes.Index    /// The symbols by the hash of their text.
   shapes: Lists.List(Shape)      /// Each shape that stands in it, once.
   shape_index: Indexes.Index     /// The shapes by their hash.
@@ -440,26 +438,14 @@ export fn lane(of: Type) -> Type { return Type(kind = of.kind, lanes = 1, open =
 positional fn start(m: &Module, from: &Memory.Source) -> bool {
   if m.shapes.count != 0 { return true }
   // Memory for the first symbol alone leaves the first shape for the next call.
-  return (m.symbols.count != 0 or Growable.push(to = &m.symbols, item = Span(), from = &from))
+  return (m.symbols.count != 0 or Growable.push(to = &m.symbols, item = Spans.Span(), from = &from))
       and Growable.push(to = &m.shapes, item = Shape(), from = &from)
-}
-
-/// The rows of [of] that [span] says, or `none` where not all of them lie there. They can be read until a row is pushed
-/// to their table.
-export fn rows(of: [T], span: Span) -> [T]? where T in any {
-  let part = of[span.at..u64(span.at) + span.count] else { return none }
-  return part
-}
-
-/// The same, or none where not all of them lie there.
-export positional fn each(of: [T], span: Span) -> [T] where T in any {
-  return rows(of = of, span = span) else of[0..0]
 }
 
 /// The text of the symbol numbered [symbol], empty for one that there is not.
 export fn text(of: &Module, symbol: u32) -> [u8] {
   let span = of.symbols.get(symbol) else { return "" }
-  return rows(of = of.text.used(), span = span) else ""
+  return span.of(of.text.used()) else ""
 }
 
 /// The number of the symbol [name], or `none` if nothing in the module has the name.
@@ -474,7 +460,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
   if length(name) == 0 { return 0 }
   let next: u32 in 0..=Indexes.most = of.symbols.count else { return none }
-  let span = Span(at = of.text.count, count = u32(length(name))) else { return none }
+  let span = Spans.Span(at = of.text.count, count = u32(length(name))) else { return none }
   let number = Growable.find_or_insert_text(
     into = &of.symbol_index,
     text = name,
@@ -507,7 +493,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
   if not of.start(&from) { return none }
   let next: u32 in 0..=Indexes.most = of.shapes.count else { return none }
   var made = like
-  made.parts = Span(at = of.parts.count, count = u32(length(parts))) else { return none }
+  made.parts = Spans.Span(at = of.parts.count, count = u32(length(parts))) else { return none }
   let number = Growable.find_or_insert(
     into = &of.shape_index,
     hash = (seed) { shape_hash(like, parts, seed) },
@@ -518,7 +504,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
             and other.each == like.each
             and other.count == like.count
             and other.align == like.align
-            and (rows(of = of.parts.used(), span = other.parts) else []) == parts
+            and (other.parts.of(of.parts.used()) else []) == parts
       } else {
         false
       }
@@ -570,47 +556,44 @@ example {
 /// function.
 export fn begin(of: &Module) -> Function {
   return Function(
-    params = Span(at = of.params.count),
-    gives = Span(at = of.outcomes.count),
-    takes = Span(at = of.openings.count),
-    steps = Span(at = of.steps.count),
-    values = Span(at = of.values.count),
-    regions = Span(at = of.regions.count),
-    operands = Span(at = of.operands.count),
-    numbers = Span(at = of.numbers.count),
-    distances = Span(at = of.distances.count),
-    fillers = Span(at = of.fillers.count),
-    names = Span(at = of.names.count),
+    params = Spans.Span(at = of.params.count),
+    gives = Spans.Span(at = of.outcomes.count),
+    takes = Spans.Span(at = of.openings.count),
+    steps = Spans.Span(at = of.steps.count),
+    values = Spans.Span(at = of.values.count),
+    regions = Spans.Span(at = of.regions.count),
+    operands = Spans.Span(at = of.operands.count),
+    numbers = Spans.Span(at = of.numbers.count),
+    distances = Spans.Span(at = of.distances.count),
+    fillers = Spans.Span(at = of.fillers.count),
+    names = Spans.Span(at = of.names.count),
   )
 }
 
-// Has the rows of [span] go on up to the end of a table that has [count].
-positional fn through(span: &Span, count: u32) { span.count = sat(count - span.at) }
-
 /// Has [function] end where the tables of the module end, after [begin] and all of its rows.
 export fn finish(of: &Module, function: &Function) {
-  function.steps.through(of.steps.count)
-  function.values.through(of.values.count)
-  function.regions.through(of.regions.count)
-  function.operands.through(of.operands.count)
-  function.numbers.through(of.numbers.count)
-  function.distances.through(of.distances.count)
-  function.fillers.through(of.fillers.count)
-  function.names.through(of.names.count)
+  function.steps = Spans.since(at = function.steps.at, end = of.steps.count)
+  function.values = Spans.since(at = function.values.at, end = of.values.count)
+  function.regions = Spans.since(at = function.regions.at, end = of.regions.count)
+  function.operands = Spans.since(at = function.operands.at, end = of.operands.count)
+  function.numbers = Spans.since(at = function.numbers.at, end = of.numbers.count)
+  function.distances = Spans.since(at = function.distances.at, end = of.distances.count)
+  function.fillers = Spans.since(at = function.fillers.at, end = of.fillers.count)
+  function.names = Spans.since(at = function.names.at, end = of.names.count)
 }
 
 /// Shows the code of [function] in [to]. Returns `false` if its rows do not lie in the module's tables.
 export fn show(of: &Module, function: Function, to: &Body) -> bool {
   let f = function
-  to.params = rows(of = of.params.used(), span = f.params) else { return false }
-  to.steps = rows(of = of.steps.used(), span = f.steps) else { return false }
-  to.values = rows(of = of.values.used(), span = f.values) else { return false }
-  to.regions = rows(of = of.regions.used(), span = f.regions) else { return false }
-  to.operands = rows(of = of.operands.used(), span = f.operands) else { return false }
-  to.numbers = rows(of = of.numbers.used(), span = f.numbers) else { return false }
-  to.distances = rows(of = of.distances.used(), span = f.distances) else { return false }
-  to.fillers = rows(of = of.fillers.used(), span = f.fillers) else { return false }
-  to.names = rows(of = of.names.used(), span = f.names) else { return false }
+  to.params = f.params.of(of.params.used()) else { return false }
+  to.steps = f.steps.of(of.steps.used()) else { return false }
+  to.values = f.values.of(of.values.used()) else { return false }
+  to.regions = f.regions.of(of.regions.used()) else { return false }
+  to.operands = f.operands.of(of.operands.used()) else { return false }
+  to.numbers = f.numbers.of(of.numbers.used()) else { return false }
+  to.distances = f.distances.of(of.distances.used()) else { return false }
+  to.fillers = f.fillers.of(of.fillers.used()) else { return false }
+  to.names = f.names.of(of.names.used()) else { return false }
   return true
 }
 
@@ -622,7 +605,7 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
-  return rows(of = of.operands, span = step.operands) else []
+  return step.operands.of(of.operands) else []
 }
 
 /// The step after [at] that stands in the same region: past the regions of the step at [at].

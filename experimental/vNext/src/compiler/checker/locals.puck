@@ -9,10 +9,11 @@ import Limbs
 import Optionals
 import Pir
 import Records
+import Spans
 import Texts
 
 const nowhere: u32 = Pir.nowhere
-const none: Pir.Span = Pir.Span()
+const none: Spans.Span = Spans.Span()
 
 /// Has the name [name] stand for [values], the numbers of a value of [type], and returns the number of the local.
 export positional fn declare(
@@ -34,7 +35,7 @@ export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: 
   own.own = c.learned.new_name()
   let all = if is_several then Records.leaves(&c, like.type) else none
   if not is_several { own.value = values[0] else nowhere }
-  own.parts = Pir.Span(at = wrap(c.locals.count + 1), count = all.count)
+  own.parts = Spans.Span(at = wrap(c.locals.count + 1), count = all.count)
   own.root = if own.is_named then own.own else 0
   if own.is_named { for value in values { c.kept.push(&c.named, Checking.Named(own.root, value)) } }
   let at = c.kept.put(&c.locals, own)
@@ -51,9 +52,9 @@ export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: 
 }
 
 /// The locals that hold the numbers of the local [at].
-export positional fn values_of(c: &Checking.Checking, at: u32) -> Pir.Span {
+export positional fn values_of(c: &Checking.Checking, at: u32) -> Spans.Span {
   let parts = (c.locals.get(at) else Checking.Local()).parts
-  return if parts.count > 0 then parts else Pir.Span(at = at, count = 1)
+  return if parts.count > 0 then parts else Spans.Span(at = at, count = 1)
 }
 
 /// The number of a local that no source names. Its values go by [label].
@@ -71,7 +72,7 @@ export positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said,
     Records.zero(&c, Records.leaf(&c, found, nth))
   }
   if c.names.text(name) != "_" {
-    let all = Pir.rows(of = c.args.used(), span = values) else []
+    let all = values.of(c.args.used()) else []
     if c.explaining and (values.count == 1 or Limbs.is_wide(type.kind)) and is_source_name(c.names.text(name)) {
       let wrapped = stack([u32; 1])
       let value = all[0] else nowhere

@@ -21,6 +21,7 @@ import Lists
 import Merged
 import Pir
 import Ranges
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 
@@ -171,7 +172,7 @@ positional fn in_order(c: &Edited.Code, m: &Pir.Module, rows: &[u32]) -> [u32] {
       }
       met[at] = 1 else { break }
       let f = m.functions.used()[at] else { break }
-      for step in Pir.each(m.steps.used(), f.steps) {
+      for step in f.steps.each(m.steps.used()) {
         if step.op != .call { continue }
         let row = rows[step.symbol] else 0
         if row != 0 and (met[row - 1] else 2) == 0 { c.room.push(&open, row - 1) }
@@ -309,7 +310,7 @@ positional fn summarize(c: &Edited.Code, m: &Pir.Module, l: &Apart.Loop, f: Pir.
         if any(for v in c.reads(at) { is_handed(&c, &l, v) }) { made.keeps = true }
       }
       for k in 0..does.touches.count {
-        let one = Pir.each(l.touches.used(), does.touches)[k] else { break }
+        let one = does.touches.each(l.touches.used())[k] else { break }
         if not touch(&c, &l, &touches, c.read_at(at, one.param), one.writes, one.from, one.past) { made.strange = true }
       }
     } else if Apart.is_ordered(step.op) {
@@ -433,8 +434,8 @@ positional fn put_back(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, k: 
   own.operands = rows.operands
   own.numbers = rows.numbers
   own.names = rows.names
-  own.distances = Pir.Span(at = m.distances.count)
-  own.fillers = Pir.Span(at = m.fillers.count)
+  own.distances = Spans.Span(at = m.distances.count)
+  own.fillers = Spans.Span(at = m.fillers.count)
 }
 
 // ---- One loop

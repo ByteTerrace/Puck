@@ -19,6 +19,7 @@ import Names
 import Pir
 import Planning
 import Reasons
+import Spans
 import Telling
 import Texts
 import Types
@@ -133,7 +134,7 @@ export struct Found {
   /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
   /// before there is code. Of a [Gives.whole] it is 1 if a division dropped a part of it.
   digits: u32 = 0
-  parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
+  parts: Spans.Span = Spans.Span()  /// In [Checking.parts], for [Gives.parts].
   /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.
   range: Bounds.Range = Bounds.Range()
   /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
@@ -193,7 +194,7 @@ export struct Local {
   /// Of one that stands for a sum that may leave [type]: its low bits, which are of that type. [value] is all of the
   /// sum in a type that holds it.
   low: u32 = nowhere
-  parts: Pir.Span = Pir.Span()  /// The locals behind it that hold its numbers, if it is a value of several.
+  parts: Spans.Span = Spans.Span()  /// The locals behind it that hold its numbers, if it is a value of several.
   limits: Bounds.Range = Bounds.any  /// Where every value that it stands for lies.
   changes: bool = false  /// Whether it can be assigned to.
   is_named: bool = false  /// Whether the source gives it its name.
@@ -219,9 +220,9 @@ export struct Pair { low: Side high: Side gap: i256 stands: bool = true }
 /// The loop whose body is walked, for whoever ends a turn of it: which locals it takes along, what they began this turn
 /// with and what its steps did to each by now (in [Checking.ended]), and what has to stand there.
 export struct Turn {
-  merged: Pir.Span = Pir.Span()
+  merged: Spans.Span = Spans.Span()
   ended: u32 = 0
-  pairs: Pir.Span = Pir.Span()
+  pairs: Spans.Span = Spans.Span()
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
   is_sure: bool = false   /// Whether an `else` had nothing to do in that trial.
 }
@@ -326,13 +327,13 @@ export struct Script {
   node: u32 = 0
   function: u32 = nowhere  /// What goes on with it up to its next `wait`, in [Checking.functions].
   type: u32 = 0            /// What the field is, once the state is known.
-  takes: Pir.Span = Pir.Span()  /// What a start gives it, in [Checking.params],
+  takes: Spans.Span = Spans.Span()  /// What a start gives it, in [Checking.params],
   gives: Said = Said()          /// and what it returns.
-  claims: Pir.Span = Pir.Span()  /// What its `where` says of [takes], in [Checking.claims].
+  claims: Spans.Span = Spans.Span()  /// What its `where` says of [takes], in [Checking.claims].
   is_exported: bool = false     /// Whether other worlds ask for it, and nobody else starts it.
   asker: u32 = 0                /// 1 more than the one of [takes] that says who asks, or 0 if none does.
-  scope: Pir.Span = Pir.Span()  /// The names that it declares, in [Checking.scopes].
-  waits: Pir.Span = Pir.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
+  scope: Spans.Span = Spans.Span()  /// The names that it declares, in [Checking.scopes].
+  waits: Spans.Span = Spans.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
   /// The name of the struct of which each has this script, or 0 for one that the module has once.
   of: u32 = 0
   led: u32 = nowhere            /// Then the parameter that is the struct,
@@ -350,13 +351,13 @@ export enum Declares { variable unsaid parameter counter end tick }
 export struct Scoped { name: u32 = 0 node: u32 = 0 home: u32 = 0 end: u32 = 0 sort: Declares = .unsaid type: u32 = 0 }
 
 /// A `wait` of a script, and what that keeps there, in [Checking.stays].
-export struct Stand { node: u32 = nowhere kept: Pir.Span = Pir.Span() }
+export struct Stand { node: u32 = nowhere kept: Spans.Span = Spans.Span() }
 
 /// One of [Checking.scopes] that is kept, and what the member for it is called.
 export struct Keep { scoped: u32 = nowhere name: u32 = 0 }
 
 /// The numbers that a value of [type] is, in [Checking.numbers].
-export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
+export struct Shape { type: u32 = 0 leaves: Spans.Span = Spans.Span() }
 
 /// A constant `for` loop counter while evaluating a constant list.
 export struct LoopCount { name: u32 = 0 value: u32 = 0 }
@@ -440,7 +441,7 @@ export struct Says { open: u32 = 0 type: u32 = 0 exactly: bool = false }
 export struct Closes { by: u32 of: u32 open: u32 type: u32 node: u32 }
 
 /// Where a number of a value lies in memory: [offset] bytes behind what [past] says, in [Pir.Module.distances].
-export struct Way { offset: u32 = 0 past: Pir.Span = Pir.Span() }
+export struct Way { offset: u32 = 0 past: Spans.Span = Spans.Span() }
 
 /// A `match` that is a value in a statement, and the local that its arms put that into. While that is [nowhere], arms
 /// or statement are only asked for its type. Of the block of an `else`, the value in front of it, and the checks that
@@ -452,7 +453,7 @@ export struct Valued {
   is_said: bool = false
   found: Found = Found()
   there: Found = Found()         /// The place in memory that it goes to, if it goes to one.
-  checks: Pir.Span = Pir.Span()  /// In [Checking.checks].
+  checks: Spans.Span = Spans.Span()  /// In [Checking.checks].
 }
 
 /// What a call hands over for a parameter that is a function, until its block is walked ([Handed]).
@@ -462,7 +463,7 @@ export struct Give {
   nth: u32 = 0           /// The number of the parameter.
   call: u32 = nowhere    /// The step of the call.
   filler: u32 = 0        /// Where the call names what it is, in [Pir.Module.fillers].
-  changed: Pir.Span = Pir.Span()  /// The variables that the blocks of the call change, in [Checking.touched].
+  changed: Spans.Span = Spans.Span()  /// The variables that the blocks of the call change, in [Checking.touched].
   block: u32 = nowhere   /// In [Checking.blocks], once it is walked.
 }
 
@@ -476,8 +477,9 @@ export struct Block {
   first: u32 = 0         /// The first value that it makes.
   /// What it takes, in [Checking.block_values]: [own] values from the callee, then the variables that change, and what
   /// it only reads.
-  params: Pir.Span = Pir.Span()
-  named: Pir.Span = Pir.Span()  /// The same with all that it could read, in the order in which they get their names.
+  params: Spans.Span = Spans.Span()
+  /// The same with all that it could read, in the order in which they get their names.
+  named: Spans.Span = Spans.Span()
   own: u32 = 0
   answers: u32 = 0       /// How many values its own value is.
 }
@@ -519,8 +521,8 @@ export const floating = "'float"
 export struct Function {
   name: u32 = 0
   node: u32 = 0
-  params: Pir.Span = Pir.Span()  /// In [Checking.params].
-  opens: Pir.Span = Pir.Span()   /// The types that it leaves open, in [Checking.opens].
+  params: Spans.Span = Spans.Span()  /// In [Checking.params].
+  opens: Spans.Span = Spans.Span()   /// The types that it leaves open, in [Checking.opens].
   compares: u64 = 0              /// A bit for each of these whose values it compares.
   gives: Said = Said()
   is_exported: bool = false
@@ -535,12 +537,12 @@ export struct Function {
   inbound: Pir.Convention = .puck  /// How it is called. Only foreign code calls those of another language.
   outside: [u8]          /// Why no shader can call it, or nothing.
   outside_at: u32 = 0    /// The first expression that is the reason, or 0.
-  calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
+  calls: Spans.Span = Spans.Span()  /// The functions that it calls, in [Checking.calls].
   // What [Escapes] finds.
-  flows: Pir.Span = Pir.Span()  /// Where its addresses go, in [Checking.flows].
+  flows: Spans.Span = Spans.Span()  /// Where its addresses go, in [Checking.flows].
   /// In [Checking.origins]: what lies in the [lends] buffers that its parameters show, what it gives, what it leaves in
   /// room that it takes, what lies in its own [buffers], and then where its values and variables lead.
-  leads_to: Pir.Span = Pir.Span()
+  leads_to: Spans.Span = Spans.Span()
   lends: u32 in 0..=64 = 0
   buffers: u32 in 0..=64 = 0
   moved: u32 = 0                /// The last turn in which it was found to keep more.
@@ -548,14 +550,14 @@ export struct Function {
   depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
   /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus]. Those that are taken
   /// from it have [is_less] too.
-  terms: Pir.Span = Pir.Span()
+  terms: Spans.Span = Spans.Span()
   plus: i256 = 0
-  claims: Pir.Span = Pir.Span()  /// What its `where` says, in [Checking.claims].
+  claims: Spans.Span = Spans.Span()  /// What its `where` says, in [Checking.claims].
   counts: bool = false          /// Whether that is a number, so that its calls are counted while they run.
   stated: u32 = 0               /// The node of that number, or 0 where only a `bound` says it.
   total: u32 = 0                /// How many of its calls there can be in all, or 0 if it does not say so.
   cycle: u32 = 0                /// The number of its [Cycle], from 1, or 0 if it does not call itself.
-  leads: Pir.Span = Pir.Span()  /// The functions of this module that its text calls, in [Checking.leads].
+  leads: Spans.Span = Spans.Span()  /// The functions of this module that its text calls, in [Checking.leads].
   several: u32 = nowhere        /// Of which of [Checking.severals] it is a version, or [Pir.nowhere].
   version: u32 = nowhere        /// Which one of [Checking.versions] it is.
   twin: u32 = nowhere           /// The second function of its name, which is for `float32`, or [Pir.nowhere].
@@ -580,7 +582,7 @@ export struct Test {
   node: u32 = nowhere            /// Where it stands.
   function: u32 = nowhere        /// In [Checking.functions].
   of: u32 = 0                    /// The name of what is tested.
-  opens: Pir.Span = Pir.Span()   /// The types that this leaves open.
+  opens: Spans.Span = Spans.Span()   /// The types that this leaves open.
   asks: Meaning = Meaning()      /// What `property(...)` stands for in an `example`.
   last: u32 = nowhere            /// The statement of a `workload` that makes the call.
   begins: u32 = nowhere          /// The function that has the state of `stack(State)` begin.
@@ -618,7 +620,7 @@ export struct Several {
   node: u32 = 0
   type: u32 = 0                  /// The name of the type, or 0.
   lanes: u32 = 0                 /// The name of the number of lanes, or 0.
-  versions: Pir.Span = Pir.Span()  /// In [Checking.versions].
+  versions: Spans.Span = Spans.Span()  /// In [Checking.versions].
   is_exported: bool = false
   has_floats: bool = false       /// Whether a second body has those for `float32`.
 }
@@ -745,7 +747,6 @@ export struct Tie { ends: Ends from: u32 = 0 to: u32 = 0 row: u32 = 0 bit: u64 =
 
 /// A function with the types of a run, and what is known of its calls: the [Tie]s, and the places.
 export struct Signature { by: u32 = 0 with: u32 = 0 }
-export struct Ties { at: u32 = 0 count: u32 = 0 }
 
 /// Two types of a call, and whether the function is not known.
 export struct Fitting { from: u32 = 0 to: u32 = 0 is_given: bool = false }
@@ -808,7 +809,7 @@ export struct Checking {
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
   sources: Lists.List(RandomSource)
   drawing: Drawing               /// In a block that draws, what its draws read.
-  counts: Pir.Span               /// The locals of it that count draws,
+  counts: Spans.Span               /// The locals of it that count draws,
   drew: Lists.List(Count)        /// every draw that is counted, in the order in which they are written,
   turning: Lists.List(Turned)    /// what the loops around this place take along of them,
   indices: Lists.List(Drew)      /// and its draws at an index.
@@ -865,9 +866,9 @@ export struct Checking {
   insides: Lists.List(u64)       /// The buffers of blocks that are handed over.
   origins: Lists.List(Origin)    /// Where they lead, as far as it is known.
   levels: Lists.List(u32)        /// How many views lead through each type, and one more, where that was asked.
-  calls_to: Lists.List(Ties)     /// For each [Goes.called] what the function does with the places.
+  calls_to: Lists.List(Spans.Span)     /// For each [Goes.called] what the function does with the places.
   ties: Lists.List(Tie)
-  agreed: Maps.Map(Signature, Ties)
+  agreed: Maps.Map(Signature, Spans.Span)
   masks: Lists.List(u64)
   fits: Maps.Map(Fitting, Fit)
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
@@ -885,7 +886,7 @@ export struct Checking {
   test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
   /// What the state says of its fields beside each other, in [claims]. A name is that of the field with this number.
-  state_claims: Pir.Span
+  state_claims: Spans.Span
   state_handed: bool             /// Whether the statement that failed handed the state on without them.
   has_claims: bool               /// Whether the result can have a bound given by a parameter.
   result: u32                    /// The local for that, or [nowhere].
@@ -1132,13 +1133,13 @@ export positional fn goes_on(c: &Checking) -> bool {
 }
 
 /// The parameters [Function.params] of a function.
-export positional fn params_of(c: &Checking, span: Pir.Span) -> [Param] {
-  return Pir.rows(of = c.params.used(), span = span) else []
+export positional fn params_of(c: &Checking, span: Spans.Span) -> [Param] {
+  return span.of(c.params.used()) else []
 }
 
 /// The functions [Function.calls] of the module that one calls, as often as it does.
-export positional fn calls_of(c: &Checking, span: Pir.Span) -> [u32] {
-  return Pir.rows(of = c.calls.used(), span = span) else []
+export positional fn calls_of(c: &Checking, span: Spans.Span) -> [u32] {
+  return span.of(c.calls.used()) else []
 }
 
 /// The [Checking.args] from [first] to before [end].
@@ -1147,8 +1148,8 @@ export positional fn args_of(c: &Checking, first: u32, end: u32) -> [u32] {
 }
 
 /// The pairs of a loop.
-export positional fn pairs_of(c: &Checking, span: Pir.Span) -> [Pair] {
-  return Pir.rows(of = c.pairs.used(), span = span) else []
+export positional fn pairs_of(c: &Checking, span: Spans.Span) -> [Pair] {
+  return span.of(c.pairs.used()) else []
 }
 
 // ---- The tree

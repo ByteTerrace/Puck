@@ -15,6 +15,7 @@ import Pir
 import Sessions
 import Shell
 import Sorts
+import Spans
 import Symbols
 import Texts
 import Uses
@@ -369,8 +370,6 @@ positional fn is_named_before(a: Named, b: Named) -> bool {
   return if a.worth == b.worth then Views.is_less(a = a.name, b = b.name) else Views.is_less(a = a.worth, b = b.worth)
 }
 
-struct Group { first: u32 = 0 count: u32 = 0 }
-
 // Says which numbers more than one constant names. That is either one thing defined more than once, or several things
 // that happen to be equal. Only the author knows which.
 positional fn name_twice(a: &Answers.Answer, most: u32) {
@@ -388,14 +387,14 @@ positional fn name_twice(a: &Answers.Answer, most: u32) {
   let sorted = &all.used()[0..all.count] else { return }
   let scratch: &[u32] = r.zeros(2 * length(sorted))
   let _ = Sorts.sort_with_scratch(items = &sorted, scratch = &scratch, less = (x, y) { is_named_before(x, y) })
-  let groups = stack(Lists.List(Group))
+  let groups = stack(Lists.List(Spans.Span))
   for k in 0..u32(min(length(sorted), 1 << 24)) {
-    let last = groups.get(groups.count - 1) else Group()
-    let is_same = last.count > 0 and (sorted[last.first] else Named()).worth == sorted[k].worth
+    let last = groups.get(groups.count - 1) else Spans.Span()
+    let is_same = last.count > 0 and (sorted[last.at] else Named()).worth == sorted[k].worth
     if is_same {
       if let one = &groups.used()[groups.count - 1] { one.count = wrap(one.count + 1) }
     } else {
-      r.push(&groups, Group(first = k, count = 1))
+      r.push(&groups, Spans.Span(at = k, count = 1))
     }
   }
   let count = count(for x in groups.used() where x.count > 1)
@@ -414,11 +413,11 @@ positional fn name_twice(a: &Answers.Answer, most: u32) {
     let one = order[k]
     if one.count < 2 { break }
     line.count = 0
-    Columns.right(&r, &line, (sorted[one.first] else Named()).worth, 18)
+    Columns.right(&r, &line, (sorted[one.at] else Named()).worth, 18)
     Columns.right(&r, &line, Columns.grouped(&r, one.count), 8)
     a.say(line.used())
     for n in 0..min(one.count, 6) {
-      let x = sorted[wrap(one.first + n)] else { break }
+      let x = sorted[wrap(one.at + n)] else { break }
       a.say(if n == 0 then "  " else ", ")
       a.say((a.table.pages.get(x.page) else Symbols.Page()).name)
       a.say(".")
