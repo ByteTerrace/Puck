@@ -17,9 +17,6 @@ static class Both {
     /// <summary>The reasons of functions that C# makes and that the checker in Puck does not name: the item that they stand for, or their whole file, is not for it yet.</summary>
     const string OfItem = "never reached: made of an item that stopped", OfFile = "never reached: beside a `world` or `node` in one file, which is not looked at at all";
 
-    /// <summary>What the checker in Puck passes over in silence, by the word that begins it: <c>Checker.declare</c>.</summary>
-    static readonly string[] Unasked = ["example", "property", "workload"];
-
     /// <summary>What <paramref name="asked"/> names as files and directories. The name of a module begins with a capital.</summary>
     static string[] Paths(string home, IReadOnlyList<string> asked) =>
         [.. asked.Where(a => !char.IsUpper(a[0])).Select(a => Path.GetFullPath(a, home)).Where(Path.Exists)];
@@ -61,15 +58,24 @@ static class Both {
     /// <summary>The functions that somebody looked at and that stay other than in C#, since what Puck makes of them is right and as good or better.</summary>
     static HashSet<string> Kept(string home) => [.. File.ReadLines(Path.Combine(home, "spec", "kept.txt")).Select(l => l.Split('#')[0].Trim()).Where(l => l.Length > 0)];
 
-    /// <summary>The code of each function as the checker in C# gives it, before any pass.</summary>
+    /// <summary>Whether this is the code of an `example`, a `property` or a `workload`, or of a block in one.</summary>
+    static bool IsTest(string function) => function.Split('\'') is [_, .. var parts] && parts.Any(p => p is "example" or "property" || p.StartsWith("workload", StringComparison.Ordinal));
+
+    /// <summary>The code of each function and test as the checker in C# gives it, before any pass.</summary>
     static Dictionary<string, string> Theirs(ModuleProduct m, Shelf shelf) {
-        const string Kind = "unpassed";
-        var known = shelf.Take(Kind, m.BuildKey);
-        if (known is null) {
-            known = Encoding.UTF8.GetBytes(string.Join('\0', Lowering.Unpassed(m.Symbol!).Functions.Select(f => Printer.Print(new Module(m.Name, [], new[] { f })) is var t ? $"{f.Name}\n{t[t.IndexOf("fn @", StringComparison.Ordinal)..].TrimEnd('\n', '}')}" : "")));
-            shelf.Keep(Kind, m.BuildKey, () => known);
+        // The build key does not know the tests, which no image has.
+        var tests = Digest.Of(Encoding.UTF8.GetBytes($"{m.BuildKey}\n{m.Source!.Text}"));
+        return Read(Known("unpassed", m.BuildKey, () => m.Symbol, _ => true)).Concat(Read(Known("unpassed tests", tests, () => m.Examples ?? m.LateExamples?.Invoke(), IsTest))).ToDictionary(StringComparer.Ordinal);
+
+        byte[] Known(string kind, Digest key, Func<ModuleSymbol?> of, Func<string, bool> takes) {
+            var known = shelf.Take(kind, key);
+            if (known is null) {
+                known = of() is not { } symbol ? [] : Encoding.UTF8.GetBytes(string.Join('\0', Lowering.Unpassed(symbol).Functions.Where(f => takes(f.Name)).Select(f => Printer.Print(new Module(m.Name, [], new[] { f })) is var t ? $"{f.Name}\n{t[t.IndexOf("fn @", StringComparison.Ordinal)..].TrimEnd('\n', '}')}" : "")));
+                shelf.Keep(kind, key, () => known);
+            }
+            return known;
         }
-        return Encoding.UTF8.GetString(known).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(t => t.Split('\n', 2)).ToDictionary(t => t[0], t => t[1], StringComparer.Ordinal);
+        static IEnumerable<KeyValuePair<string, string>> Read(byte[] known) => Encoding.UTF8.GetString(known).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(t => t.Split('\n', 2)).Select(t => KeyValuePair.Create(t[0], t[1]));
     }
 
     /// <summary>Keeps in <paramref name="shelf"/> all that C# gives. A process that reads sources with code on trial must not write there: what is kept is named by the compiler alone.</summary>
@@ -98,7 +104,7 @@ static class Both {
             using var tree = Front.Parse(m.Source!, new Diagnostics());
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, where, stops) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null));
+            var (text, face, why, where, stops) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             var theirs = Theirs(m, shelf);
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
@@ -110,10 +116,9 @@ static class Both {
             foreach (var s in stopped.Where(s => asked.Contains($"{name}.{s[0]}") && theirs.ContainsKey(s[0])).DistinctBy(s => s[0])) say($"{name}.{s[0]} in C#:\n{With(s[0])}\n\n{name}.{s[0]} stops: {s[2]}");
             // What stopped behind all functions, such as in a type of the interface, has no function to be told of.
             if (why is not null && stopped.Length == 0) rows.Add(new(name, "", Sort.Stopped, why, At((int)where)));
+            // A module is whole by its functions, whatever its tests do.
+            if (stopped.Length > 0 && stopped.All(s => IsTest(s[0]))) why = null;
             foreach (var other in tree.Root.Nodes.Where(n => n.Kind != SyntaxKind.Module)) unasked.Add(m.Source!.Slice(other.Span).Split(' ')[0]);
-            foreach (var item in tree.Root.Nodes.SelectMany(n => n.Nodes)) {
-                if (item.Kind == SyntaxKind.Example) unasked.Add(Unasked.FirstOrDefault(w => m.Source!.Slice(item.Span).StartsWith(w, StringComparison.Ordinal)) ?? "example");
-            }
             var good = true;
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             foreach (var (f, code) in taken) {
@@ -121,18 +126,23 @@ static class Both {
                 if (asked.Contains($"{name}.{f}")) say($"{name}.{f} in C#:\n{wanted}\n\n{name}.{f} in Puck:\n{code}");
                 // What a function does as a whole hangs on those that it calls, and is only known where all are taken.
                 var differs = Differs(Bare(wanted, why is null), Bare(code.TrimEnd('\n', '}'), why is null));
-                if (differs is not null) good = false;
+                if (differs is not null && !IsTest(f)) good = false;
                 rows.Add(new(name, f, differs is null ? Sort.Same : Sort.Other, differs ?? "", m.Source!.Path));
+            }
+            foreach (var (f, code) in theirs.Where(t => IsTest(t.Key) && !taken.ContainsKey(t.Key) && !stopped.Any(s => s[0] == t.Key))) {
+                rows.Add(new(name, f, Sort.Stopped, "tests that it does not see", m.Source!.Path));
+                if (asked.Contains($"{name}.{f}")) say($"{name}.{f} in C#:\n{code}\n\n{name}.{f} is not seen");
             }
             // Nothing may be left out in silence: what C# makes and Puck neither gives nor says anything of is not taken.
             var told = taken.Keys.Concat(stopped.Select(s => s[0])).ToHashSet(StringComparer.Ordinal);
-            foreach (var f in theirs.Keys.Where(f => !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, tree.Root.Nodes.Count() > 1 ? OfFile : OfItem, m.Source!.Path));
+            foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, tree.Root.Nodes.Count() > 1 ? OfFile : OfItem, m.Source!.Path));
             if (why is null && good) {
                 if (m.Interface.Encode().AsSpan().SequenceEqual(face)) whole.Add(name);
                 else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
             }
         });
-        var functions = rows.Where(r => r.Function.Length > 0).ToArray();
+        var functions = rows.Where(r => r.Function.Length > 0 && !IsTest(r.Function)).ToArray();
+        var tests = rows.Where(r => IsTest(r.Function)).ToArray();
         if (asked.Contains("whole")) say($"whole: {string.Join(", ", whole.Order(StringComparer.Ordinal))}");
         if (asked.Count > 0) {
             foreach (var r in rows.Where(r => asked.Contains(r.Module) || asked.Any(a => r.Sort == Sort.Stopped && r.Why == a) || r.Sort == Sort.Other && asked.Contains(kept.Contains($"{r.Module}.{r.Function}") ? "kept" : "other") || asked.Contains("same") && r.Sort == Sort.Same).OrderBy(r => r.At, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal))
@@ -145,7 +155,8 @@ static class Both {
         if (paths.Length == 0 && kept.Where(k => !others.Contains(k)).Order(StringComparer.Ordinal).ToArray() is { Length: > 0 } past) say($"spec/kept.txt names what is not other than in C#: {string.Join(", ", past)}");
         var seed = Front.Seed;
         say($"the checker that did this is {Digest.Of(seed).ToString()[..12]}, {(seed.AsSpan().SequenceEqual(Front.Built()) ? "the seed that puckc was built with" : "grown for this and not the seed of puckc")}");
-        say($"the checker in Puck takes {functions.Count(r => r.Sort != Sort.Stopped)} of {functions.Length} functions and {whole.Count} of {programs.Sum(p => p.Ours.Count)} modules; {rows.Count(r => r.Sort == Sort.Other)} are other than in C# (`puckc both other`), and {others.Count(kept.Contains)} of them stay so (spec/kept.txt)");
+        say($"the checker in Puck takes {functions.Count(r => r.Sort != Sort.Stopped)} of {functions.Length} functions and {whole.Count} of {programs.Sum(p => p.Ours.Count)} modules; {rows.Count(r => r.Sort == Sort.Other && !IsTest(r.Function))} are other than in C# (`puckc both other`), and {others.Count(kept.Contains)} of them stay so (spec/kept.txt)");
+        say($"it takes {tests.Count(r => r.Sort != Sort.Stopped)} of {tests.Length} tests, of which {tests.Count(r => r.Sort == Sort.Other)} are other");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} `{g.Key}`"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");

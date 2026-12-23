@@ -112,6 +112,9 @@ export struct Want {
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
+  /// Whether each value around an `else` goes into a place of [kind] by itself, so that one that does not fit takes the
+  /// `else`. In `(v[i] else 0) & 31` the place gets the whole, and `v[i]` keeps its type.
+  is_place: bool = false
 }
 
 /// A parameter, a result, or a name that `let` and `var` make. It stands for one value until another is assigned.
@@ -317,6 +320,34 @@ export struct Function {
   leads: Pir.Span = Pir.Span()  /// The functions of this module that its text calls, in [Checking.leads].
   several: u32 = nowhere        /// Of which of [Checking.severals] it is a version, or [Pir.nowhere].
   version: u32 = nowhere        /// Which one of [Checking.versions] it is.
+  is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
+  is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
+}
+
+/// What a [Test] is. A `workload` has two functions: one gets values ready, and calls the other one, a [copy] of the
+/// call that is measured.
+export enum Sort: u8 { none = 0 example = 1 property = 2 workload = 3 copy = 4 }
+
+/// What is particular to a function that is a test, which [Examples] finds.
+export struct Test {
+  sort: Sort = .none
+  node: u32 = nowhere            /// Where it stands.
+  function: u32 = nowhere        /// In [Checking.functions].
+  of: u32 = 0                    /// The name of what is tested.
+  opens: Pir.Span = Pir.Span()   /// The types that this leaves open.
+  asks: Meaning = Meaning()      /// What `property(...)` stands for in an `example`.
+  last: u32 = nowhere            /// The statement of a `workload` that makes the call.
+  // While its code is written.
+  block: u32 = nowhere           /// The block behind which it holds.
+  report: u32 = nowhere          /// The address of its report, which [Reports] writes.
+  names: u32 in 0..=7 = 0        /// How many names are in that by now.
+  elses: u32 = 0                 /// How many blocks of an `else` are around this place.
+  // Of the call that is measured.
+  call: u32 = nowhere            /// Its node,
+  callee: u32 = nowhere          /// the function that it calls,
+  before: u32 = nowhere          /// what stands before its point,
+  with: u32 = 0                  /// what it says of open types,
+  drawn: u64 = 0                 /// and a bit for each argument that hangs on what was drawn.
 }
 
 /// A function that is not Puck's own, of which only the head is known.
@@ -445,6 +476,7 @@ export struct Checking {
   severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
   versions: Lists.List(Version)
+  tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   params: Lists.List(Param)
@@ -472,6 +504,7 @@ export struct Checking {
   learned: Learned.Learned
   locals: Lists.List(Local)
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
+  test: Test                     /// What it is if it is a test.
   gives: Said                    /// What it gives.
   result: u32                    /// The local for that, or [nowhere].
   deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
@@ -572,6 +605,11 @@ export positional fn reaches(c: &Checking) {
 /// Notes that the function that is checked holds an address by itself, whatever it does with that.
 export positional fn bears(c: &Checking) {
   if let own = &c.functions.items[c.function] { own.is_bare = true }
+}
+
+/// Notes that the function that is checked does what no test can.
+export positional fn leaves_tests(c: &Checking) {
+  if let own = &c.functions.items[c.function] { own.is_beyond = true }
 }
 
 /// Notes for [f] if no shader has numbers of [kind], of which it has some.

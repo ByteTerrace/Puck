@@ -240,8 +240,28 @@ positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) 
   if one.type.type == 0 {
     return Interfaces.Constant(name = name, type = exact(&c, &f, one), lanes = [])
   }
+  if one.table != 0 {
+    let own = c.tables.get(wrap(one.table - 1)) else Checking.Table()
+    return Interfaces.Constant(name = name, type = type(&c, &f, one.type.type), lanes = rows(&c, own))
+  }
   let start = if one.start != 0 then one.start else Records.constant(&c, found)
   return Interfaces.Constant(name = name, type = type(&c, &f, one.type.type), lanes = lanes(&c, start))
+}
+
+// The numbers of the elements of [table], and then the bytes of its texts, 16 in each number.
+positional fn rows(c: &Checking.Checking, table: Checking.Table) -> [Interfaces.Lane] {
+  let count = length(table.values)
+  let all: &[Interfaces.Lane] = c.kept.zeros(count + (length(table.pool) + 15) / 16)
+  for nth in 0..count {
+    let one = table.values[nth]
+    if nth < length(all) { all[nth] = Interfaces.Lane(low = wrap(one), high = u64(one >> 64)) }
+  }
+  for nth in 0..length(table.pool) {
+    let bits = u64(table.pool[nth]) << (nth % 8 * 8)
+    let to = &all[count + nth / 16] else { break }
+    if nth % 16 < 8 { to.low = to.low | bits } else { to.high = to.high | bits }
+  }
+  return all
 }
 
 // The numbers in the run [start].

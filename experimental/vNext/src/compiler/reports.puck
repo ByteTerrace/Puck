@@ -1,0 +1,125 @@
+/// What a test writes while it runs. A test, which is an `example`, a `property` or a `workload`, becomes a function
+/// like any other: it takes what is drawn for it and the address of its report, and gives 0, or the number of the line
+/// that does not hold, counted from the 1 of the line on which the test begins.
+///
+///     property(x: u32) { half(x) <= x }
+///
+/// becomes `fn @half'property(%x: u32, %example.report: ptr) -> (u32)`. In front of each line it writes the number of
+/// that into the report, so that whoever runs it knows where it was if the program ended. Where two numbers should be
+/// the same and are not it writes both, and a `property` writes what its first names stand for.
+module Reports
+import Checking
+import Handed
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// Where these lie in the report, in bytes: the line, the number of the type of two numbers, and the two.
+const type_at: i64 = 4
+const left_at: i64 = 32
+const right_at: i64 = 64
+// Then come the values of names, each with as much room.
+const names_at: i64 = 128
+const name_bytes: i64 = 64
+const most_names: u32 = 7  // As [Checking.Test.names] says.
+
+/// Whether the function that is checked is a test.
+export positional fn is_on(c: &Checking.Checking) -> bool { return c.test.report != nowhere }
+
+/// Whether the statement [at] is a line of a test that says what has to hold.
+export positional fn is_claim(c: &Checking.Checking, at: u32) -> bool {
+  if c.test.sort == .none or (c.kind(at) != .Value and c.kind(at) != .Call) or c.count(at) != 1 { return false }
+  if c.test.sort == .workload and at == c.test.last { return false }
+  return is_property(&c, c.first(at)) or Handed.gives(&c, c.first(at))
+}
+
+/// Whether [node] is `property(...)`, which asks the `property` before an `example` for some values.
+export positional fn is_property(c: &Checking.Checking, node: u32) -> bool {
+  return c.test.sort == .example and c.kind(node) == .Invoke and c.word(node, 0) == "property"
+}
+
+/// The number of the line on which [node] begins.
+export positional fn line(c: &Checking.Checking, node: u32) -> u32 {
+  let from = c.start(c.test.node)
+  let text = c.tree.tokens.source[from..max(from, c.start(node))] else ""
+  return wrap(u32(count(for one in text where one == '\n')) + 1)
+}
+
+positional fn store(c: &Checking.Checking, value: u32, at: i64) -> u32 {
+  let row = Pir.Step(op = .store, number = at)
+  return c.draft.code.append(row, [value, c.test.report], c.draft.code.no_values(), c.draft.region)
+}
+
+/// Writes that the statement [node] of the block [block] comes next.
+export positional fn begin(c: &Checking.Checking, block: u32, node: u32) {
+  if node != c.first(block) {
+    let first = c.tree.node(node).first
+    let text = c.tree.tokens.source[c.tree.tokens.token(sat(first - 1)).end..c.start(node)] else ""
+    if not any(for one in text { one == '\n' }) { c.stop(.line_for_each_statement_of_a_test, node) }
+  }
+  let _ = store(&c, c.draft.constant(.u32, line(&c, node), c.labels.c), 0)
+}
+
+/// Writes the two numbers of which the condition [ask] says that they are the same.
+export positional fn sides(c: &Checking.Checking, ask: u32) {
+  let code = &c.draft.code
+  let at = code.maker(ask)
+  if at == nowhere or code.step(at).op != .equal { return }
+  let a = code.read_at(at, 0)
+  let b = code.read_at(at, 1)
+  let type = c.draft.constant(.u32, u8(code.type(a).kind), c.labels.c)
+  let _ = store(&c, type, type_at)
+  let _ = store(&c, a, left_at)
+  let _ = store(&c, b, right_at)
+}
+
+/// Writes what the names of the `let` [node] of a `property` stand for, but not in an `else`, which stands for its own.
+export positional fn names(c: &Checking.Checking, node: u32) {
+  if c.kind(node) != .Let or c.test.sort != .property or c.test.elses > 0 or is_trial(&c) { return }
+  let first = c.first(node)
+  if c.kind(first) != .Bindings {
+    tell(&c, c.word(node, 1))
+    return
+  }
+  let end = sat(c.tree.node(first).end - c.tree.node(first).first)
+  var at: u32 = 1
+  while at < end bound nowhere {
+    tell(&c, c.word(first, at))
+    sat(at += 2)
+  }
+}
+
+positional fn tell(c: &Checking.Checking, name: [u8]) {
+  let what = c.meaning(c.name(name))
+  let own = c.locals.get(what.at) else { return }
+  let nth = c.test.names
+  if what.means != .local or own.parts.count > 0 or own.value == nowhere or nth >= most_names { return }
+  let is = c.row(own.type).is
+  let value = if own.low == nowhere then own.value else own.low
+  let kind = c.draft.code.type(value).kind
+  if (is.form != .plain and is.form != .choice) or kind == .bool or kind == .ptr { return }
+  let _ = store(&c, value, names_at + name_bytes * nth)
+  c.test.names = nth + 1
+}
+
+// Whether the code that is written now is thrown away.
+positional fn is_trial(c: &Checking.Checking) -> bool { return c.tries or c.turn.is_tried }
+
+/// Writes the [value] of the counter of a loop, and returns the step. The names in the loop come before it, so [place]
+/// says where it goes when the loop is done.
+export positional fn counter(c: &Checking.Checking, value: u32) -> u32 {
+  if not is_on(&c) or c.test.names >= most_names or is_trial(&c) { return nowhere }
+  return store(&c, value, names_at)
+}
+
+/// Has the step [at], which [counter] gave, write to the next place, if there is one.
+export positional fn place(c: &Checking.Checking, at: u32) {
+  if at == nowhere { return }
+  let nth = c.test.names
+  if nth >= most_names {
+    c.draft.code.remove(at)
+    return
+  }
+  if let step = &c.draft.code.steps.items[at] { step.number = names_at + name_bytes * nth }
+  c.test.names = nth + 1
+}

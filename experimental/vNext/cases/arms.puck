@@ -34,6 +34,9 @@ fn picked(items: [u8], queue: &Queue, goes_on: bool) -> u8 {
   return item
 }
 
+// An operand keeps its own type, so 261 counts in full here and not only where it fits a `u8`.
+fn low(items: [u32], index: u32) -> u8 { return (items[index] else 0) & 31 }
+
 fn asked(goes_on: bool) -> u32 {
   let queue = stack(Queue)
   let item = picked(items = stack([4u8, 5]), queue = &queue, goes_on = goes_on)
@@ -42,6 +45,8 @@ fn asked(goes_on: bool) -> u32 {
 
 example {
   digit(x = 7) == 7
+  low(items = stack([4u32, 261]), index = 1) == 5
+  low(items = stack([4u32, 261]), index = 2) == 0
   asked(goes_on = true) == 51
   asked(goes_on = false) == 40
   not (digit(x = 12) == 12)

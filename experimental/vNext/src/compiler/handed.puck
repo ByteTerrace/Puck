@@ -41,12 +41,17 @@ export positional fn opening(c: &Checking.Checking, name: u32, param: u32) -> u3
 
 // The symbol of the text of [name] with [middle] and [last] behind it. No program writes such a name.
 positional fn named(c: &Checking.Checking, name: u32, middle: [u8], last: [u8]) -> u32 {
+  return c.symbol(joined(&c, c.names.text(name), middle, last))
+}
+
+/// The number of the name that [first], [middle] and [last] are together.
+export positional fn joined(c: &Checking.Checking, first: [u8], middle: [u8], last: [u8]) -> u32 {
   let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(c.names.text(name)) + length(middle) + length(last))
-  line.write(c.names.text(name))
+  line.to = c.kept.zeros(length(first) + length(middle) + length(last))
+  line.write(first)
   line.write(middle)
   line.write(last)
-  return c.symbol(c.name(line.written() else ""))
+  return c.name(line.written() else "")
 }
 
 /// What the function type [type] takes.
@@ -226,12 +231,17 @@ positional fn nested_ends(c: &Checking.Checking, node: u32) depth Checking.most_
   }
 }
 
-// Whether the call [node] gives something.
-positional fn gives(c: &Checking.Checking, node: u32) -> bool {
+/// Whether the call [node], or whatever it is, gives something.
+export positional fn gives(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) != .Invoke { return true }
   let given = Leads.given(&c, c.part(node, 0))
   if given != 0 { return c.row(given).is.of != 0 }
-  let to = Leads.target(&c, node)
+  var to = Leads.target(&c, node)
+  // All versions of a function give something, or none does.
+  if to.means == .several {
+    let first = c.versions.get((c.severals.get(to.at) else Checking.Several()).versions.at) else { return true }
+    to = Checking.Meaning(means = .function, at = first.function)
+  }
   return to.means != .function or (c.functions.get(to.at) else Checking.Function(outside = "")).gives.type != 0
 }
 

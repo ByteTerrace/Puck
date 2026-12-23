@@ -1,0 +1,227 @@
+/// Which tests a module has. Behind a function or a constant stand its tests: a `property` for all values of what it
+/// takes, an `example`, and at last a `workload`, which says what usual calls are like. Each becomes a function
+/// ([Reports]) with a name that no program can write: `half'property`, `half'2'property` for the second one,
+/// `half'example`, and `half'workload.walking` for a `workload` with a name.
+///
+/// A function with several versions has a `property` for each of them, but for those of `float32`, which is not the
+/// same on every machine. An open type is `u32` in a test: code that only moves its values cannot tell one type from
+/// another.
+module Examples
+import Checking
+import Handed
+import Kinds
+import Opens
+import Payloads
+import Pir
+import Records
+import Texts
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// The most elements that a view is drawn with, and the most bytes that all of them have.
+const most_elements: u32 = 40
+const most_bytes: u64 = 16384
+
+// What the tests stand behind that are declared now, and how many of each sort there are of it.
+struct Owner {
+  node: u32 = nowhere
+  name: u32 = 0
+  properties: u32 = 0
+  examples: u32 = 0
+  workloads: u32 = 0
+  first_workload: u32 = nowhere
+  asks: Checking.Meaning = Checking.Meaning()
+}
+
+/// Makes a function of each test of the module [node], in [Checking.Checking.tests].
+export positional fn declare(c: &Checking.Checking, node: u32) {
+  let own = stack(Owner())
+  var at = c.first(node)
+  while at != nowhere and c.goes_on() bound nowhere {
+    if c.kind(at) == .Example {
+      test(&c, &own, at)
+      let _ = c.is_done(own.name, false)
+    } else {
+      own = Owner(node = at, name = c.name(named(&c, at)))
+    }
+    at = c.after(node, at)
+  }
+}
+
+// The name of the function or constant [node], or nothing.
+positional fn named(c: &Checking.Checking, node: u32) -> [u8] {
+  if c.kind(node) != .Function and c.kind(node) != .Constant { return "" }
+  let from: u32 = if c.word(node, 0) == "export" then 1 else 0
+  return c.word(node, from + (if c.word(node, from) == "positional" then 2 else 1))
+}
+
+positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
+  if own.node == nowhere {
+    c.stop(.function_or_constant_before_its_tests, node)
+    return
+  }
+  let kind = c.kind(own.node)
+  if kind == .Tick or kind == .Begin or kind == .Script { c.stop(.worlds, node) }
+  if kind != .Function and kind != .Constant { c.stop(.function_or_constant_before_its_tests, node) }
+  if not c.goes_on() { return }
+  let what = c.called(own.name)
+  let word = c.word(node, 0)
+  if word == "workload" {
+    workload(&c, &own, node, what)
+    return
+  }
+  if own.workloads > 0 { c.stop(.workload_behind_all_other_tests, node) }
+  if what.means == .later { c.stop(what.why, node) }
+  if word == "example" {
+    own.examples = min(own.examples, nowhere - 1) + 1
+    let name = numbered(&c, own.name, own.examples, "'example")
+    let to = Checking.Test(sort = .example, node = node, of = own.name, asks = own.asks)
+    let _ = add(&c, to, name, what)
+    return
+  }
+  own.properties = min(own.properties, nowhere - 1) + 1
+  let to = Checking.Test(sort = .property, node = node, of = own.name)
+  if what.means != .several {
+    let name = numbered(&c, own.name, own.properties, "'property")
+    own.asks = Checking.Meaning(means = .function, at = add(&c, to, name, what))
+    return
+  }
+  let many = c.severals.get(what.at) else { return }
+  var made = Checking.Several(name = own.name, node = node, type = many.type, lanes = many.lanes)
+  made.versions = Pir.Span(at = c.versions.count)
+  for k in 0..many.versions.count {
+    var one = c.versions.get(wrap(many.versions.at + k)) else { break }
+    if one.why != .none or one.kind == .float32 { continue }
+    let of = c.functions.get(one.function) else { break }
+    let name = numbered(&c, of.name, own.properties, "'property")
+    one.function = add(&c, to, name, Checking.Meaning(means = .function, at = one.function))
+    c.kept.push(&c.versions, one)
+  }
+  made.versions.count = sat(c.versions.count - made.versions.at)
+  own.asks = Checking.Meaning(means = .several, at = c.kept.put(&c.severals, made))
+}
+
+positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Checking.Meaning) {
+  if c.kind(own.node) != .Function { c.stop(.function_or_constant_before_its_tests, node) }
+  if what.means == .later { c.stop(what.why, node) }
+  if own.workloads == 0 { own.first_workload = c.tests.count }
+  own.workloads = min(own.workloads, nowhere - 1) + 1
+  let text = c.word(node, 1)
+  let is_named = text != "("
+  let name = Handed.joined(
+    &c,
+    c.names.text(own.name),
+    if is_named then "'workload." else "'workload",
+    if is_named then text else "",
+  )
+  for k in own.first_workload..max(own.first_workload, c.tests.count) {
+    let other = c.functions.get((c.tests.get(k) else Checking.Test()).function) else { break }
+    // One without a name can only stand alone.
+    if other.name == name or not is_named or c.word(other.node, 1) == "(" { c.stop(.name_for_each_workload, node) }
+  }
+  let block = c.child(node, .Block)
+  let last = c.part(block, max(c.count(block), 1) - 1)
+  if last == nowhere { c.stop(.workload_that_ends_with_its_call, node) }
+  let to = Checking.Test(sort = .workload, node = node, of = own.name, last = last)
+  let _ = add(&c, to, name, Checking.Meaning())
+}
+
+// The name of the test at [nth] of its sort, from 1, of the function [of].
+positional fn numbered(c: &Checking.Checking, of: u32, nth: u32, sort: [u8]) -> u32 {
+  if nth == 1 { return Handed.joined(&c, c.names.text(of), sort, "") }
+  let digits = stack(Texts.Writer)
+  digits.to = stack([u8; 20])
+  digits.write("'")
+  digits.write_u64(nth)
+  return Handed.joined(&c, c.names.text(of), digits.written() else "", sort)
+}
+
+// Makes the function [name] for [test], which is about [of], and returns its number.
+positional fn add(c: &Checking.Checking, test: Checking.Test, name: u32, of: Checking.Meaning) -> u32 {
+  var row = Checking.Function(name = name, node = test.node, effect = .node, outside = "", is_test = true)
+  var own = test
+  if of.means == .function {
+    let to = c.functions.get(of.at) else row
+    row.several = to.several
+    row.version = to.version
+    own.opens = to.opens
+  }
+  own.function = c.kept.put(&c.functions, row)
+  c.kept.push(&c.tests, own)
+  return own.function
+}
+
+/// Has the names stand for what they do in [test], until they are forgotten.
+export positional fn begin(c: &Checking.Checking, test: Checking.Test) {
+  c.test = test
+  for k in 0..test.opens.count {
+    let type = c.opens.get(wrap(test.opens.at + k)) else 0
+    c.mean(c.name(c.text(c.row(type).is.name)), .kind, Kinds.number(.u32))
+  }
+  if test.sort == .example and test.asks.means != .nothing { c.mean(c.name("property"), test.asks.means, test.asks.at) }
+}
+
+/// Says what the function of [test] gives, and asks whether what it takes can be drawn.
+export positional fn complete(c: &Checking.Checking, test: Checking.Test) {
+  let own = &c.functions.items[test.function] else { return }
+  own.gives = Records.said(&c, c.plain(.u32))
+  for param in c.params_of(own.params) {
+    let type = param.type.type
+    let is_right = if test.sort == .workload then is_number(&c, type) else is_drawn(&c, type, false)
+    if not is_right { c.stop(.type_that_can_be_drawn, test.node) }
+  }
+}
+
+positional fn is_number(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .plain and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .bool)
+}
+
+// Whether a value of [type] can be drawn: numbers, `bool`, enums, what is made of them, and views that are only read. Of
+// what [lies] in memory nothing is a view, nor may be none.
+positional fn is_drawn(
+  c: &Checking.Checking,
+  type: u32,
+  lies: bool,
+) -> bool depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  let is = row.is
+  if is.form == .plain { return is_number(&c, type) or is.kind == .snorm16 }
+  if is.form == .array { return lies and (is_drawn(&c, is.of, true) else false) }
+  if is.form == .record {
+    if not lies and row.traits & .in_place != .none { return false }
+    return not any(for one in c.members(type) { not (is_drawn(&c, one.type, lies) else false) })
+  }
+  if is.form == .choice {
+    if Payloads.is_optional(&c, type) {
+      let of = Payloads.some(&c, type).type
+      return not lies and not Records.is_view(&c, of) and (is_drawn(&c, of, false) else false)
+    }
+    return not any(for one in c.variants(type) where one.type != 0 { not (is_drawn(&c, one.type, true) else false) })
+  }
+  if is.form != .view or lies or is.marks & (.writes | .one) != .none { return false }
+  let count = if is.marks & .sized != .none then is.count else most_elements
+  return u64(count) * Records.stride(&c, is.of) <= most_bytes and (is_drawn(&c, is.of, true) else false)
+}
+
+/// Notes of each of the first [count] functions whether it does what no test can, or calls one that does.
+export positional fn spread(c: &Checking.Checking, count: u32) {
+  var changed = true
+  while changed bound nowhere {
+    changed = false
+    for k in 0..count {
+      let own = c.functions.get(k) else { break }
+      if own.is_beyond or not reaches(&c, k) { continue }
+      if let row = &c.functions.items[k] { row.is_beyond = true }
+      changed = true
+    }
+  }
+}
+
+/// Whether the function [at] calls one that does what no test can: it needs the host, or a processor of its own.
+export positional fn reaches(c: &Checking.Checking, at: u32) -> bool {
+  let own = c.functions.get(at) else { return false }
+  return any(for to in c.calls_of(own.calls) { (c.functions.get(to) else own).is_beyond })
+}

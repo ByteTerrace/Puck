@@ -670,6 +670,13 @@ export positional fn all(c: &Checking.Checking) {
   for k in 0..c.functions.count { if c.goes_on() { let _ = follow(&c, k, turn, true) } }
 }
 
+/// The same for the function [at] alone, which nobody calls, when all others are done.
+export positional fn again(c: &Checking.Checking, at: u32) {
+  var turn: u32 = 1
+  while turn < nowhere - 1 and follow(&c, at, turn, false) bound nowhere { turn += 1 }
+  let _ = follow(&c, at, turn, true)
+}
+
 // Whether a function that the function [at] calls was found to keep more in the turn [since] or later.
 positional fn calls_moved(c: &Checking.Checking, at: u32, since: u32) -> bool {
   let own = &c.functions.items[at] else { return false }

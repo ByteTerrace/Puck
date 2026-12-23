@@ -688,6 +688,11 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     } else if step.op == .subtract {
       l.take_apart(&d, first, second, now)
       return
+    } else if step.op == .divide and two.is_one() and two.low > 0 and one.low >= 0 {
+      // `n / 2` is 1 or more only where `n` is 2 or more.
+      let over = sat(sat(now.high + 1) * two.low)
+      now = Bounds.between(sat(max(now.low, 0) * two.low), if over == greatest(i256) then over else sat(over - 1))
+      at = first
     } else if step.op == .remainder and two.is_one() and two.low > 0 and one.low >= 0 {
       now = dividing(one, max(two.low, 1), now)
       if one.goes_on(kind) { now.high = greatest(i256) }

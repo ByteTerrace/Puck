@@ -178,6 +178,7 @@ export positional fn cell(c: &Checking.Checking, at: u32) -> Checking.Found {
 export positional fn call(c: &Checking.Checking, at: u32, from: u32) -> Checking.Found {
   let to = c.foreigns.get(at) else { return Checking.Found() }
   let own = c.functions.get(to.function) else { return Checking.Found() }
+  c.leaves_tests()
   let traits: Pir.Traits = if to.is_variadic then .variadic else .none
   var row = Pir.Step(op = .call_pointer, convention = to.convention, traits = traits)
   if to.has_library {

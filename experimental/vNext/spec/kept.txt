@@ -2,14 +2,18 @@
 # and as good or better. `puckc both other` leaves them out, and `puckc both kept` lists them. One that is changed so that
 # its code differs in another way is not noticed here: take its name out when you work on it.
 Apart.difference
+Assembler.fits
+Assembler.put_note
 BigIntegers.cuts
 Chance.uniform
 Checking.symbol
 Choices.buffer
 Choices.tested
+Claims.known
 Composer.need
 Edited.claimed
 Edited.known
+Elf.put_needs
 Emitter.is_nothing
 Emitter.operation
 Emitter.unwind
@@ -20,11 +24,19 @@ Escapes.follow
 Expressions.frame
 Expressions.quoted
 Expressions.sign
+Faces.nested_type'recursive
+Flags.run
+Flags.turns
 Form.new_line
 Forms.with_address
 Front.check_world
 Front.layout
 Front.rested
+Grammar.check_tree
+Grids.add
+Grids.remove
+Grids.set
+Grids.shifts_small
 Held.join
 Imports.function
 Imports.kind_of
@@ -67,12 +79,14 @@ Shortcuts.place
 Shortcuts.settle
 Shortcuts.settled
 Sorts.near
+StateMachines.least
 Statements.nested_find'recursive
 Statements.nested_take'recursive
 Statements.put_turns'recursive
 Statements.whole_loop'recursive
 Types.pool
 Types.tagged
+Utf8.agrees
 Values.visit
 Words.gap
 Workings.next
