@@ -70,6 +70,14 @@ property(p: fixed64x3, s: unit64, q: fixed64x3, t: unit64, v: fixed64x3 in -1000
   abs(sum(again * again) - 1) < 0.000000001
 }
 
+// This is no `identity`: that `q` has the length 1 is only true but for a rounding, and no range can say it.
+property(axis: fixed64x3, turns: unit64) {
+  let q = from_axis_angle(axis = axis, turns = turns) else { return Vectors.magnitude(v = axis) == 0 }
+  let still = compose(a = q, b = inverse(q = q))
+  abs(still.x) < tolerance and abs(still.y) < tolerance and abs(still.z) < tolerance
+  abs(still.w - 1) < tolerance
+}
+
 example {
   compose(a = (1, 0, 0, 0), b = (0, 1, 0, 0)) == (0, 0, -1, 0)
   // Neither is a rotation. The real part of their product, -2.25, wraps to 1.75.
