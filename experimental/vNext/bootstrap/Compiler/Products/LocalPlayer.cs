@@ -212,7 +212,8 @@ public static partial class LocalPlayer {
         runs.Give(worlds);
         runs.Keep(initial);
         if (!process.Start()) throw new IOException("Failed to start the launcher executable");
-        Console.WriteLine($"seed {used}, store {root} (the same run again with --fresh --seed {used}, replacing the local save)");
+        var resumes = saved.Values.Any(s => s is not null);
+        Console.WriteLine($"seed {used}, store {root} ({(resumes ? "goes on from its save, and " : "")}--fresh --seed {used} starts over with the same draws, replacing the local save)");
         process.BeginOutputReadLine();
         shelf.Write();
         var latest = initial;
@@ -247,6 +248,7 @@ public static partial class LocalPlayer {
             if (!ticked.Any(i => ends[i]!.Tick == From(worlds[i].World) + ticks) || ticked.Max(i => At(i, 1)) >= ticked.Min(i => At(i, 0)))
                 throw new IOException("Could not verify the checkpoints at the requested tick");
         }
+        var whole = new List<string>();
         foreach (var (world, i) in worlds.Select((w, i) => (w, i))) {
             var end = ends[i];
             // A world that failed in its first tick has nothing to save.
@@ -265,7 +267,6 @@ public static partial class LocalPlayer {
             Arena.CheckRestore(last.Plan, d => last.Layouts[d], arena);  // As the next start does.
             // The state's digest covers the plan, and so the machine code. What the world holds is told apart from that: a program made faster changes only the first.
             var holds = StateHash.Compute(end.Of.World, end.Tick, default, arena);
-            Console.WriteLine($"{title} tick {end.Tick}, state {end.State}, holds {holds}, verified checkpoint in {root}");
             // A name says of which population it is by its number.
             var called = new Dictionary<ulong, string>();
             foreach (var b in last.Plan.Blocks) {
@@ -277,6 +278,11 @@ public static partial class LocalPlayer {
             foreach (var b in last.Plan.Blocks.Skip(1))
                 Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
             Waiting(end.Tick);
+            whole.Add($"{title} tick {end.Tick}");
+            whole.AddRange(printed);
+            if (hides) Files.Whole(Path.Combine(root, "state.txt"), Encoding.UTF8.GetBytes(string.Join('\n', whole) + "\n"));
+            printed.Clear();
+            Console.WriteLine($"{title} tick {end.Tick}, state {end.State}, holds {holds}, verified checkpoint in {root}");
             // Once its family runs the edit, one that a question started takes it when it can. If it cannot, the node said so.
             if (!(asked && runs.Current(family)) && end.Plan != latest.Worlds.Single(w => w.World == family).Plan.Hash) {
                 behind++;
@@ -301,9 +307,30 @@ public static partial class LocalPlayer {
     /// <summary>The lines that <see cref="Print"/> wrote of the world printed last.</summary>
     static readonly List<string> printed = [];
 
+    /// <summary>The lines of one array that the terminal shows. The others stand in `state.txt`.</summary>
+    const int MostOfArray = 16;
+    /// <summary>How many lines the terminal has shown, whether it leaves out lines now, and whether it has left out any.</summary>
+    static int shown;
+    static bool hiding, hides;
+
     static void Said(string line) {
-        Console.WriteLine(line);
         printed.Add(line);
+        if (hiding) return;
+        Console.WriteLine(line);
+        shown++;
+    }
+
+    /// <summary>Prints the elements of an array or a population until they take <see cref="MostOfArray"/> lines.</summary>
+    static void Elements(string name, IReadOnlyList<int> places, Action<int> print) {
+        var (from, rest) = (shown, -1);
+        for (var k = 0; k < places.Count; k++) {
+            if (!hiding && shown - from >= MostOfArray) (hiding, hides, rest) = (true, true, k);
+            print(places[k]);
+        }
+        if (rest < 0) return;
+        hiding = false;
+        Console.WriteLine($"{name}[{places[rest]}] and {places.Count - rest - 1} more are in state.txt");
+        shown++;
     }
 
     /// <summary>
@@ -319,7 +346,6 @@ public static partial class LocalPlayer {
             if (line.Split(" = ") is not [var name, var at] || !name.EndsWith(".at", StringComparison.Ordinal) || !at.StartsWith("until_", StringComparison.Ordinal)) continue;
             if (due.TryGetValue(name[..^3], out var since) && since > 0 && tick >= since + 600) Console.WriteLine($"{name[..^3]} has waited at `{at}` since tick {since}, {tick - since} ticks: its condition has not held since then");
         }
-        printed.Clear();
     }
 
     static void Print(string name, LType type, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<ulong, string> called) {
@@ -335,7 +361,8 @@ public static partial class LocalPlayer {
             case ArrayType a:
                 var (size, align) = Measure.Of(a.Element, LayoutRule.State);
                 var stride = Measure.Round(size, align);
-                for (var i = 0; i < a.Count; i++) Print($"{name}[{i}]", a.Element, bytes[(i * stride)..], called);
+                var elements = bytes[..Measure.Of(a, LayoutRule.State).Size].ToArray();
+                Elements(name, [.. Enumerable.Range(0, checked((int)a.Count))], i => Print($"{name}[{i}]", a.Element, elements.AsSpan(i * stride), called));
                 break;
             case PoolType p:
                 var pool = Measure.Pool(p, LayoutRule.State);
@@ -344,7 +371,8 @@ public static partial class LocalPlayer {
                     if ((bytes[i / 8] >> (i % 8) & 1) != 0) living.Add(i);
                 }
                 Said($"{name}.count = {living.Count}");
-                foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..], called);
+                var members = bytes[..Measure.Of(p, LayoutRule.State).Size].ToArray();
+                Elements(name, living, i => Print($"{name}[{i}]", p.Element, members.AsSpan(pool.Slots + (i * pool.Stride)), called));
                 break;
             case HandleType h:
                 var (place, generation) = (BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]));

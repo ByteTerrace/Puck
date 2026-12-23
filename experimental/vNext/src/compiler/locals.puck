@@ -46,6 +46,12 @@ export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: 
   return at
 }
 
+/// The locals that hold the numbers of the local [at].
+export positional fn values_of(c: &Checking.Checking, at: u32) -> Pir.Span {
+  let parts = (c.locals.get(at) else Checking.Local()).parts
+  return if parts.count > 0 then parts else Pir.Span(at = at, count = 1)
+}
+
 /// The number of a local that no source names. Its values go by [label].
 export positional fn hide(c: &Checking.Checking, label: u32, type: Checking.Said, value: u32) -> u32 {
   return c.kept.put(&c.locals, Checking.Local(label = label, type = type.type, value = value, limits = type.limits))

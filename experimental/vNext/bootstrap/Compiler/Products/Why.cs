@@ -245,8 +245,12 @@ internal static partial class Why {
                 throw new IOException($"`{prefix}.{name}` is a compute pass at {Path.GetFileName(source.Path)}:{line}. " +
                     $"Its results belong to a frame and have no value at a simulation tick.{hint}");
             } else {
+                IReadOnlyList<Field> own = type is StructType { Fields: var members } ? [.. members] : [];
+                var renamed = own.FirstOrDefault(f => f.Key == name || f.Was.Contains(name));
                 var other = world.Plan.Blocks.FirstOrDefault(b => world.Layout(b.Layout).Root.Fields.Any(f => f.Name == name));
-                throw new IOException($"`{prefix}` has no field `{name}`." + (other is null ? "" : $" Try `{other.Key}.{name}`."));
+                var meant = renamed?.Name ?? (other is null ? Nearest.To(name, own.Select(f => f.Name)) : null);
+                throw new IOException(renamed is not null ? $"`{prefix}.{name}` is now `{prefix}.{renamed.Name}`."
+                    : $"`{prefix}` has no field `{name}`." + (meant is not null ? $" Did you mean `{prefix}.{meant}`?" : other is null ? "" : $" Try `{other.Key}.{name}`."));
             }
         }
         if (type is ArrayType or PoolType) throw new IOException($"Choose an element of `{field}`, for example `{field}[0]`.");
@@ -516,6 +520,8 @@ internal static partial class Why {
                     }
                 }
                 var shown = new HashSet<(Site Site, bool? Held)>();
+                // Several loads can read one value from before the tick.
+                var values = new HashSet<string>();
                 var here = new List<long>();
                 var stack = new Stack<(Cause Cause, int Depth)>();
                 stack.Push((cause, 1));
@@ -539,7 +545,7 @@ internal static partial class Why {
                         say($"{new string(' ', Math.Min(12, depth * 2))}{node.Ordinal} writes{counts}. Showing the last write.");
                         lines--;
                     }
-                    if (node.Text is not null && (node.Where is not { } site || shown.Add((site, node.Held)))) {
+                    if (node.Text is not null && (node.Where is { } site ? shown.Add((site, node.Held)) : values.Add(node.Text))) {
                         say(new string(' ', Math.Min(12, depth * 2)) + node.Text);
                         if (node.Number != 0) here.Add(node.Number);
                         lines--;

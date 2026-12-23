@@ -1,0 +1,17 @@
+// edits mend it
+module Main
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+begin { let _ = units.add(Unit()) }
+tick {
+  for u in units {
+    // says N011 suggestion "copy of a member of `units`" "Write `for u in &units` to change the members"
+    u.hp = 1
+  }
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  for u in own.units { u.hp == 1 }
+}

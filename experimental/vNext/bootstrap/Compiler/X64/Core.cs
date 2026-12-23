@@ -45,6 +45,8 @@ public sealed class Core {
     /// <summary>Gets the unit masks for loads and stores.</summary>
     public required int Loads { get; init; }
     public required int Stores { get; init; }
+    /// <summary>Gets the unit mask of which every store takes one for a cycle beside its store unit, or 0 for none.</summary>
+    public required int Data { get; init; }
     /// <summary>Gets the unit mask on which a fused compare and conditional jump runs.</summary>
     public required int Jumps { get; init; }
     /// <summary>Gets the number of in-flight stores checked against later loads (the store queue).</summary>
@@ -78,7 +80,7 @@ public sealed class Core {
     /// </summary>
     public Core Learned() => new() {
         Name = Name + ", its cases learned", Clock = Clock, Dispatch = Dispatch, Operations = Operations, Reorder = Reorder, Renames = Renames, Queues = Queues, Depth = Depth,
-        Loads = Loads, Stores = Stores, Jumps = Jumps, Kept = Kept, Load = Load, Forward = Forward, Divide = Divide, High = High, Scatter = Scatter,
+        Loads = Loads, Stores = Stores, Data = Data, Jumps = Jumps, Kept = Kept, Load = Load, Forward = Forward, Divide = Divide, High = High, Scatter = Scatter,
         Miss = (0, 0, 0), Rows = Rows, Fuses = Fuses,
     };
 

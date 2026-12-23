@@ -1,0 +1,3 @@
+module Desk
+// says A003 placeholder, A003 placeholder
+state { floor: u32 in 1..=9 floors: [u32 in 1..=9; 2] }

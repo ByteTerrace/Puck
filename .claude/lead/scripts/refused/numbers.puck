@@ -1,0 +1,143 @@
+module T
+struct Row { mean: fixed64 = 0 number: i64 = 0 b: i256 = 0 }
+positional fn lane(v: [u64], k: u32) -> i256? { let one = v[k] else { return none } return one }
+// ---
+fn a1(n: i64) -> i256 in 1..=1 << 64 { return if n <= 0 then 1i256 << 64 else n }
+
+fn a2(n: i64) -> i256 in 1..=1 << 64 { return if n < 0 then 1i256 << 64 else n }
+
+fn a3(n: i64) -> i256 in 1..=1 << 64 { if n <= 0 { return 1i256 << 64 } return n }
+
+fn a4(n: i64) -> i128 in 1..=1 << 64 { return if n <= 0 then 1i128 << 64 else n }
+
+fn a5(n: i64) -> i256 { let x: i256 in 0..=9 = if n <= 0 then 1i256 else n  return x }
+
+fn a6(n: i64) -> i256 in 0..=1 << 64 { return if n <= 0 then 0 else n }
+
+fn b1(v: [u64], k: u32) -> i256 { let x: i256 in 0..=greatest(u64) = lane(v, k) else { return 0 }  return x }
+
+fn b2(v: [u64], k: u32) -> i256 { let x: i256 in 0..=5 = lane(v, k) else { return 9 }  return x }
+
+fn b3(v: [u64], k: u32) -> i256 { let x: i256 in 0..=5 = lane(v, k) else 0  return x }
+
+fn b4(v: [u64], k: u32) -> i256 { let x: i256 in 0..=5 = lane(v, k) else 7  return x }
+
+fn b5(n: i256) -> i256 in 0..=5 { let x: i256 in 0..=5 = n else { return 5 }  return x }
+
+fn b6(n: i256) -> i256 in 0..=5 { return n else 5 }
+
+fn c1(v: i256) -> i256 { return i256(greatest(u256) >> clamp(lzcnt(u256(max(v, 0))), 1, 255)) }
+
+fn c2(v: i256) -> i256 { return i256(greatest(u256) >> clamp(lzcnt(u256(max(v, 0))), 0, 255)) }
+
+fn c3(v: u256, n: u32 in 1..=255) -> i256 { return i256(v >> n) }
+
+fn c4(v: u256, n: u32 in 0..=255) -> i256 { return i256(v >> n) }
+
+fn d1(a: i128, b: i128) -> i128? { if b < 0 or b > 126 { return none } let v = a << b else { return none } return v }
+
+fn d2(a: i128, b: i128) -> i128? { let v = a << b else { return none } return v }
+
+fn d3(a: u32, b: u32) -> u32 { let v = a << b else { return 0 } return v }
+
+fn d4(a: u32, b: u32 in 0..32) -> u32 { return a << b else 7 }
+
+fn d5(a: i64, b: u32 in 0..64) -> i64 { return a << b else 7 }
+
+fn d6(a: u64, b: u32 in 0..64) -> u64 { var x: u64 = 3  x = a << b else { return 7 }  return x }
+
+fn e1(a: u64, b: u64) -> i256 { let one = lzcnt(a) let two = lzcnt(b) return 1i256 << sat(126 - (one + two)) }
+
+fn e2(a: u64, b: u64) -> i256 { return 1i256 << sat(300 - (lzcnt(a) + lzcnt(b))) }
+
+fn e3(a: u32) -> u64 { return 1u64 << sat(40 - lzcnt(a)) }
+
+fn e4(a: u32) -> u64 { return 1u64 << wrap(40 - lzcnt(a)) }
+
+fn e5(a: u32, b: u32) -> u64 { return 1u64 << sat(3 - a) }
+
+fn f1(m: fixed64, n: i64) -> bool { return m >= n }
+
+fn f2(m: fixed64, n: u32 in 0..9) -> bool { let u = m - 1  return u >= n }
+
+fn f3(m: unit64, n: i64) -> bool { return m >= n }
+
+fn f4(m: fixed64, n: i64) -> bool { return n == m }
+
+fn f5(m: fixed64, n: i64) -> bool { return m + 1 < n }
+
+fn f6(m: fixed64, n: u8) -> bool { return m <= n }
+
+fn f7(m: fixed64, n: i128) -> bool { return m <= n }
+
+fn f8(m: fixed64, n: u8) -> bool { return m <= n + 1 }
+
+fn g1(n: i256, bits: u32 in 1..=127) -> i256 { let below = n >> bits  let rest = n - (below << bits) else { return below }  return rest }
+
+fn g2(n: i256, bits: u32 in 1..=127) -> i256 { let below = n >> bits  return n - (below << bits) }
+
+fn g3(n: i256, bits: u32 in 1..=127) -> i256 { let r = n + (n << bits) else { return 0 }  return r }
+
+fn g4(n: i64, bits: u32 in 1..=60) -> i64 { let below = n >> bits  let rest = n - (below << bits) else { return below }  return rest }
+
+fn g5(n: i256, bits: i64 in 1..=60) -> i256 { let rest = n - (bits << 3) else { return 1 }  return rest }
+
+fn g6(n: i64, m: u32) -> i64 { let rest = n - m else { return 1 }  return rest }
+
+fn h1(v: u256) -> u256 { let x: u256 in 0..=(1 << 253) - 1 = v >> 2  return x }
+
+fn h2(v: u256) -> bool { return v >> 2 < 1 << 253 }
+
+fn h3(v: u256) -> bool { return v >> 1 == 1 << 254 }
+
+fn h4(v: u256) -> bool { return v / 2 < 1 << 254 }
+
+fn i1(a: u32) -> i64 { return 1i64 << sat(3 - a) }
+
+fn i2(a: u32) -> i256 { return 1i256 << sat(3 - a) }
+
+fn i3(a: u8) -> u64 { return wrap(a + 200) << 3 }
+
+fn i4(a: u8, n: u32 in 0..8) -> u8 { return wrap(a + 200) << n }
+
+fn i5(a: u8, n: u32 in 0..8) -> u32 { return wrap(a + 200) << n }
+
+fn i6(a: u8, n: u8 in 0..8) -> u32 { return 1u32 << ~n }
+
+fn i7(a: u8) -> u32 { return 1u32 << (wrap(a + 200) & 31) }
+
+fn j1(a: u32, b: u32) -> u32 in 0..10 { return a + b else 3 }
+
+fn j2(a: u32, b: u32) -> u32 { let x: u32 in 2..10 = a + b else 1  return x }
+
+fn j3(v: [u32], k: u32) -> u32 { let x: u32 in 2..10 = v[k] else v[0] else 5  return x }
+
+fn j4(v: [u32], k: u32) -> u32 { let x: u32 in 2..10 = v[k] else k  return x }
+
+fn j5(n: u32) -> u8 in 1..=9 { return n else 4 }
+
+fn j6(n: u32 in 1..=9) -> u8 in 1..=9 { return n else 4 }
+
+fn j7(v: [u32], k: u32) -> u32 { let x: u32 in 2..10 = 1 + (v[k] else 1)  return x }
+
+fn j8(v: [u32], k: u32) -> u32 { let x: u32 in 2..10 = (v[k] else 11) - 9  return x }
+
+fn j9(n: u64, k: u32) -> u32 in 1..=8 { return if k > 3 then (n else 2) else 9 }
+
+fn c5(v: u256) -> i256 { return i256(v >> 1) }
+
+fn c6(v: u256, n: u32 in 0..9) -> i256 { return i256(v << n >> n) }
+
+fn c7(v: u256) -> i128 { return i128(v >> 1) }
+
+fn c8(v: u256, n: u32 in 0..9) -> i256 { if n == 0 { return 0 } return i256(v >> n) }
+
+fn c9(v: u256) -> i256 { return i256((v >> 1) + 1) }
+
+fn k1(v: [u64], k: u32) -> i256 { let x: i256 in 0..=5 = lane(v, k) else lane(v, 0) else 0  return x }
+
+fn k2(v: [u64], k: u32) -> i256 { let x: i256 in 0..=5 = lane(v, k) else lane(v, 0) else 6  return x }
+
+fn k3(v: [u64], k: u32) -> i64 in 1..=5 { return i64(lane(v, k) else 7) else 5 }
+
+fn k4(v: [u64], k: u32) -> i256 { let x: i256 in 0..=5 = lane(v, k) else { return 9 }  return x + (lane(v, 0) else 1) }

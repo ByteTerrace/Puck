@@ -796,14 +796,14 @@ positional fn deep(p: &Parser) {
     .S006,
     p.start,
     p.end,
-    "Type, expression or statement nesting exceeds the limit of `{number}` levels",
+    "Type, expression or statement nesting exceeds the limit of `{number}` levels\nhelp: Give a part of it a name with `let`, or move it into a function.",
     "",
     "",
   )
   p.book.more(
     p.token(whole).start,
     p.tokens.gap(p.after_part(whole)),
-    if p.whole == none then "\nsuggestion: " else "\nsuggestion: 0",
+    if p.whole == none then "\nplaceholder: " else "\nplaceholder: 0",
   )
   let end = p.after_part(p.at)
   while p.at < end and p.kind != .End bound Views.most { p.take() }
@@ -869,6 +869,10 @@ positional fn skip(p: &Parser, place: u32 in 0..length(places)) {
   let was_astray = p.astray != none
   let words = places[place].words
   let meant = if place == in_module then nearest_item(p.word, "") else Near.nearest(p.word, words)
+  // The name of a module begins with a capital, and no word of a world or a node does.
+  let first = p.word[0] else 'a'
+  let bare = place >= in_world and meant == "" and first >= 'A' and first <= 'Z'
+  let named = p.word
   var level: i32 = 0
   while p.kind != .End bound Views.most {
     if p.kind == .OpenBrace or (level > 0 and p.kind == .CloseBrace) { wrap(level += opens(p.kind)) }
@@ -889,12 +893,14 @@ positional fn skip(p: &Parser, place: u32 in 0..length(places)) {
       .S004,
       start,
       end,
-      if meant == "" then "Expected {a}, found `{}`"
+      if bare
+          then "Expected {a}, found `{}`\nhelp: Write `{b}()` for an instance of the module `{b}`.\nsuggestion: {b}()"
+          else if meant == "" then "Expected {a}, found `{}`"
           else "Expected {a}, found `{}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
       places[place].wants,
-      meant,
+      if bare then named else meant,
     )
-    if meant == "" { p.book.more(start, p.before, "\nplaceholder: ") }
+    if meant == "" and not bare { p.book.more(start, p.before, "\nplaceholder: ") }
     p.astray = start
     p.astray_unit = p.at
     p.hushed = false
@@ -1450,7 +1456,7 @@ positional fn while_statement(p: &Parser) {
   } else {
     // A loop that waits in each iteration needs no limit.
     if not p.waits_within() {
-      let say = "`while` loop requires `bound N` (or `unbounded` in node code)"
+      let say = "`while` loop requires `bound N` (or `unbounded` in node code)\nhelp: Write how many iterations it takes at most. One more is a fault."
       p.report(.S005, p.start, p.end, say, "", "")
       p.book.more(p.before, p.before, "\nsuggestion:  bound 64")
     }

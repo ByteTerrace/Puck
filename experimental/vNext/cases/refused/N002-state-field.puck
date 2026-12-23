@@ -1,0 +1,5 @@
+module Desk
+const asked: u32 = 3
+// says N002 placeholder
+state { asked: u32 = 0 }
+fn read(own: &State) -> u32 { return own.asked }

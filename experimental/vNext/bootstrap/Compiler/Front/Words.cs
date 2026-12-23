@@ -66,7 +66,7 @@ public sealed partial class Words {
         SyntaxKind.Module => n.Exported, SyntaxKind.Interface => n.Kind == SyntaxKind.InterfaceFunction, _ => n.Kind == SyntaxKind.Export,
     });
 
-    static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Field) : [];
+    internal static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Field) : [];
 
     // ---- the comments
 
@@ -97,7 +97,32 @@ public sealed partial class Words {
 
     bool Lost(Span of) => tree.Lost.Any(l => l.Start <= of.End && (of.Start <= l.End || !tree.Source.Slice(new Span(l.End, of.Start)).Contains('\n')));
 
+    /// <summary>The code of a remark that waits until the program has no error, since what starts the script may stand there.</summary>
+    internal const string Unstarted = "E018";
+
+    /// <summary>Remarks on a script that its module never starts. Unlike a `tick`, it does nothing by itself, and only code of its module or, if it is exported, a world that asks can start it.</summary>
+    void Idle() {
+        if (tree.Lost.Count > 0) return;
+        foreach (var module in tree.Root.Nodes.Where(n => n.Kind == SyntaxKind.Module)) {
+            foreach (var script in module.All(SyntaxKind.Script).Where(s => !s.Exported && s.Declared is not null)) {
+                var (at, name) = (script.Declared!.Value.Span, script.TextOf(script.Declared.Value));
+                var started = false;
+                for (var i = 0; i + 1 < tree.TokenCount && !started; i++) {
+                    var token = tree.TokenAt(i);
+                    started = token.Kind == TokenKind.Name && tree.TokenAt(i + 1).Kind == TokenKind.OpenParen && module.Span.Start <= token.Start && token.Start < module.Span.End
+                        && (token.Start < script.Span.Start || token.Start >= script.Span.End) && tree.Source.Slice(token.Span) == name;
+                }
+                if (started) continue;
+                diagnostics.Remark(Unstarted, tree.Source, at, new($"Nothing starts script `{name}`") {
+                    Note = "A script runs only after something in its module starts it.",
+                    Help = ScriptSymbol.Taken(script) is not null ? $"Start it for one element or member, as in `cars[i].{name}(...)`." : $"Start it in `begin`, or in `tick` with `if not {name}.running {{ {name}({(script.Child(SyntaxKind.Parameters)?.Nodes.Count > 0 ? "..." : "")}) }}`.",
+                });
+            }
+        }
+    }
+
     void Check() {
+        Idle();
         var documented = tree.Source.Text.Contains("///", StringComparison.Ordinal);
         for (var i = 0; i < tree.TokenCount; i++) {
             var token = tree.TokenAt(i);

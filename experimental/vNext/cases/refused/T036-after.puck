@@ -2,7 +2,7 @@ module Main
 state { n: u32 = 0 m: u32 = 0 }
 fn step(own: &State, by: u32) -> u32 { own.n = sat(own.n + by) return own.n }
 tick {
-  // says T022 fix
+  // says T022 suggestion
   state.step(1)
   let a = state.step(1)
   // says T036 placeholder
