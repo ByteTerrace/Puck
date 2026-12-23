@@ -142,8 +142,6 @@ const later: [Later] = [
   Later(kind = .Fact, what = .where_clauses),
   Later(kind = .Retired, what = .members_with_earlier_names),
   Later(kind = .Input, what = .worlds),
-  Later(kind = .Tick, what = .worlds),
-  Later(kind = .Begin, what = .worlds),
   Later(kind = .World, what = .worlds),
   Later(kind = .Script, what = .worlds),
   Later(kind = .Random, what = .worlds),
@@ -229,6 +227,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     // Flags and the variants of an enum are one number, which has no step until one reads it.
     return if Enums.is_choice(&c, found.type) then Records.behind(&c, found, after) else Records.held(&c, found)
   }
+  if what.means == .field and c.played != nowhere { return Places.read(&c, field(&c, node), after) }
   if what.means == .later { return never(&c, what.why, node) }
   let text = c.word(node, 0)
   if text == "true" or text == "false" { return c.number(.bool, if text == "true" then 1 else 0, after) }
@@ -237,6 +236,52 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return c.number(.ptr, 0, after)
   }
   return never(&c, .names_of_other_things, node)
+}
+
+// The field [node] of the state, which `tick` and `begin` name by itself.
+positional fn field(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return Places.member(&c, played(&c), c.word(node, 0))
+}
+
+// Whether [node] is the `state` in `step(own = &state)` or `state.step()`. It is no value, and nothing else of the
+// statement may be worked out besides such a call, which can change every field.
+positional fn is_lent_state(c: &Checking.Checking, node: u32) -> bool {
+  if c.alone == nowhere or c.kind(c.alone) != .Invoke { return false }
+  let to = c.part(c.alone, 0)
+  if c.kind(to) == .Select and c.part(to, 0) == node { return true }
+  let before = wrap(node - 1)
+  if c.kind(before) != .Unary or c.word(before, 0) != "&" { return false }
+  let all = c.part(c.alone, 1)
+  return any(for nth in 0..c.count(all) { c.part(c.part(all, nth), 0) == before })
+}
+
+// Whether [node] is a field that `tick` and `begin` name, or a part of one, of which there is no `&`: only what holds
+// arrays is always in its place.
+positional fn is_value_field(c: &Checking.Checking, node: u32) -> bool {
+  if c.played == nowhere { return false }
+  var at = node
+  while c.kind(at) == .Select or (c.kind(at) == .Group and c.count(at) == 1) bound nowhere { at = c.part(at, 0) }
+  let what = if c.kind(at) == .Name then c.meant(at) else Checking.Meaning()
+  if what.means != .field { return false }
+  let type = (c.members(c.state)[what.at] else Types.Part()).type
+  return c.row(type).traits & .in_place == .none
+}
+
+// Whether what [node] shows is a field that `tick` and `begin` name, or lies in one.
+positional fn lies_in_field(c: &Checking.Checking, node: u32) -> bool {
+  if c.played == nowhere { return false }
+  var at = node
+  while c.kind(at) != .Name bound nowhere {
+    let kind = c.kind(at)
+    if kind != .Part and kind != .Element and kind != .Select and kind != .Group { return false }
+    at = c.part(at, 0)
+  }
+  return c.meant(at).means == .field
+}
+
+// Where the state lies that `tick` and `begin` have.
+positional fn played(c: &Checking.Checking) -> Checking.Found {
+  return behind_it(&c, local_named(&c, c.played, c.draft.here()))
 }
 
 // What the local [at] stands for, for code behind the step [after].
@@ -616,6 +661,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   let text = c.word(node, 0)
   if text == "not" { return Numbers.joined(&c, .complement, condition(&c, inner), Checking.Found()) }
   if text == "&" {
+    if is_value_field(&c, inner) { return never(&c, .struct_that_can_be_written, node) }
     let from = c.draft.here()
     let found = located(&c, inner)
     let is_view = found.gives == .place and found.writes and c.row(found.type).is.form == .view
@@ -2811,8 +2857,13 @@ positional fn nested_located(
   if kind == .Group and c.count(node) == 1 { return located_for(&c, c.part(node, 0), want) }
   if kind == .Select { return selected(&c, node, Checking.Want()) }
   if kind == .Element { return element(&c, node) }
-  if kind == .Part { return part_of(&c, node) }
+  if kind == .Part { return part_of(&c, node, c.row(want.type).is.marks & .writes != .none) }
   if kind == .Text { return quoted(&c, node) }
+  if kind == .Name and c.played != nowhere {
+    let what = c.meant(node)
+    if what.means == .field { return field(&c, node) }
+    if what.means == .nothing and c.word(node, 0) == "state" and is_lent_state(&c, node) { return played(&c) }
+  }
   if kind == .Invoke {
     let there = at_address(&c, node)
     if there.gives == .place { return there }
@@ -3094,9 +3145,12 @@ positional fn stepped(c: &Checking.Checking, all: Places.Seen, nth: Checking.Fou
   return Places.step(&c, all.at, nth, all.of, from, plus)
 }
 
-// `v[a..b]`: a view of some of the elements of another, or of those from `a` on.
-positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let all = seen(&c, c.part(node, 0))
+// `v[a..b]`: a view of some of the elements of another, or of those from `a` on. In `tick` and `begin` what shows a field
+// is only read, unless a `&` or the place that it goes to [writes].
+positional fn part_of(c: &Checking.Checking, node: u32, writes: bool) -> Checking.Found {
+  var all = seen(&c, c.part(node, 0))
+  let has_sign = c.kind(wrap(node - 1)) == .Unary and c.word(wrap(node - 1), 0) == "&"
+  if not writes and not has_sign and lies_in_field(&c, node) { all.at.writes = false }
   if not c.goes_on() { return Checking.Found() }
   let type = c.entered(Types.Type(form = .view, marks = if all.at.writes then .writes else .none, of = all.of))
   let low = c.part(node, 1)
@@ -3561,6 +3615,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     let here = c.draft.here()
     return Places.view(&c, to.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
   }
+  if is_led and is_value_field(&c, own) { return never(&c, .struct_that_can_be_written, node) }
   let from = c.draft.here()
   var found = located_for(&c, own, Checking.Want(type = to.type, several = true))
   if not c.goes_on() { return found }

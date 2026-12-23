@@ -38,6 +38,7 @@ export enum Reason: u16 {
   chosen_types = 21
   clamp_of_other_types = 22
   clamp_to_its_place = 23
+  code_that_a_world_can_run = 293
   comparing_vectors = 24
   comparing_views_without_the_module_views = 238
   comparing_what_views_of_other_values_show = 239
@@ -126,9 +127,9 @@ export enum Reason: u16 {
   loops_without_a_limit = 90
   loops_without_turns = 91
   loops_without_turns_or_in_memory = 92
-  match_in_an_expression = 293
+  match_in_an_expression = 294
   match_of_one_arm_that_leaves = 93
-  match_that_is_all_of_its_statement = 294
+  match_that_is_all_of_its_statement = 295
   member_of_the_open_type = 94
   member_that_there_is = 95
   members_in_their_order = 96
@@ -338,6 +339,7 @@ const rows: [Row] = [
   (.chosen_types, "types that are chosen", false),
   (.clamp_of_other_types, "`clamp` between limits of other types", false),
   (.clamp_to_its_place, "`clamp` to its place", false),
+  (.code_that_a_world_can_run, "not proved: code that a world can run", true),
   (.comparing_vectors, "comparing vectors", false),
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
   (.comparing_what_views_of_other_values_show, "comparing what views of other values show", false),

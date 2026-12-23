@@ -152,50 +152,6 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   return Types.Part(name = name, type = type.type, start = start)
 }
 
-// What the array [is] begins with, which [node] says: a constant or a list with all elements, or one value for each. The
-// run has the numbers of all of them, or those of one.
-positional fn listed(c: &Checking.Checking, node: u32, is: Types.Type) -> u32 {
-  let element = c.row(is.of)
-  let of = Records.said(&c, is.of)
-  // Elements that are no numbers begin with `0` as their type says, which they do anyway.
-  let is_several = element.is.form == .record or element.is.form == .array or element.is.form == .view
-  if is_several and is_zero(&c, node) and c.goes_on() {
-    if element.traits & .can_start == .none { c.stop(.arrays_that_begin_with_values, node) }
-    return 0
-  }
-  let is_plain = element.is.form == .plain or element.is.form == .choice or element.is.form == .record
-  if not is_plain or element.traits & (.in_place | .holds_view | .holds_address | .open | .floating) != .none {
-    c.stop(.arrays_that_begin_with_values, node)
-  }
-  let table = Expressions.table(&c, node)
-  if not c.goes_on() { return 0 }
-  let all = stack(Lists.List(u8))
-  if table != 0 {
-    let own = c.tables.get(wrap(table - 1)) else Checking.Table()
-    if own.of != is.of or own.count != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
-    let bytes = stack([u8; 16])
-    for one in own.values {
-      store(u128, bytes, one)
-      c.kept.push_all(&all, bytes)
-    }
-  } else if c.kind(node) == .List {
-    if c.count(node) != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
-    var at = c.first(node)
-    while at != nowhere and c.goes_on() bound nowhere {
-      let one = Records.constant(&c, Expressions.fitted(&c, at, of))
-      if one == 0 { c.stop(.worked_out_constants, at) }
-      c.kept.push_all(&all, c.text(one))
-      at = c.after(node, at)
-    }
-  } else {
-    if element.is.form == .record or element.is.marks & .set != .none { c.stop(.list, node) }
-    let one = Records.constant(&c, Expressions.fitted(&c, node, of))
-    if one == 0 { c.stop(.worked_out_constants, node) }
-    c.kept.push_all(&all, c.text(one))
-  }
-  return if c.goes_on() then c.run(all.used()) else 0
-}
-
 // Whether [node] is only a `0`.
 positional fn is_zero(c: &Checking.Checking, node: u32) -> bool {
   let value = c.tree.node(node)
@@ -299,6 +255,50 @@ export positional fn gives_view(c: &Checking.Checking, type: u32) -> bool {
 /// Whether nobody but this module can name the type [type], which it declares.
 export positional fn is_private(c: &Checking.Checking, type: u32) -> bool {
   return any(for one in c.structs.used() { one.node != 0 and one.type == type and not one.is_exported })
+}
+
+// What the array [is] begins with, which [node] says: a constant or a list with all elements, or one value for each. The
+// run has the numbers of all of them, or those of one.
+positional fn listed(c: &Checking.Checking, node: u32, is: Types.Type) -> u32 {
+  let element = c.row(is.of)
+  let of = Records.said(&c, is.of)
+  // Elements that are no numbers begin with `0` as their type says, which they do anyway.
+  let is_several = element.is.form == .record or element.is.form == .array or element.is.form == .view
+  if is_several and is_zero(&c, node) and c.goes_on() {
+    if element.traits & .can_start == .none { c.stop(.arrays_that_begin_with_values, node) }
+    return 0
+  }
+  let is_plain = element.is.form == .plain or element.is.form == .choice or element.is.form == .record
+  if not is_plain or element.traits & (.in_place | .holds_view | .holds_address | .open | .floating) != .none {
+    c.stop(.arrays_that_begin_with_values, node)
+  }
+  let table = Expressions.table(&c, node)
+  if not c.goes_on() { return 0 }
+  let all = stack(Lists.List(u8))
+  if table != 0 {
+    let own = c.tables.get(wrap(table - 1)) else Checking.Table()
+    if own.of != is.of or own.count != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
+    let bytes = stack([u8; 16])
+    for one in own.values {
+      store(u128, bytes, one)
+      c.kept.push_all(&all, bytes)
+    }
+  } else if c.kind(node) == .List {
+    if c.count(node) != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
+    var at = c.first(node)
+    while at != nowhere and c.goes_on() bound nowhere {
+      let one = Records.constant(&c, Expressions.fitted(&c, at, of))
+      if one == 0 { c.stop(.worked_out_constants, at) }
+      c.kept.push_all(&all, c.text(one))
+      at = c.after(node, at)
+    }
+  } else {
+    if element.is.form == .record or element.is.marks & .set != .none { c.stop(.list, node) }
+    let one = Records.constant(&c, Expressions.fitted(&c, node, of))
+    if one == 0 { c.stop(.worked_out_constants, node) }
+    c.kept.push_all(&all, c.text(one))
+  }
+  return if c.goes_on() then c.run(all.used()) else 0
 }
 
 /// Stops the checker if others are shown [type] at [node] and it holds a struct that only this module can name.
