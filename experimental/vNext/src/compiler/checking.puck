@@ -887,18 +887,18 @@ export positional fn retry(c: &Checking) {
 }
 
 /// Repeats just the failed item. The first walk decides acceptance, even if recovery reaches the end.
-export positional fn retell(c: &Checking) -> u32 {
-  let at = c.where
+export positional fn retell(c: &Checking) -> Stop {
+  let first = Stop(why = c.why, where = c.where)
   c.why = .none
   c.telling = true
   c.told.book.source = c.tree.tokens.source
-  return at
+  return first
 }
 
-export positional fn told_at(c: &Checking, at: u32) {
+export positional fn told_at(c: &Checking, first: Stop) {
   c.telling = false
-  c.why = .fault
-  c.where = at
+  c.why = first.why
+  c.where = first.where
 }
 
 /// Whether nothing stopped the checker in the item [name]. If something did, it is noted, and the checker goes on with
