@@ -10,9 +10,19 @@ import Utf8
 const from_pairs: u32 = greatest(u16) + 1
 const half_bits = 10
 const in_half = (1 << half_bits) - 1
-const firsts: u32 = Utf8.surrogates
-const seconds: u32 = firsts + (1 << half_bits)
-const seconds_end: u32 = seconds + (1 << half_bits)
+/// The first surrogates begin here and end at [seconds].
+export const firsts: u32 = Utf8.surrogates
+/// The second surrogates begin here and end at [seconds_end].
+export const seconds: u32 = firsts + (1 << half_bits)
+/// See [seconds].
+export const seconds_end: u32 = seconds + (1 << half_bits)
+
+/// Returns the scalar of the two surrogates [high] and [low]. Only their lower bits count.
+export fn joined(high: u32, low: u32) -> u32 in from_pairs..Utf8.scalar_end {
+  return from_pairs + ((high & in_half) << half_bits) + (low & in_half)
+}
+
+example { joined(high = 0xD83D, low = 0xDE00) == 0x1F600 }
 
 /// Writes [text] into [to] and returns what it wrote, or `none` where [text] is ill formed or [to] too short.
 export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
@@ -47,9 +57,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
       high = unit
       continue
     }
-    let one = Utf8.encode(
-      scalar = if second then from_pairs + ((high & in_half) << half_bits) + (unit & in_half) else unit,
-    )
+    let one = Utf8.encode(scalar = if second then joined(high = high, low = unit) else unit)
     high = 0
     for i in 0..one.length {
       to[n] = one.byte(i) else { return none }

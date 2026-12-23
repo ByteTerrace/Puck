@@ -33,6 +33,8 @@ export const scalar_end: u32 = 0x110000
 
 /// The first surrogate. There are 2,048 of them, up to U+DFFF.
 export const surrogates: u32 = 0xD800
+/// What stands for text that cannot be read, U+FFFD.
+export const replacement: u32 = 0xFFFD
 const surrogate_bits = 11
 const surrogate_top = surrogates >> surrogate_bits
 
