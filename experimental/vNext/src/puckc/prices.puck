@@ -398,6 +398,21 @@ positional fn write_written(
 
 // ---- Blocks of `workload`
 
+positional fn refusal(m: &Shell.Shell, module: [u8], one: Workloads.Block) -> [u8] {
+  let parts: [[u8]] = stack(["X010 the `workload` block of `", module, ".", one.function, "` rejected too many inputs: ", one.refused, "\n"])
+  return text_of(&m, parts)
+}
+
+/// What the list refuses of the blocks of `workload` in the module at [at] of the parts of [s], or an empty text.
+export positional fn refused(m: &Shell.Shell, s: &Sessions.Session, at: u32) -> [u8] {
+  let part = s.parts.get(at) else { return "" }
+  if part.made == 0 { return "" }
+  let blocks = stack(Lists.List(Workloads.Block))
+  Workloads.run(&s, at, &s.by, false, false, "", &blocks)
+  for one in blocks.used() { if one.refused != "" { return refusal(&m, part.name, one) } }
+  return ""
+}
+
 positional fn price_workloads(
   m: &Shell.Shell,
   s: &Sessions.Session,
@@ -411,9 +426,7 @@ positional fn price_workloads(
   let blocks = stack(Lists.List(Workloads.Block))
   Workloads.run(&s, at, &s.by, false, false, "", &blocks)
   for one in blocks.used() {
-    if one.refused != "" {
-      return text_of(&m, ["X010 the `workload` block of `", module, ".", one.function, "` rejected too many inputs: ", one.refused, "\n"])
-    }
+    if one.refused != "" { return refusal(&m, module, one) }
     let line = stack(Boards.Line)
     line.name = text_of(&m, [module, ".", one.function, " usual", if one.name == "" then "" else " ", one.name])
     let open = text_of(&m, [module, ".", one.function, " for u32"])

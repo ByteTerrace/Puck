@@ -8,6 +8,7 @@ import Cases
 import Excerpts
 import Lists
 import Messages
+import Prices
 import Sessions
 import Shell
 import Texts
@@ -230,8 +231,13 @@ positional fn tell(m: &Shell.Shell, one: Entry, folder: [u8], out: [u8]) -> u32 
   if not has_messages(&s) {
     verb = "compose"
     let _ = compose(&m, &b, &s, &running)
-    // STAND-IN: cost. What `puckc prices` refuses is not asked for here.
-    if not has_messages(&s) and b.told.count == 0 { verb = "prices" }
+    if not has_messages(&s) and b.told.count == 0 {
+      verb = "prices"
+      for k in 0..s.parts.count {
+        let source = s.sources.get((s.parts.get(k) else Sessions.Part()).source) else Sessions.Source()
+        if not source.standard { b.room.push_all(&b.told, Prices.refused(&m, &s, k)) }
+      }
+    }
   }
   p.write("\n`puckc ")
   p.write(verb)
