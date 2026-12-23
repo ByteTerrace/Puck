@@ -300,7 +300,6 @@ export positional fn apply(p: &Pools, s: &Sessions.Session, root: [u8]) {
     let all = stack(Lists.List(Site))
     let _ = sites(&s, f, &all)
     for site in all.used() {
-      if site.what == .divide { continue }
       let same = count(for x in all.used() where x.what == site.what and x.at == site.at)
       let one = count_at(&p, pool, site, same) else { continue }
       let step = &m.steps.items[site.step] else { continue }

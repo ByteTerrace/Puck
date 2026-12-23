@@ -1,11 +1,12 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Answers, Arenas, Asking, Boots, Building, Builds, Bytes, CallRecords, Cas, Cases, Checkout, Checks, Codes, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Priced, Programs, Referring, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, TrialCode, Types, Usage, Why, Workloads, Workspace
+raw module Puckc takes Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, Cas, Cases, Checkout, Checks, Codes, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Priced, Prices, Programs, Referring, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Ticked, TrialCode, Types, Usage, Why, Workloads, Workspace
 import Asking
 import Building
 import Checks
 import Explaining
 import Formats
 import Linking
+import Prices
 import Referring
 import Running
 import Seeding
@@ -34,6 +35,7 @@ fn command(start: ptr) -> u32 {
   if word == "run" { return Running.run(&m, rest) }
   if word == "serve" { return Running.serve(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
+  if word == "prices" { return Prices.prices(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
   if word == "reference" { return Referring.reference(&m, rest) }

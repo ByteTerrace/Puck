@@ -197,7 +197,8 @@ export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
   for k in 0..m.steps.count {
     let step = &m.steps.items[k] else { break }
     let did = seen[k] else { break }
-    if step.op != .loop and (step.op != .branch or did.whole == 0) { continue }
+    let divides = step.op == .divide or step.op == .remainder
+    if step.op != .loop and (not (step.op == .branch or divides) or did.whole == 0) { continue }
     if did.whole == 0 {
       step.mean = 1
       continue

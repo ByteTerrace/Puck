@@ -1,0 +1,15 @@
+/// What the ticks of the worlds in the checkout take, for `spec/prices.txt`.
+raw module Ticked
+import Boards
+import Lists
+import Shell
+
+/// Puts a line for each world behind [to], and behind [silent] those that cannot be played, with why.
+// STAND-IN: ask. Its module `Often` plays the worlds and counts what each step did.
+export positional fn run(m: &Shell.Shell, stored: [Boards.Line], to: &Lists.List(Boards.Line), silent: &Lists.List(Boards.Line)) {
+  let _ = to
+  for one in stored {
+    if (one.name[0..6] else "") != "world " { continue }
+    m.room.push(&silent, Boards.Line(name = one.name, said = "no world was played"))
+  }
+}

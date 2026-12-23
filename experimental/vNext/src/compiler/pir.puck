@@ -247,8 +247,8 @@ export struct Step {
   /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
   number: i64 = 0  /// The number that its [op] speaks of.
-  /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], or how often the
-  /// operand of a [Op.branch] held, from 0 to 1. Only the estimate of time asks.
+  /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the operand
+  /// of a [Op.branch] held, from 0 to 1, or the bits of a quotient. Only the estimate of time asks.
   mean: fixed64 = 0
 }
 
