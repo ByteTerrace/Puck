@@ -523,7 +523,7 @@ positional fn value_type(c: &Code, value: u32) -> Pir.Type { return (c.run.body.
 
 positional fn lane_at(c: &Code, value: u32, lane: u32) -> u128 {
   let at = u64(c.run.now.low) + (c.run.places[value] else 0) + lane
-  return c.run.lanes.used()[at] else 0
+  return c.run.lanes.memory[at] else 0
 }
 
 positional fn label(c: &Code, value: u32) -> [u8] {
