@@ -241,12 +241,12 @@ internal static partial class Why {
                 type = s.Fields[j].Type;
                 if (type is StructType record && field[at..] is "" or ".running" or ".ticks_left" && ScriptPlace.Named(made, world, block, name, record, waits) is { } script)
                     return new(offset, type) { Script = ScriptPlace.Of(script, world.Made[block.Key].Source!, record) with { Member = field[at..] } };
-            } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key)?.Symbol?.Passes
-                .FirstOrDefault(p => p.Name == name) is { Kernel: { } kernel } pass) {
-                var source = kernel.Syntax.Tree.Source;
-                var line = source.Position(kernel.Syntax.Span.Start).Line;
-                var reads = pass.Samples.Select(s => s.Field).Where(f => f.Of is null && f.Name is not (Scripts.Clock or Scripts.Rows))
-                    .Select(f => $"{block.Key}.{f.Name}").Distinct().ToList();
+            } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key) is { } drawn && drawn.Inside.Syntax.All(SyntaxKind.Pass).Where(p => p.Name(1) == name)
+                .Select(p => p.Child(SyntaxKind.Kernel)).FirstOrDefault() is { } kernel) {
+                var source = kernel.Tree.Source;
+                var line = source.Position(kernel.Span.Start).Line;
+                var reads = (drawn.LateNames?.Invoke() ?? drawn.Symbol!.References).Where(r => r is { Module: "", Name: "state", Member: not (null or Scripts.Clock or Scripts.Rows) } && kernel.Span.Start <= r.At.Start && r.At.End <= kernel.Span.End)
+                    .Select(r => $"{block.Key}.{r.Member}").Distinct().ToList();
                 var hint = reads.Count == 0 ? "" : $" The kernel reads {string.Join(", ", reads)}.";
                 throw new IOException($"`{prefix}.{name}` is a compute pass at {Path.GetFileName(source.Path)}:{line}. " +
                     $"Its results belong to a frame and have no value at a simulation tick.{hint}");

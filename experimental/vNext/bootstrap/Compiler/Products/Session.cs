@@ -550,7 +550,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                     [.. Checker.ImportsOf(syntax).Select(i => i.Name).Concat(pir.Externals.Where(e => e.Convention == Convention.Puck).Select(e => e.Library)).Distinct()],
                     face.Generics.FirstOrDefault() is { } several ? (several.Name, "generic function")
                         : face.Exports.FirstOrDefault(e => e.Parameters.Any(t => t is Ty.Behaviour || t.IsOpen)) is { } open ? (open.Name, open.Parameters.Any(t => t is Ty.Behaviour) ? "a function that takes behaviour," : "a function that leaves a type open,") : null,
-                    () => syntax.Child(SyntaxKind.Pass) is null ? [] : throw FromPuck.Lacking($"what the passes of `{name}` read and draw")),
+                    () => made.Passes),
                     Face, stages, implemented, below, latest.GetValueOrDefault(name), shelf, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with {
                     Source = source, TextKey = key, BuildKey = key, Internals = tests?.Internals ?? made.Internals, Aside = aside, Migrated = migrate is { } own ? Builder.Tokens(own) : null,
                     LateNames = () => tests is null || tests.Names.Count == 0 ? made.Names : tests.Names,

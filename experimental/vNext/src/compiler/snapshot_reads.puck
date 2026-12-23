@@ -336,7 +336,17 @@ positional fn field(c: &Checking.Checking, node: u32) -> Checking.Field {
   }
   if type == 0 { return Checking.Field() }
   let one = Places.member(&c, Checking.Found(type = type), name)
-  return Checking.Field(owner = owner, at = one.offset, type = one.type)
+  return Checking.Field(owner = owner, at = one.offset, nth = member_nth(&c, type, name), type = one.type)
+}
+
+positional fn member_nth(c: &Checking.Checking, type: u32, name: [u8]) -> u32 {
+  let run = c.run(name)
+  var nth: u32 = 0
+  for one in c.members(type) {
+    if one.name == run { return nth }
+    wrap(nth += 1)
+  }
+  return 0
 }
 
 positional fn earlier(a: Checking.Field, b: Checking.Field) -> bool {
@@ -362,7 +372,7 @@ positional fn include(c: &Checking.Checking, all: &Lists.List(Checking.Field), o
 // The tick stores this word once, even when several passes ask how long a script waits.
 positional fn clock(c: &Checking.Checking) -> Checking.Field {
   let part = Places.member(&c, Checking.Found(type = c.state), Scripts.clock_name)
-  return Checking.Field(at = part.offset, type = part.type)
+  return Checking.Field(at = part.offset, nth = member_nth(&c, c.state, Scripts.clock_name), type = part.type)
 }
 
 /// Look at both stages before emitting a read. A field used only in the fragment may precede a vertex field.

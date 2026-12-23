@@ -269,7 +269,7 @@ public static class Builder {
             making.SetResult(Generate());
         }
         return new ModuleProduct(of.Name, face, state, of.Ticks ? 0 : Block.None, of.Migrates ? (uint)(roots.Length - 1) : Block.None, of.Imports) {
-            Making = making?.Task, Begin = of.Begins ? (uint)(exported.Count + asked.Length) : Block.None,
+            Making = making?.Task, Passes = making is null ? of.Passes().Select(p => p.Of).ToArray() : Seq<PassProduct>.Empty, Begin = of.Begins ? (uint)(exported.Count + asked.Length) : Block.None,
             Pir = pir, Given = given, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = of.Symbol, Relied = of.Relied,
             Travels = travels, Implements = implemented?.Name,
             Takes = of.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
