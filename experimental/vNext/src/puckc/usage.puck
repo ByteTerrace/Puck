@@ -113,6 +113,54 @@ const lines: [Line] = [
     "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
   ),
   ("link", false, "                                          console) and the optional product identity flags."),
+  ("rename", false, "puckc rename <name> <new> [<path>... [--and <path>...]...]"),
+  (
+    "rename",
+    false,
+    "                                          Rename a declaration, parameter (Bytes.copy.count) or local",
+  ),
+  (
+    "rename",
+    false,
+    "                                          (File.puck:12:7) in code and in the links of comments. A module",
+  ),
+  (
+    "rename",
+    false,
+    "                                          rename can rename its file. `rename all @file` reads a name and its",
+  ),
+  (
+    "rename",
+    false,
+    "                                          new one from each line. Nothing is written if more than names would change.",
+  ),
+  ("change", false, "puckc change <function> <parameters> [<path>... [--and <path>...]...]"),
+  (
+    "change",
+    false,
+    "                                          Update the parameter list and calls in place, even if errors remain.",
+  ),
+  (
+    "change",
+    false,
+    "                                          Quote the whole list, e.g. \"(to: &[u8], count: u64 = 4)\". Give each",
+  ),
+  (
+    "change",
+    false,
+    "                                          new parameter a value for calls. Omitted parameters are removed.",
+  ),
+  ("move", false, "puckc move <Module.name>... <Module> [<path>... [--and <path>...]...]"),
+  (
+    "move",
+    false,
+    "                                          Move declarations from one module with leading comments, examples",
+  ),
+  (
+    "move",
+    false,
+    "                                          and exclusive helpers. Update imports and uses in place if checks pass.",
+  ),
   ("plant", false, "puckc plant <path>... [--only <function>] [--all]"),
   (
     "plant",

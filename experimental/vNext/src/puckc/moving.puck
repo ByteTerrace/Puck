@@ -1,0 +1,495 @@
+/// `puckc move`: moves declarations of one module into another, with their comments, the blocks of tests behind them and
+/// the private helpers that nothing else uses. Imports, uses and links follow. Nothing is written if the programs do
+/// not pass their check afterwards or a function would do something else.
+raw module Moving
+import Alterations
+import Grammar
+import Lists
+import Pir
+import Refactors
+import Shell
+import Symbols
+import Usage
+
+const nowhere: u32 = Pir.nowhere
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn move(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  // Paths begin with the first word that cannot be a name.
+  var names: u64 = 0
+  for one in words {
+    if one.text != "--and" and (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "move", option = one.text)
+    }
+  }
+  while names < length(words) bound greatest(u32) {
+    let text = words[names].text
+    let is_path = text == "--and"
+        or any(for c in text { c == '/' or c == '\\' })
+        or Shell.ends_with(text, ".puck")
+        or Shell.is_folder(text)
+    if is_path { break }
+    names += 1
+  }
+  if names < 2 { return Usage.tell("move") }
+  let w = stack(Refactors.Work)
+  if not w.open(&m, words[names..]) { return 1 }
+  let code = moved(&w, &m, words[0..names - 1], words[names - 1].text)
+  w.close()
+  return code
+}
+
+positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page { return w.table.pages.get(at) else Symbols.Page() }
+
+// The names that move, from the page [from] to the page [to].
+struct Move { from: u32 to: u32 names: Lists.List(Alterations.Text) spans: Lists.List(Grammar.Span) }
+
+// A module that a page has to import.
+struct Need { page: u32 = 0 name: [u8] = "" }
+
+positional fn is_moved(v: &Move, name: [u8]) -> bool { return any(for one in v.names.used() { one.text == name }) }
+
+positional fn is_inside(v: &Move, r: Symbols.Reference) -> bool {
+  return r.from == v.from and any(for one in v.spans.used() { one.start <= r.start and r.end <= one.end })
+}
+
+// The item [name] of the page [of], or [nowhere].
+positional fn item_of(w: &Refactors.Work, of: u32, name: [u8]) -> u32 {
+  let tree = &w.tree(of)[0].tree
+  let node = page(&w, of).node
+  var item = Symbols.next_item(&tree, node, nowhere)
+  while item != nowhere bound nowhere {
+    if tree.kind(item) != .Import and Symbols.titled(&tree, item) == name { return item }
+    item = Symbols.next_item(&tree, node, item)
+  }
+  return nowhere
+}
+
+positional fn is_exported(w: &Refactors.Work, of: u32, name: [u8]) -> bool {
+  let item = item_of(&w, of, name)
+  return item != nowhere and Symbols.is_exported(&w.tree(of)[0].tree, item)
+}
+
+positional fn owner(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
+  return if r.item == nowhere then "" else Symbols.titled(&w.tree(r.from)[0].tree, r.item)
+}
+
+// The bytes of [item] with the comment lines right above it and the blocks of tests right behind it.
+positional fn whole(tree: &Grammar.Tree, item: u32) -> Grammar.Span {
+  let text = tree.tokens.source
+  let span = Symbols.span_of(&tree, item)
+  let least = tree.tokens.gap(tree.node(item).first)
+  var start = span.start
+  while start > least bound greatest(u32) {
+    // The line before.
+    let end = sat(start - 1)
+    var line = end
+    while line > 0 bound greatest(u32) {
+      let c = text[line - 1] else '\n'
+      if c == '\n' { break }
+      line -= 1
+    }
+    if line < least { break }
+    var at = line
+    while at < end bound greatest(u32) {
+      let c = text[at] else 'x'
+      if c != ' ' { break }
+      at += 1
+    }
+    if (text[at..at + 2] else "") != "//" { break }
+    start = line
+  }
+  var end = span.end
+  var next = tree.node(item).next
+  while tree.kind(next) == .Example bound nowhere {
+    end = Symbols.span_of(&tree, next).end
+    next = tree.node(next).next
+  }
+  return Grammar.Span(start, end)
+}
+
+positional fn need(w: &Refactors.Work, to: &Lists.List(Need), page: u32, name: [u8]) {
+  if any(for one in to.used() { one.page == page and one.name == name }) { return }
+  w.table.room.push(&to, Need(page = page, name = name))
+}
+
+// The word right before the dot before [r], if there is one.
+positional fn prefix(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
+  let text = w.table.text_of(r.from)
+  if r.start == 0 or (text[sat(r.start - 1)] else ' ') != '.' { return "" }
+  let end = sat(r.start - 1)
+  var at = end
+  while at > 0 bound greatest(u32) {
+    let c = text[at - 1] else ' '
+    let is_letter = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+    if not is_letter { break }
+    at -= 1
+  }
+  return text[at..end] else ""
+}
+
+// Has code that names [r] with a module before it have [now] there, or none.
+positional fn put_prefix(w: &Refactors.Work, r: Symbols.Reference, now: [u8]) {
+  let was = prefix(&w, r)
+  if was == "" or was != page(&w, r.to).name { return }
+  w.put(r.from, sat(sat(r.start - length(was)) - 1), r.start, if now == "" then "" else w.joined(now, ".", ""))
+}
+
+// Has the link that [r] stands in name [module] first, or no module if that is empty.
+positional fn put_link(w: &Refactors.Work, r: Symbols.Reference, module: [u8]) {
+  let open = opening(&w, r)
+  let now = if module == "" then "" else w.joined(module, ".", "")
+  let from = sat(open + 1)
+  if w.slice(r.from, from, r.start) != now { w.put(r.from, from, r.start, now) }
+}
+
+positional fn opening(w: &Refactors.Work, r: Symbols.Reference) -> u32 {
+  let text = w.table.text_of(r.from)
+  var open = r.start
+  while open > 0 bound greatest(u32) {
+    if (text[open] else '[') == '[' { break }
+    open -= 1
+  }
+  return open
+}
+
+// Has the link that [r] stands in be plain code.
+positional fn put_code(w: &Refactors.Work, r: Symbols.Reference) {
+  let text = w.table.text_of(r.from)
+  let open = opening(&w, r)
+  var close = r.end
+  while close < length(text) bound greatest(u32) {
+    if text[close] == ']' { break }
+    close += 1
+  }
+  w.put(r.from, open, sat(open + 1), "`")
+  w.put(r.from, close, sat(close + 1), "`")
+}
+
+// Writes `x.f(...)` as a call that names its first argument, behind [module].
+positional fn put_long(w: &Refactors.Work, r: Symbols.Reference, x: u32, of: u32, item: u32, module: [u8]) {
+  let own = stack(r)
+  let tree = &w.tree(r.from)[0].tree
+  let args = Alterations.child(&tree, w.call_of(&own), .Arguments)
+  let function = &w.tree(of)[0].tree
+  let params = Alterations.child(&function, item, .Parameters)
+  if args == nowhere or params == nowhere { return }
+  let is_long = not w.is_positional(of, item)
+  let first = Alterations.nth_child(&function, params, .Parameter, 0)
+  let second = Alterations.nth_child(&function, params, .Parameter, 1)
+  let given = Alterations.nth_child(&tree, args, .Argument, 0)
+  let is_alone = given != nowhere and Alterations.nth_child(&tree, args, .Argument, 1) == nowhere
+  let is_named = given != nowhere and tree.own_token_of(id = given, kind = .Assign, nth = 0) != none
+  let start = Symbols.span_of(&tree, x).start
+  var text = w.referred(r.from, x, w.first_type(of, item))
+  if is_long and first != nowhere { text = w.joined(Symbols.word(&function, first, 0), " = ", text) }
+  if given != nowhere { text = w.joined(text, ", ", "") }
+  if is_long and is_alone and not is_named and second != nowhere {
+    text = w.joined(text, Symbols.word(&function, second, 0), " = ")
+  }
+  let at = sat(Symbols.span_of(&tree, args).start + 1)
+  w.put(r.from, at, at, text)
+  w.put(r.from, start, r.start, if module == "" then "" else w.joined(module, ".", ""))
+}
+
+// A place that names a function behind a value.
+struct Led { of: Symbols.Reference = Symbols.Reference() x: u32 = nowhere item: u32 = nowhere bytes: u32 = 0 }
+
+// The name of the type [text] without its `&` and what it is given.
+positional fn bare(text: [u8]) -> [u8] {
+  let from: u64 = if (text[0] else ' ') == '&' then 1 else 0
+  var end = from
+  while end < length(text) bound greatest(u32) {
+    if text[end] == '(' { break }
+    end += 1
+  }
+  return text[from..end] else ""
+}
+
+positional fn is_led(all: [Led], r: Symbols.Reference) -> bool {
+  return any(for one in all { one.of.from == r.from and one.of.start == r.start })
+}
+
+// Whether something in code outside of [Move.to] and what moves names [name].
+positional fn is_used(w: &Refactors.Work, v: &Move, name: [u8]) -> bool {
+  return any(for r in w.table.incoming(v.from) {
+    r.name == name and r.use != .links and r.from != v.to and not is_inside(&v, r)
+  })
+}
+
+// Puts the private helpers that only what moves uses behind the names that move, and finds the bytes of all.
+positional fn gather(w: &Refactors.Work, v: &Move) {
+  let t = &w.table
+  let all = t.references.used()
+  var grows = true
+  while grows bound greatest(u32) {
+    grows = false
+    for k in t.outgoing(v.from) {
+      let r = all[k] else { continue }
+      if r.to != v.from or r.is_local or r.name == "" or is_moved(&v, r.name) or not is_moved(&v, owner(&w, r)) {
+        continue
+      }
+      if item_of(&w, v.from, r.name) == nowhere or r.name == "state" or is_exported(&w, v.from, r.name) { continue }
+      var is_only = true
+      for u in t.incoming(v.from) {
+        if u.is_local or u.name != r.name { continue }
+        let by = if u.from == v.from then owner(&w, u) else ""
+        if by != r.name and not is_moved(&v, by) { is_only = false }
+      }
+      if not is_only { continue }
+      t.room.push(&v.names, Alterations.Text(text = r.name))
+      grows = true
+    }
+  }
+  let tree = &w.tree(v.from)[0].tree
+  var item = Symbols.next_item(&tree, page(&w, v.from).node, nowhere)
+  while item != nowhere bound nowhere {
+    if tree.kind(item) != .Import and is_moved(&v, Symbols.titled(&tree, item)) {
+      t.room.push(&v.spans, whole(&tree, item))
+    }
+    item = Symbols.next_item(&tree, page(&w, v.from).node, item)
+  }
+}
+
+positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], into: [u8]) -> u32 {
+  let t = &w.table
+  let v = stack(Move)
+  v.to = nowhere
+  for k in 0..t.pages.count {
+    if page(&w, k).name != into or page(&w, k).kind != .Module { continue }
+    if v.to != nowhere {
+      Refactors.say("More than one module is named `", into, "`; no files changed")
+      return 1
+    }
+    v.to = k
+  }
+  if v.to == nowhere {
+    Refactors.say("Expected a destination module named `", into, "`; no files changed")
+    return 1
+  }
+  let every = stack(Lists.List(Symbols.Name))
+  t.names(to = &every, parameters = false)
+  var is_there = true
+  for one in asked {
+    if item_of(&w, v.to, Refactors.last_word(one.text)) == nowhere { is_there = false }
+    for n in every.used() {
+      let own = stack(n)
+      if n.page != v.to and n.of != "" and n.member == "" and w.is_meant(&own, one.text) { is_there = false }
+    }
+  }
+  if is_there {
+    Refactors.say("Module `", into, "` already declares this; no files changed")
+    return 0
+  }
+  v.from = nowhere
+  let words = stack(Lists.List(Shell.Path))
+  for one in asked {
+    let n = stack(Symbols.Name)
+    if not w.only(one.text, &n) { return 1 }
+    if v.from != nowhere and n.page != v.from {
+      Refactors.say("The declarations belong to different modules; move those of one module at a time", "", "")
+      return 1
+    }
+    v.from = n.page
+    t.room.push(&v.names, Alterations.Text(text = n.of))
+    t.room.push(&words, Shell.Path(text = n.of))
+  }
+  if v.from == v.to or v.from == nowhere {
+    Refactors.say("Module `", into, "` already declares this; no files changed")
+    return 0
+  }
+  let beside = stack([u32; 2])
+  beside[0] = v.from
+  beside[1] = v.to
+  if not w.check(&m, words.used(), beside) { return 1 }
+  gather(&w, &v)
+  let needs = stack(Lists.List(Need))
+  let led = stack(Lists.List(Led))
+  list_led(&w, &v, &led)
+  put_led(&w, &v, led.used(), &needs)
+  if not put_own(&w, &v, led.used(), &needs) { return 1 }
+  put_others(&w, &v, led.used(), &needs)
+  for one in needs.used() { w.import_into(one.page, one.name) }
+  drop_imports(&w, &v, needs.used())
+  let source = page(&w, v.from).source
+  let text = stack(Lists.List(u8))
+  let from = page(&w, v.from).name
+  var what: [u8] = ""
+  for one in v.spans.used() {
+    t.room.push_all(&text, "\n\n")
+    t.room.push_all(&text, Alterations.slice(&t, &w.edits, source, one.start, one.end))
+    w.put(v.from, one.start, one.end, "")
+  }
+  for one in v.names.used() {
+    what = w.joined(what, if what == "" then "" else ", ", w.joined(from, ".", one.text))
+  }
+  what = w.joined(what, " to ", into)
+  let end = Symbols.span_of(&w.tree(v.to)[0].tree, page(&w, v.to).node).end
+  w.put(v.to, end, end, text.used())
+  let _ = w.finish(&m)
+  if not w.recheck(&m) {
+    Refactors.say("Refused (no files written): ", what, "")
+    return 1
+  }
+  let names = stack(Alterations.Names)
+  names.from = from
+  names.to = into
+  names.moved = v.names.used()
+  let other = Alterations.changed(&t, &w.after, &names)
+  if other != "" {
+    Refactors.say("Refused (no files written): ", what, "")
+    Refactors.say("This move would change what the code does: `", other, "`")
+    return 1
+  }
+  if not w.save(&m) { return 1 }
+  w.say_done(what, ", checks passed (tests not run)")
+  return 0
+}
+
+// Lists the calls `x.f(...)` of functions of the module, those that lie in others first.
+positional fn list_led(w: &Refactors.Work, v: &Move, to: &Lists.List(Led)) {
+  let tree = &w.tree(v.from)[0].tree
+  for r in w.table.incoming(v.from) {
+    if r.use != .calls or r.is_local { continue }
+    let item = item_of(&w, v.from, r.name)
+    if item == nowhere or tree.kind(item) != .Function { continue }
+    let own = stack(r)
+    let x = w.before(&own)
+    if x == nowhere { continue }
+    let span = Symbols.span_of(&w.tree(r.from)[0].tree, x)
+    w.table.room.push(&to, Led(of = r, x = x, item = item, bytes = sat(span.end - span.start)))
+  }
+  let order = to.used()
+  for i in 1..length(order) {
+    var j = i
+    while j > 0 bound greatest(u32) {
+      let one = order[j]
+      let before = order[j - 1]
+      if one.bytes >= before.bytes { break }
+      order[j] = before
+      order[j - 1] = one
+      j -= 1
+    }
+  }
+}
+
+// `x.f(...)` finds `f` beside the type of `x`. Where only one of the two moves, the call names the module of `f`.
+positional fn put_led(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists.List(Need)) {
+  for one in led {
+    let goes = is_moved(&v, one.of.name)
+    if goes == is_moved(&v, bare(w.first_type(v.from, one.item))) { continue }
+    let home = if goes then v.to else v.from
+    let there = if is_inside(&v, one.of) then v.to else one.of.from
+    let name = page(&w, home).name
+    put_long(&w, one.of, one.x, v.from, one.item, if home == there then "" else name)
+    if home != there { need(&w, &needs, there, name) }
+  }
+}
+
+// Has what moves name the rest of its module from outside, and the module that it goes to from inside. Returns `false`
+// once it said what it uses that others cannot.
+positional fn put_own(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists.List(Need)) -> bool {
+  let all = w.table.references.used()
+  let from = page(&w, v.from).name
+  for k in w.table.outgoing(v.from) {
+    let r = all[k] else { continue }
+    if r.is_local or not is_inside(&v, r) { continue }
+    if r.use == .links {
+      if r.name == "" or (r.member != "" and r.name != "State") { continue }
+      if r.to == v.to {
+        put_link(&w, r, "")
+      } else if r.to == v.from and not is_moved(&v, r.name) {
+        // From outside, a link cannot name what the module keeps for itself.
+        if is_exported(&w, v.from, r.name) { put_link(&w, r, from) } else { put_code(&w, r) }
+      } else if r.to == v.from {
+        put_link(&w, r, "")
+      }
+      continue
+    }
+    if r.member != "" { continue }
+    if r.to == v.from {
+      if is_moved(&v, r.name) or item_of(&w, v.from, r.name) == nowhere { continue }
+      if not is_exported(&w, v.from, r.name) {
+        let why = w.joined("uses private `", from, ".")
+        w.look_at(v.from, r.start, w.joined(why, r.name, "`, which is outside the move; move it too or export it first"))
+        continue
+      }
+      if is_led(led, r) { continue }
+      w.put(v.from, r.start, r.start, w.joined(from, ".", ""))
+      need(&w, &needs, v.to, from)
+    } else if r.to == v.to {
+      put_prefix(&w, r, "")
+    } else {
+      let before = prefix(&w, r)
+      if before != "" and before == page(&w, r.to).name { need(&w, &needs, v.to, before) }
+    }
+  }
+  if w.look.count == 0 { return true }
+  for one in w.look.used() { Refactors.say(one.text, "", "") }
+  return false
+}
+
+// Has all others name what moved where it is now.
+positional fn put_others(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists.List(Need)) {
+  let into = page(&w, v.to).name
+  for r in w.table.incoming(v.from) {
+    if r.is_local or r.name == "" or not is_moved(&v, r.name) or is_inside(&v, r) { continue }
+    if r.use == .links {
+      if r.member != "" { continue }
+      // Only code exports what it names.
+      let is_seen = is_exported(&w, v.from, r.name) or is_used(&w, &v, r.name)
+      if r.from == v.to {
+        put_link(&w, r, "")
+      } else if is_seen {
+        put_link(&w, r, into)
+      } else {
+        put_code(&w, r)
+      }
+      continue
+    }
+    if r.member != "" { continue }
+    if r.from == v.to {
+      put_prefix(&w, r, "")
+      continue
+    }
+    if not is_led(led, r) {
+      if r.from == v.from {
+        w.put(r.from, r.start, r.start, w.joined(into, ".", ""))
+      } else {
+        put_prefix(&w, r, into)
+      }
+      need(&w, &needs, r.from, into)
+    }
+    if is_exported(&w, v.from, r.name) { continue }
+    let start = Symbols.span_of(&w.tree(v.from)[0].tree, item_of(&w, v.from, r.name)).start
+    w.put(v.from, start, start, "export ")
+  }
+}
+
+// Takes away the imports that only what moved needed.
+positional fn drop_imports(w: &Refactors.Work, v: &Move, needs: [Need]) {
+  let all = w.table.references.used()
+  for k in 0..w.table.pages.count {
+    if not Alterations.is_edited(&w.edits, page(&w, k).source) { continue }
+    let tree = &w.tree(k)[0].tree
+    var item = Symbols.next_item(&tree, page(&w, k).node, nowhere)
+    while item != nowhere bound nowhere {
+      let one = item
+      item = Symbols.next_item(&tree, page(&w, k).node, item)
+      if tree.kind(one) != .Import { continue }
+      let name = Symbols.word(&tree, one, 1)
+      if any(for other in needs { other.page == k and other.name == name }) { continue }
+      var has = false
+      var goes = true
+      for i in w.table.outgoing(k) {
+        let r = all[i] else { continue }
+        if r.is_local or r.use == .links or page(&w, r.to).name != name { continue }
+        has = true
+        if not is_inside(&v, r) and not (r.to == v.from and is_moved(&v, r.name)) { goes = false }
+      }
+      if not has or not goes { continue }
+      let span = Symbols.span_of(&tree, one)
+      w.put(k, span.start, sat(span.end + 1), "")
+    }
+  }
+}
