@@ -843,11 +843,10 @@ positional fn examine(c: &Checking.Checking) {
         let one = c.made.get(k) else { break }
         c.kept.push(&c.module.functions, one.row)
       }
-      if is_whole and add(&c, test.function, 0, c.functions.count) {
-        let effect = (c.functions.get(test.function) else own).effect
-        for k in count..max(count, c.module.functions.count) {
-          if let row = &c.module.functions.items[k] { row.effect = effect }
-        }
+      if is_whole { let _ = add(&c, test.function, 0, c.functions.count) }
+      let effect = (c.functions.get(test.function) else own).effect
+      for k in count..max(count, c.module.functions.count) {
+        if let row = &c.module.functions.items[k] { row.effect = effect }
       }
     } else {
       c.module.functions.count = min(c.module.functions.count, count)
@@ -864,7 +863,8 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   let row = stack(Pir.Function)
   row = Pir.begin(of = &m)
   row.name = c.symbol(name)
-  row.effect = own.effect
+  // The body adds to what the header says.
+  row.effect = (c.functions.get(c.function) else own).effect
   row.inbound = own.inbound
   row.fillers.at = c.fillers
   row.distances.at = c.distances
