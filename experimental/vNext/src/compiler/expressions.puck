@@ -451,7 +451,8 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
       if not Lanes.is_known(&c, one) { c.stop(.vector_table, at) return 0 }
       for k in 0..lanes {
         let bits = Records.bits(Lanes.lane(&c, one, k)) else { c.stop(.vector_table, at) return 0 }
-        if let to = &values[u64(nth) * lanes + k] { to = bits }
+        let to = u64(nth) * lanes + k
+        if to < length(values) { values[to] = bits }
       }
       Lanes.forget(&c, one)
       c.parts.count = min(c.parts.count, from)

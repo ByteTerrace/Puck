@@ -106,7 +106,7 @@ positional fn choose(c: &Checking.Checking, of: Choice, low: u32, high: u32) -> 
     return d.code.result(step)
   }
   let middle = wrap(low + high) / 2
-  let at = d.constant(d.code.type(of.index).kind, middle, c.labels.c)
+  let at = d.constant(d.code.type(of.index).kind, i256(middle), c.labels.c)
   let left = d.put(Pir.Step(op = .less), [of.index, at], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
   let a = choose(&c, of, low, middle) else { c.stop(.shader_table, 0) return Pir.nowhere }
   let b = choose(&c, of, middle, high) else { c.stop(.shader_table, 0) return Pir.nowhere }
