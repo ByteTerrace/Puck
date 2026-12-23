@@ -56,6 +56,7 @@ import Checking
 import Claims
 import Clauses
 import Draft
+import Drawn
 import Edited
 import Endings
 import Escapes
@@ -824,12 +825,13 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     if own.stage == .compute {
       let id = Shading.element_index(&c, values[0] else nowhere, param.type.limits)
       c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, [id], false))
-    } else {
+    } else if param.fills == 0 {
       c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
     }
     next_at = next
   }
   Claims.begin(&c)
+  if own.is_test { fill(&c, own) }
   if own.makes == .tick {
     Statements.go_on(&c)
   } else if own.makes != .nothing {
@@ -868,6 +870,18 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
   let name = if Rounds.is_counted(Rounds.of(&c, at)) then Rounds.again(&c, own.name) else own.name
   put(&c, own, &to, name)
+}
+
+// Makes what the block of the test [own] has for the parameters for which something else was drawn.
+positional fn fill(c: &Checking.Checking, own: Checking.Function) {
+  var next: u32 = 0
+  for nth in 0..own.params.count {
+    let param = c.params.get(wrap(own.params.at + nth)) else { return }
+    let first = c.args.get(next) else nowhere
+    let second = c.args.get(wrap(next + 1)) else nowhere
+    if param.fills != 0 and c.goes_on() { Drawn.fill(&c, param, first, second, own.node) }
+    next = sat(next + Records.leaves(&c, param.type.type).count)
+  }
 }
 
 // Makes the function [at], which no source writes.
