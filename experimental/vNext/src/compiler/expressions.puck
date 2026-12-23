@@ -3288,14 +3288,18 @@ positional fn nested_low(
     if not c.goes_on() { return a }
     return Numbers.operate(&c, .subtract, c.number(kind, 0, a.after), a, wraps, node)
   }
-  if what == .Invoke and c.built_in(node).does == .absolute {
-    return Natives.absolute(&c, low(&c, argument(&c, node, 0), kind), wraps, node)
-  }
   if what == .Invoke and c.kind(c.part(node, 0)) == .Name {
     let to = c.kind_named(node)
     if to.is_integer() {
       return cut(&c, wrapped(&c, argument(&c, node, 0), to, Checking.Want(), c.is_alone, node), kind)
     }
+  }
+  if what == .Invoke and c.built_in(node).does == .absolute {
+    // The low bits of a number do not say its sign, so only what `abs` gives is cut. Where no place says the type of the
+    // `wrap`, what it takes keeps its own.
+    let one = cutting(&c, argument(&c, node, 0), Checking.Want(exact = not c.is_alone))
+    if not c.goes_on() { return one }
+    return cut(&c, Natives.absolute(&c, one, Checking.Want(exact = true), node), kind)
   }
   if what == .Conditional { return arms(&c, node, Checking.Want(type = c.plain(kind), kind = kind), kind) }
   return cut(&c, cutting(&c, node, Checking.Want(exact = true, is_alone = c.is_alone)), kind)
