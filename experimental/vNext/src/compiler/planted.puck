@@ -561,10 +561,20 @@ positional fn put(frame: &[u8], at: u32, bytes: u32, number: u128) {
   for k in 0..min(bytes, 16) { frame[sat(at + k)] = wrap(u8(number >> (8 * k))) else { return } }
 }
 
-positional fn answer(room: &Edited.Room, t: &Tried.Trial, q: &Question, row: u32, given: &Drawn.Input, to: &Answer) {
+// Asks the function in [row] of [t] for its answer. The run grows in [own], where it was opened, and [room] is for the
+// rest.
+positional fn answer(
+  room: &Edited.Room,
+  own: &Edited.Room,
+  t: &Tried.Trial,
+  q: &Question,
+  row: u32,
+  given: &Drawn.Input,
+  to: &Answer,
+) {
   let frame = &t.run.memory
   Drawn.write(&q.takes, &given, &frame)
-  let _ = Tried.fails(&room, &q.takes, &t, row, false)
+  let _ = Tried.fails(&own, &q.takes, &t, row, false)
   to.stops = t.stop != .done
   to.is_none = false
   if to.stops { return }
@@ -592,8 +602,8 @@ positional fn is_same_value(a: &Answer, b: &Answer) -> bool {
 positional fn differs(b: &Bench, now: &Side, q: &Question, given: &Drawn.Input) -> bool {
   let one = &now.one
   let two = &now.two
-  answer(&b.work, &b.home.trial, &q, q.row, &given, &one)
-  answer(&b.work, &now.trial, &q, q.other, &given, &two)
+  answer(&b.work, &b.room, &b.home.trial, &q, q.row, &given, &one)
+  answer(&b.work, &b.work, &now.trial, &q, q.other, &given, &two)
   // One that only takes longer than the others did not answer yet.
   if b.home.trial.tired { return false }
   if one.stops != two.stops { return true }
@@ -612,7 +622,8 @@ positional fn asked(
   q: &Question,
   to: &Drawn.Input,
 ) -> bool {
-  let source = &b.work.arena.source
+  // What lives longer than one mistake grows where it was opened.
+  let source = &b.room.arena.source
   let one = stack(Drawn.Input)
   let frame: &[u8] = b.work.zeros(q.takes.bytes)
   var spent: u64 = 0
@@ -636,7 +647,7 @@ positional fn asked(
       Drawn.input(&i, &b.work, k, &one)
       let there = &b.asks.run.memory
       Drawn.write(&i, &one, &there)
-      var stop = Tried.set_out(&b.work, &i, &b.asks, row, true)
+      var stop = Tried.set_out(&b.room, &i, &b.asks, row, true)
       while not is_found bound nowhere {
         if stop == .none { stop = b.asks.run.go(&source) }
         if stop != .asks_call { break }
@@ -765,7 +776,7 @@ positional fn ends_without(
     }
     let to = &b.sentence.run.memory
     Drawn.write(&i, &put_in, &to)
-    if Tried.fails(&b.work, &i, &b.sentence, row, true) or b.sentence.tired { return false }
+    if Tried.fails(&b.room, &i, &b.sentence, row, true) or b.sentence.tired { return false }
   }
   return true
 }
@@ -861,8 +872,8 @@ positional fn write_cut(w: &Texts.Writer, text: [u8], from: u64) {
 positional fn say(b: &Bench, c: &Checking.Checking, now: &Side, q: &Question, given: &Drawn.Input) -> [u8] {
   let one = &now.one
   let two = &now.two
-  answer(&b.work, &b.home.trial, &q, q.row, &given, &one)
-  answer(&b.work, &now.trial, &q, q.other, &given, &two)
+  answer(&b.work, &b.room, &b.home.trial, &q, q.row, &given, &one)
+  answer(&b.work, &b.work, &now.trial, &q, q.other, &given, &two)
   let w = stack(Texts.Writer)
   w.to = b.room.zeros(65536 + 1024)
   w.write(call_text(&b.work, &c, &q, &given))
