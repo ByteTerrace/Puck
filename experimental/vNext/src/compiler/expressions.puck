@@ -1039,6 +1039,12 @@ positional fn has_depth(c: &Checking.Checking, first: u32, end: u32) -> bool {
   return false
 }
 
+// The range of [made], which is [from] in a type that may be another one.
+positional fn known_as(from: Checking.Found, made: Checking.Found) -> Bounds.Range {
+  if made.kind == from.kind or not made.kind.is_integer() or not from.kind.is_integer() { return made.range }
+  return if Bounds.takes(made.kind, from.kind, from.range) then made.range.meet(from.range) else made.range
+}
+
 /// The choice between [one] and [two], whose code is in the regions [yes] and [no], where they lie in the ranges that
 /// they say.
 export positional fn choice(
@@ -1071,6 +1077,9 @@ export positional fn choice(
     b = same.b
   }
   if a.kind.is_fixed() and not Fixed.stored(&c, a, b, node) { return Checking.Found() }
+  // What the way knows of a number still holds where that has another type.
+  a.range = known_as(one, a)
+  b.range = known_as(two, b)
   let range = a.range.join(b.range)
   let paired = Numbers.common(&c, a, b)
   a = Operators.held(&c, paired.a)
@@ -3830,7 +3839,7 @@ positional fn rather(
   var want = asks
   var is_whole = Optionals.is_one(&c, want.type)
   var place = if is_whole then Optionals.inner(&c, want.type) else Checking.Said(type = want.type, kind = want.kind)
-  place.limits = Bounds.full(place.kind)
+  if not is_whole and place.type != 0 and place.kind != .none { place = Records.said(&c, place.type) }
   // An operand has the type of its first value.
   if place.kind.is_integer() and not is_whole and not want.is_place { place = Checking.Said() }
   // A `wrap` there is one in the type of its operands: what does not fit the place then is what the `else` is for.
@@ -3849,7 +3858,9 @@ positional fn rather(
     is_whole = true
     want = Checking.Want(type = Optionals.type_of(&c, to.type), several = true)
   }
-  if not is_alone or (place.kind != .none and place.kind != to.kind) {
+  // An optional number that is there may still lie outside the limits of its place.
+  let is_limited = place.kind.is_integer() and place.limits != Bounds.full(place.kind)
+  if not is_alone or is_limited or (place.kind != .none and place.kind != to.kind) {
     return checked(&c, node, nth, want, taken(&c, found, place, node), from, before)
   }
   let own = Optionals.opened(&c, found)
@@ -4077,9 +4088,20 @@ export positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kin
     at = if is_one then c.tree.node(at).next else wrap(at + 1)
     if not is_one and (c.kind(one) != .Name or c.meaning(c.name(c.word(one, 0))).means != .local) { continue }
     let own = widest(&c, one)
-    if own.kind != kind and own.kind.is_integer() and not Numbers.is_bare(own) { return false }
+    if own.kind == kind or not own.kind.is_integer() or Numbers.is_bare(own) { continue }
+    if not is_count(&c, node, one) { return false }
   }
   return true
+}
+
+// Whether [at] stands in the count of a shift in [node], whose type says nothing of what the shift gives.
+positional fn is_count(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  for one in node..max(node, at) {
+    if c.kind(one) != .Binary or (c.own(one) != "<<" and c.own(one) != ">>") { continue }
+    let count = c.part(one, 1)
+    if at >= count and at < c.tree.node(count).next { return true }
+  }
+  return false
 }
 
 // Whether [node] calls a function that may give none, or names an optional value.
