@@ -328,13 +328,13 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   let params = c.params_of(of.params)
   let takes: &[u32] = c.kept.zeros(length(params))
   let names: &[[u8]] = c.kept.zeros(if of.is_positional then 0 else length(params))
-  for k in 0..min(length(takes), length(params)) { takes[k] = type(&c, &f, params[k].type.type) }
+  for k in 0..min(length(takes), length(params)) { takes[k] = type(&c, &f, told(&c, of, params[k].type.type)) }
   for k in 0..min(length(names), length(params)) { names[k] = c.names.text(params[k].name) }
   to.name = c.names.text(of.name)
   // One that leaves types open has other numbers for each caller.
   to.signature = if of.opens.count != 0 then "fn()->()" else signature(&c, of, params)
   to.takes = takes
-  to.gives = type(&c, &f, of.gives.type)
+  to.gives = type(&c, &f, told(&c, of, of.gives.type))
   // The code of those that leave types open, are chosen from or run in shaders goes to who calls them. All others are
   // handed numbers.
   if of.opens.count == 0 and of.several == nowhere and not (of.effect == .gpu and of.outside == "") {
@@ -387,8 +387,12 @@ positional fn signature(c: &Checking.Checking, of: Checking.Function, params: [C
 
 // Writes what each number of [type] is handed over as behind [before], and returns what stands before the next one.
 positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, before: [u8]) -> [u8] {
-  if c.row(type).is.form == .behaviour { return before }
-  if not crosses(&c, type) {
+  let row = c.row(type)
+  if row.is.form == .behaviour { return before }
+  // Fractions that may be missing are written as one number, and nobody outside calls such a function.
+  let inner = c.row(row.is.of).is
+  let is_loose = row.is.form == .maybe and inner.form == .plain and inner.kind == .float32
+  if is_loose or not crosses(&c, type) {
     line.write(before)
     line.write("i32")
     return ","
