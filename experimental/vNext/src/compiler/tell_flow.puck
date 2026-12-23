@@ -118,7 +118,14 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
   let module_at = Telling.span(&c.tree, c.child(0, .Module)).start
   let at = Telling.span(&c.tree, node)
   if kind == .Invoke and c.plays and c.built_in(node).does == .address {
-    b.tell(.E002, at.start, at.end, "The simulation cannot depend on an address\nhelp: Use an index or pass a view.\nplaceholder: 0", "", "")
+    b.tell(
+      .E002,
+      at.start,
+      at.end,
+      "The simulation cannot depend on an address\nhelp: Use an index or pass a view.\nplaceholder: 0",
+      "",
+      "",
+    )
     return Checking.Found()
   }
   let what = if kind == .Foreign then "A `foreign` declaration"

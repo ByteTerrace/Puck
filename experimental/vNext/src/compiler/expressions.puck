@@ -157,7 +157,10 @@ positional fn nested(
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
     let from = c.draft.here()
     let found = Peopled.shown(&c, if kind == .Select then selected(&c, node, want) else located(&c, node))
-    if found.gives == .place and (c.row(found.type).is.form == .array or (c.row(found.type).is.form == .record and c.row(found.type).traits & .in_place != .none)) and c.kind(sat(node - 1)) == .Let {
+    if found.gives == .place
+        and (c.row(found.type).is.form == .array
+            or (c.row(found.type).is.form == .record and c.row(found.type).traits & .in_place != .none))
+        and c.kind(sat(node - 1)) == .Let {
       return TellTypes.copied(&c, node, found.type)
     }
     return read(&c, found, from)
@@ -298,7 +301,9 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return if Enums.is_choice(&c, found.type) then Records.behind(&c, found, after) else Records.held(&c, found)
   }
   if c.lying(what) != 0 {
-    if c.row(c.lying(what)).is.marks & .asks != .none and c.kind(sat(node - 1)) == .Let { return TellTypes.input_value(&c, node) }
+    if c.row(c.lying(what)).is.marks & .asks != .none and c.kind(sat(node - 1)) == .Let {
+      return TellTypes.input_value(&c, node)
+    }
     return Places.read(&c, unscripted(&c, field(&c, node), Checking.Want(), node), after)
   }
   if what.means == .input and c.plays { return port(&c, what.at) }

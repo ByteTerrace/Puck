@@ -227,9 +227,23 @@ export positional fn duplicate_variant(c: &Checking.Checking, enum_node: u32, pa
   let whole = Telling.span(&c.tree, part)
   let b = &c.told.book
   if is_dup_name {
-    b.tell(.N002, vspan.start, vspan.end, "Duplicate variant `{a}` in `{b}`\nhelp: Rename one of the `{a}` variants.", vname, ename)
+    b.tell(
+      .N002,
+      vspan.start,
+      vspan.end,
+      "Duplicate variant `{a}` in `{b}`\nhelp: Rename one of the `{a}` variants.",
+      vname,
+      ename,
+    )
   } else {
-    b.tell(.N002, vspan.start, vspan.end, "Duplicate value on variant `{a}` in `{b}`\nhelp: Give each variant its own value.", vname, ename)
+    b.tell(
+      .N002,
+      vspan.start,
+      vspan.end,
+      "Duplicate value on variant `{a}` in `{b}`\nhelp: Give each variant its own value.",
+      vname,
+      ename,
+    )
   }
   b.more(whole.start, whole.end, "\nplaceholder: ")
 }

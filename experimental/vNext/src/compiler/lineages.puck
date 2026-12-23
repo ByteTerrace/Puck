@@ -84,14 +84,7 @@ positional fn take(c: &Checking.Checking, all: &Lists.List(u32), node: u32, is_r
   }
 }
 
-positional fn note(
-  c: &Checking.Checking,
-  all: &Lists.List(u32),
-  name: [u8],
-  parent: u32,
-  node: u32,
-  is_retired: bool,
-) {
+positional fn note(c: &Checking.Checking, all: &Lists.List(u32), name: [u8], parent: u32, node: u32, is_retired: bool) {
   let run = c.run(name)
   if any(for one in all.used() { one == run }) { TellDeclared.lineage_conflict(&c, parent, node, is_retired) }
   c.kept.push(&all, run)

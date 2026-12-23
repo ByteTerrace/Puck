@@ -157,7 +157,9 @@ export positional fn agree(c: &Checking.Checking) {
       let to = c.functions.get(one.of) else { return }
       if to.compares & (1u64 << (one.open & 63)) == 0 { continue }
       if compared(&c, one.by, one.type) { grows = true }
-      if c.row(one.type).traits & .holds_view != .none { TellTypes.required(&c, one.node, c.opens.get(wrap(to.opens.at + one.open)) else 0, one.type, false) }
+      if c.row(one.type).traits & .holds_view != .none {
+        TellTypes.required(&c, one.node, c.opens.get(wrap(to.opens.at + one.open)) else 0, one.type, false)
+      }
     }
   }
 }
