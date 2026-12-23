@@ -49,7 +49,11 @@ const lines: [Line] = [
   ("", false, "the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules."),
   ("", false, "A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes"),
   ("", false, "without a command. Set PUCK_ALONE=1 to do without it."),
-  ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code.")
+  ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code."),
+  ("seed", true, "puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once"),
+  ("seed", true, "                                          that has made itself again. puckc reads sources with the seed that it was built with, so build it again after."),
+  ("seed", true, "                                          If the seed is already right, and this processor runs the code for the upper target (Zen 4), that code"),
+  ("seed", true, "                                          makes the seed too, and it has to be the same.")
 ]
 
 /// Says what all commands take, or with [work] those for work on the compiler.
