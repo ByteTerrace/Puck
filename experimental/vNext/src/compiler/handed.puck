@@ -284,8 +284,8 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   let at = begin(&c, nth)
   let is_name = c.kind(give.node) == .Name or c.kind(give.node) == .Select
   if (c.blocks.get(at) else Checking.Block()).on != nowhere {
-    let has = c.row(Leads.given(&c, give.node))
-    if has.same != c.row(give.type).same { c.stop(.function_of_the_type_that_is_asked_for, give.node) }
+    let has = Leads.given(&c, give.node)
+    if not stands(&c, has, give.type) { TellTypes.no_stand(&c, give.node) }
     return
   }
   let what = if is_name then c.meant(give.node) else Checking.Meaning()
@@ -307,7 +307,7 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   let given = if is_packed then Optionals.inner(&c, to.gives.type).type else to.gives.type
   let does_fit = fits(&c, given, if is_packed then Payloads.some(&c, is.of).type else is.of)
       and not any(for k in 0..min(length(params), length(parts)) { not fits(&c, parts[k].type, params[k].type.type) })
-  if not does_fit { c.stop(.function_of_the_type_that_is_asked_for, give.node) }
+  if not does_fit { TellTypes.no_stand(&c, give.node) }
   if not c.goes_on() { return }
   let from = c.args.count
   let first = c.block_values.count
@@ -337,6 +337,18 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   let count = sat(end - from)
   done(&c, at, c.draft.shut(was), Pir.Span(at = first, count = count), count, answers.count)
   c.args.count = min(c.args.count, from)
+}
+
+// Whether a function of the type [has] can be called for one of [needs]: it takes all that it can be given, and gives
+// no more than is expected.
+positional fn stands(c: &Checking.Checking, has: u32, needs: u32) -> bool {
+  let a = takes(&c, has)
+  let b = takes(&c, needs)
+  let from = c.row(has).is.of
+  let to = c.row(needs).is.of
+  return length(a) == length(b)
+      and (from == to or (from != 0 and to != 0 and fits(&c, from, to)))
+      and not any(for k in 0..min(length(a), length(b)) { not fits(&c, b[k].type, a[k].type) })
 }
 
 // Whether a value of the type [from] is one of [to] as it is.

@@ -114,7 +114,7 @@ export positional fn duplicate_name(c: &Checking.Checking, node: u32, text: [u8]
   let kind = c.kind(node)
   let whole = Telling.span(&c.tree, node)
   let b = &c.told.book
-  if kind == .Tick or kind == .Begin or kind == .State or kind == .Entry {
+  if kind == .Tick or kind == .Begin or kind == .Migrate or kind == .State or kind == .Entry {
     let block = c.word(node, 0)
     b.tell(
       .N003,

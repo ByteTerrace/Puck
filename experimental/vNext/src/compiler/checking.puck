@@ -76,6 +76,9 @@ export struct Meaning {
   why: Reasons.Reason = .none    /// Why it is not there yet.
 }
 
+/// That `migrate` gave the field [field] its value, behind what the cover with the number [was] says.
+export struct Cover { field: u32 was: u32 }
+
 /// What an expression gives.
 export enum Gives: u8 {
   nothing = 0
@@ -766,9 +769,20 @@ export struct Checking {
   structs: Lists.List(Struct)
   state: u32                     /// The type of the module's own state, or 0.
   starts: Lists.List(u32)        /// What each field of it begins with, as [Types.Part.start].
-  plays: bool                    /// Whether the function that is checked is `tick` or `begin`.
-  /// Where the function that is checked is `tick` or `begin`, the local that leads to the state, or [Pir.nowhere].
+  /// Whether the function that is checked is `tick`, `begin` or `migrate`, which name the fields of the state.
+  plays: bool
+  /// In one of these the local that leads to the state, or [Pir.nowhere].
   played: u32
+  before: [u8]                   /// The layout of the state that came before, which `migrate` reads, or nothing.
+  older: u32                     /// The type of that state, or 0 where nobody knows it.
+  migrates: bool                 /// Whether the function that is checked is `migrate`,
+  earlier: u32                   /// the local there that leads to that state,
+  writing: u32                   /// the name of the field there that is written right now, or [Pir.nowhere],
+  covered: u32                   /// and the number of the last of [covers] that is so here, or 0.
+  covers: Lists.List(Cover)
+  given_up: u32                  /// The assignment there whose value stopped, though its field was found.
+  is_settled: bool               /// Whether nobody asks for `migrate`, as where all states went through it.
+  unseen: Reasons.Reason         /// What the checker could not do yet in a statement that it went past.
   inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
   sources: Lists.List(RandomSource)
   drawing: Drawing               /// In a block that draws, what its draws read.

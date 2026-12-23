@@ -1,0 +1,24 @@
+// A function that was handed over goes on to one that asks for less of it: its numbers have other limits.
+module HandedOn
+
+fn nine(do: fn(i: u32 in 0..9) -> u32) -> u32 {
+  var n: u32 = 0
+  for i in 0..9 { n = wrap(n + do(i = i)) }
+  return n
+}
+
+fn any_number(do: fn(i: u32) -> u32 in 0..=20) -> u32 { return nine(do = do) }
+
+fn twice(do: fn(i: u32 in 0..=30)) { inner(do = do) inner(do = do) }
+fn inner(do: fn(i: u32 in 2..=4)) { for i in 2..=4 { do(i = i) } }
+
+fn digits() -> u32 {
+  var n: u32 = 0
+  twice(do = (i) { n = wrap(n * 10 + i) })
+  return n
+}
+
+example {
+  any_number(do = (i) { min(i * i, 20) }) == 110
+  digits() == 234234
+}

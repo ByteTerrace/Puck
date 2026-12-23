@@ -194,6 +194,12 @@ export positional fn set_lane(d: &Draft, of: u32, nth: u32, value: u32) {
     set_same(&d, value, first)
     return
   }
+  keep_lane(&d, of, nth, value)
+}
+
+/// Notes that the lane [nth] of the vector [of], of which nothing is known yet, is the number [value], which can be one
+/// of another vector.
+export positional fn keep_lane(d: &Draft, of: u32, nth: u32, value: u32) {
   let vector = &d.about.items[of] else { return }
   d.code.room.push(&d.lanes, Lane(nth = nth, value = value, next = vector.lanes))
   vector.lanes = d.lanes.count

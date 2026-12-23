@@ -1,0 +1,137 @@
+/// Which types of the state that came before go on as those of now. `migrate` reads that state as `old`, from the bytes
+/// that it left, and all that is known of it is its layout. No struct or enum has a name there, so one of these is the
+/// same as one of now that has the same members, or whose variants kept their numbers.
+module Heirs
+import Checking
+import Derivation
+import Lists
+import Reader
+import Types
+import Views
+
+/// What a struct or an enum of the state before is called.
+export const name: [u8] = "old"
+
+/// Whether [node] is the `old` of a `migrate`, which stands for the state before.
+export positional fn is_state(c: &Checking.Checking, node: u32) -> bool {
+  return c.migrates and c.kind(node) == .Name and c.word(node, 0) == name and c.meant(node).means == .nothing
+}
+
+/// The type of the field [text] of the state before, or 0.
+export positional fn field(c: &Checking.Checking, text: [u8]) -> u32 {
+  for one in c.members(c.older) { if c.text(one.name) == text { return one.type } }
+  return 0
+}
+
+// Whether [is] says a struct or an enum of the state before. Those that the language has have a name too, and no home.
+positional fn is_before(c: &Checking.Checking, is: Types.Type) -> bool {
+  return is.home == 0 and c.text(is.name) == name
+}
+
+/// Whether a value of the type [from], if it comes from the state before, is one of the type [to].
+export positional fn are_same(c: &Checking.Checking, from: u32, to: u32) -> bool {
+  if c.row(from).same == c.row(to).same { return true }
+  return c.migrates and (nested(&c, from, to, false) else false)
+}
+
+/// The same for a value that keeps its bytes, in which the names of members of a population go on too.
+export positional fn moves(c: &Checking.Checking, from: u32, to: u32) -> bool {
+  if c.row(from).same == c.row(to).same { return true }
+  return c.migrates and (nested(&c, from, to, true) else false)
+}
+
+/// Whether [from] is the type of the names of a population of the state before that is [to] now: it was called the
+/// same, or is declared `from` that, and has no less room. The number in such a name says whose it is.
+export positional fn are_names(c: &Checking.Checking, from: u32, to: u32) -> bool {
+  let a = c.row(from).is
+  let b = c.row(to).is
+  if not c.migrates or a.marks & .names == .none or b.marks & .names == .none or a.count > b.count { return false }
+  let was = c.text(a.name)
+  return was == c.text(key(&c, b.name)) or any(for one in earlier(&c, b.name) { c.text(one) == was })
+}
+
+// What the population with the name [name_] is called in memory, where no struct has a name: `army` of `Camp.army`.
+positional fn key(c: &Checking.Checking, name_: u32) -> u32 {
+  let all = c.text(name_)
+  let point = Views.find_index(items = all, predicate = (it) { it == '.' }) else { return name_ }
+  return c.run(all[point + 1..])
+}
+
+// The names that the field or the member had before that holds the population with the name [name_].
+positional fn earlier(c: &Checking.Checking, name_: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  let own = key(&c, name_)
+  let all = c.text(name_)
+  var holder = c.state
+  if own != name_ {
+    let struct_ = all[0..length(all) - length(c.text(own)) - 1] else { return [] }
+    let what = c.meaning(c.name(struct_))
+    holder = if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
+  }
+  for one in c.members(holder) { if one.name == own { return types.types(one.was) } }
+  return []
+}
+
+positional fn nested(
+  c: &Checking.Checking,
+  from: u32,
+  to: u32,
+  goes_on: bool,
+) -> bool depth Checking.most_nested bound Views.most {
+  if c.row(from).same == c.row(to).same { return true }
+  if goes_on and are_names(&c, from, to) { return true }
+  let a = c.row(from).is
+  let b = c.row(to).is
+  if a.form != b.form { return false }
+  if a.form == .array { return a.count == b.count and (nested(&c, a.of, b.of, goes_on) else false) }
+  if a.form == .maybe { return nested(&c, a.of, b.of, goes_on) else false }
+  if a.form == .record {
+    if a.marks & .names != .none or b.marks & .names != .none { return false }
+    if not goes_on and not is_before(&c, a) and not is_before(&c, b) { return false }
+    let ones = c.members_of(a.parts)
+    let others = c.members_of(b.parts)
+    if length(ones) != length(others) { return false }
+    return all(for k in 0..length(ones) {
+      ones[k].name == others[k].name and (nested(&c, ones[k].type, others[k].type, goes_on) else false)
+    })
+  }
+  if a.form != .choice { return false }
+  let ones = c.variants(from)
+  let others = c.variants(to)
+  if a.marks & .optional != .none and b.marks & .optional != .none {
+    return nested(&c, (ones[1] else Types.Part()).type, (others[1] else Types.Part()).type, goes_on) else false
+  }
+  if not is_before(&c, a) or a.kind != b.kind or (a.marks & .set) != (b.marks & .set) { return false }
+  for one in ones {
+    let next = successor(&c, others, one.name) else { continue }
+    if next.number != one.number or (next.type == 0) != (one.type == 0) { return false }
+    if one.type != 0 and not (nested(&c, one.type, next.type, false) else false) { return false }
+  }
+  return c.row(from).bytes == c.row(to).bytes and c.row(from).room == c.row(to).room
+}
+
+/// The one of [all] that has the key [key_] or had it before.
+export positional fn successor(c: &Checking.Checking, all: [Types.Part], key_: u32) -> Types.Part? {
+  let types = &c.types[0] else { return none }
+  for one in all { if one.name == key_ or any(for was in types.types(one.was) { was == key_ }) { return one } }
+  return none
+}
+
+/// The names of the fields that a state with the layout [after] cannot take from one with the layout [before], so that
+/// a `migrate` has to give them.
+export positional fn open(c: &Checking.Checking, before: [u8], after: [u8]) -> [[u8]] {
+  let derived = stack(Derivation.Derived)
+  let is_told = Derivation.derive(
+    before = [Derivation.Block(key = "", at = 0, migrates = false, layout = before)],
+    after = [Derivation.Block(key = "", at = 0, migrates = true, layout = after)],
+    cuts = false,
+    to = &derived,
+    from = &c.kept.arena.source,
+  )
+  if not is_told { c.no_room() }
+  let r = stack(Reader.Cursor)
+  r.open(derived.open.used())
+  let names = stack(Lists.List([u8]))
+  while length(r.rest) > 0 bound Views.most { c.kept.push(&names, r.string()) }
+  return names.used()
+}

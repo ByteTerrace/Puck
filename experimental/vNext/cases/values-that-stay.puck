@@ -1,0 +1,67 @@
+// What is known of a number stays known when it moves to another name, and that of a lane when another lane is written.
+module LanesThatStay
+struct Pair { low: i32x3 n: i32 } where low.x <= n
+fn set(b: Pair, k: i32) -> Pair {
+  var own = b
+  own.low.y = k
+  own.low.z = wrap(k + 1)
+  return own
+}
+example {
+  let own = set(b = Pair(low = (1, 2, 3), n = 4), k = 9)
+  own.low.x == 1 and own.low.y == 9 and own.low.z == 10 and own.n == 4
+}
+
+module LanesHandedOn
+fn over(v: i32x3, n: i32) -> i32 where v.x <= n { return wrap(n - v.x + v.y) }
+fn f(v: i32x3, n: i32, k: i32) -> i32 {
+  if v.x <= n {
+    var w = v
+    w.y = k
+    return over(v = w, n = n)
+  }
+  return 0
+}
+example {
+  f(v = (1, 2, 3), n = 4, k = 7) == 10
+  f(v = (5, 2, 3), n = 4, k = 7) == 0
+}
+
+module SwapThatStays
+state { a: u32 = 20 b: u32 = 30 c: u32 = 50 } where a + b + c == 100
+tick {
+  let t = a
+  a = b
+  b = t
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.a == 30 and own.b == 20 and own.c == 50
+  tick(own = &own)
+  own.a == 20 and own.b == 30 and own.c == 50
+}
+
+module LeastThatStays
+state { a: u32 = 0 b: u32 = 25 k: u32 = 30 } where a + b <= 60
+tick {
+  let t = min(k, 60 - b)
+  if t > 3 { a = t }
+  k = wrap(k + 10)
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.a == 30
+  tick(own = &own)
+  own.a == 35 and own.b == 25
+}
+
+module ProductOfLane
+state { v: u32x2 = u32x2(5) }
+tick { if v.x <= 5 { v.y = v.x * 9 } }
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.v.x == 5 and own.v.y == 45
+}
