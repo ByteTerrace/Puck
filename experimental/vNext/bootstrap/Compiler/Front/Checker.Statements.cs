@@ -1377,6 +1377,7 @@ public sealed partial class Checker {
                     VariableKind.Number => "Store mutable values in `state`.",
                     VariableKind.State when OwnParameter() is { } own => $"Write `{own}.{name}`.",
                     VariableKind.State when where == Where.Function => $"Return the new value, or take the parameter `own: &State` and assign `own.{name}`.",
+                    VariableKind.Parameter when where == Where.Function && v.Type is Ty.Record { InPlace: false } && chain.Count > 0 => $"Give `{name}` the type `&{v.Type}` to change what the caller has, or copy it into a `var` and return that.",
                     VariableKind.Input or VariableKind.Parameter or VariableKind.State or VariableKind.Old or VariableKind.Place => null,
                 },
             }, fix);

@@ -23,3 +23,7 @@ fn all(units: [Unit]) {
   // says N011 "`units` is only read here. Give it the type `&[Unit]`"
   for u in units { u.hp = 1 }
 }
+fn heal(unit: Unit) {
+  // says N011 "Give `unit` the type `&Unit` to change what the caller has"
+  unit.hp = 9
+}

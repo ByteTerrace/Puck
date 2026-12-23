@@ -3551,7 +3551,9 @@ public sealed partial class Checker {
         var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Fixed64, Kind.Fixed32) ? "T005" : "T001";
         Message message = $"Expected `{want}`, but {Quoted(Text(span), "the expression")} has type `{e.Type}`";
         if (want is Ty.Ref to_ && to_.Target == e.Type && Find(Text(span)) is { } copied && CopyOf(copied, null) is { There.Length: > 0 } of) {
-            return Bad(code, span, message with { Note = $"`{copied.Name}` is {of.What}.", Help = $"{of.There}." }, of.Edits.Length > 0 ? of.Edits : [StandAt(span.Start, "&")]);
+            // A name that a loop or a `let` gives with `&` is passed on with `&` too.
+            var also = of.There.Contains("Write `", StringComparison.Ordinal) ? $", and pass `&{copied.Name}`" : "";
+            return Bad(code, span, message with { Note = $"`{copied.Name}` is {of.What}.", Help = $"{of.There}{also}." }, of.Edits.Length > 0 ? [.. of.Edits, Insert(span.Start, "&")] : [StandAt(span.Start, "&")]);
         }
         var cure = Cured(span, e.Type, want, ref message);
         return Bad(code, span, message, cure);
