@@ -297,6 +297,10 @@ export struct Script {
   asker: u32 = 0                /// 1 more than the one of [takes] that says who asks, or 0 if none does.
   scope: Pir.Span = Pir.Span()  /// The names that it declares, in [Checking.scopes].
   waits: Pir.Span = Pir.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
+  /// The name of the struct of which each has this script, or 0 for one that the module has once.
+  of: u32 = 0
+  led: u32 = nowhere            /// Then the parameter that is the struct,
+  many: u32 = 1                 /// and how many of them the state holds.
 }
 
 /// What a name in a script stands for: a variable that says its type or one that does not, what a start gives, the

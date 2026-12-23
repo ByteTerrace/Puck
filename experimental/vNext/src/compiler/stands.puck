@@ -57,7 +57,7 @@ export positional fn find(c: &Checking.Checking, nth: u32) {
   let given = c.child(own.node, .Parameters)
   var one = if given == nowhere then nowhere else c.first(given)
   while one != nowhere bound nowhere {
-    declared(&c, c.name(c.word(one, 0)), one, block, end, .parameter)
+    if one != own.led { declared(&c, c.name(c.word(one, 0)), one, block, end, .parameter) }
     one = c.after(given, one)
   }
   for at in own.node..end {
@@ -285,6 +285,41 @@ positional fn member(c: &Checking.Checking, one: Checking.Scoped, from: u32) -> 
 
 // ---- What the state has for it
 
+/// Whether the member that the script [nth] is needs the type that [node] says: that of what a start gives, of what it
+/// returns, or of a variable that it keeps at some `wait`.
+export positional fn is_member(c: &Checking.Checking, nth: u32, node: u32) -> bool {
+  let own = c.scripts.get(nth) else { return false }
+  let given = c.child(own.node, .Parameters)
+  var one = c.first(own.node)
+  while one != nowhere bound nowhere {
+    if one == node and one != given and c.kind(one) != .Block { return true }
+    one = c.after(own.node, one)
+  }
+  one = if given == nowhere then nowhere else c.first(given)
+  while one != nowhere bound nowhere {
+    if one != own.led and c.part(one, 0) == node { return true }
+    one = c.after(given, one)
+  }
+  return any(for k in 0..own.scope.count { says_type(&c, own, wrap(own.scope.at + k), node) })
+}
+
+// Whether [node] is the type of the variable [at] of the script [own], which that keeps.
+positional fn says_type(c: &Checking.Checking, own: Checking.Script, at: u32, node: u32) -> bool {
+  let one = c.scopes.get(at) else { return false }
+  return one.sort == .variable and c.part(one.node, 0) == node and is_held(&c, own, at)
+}
+
+// Whether the script [own] keeps the name [at] of [Checking.Checking.scopes] at some `wait`.
+positional fn is_held(c: &Checking.Checking, own: Checking.Script, at: u32) -> bool {
+  for k in 0..own.waits.count {
+    let kept = (c.rests.get(wrap(own.waits.at + k)) else Checking.Stand()).kept
+    if any(for nth in 0..kept.count { (c.stays.get(wrap(kept.at + nth)) else Checking.Keep()).scoped == at }) {
+      return true
+    }
+  }
+  return false
+}
+
 /// The member of the state, or of the struct whose script it is, that the script [nth] is. All types that it names are
 /// known.
 export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
@@ -294,7 +329,12 @@ export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
   head(&c, &own)
   for k in 0..own.scope.count {
     let at = wrap(own.scope.at + k)
-    let type = type_of(&c, own, c.scopes.get(at) else Checking.Scoped())
+    let one = c.scopes.get(at) else Checking.Scoped()
+    // A variable of a struct that nobody keeps says nothing here, and may be of the one that this is a member of.
+    let is_idle = one.sort == .variable
+        and c.kind(c.part(one.node, 0)) == .NamedType
+        and not is_held(&c, own, at)
+    let type = if is_idle then 0 else type_of(&c, own, one)
     if let row = &c.scopes.items[at] { row.type = type }
   }
   let places: &[Types.Part] = c.kept.zeros(Scripts.first_wait + u64(own.waits.count))
@@ -356,6 +396,10 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
     if c.kind(part) == .Parameters {
       var one = c.first(part)
       while one != nowhere bound nowhere {
+        if one == own.led {
+          one = c.after(part, one)
+          continue
+        }
         let type = Expressions.said(&c, c.part(one, 0))
         if c.goes_on() and not can_keep(&c, type.type) { c.stop(.type_that_a_script_can_keep, one) }
         c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type))

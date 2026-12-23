@@ -8,6 +8,7 @@ module Statements
 import Afresh
 import Borrows
 import Bounds
+import Carriers
 import Checking
 import Counts
 import Claims
@@ -2237,8 +2238,10 @@ positional fn in_a_tick(c: &Checking.Checking) -> Checking.Found {
 
 // Where the state has the script that the function that is checked goes on with.
 positional fn script_of(c: &Checking.Checking) -> Checking.Found {
-  let own = c.functions.get(c.function) else { return Checking.Found() }
-  return Places.member(&c, Expressions.played(&c), c.names.text(own.name))
+  let own = c.scripts.get(c.script) else { return Checking.Found() }
+  let there = if own.of == 0 then Expressions.played(&c)
+      else Expressions.led_to(&c, c.meaning(c.name(c.word(own.led, 0))).at)
+  return Places.member(&c, there, c.names.text(own.name))
 }
 
 // Has the script that is checked stand at the `wait` [node], and leaves it.
@@ -2292,8 +2295,12 @@ positional fn kept_at(c: &Checking.Checking, stand: Checking.Stand, type: u32, o
   return Records.made(&c, type, from)
 }
 
-// Whether some code of the module starts its state over.
-positional fn starts_over(c: &Checking.Checking) -> bool { return c.meaning(c.name("state'again")).means != .nothing }
+// Whether something can begin the script that is checked anew while it runs: code of the module that starts its state
+// over, or for a struct whoever writes a whole one there.
+positional fn starts_over(c: &Checking.Checking) -> bool {
+  let own = c.scripts.get(c.script) else { return false }
+  return own.of != 0 or c.meaning(c.name("state'again")).means != .nothing
+}
 
 // Marks the script that is checked as the one that runs, if something can begin it anew meanwhile.
 positional fn mark(c: &Checking.Checking) { if starts_over(&c) and c.goes_on() { Scripts.mark(&c, script_of(&c)) } }
@@ -2666,6 +2673,11 @@ export positional fn go_on(c: &Checking.Checking) {
     Places.write(&c, Places.member(&c, Expressions.played(&c), Scripts.clock_name), now)
   }
   for script in c.scripts.used() {
+    if script.of != 0 {
+      Carriers.go_on(&c, script)
+      if not c.goes_on() { return }
+      continue
+    }
     let state = Expressions.played(&c)
     let is_due = Operators.held(&c, Scripts.is_due(&c, Places.member(&c, state, c.names.text(script.name))))
     let nothing = Pir.Span(at = c.merged.count)

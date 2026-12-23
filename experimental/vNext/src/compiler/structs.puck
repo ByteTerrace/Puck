@@ -2,6 +2,7 @@
 /// with its fields as members. Enums stand among them, and what they are says [Variants]. One that stands in another is
 /// known before it, in whatever order the source has them. What a value of such a type is stands in [Records].
 module Structs
+import Carriers
 import Checking
 import Claims
 import Clauses
@@ -105,8 +106,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let is_state = is_bare or c.kind(own.node) == .State
   if is_state { c.starts.clear() }
   // Scripts keep where they are in members of their own, which no source writes.
-  let has_others = if is_state then c.scripts_stopped else has_scripts(&c, own)
-  if has_others { c.stop(.what_scripts_go_on_in, own.node) }
+  if is_state and c.scripts_stopped { c.stop(.what_scripts_go_on_in, own.node) }
   if is_state and not is_bare and c.child(own.node, .Fact) != nowhere { c.stop(.where_clauses, own.node) }
   if not c.goes_on() { return }
   let meanings = c.meanings.count
@@ -122,12 +122,14 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   let others = wrap(wrap(opens.count + says) + wrap(gone + (if own.lanes == 0 then 0 else 1)))
   let said = if is_bare then 0 else sat(c.count(own.node) - others)
-  let parts: &[Types.Part] = c.kept.zeros(u64(said) + (if is_state then Scripts.members(&c) else 0))
+  let parts: &[Types.Part] = c.kept.zeros(u64(said) + (if is_state then Scripts.members(&c) else Scripts.count_of(&c, own.name)))
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if k >= said {
-      parts[k] = script(&c, sat(u32(k - said)))
-      c.kept.push(&c.starts, 0)
+      parts[k] = script(&c, if is_state then 0 else own.name, sat(u32(k - said)))
+      if is_state { c.kept.push(&c.starts, 0) }
+      if any(for before in 0..k { parts[before].name == parts[k].name }) { c.stop(.name_of_its_own, own.node) }
+      if not c.goes_on() { return }
       continue
     }
     while c.kind(part) == .Retired bound nowhere { part = c.after(own.node, part) }
@@ -148,7 +150,10 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   if length(parts) == 0 and not is_state { c.stop(.structs_without_members, own.node) }
   // `Pair(p)` would be a `Pair` at the address `p`.
-  if length(parts) == 1 and own.is_positional { c.stop(.struct_with_two_members, own.node) }
+  if said == 1 and own.is_positional { c.stop(.struct_with_two_members, own.node) }
+  // Where the members of a population have scripts, words behind it say which of them are due.
+  if any(for one in parts { Carriers.has_waiting_members(&c, one.type) }) { c.stop(.what_scripts_go_on_in, own.node) }
+  if not c.goes_on() { return }
   let claims = if says == 0 then Pir.Span() else Clauses.beside(&c, own.node, parts)
   let facts = Tied.pack(&c, claims)
   let begins = Tied.marks(&c, Claims.of(&c, claims), parts)
@@ -174,13 +179,20 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if let row = &c.structs.items[at] { row.type = type }
 }
 
-// The member of the state that the script [nth] is, or behind all of them the clock.
-positional fn script(c: &Checking.Checking, nth: u32) -> Types.Part {
-  if nth == c.scripts.count { return Scripts.clock_field(&c) }
-  let node = (c.scripts.get(nth) else Checking.Script()).node
-  known_in(&c, node)
-  Stands.find(&c, nth)
-  return if c.goes_on() then Stands.field(&c, nth) else Types.Part()
+// The member that the script [nth] of the struct [of] is, or of the state, if that is 0. The clock stands there behind
+// all scripts.
+positional fn script(c: &Checking.Checking, of: u32, nth: u32) -> Types.Part {
+  let at = Scripts.nth_of(&c, of, nth)
+  let own = c.scripts.get(at) else { return Scripts.clock_field(&c) }
+  Stands.find(&c, at)
+  // What it does not keep can be of the type that this is a member of.
+  for part in own.node..max(own.node, c.tree.node(own.node).next) {
+    if Stands.is_member(&c, at, part) { known_in(&c, part) }
+  }
+  if not c.goes_on() { return Types.Part() }
+  var part = Stands.field(&c, at)
+  if of != 0 and c.goes_on() { part.start = Records.constant(&c, Records.started(&c, part.type, 0)) }
+  return part
 }
 
 positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
@@ -217,24 +229,6 @@ positional fn begun(c: &Checking.Checking, node: u32) -> u32 {
   return if value != nowhere and c.kind(value) == .Lineage then nowhere else value
 }
 
-// Whether a script of the module goes on in the struct [own].
-positional fn has_scripts(c: &Checking.Checking, own: Checking.Struct) -> bool {
-  let module = c.child(0, .Module)
-  var one = c.first(module)
-  while one != nowhere bound nowhere {
-    if c.kind(one) == .Script {
-      let params = c.child(one, .Parameters)
-      if params != nowhere {
-        for node in params..max(params, c.tree.node(params).next) {
-          if c.kind(node) == .ReferenceType and c.word(wrap(node + 1), 0) == c.names.text(own.name) { return true }
-        }
-      }
-    }
-    one = c.after(module, one)
-  }
-  return false
-}
-
 // The field [node] of the state. A world has to know what it begins with, so where its type does not say so it does.
 // That is no part of the type: the state is there before any function has it, and nobody makes another.
 positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
@@ -245,6 +239,7 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
     c.stop(.field_that_every_machine_has_alike, node)
   }
   if row.bytes == Types.too_large { c.stop(.type_whose_size_is_known, node) }
+  Carriers.refuse_foreign(&c, type, node)
   if not c.goes_on() { return Types.Part() }
   let is_said = begun(&c, node) != nowhere
   if row.traits & .in_place == .none {
