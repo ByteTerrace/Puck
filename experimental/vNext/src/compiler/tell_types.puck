@@ -1130,6 +1130,24 @@ export positional fn length_needed(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// A list needs storage even when every element comes with its own value.
+export positional fn unsized_buffer(c: &Checking.Checking, node: u32, type: u32, whole: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let edit = Telling.span(&c.tree, whole)
+  let b = &c.told.book
+  b.tell(
+    .T049,
+    at.start,
+    at.end,
+    "Cannot make room for `{a}` here\nnote: The size depends on the type the caller chooses.\nhelp: Take a buffer from the caller instead.",
+    name(&c, type),
+    "",
+  )
+  b.more(edit.start, edit.end, "\nplaceholder: 0")
+  return Checking.Found()
+}
+
 export positional fn empty_list(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(
     &c,

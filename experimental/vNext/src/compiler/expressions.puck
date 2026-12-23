@@ -5537,7 +5537,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     let asks = asking_type(&c, c.part(first, 0))
     let of = if asks != 0 then Records.said(&c, asks) else said(&c, c.part(first, 0))
     if not c.goes_on() { return Checking.Found() }
-    if Opens.is_open(&c, of.type) { c.stop(.type_whose_size_is_known, node) }
+    if Opens.is_open(&c, of.type) { return TellTypes.unsized_buffer(&c, first, of.type, node) }
     let size = Records.stride(&c, of.type)
     let here = c.draft.here()
     let long = strict_fitted(&c, c.part(first, 1), Records.said(&c, c.plain(.u64)))
@@ -5954,6 +5954,7 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
 // The elements of the list [node], each in a place of the type [of], in a buffer of the function, as a view of [type].
 // If the list [is_alone], no place says the type of the elements, and the first one has to name its enum.
 positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Said, is_alone: bool) -> Checking.Found {
+  if Opens.is_open(&c, of.type) { return TellTypes.unsized_buffer(&c, node, of.type, node) }
   let count = c.count(node)
   let size = Records.stride(&c, of.type)
   let bytes = u64(count) * size

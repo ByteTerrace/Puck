@@ -1779,6 +1779,16 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
     let split_names = not assigned and c.kind(all) == .Bindings
     let list = c.tree.node(all)
     let names = if split_names then sat(sat(list.end - list.first) - 1) / 2 else 1
+    // A bad initializer leaves a written scalar type in force, with no facts about its value.
+    if not assigned and c.kind(all) == .NamedType and c.count(all) == 0 {
+      let written = c.kind_named(all)
+      let name = c.name(c.word(node, 1))
+      if written != .none and name != c.name("_") {
+        let value = c.draft.value(Pir.single(kind = written), Bounds.full(written), name)
+        c.mean(name, .local, Locals.declare(&c, name, Records.said(&c, c.plain(written)), [value], kind == .Var))
+        return Rest()
+      }
+    }
     let type = c.entered(Types.Type(form = .special, name = c.run("unknown")))
     for k in 0..names {
       let word = if assigned then c.word(c.target(node), 0)

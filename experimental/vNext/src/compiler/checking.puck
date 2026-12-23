@@ -932,7 +932,11 @@ export positional fn is_done(c: &Checking, name: u32, is_gone: bool) -> bool {
   let stop = Stop(name = name, why = c.why, where = c.where)
   c.kept.push(&c.stops, stop)
   c.why = .none
-  if is_gone { c.miss(name, c.meaning(name).means, stop.why) }
+  if is_gone {
+    // A failed header can already be hidden, as for the script of a struct. Keep what the name stood for.
+    let was = c.meaning(name)
+    c.miss(name, if was.means == .later then was.hides else was.means, stop.why)
+  }
   return false
 }
 
