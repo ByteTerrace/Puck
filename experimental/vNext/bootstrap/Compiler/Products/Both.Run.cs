@@ -35,16 +35,16 @@ static partial class Both {
     /// <param name="left">Is told of each function that the checker in Puck gives and that does not fit into the module, with the reason.</param>
     /// <param name="bad">Is told of each that is no valid PIR, with the fault.</param>
     /// <param name="lacks">Is told of each function of C# that the checker in Puck does not give, with the reason.</param>
-    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null, Action<string, string>? lacks = null, Seq<Seq<UInt128>>? given = null) {
+    internal static Module Mixed(Tree tree, DeclaredInterface? declared, bool tests, Module made, IEnumerable<ModuleProduct> others, Action<string, string>? left = null, Action<string, string>? bad = null, Action<string, string>? lacks = null, Seq<Seq<UInt128>>? given = null, LayoutDescriptor? before = null) {
         // Of a file with several modules it looks at one, and is given a tree with that alone.
         using var alone = tree.Root.All(SyntaxKind.Module).Count() > 1 ? Only(tree.Source, made.Name) : null;
         tree = alone ?? tree;
         var all = others.Where(o => o.Name != made.Name).DistinctBy(o => o.Name).ToDictionary(o => o.Name, StringComparer.Ordinal);
         string Lend(string[] names) => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null);
         var asked = tests ? Front.Asked.Tests : Front.Asked.None;
-        var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], Lend, asked: asked, interfaces: declared is null ? [] : [declared], given: given);
+        var r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], Lend, asked: asked, interfaces: declared is null ? [] : [declared], given: given, before: before);
         if (r.Pir.Length == 0 && given is not null) {
-            r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], Lend, asked: asked | Front.Asked.Unfolded, interfaces: declared is null ? [] : [declared], given: given);
+            r = Front.Checked(tree, [.. all.Values.Select(o => o.Interface)], Lend, asked: asked | Front.Asked.Unfolded, interfaces: declared is null ? [] : [declared], given: given, before: before);
         }
         var (text, reason, stops, marks) = (r.Pir, r.Why, r.Stops, r.Marks);
         // What runs in place of a function that the checker in Puck does not give is that of C#, and shows nothing of Puck.
@@ -149,7 +149,7 @@ static partial class Both {
                 var m = p.All[name];
                 using var tree = Front.Parse(m.Source!, new Diagnostics());
                 var declared = m.Implements is { } face ? p.Made.Interfaces[face] : null;
-                return Mixed(tree, declared, tests, made, products.Values, stays, (f, fault) => bad.Add(NoPir(name, f, fault)), lacks);
+                return Mixed(tree, declared, tests, made, products.Values, stays, (f, fault) => bad.Add(NoPir(name, f, fault)), lacks, before: p.Made.Before(name));
             }
             ModuleProduct Make(string name) {
                 if (products.TryGetValue(name, out var known)) return known;
@@ -202,6 +202,15 @@ static partial class Both {
                 judged.Add((name, IsTest(f), how, said));
             });
             var rows = judged.ToArray();
+            var file = alone.FirstOrDefault(a => a.Program == p).File;
+            if (Cases.Run(file, new Session()) is { } earlier) {
+                foreach (var (one, two) in plain.Zip(with).Where(m => rows.Any(r => r.Function == $"{m.First.Pir.Name}.{Migration}") && earlier.Modules.ContainsKey(m.First.Pir.Name))) {
+                    var name = one.Pir.Name;
+                    var (how, said) = Migrates(earlier, p.All[name].State, one, two);
+                    rows = [.. rows.Where(r => r.Function != $"{name}.{Migration}"), ($"{name}.{Migration}", false, how, said)];
+                    if (how != Judged.Wrong) say($"both `migrate`s of {name} make the same of {said}");
+                }
+            }
             // Only the default is the whole compiler.
             if (asked.Count == 0) {
                 var (same, ran) = Itself(home, reference.Folder, rows.Where(r => !r.Test).Select(r => r.Function), say);
@@ -241,6 +250,46 @@ static partial class Both {
     static IEnumerable<string> Others(Planting.Made one, Planting.Made two) {
         var known = one.Pir.Functions.ToDictionary(f => f.Name, f => Bodies.Own.Of(f).Text, StringComparer.Ordinal);
         return two.Pir.Functions.Where(f => known.GetValueOrDefault(f.Name) != Bodies.Own.Of(f).Text).Select(f => Whole(f.Name)).Distinct().Where(known.ContainsKey);
+    }
+
+    const string Migration = "migrate";
+    /// <summary>The ticks of the program before, after each of which its state is handed to both.</summary>
+    const int Handed = 60;
+
+    /// <summary>Whether both <c>migrate</c>s make the same of what a module of the program before has after each of its ticks, and whether that is a state at all.</summary>
+    static (Judged, string) Migrates(Compiled earlier, LayoutDescriptor after, Planting.Made one, Planting.Made two) {
+        const int home = 4096, room = 4096;
+        var module = earlier.Modules[one.Pir.Name];
+        static byte[] Begun(LayoutDescriptor of) {
+            var state = new byte[Measure.Struct(of.Root, LayoutRule.State).Size];
+            of.Defaults.CopyTo(state, 0);
+            return state;
+        }
+        // What the function makes of `last`, before which stand `first` and after which the world is, which says nothing.
+        static byte[] Ran(Module code, string name, byte[]? first, byte[] last) {
+            var at = Measure.Round(first?.Length ?? 0, 16);
+            var world = at + Measure.Round(last.Length, 16);
+            var memory = new byte[world + room];
+            first?.CopyTo(memory, 0);
+            last.CopyTo(memory, at);
+            using var run = new Interpreter(code, memory) { MemoryBase = home };
+            BigInteger[][] all = [[home + at], [home + world]];
+            run.Call(name, first is null ? all : [[home], .. all]);
+            Require.That(first is null || run.Memory.AsSpan(0, first.Length).SequenceEqual(first), "PIR99", "the state before is written to");
+            return run.Memory[at..(at + last.Length)];
+        }
+        var (his, own, old) = (one.Linked(Migration), two.Linked(Migration), Begun(module.State));
+        var tick = module.Pir!.Functions.Any(f => f.Name == "tick") ? earlier.Linked(module.Pir, ["tick"]) : null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var n = 0; n <= Handed; n++) {
+            var (wanted, got) = (Ran(his, Migration, old, Begun(after)), Ran(own, Migration, old, Begun(after)));
+            if (!wanted.AsSpan().SequenceEqual(got)) return (Judged.Wrong, $"after {n} ticks of the program before, byte {wanted.AsSpan().CommonPrefixLength(got)} of the state is another one");
+            Restore.Check(after, got);
+            seen.Add(Convert.ToHexString(got));
+            if (tick is null) break;
+            old = Ran(tick, "tick", null, old);
+        }
+        return (Judged.Inputs, $"{seen.Count} states");
     }
 
     /// <summary>What running a function both ways shows.</summary>

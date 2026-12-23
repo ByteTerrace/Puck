@@ -150,10 +150,19 @@ export positional fn uncovered(c: &Checking.Checking, node: u32, names: [[u8]], 
   b.more(sat(end - 1), sat(end - 1), "\nplaceholder: {b}")
 }
 
-/// Tells `N008` where the random source [node] stands for a value.
-export positional fn source(c: &Checking.Checking, node: u32) {
+/// Tells `N011` where the assignment [node] writes to the state before.
+export positional fn written(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
-  let say = "Expected a value, but `{}` is a random source\nplaceholder: 0"
-  c.told.book.tell(.N008, at.start, at.end, say, "", "")
+  let at = Telling.span(&c.tree, c.target(node))
+  let whole = Telling.span(&c.tree, node)
+  let b = &c.told.book
+  b.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot assign to `{}`\nnote: `old` is the state before, which is only read.\nhelp: Assign a field of the state by its own name.",
+    "",
+    "",
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: ")
 }

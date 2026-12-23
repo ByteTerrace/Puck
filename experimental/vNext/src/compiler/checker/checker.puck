@@ -567,6 +567,7 @@ positional fn draft(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let calls = c.calls.count
   let count = c.module.functions.count
   let said = c.told.book.mistakes.count
+  let sets = c.sets.count
   function(&c, at, &to)
   if c.why == .earlier_state or Reasons.proves(c.why) {
     c.forget(meanings)
@@ -581,6 +582,7 @@ positional fn draft(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     let _ = c.functions.set(index = at, item = one)
   }
   c.module.functions.count = min(c.module.functions.count, count)
+  c.sets.count = min(c.sets.count, sets)
   let _ = c.is_done(one.name, false)
   c.forget(meanings)
 }
@@ -760,7 +762,10 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     return
   }
   if kind == .Migrate {
-    if not is_new(&c, node, "migrate") { return }
+    if c.child(c.child(0, .Module), .Migrate) != node {
+      TellDeclared.duplicate_name(&c, node, "migrate")
+      return
+    }
     let own = Checking.Function(name = c.name("migrate"), node = node, effect = .sim, outside = "")
     let _ = c.kept.put(&c.functions, own)
     return
