@@ -361,6 +361,11 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   if type.type == 0 and not Numbers.is_bare(found) { type = Checking.Said(type = found.type, kind = found.kind) }
   if found.gives == .parts {
     row.start = Records.constant(&c, found)
+    // What asks for the constant gets its vectors from there.
+    for nth in 0..Records.count(found) {
+      let one = Records.leaf(&c, found, nth)
+      if one.gives == .value { c.draft.forget(one.value) }
+    }
     if row.start == 0 { return never(&c, .worked_out_constants, value) }
   }
   row.found = found
@@ -606,16 +611,21 @@ export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
 positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds.Range {
   let one = c.part(node, 1)
   let sign = c.tree.tokens.text(c.tree.node(one).end)
-  // `T in 1..` ends where the type does.
+  let before = c.tree.tokens.text(sat(c.tree.node(one).first - 1))
+  // `T in 1..` ends where the type does, and `T in ..=1` begins there.
   let is_open = c.count(node) == 2 and (sign == ".." or sign == "..=")
-  let low = Numbers.settled(&c, expression(&c, one, Checking.Want()), kind, node)
-  let high = if is_open then low else Numbers.settled(&c, expression(&c, c.part(node, 2), Checking.Want()), kind, node)
-  if (c.count(node) != 3 and not is_open) or low.range.is_one() != true or high.range.is_one() != true {
+  let is_from = c.count(node) == 2 and not is_open and (before == ".." or before == "..=")
+  let full = Bounds.full(kind)
+  let low = if is_from then c.number(kind, full.low, 0)
+      else Numbers.settled(&c, expression(&c, one, Checking.Want()), kind, node)
+  let last = if is_from then one else c.part(node, 2)
+  let high = if is_open then low else Numbers.settled(&c, expression(&c, last, Checking.Want()), kind, node)
+  if (c.count(node) != 3 and not is_open and not is_from) or not low.range.is_one() or not high.range.is_one() {
     c.stop(.limits_without_numbers, node)
     return Bounds.any
   }
   let inclusive = c.own(node) == "..=" or c.has(node, "..=")
-  let end = if is_open then Bounds.full(kind).high else if inclusive then high.range.low else sat(high.range.low - 1)
+  let end = if is_open then full.high else if inclusive then high.range.low else sat(high.range.low - 1)
   if low.range.low > end { c.stop(.limits_in_their_order, node) }
   // As the end of a type it would say that greater numbers are meant too.
   if kind == .u256 and not is_open and end == greatest(i256) { c.stop(.more_than_128_bits, node) }
@@ -902,7 +912,9 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   }
   if Lanes.is_one(&c, one) {
     c.draft.cut(from)
-    return lanes_hold(&c, node, op == .equal, Checking.Found())
+    let found = lanes_hold(&c, node, op == .equal, Checking.Found())
+    c.laned = node
+    return found
   }
   if one.gives == .parts and Optionals.is_one(&c, one.type) { return maybe_equal(&c, op, one, right, node) }
   if Payloads.is_optional(&c, one.type) { return never(&c, .value_that_is_not_none, node) }
@@ -1097,20 +1109,33 @@ positional fn behind(c: &Checking.Checking, a: Checking.Found, right: u32, is_an
   let op: Pir.Op = if is_and then .bits_and else .bits_or
   let mark = c.learned.mark()
   learn(&c, a, is_and)
-  let of = c.built_in(right)
-  let is_next = c.kind(right) == .Invoke
+  let next = ungrouped(&c, right)
+  let of = c.built_in(next)
+  let is_next = c.kind(next) == .Invoke
       and of.does == .query
-      and not c.is_query(right)
+      and not c.is_query(next)
       and of.way == (if is_and then .all else .any)
-  if is_next and c.count(c.part(right, 1)) == 1 and is_ready(&c, argument(&c, right, 0)) {
+  if is_next and c.count(c.part(next, 1)) == 1 and is_ready(&c, argument(&c, next, 0)) {
     // The lanes go on where the first condition ends, as if each was written out.
-    let found = lanes_hold(&c, ungrouped(&c, argument(&c, right, 0)), is_and, a)
+    let found = lanes_hold(&c, ungrouped(&c, argument(&c, next, 0)), is_and, a)
     c.learned.recall(&c.draft, c.learned.leave(&c.draft, mark))
     return found
   }
   let was = c.draft.open()
+  let from = c.draft.here()
   let outer = Elses.aside(&c)
-  let b = Operators.held(&c, condition(&c, right))
+  c.laned = nowhere
+  let asked = condition(&c, right)
+  if c.laned == next and (find(c.own(next)) == .equal) == is_and and is_ready(&c, next) {
+    // Whether two vectors are equal is asked of their lanes, which go on in the same way.
+    c.draft.cut(from)
+    Elses.rejoin(&c, outer)
+    let _ = c.draft.shut(was)
+    let found = lanes_hold(&c, next, is_and, a)
+    c.learned.recall(&c.draft, c.learned.leave(&c.draft, mark))
+    return found
+  }
+  let b = Operators.held(&c, asked)
   Elses.rejoin(&c, outer)
   let own = c.draft.shut(was)
   c.learned.recall(&c.draft, c.learned.leave(&c.draft, mark))
@@ -1416,8 +1441,27 @@ positional fn lanes_hold(c: &Checking.Checking, node: u32, every: bool, start: C
   }
   all = behind_front(&c, all, kept)
   if not c.goes_on() { return Checking.Found() }
-  if lanes > 1 { Lanewise.tell(&c, op, all, whole_of(&c, left), whole_of(&c, right), every) }
+  if lanes > 1 {
+    Lanewise.tell(&c, op, all, whole_of(&c, left), whole_of(&c, right), every)
+    if kind.is_fixed() {
+      tell_apart(&c, op, all, left, right, every)
+      tell_apart(&c, Learned.mirrored(op), all, right, left, every)
+    }
+  }
   return all
+}
+
+// Has the condition [found] tell how far two vectors with names are from each other, if [gap] is what the one is more
+// than the other, or how far that is from zero.
+positional fn tell_apart(c: &Checking.Checking, op: Pir.Op, found: Checking.Found, gap: u32, other: u32, every: bool) {
+  var own = ungrouped(&c, gap)
+  let is_far = c.kind(own) == .Invoke and c.built_in(own).does == .absolute
+  if is_far { own = ungrouped(&c, argument(&c, own, 0)) }
+  if c.kind(own) != .Binary or find(c.own(own)) != .subtract { return }
+  let a = whole_of(&c, c.part(own, 0))
+  let b = whole_of(&c, c.part(own, 1))
+  if not Lanes.is_one(&c, a) or not Lanes.is_one(&c, b) { return }
+  Lanewise.tell_apart(&c, op, found, a, b, is_far, whole_of(&c, other), every)
 }
 
 positional fn lane_holds(
@@ -1514,6 +1558,13 @@ positional fn is_by_lanes(c: &Checking.Checking, node: u32) -> bool {
   }
   if kind != .Invoke { return false }
   let does = c.built_in(node).does
+  if does == .wrap {
+    // A sum of which the low bits count is a step like any other. What else a `wrap` stands around is worked out once.
+    let inner = ungrouped(&c, argument(&c, node, 0))
+    if c.kind(inner) != .Binary { return false }
+    let op = find(c.own(inner))
+    return op == .add or op == .subtract or op == .multiply
+  }
   return does == .extreme or does == .absolute or does == .convert or (does == .clamp and c.count(c.part(node, 1)) == 3)
 }
 
@@ -1553,8 +1604,9 @@ positional fn nested_front(
     c.stop(.structs_where_numbers_stand, node)
     return true
   }
-  // What a call gives has a variable, which begins with zero.
-  if kind == .Invoke and c.built_in(node).does == .nothing { Records.zero(&c, Records.leaf(&c, found, 0)) }
+  // What a call or a conversion gives has a variable, which begins with zero.
+  let one = Records.leaf(&c, found, 0)
+  if kind == .Invoke and (one.fresh or c.built_in(node).does == .nothing) { Records.zero(&c, one) }
   var whole = Lanes.opened(&c, found)
   let ease = whole.ease
   // It has run by then, so that a lane of it costs nothing.

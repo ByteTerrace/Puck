@@ -50,8 +50,8 @@ export positional fn at_once(
   if op == .multiply and max(c.range(a).high, c.range(b).high) > greatest(u32) { c.stop(.lanes_below_2_to_32, node) }
 }
 
-// Whether [found] is one value of four `u64`.
-positional fn are_four(c: &Checking.Checking, found: Checking.Found) -> bool {
+/// Whether [found] is one value of four `u64`.
+export positional fn are_four(c: &Checking.Checking, found: Checking.Found) -> bool {
   if found.gives != .value { return false }
   let type = c.draft.code.type(found.value)
   return type.kind == .u64 and type.lanes == 4

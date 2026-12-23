@@ -10,6 +10,7 @@ import Lanes
 import Learned
 import Natives
 import Numbers
+import Operators
 import Pir
 import Reasons
 
@@ -29,9 +30,17 @@ export positional fn operated(
   node: u32,
 ) -> Checking.Found {
   Lanes.agree(&c, op, one, two, node)
-  let a = Lanes.opened(&c, one)
-  let b = Lanes.opened(&c, two)
+  var a = Lanes.opened(&c, one)
+  var b = Lanes.opened(&c, two)
   if not c.goes_on() { return Checking.Found() }
+  let is_wide = Lanes.are_four(&c, a) or Lanes.are_four(&c, b)
+  if op == .multiply and is_wide and max(c.range(a).high, c.range(b).high) <= greatest(u32) {
+    a = Operators.held(&c, Numbers.settled(&c, a, .u64, node))
+    b = Operators.held(&c, Numbers.settled(&c, b, .u64, node))
+    if not c.goes_on() { return Checking.Found() }
+    a = half(&c, a)
+    b = half(&c, b)
+  }
   // What fails in one lane fails for all, which no `else` asks yet.
   let fails = c.fails
   c.fails = false
@@ -46,6 +55,15 @@ export positional fn operated(
   c.fails = fails
   Lanes.at_once(&c, op, want.mode, a, b, node)
   return Lanes.closed(&c, found)
+}
+
+// [a], a `u64` or four, with a mask for the lower half, in which all of it lies. Only a mask, a shift or a constant says
+// so to what makes machine code of a product, and else it multiplies lane by lane.
+positional fn half(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+  let mask = Operators.held(&c, c.number(.u64, greatest(u32), c.draft.here()))
+  let made = Operators.work(&c, Operators.Made(op = .bits_and, range = c.range(a)), a, mask)
+  if let known = &c.draft.about.items[made.value] { known.label = c.name("half") }
+  return made
 }
 
 /// The vector [of] with the sign of each lane changed. [from] is the step in front of it.
@@ -222,6 +240,35 @@ export positional fn tell(
     told = opposite
   }
   c.learned.add_to(&c.draft, found.value, told)
+}
+
+/// Has the condition [found] tell of the vectors [a] and [b] that [a] less [b], or how far that is from zero if
+/// [is_far], is in [every] lane beside [other] as [op] says, or in one at least.
+export positional fn tell_apart(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  found: Checking.Found,
+  a: Checking.Found,
+  b: Checking.Found,
+  is_far: bool,
+  other: Checking.Found,
+  every: bool,
+) {
+  if not c.goes_on() or found.gives != .value or other.gives == .nothing { return }
+  let one = Lanes.opened(&c, a)
+  let two = Lanes.opened(&c, b)
+  if not one.kind.is_fixed() or one.kind != two.kind { return }
+  let by = Numbers.settled(&c, Lanes.opened(&c, other), one.kind, 0)
+  if not c.goes_on() or by.kind != one.kind { return }
+  let told = condition(&c)
+  Fixed.tell_apart(&c, if every then op else Learned.opposite(op), told, one, two, is_far, by)
+  if every {
+    c.learned.add_to(&c.draft, found.value, told)
+    return
+  }
+  let opposite = condition(&c)
+  c.learned.ask(&c.draft, opposite, .complement, told, Pir.nowhere)
+  c.learned.add_to(&c.draft, found.value, opposite)
 }
 
 // The condition that each lane of [low] and [more] is at most that of [high], or [Pir.nowhere] if nobody can use it.

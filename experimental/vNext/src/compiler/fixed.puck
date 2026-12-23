@@ -762,6 +762,23 @@ positional fn tell(c: &Checking.Checking, op: Pir.Op, found: u32, kind: Kinds.Ki
   }
 }
 
+/// Has the condition [found] tell of the stored values [a] and [b] that [a] less [b], or how far that is from zero if
+/// [is_far], is to [other] as [op] says.
+export positional fn tell_apart(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  found: u32,
+  a: Checking.Found,
+  b: Checking.Found,
+  is_far: bool,
+  other: Checking.Found,
+) {
+  var gap = c.plans.binary(&c.kept, .subtract, part_of(&c, a, 0), part_of(&c, b, 0))
+  if is_far { gap = c.plans.unary(&c.kept, .absolute, gap) }
+  let by = part_of(&c, other, 0)
+  if c.goes_on() { tell(&c, op, found, a.kind, gap, by) }
+}
+
 /// Whether each whole number in [range] is one of [kind], so that a place may take it without a word for that.
 export positional fn takes(kind: Kinds.Kind, range: Bounds.Range) -> bool {
   let full = Bounds.full(kind)

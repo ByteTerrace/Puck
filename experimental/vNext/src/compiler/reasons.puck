@@ -60,7 +60,7 @@ export enum Reason: u16 {
   conversions_of_other_values = 33
   converted_number_that_fits = 34
   count_of_a_shift = 35
-  decimal_of_nine_places = 299
+  decimal_of_nine_places = 330
   deep_expressions = 37
   deep_statements = 38
   deep_types = 39
@@ -89,8 +89,8 @@ export enum Reason: u16 {
   fixed_point_number = 60
   floats = 61
   floats_and_addresses = 62
-  formula_of_256_bits = 300
-  formula_that_can_be_equal = 301
+  formula_of_256_bits = 331
+  formula_that_can_be_equal = 332
   formulas = 63
   from_1_to_256_variants = 64
   function_of_the_type_that_is_asked_for = 240
@@ -208,7 +208,7 @@ export enum Reason: u16 {
   result_at_each_end = 146
   result_that_nobody_takes = 147
   result_without_views = 286
-  root_of_a_number_below_zero = 302
+  root_of_a_number_below_zero = 333
   rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
@@ -311,7 +311,7 @@ export enum Reason: u16 {
   workload_that_ends_with_its_call = 278
   worlds = 229
   wrap_of_a_choice = 230
-  whole_numbers_beside_fixed_point_ones = 303
+  whole_numbers_beside_fixed_point_ones = 334
   wrap_of_fixed_point_numbers = 231
   wrap_of_numbers_without_a_type = 232
 }
