@@ -134,6 +134,8 @@ export struct Checked {
   starts: [u8]
   /// Graphics and compute pass metadata, when requested.
   passes: [u8]
+  /// World-given module numbers (`count:u32`, then `(lanes:u32, lanes*16 LE bytes)` entries), cleared on return.
+  given: [u8]
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
@@ -155,6 +157,8 @@ export fn check(
   let c = &made.checking
   let m = &c.module
   let told = stack(Texts.Writer)
+  let given = to.given
+  to.given = ""
   var is_done = Checker.check(
     of = &made,
     tree = &file.tree,
@@ -162,6 +166,7 @@ export fn check(
     shown = shown,
     lent = lent,
     asked = asked,
+    given = given,
     by = &by,
   )
   if is_done {

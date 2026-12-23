@@ -265,6 +265,8 @@ export struct Input {
   is_begun: bool = false   /// Whether the source says which number it is where the world says none.
   shows: u32 = 0           /// For an array of another world, the view of it that may be none, which reading it gives.
   start: u32 = 0           /// That number, as [Types.Part.start] has it.
+  given: u32 = 0           /// What the world gives this number, as [Types.Part.start] has it, or 0.
+  is_given: bool = false   /// Whether the world supplied a value for this number.
   value: u32 = nowhere     /// In `tick` and `begin`, the value that is the number or the address.
   ask: u32 = nowhere       /// The row that waits for the function by which it asks another world.
   root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
@@ -898,6 +900,8 @@ export struct Checking {
   tries: bool
   /// Whether `why` requested explanation marks (`'why'`, `'for'`, `'until'`, `'here`, reloads, no early speculation).
   explaining: bool
+  /// Whether world-given module numbers stay symbolic during checking and are substituted only in lowering.
+  unfold_given: bool
   why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.

@@ -324,7 +324,23 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     }
     return Places.read(&c, unscripted(&c, field(&c, node), Checking.Want(), node), after)
   }
-  if what.means == .input and c.plays { return port(&c, what.at) }
+  if what.means == .input {
+    let one = c.inputs.get(what.at) else Checking.Input()
+    if one.is_number and (c.plays or Shading.stage(&c) != .none) {
+      if Shading.stage(&c) != .none {
+        let leaf = c.row(Records.bare_type(&c, one)).is
+        let fits = leaf.form == .plain and (leaf.kind == .bool or leaf.kind == .float32 or leaf.kind == .i32 or leaf.kind == .u32 or leaf.kind == .i64 or leaf.kind == .u64 or leaf.kind == .fixed64 or leaf.kind == .unit64)
+        if not fits {
+          let _ = TellEffects.read(&c, node, .changes)
+          return Checking.Found()
+        }
+      }
+      if (one.is_given and not c.unfold_given) or Shading.stage(&c) != .none {
+        return kept_as(&c, Records.input_value(&c, one), after)
+      }
+    }
+    if c.plays { return port(&c, what.at) }
+  }
   if what.means == .computed { return TellEffects.stage(&c, node) }
   if what.means == .later and what.hides == .field { return TellScripts.no_value(&c, node) }
   if what.means == .later { return never(&c, what.why, node) }
@@ -4516,6 +4532,14 @@ positional fn snapshot(
       var found = constant(&c, what.at)
       found.after = c.draft.here()
       return SnapshotReads.constant(&c, found, when, node)
+    }
+    if what.means == .input {
+      let one = c.inputs.get(what.at) else Checking.Input()
+      if one.is_number {
+        var found = Records.input_value(&c, one)
+        found.after = c.draft.here()
+        return SnapshotReads.constant(&c, found, when, node)
+      }
     }
     if what.means == .local or what.means == .sampled { return TellEffects.read(&c, node, .place) }
     if what.means == .nothing and c.kind(node) == .Name { return TellNames.unknown_snapshot(&c, node, call) }

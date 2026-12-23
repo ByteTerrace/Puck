@@ -2805,6 +2805,9 @@ positional fn lasting(c: &Checking.Checking, node: u32) -> Checking.Found {
     TellRanges.ticks(&c, says, if is_whole then last else last >> places, c.range(rate).high)
   }
   if not c.goes_on() { return Checking.Found() }
+  let low_ticks = max(if is_whole then least else sat(least + half) >> places, 1)
+  let high_ticks = max(if is_whole then last else last >> places, 1)
+  if low_ticks == high_ticks { return c.number(.u64, low_ticks, c.draft.here()) }
   let steps = if is_whole then span else Operators.convert(&c, .raw, span, .i64, c.range(span))
   let product = Operators.Made(op = .multiply, range = Bounds.between(least, most))
   let ticks = Operators.work(&c, product, Operators.turn(&c, steps, .u64), Operators.turn(&c, rate, .u64))
