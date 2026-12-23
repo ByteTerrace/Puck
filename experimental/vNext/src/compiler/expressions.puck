@@ -1468,6 +1468,9 @@ export positional fn choice(
       a,
       b,
     )
+    if a.kind.is_integer() and not is_formula and made.gives == .value {
+      c.learned.tell(&c.draft, made.value, ask.value, a.range, b.range)
+    }
     if ask.ease != .always { made.ease = if ask.ease == .early and made.ease != .asked then .early else .asked }
     return if is_formula then Fixed.formula(made, plan) else made
   }
@@ -1477,6 +1480,9 @@ export positional fn choice(
   let made = c.draft.value(Pir.single(kind = a.kind), range, c.labels.t)
   let at = c.draft.branch(ask.value, yes, no, [made], if by_data(&c, ask, false) then .guessed else .learnt)
   let found = Numbers.chosen(&c, made, a, b, a.type, at)
+  if a.kind.is_integer() and not is_formula and found.gives == .value {
+    c.learned.tell(&c.draft, found.value, ask.value, a.range, b.range)
+  }
   return if is_formula then Fixed.formula(found, plan) else found
 }
 
