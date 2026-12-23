@@ -1811,13 +1811,18 @@ positional fn disturbs(c: &Checking.Checking, node: u32) -> bool {
   return false
 }
 
+// An earlier pass supplies a value for all lanes at once. Its load stays inside the branch proving the index.
+positional fn reads_result(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Element and c.kind(c.first(node)) == .Name and c.meant(c.first(node)).means == .computed
+}
+
 // Whether the call [node] of `sum` works nothing out in front of its lanes, so that each lane that asks has its own.
 positional fn is_lone_sum(c: &Checking.Checking, node: u32) -> bool {
   if c.count(c.part(node, 1)) != 1 { return false }
   let end = c.tree.node(node).next
   let first: u32 = sat(node + 1)
   for at in first..max(first, end) {
-    if c.kind(at) == .Conditional { return false }
+    if c.kind(at) == .Conditional or reads_result(&c, at) { return false }
     if c.kind(at) != .Invoke or c.built_in(at).way == .sum or filled_with(&c, at) != nowhere { continue }
     // Whether a conversion is one of lanes is only known from what it takes.
     if c.built_in(at).does == .convert or not is_by_lanes(&c, at) { return false }
@@ -1900,7 +1905,7 @@ positional fn nested_front(
   // A sum of lanes is made of operators as well, so each lane has its own.
   if kind == .Invoke and c.built_in(node).way == .sum and is_lone_sum(&c, node) { return true }
   let is_number = kind == .Name and c.meant(node).means == .constant
-  let lies = (kind == .Name or kind == .Select or kind == .Element) and not disturbed
+  let lies = (kind == .Name or kind == .Select or (kind == .Element and not reads_result(&c, node))) and not disturbed
   if is_number or lies or (kind == .Invoke and filled_with(&c, node) != nowhere) { return true }
   let own_want = if kind == .Conditional and c.lanes > 1 and c.lane_kind != .none
       then Checking.Want(
