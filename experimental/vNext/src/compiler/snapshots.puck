@@ -224,9 +224,8 @@ export positional fn apart(c: &Checking.Checking, a: Checking.Found, b: Checking
     c.stop(.snapshot_type, node)
     return Checking.Found()
   }
-  Sampling.placed(&c, &one)
-  Sampling.placed(&c, &other)
-  one.less = c.kept.put(&c.samples, other)
+  one = Sampling.placed(&c, one)
+  one.less = c.kept.put(&c.samples, Sampling.placed(&c, other))
   return record(&c, one)
 }
 
@@ -303,8 +302,9 @@ export positional fn prepare(c: &Checking.Checking, pass: u32) {
 
 positional fn pack(c: &Checking.Checking, drawing: &Checking.Graphics) -> bool {
   var end_at: u32 = 0
-  for k in 0..length(drawing.fields) {
-    let one = &drawing.fields[k]
+  let fields = &drawing.fields
+  for k in 0..length(fields) {
+    let one = &fields[k]
     if drawing.repacked and not one.read { continue }
     one.offset = Places.aligned(&c, end_at, one.type)
     end_at = sat(one.offset + c.row(one.type).bytes)
@@ -365,11 +365,11 @@ export positional fn indexed(c: &Checking.Checking, base: Checking.Found, nth: C
   var own = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
   let is = c.row(own.type).is
   if not own.state or is.form != .array { c.stop(.snapshot_type, node) return Checking.Found() }
-  Sampling.placed(&c, &own)
+  own = Sampling.placed(&c, own)
   own.type = is.of
   own.index = Operators.held(&c, nth).value
   own.stride = Records.stride(&c, own.type)
-  if c.row(own.type).is.form != .record { Sampling.placed(&c, &own) }
+  if c.row(own.type).is.form != .record { own = Sampling.placed(&c, own) }
   return record(&c, own)
 }
 
@@ -395,6 +395,5 @@ export positional fn taken(c: &Checking.Checking, base: Checking.Found, node: u3
   if not c.goes_on() { return Checking.Found() }
   used(&c, own, node)
   if let other = c.samples.get(own.less) { used(&c, other, node) }
-  Sampling.placed(&c, &own)
-  return Sampling.read(&c, own, kind, node)
+  return Sampling.read(&c, Sampling.placed(&c, own), kind, node)
 }

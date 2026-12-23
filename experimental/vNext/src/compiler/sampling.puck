@@ -25,13 +25,15 @@ positional fn word(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
 }
 
 /// Evaluate the index at the binding but form the byte address where each member is read (Lowering.Placed).
-export positional fn placed(c: &Checking.Checking, one: &Checking.Sample) {
-  if one.stride == 0 { return }
+export positional fn placed(c: &Checking.Checking, base: Checking.Sample) -> Checking.Sample {
+  if base.stride == 0 { return base }
+  var one = base
   let at = one.index
   let nth = if c.draft.code.type(at).kind == .u32 then at else scalar(&c, .wrap, at, .u32, "i")
   let bytes = word(&c, .multiply, nth, one.stride)
   one.past = if one.past == nowhere then bytes else two(&c, .add, one.past, bytes, .u32)
   one.stride = 0
+  return one
 }
 
 positional fn pushed(c: &Checking.Checking, name: [u8], kind: Kinds.Kind) -> u32 {
