@@ -26,7 +26,7 @@
 /// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
 ///
 /// [Passes] links vertex outputs to fragment inputs. Each stage is checked like a function. [Shading] emits the steps
-/// that depend on the device and [Snapshots] chooses among constant rows without a memory read.
+/// that depend on the device and [SnapshotReads] chooses among constant rows without a memory read.
 ///
 /// A struct is no value of its own in the code: it is the numbers that it is made of, one behind the other, and
 /// [Records] makes it of them and takes them out. What an expression gives is one number or a row of `Checking.parts`
@@ -56,7 +56,7 @@ import Checking
 import Claims
 import Clauses
 import Draft
-import Drawn
+import Draws
 import Edited
 import Endings
 import Escapes
@@ -76,13 +76,15 @@ import Pages
 import Opens
 import Passes
 import Shading
-import Snapshots
+import SnapshotReads
 import Pir
+import Populated
 import Plays
 import Places
 import Reasons
 import Raws
 import Records
+import Repeats
 import Recursion
 import Rounds
 import Scripts
@@ -238,7 +240,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
       if called < functions and (c.functions.get(called) else done).several != nowhere { is_asked(&c, called) }
     }
   }
-  if Snapshots.repack(&c) {
+  if SnapshotReads.repack(&c) {
     for k in 0..functions {
       let one = c.functions.get(k) else { break }
       let drawing = c.graphics.get(one.of_pass) else { continue }
@@ -445,6 +447,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   if kind == .Script {
     let text = c.word(node, if c.word(node, 0) == "export" then 2 else 1)
     if is_new(&c, node, text) { Scripts.declare(&c, c.name(text), node) }
+    return
+  }
+  if kind == .Random {
+    let text = c.word(node, 1)
+    if is_new(&c, node, text) { Draws.declare(&c, c.name(text), node) }
     return
   }
   if kind == .Input {
@@ -791,7 +798,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.ticks = nowhere
   if own.is_test { Plays.begin(&c, own.node) }
   if own.stage != .none {
-    Snapshots.prepare(&c, own.of_pass)
+    SnapshotReads.prepare(&c, own.of_pass)
     let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
     if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
   }
@@ -813,6 +820,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       }
       if nth == 1 {
         c.world = values[0] else nowhere
+        Draws.begin(&c, own.node, c.world)
         Feeds.find(&c, c.world)
       }
       next_at = next
@@ -860,6 +868,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   Escapes.note(&c)
+  Repeats.check(&c)
   Endings.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
@@ -879,7 +888,7 @@ positional fn fill(c: &Checking.Checking, own: Checking.Function) {
     let param = c.params.get(wrap(own.params.at + nth)) else { return }
     let first = c.args.get(next) else nowhere
     let second = c.args.get(wrap(next + 1)) else nowhere
-    if param.fills != 0 and c.goes_on() { Drawn.fill(&c, param, first, second, own.node) }
+    if param.fills != 0 and c.goes_on() { Populated.fill(&c, param, first, second, own.node) }
     next = sat(next + Records.leaves(&c, param.type.type).count)
   }
 }
@@ -938,6 +947,10 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.homes.count = 0
   c.stirs.count = 0
   c.sites.count = 0
+  c.indices.count = 0
+  c.laps.count = 0
+  c.counts = Pir.Span()
+  c.stretch = c.draft.region
   c.returned.count = 0
   c.valued.count = 0
   c.checks.count = 0

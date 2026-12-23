@@ -15,6 +15,7 @@ import Claims
 import Draft
 import Edited
 import Elses
+import Draws
 import Enums
 import Families
 import Fixed
@@ -42,7 +43,7 @@ import Pir
 import Places
 import Reals
 import Shading
-import Snapshots
+import SnapshotReads
 import Raws
 import Records
 import Operators
@@ -162,7 +163,6 @@ const later: [Later] = [
   Later(kind = .Fact, what = .where_clauses),
   Later(kind = .Input, what = .worlds),
   Later(kind = .Script, what = .worlds),
-  Later(kind = .Random, what = .worlds),
   Later(kind = .Entry, what = .worlds),
   Later(kind = .Migrate, what = .worlds),
   Later(kind = .Lineage, what = .worlds),
@@ -221,7 +221,7 @@ positional fn number_end(text: [u8]) -> u32 where result <= length(text) {
 positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let what = c.meant(node)
   let after = c.draft.here()
-  if what.means == .sampled { return Snapshots.named(&c, what.at) }
+  if what.means == .sampled { return SnapshotReads.named(&c, what.at) }
   if what.means == .local {
     let local = c.locals.get(what.at) else { return Checking.Found() }
     if local.parts.count == 0 and local.value == nowhere { return never(&c, .name_before_its_value, node) }
@@ -1967,9 +1967,9 @@ positional fn native(
     }
     snapshot {
       if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
-      let when = Snapshots.moment(c.word(node, 0))
+      let when = SnapshotReads.moment(c.word(node, 0))
       let found = snapshot(&c, first, when, want.asks_member) else never(&c, .deep_expressions, first)
-      return Snapshots.taken(&c, found, first)
+      return SnapshotReads.taken(&c, found, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
     wrap { return lost(wrapped(&c, first, .none, want, true, node)) }
@@ -2049,6 +2049,11 @@ positional fn native(
       let at = fitted(&c, argument(&c, node, 1), an_address(&c))
       let was = fitted(&c, argument(&c, node, 2), type)
       return Addresses.shared(&c, of.op, type, at, was, fitted(&c, argument(&c, node, 3), type), node)
+    }
+    draw { return Draws.drawn(&c, first, Checking.Found(), node) }
+    draw_at {
+      let index = fitted(&c, argument(&c, node, 1), Draws.index_type(&c, first))
+      return if c.goes_on() then Draws.drawn(&c, first, index, node) else index
     }
     hash {
       if c.count(c.part(node, 1)) > 2 { return never(&c, .as_many_values_as_it_takes, node) }
@@ -2770,8 +2775,9 @@ positional fn low_of(
   }
   if Lanes.is_one(&c, own) {
     let kind = Lanes.opened(&c, own).kind
-    if place != .none or not kind.is_integer() { return never(&c, .vectors, at) }
-    return cutting(&c, node, Checking.Want(mode = .wrap, is_low = true, several = true))
+    if not kind.is_integer() { return never(&c, .wrap_or_sat_of_whole_numbers, at) }
+    let lanes = cutting(&c, node, Checking.Want(mode = .wrap, is_low = true, several = true))
+    return if place == .none then lanes else Lanewise.converted(&c, lanes, place, .wrap, at)
   }
   if own.kind == .ptr { return Numbers.converted(&c, strict(&c, node, Checking.Want()), place, .proved, at) }
   if own.gives == .parts and c.row(own.type).is.form == .choice {
@@ -3696,7 +3702,7 @@ positional fn snapshot(
   if c.kind(node) == .Binary and c.own(node) == "-" and when != .latest {
     let a = snapshot(&c, c.first(node), when, false)
     let b = snapshot(&c, c.part(node, 1), when, false)
-    return Snapshots.apart(&c, a, b, node)
+    return SnapshotReads.apart(&c, a, b, node)
   }
   if c.kind(node) == .Element {
     if let cell = text_cell(&c, node, when) { return cell }
@@ -3713,31 +3719,31 @@ positional fn snapshot(
       let nth = subscript(&c, c.part(node, 1), is.count)
       c.fails = fails
       if not c.goes_on() or c.checks.count != from { return never(&c, .snapshot_type, node) }
-      return Snapshots.present(&c, base, nth, node)
+      return SnapshotReads.present(&c, base, nth, node)
     }
     if base.gives != .sampled or is.form != .array { return never(&c, .snapshot_type, node) }
     let nth = shader_index(&c, c.part(node, 1), is.count)
-    return if c.goes_on() then Snapshots.indexed(&c, base, nth, node) else Checking.Found()
+    return if c.goes_on() then SnapshotReads.indexed(&c, base, nth, node) else Checking.Found()
   }
   if c.kind(node) == .Name or c.kind(node) == .Select {
     let what = c.meant(node)
     if what.means == .field or (c.kind(node) == .Select and c.meant(c.first(node)).means == .input) {
-      return Snapshots.root(&c, node, when)
+      return SnapshotReads.root(&c, node, when)
     }
     if what.means == .constant and table(&c, node) == 0 {
       let it = c.constants.get(what.at) else { return never(&c, .snapshot_type, node) }
       if c.row(it.type.type).is.form == .record and it.start != 0 {
-        return Snapshots.record(&c, Checking.Sample(type = it.type.type, start = it.start, when = when))
+        return SnapshotReads.record(&c, Checking.Sample(type = it.type.type, start = it.start, when = when))
       }
       var found = constant(&c, what.at)
       found.after = c.draft.here()
-      return Snapshots.constant(&c, found, when, node)
+      return SnapshotReads.constant(&c, found, when, node)
     }
     if what.means == .local or what.means == .sampled { return never(&c, .snapshot_type, node) }
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when, false)
       if not c.goes_on() { return Checking.Found() }
-      if base.gives == .sampled { return Snapshots.inside(&c, base, node) }
+      if base.gives == .sampled { return SnapshotReads.inside(&c, base, node) }
       if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }
       return never(&c, .snapshot_type, node)
     }
@@ -3771,7 +3777,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own, .direct) }
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
-  if found.gives == .sampled { return Snapshots.taken(&c, Snapshots.inside(&c, found, node), node) }
+  if found.gives == .sampled { return SnapshotReads.taken(&c, SnapshotReads.inside(&c, found, node), node) }
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
   if found.gives == .place and Peopled.is_one(&c, found.type) {
     return if name == "count" then Peopled.count(&c, found, node) else never(&c, .function_that_a_population_has, node)
@@ -4085,7 +4091,7 @@ positional fn element_of(
   }
   nth = Elses.within(&c, nth, ends)
   if not c.goes_on() { return Checking.Found() }
-  if Shading.stage(&c) != .none { return Snapshots.element(&c, table, nth, when, node) }
+  if Shading.stage(&c) != .none { return SnapshotReads.element(&c, table, nth, when, node) }
   var own = Tables.element(&c, table, nth, part)
   // What takes work for its index has a name, by which it is known how long a text is.
   if own.gives == .parts and is_named { own.fresh = true }
@@ -4105,7 +4111,7 @@ positional fn text_cell(c: &Checking.Checking, node: u32, when: Checking.Moment)
   let col = shader_index(&c, c.part(node, 1), width)
   if not c.goes_on() { return Checking.Found() }
   let index = Tables.cell(&c, start, col)
-  if Shading.stage(&c) != .none { return Snapshots.element(&c, table, index, when, node) }
+  if Shading.stage(&c) != .none { return SnapshotReads.element(&c, table, index, when, node) }
   return Tables.element(&c, table, index, Tables.whole(&c, table))
 }
 

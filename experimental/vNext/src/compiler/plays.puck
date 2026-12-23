@@ -12,6 +12,7 @@ module Plays
 import Bounds
 import Checking
 import Copies
+import Draws
 import Expressions
 import Feeds
 import Handed
@@ -195,7 +196,10 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
   // Nobody writes an input, so that all zeros can share one place.
   let rest = if most > 0 then Expressions.frame(&c, .node, most, c.draft.code.no_values()) else Checking.Found()
   put(&c, env, 0, c.value(nth, c.plain(.u64), c.draft.here()))
-  for k in 0..3 { put(&c, env, who + 4 * k, c.number(.u32, word_of(&c, k), c.draft.here())) }
+  let own = instance(&c)
+  put(&c, env, who, c.number(.u32, own.a, c.draft.here()))
+  put(&c, env, who + 4, c.number(.u32, own.b, c.draft.here()))
+  put(&c, env, who + 8, c.number(.u32, own.c, c.draft.here()))
   put(&c, env, inputs, c.number(.u32, count, c.draft.here()))
   var next: u32 = Feeds.before_inputs
   for k in 0..length(places) {
@@ -259,21 +263,17 @@ positional fn put(c: &Checking.Checking, at: Checking.Found, bytes: u32, found: 
   Places.write(&c, Places.past(&c, at, bytes, found.type), found)
 }
 
-// The [nth] of the three words that stand for the instance that a test plays, which draws no number that another one
-// draws. It goes by the name of the module, in the world `example`.
-positional fn word_of(c: &Checking.Checking, nth: u32) -> u32 {
+// The words that stand for the instance that a test plays, which draws no number that another one draws. It goes by the
+// name of the module, in the world `example`.
+positional fn instance(c: &Checking.Checking) -> Draws.Words {
   let name = Pir.text(of = &c.module, symbol = c.module.name)
   let digest = stack([u8; Sha256.digest_bytes])
   Sha256.hash_software(data = "example", out = digest)
   let line = stack(Texts.Writer)
-  line.to = c.kept.zeros(length(name) + 64)
-  line.write("puck.draw.v1\0")
+  Draws.begin_line(&c, &line, "puck.draw.v1", sat(length(name) + Sha256.digest_bytes + 2))
   line.write(digest)
-  line.write([wrap(u8(length(name))), wrap(u8(length(name) >> 8))])
-  line.write(name)
-  Sha256.hash_software(data = line.written() else "", out = digest)
-  let word = digest[4 * u64(nth)..4 * u64(nth) + 4] else { return 0 }
-  return load(u32, word)
+  Draws.write_name(&line, name)
+  return Draws.words(&line)
 }
 
 /// Whether a state that a test makes begins with the `begin` of the module: there is one, and it reads the state of no
