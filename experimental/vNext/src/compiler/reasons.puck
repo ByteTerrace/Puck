@@ -90,7 +90,6 @@ export enum Reason: u16 {
   loops_without_turns = 91
   loops_without_turns_or_in_memory = 92
   match_in_an_expression = 294
-  match_of_one_arm_that_leaves = 93
   member_of_a_population = 323
   member_that_there_is = 95
   members_in_their_order = 96
@@ -289,7 +288,6 @@ const rows: [Row] = [
   (.loops_without_turns, "loops that take no turn", false),
   (.loops_without_turns_or_in_memory, "loops that take no turn, or over what stays in memory", false),
   (.match_in_an_expression, "a `match` in an expression", false),
-  (.match_of_one_arm_that_leaves, "a `match` of one arm that leaves", false),
   (.member_of_a_population, "not proved: a member of a population", true),
   (.member_that_there_is, "not proved: a member that there is", true),
   (.members_in_their_order, "not proved: members in their order", true),

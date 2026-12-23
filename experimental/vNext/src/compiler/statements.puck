@@ -1567,8 +1567,6 @@ positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nest
   let found = Expressions.expression(&c, asked, Checking.Want(several = true))
   hand_over(&c)
   Matches.verify(&c, node, found)
-  // What stands behind the `match` would stand behind what leaves in that arm.
-  if c.count(node) == 2 and may_leave(&c, c.part(node, 1)) { c.stop(.match_of_one_arm_that_leaves, node) }
   if not c.goes_on() { return }
   // What is no variable is worked out once, before all arms.
   let is_named = Records.place(&c, Expressions.ungrouped(&c, asked)).locals.count > 0
@@ -1594,19 +1592,22 @@ positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.F
 // The arms of [node] from [part] on, each asked for if none before it was. The last one needs no question.
 positional fn tried(c: &Checking.Checking, node: u32, part: u32, of: Checking.Found, one: Checking.Found) {
   let next = c.after(node, part)
-  if next == nowhere {
+  // A lone arm has no test. Give it a region of its own if it can leave, so that what follows
+  // the match still has a place outside the arm, as it does with two or more arms.
+  let alone = c.count(node) == 2
+  if next == nowhere and (not alone or not may_leave(&c, part)) {
     arm(&c, node, part, of)
     return
   }
-  let ask = Matches.asks(&c, part, of.type, one)
+  let test = if alone then c.draft.constant(.bool, 1, c.labels.c) else Matches.asks(&c, part, of.type, one).value
   let merged = written(&c, part, c.tree.node(node).next, nowhere)
   let first = begin(&c)
   arm(&c, node, part, of)
   let yes = finish(&c, first, merged)
   let second = begin(&c)
-  nested_tried(&c, node, next, of, one) else { c.stop(.deep_statements, node) }
+  if not alone { nested_tried(&c, node, next, of, one) else { c.stop(.deep_statements, node) } }
   let no = finish(&c, second, merged)
-  meet(&c, ask.value, merged, yes, no, .guessed)
+  meet(&c, test, merged, yes, no, .guessed)
   c.merged.count = min(c.merged.count, merged.at)
 }
 
