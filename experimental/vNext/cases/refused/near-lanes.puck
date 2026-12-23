@@ -1,135 +1,137 @@
 // Values of several lanes. Each module is a program of its own, and has to be refused.
 module Lanes1
-// says R001
+// says R001 placeholder
 fn f(a: u64x4) -> u64x4 { return a - (a >> 1) }
 module Lanes2
-// says T034
+// says T034 placeholder
 fn f(a: u64x4) -> u64x4 { return a / 2 }
 module Lanes3
-// says T034
+// says T034 placeholder
 fn f(a: u64x4) -> u64x4 { return a % 2 }
 module Lanes4
-// says T034
+// says T034 placeholder
 fn f(a: u64x4, b: u64x4) -> u64x4 { return min(a, b) }
 module Lanes5
-// says T034
+// says T034 placeholder
 fn f(a: u64x4, b: u64x4) -> u64x4 { return max(a, b) }
 module Lanes6
-// says T034
+// says T034 placeholder
 fn f(a: u64x4, b: u64x4) -> u64x4 { return sat(a + b) }
 module Lanes7
-// says N001
+// says N001 placeholder
 fn f(a: u64x4, n: u32) -> u64x4 { return rotate_left(a, n) }
 module Lanes8
+// says N001 placeholder
 fn f(a: u64x4) -> u64x4 { return rotate_left(a, 3) }
 module Lanes9
-// says T034
+// says T034 placeholder
 fn f(a: u64x4, n: u64 in 0..=63) -> u64x4 { return a >> n }
 module Lanes10
-// says T034
+// says T034 placeholder
 fn f(a: u64x4, b: u64x4) -> u64x4 { return a >> (b & 63) }
 module Lanes11
-// says T001
+// says T001 suggestion
 fn f(a: u32x4) -> u64x4 { return u64x4(a) }
 module Lanes12
-// says T001
+// says T001 placeholder
 fn f(a: u64x4) -> u32x4 { return wrap(a) }
 module Lanes13
-// says T001
+// says T001 placeholder
 fn f(a: u64x4) -> u64x4 { return bswap(a) }
 module Lanes14
-// says T001
+// says T001 placeholder
 fn f(a: u64x4) -> i64x4 { return abs(i64x4(a >> 1)) }
 module Lanes15
-// says T034
+// says T034 placeholder
 fn f(a: u64x4) -> u64x4 { return wrap(a * 3) }
 module Lanes16
-// says T034
+// says T034 placeholder
 fn f(a: u64x4) -> u64x4 { var b = a b = wrap(b - 1) return b }
 module Lanes17
-// says T034
+// says T034 placeholder
 fn f(a: u64x4) -> u64x4 { var b = a wrap(b -= 1) return b }
 module Lanes18
-// says T039
+// says T039 placeholder
 fn f(a: u64x4) -> u64x4 { return a & wrap(-1) }
 module Lanes19
-// says T034
+// says T034 placeholder
 fn f(a: Tx4) -> Tx4 where T in unsigned { return wrap(a - (a >> 1)) }
 module Lanes20
-// says T034
+// says T034 placeholder
 fn f(a: Tx4) -> Tx4 where T in u32, u64 { return wrap(a - (a >> 1)) }
 module Lanes21
-// says T034
+// says T034 placeholder
 fn f() -> u64x4 { let a: u64x4 = (9, 9, 9, 9) return wrap(a - (1, 2, 3, 4)) }
 module Lanes22
-// says T034
+// says T034 placeholder
 fn f(a: u64x4) -> u64x4 { let n: u64 = 3 return a >> n }
 module Lanes23
-// says T001
+// says T001 placeholder
 fn f(a: u64x4) -> u64x4 { let n = 3 return a >> n }
 module Lanes24
-// says T001
+// says T001 placeholder
 fn f(a: u32x2) -> u32x2 { return bswap(a) }
 module Lanes25
-// says T001
+// says T001 placeholder
 fn f(a: u16x4) -> u16x4 { return bswap(a) }
 module Lanes26
-// says T001
+// says T001 placeholder
 fn f(a: u32x4) -> u32x4 { return isqrt(a) }
 module Lanes27
-// says T001
+// says T001 placeholder
 fn f(a: u32x4) -> u32x4 { return popcount(a) }
 module Lanes28
-// says T001
+// says T001 placeholder
 fn f(a: u32x4) -> u32x4 { return lzcnt(a) }
 module Lanes29
-// says T034
+// says T034 placeholder
 fn f(a: u64x4) -> u64x4 { return wrap(1 - a) }
 module Lanes30
-// says T034
+// says T034 placeholder
 fn f(a: u64x4, b: bool) -> u64x4 { return if b then wrap(a - 1) else a }
 module Lanes31
-// says T007
+// says T007 placeholder
 fn f(a: u64x4) -> bool { return a < a }
 module Lanes32
+// says N001 placeholder
 fn f(a: u32x4, b: u32x4) -> u32x4 { return rotate_left(a, b) }
 module Lanes33
-// says R002
+// says R002 placeholder
 fn f(a: u32x4) -> u32x4 { return a / 0 }
 module Lanes34
-// says R002
+// says R002 placeholder
 fn f(a: u32x4) -> u32x4 { return a / a }
 module Lanes35
-// says R004
+// says R004 placeholder
 fn f(a: u32x4) -> u32x4 { return a << 32 }
 module Lanes36
-// says T001
+// says T001 placeholder
 fn f(a: u32x4, b: u64x4) -> u64x4 { return a & b }
 module Lanes37
-// says T001
+// says T001 placeholder
 fn f(a: u32x4, b: u32x3) -> u32x4 { return a & b }
 module Lanes38
-// says N010
+// says N010 placeholder
 fn f(a: u32x4) -> u32 { return a.v }
 module Lanes39
-// says N010
+// says N010 placeholder
 fn f(a: u32x3) -> u32 { return a.w }
 module Lanes40
-// says T001
+// says T001 placeholder
 fn f(a: u32) -> i64x4 { return i64x4(a) }
 module Lanes41
-// says T001
+// says T001 placeholder
 fn f(a: u8) -> u32x4 { return u32x4(a) }
 module Lanes42
-// says T001
+// says T001 placeholder
 fn f(a: [u8; 4]) -> u32x2 { return u32x2(a[1]) }
 module Lanes43
 fn g(a: u8) -> u8 { return a }
-// says T001
+// says T001 placeholder
 fn f(a: u8) -> u32x2 { return u32x2(g(a = a)) }
 module Lanes44
-// says T019
+// says T019 placeholder
 fn f(a: fixed64x2) -> u16x2 { return sat(a) }
 module Lanes45
-// says T039
+// says T039 placeholder
 fn f(a: u8) -> u8 { return a & sat(3 - 5) }

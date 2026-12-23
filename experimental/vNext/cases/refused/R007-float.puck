@@ -1,3 +1,3 @@
 module Paint
-// says R007 placeholder
+// says R007 suggestion
 fn nearest(x: float32) -> i32 { return round(x) }

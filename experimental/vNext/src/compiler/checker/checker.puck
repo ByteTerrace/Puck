@@ -791,7 +791,8 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   }
   if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
-    if let text = unknown(&c, node) { let _ = c.is_done(c.name(text), true) }
+    let text = unknown(&c, node) else ""
+    let _ = c.is_done(if text == "" then 0 else c.name(text), text != "")
     return
   }
   let is_exported = c.word(node, 0) == "export"
@@ -847,6 +848,8 @@ positional fn declare_state(c: &Checking.Checking, node: u32) {
 
 // The name of an item of another kind, which stands behind the words that say the kind.
 positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
+  // Of an item that nobody can read no word is known to be a name.
+  if c.kind(node) == .Error { return none }
   for k in 1..4 {
     let text = c.word(node, k)
     if text == "fn" or text == "interface" or text == "type" or text == "cell" or text == "foreign" { continue }
