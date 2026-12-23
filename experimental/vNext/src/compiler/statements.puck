@@ -1240,7 +1240,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     }
     if not is_located and Copies.is_anew(&c, there, last) {
       Copies.anew(&c, there, last)
-      stirred(&c, there, node)
+      stirred(&c, there)
       return
     }
     if not is_located and Expressions.is_each(&c, there.type, last) {
@@ -1250,7 +1250,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
       if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
-      stirred(&c, there, node)
+      stirred(&c, there)
       return
     }
     let step = Paces.step(&c, node)
@@ -1260,7 +1260,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
     hand_over(&c)
     Places.write(&c, there, found)
-    stirred(&c, there, node)
+    stirred(&c, there)
     return
   }
   if not to.changes {
@@ -1288,9 +1288,9 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   if is_tied { Tied.prove(&c, Expressions.expression(&c, base, Checking.Want(several = true)), node) }
 }
 
-// Notes that [node] wrote a whole value to [there], whose script came with it if it has one.
-positional fn stirred(c: &Checking.Checking, there: Checking.Found, node: u32) {
-  if there.type != c.state { Rows.stirred(&c, there.value, there.type, node) }
+// Notes that a whole value was written to [there], whose script came with it if it has one.
+positional fn stirred(c: &Checking.Checking, there: Checking.Found) {
+  if there.type != c.state { Rows.stirred(&c, there.value, there.type) }
 }
 
 // Whether [node] is a member that its struct says something of beside others, so that it holds after each write.

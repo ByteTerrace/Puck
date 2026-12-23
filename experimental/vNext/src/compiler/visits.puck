@@ -64,7 +64,7 @@ struct Bits {
   middle: u32 = 0
   left: u32 = 0                 /// The bits that are left,
   carried: u32 = nowhere        /// and what is carried, at the beginning of a turn.
-  own: Peopled.Lowest           /// The place whose turn it is.
+  own: Peopled.Lowest           // The place whose turn it is.
 }
 
 // Begins to go over the bits [first], which are of the row [word] of the population [type].

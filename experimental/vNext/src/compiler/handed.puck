@@ -22,6 +22,7 @@ import Edited
 import Imports
 import Leads
 import Lists
+import Locals
 import Opens
 import Optionals
 import Payloads
@@ -206,7 +207,7 @@ export positional fn call(
     var next = from
     for nth in 0..to.params.count {
       let type = (c.params.get(wrap(to.params.at + nth)) else Checking.Param()).type.type
-      next = Rows.handed(&c, if with == 0 then type else Opens.closed(&c, type, with), next, node)
+      next = Rows.handed(&c, if with == 0 then type else Opens.closed(&c, type, with), next)
     }
   }
   c.args.count = min(c.args.count, from)
@@ -392,6 +393,18 @@ export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
   let reads = stack(Lists.List(u32))
   code.room.push_all(&reads, code.reads(call))
   let before = reads.count
+  // Behind a choice of one of several references, [Rows] reads what it asked or the row that it gave beside it, and
+  // no variable around the block stands for those.
+  for one in found.used() {
+    let kind = code.type(one.value).kind
+    let op = code.step(code.maker(one.value)).op
+    if kind != .bool and (kind != .ptr or op != .branch) { continue }
+    if any(for local in c.locals.used() { local.value != nowhere and code.stand(local.value) == one.value }) {
+      continue
+    }
+    let label = if kind == .bool then c.labels.c else c.labels.p
+    let _ = Locals.hide(&c, label, Records.said(&c, c.plain(kind)), one.value)
+  }
   let locals = stack(Lists.List(u32))
   for k in 0..c.locals.count {
     let local = c.locals.get(k) else { break }

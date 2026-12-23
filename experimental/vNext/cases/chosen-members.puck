@@ -1,0 +1,191 @@
+// References of which an `if`, an `else` or a `match` gives one of several, and that lead into members with scripts: a
+// start through one has to run, whichever it was. The rows say after three ticks that no script is due.
+module ChosenMembers
+enum Way { left middle right }
+struct Dog { barks: u32 = 0 }
+struct Herd { size: u32 = 0 dog: Dog }
+struct Yard { size: u32 = 0 pack: [Dog; ..=70] }
+state { pack: [Dog; ..=70] others: [Dog; ..=70] herds: [Herd; ..=70] yards: [Yard; 3] list: [Dog; 3] }
+struct Ids { a: pack.Id = none b: pack.Id = none o: others.Id = none h: herds.Id = none l: Yard.pack.Id = none }
+
+script bark(d: &Dog) {
+  wait 2
+  d.barks = wrap(d.barks + 1)
+}
+
+fn go(d: &Dog) { d.bark() }
+fn go_back(d: &Dog, n: u32) -> u32 {
+  d.bark()
+  return n
+}
+fn whole(d: &Dog, from: Dog) { d = from }
+fn run(do: fn()) { do() }
+
+fn fill(own: &State) -> Ids {
+  var ids = Ids()
+  for i in 0..70 {
+    ids.b = own.pack.add(Dog()) else none
+    ids.o = own.others.add(Dog()) else none
+    ids.h = own.herds.add(Herd()) else none
+    ids.l = own.yards[1].pack.add(Dog()) else none
+    own.yards[0].pack.add(Dog())
+    if i == 3 { ids.a = ids.b }
+  }
+  return ids
+}
+
+fn barks(own: &State) -> u32 {
+  var n: u32 = 0
+  for d in own.pack { wrap(n += d.barks) }
+  for d in own.others { wrap(n += d.barks) }
+  for h in own.herds { wrap(n += h.dog.barks) }
+  for k in 0..3 {
+    for d in own.yards[k].pack { wrap(n += d.barks) }
+    wrap(n += own.list[k].barks)
+  }
+  return n
+}
+
+// Starts one script through the reference that [way] chooses, in the manner [of].
+fn pick(own: &State, ids: Ids, way: Way, of: u32) {
+  let which = way == .left
+  let x = &own.pack[ids.a] else { return }
+  let y = &own.pack[ids.b] else { return }
+  if of == 0 {
+    let z = if which then &x else &y
+    z.bark()
+  } else if of == 1 {
+    let z = if which then &x else if way == .middle then &y else &own.list[1]
+    z.bark()
+  } else if of == 2 {
+    go(d = if which then &x else &y)
+  } else if of == 3 {
+    own.yards[0].size = go_back(d = if which then &own.list[2] else &y, n = 3)
+  } else if of == 4 {
+    let o = &own.others[ids.o] else { return }
+    let z = if which then &x else &o
+    z.bark()
+  } else if of == 5 {
+    let h = &own.herds[ids.h] else { return }
+    let z = if which then &h.dog else &y
+    z.bark()
+  } else if of == 6 {
+    let l = &own.yards[own.yards[0].size + 1].pack[ids.l] else { return }
+    let z = if which then &l else &y
+    z.bark()
+  } else if of == 7 {
+    let z = &own.pack[if which then ids.a else none] else &y
+    z.bark()
+  } else if of == 8 {
+    let z = &own.yards[own.yards[0].size + 1].pack[if which then ids.l else none] else &y
+    z.bark()
+  } else if of == 9 {
+    let z = if which then (&own.pack[ids.a] else &y) else &y
+    z.bark()
+  } else if of == 10 {
+    let z = match way { left { &x } middle { &own.list[0] } right { &y } }
+    z.bark()
+  } else if of == 11 {
+    let z = if which then &x else &y
+    let w = if own.list[0].barks == 0 then &z else &x
+    run(do = () { w.bark() })
+  }
+}
+example {
+  for of in 0..12 {
+    let own = stack(State)
+    let ids = fill(own = &own)
+    for i in 0..3 { tick(own = &own) }
+    var n: u32 = 0
+    for k in 0..3 {
+      own.yards[0].size = 0
+      pick(own = &own, ids = ids, way = if k == 0 then .left else if k == 1 then .middle else .right, of = of)
+      own.yards[0].size = 0
+      for i in 0..4 { tick(own = &own) }
+      wrap(n += 1)
+      barks(own = &own) == n
+    }
+  }
+}
+
+// A member whose script waits is written over the one that is chosen.
+fn write(own: &State, ids: Ids, which: bool, by_call: bool) {
+  let x = &own.pack[ids.a] else { return }
+  let y = &own.pack[ids.b] else { return }
+  x.bark()
+  let from = x
+  x.bark.stop()
+  let z = if which then &x else &y
+  if by_call { whole(d = &z, from = from) } else { z = from }
+}
+example {
+  for of in 0..4 {
+    let own = stack(State)
+    let ids = fill(own = &own)
+    for i in 0..3 { tick(own = &own) }
+    write(own = &own, ids = ids, which = of % 2 == 0, by_call = of < 2)
+    for i in 0..4 { tick(own = &own) }
+    barks(own = &own) == 1
+  }
+}
+
+// An index is another number once the reference is there. The reference and the loop stay where they are.
+fn by_name(own: &State, l: Yard.pack.Id) {
+  var i: u32 in 0..3 = 1
+  let d = &own.yards[i].pack[l] else { return }
+  i = 0
+  d.bark()
+}
+fn by_loop(own: &State) {
+  var i: u32 in 0..3 = 1
+  for (id, d) in &own.yards[i].pack {
+    i = 0
+    d.bark()
+  }
+}
+example {
+  let own = stack(State)
+  let ids = fill(own = &own)
+  for i in 0..3 { tick(own = &own) }
+  by_name(own = &own, l = ids.l)
+  for i in 0..4 { tick(own = &own) }
+  barks(own = &own) == 1
+  by_loop(own = &own)
+  for i in 0..4 { tick(own = &own) }
+  barks(own = &own) == 71
+  for d in own.yards[0].pack { d.barks == 0 }
+}
+
+// The same without scripts, with members that are added meanwhile and without.
+module LoopsStay
+struct Yard { size: u32 = 0 pack: [u32; ..=70] }
+state { yards: [Yard; 3] }
+fn fill(own: &State) {
+  for i in 0..70 {
+    own.yards[1].pack.add(1)
+    own.yards[0].pack.add(100)
+  }
+}
+fn sum(own: &State, adds: bool) -> u32 {
+  var i: u32 in 0..3 = 1
+  var n: u32 = 0
+  if adds {
+    for (id, x) in own.yards[i].pack {
+      wrap(n += x)
+      i = 0
+      if id.slot == 60 { own.yards[2].pack.add(1) }
+    }
+    return n
+  }
+  for x in own.yards[i].pack {
+    wrap(n += x)
+    i = 0
+  }
+  return n
+}
+example {
+  let own = stack(State)
+  fill(own = &own)
+  sum(own = &own, adds = false) == 70
+  sum(own = &own, adds = true) == 70
+}
