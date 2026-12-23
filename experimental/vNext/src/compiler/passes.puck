@@ -1,5 +1,5 @@
-/// Graphics and compute passes, in declaration order. A stage has a name that cannot be called from source.
-/// Its bindings belong to that function in PIR (spec/pir.md §5).
+/// Graphics and compute passes, in declaration order. A stage has a name that cannot be called from source. Its
+/// bindings belong to that function in PIR (spec/pir.md §5).
 module Passes
 import Checking
 import Expressions
@@ -144,13 +144,15 @@ positional fn outputs(c: &Checking.Checking, node: u32, position: Checking.Said)
     at = c.after(node, at)
   }
   let types = &c.types[0] else { return Checking.Said() }
-  return Checking.Said(type = c.entered(Types.Type(
-    form = .record,
-    marks = .positional,
-    name = c.run("a vertex's values"),
-    home = c.run(""),
-    parts = types.enter_parts(parts),
-  )))
+  return Checking.Said(
+    type = c.entered(Types.Type(
+      form = .record,
+      marks = .positional,
+      name = c.run("a vertex's values"),
+      home = c.run(""),
+      parts = types.enter_parts(parts),
+    )),
+  )
 }
 
 // A workgroup covers 64 elements (spec/frame.md §3). Vulkan guarantees 65535 groups along X.
@@ -160,8 +162,12 @@ const most_elements: u32 = 65535 * group
 positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &Checking.Graphics) {
   let args = c.child(drawing.node, .Arguments)
   let params = c.child(own.node, .Parameters)
-  if args == nowhere or params == nowhere or c.count(args) != 1 or c.own(c.first(args)) != ""
-      or c.count(params) != 1 or word(&c, c.first(c.first(params))) != "element_index" {
+  if args == nowhere
+      or params == nowhere
+      or c.count(args) != 1
+      or c.own(c.first(args)) != ""
+      or c.count(params) != 1
+      or word(&c, c.first(c.first(params))) != "element_index" {
     c.stop(.compute_items, own.node)
     return
   }
@@ -169,7 +175,10 @@ positional fn kernel(c: &Checking.Checking, own: &Checking.Function, drawing: &C
   if n > most_elements { c.stop(.compute_count, args) return }
   let type = Expressions.said(&c, c.part(own.node, 1))
   let is = c.row(type.type).is
-  if is.form != .plain or is.lanes < 1 or is.lanes > 4 or (is.kind.bytes() != 4 and is.kind.bytes() != 8)
+  if is.form != .plain
+      or is.lanes < 1
+      or is.lanes > 4
+      or (is.kind.bytes() != 4 and is.kind.bytes() != 8)
       or not (is.kind.is_integer() or is.kind == .float32 or is.kind == .fixed64 or is.kind == .unit64) {
     c.stop(.compute_result, own.node)
     return
@@ -218,13 +227,15 @@ export positional fn signature(c: &Checking.Checking, own: &Checking.Function, a
       let types = &c.types[0] else { return }
       let colour = Types.Part(name = c.run("color0"), type = four.type)
       let place = Types.Part(name = c.run("position"), type = four.type)
-      own.gives = Checking.Said(type = c.entered(Types.Type(
-        form = .record,
-        marks = .positional,
-        name = c.run("a fragment's values"),
-        home = c.run(""),
-        parts = types.enter_parts([colour, place]),
-      )))
+      own.gives = Checking.Said(
+        type = c.entered(Types.Type(
+          form = .record,
+          marks = .positional,
+          name = c.run("a fragment's values"),
+          home = c.run(""),
+          parts = types.enter_parts([colour, place]),
+        )),
+      )
     }
   }
   own.params.at = c.params.count
@@ -292,7 +303,8 @@ export positional fn bind(c: &Checking.Checking, which: Pir.Stage, node: u32, ro
       continue
     }
     out.binding = if which == .fragment then location(&c, nth)
-        else if nth == 0 then Pir.Binding(name = c.symbol(c.name("position"))) else location(&c, sat(nth - 1))
+        else if nth == 0 then Pir.Binding(name = c.symbol(c.name("position")))
+        else location(&c, sat(nth - 1))
   }
 }
 

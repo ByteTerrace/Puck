@@ -9,6 +9,7 @@ import Checking
 import Edited
 import Expressions
 import Kinds
+import Lineages
 import Payloads
 import Pir
 import Records
@@ -48,6 +49,7 @@ export positional fn declared(c: &Checking.Checking, own: Checking.Struct) -> u3
   }
   if count == 0 or (not counts and count > 256) { c.stop(.from_1_to_256_variants, own.node) }
   let types = &c.types[0] else { return 0 }
+  let _ = Lineages.retired(&c, own.node, .EnumValue)
   if not c.goes_on() { return 0 }
   return c.entered(Types.Type(
     form = .choice,
@@ -63,19 +65,24 @@ export positional fn declared(c: &Checking.Checking, own: Checking.Struct) -> u3
 // The variant [node], which is number [nth] where it does not say its number.
 positional fn variant(c: &Checking.Checking, node: u32, to: Checking.Said, counts: bool, nth: u32) -> Types.Part {
   let first = c.first(node)
-  let name = c.run(c.word(node, if c.kind(node) == .Retired then 1 else 0))
-  if c.child(node, .Lineage) != nowhere { c.stop(.variants_with_earlier_names, node) }
+  let is_said = first != nowhere and c.kind(first) != .Lineage
+  var own = Types.Part(
+    name = c.run(c.word(node, if c.kind(node) == .Retired then 1 else 0)),
+    was = Lineages.earlier(&c, node, false),
+  )
   if not counts {
-    let own = Types.Part(name = name, number = c.limit(nth))
-    return if first == nowhere or c.kind(node) == .Retired then own else holding(&c, node, own)
+    own.number = c.limit(nth)
+    own.bare = Lineages.earlier(&c, node, true)
+    return if not is_said or c.kind(node) == .Retired then own else holding(&c, node, own)
   }
-  if first == nowhere {
+  if not is_said {
     c.stop(.number_for_each_variant, node)
-    return Types.Part(name = name)
+    return own
   }
   let found = Expressions.fitted(&c, first, to)
   if found.gives != .number { c.stop(.worked_out_constants, node) }
-  return Types.Part(name = name, number = c.limit(found.range.low))
+  own.number = c.limit(found.range.low)
+  return own
 }
 
 // The variant [own], which [node] declares, with what it holds.
@@ -88,7 +95,7 @@ positional fn holding(c: &Checking.Checking, node: u32, own: Types.Part) -> Type
   made.type = type.type
   made = Payloads.begins(&c, made)
   let value = c.after(node, first)
-  if value == nowhere { return made }
+  if value == nowhere or c.kind(value) == .Lineage { return made }
   made.start = Records.constant(&c, Expressions.fitted(&c, value, type))
   made.begins = 1
   if made.start == 0 { c.stop(.worked_out_constants, node) }

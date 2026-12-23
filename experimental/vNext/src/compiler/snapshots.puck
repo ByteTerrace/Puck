@@ -18,8 +18,10 @@ import Tables
 
 /// The four ways of reading a place. Constants do not change between ticks.
 export positional fn moment(name: [u8]) -> Checking.Moment {
-  return if name == "latest" then .latest else if name == "shown_now" then .now
-      else if name == "shown_before" then .before else .between
+  return if name == "latest" then .latest
+      else if name == "shown_now" then .now
+      else if name == "shown_before" then .before
+      else .between
 }
 
 // Round right to the nearest integer, breaking ties towards an even low bit.

@@ -1,0 +1,8 @@
+module Repro
+
+struct Place {
+  // says F001 placeholder
+  at: u32 from spot, spot
+  size: u32
+}
+fn at(p: Place) -> u32 { return p.at }

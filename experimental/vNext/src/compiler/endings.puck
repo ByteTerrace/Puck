@@ -164,7 +164,7 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
     }
     all = since(&c, first)
   } else {
-    c.stop(.formulas, 0)
+    all = chosen(&c, f, bits, asks.end)
   }
   // A number that is worked out whole, and not only in its low bits, says whether it can be negative.
   for lane in 0..all.count {
@@ -172,6 +172,70 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
     if one.count > 1 and asks.cut == 0 { one.is_positive = f.low >= 0 }
   }
   return all
+}
+
+// The numbers of a choice between two parts, of which only one is worked out.
+positional fn chosen(c: &Checking.Checking, f: Plans.Node, bits: u32, end: u32) -> Pir.Span {
+  let first = c.draft.terms.count
+  go_behind(&c, end, f.after)
+  wait(&c, f.a, end)
+  wait(&c, f.b, end)
+  let ask = c.draft.code.stand(f.value)
+  // What the choice is before one of its ways says it.
+  let results = stack([u32; 4 * Numerals.most_words])
+  let each = if bits > 128 then min(Numerals.size(bits) / 64, Numerals.most_words) else 1
+  let count = each * clamp(f.lanes, 1, 4)
+  for _ in 0..f.lanes { let _ = Numerals.number(&c, 0, bits) }
+  // What comes behind the choice goes behind all of it.
+  c.plans.is_begun = true
+  let yes = way(&c, f.a, f, f.yes, bits, count)
+  let no = way(&c, f.b, f, f.no, bits, count)
+  let kind: Kinds.Kind = if bits <= 64 then .i64 else if bits <= 128 then .i128 else .u64
+  for k in 0..count { results[k] = c.draft.value(Pir.single(kind = kind), Bounds.full(kind), c.name("choice")) }
+  Numerals.put(&c, Pir.Step(op = .branch, region = yes, other = no), [ask], results[0..count])
+  let at = c.draft.code.maker(results[0])
+  c.draft.owned(yes, at)
+  c.draft.owned(no, at)
+  c.draft.terms.count = first
+  for lane in 0..clamp(f.lanes, 1, 4) {
+    put(&c, Numerals.of(&c, results[lane * each..(lane + 1) * each] else results[0..0]))
+  }
+  return since(&c, first)
+}
+
+// The region that works the part [at] of the choice [f] out and gives its [count] words. If the part reads what has code
+// in the way [region], that is where.
+positional fn way(c: &Checking.Checking, at: u32, f: Plans.Node, region: u32, bits: u32, count: u32) -> u32 {
+  let was = Numerals.open(&c)
+  if region != 0 { c.draft.region = region }
+  // All that it reads stands before the choice or in the way, so that no step has to go behind another.
+  let all = aligned(&c, at, f, bits, Asks(end = nowhere))
+  let words = stack([u32; 4 * Numerals.most_words])
+  let lanes = clamp(f.lanes, 1, 4)
+  let each = count / lanes
+  for k in 0..min(count, 4 * Numerals.most_words) {
+    words[k] = Numerals.word(&c, term(&c, all, k / max(each, 1)), k % max(each, 1))
+  }
+  let own = words[0..min(count, 4 * Numerals.most_words)]
+  Numerals.put(&c, Pir.Step(op = .yield), own, c.draft.code.no_values())
+  c.draft.before = was.before
+  return c.draft.shut(was.region)
+}
+
+// Has the next steps go behind all that the part [at] reads.
+positional fn wait(c: &Checking.Checking, at: u32, end: u32) {
+  let is_done = waited(&c, at, end) else false
+  if not is_done { c.stop(.deep_expressions, 0) }
+}
+
+positional fn waited(c: &Checking.Checking, at: u32, end: u32) -> bool depth 100 bound nowhere {
+  let f = c.plans.node(at)
+  if f.op == .read or f.op == .select { go_behind(&c, end, f.after) }
+  for k in 0..f.count {
+    let is_done = waited(&c, Plans.part(f, k), end) else false
+    if not is_done { return false }
+  }
+  return true
 }
 
 // The numbers of what the formula reads.
@@ -1009,7 +1073,7 @@ positional fn widened(c: &Checking.Checking, at: u32) -> u32 depth 100 bound now
   let a = widened(&c, f.a) else { return 0 }
   if f.op == .negate or f.op == .absolute { return c.plans.unary(&room, f.op, a) }
   let b = widened(&c, f.b) else { return 0 }
-  if f.op == .select { return c.plans.select(&room, f.value, a, b) }
+  if f.op == .select { return c.plans.select(&room, f, a, b) }
   if f.op != .lanes { return c.plans.binary(&room, f.op, a, b) }
   let d = if f.count > 2 then (widened(&c, f.c) else 0) else 0
   let e = if f.count > 3 then (widened(&c, f.d) else 0) else 0
@@ -1019,6 +1083,12 @@ positional fn widened(c: &Checking.Checking, at: u32) -> u32 depth 100 bound now
 /// Works out all formulas of the function that is checked.
 export positional fn all(c: &Checking.Checking) {
   if c.plans.ends.count == 0 { return }
+  // The ways of a choice in a larger formula belong to no step yet.
+  for k in 0..c.plans.nodes.count {
+    let f = c.plans.node(k)
+    if f.yes != 0 { in_region(&c, f.yes) }
+    if f.no != 0 { in_region(&c, f.no) }
+  }
   in_region(&c, 0)
   for one in c.blocks.used() { if one.region != nowhere { in_region(&c, one.region) } }
 }

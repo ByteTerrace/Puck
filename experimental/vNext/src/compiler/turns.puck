@@ -17,6 +17,7 @@ import Expressions
 import Gains
 import Learned
 import Numbers
+import Peopled
 import Pir
 import Places
 import Records
@@ -54,6 +55,7 @@ export struct Loop {
   over_again: u32 = nowhere    /// or the node that says so, if each turn works that out again,
   table: u32 = 0               /// or 1 more than the number of the table that it goes over,
   each: u32 = 0                /// and what an element is called.
+  people: Peopled.Round = Peopled.Round()  /// The population whose members it goes over, if it does.
   // Of one that asks.
   asks: u32 = nowhere          /// Its condition.
   count: u32 = nowhere         /// The local that holds how many turns it took.
