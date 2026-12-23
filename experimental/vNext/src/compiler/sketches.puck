@@ -7,7 +7,12 @@ import Defaults
 import Drafts
 import Faces
 import LayoutWriter
+import Expressions
+import Listings
 import Lists
+import Sha256
+import Tables
+import Worlds
 
 /// The descriptor of the state of the module that [c] checked, or nothing if it has none or something stopped.
 export positional fn write(c: &Checking.Checking) -> [u8] {
@@ -25,6 +30,11 @@ export positional fn write(c: &Checking.Checking) -> [u8] {
   }
   d.starts = starts
   let _ = d.type(types, clamp(length(types), 1, greatest(u32)) - 1)
+  return described(&c, &d, image)
+}
+
+// The descriptor of what [d] has made, which begins as [image] or as zeros.
+positional fn described(c: &Checking.Checking, d: &Drafts.Draft, image: [u8]) -> [u8] {
   if d.pen.short { c.no_room() }
   if not d.is_whole() { c.stop(.states_of_other_types, 0) }
   if not c.goes_on() { return "" }
@@ -32,4 +42,53 @@ export positional fn write(c: &Checking.Checking) -> [u8] {
   LayoutWriter.state(&made, d.count, d.pen.text.used(), image, &c.kept.arena.source)
   if made.fault == .room { c.no_room() } else if made.fault != .none { c.stop(.states_of_other_types, 0) }
   return made.text
+}
+
+/// Whether the constant [at] is `layout(T)`: the digest by which a plan tells what a seat gives.
+export positional fn is_asked(c: &Checking.Checking, at: u32) -> bool {
+  let own = c.constants.get(at) else { return false }
+  let value = c.part(own.node, 1)
+  return c.count(own.node) == 2
+      and c.kind(value) == .Invoke
+      and c.kind(c.part(value, 0)) == .Name
+      and c.word(c.part(value, 0), 0) == "layout"
+}
+
+/// Has the constant [at] be that.
+export positional fn work_out(c: &Checking.Checking, at: u32) {
+  let own = c.constants.get(at) else { return }
+  let place = c.part(own.node, 0)
+  let is_table = c.kind(place) == .ArrayType
+  let cell = if is_table then Listings.element(&c, place) else 0
+  let count = if is_table then Listings.number(&c, c.part(place, 1)) else 0
+  let value = c.part(own.node, 1)
+  let all = c.part(value, 1)
+  let byte = c.plain(.u8)
+  let of = if c.count(all) == 1 then Expressions.type_named(&c, c.part(c.part(all, 0), 0)) else 0
+  if not c.goes_on() { return }
+  if of == 0 { c.stop(.layout_of_what_a_seat_gives, value) }
+  let types = Faces.alone(&c, of)
+  let last = clamp(length(types), 1, greatest(u32)) - 1
+  if cell != byte or count != Sha256.digest_bytes or not Worlds.is_seat(types, last) {
+    c.stop(.layout_of_what_a_seat_gives, value)
+    return
+  }
+  let d = stack(Drafts.Draft)
+  d.begin(&c.kept.arena.source)
+  let whole = d.type(types, last)
+  if whole.kind != Drafts.record_kind {
+    let members: &[Drafts.Member] = c.kept.zeros(1)
+    if let one = &members[0] { one = Drafts.Member(name = "places", of = whole) }
+    let _ = d.record(members)
+  }
+  let text = described(&c, &d, "")
+  if not c.goes_on() { return }
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = text, out = digest)
+  let table = Tables.add_bytes(&c, own.name, digest)
+  if not c.goes_on() { return }
+  let row = &c.constants.items[at] else { return }
+  row.table = table
+  row.type = Tables.type_of(&c, byte, u32(Sha256.digest_bytes))
+  row.is_worked = true
 }

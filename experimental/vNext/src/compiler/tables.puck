@@ -108,6 +108,16 @@ export positional fn add(c: &Checking.Checking, name: u32, of: u32, rows: u32, v
   return wrap(c.kept.put(&c.tables, own) + 1)
 }
 
+/// Makes the table [name] of [bytes] and lays it, unless it is there already. Returns 1 more than its number.
+export positional fn add_bytes(c: &Checking.Checking, name: u32, bytes: [u8]) -> u32 {
+  for k in 0..c.tables.count { if (c.tables.get(k) else Checking.Table()).name == name { return k + 1 } }
+  let values: &[u128] = c.kept.zeros(length(bytes))
+  for k in 0..min(length(values), length(bytes)) { values[k] = bytes[k] }
+  let table = add(&c, name, c.plain(.u8), clamp(length(bytes)), &values, "")
+  lay(&c, wrap(table - 1))
+  return table
+}
+
 positional fn under(c: &Checking.Checking, name: u32, what: [u8]) -> u32 {
   let line = stack(Texts.Writer)
   line.to = c.kept.zeros(length(c.names.text(name)) + length(what) + 1)

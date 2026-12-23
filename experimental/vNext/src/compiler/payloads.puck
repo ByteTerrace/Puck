@@ -71,7 +71,7 @@ export positional fn optional_array(c: &Checking.Checking, of: u32) -> u32 {
 /// The variant [of] with what the value that it holds begins with.
 export positional fn begins(c: &Checking.Checking, of: Types.Part) -> Types.Part {
   var own = of
-  own.start = Records.constant(&c, Records.starts(&c, of.type))
+  own.start = Records.constant(&c, Records.started(&c, of.type, 0))
   own.begins = if c.row(of.type).traits & .begins == .begins then 1 else 0
   return own
 }

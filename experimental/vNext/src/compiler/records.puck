@@ -17,6 +17,7 @@
 module Records
 import Bounds
 import Checking
+import Counts
 import Evaluator
 import Kinds
 import Lanes
@@ -482,7 +483,7 @@ export positional fn choice(
   let first = values(&c, a, false)
   let second = values(&c, b, false)
   let all = min(first.count, second.count)
-  var eases = true
+  var eases = not Counts.is_drawn(&c, yes) and not Counts.is_drawn(&c, no)
   for nth in 0..all { eases = eases and leaf(&c, a, nth).ease != .asked and leaf(&c, b, nth).ease != .asked }
   let ones = Pir.rows(of = c.args.items, span = first) else c.args.items[0..0]
   let others = Pir.rows(of = c.args.items, span = second) else c.args.items[0..0]
@@ -515,6 +516,7 @@ export positional fn choice(
     }
     let made = Checking.args_of(&c, results, c.args.count)
     let at = c.draft.branch(ask.value, yes, no, made, answers)
+    Counts.join(&c, at)
     c.args.count = min(c.args.count, first.at)
     return given(&c, Checking.Said(type = a.type), made, at)
   }
@@ -646,10 +648,9 @@ export positional fn begun(c: &Checking.Checking, of: Types.Part) -> Checking.Fo
   return started(&c, of.type, of.start)
 }
 
-/// What a value of [type] begins with where nothing says it, also if it has to be said.
-export positional fn starts(c: &Checking.Checking, type: u32) -> Checking.Found { return started(&c, type, 0) }
-
-positional fn started(c: &Checking.Checking, type: u32, run: u32) -> Checking.Found {
+/// What a value of [type] begins with that is as the run [run] says, as [Types.Part.start] has it. Where that is 0 it
+/// is as its type says, also if it has to be said.
+export positional fn started(c: &Checking.Checking, type: u32, run: u32) -> Checking.Found {
   let from = c.parts.count
   start(&c, type, run) else { c.stop(.deep_types, 0) }
   if said(&c, type).kind == .none { return made(&c, type, from) }

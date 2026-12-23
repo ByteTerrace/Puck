@@ -16,6 +16,7 @@ import Learned
 import Literals
 import Operators
 import Pir
+import TellMath
 import Planning
 import Texts
 
@@ -71,7 +72,11 @@ export positional fn number(
   let is_below = found.range.low < 0
   let made = c.number(kind, if is_below then sat(0 - steps) else steps, found.after)
   let own = decimal(digits)
-  if own.count > most_places { return formula(made, 0) }
+  if own.count > most_places {
+    var unplanned = formula(made, 0)
+    if c.telling { unplanned.digits = found.digits }
+    return unplanned
+  }
   if own.over * Planning.scale(kind) == sat(steps * own.under) { return made }
   return exactly(made, c.plans.number(&c.kept, if is_below then 0 - own.over else own.over, own.under, found.after))
 }
@@ -88,7 +93,7 @@ export positional fn bare(
   let x = bare_plan(&c, a, node)
   let y = bare_plan(&c, b, node)
   if op != .add and op != .subtract and op != .multiply and op != .divide { c.stop(.operator_of_its_type, node) }
-  if op == .divide and c.plans.node(y).low == 0 { c.stop(.divisor_other_than_zero, node) }
+  if op == .divide and c.plans.node(y).low == 0 { let _ = TellMath.divisor(&c, node, a, b, false) }
   if not c.goes_on() { return a }
   let what: Formulas.Op = if op == .add then .add else if op == .subtract then .subtract else .multiply
   let plan = c.plans.binary(&c.kept, what, x, if op == .divide then c.plans.reciprocal(&c.kept, y) else y)
@@ -130,7 +135,7 @@ positional fn bare_plan(c: &Checking.Checking, a: Checking.Found, node: u32) -> 
     return c.plans.number(&c.kept, a.range.low, 1, a.after)
   }
   let own = decimal(c.text(a.digits))
-  if own.count > most_places { c.stop(.decimal_of_nine_places, node) }
+  if own.count > most_places { TellMath.decimal(&c, node, a.digits) }
   return c.plans.number(&c.kept, if a.range.low < 0 then 0 - own.over else own.over, own.under, a.after)
 }
 
@@ -260,7 +265,8 @@ positional fn lanes_of(c: &Checking.Checking, a: Checking.Found) -> u32 in 1..=4
 /// The formula that [a] is. A number or a value that is stored is one that only reads that.
 export positional fn plan_of(c: &Checking.Checking, a: Checking.Found, node: u32) -> u32 {
   if a.is_formula {
-    if a.plan == 0 { c.stop(if a.gives == .number then .decimal_of_nine_places else .formulas, node) }
+    if a.plan == 0 and a.gives == .number { TellMath.decimal(&c, node, a.digits) }
+    if a.plan == 0 { c.stop(.formulas, node) }
     return a.plan
   }
   if not c.goes_on() { return 0 }
@@ -516,7 +522,7 @@ positional fn fits(c: &Checking.Checking, plan: u32, scale: i256, node: u32) -> 
   let is_long = c.plans.end_bits(f, c.plans.to(f, scale)) > Planning.most_bits
   if is_long or c.plans.full {
     c.plans.full = false
-    c.stop(.formula_of_256_bits, node)
+    TellMath.wide(&c, node)
   }
   return c.goes_on()
 }
@@ -607,7 +613,7 @@ export positional fn operate(
   let kind = if a.kind == b.kind then a.kind else .fixed64
   if a.kind != b.kind and op != .multiply { c.stop(.operands_of_one_type, node) }
   if op != .add and op != .subtract and op != .multiply and op != .divide { c.stop(.operator_of_its_type, node) }
-  if op == .divide and not c.range(b).excludes_zero() { return c.unproved(.divisor_other_than_zero, a, node) }
+  if op == .divide and not c.range(b).excludes_zero() { return TellMath.divisor(&c, node, a, b, true) }
   let x = plan_of(&c, a, node)
   let y = plan_of(&c, b, node)
   if not c.goes_on() { return a }
@@ -695,7 +701,7 @@ positional fn quotient(
       or max(Planning.width(under.low, step.under), Planning.width(under.high, step.under)) > Planning.most_bits
   if is_long or c.plans.full {
     c.plans.full = false
-    c.stop(.formula_of_256_bits, node)
+    TellMath.wide(&c, node)
     return a
   }
   let full = Bounds.full(kind)
@@ -796,7 +802,7 @@ export positional fn limited(
   if c.plans.order(&c.kept, a, b) == 0 {
     let is_stored = not low.is_formula and not high.is_formula and low.gives == .value and high.gives == .value
     let is_known = is_stored and c.learned.proves(&c.draft, low.value, 0, high.value)
-    if not is_known { return c.unproved(.limits_in_their_order, value, node) }
+    if not is_known { return TellMath.limits(&c, node, value, low, high) }
   }
   let is_constant = c.plans.node(a).constant and c.plans.node(b).constant
   if is_constant and c.plans.order(&c.kept, a, f) == 1 and c.plans.order(&c.kept, f, b) == 1 { return value }
@@ -862,7 +868,7 @@ export positional fn compared(
     let steps = Planning.scale(a.kind)
     let is_lost = (f.op == .read and p.is_between(g, steps)) or (g.op == .read and p.is_between(f, steps))
     if is_lost or misses(&c, f, g) or misses(&c, g, f) {
-      c.stop(.formula_that_can_be_equal, node)
+      TellMath.equal(&c, node, a.kind, is_lost)
       return a
     }
   }
@@ -870,7 +876,7 @@ export positional fn compared(
   let bits = max(Planning.wide(f, p.count(f, unit)), Planning.wide(g, p.count(g, unit)))
   if p.full or bits > Planning.most_bits {
     p.full = false
-    c.stop(.formula_of_256_bits, node)
+    TellMath.wide(&c, node)
     return a
   }
   if f.constant and g.constant {
@@ -1007,13 +1013,13 @@ export positional fn converted(
     let near = x.meet(Bounds.between(-(1i256 << 64), 1i256 << 64))
     range = Bounds.between(sat(near.low * 65536), sat(near.high * 65536)).saturate(full)
   } else if a.kind.is_integer() {
-    if not takes(kind, x) { return c.unproved(.converted_number_that_fits, a, node) }
+    if not takes(kind, x) { return TellMath.fit(&c, node, a, kind, a) }
     range = Bounds.result(.multiply, x, Bounds.exactly(Planning.scale(kind)))
   } else if a.kind == .unit64 and kind == .fixed64 {
     range = Bounds.between(Planning.nearest(x.low, 1i256 << 46), Planning.nearest(x.high, 1i256 << 46))
   } else if a.kind == .fixed64 and kind == .unit64 {
     if not x.within(Bounds.between(-131072, 131071)) {
-      return c.unproved(.converted_number_that_fits, a, node)
+      return TellMath.fit(&c, node, a, kind, a)
     }
     range = Bounds.between(sat(x.low * (1i256 << 46)), sat(x.high * (1i256 << 46)))
   } else if a.kind == .fixed64 and kind == .fixed32 {
@@ -1040,7 +1046,7 @@ positional fn turned(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind,
   let f = c.plans.node(x)
   let range = c.plans.rounded(f, Planning.scale(kind), .nearest)
   let full = Bounds.full(kind)
-  if kind == .unit64 and not range.within(full) { return c.unproved(.converted_number_that_fits, a, node) }
+  if kind == .unit64 and not range.within(full) { return TellMath.fit(&c, node, a, kind, a) }
   return stored(&c, a, x, Planning.End(f = x, kind = kind, lanes = f.lanes), range.saturate(full))
 }
 
@@ -1111,6 +1117,7 @@ export positional fn whole(
   mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
+  if a.kind.is_float() { return TellMath.rounded(&c, node, kind, a, false) }
   if not a.kind.is_fixed() { c.stop(.fixed_point_number, node) }
   let plan = plan_of(&c, a, node)
   if (a.is_formula and not fits(&c, plan, 1, node)) or not c.goes_on() { return a }
@@ -1122,7 +1129,7 @@ export positional fn whole(
       var fits = a
       fits.kind = kind
       fits.type = Operators.as_many(&c, a, kind)
-      return c.unproved(.rounded_number_that_fits, fits, node)
+      return TellMath.rounded(&c, node, kind, fits, true)
     }
     let out = if mode == .saturate then range.saturate(full) else full
     if a.is_formula {
