@@ -1,0 +1,297 @@
+/// `puckc uses`: the functions, constants and tables of the code, the places that use them and how often those run
+/// ([Often]), ranked by the runs of all uses together. A thing is what a name means, so two constants of one value are
+/// two rows. `numbers` ranks the numbers as they are written instead ([Numbered]), and `pieces` small pieces of the
+/// intermediate code ([Piecing]).
+raw module Using
+import Answers
+import Columns
+import Edited
+import Grammar
+import Lists
+import Numbered
+import Often
+import Piecing
+import Pir
+import Shell
+import Symbols
+import Usage
+import Uses
+import Views
+import Workspace
+
+const nowhere: u32 = Pir.nowhere
+const kinds: [[u8]] = ["functions", "constants", "tables", "numbers", "pieces"]
+const singles: [[u8]] = ["function", "constant", "table"]
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn uses(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  var what: [u8] = ""
+  var most: u32 = 24
+  var is_upper = false
+  var at: u64 = 0
+  while at < length(words) bound 65536 {
+    let one = words[at]
+    at += 1
+    if one.text == "--upper" {
+      is_upper = true
+    } else if one.text == "--most" {
+      most = Often.rows_of((words[at] else Shell.Path()).text) else { return Usage.tell("uses") }
+      at += 1
+    } else if one.text != "--and" and (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "uses", option = one.text)
+    } else if at == 1 and any(for x in kinds { x == one.text }) {
+      what = one.text
+    } else {
+      if one.text != "--and" and not Shell.is_file(one.text) and not Shell.is_folder(one.text) {
+        let last = "` is neither a path nor one of `functions`, `constants`, `tables`, `numbers`, `pieces`"
+        return Workspace.refuse(first = "`", second = one.text, third = last)
+      }
+      m.room.push(&paths, one)
+    }
+  }
+  if is_upper and what != "numbers" {
+    let _ = Workspace.refuse(first = "--upper goes with `uses numbers`", second = "", third = "")
+    return 2
+  }
+  let a = stack(Answers.Answer)
+  if not a.open(&m, paths.used()) { return 1 }
+  let c = stack(Often.Counts)
+  c.keeps = what == "pieces"
+  if not Often.count_all(&c, &m, &a.table) { return 1 }
+  if what == "pieces" { return Piecing.say(&a, &c, &m, most) }
+  if what == "numbers" { return Numbered.say(&a, &c, &m, paths.count > 0, is_upper, most) }
+  var kind = nowhere
+  for k in 0..3 { if kinds[k] == what { kind = k } }
+  named(&a, &c, kind, most)
+  a.flush()
+  return 0
+}
+
+// A function, a constant or a table, by its place in [singles].
+struct Thing { page: u32 = 0 item: u32 = 0 kind: u32 = 0 name: [u8] = "" text: [u8] = "" is_used: bool = false }
+
+positional fn page(a: &Answers.Answer, at: u32) -> Symbols.Page { return a.table.pages.get(at) else Symbols.Page() }
+
+// What [item] is. A table is a constant of several numbers.
+positional fn kind_of(a: &Answers.Answer, of: u32, item: u32, name: [u8]) -> u32 {
+  let tree = &a.table.tree(page(&a, of).source)[0].tree
+  if tree.kind(item) == .Function { return 0 }
+  var last = nowhere
+  var at = wrap(item + 1)
+  while at < tree.node(item).next bound nowhere {
+    last = at
+    at = tree.node(at).next
+  }
+  if last != nowhere and tree.kind(last) == .List { return 2 }
+  let made = page(&a, of).made
+  if made == 0 { return 1 }
+  return if Answers.is_table(made, name) then 2 else 1
+}
+
+positional fn list_things(a: &Answers.Answer, kind: u32, to: &Lists.List(Thing)) {
+  let names = stack(Lists.List(Symbols.Name))
+  a.table.names(to = &names, parameters = false)
+  let r = &a.table.room
+  for n in names.used() {
+    if n.of == "" or n.member != "" { continue }
+    let own = page(&a, n.page)
+    let sort = a.table.tree(own.source)[0].tree.kind(n.item)
+    if sort != .Function and sort != .Constant { continue }
+    let is = kind_of(&a, n.page, n.item, n.of)
+    if kind != nowhere and is != kind { continue }
+    let text = stack(Lists.List(u8))
+    for part in stack([own.name, ".", n.of]) { r.push_all(&text, part) }
+    r.push(&to, Thing(page = n.page, item = n.item, kind = is, name = n.of, text = text.used()))
+  }
+}
+
+// What the function is called in which the uses of [way] stand.
+positional fn place_name(a: &Answers.Answer, way: Uses.Way) -> [u8] {
+  if way.text == nowhere { return "the node" }
+  let own = page(&a, way.text)
+  let title = Symbols.titled(&a.table.tree(own.source)[0].tree, way.length)
+  if title == "" { return own.name }
+  let all = stack(Lists.List(u8))
+  for part in stack([own.name, ".", title]) { a.table.room.push_all(&all, part) }
+  return all.used()
+}
+
+positional fn named(a: &Answers.Answer, c: &Often.Counts, kind: u32, most: u32) {
+  let things = stack(Lists.List(Thing))
+  list_things(&a, kind, &things)
+  let r = &a.table.room
+  let all = stack(Lists.List(Uses.Use))
+  var count: u64 = 0
+  for k in 0..things.count {
+    let one = things.get(k) else { break }
+    let callee = if one.kind == 0 then one.text else ""
+    let before = all.count
+    // An export is reached by the interface that its module implements too, under the same name.
+    for x in a.table.incoming(one.page) {
+      if x.is_local or x.name != one.name or x.use == .links or x.use == .types { continue }
+      let tree = &a.table.tree(page(&a, x.from).source)[0].tree
+      if tree.kind(x.item) == .Example { continue }
+      wrap(count += 1)
+      let called = if x.use == .calls then callee else ""
+      var use = Uses.Use(
+        thing = k,
+        way = (u64(x.from) << 32) | x.item,
+        runs = c.runs(&a.table, x.from, x.item, x.start, called),
+        text = x.from,
+        length = x.item,
+        at = x.start,
+      )
+      if called != "" and use.runs != 0 and use.runs != Often.uncounted {
+        use.runs = use.runs / sharing(&a, &c, x)
+      }
+      r.push(&all, use)
+    }
+    if callee != "" {
+      for x in c.outside.used() {
+        if x.name != callee { continue }
+        r.push(&all, Uses.Use(thing = k, way = greatest(u64), runs = x.runs, text = nowhere, length = 0, at = 0, count = 0))
+      }
+    }
+    if let thing = &things.items[k] { thing.is_used = all.count != before }
+  }
+  say_head(&a, things.used(), kind, count)
+  let ranked = stack(Uses.Ranked)
+  if not Uses.tally(uses = all.used(), to = &ranked, from = &r.arena.source) { return }
+  let rows = ranked.rows
+  var unknown: u64 = 0
+  for row in rows { wrap(unknown += row.sum.unknown) }
+  a.say("\n")
+  c.say_how(&a, "Ranked by how often all uses of one thing run together", unknown)
+  a.say("\n")
+  let line = stack(Lists.List(u8))
+  Columns.right(&r, &line, "runs a tick", 12)
+  Columns.right(&r, &line, "uses", 6)
+  Columns.right(&r, &line, "uncounted", 10)
+  if kind == nowhere { Columns.left(&r, &line, "kind", 9) }
+  Columns.left(&r, &line, "name", 44)
+  a.say(line.used())
+  a.say("  where it runs most\n")
+  for k in 0..min(length(rows), most) {
+    let row = rows[k]
+    let one = things.get(wrap(u32(row.thing))) else { break }
+    line.count = 0
+    Columns.right(&r, &line, ran(&r, row.sum), 12)
+    Columns.right(&r, &line, Columns.grouped(&r, row.sum.count), 6)
+    Columns.right(&r, &line, if row.sum.unknown == 0 then "" else Columns.grouped(&r, row.sum.unknown), 10)
+    if kind == nowhere { Columns.left(&r, &line, singles[one.kind] else "", 9) }
+    let said = stack(Lists.List(u8))
+    r.push_all(&said, one.text)
+    if one.kind == 1 {
+      let worth = a.worth(one.page, one.name)
+      if worth != "" {
+        r.push_all(&said, " = ")
+        r.push_all(&said, worth)
+      }
+    }
+    Columns.left(&r, &line, said.used(), 44)
+    a.say(line.used())
+    a.say("  ")
+    let ways = ranked.ways[row.first..wrap(row.first + row.ways)] else []
+    say_places(&a, ways)
+    a.say("\n")
+  }
+  say_idle(&a, things.used())
+}
+
+// How many calls of the same function stand in the statement in which [x] does.
+positional fn sharing(a: &Answers.Answer, c: &Often.Counts, x: Symbols.Reference) -> u64 where result > 0 {
+  let place = c.place(&a.table, x.from, x.item, x.start)
+  if place == nowhere { return 1 }
+  let span = Symbols.span_of(&a.table.tree(page(&a, x.from).source)[0].tree, place)
+  let all = a.table.references.used()
+  var same: u64 = 0
+  let some = a.table.outgoing(x.from)
+  let first = Views.partition_point(items = some, before = (it) { (all[it] else Symbols.Reference()).start < span.start })
+  for k in first..length(some) {
+    let one = all[some[k]] else { break }
+    if one.start >= span.end { break }
+    if one.use != .calls or one.to != x.to or one.name != x.name { continue }
+    if c.place(&a.table, one.from, one.item, one.start) == place { same += 1 else { break } }
+  }
+  return max(same, 1)
+}
+
+positional fn say_head(a: &Answers.Answer, things: [Thing], kind: u32, uses: u64) {
+  let r = &a.table.room
+  if kind != nowhere {
+    a.say(Columns.grouped(&r, length(things)))
+    a.say(" ")
+    a.say(kinds[kind] else "")
+  } else {
+    for k in 0..3 {
+      a.say(if k == 0 then "" else if k == 1 then ", " else " and ")
+      a.say(Columns.grouped(&r, count(for x in things where x.kind == k)))
+      a.say(" ")
+      a.say(kinds[k])
+    }
+  }
+  a.say(" have ")
+  a.say(Columns.grouped(&r, uses))
+  a.say(" uses.\n")
+}
+
+/// The runs of [of], or a dash where nobody counted any of the uses.
+export positional fn ran(r: &Edited.Room, of: Uses.Sum) -> [u8] {
+  if of.runs == 0 and of.unknown > 0 and of.unknown == of.count { return "-" }
+  return Columns.few(&r, of.runs, 10)
+}
+
+// The three of [ways] that run most.
+positional fn say_places(a: &Answers.Answer, ways: [Uses.Way]) {
+  let r = &a.table.room
+  let taken = stack([u32(nowhere), nowhere, nowhere])
+  let running = any(for x in ways { x.sum.runs > 0 })
+  var said: u32 = 0
+  for n in 0..3 {
+    var best = nowhere
+    for k in 0..u32(min(length(ways), 1 << 24)) {
+      if any(for x in taken { x == k }) or (running and ways[k].sum.runs == 0) { continue }
+      let had = ways[best] else {
+        best = k
+        continue
+      }
+      if ways[k].sum.runs > had.sum.runs { best = k }
+    }
+    let way = ways[best] else { break }
+    taken[n] = best
+    a.say(if n == 0 then "" else ", ")
+    a.say(place_name(&a, way))
+    if running {
+      a.say(" ")
+      a.say(ran(&r, way.sum))
+    } else if way.sum.count > 1 {
+      a.say_count(" (", way.sum.count, " uses)")
+    }
+    said = n + 1
+  }
+  if length(ways) > said { a.say_count(", and ", length(ways) - said, " more") }
+}
+
+positional fn say_idle(a: &Answers.Answer, things: [Thing]) {
+  let idle = count(for x in things where not x.is_used)
+  if idle == 0 { return }
+  let r = &a.table.room
+  a.say("\nIn these programs nothing but tests uses ")
+  a.say(Columns.grouped(&r, idle))
+  a.say(" of them: ")
+  var said: u64 = 0
+  for x in things {
+    if x.is_used { continue }
+    if said == 8 { break }
+    a.say(if said == 0 then "" else ", ")
+    a.say(x.text)
+    said += 1
+  }
+  if idle > said {
+    a.say(", and ")
+    a.say(Columns.grouped(&r, idle - said))
+    a.say(" more")
+  }
+  a.say(".\n")
+}

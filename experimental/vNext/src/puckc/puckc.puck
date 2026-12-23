@@ -1,9 +1,10 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, Cas, Cases, Checkout, Checks, Codes, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Priced, Prices, Programs, Referring, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Ticked, TrialCode, Types, Usage, Why, Workloads, Workspace
+raw module Puckc takes Alone, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, Cas, Cases, Checkout, Checks, Codes, Comments, Costs, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Numbered, Often, Os, Pages, Pe, Piecing, PresentSlots, Priced, Prices, Programs, Referring, Replays, Rooms, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Ticked, TrialCode, Types, Usage, Using, Why, Workloads, Workspace
 import Asking
 import Building
 import Checks
 import Explaining
+import Finding
 import Formats
 import Linking
 import Prices
@@ -12,6 +13,7 @@ import Running
 import Seeding
 import Shell
 import Usage
+import Using
 import Why
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
@@ -31,9 +33,11 @@ fn command(start: ptr) -> u32 {
   if word == "build" { return Building.build(&m, rest) }
   if word == "compose" { return Building.compose(&m, rest) }
   if word == "explain" { return Explaining.explain(&m, rest) }
+  if word == "find" { return Finding.find(&m, rest) }
   if word == "format" { return Formats.format(&m, rest) }
   if word == "run" { return Running.run(&m, rest) }
   if word == "serve" { return Running.serve(&m, rest) }
+  if word == "uses" { return Using.uses(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
   if word == "prices" { return Prices.prices(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
